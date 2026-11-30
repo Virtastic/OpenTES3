@@ -576,6 +576,10 @@ namespace MWGui
 
         void updateVisible(); // Update visibility of all windows based on mode, shown and allowed settings
 
+        // OT3-253: a character-creation window whose mode left the stack from outside its own
+        // buttons (Lua I.UI.removeMode / setMode, Escape) goes with it, once creation is over.
+        void closeChargenWindowOf(GuiMode mode);
+
         void updateMap();
 
         ToUTF8::FromType mEncoding;

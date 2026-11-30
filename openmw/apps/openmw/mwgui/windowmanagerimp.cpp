@@ -1576,6 +1576,7 @@ namespace MWGui
             {
                 mGuiModes.pop_back();
                 mGuiModeStates[mode].update(false);
+                closeChargenWindowOf(mode);
                 MWBase::Environment::get().getLuaManager()->uiModeChanged(MWWorld::Ptr());
             }
         }
@@ -1622,9 +1623,31 @@ namespace MWGui
             else
                 ++it;
         }
+        closeChargenWindowOf(mode);
 
         updateVisible();
         MWBase::Environment::get().getLuaManager()->uiModeChanged(MWWorld::Ptr());
+    }
+
+    // OT3-253: THE CHARGEN WINDOWS HAVE NO MODE STATE (the FIXME in updateVisible: spawnDialog shows
+    // them, and only their own OK / Back buttons remove them). A chargen mode taken off the stack
+    // any other way -- Lua's I.UI.removeMode / setMode (svc:close:, bot:close, MP_SessionReset),
+    // Escape -- left its modal window up with the stack saying "none": game input mode, the cursor
+    // hidden, and every later click taken by a window nothing listed (s1011 opens the race, class
+    // and birthsign windows on a finished character by ui:Chargen* and closes them by
+    // svc:close:). Once creation is over (chargenstate -1) such a window is removed with its mode,
+    // its choice NOT applied (the buttons' own handlers remove the window before they pop, so
+    // there is nothing left to close on their path). A character still in creation keeps the
+    // engine's behaviour as it was.
+    void WindowManager::closeChargenWindowOf(GuiMode mode)
+    {
+        if (!mCharGen || containsMode(mode) || !CharacterCreation::isSimpleDialogMode(mode))
+            return;
+        if (MWBase::Environment::get().getWorld()->getGlobalFloat(MWWorld::Globals::sCharGenState) != -1)
+            return;
+        if (mCharGen->closeDialog(mode))
+            Log(Debug::Info) << "Character creation: the window of a closed chargen mode (" << mode
+                             << ") removed, its choice not applied";
     }
 
     void WindowManager::goToJail(int days)

@@ -337,6 +337,50 @@ namespace MWGui
         }
     }
 
+    bool CharacterCreation::isSimpleDialogMode(GuiMode mode)
+    {
+        switch (mode)
+        {
+            case GM_Name:
+            case GM_Race:
+            case GM_Class:
+            case GM_ClassPick:
+            case GM_Birth:
+            case GM_Review:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool CharacterCreation::closeDialog(GuiMode mode)
+    {
+        MWBase::WindowManager* wm = MWBase::Environment::get().getWindowManager();
+        auto close = [wm](auto& dialog) {
+            if (!dialog)
+                return false;
+            wm->removeDialog(std::move(dialog));
+            return true;
+        };
+        switch (mode)
+        {
+            case GM_Name:
+                return close(mNameDialog);
+            case GM_Race:
+                return close(mRaceDialog);
+            case GM_Class:
+                return close(mClassChoiceDialog);
+            case GM_ClassPick:
+                return close(mPickClassDialog);
+            case GM_Birth:
+                return close(mBirthSignDialog);
+            case GM_Review:
+                return close(mReviewDialog);
+            default:
+                return false;
+        }
+    }
+
     void CharacterCreation::onReviewDialogDone(WindowBase* parWindow)
     {
         MWBase::Environment::get().getWindowManager()->removeDialog(std::move(mReviewDialog));

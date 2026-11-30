@@ -238,7 +238,7 @@ test('OT3-253: no vertex ring grown, no chained buffer and no pipeline in the se
 
 test('OT3-253: s1011 is wired: an interior, both renderers, two tours, the buffer lines judged on the second', opts, async () => {
   const s = read('wasm-build/mp-scenarios/s1011-webgpu-gui.mjs');
-  assert.ok(s.includes("bootClient(ctx, renderer, `gui-${renderer === 'webgpu' ? 'gpu' : 'gl2'}`, '', { startCell: GUI_CELL })"));
+  assert.ok(s.includes("bootClient(ctx, renderer, `gui-${renderer === 'webgpu' ? 'gpu' : 'gl2'}`, GUI_BOOT_QUERY, { startCell: GUI_CELL })"));
   assert.ok(s.includes('for (const pass of [0, 1])') && s.includes('if (pass === 1) out.problems.push(...guiBufferProblems(lines));'), 'the second tour is judged');
   assert.ok(s.includes('await c.clickCanvas(p.fx, p.fy);') && s.includes('worldButtonPoints({ w, h, guiScale })') && s.includes('menuScanPoints()'), 'real clicks');
   assert.ok(s.includes('MYGUI_RE.test(l)') && s.includes('faultLines(c)'));

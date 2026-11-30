@@ -16,10 +16,18 @@
 //   local-map      uimode:map (the map window alone: the local map and its fog of war)
 //   global-map     A REAL CLICK on the map window's World button (worldButtonPoints: its centre
 //                  from the layout and the guiScale mirror, then points around it), until the map
-//                  window's box changes (mapToggled): the world map and its explored overlay
+//                  window's box changes (mapToggled): the world map and its explored overlay; then
+//                  the same button clicked AGAIN, and the local map must come back (mapBack: the
+//                  window keeps the world map otherwise, and the second tour's maps were swapped)
 //   main-menu      a real Escape, then A REAL CLICK down the menu's button column from above
 //                  (menuScanPoints) until the menu closes: the top button, Return
-//   dialogue       the quest bot's Activate on Arrille (_dialogue.mjs talkTo), then Goodbye
+//   dialogue       the quest bot's Activate on Arrille (_dialogue.mjs talkTo), then Goodbye;
+//                  paired on the dialogue window alone (pairBox: the walk up ends anywhere)
+// OT3-253 (the first run, webgpu-b7c6786): the clients boot with &autochargen=0 (GUI_BOOT_QUERY:
+// the ?start= deep-link's QA auto-chargen answered every chargen window the frame it opened), and
+// svc:close:Chargen* removes the window unapplied (WindowManager::closeChargenWindowOf, chargen
+// over). Every shot is judged by the dim rule (guiSceneProblem: a dark interior behind dark
+// panels). A click remembered from the first tour is tried first, then the whole scan (retryFirst).
 // Then the whole tour a SECOND time (shot, not paired): every window has been open once, so every
 // batch size and pipeline it needs was met. On WebGPU the [gpu] lines printed during the second
 // tour must hold no "[gpu] vertex ring grown" and no "vertex ring full: chained" (a buffer
@@ -39,12 +47,12 @@
 //   SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
 //     HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1011" LOG=<file> bash ci/jenkins/run-harness.sh
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareImages, decodePng } from '../image-diff.mjs';
-import { GUI_CELL, GUI_NPC, GUI_POSE, GUI_STEPS, MYGUI_RE, PAIR, RING_CHAINED_RE, RING_GROWN_RE, PIPELINES_LATE_RE, cropImage, guiBufferProblems,
-  mapBox, mapToggled, menuScanPoints, shotFile, worldButtonPoints } from '../webgpu-accept.mjs';
+import { compareImages, decodePng, encodePng } from '../image-diff.mjs';
+import { GUI_BOOT_QUERY, GUI_CELL, GUI_NPC, GUI_POSE, GUI_STEPS, MYGUI_RE, PAIR, RING_CHAINED_RE, RING_GROWN_RE, PIPELINES_LATE_RE, boxFile, cropImage,
+  guiBufferProblems, guiSceneProblem, mapBack, mapBox, mapToggled, menuScanPoints, pairBoxPx, retryFirst, shotFile, worldButtonPoints } from '../webgpu-accept.mjs';
 import { goodbye, talkTo } from './_dialogue.mjs';
 import { RENDERERS, acceptSkip, apart, atPose, bootClient, errMsg, faultLines, pairRow, sameWorld, shoot, writeReport } from './_abrun.mjs';
 
@@ -94,7 +102,7 @@ async function tourStep(ctx, c, step, file, state) {
     if (!local || (await modeOf(c)) !== 'Interface') { out.problems.push(`${step.name}: the map window is not open (uiMode ${await modeOf(c)})`); return out; }
     const box = mapBox(local.width, local.height);
     const [w, h, guiScale] = [local.width, local.height, Number(await c.eval('window.omw.state.guiScale||1').catch(() => 1))];
-    const points = state.worldAt ? [state.worldAt] : worldButtonPoints({ w, h, guiScale });
+    const points = retryFirst(state.worldAt, worldButtonPoints({ w, h, guiScale }));
     let hit = null;
     for (const p of points) {
       const at = await c.clickCanvas(p.fx, p.fy);
@@ -106,15 +114,27 @@ async function tourStep(ctx, c, step, file, state) {
       if (t.toggled) { hit = p; break; }
     }
     if (hit) { state.worldAt = hit; out.clicked = hit; } else out.problems.push(`${step.name}: no click on the World button switched the map (${points.length} points, guiScale ${guiScale}): the mouse did not reach it`);
+    if (hit) {
+      // Back to the local map (mapBack), or the next tour opens the map window on the world map.
+      const backFile = file.replace(/\.png$/, '-back.png');
+      await c.clickCanvas(hit.fx, hit.fy);
+      await ctx.sleep(1200);
+      await shoot(c, join(OUT, backFile));
+      const cmp = compareImages(cropImage(local, box), cropImage(decodePng(readFileSync(join(OUT, backFile))), box));
+      const b = mapBack(cmp);
+      ctx.log(`  ${c.name} World button again: map window ssim ${cmp.ssim} against the local map${b.back ? ' -> local again' : ''}`);
+      if (!b.back) out.problems.push(`${step.name}: ${b.reason}`);
+    }
   } else {
     out.stats = await shoot(c, join(OUT, file));
     if (step.name === 'local-map') state.localMapPng = join(OUT, file);
   }
-  if (out.stats && !out.stats.scene) out.problems.push(`${step.name}: not a rendered scene (${out.stats.colours} colours, ${Math.round(out.stats.dominant * 100)}% one colour, lum ${out.stats.meanLum})`);
+  const notScene = out.stats ? guiSceneProblem(step.name, out.stats) : null;
+  if (notScene) out.problems.push(notScene);
   if (step.click === 'menu') {
     // The mouse: down the button column from above until the menu closes (Return is on top).
     let hit = null;
-    for (const p of state.menuAt ? [state.menuAt] : menuScanPoints()) {
+    for (const p of retryFirst(state.menuAt, menuScanPoints())) {
       await c.clickCanvas(p.fx, p.fy);
       await ctx.sleep(900);
       const m = await modeOf(c);
@@ -131,11 +151,19 @@ async function tourStep(ctx, c, step, file, state) {
   return out;
 }
 
+/** The step's pairBox cut out of `file` into boxFile(file); returns that name, or null. */
+function boxCrop(step, file) {
+  if (!existsSync(join(OUT, file))) return null;
+  const img = decodePng(readFileSync(join(OUT, file)));
+  writeFileSync(join(OUT, boxFile(file)), encodePng(cropImage(img, pairBoxPx(step, img.width, img.height))));
+  return boxFile(file);
+}
+
 async function runClient(ctx, renderer) {
   const out = { renderer, problems: [], tours: [[], []] };
   let c = null;
   try {
-    c = await bootClient(ctx, renderer, `gui-${renderer === 'webgpu' ? 'gpu' : 'gl2'}`, '', { startCell: GUI_CELL });
+    c = await bootClient(ctx, renderer, `gui-${renderer === 'webgpu' ? 'gpu' : 'gl2'}`, GUI_BOOT_QUERY, { startCell: GUI_CELL });
     out.tag = c.renderer?.tag;
     out.problems.push(...await sameWorld(ctx, c, { rec: GUI_NPC }));
     const gpu = () => c.logMatches(/\[gpu\]/);
@@ -188,8 +216,11 @@ export default async function run(ctx) {
   const [gl, gpu] = runs;
   const rows = GUI_STEPS.map((step) => {
     const a = gl.tours[0].find((x) => x.step === step.name && x.stats), b = gpu.tours[0].find((x) => x.step === step.name && x.stats);
-    const row = pairRow(OUT, step.name, step.what, a?.file, b?.file, { t: PAIR, poseApart: step.talk ? null : apart(gl.pose, gpu.pose),
-      notes: [a?.clicked || b?.clicked ? `clicked at webgl2 ${JSON.stringify(a?.clicked ?? null)}, webgpu ${JSON.stringify(b?.clicked ?? null)}` : ''].filter(Boolean) });
+    // A pairBox step is paired on that window alone (a crop of each shot, written beside it).
+    const paired = [a?.file, b?.file].map((f) => (f && step.pairBox ? boxCrop(step, f) : f));
+    const row = pairRow(OUT, step.name, step.what, paired[0], paired[1], { t: PAIR, poseApart: step.talk ? null : apart(gl.pose, gpu.pose),
+      notes: [a?.clicked || b?.clicked ? `clicked at webgl2 ${JSON.stringify(a?.clicked ?? null)}, webgpu ${JSON.stringify(b?.clicked ?? null)}` : '',
+        step.pairBox ? `paired on the ${step.pairBox} window only (whole shots ${a?.file ?? '-'}, ${b?.file ?? '-'})` : ''].filter(Boolean) });
     ctx.log(`pair ${step.name}: ${Number.isFinite(row.ssim) ? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ` : 'not compared'} -> ${row.pass ? 'ok' : row.reasons.join('; ')}`);
     if (!row.pass) failures.push(`pair ${step.name}: ${row.reasons.join('; ')}`);
     return row;

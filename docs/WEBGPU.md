@@ -1636,6 +1636,28 @@ chained`, no `gui ring buffer grown after warm-up` and no `pipelines created aft
 through the scene` must appear, and no validation error, not-recorded or device-lost line. Contact
 sheet `harness-out/s1011/index.html`; pinned by `server/test/webgpu-accept.test.ts`.
 
+**First run (webgpu-b7c6786, Arc, `HARNESS_RENDERER=both`, 1 lane, no retry): FAIL, the same way on
+both renderers, every failure the scenario's own** (OT3-253, fixed in its commit; `server/test/webgpu-accept-gui.test.ts`).
+Every pair that was shot matched (inventory 0.97, journal 1.00, spellmaking 0.99, local map 0.98,
+world map 0.97, main menu 0.98), the World button and the main menu took real clicks on both, and the
+second tour's WebGPU lines held no late buffer or pipeline.
+- *Chargen "never came up"* (both tours, both renderers): the `?start=` deep-link sets the QA
+  auto-chargen (`index.html` `OPENMW_QA_AUTOCHARGEN`), and `CharacterCreation::onFrame` answered each
+  window the frame it opened, applying its defaults (the second tour's stats window shows the class
+  and the sign it gave). The page now leaves it out for `&autochargen=0` (`GUI_BOOT_QUERY`), and a
+  chargen mode taken off the stack from outside its own buttons (Lua `removeMode`/`setMode`, Escape)
+  removes its window unapplied once creation is over (`WindowManager::closeChargenWindowOf`,
+  chargenstate -1; before, the modal window stayed up with the stack at "none"). Engine rebake.
+- *First inventory "not a rendered scene"* (317 colours, 55 % one colour, lum 26): a real dim frame,
+  dark panels over a dark interior and an unexplored black local map (40 % at 5 bits). The whole tour
+  is judged by the dim rule (`guiSceneProblem`); black, flat and white frames still fail.
+- *WebGL2 second-tour main menu missed*: the first tour's hit (fy 0.40, the top edge of Return) was
+  the only point tried. A remembered click is now tried first, then the whole scan (`retryFirst`).
+- *The second tour's maps were swapped*: the map window keeps the world map. The World button is
+  clicked again after the world shot and the local map must come back (`mapBack`).
+- *Dialogue pair ssim 0.77*: the same window over two framings of Arrille (the walk up ends anywhere).
+  It is paired on the dialogue window alone (`pairBox`, `[Windows] dialogue`): 0.97 on those shots.
+
 ```
 SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
   HARNESS_RENDERER=webgpu HARNESS_GPU=intel SCENARIOS="s1011" LOG=<file> bash ci/jenkins/run-harness.sh

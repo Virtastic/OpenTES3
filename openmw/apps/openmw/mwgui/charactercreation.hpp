@@ -52,6 +52,13 @@ namespace MWGui
 
         void onFrame(float duration);
 
+        // OT3-253: removes the window `mode` shows (one of isSimpleDialogMode's), WITHOUT applying
+        // its choice; false when that window is not up. WindowManager::closeChargenWindowOf.
+        bool closeDialog(GuiMode mode);
+        // The chargen modes with one window each: name, race, class choice, class list,
+        // birthsign, review. Class generation and class creation step through several.
+        static bool isSimpleDialogMode(GuiMode mode);
+
     private:
         osg::Group* mParent;
         Resource::ResourceSystem* mResourceSystem;

@@ -2529,7 +2529,11 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
        if (/[?&]nomw\b/.test(location.search)) ENV.OPENMW_EXAMPLE_SUITE='1';
        // ?start=<cell> (deep-link) => auto-complete chargen so the new game drops straight into
        // the target cell (see Module.arguments above + charactercreation.cpp). QA aid only.
-       if (/[?&]start=/.test(location.search)) ENV.OPENMW_QA_AUTOCHARGEN='1';
+       // OT3-253: &autochargen=0 keeps the deep-link and leaves every chargen window to its own
+       // buttons: s1011 opens the race, class and birthsign windows on a finished character to
+       // SHOOT them, and the auto-chargen answered each the frame it opened (uiMode never read
+       // ChargenRace, and the defaults it applied changed the character's class and sign).
+       if (/[?&]start=/.test(location.search) && !/[?&]autochargen=0(?:&|$)/.test(location.search)) ENV.OPENMW_QA_AUTOCHARGEN='1';
        // ?forcemrt (QA) reproduces the pre-fix pass-normals-MRT indexed-blend bug (opaque-black
        // smoke) for A/B comparison. Never used in normal play.
        if (/[?&]forcemrt\b/.test(location.search)) ENV.OMW_FORCE_NORMALS_RT='1';

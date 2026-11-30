@@ -12,6 +12,7 @@
 // and an engine baked with OMW_WEBGPU=1 TEST_HOOKS=1. A webgl2-only container skips them.
 
 import { poseOf as lookPose } from './look-ab.mjs';
+import { isScene } from './webgpu-walk.mjs';
 
 /** The pair thresholds (s989's provisional ones: ssim >= 0.80, <= 10 % of pixels differ). */
 export const PAIR = { minSsim: 0.8, maxDiffShare: 0.1 };
@@ -184,8 +185,60 @@ export const GUI_STEPS = [
   { name: 'local-map', open: 'uimode:map', mode: 'Interface', keep: true, what: 'the map window alone: the local map and its fog of war' },
   { name: 'global-map', click: 'world', mode: 'Interface', close: 'uimode:off', what: "the map window's World button clicked (the mouse): the world map and its explored overlay" },
   { name: 'main-menu', key: 'Escape', mode: 'MainMenu', click: 'menu', what: 'the main menu (Escape); its first button (Return) clicked closes it (the mouse)' },
-  { name: 'dialogue', talk: GUI_NPC, mode: 'Dialogue', what: `the dialogue window with ${GUI_NPC}` },
+  // OT3-253: paired on the dialogue window alone (pairBox). The walk up to the NPC (talkTo) ends
+  // wherever it ends and the NPC turns as it likes: webgpu-b7c6786's pair was the same window in
+  // front of two framings of Arrille (ssim 0.77, 1.8 % differ, every changed pixel behind it).
+  { name: 'dialogue', talk: GUI_NPC, mode: 'Dialogue', pairBox: 'dialogue', what: `the dialogue window with ${GUI_NPC}` },
 ];
+
+/**
+ * OT3-253: THE TOUR BOOTS WITH THE QA AUTO-CHARGEN OFF. A ?start= deep-link sets
+ * OPENMW_QA_AUTOCHARGEN (index.html), and CharacterCreation::onFrame then answers every chargen
+ * window the frame it opens with its defaults: on webgpu-b7c6786 ui:ChargenRace / ChargenClassPick /
+ * ChargenBirth each came and went inside one frame on both renderers (uiMode never read the mode:
+ * "the window never came up"), and the class and sign the defaults applied changed the character
+ * between the two tours (the stats window: every attribute 30 -> 40, the sign's spells). The page
+ * leaves the deep-link's auto-chargen out for &autochargen=0; the windows are closed by
+ * svc:close:<mode>, which removes them unapplied on a finished character
+ * (WindowManager::closeChargenWindowOf).
+ */
+export const GUI_BOOT_QUERY = '&autochargen=0';
+
+/**
+ * OT3-253: EVERY TOUR SHOT IS A DIM FRAME. Arrille's Tradehouse is a dark interior and the windows
+ * are near-black panels over it: webgpu-b7c6786's first inventory shot (the stats, inventory and
+ * spell windows and an unexplored, black local map) put 55 % of the frame in one 4-bit bucket at
+ * lum 26 on both renderers, a real frame the day rule called "not a rendered scene" (40 % at 5
+ * bits). The tour is judged by isScene's dim rule (OT3-249's: one colour at 5 bits, lum > 4): a
+ * black, flat or white frame still fails. Returns the problem, or null.
+ */
+export function guiSceneProblem(name, stats) {
+  if (!stats) return `${name}: no shot`;
+  if (isScene(stats, { night: true })) return null;
+  return `${name}: not a rendered scene (${stats.colours} colours, ${pct(stats.dominant)} one colour at 4 bits, ${pct(stats.fineDominant)} at 5, lum ${stats.meanLum})`;
+}
+
+/** The dialogue window ([Windows] dialogue defaults, fractions of the canvas): a pairBox. */
+export const DIALOGUE_WINDOW = { x: 0.15, y: 0.5, w: 0.7, h: 0.45 };
+/** A step's pairBox in pixels of a `w` x `h` shot, or null (the whole frame is paired). */
+export function pairBoxPx(step, w, h) {
+  const b = step?.pairBox === 'dialogue' ? DIALOGUE_WINDOW : null;
+  return b ? { x: Math.round(b.x * w), y: Math.round(b.y * h), w: Math.round(b.w * w), h: Math.round(b.h * h) } : null;
+}
+/** The file a step's pairBox crop is written to, beside its shot. */
+export const boxFile = (file) => String(file).replace(/\.png$/, '-window.png');
+
+/**
+ * OT3-253: A REMEMBERED CLICK IS TRIED FIRST, NOT ALONE. The first tour's hit is the first point of
+ * a scan that met the button, so it can sit on the button's edge: webgpu-b7c6786's WebGL2 client
+ * closed the main menu at fy 0.4 in the first tour and missed at the same point in the second
+ * (Return's caption spans about 0.41-0.45 of a 633-px canvas), and the remembered point was the
+ * only one tried. Returns the remembered point, then every point of the scan but it.
+ */
+export function retryFirst(hit, points) {
+  if (!hit) return [...points];
+  return [hit, ...points.filter((p) => p.fx !== hit.fx || p.fy !== hit.fy)];
+}
 
 /** The map window (settings-default.cfg [Windows] map x/y/w/h: fractions of the GUI viewport,
  *  which is the canvas) and its World button (openmw_map_window.layout: 61x22 at 213,233 in the
@@ -230,6 +283,19 @@ export function cropImage(img, box) {
   const data = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) data.set(img.data.subarray(((y0 + y) * img.width + x0) * 4, ((y0 + y) * img.width + x0 + w) * 4), y * w * 4);
   return { width: w, height: h, data };
+}
+
+/**
+ * OT3-253: THE WORLD BUTTON IS CLICKED BACK. The map window keeps the world map once switched to it,
+ * so webgpu-b7c6786's second tour shot the world map as "local-map", then switched it BACK to the
+ * local map for "global-map" (and the second inventory showed the world map). After the World shot
+ * the same button is clicked again, and the map window must match the local-map shot once more
+ * (mapToggled false). Returns { back, reason }.
+ */
+export function mapBack(cmp) {
+  const t = mapToggled(cmp);
+  if (!cmp || !Number.isFinite(cmp.ssim)) return { back: false, reason: 'not compared' };
+  return { back: !t.toggled, reason: t.toggled ? `the second click on the World button did not bring the local map back (map window ssim ${cmp.ssim}, ${pct(cmp.diffShare)} differ against the local-map shot)` : null };
 }
 
 /** The World button switched the map: the map window's box changed between the two shots. */
