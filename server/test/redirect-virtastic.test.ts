@@ -210,6 +210,45 @@ test('metadata: title, description, canonical, noindex, theme colour, icon, view
   assert.match(page, /:focus-visible \{ outline: 2px solid/, 'a focus ring');
 });
 
+test('links are tan in every state, never the browser blue or purple, and nothing else keeps a UA look', { skip }, () => {
+  // The page's own style block (the fonts block is only @font-face).
+  const css = [...page.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1] ?? '').join('\n')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  const tokens = new Map<string, string>();
+  for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})\s*;/gi)) tokens.set(m[1] ?? '', (m[2] ?? '').toLowerCase());
+  const resolve = (v: string): string => v.trim().replace(/^var\((--[\w-]+)\)$/, (_, n: string) => tokens.get(n) ?? `unresolved ${n}`);
+  const tan = new Set(['--mw-text', '--mw-text-over', '--mw-text-pressed'].map((n) => tokens.get(n)));
+  assert.equal(tan.size, 3, 'the three tan text tokens are defined');
+  // No colour anywhere in the page's CSS is a blue: blue never outweighs red.
+  for (const m of css.matchAll(/#([0-9a-f]{6})\b/gi)) {
+    const h = m[1] ?? '';
+    const [r, , b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+    assert.ok((b ?? 0) <= (r ?? 0), `a blue colour in the page CSS: #${h}`);
+  }
+  assert.doesNotMatch(css, /--mw-link\b/, 'the game-dialogue link blue is not used on this page');
+  // Every rule for a link or the link-styled Stay button sets a tan colour, and together they
+  // cover normal, visited, hover, focus and pressed.
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: (m[1] ?? '').trim(), body: m[2] ?? '' }));
+  const linkRules = rules.filter((r) => /(^|[\s,(])a(?=[:.\s,{[]|$)|\.stay\b/.test(r.sel) && /(^|;|\s)color:/.test(r.body));
+  const states = linkRules.map((r) => r.sel).join(' ');
+  for (const st of [':link', ':visited', ':hover', ':focus-visible', ':active']) assert.ok(states.includes(st), `a link rule for ${st}`);
+  assert.match(states, /\.stay:hover/);
+  for (const r of linkRules) {
+    const c = /(?:^|;|\s)color:\s*([^;]+);?/.exec(r.body)?.[1] ?? '';
+    assert.ok(tan.has(resolve(c)), `${r.sel} is coloured ${c}, not a tan token`);
+  }
+  // The visited and plain link rules sit at element weight (:where), so the .btn colours win.
+  assert.match(css, /a:where\(:link, :visited\)\s*\{[^}]*color: var\(--mw-text\)/);
+  // A visible focus ring in the bright tan.
+  assert.match(css, /:focus-visible \{ outline: 2px solid var\(--mw-text-over\); outline-offset: 3px; \}/);
+  // UA defaults that would leak: the h2 title strip's bold, the button's look and letter-spacing.
+  assert.match(css, /\.win-title \{[^}]*font-weight: normal/);
+  const stay = rules.find((r) => r.sel === '.stay')?.body ?? '';
+  for (const d of ['appearance: none', 'font: inherit', 'letter-spacing: inherit', 'background: none', 'border: 0']) {
+    assert.ok(stay.includes(d), `.stay sets ${d}`);
+  }
+});
+
 test('the page makes no network request: every absolute URL is a link target', { skip }, () => {
   // Nothing loaded by URL: scripts, styles, images, fonts, frames, imports.
   assert.doesNotMatch(page, /<script[^>]*\ssrc=/i);

@@ -46,8 +46,6 @@
     --mw-text-over: #dfc99f;
     --mw-text-pressed: #f3eddd;
     --mw-text-dim: #a8936a;
-    --mw-link: #8f9be0;
-    --mw-link-over: #b3bbef;
     --mw-frame-hi: #a38a5c;
     --mw-frame: #6e5a3a;
     --mw-frame-lo: #2e2416;
@@ -93,8 +91,18 @@
   }
   @keyframes ash { to { transform: translate3d(-720px, 360px, 0); } }
 
-  a { color: var(--mw-link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-  a:hover { color: var(--mw-link-over); }
+  /* Links are tan with a bronze underline, as the landing site's footer and place list
+     (site.css .foot a, .places a): no browser blue or purple in any state. :where() keeps these
+     at an element's weight, so .btn's own colours win over them. Tan on the window fill is about
+     9:1, the hover colour about 12:1; the focus ring is the bright tan, offset from the text. */
+  a:where(:link, :visited) {
+    color: var(--mw-text);
+    text-decoration: underline; text-decoration-color: var(--mw-frame-hi);
+    text-decoration-thickness: 1px; text-underline-offset: 3px;
+  }
+  a:where(:hover, :focus-visible) { color: var(--mw-text-over); text-decoration-color: currentColor; }
+  a:where(:active) { color: var(--mw-text-pressed); }
+  a, button { -webkit-tap-highlight-color: rgba(202, 165, 96, 0.2); }
   :focus-visible { outline: 2px solid var(--mw-text-over); outline-offset: 3px; }
   ::selection { background: rgba(202, 165, 96, 0.35); color: var(--mw-text-pressed); }
   b { font-weight: normal; color: var(--mw-text-over); }
@@ -128,7 +136,8 @@
   }
   .win-title {
     display: block; margin: -16px -22px 16px; padding: 7px 16px 6px;
-    text-align: center; font-size: 20px; letter-spacing: 0.06em; color: var(--mw-text-over);
+    text-align: center; font-size: 20px; font-weight: normal; line-height: 1.5;
+    letter-spacing: 0.06em; color: var(--mw-text-over);
     background: var(--mw-fill-raised);
     border-bottom: 1px solid var(--mw-frame-lo); box-shadow: 0 1px 0 var(--mw-frame);
   }
@@ -146,11 +155,16 @@
   .dest { color: var(--mw-text-over); overflow-wrap: anywhere; }
   .bar { height: 6px; margin: 10px 0 8px; background: #000; border: 1px solid var(--mw-frame-lo); }
   .bar > i { display: block; height: 100%; width: 100%; background: var(--mw-frame-hi); transform-origin: left; }
+  /* A button that reads as a link: the link colours above, and none of the button's UA look. */
   .stay {
-    font: inherit; font-size: 16px; color: var(--mw-link); background: none; border: 0; padding: 2px 4px;
-    text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer;
+    -webkit-appearance: none; appearance: none;
+    font: inherit; font-size: 16px; letter-spacing: inherit; color: var(--mw-text);
+    background: none; border: 0; border-radius: 0; padding: 2px 4px; margin: 0;
+    text-decoration: underline; text-decoration-color: var(--mw-frame-hi);
+    text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer;
   }
-  .stay:hover { color: var(--mw-link-over); }
+  .stay:hover, .stay:focus-visible { color: var(--mw-text-over); text-decoration-color: currentColor; }
+  .stay:active { color: var(--mw-text-pressed); }
   .stopped { color: var(--mw-text-dim); font-size: 17px; }
 
   /* Morrowind's buttons: a word in a thin bevelled box on a flat dark fill. */
