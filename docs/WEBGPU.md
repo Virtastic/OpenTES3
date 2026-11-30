@@ -43,6 +43,7 @@ The rules this work keeps:
 | OT3-960 | WebGPU on the real GPU | **written, unbaked (2026-11-28)**: a software/fallback adapter is "no WebGPU" (page probe and engine), adapter in telemetry/Settings/harness, `HARNESS_GPU=intel` requires Intel, s989 reports CPU per process and GPU busy (section "OT3-960" under WG13); host-tested, em++ syntax-checked | `play/index.html` `OMW_SOFTWARE_ADAPTER`/`omwGpuFallbackForced`/`omwWebGpuEngineAdapter`, `wasm-build/webgpu/wg_adapter.hpp` + `omw_webgpu.cpp` `onAdapter`, `gpu-modes.mjs` `rendererVerdict`, run-harness `HARNESS_GPU_VENDOR`, `gpu-memory.mjs` `chromeCpuSnapshot`/`cpuUsage`, `deploy/mp-health.py`; tests `renderer-select`, `webgpu-harness`, `harness-gpu`, `webgpu-measure`, `mphealth`, `webgpu/test/wg_adapter_test.cpp` |
 | OT3-959 | alpha of formats without one | **written, unbaked (2026-11-28)**: every texture or render target whose GL internal format has no alpha samples alpha 1 (section "Formats without alpha" under WG6); host-tested, em++ syntax-checked | `glFormatSamplesOpaqueAlpha`/`forcesOpaqueAlpha`/`targetWriteMask` in `scene_logic`, `clearOpaque`/`beginPass`/pipeline `writeMask`/`uploadLayer` in `wgpu_scene.cpp`, `uploadInternalFormat` in the bridge; host test `webgpu/test/scene_logic_test.cpp`, `server/test/webgpu-logic.test.ts` |
 | OT3-983 | CPU cost of the recording | **partly baked (a34be416 on b7c67860: 1.4-2.1x WebGL2, ~20% less per draw); OSG state calls into the quiet hidden GL, attribute casts, lazy matrices and unread vertex slots cut 2026-11-30 (5e0d6f72), then OSG's map searches per uniform ask and state read, deferred texture binds, the pipeline key's allocation and the per-draw attribute list (2026-11-30, second round), unbaked; render bundles judged not to fit yet (section "OT3-983"); round 3 (OT3-1017, 2026-11-30, unbaked): the scene pass's encoder calls recorded in wasm and replayed by one JS call per pass (`?wgbatch=0` for the direct calls), persistent uniform slots, bundles and further skipping evaluated with numbers (section "OT3-1017")**; first round 2026-11-28: the 833e1eaf exteriors cost 3-7x WebGL2 on the Arc (s992 balmora-port p50 194 vs 26 ms at 2785 draws, the engine's frame time tracking it): uniforms asked by name ~66 times per draw, log lines built per miss, per-draw layout/key rebuilds, redundant encoder calls, every bind group dropped on a texture release. Fixed by name ids, lazy logs, cached layouts, a pass state cache, block reuse and targeted bind-group purges; the `[gpu] perf` line measures it (section "OT3-983" under WG6); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_perf.hpp`, `wg_glquiet.hpp`/`.cpp` (`QuietExtensions`, the native state calls), `wgpu_scene.cpp` (`bindResources`, `draw`, `pipelineFor`, `purgeReleasedViews`), the bridge's `StateInputs::uniformId` and `Recorder::record`; tests `webgpu/test/wg_perf_test.cpp`, `server/test/webgpu-perf.test.ts` |
+| OT3-1020 | geometry arenas, recorded frame split | **written, unbaked (2026-11-30)**: static vertices and index lists sub-allocated in shared arenas bound once per pass (firstIndex/baseVertex), frees held until the submit, GPU-copy growth, `?wgarena=0` A/B; the perf line splits the recorded frame (`gatherMs`, `bindMs`, `replayMs`); group 0 once per pass judged not worth a WG5 layout change (0.2 us a draw); expected ~1 ms a frame at balmora-street, not parity: the gap is wasm CPU in `Scene::draw` and the gathering (section "OT3-1020"); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_arena.hpp`, `wgpu_scene.cpp` (`GpuArena`, `arenaAlloc`, `retireArenas`, `Scene::draw`, `indicesFor`), `wg_perf.hpp` (`FramePerf`), the bridge's `recordGeometry`; tests `webgpu/test/wg_arena_test.cpp`, `server/test/webgpu-perf.test.ts` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -1109,6 +1110,96 @@ against b7c67860's balmora-street line (1540 draws, drawMs 21.4 = 13.9 us a draw
 1540 draws); the exterior frame p50 about 1.2-1.4x WebGL2 (acceptance 1.5x; the maintainer's bar is
 1.0x); the picture unchanged (ssim per pair against the previous bake; no `[gpu] error`, no FRAME_BUFFER
 fallback line from OSG's RenderStage).
+
+**Geometry arenas and the recorded frame's split (OT3-1020, 2026-11-30, unbaked).** The bar is
+WebGL2 parity. What 88b3e8a1 measured (s992, rounds 1-3 baked; client perf lines in the s992 evidence
+of that bake): balmora-street frame p50 44.7 ms on WebGPU against 29.9 on WebGL2 (region-watch 29.5
+against 19.8), about 1.5x. The perf line at that view (frame 19758, 1477 draws): drawMs 12.97 (8.8 us
+a draw inside `Scene::draw`), frameMs 28.53 (19.3 us a draw from the first recorded draw to the
+submit), submitMs 1.16, encoder= 4458 issued and 3974 skipped (3.0 set* calls a draw), batched= 5940
+(the issued calls plus one draw each), replays= 10, lookups= 59499 (40 a draw), uniformKiB 2421,
+geometryUploads 62 a frame (skinned NPCs rewritten every frame), osgFinds 18. So the frame outside
+frameMs (update, cull, the event loop: the same work on both renderers) is about 16 ms, and the whole
+gap to WebGL2 (about 15 ms) is inside the recorded frame. What WebGL2 spends on its draw traversal
+there is about 30 - 16 = 14 ms, GL calls included.
+
+What the GPURenderPassEncoder calls themselves cost, measured in Chromium 157 headless on the laptop
+(the renderer thread's Blink bindings and Dawn wire serialization; the adapter does not matter for
+that side, the run used SwiftShader), 40 passes of 1500 draws, 3 rounds (`wasm-build/webgpu/tools/
+wg-call-cost.html`, the command in its header):
+
+| calls a draw | us a draw |
+|---|---|
+| setBindGroup(0, 2 dynamic offsets) + setVertexBuffer + setIndexBuffer + drawIndexed (the 88b3e8a1 mix) | 0.84-0.89 |
+| setBindGroup + drawIndexed (arenas) | 0.27-0.31 |
+| drawIndexed alone (arenas and group 0 once per pass) | 0.09-0.10 |
+| setVertexBuffer + setIndexBuffer alone | 0.28-0.45 |
+| setBindGroup alone | 0.23-0.25 |
+
+So the calls cost about 1.3 ms of the 28.5 ms recorded frame at balmora-street (plus the replay's own
+JS, about 0.35 us a draw by round 3's host measurement). They are not what leads: about 13 ms is
+`Scene::draw` (8.8 us a draw) and about 11 ms is OSG's draw traversal and the bridge's input
+gathering outside it (frameMs - drawMs - submitMs - the replay). Done here:
+
+- **(1) Geometry arenas: done** (`wg_arena.hpp`, `wgpu_scene.cpp` `GpuArena`/`arenaAlloc`/
+  `retireArenas`/`freeVertexStorage`/`freeIndexStorage`). Static geometry is sub-allocated in one
+  vertex arena, index lists in one arena per format (uint16, uint32); a pass binds each once and a
+  draw names its data with drawIndexed's `firstIndex`/`baseVertex` (draw's `firstVertex`). Rules: a
+  geometry's vertices start at a multiple of its stride (baseVertex = offset / stride), its per-draw
+  element (BIND_OVERALL arrays, stride 0) right after them with an offset of its own; index ranges
+  4-aligned and padded (writeBuffer); rewritten in place when the new version fits its range (same
+  stride, same index format), else the range is freed and a new one taken; **a freed range is held
+  until the frame's submit** (queue.writeBuffer lands before the frame's commands run, so a range
+  reused within the frame would overwrite what an earlier draw of it reads); growth doubles the
+  buffer (16 MiB vertex, 4 MiB uint16, 1 MiB uint32 to start, each at most 256 MiB, WebGPU's default
+  maxBufferSize) and copies the old contents on the GPU with a copy submitted at once (after every
+  writeBuffer queued so far; later writes go to the new buffer; draws recorded before still name the
+  old buffer, released after the frame's submit), so every range keeps its offset. Kept out: streamed
+  geometry (the vertex ring, as before), instanced geometry (groundcover's per-instance slot, which
+  firstInstance would also shift), a geometry over a quarter of the cap, and anything an arena at
+  its cap cannot hold (logged once): those keep a buffer of their own. A device loss reloads the tab
+  onto WebGL2 (WG13), so nothing is rebuilt. **Setting:** on by default; `?wgarena=0` (harness:
+  `HARNESS_WGARENA=0`) or `globalThis.__omwWgpuArena = false` before the first frame give a buffer per
+  geometry and primitive set as before; the log says `[gpu] geometry arenas: on`. Host tests:
+  `test/wg_arena_test.cpp` (alignment, quarantine, coalescing, growth, 400 frames of random traffic
+  against the invariants, and a 1477-draw pass through `EncoderStateCache`/`PassCommands`: 3 set* a
+  draw with a buffer each, 1 set* a draw plus 2 for the pass with the arenas).
+- **(2) Group 0 once per pass: not done.** setBindGroup(0) stays per draw because its dynamic offsets
+  change per draw (each draw's blocks are new ring slices); a per-pass group for the camera uniforms
+  plus one per-draw offset still makes that call. Removing it needs the blocks read from a storage
+  buffer by `instance_index` (firstInstance), which means: every vertex and fragment module rewritten
+  by wgsl-prep (a flat varying to hand the index to the fragment stage: the largest program already
+  uses 14 of 16 inter-stage slots, 15 with the clip variant), each program's block stride as the ring
+  alignment, groundcover kept apart (its per-instance vertex fetch starts at firstInstance), and a
+  WG5 rebake. It saves about 0.2 us a draw on the renderer thread (the table: 0.27-0.31 against
+  0.09-0.10), about 0.3 ms a frame at 1477 draws, while the uniform asks and packing it would not
+  touch are several us a draw. Moving "frame and camera" uniforms to a per-pass block is not sound
+  either: GL keeps a uniform per program and a nested StateSet can override `near`, `far`,
+  `screenRes` or a shadow matrix for one draw, which only an ask per draw can see.
+- **(3) The recorded frame split: done.** The perf line ends `arena= gatherMs= bindMs= replayMs=`
+  (and `__omwWgpuPerf.arena/arenaDraws/arenaMiB/gatherMs/bindMs/replayMs`, s989's `arena ..., gather
+  ... ms, bind ... ms, replay ... ms`): draws whose geometry came from the arena; the bridge's input
+  gathering of a geometry draw (from `recordGeometry`'s start, stamped in `DrawSource::gatherStartMs`,
+  to `Scene::draw`); `bindResources` inside drawMs (uniform asks and packing, textures, bind groups);
+  the replays' GPURenderPassEncoder calls (Blink and the Dawn wire, what OT3-1017's Chrome trace was
+  to split out). frameMs - drawMs - gatherMs - replayMs - submitMs is OSG's draw traversal and the
+  pass changes. The timers cost two `performance.now()` a draw more (bind) and one in the bridge,
+  about 0.15 us a draw.
+
+Expected at the next `OMW_WEBGPU=1` bake (s992 with `HARNESS_RENDERER=both HARNESS_GPU=intel`; an A/B
+on that one bake with `HARNESS_WGARENA=0`), balmora-street against 88b3e8a1's line: `[gpu] geometry
+arenas: on`; `arena=` close to `draws=` less the streamed and instanced ones; encoder= down by up to 2
+issued calls a draw (vertex and index buffer: 4458 to roughly 1500-2500 at 1477 draws, the rest
+group 0 and the material changes); batched= down by the same; replayMs about 0.5-0.8 ms below the
+`HARNESS_WGARENA=0` run (0.85 against 0.30 us a draw of calls, plus fewer words to replay); frameMs
+about 0.6-1.0 ms lower (some of it given back by the new timers); the frame p50 about 43.5-44.5 ms
+against WebGL2's 29.9: **the arenas do not close the gap, and nothing that only removes encoder calls
+can** (even the drawIndexed-only path would save about 1.1 ms). The perf line's new split says where
+the rest is; read from the code path, expect drawMs (about 13 ms, of which bindMs the larger part:
+40 uniform asks, two blocks of about 1.4 KiB copied, packed, compared and copied again per draw) and
+gatherMs plus OSG's traversal (about 11 ms) to be the targets of the next round, not the calls. The
+picture must be identical (ssim per pair against the `HARNESS_WGARENA=0` run of the same bake; no
+`[gpu] error`, no `arena at its cap` line in the walk).
 
 **The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
 run once per renderer pass, so the same walk is shot on both:

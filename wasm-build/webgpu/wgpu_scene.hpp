@@ -159,6 +159,9 @@ namespace OmwWgpu
         std::vector<PrimitiveSource> primitives;
         GlDrawState gl;
         const DrawInputs* inputs = nullptr;
+        // OT3-1020: when the bridge began gathering this draw's inputs (emscripten_get_now(); 0: not
+        // timed): the perf line's gatherMs is the time from here to Scene::draw.
+        double gatherStartMs = 0;
         // WG7 (OT3-249): an osg::QueryGeometry (the sun's occlusion queries): each primitive is one
         // cell of the query grid (scene_logic occlusionGrid) and draws inside its own WebGPU
         // occlusion query; the results come back through takeOcclusionResults(). Null otherwise.

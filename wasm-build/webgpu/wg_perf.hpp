@@ -486,6 +486,17 @@ namespace omw::wg::perf
         // call each) and the calls they carried; both 0 with ?wgbatch=0 (each call its own crossing).
         std::uint64_t passReplays = 0;
         std::uint64_t passCommands = 0;
+        // OT3-1020: draws whose vertices came from the geometry arena (wg_arena.hpp: no vertex or
+        // index buffer of their own to bind), and where the recorded frame's time goes beside drawMs:
+        // the bridge's input gathering of a geometry draw before Scene::draw (its shaders, arrays,
+        // GL state), bindResources inside it (uniform asks and packing, textures, bind groups), and
+        // the replays' GPURenderPassEncoder calls (Blink and the Dawn wire: what OT3-1017's Chrome
+        // trace was to split out). frameMs - drawMs - gatherMs - replayMs - submitMs is OSG's draw
+        // traversal and the pass changes.
+        std::uint64_t arenaDraws = 0;
+        double gatherMs = 0;
+        double bindMs = 0;
+        double replayMs = 0;
     };
 
     // OT3-983 (5e0d6f72 follow-up): every real std::map search FindMemo (and the bridge's location
@@ -496,7 +507,8 @@ namespace omw::wg::perf
     // "[gpu] perf frame N (F frames, W s): per frame draws=.. prims=.. drawMs=.. frameMs=.. (max ..)
     //  submitMs=.. pipelines=.. bindGroups=.. writeBuffer=../..KiB writeTexture=../..KiB
     //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
-    //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.. replays=.. batched=.."
+    //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.. replays=.. batched=.. arena=..
+    //  gatherMs=.. bindMs=.. replayMs=.."
     class PerfWindow
     {
     public:
@@ -533,6 +545,10 @@ namespace omw::wg::perf
             mSum.pipelineKeyMemo += f.pipelineKeyMemo;
             mSum.passReplays += f.passReplays;
             mSum.passCommands += f.passCommands;
+            mSum.arenaDraws += f.arenaDraws;
+            mSum.gatherMs += f.gatherMs;
+            mSum.bindMs += f.bindMs;
+            mSum.replayMs += f.replayMs;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -553,14 +569,14 @@ namespace omw::wg::perf
 
         std::string line(std::uint64_t frameNumber, double nowMs) const
         {
-            char buf[1024];
+            char buf[1280];
             const double kib = 1.0 / 1024.0;
             std::snprintf(buf, sizeof buf,
                 "[gpu] perf frame %llu (%llu frames, %.1f s): per frame draws=%.1f prims=%.1f drawMs=%.2f "
                 "frameMs=%.2f (max %.2f) submitMs=%.2f pipelines=%.2f bindGroups=%.2f writeBuffer=%.1f/%.1fKiB "
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
-                "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f",
+                "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -571,7 +587,8 @@ namespace omw::wg::perf
                 avg(&FramePerf::uniformLookups), avg(&FramePerf::encoderCalls), avg(&FramePerf::encoderSkipped),
                 avg(&FramePerf::geometryUploads), avg(&FramePerf::opaqueDepthCopies), avg(&FramePerf::glSkipped),
                 avg(&FramePerf::osgFinds), avg(&FramePerf::attributePlansReused), avg(&FramePerf::pipelineKeyMemo),
-                avg(&FramePerf::passReplays), avg(&FramePerf::passCommands));
+                avg(&FramePerf::passReplays), avg(&FramePerf::passCommands), avg(&FramePerf::arenaDraws),
+                avgMs(&FramePerf::gatherMs), avgMs(&FramePerf::bindMs), avgMs(&FramePerf::replayMs));
             return buf;
         }
 

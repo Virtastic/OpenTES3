@@ -307,5 +307,9 @@ export function wgpuPerfLine(p) {
     + `uniform lookups ${r(p.lookups)}, encoder calls ${r(p.encoder)} (${r(p.skipped)} skipped), uniform ${r(p.uniformKiB)} KiB `
     + `(${r(p.reused)} blocks reused), writeBuffer ${r(p.writeBuffers)} / ${r(p.writeBufferKiB)} KiB, created: pipelines ${r(p.pipelines, 2)}, bind groups ${r(p.bindGroups, 2)}`
     // OT3-1017: the scene pass's recorded calls, replayed by one JS call each (absent before it, off with ?wgbatch=0).
-    + (p.batching === undefined ? '' : `, pass replays ${r(p.replays)} (${r(p.batched)} calls${p.batching === 1 ? '' : ', batching off'})`);
+    + (p.batching === undefined ? '' : `, pass replays ${r(p.replays)} (${r(p.batched)} calls${p.batching === 1 ? '' : ', batching off'})`)
+    // OT3-1020: the geometry arenas (draws from them, MiB in use; off with ?wgarena=0) and where the recorded
+    // frame goes beside the recording: the bridge's gathering, bindResources, the replays' Blink calls.
+    + (p.arena === undefined ? '' : `, arena ${p.arena === 1 ? `${r(p.arenaDraws)} draws / ${r(p.arenaMiB)} MiB` : 'off'}`
+      + `, gather ${r(p.gatherMs, 2)} ms, bind ${r(p.bindMs, 2)} ms, replay ${r(p.replayMs, 2)} ms`);
 }

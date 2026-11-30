@@ -17,6 +17,7 @@
 
 #include "wgpu_scene.hpp"
 #include "wg_api.hpp"
+#include "wg_arena.hpp"
 #include "wg_gui.hpp"
 #include "wg_perf.hpp"
 
@@ -484,10 +485,14 @@ namespace OmwWgpu
         struct IndexBuf
         {
             std::uint32_t version = 0;
-            WGPUBuffer buffer = nullptr;
+            WGPUBuffer buffer = nullptr; // a buffer of its own (null when the indices are in an arena)
             std::uint64_t size = 0;
             IndexFormat format = IndexFormat::Uint16;
             std::uint32_t count = 0;
+            // OT3-1020: the range of the format's index arena that holds them (invalid: `buffer`),
+            // and the first index the draw starts at (0 in a buffer of its own).
+            omw::wg::arena::Range range;
+            std::uint32_t firstIndex = 0;
         };
 
         struct OwnedDepth
@@ -527,8 +532,14 @@ namespace OmwWgpu
         struct VertexBuf
         {
             std::uint64_t version = 0;
-            WGPUBuffer buffer = nullptr;
+            WGPUBuffer buffer = nullptr; // a buffer of its own (null when the geometry is in the arena)
             std::uint64_t size = 0;
+            // OT3-1020: the vertex arena range that holds the geometry (invalid: `buffer`): its
+            // vertices from range.offset (a multiple of the stride, so baseVertex = offset / stride),
+            // its per-draw element (BIND_OVERALL arrays) at range.offset + perDrawAt.
+            omw::wg::arena::Range range;
+            std::uint32_t stride = 0;
+            std::uint64_t perDrawAt = 0;
             // OT3-983: the interleaved layout of the uploaded version, so a draw of unchanged
             // geometry does not rebuild it (a dozen vectors per draw before).
             GeometryLayout layout;
@@ -630,6 +641,31 @@ namespace OmwWgpu
             WGPUBufferUsage_Vertex | WGPUBufferUsage_Index, "vertex", "omw-vertex-ring", {}, {} };
 
         WGPUBuffer constantAttrib = nullptr; // vec4(0, 0, 0, 1)
+
+        // OT3-1020: the geometry arenas (wg_arena.hpp). Static geometry and index lists are
+        // sub-allocated in one buffer per kind, so a pass binds each once and a draw names its data
+        // by firstIndex/baseVertex instead of a setVertexBuffer and a setIndexBuffer of its own.
+        // Each starts at `initial` and doubles up to `max` (256 MiB: WebGPU's default maxBufferSize);
+        // a geometry they cannot hold keeps a buffer of its own. arenaMode: -1 not read yet
+        // (beginFrame reads the setting), 0 off (?wgarena=0, __omwWgpuArena = false: every geometry
+        // and primitive set has a buffer of its own, as before), 1 on.
+        struct GpuArena
+        {
+            omw::wg::arena::ArenaAllocator alloc;
+            WGPUBuffer buffer = nullptr;
+            WGPUBufferUsage usage;
+            const char* name;
+            const char* label;
+            std::uint64_t initial, max;
+            // Buffers a growth replaced: draws recorded before it still name them; released after
+            // the frame's submit.
+            std::vector<WGPUBuffer> retired;
+        };
+        GpuArena vertexArena{ {}, nullptr, WGPUBufferUsage_Vertex, "vertex", "omw-vertex-arena", 16u << 20, 256u << 20, {} };
+        GpuArena index16Arena{ {}, nullptr, WGPUBufferUsage_Index, "uint16 index", "omw-index16-arena", 4u << 20, 256u << 20, {} };
+        GpuArena index32Arena{ {}, nullptr, WGPUBufferUsage_Index, "uint32 index", "omw-index32-arena", 1u << 20, 256u << 20, {} };
+        int arenaMode = -1;
+        GpuArena& indexArena(IndexFormat f) { return f == IndexFormat::Uint32 ? index32Arena : index16Arena; }
         std::map<std::pair<TextureDim, TextureSample>, Tex> defaults;
         std::map<TextureDim, Tex> glIncompleteTextures; // OT3-1012: what WebGL2 reads from an incomplete texture
 
@@ -919,6 +955,86 @@ namespace OmwWgpu
             encState.reset();
         }
 
+        // ---- OT3-1020: geometry arenas ----------------------------------------------------------
+        // `size` bytes (a multiple of 4) at a multiple of `align` in the arena, growing it when it is
+        // full; nothing when the arena cannot hold them at its cap (the caller makes a buffer of the
+        // geometry's own). Growth: a bigger buffer, the old contents copied into it by a copy submitted
+        // at once (it runs after every writeBuffer queued so far, so their bytes are in it; later ones
+        // go to the new buffer); draws recorded before still name the old buffer, released after the
+        // frame's submit (retireArenas). The offsets of every range stay what they were.
+        std::optional<omw::wg::arena::Range> arenaAlloc(GpuArena& a, std::uint64_t size, std::uint64_t align)
+        {
+            if (auto r = a.alloc.alloc(size, align))
+                return r;
+            const std::uint64_t cap = omw::wg::arena::grownCapacity(a.alloc.capacity(), a.alloc.used(), size, a.initial, a.max);
+            if (!cap)
+            {
+                logOnce(std::string("arenacap:") + a.name,
+                    std::string("[gpu] ") + a.name + " arena at its cap (" + std::to_string(a.alloc.capacity() >> 20)
+                        + " MiB, " + std::to_string(a.alloc.used() >> 20)
+                        + " MiB used): further geometry gets buffers of its own");
+                return std::nullopt;
+            }
+            WGPUBuffer grown = createBuffer(cap, a.usage | WGPUBufferUsage_CopySrc, a.label);
+            if (!grown)
+                return std::nullopt;
+            if (a.buffer)
+            {
+                WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+                wgpuCommandEncoderCopyBufferToBuffer(enc, a.buffer, 0, grown, 0, a.alloc.capacity());
+                WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+                wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
+                wgpuCommandBufferRelease(cmd);
+                wgpuCommandEncoderRelease(enc);
+                a.retired.push_back(a.buffer);
+                std::printf("[gpu] %s arena grown to %llu MiB (%llu MiB in %zu ranges)%s\n", a.name,
+                    static_cast<unsigned long long>(cap >> 20), static_cast<unsigned long long>(a.alloc.used() >> 20),
+                    a.alloc.allocations(), pipelineStats.warm ? " after warm-up" : "");
+            }
+            a.buffer = grown;
+            a.alloc.grow(cap);
+            return a.alloc.alloc(size, align);
+        }
+
+        // After the frame's submit: ranges freed this frame are reusable, buffers a growth replaced go.
+        void retireArenas()
+        {
+            for (GpuArena* a : { &vertexArena, &index16Arena, &index32Arena })
+            {
+                a->alloc.release();
+                for (WGPUBuffer b : a->retired)
+                    wgpuBufferRelease(b);
+                a->retired.clear();
+            }
+        }
+
+        // A cached geometry's or index list's storage goes (forgotten, re-uploaded bigger or moved):
+        // an arena range is held until the frame's submit (an earlier draw of this frame may read it),
+        // a buffer of its own is released as before.
+        void freeVertexStorage(VertexBuf& v)
+        {
+            if (v.range.valid())
+                vertexArena.alloc.free(v.range);
+            else if (v.buffer)
+                releaseBuffer(v.buffer);
+            v.range = omw::wg::arena::Range();
+            v.buffer = nullptr;
+            v.size = 0;
+        }
+        void freeIndexStorage(IndexBuf& b)
+        {
+            if (b.range.valid())
+                indexArena(b.format).alloc.free(b.range);
+            else if (b.buffer)
+                releaseBuffer(b.buffer);
+            b.range = omw::wg::arena::Range();
+            b.buffer = nullptr;
+            b.size = 0;
+        }
+        // The buffer a draw binds for it: the arena's current one, or its own.
+        WGPUBuffer vertexBufferOf(const VertexBuf& v) const { return v.range.valid() ? vertexArena.buffer : v.buffer; }
+        WGPUBuffer indexBufferOf(const IndexBuf& b) { return b.range.valid() ? indexArena(b.format).buffer : b.buffer; }
+
         // ---- OT3-1017: the scene pass's encoder calls ---------------------------------------
         bool batching() const { return passBatching == 1 && pass; }
 
@@ -930,7 +1046,9 @@ namespace OmwWgpu
             if (passCmds.empty())
                 return;
             const std::size_t calls = passCmds.commands();
+            const double replayStart = emscripten_get_now(); // OT3-1020: the Blink side of the calls
             const int n = pass ? omw_wg_pass_replay_js(pass, passCmds.data(), static_cast<int>(passCmds.words())) : -2;
+            perf.replayMs += emscripten_get_now() - replayStart;
             passCmds.clear();
             ++perf.passReplays;
             perf.passCommands += calls;
@@ -2524,13 +2642,40 @@ namespace OmwWgpu
                 bytes.resize(scratchIndices.size() * 4);
                 std::memcpy(bytes.data(), scratchIndices.data(), bytes.size());
             }
-            if (it != indexBuffers.end() && it->second.buffer && it->second.size >= bytes.size())
-                b.buffer = it->second.buffer, b.size = it->second.size;
+            // OT3-1020: into the index arena of the format (rewritten in place when the new list fits
+            // its range in the same format; else the range is freed, held until the frame's submit),
+            // or a buffer of its own when the arenas are off or full.
+            const std::uint64_t padded = alignUp64(std::max<std::size_t>(bytes.size(), 4), 4);
+            IndexBuf* old = it != indexBuffers.end() ? &it->second : nullptr;
+            if (arenaMode == 1 && padded <= indexArena(b.format).max / 4)
+            {
+                if (old && old->range.valid() && old->format == b.format && old->range.size >= padded)
+                    b.range = old->range;
+                else
+                {
+                    if (old)
+                        freeIndexStorage(*old);
+                    if (const auto r = arenaAlloc(indexArena(b.format), padded, 4))
+                        b.range = *r;
+                }
+            }
+            if (b.range.valid())
+            {
+                b.size = b.range.size;
+                b.firstIndex = omw::wg::arena::firstIndexOf(b.range.offset, b.format == IndexFormat::Uint32 ? 4 : 2);
+                if (!bytes.empty())
+                    writeBuffer(indexArena(b.format).buffer, b.range.offset, bytes.data(), bytes.size());
+                return &(indexBuffers[p.id] = b);
+            }
+            if (old && old->range.valid())
+                freeIndexStorage(*old); // was in an arena: a buffer of its own now
+            if (old && old->buffer && old->size >= bytes.size())
+                b.buffer = old->buffer, b.size = old->size;
             else
             {
-                if (it != indexBuffers.end() && it->second.buffer)
-                    releaseBuffer(it->second.buffer);
-                b.size = alignUp64(std::max<std::size_t>(bytes.size(), 4), 4);
+                if (old && old->buffer)
+                    releaseBuffer(old->buffer);
+                b.size = padded;
                 b.buffer = createBuffer(b.size, WGPUBufferUsage_Index, "omw-index");
             }
             if (!bytes.empty())
@@ -2622,6 +2767,24 @@ namespace OmwWgpu
                 I.passBatching ? "on (the scene pass's encoder calls replayed by one JS call per pass; ?wgbatch=0 for direct calls)"
                                : "off (direct emdawnwebgpu calls: ?wgbatch=0 or __omwWgpuBatch = false)");
         }
+        if (I.arenaMode < 0)
+        {
+            // OT3-1020: on unless ?wgarena=0 or globalThis.__omwWgpuArena === false (a buffer per
+            // geometry and per primitive set, as before). Read once: geometry cached under one mode
+            // keeps its storage until it is uploaded again.
+            const int url = EM_ASM_INT({
+                var m = /[?&]wgarena=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+                return m ? (m[1] === "1" ? 1 : 0) : -1;
+            });
+            const int flag = EM_ASM_INT({
+                var b = globalThis.__omwWgpuArena;
+                return b === true ? 1 : b === false ? 0 : -1;
+            });
+            I.arenaMode = omw::wg::arena::arenaWanted(url, flag) ? 1 : 0;
+            std::printf("[gpu] geometry arenas: %s\n",
+                I.arenaMode ? "on (static vertices and indices sub-allocated in shared buffers, bound once per pass; ?wgarena=0 for a buffer each)"
+                            : "off (a buffer per geometry and per primitive set: ?wgarena=0 or __omwWgpuArena = false)");
+        }
         I.ensureRings(); // rewinds both rings (OT3-967: consolidated after a frame that chained)
         I.ensureOcclusion();
         I.occlusion.beginFrame();
@@ -2676,6 +2839,7 @@ namespace OmwWgpu
         omw::wg::runAfterSubmitHooks();
         I.destroyShadowGraveyard(); // WG9: arrays replaced this frame, now that its commands are queued
         I.destroyTexGraveyard(); // OT3-982: textures replaced this frame, likewise
+        I.retireArenas(); // OT3-1020: arena ranges freed this frame are reusable, grown-out buffers go
         wgpuCommandBufferRelease(cmd);
         wgpuCommandEncoderRelease(I.encoder);
         I.encoder = nullptr;
@@ -2730,6 +2894,11 @@ namespace OmwWgpu
                     w.avg(&FramePerf::pipelineKeyMemo));
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { replays: $0, batched: $1, batching: $2 }); },
                     w.avg(&FramePerf::passReplays), w.avg(&FramePerf::passCommands), I.passBatching);
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { arena: $0, arenaDraws: $1, gatherMs: $2, bindMs: $3, replayMs: $4,
+                    arenaMiB: $5 }); },
+                    I.arenaMode, w.avg(&FramePerf::arenaDraws), w.avgMs(&FramePerf::gatherMs), w.avgMs(&FramePerf::bindMs),
+                    w.avgMs(&FramePerf::replayMs),
+                    double(I.vertexArena.alloc.used() + I.index16Arena.alloc.used() + I.index32Arena.alloc.used()) / 1048576.0);
                 // clang-format on
                 I.perfWindow.restart(now);
             }
@@ -2953,6 +3122,9 @@ namespace OmwWgpu
             const double start = emscripten_get_now();
             ~DrawTimer() { sum += emscripten_get_now() - start; }
         } timer{ I.perf.drawMs };
+        // OT3-1020: the bridge's input gathering for this draw, from its start to here.
+        if (draw.gatherStartMs > 0 && timer.start >= draw.gatherStartMs)
+            I.perf.gatherMs += timer.start - draw.gatherStartMs;
         auto skip = [&]() {
             ++I.stats.skipped;
             return false;
@@ -2999,8 +3171,10 @@ namespace OmwWgpu
         std::size_t vertexCount = 0;
         WGPUBuffer vbuf = nullptr, dbuf = nullptr, ibuf = nullptr;
         std::uint64_t voff = 0, doff = 0, ioff = 0;
+        std::int32_t baseVertex = 0; // OT3-1020: the geometry's first vertex in the vertex arena
         auto& cached = I.vertexBuffers[draw.geometryId];
-        const bool upload = draw.dynamic || cached.version != draw.geometryVersion || !cached.buffer;
+        // (OT3-1020: a geometry in the vertex arena has no buffer of its own, only its range.)
+        const bool upload = draw.dynamic || cached.version != draw.geometryVersion || !(cached.buffer || cached.range.valid());
         if (upload)
         {
             Impl::GeometryLayout& L = draw.dynamic ? I.scratchLayout : cached.layout;
@@ -3037,39 +3211,85 @@ namespace OmwWgpu
         }
         else
         {
-            // One buffer holds all three: per-vertex bytes, then the per-draw element and the
-            // per-instance elements (OT3-248), each 256-aligned.
-            const std::uint64_t perDrawAt = alignUp64(layout.vertexStride * vertexCount, 256);
-            const std::uint64_t perInstanceAt = alignUp64(perDrawAt + std::max<std::uint32_t>(layout.drawStride, 4), 256);
-            const std::uint64_t size = layout.perInstance.empty()
-                ? perDrawAt + std::max<std::uint32_t>(layout.drawStride, 4)
-                : perInstanceAt + std::max<std::uint64_t>(std::uint64_t(layout.instanceStride) * layout.instanceCount, 4);
             if (upload)
             {
-                if (cached.buffer && cached.size < size)
+                // OT3-1020: into the vertex arena when it can hold it (wg_arena.hpp: not instanced, a
+                // stride WebGPU addresses, not a quarter of the cap): the per-vertex bytes at a multiple
+                // of the stride, the per-draw element after them. Rewritten in place when the new
+                // version fits the range at the same stride; otherwise the range is freed (held until
+                // the frame's submit) and a new one taken.
+                const std::uint64_t vertexBytes = std::uint64_t(layout.vertexStride) * vertexCount;
+                const std::uint64_t arenaPerDrawAt = alignUp64(vertexBytes, 4);
+                const std::uint64_t arenaSize = alignUp64(arenaPerDrawAt + dbytes.size(), 4);
+                const bool arenaFits = I.arenaMode == 1
+                    && omw::wg::arena::vertexArenaEligible(false, !layout.perInstance.empty(), layout.vertexStride,
+                        arenaSize, I.vertexArena.max);
+                bool placed = false;
+                if (arenaFits)
                 {
-                    I.releaseBuffer(cached.buffer);
-                    cached.buffer = nullptr;
+                    if (!(cached.range.valid() && cached.stride == layout.vertexStride && cached.range.size >= arenaSize))
+                    {
+                        I.freeVertexStorage(cached);
+                        if (const auto r = I.arenaAlloc(I.vertexArena, arenaSize, layout.vertexStride))
+                            cached.range = *r;
+                    }
+                    if (cached.range.valid())
+                    {
+                        cached.stride = layout.vertexStride;
+                        cached.perDrawAt = arenaPerDrawAt;
+                        I.writeBuffer(I.vertexArena.buffer, cached.range.offset, vbytes.data(), vbytes.size());
+                        if (!dbytes.empty())
+                            I.writeBuffer(I.vertexArena.buffer, cached.range.offset + arenaPerDrawAt, dbytes.data(), dbytes.size());
+                        placed = true;
+                    }
                 }
-                if (!cached.buffer)
+                if (!placed)
                 {
-                    cached.buffer = I.createBuffer(size, WGPUBufferUsage_Vertex, "omw-geometry");
-                    cached.size = alignUp64(size, 4);
+                    if (cached.range.valid())
+                        I.freeVertexStorage(cached); // was in the arena: a buffer of its own now
+                    // One buffer holds all three: per-vertex bytes, then the per-draw element and the
+                    // per-instance elements (OT3-248), each 256-aligned.
+                    const std::uint64_t perDrawAt = alignUp64(vertexBytes, 256);
+                    const std::uint64_t perInstanceAt = alignUp64(perDrawAt + std::max<std::uint32_t>(layout.drawStride, 4), 256);
+                    const std::uint64_t size = layout.perInstance.empty()
+                        ? perDrawAt + std::max<std::uint32_t>(layout.drawStride, 4)
+                        : perInstanceAt + std::max<std::uint64_t>(std::uint64_t(layout.instanceStride) * layout.instanceCount, 4);
+                    if (cached.buffer && cached.size < size)
+                        I.freeVertexStorage(cached);
+                    if (!cached.buffer)
+                    {
+                        cached.buffer = I.createBuffer(size, WGPUBufferUsage_Vertex, "omw-geometry");
+                        cached.size = alignUp64(size, 4);
+                    }
+                    cached.stride = layout.vertexStride;
+                    cached.perDrawAt = perDrawAt;
+                    I.writeBuffer(cached.buffer, 0, vbytes.data(), vbytes.size());
+                    if (!dbytes.empty())
+                        I.writeBuffer(cached.buffer, perDrawAt, dbytes.data(), dbytes.size());
+                    if (!ibytes.empty())
+                        I.writeBuffer(cached.buffer, perInstanceAt, ibytes.data(), ibytes.size());
                 }
-                I.writeBuffer(cached.buffer, 0, vbytes.data(), vbytes.size());
-                if (!dbytes.empty())
-                    I.writeBuffer(cached.buffer, perDrawAt, dbytes.data(), dbytes.size());
-                if (!ibytes.empty())
-                    I.writeBuffer(cached.buffer, perInstanceAt, ibytes.data(), ibytes.size());
                 cached.version = draw.geometryVersion;
                 for (Impl::VertexBuf::AttributePlan& ap : cached.plans)
                     ap.valid = false; // a new layout
                 ++I.perf.geometryUploads;
             }
-            vbuf = dbuf = ibuf = cached.buffer;
-            voff = 0;
-            doff = perDrawAt;
-            ioff = perInstanceAt;
+            vbuf = dbuf = ibuf = I.vertexBufferOf(cached);
+            if (cached.range.valid())
+            {
+                // OT3-1020: the arena is bound from its start (one setVertexBuffer per pass), the draw
+                // starts at the geometry's first vertex; its per-draw element has an offset of its own.
+                voff = 0;
+                baseVertex = omw::wg::arena::baseVertexOf(cached.range.offset, cached.stride);
+                doff = cached.range.offset + cached.perDrawAt;
+                ++I.perf.arenaDraws;
+            }
+            else
+            {
+                voff = 0;
+                doff = cached.perDrawAt;
+                ioff = alignUp64(cached.perDrawAt + std::max<std::uint32_t>(layout.drawStride, 4), 256);
+            }
         }
 
         // OT3-248: an instanced draw (groundcover: setNumInstances on every primitive set) reads
@@ -3154,7 +3374,11 @@ namespace OmwWgpu
         key.depthFormat = I.passDepth;
         key.sampleCount = I.passSamples;
 
-        if (!I.bindResources(*prog, *draw.inputs, I.pass, nullptr))
+        // OT3-1020: bindResources' share of drawMs (uniform asks and packing, textures, bind groups).
+        const double bindStart = emscripten_get_now();
+        const bool bound = I.bindResources(*prog, *draw.inputs, I.pass, nullptr);
+        I.perf.bindMs += emscripten_get_now() - bindStart;
+        if (!bound)
             return skip();
         if (I.dumping())
             I.dumpDraw(*prog, *draw.inputs, key, vs->reflection.inputs);
@@ -3205,12 +3429,15 @@ namespace OmwWgpu
                 I.passBeginOcclusionQuery(static_cast<std::uint32_t>(query));
             if (ib)
             {
-                if (I.encState.indexBuffer(ib->buffer, static_cast<std::uint32_t>(ib->format), 0, WGPU_WHOLE_SIZE))
-                    I.passSetIndexBuffer(ib->buffer, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
-                I.passDrawIndexed(ib->count, instances, 0, 0, 0);
+                // OT3-1020: an index arena is bound once per pass (per format); the draw starts at
+                // its first index and its geometry's first vertex.
+                WGPUBuffer indices = I.indexBufferOf(*ib);
+                if (I.encState.indexBuffer(indices, static_cast<std::uint32_t>(ib->format), 0, WGPU_WHOLE_SIZE))
+                    I.passSetIndexBuffer(indices, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
+                I.passDrawIndexed(ib->count, instances, ib->firstIndex, baseVertex, 0);
             }
             else
-                I.passDraw(p.count, instances, p.first, 0);
+                I.passDraw(p.count, instances, p.first + static_cast<std::uint32_t>(baseVertex), 0);
             ++I.perf.primitives;
             if (query >= 0)
                 I.passEndOcclusionQuery();
@@ -3498,16 +3725,15 @@ namespace OmwWgpu
             I.releaseTexKeepingBindGroups(it->second);
             I.textures.erase(it);
         }
+        // OT3-1020: an arena range is held until the frame's submit, a buffer of its own released.
         if (auto it = I.vertexBuffers.find(id); it != I.vertexBuffers.end())
         {
-            if (it->second.buffer)
-                I.releaseBuffer(it->second.buffer);
+            I.freeVertexStorage(it->second);
             I.vertexBuffers.erase(it);
         }
         if (auto it = I.indexBuffers.find(id); it != I.indexBuffers.end())
         {
-            if (it->second.buffer)
-                I.releaseBuffer(it->second.buffer);
+            I.freeIndexStorage(it->second);
             I.indexBuffers.erase(it);
         }
         I.moduleByShader.erase({ id, false });

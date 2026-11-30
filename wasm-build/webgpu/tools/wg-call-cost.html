@@ -1,0 +1,93 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>wg call cost</title>
+<script>
+// OT3-1020: the renderer-thread (Blink + Dawn wire) cost of the GPURenderPassEncoder calls a draw
+// makes, per call mix (docs/WEBGPU.md "OT3-1020"). 1500 draws a pass like the scene's replay (one JS
+// loop); only the encoding loop is timed, not the GPU. Any WebGPU-capable Chromium, e.g. headless:
+//   chromium --headless=new --enable-unsafe-webgpu --enable-features=Vulkan --enable-logging=stderr \
+//     --user-data-dir=<scratch> file://$PWD/wasm-build/webgpu/tools/wg-call-cost.html 2>&1 | grep wgbench
+// The adapter does not matter for this side (SwiftShader measures the same Blink/wire work).
+const log = (s) => console.log('[wgbench] ' + s);
+(async () => {
+  try {
+    if (!navigator.gpu) { log('no navigator.gpu'); return; }
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) { log('no adapter'); return; }
+    const info = adapter.info || {};
+    log('adapter ' + info.vendor + ' ' + info.architecture + ' ' + info.description + ' fallback=' + info.isFallbackAdapter);
+    const device = await adapter.requestDevice();
+    const N = 1500, G = 1500; // draws per pass, distinct geometries
+    const code = `
+      struct VS { m: mat4x4f, a: vec4f }; struct FS { c: vec4f };
+      @group(0) @binding(0) var<uniform> vs: VS; @group(0) @binding(1) var<uniform> fs: FS;
+      @vertex fn v(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) t: vec2f) -> @builtin(position) vec4f { return vs.m * vec4f(p + n * 0.0 + vec3f(t, 0.0) * 0.0, 1.0) + vs.a * 0.0; }
+      @fragment fn f() -> @location(0) vec4f { return fs.c; }`;
+    const mod = device.createShaderModule({ code });
+    const bgl = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform', hasDynamicOffset: true } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true } } ] });
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+    const pipe = device.createRenderPipeline({ layout,
+      vertex: { module: mod, entryPoint: 'v', buffers: [{ arrayStride: 32, attributes: [
+        { shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' },
+        { shaderLocation: 2, offset: 24, format: 'float32x2' } ] }] },
+      fragment: { module: mod, entryPoint: 'f', targets: [{ format: 'rgba8unorm' }] },
+      primitive: { topology: 'triangle-list' }, depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' } });
+    const ring = device.createBuffer({ size: 4 << 20, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const bg = device.createBindGroup({ layout: bgl, entries: [
+      { binding: 0, resource: { buffer: ring, size: 80 } }, { binding: 1, resource: { buffer: ring, size: 16 } } ] });
+    const vbufs = [], ibufs = [];
+    for (let i = 0; i < G; ++i) {
+      vbufs.push(device.createBuffer({ size: 32 * 64, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }));
+      ibufs.push(device.createBuffer({ size: 2 * 96, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }));
+    }
+    const varena = device.createBuffer({ size: 32 * 64 * G, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    const iarena = device.createBuffer({ size: 2 * 96 * G, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    const color = device.createTexture({ size: [64, 64], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const depth = device.createTexture({ size: [64, 64], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const cv = color.createView(), dv = depth.createView();
+    const offs = new Uint32Array(2 * N);
+    for (let i = 0; i < N; ++i) { offs[2 * i] = (i * 512) % (4 << 20); offs[2 * i + 1] = (i * 512 + 256) % (4 << 20); }
+    const modes = {
+      // what a draw issues today (88b3e8a1 balmora-street: ~3.0 set* a draw + the draw)
+      current: (p, i) => { p.setBindGroup(0, bg, offs, 2 * i, 2); p.setVertexBuffer(0, vbufs[i % G], 0, undefined); p.setIndexBuffer(ibufs[i % G], 'uint16', 0, undefined); p.drawIndexed(96, 1, 0, 0, 0); },
+      // geometry arenas: one vertex/index binding per pass
+      arena: (p, i) => { p.setBindGroup(0, bg, offs, 2 * i, 2); p.drawIndexed(96, 1, (i % G) * 96, (i % G) * 64, 0); },
+      // arenas + group 0 once per pass (firstInstance would pick the blocks)
+      arenaGroupOnce: (p, i) => { p.drawIndexed(96, 1, (i % G) * 96, (i % G) * 64, i); },
+      // vertex+index only (what the arenas remove)
+      vbib: (p, i) => { p.setVertexBuffer(0, vbufs[i % G], 0, undefined); p.setIndexBuffer(ibufs[i % G], 'uint16', 0, undefined); },
+      bindGroupOnly: (p, i) => { p.setBindGroup(0, bg, offs, 2 * i, 2); },
+      drawOnly: (p, i) => { p.drawIndexed(96, 1, 0, 0, 0); },
+    };
+    const results = {};
+    for (const round of [0, 1, 2, 3]) {
+      for (const [name, fn] of Object.entries(modes)) {
+        const times = [];
+        for (let f = 0; f < 40; ++f) {
+          const enc = device.createCommandEncoder();
+          const p = enc.beginRenderPass({ colorAttachments: [{ view: cv, loadOp: 'clear', storeOp: 'store' }],
+            depthStencilAttachment: { view: dv, depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1 } });
+          p.setPipeline(pipe);
+          if (name === 'arena' || name === 'arenaGroupOnce' || name === 'drawOnly') { p.setVertexBuffer(0, varena); p.setIndexBuffer(iarena, 'uint16'); }
+          if (name === 'arenaGroupOnce' || name === 'drawOnly') p.setBindGroup(0, bg, offs, 0, 2);
+          if (name === 'vbib') p.setBindGroup(0, bg, offs, 0, 2);
+          const t0 = performance.now();
+          for (let i = 0; i < N; ++i) fn(p, i);
+          const t1 = performance.now();
+          p.end();
+          device.queue.submit([enc.finish()]);
+          times.push(t1 - t0);
+          if (f % 10 === 9) await device.queue.onSubmittedWorkDone();
+        }
+        const sum = times.reduce((a, b) => a + b, 0) / times.length;
+        if (round >= 1) (results[name] ||= []).push(sum);
+      }
+    }
+    for (const [name, arr] of Object.entries(results))
+      log(`${name}: ` + arr.map((ms) => (ms * 1000 / N).toFixed(3)).join(' / ') + ` us a draw (mean of 40 passes of ${N} draws, 3 rounds)`);
+    log('done');
+  } catch (e) { log('error ' + e); }
+})();
+</script>

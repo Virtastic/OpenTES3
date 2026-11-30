@@ -102,6 +102,8 @@
 #include <osg/View>
 #include <OpenThreads/ScopedLock>
 
+#include <emscripten/emscripten.h> // OT3-1020: emscripten_get_now (the perf line's gatherMs)
+
 #include <apps/openmw/mwrender/pingpongcanvas.hpp>
 #include <apps/openmw/mwrender/postprocessor.hpp>
 #include <apps/openmw/mwrender/ripples.hpp>
@@ -1713,6 +1715,7 @@ namespace
         // five heap allocations per draw as push_back grew them.
         static DrawSource scratch;
         DrawSource& d = scratch;
+        d.gatherStartMs = emscripten_get_now(); // OT3-1020: the perf line's gatherMs (to Scene::draw)
         d.streams.clear();
         d.primitives.clear();
         d.geometryId = nullptr;

@@ -128,7 +128,8 @@ test('OT3-983: a render pass skips set* calls for what it already has bound, and
   assert.match(draw, /if \(I\.encState\.pipeline\(pipe\)\)\s*I\.passSetPipeline/);
   for (const slot of ['PerVertexBuffer', 'PerDrawBuffer', 'ConstantBuffer', 'PerInstanceBuffer'])
     assert.match(draw, new RegExp(`I\\.encState\\.vertexBuffer\\(${slot}, [^)]*\\)\\)\\s*I\\.passSetVertexBuffer\\(${slot},`), slot);
-  assert.match(draw, /if \(I\.encState\.indexBuffer\(ib->buffer, .*WGPU_WHOLE_SIZE\)\)\s*I\.passSetIndexBuffer/);
+  // (OT3-1020: the primitive set's own buffer or its format's index arena, I.indexBufferOf.)
+  assert.match(draw, /WGPUBuffer indices = I\.indexBufferOf\(\*ib\);\s*if \(I\.encState\.indexBuffer\(indices, .*WGPU_WHOLE_SIZE\)\)\s*I\.passSetIndexBuffer/);
   const set = (draw.match(/I\.passSet(Pipeline|VertexBuffer|IndexBuffer)\(/g) ?? []).length;
   const guarded = (draw.match(/I\.encState\.(pipeline|vertexBuffer|indexBuffer)\(/g) ?? []).length;
   assert.equal(guarded, set, 'every pipeline / vertex / index set in Scene::draw is guarded');
@@ -532,7 +533,10 @@ test('OT3-1017: every call on the scene pass goes through its recorder, which re
   assert.match(body(scene, 'bool Scene::draw(const DrawSource& draw)'), /if \(I\.passCmds\.full\(\)\)\s*I\.flushPass\(\);/);
   // Every other bind group or buffer release in the scene goes through those (or is not on a pass's path).
   const releases = scene.split('\n').filter((l) => /wgpu(BindGroup|Buffer)Release\(/.test(l)).map((l) => l.trim());
-  assert.deepEqual(releases, ['wgpuBufferRelease(b);', 'wgpuBindGroupRelease(bg);', 'wgpuBindGroupRelease(it->second);', 'wgpuBufferRelease(b);']);
+  // (OT3-1020: the fifth, a grown-out arena buffer, goes in retireArenas after the frame's submit: no pass is open.)
+  assert.deepEqual(releases, ['wgpuBufferRelease(b);', 'wgpuBindGroupRelease(bg);', 'wgpuBindGroupRelease(it->second);', 'wgpuBufferRelease(b);',
+    'wgpuBufferRelease(b);']);
+  assert.match(body(scene, 'void retireArenas()'), /for \(WGPUBuffer b : a->retired\)\s*wgpuBufferRelease\(b\);/);
   // A failed replay turns batching off for good (direct calls), logged once.
   const flush = body(scene, 'void flushPass()');
   assert.match(flush, /if \(n != static_cast<int>\(calls\)\)\s*\{\s*passBatching = 0;/);
@@ -555,9 +559,108 @@ test('OT3-1017: batching is on unless ?wgbatch=0 or __omwWgpuBatch === false; th
   assert.match(begin, /\[gpu\] pass command batching: %s/);
   const end = body(scene, 'void Scene::endFrame()');
   assert.match(end, /replays: \$0, batched: \$1, batching: \$2/);
-  assert.match(read('wg_perf.hpp'), /"plans=%\.1f keyMemo=%\.1f replays=%\.1f batched=%\.1f"/);
+  // (OT3-1020 appends arena= and the frame split after batched=.)
+  assert.ok(read('wg_perf.hpp').includes('"plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f '), 'replays= and batched= on the perf line');
   // An A/B on one bake: HARNESS_WGBATCH=0 reaches the harness container and every game page's query.
   assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG HARNESS_WGBATCH /);
   assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'),
     /if \(\/\^\[01\]\$\/\.test\(process\.env\.HARNESS_WGBATCH \?\? ''\) && opts\.rawPath === undefined && opts\.url === undefined\) extraParams \+= `&wgbatch=\$\{process\.env\.HARNESS_WGBATCH\}`;/);
+});
+
+test('OT3-1020: static geometry and index lists live in shared arenas bound once per pass; each draw starts at its firstIndex/baseVertex', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  assert.match(scene, /#include "wg_arena\.hpp"/);
+  // One vertex arena and one index arena per format, each at most WebGPU's default maxBufferSize.
+  const arenas: [string, string][] = [['vertexArena', 'omw-vertex-arena'], ['index16Arena', 'omw-index16-arena'], ['index32Arena', 'omw-index32-arena']];
+  for (const [name, label] of arenas)
+    assert.match(scene, new RegExp(`GpuArena ${name}\\{ \\{\\}, nullptr, WGPUBufferUsage_\\w+, "[^"]+", "${label}", \\d+u << 20, 256u << 20, \\{\\} \\};`), name);
+  const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
+  // Before: every cached geometry had its own GPUBuffer bound per draw, every primitive set its own
+  // index buffer, and every draw started at index 0 / vertex 0 of them.
+  assert.doesNotMatch(draw, /I\.passDrawIndexed\(ib->count, instances, 0, 0, 0\);/);
+  assert.doesNotMatch(draw, /vbuf = dbuf = ibuf = cached\.buffer;/);
+  assert.match(draw, /I\.passDrawIndexed\(ib->count, instances, ib->firstIndex, baseVertex, 0\);/);
+  assert.match(draw, /I\.passDraw\(p\.count, instances, p\.first \+ static_cast<std::uint32_t>\(baseVertex\), 0\);/);
+  assert.match(draw, /vbuf = dbuf = ibuf = I\.vertexBufferOf\(cached\);/);
+  // The arena is bound from its start (the encoder cache skips it for the rest of the pass).
+  assert.match(draw, /if \(cached\.range\.valid\(\)\)\s*\{[^}]*voff = 0;\s*baseVertex = omw::wg::arena::baseVertexOf\(cached\.range\.offset, cached\.stride\);\s*doff = cached\.range\.offset \+ cached\.perDrawAt;\s*\+\+I\.perf\.arenaDraws;/);
+  // Placed at a multiple of the stride; dynamic and instanced geometry keep the old paths.
+  assert.match(draw, /omw::wg::arena::vertexArenaEligible\(false, !layout\.perInstance\.empty\(\), layout\.vertexStride,/);
+  assert.match(draw, /I\.arenaAlloc\(I\.vertexArena, arenaSize, layout\.vertexStride\)/);
+  // A geometry in the arena has no buffer of its own: it is not uploaded again every frame.
+  assert.match(draw, /const bool upload = draw\.dynamic \|\| cached\.version != draw\.geometryVersion \|\| !\(cached\.buffer \|\| cached\.range\.valid\(\)\);/);
+  const idx = body(scene, 'const IndexBuf* indicesFor(const PrimitiveSource& p)');
+  assert.match(idx, /arenaAlloc\(indexArena\(b\.format\), padded, 4\)/);
+  assert.match(idx, /b\.firstIndex = omw::wg::arena::firstIndexOf\(b\.range\.offset, b\.format == IndexFormat::Uint32 \? 4 : 2\);/);
+  assert.match(idx, /writeBuffer\(indexArena\(b\.format\)\.buffer, b\.range\.offset, bytes\.data\(\), bytes\.size\(\)\);/);
+  // Rewritten in place only in the same format and when it fits.
+  assert.match(idx, /old->range\.valid\(\) && old->format == b\.format && old->range\.size >= padded/);
+});
+
+test('OT3-1020: a freed arena range waits for the frame\'s submit; growth copies on the GPU and retires the old buffer after the submit', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  // queue.writeBuffer lands before the frame's commands run: a range reused in the same frame would
+  // overwrite what an earlier draw of the frame reads. Frees go to the allocator's quarantine ...
+  const frees: [string, string][] = [['void freeVertexStorage(VertexBuf& v)', 'vertexArena'], ['void freeIndexStorage(IndexBuf& b)', 'indexArena\\(b\\.format\\)']];
+  for (const [fn, arena] of frees) {
+    const f = body(scene, fn);
+    assert.match(f, new RegExp(`if \\((v|b)\\.range\\.valid\\(\\)\\)\\s*${arena}\\.alloc\\.free\\(`), fn);
+    assert.match(f, /else if \((v|b)\.buffer\)\s*releaseBuffer\((v|b)\.buffer\);/, fn);
+  }
+  // ... released only after the submit, with the buffers a growth replaced.
+  const retire = body(scene, 'void retireArenas()');
+  assert.match(retire, /a->alloc\.release\(\);/);
+  const end = body(scene, 'void Scene::endFrame()');
+  assert.ok(end.indexOf('I.retireArenas();') > end.indexOf('wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);'), 'after the frame\'s submit');
+  const forget = body(scene, 'void Scene::forgetObject(const void* id)');
+  assert.match(forget, /I\.freeVertexStorage\(it->second\);\s*I\.vertexBuffers\.erase\(it\);/);
+  assert.match(forget, /I\.freeIndexStorage\(it->second\);\s*I\.indexBuffers\.erase\(it\);/);
+  // Growth: a bigger buffer with the old contents copied by a copy submitted at once (after every
+  // writeBuffer queued so far), the old buffer retired (draws recorded before still name it).
+  const grow = body(scene, 'std::optional<omw::wg::arena::Range> arenaAlloc(GpuArena& a, std::uint64_t size, std::uint64_t align)');
+  assert.match(grow, /omw::wg::arena::grownCapacity\(a\.alloc\.capacity\(\), a\.alloc\.used\(\), size, a\.initial, a\.max\)/);
+  assert.match(grow, /createBuffer\(cap, a\.usage \| WGPUBufferUsage_CopySrc, a\.label\)/);
+  const copy = grow.indexOf('wgpuCommandEncoderCopyBufferToBuffer(enc, a.buffer, 0, grown, 0, a.alloc.capacity());');
+  const submit = grow.indexOf('wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);');
+  const retired = grow.indexOf('a.retired.push_back(a.buffer);');
+  const swap = grow.indexOf('a.buffer = grown;');
+  assert.ok(copy > 0 && submit > copy && retired > submit && swap > retired, 'copy, submit, retire, then the new buffer');
+  assert.ok(grow.indexOf('a.alloc.grow(cap);') > swap);
+  // createBuffer gives CopyDst to every buffer (writeBuffer and the growth copy's target).
+  assert.match(body(scene, 'WGPUBuffer createBuffer(std::uint64_t size, WGPUBufferUsage usage, const char* label)'), /d\.usage = usage \| WGPUBufferUsage_CopyDst;/);
+});
+
+test('OT3-1020: arenas are on unless ?wgarena=0 or __omwWgpuArena === false; the perf line splits the recorded frame (gather, bind, replay)', opts, async () => {
+  const scene = read('wgpu_scene.cpp');
+  const begin = body(scene, 'bool Scene::beginFrame(std::uint64_t frameNumber)');
+  const re = /var m = (\/\[\?&\]wgarena=\(\[01\]\)\(&\|#\|\$\)\/)\.exec/.exec(begin);
+  assert.ok(re, 'the wgarena query parameter');
+  const rx = new Function(`return ${re![1]};`)() as RegExp;
+  const url = (q: string) => { const m = rx.exec(q); return m ? (m[1] === '1' ? 1 : 0) : -1; };
+  assert.equal(url('?renderer=webgpu&wgarena=0'), 0);
+  assert.equal(url('?wgarena=1&wgbatch=0'), 1);
+  assert.equal(url('?wgbatch=0'), -1);
+  assert.equal(url('?wgarena=01'), -1);
+  assert.match(begin, /I\.arenaMode = omw::wg::arena::arenaWanted\(url, flag\) \? 1 : 0;/);
+  assert.match(begin, /\[gpu\] geometry arenas: %s/);
+  // Where the frame goes: the bridge stamps the start of a draw's gathering, Scene::draw times
+  // bindResources, flushPass the replay (the GPURenderPassEncoder calls themselves).
+  const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
+  assert.match(draw, /I\.perf\.gatherMs \+= timer\.start - draw\.gatherStartMs;/);
+  assert.match(draw, /const bool bound = I\.bindResources\(\*prog, \*draw\.inputs, I\.pass, nullptr\);\s*I\.perf\.bindMs \+= emscripten_get_now\(\) - bindStart;/);
+  assert.match(body(scene, 'void flushPass()'), /const double replayStart = emscripten_get_now\(\);[^\n]*\n\s*const int n = pass \? omw_wg_pass_replay_js\([^\n]*\n\s*perf\.replayMs \+= emscripten_get_now\(\) - replayStart;/);
+  const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  assert.match(body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)'), /d\.gatherStartMs = emscripten_get_now\(\);/);
+  assert.match(read('wgpu_scene.hpp'), /double gatherStartMs = 0;/);
+  assert.match(read('wg_perf.hpp'), /"plans=%\.1f keyMemo=%\.1f replays=%\.1f batched=%\.1f arena=%\.1f gatherMs=%\.2f bindMs=%\.2f replayMs=%\.2f"/);
+  assert.match(body(scene, 'void Scene::endFrame()'), /arena: \$0, arenaDraws: \$1, gatherMs: \$2, bindMs: \$3, replayMs: \$4,\s*arenaMiB: \$5/);
+  // s989 names them; an A/B of one bake with HARNESS_WGARENA=0.
+  const { wgpuPerfLine } = await import(join(ROOT, 'wasm-build', 'renderer-ab.mjs'));
+  assert.match(wgpuPerfLine({ arena: 1, arenaDraws: 1400, arenaMiB: 42.25, gatherMs: 9, bindMs: 6.5, replayMs: 1.25 }),
+    /, arena 1400 draws \/ 42\.3 MiB, gather 9 ms, bind 6\.5 ms, replay 1\.25 ms$/);
+  assert.match(wgpuPerfLine({ arena: 0, gatherMs: 9, bindMs: 6.5, replayMs: 1.25 }), /, arena off, gather 9 ms/);
+  assert.doesNotMatch(wgpuPerfLine({ draws: 1 }), /arena/);
+  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG HARNESS_WGBATCH HARNESS_WGARENA /);
+  assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'),
+    /if \(\/\^\[01\]\$\/\.test\(process\.env\.HARNESS_WGARENA \?\? ''\) && opts\.rawPath === undefined && opts\.url === undefined\) extraParams \+= `&wgarena=\$\{process\.env\.HARNESS_WGARENA\}`;/);
 });

@@ -340,8 +340,9 @@ test('OT3-248: instanced draws (groundcover) step their divisor arrays per insta
   assert.match(draw, /d\.stride = vertexBufferStride\(d\.buffer, d\.stride, instanced\);/);
   assert.match(draw, /I\.passSetVertexBuffer\(PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE\);/);
   assert.match(draw, /const std::uint32_t instances = drawInstanceCount\(p\.instances, usesInstance, layout\.instanceCount\);/);
-  assert.match(draw, /I\.passDrawIndexed\(ib->count, instances, 0, 0, 0\);/);
-  assert.match(draw, /I\.passDraw\(p\.count, instances, p\.first, 0\);/);
+  // (OT3-1020: from the geometry's first index/vertex, 0 in buffers of its own; instanced geometry stays out of the arena.)
+  assert.match(draw, /I\.passDrawIndexed\(ib->count, instances, ib->firstIndex, baseVertex, 0\);/);
+  assert.match(draw, /I\.passDraw\(p\.count, instances, p\.first \+ static_cast<std::uint32_t>\(baseVertex\), 0\);/);
   assert.doesNotMatch(draw, /std::max\(1u, p\.instances\)/);
   // What the mirror assumes of the engine, which stays renderer-independent.
   if (existsSync(GROUNDCOVER)) {

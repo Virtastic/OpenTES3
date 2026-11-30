@@ -162,6 +162,10 @@ static void window()
     f.pipelineKeyMemo = 1900;
     f.passReplays = 12; // OT3-1017: one JS call per pass, not ~4.9 a draw
     f.passCommands = 13500;
+    f.arenaDraws = 1400; // OT3-1020: draws whose geometry is in the vertex arena
+    f.gatherMs = 9.0; // and where the recorded frame goes beside drawMs
+    f.bindMs = 6.5;
+    f.replayMs = 1.25;
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -182,8 +186,9 @@ static void window()
                     "geometryUploads=0.00 opaqueDepth=0.50 glSkipped=6000.0 osgFinds=120.0 plans=2700.0 keyMemo=1900.0")
         != std::string::npos);
     CHECK(line.size() == std::strlen(line.c_str())); // fits the buffer: nothing cut
-    CHECK(line.rfind("keyMemo=1900.0 replays=12.0 batched=13500.0")
-        == line.size() - std::strlen("keyMemo=1900.0 replays=12.0 batched=13500.0"));
+    CHECK(line.find("keyMemo=1900.0 replays=12.0 batched=13500.0 ") != std::string::npos);
+    const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25";
+    CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
     w.restart(6000.0);
     CHECK(w.frames() == 0);
     CHECK(!w.due(10999.0));
