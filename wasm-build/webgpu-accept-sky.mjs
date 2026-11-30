@@ -11,6 +11,8 @@
 // passes' manifests (never a stale set from another engine), the log-line census, a cropped
 // band's stats and the contact sheet. Then one section per ticket.
 
+import { pairVerdict } from './webgpu-walk.mjs';
+
 /** A WebGPU bake preloads the WG5 modules at /resources/shaders/wgsl (link-openmw.sh, OMW_WEBGPU=1);
  *  the default bake's openmw.js names no such path. null when the loader text is unknown. */
 export function isWebgpuBake(openmwJs) {
@@ -50,6 +52,40 @@ export function pairPasses(gl, gpu, names = null) {
     if (a && b) pairs.push({ view: name, webgl2: a.file, webgpu: b.file });
   }
   return { pairs, reason: pairs.length ? null : 'no view was shot on both renderers' };
+}
+
+/**
+ * OT3-1013: IS A PAIR THE SAME PICTURE? The dynamic view distance (viewdistctl.lua) follows each
+ * client's own frame time: on webgpu-b7c6786 the WebGPU pass sat at the floor (8192 on high, land
+ * fog 6144-8192) and the WebGL2 one near the ceiling (OT3-1008), so a free pair differs by fog and
+ * lost hills, not by renderer. Both passes pin the tier's ceiling (_webgpuab.mjs pinViewDist,
+ * 'vdpin:max') and every shot records the distance it was taken at (`viewDist`) and the sky the
+ * engine drew (`sky`, the skyWeather mirror; null indoors). `a` and `b` are the webgl2 and webgpu
+ * shot records. Not the same picture, and so a failure of the pass that pairs them: two view
+ * distances, or a shot with no distance on record (a pass run before the pin, or a silent mirror:
+ * nothing says the two are alike); two skies when both shots were settled (an unsettled shot,
+ * s1000's '-turning', is taken mid-transition on purpose). webgpu-walk.mjs pairVerdict, s992's.
+ * Returns { comparable, ok, reasons }.
+ */
+export function acceptPairVerdict(a, b) {
+  const reasons = [];
+  for (const [r, s] of [['webgl2', a], ['webgpu', b]]) {
+    if (!Number.isFinite(s?.viewDist)) reasons.push(`the ${r} shot has no view distance on record (a pass shot unpinned, or no mirror): not known to be the same picture`);
+  }
+  const skyOf = (s) => (s?.settled ? s.sky ?? null : null);
+  const pv = pairVerdict({ viewDist: a?.viewDist, sky: skyOf(a) }, { viewDist: b?.viewDist, sky: skyOf(b) });
+  reasons.push(...pv.reasons);
+  return { comparable: reasons.length === 0, ok: reasons.length === 0, reasons };
+}
+
+/** The sky the engine draws, from the skyWeather mirror's text ({ current, next, transition }), or
+ *  null (indoors, no mirror, unreadable). */
+export function skyOf(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  try {
+    const s = JSON.parse(String(raw));
+    return s && Number.isFinite(s.current) ? s : null;
+  } catch { return null; }
 }
 
 /**
@@ -110,12 +146,15 @@ const ms = (x) => (Number.isFinite(x) ? `${x} ms` : '-');
  * of differing pixels, each side's frame time and the notes each pass wrote for the shot. NOT a
  * verdict on the pictures (s989's provisional thresholds, ssim >= 0.80 and <= 10 % differ, are
  * printed for orientation). rows: [{ view, what, webgl2, webgpu, diff, ssim, diffShare, gl, gpu,
- * notes: [strings], error }].
+ * notes: [strings], viewDist: { webgl2, webgpu }, reasons, error }]. `reasons` (acceptPairVerdict:
+ * two view distances or skies) are printed in bold: those ARE failures of the pass (OT3-1013).
  */
 export function acceptSheet(rows, { title, intro = '', engine = '', when = '' } = {}) {
   const body = rows.map((r) => `<tr><th>${esc(r.view)}<div class="w">${esc(r.what ?? '')}</div>`
     + `<div class="n">${r.error ? esc(r.error) : `ssim ${r.ssim} · ${pct(r.diffShare)} differ${r.ssim >= 0.8 && r.diffShare <= 0.1 ? '' : ' · <b>outside s989\'s provisional thresholds</b>'}`}</div>`
+    + `${r.reasons?.length ? `<div class="n"><b>${r.reasons.map(esc).join('; ')}</b></div>` : ''}`
     + `<div class="n">WebGL2 p50 ${ms(r.gl?.p50)} p95 ${ms(r.gl?.p95)} · WebGPU p50 ${ms(r.gpu?.p50)} p95 ${ms(r.gpu?.p95)}</div>`
+    + `<div class="n">view distance WebGL2 ${esc(r.viewDist?.webgl2 ?? '-')} · WebGPU ${esc(r.viewDist?.webgpu ?? '-')}</div>`
     + (r.notes ?? []).map((n) => `<div class="n">${esc(n)}</div>`).join('') + '</th>'
     + `<td><img src="${esc(r.webgl2)}" alt="webgl2 ${esc(r.view)}"></td><td><img src="${esc(r.webgpu)}" alt="webgpu ${esc(r.view)}"></td>`
     + `<td>${r.diff ? `<img src="${esc(r.diff)}" alt="diff ${esc(r.view)}">` : '-'}</td></tr>`).join('\n');

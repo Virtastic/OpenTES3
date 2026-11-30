@@ -9,7 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 
@@ -537,4 +537,129 @@ test('OT3-251: s1002 wires the plan: s993\'s turn on the ground, the memory line
   // The ids are new and unique (the harness refuses a duplicate id).
   const ids = readdirSync(SC).filter((f) => f.endsWith('.mjs') && !f.startsWith('_')).map((f) => f.split('-')[0]);
   for (const id of ['s1000', 's1001', 's1002']) assert.equal(ids.filter((x) => x === id).length, 1, id);
+});
+
+// ---- OT3-1013: one view distance for both passes ---------------------------------------------
+
+test('OT3-1013: a pair is the same picture only at one view distance, both on record, under one settled sky', opts, async () => {
+  const { acceptPairVerdict, acceptSheet, skyOf } = await lib();
+  const clear = { current: 0, next: null, transition: 0 };
+  const shot = (viewDist: number | null, sky: Any = clear, settled: Any = { s: 3, ok: true }) => ({ viewDist, sky, settled });
+  assert.deepEqual(acceptPairVerdict(shot(16384), shot(16384)), { comparable: true, ok: true, reasons: [] });
+  // webgpu-b7c6786's s989 east bank: WebGL2 at the ceiling, WebGPU at the floor.
+  const two = acceptPairVerdict(shot(16384), shot(8192));
+  assert.equal(two.ok, false);
+  assert.equal(two.comparable, false);
+  assert.match(two.reasons.join('; '), /different view distances \(webgl2 16384, webgpu 8192\): not the same picture/);
+  const none = acceptPairVerdict(shot(16384), shot(null));
+  assert.equal(none.ok, false, 'a shot with no distance on record (an unpinned pass) proves nothing');
+  assert.match(none.reasons.join('; '), /the webgpu shot has no view distance on record/);
+  const rain = { current: 4, next: null, transition: 0 };
+  assert.match(acceptPairVerdict(shot(16384), shot(16384, rain)).reasons.join('; '), /different skies \(webgl2 drew weather 0, webgpu 4\)/);
+  assert.equal(acceptPairVerdict(shot(16384, { current: 0, next: 4, transition: 0.3 }, null), shot(16384, { current: 0, next: 4, transition: 0.6 }, null)).ok, true,
+    "an unsettled shot ('-turning') is mid-transition on purpose: its sky is not compared");
+  assert.equal(acceptPairVerdict(shot(16384, null), shot(16384, rain)).ok, true, 'indoors (no sky) is not compared');
+  assert.deepEqual(skyOf('{"current":0,"next":null,"transition":0}'), clear);
+  assert.equal(skyOf(''), null);
+  assert.equal(skyOf('nonsense'), null);
+  assert.equal(skyOf(undefined), null);
+  // The sheet prints the reasons in bold and each side's distance.
+  const html = acceptSheet([{ view: 'bay', webgl2: 'a.png', webgpu: 'b.png', ssim: 0.9, diffShare: 0.05, viewDist: { webgl2: 16384, webgpu: 8192 }, reasons: two.reasons }], { title: 't' });
+  assert.match(html, /<b>different view distances \(webgl2 16384, webgpu 8192\): not the same picture<\/b>/);
+  assert.match(html, /view distance WebGL2 16384 · WebGPU 8192/);
+});
+
+// A page stand-in for _webgpuab.mjs: the view-distance mirror (viewdist.lua: free at `free`, the
+// 'vdpin:max' hook pins the ceiling), the sky mirror, a frame sampler and a screenshot of noise.
+const fakeClient = (name: string, chosen: string, { ceiling, free }: { ceiling: number; free: number }, png: Uint8Array) => {
+  let vd = free;
+  let why = `down 40.0ms c${ceiling} d4 u0 l41.0ms`;
+  const cmds: string[] = [];
+  return {
+    name, cmds, renderer: { tag: chosen, chosen },
+    async cmd(c: string) { cmds.push(c); if (c === 'vdpin:max') { vd = ceiling; why = `pinned 40.0ms c${ceiling} d4 u0`; } },
+    async eval(expr: string) {
+      if (expr.includes('viewDistanceWhy')) return why;
+      if (expr.includes('viewDistance')) return String(vd);
+      if (expr.includes('skyWeather')) return '{"current":0,"next":null,"transition":0}';
+      return '';
+    },
+    async evalAsync() { return JSON.stringify({ d: Array(40).fill(16.7), presented: 41, state: 2, engineMs: 5 }); },
+    async screenshot(p: string) { writeFileSync(p, png); },
+    logMatches() { return []; },
+  };
+};
+
+test('OT3-1013: _webgpuab.mjs pins each client at the ceiling, records each shot\'s distance, and the second pass fails a pair at two distances', opts, async () => {
+  const ab: Any = await import(join(SC, '_webgpuab.mjs'));
+  const { encodePng }: Any = await import(join(WB, 'image-diff.mjs'));
+  let seed = 7;
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed >>> 24; };
+  const png = encodePng(img(64, 48, () => [rnd(), rnd(), rnd()]));
+  const dir = `test-ot3-1013-${process.pid}`;
+  const out = join(WB, 'harness-out', dir);
+  const smoke = process.env.SMOKE_GL;
+  const logs: string[] = [];
+  const ctx = { log: (s: string) => logs.push(String(s)), sleep: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 5))) };
+  const runPass = async (smokeGl: string | undefined, chosen: string, vd: { ceiling: number; free: number }) => {
+    if (smokeGl === undefined) delete process.env.SMOKE_GL; else process.env.SMOKE_GL = smokeGl;
+    const pass = ab.openPass(ctx, { dir, title: 't', ticket: 'OT3-1013', sampleS: 0.01 });
+    pass.manifest.engine = 'e-test'; // play/openmw.wasm is not in a checkout: one stamp for both passes
+    const c = fakeClient(`c-${chosen}`, chosen, vd, png);
+    pass.client(c);
+    await pass.shot(c, 'bay', { settle: false });
+    pass.finish(['bay']);
+    return { pass, c };
+  };
+  try {
+    // WebGL2 near the ceiling on its own, WebGPU at the floor (webgpu-b7c6786): both pinned at 16384.
+    const gl = await runPass(undefined, 'webgl2', { ceiling: 16384, free: 14336 });
+    assert.equal(gl.pass.renderer, 'webgl2');
+    assert.ok(gl.c.cmds.includes('vdpin:max'), 'the client is pinned before its first shot');
+    assert.equal(gl.pass.manifest.views[0].viewDist, 16384, 'the shot records the distance it was taken at');
+    assert.deepEqual(gl.pass.manifest.clients['c-webgl2'].viewDist, { free: 14336, freeWhy: '14336 (down 40.0ms c16384 d4 u0 l41.0ms)', ceiling: 16384, pinned: 16384 });
+    assert.ok(logs.some((l) => /c-webgl2: view distance free 14336 \(down .*\); pinned at 16384/.test(l)), 'what the controller chose free is logged');
+    const gpu = await runPass('webgpu-gpu', 'webgpu', { ceiling: 16384, free: 8192 });
+    assert.equal(gpu.pass.renderer, 'webgpu');
+    assert.deepEqual(gpu.pass.failures, [], 'one distance: the same picture');
+    const sheet = JSON.parse(readFileSync(join(out, 'index.json'), 'utf8'));
+    assert.deepEqual(sheet.rows[0].viewDist, { webgl2: 16384, webgpu: 16384 });
+    assert.deepEqual(sheet.rows[0].reasons, []);
+    assert.equal(sheet.clients.webgpu['c-webgpu'].viewDist.free, 8192);
+
+    // A WebGPU pass whose ceiling is another (another tier): the pair is two distances.
+    const low = await runPass('webgpu-gpu', 'webgpu', { ceiling: 8192, free: 8192 });
+    assert.deepEqual(low.pass.failures, ['pair bay: different view distances (webgl2 16384, webgpu 8192): not the same picture']);
+    const saved = JSON.parse(readFileSync(join(out, 'webgpu.json'), 'utf8'));
+    assert.deepEqual(saved.failures, low.pass.failures, 'the pass manifest on disk carries the pair failure');
+    assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /<b>different view distances/);
+
+    // A WebGL2 pass on record from before the pin (no viewDist): not known to be the same picture.
+    const old = JSON.parse(readFileSync(join(out, 'webgl2.json'), 'utf8'));
+    for (const v of old.views) delete v.viewDist;
+    writeFileSync(join(out, 'webgl2.json'), JSON.stringify(old));
+    const after = await runPass('webgpu-gpu', 'webgpu', { ceiling: 16384, free: 8192 });
+    assert.match(after.pass.failures.join('; '), /pair bay: the webgl2 shot has no view distance on record/);
+  } finally {
+    if (smoke === undefined) delete process.env.SMOKE_GL; else process.env.SMOKE_GL = smoke;
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('OT3-1013: s1000, s1001 and s1002 pin the view distance after their sky wait and keep waiting for the drawn sky', opts, async () => {
+  const s1000 = scenario('s1000').text;
+  assert.match(s1000, /const sky = await awaitSky\(ctx, a, want, \{ timeoutS: ARRIVE_S \}\)[\s\S]*await pass\.pinViewDist\(a\);\n\s*\/\/ From here the weather holds/,
+    'the first state pins after its sky wait');
+  assert.match(s1000, /if \(st\.transition\) \{\n\s*await pass\.pinViewDist\(a\);/, 'pinned before an unsettled transition shot');
+  assert.match(s1000, /awaitSky\(ctx, n, SKY_WEATHER\.clear[\s\S]*setupCamera\(ctx, n\)[\s\S]*await pass\.pinViewDist\(n\);/, 'the chargen client too');
+  const s1001 = scenario('s1001').text;
+  assert.match(s1001, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)[\s\S]*setupCamera\(ctx, a\)[\s\S]*await pass\.pinViewDist\(a\);/);
+  const s1002 = scenario('s1002').text;
+  assert.match(s1002, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)/, 's1002 waits for the drawn Clear, not a fixed minute');
+  assert.match(s1002, /await clearSky\(`hour \$\{v\.hour\}`\);\n\s*await pass\.pinViewDist\(a\);/);
+  assert.doesNotMatch(s1002, /if \(!weatherWaited\) \{ ctx\.log\(`  \$\{WEATHER_S\} s for the sky to settle on Clear`\)/);
+  const ab = read(join(SC, '_webgpuab.mjs'));
+  assert.match(ab, /pinViewDistance\(ctx, c, \{ to: 'max' \}\)/);
+  assert.match(ab, /if \(!pins\.has\(c\.name\)\) await pass\.pinViewDist\(c\);/, 'a shot never goes unpinned');
+  assert.match(ab, /const pv = acceptPairVerdict\(a, b\);/);
 });

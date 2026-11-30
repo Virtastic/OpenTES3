@@ -36,8 +36,13 @@
 //   after the scene settled (_fixedpose.mjs settleScene), a PNG
 //   wasm-build/harness-out/webgpu-sky/<renderer>-<state>-<view>.png and S1000_SAMPLE_S (5 s) of
 //   displayed frames (p50/p95).
+//   THE VIEW DISTANCE (OT3-1013, OT3-1008's pin): the dynamic controller follows each client's
+//   frame time (WebGPU went to the floor on webgpu-b7c6786, WebGL2 stayed near the ceiling), so
+//   each client is pinned at the tier's ceiling ('vdpin:max', _webgpuab.mjs pinViewDist) once its
+//   first sky has been waited for (before a transition's unsettled shot when the first state has
+//   one), after logging the distance it chose free; every shot records its distance and its sky.
 //
-// FAILS, on both passes: a state's hour not reached, its weather not filed, a pose not reached,
+// FAILS, on both passes: a view distance that does not pin; a state's hour not reached, its weather not filed, a pose not reached,
 //   a shot that is not a rendered scene, the chargen sky band not drawn; THE INFERRED WEATHER KEYS
 //   (OT3-249, permutations.mjs 'weather particle*', from shadervisitor.cpp): in rain and in ash
 //   the engine must record at least one weather particle permutation (globalThis.__omwShaderKeys:
@@ -53,7 +58,8 @@
 //   its draw is skipped) or a "[gpu] vertex ring full: chained buffer" (a buffer created while the
 //   particles were steady: they must stream through the one reused ring).
 // The contact sheet (harness-out/webgpu-sky/index.html, written by the pass that ends second when
-// both are on record for one engine) is for a person: sun, moons, clouds, lightning, the
+// both are on record for one engine) is for a person; that pass FAILS a pair shot at two view
+// distances, or under two skies once settled (_webgpuab.mjs acceptPairVerdict: not the same picture): sun, moons, clouds, lightning, the
 // transitions, rain and ash, matched by eye. Its ssim numbers are not a verdict.
 //
 // Run it (after an OMW_WEBGPU=1 TEST_HOOKS=1 engine bake tagged morrowind:webgpu-<tag>, and the
@@ -158,6 +164,7 @@ export default async function run(ctx) {
           for (const r of SKY_REGIONS) if (!filed.includes(r)) failures.push(`${st.name}: ${st.weather} not filed in ${r} (ChangeWeather on Fargoth)`);
           weatherNow = st.weather;
           if (st.transition) {
+            await pass.pinViewDist(a); // before the unsettled transition shot, with time to page in
             await reachPose(ctx, a, pose(st.transition), { snap: false });
             const wait = t0 + TRANSITION_S * 1000 - Date.now();
             if (wait > 0) await ctx.sleep(wait);
@@ -171,6 +178,8 @@ export default async function run(ctx) {
           const left = t0 + WEATHER_S * 1000 - Date.now();
           if (left > 0) await ctx.sleep(left);
         }
+        // OT3-1013: once the first sky was waited for, both renderers at the tier's ceiling (once).
+        await pass.pinViewDist(a);
         // From here the weather holds: the WebGPU particle check covers only this window.
         const gmark = pass.gpuMark(a);
         for (const v of st.views) {
@@ -258,6 +267,7 @@ async function chargenLeg(ctx, pass, chromeArgs) {
     if (sky.mirror && !sky.arrived) failures.push(`chargen: the sky never became clear in ${ARRIVE_S} s: ${sky.reason}`);
     if (!sky.arrived) await ctx.sleep(Math.round(WEATHER_S / 2) * 1000);
     ctx.log(`  chargen: camera ${await setupCamera(ctx, n).catch((e) => `not set (${errMsg(e)})`)}`);
+    await pass.pinViewDist(n);
     const at = await poseNow(n);
     assert.ok(at, 'chargen: the new character has a pose');
     const dist = Math.hypot(at.x - CHARGEN.deck.x, at.y - CHARGEN.deck.y);

@@ -26,9 +26,13 @@
 // turning to (the server said "bitter coast region|0|4|0.96"; the ChangeWeather was queued behind
 // it), its WebGPU bay in the sun. The ripples and the two cabin views are judged as dim views
 // (WATER_VIEWS dim: one water surface, a dark interior over dark water; isScene's 5-bit rule).
+// OT3-1013: after the sky wait and the camera setup the client logs the view distance the dynamic
+// controller chose free and is pinned at the tier's ceiling ('vdpin:max', _webgpuab.mjs
+// pinViewDist): free, each renderer fogged the bay at the distance its own frame time earned.
+// Every shot records its view distance and its sky.
 //
-// FAILS, on both passes: the hour, the weather (filed, and drawn by the engine), a pose not
-//   reached, a shot that is not a rendered scene, the cabin not reached.
+// FAILS, on both passes: the hour, the weather (filed, and drawn by the engine), a view distance
+//   that does not pin, a pose not reached, a shot that is not a rendered scene, the cabin not reached.
 // FAILS, on the WebGPU pass only: THE CLIP PLANE (clipVerdict): no "[gpu] water clip plane:" line
 //   (the reflection/refraction cameras never drew), or one that does not follow the device's
 //   features ("[gpu] features: have=..."): with clip-distances a "clip-distances" line must appear,
@@ -40,7 +44,8 @@
 //   decision failing rendererVerdict at the end.
 // The contact sheet (harness-out/webgpu-water/index.html, written by the pass that ends second
 // when both are on record for one engine) is the by-eye match the ticket asks for: reflections,
-// refraction, the ripples. Its ssim numbers are not a verdict.
+// refraction, the ripples. Its ssim numbers are not a verdict; that pass FAILS a pair shot at two
+// view distances, or under two skies once settled (_webgpuab.mjs acceptPairVerdict: not the same picture).
 //
 // Run it (after an OMW_WEBGPU=1 TEST_HOOKS=1 engine bake tagged morrowind:webgpu-<tag>, with
 // wgsl/out regenerated so the bake carries the .clip vertex variants, and the tier2 peer):
@@ -104,6 +109,7 @@ export default async function run(ctx) {
       const left = t0 + WEATHER_S * 1000 - Date.now();
       if (left > 0) await ctx.sleep(left);
       ctx.log(`  camera ${await setupCamera(ctx, a)}`);
+      await pass.pinViewDist(a); // OT3-1013: the tier's ceiling on both renderers
 
       let spot = null;
       let inside = { ...WATER_INTERIOR.at };

@@ -23,9 +23,15 @@
 //   Each a PNG wasm-build/harness-out/webgpu-shadows/<renderer>-<view>.png with S1002_SAMPLE_S
 //   (5 s) of displayed frames; per shot the speckle in the ground mask (mean |Laplacian|, acne's
 //   fine pattern; texture detail too, so reported beside the picture, never judged).
+// THE SKY AND THE VIEW DISTANCE (OT3-1013): after each hour is set, the Clear sky is WAITED FOR
+// (_webgpuab.mjs awaitSky on the skyWeather mirror, up to S1002_ARRIVE_S, default SKY_ARRIVE_S
+// 180 s; forced again when a rest re-rolled the region; S1002_WEATHER_S only on an engine without
+// the mirror), then the client logs the view distance the controller chose free and is pinned at
+// the tier's ceiling ('vdpin:max', pinViewDist). Every shot records its distance and its sky.
 //
-// FAILS, on both passes: the hour, the weather, a pose not reached, a shot that is not a rendered
-//   scene, fewer than half the turn steps read back still.
+// FAILS, on both passes: the hour, the weather (filed, and drawn by the engine), a view distance
+//   that does not pin, a pose not reached, a shot that is not a rendered scene, fewer than half
+//   the turn steps read back still.
 // FAILS, the pass that ends second (both summaries on record for one engine): THE SHIMMER
 //   (shimmerVerdict): WebGPU's turn-step p50/p95, the same-yaw maximum or the return to the pose
 //   more than S1002_SHIMMER_TOL (0.01 of the ground mask) above WebGL2's (the stabilisation must
@@ -39,7 +45,8 @@
 //   "[gpu] ... not recorded" or "[gpu] device lost" line, rendererVerdict at the end. The GPU
 //   process memory (DRM fdinfo) is recorded on both passes, not judged.
 // The contact sheet (harness-out/webgpu-shadows/index.html) is the side-by-side for shimmer and
-// acne the ticket asks for, judged by eye; its ssim numbers are not a verdict.
+// acne the ticket asks for, judged by eye; its ssim numbers are not a verdict; that pass FAILS a
+// pair shot at two view distances or under two skies (_webgpuab.mjs acceptPairVerdict: not the same picture).
 //
 // Run it (after an OMW_WEBGPU=1 TEST_HOOKS=1 engine bake tagged morrowind:webgpu-<tag>, and the
 // tier2 peer), on an otherwise idle box (the turn's strip frames are timed):
@@ -52,16 +59,17 @@
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { forceWeather, pinHour, poseNow, reachPose, setupCamera } from './_fixedpose.mjs';
-import { envNum, openPass, otherPass, webgpuBakeHere } from './_webgpuab.mjs';
+import { awaitSky, envNum, openPass, otherPass, webgpuBakeHere } from './_webgpuab.mjs';
 import { POSE_TOL, SERVER_RULES, angleDiff, faceCommand, pickSettings } from '../look-ab.mjs';
 import { compareImages, decodePng } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { GROUND_MASK, fovOf, foldDeg, maskedShare, rotationWarp, turnSchedule, viewSummary } from '../shadow-swim.mjs';
-import { SHADOW_SPOTS, SHADOW_VIEWS, SHIMMER_TOL, SHIMMER_TURN, SKY_REGIONS, SKY_WEATHER, shadowMemoryVerdict, shadowShots, shimmerVerdict,
+import { SHADOW_SPOTS, SHADOW_VIEWS, SHIMMER_TOL, SHIMMER_TURN, SKY_ARRIVE_S, SKY_REGIONS, SKY_WEATHER, shadowMemoryVerdict, shadowShots, shimmerVerdict,
   speckle } from '../webgpu-accept-sky.mjs';
 
 const TIER = /^(low|mid|high)$/.test(process.env.S1002_TIER ?? '') ? process.env.S1002_TIER : 'high';
 const WEATHER_S = envNum('S1002_WEATHER_S', 60);
+const ARRIVE_S = envNum('S1002_ARRIVE_S', SKY_ARRIVE_S);
 const SAMPLE_S = envNum('S1002_SAMPLE_S', 5);
 const TOL = envNum('S1002_SHIMMER_TOL', SHIMMER_TOL);
 const TURN = turnSchedule(SHIMMER_TURN);
@@ -153,13 +161,34 @@ export default async function run(ctx) {
       ctx.log(`  camera ${await setupCamera(ctx, a)}`);
 
       let hourNow = null, spot = null, weatherWaited = false;
+      // OT3-1013: the sky this engine DRAWS must be Clear before the shots (a ChangeWeather during a
+      // transition is queued behind it, and a rest can re-roll the region: force it again).
+      const clearSky = async (label) => {
+        const now = await awaitSky(ctx, a, SKY_WEATHER.clear, { timeoutS: 0 });
+        if (now.mirror && !now.arrived && weatherWaited) {
+          ctx.log(`  ${label}: ${now.reason} (a rest re-rolled the region?): Clear forced again`);
+          const again = await forceWeather(ctx, a, SKY_REGIONS, SKY_WEATHER.clear);
+          for (const r of SKY_REGIONS) if (!again.includes(r)) failures.push(`${label}: Clear not filed in ${r} again (ChangeWeather on Fargoth)`);
+        }
+        const sky = await awaitSky(ctx, a, SKY_WEATHER.clear, { timeoutS: ARRIVE_S });
+        manifest.checks[`sky-${label}`] = sky;
+        if (sky.mirror) {
+          ctx.log(`  ${label}: sky ${sky.arrived ? `Clear (${sky.waitedS} s)` : `NOT Clear after ${sky.waitedS} s: ${sky.reason}`}`);
+          if (!sky.arrived) failures.push(`${label}: the sky never became clear in ${ARRIVE_S} s: ${sky.reason}`);
+        } else if (!weatherWaited) {
+          ctx.log(`  ${sky.reason}: ${WEATHER_S} s for the sky to settle on Clear (unconfirmed)`);
+          await ctx.sleep(WEATHER_S * 1000);
+        }
+        weatherWaited = true;
+      };
       for (const v of SHADOW_VIEWS) {
         if (v.hour !== hourNow) {
           const h = await pinHour(ctx, a, v.hour);
           ctx.log(`  hour ${h.h0} -> ${h.hour} (want ${v.hour})${h.problem ? ` WRONG: ${h.problem}` : ''}`);
           if (h.problem) failures.push(`${v.name}: ${h.problem}`);
           hourNow = v.hour;
-          if (!weatherWaited) { ctx.log(`  ${WEATHER_S} s for the sky to settle on Clear`); await ctx.sleep(WEATHER_S * 1000); weatherWaited = true; }
+          await clearSky(`hour ${v.hour}`);
+          await pass.pinViewDist(a); // OT3-1013: the tier's ceiling on both renderers (once)
         }
         const want = { ...SHADOW_SPOTS[v.spot], yaw: v.yaw, pitch: v.pitch };
         try {

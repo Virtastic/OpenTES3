@@ -9,6 +9,11 @@
 // and the renderer decision (gpu-modes.mjs rendererVerdict). Each pass writes <renderer>.json;
 // the pass that ends second, when both are on record for the same engine, diffs every pair
 // (image-diff.mjs) into index.html, a contact sheet judged by eye (webgpu-accept-sky.mjs acceptSheet).
+// OT3-1013: every client is pinned at the tier's ceiling view distance before its shots
+// (pinViewDist, 'vdpin:max'; what the controller chose free is logged and kept), every shot
+// records its view distance and the sky the engine drew, and a pair taken at two distances (or
+// under two skies) is "not the same picture": a failure of the pass that pairs them
+// (webgpu-accept-sky.mjs acceptPairVerdict), never a renderer difference on the sheet.
 // The pure half is wasm-build/webgpu-accept-sky.mjs (server/test/webgpu-accept-sky.test.ts).
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -18,8 +23,8 @@ import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../i
 import { frameSummary } from '../renderer-ab.mjs';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
 import { GPU_COUNTERS_RE, dropVerdict, gpuFaults, isScene } from '../webgpu-walk.mjs';
-import { SKY_ARRIVE_S, acceptSheet, isWebgpuBake, pairPasses, sampleExpr, skyArrived } from '../webgpu-accept-sky.mjs';
-import { poseNow, settleScene } from './_fixedpose.mjs';
+import { SKY_ARRIVE_S, acceptPairVerdict, acceptSheet, isWebgpuBake, pairPasses, sampleExpr, skyArrived, skyOf } from '../webgpu-accept-sky.mjs';
+import { pinViewDistance, poseNow, settleScene, viewDistNow } from './_fixedpose.mjs';
 
 export const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
@@ -34,6 +39,9 @@ export function webgpuBakeHere() {
   try { return isWebgpuBake(readFileSync(join(ROOT, 'play', 'openmw.js'), 'utf8')); } catch { return null; }
 }
 
+const NONE = '__no_sky_mirror__';
+const SKY_EXPR = `(function(){var v=window.omw&&window.omw.state&&window.omw.state.skyWeather;return v===undefined||v===null?${JSON.stringify(NONE)}:String(v);})()`;
+
 /**
  * OT3-249: waits until the sky the engine draws is weather index `want` with no transition left
  * (webgpu-accept-sky.mjs skyArrived on window.omw.state.skyWeather), polling every 2 s for up to
@@ -42,9 +50,8 @@ export function webgpuBakeHere() {
  */
 export async function awaitSky(ctx, c, want, { timeoutS = SKY_ARRIVE_S } = {}) {
   const t0 = Date.now();
-  const NONE = '__no_sky_mirror__';
   const read = async () => {
-    const raw = await c.eval(`(function(){var v=window.omw&&window.omw.state&&window.omw.state.skyWeather;return v===undefined||v===null?${JSON.stringify(NONE)}:String(v);})()`).catch(() => NONE);
+    const raw = await c.eval(SKY_EXPR).catch(() => NONE);
     return skyArrived(raw === NONE ? undefined : String(raw), want);
   };
   let v = await read();
@@ -60,8 +67,8 @@ export async function awaitSky(ctx, c, want, { timeoutS = SKY_ARRIVE_S } = {}) {
 export const envNum = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' && Number.isFinite(Number(process.env[k])) ? Number(process.env[k]) : d);
 
 /**
- * Opens this renderer's pass: { mode, renderer, out, manifest, failures, client, shot, note,
- * gpuMark, gpuSince, endClient, finish }. Clears this pass's own old files (and the sheet built
+ * Opens this renderer's pass: { mode, renderer, out, manifest, failures, client, pinViewDist, shot,
+ * note, gpuMark, gpuSince, endClient, finish }. Clears this pass's own old files (and the sheet built
  * from them), so what is on disk afterwards is this run's.
  */
 export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, maxDrop = 0.1, settle = { minS: 4, quietS: 3, capS: 60 } }) {
@@ -77,6 +84,7 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
   const manifest = { renderer, ticket, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(),
     clients: {}, views: shots, checks: {}, failures };
   const faultMarks = new Map();
+  const pins = new Map();
   const gpuLines = (c) => c.logMatches(/\[gpu\]/);
 
   const pass = {
@@ -89,6 +97,22 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
       if (mode) assert.equal(r.chosen, 'webgpu', `${c.name} is not on WebGPU on the webgpu pass (${r.tag})`);
       else assert.notEqual(r.chosen, 'webgpu', `${c.name} is on WebGPU on the webgl2 pass`);
       faultMarks.set(c.name, 0);
+    },
+    /**
+     * OT3-1013 (OT3-1008's pin, s989's way): logs the view distance the controller chose on its
+     * own so far (manifest.clients[name].viewDist.free) and holds the tier's ceiling ('vdpin:max').
+     * Once per client: call it after the camera setup and the sky wait, before the first shot (a
+     * shot pins a client that was not). A pin that does not land fails the pass.
+     */
+    async pinViewDist(c) {
+      if (pins.has(c.name)) return pins.get(c.name);
+      const pin = await pinViewDistance(ctx, c, { to: 'max' });
+      const rec = { free: pin.free.vd, freeWhy: pin.free.raw, ceiling: pin.free.ceiling ?? pin.pinned?.ceiling ?? null, pinned: pin.ok ? pin.pinned.vd : null };
+      pins.set(c.name, rec);
+      manifest.clients[c.name] = { ...(manifest.clients[c.name] ?? {}), viewDist: rec };
+      if (!pin.ok) failures.push(`${c.name}: ${pin.problem}`);
+      ctx.log(`${c.name}: view distance free ${pin.free.raw}; ${pin.ok ? `pinned at ${pin.pinned.vd}` : `NOT PINNED: ${pin.problem}`}`);
+      return rec;
     },
     /** How many [gpu] lines this client has logged so far (a mark for gpuSince). */
     gpuMark: (c) => gpuLines(c).length,
@@ -108,11 +132,16 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
      * black, white or one-colour frame still fails it. Returns { shot, img } (img: the decoded PNG).
      */
     async shot(c, name, { night = false, dim = false, what = '', settle: doSettle = true, sample = sampleS } = {}) {
+      if (!pins.has(c.name)) await pass.pinViewDist(c);
       let settled = null;
       if (doSettle) {
         const st = await settleScene(ctx, c, settle);
         settled = { s: Math.round(st.verdict.atMs / 100) / 10, ok: st.verdict.settled, reason: st.verdict.reason ?? null };
       }
+      // The distance and the sky this shot is taken at (acceptPairVerdict pairs on them).
+      const vd = await viewDistNow(c);
+      const skyRaw = await c.eval(SKY_EXPR).catch(() => NONE);
+      const sky = skyRaw === NONE ? null : skyOf(skyRaw);
       const file = `${renderer}-${name}.png`;
       const png = join(out, file);
       await c.screenshot(png);
@@ -121,7 +150,8 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
       const s = JSON.parse(await c.evalAsync(sampleExpr(sample * 1000)));
       const frame = frameSummary(s.d);
       const shot = { name, what, who: c.name, file, cell: String(await c.eval('window.omw.state.cell||""').catch(() => '')), pose: await poseNow(c),
-        scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null, settled, notes: [] };
+        scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null, settled,
+        viewDist: vd.vd, viewDistWhy: vd.why, sky, notes: [] };
       const dimRule = night || dim;
       shot.judged = dimRule ? 'dim' : 'day';
       if (!isScene(stats, { night: dimRule })) failures.push(`${name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour at 4 bits, `
@@ -140,7 +170,8 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
       }
       shots.push(shot);
       ctx.log(`VIEW ${name} [${renderer}] by ${c.name} in ${shot.cell}: frame p50 ${frame.p50} p95 ${frame.p95} ms (${frame.frames} frames), `
-        + `${stats.colours} colours lum ${stats.meanLum}${settled ? `, settled ${settled.s} s${settled.ok ? '' : ` NOT (${settled.reason})`}` : ''} -> ${png}${extra}`);
+        + `${stats.colours} colours lum ${stats.meanLum}${settled ? `, settled ${settled.s} s${settled.ok ? '' : ` NOT (${settled.reason})`}` : ''}, `
+        + `view distance ${vd.raw}, sky ${sky ? JSON.stringify(sky) : 'none'} -> ${png}${extra}`);
       return { shot, img };
     },
     /** The WebGPU pass, before a client closes: its whole console and the renderer decision once more. */
@@ -157,25 +188,37 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
       if (bad) failures.push(`${c.name} at the end: ${bad}`);
       ctx.log(`${c.name}: at the end renderer ${d?.chosen ?? '?'} adapter ${d?.adapter ?? '?'}${bad ? ` -- ${bad}` : ''}`);
     },
-    /** Writes <renderer>.json and, with both passes on record for one engine, the diffs and the sheet. */
+    /**
+     * Writes <renderer>.json and, with both passes on record for one engine, the diffs and the
+     * sheet. A pair that is not the same picture (acceptPairVerdict) fails this pass (OT3-1013).
+     */
     finish(names = null, whatOf = () => '') {
-      writeFileSync(join(out, `${renderer}.json`), JSON.stringify(manifest, null, 2) + '\n');
-      try { writeSheet(ctx, out, { title, intro, names, whatOf }); } catch (e) { ctx.log(`contact sheet not written: ${errMsg(e)}`); }
+      const save = () => writeFileSync(join(out, `${renderer}.json`), JSON.stringify(manifest, null, 2) + '\n');
+      save();
+      let problems = [];
+      try { problems = writeSheet(ctx, out, { title, intro, names, whatOf }); } catch (e) { ctx.log(`contact sheet not written: ${errMsg(e)}`); }
+      if (problems.length) { failures.push(...problems); save(); }
     },
   };
   return pass;
 }
 
+/** The diffs and the sheet; returns the pairs that are not the same picture, as failures. */
 function writeSheet(ctx, out, { title, intro, names, whatOf }) {
   const read = (r) => { try { return JSON.parse(readFileSync(join(out, `${r}.json`), 'utf8')); } catch { return null; } };
   const [gl, gpu] = [read('webgl2'), read('webgpu')];
   const { pairs, reason } = pairPasses(gl, gpu, names);
-  if (!pairs.length) { ctx.log(`contact sheet: not yet (${reason})`); return; }
+  if (!pairs.length) { ctx.log(`contact sheet: not yet (${reason})`); return []; }
+  const problems = [];
   const shotOf = (m, v) => (m.views ?? []).find((x) => x.name === v) ?? {};
   const rows = pairs.map((p) => {
     const a = shotOf(gl, p.view), b = shotOf(gpu, p.view);
     const row = { view: p.view, what: whatOf(p.view) || a.what || '', webgl2: p.webgl2, webgpu: p.webgpu, gl: a.frame, gpu: b.frame,
-      notes: [...(a.notes ?? []).map((n) => `webgl2: ${n}`), ...(b.notes ?? []).map((n) => `webgpu: ${n}`)] };
+      notes: [...(a.notes ?? []).map((n) => `webgl2: ${n}`), ...(b.notes ?? []).map((n) => `webgpu: ${n}`)],
+      viewDist: { webgl2: a.viewDist ?? null, webgpu: b.viewDist ?? null } };
+    const pv = acceptPairVerdict(a, b);
+    row.reasons = pv.reasons;
+    for (const r of pv.reasons) problems.push(`pair ${p.view}: ${r}`);
     try {
       if (!existsSync(join(out, p.webgl2)) || !existsSync(join(out, p.webgpu))) throw new Error('a screenshot is missing on disk');
       const ia = decodePng(readFileSync(join(out, p.webgl2))), ib = decodePng(readFileSync(join(out, p.webgpu)));
@@ -186,12 +229,15 @@ function writeSheet(ctx, out, { title, intro, names, whatOf }) {
     } catch (e) {
       row.error = errMsg(e);
     }
-    ctx.log(`pair ${p.view}: ${row.error ?? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ`}; frame p50 webgl2 ${row.gl?.p50} / webgpu ${row.gpu?.p50} ms`);
+    ctx.log(`pair ${p.view}: ${row.error ?? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ`}; frame p50 webgl2 ${row.gl?.p50} / webgpu ${row.gpu?.p50} ms; `
+      + `view distance ${row.viewDist.webgl2 ?? '?'}/${row.viewDist.webgpu ?? '?'}${pv.reasons.length ? `; ${pv.reasons.join('; ')}` : ''}`);
     return row;
   });
-  writeFileSync(join(out, 'index.json'), JSON.stringify({ engine: gl.engine, webgl2: gl.at, webgpu: gpu.at, checks: { webgl2: gl.checks, webgpu: gpu.checks }, rows }, null, 2) + '\n');
+  writeFileSync(join(out, 'index.json'), JSON.stringify({ engine: gl.engine, webgl2: gl.at, webgpu: gpu.at, checks: { webgl2: gl.checks, webgpu: gpu.checks },
+    clients: { webgl2: gl.clients, webgpu: gpu.clients }, rows }, null, 2) + '\n');
   writeFileSync(join(out, 'index.html'), acceptSheet(rows, { title, intro, engine: gl.engine, when: `webgl2 ${gl.at}, webgpu ${gpu.at}` }));
-  ctx.log(`contact sheet: ${join(out, 'index.html')} (${rows.length} shots; judge by eye)`);
+  ctx.log(`contact sheet: ${join(out, 'index.html')} (${rows.length} shots; judge by eye)${problems.length ? `; ${problems.length} pair(s) not the same picture` : ''}`);
+  return problems;
 }
 
 /** The other pass's manifest, when it is on record for this engine (null otherwise). */
