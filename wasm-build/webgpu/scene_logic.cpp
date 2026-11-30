@@ -522,6 +522,15 @@ namespace OmwWgpu
         return declared == TextureSample::Float || declared == TextureSample::UnfilterableFloat;
     }
 
+    bool glReadsIncompleteDepth(TextureSample declared, TexFormat f, std::uint32_t shadowCompare, const SamplerDesc& s)
+    {
+        if (declared == TextureSample::Depth || !isDepth(f) || shadowCompare != 0)
+            return false;
+        // samplerFor: NEAREST -> min Nearest, no mips; NEAREST_MIPMAP_NEAREST -> min and mip Nearest.
+        const bool nearestMin = s.min == FilterMode::Nearest && (!s.mipmapped || s.mip == FilterMode::Nearest);
+        return !(s.mag == FilterMode::Nearest && nearestMin);
+    }
+
     const char* sampleTypeName(TextureSample s)
     {
         switch (s)

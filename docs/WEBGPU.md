@@ -821,6 +821,30 @@ Proof on an `OMW_WEBGPU=1` bake: s992 (no `[gpu] error type=` line, no `texture 
 declared` line for the simple water, the minimap drawn on every exterior view, the hills of
 balmora-port lit; `rtt pass 'SkyCamera'` with the fog colour) and s989.
 
+**Water at the shore: GL-incomplete depth textures (OT3-1012, 2026-11-30, unbaked).** s989's Seyda
+Neen grazing view on b7c67860: WebGPU drew a dotted bright fringe on the waterline, greyer shallow
+water (band mean RGB 58.0/61.9/64.4 against WebGL2's 53.1/61.7/68.8) and a shadow seam through it;
+open water matched. Cause: the water's refraction depth (`refractionDepthMap`, water.cpp unit 3) is
+RTTNode's `GL_DEPTH24_STENCIL8` attachment with LINEAR filters and no compare mode
+(sceneutil/rtt.cpp). GLES 3.0 section 3.8.13 makes such a depth texture INCOMPLETE, so WebGL2 reads
+(0,0,0,1) at every texel, the far plane under the web's reverse-Z: water.frag's realWaterDepth is
+huge everywhere, the shallow water takes the full depth tint, the shore never fades into the
+refraction (wobbly shores) and the bump offset is never suppressed. WebGPU bound the real depth
+through a nearest sampler (DEPTH_AS_FLOAT), so it drew the shore WebGL2 never shows, including the
+texels the refraction clip plane removed right at the waterline (the web clip plane has no
+`clipFudge`, unlike ClipCullNode's), which hold the RTT clear colour: the bright dots. WebGPU now
+binds what WebGL2 reads: `glReadsIncompleteDepth` (scene_logic, host-tested) picks a non-comparison
+binding of a depth texture with no compare mode whose filter is not NEAREST (mag) / NEAREST or
+NEAREST_MIPMAP_NEAREST (min), and `bindResources` binds `glIncompleteTexture` ((0,0,0,1) RGBA8)
+there, logging `[gpu] depth texture '<name>' under sampler '<sampler>' is incomplete on WebGL2 ...`
+once. The same holds for precipitation occlusion's `orthoDepthMap` (LINEAR DEPTH_COMPONENT24). The
+post depth targets are NEAREST since OT3-962 and keep the real depth. Making the web RTT depth
+NEAREST (both renderers would then draw the shore, and the web refraction clip plane would need the
+clip fudge to lose the fringe) changes the WebGL2 picture and is a separate decision. Proof on an
+`OMW_WEBGPU=1` bake (no WGSL change): s989 seyda-neen grazing and coast with no fringe and the
+shallow band within a few levels of WebGL2's, the s1001 shore/dock pairs, and the log line naming
+the refraction depth under `refractionDepthMap`.
+
 **Ring overflow (OT3-967, fixed 2026-11-28, unbaked):** the 17eabffd s988 capture logged
 `[gpu] frame 28: draws=421 skipped=836` then `[gpu] uniform ring grown to 4194304 bytes`: the
 1 MiB uniform ring refused every block past its end on the first world frame (the ring grew only

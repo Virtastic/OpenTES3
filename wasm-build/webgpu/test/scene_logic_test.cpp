@@ -1551,6 +1551,46 @@ int main()
         CHECK(std::string(sampleTypeName(TextureSample::Sint)) == "sint");
     });
 
+    run("OT3-1012: a depth texture WebGL2 reads as incomplete (filter not NEAREST, no compare mode) binds as (0,0,0,1)", [] {
+        const SamplerDesc lin = samplerFor(Gl::LINEAR, Gl::LINEAR, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, 1.f);
+        const SamplerDesc near = samplerFor(Gl::NEAREST, Gl::NEAREST, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, 1.f);
+        // water.cpp's refraction depth: RTTNode's GL_DEPTH24_STENCIL8 attachment, LINEAR/LINEAR,
+        // no compare mode, read by water.frag's refractionDepthMap (unfilterable). On WebGL2 it
+        // reads 0, the far plane under reverse-Z (s989 seyda-neen grazing: no shore on WebGL2,
+        // a shore and a fringe of clipped texels on WebGPU before this).
+        const TexFormat refractionDepth = renderTargetFormat(Gl::DEPTH24_STENCIL8);
+        CHECK(isDepth(refractionDepth));
+        CHECK(glReadsIncompleteDepth(TextureSample::UnfilterableFloat, refractionDepth, 0, lin));
+        // Precipitation occlusion's orthoDepthMap: DEPTH_COMPONENT24, LINEAR -- the same on WebGL2.
+        CHECK(glReadsIncompleteDepth(TextureSample::UnfilterableFloat, renderTargetFormat(Gl::DEPTH_COMPONENT24), 0, lin));
+        // The post depth targets (OT3-962: NEAREST on the web) are complete: the real depth.
+        for (TexFormat d : { TexFormat::Depth24Plus, TexFormat::Depth24PlusStencil8, TexFormat::Depth32Float,
+                 TexFormat::Depth32FloatStencil8 })
+        {
+            CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, d, 0, near));
+            CHECK(glReadsIncompleteDepth(TextureSample::UnfilterableFloat, d, 0, lin));
+        }
+        // GLES 3.0 3.8.13: min NEAREST or NEAREST_MIPMAP_NEAREST, and mag NEAREST.
+        const TexFormat d32 = TexFormat::Depth32Float;
+        auto with = [](std::uint32_t mn, std::uint32_t mg) {
+            return samplerFor(mn, mg, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, Gl::CLAMP_TO_EDGE, 1.f);
+        };
+        CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, d32, 0, with(Gl::NEAREST_MIPMAP_NEAREST, Gl::NEAREST)));
+        CHECK(glReadsIncompleteDepth(TextureSample::UnfilterableFloat, d32, 0, with(Gl::NEAREST_MIPMAP_LINEAR, Gl::NEAREST)));
+        CHECK(glReadsIncompleteDepth(TextureSample::UnfilterableFloat, d32, 0, with(Gl::LINEAR_MIPMAP_NEAREST, Gl::NEAREST)));
+        CHECK(glReadsIncompleteDepth(TextureSample::UnfilterableFloat, d32, 0, with(Gl::NEAREST, Gl::LINEAR)));
+        CHECK(glReadsIncompleteDepth(TextureSample::UnfilterableFloat, d32, 0, with(Gl::LINEAR, Gl::NEAREST)));
+        // A compare-mode texture (shadow cascades LEQUAL, the fake maps ALWAYS) is complete with LINEAR.
+        CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, d32, Gl::LEQUAL, lin));
+        CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, d32, Gl::ALWAYS, lin));
+        // A comparison binding is the shadow path's, never judged here.
+        CHECK(!glReadsIncompleteDepth(TextureSample::Depth, d32, 0, lin));
+        // Colour targets filter on GL: never incomplete by this rule (the refraction colour, the sky).
+        for (TexFormat c : { TexFormat::RGBA8Unorm, TexFormat::RGBA16Float, TexFormat::R32Float })
+            CHECK(!glReadsIncompleteDepth(TextureSample::Float, c, 0, lin));
+        CHECK(!glReadsIncompleteDepth(TextureSample::UnfilterableFloat, TexFormat::Undefined, 0, lin));
+    });
+
     run("OT3-982: a top-level pre-render stage clears with the stage it was culled in, taken at cull", [] {
         const std::uint32_t all = 0x4000 | 0x100 | 0x400;
         StageClear view; // the scene camera's stage: the fog colour, everything

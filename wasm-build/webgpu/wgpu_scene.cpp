@@ -555,6 +555,7 @@ namespace OmwWgpu
 
         WGPUBuffer constantAttrib = nullptr; // vec4(0, 0, 0, 1)
         std::map<std::pair<TextureDim, TextureSample>, Tex> defaults;
+        std::map<TextureDim, Tex> glIncompleteTextures; // OT3-1012: what WebGL2 reads from an incomplete texture
 
         // frame state
         bool frameOpen = false;
@@ -1442,6 +1443,22 @@ namespace OmwWgpu
             return defaults[key] = t;
         }
 
+        // OT3-1012: (0,0,0,1), what GL (and WebGL2) samples from an incomplete texture, for a depth
+        // texture WebGL2 reads as one (glReadsIncompleteDepth). RGBA8 binds under float and
+        // unfilterable-float layouts alike.
+        const Tex& glIncompleteTexture(TextureDim dim)
+        {
+            if (auto it = glIncompleteTextures.find(dim); it != glIncompleteTextures.end())
+                return it->second;
+            Tex t = createTexture(dim, TexFormat::RGBA8Unorm, 1, 1, 1, 1,
+                WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, "omw-gl-incomplete");
+            const std::uint8_t black[4] = { 0, 0, 0, 255 };
+            const std::uint32_t layers = dim == TextureDim::Cube ? 6 : 1;
+            for (std::uint32_t l = 0; l < layers; ++l)
+                writeLevel(t.texture, TexFormat::RGBA8Unorm, 0, l, 1, 1, black, 4);
+            return glIncompleteTextures[dim] = t;
+        }
+
         // ---- shadows (WG9, OT3-251) ----------------------------------------------------------
         // A view's cascades live in one depth32float 2D array (wg_shadows.cpp ShadowMap), a layer
         // each; CascadeArrays (wg_shadows.hpp, host-tested) says which array and layer. The cascade
@@ -2186,6 +2203,16 @@ namespace OmwWgpu
                                 + (mod ? mod->path : std::string("?")) + ": default bound [" + missKindName(kind) + "]");
                         noteMiss(true, kind, id);
                         tex = &defaultTexture(t.dim, t.sample);
+                    }
+                    else if (src && glReadsIncompleteDepth(t.sample, tex->format, src->shadowCompare, src->sampler))
+                    {
+                        // OT3-1012: WebGL2 reads this depth texture (LINEAR, no compare mode) as
+                        // incomplete, (0,0,0,1): the water's refractionDepthMap is the far plane
+                        // there, so WebGPU binds the same. Named once; GL parity, not a miss.
+                        logOnce("glincomplete:" + t.name + ":" + src->name,
+                            "[gpu] depth texture '" + src->name + "' under sampler '" + t.name
+                                + "' is incomplete on WebGL2 (filter not NEAREST, no compare mode): bound as (0,0,0,1)");
+                        tex = &glIncompleteTexture(t.dim);
                     }
                     WGPUBindGroupEntry e = {};
                     e.binding = t.binding;

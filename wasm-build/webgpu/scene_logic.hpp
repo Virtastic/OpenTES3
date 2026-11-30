@@ -618,6 +618,19 @@ namespace OmwWgpu
     // the frame's command buffer ("None of the supported sample types (UnfilterableFloat|Depth) of
     // [Texture "omw-rtt"] match the expected sample types (Float)", s992 on 79e64d78).
     bool sampleTypeAccepts(TextureSample declared, TexFormat f);
+    // OT3-1012: whether WebGL2 reads this texture as INCOMPLETE, i.e. (0,0,0,1) at every texel.
+    // GLES 3.0 section 3.8.13: a depth or depth-stencil texture whose TEXTURE_COMPARE_MODE is NONE
+    // (shadowCompare 0) is incomplete unless its magnification filter is NEAREST and its
+    // minification filter NEAREST or NEAREST_MIPMAP_NEAREST. RTTNode gives its depth attachments
+    // LINEAR (sceneutil/rtt.cpp), so on WebGL2 water.frag's refractionDepthMap reads 0, the far
+    // plane under the web's reverse-Z: the water never finds a shore (full depth tint, no shore
+    // fade, no bump suppression). WebGPU binds the real depth through a nearest sampler, and drew
+    // the shore WebGL2 never shows (s989 seyda-neen grazing on b7c67860). For GL parity the scene
+    // binds what WebGL2 reads instead (glIncompleteTexture). Only a texture GL samples as a colour
+    // (`declared` not Depth: a comparison sampler binds a compare-mode texture), and only a format
+    // that exists (Undefined is not judged). Precipitation occlusion's orthoDepthMap (LINEAR
+    // DEPTH_COMPONENT24) is the same on WebGL2; the post depth targets are NEAREST (OT3-962).
+    bool glReadsIncompleteDepth(TextureSample declared, TexFormat f, std::uint32_t shadowCompare, const SamplerDesc& s);
     // The WGSL/reflect word for a sample type (float, unfilterable, depth, uint, sint).
     const char* sampleTypeName(TextureSample s);
     struct ReflectedTexture
