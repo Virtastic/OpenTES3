@@ -8,17 +8,24 @@
 //   One retail client at the Seyda Neen start, booted with ?shaderlog=1, the world clock frozen
 //   ([time] scale = 0, look-ab.mjs SERVER_RULES: a rest is kept whole), first person with the
 //   vanity orbit off (_fixedpose.mjs setupCamera). Per state, in order (the clock only moves on):
-//     dawn     hour 6, Clear          east-up, street
-//     noon     hour 12, Clear         south-up, street
-//     night    hour 23, Clear         south-up, street (both moons; a darker frame is allowed)
+//     dawn     hour 6, Clear          east-up, street (dim)
+//     noon     hour 12, Clear         east-up, street
+//     night    hour 23, Clear         east-up, street (both moons; a darker frame is allowed)
 //     rain     hour 12, Rain          street-turning (S1000_TRANSITION_S after the weather is
-//                                     forced: the transition), then street, south-up
+//                                     forced: the transition), then street, east-up (dim)
 //     thunder  hour 12, Thunderstorm  street; then S1000_FLASH_SHOTS quick half-size frames of
-//                                     south-up, their mean luminance logged (lightning, reported)
-//     ash      hour 12, Ash storm     street-turning, street, south-up
+//                                     east-up, their mean luminance logged (lightning, reported)
+//     ash      hour 12, Ash storm     street-turning, street, east-up (dim)
 //   The weather is the character's own sky, forced the way a quest does (ChangeWeather on
-//   Fargoth through mwscript:, in the Bitter Coast and the Ascadian Isles), and given
-//   S1000_WEATHER_S (75 s) to finish its transition before the settled shots.
+//   Fargoth through mwscript:, in the Bitter Coast and the Ascadian Isles), then WAITED FOR
+//   (OT3-249): the page mirror skyWeather (world.lua) must say the engine draws it with no
+//   transition left (_webgpuab.mjs awaitSky, up to S1000_ARRIVE_S, default SKY_ARRIVE_S 180 s:
+//   a ChangeWeather during a transition is queued behind it), at least S1000_WEATHER_S (75 s) after
+//   the change, so the particles have filled in. Every state checks the sky first and forces it
+//   again when a rest re-rolled the region (WeatherManager::updateWeatherTime expires every
+//   region's weather each 20 game hours; a rest fast-forwards the roll). A sky that never comes
+//   fails the state (the shots are still taken, as evidence). Dawn and the storms are judged as
+//   dim views (_webgpuab.mjs shot dim: isScene's 5-bit rule), as the night is.
 //   Then CHARGEN: a new character on the prison ship goes out by the hatch (door:enter, s905) onto
 //   the deck in -2,-9, the sky forced Clear: chargen-deck (south over the bay into the sky); then
 //   ui:ChargenRace opens the race window and chargen-race is shot with it open. The sky band above
@@ -65,15 +72,16 @@ import { join } from 'node:path';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { cellOf } from './_dayone.mjs';
 import { forceWeather, pinHour, poseNow, reachPose, setupCamera, snapToSpot } from './_fixedpose.mjs';
-import { envNum, openPass, webgpuBakeHere } from './_webgpuab.mjs';
+import { awaitSky, envNum, openPass, webgpuBakeHere } from './_webgpuab.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
 import { decodePng } from '../image-diff.mjs';
-import { CHARGEN, SKY_REGIONS, SKY_SPOT, SKY_VIEWS, SKY_WEATHER, bandStats, cropImage, flashSeries, particleVerdict, skyPlan,
+import { CHARGEN, SKY_ARRIVE_S, SKY_REGIONS, SKY_SPOT, SKY_VIEWS, SKY_WEATHER, bandStats, cropImage, flashSeries, particleVerdict, skyPlan,
   skyShot, skyShots, weatherKeyCheck } from '../webgpu-accept-sky.mjs';
 import { keyAtHead, permutationKey, permutations, readCapturedKeys } from '../webgpu/permutations.mjs';
 
 const list = (k) => (process.env[k] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const WEATHER_S = envNum('S1000_WEATHER_S', 75);
+const ARRIVE_S = envNum('S1000_ARRIVE_S', SKY_ARRIVE_S);
 const TRANSITION_S = envNum('S1000_TRANSITION_S', 8);
 const SAMPLE_S = envNum('S1000_SAMPLE_S', 5);
 const FLASH_SHOTS = envNum('S1000_FLASH_SHOTS', 10);
@@ -140,19 +148,27 @@ export default async function run(ctx) {
         ctx.log(`STATE ${st.name}: hour ${hour.h0} -> ${hour.hour} (want ${st.hour})${hour.problem ? ` WRONG: ${hour.problem}` : ''}`);
         if (hour.problem) failures.push(`${st.name}: ${hour.problem}`);
         const pose = (v) => ({ ...SKY_SPOT, yaw: SKY_VIEWS[v].yaw, pitch: SKY_VIEWS[v].pitch });
-        if (st.weather !== weatherNow) {
+        const want = SKY_WEATHER[st.weather];
+        // A rest can re-roll the region's sky: force it again whenever the engine does not draw it.
+        const before = await awaitSky(ctx, a, want, { timeoutS: 0 });
+        if (st.weather !== weatherNow || (before.mirror && !before.arrived)) {
+          if (st.weather === weatherNow) ctx.log(`  ${st.name}: ${before.reason} (a rest re-rolled the region?): forced again`);
           const t0 = Date.now();
-          const filed = await forceWeather(ctx, a, SKY_REGIONS, SKY_WEATHER[st.weather]);
+          const filed = await forceWeather(ctx, a, SKY_REGIONS, want);
           for (const r of SKY_REGIONS) if (!filed.includes(r)) failures.push(`${st.name}: ${st.weather} not filed in ${r} (ChangeWeather on Fargoth)`);
           weatherNow = st.weather;
           if (st.transition) {
             await reachPose(ctx, a, pose(st.transition), { snap: false });
             const wait = t0 + TRANSITION_S * 1000 - Date.now();
             if (wait > 0) await ctx.sleep(wait);
-            await pass.shot(a, skyShot(st.name, `${st.transition}-turning`), { night: st.night, settle: false });
+            await pass.shot(a, skyShot(st.name, `${st.transition}-turning`), { night: st.night, dim: st.dim, settle: false });
           }
+          const sky = await awaitSky(ctx, a, want, { timeoutS: ARRIVE_S });
+          manifest.checks[`${st.name}-sky`] = { ...sky, afterS: Math.round((Date.now() - t0) / 1000) };
+          ctx.log(`  ${st.weather} filed in ${filed.join(', ') || 'nothing'}; sky ${sky.arrived ? `arrived (${JSON.stringify(sky.sky)})` : `NOT arrived: ${sky.reason}`} ${Math.round((Date.now() - t0) / 1000)} s after the change`);
+          if (sky.mirror && !sky.arrived) failures.push(`${st.name}: the sky never became ${st.weather} in ${ARRIVE_S} s: ${sky.reason}`);
+          if (!sky.mirror) failures.push(`${st.name}: ${sky.reason}; ${st.weather} is unconfirmed`);
           const left = t0 + WEATHER_S * 1000 - Date.now();
-          ctx.log(`  ${st.weather} filed in ${filed.join(', ') || 'nothing'}; ${Math.max(0, Math.round(left / 1000))} s more for the transition`);
           if (left > 0) await ctx.sleep(left);
         }
         // From here the weather holds: the WebGPU particle check covers only this window.
@@ -164,7 +180,7 @@ export default async function run(ctx) {
             failures.push(`${skyShot(st.name, v)}: pose: ${errMsg(e)}`);
             continue;
           }
-          await pass.shot(a, skyShot(st.name, v), { night: st.night });
+          await pass.shot(a, skyShot(st.name, v), { night: st.night, dim: st.dim });
         }
         if (st.flashes) {
           await reachPose(ctx, a, pose(st.flashes), { snap: false }).catch((e) => ctx.log(`  flashes: pose ${errMsg(e)}`));
@@ -225,7 +241,8 @@ async function chargenLeg(ctx, pass, chromeArgs) {
   try {
     await n.dismissTour(15_000).catch(() => {});
     pass.client(n);
-    await n.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(CHARGEN.ship)}`, 300_000, 'the new character is on the prison ship');
+    // The cell mirror is lower-case for an interior (shared.cellKeyOf): CHARGEN.shipKey.
+    await n.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(CHARGEN.shipKey)}`, 300_000, 'the new character is on the prison ship');
     for (let i = 0; i < 4 && !OUTDOORS.test(await cellOf(n)); i++) {
       await n.eval("window.omw.state.doorEnter = ''; 'cleared'");
       await n.cmd('door:enter');
@@ -236,7 +253,10 @@ async function chargenLeg(ctx, pass, chromeArgs) {
     assert.equal(cell, CHARGEN.deckCell, `chargen: the hatch led to "${cell}", not the deck in ${CHARGEN.deckCell}`);
     const filed = await forceWeather(ctx, n, SKY_REGIONS, SKY_WEATHER.clear);
     if (!filed.includes(SKY_REGIONS[0])) failures.push(`chargen: Clear not filed in ${SKY_REGIONS[0]}`);
-    await ctx.sleep(Math.round(WEATHER_S / 2) * 1000);
+    const sky = await awaitSky(ctx, n, SKY_WEATHER.clear, { timeoutS: ARRIVE_S });
+    ctx.log(`  chargen: sky ${sky.arrived ? 'Clear' : `NOT Clear: ${sky.reason}`} after ${sky.waitedS} s`);
+    if (sky.mirror && !sky.arrived) failures.push(`chargen: the sky never became clear in ${ARRIVE_S} s: ${sky.reason}`);
+    if (!sky.arrived) await ctx.sleep(Math.round(WEATHER_S / 2) * 1000);
     ctx.log(`  chargen: camera ${await setupCamera(ctx, n).catch((e) => `not set (${errMsg(e)})`)}`);
     const at = await poseNow(n);
     assert.ok(at, 'chargen: the new character has a pose');

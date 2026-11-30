@@ -921,6 +921,24 @@ local function mirror()
     mp.set('weatherHolder', holder and string.format('%.0f', holder) or 'none')
     mp.set('isWeatherHolder', tostring(isHolderOf(ownRegion)))
     mp.set('weatherApplied', weatherApplied and json.encode(weatherApplied) or '')
+    -- OT3-249: the sky this engine DRAWS (core.weather, the cell overloads tickWeather uses), not
+    -- what was asked: a ChangeWeather during a transition is queued behind it (WeatherManager::
+    -- addWeatherTransition), so a scenario waits for {current = the index, next = none} before it
+    -- shoots a weather. Indices on the wire's order; '' indoors (no sky).
+    local sky = ''
+    -- Before init (no deps) there is no player: '' and the rest of the mirror goes on.
+    local okp, cell = pcall(function() local p = playerObj(); return p and p.cell end)
+    if okp and cell then
+        local okc, cur = pcall(function() return core.weather.getCurrent(cell) end)
+        if okc and cur then
+            local index = buildWeatherIndex()
+            local okn, nxt = pcall(function() return core.weather.getNext(cell) end)
+            local okt, tr = pcall(function() return core.weather.getTransition(cell) end)
+            sky = json.encode({ current = index[cur.recordId], next = (okn and nxt) and index[nxt.recordId] or nil,
+                transition = (okt and type(tr) == 'number') and math.floor(tr * 100 + 0.5) / 100 or nil })
+        end
+    end
+    mp.set('skyWeather', sky)
     mp.set('modRegionApplied', tostring(modRegionApplied))
     local po = {}
     for k in pairs(personalChances) do po[#po + 1] = 'm:' .. k end

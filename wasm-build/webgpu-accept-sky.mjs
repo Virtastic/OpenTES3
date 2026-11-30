@@ -144,12 +144,14 @@ export const SKY_SPOT = { x: -12288, y: -69632, z: 120 };
 
 /**
  * The sky views (degrees, the engine's convention: yaw 0 = north (+y), 90 = east; pitch > 0 looks
- * down). The up views keep the horizon and some land in the frame (pitch -15 with a 60 degree
- * vertical fov), so a dark sky still reads as a rendered scene.
+ * down). The up view keeps the horizon and some land in the frame (pitch -15 with a 60 degree
+ * vertical fov), so a dark sky still reads as a rendered scene. OT3-249: there is no south-up any
+ * more: from the spawn, south is the porch beside it (webgpu-b7c6786: a post, a stone wall and the
+ * porch roof's underside filled the frame, the sky only in its corners); east is the open sky over
+ * the street (the same run's dawn-east-up: half the frame sky, clouds, the tree line).
  */
 export const SKY_VIEWS = {
-  'east-up': { yaw: 90, pitch: -15, what: 'east over the street into the sky: the sun rising, clouds' },
-  'south-up': { yaw: 180, pitch: -15, what: 'south over the bay into the sky: the sun at noon, both moons at night, clouds' },
+  'east-up': { yaw: 90, pitch: -15, what: 'east over the street into the sky: the sun rising, clouds, the moons at night' },
   street: { yaw: 78.7, pitch: 3.7, what: 'east down the street (s990): the horizon, fog colour, rain/ash particles against the buildings' },
 };
 
@@ -160,22 +162,55 @@ export const SKY_VIEWS = {
  * the vertex ring there); capture: the ?shaderlog=1 keys are read after the state (the inferred
  * weather keys, OT3-249); transition: a shot of that view TRANSITION_S after the weather was
  * forced (mid-transition, by eye only); flashes: a series of quick shots for lightning (reported).
+ * dim (OT3-249): the shots are judged as dim views (webgpu-walk.mjs isScene's night rule: one
+ * colour at 5 bits, not 4): dawn and the storms are dark and grey on both renderers by design
+ * (webgpu-b7c6786: dawn 190-193 colours at 4 bits with 47-58% in one bucket, the storms 190-197,
+ * every one of them 13-30% at 5 bits), and a frame the engine never drew stays above 90% there.
  */
 export const SKY_STATES = [
-  { name: 'dawn', hour: 6, weather: 'clear', views: ['east-up', 'street'] },
-  { name: 'noon', hour: 12, weather: 'clear', views: ['south-up', 'street'] },
-  { name: 'night', hour: 23, weather: 'clear', views: ['south-up', 'street'], night: true },
-  { name: 'rain', hour: 12, weather: 'rain', views: ['street', 'south-up'], particles: true, capture: true, transition: 'street' },
-  { name: 'thunder', hour: 12, weather: 'thunder', views: ['street'], particles: true, flashes: 'south-up' },
-  { name: 'ash', hour: 12, weather: 'ash', views: ['street', 'south-up'], particles: true, capture: true, transition: 'street' },
+  { name: 'dawn', hour: 6, weather: 'clear', views: ['east-up', 'street'], dim: true },
+  { name: 'noon', hour: 12, weather: 'clear', views: ['east-up', 'street'] },
+  { name: 'night', hour: 23, weather: 'clear', views: ['east-up', 'street'], night: true },
+  { name: 'rain', hour: 12, weather: 'rain', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true },
+  { name: 'thunder', hour: 12, weather: 'thunder', views: ['street'], particles: true, flashes: 'east-up', dim: true },
+  { name: 'ash', hour: 12, weather: 'ash', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true },
 ];
+
+/**
+ * OT3-249: has the sky this engine draws reached weather index `want`? `raw` is the page mirror
+ * window.omw.state.skyWeather (world.lua mirror: JSON { current, next, transition } in wire
+ * indices; '' indoors). A ChangeWeather while a transition runs is QUEUED behind it
+ * (WeatherManager::addWeatherTransition), and webgpu-b7c6786's s1001 shot its "Clear" bay in the
+ * rain the region was turning to, so a fixed wait proves nothing. Returns { mirror: false } on an
+ * engine without the mirror (undefined/null), else { mirror: true, arrived, sky, reason }.
+ */
+export function skyArrived(raw, want) {
+  if (raw === undefined || raw === null) return { mirror: false, arrived: false, sky: null, reason: 'no skyWeather mirror (an engine baked before OT3-249: rebake)' };
+  let sky = null;
+  try { sky = raw === '' ? null : JSON.parse(String(raw)); } catch { sky = null; }
+  if (!sky || !Number.isFinite(sky.current)) return { mirror: true, arrived: false, sky, reason: raw === '' ? 'no sky here (indoors)' : `an unreadable sky mirror: ${String(raw).slice(0, 80)}` };
+  const name = (i) => Object.keys(SKY_WEATHER).find((k) => SKY_WEATHER[k] === i) ?? String(i);
+  const turning = Number.isFinite(sky.next) && sky.next !== sky.current;
+  const arrived = sky.current === want && !turning;
+  const reason = arrived ? null
+    : `the engine draws ${name(sky.current)}${turning ? `, turning to ${name(sky.next)} (transition ${sky.transition ?? '?'})` : ''}, not ${name(want)}`;
+  return { mirror: true, arrived, sky, reason };
+}
+
+/** How long a forced weather may take to arrive (s): a transition already running (Rain, Clear:
+ *  Transition_Delta .015, 67 s) and the queued one after it, with a margin. */
+export const SKY_ARRIVE_S = 180;
 
 /** The chargen leg: a new character off the prison ship (the hatch, chargen_shipdoor's DODT
  *  -8482,-73627,320 on the deck in -2,-9, Morrowind.esm), the sky over the bay, then with the
  *  race window open (ui:ChargenRace). Multiplayer never pauses the world for a menu (player.lua
  *  disableMenuPause), so this is chargen's sky behind its window, not a paused simulation. */
 export const CHARGEN = {
-  ship: 'Imperial Prison Ship', deck: { x: -8482, y: -73627, z: 320 }, deckCell: '-2,-9',
+  ship: 'Imperial Prison Ship',
+  // OT3-249: the page's cell mirror is shared.cellKeyOf: an interior's name LOWER-CASED
+  // ("imperial prison ship"). webgpu-b7c6786's chargen leg waited 300 s for "Imperial Prison Ship"
+  // on a client that had been on the ship since its join.
+  shipKey: 'imperial prison ship', deck: { x: -8482, y: -73627, z: 320 }, deckCell: '-2,-9',
   view: { yaw: 180, pitch: -12, what: 'chargen: off the prison ship, south over the bay into the sky' },
   raceMode: 'ChargenRace',
   // The race window is centred (640x433 GUI px at 1280x720): the sky above it is what is judged.

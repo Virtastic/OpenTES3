@@ -1087,6 +1087,20 @@ on an objects `[gpu] wgsl miss` or a `[gpu] vertex ring full: chained buffer` wh
 precipitation holds (the particles stream through the one reused ring), plus s992's fault, drop
 and renderer checks. `harness-out/webgpu-sky/index.html` is the sheet for the by-eye match.
 
+**First run (webgpu-b7c6786, Arc, both renderers, 2026-11-30): failed the same way on both.**
+None of it was the WebGPU renderer; the fixes are in OT3-249 and OT3-1009:
+- *Not a rendered scene* (dawn-east-up, dawn-street, rain-south-up, ash-south-up): real, dim
+  frames (190-197 colours at 4 bits, 13-30% one colour at 5 bits). Dawn and the storms are now
+  judged by isScene's dim rule (the night's). A void still fails it (above 90% one colour).
+  south-up looked into the porch beside the spawn, so the up view is now east-up, over the street.
+- *No weather particle permutation in ash*: the ash storm never came. The cfgs had no
+  `Weather_Ashstorm_*`/`Weather_Blight_*` fallbacks, so the transition delta was 0 and the
+  transition never ended (OT3-1009, a live-game bug). The scenario now waits for the drawn sky:
+  world.lua mirrors `skyWeather`, and `_webgpuab.mjs` has `awaitSky`.
+- *Chargen timeout*: the cell mirror lower-cases interiors ("imperial prison ship"). The leg
+  waited for "Imperial Prison Ship" and never matched it. It now waits for the lower-case name.
+  s905 has the same comparison.
+
 ### WG8 (OT3-250) water
 
 1. Reflection/refraction RTT cameras (`water.cpp:270-287, :365-378`) on WebGPU render targets.

@@ -18,7 +18,7 @@ import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../i
 import { frameSummary } from '../renderer-ab.mjs';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
 import { GPU_COUNTERS_RE, dropVerdict, gpuFaults, isScene } from '../webgpu-walk.mjs';
-import { acceptSheet, isWebgpuBake, pairPasses, sampleExpr } from '../webgpu-accept-sky.mjs';
+import { SKY_ARRIVE_S, acceptSheet, isWebgpuBake, pairPasses, sampleExpr, skyArrived } from '../webgpu-accept-sky.mjs';
 import { poseNow, settleScene } from './_fixedpose.mjs';
 
 export const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -32,6 +32,28 @@ export function engineStamp() {
 /** Is play/ a WebGPU bake (its loader preloads the WG5 modules)? null when openmw.js is absent. */
 export function webgpuBakeHere() {
   try { return isWebgpuBake(readFileSync(join(ROOT, 'play', 'openmw.js'), 'utf8')); } catch { return null; }
+}
+
+/**
+ * OT3-249: waits until the sky the engine draws is weather index `want` with no transition left
+ * (webgpu-accept-sky.mjs skyArrived on window.omw.state.skyWeather), polling every 2 s for up to
+ * `timeoutS`. Returns skyArrived's verdict plus { waitedS }; { mirror: false } at once on an
+ * engine without the mirror (the caller falls back to a fixed wait and says so).
+ */
+export async function awaitSky(ctx, c, want, { timeoutS = SKY_ARRIVE_S } = {}) {
+  const t0 = Date.now();
+  const NONE = '__no_sky_mirror__';
+  const read = async () => {
+    const raw = await c.eval(`(function(){var v=window.omw&&window.omw.state&&window.omw.state.skyWeather;return v===undefined||v===null?${JSON.stringify(NONE)}:String(v);})()`).catch(() => NONE);
+    return skyArrived(raw === NONE ? undefined : String(raw), want);
+  };
+  let v = await read();
+  for (let misses = v.mirror ? 0 : 1; !v.arrived && Date.now() - t0 < timeoutS * 1000;) {
+    if (!v.mirror && ++misses > 3) break; // the mirror is set every 0.5 s: three reads without it is an old bake
+    await ctx.sleep(2000);
+    v = await read();
+  }
+  return { ...v, waitedS: Math.round((Date.now() - t0) / 1000) };
 }
 
 /** An env number, or the default. */
@@ -80,10 +102,12 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
     /**
      * A shot of the current camera: settle (StreamFS and paging quiet, frame steady; skip with
      * settle: false for a mid-transition shot), the PNG, then `sampleS` of displayed frames.
-     * Fails the pass when it is not a rendered scene (`night` allows a darker one), and on the
-     * WebGPU pass when frames were dropped. Returns { shot, img } (img: the decoded PNG).
+     * Fails the pass when it is not a rendered scene, and on the WebGPU pass when frames were
+     * dropped. `night` or `dim` (OT3-249/250: dawn, the storms, a dark interior, one close water
+     * surface) judge it by isScene's dim rule (one colour at 5 bits, not 4; a darker mean): a
+     * black, white or one-colour frame still fails it. Returns { shot, img } (img: the decoded PNG).
      */
-    async shot(c, name, { night = false, what = '', settle: doSettle = true, sample = sampleS } = {}) {
+    async shot(c, name, { night = false, dim = false, what = '', settle: doSettle = true, sample = sampleS } = {}) {
       let settled = null;
       if (doSettle) {
         const st = await settleScene(ctx, c, settle);
@@ -98,7 +122,10 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
       const frame = frameSummary(s.d);
       const shot = { name, what, who: c.name, file, cell: String(await c.eval('window.omw.state.cell||""').catch(() => '')), pose: await poseNow(c),
         scene: stats, frame: { p50: frame.p50, p95: frame.p95, p99: frame.p99, frames: frame.frames }, engineMs: s.engineMs || null, settled, notes: [] };
-      if (!isScene(stats, { night })) failures.push(`${name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
+      const dimRule = night || dim;
+      shot.judged = dimRule ? 'dim' : 'day';
+      if (!isScene(stats, { night: dimRule })) failures.push(`${name}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour at 4 bits, `
+        + `${Math.round((stats.fineDominant ?? stats.dominant) * 100)}% at 5 bits, lum ${stats.meanLum}; judged ${shot.judged})`);
       let extra = '';
       if (mode) {
         const ticks = s.d.length + 1;

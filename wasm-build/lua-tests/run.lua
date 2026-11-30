@@ -9977,6 +9977,43 @@ do
   end
   package.loaded['scripts.mp.world'] = nil
 end
+-- OT3-249: the page mirrors the sky the engine draws (skyWeather), so a scenario waits for the
+-- weather it forced to arrive: a ChangeWeather during a transition is queued behind it.
+print('world.lua -- the drawn sky is mirrored as skyWeather (OT3-249)')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({ system = false })
+  local core = package.loaded['openmw.core']
+  local recs = { { recordId = 'clear' }, { recordId = 'cloudy' }, { recordId = 'foggy' }, { recordId = 'overcast' },
+    { recordId = 'rain' }, { recordId = 'thunder' }, { recordId = 'ash' }, { recordId = 'blight' } }
+  local sky = { cur = recs[6], nxt = recs[7], tr = 0.4166 }
+  local asked = {}
+  core.weather = { records = recs, changeWeather = function() end,
+    getCurrent = function(cell) asked[#asked + 1] = cell; if cell == 'interior' then return nil end; return sky.cur end,
+    getNext = function(cell) if cell == nil then error('no cell') end; return sky.nxt end,
+    getTransition = function(cell) if cell == nil then error('no cell') end; return sky.tr end }
+  local ok, w = pcall(require, 'scripts.mp.world')
+  check('world.lua loads (OT3-249 sky mirror)', ok, tostring(w))
+  if ok then
+    w.tick(1000)
+    check('before init (no player) the mirror says no sky and goes on', env.calls.testSet.skyWeather == ''
+      and env.calls.testSet.modRegionApplied ~= nil, tostring(env.calls.testSet.skyWeather))
+    local player = { cell = 'ext' }
+    w.init({ playerFn = function() return player end, ownIdFn = function() return 1 end })
+    w.tick(2000)
+    local m = json.decode(env.calls.testSet.skyWeather or 'null') or {}
+    check('mid-transition: current, next and the factor, as wire indices (the cell overloads)',
+      m.current == 5 and m.next == 6 and m.transition == 0.42 and asked[#asked] == 'ext', tostring(env.calls.testSet.skyWeather))
+    sky.nxt, sky.tr = nil, 0
+    w.tick(3000)
+    m = json.decode(env.calls.testSet.skyWeather or 'null') or {}
+    check('settled: no next', m.current == 5 and m.next == nil, tostring(env.calls.testSet.skyWeather))
+    player.cell = 'interior'
+    w.tick(4000)
+    check('indoors (no sky) it is empty', env.calls.testSet.skyWeather == '', tostring(env.calls.testSet.skyWeather))
+  end
+  package.loaded['scripts.mp.world'] = nil
+end
 -- OT3-278: private script spawns. The peer names a QuestSpawn it made `private` with the owner's
 -- forId, tags it with their phase, and drops its own copy of a PlaceAtPC (it stands at the dummy).
 print('global.lua / objects.lua / actors.lua -- private script spawns (OT3-278)')

@@ -133,7 +133,7 @@ test('OT3-249: s1000 shoots dawn, noon, night, rain and ash (and thunder), the t
   const shots = skyShots(skyPlan());
   assert.equal(new Set(shots).size, shots.length, 'shot names are unique');
   assert.deepEqual(shots.slice(-2), ['chargen-deck', 'chargen-race']);
-  assert.ok(shots.includes('rain-street-turning') && shots.includes('night-south-up'));
+  assert.ok(shots.includes('rain-street-turning') && shots.includes('night-east-up'));
   assert.deepEqual(skyPlan(['ash', 'rain']).map((s: Any) => s.name), ['rain', 'ash'], 'a selection keeps the plan order');
   assert.throws(() => skyPlan(['dusk']), /unknown sky state "dusk"/);
   // Clear first, then the weathers: the clock only moves forward (rest:), weather overrides stack.
@@ -212,13 +212,106 @@ test('OT3-249: s1000 wires the plan: the WebGPU-bake skip, ?shaderlog=1, the key
 
 test('OT3-249..251: the shared browser half judges every shot and each client the way s992 does', opts, async () => {
   const t = read(join(SC, '_webgpuab.mjs'));
-  assert.match(t, /if \(!isScene\(stats, \{ night \}\)\) failures\.push/);
+  assert.match(t, /const dimRule = night \|\| dim;/);
+  assert.match(t, /if \(!isScene\(stats, \{ night: dimRule \}\)\) failures\.push/);
   assert.match(t, /dropVerdict\(\{ ticks, presented: s\.presented, state: s\.state \}, maxDrop\)/);
   assert.match(t, /gpuFaults\(gpuLines\(c\)\)/);
   assert.match(t, /rendererVerdict\(mode, d, \{ vendor: requiredVendor\(\) \}\)/);
   assert.match(t, /if \(mode\) assert\.equal\(r\.chosen, 'webgpu'/);
   assert.match(t, /pairPasses\(gl, gpu, names\)/);
   assert.match(t, /f\.startsWith\(`\$\{renderer\}-`\)/, 'a pass clears only its own old files and the sheet');
+});
+
+// The shots webgpu-b7c6786's s1000/s1001 failed as "not a rendered scene" (image-diff.mjs
+// sceneStats of the PNGs in logs/wg-b7c67860-evidence): real frames on both renderers -- dawn, the
+// storms, the ripples, the flooded cabin -- that the day rule (> 200 colours, < 50% in one 4-bit
+// bucket) cannot tell from a void.
+const B7C_DIM: Record<string, { colours: number; dominant: number; fineDominant: number; meanLum: number }> = {
+  'webgl2 dawn-east-up': { colours: 190, dominant: 0.4727, fineDominant: 0.299, meanLum: 26.5 },
+  'webgl2 dawn-street': { colours: 191, dominant: 0.5756, fineDominant: 0.2931, meanLum: 17.6 },
+  'webgpu dawn-street': { colours: 192, dominant: 0.5812, fineDominant: 0.2966, meanLum: 17.2 },
+  'webgl2 rain-south-up': { colours: 197, dominant: 0.2956, fineDominant: 0.1278, meanLum: 29.1 },
+  'webgpu ash-south-up': { colours: 190, dominant: 0.3478, fineDominant: 0.1697, meanLum: 25.7 },
+  'webgl2 ripples': { colours: 226, dominant: 0.5148, fineDominant: 0.1772, meanLum: 59 },
+  'webgl2 cabin': { colours: 171, dominant: 0.5321, fineDominant: 0.2135, meanLum: 21.1 },
+  'webgl2 cabin-down': { colours: 166, dominant: 0.8612, fineDominant: 0.3454, meanLum: 22.3 },
+  'webgpu cabin': { colours: 168, dominant: 0.4982, fineDominant: 0.2366, meanLum: 20.4 },
+  'webgpu cabin-down': { colours: 170, dominant: 0.6617, fineDominant: 0.4237, meanLum: 20.2 },
+};
+
+test('OT3-249: dawn and the storms are judged dim; a black, white or flat frame still fails', opts, async () => {
+  const { SKY_STATES } = await lib();
+  const { isScene } = await import(join(WB, 'webgpu-walk.mjs')) as Any;
+  const { sceneStats } = await import(join(WB, 'image-diff.mjs')) as Any;
+  for (const [name, st] of Object.entries(B7C_DIM)) {
+    assert.equal(isScene(st), false, `${name}: the day rule failed it on webgpu-b7c6786`);
+    assert.equal(isScene(st, { night: true }), true, `${name}: a real dim frame passes the dim rule`);
+  }
+  const by = (n: string) => SKY_STATES.find((s: Any) => s.name === n);
+  for (const n of ['dawn', 'rain', 'thunder', 'ash']) assert.equal(by(n).dim, true, `${n} is judged dim`);
+  assert.ok(by('night').night, 'the night keeps its night rule');
+  assert.ok(!by('noon').dim && !by('noon').night, 'noon in Clear keeps the strict day rule');
+  // Frames the engine never drew: never a scene under the dim rule either.
+  const W = 320, H = 180;
+  const frame = (fill: (x: number, y: number) => [number, number, number]) => {
+    const data = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const [r, g, b] = fill(x, y); const o = (y * W + x) * 4; data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255; }
+    return { width: W, height: H, data };
+  };
+  // The HUD drawn over a black frame: bars and a compass box, many colours in a corner.
+  const hud = (x: number, y: number): [number, number, number] | null => (x < 60 && y > 140) || (x > 280 && y > 150) ? [(x * 37) % 256, (y * 53) % 256, ((x + y) * 29) % 256] : null;
+  const black = sceneStats(frame((x, y) => hud(x, y) ?? [0, 0, 0]));
+  const fog = sceneStats(frame((x, y) => hud(x, y) ?? [97, 104, 115]));
+  const white = sceneStats(frame(() => [255, 255, 255]));
+  assert.ok(black.colours > 150, `the HUD gives the black frame colours (${black.colours})`);
+  for (const [n, st] of [['black + HUD', black], ['one fog colour + HUD', fog], ['white', white]] as const) assert.equal(isScene(st, { night: true }), false, `${n}: ${JSON.stringify(st)}`);
+});
+
+test('OT3-249: a forced weather counts only once the engine draws it with no transition left', opts, async () => {
+  const { skyArrived, SKY_WEATHER, SKY_ARRIVE_S } = await lib();
+  const ash = SKY_WEATHER.ash, J = JSON.stringify;
+  assert.deepEqual(skyArrived(undefined, ash).mirror, false, 'an engine without the mirror says so');
+  assert.match(skyArrived(null, ash).reason, /rebake/);
+  assert.deepEqual([skyArrived('', ash).arrived, skyArrived('', ash).reason], [false, 'no sky here (indoors)']);
+  assert.equal(skyArrived('{oops', ash).arrived, false);
+  // webgpu-b7c6786: the thunderstorm held, the ash storm queued behind a transition that never
+  // ended (OT3-1009: Transition_Delta 0) -- a fixed 75 s wait shot it as "ash".
+  const stuck = skyArrived(J({ current: 5, next: 6, transition: 1 }), ash);
+  assert.equal(stuck.arrived, false);
+  assert.match(stuck.reason, /draws thunder, turning to ash \(transition 1\), not ash/);
+  assert.equal(skyArrived(J({ current: 6, next: 6, transition: 0 }), ash).arrived, true, 'next == current is no transition');
+  assert.equal(skyArrived(J({ current: 6 }), ash).arrived, true);
+  assert.match(skyArrived(J({ current: 4 }), SKY_WEATHER.clear).reason, /draws rain, not clear/);
+  assert.ok(SKY_ARRIVE_S >= 2 * (1 / 0.015) + 30, 'a running 67 s transition and the queued one after it fit the wait');
+});
+
+test('OT3-249: the chargen leg waits for the prison ship by the mirror\'s lower-case interior key', opts, async () => {
+  const { CHARGEN } = await lib();
+  assert.equal(CHARGEN.shipKey, CHARGEN.ship.toLowerCase());
+  const shared = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'shared.lua'));
+  assert.match(shared, /return string\.lower\(cell\.name\)/, 'shared.cellKeyOf lower-cases an interior');
+  assert.match(read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua')), /local key = shared\.cellKeyOf\(player\.cell\)[\s\S]{0,200}mp\.set\('cell', tostring\(key\)\)/,
+    'the page cell mirror is cellKeyOf');
+  const { text } = scenario('s1000');
+  assert.match(text, /toLowerCase\(\) === \$\{JSON\.stringify\(CHARGEN\.shipKey\)\}/);
+  assert.doesNotMatch(text, /=== \$\{JSON\.stringify\(CHARGEN\.ship\)\}/, 'never the record name: it is never the mirror');
+});
+
+test('OT3-249: s1000 waits for the sky it forced and judges the dim views dim', opts, async () => {
+  const { SKY_VIEWS, SKY_STATES } = await lib();
+  assert.equal(SKY_VIEWS['south-up'], undefined, 'no view into the porch beside the spawn');
+  for (const s of SKY_STATES) for (const v of [...s.views, s.flashes].filter(Boolean)) assert.ok(SKY_VIEWS[v], `${s.name}: ${v}`);
+  const ab = read(join(SC, '_webgpuab.mjs'));
+  assert.match(ab, /export async function awaitSky\(ctx, c, want/);
+  assert.match(ab, /window\.omw\.state\.skyWeather/);
+  const s1000 = scenario('s1000').text;
+  assert.match(s1000, /const sky = await awaitSky\(ctx, a, want, \{ timeoutS: ARRIVE_S \}\)/);
+  assert.match(s1000, /before\.mirror && !before\.arrived/, 'a state forces its weather again when a rest re-rolled it');
+  assert.match(s1000, /failures\.push\(`\$\{st\.name\}: the sky never became/);
+  assert.match(s1000, /\{ night: st\.night, dim: st\.dim \}/);
+  assert.match(s1000, /awaitSky\(ctx, n, SKY_WEATHER\.clear/, 'the chargen deck waits for its Clear too');
+  const world = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'world.lua'));
+  assert.match(world, /mp\.set\('skyWeather', sky\)/, 'world.lua mirrors the drawn sky');
 });
 
 // ---- OT3-250 (WG8) ----------------------------------------------------------------------------
