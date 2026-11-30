@@ -1210,6 +1210,11 @@ local function scriptNotesTick()
                 local cok, keep = pcall(objects.claimEnableNote, n)
                 if not cok then print('[mp] script note enable claim failed: ' .. tostring(keep)); queueNote(n)
                 elseif keep then queueNote(n) end
+            elseif n.kind == 'weather' then
+                -- OT3-1021: our sky from this frame on; the report waits its turn in the meter.
+                local cok, cerr = pcall(worldmp.claimChangeWeather, n)
+                if not cok then print('[mp] script note weather claim failed: ' .. tostring(cerr)) end
+                queueNote(n)
             else queueNote(n) end
         end
     end

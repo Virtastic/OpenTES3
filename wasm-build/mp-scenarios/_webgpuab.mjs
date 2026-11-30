@@ -45,23 +45,42 @@ const SKY_EXPR = `(function(){var v=window.omw&&window.omw.state&&window.omw.sta
 /**
  * OT3-249: waits until the sky the engine draws is weather index `want` with no transition left
  * (webgpu-accept-sky.mjs skyArrived on window.omw.state.skyWeather), polling every 2 s for up to
- * `timeoutS`. Returns skyArrived's verdict plus { waitedS }; { mirror: false } at once on an
- * engine without the mirror (the caller falls back to a fixed wait and says so).
+ * `timeoutS`. Returns skyArrived's verdict plus { waitedS, reforced }; { mirror: false } at once on
+ * an engine without the mirror (the caller falls back to a fixed wait and says so).
+ * OT3-1021: `reforce` (async (sky) => void), when given, is called whenever the engine is heading
+ * for another weather than `want` (its next, else its current: skyHeading), at most once every
+ * `reforceS` seconds: s992's walk-a on 88b3e8a1 had Clear filed and drew Cloudy, settled, for
+ * six minutes (a shared apply had queued Cloudy behind the forced Clear), and nothing asked again.
  */
-export async function awaitSky(ctx, c, want, { timeoutS = SKY_ARRIVE_S } = {}) {
+export async function awaitSky(ctx, c, want, { timeoutS = SKY_ARRIVE_S, reforce = null, reforceS = REFORCE_S } = {}) {
   const t0 = Date.now();
   const read = async () => {
     const raw = await c.eval(SKY_EXPR).catch(() => NONE);
     return skyArrived(raw === NONE ? undefined : String(raw), want);
   };
   let v = await read();
+  let reforced = 0;
+  let lastForce = t0; // the caller has just forced it: a first re-force only after reforceS
   for (let misses = v.mirror ? 0 : 1; !v.arrived && Date.now() - t0 < timeoutS * 1000;) {
     if (!v.mirror && ++misses > 3) break; // the mirror is set every 0.5 s: three reads without it is an old bake
+    const heading = skyHeading(v.sky);
+    if (reforce && heading !== null && heading !== want && Date.now() - lastForce >= reforceS * 1000) {
+      lastForce = Date.now();
+      reforced++;
+      try { await reforce(v.sky); } catch (e) { ctx.log(`  ${c.name}: re-force failed: ${errMsg(e)}`); }
+    }
     await ctx.sleep(2000);
     v = await read();
   }
-  return { ...v, waitedS: Math.round((Date.now() - t0) / 1000) };
+  return { ...v, reforced, waitedS: Math.round((Date.now() - t0) / 1000) };
 }
+
+/** OT3-1021: the least time between two re-forces of one wait (a transition is ~67 s). */
+export const REFORCE_S = 30;
+
+/** OT3-1021: the weather the engine is heading for: its next during a transition, else its
+ *  current; null without a readable sky (indoors, no mirror). */
+export const skyHeading = (sky) => (sky && Number.isFinite(sky.next) ? sky.next : sky && Number.isFinite(sky.current) ? sky.current : null);
 
 /** An env number, or the default. */
 export const envNum = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' && Number.isFinite(Number(process.env[k])) ? Number(process.env[k]) : d);

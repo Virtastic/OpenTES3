@@ -92,6 +92,10 @@ local personalWeather = {} -- region -> { current, shared } (ChangeWeather until
 local lastShared = {} -- region -> the shared target last heard (WorldWeather)
 local lastSaidTarget = {} -- region -> the target we last said as holder (the peer reverts to it)
 local weatherOverrideCount = 0
+-- OT3-1021: our character's sky in our own region, held against the engine's transition queue
+-- (tickPersonalSky): how often the engine was told it again, and when it was last looked at.
+local personalReasserts = 0
+local lastPersonalSkyAt = 0
 
 local netToLocal = {} -- recordNetId -> local record id
 local localToNet = {} -- local record id -> recordNetId
@@ -377,6 +381,46 @@ local function tickWeather(now)
     lastSaidTarget[string.lower(body.region)] = body.next or body.current
     mp.sendEvent('WorldWeather', body)
     print('[mp] weather said: ' .. fp) -- s175: which half of a missed sky stalled
+end
+
+-- OT3-1021: our character's own ChangeWeather (personalWeather) in the region we stand in is
+-- the sky this engine must END on. The engine queues a change asked for during a transition
+-- (WeatherManager::addWeatherTransition) and keeps that queue when the weather it is already
+-- turning to is asked for again, so a shared weather applied between our script's ChangeWeather
+-- and the override taking hold played out AFTER it: s992 on 88b3e8a1, walk-a's ChangeWeather
+-- Clear sat 3 s behind 200 gold notes while two WorldWeather applies queued the Bitter Coast's
+-- Cloudy behind it, and the engine drew Cloudy, settled, for six minutes with the override filed.
+-- Nothing ever asked for Clear again. Here: whenever the weather the engine is heading for (next,
+-- else current) is not ours, ask for ours (it starts, or replaces the queue). Once per heading.
+local function tickPersonalSky(now)
+    if now - lastPersonalSkyAt < WEATHER_POLL then return end
+    lastPersonalSkyAt = now
+    if not ownRegion then return end
+    local pw = personalWeather[string.lower(ownRegion)]
+    if not pw then return end
+    local p = playerObj()
+    local cell = p and p.cell
+    if not cell then return end
+    local okc, current = pcall(function() return core.weather.getCurrent(cell) end)
+    if not okc or not current then return end -- interiors have no sky
+    local index = buildWeatherIndex()
+    local okn, nextW = pcall(function() return core.weather.getNext(cell) end)
+    local heading = index[((okn and nextW) or current).recordId]
+    if heading == nil or heading == pw.current then
+        pw.answered = nil
+        return
+    end
+    if pw.answered == heading then return end -- asked already: ours is queued behind this transition
+    local rec = weatherRecordAt(pw.current)
+    if not rec then return end
+    local ok, err = pcall(function() core.weather.changeWeather(ownRegion, rec) end)
+    if not ok then
+        print('[mp] personal changeWeather(' .. ownRegion .. ') failed: ' .. tostring(err))
+        return
+    end
+    pw.answered = heading
+    personalReasserts = personalReasserts + 1
+    print(string.format('[mp] weather reasserted: %s heading=%s ours=%.0f', ownRegion, tostring(heading), pw.current))
 end
 
 -- ================================================================== records
@@ -949,6 +993,7 @@ local function mirror()
     table.sort(po)
     mp.set('weatherOverrides', table.concat(po, ','))
     mp.set('weatherOverridesApplied', tostring(weatherOverrideCount))
+    mp.set('weatherReasserts', tostring(personalReasserts)) -- OT3-1021
     local recs = {}
     local described = {}
     for netId, localId in pairs(netToLocal) do
@@ -987,6 +1032,7 @@ function worldmp.tick(now)
         guard.step('worldmp.tickRegion', tickRegion)
     end
     guard.step('worldmp.tickWeather', tickWeather, now)
+    guard.step('worldmp.tickPersonalSky', tickPersonalSky, now) -- OT3-1021
     guard.step('worldmp.tickMap', tickMap, now)
     if now - lastMirror >= MIRROR_INTERVAL then
         lastMirror = now
@@ -1014,6 +1060,8 @@ function worldmp.reset()
     personalWeather = {}
     lastShared = {}
     lastSaidTarget = {}
+    personalReasserts = 0
+    lastPersonalSkyAt = 0
     netToLocal = {}
     localToNet = {}
     pendingRecords = {}
@@ -1198,6 +1246,19 @@ local function canonRegion(region)
     return region
 end
 
+-- OT3-1021: a script's ChangeWeather on this engine is our character's sky from the frame the
+-- engine noted it, not from the frame the note is sent: the note goes out through the meter
+-- (avatars.lua NOTE_SENDS_PER_SEC) and sat 3 s behind a purse's 200 enable notes in s992, while
+-- every WorldWeather in that gap re-applied the shared weather over it. avatars.lua calls this
+-- as it takes the note; noteChangeWeather (the send) keeps the claim.
+function worldmp.claimChangeWeather(n)
+    if not personalMode then return end
+    if type(n) ~= 'table' or type(n.region) ~= 'string' or type(n.weather) ~= 'number' then return end
+    if mp.isSystem and mp.isSystem() == true then return end -- the peer's copy is nobody's sky
+    local low = string.lower(canonRegion(n.region))
+    personalWeather[low] = { current = n.weather, shared = lastShared[low] }
+end
+
 -- OT3-83 (ScriptNote kind='weather'): a script ran ChangeWeather here. The holder's own tick
 -- already says it; anyone else forwards it, or the holder's next say overwrites it.
 function worldmp.noteChangeWeather(n)
@@ -1212,7 +1273,12 @@ function worldmp.noteChangeWeather(n)
             local rec = back and weatherRecordAt(back)
             if rec then pcall(function() core.weather.changeWeather(region, rec) end) end
         else
-            personalWeather[low] = { current = n.weather, shared = lastShared[low] }
+            -- OT3-1021: the claim made when the note was taken stands (its shared sky is the one
+            -- heard then, not one a WorldWeather brought while the note waited in the meter).
+            local prev = personalWeather[low]
+            if not (prev and prev.current == n.weather) then
+                personalWeather[low] = { current = n.weather, shared = lastShared[low] }
+            end
         end
         mp.sendEvent('WorldWeatherScript', { region = region, current = n.weather })
         return

@@ -663,3 +663,55 @@ test('OT3-1013: s1000, s1001 and s1002 pin the view distance after their sky wai
   assert.match(ab, /if \(!pins\.has\(c\.name\)\) await pass\.pinViewDist\(c\);/, 'a shot never goes unpinned');
   assert.match(ab, /const pv = acceptPairVerdict\(a, b\);/);
 });
+
+test('OT3-1021: awaitSky forces the weather again while the engine heads for another one (88b3e8a1: Cloudy, settled, six minutes with Clear filed)', opts, async () => {
+  const { awaitSky, skyHeading, REFORCE_S } = await import(join(SC, '_webgpuab.mjs')) as Any;
+  assert.equal(skyHeading({ current: 1, next: 0, transition: 0.5 }), 0, 'a transition heads for its next');
+  assert.equal(skyHeading({ current: 1, transition: 0 }), 1, 'a settled sky heads for its current');
+  assert.equal(skyHeading(null), null, 'indoors: no heading');
+  assert.equal(REFORCE_S, 30);
+  // A fake clock: ctx.sleep moves it, so the 180 s wait runs at once.
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    const run = async (skyAt: (t: number) => Any, reforce: Any) => {
+      const t0 = now;
+      const logs: string[] = [];
+      const ctx = { sleep: async (ms: number) => { now += ms; }, log: (l: string) => logs.push(l) };
+      const c = { name: 'walk-a', eval: async () => { const s = skyAt((now - t0) / 1000); return s === undefined ? '__no_sky_mirror__' : JSON.stringify(s); } };
+      return { v: await awaitSky(ctx, c, 0, { timeoutS: 180, ...(reforce ? { reforce } : {}) }), logs };
+    };
+    // 88b3e8a1's walk-a: Cloudy settled until something asks for Clear again; asked, it turns in 67 s.
+    let askedAt: number | null = null;
+    const stuck = (t: number) => (askedAt === null ? { current: 1, transition: 0 }
+      : t - askedAt < 67 ? { current: 1, next: 0, transition: 0.5 } : { current: 0, transition: 0 });
+    const old = await run(stuck, null);
+    assert.equal(old.v.arrived, false, 'without a re-force the stuck sky never arrives (the old wait)');
+    assert.equal(old.v.reforced, 0);
+    const forced: Any[] = [];
+    const t1 = now;
+    const fixed = await run(stuck, async (sky: Any) => { forced.push(sky); askedAt = (now - t1) / 1000; });
+    assert.equal(fixed.v.arrived, true, `re-forced, the sky arrives: ${fixed.v.reason}`);
+    assert.equal(fixed.v.reforced, 1, 'once: the transition it started heads for Clear');
+    assert.deepEqual(forced[0], { current: 1, transition: 0 });
+    assert.ok(askedAt !== null && askedAt >= REFORCE_S && askedAt < REFORCE_S + 3, `not before ${REFORCE_S} s after the caller's own force (${askedAt})`);
+    assert.ok(fixed.v.waitedS < 110, `${fixed.v.waitedS} s`);
+    // Heading for Clear already (the force queued behind a transition): never re-forced.
+    let calls = 0;
+    const turning = await run((t: number) => (t < 60 ? { current: 4, next: 0, transition: 0.4 } : { current: 0 }), async () => { calls++; });
+    assert.equal(turning.v.arrived, true);
+    assert.equal(calls, 0);
+    // A throwing re-force is logged and the wait goes on.
+    const thrown = await run(() => ({ current: 1 }), async () => { throw new Error('no fargoth'); });
+    assert.equal(thrown.v.arrived, false);
+    assert.equal(thrown.v.reforced, 5, '180 s, every 30 s after the first 30');
+    assert.ok(thrown.logs.some((l) => /walk-a: re-force failed: no fargoth/.test(l)));
+    // An engine without the mirror: the same early return as before.
+    const none = await run(() => undefined, async () => { calls++; });
+    assert.equal(none.v.mirror, false);
+    assert.equal(calls, 0);
+  } finally {
+    Date.now = realNow;
+  }
+});

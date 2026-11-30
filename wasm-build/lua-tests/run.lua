@@ -10210,6 +10210,126 @@ do
   end
   package.loaded['scripts.mp.world'] = nil
 end
+-- OT3-1021: s992 on 88b3e8a1, walk-a's forced Clear never came: the engine drew Cloudy, settled,
+-- for six minutes. The script's ChangeWeather started Cloudy -> Clear on the engine, its note sat
+-- 3 s in the meter behind a purse's 200 enable notes, and two WorldWeather applies of the Bitter
+-- Coast's shared Cloudy in that gap were QUEUED behind it (WeatherManager::addWeatherTransition):
+-- the engine played Clear, then Cloudy, and stayed. Modelled here on that queue.
+print('world.lua / avatars.lua -- our ChangeWeather is our sky from the frame it ran, and held (OT3-1021)')
+do
+  local recs = { { recordId = 'clear' }, { recordId = 'cloudy' }, { recordId = 'foggy' }, { recordId = 'overcast' },
+    { recordId = 'rain' }, { recordId = 'thunder' }, { recordId = 'ash' }, { recordId = 'blight' } }
+  local REGION = 'bitter coast region'
+  -- weather.cpp: changeWeather on the current region -> addWeatherTransition; a transition ends
+  -- with next <- queued (updateWeatherTransitions).
+  local function engine()
+    local e = { cur = 1, nxt = nil, queued = nil, asked = {} }
+    function e.add(id)
+      if e.nxt == nil and id ~= e.cur then e.nxt = id
+      elseif e.nxt ~= nil and id ~= e.nxt then e.queued = id end
+    end
+    function e.change(region, rec)
+      e.asked[#e.asked + 1] = rec.recordId
+      if string.lower(region) ~= REGION then return end
+      for i, r in ipairs(recs) do if r.recordId == rec.recordId then e.add(i - 1) end end
+    end
+    function e.finish()
+      if e.nxt == nil then return end
+      e.cur, e.nxt, e.queued = e.nxt, e.queued, nil
+    end
+    function e.settle(tick) for _ = 1, 8 do tick(); e.finish() end; tick() end
+    return e
+  end
+  local function load(e)
+    package.loaded['scripts.mp.world'] = nil
+    local env = stubs.install({ system = false })
+    local core = package.loaded['openmw.core']
+    core.weather = { records = recs, changeWeather = e.change,
+      getCurrent = function(cell) if cell.interior then return nil end; return recs[e.cur + 1] end,
+      getNext = function(cell) if cell == nil then error('no cell') end; return e.nxt and recs[e.nxt + 1] or nil end,
+      getTransition = function() return e.nxt and 0.5 or 0 end }
+    local ok, w = pcall(require, 'scripts.mp.world')
+    return ok, w, env
+  end
+
+  -- 1. The s992 sequence, the note taken (claimed) before the shared applies land.
+  local e = engine()
+  local ok, w, env = load(e)
+  check('world.lua loads (OT3-1021)', ok, tostring(w))
+  if ok then
+    local player = { cell = { region = REGION } }
+    w.init({ playerFn = function() return player end, ownIdFn = function() return 1 end })
+    local now = 1000
+    local function tick() now = now + 2.5; w.tick(now) end
+    tick()
+    w.handlers.MP_WeatherOverrides({ modRegions = {}, weather = {} }) -- the join's set: the rule
+    local function shared() w.handlers.MP_WorldWeather({ region = REGION, current = 0, next = 1, transition = 0.29 }) end
+    shared() -- Cloudy on the engine already: nothing to do
+    local note = { kind = 'weather', region = 'Bitter Coast Region', weather = 0 }
+    e.add(0) -- OpChangeWeather: the engine turns to Clear at once
+    check('the claim is exported for the note poller', type(w.claimChangeWeather) == 'function')
+    if w.claimChangeWeather then w.claimChangeWeather(note) end -- avatars.lua, as the note is taken
+    shared(); shared() -- 17:51:01.848 and 03.859: the note still in the meter
+    check('a shared apply while our note waits in the meter queues nothing behind our Clear',
+      e.queued == nil, 'queued ' .. tostring(e.queued))
+    w.noteChangeWeather(note) -- the meter's turn
+    e.settle(tick)
+    check('the engine ends on our Clear, settled', e.cur == 0 and e.nxt == nil, 'cur ' .. tostring(e.cur) .. ' next ' .. tostring(e.nxt))
+    check('the page mirror names the override', env.calls.testSet.weatherOverrides == 'w:bitter coast region=0',
+      tostring(env.calls.testSet.weatherOverrides))
+    w.handlers.MP_WorldWeather({ region = REGION, current = 1 }) -- the peer's transition ends: the same shared sky
+    e.settle(tick)
+    check('the shared transition ending does not undo our Clear', e.cur == 0 and e.nxt == nil)
+  end
+
+  -- 2. A stale queue the claim did not prevent (an older note, a re-roll): held, once per heading.
+  e = engine()
+  ok, w, env = load(e)
+  if ok then
+    local player = { cell = { region = REGION } }
+    w.init({ playerFn = function() return player end, ownIdFn = function() return 1 end })
+    local now = 1000
+    local function tick() now = now + 2.5; w.tick(now) end
+    tick()
+    w.handlers.MP_WeatherOverrides({ modRegions = {}, weather = { [REGION] = 0 } })
+    e.cur, e.nxt, e.queued = 1, 0, 1 -- 88b3e8a1's walk-a: Cloudy -> Clear with Cloudy queued after it
+    local asked0 = #e.asked
+    tick()
+    check('heading for ours: nothing asked', #e.asked == asked0)
+    e.finish() -- Clear, turning to the queued Cloudy
+    tick(); tick(); tick()
+    check('turning away from ours: ours asked again, once for the whole transition', #e.asked == asked0 + 1
+      and e.asked[#e.asked] == 'clear' and e.queued == 0, tostring(#e.asked - asked0) .. ' asks, queued ' .. tostring(e.queued))
+    check('the page mirror counts it', env.calls.testSet.weatherReasserts == '1', tostring(env.calls.testSet.weatherReasserts))
+    e.settle(tick)
+    check('the engine ends on our Clear after the queue played out', e.cur == 0 and e.nxt == nil, 'cur ' .. tostring(e.cur))
+    -- A settled engine on another weather (a re-roll) is told ours again.
+    e.cur = 3
+    tick()
+    check('a re-rolled region is turned back to ours', e.nxt == 0)
+    e.settle(tick)
+    -- Indoors there is no sky to hold; a region with no override is the shared sky's.
+    e.cur = 4; player.cell = { region = REGION, interior = true }
+    local asked1 = #e.asked
+    tick(); tick()
+    check('indoors nothing is asked', #e.asked == asked1)
+    w.handlers.MP_WeatherOverrides({ modRegions = {}, weather = {} })
+    player.cell = { region = REGION }
+    asked1 = #e.asked
+    tick(); tick()
+    check('without our override the engine\'s sky is left alone', #e.asked == asked1 and e.cur == 4)
+  end
+  package.loaded['scripts.mp.world'] = nil
+
+  -- 3. avatars.lua claims a weather note as it takes it, before the meter.
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local tickSrc = av:match('local function scriptNotesTick%(%)(.-)\nfunction M%.dispatchNote') or ''
+  local claimAt = tickSrc:find("pcall(worldmp.claimChangeWeather, n)", 1, true)
+  local meterAt = tickSrc:find('while #pendingNotes > 0 and noteSendCount < NOTE_SENDS_PER_SEC do', 1, true)
+  check('the note poller claims a weather note before the meter sends it', claimAt ~= nil and meterAt ~= nil and claimAt < meterAt)
+  local wsrc = io.open('./openmw/files/data/scripts/mp/world.lua'):read('*a')
+  check('worldmp.tick holds our sky as an isolated step', wsrc:find("guard.step('worldmp.tickPersonalSky', tickPersonalSky, now)", 1, true) ~= nil)
+end
 -- OT3-278: private script spawns. The peer names a QuestSpawn it made `private` with the owner's
 -- forId, tags it with their phase, and drops its own copy of a PlaceAtPC (it stands at the dummy).
 print('global.lua / objects.lua / actors.lua -- private script spawns (OT3-278)')

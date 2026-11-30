@@ -17,7 +17,10 @@
 //      skyWeather mirror, S992_SKY_S, default 180 s; on webgpu-b7c6786 the WebGL2 pass joined while
 //      the Bitter Coast turned to Rain, the Clear queued behind it, and a fixed 60 s wait shot its
 //      views in the rain beside WebGPU's stars; S992_WEATHER_S is only the fallback on an engine
-//      without the mirror). Both clients pin the tier's ceiling view distance ('vdpin:max',
+//      without the mirror). While it waits, a client whose engine heads for another weather gets
+//      Clear forced again in the region it stands in, at most every 30 s (OT3-1021: on 88b3e8a1
+//      walk-a drew Cloudy, settled, for six minutes with Clear filed: a shared apply queued behind
+//      the force; world.lua now claims and holds the character's own weather itself). Both clients pin the tier's ceiling view distance ('vdpin:max',
 //      _fixedpose.mjs pinViewDistance, OT3-1008: free, each renderer fogs at the distance its own
 //      frame time earned). The page's top-centre notes (the pointer-lock hint) are hidden for the
 //      shots: HTML over the canvas, not a renderer's output (webgpu-walk.mjs HIDE_PAGE_NOTES).
@@ -178,6 +181,21 @@ async function forceClear(ctx, c) {
   return filed;
 }
 
+/**
+ * OT3-1021: Clear forced again in the region the client stands in (awaitSky's reforce, when the
+ * engine is heading for another weather): on 88b3e8a1 walk-a had Clear filed in all three regions
+ * and drew the Bitter Coast's Cloudy, settled, for six minutes, because a shared apply had queued
+ * Cloudy behind the forced Clear. A region the walk does not force is said, not guessed.
+ */
+async function reforceClear(ctx, c, sky) {
+  const here = await regionOf(c);
+  const region = WALK_REGIONS.find((r) => r.toLowerCase() === here.toLowerCase());
+  ctx.log(`  ${c.name}: the sky heads for weather ${sky?.next ?? sky?.current} in ${here || '(no region)'}: Clear forced again`
+    + `${region ? '' : ` (not a region the walk forces: ${WALK_REGIONS.join(', ')})`}`);
+  await runLine(ctx, c, 'fargoth', `ChangeWeather "${region ?? here}" ${CLEAR}`);
+}
+const skyWait = (ctx, c) => awaitSky(ctx, c, CLEAR, { timeoutS: SKY_S, reforce: (sky) => reforceClear(ctx, c, sky) });
+
 async function fillPurse(ctx, c) {
   await c.evalAsync(`Promise.all(Array.from({ length: ${PURSE} }, () => window.omw.send('give:gold_001'))).then(() => 'sent')`);
   let gold = 0;
@@ -337,8 +355,8 @@ export default async function run(ctx) {
     // there is none). The strider and the door change regions and cells: each view waits again.
     let sky = null;
     if (WEATHER_ON && !v.interior) {
-      sky = await awaitSky(ctx, c, CLEAR, { timeoutS: SKY_S });
-      if (sky.mirror && !sky.arrived) failures.push(`${v.name}: the sky is not Clear after ${sky.waitedS} s (${sky.reason}): the two passes would compare different weather`);
+      sky = await skyWait(ctx, c);
+      if (sky.mirror && !sky.arrived) failures.push(`${v.name}: the sky is not Clear after ${sky.waitedS} s (${sky.reason}; re-forced ${sky.reforced}x): the two passes would compare different weather`);
     }
     if (v.subject) {
       const at = await snapToSpot(ctx, other, v.subject, 32);
@@ -411,9 +429,10 @@ export default async function run(ctx) {
       // forced Clear queued behind it, and its views were shot in the rain while WebGPU's had stars.
       let mirror = true;
       for (const c of both) {
-        const sky = await awaitSky(ctx, c, CLEAR, { timeoutS: SKY_S });
+        const sky = await skyWait(ctx, c);
         mirror = mirror && sky.mirror;
-        ctx.log(`  ${c.name}: ${sky.mirror ? (sky.arrived ? `the sky is Clear (${sky.waitedS} s)` : `the sky is NOT Clear after ${sky.waitedS} s: ${sky.reason}`) : sky.reason}`);
+        const again = sky.reforced ? `, re-forced ${sky.reforced}x` : '';
+        ctx.log(`  ${c.name}: ${sky.mirror ? (sky.arrived ? `the sky is Clear (${sky.waitedS} s${again})` : `the sky is NOT Clear after ${sky.waitedS} s${again}: ${sky.reason}`) : sky.reason}`);
       }
       if (!mirror) {
         ctx.log(`  ${WEATHER_S} s for the sky to settle on Clear (no mirror to read: the pairs may not share a sky)`);

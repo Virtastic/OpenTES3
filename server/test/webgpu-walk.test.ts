@@ -301,10 +301,14 @@ test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts
   // both clients shoot at the pinned ceiling view distance (OT3-1008); each shot records the sky,
   // the distance and the magenta; the page's notes are hidden; the pair verdict fails the pass.
   assert.match(s, /import \{ awaitSky \} from '\.\/_webgpuab\.mjs';/);
-  assert.match(s, /const sky = await awaitSky\(ctx, c, CLEAR, \{ timeoutS: SKY_S \}\);\n\s+mirror = mirror && sky\.mirror;/);
+  // OT3-1021 (88b3e8a1: walk-a drew Cloudy, settled, for six minutes with Clear filed): every wait
+  // re-forces Clear in the region the client stands in when its engine heads for another weather.
+  assert.match(s, /const skyWait = \(ctx, c\) => awaitSky\(ctx, c, CLEAR, \{ timeoutS: SKY_S, reforce: \(sky\) => reforceClear\(ctx, c, sky\) \}\);/);
+  assert.match(s, /async function reforceClear\(ctx, c, sky\) \{\n\s+const here = await regionOf\(c\);[\s\S]*?await runLine\(ctx, c, 'fargoth', `ChangeWeather "\$\{region \?\? here\}" \$\{CLEAR\}`\);/);
+  assert.match(s, /const sky = await skyWait\(ctx, c\);\n\s+mirror = mirror && sky\.mirror;/);
   assert.match(s, /if \(!mirror\) \{\n\s+ctx\.log\([^\n]*\n\s+await ctx\.sleep\(WEATHER_S \* 1000\);/);
   const shoot = s.slice(s.indexOf('const shoot = async (name) => {'), s.indexOf('shots.push(shot);'));
-  assert.ok(shoot.indexOf('if (WEATHER_ON && !v.interior) {') > 0 && shoot.indexOf('sky = await awaitSky(ctx, c, CLEAR, { timeoutS: SKY_S });') < shoot.indexOf('if (v.subject) {'), 'each exterior view waits for its sky first');
+  assert.ok(shoot.indexOf('if (WEATHER_ON && !v.interior) {') > 0 && shoot.indexOf('sky = await skyWait(ctx, c);') < shoot.indexOf('if (v.subject) {'), 'each exterior view waits for its sky first');
   assert.match(shoot, /if \(sky\.mirror && !sky\.arrived\) failures\.push/);
   assert.ok(shoot.indexOf('const vd = await viewDistNow(c);') < shoot.indexOf('await c.screenshot(png);'));
   assert.ok(shoot.indexOf('await c.eval(HIDE_PAGE_NOTES)') < shoot.indexOf('await c.screenshot(png);'));
@@ -331,6 +335,7 @@ test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts
   const journey = readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8');
   assert.match(journey, /^\| s992 \| s992-webgpu-walk\.mjs \|/m);
   assert.match(journey, /\| s992 \|[^\n]*awaitSky[^\n]*vdpin:max[^\n]*warningMagenta/m);
+  assert.match(journey, /\| s992 \|[^\n]*OT3-1021[^\n]*forced again/m);
 });
 
 test('OT3-1006: the mover steps off the watcher\'s own spot before its copy is judged (0ed264dd: B landed on A\'s spot at the Balmora port)', opts, async () => {
