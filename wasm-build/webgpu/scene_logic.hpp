@@ -609,6 +609,17 @@ namespace OmwWgpu
         Uint,
         Sint,
     };
+    // OT3-984: whether a texture of format `f` may be bound where the layout declares `declared`
+    // (WebGPU's sample-type compatibility, which GL does not have: GL samples a depth texture
+    // through any sampler2D). A depth format is Depth or UnfilterableFloat only; a colour format
+    // (every one TexFormat has is float or unorm; float32 filters with float32-filterable, which the
+    // device requests) is Float or UnfilterableFloat, never Depth, Uint or Sint. Undefined (no texture
+    // made yet) is not judged. A binding this refuses would invalidate the bind group and, with it,
+    // the frame's command buffer ("None of the supported sample types (UnfilterableFloat|Depth) of
+    // [Texture "omw-rtt"] match the expected sample types (Float)", s992 on 79e64d78).
+    bool sampleTypeAccepts(TextureSample declared, TexFormat f);
+    // The WGSL/reflect word for a sample type (float, unfilterable, depth, uint, sint).
+    const char* sampleTypeName(TextureSample s);
     struct ReflectedTexture
     {
         std::string name;

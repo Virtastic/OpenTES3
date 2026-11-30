@@ -1518,6 +1518,39 @@ int main()
         CHECK_EQ(scan.asked(), 1u);
     });
 
+    run("OT3-984: a texture is bound only under a sample type WebGPU accepts for its format", [] {
+        // s992 on 79e64d78: a depth render target ("omw-rtt", GL_DEPTH24_STENCIL8 ->
+        // Depth24PlusStencil8) under a filterable float sampler2D invalidated the bind group and
+        // the frame's command buffer: "None of the supported sample types (UnfilterableFloat|Depth)
+        // of [Texture "omw-rtt"] match the expected sample types (Float)".
+        for (TexFormat d : { TexFormat::Depth16Unorm, TexFormat::Depth24Plus, TexFormat::Depth24PlusStencil8,
+                 TexFormat::Depth32Float, TexFormat::Depth32FloatStencil8 })
+        {
+            CHECK(!sampleTypeAccepts(TextureSample::Float, d));
+            CHECK(sampleTypeAccepts(TextureSample::UnfilterableFloat, d)); // opaqueDepthTex, refractionDepthMap
+            CHECK(sampleTypeAccepts(TextureSample::Depth, d)); // sampler2DShadow
+            CHECK(!sampleTypeAccepts(TextureSample::Uint, d) && !sampleTypeAccepts(TextureSample::Sint, d));
+        }
+        for (TexFormat c : { TexFormat::R8Unorm, TexFormat::RGBA8Unorm, TexFormat::RGBA8UnormSrgb, TexFormat::BGRA8Unorm,
+                 TexFormat::RGBA16Float, TexFormat::R32Float, TexFormat::RGBA32Float, TexFormat::RG11B10Ufloat,
+                 TexFormat::BC1RGBAUnorm, TexFormat::BC3RGBAUnormSrgb })
+        {
+            CHECK(sampleTypeAccepts(TextureSample::Float, c));
+            CHECK(sampleTypeAccepts(TextureSample::UnfilterableFloat, c));
+            CHECK(!sampleTypeAccepts(TextureSample::Depth, c)); // a colour target under sampler2DShadow
+            CHECK(!sampleTypeAccepts(TextureSample::Uint, c) && !sampleTypeAccepts(TextureSample::Sint, c));
+        }
+        // Nothing made yet: not judged (the default-texture path decides).
+        CHECK(sampleTypeAccepts(TextureSample::Float, TexFormat::Undefined));
+        CHECK(sampleTypeAccepts(TextureSample::Depth, TexFormat::Undefined));
+        // The words the log line uses are the reflect sidecar's.
+        CHECK(std::string(sampleTypeName(TextureSample::Float)) == "float");
+        CHECK(std::string(sampleTypeName(TextureSample::UnfilterableFloat)) == "unfilterable");
+        CHECK(std::string(sampleTypeName(TextureSample::Depth)) == "depth");
+        CHECK(std::string(sampleTypeName(TextureSample::Uint)) == "uint");
+        CHECK(std::string(sampleTypeName(TextureSample::Sint)) == "sint");
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

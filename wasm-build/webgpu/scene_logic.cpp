@@ -513,6 +513,33 @@ namespace OmwWgpu
         return f == TexFormat::Depth24PlusStencil8 || f == TexFormat::Depth32FloatStencil8;
     }
 
+    bool sampleTypeAccepts(TextureSample declared, TexFormat f)
+    {
+        if (f == TexFormat::Undefined)
+            return true;
+        if (isDepth(f))
+            return declared == TextureSample::Depth || declared == TextureSample::UnfilterableFloat;
+        return declared == TextureSample::Float || declared == TextureSample::UnfilterableFloat;
+    }
+
+    const char* sampleTypeName(TextureSample s)
+    {
+        switch (s)
+        {
+            case TextureSample::Float:
+                return "float";
+            case TextureSample::UnfilterableFloat:
+                return "unfilterable";
+            case TextureSample::Depth:
+                return "depth";
+            case TextureSample::Uint:
+                return "uint";
+            case TextureSample::Sint:
+                return "sint";
+        }
+        return "?";
+    }
+
     TexFormat sampledViewFormat(TexFormat f)
     {
         switch (f)

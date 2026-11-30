@@ -2126,6 +2126,30 @@ namespace OmwWgpu
                         noteMiss(true, kind, id);
                         tex = &defaultTexture(t.dim, t.sample);
                     }
+                    else if (!sampleTypeAccepts(t.sample, tex->format))
+                    {
+                        // OT3-984: what the unit holds cannot be bound as declared -- a depth render
+                        // target ("omw-rtt") under a filterable float sampler (s992 on 79e64d78, after
+                        // each local map pass: binding 6 of a fragment group) -- and binding it anyway
+                        // invalidates the bind group and the frame's whole command buffer. GL samples
+                        // it (a depth texture reads as .r through any sampler2D), WebGPU cannot: the
+                        // default is bound, counted as a miss and named once (sampler, unit, source,
+                        // format, module), so the run says which binding it was.
+                        UniformValue uv;
+                        const bool unitSet = inputs.uniformId(id, t.name, uv) && uv.ints && uv.count >= 1;
+                        const MissKind kind = unitSet ? MissKind::Missing : classifyMiss(inputs.glBinding(t.name));
+                        const Module* mod = g == 2 ? prog.vs.get() : prog.fs.get();
+                        logOnce("sampletype:" + t.name + ":" + std::to_string(unit) + (src ? src->name : std::string()),
+                            std::string("[gpu] texture not bindable as declared: sampler '") + t.name + "' ("
+                                + sampleTypeName(t.sample) + ") binding " + std::to_string(t.binding) + " unit "
+                                + std::to_string(unit)
+                                + (unitSet ? " (sampler uniform set)" : " (sampler uniform unset: declaration index)")
+                                + ", bound '" + (src ? src->name : std::string("?")) + "' " + formatName(tex->format)
+                                + (src && src->renderTarget ? " render target" : "") + " in "
+                                + (mod ? mod->path : std::string("?")) + ": default bound [" + missKindName(kind) + "]");
+                        noteMiss(true, kind, id);
+                        tex = &defaultTexture(t.dim, t.sample);
+                    }
                     WGPUBindGroupEntry e = {};
                     e.binding = t.binding;
                     e.textureView = tex->view;
