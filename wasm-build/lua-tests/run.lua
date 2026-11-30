@@ -5908,6 +5908,50 @@ do
       inv:countWhere('iron_cuirass', 'condition', 50) == 2 and inv:countOf('iron_cuirass') == 4)
   end
 
+  -- OT3-1024 (s1030 leg 2 retry, 88b3e8a1): THE BUCKET'S ORDER IS NOT THIS PACK'S. A filled and
+  -- an empty petty gem held the other way round here: walked by position (a write never clears a
+  -- soul) the empty one got the soul too -- two filled gems. Paired by state, nothing moves.
+  do
+    local W, frame = world()
+    local inv = W.inventory()
+    inv:put('misc_soulgem_petty', 1, { soul = 'mudcrab' })
+    inv:put('misc_soulgem_petty', 1, {})
+    local n = R.applyItemStates(inv, 'misc_soulgem_petty', { { n = 1 }, { n = 1, soul = 'mudcrab' } }, W.itemData, 'self')
+    frame()
+    check('OT3-1024: a filled and an empty gem in the other order keep one soul (it was copied onto the empty gem)',
+      n == 1 and inv:countWhere('misc_soulgem_petty', 'soul', 'mudcrab') == 1 and inv:countOf('misc_soulgem_petty') == 2 and #inv:getAll() == 2,
+      string.format('applied=%d souled=%d stacks=%d', n, inv:countWhere('misc_soulgem_petty', 'soul', 'mudcrab'), #inv:getAll()))
+    -- The record says empty first and the soul on a plain unit behind it: same.
+    R.applyItemStates(inv, 'misc_soulgem_petty', { { n = 1, soul = 'mudcrab' } }, W.itemData, 'self')
+    frame()
+    check('OT3-1024: a bucket listing only the filled gem leaves the empty one empty', inv:countWhere('misc_soulgem_petty', 'soul', 'mudcrab') == 1)
+    -- A soul the peer trapped lands on the empty gem, the filled one keeps its own.
+    R.applyItemStates(inv, 'misc_soulgem_petty', { { n = 1, soul = 'rat' }, { n = 1, soul = 'mudcrab' } }, W.itemData, 'self')
+    frame()
+    check('OT3-1024: a newly trapped soul fills the empty gem, not the filled one',
+      inv:countWhere('misc_soulgem_petty', 'soul', 'rat') == 1 and inv:countWhere('misc_soulgem_petty', 'soul', 'mudcrab') == 1)
+  end
+  do
+    local W, frame = world()
+    local inv = W.inventory()
+    inv:put('iron_longsword', 1, { condition = 20 })
+    inv:put('iron_longsword', 1, { condition = 300 })
+    -- The body's order: the worn one second, worn a little more; the other untouched.
+    R.applyItemStates(inv, 'iron_longsword', { { n = 1, condition = 300 }, { n = 1, condition = 18 } }, W.itemData, 'av')
+    frame()
+    check('OT3-1024: wear lands on the sword it is (nearest condition), whatever the order',
+      inv:countWhere('iron_longsword', 'condition', 18) == 1 and inv:countWhere('iron_longsword', 'condition', 300) == 1)
+    -- Three filled gems in one stack of the bucket, two stacks here: no split, no write.
+    local inv2 = W.inventory()
+    inv2:put('misc_soulgem_common', 2, { soul = 'scamp' })
+    inv2:put('misc_soulgem_common', 1, {})
+    inv2:put('misc_soulgem_common', 1, { soul = 'scamp' })
+    local n2 = R.applyItemStates(inv2, 'misc_soulgem_common', { { n = 1 }, { n = 3, soul = 'scamp' } }, W.itemData, 'self')
+    frame()
+    check('OT3-1024: an entry spans the stacks already holding its state (3 filled, 1 empty, nothing written)',
+      n2 == 1 and inv2:countWhere('misc_soulgem_common', 'soul', 'scamp') == 3 and inv2:countOf('misc_soulgem_common') == 4)
+  end
+
   -- #2 TWO DOCS IN ONE FRAME. The avatar must hold what the doc says once the frame is over.
   do
     local W, frame = world()

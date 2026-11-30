@@ -63,49 +63,127 @@ end
 
 -- ---------------------------------------------------------------- item states (#234)
 -- Write one record's item-state bucket onto the stacks the inventory holds for it. Entries are
--- one per stack, in inventory order, each with its stack size `n`; a stateless entry ({n=k})
--- only advances the walk. A stateful entry is written to a piece of EXACTLY n items: the stack
--- is split first when it holds more, and the piece goes back into the inventory (a partly-used
--- or souled item never restacks with fresh ones). An entry without `n` (a pre-#234 doc) takes
--- the rest of the stack. Returns how many entries wrote a state.
+-- one per stack, each with its stack size `n`; a stateless entry ({n=k}) writes nothing. A
+-- stateful entry is written to a piece of EXACTLY n items: the stack is split first when it
+-- holds more, and the piece goes back into the inventory (a partly-used or souled item never
+-- restacks with fresh ones). Returns how many stateful entries the stacks hold now.
 --
--- The split test reads the stack's LIVE count (split() lowers it at once), not the walk's
--- running remainder: that remainder also discounts stateless entries walked past WITHOUT a
--- split, so a stack of three walked as {n=2},{n=1,soul} compared 1 < 1, split nothing and wrote
--- the soul onto all three gems.
+-- OT3-1024: BY STATE, NOT BY POSITION. The bucket is in the order of the pack that sent it (the
+-- owner's, the server's record), and THIS inventory may hold the same stacks in another order:
+-- an avatar body re-adds a relogged pack in its own order, an item dropped and picked up goes to
+-- the back of one pack only. Walked by position, and writing never clears a soul, a filled and an
+-- empty petty gem held the other way round became two filled gems (s1030 leg 2 retry on
+-- 88b3e8a1). Each stateful entry now goes to the stack that most plausibly is it, in passes over
+-- all entries (core/stalestates.ts pairStacks on the server): a stack already in that state (no
+-- write), then one with the same soul, then a soulless one for a soulless entry, then any; within
+-- a pass the nearest condition and charge, then the first in inventory order. A pre-#234 bucket
+-- (an entry without `n`) is walked by position, whole stacks, as before.
+--
+-- The split test reads the stack's LIVE count (split() lowers it at once): a stack of three
+-- walked as {n=2},{n=1,soul} must split, or the soul lands on all three gems.
 --
 -- `itemData(obj)` is types.Item.itemData; `key`, when given, records each moved piece as in
 -- flight, so a reconcile later in the same frame does not read the split as a shortfall.
+local function writeState(inventory, item, n, st, itemData, key, localId)
+    local piece = item
+    if n < (item.count or 1) then piece = item:split(n) end
+    local d = itemData(piece)
+    if st.condition ~= nil then pcall(function() d.condition = st.condition end) end
+    if st.charge ~= nil then pcall(function() d.enchantmentCharge = st.charge end) end
+    if st.soul ~= nil then pcall(function() d.soul = st.soul end) end
+    if piece ~= item then R.moveInto(piece, inventory, key, localId) end
+end
+
+local function isStateful(st)
+    return st.condition ~= nil or st.charge ~= nil or st.soul ~= nil
+end
+
 function R.applyItemStates(inventory, localId, bucket, itemData, key)
     local stacks = {}
     for _, item in ipairs(inventory:getAll()) do
         if item.recordId == localId and (item.count or 1) > 0 then stacks[#stacks + 1] = item end
     end
-    local si = 1
-    local left = stacks[1] and (stacks[1].count or 1) or 0 -- of stacks[si], not yet walked
+    if #stacks == 0 then return 0 end
+    local legacy = false
+    for _, st in ipairs(bucket or {}) do if st.n == nil then legacy = true end end
     local applied = 0
-    for _, st in ipairs(bucket or {}) do
-        local item = stacks[si]
-        if not item then break end
-        local n = st.n or left
-        if n > left then n = left end
-        local stateful = st.condition ~= nil or st.charge ~= nil or st.soul ~= nil
-        if stateful and n > 0 then
-            local piece = item
-            if n < (item.count or 1) then piece = item:split(n) end
-            local d = itemData(piece)
-            if st.condition ~= nil then pcall(function() d.condition = st.condition end) end
-            if st.charge ~= nil then pcall(function() d.enchantmentCharge = st.charge end) end
-            if st.soul ~= nil then pcall(function() d.soul = st.soul end) end
-            applied = applied + 1
-            if piece ~= item then R.moveInto(piece, inventory, key, localId) end
+    if legacy then
+        local si, left = 1, stacks[1].count or 1
+        for _, st in ipairs(bucket or {}) do
+            local item = stacks[si]
+            if not item then break end
+            local n = st.n or left
+            if n > left then n = left end
+            if isStateful(st) and n > 0 then
+                writeState(inventory, item, n, st, itemData, key, localId)
+                applied = applied + 1
+            end
+            left = left - n
+            if left <= 0 then
+                si = si + 1
+                left = stacks[si] and (stacks[si].count or 1) or 0
+            end
         end
-        left = left - n
-        if left <= 0 then
-            si = si + 1
-            left = stacks[si] and (stacks[si].count or 1) or 0
+        return applied
+    end
+    -- Each stack: its state as this engine holds it and the units no entry has claimed yet.
+    local cur, used = {}, {}
+    for i, item in ipairs(stacks) do cur[i] = R.readState(item, itemData); used[i] = 0 end
+    local function avail(i) return (stacks[i].count or 1) - used[i] end
+    local function soulOf(st) return string.lower(tostring(st.soul or '')) end
+    local function dist(a, b)
+        local d = 0
+        for _, f in ipairs({ 'condition', 'charge' }) do
+            local x, y = a[f], b[f]
+            if x ~= nil or y ~= nil then
+                if x == nil or y == nil then d = d + 1e6 else d = d + math.abs(x - y) end
+            end
+        end
+        return d
+    end
+    -- The entry already describes the stack: the soul is the same (none is none) and each figure
+    -- the entry names is there.
+    local function holds(st, c)
+        if soulOf(st) ~= soulOf(c) then return false end
+        if st.condition ~= nil and (c.condition == nil or math.abs(c.condition - st.condition) >= 0.5) then return false end
+        if st.charge ~= nil and (c.charge == nil or math.abs(c.charge - st.charge) >= 0.01) then return false end
+        return true
+    end
+    local passes = {
+        holds,
+        function(st, c) return st.soul ~= nil and soulOf(st) == soulOf(c) end,
+        function(st, c) return st.soul == nil and c.soul == nil end,
+        function() return true end,
+    }
+    local need, done = {}, {}
+    for e, st in ipairs(bucket or {}) do need[e] = isStateful(st) and math.max(0, st.n) or 0; done[e] = false end
+    for _, ok in ipairs(passes) do
+        for e, st in ipairs(bucket or {}) do
+            while need[e] > 0 do
+                local best, bestD
+                for i = 1, #stacks do
+                    if avail(i) > 0 and ok(st, cur[i]) then
+                        local d = dist(st, cur[i])
+                        if best == nil or d < bestD then best, bestD = i, d end
+                    end
+                end
+                if not best then break end
+                local k = math.min(need[e], avail(best))
+                if holds(st, cur[best]) then
+                    used[best] = used[best] + k
+                elseif k < (stacks[best].count or 1) then
+                    -- A piece splits off (its live count drops by k): what is left keeps its state.
+                    writeState(inventory, stacks[best], k, st, itemData, key, localId)
+                else
+                    writeState(inventory, stacks[best], k, st, itemData, key, localId)
+                    used[best] = used[best] + k
+                end
+                need[e] = need[e] - k
+                done[e] = true
+            end
         end
     end
+    for e in ipairs(bucket or {}) do if done[e] then applied = applied + 1 end end
     return applied
 end
 

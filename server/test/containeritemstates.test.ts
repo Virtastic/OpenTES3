@@ -415,3 +415,67 @@ test('OT3-1022: sell to a merchant and buy back twice, the second buy overtaken 
     assert.equal(recordOf(server, charId, RING).n, 1, `round ${round}: bought back once, not ${recordOf(server, charId, RING).n}`);
   }
 });
+
+// ------------------------------------- OT3-1024 (s1030's retry): the body's order is not the owner's
+
+/** What the owner's client does with a SelfItemStates bucket (reconcile.lua applyItemStates up to
+ *  OT3-1024): walks its own stacks in order, writes each stateful entry's fields, never clears. */
+function clientWrites(stacks: St[], bucket: St[]): St[] {
+  const out = stacks.map((s) => ({ ...s }));
+  let si = 0;
+  for (const st of bucket) {
+    if (si >= out.length) break;
+    if (st.soul !== undefined) out[si]!.soul = st.soul;
+    if (st.condition !== undefined) out[si]!.condition = st.condition;
+    if (st.charge !== undefined) out[si]!.charge = st.charge;
+    si += 1; // every stack here is one item
+  }
+  return out;
+}
+
+test('OT3-1024: alignToRecord keeps the record\'s order and pairs the body\'s units by state', async () => {
+  const { alignToRecord } = await import('../src/core/stalestates');
+  const take = (theirs: St) => ({ ...theirs });
+  // The body holds the two gems the other way round: nothing moves.
+  assert.deepEqual(alignToRecord([{ n: 1 }, { n: 1, soul: 'scamp' }], [{ n: 1, soul: 'scamp' }, { n: 1 }], 2, take),
+    [{ n: 1, soul: 'scamp' }, { n: 1 }]);
+  // ...nor with the empty one a plain unit the record lists no state for (listed now, at the back).
+  assert.deepEqual(alignToRecord([{ n: 1 }, { n: 1, soul: 'scamp' }], [{ n: 1, soul: 'scamp' }], 2, take), [{ n: 1, soul: 'scamp' }, { n: 1 }]);
+  // A soul the body trapped lands on an empty unit, the record's filled one keeps its own.
+  assert.deepEqual(alignToRecord([{ n: 1, soul: 'rat' }, { n: 1, soul: 'scamp' }], [{ n: 1, soul: 'scamp' }, { n: 1 }], 2, take),
+    [{ n: 1, soul: 'scamp' }, { n: 1, soul: 'rat' }]);
+  // Wear lands on the stack it is (nearest condition), a split stack of the body is one stack here.
+  assert.deepEqual(alignToRecord([{ n: 1, condition: 90 }, { n: 1, condition: 20 }], [{ n: 1, condition: 25 }, { n: 1, condition: 100 }], 2, take),
+    [{ n: 1, condition: 20 }, { n: 1, condition: 90 }]);
+  assert.deepEqual(alignToRecord([{ n: 1, soul: 'rat' }, { n: 1, soul: 'rat' }], [{ n: 2, soul: 'rat' }], 2, take), [{ n: 2, soul: 'rat' }]);
+  // The merge sees the record stack index (-1: a plain unit).
+  const seen: number[] = [];
+  alignToRecord([{ n: 3 }], [{ n: 1, condition: 5 }, { n: 1 }], 3, (t2, _m, i) => { seen.push(i); return t2; });
+  assert.deepEqual(seen.sort(), [-1, 0, 1]);
+});
+
+test('OT3-1024: an empty gem dropped and picked up goes to the back of the owner\'s pack only: the body\'s report does not put the filled gem\'s soul on it', async (t) => {
+  const server = await boot(t);
+  const { peer, a, charId } = await enter(server, t, 'Gemorder', true);
+  // The owner's pack: the empty gem first, the filled one behind it; the body agrees.
+  await holding(server, peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1, soul: 'scamp' }] });
+  await declared(peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1, soul: 'scamp' }] });
+  // The empty gem (the first stack) is dropped and picked up: on the owner's engine it rejoins at
+  // the END. The drop's declaration and the pickup's come before the body sheds anything.
+  const net = await dropOne(a, GEM);
+  await pickUp(a, net);
+  let owner: St[] = [{ n: 1, soul: 'scamp' }, { n: 1 }];
+  await declared(peer, a, [{ id: GEM, n: 2 }], { [GEM]: owner });
+  assert.deepEqual(soulsOf(recordOf(server, charId, GEM).states), ['scamp']);
+  // The body still holds them in the old order and reports so.
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, itemStates: { [GEM]: [{ n: 1 }, { n: 1, soul: 'scamp' }] } }] });
+  const sent = ((await a.waitEvent('SelfItemStates')).value as { itemStates: States }).itemStates[GEM]!;
+  owner = clientWrites(owner, sent);
+  assert.deepEqual(owner.map((s) => s.soul ?? null), ['scamp', null],
+    `the owner's engine, handed ${JSON.stringify(sent)}, holds ${JSON.stringify(owner)}: the soul was copied onto the empty gem`);
+  const r = recordOf(server, charId, GEM);
+  assert.equal(r.n, 2);
+  assert.deepEqual(soulsOf(r.states), ['scamp'], 'one soul on the record');
+  assert.equal(r.states[0]?.soul, 'scamp', 'in the owner\'s order');
+});

@@ -138,8 +138,10 @@ function dist(a: ItemStateDoc, b: ItemStateDoc): number {
   return d;
 }
 
-/** Pairs each claimed stack with the record stack it most plausibly is (index into `rec`). */
-function pairStacks(claim: readonly ItemStateDoc[], rec: readonly ItemStateDoc[]): (number | undefined)[] {
+/** Pairs each claimed stack with the record stack it most plausibly is (index into `rec`).
+ *  `nearest` (OT3-1024): of equally plausible record stacks, the one nearest the claim's own
+ *  position (else the first): units the record cannot tell apart keep the claim's order. */
+function pairStacks(claim: readonly ItemStateDoc[], rec: readonly ItemStateDoc[], nearest = false): (number | undefined)[] {
   const pair: (number | undefined)[] = claim.map(() => undefined);
   const used = new Set<number>();
   const pass = (want: (c: ItemStateDoc) => boolean, ok: (c: ItemStateDoc, r: ItemStateDoc) => boolean): void => {
@@ -149,7 +151,7 @@ function pairStacks(claim: readonly ItemStateDoc[], rec: readonly ItemStateDoc[]
       rec.forEach((r, j) => {
         if (used.has(j) || !ok(c, r)) return;
         const d = dist(c, r);
-        if (d < bestD) { best = j; bestD = d; }
+        if (d < bestD || (nearest && d === bestD && Math.abs(j - i) < Math.abs(best! - i))) { best = j; bestD = d; }
       });
       if (best !== undefined) { pair[i] = best; used.add(best); }
     });
@@ -159,6 +161,73 @@ function pairStacks(claim: readonly ItemStateDoc[], rec: readonly ItemStateDoc[]
   pass((c) => c.soul === undefined, (_c, r) => r.soul === undefined);
   pass(() => true, () => true);
   return pair;
+}
+
+/** OT3-1024: THE PEER'S REPORT OF A RECORD, LAID ON THE RECORD'S OWN ORDER. A bucket is
+ *  positional (one entry per stack, in the OWNER'S inventory order: its declarations set it, a
+ *  credit appends, a drop or put takes the tail), but the avatar's body holds its own stacks in
+ *  its own order: two gems re-added after a relog, a stack split there by a state write. The
+ *  report was merged index by index and replaced the record's order with the body's, and the
+ *  owner's client, handed that bucket (SelfItemStates), wrote it onto its own stacks by position
+ *  -- a write that never clears a soul -- so a filled and an empty petty gem the two engines held
+ *  in opposite orders became two filled gems on the owner's engine (s1030 leg 2 retry, 88b3e8a1:
+ *  the empty gem dropped and picked up went to the back of the owner's pack only).
+ *  The report is now taken unit by unit and each unit is paired with the record unit it most
+ *  plausibly is (pairStacks: same state, then same soul, then soulless to soulless, then any);
+ *  `merge(theirs, mine, i)` decides each unit's state (`i`: the record stack it is, -1 a unit the
+ *  record lists no state for), and the result keeps the record's stacks, in the record's order.
+ *  `count` is how many the record holds (the units past the bucket's are plain). */
+export function alignToRecord(theirs: readonly ItemStateDoc[], mine: readonly ItemStateDoc[], count: number,
+  merge: (theirs: ItemStateDoc, mine: ItemStateDoc, i: number) => ItemStateDoc): ItemStateDoc[] {
+  const bare = (st: ItemStateDoc): ItemStateDoc => {
+    const o: ItemStateDoc = {};
+    if (st.condition !== undefined) o.condition = st.condition;
+    if (st.charge !== undefined) o.charge = st.charge;
+    if (st.soul !== undefined) o.soul = st.soul;
+    if (st.own) o.own = true;
+    return o;
+  };
+  const recUnits: { st: ItemStateDoc; i: number }[] = [];
+  mine.forEach((st, i) => { for (let k = 0; k < nSize(st); k++) recUnits.push({ st: bare(st), i }); });
+  while (recUnits.length < count) recUnits.push({ st: {}, i: -1 });
+  const theirUnits: ItemStateDoc[] = [];
+  for (const st of theirs) for (let k = 0; k < nSize(st); k++) theirUnits.push(bare(st));
+  const pair = pairStacks(theirUnits, recUnits.map((u) => u.st), true);
+  const out: (ItemStateDoc | undefined)[] = recUnits.map(() => undefined);
+  pair.forEach((r, t) => { if (r !== undefined) out[r] = bare(merge(theirUnits[t]!, recUnits[r]!.st, recUnits[r]!.i)); });
+  // Back to stacks: each record stack keeps its size where its units agree (runs otherwise); the
+  // plain units the bucket did not list follow as their own runs.
+  const res: ItemStateDoc[] = [];
+  const key = (st: ItemStateDoc): string => JSON.stringify([st.condition ?? null, st.charge ?? null, st.soul?.toLowerCase() ?? null, st.own ?? false]);
+  let u = 0;
+  const plainFrom = recUnits.findIndex((x) => x.i === -1);
+  const end = plainFrom < 0 ? recUnits.length : plainFrom;
+  while (u < end) {
+    const i = recUnits[u]!.i;
+    let v = u;
+    while (v < end && recUnits[v]!.i === i) v++;
+    for (let a = u; a < v;) {
+      const st = out[a] ?? recUnits[a]!.st;
+      let b = a + 1;
+      while (b < v && key(out[b] ?? recUnits[b]!.st) === key(st)) b++;
+      res.push({ n: b - a, ...st });
+      a = b;
+    }
+    u = v;
+  }
+  if (plainFrom >= 0) {
+    // Listed, as the body's report lists every unit (the debit takes a put's units off the
+    // bucket's tail: a fresh gem the bucket leaves unlisted would cost the filled one its soul).
+    const last = recUnits.length - 1;
+    for (let a = plainFrom; a <= last;) {
+      const st = out[a] ?? {};
+      let b = a + 1;
+      while (b <= last && key(out[b] ?? {}) === key(st)) b++;
+      res.push({ n: b - a, ...st });
+      a = b;
+    }
+  }
+  return res;
 }
 
 export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {

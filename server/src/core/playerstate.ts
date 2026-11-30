@@ -24,7 +24,7 @@ import { countInventory } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
-import { judgeStaleStates, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
+import { alignToRecord, judgeStaleStates, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
@@ -2625,9 +2625,11 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     ctx.store.update(p.charId, (doc) => {
       const have = doc.itemStates ?? {};
       for (const [rid, bucket] of Object.entries(states)) {
-        merged[rid] = bucket.map((theirs, i) => {
-          const mine = have[rid]?.[i] ?? {};
-          if (staleClientChange(p, rid, i, vSeen) && have[rid]?.[i]) return { ...mine };
+        // OT3-1024: paired unit by unit with the record's stacks and kept in the record's order
+        // (the owner's), never the body's: see alignToRecord.
+        const units = bucket.reduce((sum, st) => sum + Math.max(1, st.n ?? 1), 0);
+        merged[rid] = alignToRecord(bucket, have[rid] ?? [], held.get(rid) ?? units, (theirs, mine, i) => {
+          if (i >= 0 && staleClientChange(p, rid, i, vSeen)) return { ...mine };
           const out: ItemStateDoc = { ...theirs };
           if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = Math.min(theirs.charge, mine.charge);
           // `own` (#233): the avatar never uses a lockpick or burns a torch, so its copy's
