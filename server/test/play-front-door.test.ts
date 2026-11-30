@@ -155,7 +155,8 @@ test('a failed openmw.data download and a failed syncfs both say so', clientOpts
   // 409: emscripten's loadPackage rejects with the package path and nothing else fires.
   assert.match(index, /if \(\/openmw\\\.data\/\.test\(String\(e\.reason && e\.reason\.message \|\| e\.reason\)\)\) \{\r?\n\s*fatalOverlay\('Could not download the game'/);
   // 410: FS.syncfs reports failure through its callback's err, which was ignored.
-  assert.match(index, /FS\.syncfs\(false, function\(err\)\{\r?\n\s*if \(err\) append\(/);
+  // OT3-999 counts the flush first (__omwSyncStats); the err report must still be in the callback's opening lines.
+  assert.match(index, /FS\.syncfs\(false, function\(err\)\{(?:\r?\n[^\n]*){0,3}?\r?\n\s*if \(err\) append\(/);
 });
 
 // --- the browser loading the operator's mods ---------------------------------------------------
