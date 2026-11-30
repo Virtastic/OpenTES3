@@ -57,6 +57,10 @@ namespace
     bool gInstalled = false;
     // OT3-983: OSG's state calls are swallowed (installed and not loud again).
     bool gStateQuiet = false;
+    // OT3-983 (5e0d6f72 follow-up): texture binds deferred while quiet (wg_glquiet.hpp), and whether
+    // a flush is issuing them (the context wrappers' reentrant flush/note are then no-ops).
+    LazyTextureBinds gBinds;
+    bool gFlushing = false;
     unsigned gFrame = 0;
     unsigned gLastLogFrame = 0;
     double gLoggedAsked = -1;
@@ -103,71 +107,87 @@ EM_JS(int, omw_wg_glq_install_js, (), {
             return fn(orig, arguments);
         };
     };
+    var wrapTex = function(name, fn) {
+        wrap(name, function(orig, a) {
+            _omw_wg_glq_flush_binds();
+            return fn(orig, a);
+        });
+    };
+    var pass = function(orig, a) { return orig.apply(gl, a); };
+    ["texParameteri", "texParameterf", "getTexParameter", "getParameter", "deleteTexture", "bindTexture"].forEach(function(n) {
+        wrapTex(n, pass);
+    });
+    wrap("activeTexture", function(orig, a) {
+        _omw_wg_glq_flush_binds();
+        var r = orig.apply(gl, a);
+        _omw_wg_glq_note_active(a[0] | 0);
+        return r;
+    });
     var act = function(r) { return r & 15; };
     var shift = function(r) { return r >> 4; };
 
-    wrap("texImage2D", function(orig, a) {
+    wrapTex("texImage2D", function(orig, a) {
         if (a.length < 9) return orig.apply(gl, a);
         var r = plan(1, a[0], a[1], a[2], a[6], a[7], a[3], a[4], 1, 0);
         if (act(r) === 1) return;
         if (act(r) === 2) return orig.call(gl, a[0], a[1], a[2], sh(a[3], shift(r)), sh(a[4], shift(r)), a[5], a[6], a[7], unpackSrc());
         return orig.apply(gl, a);
     });
-    wrap("texImage3D", function(orig, a) {
+    wrapTex("texImage3D", function(orig, a) {
         if (a.length < 10) return orig.apply(gl, a);
         var r = plan(2, a[0], a[1], a[2], a[7], a[8], a[3], a[4], a[5], 0);
         if (act(r) === 1) return;
         if (act(r) === 2) return orig.call(gl, a[0], a[1], a[2], sh(a[3], shift(r)), sh(a[4], shift(r)), a[5], a[6], a[7], a[8], unpackSrc());
         return orig.apply(gl, a);
     });
-    wrap("texStorage2D", function(orig, a) {
+    wrapTex("texStorage2D", function(orig, a) {
         var r = plan(3, a[0], a[1], a[2], 0, 0, a[3], a[4], 1, 0);
         if (act(r) === 2) return orig.call(gl, a[0], a[1], a[2], sh(a[3], shift(r)), sh(a[4], shift(r)));
         return orig.apply(gl, a);
     });
-    wrap("texStorage3D", function(orig, a) {
+    wrapTex("texStorage3D", function(orig, a) {
         var r = plan(4, a[0], a[1], a[2], 0, 0, a[3], a[4], a[5], 0);
         if (act(r) === 2) return orig.call(gl, a[0], a[1], a[2], sh(a[3], shift(r)), sh(a[4], shift(r)), a[5]);
         return orig.apply(gl, a);
     });
-    wrap("copyTexImage2D", function(orig, a) {
+    wrapTex("copyTexImage2D", function(orig, a) {
         var r = plan(8, a[0], a[1], a[2], 0, 0, a[5], a[6], 1, 0);
         if (act(r) === 1) return;
         if (act(r) === 2) return orig.call(gl, a[0], a[1], a[2], a[3], a[4], sh(a[5], shift(r)), sh(a[6], shift(r)), a[7]);
         return orig.apply(gl, a);
     });
-    wrap("compressedTexImage2D", function(orig, a) {
+    wrapTex("compressedTexImage2D", function(orig, a) {
         if (act(plan(5, a[0], a[1], a[2], 0, 0, a[3], a[4], 1, sizeAt(a, 6))) === 1) return;
         return orig.apply(gl, a);
     });
-    wrap("compressedTexImage3D", function(orig, a) {
+    wrapTex("compressedTexImage3D", function(orig, a) {
         if (act(plan(5, a[0], a[1], a[2], 0, 0, a[3], a[4], a[5], sizeAt(a, 7))) === 1) return;
         return orig.apply(gl, a);
     });
-    wrap("texSubImage2D", function(orig, a) {
+    wrapTex("texSubImage2D", function(orig, a) {
         var big = a.length >= 9;
         if (act(plan(6, a[0], a[1], 0, big ? a[6] : a[4], big ? a[7] : a[5], big ? a[4] : 0, big ? a[5] : 0, 1, 0)) === 1) return;
         return orig.apply(gl, a);
     });
-    wrap("texSubImage3D", function(orig, a) {
+    wrapTex("texSubImage3D", function(orig, a) {
         if (act(plan(6, a[0], a[1], 0, a[8], a[9], a[5], a[6], a[7], 0)) === 1) return;
         return orig.apply(gl, a);
     });
-    wrap("compressedTexSubImage2D", function(orig, a) {
+    wrapTex("compressedTexSubImage2D", function(orig, a) {
         if (act(plan(7, a[0], a[1], 0, 0, 0, a[4], a[5], 1, sizeAt(a, 7))) === 1) return;
         return orig.apply(gl, a);
     });
-    wrap("compressedTexSubImage3D", function(orig, a) {
+    wrapTex("compressedTexSubImage3D", function(orig, a) {
         if (act(plan(7, a[0], a[1], 0, 0, 0, a[5], a[6], a[7], sizeAt(a, 9))) === 1) return;
         return orig.apply(gl, a);
     });
     ["copyTexSubImage2D", "copyTexSubImage3D"].forEach(function(n) {
-        wrap(n, function(orig, a) {
+        wrapTex(n, function(orig, a) {
             if (act(plan(9, a[0], a[1], 0, 0, 0, 0, 0, 0, 0)) === 1) return;
             return orig.apply(gl, a);
         });
     });
-    wrap("generateMipmap", function(orig, a) {
+    wrapTex("generateMipmap", function(orig, a) {
         if (act(plan(10, a[0], 0, 0, 0, 0, 0, 0, 0, 0)) === 1) return;
         return orig.apply(gl, a);
     });
@@ -230,6 +250,9 @@ extern "C"
     void emscripten_glStencilOp(GLenum fail, GLenum zfail, GLenum zpass);
     void emscripten_glStencilMask(GLuint mask);
     void emscripten_glLineWidth(GLfloat width);
+    void emscripten_glBindTexture(GLenum target, GLuint texture);
+    void emscripten_glActiveTexture(GLenum texture);
+    void emscripten_glGetIntegerv(GLenum pname, GLint* data);
 }
 
 // While quiet: counted and dropped; otherwise the real call. Only state that a draw, a clear or a
@@ -264,6 +287,62 @@ extern "C"
     void glStencilOp(GLenum fail, GLenum zfail, GLenum zpass) { OMW_WG_QUIET_DIRECT(emscripten_glStencilOp(fail, zfail, zpass)); }
     void glStencilMask(GLuint mask) { OMW_WG_QUIET_DIRECT(emscripten_glStencilMask(mask)); }
     void glLineWidth(GLfloat width) { OMW_WG_QUIET_DIRECT(emscripten_glLineWidth(width)); }
+}
+
+// ---- OT3-983 (5e0d6f72 follow-up): texture binds, deferred while quiet --------------------------------
+// wg_glquiet.hpp LazyTextureBinds. glBindTexture is a direct call (Texture::TextureObject::bind, MyGUI,
+// the composite map renderer); glActiveTexture is direct in OpenMW's code and, for osg::State, the
+// pointer the bridge sets to lazyActiveTexture() (State resolved emscripten_glActiveTexture). Both
+// record while the deferral is on; the context wrappers above flush before any call that reads a
+// binding, and hiddenGlLoud() flushes before the context forwards everything again.
+namespace
+{
+    void flushBinds()
+    {
+        if (gFlushing || !gBinds.pending())
+            return;
+        gFlushing = true;
+        gBinds.flush([](int unit) { emscripten_glActiveTexture(static_cast<GLenum>(unit)); },
+            [](int target, unsigned texture) { emscripten_glBindTexture(static_cast<GLenum>(target), texture); });
+        gFlushing = false;
+    }
+}
+
+extern "C"
+{
+    void glBindTexture(GLenum target, GLuint texture)
+    {
+        if (gBinds.bindTexture(static_cast<int>(target), texture))
+        {
+            ++omw::wg::glquiet::gSkippedStateCalls;
+            return;
+        }
+        flushBinds(); // an untracked target or unit: GL's active unit first
+        emscripten_glBindTexture(target, texture);
+    }
+
+    void glActiveTexture(GLenum texture)
+    {
+        if (gBinds.activeTexture(static_cast<int>(texture)))
+        {
+            ++omw::wg::glquiet::gSkippedStateCalls;
+            return;
+        }
+        emscripten_glActiveTexture(texture);
+    }
+
+    // The context wrappers' hooks (JS): before a call that reads a texture binding or the active unit,
+    // and after an activeTexture that did not come from here.
+    EMSCRIPTEN_KEEPALIVE void omw_wg_glq_flush_binds()
+    {
+        flushBinds();
+    }
+
+    EMSCRIPTEN_KEEPALIVE void omw_wg_glq_note_active(int glEnum)
+    {
+        if (!gFlushing && gBinds.on())
+            gBinds.noteActive(glEnum);
+    }
 }
 
 #undef OMW_WG_QUIET_DIRECT
@@ -327,17 +406,20 @@ namespace omw::wg
         gLoggedDraws = gStats.draws;
         std::printf("[gpu] hidden GL: kept %.1f of %.1f MiB (textures %.1f/%.1f, renderbuffers %.1f/%.1f, buffers "
                     "%.1f/%.1f); skipped: uploads %llu (%.1f MiB), draws %llu, clears %llu, blits %llu, "
-                    "state calls %llu\n",
+                    "state calls %llu; texture binds deferred %llu, issued %llu\n",
             mib(gStats.kept()), mib(gStats.asked()), mib(gStats.texKept), mib(gStats.texAsked), mib(gStats.rbKept),
             mib(gStats.rbAsked), mib(gStats.bufKept), mib(gStats.bufAsked),
             static_cast<unsigned long long>(gStats.uploadsSkipped), mib(gStats.uploadsSkippedBytes),
             static_cast<unsigned long long>(gStats.draws), static_cast<unsigned long long>(gStats.clears),
             static_cast<unsigned long long>(gStats.blits),
-            static_cast<unsigned long long>(glquiet::gSkippedStateCalls));
+            static_cast<unsigned long long>(glquiet::gSkippedStateCalls),
+            static_cast<unsigned long long>(gBinds.deferred()), static_cast<unsigned long long>(gBinds.issued()));
     }
 
     void hiddenGlLoud()
     {
+        flushBinds(); // OT3-983: GL gets every deferred bind before it forwards again
+        gBinds.stop();
         gStateQuiet = false;
         if (gInstalled)
             omw_wg_glq_loud_js();
@@ -351,5 +433,26 @@ namespace omw::wg
     std::uint64_t hiddenGlSkippedCalls()
     {
         return glquiet::gSkippedStateCalls;
+    }
+
+    ActiveTextureFn lazyActiveTexture()
+    {
+        return [](unsigned int texture) { glActiveTexture(static_cast<GLenum>(texture)); };
+    }
+
+    void startLazyTextureBinds()
+    {
+        if (!gStateQuiet || gBinds.on())
+            return;
+        GLint active = GL_TEXTURE0;
+        emscripten_glGetIntegerv(GL_ACTIVE_TEXTURE, &active); // the unit GL has now (OSG's too)
+        gBinds.start(active);
+        std::printf("[gpu] hidden GL quiet: texture binds deferred until a call reads them (active unit %d)\n",
+            active - GL_TEXTURE0);
+    }
+
+    bool lazyTextureBindsOn()
+    {
+        return gBinds.on();
     }
 }

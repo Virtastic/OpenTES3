@@ -482,12 +482,29 @@ namespace OmwWgpu
             // geometry does not rebuild it (a dozen vectors per draw before).
             GeometryLayout layout;
             std::size_t vertexCount = 0;
+            // OT3-983 (5e0d6f72 follow-up): the pipeline attributes this layout gives a vertex
+            // module (by the module's path hash, the same file is the same reflection) and an
+            // instancing mode: each draw matched every reflected input against the layout's slots,
+            // built and sorted the list. Two entries (a shadow pass and the main pass draw one
+            // mesh with two vertex modules); dropped whenever the geometry is uploaded again.
+            struct AttributePlan
+            {
+                bool valid = false;
+                std::uint64_t vertexModule = 0;
+                bool instanced = false;
+                std::vector<VertexAttributeDesc> attributes;
+                bool usesConstant = false, usesInstance = false;
+            };
+            std::array<AttributePlan, 2> plans;
+            std::uint8_t nextPlan = 0;
         };
         // OT3-983: scratch for the per-draw paths (capacity kept across draws).
         GeometryLayout scratchLayout;
         std::vector<std::uint8_t> scratchVertexBytes, scratchDrawBytes, scratchInstanceBytes;
         std::vector<std::uint8_t> scratchKeyBytes;
         PipelineKey scratchKey;
+        // OT3-983 (5e0d6f72 follow-up): the previous primitive's pipeline by its key bytes.
+        omw::wg::perf::LastBytesMemo<WGPURenderPipeline> lastPipeline;
         // OT3-983: the modules and program of the previous draw (a run of one material skips the
         // three cache lookups); cleared by forgetObject.
         struct ProgramMemo
@@ -636,6 +653,7 @@ namespace OmwWgpu
         omw::wg::perf::PerfWindow perfWindow{ 5000.0 };
         double frameStartMs = 0;
         std::uint64_t glSkippedSeen = 0; // OT3-983: omw::wg::hiddenGlSkippedCalls() at the last frame end
+        std::uint64_t osgFindsSeen = 0; // OT3-983 (5e0d6f72 follow-up): omw::wg::perf::gOsgFinds then
         // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
         std::uint64_t frameSerial = 0;
         double lastLogTime = 0;
@@ -1854,12 +1872,23 @@ namespace OmwWgpu
         // ---- pipelines ----------------------------------------------------------------------
         WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)
         {
-            scratchKeyBytes = key.encode();
+            // OT3-983 (5e0d6f72 follow-up): encoded into kept capacity (a fresh vector per primitive
+            // before), and a run of one material finds the previous primitive's key without the hash
+            // and the map (LastBytesMemo: the encoding is canonical; pipelines are never released).
+            key.encodeInto(scratchKeyBytes);
+            if (const WGPURenderPipeline* last = lastPipeline.get(scratchKeyBytes))
+            {
+                ++perf.pipelineKeyMemo;
+                return *last;
+            }
             const std::uint64_t h = fnv1a64(scratchKeyBytes.data(), scratchKeyBytes.size()); // PipelineKey::hash's value
             auto& bucket = pipelines[h];
             for (const auto& [k, p] : bucket)
                 if (k == scratchKeyBytes)
+                {
+                    lastPipeline.remember(scratchKeyBytes, p);
                     return p;
+                }
 
             // Vertex buffers: up to four, attributes sorted by location within each.
             std::vector<WGPUVertexAttribute> attrs[VertexBufferCount];
@@ -1942,6 +1971,7 @@ namespace OmwWgpu
             pipelineStats.onCreate();
             ++perf.pipelinesCreated;
             bucket.emplace_back(scratchKeyBytes, p);
+            lastPipeline.remember(scratchKeyBytes, p);
             return p;
         }
 
@@ -2498,6 +2528,9 @@ namespace OmwWgpu
             const std::uint64_t glSkipped = omw::wg::hiddenGlSkippedCalls();
             I.perf.glSkipped = glSkipped - I.glSkippedSeen;
             I.glSkippedSeen = glSkipped;
+            // OT3-983 (5e0d6f72 follow-up): the bridge's OSG map searches since the previous frame end.
+            I.perf.osgFinds = omw::wg::perf::gOsgFinds - I.osgFindsSeen;
+            I.osgFindsSeen = omw::wg::perf::gOsgFinds;
             I.perfWindow.add(I.perf);
             if (I.perfWindow.due(now))
             {
@@ -2523,6 +2556,9 @@ namespace OmwWgpu
                 // every publish (s992 on 6ad759d4), so the 17th value is set by a call of its own.
                 EM_ASM({ globalThis.__omwWgpuPerf.opaqueDepth = $0; }, v[16]);
                 EM_ASM({ globalThis.__omwWgpuPerf.glSkipped = $0; }, w.avg(&FramePerf::glSkipped));
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { osgFinds: $0, plans: $1, keyMemo: $2 }); },
+                    w.avg(&FramePerf::osgFinds), w.avg(&FramePerf::attributePlansReused),
+                    w.avg(&FramePerf::pipelineKeyMemo));
                 // clang-format on
                 I.perfWindow.restart(now);
             }
@@ -2854,6 +2890,8 @@ namespace OmwWgpu
                 if (!ibytes.empty())
                     I.writeBuffer(cached.buffer, perInstanceAt, ibytes.data(), ibytes.size());
                 cached.version = draw.geometryVersion;
+                for (Impl::VertexBuf::AttributePlan& ap : cached.plans)
+                    ap.valid = false; // a new layout
                 ++I.perf.geometryUploads;
             }
             vbuf = dbuf = ibuf = cached.buffer;
@@ -2875,41 +2913,68 @@ namespace OmwWgpu
         key.vertexModule = vs->pathHash;
         key.fragmentModule = fs->pathHash;
         bool usesConstant = false, usesInstance = false;
-        for (const ReflectedVertexInput& in : vs->reflection.inputs)
+        // OT3-983 (5e0d6f72 follow-up): a cached geometry keeps the list per vertex module.
+        Impl::VertexBuf::AttributePlan* plan = nullptr;
+        if (!draw.dynamic)
+            for (Impl::VertexBuf::AttributePlan& ap : cached.plans)
+                if (ap.valid && ap.vertexModule == vs->pathHash && ap.instanced == instanced)
+                    plan = &ap;
+        if (plan)
         {
-            auto find = [&](const std::vector<std::pair<VertexSlot, std::uint32_t>>& slots,
-                            const std::vector<VertexAttributeDesc>& attrs) -> const VertexAttributeDesc* {
-                for (std::size_t i = 0; i < slots.size(); ++i)
-                {
-                    const bool indexed = in.slot == VertexSlot::TexCoord || in.slot == VertexSlot::Attrib;
-                    if (slots[i].first == in.slot && (!indexed || slots[i].second == in.index))
-                        return &attrs[i];
-                }
-                return nullptr;
-            };
-            const VertexAttributeDesc* a = find(layout.perVertexSlots, layout.perVertex);
-            if (!a)
-                a = find(layout.perDrawSlots, layout.perDraw);
-            if (!a)
-                a = find(layout.perInstanceSlots, layout.perInstance);
-            VertexAttributeDesc d;
-            if (a)
-                d = *a;
-            else
-            {
-                d.format = VertexFormat::Float32x4;
-                d.buffer = ConstantBuffer;
-                d.offset = 0;
-                d.stride = 16;
-                usesConstant = true;
-            }
-            d.location = in.location;
-            d.stride = vertexBufferStride(d.buffer, d.stride, instanced);
-            usesInstance = usesInstance || d.buffer == PerInstanceBuffer;
-            key.attributes.push_back(d);
+            key.attributes = plan->attributes;
+            usesConstant = plan->usesConstant;
+            usesInstance = plan->usesInstance;
+            ++I.perf.attributePlansReused;
         }
-        std::sort(key.attributes.begin(), key.attributes.end(),
-            [](const auto& a, const auto& b) { return a.location < b.location; });
+        else
+        {
+            for (const ReflectedVertexInput& in : vs->reflection.inputs)
+            {
+                auto find = [&](const std::vector<std::pair<VertexSlot, std::uint32_t>>& slots,
+                                const std::vector<VertexAttributeDesc>& attrs) -> const VertexAttributeDesc* {
+                    for (std::size_t i = 0; i < slots.size(); ++i)
+                    {
+                        const bool indexed = in.slot == VertexSlot::TexCoord || in.slot == VertexSlot::Attrib;
+                        if (slots[i].first == in.slot && (!indexed || slots[i].second == in.index))
+                            return &attrs[i];
+                    }
+                    return nullptr;
+                };
+                const VertexAttributeDesc* a = find(layout.perVertexSlots, layout.perVertex);
+                if (!a)
+                    a = find(layout.perDrawSlots, layout.perDraw);
+                if (!a)
+                    a = find(layout.perInstanceSlots, layout.perInstance);
+                VertexAttributeDesc d;
+                if (a)
+                    d = *a;
+                else
+                {
+                    d.format = VertexFormat::Float32x4;
+                    d.buffer = ConstantBuffer;
+                    d.offset = 0;
+                    d.stride = 16;
+                    usesConstant = true;
+                }
+                d.location = in.location;
+                d.stride = vertexBufferStride(d.buffer, d.stride, instanced);
+                usesInstance = usesInstance || d.buffer == PerInstanceBuffer;
+                key.attributes.push_back(d);
+            }
+            std::sort(key.attributes.begin(), key.attributes.end(),
+                [](const auto& a, const auto& b) { return a.location < b.location; });
+            if (!draw.dynamic)
+            {
+                Impl::VertexBuf::AttributePlan& ap = cached.plans[cached.nextPlan];
+                cached.nextPlan = static_cast<std::uint8_t>((cached.nextPlan + 1) % cached.plans.size());
+                ap.valid = true;
+                ap.vertexModule = vs->pathHash;
+                ap.instanced = instanced;
+                ap.attributes = key.attributes;
+                ap.usesConstant = usesConstant;
+                ap.usesInstance = usesInstance;
+            }
+        }
         for (std::uint32_t i = 0; i < I.passColorCount; ++i)
             key.colorFormats[i] = I.passColor[i];
         key.colorCount = I.passColorCount;

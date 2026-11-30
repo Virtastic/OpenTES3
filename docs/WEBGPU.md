@@ -42,7 +42,7 @@ The rules this work keeps:
 | OT3-258 | WG16 rollout | **built 2026-11-27** (server `[renderer]` + `webgpu-off` kill switch on GET /worlds, page cache + re-read, Settings "Renderer" row); no flip: ships opt-in, WebGL2 default | `server/src/config.ts`, `gateway/directory.ts`, `play/index.html`, `play/launcher.html`, `deploy/mp-health.py`; tests `renderer-select`, `renderer-rollout`, `chooser`, `mphealth` |
 | OT3-960 | WebGPU on the real GPU | **written, unbaked (2026-11-28)**: a software/fallback adapter is "no WebGPU" (page probe and engine), adapter in telemetry/Settings/harness, `HARNESS_GPU=intel` requires Intel, s989 reports CPU per process and GPU busy (section "OT3-960" under WG13); host-tested, em++ syntax-checked | `play/index.html` `OMW_SOFTWARE_ADAPTER`/`omwGpuFallbackForced`/`omwWebGpuEngineAdapter`, `wasm-build/webgpu/wg_adapter.hpp` + `omw_webgpu.cpp` `onAdapter`, `gpu-modes.mjs` `rendererVerdict`, run-harness `HARNESS_GPU_VENDOR`, `gpu-memory.mjs` `chromeCpuSnapshot`/`cpuUsage`, `deploy/mp-health.py`; tests `renderer-select`, `webgpu-harness`, `harness-gpu`, `webgpu-measure`, `mphealth`, `webgpu/test/wg_adapter_test.cpp` |
 | OT3-959 | alpha of formats without one | **written, unbaked (2026-11-28)**: every texture or render target whose GL internal format has no alpha samples alpha 1 (section "Formats without alpha" under WG6); host-tested, em++ syntax-checked | `glFormatSamplesOpaqueAlpha`/`forcesOpaqueAlpha`/`targetWriteMask` in `scene_logic`, `clearOpaque`/`beginPass`/pipeline `writeMask`/`uploadLayer` in `wgpu_scene.cpp`, `uploadInternalFormat` in the bridge; host test `webgpu/test/scene_logic_test.cpp`, `server/test/webgpu-logic.test.ts` |
-| OT3-983 | CPU cost of the recording | **partly baked (a34be416 on b7c67860: 1.4-2.1x WebGL2, ~20% less per draw); OSG state calls into the quiet hidden GL, attribute casts, lazy matrices and unread vertex slots cut 2026-11-30, unbaked**; first round 2026-11-28: the 833e1eaf exteriors cost 3-7x WebGL2 on the Arc (s992 balmora-port p50 194 vs 26 ms at 2785 draws, the engine's frame time tracking it): uniforms asked by name ~66 times per draw, log lines built per miss, per-draw layout/key rebuilds, redundant encoder calls, every bind group dropped on a texture release. Fixed by name ids, lazy logs, cached layouts, a pass state cache, block reuse and targeted bind-group purges; the `[gpu] perf` line measures it (section "OT3-983" under WG6); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_perf.hpp`, `wg_glquiet.hpp`/`.cpp` (`QuietExtensions`, the native state calls), `wgpu_scene.cpp` (`bindResources`, `draw`, `pipelineFor`, `purgeReleasedViews`), the bridge's `StateInputs::uniformId` and `Recorder::record`; tests `webgpu/test/wg_perf_test.cpp`, `server/test/webgpu-perf.test.ts` |
+| OT3-983 | CPU cost of the recording | **partly baked (a34be416 on b7c67860: 1.4-2.1x WebGL2, ~20% less per draw); OSG state calls into the quiet hidden GL, attribute casts, lazy matrices and unread vertex slots cut 2026-11-30 (5e0d6f72), then OSG's map searches per uniform ask and state read, deferred texture binds, the pipeline key's allocation and the per-draw attribute list (2026-11-30, second round), unbaked; render bundles judged not to fit yet (section "OT3-983")**; first round 2026-11-28: the 833e1eaf exteriors cost 3-7x WebGL2 on the Arc (s992 balmora-port p50 194 vs 26 ms at 2785 draws, the engine's frame time tracking it): uniforms asked by name ~66 times per draw, log lines built per miss, per-draw layout/key rebuilds, redundant encoder calls, every bind group dropped on a texture release. Fixed by name ids, lazy logs, cached layouts, a pass state cache, block reuse and targeted bind-group purges; the `[gpu] perf` line measures it (section "OT3-983" under WG6); host-tested, em++ syntax-checked | `wasm-build/webgpu/wg_perf.hpp`, `wg_glquiet.hpp`/`.cpp` (`QuietExtensions`, the native state calls), `wgpu_scene.cpp` (`bindResources`, `draw`, `pipelineFor`, `purgeReleasedViews`), the bridge's `StateInputs::uniformId` and `Recorder::record`; tests `webgpu/test/wg_perf_test.cpp`, `server/test/webgpu-perf.test.ts` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -978,6 +978,73 @@ s989), against b7c67860's balmora-street line: `glSkipped=` about 3-5 a draw (50
 `encoder=` down by up to one issued call a draw; drawMs about 12-13 us a draw (was 13.9); frameMs
 about 20-23 us a draw (was 27.9), i.e. frameMs - drawMs about 8-10 us a draw (was 14); the exterior
 p50 against WebGL2 (acceptance 1.5x); the picture unchanged (ssim per pair against b7c67860).
+
+**After 5e0d6f72: OSG's map searches, texture binds, the key allocation (OT3-983, 2026-11-30, second
+round, unbaked).** The maintainer's bar (2026-11-30): WebGPU must match or beat WebGL2 before any
+default flip. Read from the code path after 5e0d6f72, what a draw still paid that WebGL2 does not:
+- **Two `std::map` searches per uniform ask.** ~36 asks a draw (1d7e11cf: lookups 30805 for 843
+  draws) each ran `PerContextProgram::getUniformLocation` (a `std::map<nameID>`) and then the
+  last-applied list (a `std::map<location>`): ~70 tree walks of cache misses a draw. Now a slot per
+  (`PerContextProgram`, scene name id) (`wg_perf.hpp` `OwnerSlots`) holds the location, found once,
+  and the last-applied entry's node (`FindMemo`: a `std::map` node never moves, and the list only
+  grows between links). All slots start over at any program link: `wg_glquiet.hpp` `LinkCounter`
+  wraps the context's `GLExtensions::glLinkProgram`/`glProgramBinary`, the only calls before which
+  `linkProgram` clears both maps (a new `PerContextProgram` at a freed address is linked before it is
+  applied), and a GL-path draw moves the epoch too (`Debug::DebugCustomDraw`'s
+  `resetAppliedUniforms`). An ask by name, or before the counter is installed, searches as before.
+- **~20 `osg::State` reads a draw, each an out-of-line call and a `std::map` find** (glStateOf's 8
+  attributes and 5 modes, the clip control, each sampler's unit, each generic array's divisor). Now
+  each keeps its stack node (`StateReads`, `FindMemo` on `State`'s maps, which only `releaseGLObjects`
+  clears), reset at every frame start; the same answers (last applied value/attribute, false/null
+  without a stack).
+- **Texture binds still reached WebGL.** OSG binds every changed unit of every draw
+  (`glActiveTexture` + `glBindTexture`, 2-6 calls a draw) and nothing reads the bindings while quiet,
+  except a later upload. Now they are recorded while quiet (`wg_glquiet.hpp` `LazyTextureBinds`: the
+  last per unit and target wins) and issued, all of them, right before any call that reads a texture
+  binding or the active unit: every texture upload/storage/copy/mipmap call, `texParameter*`,
+  `getTexParameter`, `getParameter`, `deleteTexture`, and a `bindTexture`/`activeTexture` from JS (the
+  context wrappers call `omw_wg_glq_flush_binds` first). `glBindTexture`/`glActiveTexture` are native
+  overrides (direct callers); `osg::State`'s own `_glActiveTexture` (resolved to
+  `emscripten_glActiveTexture`) is pointed at the deferring one by the bridge at the frame quiet starts,
+  and the model starts from GL's active unit then. Going loud flushes first. GL's bindings are what
+  the eager calls would have left at every point something reads them (host test against a fake
+  context). The `[gpu] hidden GL:` line says `texture binds deferred D, issued I`.
+- **The pipeline key** was encoded into a fresh vector per primitive (an allocation and a free) and
+  hashed byte by byte: now `PipelineKey::encodeInto` kept capacity, and the previous primitive's
+  bytes are compared first (`LastBytesMemo`; pipelines are never released).
+- **The attribute list** (each reflected input matched against the layout's slots, then sorted) is
+  kept per cached geometry and vertex module (two entries, dropped on every upload).
+- `textureSource`'s composite-map set is hashed.
+Counted on the perf line: `osgFinds=` (OSG map searches left in the frame: ~90 a draw before;
+expected a few hundred a frame at a standing view, more only in a frame that links programs),
+`plans=` (draws whose attribute list was kept), `keyMemo=` (pipelines found by the last key), and
+`__omwWgpuPerf.osgFinds/plans/keyMemo`.
+
+**Render bundles: not yet (OT3-983, 2026-11-30).** GPURenderBundle would replace a run of draws'
+encoder calls by one `executeBundles`. In this model it does not pay and is not safe to add blind:
+(a) a bundle bakes each `setBindGroup`'s dynamic offsets, while every draw's uniform blocks land at
+a new ring offset each frame (the ring rewinds per frame) and the model-view of every draw changes
+whenever the camera moves, so a bundle would be stale the next frame unless the uniforms move to
+persistent per-draw slots (camera matrices in a per-pass group, the rest in a slot per draw: a
+change to wgsl-prep's layout and the WG5 bake); (b) it saves only the issued encoder calls, about
+4.7 JS crossings a draw (1d7e11cf: encoder=3099 issued for 843 draws, plus the draw), not the input
+gathering, because "this draw is unchanged" can only be known by reading its inputs; (c) OSG culls and
+re-sorts (the transparent bin by depth) every frame, and occlusion queries and depth-range viewport
+changes cannot be in a bundle, so runs would be short outside static opaque terrain. Next step,
+measured first: a Chrome performance trace of one exterior frame at the next bake, the time in wasm
+against the time in the WebGPU JS calls. If the calls dominate after this round, the follow-up is
+persistent per-draw uniform slots plus bundles per static opaque run (OT3-1017).
+
+**Verify at the next `OMW_WEBGPU=1` bake** (s992 with `HARNESS_RENDERER=both HARNESS_GPU=intel`, s989),
+against b7c67860's balmora-street line (1540 draws, drawMs 21.4 = 13.9 us a draw, frameMs 43.0 =
+27.9 us a draw) and 5e0d6f72's expectation (drawMs 12-13, frameMs 20-23 us a draw): the log has
+`[gpu] uniform asks: per-program slots on` and `[gpu] hidden GL quiet: texture binds deferred`;
+`osgFinds=` in the hundreds a frame, not ~10^5; `keyMemo=` a large share of `prims=`, `plans=` close to
+`draws=`; `glSkipped=` up by the deferred binds (2-6 a draw); the hidden GL line's `issued` far below
+`deferred`; drawMs about 8-9 us a draw; frameMs about 13-16 us a draw (balmora-street ~20-25 ms at
+1540 draws); the exterior frame p50 about 1.2-1.4x WebGL2 (acceptance 1.5x; the maintainer's bar is
+1.0x); the picture unchanged (ssim per pair against the previous bake; no `[gpu] error`, no FRAME_BUFFER
+fallback line from OSG's RenderStage).
 
 **The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
 run once per renderer pass, so the same walk is shot on both:

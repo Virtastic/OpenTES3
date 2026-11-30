@@ -119,9 +119,11 @@
 #include <map>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <typeinfo>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #ifndef GL_SAMPLE_ALPHA_TO_COVERAGE
@@ -299,6 +301,9 @@ namespace
         unsigned osgId = 0;
         BuiltinUniform builtin = BuiltinUniform::None;
         bool projectionUniform = false; // OpenMW's own "projectionMatrix" (remapped per pass)
+        // OT3-983 (5e0d6f72 follow-up): the scene's name id (NameTable::kNone when asked by name):
+        // the key of the per-program slots (gPcpUniforms) that replace the two std::map searches.
+        std::uint32_t sceneId = omw::wg::perf::NameTable::kNone;
     };
     UniformName makeUniformName(std::string_view name)
     {
@@ -316,6 +321,25 @@ namespace
     // By the scene's name id; the ids are dense and stable for the run (wg_perf.hpp NameTable).
     omw::wg::perf::IdSlots<UniformName> gUniformNames;
 
+    // ---- OT3-983 (5e0d6f72 follow-up): a uniform ask without OSG's two std::map searches --------
+    // Every ask of a draw (~36 at an exterior after skipUniformAsk) searched the program's location
+    // map (PerContextProgram::getUniformLocation: std::map<nameID>) and then its last-applied list
+    // (std::map<location>): ~70 tree walks a draw. Per (PerContextProgram, scene name id) the
+    // location is now found once and the last-applied entry's node kept (wg_perf.hpp OwnerSlots,
+    // FindMemo: the list only grows between links), both started over whenever any program links
+    // (the epoch: wg_glquiet.hpp LinkCounter on the context's GLExtensions, installed at the first
+    // recorded frame; the GL path's resetAppliedUniforms moves it too, RecorderCallback). Until the
+    // counter is installed, and for an ask by name, the searches run as before.
+    using AppliedUniformList
+        = std::decay_t<decltype(std::declval<const osg::Program::PerContextProgram&>().*get(LastAppliedUniformsTag{}))>;
+    struct PcpUniform
+    {
+        GLint location = -1;
+        omw::wg::perf::FindMemo<AppliedUniformList> applied;
+    };
+    omw::wg::perf::OwnerSlots<PcpUniform> gPcpUniforms;
+    omw::wg::glquiet::LinkCounter<osg::GLExtensions> gLinkCounter;
+
     // The value the current GL program holds for `name`: the osg::Uniform OSG last applied to
     // that program's location (from this draw's leaf StateSet, a parent, or an earlier draw: GL
     // keeps uniform values per program). Null when the program has no such active uniform or never
@@ -325,6 +349,21 @@ namespace
         const osg::Program::PerContextProgram* pcp = state.getLastAppliedProgramObject();
         if (!pcp)
             return nullptr;
+        if (name.sceneId != omw::wg::perf::NameTable::kNone && gLinkCounter.installed())
+        {
+            bool fresh = false;
+            PcpUniform& slot = gPcpUniforms.at(pcp, name.sceneId, gLinkCounter.links(), fresh);
+            if (fresh)
+            {
+                slot.location = pcp->getUniformLocation(name.osgId);
+                ++omw::wg::perf::gOsgFinds;
+            }
+            if (slot.location < 0)
+                return nullptr;
+            const auto* entry
+                = slot.applied.find(pcp->*get(LastAppliedUniformsTag{}), static_cast<unsigned int>(slot.location));
+            return entry ? entry->first.get() : nullptr;
+        }
         const GLint location = pcp->getUniformLocation(name.osgId);
         if (location < 0)
             return nullptr;
@@ -419,7 +458,8 @@ namespace
     std::unordered_map<const osg::Texture*, TextureEntry> gTextures;
     // OT3-248: the textures of the terrain composite maps compileCompositeMap has seen. A
     // composite map is an imageless render target that also needs its mip chain (fillsOwnMips).
-    std::set<const osg::Texture*> gCompositeTextures;
+    // OT3-983: hashed (textureSource asks for every texture of every draw; a std::set was a tree walk).
+    std::unordered_set<const osg::Texture*> gCompositeTextures;
 
     void fillLayer(const osg::Image* img, TextureLayerData& layer)
     {
@@ -681,6 +721,119 @@ namespace
     };
     AttributeCasts gCasts;
 
+    // ---- OT3-983 (5e0d6f72 follow-up): osg::State's stacks without a std::map find per read -------
+    // glStateOf read 8 attributes and 5 modes, StateInputs the clip control and each sampler's unit,
+    // attribDivisor each generic array's divisor: each an out-of-line State call and a std::map find
+    // (State::getLastAppliedAttribute/Mode/TextureAttribute), ~20 a draw. State's maps only grow
+    // while OSG draws (applyMode/applyAttribute insert with operator[]; State::releaseGLObjects, at
+    // the context's release, is what clears them), so each read keeps the stack node it found
+    // (wg_perf.hpp FindMemo: a node while the map has not shrunk, a miss until it has grown). Every
+    // memo starts over at each frame's start and for another State. Same answers as the State calls:
+    // the stack's last applied value / attribute, false / null without a stack.
+    struct StateAccess : osg::State
+    {
+        using Modes = osg::State::ModeMap;
+        using Attributes = osg::State::AttributeMap;
+        static const Modes& modes(const osg::State& s) { return static_cast<const StateAccess&>(s)._modeMap; }
+        static const Attributes& attributes(const osg::State& s)
+        {
+            return static_cast<const StateAccess&>(s)._attributeMap;
+        }
+        // OT3-983 (5e0d6f72 follow-up): State::setActiveTextureUnit calls its own _glActiveTexture,
+        // which OSG resolved to emscripten_glActiveTexture (past wg_glquiet.cpp's native override):
+        // pointed at `fn` (the deferring one) when OSG has one. True when set.
+        static bool routeActiveTexture(osg::State& s, omw::wg::ActiveTextureFn fn)
+        {
+            auto& proc = static_cast<StateAccess&>(s)._glActiveTexture;
+            if (!proc || !fn)
+                return false;
+            proc = fn;
+            return true;
+        }
+        // State::getLastAppliedTextureAttribute's map: none past the units OSG has seen.
+        static const Attributes* textureAttributes(const osg::State& s, unsigned unit)
+        {
+            const auto& list = static_cast<const StateAccess&>(s)._textureAttributeMapList;
+            return unit < list.size() ? &list[unit] : nullptr;
+        }
+    };
+
+    class StateReads
+    {
+    public:
+        using ModeMemo = omw::wg::perf::FindMemo<StateAccess::Modes>;
+        using AttributeMemo = omw::wg::perf::FindMemo<StateAccess::Attributes>;
+        static constexpr unsigned kUnits = 16, kDivisors = 16;
+
+        ModeMemo blend, depthTest, cull, polygonOffset, alphaToCoverage;
+        AttributeMemo blendFunc, blendEquation, depth, cullFace, frontFace, colorMask, polygonOffsetAttr, clipControl;
+
+        // The memos for `state`, all started over when it is not the State they were filled from.
+        static StateReads& of(const osg::State& state)
+        {
+            static StateReads r;
+            if (r.mState != &state)
+            {
+                r.reset();
+                r.mState = &state;
+            }
+            return r;
+        }
+        void reset()
+        {
+            for (ModeMemo* m : { &blend, &depthTest, &cull, &polygonOffset, &alphaToCoverage })
+                m->reset();
+            for (AttributeMemo* m :
+                { &blendFunc, &blendEquation, &depth, &cullFace, &frontFace, &colorMask, &polygonOffsetAttr, &clipControl })
+                m->reset();
+            for (AttributeMemo& m : mTextures)
+                m.reset();
+            for (AttributeMemo& m : mDivisors)
+                m.reset();
+            mState = nullptr;
+        }
+
+        // State::getLastAppliedMode(mode).
+        bool mode(ModeMemo& memo, osg::StateAttribute::GLMode mode) const
+        {
+            const auto* ms = memo.find(StateAccess::modes(*mState), mode);
+            return ms && ms->last_applied_value;
+        }
+        // State::getLastAppliedAttribute(type, member).
+        const osg::StateAttribute* attribute(AttributeMemo& memo, osg::StateAttribute::Type type, unsigned member = 0) const
+        {
+            const auto* as = memo.find(StateAccess::attributes(*mState), osg::StateAttribute::TypeMemberPair(type, member));
+            return as ? as->last_applied_attribute : nullptr;
+        }
+        // State::getLastAppliedTextureAttribute(unit, TEXTURE).
+        const osg::StateAttribute* texture(unsigned unit)
+        {
+            if (unit >= kUnits)
+                return mState->getLastAppliedTextureAttribute(unit, osg::StateAttribute::TEXTURE);
+            const StateAccess::Attributes* map = StateAccess::textureAttributes(*mState, unit);
+            if (!map)
+            {
+                mTextures[unit].reset(); // the unit's map may come later, elsewhere in memory
+                return nullptr;
+            }
+            const auto* as
+                = mTextures[unit].find(*map, osg::StateAttribute::TypeMemberPair(osg::StateAttribute::TEXTURE, 0));
+            return as ? as->last_applied_attribute : nullptr;
+        }
+        // State::getLastAppliedAttribute(VERTEX_ATTRIB_DIVISOR, index).
+        const osg::StateAttribute* divisor(unsigned index)
+        {
+            if (index >= kDivisors)
+                return mState->getLastAppliedAttribute(osg::StateAttribute::VERTEX_ATTRIB_DIVISOR, index);
+            return attribute(mDivisors[index], osg::StateAttribute::VERTEX_ATTRIB_DIVISOR, index);
+        }
+
+    private:
+        const osg::State* mState = nullptr;
+        std::array<AttributeMemo, kUnits> mTextures;
+        std::array<AttributeMemo, kDivisors> mDivisors;
+    };
+
     // ---- OT3-983 (b7c67860 follow-up): the per-draw matrices -------------------------------------
     // StateInputs built the model-view, the remapped projection, model-view-projection and the
     // normal matrix (an inverse) in double on every draw, asked or not. Now each on its first ask;
@@ -715,7 +868,9 @@ namespace
             // ask from these copies (OT3-983).
             // OT3-922: GL's clip control for this draw (the scene root's ZERO_TO_ONE under the
             // engine's reverse-Z, else OSG's default NEGATIVE_ONE_TO_ONE).
-            const auto* cc = gCasts.clipControl.cast(state.getLastAppliedAttribute(osg::StateAttribute::CLIPCONTROL));
+            StateReads& reads = StateReads::of(state);
+            const auto* cc
+                = gCasts.clipControl.cast(reads.attribute(reads.clipControl, osg::StateAttribute::CLIPCONTROL));
             mZeroToOne = cc && cc->getDepthMode() == osg::ClipControl::ZERO_TO_ONE;
         }
 
@@ -745,7 +900,13 @@ namespace
                 return true;
             if (id == omw::wg::perf::NameTable::kNone)
                 return lookup(makeUniformName(name), out);
-            return lookup(gUniformNames.get(id, [&] { return makeUniformName(name); }), out);
+            return lookup(gUniformNames.get(id,
+                              [&] {
+                                  UniformName n = makeUniformName(name);
+                                  n.sceneId = id;
+                                  return n;
+                              }),
+                out);
         }
 
     protected:
@@ -894,7 +1055,7 @@ namespace
     public:
         const TextureSource* texture(std::uint32_t unit) const override
         {
-            const osg::StateAttribute* a = mState.getLastAppliedTextureAttribute(unit, osg::StateAttribute::TEXTURE);
+            const osg::StateAttribute* a = StateReads::of(mState).texture(unit); // OT3-983: no map search
             const osg::Texture* tex = gCasts.texture.cast(a);
             // OT3-984: this frame's Tex_OpaqueDepth (soft particles' and the distortion bin's
             // opaqueDepthTex) once the scene depth was copied for it: the WebGPU copy.
@@ -960,23 +1121,26 @@ namespace
     // ---- fixed-function state --------------------------------------------------------------------
     GlDrawState glStateOf(const osg::State& state)
     {
-        // OT3-983: each attribute cast through its cache by dynamic type (gCasts).
+        // OT3-983: each attribute cast through its cache by dynamic type (gCasts), and read through
+        // its stack node (StateReads: no State call, no std::map find).
+        StateReads& r = StateReads::of(state);
+        using SA = osg::StateAttribute;
         GlDrawState g;
-        g.blend = state.getLastAppliedMode(GL_BLEND);
-        if (const auto* bf = gCasts.blendFunc.cast(state.getLastAppliedAttribute(osg::StateAttribute::BLENDFUNC)))
+        g.blend = r.mode(r.blend, GL_BLEND);
+        if (const auto* bf = gCasts.blendFunc.cast(r.attribute(r.blendFunc, SA::BLENDFUNC)))
         {
             g.srcRGB = bf->getSourceRGB();
             g.dstRGB = bf->getDestinationRGB();
             g.srcAlpha = bf->getSourceAlpha();
             g.dstAlpha = bf->getDestinationAlpha();
         }
-        if (const auto* be = gCasts.blendEquation.cast(state.getLastAppliedAttribute(osg::StateAttribute::BLENDEQUATION)))
+        if (const auto* be = gCasts.blendEquation.cast(r.attribute(r.blendEquation, SA::BLENDEQUATION)))
         {
             g.eqRGB = be->getEquationRGB();
             g.eqAlpha = be->getEquationAlpha();
         }
-        g.depthTest = state.getLastAppliedMode(GL_DEPTH_TEST);
-        if (const auto* d = gCasts.depth.cast(state.getLastAppliedAttribute(osg::StateAttribute::DEPTH)))
+        g.depthTest = r.mode(r.depthTest, GL_DEPTH_TEST);
+        if (const auto* d = gCasts.depth.cast(r.attribute(r.depth, SA::DEPTH)))
         {
             // OT3-922: AutoDepth applies the mirrored function under the engine's reverse-Z.
             g.depthFunc = appliedDepthFunction(
@@ -985,22 +1149,22 @@ namespace
             g.depthNear = static_cast<float>(d->getZNear()); // WG7: glDepthRange
             g.depthFar = static_cast<float>(d->getZFar());
         }
-        g.cull = state.getLastAppliedMode(GL_CULL_FACE);
-        if (const auto* c = gCasts.cullFace.cast(state.getLastAppliedAttribute(osg::StateAttribute::CULLFACE)))
+        g.cull = r.mode(r.cull, GL_CULL_FACE);
+        if (const auto* c = gCasts.cullFace.cast(r.attribute(r.cullFace, SA::CULLFACE)))
             g.cullFace = c->getMode();
-        if (const auto* f = gCasts.frontFace.cast(state.getLastAppliedAttribute(osg::StateAttribute::FRONTFACE)))
+        if (const auto* f = gCasts.frontFace.cast(r.attribute(r.frontFace, SA::FRONTFACE)))
             g.frontFace = f->getMode();
-        if (const auto* m = gCasts.colorMask.cast(state.getLastAppliedAttribute(osg::StateAttribute::COLORMASK)))
+        if (const auto* m = gCasts.colorMask.cast(r.attribute(r.colorMask, SA::COLORMASK)))
             g.colorMask = { m->getRedMask(), m->getGreenMask(), m->getBlueMask(), m->getAlphaMask() };
-        g.polygonOffset = state.getLastAppliedMode(GL_POLYGON_OFFSET_FILL);
-        if (const auto* p = gCasts.polygonOffset.cast(state.getLastAppliedAttribute(osg::StateAttribute::POLYGONOFFSET)))
+        g.polygonOffset = r.mode(r.polygonOffset, GL_POLYGON_OFFSET_FILL);
+        if (const auto* p = gCasts.polygonOffset.cast(r.attribute(r.polygonOffsetAttr, SA::POLYGONOFFSET)))
         {
             g.offsetFactor = p->getFactor();
             g.offsetUnits = p->getUnits();
         }
         // renderingmanager.cpp:195 turns alpha-to-coverage on as a mode; it maps 1:1 to the
         // pipeline's alphaToCoverageEnabled (only meaningful with MSAA, WG10).
-        g.alphaToCoverage = state.getLastAppliedMode(GL_SAMPLE_ALPHA_TO_COVERAGE);
+        g.alphaToCoverage = r.mode(r.alphaToCoverage, GL_SAMPLE_ALPHA_TO_COVERAGE);
         return g;
     }
 
@@ -1086,8 +1250,7 @@ namespace
     {
         if (!state)
             return 0;
-        const auto* a
-            = gCasts.divisor.cast(state->getLastAppliedAttribute(osg::StateAttribute::VERTEX_ATTRIB_DIVISOR, index));
+        const auto* a = gCasts.divisor.cast(StateReads::of(*state).divisor(index)); // OT3-983: no map search
         return a && a->getIndex() == index ? a->getDivisor() : 0;
     }
 
@@ -1235,6 +1398,11 @@ namespace
             gQuietExtensions.silence(*ext);
             std::printf("[gpu] hidden GL quiet: OSG state calls (uniforms, program, vertex arrays, modes, blend/depth/"
                         "cull/mask) no longer reach WebGL\n");
+            // OT3-983 (5e0d6f72 follow-up): texture binds wait until a call reads them (wg_glquiet.hpp
+            // LazyTextureBinds), once State's active-unit switch goes through the deferring function
+            // too (here, between frames: nothing of OSG's is half applied).
+            if (StateAccess::routeActiveTexture(*state, omw::wg::lazyActiveTexture()))
+                omw::wg::startLazyTextureBinds();
         }
         else
         {
@@ -1280,6 +1448,13 @@ namespace
         if (f != frame || (!scene.inFrame() && !frameFailed))
         {
             syncGlQuiet(&state); // OT3-983: at the frame's first recorded draw (and at every swap)
+            // OT3-983 (5e0d6f72 follow-up): the State stack memos start over every frame, and the
+            // program link counter (the per-program uniform slots' epoch) is installed once.
+            StateReads::of(state).reset();
+            if (!gLinkCounter.installed())
+                if (osg::GLExtensions* ext = osg::GLExtensions::Get(state.getContextID(), false))
+                    if (gLinkCounter.install(*ext))
+                        std::printf("[gpu] uniform asks: per-program slots on (program links counted)\n");
             // A frame whose swap never came (no context swap on this path) ends here.
             endFrame();
             frame = f;
@@ -2708,6 +2883,9 @@ namespace
                 return;
             }
             // The page did not start WebGPU (or the device is gone): exactly the GL draw.
+            // OT3-983: a GL draw may clear a program's applied uniforms without a link
+            // (Debug::DebugCustomDraw's resetAppliedUniforms): the per-program slots start over.
+            omw::wg::glquiet::LinkCounter<osg::GLExtensions>::bump();
             if (mOriginal.valid())
                 mOriginal->drawImplementation(info, drawable);
             else

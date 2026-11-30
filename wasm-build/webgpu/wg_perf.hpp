@@ -27,6 +27,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -268,13 +269,24 @@ namespace omw::wg::perf
         // frame (wg_glquiet.hpp QuietExtensions, wg_glquiet.cpp): each would have been a wasm -> JS
         // call into WebGL.
         std::uint64_t glSkipped = 0;
+        // OT3-983 (5e0d6f72 follow-up): std::map searches of OSG's bookkeeping the bridge still made
+        // this frame (gOsgFinds: the State stack and program uniform memos' misses, the location
+        // finds of fresh slots; ~70-90 a draw before them), draws whose vertex attribute list came
+        // from their geometry's kept plan, and pipelines found by the previous primitive's key bytes.
+        std::uint64_t osgFinds = 0;
+        std::uint64_t attributePlansReused = 0;
+        std::uint64_t pipelineKeyMemo = 0;
     };
+
+    // OT3-983 (5e0d6f72 follow-up): every real std::map search FindMemo (and the bridge's location
+    // find of a fresh slot) makes, for the perf line's osgFinds= (per-frame difference).
+    inline std::uint64_t gOsgFinds = 0;
 
     // Averages FramePerf over a window of frames and prints at most every `periodMs`:
     // "[gpu] perf frame N (F frames, W s): per frame draws=.. prims=.. drawMs=.. frameMs=.. (max ..)
     //  submitMs=.. pipelines=.. bindGroups=.. writeBuffer=../..KiB writeTexture=../..KiB
     //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
-    //  opaqueDepth=.. glSkipped=.."
+    //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.."
     class PerfWindow
     {
     public:
@@ -306,6 +318,9 @@ namespace omw::wg::perf
             mSum.frameMs += f.frameMs;
             mSum.submitMs += f.submitMs;
             mSum.glSkipped += f.glSkipped;
+            mSum.osgFinds += f.osgFinds;
+            mSum.attributePlansReused += f.attributePlansReused;
+            mSum.pipelineKeyMemo += f.pipelineKeyMemo;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -332,7 +347,8 @@ namespace omw::wg::perf
                 "[gpu] perf frame %llu (%llu frames, %.1f s): per frame draws=%.1f prims=%.1f drawMs=%.2f "
                 "frameMs=%.2f (max %.2f) submitMs=%.2f pipelines=%.2f bindGroups=%.2f writeBuffer=%.1f/%.1fKiB "
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
-                "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f",
+                "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
+                "plans=%.1f keyMemo=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -341,7 +357,8 @@ namespace omw::wg::perf
                 avg(&FramePerf::writeTextureBytes) * kib, avg(&FramePerf::uniformBlocks),
                 avg(&FramePerf::uniformBlocksReused), avg(&FramePerf::uniformBytes) * kib,
                 avg(&FramePerf::uniformLookups), avg(&FramePerf::encoderCalls), avg(&FramePerf::encoderSkipped),
-                avg(&FramePerf::geometryUploads), avg(&FramePerf::opaqueDepthCopies), avg(&FramePerf::glSkipped));
+                avg(&FramePerf::geometryUploads), avg(&FramePerf::opaqueDepthCopies), avg(&FramePerf::glSkipped),
+                avg(&FramePerf::osgFinds), avg(&FramePerf::attributePlansReused), avg(&FramePerf::pipelineKeyMemo));
             return buf;
         }
 
@@ -431,6 +448,168 @@ namespace omw::wg::perf
         };
         std::array<Entry, kEntries> mEntries{};
         std::size_t mCount = 0, mNext = 0;
+        std::uint64_t mHits = 0, mMisses = 0;
+    };
+
+    // ---- a std::map entry found once (OT3-983, 5e0d6f72 follow-up) ---------------------------------
+    // The bridge reads OSG's bookkeeping through std::map finds on every draw: osg::State's stack of
+    // each attribute type, mode and texture unit attribute (glStateOf alone: 8 attribute + 5 mode
+    // finds, each behind an out-of-line State call), and PerContextProgram's last-applied uniform list
+    // (per uniform ask, after the location find). Those maps only ever GROW while OSG draws
+    // (State::applyMode/applyAttribute and PerContextProgram::apply insert with operator[]; the
+    // erasing calls are State::releaseGLObjects at a context's release, PerContextProgram::linkProgram
+    // and resetAppliedUniforms), and a std::map node never moves while it exists. So FindMemo keeps
+    // the node a find returned and hands it back without searching, for as long as the SAME map is
+    // not smaller than the largest size this memo saw (a shrink it can see is searched again); a key
+    // not found is remembered with the map's size and found again only once the map has grown (a
+    // later insert may be the key). The size check is a safety net, not the guarantee: an erase it
+    // cannot see (one refilled to at least the size it had before the next ask) is ruled out by the
+    // owner, which resets the memos at every frame start (State) or on every program link (the
+    // uniform slots' epoch).
+    template <class Map>
+    class FindMemo
+    {
+    public:
+        using Key = typename Map::key_type;
+        using Value = typename Map::mapped_type;
+
+        const Value* find(const Map& m, const Key& k)
+        {
+            const std::size_t n = m.size();
+            if (mMap == &m && n >= mSize && (mNode || n == mSize))
+            {
+                mSize = n; // the largest size seen: a later shrink below it is caught
+                ++mHits;
+                return mNode;
+            }
+            ++mFinds;
+            ++gOsgFinds;
+            const auto it = m.find(k);
+            mMap = &m;
+            mSize = m.size();
+            mNode = it != m.end() ? &it->second : nullptr;
+            return mNode;
+        }
+        void reset()
+        {
+            mMap = nullptr;
+            mNode = nullptr;
+            mSize = 0;
+        }
+        std::uint64_t hits() const { return mHits; }
+        std::uint64_t finds() const { return mFinds; }
+
+    private:
+        const Map* mMap = nullptr;
+        const Value* mNode = nullptr;
+        std::size_t mSize = 0;
+        std::uint64_t mHits = 0, mFinds = 0;
+    };
+
+    // ---- per owner, per dense id: resolved once per epoch (OT3-983, 5e0d6f72 follow-up) -----------
+    // The bridge's uniform asks by (GL program, scene name id): the location
+    // (PerContextProgram::getUniformLocation, a std::map find) and the last-applied entry (FindMemo)
+    // of every reflected uniform, ~36 asks a draw, were searched on every ask. at() keeps one slot
+    // vector per owner (a PerContextProgram) and fills a slot on its first ask; all of an owner's slots
+    // start over when the epoch it was filled in is not the current one (the bridge's epoch moves on
+    // every program link: a link rebuilds the location map and clears the applied list, and a new
+    // PerContextProgram at a freed one's address is always linked before it is applied). The previous
+    // owner is memoized (a run of one program skips the hash lookup).
+    template <class V>
+    class OwnerSlots
+    {
+    public:
+        // The slot for (owner, id) in `epoch`; `fresh` is set when the slot was (re)started.
+        V& at(const void* owner, std::uint32_t id, std::uint64_t epoch, bool& fresh)
+        {
+            Owner* o = mLast;
+            if (!o || mLastKey != owner)
+            {
+                o = &mOwners[owner];
+                mLast = o;
+                mLastKey = owner;
+            }
+            if (o->epoch != epoch)
+            {
+                o->epoch = epoch;
+                std::fill(o->filled.begin(), o->filled.end(), std::uint8_t(0));
+                ++mEpochResets;
+            }
+            if (id >= o->filled.size())
+            {
+                o->filled.resize(static_cast<std::size_t>(id) + 1, 0);
+                o->slots.resize(static_cast<std::size_t>(id) + 1);
+            }
+            fresh = !o->filled[id];
+            if (fresh)
+            {
+                o->slots[id] = V();
+                o->filled[id] = 1;
+                ++mFills;
+            }
+            return o->slots[id];
+        }
+        // An owner going away (its address may come back as another): its slots go.
+        void forget(const void* owner)
+        {
+            mOwners.erase(owner);
+            mLast = nullptr;
+            mLastKey = nullptr;
+        }
+        std::size_t owners() const { return mOwners.size(); }
+        std::uint64_t fills() const { return mFills; }
+        std::uint64_t epochResets() const { return mEpochResets; }
+
+    private:
+        struct Owner
+        {
+            std::uint64_t epoch = ~0ull;
+            std::vector<std::uint8_t> filled;
+            std::vector<V> slots;
+        };
+        // unordered_map nodes do not move: mLast stays valid until its owner is erased.
+        std::unordered_map<const void*, Owner> mOwners;
+        Owner* mLast = nullptr;
+        const void* mLastKey = nullptr;
+        std::uint64_t mFills = 0, mEpochResets = 0;
+    };
+
+    // ---- the last lookup by bytes (OT3-983, 5e0d6f72 follow-up) ---------------------------------------
+    // Scene::pipelineFor encoded the key into a fresh std::vector (a heap allocation and a free per
+    // primitive), hashed every byte (FNV-1a) and searched the pipeline map, though a run of one
+    // material asks the same key again and again. The key is encoded into kept capacity
+    // (PipelineKey::encodeInto) and compared with the previous primitive's bytes first: equal bytes are
+    // the same key (the encoding is canonical), so the same pipeline. Valid while what it hands back
+    // lives: the scene never releases a pipeline.
+    template <class V>
+    class LastBytesMemo
+    {
+    public:
+        // The remembered value when `bytes` equal the remembered key, else null.
+        const V* get(const std::vector<std::uint8_t>& bytes)
+        {
+            if (mValid && bytes.size() == mKey.size() && std::memcmp(bytes.data(), mKey.data(), bytes.size()) == 0)
+            {
+                ++mHits;
+                return &mValue;
+            }
+            ++mMisses;
+            return nullptr;
+        }
+        void remember(const std::vector<std::uint8_t>& bytes, const V& v)
+        {
+            mKey.assign(bytes.begin(), bytes.end()); // capacity kept
+            mValue = v;
+            mValid = true;
+        }
+        void reset() { mValid = false; }
+        std::uint64_t hits() const { return mHits; }
+        std::uint64_t misses() const { return mMisses; }
+
+    private:
+        std::vector<std::uint8_t> mKey;
+        V mValue{};
+        bool mValid = false;
         std::uint64_t mHits = 0, mMisses = 0;
     };
 

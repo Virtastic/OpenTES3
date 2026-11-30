@@ -554,4 +554,207 @@ namespace omw::wg::glquiet
         Saved mSaved;
         bool mQuiet = false;
     };
+
+    // ---- OT3-983 (5e0d6f72 follow-up): texture binds, deferred while quiet ------------------------
+    // The state calls QuietExtensions and the native overrides drop are the ones nothing reads.
+    // Texture binds were kept: a texImage/texStorage/texParameter after a bind must land on the
+    // texture OSG bound (an RTT attachment without its storage leaves its FBO incomplete, and OSG's
+    // RenderStage then takes its FRAME_BUFFER fallback, which rewrites the camera the bridge reads).
+    // But OSG binds every unit's texture of every draw whose texture differs from the previous one
+    // (Texture::TextureObject::bind -> glBindTexture, State::setActiveTextureUnit ->
+    // glActiveTexture), 2-6 WebGL calls a draw, and almost none of them is ever followed by a call
+    // that reads the binding. So while quiet the binds are recorded here instead (the last one per
+    // unit and target wins, as in GL) and issued, all of them, only right before a call that reads
+    // a texture binding or the active unit: every WebGL2 texture upload/storage/copy/mipmap/
+    // parameter call, getTexParameter, getParameter, deleteTexture (GL unbinds a deleted texture:
+    // the pending bind goes first), and a bindTexture/activeTexture that does not come from here
+    // (wg_glquiet.cpp's context wrappers call flush first). GL's bindings are then exactly what the
+    // eager calls would have left; only calls nothing observed in between are gone.
+    // The model starts from GL's active unit (start(): asked once when the deferral begins) and is
+    // flushed whole before the context is loud again.
+    class LazyTextureBinds
+    {
+    public:
+        static constexpr int kUnits = 32; // WebGL2 guarantees 32 combined units; above: not deferred
+        static constexpr int kTargets = 4;
+        static constexpr int kTexture0 = 0x84C0; // GL_TEXTURE0
+
+        // The target's slot, or -1 for a target the model does not track (the caller flushes and
+        // forwards the call).
+        static int targetIndex(int target)
+        {
+            switch (target)
+            {
+                case kTexture2D:
+                    return 0;
+                case kTexture2DArray:
+                    return 1;
+                case kTextureCubeMap:
+                    return 2;
+                case kTexture3D:
+                    return 3;
+                default:
+                    return -1;
+            }
+        }
+        static int targetOf(int index)
+        {
+            static const int targets[kTargets] = { kTexture2D, kTexture2DArray, kTextureCubeMap, kTexture3D };
+            return targets[index];
+        }
+
+        // Deferral starts with GL's active texture enum (GL_TEXTURE0 + unit) as it is now.
+        void start(int glActiveEnum)
+        {
+            mDesired = mActual = glActiveEnum;
+            mDirty = 0;
+            mOn = true;
+        }
+        bool on() const { return mOn; }
+        // Deferral ends (after a flush).
+        void stop() { mOn = false; }
+
+        // glActiveTexture(enum): true when recorded (no GL call now).
+        bool activeTexture(int glEnum)
+        {
+            if (!mOn)
+                return false;
+            mDesired = glEnum;
+            ++mDeferred;
+            return true;
+        }
+        // glBindTexture(target, texture) on the desired unit: true when recorded. False (the caller
+        // flushes, then forwards it) for an untracked target or a unit past kUnits.
+        bool bindTexture(int target, unsigned texture)
+        {
+            const int t = targetIndex(target);
+            const int unit = mDesired - kTexture0;
+            if (!mOn || t < 0 || unit < 0 || unit >= kUnits)
+                return false;
+            Slot& s = mSlots[unit][t];
+            s.texture = texture;
+            s.pending = true;
+            mDirty |= 1ull << unit;
+            ++mDeferred;
+            return true;
+        }
+        bool pending() const { return mOn && (mDirty != 0 || mActual != mDesired); }
+
+        // Issues what GL lacks: per dirty unit its active switch and its binds, then the desired
+        // active unit. active(enum) and bind(target, texture) are the real calls.
+        template <class Active, class Bind>
+        void flush(Active&& active, Bind&& bind)
+        {
+            if (!mOn)
+                return;
+            for (int unit = 0; unit < kUnits && mDirty != 0; ++unit)
+            {
+                if (!(mDirty & (1ull << unit)))
+                    continue;
+                if (mActual != kTexture0 + unit)
+                {
+                    mActual = kTexture0 + unit;
+                    active(mActual);
+                    ++mIssued;
+                }
+                for (int t = 0; t < kTargets; ++t)
+                {
+                    Slot& s = mSlots[unit][t];
+                    if (!s.pending)
+                        continue;
+                    s.pending = false;
+                    bind(targetOf(t), s.texture);
+                    ++mIssued;
+                }
+                mDirty &= ~(1ull << unit);
+            }
+            if (mActual != mDesired)
+            {
+                mActual = mDesired;
+                active(mActual);
+                ++mIssued;
+            }
+        }
+
+        // An activeTexture that reached GL past this model (a JS caller): GL's unit is now `glEnum`
+        // (after a flush, so nothing is pending).
+        void noteActive(int glEnum)
+        {
+            mActual = mDesired = glEnum;
+        }
+
+        std::uint64_t deferred() const { return mDeferred; }
+        std::uint64_t issued() const { return mIssued; }
+
+    private:
+        struct Slot
+        {
+            unsigned texture = 0;
+            bool pending = false;
+        };
+        Slot mSlots[kUnits][kTargets] = {};
+        std::uint64_t mDirty = 0; // a bit per unit with a pending bind
+        int mDesired = kTexture0, mActual = kTexture0;
+        bool mOn = false;
+        std::uint64_t mDeferred = 0, mIssued = 0;
+    };
+
+    // ---- OT3-983 (5e0d6f72 follow-up): program links, counted ------------------------------------
+    // The bridge keeps, per osg::Program::PerContextProgram and uniform, the location and the node of
+    // OSG's last-applied list (wg_perf.hpp OwnerSlots, FindMemo) instead of two std::map searches per
+    // ask. Both are rebuilt by PerContextProgram::linkProgram (deps/src/osg Program.cpp: the location
+    // map and the last-applied list are cleared, then refilled after glLinkProgram), which calls the
+    // context's GLExtensions glLinkProgram (or glProgramBinary for a binary). A new PerContextProgram
+    // at a freed one's address is linked before anything applies it. So a count of those two calls is
+    // an epoch: any link since the bridge filled its slots and they start over. The counter wraps the
+    // two members (installed once per GLExtensions object, kept loud or quiet: it only counts and
+    // forwards); links() is the epoch. A member already wrapped or null is left alone.
+    template <class Ext>
+    class LinkCounter
+    {
+        template <int kTag, class P>
+        struct Counted;
+        template <int kTag, class R, class... A>
+        struct Counted<kTag, R (*)(A...)>
+        {
+            static inline R (*original)(A...) = nullptr;
+            static R call(A... a)
+            {
+                ++LinkCounter::sLinks;
+                return original(a...);
+            }
+        };
+        using Link = Counted<0, decltype(Ext::glLinkProgram)>;
+        using Binary = Counted<1, decltype(Ext::glProgramBinary)>;
+
+    public:
+        // Wraps `e`'s link entry points (once; true when this call installed anything).
+        bool install(Ext& e)
+        {
+            bool any = false;
+            if (e.glLinkProgram && e.glLinkProgram != &Link::call)
+            {
+                Link::original = e.glLinkProgram;
+                e.glLinkProgram = &Link::call;
+                any = true;
+            }
+            if (e.glProgramBinary && e.glProgramBinary != &Binary::call)
+            {
+                Binary::original = e.glProgramBinary;
+                e.glProgramBinary = &Binary::call;
+                any = true;
+            }
+            mInstalled = mInstalled || any || e.glLinkProgram == &Link::call;
+            return any;
+        }
+        bool installed() const { return mInstalled; }
+        static std::uint64_t links() { return sLinks; }
+        // Anything else that clears OSG's per-program bookkeeping without a link (the GL path's
+        // Debug::DebugCustomDraw: PerContextProgram::resetAppliedUniforms) moves the epoch too.
+        static void bump() { ++sLinks; }
+
+    private:
+        static inline std::uint64_t sLinks = 0;
+        bool mInstalled = false;
+    };
 }

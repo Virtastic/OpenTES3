@@ -1743,6 +1743,33 @@ int main()
         CHECK_EQ(vertexBuffersRead({ attr(0, ConstantBuffer) }), 1u << ConstantBuffer);
     });
 
+    run("OT3-983 (5e0d6f72 follow-up): encodeInto writes encode()'s bytes into kept capacity", [] {
+        // Scene::pipelineFor encoded every primitive's key into a fresh vector (an allocation and a
+        // free per primitive); encodeInto reuses the caller's, and the bytes are the same ones (the
+        // pipeline map and the last-key memo compare them).
+        PipelineKey a;
+        a.vertexModule = 11;
+        a.fragmentModule = 12;
+        a.attributes = { { 0, VertexFormat::Float32x3, PerVertexBuffer, 0, 32 },
+            { 1, VertexFormat::Float32x3, PerVertexBuffer, 12, 32 }, { 3, VertexFormat::Float32x4, ConstantBuffer, 0, 16 },
+            { 8, VertexFormat::Float32x2, PerVertexBuffer, 24, 32 } };
+        a.state.blend = true;
+        a.colorCount = 2;
+        a.colorFormats[1] = TexFormat::RGBA16Float;
+        std::vector<std::uint8_t> out(3, 0xAB); // stale bytes are cleared, not appended to
+        a.encodeInto(out);
+        CHECK(out == a.encode());
+        const std::uint8_t* where = out.data();
+        const std::size_t cap = out.capacity();
+        PipelineKey b = a;
+        b.attributes.pop_back(); // a shorter key into the same vector: no reallocation
+        b.encodeInto(out);
+        CHECK(out == b.encode());
+        CHECK(out.data() == where && out.capacity() == cap);
+        CHECK(!(out == a.encode()));
+        CHECK_EQ(fnv1a64(out.data(), out.size()), b.hash());
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

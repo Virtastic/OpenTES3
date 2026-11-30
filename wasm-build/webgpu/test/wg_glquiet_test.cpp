@@ -314,8 +314,214 @@ static void stateCallsQuiet()
     CHECK(e.glUseProgram == &fakegl::useProgram);
 }
 
+// OT3-983 (5e0d6f72 follow-up): texture binds wait until a call reads them. A fake GL keeps what a
+// real context would hold (the active unit, each unit's binding per target); the eager and the
+// deferred call sequences must leave it identical at every point something reads it.
+namespace fakebinds
+{
+    constexpr int kT0 = LazyTextureBinds::kTexture0;
+    struct Gl
+    {
+        int active = kT0;
+        unsigned bound[LazyTextureBinds::kUnits][4] = {};
+        int calls = 0;
+        void activeTexture(int e)
+        {
+            active = e;
+            ++calls;
+        }
+        void bindTexture(int target, unsigned tex)
+        {
+            bound[active - kT0][LazyTextureBinds::targetIndex(target)] = tex;
+            ++calls;
+        }
+        bool same(const Gl& o) const
+        {
+            if (active != o.active)
+                return false;
+            for (int u = 0; u < LazyTextureBinds::kUnits; ++u)
+                for (int t = 0; t < 4; ++t)
+                    if (bound[u][t] != o.bound[u][t])
+                        return false;
+            return true;
+        }
+    };
+
+    // GL through the model: a call is recorded, or (untracked) flushed and forwarded.
+    struct Lazy
+    {
+        Gl gl;
+        LazyTextureBinds binds;
+        void flush()
+        {
+            binds.flush([&](int e) { gl.activeTexture(e); }, [&](int t, unsigned x) { gl.bindTexture(t, x); });
+        }
+        void activeTexture(int e)
+        {
+            if (!binds.activeTexture(e))
+                gl.activeTexture(e);
+        }
+        void bindTexture(int target, unsigned tex)
+        {
+            if (binds.bindTexture(target, tex))
+                return;
+            flush();
+            gl.bindTexture(target, tex);
+        }
+    };
+}
+
+static void lazyTextureBinds()
+{
+    using namespace fakebinds;
+    Gl eager;
+    Lazy lazy;
+    eager.activeTexture(kT0 + 2); // before the deferral: both contexts at unit 2
+    lazy.gl.activeTexture(kT0 + 2);
+    lazy.binds.start(kT0 + 2);
+    CHECK(lazy.binds.on());
+    CHECK(!lazy.binds.pending());
+    const int eagerBefore = eager.calls, lazyBefore = lazy.gl.calls;
+
+    // 300 object draws as OSG applies them: diffuse on unit 0, a normal map on unit 1 for every
+    // other draw, the shadow map on unit 7 once; the unit OSG leaves active is the last it used.
+    auto drawTraffic = [&](auto& ctx, int draw) {
+        ctx.activeTexture(kT0);
+        ctx.bindTexture(kTexture2D, 100 + draw);
+        if (draw % 2)
+        {
+            ctx.activeTexture(kT0 + 1);
+            ctx.bindTexture(kTexture2D, 500 + draw);
+        }
+        if (draw == 0)
+        {
+            ctx.activeTexture(kT0 + 7);
+            ctx.bindTexture(kTexture2DArray, 9);
+        }
+    };
+    for (int draw = 0; draw < 300; ++draw)
+    {
+        drawTraffic(eager, draw);
+        drawTraffic(lazy, draw);
+    }
+    CHECK(eager.calls - eagerBefore == 300 * 2 + 150 * 2 + 2);
+    CHECK(lazy.gl.calls == lazyBefore); // nothing reached the context
+    CHECK(lazy.binds.deferred() == 300 * 2 + 150 * 2 + 2);
+    CHECK(lazy.binds.pending());
+    // A call that reads a binding (a texImage on the active unit): flushed first, and the context
+    // holds exactly what the eager calls left: every unit's last texture, the last active unit.
+    lazy.flush();
+    CHECK(lazy.gl.same(eager));
+    CHECK(lazy.gl.calls - lazyBefore <= 7); // 3 units: an active switch and a bind each, then the active unit
+    CHECK(!lazy.binds.pending());
+    lazy.flush(); // nothing pending: no call
+    CHECK(lazy.gl.calls - lazyBefore == static_cast<int>(lazy.binds.issued()));
+
+    // An upload right after a bind (Texture2D::apply of a new texture): the bind is there first.
+    eager.activeTexture(kT0 + 3);
+    eager.bindTexture(kTextureCubeMap, 77);
+    lazy.activeTexture(kT0 + 3);
+    lazy.bindTexture(kTextureCubeMap, 77);
+    lazy.flush();
+    CHECK(lazy.gl.same(eager));
+    CHECK(lazy.gl.active == kT0 + 3);
+    CHECK(lazy.gl.bound[3][LazyTextureBinds::targetIndex(kTextureCubeMap)] == 77);
+
+    // Only the active unit changed (OSG switching units without binding): one call at the flush.
+    eager.activeTexture(kT0 + 5);
+    lazy.activeTexture(kT0 + 5);
+    CHECK(lazy.binds.pending());
+    const int c0 = lazy.gl.calls;
+    lazy.flush();
+    CHECK(lazy.gl.calls - c0 == 1);
+    CHECK(lazy.gl.same(eager));
+
+    // A target the model does not track (or a unit past 32): flushed, then forwarded at once.
+    eager.activeTexture(kT0);
+    eager.bindTexture(kTexture2D, 1);
+    lazy.activeTexture(kT0);
+    lazy.bindTexture(kTexture2D, 1);
+    CHECK(!lazy.binds.bindTexture(0x9100 /* TEXTURE_2D_MULTISAMPLE */, 4));
+    lazy.flush();
+    CHECK(lazy.gl.same(eager));
+    lazy.activeTexture(kT0 + 40);
+    CHECK(!lazy.binds.bindTexture(kTexture2D, 5)); // unit 40: not deferred
+    lazy.flush();
+    CHECK(lazy.gl.active == kT0 + 40);
+
+    // An activeTexture from past the model (a JS caller, after the wrapper's flush): GL's unit now.
+    lazy.activeTexture(kT0 + 1);
+    lazy.flush();
+    lazy.binds.noteActive(kT0 + 6);
+    lazy.gl.active = kT0 + 6;
+    lazy.bindTexture(kTexture2D, 66);
+    lazy.flush();
+    CHECK(lazy.gl.bound[6][0] == 66);
+    CHECK(lazy.gl.active == kT0 + 6);
+
+    // Stopped (the context loud again, after a flush): nothing is recorded any more.
+    lazy.binds.stop();
+    CHECK(!lazy.binds.on());
+    CHECK(!lazy.binds.activeTexture(kT0));
+    CHECK(!lazy.binds.bindTexture(kTexture2D, 3));
+    CHECK(!lazy.binds.pending());
+}
+
+// OT3-983 (5e0d6f72 follow-up): program links counted through the GLExtensions members OSG calls.
+namespace fakelink
+{
+    int links = 0, binaries = 0;
+    void link(unsigned) { ++links; }
+    void binary(unsigned, unsigned, const void*, int) { ++binaries; }
+    struct Extensions
+    {
+        void (*glLinkProgram)(unsigned) = &link;
+        void (*glProgramBinary)(unsigned, unsigned, const void*, int) = &binary;
+    };
+    struct NoBinary
+    {
+        void (*glLinkProgram)(unsigned) = &link;
+        void (*glProgramBinary)(unsigned, unsigned, const void*, int) = nullptr;
+    };
+}
+
+static void linkCounter()
+{
+    using namespace fakelink;
+    Extensions e;
+    LinkCounter<Extensions> c;
+    CHECK(!c.installed());
+    const std::uint64_t e0 = LinkCounter<Extensions>::links();
+    CHECK(c.install(e));
+    CHECK(c.installed());
+    CHECK(e.glLinkProgram != &link);
+    CHECK(!c.install(e)); // once: the wrapper is not wrapped again
+    CHECK(c.installed());
+    // PerContextProgram::linkProgram: the real link runs and the epoch moves.
+    e.glLinkProgram(3);
+    e.glLinkProgram(4);
+    e.glProgramBinary(5, 0, nullptr, 0);
+    CHECK(links == 2 && binaries == 1);
+    CHECK(LinkCounter<Extensions>::links() - e0 == 3);
+    // The GL path's resetAppliedUniforms (Debug::DebugCustomDraw): the epoch moves too.
+    LinkCounter<Extensions>::bump();
+    CHECK(LinkCounter<Extensions>::links() - e0 == 4);
+
+    // A context without glProgramBinary: that member stays null (OSG tests it).
+    NoBinary n;
+    LinkCounter<NoBinary> c2;
+    CHECK(c2.install(n));
+    CHECK(n.glProgramBinary == nullptr);
+    const std::uint64_t n0 = LinkCounter<NoBinary>::links();
+    n.glLinkProgram(1);
+    CHECK(LinkCounter<NoBinary>::links() - n0 == 1);
+    CHECK(links == 3);
+}
+
 int main()
 {
+    lazyTextureBinds();
+    linkCounter();
     stateCallsQuiet();
     texelSizes();
     shadowCascade();

@@ -130,7 +130,7 @@ test('OT3-984: the cost is on the [gpu] perf line and __omwWgpuPerf (opaqueDepth
   const perf = read('wg_perf.hpp');
   assert.match(perf, /std::uint64_t opaqueDepthCopies = 0;/);
   assert.match(perf, /mSum\.opaqueDepthCopies \+= f\.opaqueDepthCopies;/);
-  assert.match(perf, /geometryUploads=%\.2f opaqueDepth=%\.2f( glSkipped=%\.1f)?"/); // OT3-983 appended glSkipped
+  assert.match(perf, /geometryUploads=%\.2f opaqueDepth=%\.2f( glSkipped=%\.1f)?( osgFinds=%\.1f )?"/); // OT3-983 appended glSkipped, then osgFinds..
   const end = body(read('wgpu_scene.cpp'), 'void Scene::endFrame()');
   assert.match(end, /w\.avg\(&FramePerf::opaqueDepthCopies\) \};/);
   // EM_ASM takes at most 16 arguments: the 17th value is set by a call of its own (emasm-args.test.ts).

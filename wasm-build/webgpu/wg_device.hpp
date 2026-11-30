@@ -66,4 +66,12 @@ namespace omw::wg
     bool hiddenGlQuiet();
     // The state calls swallowed so far (the perf line's per-frame glSkipped=).
     std::uint64_t hiddenGlSkippedCalls();
+    // OT3-983 (5e0d6f72 follow-up): texture binds deferred while quiet (wg_glquiet.hpp
+    // LazyTextureBinds). The bridge starts it right after pointing osg::State's own glActiveTexture
+    // at lazyActiveTexture() (State resolved emscripten_glActiveTexture, past the native override),
+    // at a frame boundary; hiddenGlLoud() flushes and stops it.
+    using ActiveTextureFn = void (*)(unsigned int);
+    ActiveTextureFn lazyActiveTexture();
+    void startLazyTextureBinds();
+    bool lazyTextureBindsOn();
 }

@@ -821,6 +821,9 @@ namespace OmwWgpu
 
         // A canonical byte encoding: equal keys encode equal, so hash and == agree.
         std::vector<std::uint8_t> encode() const;
+        // OT3-983 (5e0d6f72 follow-up): the same bytes into `out` (cleared first, its capacity kept):
+        // Scene::pipelineFor encoded into a fresh vector per primitive, a heap allocation and a free.
+        void encodeInto(std::vector<std::uint8_t>& out) const;
         std::uint64_t hash() const;
         bool operator==(const PipelineKey& o) const { return encode() == o.encode(); }
     };

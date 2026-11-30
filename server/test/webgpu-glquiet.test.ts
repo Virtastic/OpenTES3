@@ -47,19 +47,28 @@ function setup(planFor: (call: number, args: number[]) => number) {
     'copyTexSubImage2D', 'copyTexSubImage3D', 'generateMipmap', 'renderbufferStorage', 'renderbufferStorageMultisample',
     'bufferData', 'bufferSubData', 'drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced',
     'drawRangeElements', 'clear', 'clearBufferfv', 'clearBufferiv', 'clearBufferuiv', 'clearBufferfi', 'blitFramebuffer',
-    'bindTexture'];
+    'bindTexture', 'activeTexture', 'texParameteri', 'texParameterf', 'getTexParameter', 'getParameter', 'deleteTexture',
+    'viewport', 'bindFramebuffer', 'framebufferTexture2D'];
   const gl: Record<string, any> = {};
   for (const n of names) gl[n] = function (this: unknown, ...args: unknown[]) { assert.equal(this, gl); calls.push({ name: n, args }); return 'ret'; };
   const GL = { currentPixelUnpackBufferBinding: 0 };
   const plan = (...a: number[]) => { planned.push(a); return planFor(a[0] ?? 0, a); };
-  const install = new Function('GLctx', 'GL', '_omw_wg_glq_plan', oneLine) as (g: unknown, G: unknown, p: unknown) => number;
-  return { gl, GL, calls, planned, install: () => install(gl, GL, plan) };
+  // OT3-983 (5e0d6f72 follow-up): the deferred texture binds' hooks, logged in the call order.
+  const flush = () => { calls.push({ name: 'FLUSH', args: [] }); };
+  const noteActive = (e: number) => { calls.push({ name: 'NOTE_ACTIVE', args: [e] }); };
+  const install = new Function('GLctx', 'GL', '_omw_wg_glq_plan', '_omw_wg_glq_flush_binds', '_omw_wg_glq_note_active', oneLine) as
+    (g: unknown, G: unknown, p: unknown, f: unknown, n: unknown) => number;
+  return { gl, GL, calls, planned, install: () => install(gl, GL, plan, flush, noteActive) };
 }
+
+/** The calls GL saw, without the hook entries. */
+const glOnly = (calls: Call[]) => calls.filter((c) => c.name !== 'FLUSH' && c.name !== 'NOTE_ACTIVE');
 
 test('OT3-920: no context yet -> 0, nothing wrapped', opts, () => {
   const body = emJsBody(readFileSync(SRC, 'utf8'), 'omw_wg_glq_install_js').replace(/\s*\n\s*/g, ' ');
-  const install = new Function('GLctx', 'GL', '_omw_wg_glq_plan', body) as (g: unknown, G: unknown, p: unknown) => number;
-  assert.equal(install(null, {}, () => 0), 0);
+  const install = new Function('GLctx', 'GL', '_omw_wg_glq_plan', '_omw_wg_glq_flush_binds', '_omw_wg_glq_note_active', body) as
+    (g: unknown, G: unknown, p: unknown, f: unknown, n: unknown) => number;
+  assert.equal(install(null, {}, () => 0, () => 0, () => 0), 0);
 });
 
 test('OT3-920: RTT storage shrinks to the planned size with the format kept; mip levels and uploads are skipped', opts, () => {
@@ -79,9 +88,9 @@ test('OT3-920: RTT storage shrinks to the planned size with the format kept; mip
   assert.deepEqual(t.calls.at(-1)!.args, [0x0de1, 0, 0x8058, 1, 1, 0, 0x1908, 0x1401, 0]);
   t.GL.currentPixelUnpackBufferBinding = 0;
   // Level 1: skipped, GL never sees it.
-  const n = t.calls.length;
+  const n = glOnly(t.calls).length;
   assert.equal(t.gl.texImage2D(0x0de1, 1, 0x8058, 128, 128, 0, 0x1908, 0x1401, null), undefined);
-  assert.equal(t.calls.length, n);
+  assert.equal(glOnly(t.calls).length, n);
   // The 6-argument TexImageSource overload is not emscripten's; forwarded untouched.
   t.gl.texImage2D(0x0de1, 0, 0x1908, 0x1908, 0x1401, { image: true });
   assert.equal(t.calls.at(-1)!.args.length, 6);
@@ -120,7 +129,7 @@ test('OT3-920: arrays keep their layers, renderbuffers keep samples, buffers get
   assert.deepEqual(t.calls.at(-1)!.args, [0x8a11, heap, 0x88e8, 0, 256]);
   const n = t.calls.length;
   t.gl.bufferSubData(0x8892, 0, heap, 0, 64);
-  assert.equal(t.calls.length, n);
+  assert.equal(t.calls.length, n); // not a texture call: no flush either
   assert.equal(t.planned.at(-1)![9], 64);
   t.gl.bufferSubData(0x8a11, 0, heap, 0, 64);
   assert.equal(t.calls.length, n + 1);
@@ -150,10 +159,13 @@ test('OT3-920: compressed uploads, sub-uploads, mipmaps, draws, clears and blits
   for (const d of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements',
     'clear', 'clearBufferfv', 'clearBufferiv', 'clearBufferuiv', 'clearBufferfi', 'blitFramebuffer'])
     t.gl[d](4, 0, 3);
-  assert.deepEqual(t.calls, [], 'GL saw none of them');
+  assert.deepEqual(glOnly(t.calls), [], 'GL saw none of them');
   // A call that is not intercepted is not wrapped.
-  t.gl.bindTexture(0x0de1, 5);
-  assert.deepEqual(t.calls, [{ name: 'bindTexture', args: [0x0de1, 5] }]);
+  const viewport = t.gl.viewport;
+  t.install();
+  assert.equal(t.gl.viewport, viewport);
+  t.gl.viewport(0, 0, 4, 4);
+  assert.deepEqual(glOnly(t.calls), [{ name: 'viewport', args: [0, 0, 4, 4] }]);
 });
 
 test('OT3-920: loud again (device lost) forwards every call unchanged; a second install reuses the wrappers', opts, () => {
@@ -174,6 +186,64 @@ test('OT3-920: loud again (device lost) forwards every call unchanged; a second 
   assert.equal(t.gl.texImage2D, wrapped, 'not wrapped twice');
   t.gl.texImage2D(0x0de1, 0, 0x81a6, 8192, 8192, 0, 0x1902, 0x1405, null);
   assert.deepEqual(t.calls.at(-1)!.args.slice(3, 5), [1, 1]);
+});
+
+test('OT3-983 (5e0d6f72 follow-up): every call that reads a texture binding or the active unit flushes the deferred binds first', opts, () => {
+  const t = setup((call) => (call === 6 || call === 10 ? SKIP : call === 1 ? SHRINK(31) : 0));
+  t.install();
+  const before = (name: string, args: unknown[]) => {
+    const at = t.calls.length;
+    t.gl[name](...args);
+    const seen = t.calls.slice(at).map((c) => c.name);
+    return seen;
+  };
+  // Forwarded texture calls: the flush, then the call itself (texImage2D lands on the texture OSG bound).
+  assert.deepEqual(before('texImage2D', [0x0de1, 0, 0x8058, 256, 256, 0, 0x1908, 0x1401, null]), ['FLUSH', 'texImage2D']);
+  assert.deepEqual(before('texStorage2D', [0x0de1, 1, 0x8058, 64, 64]), ['FLUSH', 'texStorage2D']);
+  for (const [name, args] of [['texParameteri', [0x0de1, 0x2801, 0x2601]], ['texParameterf', [0x0de1, 0x84fe, 4]],
+    ['getTexParameter', [0x0de1, 0x2801]], ['getParameter', [0x84e0]], ['deleteTexture', [{}]], ['bindTexture', [0x0de1, 9]]] as const)
+    assert.deepEqual(before(name, [...args]), ['FLUSH', name], name);
+  // Skipped uploads flush too (harmless: GL just gets the binds a little earlier).
+  assert.deepEqual(before('texSubImage2D', [0x0de1, 0, 0, 0, 4, 4, 0x1908, 0x1401, new Uint8Array(64), 0]), ['FLUSH']);
+  assert.deepEqual(before('generateMipmap', [0x0de1]), ['FLUSH']);
+  // activeTexture from JS: flushed first, and the model learns GL's new unit after it.
+  assert.deepEqual(before('activeTexture', [0x84c3]), ['FLUSH', 'activeTexture', 'NOTE_ACTIVE']);
+  assert.deepEqual(t.calls.at(-1), { name: 'NOTE_ACTIVE', args: [0x84c3] });
+  // Calls that do not read texture bindings are not slowed down.
+  for (const [name, args] of [['viewport', [0, 0, 1, 1]], ['bindFramebuffer', [0x8d40, null]],
+    ['framebufferTexture2D', [0x8d40, 0x8ce0, 0x0de1, {}, 0]], ['bufferData', [0x8a11, 16, 0x88e8]]] as const)
+    assert.deepEqual(before(name, [...args]), [name], name);
+  // Loud: no hook at all.
+  const loud = /EM_JS\(void, omw_wg_glq_loud_js, \(\), \{([\s\S]*?)\}\);/.exec(readFileSync(SRC, 'utf8'));
+  new Function('GLctx', (loud![1] ?? '').replace(/\s*\n\s*/g, ' '))(t.gl);
+  assert.deepEqual(before('texImage2D', [0x0de1, 0, 0x8058, 256, 256, 0, 0x1908, 0x1401, null]), ['texImage2D']);
+  assert.deepEqual(before('activeTexture', [0x84c0]), ['activeTexture']);
+});
+
+test('OT3-983 (5e0d6f72 follow-up): the native bind overrides defer while quiet, and the context is flushed before it goes loud', opts, () => {
+  const src = readFileSync(SRC, 'utf8');
+  const bind = src.slice(src.indexOf('void glBindTexture(GLenum target, GLuint texture)'), src.indexOf('void glActiveTexture(GLenum texture)'));
+  assert.match(bind, /if \(gBinds\.bindTexture\(static_cast<int>\(target\), texture\)\)/);
+  assert.ok(bind.indexOf('flushBinds();') < bind.indexOf('emscripten_glBindTexture(target, texture);'), 'untracked: flush, then forward');
+  assert.match(src, /void glActiveTexture\(GLenum texture\)\s*\{\s*if \(gBinds\.activeTexture\(static_cast<int>\(texture\)\)\)/);
+  // The flush issues the real calls and is reentrancy-safe (the context wrappers call it again).
+  const flush = src.slice(src.indexOf('void flushBinds()'), src.indexOf('extern "C"', src.indexOf('void flushBinds()')));
+  assert.match(flush, /if \(gFlushing \|\| !gBinds\.pending\(\)\)\s*return;/);
+  assert.match(flush, /emscripten_glActiveTexture/);
+  assert.match(flush, /emscripten_glBindTexture/);
+  assert.match(src, /EMSCRIPTEN_KEEPALIVE void omw_wg_glq_flush_binds\(\)/);
+  assert.match(src, /EMSCRIPTEN_KEEPALIVE void omw_wg_glq_note_active\(int glEnum\)\s*\{\s*if \(!gFlushing && gBinds\.on\(\)\)/);
+  const loud = src.slice(src.indexOf('void hiddenGlLoud()'), src.indexOf('bool hiddenGlQuiet()'));
+  assert.ok(loud.indexOf('flushBinds();') >= 0 && loud.indexOf('flushBinds();') < loud.indexOf('gStateQuiet = false;'), 'flush before loud');
+  assert.match(loud, /gBinds\.stop\(\);/);
+  // Started from GL's active unit, only while quiet, once the bridge has routed State's own pointer.
+  const start = src.slice(src.indexOf('void startLazyTextureBinds()'), src.indexOf('bool lazyTextureBindsOn()'));
+  assert.match(start, /if \(!gStateQuiet \|\| gBinds\.on\(\)\)\s*return;/);
+  assert.match(start, /emscripten_glGetIntegerv\(GL_ACTIVE_TEXTURE, &active\);[^\n]*\n\s*gBinds\.start\(active\);/);
+  const bridge = readFileSync(join(ROOT, 'wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  const sync = bridge.slice(bridge.indexOf('void syncGlQuiet(osg::State* state)'), bridge.indexOf('class EndFrameSwap'));
+  assert.match(sync, /if \(StateAccess::routeActiveTexture\(\*state, omw::wg::lazyActiveTexture\(\)\)\)\s*omw::wg::startLazyTextureBinds\(\);/);
+  assert.match(bridge, /auto& proc = static_cast<StateAccess&>\(s\)\._glActiveTexture;\s*if \(!proc \|\| !fn\)\s*return false;/);
 });
 
 test('OT3-920: the quiet hooks are called from the WebGPU loop (omw_webgpu.cpp): every WebGPU frame, and loud on device loss', opts, () => {

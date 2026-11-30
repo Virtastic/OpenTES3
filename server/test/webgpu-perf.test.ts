@@ -96,7 +96,8 @@ test('OT3-983: every uniform of a draw is asked by the scene\'s name id, resolve
   const prog = body(bridge, 'const osg::Uniform* programUniform(const osg::State& state, const UniformName& name)');
   assert.match(prog, /pcp->getUniformLocation\(name\.osgId\)/, 'the location by OSG\'s name id, not by string');
   assert.match(bridge, /omw::wg::perf::IdSlots<UniformName> gUniformNames;/);
-  assert.match(bridge, /return lookup\(gUniformNames\.get\(id, \[&\] \{ return makeUniformName\(name\); \}\), out\);/);
+  // (5e0d6f72 follow-up: the record carries its id, the key of the per-program slots.)
+  assert.match(bridge, /return lookup\(gUniformNames\.get\(id,\s*\[&\] \{\s*UniformName n = makeUniformName\(name\);\s*n\.sceneId = id;\s*return n;\s*\}\),\s*out\);/);
   // The builtin matrices are an enum switch, not four string compares per ask.
   assert.match(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out) const'), /if \(n\.builtin != BuiltinUniform::None\)\s*return builtin\(n\.builtin, out\);/);
   assert.match(body(bridge, 'bool builtin(BuiltinUniform b, UniformValue& out) const'), /switch \(b\)/);
@@ -182,7 +183,8 @@ test('OT3-983: a draw of unchanged geometry reuses its layout, the pipeline key 
   // Pipelines: one encode per primitive, compared as bytes (hash() and operator== encoded both
   // keys: 1 + 2 per bucket entry).
   const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
-  assert.equal((pipe.match(/\.encode\(\)/g) ?? []).length, 1);
+  // (5e0d6f72 follow-up: into kept capacity, PipelineKey::encodeInto, not a fresh vector.)
+  assert.equal((pipe.match(/\.encode(Into)?\(/g) ?? []).length, 1);
   assert.doesNotMatch(pipe, /key\.hash\(\)|k == key\b/);
   assert.match(pipe, /if \(k == scratchKeyBytes\)/);
   // The previous draw's modules and program, keyed by both shader ids and the clip variant;
@@ -282,7 +284,7 @@ test('OT3-983 (b7c67860): OSG\'s per-draw state calls stop before WebGL while th
   // Counted per frame on the perf line.
   const perf = read('wg_perf.hpp');
   assert.match(perf, /std::uint64_t glSkipped = 0;/);
-  assert.match(perf, /opaqueDepth=%\.2f glSkipped=%\.1f"/);
+  assert.match(perf, /opaqueDepth=%\.2f glSkipped=%\.1f osgFinds=%\.1f "/);
   const end = body(read('wgpu_scene.cpp'), 'void Scene::endFrame()');
   assert.match(end, /I\.perf\.glSkipped = glSkipped - I\.glSkippedSeen;/);
   assert.match(end, /globalThis\.__omwWgpuPerf\.glSkipped = \$0;/);
@@ -329,4 +331,74 @@ test('OT3-983 (b7c67860): a draw binds the per-draw and per-vertex slots only wh
   const scene = read('wgpu_scene.cpp');
   const pipe = scene.slice(scene.indexOf('WGPURenderPipeline pipelineFor('), scene.indexOf('void dumpDraw('));
   assert.match(pipe, /buffers\[b\]\.stepMode = attrs\[b\]\.empty\(\) \? WGPUVertexStepMode_Undefined/);
+});
+
+test('OT3-983 (5e0d6f72 follow-up): a uniform ask finds its program location and last-applied entry once per program link, not by two std::map searches', opts, () => {
+  // b7c67860: ~36 asks a draw after skipUniformAsk, each PerContextProgram::getUniformLocation (a
+  // std::map<nameID>) and the last-applied list (a std::map<location>): ~70 tree walks a draw.
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const pu = body(bridge, 'const osg::Uniform* programUniform(const osg::State& state, const UniformName& name)');
+  const fast = pu.indexOf('gPcpUniforms.at(pcp, name.sceneId, gLinkCounter.links(), fresh)');
+  assert.ok(fast > 0, 'per-program slots by the scene name id, in the link epoch');
+  assert.ok(fast < pu.indexOf('const GLint location = pcp->getUniformLocation(name.osgId);'), 'before the searching path');
+  assert.match(pu, /if \(fresh\)\s*\{\s*slot\.location = pcp->getUniformLocation\(name\.osgId\);/);
+  assert.match(pu, /slot\.applied\.find\(pcp->\*get\(LastAppliedUniformsTag\{\}\), static_cast<unsigned int>\(slot\.location\)\)/);
+  assert.match(pu, /name\.sceneId != omw::wg::perf::NameTable::kNone && gLinkCounter\.installed\(\)/);
+  assert.match(bridge, /omw::wg::perf::OwnerSlots<PcpUniform> gPcpUniforms;/);
+  assert.match(bridge, /omw::wg::glquiet::LinkCounter<osg::GLExtensions> gLinkCounter;/);
+  // The id reaches the name record; the counter is installed at a frame start; a GL-path draw (whose
+  // DebugCustomDraw may resetAppliedUniforms without a link) moves the epoch.
+  assert.match(body(bridge, 'bool uniformId(std::uint32_t id, std::string_view name, UniformValue& out) const override'), /n\.sceneId = id;/);
+  const ef = body(bridge, 'bool Recorder::ensureFrame(osg::RenderInfo& info)');
+  assert.match(ef, /if \(!gLinkCounter\.installed\(\)\)\s*if \(osg::GLExtensions\* ext = osg::GLExtensions::Get\(state\.getContextID\(\), false\)\)\s*if \(gLinkCounter\.install\(\*ext\)\)/);
+  const cb = body(bridge, 'void drawImplementation(osg::RenderInfo& info, const osg::Drawable* drawable) const override');
+  assert.ok(cb.indexOf('LinkCounter<osg::GLExtensions>::bump();') > cb.indexOf('if (Scene::instance().ready())'), 'bumped on the GL path');
+  // The counter wraps glLinkProgram and glProgramBinary (PerContextProgram::linkProgram's two calls).
+  const hpp = read('wg_glquiet.hpp');
+  const lc = hpp.slice(hpp.indexOf('class LinkCounter'), hpp.indexOf('static inline std::uint64_t sLinks'));
+  assert.match(lc, /e\.glLinkProgram = &Link::call;/);
+  assert.match(lc, /e\.glProgramBinary = &Binary::call;/);
+  assert.match(lc, /\+\+LinkCounter::sLinks;\s*return original\(a\.\.\.\);/);
+});
+
+test('OT3-983 (5e0d6f72 follow-up): glStateOf, the clip control, the texture units and the divisors read osg::State through kept stack nodes', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  // ~20 State::getLastApplied* calls a draw, each out of line with a std::map find.
+  const gs = body(bridge, 'GlDrawState glStateOf(const osg::State& state)');
+  assert.doesNotMatch(gs, /state\.getLastApplied/);
+  assert.equal((gs.match(/r\.mode\(r\./g) ?? []).length, 5);
+  assert.equal((gs.match(/r\.attribute\(r\./g) ?? []).length, 7);
+  const si = body(bridge, 'class StateInputs : public DrawInputs');
+  assert.doesNotMatch(si, /getLastAppliedAttribute|getLastAppliedTextureAttribute/);
+  assert.match(si, /StateReads::of\(mState\)\.texture\(unit\)/);
+  assert.match(si, /reads\.attribute\(reads\.clipControl, osg::StateAttribute::CLIPCONTROL\)/);
+  assert.match(body(bridge, 'std::uint32_t attribDivisor(const osg::State* state, unsigned index)'), /StateReads::of\(\*state\)\.divisor\(index\)/);
+  // The same answers as State's calls: the stack's last applied value / attribute, false / null without one.
+  const sr = bridge.slice(bridge.indexOf('class StateReads'), bridge.indexOf('// ---- OT3-983 (b7c67860 follow-up): the per-draw matrices'));
+  assert.match(sr, /return ms && ms->last_applied_value;/);
+  assert.match(sr, /return as \? as->last_applied_attribute : nullptr;/);
+  assert.match(sr, /using ModeMemo = omw::wg::perf::FindMemo<StateAccess::Modes>;/);
+  // Every memo starts over at each frame start (State::releaseGLObjects can only clear between frames).
+  assert.match(body(bridge, 'bool Recorder::ensureFrame(osg::RenderInfo& info)'), /StateReads::of\(state\)\.reset\(\);/);
+  // The composite-map set is hashed (asked for every texture of every draw).
+  assert.match(bridge, /std::unordered_set<const osg::Texture\*> gCompositeTextures;/);
+});
+
+test('OT3-983 (5e0d6f72 follow-up): a cached geometry keeps its pipeline attribute list per vertex module; the previous primitive\'s pipeline is found by its key bytes', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
+  assert.match(draw, /if \(ap\.valid && ap\.vertexModule == vs->pathHash && ap\.instanced == instanced\)/);
+  assert.ok(draw.indexOf('key.attributes = plan->attributes;') < draw.indexOf('for (const ReflectedVertexInput& in : vs->reflection.inputs)'));
+  // Dropped with every upload of the geometry (a new layout), never kept for streamed geometry.
+  assert.match(draw, /for \(Impl::VertexBuf::AttributePlan& ap : cached\.plans\)\s*ap\.valid = false; \/\/ a new layout/);
+  assert.match(draw, /if \(!draw\.dynamic\)\s*for \(Impl::VertexBuf::AttributePlan& ap : cached\.plans\)/);
+  const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
+  assert.match(pipe, /key\.encodeInto\(scratchKeyBytes\);\s*if \(const WGPURenderPipeline\* last = lastPipeline\.get\(scratchKeyBytes\)\)/);
+  assert.ok(pipe.indexOf('lastPipeline.get(') < pipe.indexOf('fnv1a64('), 'the memo before the hash');
+  assert.equal((pipe.match(/lastPipeline\.remember\(scratchKeyBytes, p\);/g) ?? []).length, 2, 'found and created');
+  assert.doesNotMatch(scene, /scratchKeyBytes = key\.encode\(\);/);
+  // Counted on the perf line and in __omwWgpuPerf.
+  const end = body(scene, 'void Scene::endFrame()');
+  assert.match(end, /I\.perf\.osgFinds = omw::wg::perf::gOsgFinds - I\.osgFindsSeen;/);
+  assert.match(end, /osgFinds: \$0, plans: \$1, keyMemo: \$2/);
 });

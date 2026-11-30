@@ -1907,7 +1907,14 @@ namespace OmwWgpu
     std::vector<std::uint8_t> PipelineKey::encode() const
     {
         std::vector<std::uint8_t> b;
-        b.reserve(64 + attributes.size() * 8);
+        encodeInto(b);
+        return b;
+    }
+
+    void PipelineKey::encodeInto(std::vector<std::uint8_t>& b) const
+    {
+        b.clear();
+        b.reserve(64 + attributes.size() * 11);
         auto put = [&](const void* p, std::size_t n) {
             const auto* c = static_cast<const std::uint8_t*>(p);
             b.insert(b.end(), c, c + n);
@@ -1951,7 +1958,6 @@ namespace OmwWgpu
         u8(opaqueAlphaTargets & ((1u << colorCount) - 1u)); // OT3-959
         u8(static_cast<std::uint32_t>(depthFormat));
         u8(sampleCount);
-        return b;
     }
 
     std::uint64_t PipelineKey::hash() const

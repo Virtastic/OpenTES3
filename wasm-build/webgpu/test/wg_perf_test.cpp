@@ -8,7 +8,9 @@
 #include "check.hpp"
 
 #include <cstring>
+#include <map>
 #include <string>
+#include <vector>
 
 using namespace omw::wg::perf;
 
@@ -155,6 +157,9 @@ static void window()
     f.encoderCalls = 20000;
     f.encoderSkipped = 5000;
     f.glSkipped = 6000; // b7c67860 follow-up: ~4 OSG state calls a draw no longer reach WebGL
+    f.osgFinds = 120; // 5e0d6f72 follow-up: OSG map searches left (~90 a draw before the memos)
+    f.attributePlansReused = 2700;
+    f.pipelineKeyMemo = 1900;
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -172,8 +177,10 @@ static void window()
               0)
         == 0);
     CHECK(line.find("uniformBlocks=5570.0 reused=570.0 uniformKiB=2048.0 lookups=147605.0 encoder=20000.0 skipped=5000.0 "
-                    "geometryUploads=0.00 opaqueDepth=0.50 glSkipped=6000.0")
+                    "geometryUploads=0.00 opaqueDepth=0.50 glSkipped=6000.0 osgFinds=120.0 plans=2700.0 keyMemo=1900.0")
         != std::string::npos);
+    CHECK(line.size() == std::strlen(line.c_str())); // fits the buffer: nothing cut
+    CHECK(line.rfind("keyMemo=1900.0") == line.size() - std::strlen("keyMemo=1900.0"));
     w.restart(6000.0);
     CHECK(w.frames() == 0);
     CHECK(!w.due(10999.0));
@@ -271,6 +278,131 @@ static void typeCasts()
             CHECK(small.cast(at) == dynamic_cast<const Depth*>(at));
 }
 
+// OT3-983 (5e0d6f72 follow-up): a std::map node kept while the map only grows (osg::State's stacks,
+// PerContextProgram's last-applied list).
+static void findMemo()
+{
+    using Map = std::map<unsigned, int>;
+    Map m{ { 1, 10 }, { 5, 50 } };
+    FindMemo<Map> memo;
+    const std::uint64_t finds0 = gOsgFinds;
+    // A hit: the same node, no search, however many draws ask.
+    const int* a = memo.find(m, 5);
+    CHECK(a && *a == 50);
+    for (int draw = 0; draw < 1000; ++draw)
+        CHECK(memo.find(m, 5) == a);
+    CHECK(memo.finds() == 1u);
+    CHECK(memo.hits() == 1000u);
+    CHECK(gOsgFinds - finds0 == 1u);
+    // The value is read through the node: a change OSG makes in place is seen.
+    m[5] = 51;
+    CHECK(*memo.find(m, 5) == 51);
+    // Inserts elsewhere keep the node (std::map nodes never move): still a hit.
+    for (unsigned k = 100; k < 200; ++k)
+        m[k] = int(k);
+    CHECK(memo.find(m, 5) == a);
+    CHECK(memo.finds() == 1u);
+
+    // A miss is remembered until the map grows; then searched again (the insert may be the key).
+    FindMemo<Map> miss;
+    CHECK(miss.find(m, 7) == nullptr);
+    CHECK(miss.find(m, 7) == nullptr);
+    CHECK(miss.finds() == 1u);
+    m[300] = 3; // grew, not the key
+    CHECK(miss.find(m, 7) == nullptr);
+    CHECK(miss.finds() == 2u);
+    m[7] = 70; // the key arrives (State::applyMode creating a mode's stack)
+    const int* seven = miss.find(m, 7);
+    CHECK(seven && *seven == 70);
+    CHECK(miss.finds() == 3u);
+    CHECK(miss.find(m, 7) == seven);
+    CHECK(miss.finds() == 3u);
+
+    // A map smaller than the largest size the memo saw (an erase, a clear) is searched again.
+    CHECK(memo.find(m, 5) == a); // sees the map at its current size
+    m.erase(5);
+    CHECK(memo.find(m, 5) == nullptr);
+    CHECK(memo.finds() == 2u);
+    m.clear();
+    m[5] = 5;
+    const int* refilled = memo.find(m, 5); // 1 < the size seen: searched, the new node
+    CHECK(refilled && *refilled == 5);
+    CHECK(memo.finds() == 3u);
+    // Another map (another State, another unit's map) is searched, not answered from this one.
+    Map other{ { 5, 500 } };
+    const int* o = memo.find(other, 5);
+    CHECK(o && *o == 500);
+    // reset() forgets everything (the bridge: each frame start, each new State).
+    memo.reset();
+    CHECK(memo.find(other, 5) == o);
+    CHECK(memo.finds() == 5u);
+}
+
+// OT3-983 (5e0d6f72 follow-up): per (program, name id) slots, filled once per epoch.
+static void ownerSlots()
+{
+    struct Slot
+    {
+        int location = -7; // a fresh slot is value-initialised
+        int asks = 0;
+    };
+    OwnerSlots<Slot> slots;
+    int progA = 0, progB = 0;
+    int fills = 0;
+    auto ask = [&](const void* owner, std::uint32_t id, std::uint64_t epoch) -> Slot& {
+        bool fresh = false;
+        Slot& s = slots.at(owner, id, epoch, fresh);
+        if (fresh)
+        {
+            CHECK(s.location == -7 && s.asks == 0);
+            s.location = int(id) * 2;
+            ++fills;
+        }
+        ++s.asks;
+        return s;
+    };
+    // 1540 draws x 3 uniforms of one program: three fills, not 4620 searches.
+    for (int draw = 0; draw < 1540; ++draw)
+        for (std::uint32_t id : { 0u, 3u, 9u })
+            CHECK(ask(&progA, id, 1).location == int(id) * 2);
+    CHECK(fills == 3);
+    CHECK(slots.fills() == 3u);
+    // Another program has its own slots (its locations differ).
+    ask(&progB, 3, 1);
+    CHECK(fills == 4);
+    CHECK(ask(&progA, 3, 1).asks == 1541);
+    // A link anywhere moves the epoch: every slot of every program starts over on its next ask.
+    CHECK(ask(&progA, 3, 2).asks == 1);
+    CHECK(fills == 5);
+    CHECK(ask(&progA, 0, 2).asks == 1); // the owner's other slots were dropped with the epoch
+    CHECK(ask(&progB, 3, 2).asks == 1);
+    CHECK(fills == 7);
+    CHECK(slots.epochResets() == 4u); // each owner's first epoch (2), then the link (2)
+    CHECK(slots.owners() == 2u);
+    // An owner that goes away takes its slots (a new one at its address starts empty).
+    slots.forget(&progA);
+    CHECK(slots.owners() == 1u);
+    CHECK(ask(&progA, 3, 2).asks == 1);
+}
+
+// OT3-983 (5e0d6f72 follow-up): the previous primitive's pipeline by its key bytes.
+static void lastBytes()
+{
+    LastBytesMemo<int> memo;
+    const std::vector<std::uint8_t> k1{ 1, 2, 3, 4 }, k2{ 1, 2, 3, 5 }, k3{ 1, 2, 3 };
+    CHECK(memo.get(k1) == nullptr); // nothing remembered
+    memo.remember(k1, 11);
+    CHECK(memo.get(k1) && *memo.get(k1) == 11);
+    CHECK(memo.get(k2) == nullptr); // one byte differs
+    CHECK(memo.get(k3) == nullptr); // a prefix is another key
+    memo.remember(k2, 22);
+    CHECK(memo.get(k1) == nullptr); // one entry
+    CHECK(*memo.get(k2) == 22);
+    memo.reset();
+    CHECK(memo.get(k2) == nullptr);
+    CHECK(memo.hits() == 3u);
+}
+
 static void valueMemo()
 {
     ValueMemo<3, double> memo;
@@ -300,6 +432,9 @@ static void valueMemo()
 
 int main()
 {
+    findMemo();
+    ownerSlots();
+    lastBytes();
     typeCasts();
     valueMemo();
     names();
