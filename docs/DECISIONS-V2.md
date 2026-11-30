@@ -1018,6 +1018,21 @@ noon (hour spread 0). Judged by eye by Claude, with each shot's frame p50/p95.
   keeps the weather and the near world readable. Same cost. Clear weather is unchanged: the
   engine clips the reference to the view distance (webfog.hpp) either way; Foggy, ashstorm,
   blight and blizzard see 1.5x as far (ashstorm 1638 -> 2458 units).
+  Confirmed by the maintainer's delegation of 2026-11-30 (the middle ground between the web's
+  16384 and upstream's 40960). Fog ends at the reference, unclipped (upstream's in brackets):
+  Foggy 3441 (5734), about 48 m at Seyda Neen, was 2294 (about 32 m); Ashstorm 2458 (4096);
+  Blight 1966 (3277); Blizzard 1180 (1966). The lighter weathers move too, all by 1.5x up to the
+  view distance: Rain 11059, Thunderstorm 9830 and Snow 7373 now end inside the vista of mid and
+  high, while Cloudy (22118) and Overcast (17203) are now clipped to it on every tier, like Clear.
+  Interaction with the dynamic view distance (OT3-212/978/986; OT3-1008's `vdpin:` holds it): a
+  weather whose fog ends past the controller's floor (max(4096, ceiling / 2)) follows the distance
+  it picks. The four thick weathers end under 4096 and never move with it. Overcast, Rain and
+  Thunderstorm now follow it on high, as Clear and Cloudy already did, so a step down there also
+  pulls their fog in (OT3-986's backoff limits how often). OT3-1009's Ashstorm/Blight fallbacks
+  do not touch this: the land fog uses weather.cpp's fixed factors, not the `Land_Fog_*_Depth`
+  fallbacks (those apply only with `?modernfog=0`); the fallbacks let a transition into those
+  weathers finish, so their fog reaches 2458/1966 instead of stalling in the transition.
+  Tests: `server/test/webgfxsettings.test.ts`.
 
 ## OT3-978 The dynamic view distance steps down only over the target by more than 10% (2026-11-28, delegated)
 

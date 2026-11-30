@@ -109,7 +109,7 @@ build uses a fixed world-up basis with texel snapping (`components/sceneutil/mws
 
 ### Distant land fog clipped to the view distance
 The page writes one `[Fog] distant land fog start/end` reference for every quality tier
-(12288/16384), and each weather scales it (Foggy, Ashstorm, Blizzard, ...), so a weather's
+(18432/24576 since OT3-958, against upstream's 40960 end), and each weather scales it (Foggy, Ashstorm, Blizzard, ...), so a weather's
 visibility does not depend on the tier. `apps/openmw/mwrender/fogmanager.cpp` (OT3-917, through
 `webfog.hpp`) then clips the result to the live view distance: when the fog would end beyond it,
 both ends shrink so it ends at it. No tier, and no Options-slider distance, draws land unfogged to

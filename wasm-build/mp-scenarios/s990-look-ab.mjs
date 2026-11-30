@@ -14,7 +14,8 @@
 //                            standing still (the swim: the pair's ssim, 1 = no swim)
 //   OT3-957 water            high: base (sky only), ?refldetail=2, ?refldetail=3; mid: base,
 //                            ?refldetail=2; views coast, bay, shore
-//   OT3-958 land fog         mid, forced Foggy: base (16384), ?fogend=24576, ?fogend=40960;
+//   OT3-958 land fog         mid, forced Foggy: base (24576, decided by this A/B), ?fogend=16384
+//                            (the old default), ?fogend=40960;
 //                            views inland, coast, grazing
 //   OT3-925 sun glare        high, rested to hour 8 (look-ab.mjs SUN_HOUR): base, ?sunglare=1;
 //                            view hill-sun (into the sun, 7 deg below it). FAILS unless the

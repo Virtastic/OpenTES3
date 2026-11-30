@@ -87,9 +87,12 @@ function engineFog(start: number, end: number, dlFactor: number, dlOffset: numbe
 }
 const engineSrc = existsSync(fogmgrPath) && existsSync(indexPath)
   ? {} : { skip: 'play/ or openmw/ is not part of the server image' };
+// weather.cpp's addWeather list, all ten (dlFactor, dlOffset / 100).
 const WEATHERS: Record<string, [number, number]> = {
-  clear: [1.0, 0], cloudy: [0.9, 0], overcast: [0.7, 0], foggy: [0.2, 0.3], ashstorm: [0.2, 0.5], blight: [0.2, 0.6], blizzard: [0.16, 0.7],
+  clear: [1.0, 0], cloudy: [0.9, 0], foggy: [0.2, 0.3], overcast: [0.7, 0], rain: [0.5, 0.1], thunderstorm: [0.5, 0.2],
+  ashstorm: [0.2, 0.5], blight: [0.2, 0.6], snow: [0.5, 0.4], blizzard: [0.16, 0.7],
 };
+const THICK = ['foggy', 'ashstorm', 'blight', 'blizzard'];
 
 function tierFog(search: string): { vd: number; start: number; end: number } {
   const cfg = pageSettings(search, { mp: true });
@@ -122,7 +125,7 @@ for (const tier of ['low', 'mid', 'high']) {
 }
 
 test('a thick weather is the same fog on every tier (low saw half as far as high in an ashstorm)', engineSrc, (t) => {
-  for (const w of ['foggy', 'ashstorm', 'blight', 'blizzard']) {
+  for (const w of THICK) {
     const got = ['low', 'mid', 'high'].map((tier) => {
       const p = tierFog(`?tier=${tier}`);
       return engineFog(p.start, p.end, ...WEATHERS[w]!, p.vd);
@@ -133,6 +136,60 @@ test('a thick weather is the same fog on every tier (low saw half as far as high
   // Ashstorm at the reference: 0.2 x (1 - 0.5) x 24576 (OT3-958; 1638.4 at the old 16384).
   const p = tierFog('?tier=low');
   assert.ok(Math.abs(engineFog(p.start, p.end, ...WEATHERS['ashstorm']!, p.vd)!.end - 2457.6) < 0.5);
+});
+
+test('OT3-958: at the 24576 reference each weather\'s land fog ends at dlFactor x (1 - dlOffset) x 24576, up to the tier\'s view distance', engineSrc, (t) => {
+  // Unclipped ends (upstream's 40960 in brackets): Foggy 3440.6 (5734) ~48 m at Seyda Neen, was 2294
+  // (~32 m) at 16384; Ashstorm 2457.6 (4096), Blight 1966.1 (3277), Blizzard 1179.6 (1966).
+  const END: Record<string, number> = {
+    clear: 24576, cloudy: 22118.4, foggy: 3440.64, overcast: 17203.2, rain: 11059.2, thunderstorm: 9830.4,
+    ashstorm: 2457.6, blight: 1966.08, snow: 7372.8, blizzard: 1179.648,
+  };
+  for (const tier of ['low', 'mid', 'high']) {
+    const p = tierFog(`?tier=${tier}`);
+    for (const w of Object.keys(WEATHERS)) {
+      const r = engineFog(p.start, p.end, ...WEATHERS[w]!, p.vd);
+      if (!r) return t.skip('no host C++ compiler');
+      const want = Math.min(END[w]!, p.vd);
+      assert.ok(Math.abs(r.end - want) < 0.5, `${tier} ${w}: fog end ${r.end}, want ${want}`);
+    }
+  }
+});
+
+// OT3-986 / OT3-1008: the dynamic view distance (scripts/mp/viewdistctl.lua) moves between the
+// tier's ceiling and floorOf(ceiling) = min(ceiling, max(MIN_FLOOR, ceiling / 2)), and webfog.hpp
+// clips a weather's fog to it. A weather whose fog ends inside the floor never moves with it.
+const ctlPath = join(root, 'openmw', 'files', 'data', 'scripts', 'mp', 'viewdistctl.lua');
+test('OT3-958: the thick weathers\' fog never moves with the dynamic view distance; the lighter weathers that end past the floor follow it', existsSync(ctlPath) ? engineSrc : { skip: 'openmw/ is not part of the server image' }, (t) => {
+  const lua = readFileSync(ctlPath, 'utf8');
+  const minFloor = Number(/^M\.MIN_FLOOR = (\d+)/m.exec(lua)?.[1]);
+  assert.match(lua, /math\.min\(ceiling, math\.max\(M\.MIN_FLOOR, ceiling \* 0\.5\)\)/, 'floorOf as this test models it');
+  assert.equal(minFloor, 4096);
+  // Which weathers' fog follows the distance somewhere in [floor, ceiling]. At the old 16384
+  // reference high's list stopped at overcast (rain ended at 7373, under high's 8192 floor).
+  const FOLLOWS: Record<string, string[]> = {
+    high: ['clear', 'cloudy', 'overcast', 'rain', 'thunderstorm'],
+    mid: ['clear', 'cloudy', 'overcast', 'rain', 'thunderstorm', 'snow'],
+    low: ['clear', 'cloudy', 'overcast', 'rain', 'thunderstorm', 'snow'],
+  };
+  for (const tier of ['low', 'mid', 'high']) {
+    const p = tierFog(`?tier=${tier}`);
+    const floor = Math.min(p.vd, Math.max(minFloor, p.vd * 0.5));
+    const follows: string[] = [];
+    for (const w of Object.keys(WEATHERS)) {
+      const top = engineFog(p.start, p.end, ...WEATHERS[w]!, p.vd);
+      if (!top) return t.skip('no host C++ compiler');
+      let moved = false;
+      for (let vd = p.vd; vd >= floor; vd -= 1024) {
+        const r = engineFog(p.start, p.end, ...WEATHERS[w]!, vd)!;
+        if (Math.abs(r.end - top.end) > 0.5 || Math.abs(r.start - top.start) > 0.5) moved = true;
+      }
+      if (engineFog(p.start, p.end, ...WEATHERS[w]!, floor)!.end < top.end - 0.5) moved = true;
+      if (moved) follows.push(w);
+    }
+    assert.deepEqual(follows, FOLLOWS[tier], `${tier} (vd ${p.vd}, floor ${floor})`);
+    for (const w of THICK) assert.ok(!follows.includes(w), `${tier}: ${w} keeps its fog whatever the controller picks`);
+  }
 });
 
 test('a view distance the player picks (Options slider, or ?vd=N) still ends the land in fog', engineSrc, (t) => {

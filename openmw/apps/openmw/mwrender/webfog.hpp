@@ -17,7 +17,8 @@ namespace MWRender::WebFog
     // Upstream computes the weather's land fog from [Fog] distant land fog start/end alone
     // (FogManager::configure: start = dlFactor * (S - dlOffset * E), end = dlFactor * (1 - dlOffset) * E),
     // with no regard to the view distance. The page writes one reference pair for every quality
-    // tier (S/E = 12288/16384, high's vista), so a weather's visibility is the same on every tier,
+    // tier (S/E = 18432/24576 since OT3-958; upstream's default end is 40960), so a weather's
+    // visibility is the same on every tier,
     // and this clips it to the distance actually drawn: when the weather's fog would end beyond the
     // view distance, both ends shrink by the same factor so the fog ends AT the view distance. Then
     // no tier, and no view distance a player picks with the Options slider, draws land unfogged to
