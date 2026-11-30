@@ -200,6 +200,34 @@ function shared.scriptJumpCause(move, cellKey, x, y, z, now)
     return script
 end
 
+-- OT3-1002: DOES A LEADER'S MOVE LEAVE ITS FOLLOWERS TO WALK? On the peer a relayed
+-- PlayerCellChange that is not walked (more than SNAP_DIST in one frame) teleports the avatar,
+-- and global.lua carries the avatar's followers along -- "companions come through the door too",
+-- because the engine only carries the followers of a PLAYER. Vanilla carries them through a door
+-- and on travel, and never on Recall, an Intervention or a script's Position (ActionTeleport's
+-- teleportFollowers is false for all of those). A jump that stays in the open world and lands
+-- within FOLLOW_RANGE of where the leader stood is none of the first two: it is a snap, the
+-- avatar's catch-up (player.lua, up to 400 u), a Recall a few steps off. Carried there, an escort
+-- guide walking AHEAD of its charge was put back onto the charge's exact spot, overlapping it
+-- (s340 on 0ed264dd: eldafire, waiting 527 u ahead, was carried 116 u back onto A's landing and
+-- stood 45 s with A 36 u off in its way; OT3-894's "walked 130 u away from DEST" was the same
+-- carry). Within that range the follower's own package walks to the leader, as in vanilla.
+-- `from`/`to` are the leader's positions (tables or vectors with x, y, z). Interiors and
+-- interior<->exterior moves are doors: carried as before.
+shared.FOLLOW_RANGE = 800 -- mwworld/actionteleport.cpp getFollowers: further is not following
+local function exteriorKey(key)
+    return type(key) == 'string' and string.match(key, '^%-?%d+,%-?%d+$') ~= nil
+end
+function shared.followersWalkTo(prevCell, cellKey, from, to)
+    if not (exteriorKey(prevCell) and exteriorKey(cellKey)) then return false end
+    if type(from) ~= 'table' and type(from) ~= 'userdata' then return false end
+    if type(to) ~= 'table' and type(to) ~= 'userdata' then return false end
+    local fx, fy, fz, tx, ty, tz = tonumber(from.x), tonumber(from.y), tonumber(from.z), tonumber(to.x), tonumber(to.y), tonumber(to.z)
+    if not (fx and fy and fz and tx and ty and tz) then return false end
+    local dx, dy, dz = tx - fx, ty - fy, tz - fz
+    return dx * dx + dy * dy + dz * dz <= shared.FOLLOW_RANGE * shared.FOLLOW_RANGE
+end
+
 -- OT3-899: THE HEALTH MAXIMUM TO WRITE BEFORE A RESTORED WEREWOLF TRANSFORMS. The doc's hp.b is
 -- the maximum of the form the character was in (a wolf's is the man's x fWereWolfHealth: the
 -- client reports it, playerstate.ts takes the exact doubling, the avatar stands on it). The

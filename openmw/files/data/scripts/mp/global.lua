@@ -2601,8 +2601,13 @@ local eventHandlers = {
                 -- units from where the leader stood was not really following.
                 -- Hung on the teleport as onLanded (#294): when the avatar's move is deferred
                 -- to a retry (cold interior load), the followers cross with it, not never.
+                -- OT3-1002: A SNAP IN THE OPEN WORLD IS NOT A DOOR EITHER. A jump that stays
+                -- outdoors and lands within FOLLOW_RANGE (a catch-up, a stride, a short Recall)
+                -- leaves the followers to walk, as vanilla does: carried, an escort guide ahead
+                -- of its charge was put back on the charge's spot and stood there (s340).
                 local isSystem = mp.isSystem()
-                local carryFollowers = isSystem and function()
+                local carry = isSystem and not shared.followersWalkTo(prevCell, data.cellKey, from, data)
+                local carryFollowers = carry and function()
                     for _, follower in pairs(actors.followersOf(data.id)) do
                         if canFollowThroughDoor(follower.obj, from, dest) then
                             tryTeleport(follower.obj, dest, util.vector3(data.x, data.y, data.z))

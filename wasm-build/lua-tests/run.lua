@@ -3375,6 +3375,36 @@ do
     g:find('local sameCell = prevCell == data.cellKey', 1, true) ~= nil
     and g:find('local walked = (sameCell or (parseExteriorKey(prevCell) ~= nil and parseExteriorKey(data.cellKey) ~= nil))\n                    and (from - util.vector3(data.x, data.y, data.z)):length2() <= 256 * 256', 1, true) ~= nil
     and g:find('if walked then return end', 1, true) ~= nil)
+  -- OT3-1002 (s340 on 0ed264dd): A's 400 u stride was a follow-teleport, and its carry put the
+  -- escort guide, waiting 527 u ahead, back on A's landing (-12529,-68358): it stood 45 s 36 u
+  -- from A. An open-world jump within FOLLOW_RANGE leaves the followers to walk.
+  do
+    package.loaded['scripts.mp.shared'] = nil
+    local sh = require('scripts.mp.shared')
+    local fw = sh.followersWalkTo
+    check('OT3-1002: shared.followersWalkTo exists', type(fw) == 'function')
+    if type(fw) == 'function' then
+      local A0, A1 = { x = -12412, y = -67944, z = 333 }, { x = -12529, y = -68358, z = 259 }
+      check('OT3-1002: s340\'s same-cell stride (430 u) leaves the guide to walk', fw('-2,-9', '-2,-9', A0, A1) == true)
+      check('OT3-1002: a catch-up across an exterior border within range walks too',
+        fw('-2,-9', '-2,-10', { x = -12288, y = -73700, z = 80 }, { x = -12288, y = -73800, z = 80 }) == true)
+      check('OT3-1002: an open-world jump past FOLLOW_RANGE (travel, a far Recall) still carries',
+        fw('-2,-9', '-2,-9', A0, { x = A0.x + 801, y = A0.y, z = A0.z }) == false
+        and fw('-2,-9', '-3,-3', A0, { x = -21000, y = -20000, z = 200 }) == false)
+      check('OT3-1002: a door (interior at either end, or inside one) still carries, however short',
+        fw('-2,-9', 'Seyda Neen, Arrille\'s Tradehouse', A0, A1) == false
+        and fw('Seyda Neen, Arrille\'s Tradehouse', '-2,-9', A0, A1) == false
+        and fw('Seyda Neen, Arrille\'s Tradehouse', 'Seyda Neen, Arrille\'s Tradehouse', A0, A1) == false)
+      check('OT3-1002: no previous cell or no position is not a walk (carried as before)',
+        fw(nil, '-2,-9', A0, A1) == false and fw('-2,-9', '-2,-9', nil, A1) == false
+        and fw('-2,-9', '-2,-9', A0, { x = 1, y = 2 }) == false)
+    end
+    local cc = g:match('MP_PlayerCellChange = function%(data%)(.-)\n    end,') or ''
+    check('OT3-1002: the follow-teleport carries followers only when they cannot walk',
+      cc:find('local carry = isSystem and not shared.followersWalkTo(prevCell, data.cellKey, from, data)', 1, true) ~= nil
+      and cc:find('local carryFollowers = carry and function()', 1, true) ~= nil
+      and cc:find('tryTeleport(p.obj, dest, util.vector3(data.x, data.y, data.z), carryFollowers)', 1, true) ~= nil)
+  end
   -- #138: revive in place through the per-actor resurrect (#293), on the peer and on clients.
   check('revivePuppet resurrects the standing body, moves it to the pose, clears the dead latch and pushes the bars',
     g:find('local function revivePuppet(id, cellArg, pose)', 1, true) ~= nil

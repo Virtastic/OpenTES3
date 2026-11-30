@@ -30,6 +30,11 @@ const DEST = { x: -12288, y: -69632, z: 87 }; // the spawn point: known dry land
 // scenario's choice, not what it tests (B's talk does not park A's escort), so neither is put
 // between the guide and its destination. Why she stood is not proven by the logs; if a guide
 // still stands with A beside it and nobody ahead, that is the engine's escort, not the scenario.
+// OT3-1002 (0ed264dd): it was the peer. A's stride (a >256 u jump) is a follow-teleport on the
+// peer, and that CARRIED A's followers onto A's landing: eldafire, waiting 527 u ahead, went 116 u
+// back (peer "dest 1209" -> "1324") onto A's spot and stood 45 s with A 36 u off in her way. An
+// open-world jump within 800 u no longer carries (shared.followersWalkTo); a failure says how far
+// the guide went BACK between two of the peer's lines, which is what a carry looks like.
 const behind = (q, k) => {
   const dx = q.x - DEST.x, dy = q.y - DEST.y, l = Math.hypot(dx, dy) || 1;
   return { x: q.x + dx * k / l, y: q.y + dy * k / l };
@@ -160,6 +165,11 @@ export default async function run(ctx) {
     assert.equal(newHolds.length, 0, `B's talk parked "${rec}" on the server while it escorted A: ${newHolds.join(' | ')}`);
     assert.equal(peerParks, 0, `the peer parked "${rec}" (dialogue hold ON) while it escorted A and B talked to it`);
   }
-  assert.ok(peerGain > 40 || screenGain > 40, `"${rec}" did not walk toward A's destination while B talked to it (peer ${Math.round(peerGain)} u, A's screen ${Math.round(screenGain)} u) although A kept up with it (peer leader distance on its last escort lines: ${escortLeaders().slice(-4).join(', ') || 'n/a'}; engine: ${escortStalls().slice(-1)[0]?.replace(/^.*\[mp\] escort stall on peer: /, '') || 'no stall line'})`);
+  // OT3-1002: the largest step BACK from the destination between two of the peer's escort lines
+  // since B's talk began: a guide that walks or waits never gains 100 u of distance in 5 s.
+  const destsNow = escortDests().slice(Math.max(0, nDests0 - 1));
+  let back = 0;
+  for (let i = 1; i < destsNow.length; i++) back = Math.max(back, destsNow[i] - destsNow[i - 1]);
+  assert.ok(peerGain > 40 || screenGain > 40, `"${rec}" did not walk toward A's destination while B talked to it (peer ${Math.round(peerGain)} u, A's screen ${Math.round(screenGain)} u) although A kept up with it (peer leader distance on its last escort lines: ${escortLeaders().slice(-4).join(', ') || 'n/a'}; largest step back on the peer: ${back} u${back >= 100 ? ', carried onto its leader?' : ''}; engine: ${escortStalls().slice(-1)[0]?.replace(/^.*\[mp\] escort stall on peer: /, '') || 'no stall line'})`);
   ctx.log(`ok: B's escort of "${rec}" was ${refused ? 'refused out loud' : 'given a private copy'}, and A's ${aForked ? 'private copy' : 'escort'} kept walking`);
 }
