@@ -1,17 +1,21 @@
 # OpenTES3 (v2): module gate evidence
 
-Status as of 2026-11-30, `OpenTES3` head `4c5e81c6`. The newest evidence is "Evidence 2026-11-28 to 2026-11-30" below,
-which is the draft of OT3-998's release evidence. Gates are the pass/fail tests written in each Plane module description
-(project OT3). **No module gate is signed off**: signing one is the maintainer's call, and every module but 04 still has
-an open line (the "Still open" column). This file separates what has been measured from what is still open, so nobody
-reads a green unit suite as a passed gate.
+Status as of 2026-11-30 21:50 UTC, `OpenTES3` head `80ec59a4`. The newest evidence is "Evidence 2026-11-30: RC
+`88b3e8a1` (chain16)" below, which is OT3-998's release evidence so far. Gates are the pass/fail tests written in each
+Plane module description (project OT3). **No module gate is signed off**: signing one is the maintainer's call, and
+every module but 04 still has an open line (the "Still open" column). This file separates what has been measured from
+what is still open, so nobody reads a green unit suite as a passed gate.
 
-**The newest proven head is `1d7e11cf`, not the branch head.** The gate pair, the fixed set and s994 ran on the
-`h1d7e11c` images. The 11 commits from `9dc163ef` to `4c5e81c6` change engine C++ (OT3-925 sun glare on by default,
-OT3-958, OT3-983), client Lua (OT3-1004, the s1030 fixes), the page and the server (OT3-1011 `serveToAll`), so
-`4c5e81c6` is proven by no run in this file. It needs its own bake, sweep and gate ("Still open for the release").
+**The newest proven head is RC `88b3e8a1`** (it contains `4c5e81c6` and everything the earlier draft listed as
+unproven). The OT3-407 gate passed twice in a row on its `h88b3e8a` images. It is **not** the release head: two fixes
+are held for chain17 (OT3-1021 weather, client Lua; OT3-1022 item duplication, server), and `80ec59a4` adds OT3-1020
+(WebGPU code), the s243 scenario fix (`4e74422d`) and the redirect page polish (OT3-1019) on top of `88b3e8a1`. The
+release head is proven only once chain17 has run ("Still open for the release" in the `88b3e8a1` section).
 
-Legend: **full 0ed264dd** = the 2-lane full sweep of 2026-11-30 (below); **fixed 1d7e11cf** = that sweep's FLAKY set
+Legend: **gate 88b3e8a1** = the OT3-407 40-list pair of 2026-11-30 evening; **chain16 88b3e8a1** = the other 1-lane
+runs of chain16 on `h88b3e8a` (s994, s243, s995/s996, s493); **wg 88b3e8a1** = the early WebGPU runs on
+`morrowind:webgpu-88b3e8a`; **sweep 88b3e8a1** = the 2-lane full sweep that was still running at the time of writing;
+**full 0ed264dd** = the 2-lane full sweep of 2026-11-30 morning (below); **fixed 1d7e11cf** = that sweep's FLAKY set
 again on `h1d7e11c`, no retry; **gate 1d7e11cf** = the OT3-407 40-list pair of 2026-11-30; **gate 17eabffd** = the
 40-list pair of 2026-11-27 that went live on 2026-11-28; **wg b7c67860** / **wg 1d7e11cf** = the WebGPU set on the
 WebGPU bakes of those heads; **full c2ab0bde**, **gate 11-27** and **triage 8fcd3763** = the 2026-11-27 runs (further
@@ -20,29 +24,136 @@ dashboard. Logs are under `~/opentes3-work/logs/`; `file:N` is a line number in 
 
 | Module | Gate (short) | Proven (scenario, run) | Still open |
 |---|---|---|---|
-| 00 Prod hotfix | release strips test hooks and debug exports; tampered snapshot refused; the usual sweep passes | `deploy/build-prod.sh` printed `ok   no omw_debug_* exports, no testHooks flag in the baked Lua` for `8fcd3763` (engine 17d15d5cecd6) and `17eabffd` (engine 25bf46200948, `build-prod-17eabffd.out`), both with all 16 phase tables and `tables stamp: schema 3`; full 0ed264dd: 344 of 345 scenarios green (338 first try, 6 FLAKY, all since fixed and 20/20 in fixed 1d7e11cf), 1 FAIL (s994, a 2-lane capacity verdict; PASS alone on `h1d7e11c`), 11 SKIP | no production build of `1d7e11cf` or `4c5e81c6`; P7 (dashboard) is **owner** |
-| 01 Security | no verified ESM = no `/mwdata` and no join; bans end sessions; placed objects protected | full 0ed264dd: s104, s432, s201; gate 1d7e11cf: s432 2 of 2, s241 (Discord sign-in, ESM upload, real chargen) 2 of 2 | "session ends within a minute" and "cannot delete or relock a placed object" by server tests only; `/admin` TOTP is a follow-up ticket; the open-beta path (OT3-1011 `serveToAll`, scenario s243) has not run |
+| 00 Prod hotfix | release strips test hooks and debug exports; tampered snapshot refused; the usual sweep passes | `deploy/build-prod.sh` printed `ok   no omw_debug_* exports, no testHooks flag in the baked Lua` for `8fcd3763` (engine 17d15d5cecd6) and `17eabffd` (engine 25bf46200948, `build-prod-17eabffd.out`), both with all 16 phase tables and `tables stamp: schema 3`; full 0ed264dd: 344 of 345 scenarios green (338 first try, 6 FLAKY, all since fixed and 20/20 in fixed 1d7e11cf), 1 FAIL (s994, a 2-lane capacity verdict; PASS alone on `h1d7e11c` and again on `h88b3e8a`, `s994alone-88b3e8a1.out:509`), 11 SKIP | no production build since `17eabffd` (chain17 runs build-prod on the release head); sweep 88b3e8a1 not finished; P7 (dashboard) is **owner** |
+| 01 Security | no verified ESM = no `/mwdata` and no join; bans end sessions; placed objects protected | full 0ed264dd: s104, s432, s201; gate 1d7e11cf and gate 88b3e8a1: s432 2 of 2, s241 (Discord sign-in, ESM upload, real chargen) 2 of 2; chain16 88b3e8a1: s243's product path held (`/auth/providers` `"inviteRequired":false ... "hostedFiles":"all"`, `ok: no upload wizard; the game rebooted onto the hosted copy (mwdata=1)`, `s243-88b3e8a1.out:485`, `:496`) | s243 itself FAILED on a scenario count (the sim peer's account, fixed by `4e74422d`), so the open-beta path has no PASS yet: rerun in chain17; "session ends within a minute" and "cannot delete or relock a placed object" by server tests only; `/admin` TOTP is a follow-up ticket |
 | 02 Death expiry | only levelled spawns and respawn-flagged actors expire | full 0ed264dd: s157, s22, s77 | the gate's run on a fresh peer after 80 game hours: no scenario for it |
 | 03 Quest/phase generator | 20 cells + 20 quests spot-checked; production peer has non-empty phase tables | build-prod `ok   phase tables: ...` (16 files) and `ok   tables stamp: schema 3` on `8fcd3763` and `17eabffd`; every 2026-11-30 run had `phase tables: auto` | **human** spot-check; the quest matrix (OT3-645) has not run since `8fcd3763` |
 | 04 Progress attribution | peer writes A's stage, B's doc unchanged; non-admin joins | Plane: completed 2026-11-12; full 0ed264dd and gate 1d7e11cf: s197 | none |
-| 05 Server-owned character | cheat bot gains nothing; no false flags over 4 h | full 0ed264dd: s431 (honest player never punished), s782, s463 (`sweep-0ed264dd.out:7507`, OT3-990: a trade no longer repairs a worn item) | the 4 h honest run; s1030 (the OT3-965/968/969/972-975/991/992 item-state fixes on real engines) has not run; enforce for the observe checks is the maintainer's (DECISIONS OT3-421) |
+| 05 Server-owned character | cheat bot gains nothing; no false flags over 4 h | full 0ed264dd: s431 (honest player never punished), s782, s463 (`sweep-0ed264dd.out:7507`, OT3-990: a trade no longer repairs a worn item) | the 4 h honest run; **s1030 FAILED both attempts in sweep 88b3e8a1** and found OT3-1022, a live item duplication (below); its fix `bc7019a8` is held for chain17 and unproven; enforce for the observe checks is the maintainer's (DECISIONS OT3-421) |
 | 06 One world | 20 bots on distinct characters in one world; old characters resume | full 0ed264dd: s216 (`sweep-0ed264dd.out:3004`, crowd batching), s178, s427; OT3-305 migration rehearsal PASS (2026-11-17/18) | no run named as this gate |
-| 07 Per-character progression | two players on one quest at different stages both finish | full 0ed264dd: s197, s62, s203; gate 1d7e11cf: s197, s203 2 of 2; full 0ed264dd: main quest s445, s446 and the nine first contracts s480-s488 | a pass with `[sharing] scriptClasses` on (s965 runs one path with it on: PASS in full 0ed264dd) |
+| 07 Per-character progression | two players on one quest at different stages both finish | full 0ed264dd: s197, s62, s203; gate 1d7e11cf and gate 88b3e8a1: s197, s203 2 of 2; full 0ed264dd: main quest s445, s446 and the nine first contracts s480-s488; chain16 88b3e8a1: s493 (the Blades' first errand A1_2 for two players, OT3-1018) PASS 146.7 s (`s493-88b3e8a1.out:518`), s996 (below) | a pass with `[sharing] scriptClasses` on (s965 runs one path with it on: PASS in full 0ed264dd) |
 | 08 Interest index | 500 bots/50 cells; 3x3 only; loop p99 < 20 ms | 2026-11-16 gate bot: 0 full-roster scans, 0 deliveries outside the 3x3 | loop p99 at 500 bots failed on 2026-11-16 (OT3-525); nothing measured since |
 | 09 Roster delta | idle bytes/s/player flat 50 to 500 | 2026-11-16 gate bot PASS (89.0 and 98.8 B/s) | nothing new |
-| 10 Batched persistence | 1,000-doc flush < 50 ms on the loop; kill writes no `world_global`; restore drill | restore drills OT3-657 and OT3-305 PASS (2026-11-17/18); OT3-954 `persiststall.test.ts`; full 0ed264dd (after OT3-953/954): s178, s425, s426, s427, s428; gate 1d7e11cf: the same five 2 of 2 | the flush timing as a live run; OT3-954's power-cut recovery by unit tests only |
+| 10 Batched persistence | 1,000-doc flush < 50 ms on the loop; kill writes no `world_global`; restore drill | restore drills OT3-657 and OT3-305 PASS (2026-11-17/18); OT3-954 `persiststall.test.ts`; full 0ed264dd (after OT3-953/954): s178, s425, s426, s427, s428; gate 1d7e11cf and gate 88b3e8a1: the same five 2 of 2 | the flush timing as a live run; OT3-954's power-cut recovery by unit tests only |
 | 11 Cell queues | race test; RSS flat over a 2 h, 2,000-cell tour | `cellqueue.test.ts` | the 2 h tour |
-| 12 Parties | party of 4 runs 10 quests; 3 bots on a mudcrab all get credit | full 0ed264dd: s198, s199, s136, s406, s407, s435, s437, s465; gate 1d7e11cf: s198, s208, s406, s407 2 of 2 (s198 failed once in g40b-4a2a73a7, fixed by OT3-997); s995 (agent-run party playtest) PASS on `01d9ab99` and `f04bb9d2` | s996 (two parties of four on the main quest and the Mages Guild, the maintainer's 2026-11-30 decision) has not run; a scripted party of 4 through 10 quests |
-| 13 Clock and crime | 50 resting bots do not move the world clock | 2026-11-16 gate bot PASS; full 0ed264dd: s150, s135, s453, s182, s652; gate 1d7e11cf: s150 2 of 2 | a 50-bot engine-side run |
-| 14 Grief locks | griefer bot fails every row; 20 bots talk to Fargoth | 2026-11-16 gate bot PASS; full 0ed264dd: s200, s201, s202; gate 1d7e11cf: s200, s202 2 of 2; s340 FLAKY in full 0ed264dd, fixed by OT3-1002, PASS in fixed 1d7e11cf and 2 of 2 in gate 1d7e11cf | a browser griefer-bot run |
-| 15 Death, trade, storage | 1,000 trades, no dup or loss; a bound item cannot leave | full 0ed264dd (head after OT3-952/953/954 and OT3-990-992): s461 `PASS: 1000 trades (0 aborted cleanly) between two players; every item total is unchanged in the packs and in the server's record` (`sweep-0ed264dd.out:7415`, 6165.4 s, first try); s463, s466, s108, s845, s160, s163, s631 | the bound-item line by the server suite only; s1030 (item states, honest paths) has not run |
+| 12 Parties | party of 4 runs 10 quests; 3 bots on a mudcrab all get credit | full 0ed264dd: s198, s199, s136, s406, s407, s435, s437, s465; gate 1d7e11cf: s198, s208, s406, s407 2 of 2 (s198 failed once in g40b-4a2a73a7, fixed by OT3-997), and 2 of 2 again in gate 88b3e8a1; s995 (agent-run party playtest) PASS on `01d9ab99`, `f04bb9d2` and `h88b3e8a` (`playtest-88b3e8a1.out:633`); s996 (two parties of four on the main quest and the Mages Guild) PASS on `h88b3e8a`, `265 checks, 0 failed; 0 blocks; 0 hard` (`playtest-88b3e8a1.out:800`, `:810`) | a scripted party of 4 through 10 quests |
+| 13 Clock and crime | 50 resting bots do not move the world clock | 2026-11-16 gate bot PASS; full 0ed264dd: s150, s135, s453, s182, s652; gate 1d7e11cf and gate 88b3e8a1: s150 2 of 2 | a 50-bot engine-side run |
+| 14 Grief locks | griefer bot fails every row; 20 bots talk to Fargoth | 2026-11-16 gate bot PASS; full 0ed264dd: s200, s201, s202; gate 1d7e11cf: s200, s202 2 of 2; s340 FLAKY in full 0ed264dd, fixed by OT3-1002, PASS in fixed 1d7e11cf and 2 of 2 in gate 1d7e11cf and gate 88b3e8a1 | a browser griefer-bot run |
+| 15 Death, trade, storage | 1,000 trades, no dup or loss; a bound item cannot leave | full 0ed264dd (head after OT3-952/953/954 and OT3-990-992): s461 `PASS: 1000 trades (0 aborted cleanly) between two players; every item total is unchanged in the packs and in the server's record` (`sweep-0ed264dd.out:7415`, 6165.4 s, first try); s463, s466, s108, s845, s160, s163, s631 | **the "no dup" line is broken on the live build**: s1030 in sweep 88b3e8a1 found OT3-1022 (a take, pickup, buy-back, trade or letter credited the record twice; present since OT3-278, 2026-11-12, in every release including the live `17eabffd`); fix `bc7019a8` held for chain17, s1030 to pass on it; the bound-item line by the server suite only |
 | 16 Staff tools | admin restores one character to an hour ago while 20 bots play; audit row | full 0ed264dd: s220, s101, s93 | the 20-bot restore run; dashboard pages are **owner** |
 | 17 Region peers | capacity number with the peer; region kill isolated | OT3-308 closed by the maintainer 2026-11-17 | capacity number with a peer; the two-peer kill test |
-| 18 Server phases | per-character world, gate lines (1)-(6) | full 0ed264dd, one scenario per line: (1) s200, s207, s242, s428; (2) s206; (3) s208; escorts s340 (FLAKY there, PASS in fixed 1d7e11cf); items and locks s209, s201; staff clear s220; gate 1d7e11cf: s200, s206, s207, s208, s209, s242, s340, s428 2 of 2; OT3-306 isolation soak PASS 2026-11-17 | (4) Raven Rock at 3 colony stages **deferred past 2.0**; (5) 100 players across 20 phased cells (OT3-209) not measured; (6) full sweep green: 0ed264dd had 6 FLAKY and s994, all fixed and passed on `h1d7e11c`, but no full sweep has run on a head with those fixes |
+| 18 Server phases | per-character world, gate lines (1)-(6) | full 0ed264dd, one scenario per line: (1) s200, s207, s242, s428; (2) s206; (3) s208; escorts s340 (FLAKY there, PASS in fixed 1d7e11cf); items and locks s209, s201; staff clear s220; gate 1d7e11cf and gate 88b3e8a1: s200, s206, s207, s208, s209, s242, s340, s428 2 of 2; OT3-306 isolation soak PASS 2026-11-17 | (4) Raven Rock at 3 colony stages **deferred past 2.0**; (5) 100 players across 20 phased cells (OT3-209) not measured; (6) full sweep green: 0ed264dd had 6 FLAKY and s994, all fixed and passed on `h1d7e11c`; sweep 88b3e8a1 (the first full sweep with those fixes) was still running, with s1030 FAIL so far |
 | 19 Engine variant refs | 100 players across 20 phased cells | none | **deferred past 2.0** |
-| 20 opentes3.com launch | new accounts reach chargen; deploy reconnect < 20 s; a stopped world pages someone | `17eabffd` deployed 2026-11-28 01:34 UTC (below); full 0ed264dd and gate 1d7e11cf: s426 (deploy TERM and crash KILL under two partied players); s170 PASS in gate 1d7e11cf run 2 | alerting and the real-account sign-ins are **owner**; the open-beta deploy (`serveToAll`) waits on the final head |
-| 21 Open | full sweep, human playtest, capped beta | full 0ed264dd (below); s995 agent-run playtest PASS (`playtest3-01d9ab99.out`, `playtest6-f04bb9d2.out`) | the playtest is now Claude-simulated (s996, not run); the open beta (OT3-161, uncapped by the 2026-11-30 decision) is **owner** to launch |
-| 22-25 | built-in performance, cleanup, WebGPU | 25: the WebGPU acceptance table below (s1002, s1013, s1020, look918 PASS; s992 PASS on WebGPU) | 25: s989 parity, s1000, s1001, s1010-s1012 and OT3-983's frame cost still open; WebGL2 stays the default (OT3-258) until WebGPU matches or beats it; 22 unmeasured |
+| 20 opentes3.com launch | new accounts reach chargen; deploy reconnect < 20 s; a stopped world pages someone | `17eabffd` deployed 2026-11-28 01:34 UTC (below); full 0ed264dd, gate 1d7e11cf and gate 88b3e8a1: s426 (deploy TERM and crash KILL under two partied players); s170 PASS in gate 1d7e11cf run 2 and in both runs of gate 88b3e8a1; the redirect page for the old address (OT3-1019, `808150b6`, `0fb78a0a`) is built | alerting and the real-account sign-ins are **owner**; the open-beta deploy waits on chain17 and the maintainer's go-ahead; the redirect page deploys after the release, with the maintainer's confirmation |
+| 21 Open | full sweep, human playtest, capped beta | full 0ed264dd (below); the Claude-simulated playtest (maintainer's 2026-11-30 decision): s995 PASS (`playtest3-01d9ab99.out`, `playtest6-f04bb9d2.out`, `playtest-88b3e8a1.out:633`) and s996 PASS, 265 checks, 0 failed (`playtest-88b3e8a1.out:800`); OT3-159 Merged on it | sweep 88b3e8a1 not finished; the open beta (OT3-161, open sign-up by the 2026-11-30 decision, `maxPlayers = 30` concurrent) is **owner** to launch |
+| 22-25 | built-in performance, cleanup, WebGPU | 25: the WebGPU acceptance table below (s1002, s1013, s1020, look918 PASS; s992 PASS on WebGPU on `b7c67860`); wg 88b3e8a1: s989 Balmora parity 4/4 (ssim 0.9597-0.9936) and **OT3-811 black land fixed** on WebGL2 (0 black composite maps); s992 WebGL2 PASS | 25: s992's WebGPU pass FAILED on 88b3e8a1 (OT3-1021, a product weather bug, fix held for chain17); s1000, s1001, s1010-s1012 still open; OT3-983: WebGPU frames about 1.5x WebGL2's; WebGL2 stays the default (OT3-258) until WebGPU matches or beats it; 22 unmeasured |
+
+## Evidence 2026-11-30: RC `88b3e8a1` (chain16)
+
+`~/opentes3-work/chain16.sh` with `H=88b3e8a1`; its progress lines are `chain16.out`. Images `morrowind:h88b3e8a` +
+`openmw-mp:h88b3e8a` (`bake h88b3e8a: BAKE END 2026-11-30T17:32:22+00:00 engine=0 peer=0 HEAD 88b3e8a1`,
+`chain16.out:4`), engine `TEST_HOOKS=1`, WebGL2; the WebGPU engine `morrowind:webgpu-88b3e8a` from the same head
+(`webgpu bake exit 0`, `chain16.out:6`). Every harness run below used the Arc A750 (`HARNESS_GPU=intel`), phase tables
+on, and, except the sweep, 1 lane with `HARNESS_RETRY=0`, so no FLAKY was possible.
+
+### Unit evidence on `88b3e8a1`
+- Whole-tree server suite (pinned worktree with `play/mwdata`, ci/capped.sh): `ℹ tests 4456`, `ℹ pass 4434`,
+  `ℹ fail 0`, `ℹ skipped 22` (`npmtest-whole-88b3e8a1.out:121593-121598`).
+- Lua runner: `3705 passed, 0 failed` (`lua-88b3e8a1.out:4751`).
+
+### OT3-407 gate: PASSED twice in a row on `88b3e8a1`
+`~/opentes3-work/gate40.sh` (the decided 40-list, `HARNESS_LANES=1 HARNESS_RETRY=0`, then s170 and s241 through
+`run-fresh-install.sh` with `HARNESS_RETRY=0`), images `h88b3e8a`, phase tables `auto` (`journey.out:448`), clients
+`86 webgl2` per run. chain16 runs its steps one after another, so none of its bakes or other harness runs overlapped
+the pair (`chain16.out:11-13`).
+
+| Run | 40-list | s170 | s241 | Window (UTC), load at start | Verdict |
+|---|---|---|---|---|---|
+| g1-88b3e8a1 | 40 passed, 0 failed (`gate-g1-88b3e8a1/journey.out:1395`) | PASS 310.1 s (`s170.out:544`) | PASS 70.5 s (`s241.out:502`) | 18:16:34-19:25:28, 0.37 | `GATE g1-88b3e8a1 END 2026-11-30T19:25:28+00:00 journey=0 s170=0 s241=0` (`gate1-88b3e8a1.out:5`) |
+| g2-88b3e8a1 | 40 passed, 0 failed (`gate-g2-88b3e8a1/journey.out:1397`) | PASS 235.0 s (`s170.out:539`) | PASS 71.7 s (`s241.out:502`) | 19:25:28-20:33:17, 3.90 | `GATE g2-88b3e8a1 END 2026-11-30T20:33:17+00:00 journey=0 s170=0 s241=0` (`gate2-88b3e8a1.out:5`) |
+
+84 of 84 scenario runs passed with no retry. This is the first complete pair since `17eabffd` (on `1d7e11cf` run 1
+never started s170). It proves `88b3e8a1`, not the release head: chain17 repeats the pair there.
+
+### The other 1-lane runs on `h88b3e8a`
+| Run | Verdict | Detail |
+|---|---|---|
+| s994 alone | **PASS** 117.3 s (`s994alone-88b3e8a1.out:499`), `==> 1 passed, 0 failed` (`:509`) | `high: view distance 16384 (ceiling 16384), at the ceiling from 0 s` (`:489`); `lanes 1, lane cpus 32 of 32, load 3.1 3.3 3.9` (`:490`) |
+| s243 open beta (OT3-1011) | **FAIL** 35.3 s (`s243-88b3e8a1.out:499-502`): `exactly the newcomer signed up` / `2 !== 1` | **A scenario bug, not the product.** The accounts list was `Outlander-2ad8bb` (`invited":false`) plus `simpeer-world` (`:498`): on the real stack the sim peer registers its own account, and s243 excluded only the owner. Fixed by `4e74422d` (scenario only, on OpenTES3). The product path before the assertion held: `/auth/providers` `"inviteRequired":false,...,"hostedFiles":"all"` (`:485`), `ok: the front door and the arrivals notice say no invite and no upload` (`:490`), `ok: no upload wizard; the game rebooted onto the hosted copy (mwdata=1)` (`:496`), joined (`:497`). The 502s later in the log (`:649`) are the teardown after the FAIL. **Rerun in chain17**: no PASS yet |
+| playtest (s995 + s996, `PLAYTEST_ON=1`) | **PASS** both, `==> 2 passed, 0 failed` (`playtest-88b3e8a1.out:822`) | s995 (guild contracts) 445.5 s, `133 checks, 0 failed` (`:624`, `:633`). s996 (two parties of four, the main quest's early stages and the Mages Guild's first contract, members ahead, behind, fresh and outside) 521.4 s: `265 checks, 0 failed; 0 blocks; 0 hard / 18 soft anomaly lines; 8 soft findings` (`:800`, `:810`); the soft lines are logged seams (interior moves by PositionCell). Report kept in `playtest-88b3e8a1-evidence/playtest-s996/`. This is the Claude-simulated playtest the maintainer decided on 2026-11-30; **OT3-159 is Merged** on it |
+| s493 (OT3-1018, the Blades' first errand for two players) | **PASS** 146.7 s (`s493-88b3e8a1.out:518`), `==> 1 passed, 0 failed` (`:528`) | audit Phase 1 gap 7 |
+
+### WebGPU and OT3-811 on `88b3e8a1` (early runs)
+| Run | Verdict | Detail |
+|---|---|---|
+| s989 renderer A/B, Balmora (`wg-s989early-88b3e8a1.out`) | **PASS** 813.1 s (`:591`), `RESULT: PASS: parity 4/4 pairs (worst Balmora river ssim 0.9597)` (`:590`) | Both renderers `pinned at 16384` (`:542`, `:564`). Parity river 0.9597, east-bank 0.9852, rooftops 0.9936, street 0.9789, all `view distance 16384/16384 -> ok` (`:583-586`): the OT3-1008 proof. **OT3-811 black land fixed on WebGL2**: every WebGL2 view `no black land (0% pure black above the HUD)` with composite maps `"checked":29,"black":0,"blackMips":0,"retried":0` (street 40 of 40) (`:545`, `:548`, `:551`, `:554`); on the WebGPU pass the same counter reads `"checked":0`, so the black-map count is a WebGL2 measure. Fixes baked: `8b7f24ac`, `723db3f8`, `88b3e8a1` (OT3-811 comment). OT3-811 is Merged; it ships with the next deploy |
+| s992 walk, both renderers (`wg-s992early-88b3e8a1.out`) | WebGL2 **PASS** 361.2 s, `RESULT webgl2: PASS: 8/8 views` (`:648-649`); WebGPU **FAIL** 688.9 s (`:778`), `==> 0 passed, 1 failed` (`:898`) | The WebGPU pass failed only on weather: `walk-a ...: the sky is NOT Clear after 182 s: the engine draws cloudy, not clear` (`:715`), so `pair seyda-street: different skies` (`:766`, `:776`). Every other pair matched, ssim 0.9159-0.9897 (`:767-773`). This is **OT3-1021, a product bug** (a character's own ChangeWeather could queue behind a shared weather transition and lose for the rest of the session in that region); fix `679977e5` (client Lua, branch `ot3-fan-sky`) is held for chain17 |
+
+**Frame time (OT3-983).** WebGPU is about 1.5x WebGL2 on the Arc. Frame p50 WebGL2 / WebGPU in ms: s989 river
+26.11/41.17, east-bank 23.21/33.84, rooftops 28.31/41.56, street 26.2/42.04 (`wg-s989early-88b3e8a1.out:543-577`);
+s992 exteriors 1.49-1.69x (seyda-street 28.45/48.13 to region-watch 19.84/29.48), interiors 7.16/9.24 and 8.9/10.32
+(`wg-s992early-88b3e8a1.out:766-773`). The maintainer's rule is match or beat before a default flip, so WebGL2 stays the
+default. `80ec59a4` (OT3-1020, after this bake) measured that the replayed encoder calls are not the cause.
+
+### Full sweep of `88b3e8a1` (OT3-158): in progress
+`sweep-88b3e8a1.out`, 2 lanes, `HARNESS_RETRY=1`, started after s493 (`chain16.out:17`, 21:00 UTC):
+`==> 367 scenarios over 2 lanes` (`:451`). At 21:48 UTC the lane logs held 73 PASS, 7 SKIP and 2 FAIL lines, both
+s1030 (no verdict line yet). **Not evidence yet**: the counts are a snapshot.
+
+**s1030 (item states on honest paths) FAILED both attempts, and found OT3-1022, a live item duplication.**
+- First attempt (`:818-819`): `leg 2 round 2: after A took the empty gem back: is-a-...'s record should hold 2
+  misc_soulgem_petty, 1 of them holding mudcrab: players.db never agreed within 40 s; the record ... is {"n":3,...}`.
+- Second attempt (`:1047`): `leg 2: after the empty gem was dropped and picked up, 6 s later: ... engine holds
+  {"filled":2,"empty":0,"other":0}`, a different check; s1030 on the fixed peer decides both.
+- Cause (OT3-1022 comment, commit `bc7019a8`): a take that landed before its declaration left its server-seen credit in
+  the ring for 30 s; a later declaration spent that stale credit as "explained", and the take then credited the record
+  a second time, so the record held 3 against 2 in the pack and the next relog would hand over the third. The same flaw
+  was reproduced on the old code for a drop picked up again and a merchant buy-back; trade and mail escrow left the
+  same credit; and a modified client could redeclare the same count within 30 s with no take at all. Present since
+  OT3-278 (`947def23`, `d55ce2a8`, 2026-11-12): **in every release, including the live `17eabffd`**.
+- Fix `bc7019a8` (server only, branch `ot3-fan-dupe`; a peer rebuild, no engine rebake): the credit is spent when the
+  server writes the units (and after a trade commit or escrow), plus an invariant check (count = the states' units +
+  the plain units) with a metric and a log line. Unit tests only so far: **unproven until s1030 passes in chain17**.
+- **Maintainer's decision, 2026-11-30: the thorough path, not a hotfix.** The fix ships with the release after chain17;
+  the live build is not patched on its own.
+
+### Maintainer decisions of 2026-11-30 (evening): open-beta settings
+Set in the deploy's config edit (docs/RELEASE-2026-11-30.md sections 3.2 and 3.3):
+- `[login] requireInvite = false` and `[content] serveToAll = true` (OT3-161 / OT3-1011).
+- `[server] maxPlayers = 30`: the concurrent cap ("uncapped" was said of sign-ups), to be raised once the alerts and
+  metrics are calm.
+- `[limits] probationHours = 24`.
+- `[moderation] appealContact = "https://discord.gg/PzFfDkbSue"`.
+- `[admin] requireTotp`: not decided; left as it is.
+
+### Release plan (chain17)
+`~/opentes3-work/chain17.sh`, on the release head = `OpenTES3` with OT3-1021 (`679977e5`) and OT3-1022 (`bc7019a8`):
+1. whole-tree server suite and Lua runner;
+2. rebake engine and peer, regenerate the WGSL, bake the WebGPU engine;
+3. s992 on both renderers and s1000/s1001 on both (OT3-1021's proof), then the script's `EXTRA_SCENARIOS` run at 2
+   lanes, which is to carry s1030 (OT3-1022's proof) and any other FAIL the `88b3e8a1` sweep turns up once fixed;
+4. the OT3-407 gate pair again on the release head (idle box), then s243;
+5. `deploy/build-prod.sh` with verify-images;
+6. the deploy, by docs/RELEASE-2026-11-30.md, only with the maintainer's go-ahead for it.
+
+chain17's header states that chain16's long sweep, quest matrix and WebGPU set stand for the code chain17 does not
+change.
+
+**OT3-1019, the redirect page** for morrowind.virtastic.app (`808150b6`, `0fb78a0a`; `deploy/redirect/virtastic/`,
+`server/test/redirect-virtastic.test.ts`): built and on OpenTES3. It deploys **after** the release, on the edge vhost
+by its README, with the maintainer's confirmation first. Not deployed.
+
+### Still open for the release (OT3-998), at 21:50 UTC
+1. **Sweep 88b3e8a1** to finish; every FAIL becomes a ticket (s1030 already is: OT3-1022).
+2. **chain17 on the release head**: bake, the gate pair, build-prod, as above. Nothing on the release head is proven yet.
+3. **s1030 PASS** on the rebuilt peer (OT3-1022, a live duplication; Awaiting Bake/Sweep until then, as is OT3-1021).
+4. **s243 PASS** (the open-beta front door; product path seen working on `88b3e8a1`, scenario fixed by `4e74422d`).
+5. **s992 WebGPU and s1000** on the OT3-1021 fix.
+6. **Quest matrix** (OT3-645, solo and pair): chain16 step 6 runs it after the sweep; last run on `8fcd3763`.
+7. chain16's WebGPU set (s992, s989, s1000-s1002, s1011, s1020, s1010, s1012, s1013) and the look runs (s990 for
+   OT3-925, 964, 958, 957): queued after the quest matrix. WebGPU is not a release blocker while WebGL2 is the default.
+8. **The deploy** with the live config edits above and the new engine pin, on the maintainer's go-ahead; then the
+   redirect page (OT3-1019).
 
 ## Evidence 2026-11-28 to 2026-11-30 (heads `17eabffd` to `1d7e11cf`; branch head `4c5e81c6`)
 
@@ -121,7 +232,9 @@ and run against that head's peer, 1 lane, `HARNESS_RETRY=0`, Arc A750 (`renderer
 | s990 look918 (OT3-918) | `hb7c6786` WebGL2 | **PASS** 367.0 s (`look918-b7c67860.out:515`), `RESULT: PASS: 4/4 shots` | bloomlinear compiles and changes the picture; OT3-918 Merged |
 | s990 look925 (OT3-925) | `hb7c6786` WebGL2 | **FAIL** (`look925-b7c67860.out:509`): `command "mwscript:fargoth:DisableVanityMode" failed: timeout; ... hill-sun: a shot is missing` | the sun glare is now on by default (`2a66582d`, after `1d7e11cf`): unproven |
 
-**Still pending for WebGPU** (nothing here changes the default renderer, which stays WebGL2 by OT3-258's server switch):
+**Still pending for WebGPU** as of the `1d7e11cf` runs (nothing here changes the default renderer, which stays WebGL2 by
+OT3-258's server switch). Since then, on `88b3e8a1`: s989 Balmora parity PASS 4/4 and OT3-811 fixed (the `88b3e8a1`
+section above), which closes the first and third bullets below.
 - **s989 parity after OT3-1008**: the `1d7e11cf` run above, Balmora east-bank and rooftops at one view distance.
 - **OT3-983 performance**: WebGPU frames are 1.3-2.1x WebGL2 on the Arc in every exterior pair above (the target is 1.5x
   or better, and the maintainer's rule is match or beat before a default flip). `5e0d6f72` (OSG's per-draw state calls
@@ -161,7 +274,9 @@ now: `__ENGINE_VER = "25bf46200948"` on play.opentes3.com at the time of writing
 - **Claude-simulated playtest**: the human playtest (OT3-159) is run by Claude with bots (s995, s996 `4c5e81c6`).
 - **`/mwdata` stays on the origin** (OT3-44).
 
-### Still open for the release (OT3-998)
+### Still open for the release (OT3-998), as of the 1d7e11cf runs
+Superseded by the list in the `88b3e8a1` section above: items 2, 4 and the gate pair of item 1 are done on `88b3e8a1`;
+s243 and s1030 ran and failed (a scenario count and a real bug); the rest carries over.
 1. **Final-head bake and sweep**: engine and peer from the release head (`4c5e81c6` or later), a full 2-lane sweep, then
    the 40-list gate twice on it. The 11 commits after `1d7e11cf` change the engine, client Lua, page and server.
 2. **s170 make-up** for gate run 1 on `h1d7e11c` (superseded if the final head's gate pair runs complete).
