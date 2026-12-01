@@ -98,7 +98,7 @@ an operator mod still wins, and the generator runs only when a texture is actual
 
 ## Costs and risks
 
-- **Load time: measured (fifth standing agent, 2026-12-01), and 2-4x the old estimate.** A host prototype of
+- **Load time: measured (fifth standing agent, 2026-12-01), and 3-7x the old estimate (1-3 ms).** A host prototype of
   G1-G4 plus BC5 (scratch C++, `g++ -O2`, single thread, SSE2 baseline; DXT decode, wrap test, 0.7 px pre-blur, a
   three-pass box high-pass of radius w/24, alpha dilation, Sobel with per-axis wrap, median-tilt auto-gain, per-mip
   heights with the 0.8 fade, a min/max BC5 encoder) ran over **all 4121 retail DDS textures** of 32 px and up outside
