@@ -379,6 +379,9 @@ against the body) in the scratchpad; nothing in the repo.
   every spray points world south (49% of particles toward the victim) and its gravity pushes up. In multiplayer only
   your own blows bleed. The gold sparks are lit and dim. BL1-BL6 with the how-to.
 - **`effects-spells-in-depth.md`**: H4's `emissiveGain` goes only on magic effects; blood keeps 1.0 (BL5).
+- **Comments:** the new note's 📎 comment (f4617126) was posted and the spells note's (0d56c11b) updated, both
+  checked identical to the committed files by `verify.py`; INDEX.md's (f8857464) and this log's (ef206483) were sent
+  last, one per call.
 
 Queue for the next agent:
 
