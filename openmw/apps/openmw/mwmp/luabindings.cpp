@@ -44,13 +44,16 @@
 #include "../mwgui/bookwindow.hpp"
 #include "../mwgui/countdialog.hpp"
 #include "../mwgui/dialogue.hpp"
+#include "../mwgui/enchantingdialog.hpp"
 #include "../mwgui/inventorywindow.hpp"
 #include "../mwgui/messagebox.hpp"
 #include "../mwgui/scrollwindow.hpp"
 #include "../mwgui/sortfilteritemmodel.hpp"
+#include "../mwgui/spellcreationdialog.hpp"
 #include "../mwgui/tradewindow.hpp"
 #include "../mwgui/windowmanagerimp.hpp"
 #include "../mwworld/cellref.hpp"
+#include "../mwworld/containerstore.hpp"
 #endif
 #include "../mwclass/creaturelevlist.hpp" // OT3-664: mp.rerollLevelled (peer and every build, not a test hook)
 #include "../mwbase/environment.hpp"
@@ -114,6 +117,7 @@ namespace MWMP
             bool mInChoice = false;
             bool mGoodbye = false;
             int mBalance = 0;
+            int mPrice = 0; // OT3-1063 finding 033: the spellmaking / enchanting price the window showed at Buy
             std::vector<std::string> mTopics;
             std::vector<int> mChoices;
             std::vector<std::string> mDestinations; // "<price>:<cell name>"
@@ -166,8 +170,82 @@ namespace MWMP
             }
 
             std::string result = "ok";
+            int price = 0;
             if (op == "sync")
             {
+            }
+            else if (op == "spellmake" || op == "enchant")
+            {
+                // OT3-1063 finding 033: fill a Spellmaking or Enchanting window and press Buy, through
+                // the window's own handlers. arg = "<effect id>|<spell name>" (spellmake) or
+                // "<item record id>|<soul gem record id>|<effect id>|<item name>" (enchant); count =
+                // the magnitude (duration 10 s, no area). "ok": the window closed on the purchase;
+                // "refused": it stayed open (its own message: gold, name, points, the chance).
+                std::vector<std::string> parts;
+                for (size_t from = 0;;)
+                {
+                    const size_t bar = arg.find('|', from);
+                    parts.push_back(arg.substr(from, bar == std::string::npos ? std::string::npos : bar - from));
+                    if (bar == std::string::npos)
+                        break;
+                    from = bar + 1;
+                }
+                const bool spellmaking = op == "spellmake";
+                const MWGui::GuiMode mode = spellmaking ? MWGui::GM_SpellCreation : MWGui::GM_Enchanting;
+                const MWWorld::Ptr player = MWMechanics::getPlayer();
+                // The first stack of the record in the player's inventory (a gem: the first holding a soul).
+                auto carried = [&](const std::string& id, bool souled) {
+                    MWWorld::ContainerStore& store = player.getClass().getContainerStore(player);
+                    const ESM::RefId ref = ESM::RefId::deserializeText(id);
+                    for (auto it = store.begin(); it != store.end(); ++it)
+                        if (it->getCellRef().getRefId() == ref && (!souled || !it->getCellRef().getSoul().empty()))
+                            return *it;
+                    return MWWorld::Ptr();
+                };
+                if (base->getMode() != mode)
+                    result = spellmaking ? "no-spellmaking" : "no-enchanting";
+                else if (parts.size() != (spellmaking ? 2u : 4u) || parts.back().empty())
+                    result = "bad-arg";
+                else if (spellmaking)
+                {
+                    MWGui::SpellCreationDialog* window = wm->testSpellCreationDialog();
+                    if (!window->testAddKnownEffect(ESM::RefId::deserializeText(parts[0]), count, 10))
+                        result = "effect-unknown";
+                    else
+                    {
+                        window->testSetName(parts[1]);
+                        price = window->testPrice();
+                        window->testBuy();
+                        if (base->containsMode(MWGui::GM_SpellCreation))
+                            result = "refused";
+                    }
+                }
+                else
+                {
+                    MWGui::EnchantingDialog* window = wm->testEnchantingDialog();
+                    const MWWorld::Ptr item = carried(parts[0], false);
+                    const MWWorld::Ptr gem = carried(parts[1], true);
+                    if (item.isEmpty())
+                        result = "no-item";
+                    else if (gem.isEmpty())
+                        result = "no-soul";
+                    else
+                    {
+                        window->testSelectItem(item);
+                        if (!window->testSelectSoul(gem))
+                            result = "no-soul";
+                        else if (!window->testAddKnownEffect(ESM::RefId::deserializeText(parts[2]), count, 10))
+                            result = "effect-unknown";
+                        else
+                        {
+                            window->testSetName(parts[3]);
+                            price = window->testPrice();
+                            window->testBuy();
+                            if (base->containsMode(MWGui::GM_Enchanting))
+                                result = "refused";
+                        }
+                    }
+                }
             }
             else if (op == "select" || op == "service")
             {
@@ -352,6 +430,7 @@ namespace MWMP
             s.mInChoice = dm->isInChoice();
             s.mGoodbye = dm->isGoodbye();
             s.mBalance = s.mBarter ? trade->testBalance() : 0;
+            s.mPrice = price;
             s.mTopics.clear();
             s.mChoices.clear();
             s.mDestinations.clear();
@@ -1672,7 +1751,7 @@ namespace MWMP
         // or a service for the main thread (testDialogueRun above): "sync", "select" <topic id>,
         // "service" <the row's caption>, "choice" <n = the choice's value>, "bye", "buy" / "sell"
         // <item record id> <n>, "offer", "travel" <cell name, or "" and n = the nth row>, "train"
-        // <skill name>, "msgbox" <n = the script message box's button, 0 = the first> (OT3-626), "take" (the open scroll's or book's Take button, OT3-619). mp.testDialogueState() is what the step answered and what the windows
+        // <skill name>, "msgbox" <n = the script message box's button, 0 = the first> (OT3-626), "take" (the open scroll's or book's Take button, OT3-619), "spellmake" <effect|name> <magnitude> and "enchant" <item|gem|effect|name> <magnitude> (fill the window and Buy, OT3-1063). mp.testDialogueState() is what the step answered and what the windows
         // offer after it (seq counts the steps run).
         api["testDialogue"] = [luaManager = context.mLuaManager](std::string_view op, std::string_view arg, int n) {
             std::string what(op);
@@ -1690,6 +1769,7 @@ namespace MWMP
             out["inChoice"] = s.mInChoice;
             out["goodbye"] = s.mGoodbye;
             out["balance"] = s.mBalance;
+            out["price"] = s.mPrice;
             sol::table topics(state, sol::create);
             for (size_t i = 0; i < s.mTopics.size(); ++i)
                 topics[i + 1] = s.mTopics[i];

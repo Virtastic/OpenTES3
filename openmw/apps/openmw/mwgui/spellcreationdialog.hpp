@@ -112,6 +112,14 @@ namespace MWGui
 
         void setConstantEffect(bool constant);
 
+#ifdef OMW_TEST_HOOKS
+        /// OT3-1063 finding 033 (test builds only, mp.testDialogue "spellmake" / "enchant"): add one
+        /// effect from the window's own list of known effects, as the Add Effect dialog's OK does
+        /// (onEffectAdded), on self (touch when the effect cannot be cast on self), magnitude
+        /// `magnitude`, `duration` seconds, no area. False when the window does not list it.
+        bool testAddKnownEffect(const ESM::RefId& effect, int magnitude, int duration);
+#endif
+
     protected:
         std::map<int, ESM::RefId> mButtonMapping; // maps button ID to effect ID
 
@@ -173,6 +181,14 @@ namespace MWGui
         void setPtr(const MWWorld::Ptr& actor) override;
 
         std::string_view getWindowIdForLua() const override { return "SpellCreationDialog"; }
+
+#ifdef OMW_TEST_HOOKS
+        /// OT3-1063 finding 033 (test builds only): the name a player types, the price the window
+        /// shows, and the Buy button's own click handler.
+        void testSetName(const std::string& name);
+        int testPrice() const;
+        void testBuy() { onBuyButtonClicked(mBuyButton); }
+#endif
 
     protected:
         void onReferenceUnavailable() override;

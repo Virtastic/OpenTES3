@@ -19681,6 +19681,18 @@ do
   check('msgbox reads the script message box, msgbox:<n> presses button n (OT3-626)',
     kind('msgbox') == 'msgbox' and questbot.parse('msgbox').n == nil and questbot.parse('msgbox:1').n == 1
     and kind('msgbox:x') == 'bad-command' and kind('msgbox:-1') == 'bad-command')
+  do -- OT3-1063 finding 033: the spellmaking and enchanting purchase verbs
+    local m = questbot.parse('spellmake:FireDamage:5:My Fire: hot')
+    check('spellmake:<effect>:<magnitude>:<name> keeps the name whole (spaces and colons) for the engine step',
+      m.kind == 'make' and m.op == 'spellmake' and m.mode == 'SpellCreation' and m.n == 5 and m.arg == 'FireDamage|My Fire: hot', tostring(m.arg))
+    local e = questbot.parse('enchant:Expensive_Ring_01:Misc_SoulGem_Petty:FireShield:3:Ring of Heat')
+    check('enchant:<item>:<gem>:<effect>:<magnitude>:<name> lowercases the record ids',
+      e.kind == 'make' and e.op == 'enchant' and e.mode == 'Enchanting' and e.n == 3
+      and e.arg == 'expensive_ring_01|misc_soulgem_petty|FireShield|Ring of Heat', tostring(e.arg))
+    check('a name with the engine\'s separator is refused', kind('spellmake:FireDamage:5:a|b') == 'bad-name')
+    check('a missing magnitude or name is a bad command', kind('spellmake:FireDamage:x:n') == 'bad-command'
+      and kind('spellmake:FireDamage:5:') == 'bad-command' and kind('enchant:a:b:c:1') == 'bad-command')
+  end
 
   -- ---- a model of the engine
   local function vec(x, y, z)
@@ -19755,6 +19767,17 @@ do
         if not w.box then result = 'no-msgbox'
         elseif n < 0 or n >= #w.box.buttons then result = 'no-such-button'
         else w.pressed = n; w.box = nil; w.boxNext = 3 end
+      elseif op == 'spellmake' then
+        -- SpellCreationDialog: one known effect, the name, Buy; the window closes on a purchase.
+        local eff, name = arg:match('^([^|]+)|(.+)$')
+        w.price = 0
+        if w.mode ~= 'SpellCreation' then result = 'no-spellmaking'
+        elseif eff ~= 'FireDamage' then result = 'effect-unknown'
+        else
+          w.price = 10 * n
+          if w.gold < w.price then result = 'refused'
+          else w.gold = w.gold - w.price; w.made = name; w.mode = 'Dialogue' end
+        end
       elseif op == 'take' and not opts.noTakeOp then
         -- ScrollWindow / BookWindow: Take moves the book into the pack and closes the window.
         if w.mode ~= 'Scroll' and w.mode ~= 'Book' then result = 'no-book'
@@ -19767,7 +19790,8 @@ do
         inChoice = w.inChoice, goodbye = w.goodbye, balance = w.mode == 'Barter' and w.balance or 0,
         topics = talkingNow and w.topics or {}, choices = talkingNow and w.choices or {},
         destinations = w.mode == 'Travel' and { '15:Balmora' } or {}, trainings = w.mode == 'Training' and { 'Long Blade' } or {},
-        msgbox = w.box ~= nil, msgboxText = w.box and w.box.text or '', msgboxButtons = w.box and w.box.buttons or {} }
+        msgbox = w.box ~= nil, msgboxText = w.box and w.box.text or '', msgboxButtons = w.box and w.box.buttons or {},
+        price = w.price or 0 }
     end
     w.mp = {
       set = function(k, v) w.set[k] = v; w.sets = w.sets + 1 end,
@@ -19816,6 +19840,35 @@ do
       return w.report()
     end
     return w
+  end
+
+  -- ---- OT3-1063 finding 033: fill the Spellmaking window and buy
+  do
+    local w = world()
+    w.mode = 'SpellCreation'
+    local r = w.cmd('spellmake:FireDamage:4:Little Fire')
+    check('spellmake: one step through the window, done when it closes on the purchase, with the price and the gold paid',
+      r.ok == true and r.result == 'ok' and r.price == 40 and r.goldDelta == -40 and w.made == 'Little Fire' and r.mode == 'Dialogue', w.set.bot)
+    w.mode = 'SpellCreation'
+    local r2 = w.cmd('spellmake:FireDamage:20:Big Fire')
+    check('spellmake: a purchase the window refuses (gold) is refused and costs nothing',
+      r2.ok == false and r2.result == 'refused' and r2.goldDelta == 0 and w.mode == 'SpellCreation', w.set.bot)
+    local r3 = w.cmd('spellmake:Levitate:1:Up')
+    check('spellmake: an effect the window does not list is effect-unknown', r3.ok == false and r3.result == 'effect-unknown')
+    w.mode = 'Dialogue'
+    local r4 = w.cmd('spellmake:FireDamage:1:x')
+    check('spellmake: outside the window is no-spellcreation, and the engine is not asked', r4.ok == false and r4.result == 'no-spellcreation'
+      and #w.queue == 0)
+  end
+  do
+    local cpp = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    local wmh = io.open('./openmw/apps/openmw/mwgui/windowmanagerimp.hpp'):read('*a')
+    local scd = io.open('./openmw/apps/openmw/mwgui/spellcreationdialog.cpp'):read('*a')
+    check('the engine step fills the window through its own handlers and reports the price (test builds only)',
+      cpp:find('else if (op == "spellmake" || op == "enchant")', 1, true) ~= nil and cpp:find('out["price"] = s.mPrice;', 1, true) ~= nil
+      and cpp:find('window->testBuy();', 1, true) ~= nil and wmh:find('SpellCreationDialog* testSpellCreationDialog()', 1, true) ~= nil
+      and scd:find('bool EffectEditorBase::testAddKnownEffect', 1, true) ~= nil
+      and scd:find('for (const auto& [index, id] : mButtonMapping)', 1, true) ~= nil)
   end
 
   -- ---- talk

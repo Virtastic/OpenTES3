@@ -671,6 +671,48 @@ namespace MWGui
         MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_SpellCreation);
     }
 
+#ifdef OMW_TEST_HOOKS
+    void SpellCreationDialog::testSetName(const std::string& name)
+    {
+        mNameEdit->setCaption(MyGUI::UString(name));
+    }
+
+    int SpellCreationDialog::testPrice() const
+    {
+        return MyGUI::utility::parseInt(mPriceLabel->getCaption());
+    }
+
+    bool EffectEditorBase::testAddKnownEffect(const ESM::RefId& effectId, int magnitude, int duration)
+    {
+        // Only what the window lists (startEditing: the effects of the player's own spells that
+        // allow spellmaking or enchanting), as a click can only pick one of those.
+        bool listed = false;
+        for (const auto& [index, id] : mButtonMapping)
+            listed = listed || id == effectId;
+        if (!listed)
+            return false;
+        const ESM::MagicEffect* effect
+            = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().search(effectId);
+        if (effect == nullptr)
+            return false;
+        ESM::ENAMstruct params;
+        params.mEffectID = effectId;
+        params.mSkill = ESM::RefId();
+        params.mAttribute = ESM::RefId();
+        // The range the Add Effect dialog opens on: self, or touch for an effect that cannot be
+        // cast on self (EditEffectDialog::newEffect).
+        params.mRange = (effect->mData.mFlags & ESM::MagicEffect::CastSelf) || mConstantEffect ? ESM::RT_Self
+                                                                                                 : ESM::RT_Touch;
+        params.mArea = 0;
+        const bool noMagnitude = (effect->mData.mFlags & ESM::MagicEffect::NoMagnitude) != 0;
+        const bool noDuration = (effect->mData.mFlags & ESM::MagicEffect::NoDuration) != 0;
+        params.mMagnMin = params.mMagnMax = noMagnitude ? 0 : std::max(1, magnitude);
+        params.mDuration = noDuration ? 0 : std::max(1, duration);
+        onEffectAdded(params); // updateEffectsView -> notifyEffectsChanged: the cost and price
+        return true;
+    }
+#endif
+
     void SpellCreationDialog::onAccept(MyGUI::EditBox* sender)
     {
         onBuyButtonClicked(sender);

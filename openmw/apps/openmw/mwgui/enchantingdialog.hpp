@@ -35,6 +35,17 @@ namespace MWGui
 
         std::string_view getWindowIdForLua() const override { return "EnchantingDialog"; }
 
+#ifdef OMW_TEST_HOOKS
+        /// OT3-1063 finding 033 (test builds only): what the item and soul pickers' choices do
+        /// (onItemSelected / onSoulSelected without the picker window: false when the gem holds no
+        /// soul, as the picker refuses it), the name, the price shown, and the Buy button's handler.
+        void testSelectItem(const MWWorld::Ptr& item);
+        bool testSelectSoul(const MWWorld::Ptr& gem);
+        void testSetName(const std::string& name);
+        int testPrice() const { return mEnchanting.getEnchantPrice(); }
+        void testBuy() { onBuyButtonClicked(mBuyButton); }
+#endif
+
     protected:
         void onReferenceUnavailable() override;
         void notifyEffectsChanged() override;

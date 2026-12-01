@@ -293,6 +293,36 @@ namespace MWGui
         updateEffectsView();
     }
 
+#ifdef OMW_TEST_HOOKS
+    void EnchantingDialog::testSetName(const std::string& name)
+    {
+        mName->setCaption(MyGUI::UString(name));
+    }
+
+    // onItemSelected and onSoulSelected without the picker window (they hide it first, and the
+    // test opens none) and without the pick sound.
+    void EnchantingDialog::testSelectItem(const MWWorld::Ptr& item)
+    {
+        setItem(item);
+        mEnchanting.nextCastStyle();
+        updateLabels();
+        updateEffectsView();
+    }
+
+    bool EnchantingDialog::testSelectSoul(const MWWorld::Ptr& gem)
+    {
+        mEnchanting.setSoulGem(gem);
+        if (mEnchanting.getGemCharge() == 0)
+        {
+            mEnchanting.setSoulGem(MWWorld::Ptr());
+            return false;
+        }
+        setSoulGem(gem);
+        updateLabels();
+        return true;
+    }
+#endif
+
     void EnchantingDialog::onAccept(MyGUI::EditBox* sender)
     {
         onBuyButtonClicked(sender);
