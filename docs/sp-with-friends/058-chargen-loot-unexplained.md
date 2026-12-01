@@ -50,7 +50,7 @@ likely, and an uncredited gain long after the door is unexplained again. It fail
 ## Open lead from the same log (not traced yet)
 
 Tarhiel's journal (`bk_falljournal_unique`, -3,-8, 16:29:48) and a loaf of bread (`ingred_bread_01`, -2,-10, 16:42:18)
-were unexplained too. The journal's recent credits were container credits from Tarhiel's corpse with `n: 0`
-(`extravagant_shoes_02`, `sc_icarianflight`), so his corpse loot was credited with no count. Not traced in pass 24:
+were unexplained too. The ring's last credits named Tarhiel's corpse loot (`extravagant_shoes_02`, `sc_icarianflight`,
+already spent: `n: 0`), but none named the journal, so its take was not credited. Not traced in pass 24:
 the next pass reads the corpse-take credit path (worldstate.ts container take, `itemSources.credit(..., 'container',
 ...)`) for a zero count.
