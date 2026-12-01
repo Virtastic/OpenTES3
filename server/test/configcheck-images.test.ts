@@ -27,4 +27,5 @@ test('verify-images.sh requires door-links.json and cell-water.json to hold entr
   assert.match(s, /door-links\.json has no links/);
   assert.match(s, /cell-water\.json has no water levels/);
   assert.match(s, /weather-regions\.json has no regions or cells/); // OT3-582
+  assert.match(s, /content-table\.json has no magic\.enchantCaps/); // OT3-1063 (release 7, s1335)
 });

@@ -118,10 +118,27 @@ const itemValues = {};
 // OWN_WEAR_TYPES `t`). The server takes a client's `own` tag only for these, as their kind.
 const OWN_KIND = { LOCK: 'Lockpick', PROB: 'Probe', REPA: 'Repair', LIGH: 'Light' };
 const ownKinds = {};
+// OT3-1063 (release 7, s1335): the enchant capacity (ESM mEnchant) of each enchantable item record,
+// by its look. The engine writes the GEM's charge into an enchanted item's own capacity
+// (mwclass applyEnchantment: newItem.mData.mEnchant = enchCharge), so the record a player's
+// enchanting makes no longer says what the item it was made from held; its mesh does. id -> [kind,
+// model, mEnchant], a later record replacing an earlier one; folded into magic.enchantCaps below.
+// [subrecord, byte offset, u16?]: CTDT type i32, weight f32, value u16, enchant u16; AODT type i32,
+// weight f32, value i32, health i32, enchant i32; WPDT weight f32, value i32, type i16, health u16,
+// speed f32, reach f32, enchant u16; BKDT weight f32, value i32, scroll i32, skill i32, enchant i32.
+const ENCHANT_AT = { CLOT: ['clothing', 'CTDT', 10, true], ARMO: ['armor', 'AODT', 16], WEAP: ['weapon', 'WPDT', 20, true], BOOK: ['book', 'BKDT', 16] };
+const enchantable = {};
+// The recordschema.ts normModel twin: lower case, forward slashes, no leading meshes/.
+const normModel = (m) => String(m ?? '').toLowerCase().replace(/\\/g, '/').replace(/^\/+/, '').replace(/^meshes\//, '');
 
 // OT3-322: an item record's magic and maxima. A later record replaces an earlier one's facts.
 function itemFacts(type, id, rec) {
-  delete itemEnch[id]; delete itemMax[id]; delete itemValues[id]; delete ownKinds[id];
+  delete itemEnch[id]; delete itemMax[id]; delete itemValues[id]; delete ownKinds[id]; delete enchantable[id];
+  if (ENCHANT_AT[type]) { // OT3-1063 (release 7, s1335)
+    const [kind, es, eo, e16] = ENCHANT_AT[type];
+    const ed = sub(rec, es), model = normModel(zstr(sub(rec, 'MODL') ?? Buffer.alloc(0)));
+    if (ed && ed.length >= eo + (e16 ? 2 : 4) && model) enchantable[id] = [kind, model, Math.max(0, e16 ? ed.readUInt16LE(eo) : ed.readInt32LE(eo))];
+  }
   if (OWN_KIND[type]) ownKinds[id] = OWN_KIND[type];
   const [vs, vo, v16] = VALUE_AT[type] ?? [];
   const vd = vs ? sub(rec, vs) : undefined;
@@ -301,6 +318,15 @@ for (const [speaker, m] of Object.entries(dialogueMagic)) {
 const nameCount = new Map();
 for (const n of Object.values(npcName)) { const k = n.toLowerCase(); nameCount.set(k, (nameCount.get(k) ?? 0) + 1); }
 const npcNames = [...nameCount].filter(([, c]) => c === 1).map(([k]) => k).sort();
+// OT3-1063 (release 7, s1335): magic.enchantCaps "<kind>|<model>" -> the largest mEnchant of the
+// content items of that kind with that mesh; magic.enchantCapMax kind -> the largest of the kind.
+magic.enchantCaps = {};
+magic.enchantCapMax = {};
+for (const [kind, model, cap] of Object.values(enchantable)) {
+  const k = `${kind}|${model}`;
+  magic.enchantCaps[k] = Math.max(magic.enchantCaps[k] ?? 0, cap);
+  magic.enchantCapMax[kind] = Math.max(magic.enchantCapMax[kind] ?? 0, cap);
+}
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
 Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, effects, objectEffects, dialogueEffects, constantCures, itemMax, itemValues, ownKinds,

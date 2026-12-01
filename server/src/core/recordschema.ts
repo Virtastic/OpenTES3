@@ -164,6 +164,26 @@ export interface MagicCosts {
   fEffectCostMult: number;
   fEnchantmentConstantDurationMult: number;
   fEnchantmentMult: number;
+  /** OT3-1063 (release 7, s1335): the content's enchant capacity (ESM mEnchant) by look,
+   *  "<kind>|<model>" (normModel) -> the largest of that kind and mesh, and the largest of each
+   *  kind. Absent = an older table: an item's capacity is not judged. */
+  enchantCaps?: Record<string, number>;
+  enchantCapMax?: Record<string, number>;
+}
+/** A mesh path as the content files and an engine's record both name it: lower case, forward
+ *  slashes, no leading `meshes/` (tools/gen-content-table.mjs normModel). */
+export function normModel(m: unknown): string {
+  return String(m ?? '').toLowerCase().replace(/\\/g, '/').replace(/^\/+/, '').replace(/^meshes\//, '');
+}
+/** OT3-1063 (release 7, s1335): the enchant capacity (mEnchant) of the content item a player's
+ *  enchanted item was made from. Not the record's own `enchantCapacity`: the engine writes the
+ *  GEM's charge there (mwclass applyEnchantment: newItem.mData.mEnchant = enchCharge), so an honest
+ *  ring enchanted with a mudcrab's soul (5) said 0.5 and every enchantment past half a point was
+ *  refused. Its mesh is the base's: the largest capacity the content gives that kind and mesh,
+ *  else the largest of the kind. undefined = the table cannot say. */
+export function baseEnchantCapacity(kind: string, model: unknown, magic: MagicCosts | undefined): number | undefined {
+  if (!magic?.enchantCaps) return undefined;
+  return magic.enchantCaps[`${kind}|${normModel(model)}`] ?? magic.enchantCapMax?.[kind];
 }
 export interface RecordLimits {
   magic?: MagicCosts;
@@ -223,12 +243,15 @@ export function validateRecord(kind: string, data: unknown, enchantOk?: EnchantC
     // One point of slack per effect: the engine's float order is not exactly this one.
     if (pts !== undefined && d['cost'] < pts - (d['effects'] as unknown[]).length) return { why: 'cost below the enchanting floor', beyondCaps: true };
   }
-  // ...and it fits the item it is on: enchant points within the item's capacity
-  // (Enchanting::getMaxEnchantValue = mEnchant x fEnchantmentMult = capacity x 10 x the mult).
+  // ...and it fits the item it is on: enchant points within the capacity of the item it was made
+  // from (Enchanting::getMaxEnchantValue = mEnchant x fEnchantmentMult). OT3-1063: that is the
+  // content item's mEnchant, found by its mesh (baseEnchantCapacity), never the record's own
+  // enchantCapacity (the gem's charge / 10 once enchanted).
   if (typeof d['enchant'] === 'string' && d['enchant'] !== '' && limits?.enchantPoints) {
     const pts = limits.enchantPoints(d['enchant']);
-    if (pts !== undefined) {
-      const cap = typeof d['enchantCapacity'] === 'number' ? d['enchantCapacity'] * 10 * (magic?.fEnchantmentMult ?? 0.1) : 0;
+    const base = baseEnchantCapacity(kind, d['model'], magic);
+    if (pts !== undefined && base !== undefined) {
+      const cap = base * (magic?.fEnchantmentMult ?? 0.1);
       if (pts > cap + 1e-6) return { why: 'enchantment beyond the item\'s capacity', beyondCaps: true };
     }
   }

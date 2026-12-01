@@ -114,7 +114,8 @@ interface ContentTableDoc {
   // OT3-278: FACT record id (lowercased) -> how many ranks it has (RNAM count). Absent = unchecked.
   factions?: Record<string, number>;
   // OT3-581: magic effect id (Lua's) -> MGEF base cost, and the enchanting GMSTs.
-  magic?: { costs?: Record<string, number>; fEffectCostMult?: number; fEnchantmentConstantDurationMult?: number; fEnchantmentMult?: number };
+  magic?: { costs?: Record<string, number>; fEffectCostMult?: number; fEnchantmentConstantDurationMult?: number; fEnchantmentMult?: number;
+    enchantCaps?: Record<string, number>; enchantCapMax?: Record<string, number> }; // OT3-1063: by look, recordschema baseEnchantCapacity
   // OT3-164: actor record id -> extra quest ids whose journal entry licenses killing it (an
   // operator override; the game data's own kill stages come from story-kills.json, see
   // StoryKills). A story actor takes no damage from a player unless THAT character's quest
@@ -962,7 +963,8 @@ export class ContentTable {
     if (!m?.costs || Object.keys(m.costs).length === 0) return undefined;
     const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
     return { costs: m.costs, fEffectCostMult: num(m.fEffectCostMult, 0.5),
-      fEnchantmentConstantDurationMult: num(m.fEnchantmentConstantDurationMult, 100), fEnchantmentMult: num(m.fEnchantmentMult, 0.1) };
+      fEnchantmentConstantDurationMult: num(m.fEnchantmentConstantDurationMult, 100), fEnchantmentMult: num(m.fEnchantmentMult, 0.1),
+      ...(m.enchantCaps && Object.keys(m.enchantCaps).length > 0 ? { enchantCaps: m.enchantCaps, enchantCapMax: m.enchantCapMax ?? {} } : {}) };
   }
   itemMax(id: string): { h?: number; ch?: number } | undefined {
     return ownOf(this.doc.itemMax, id);
