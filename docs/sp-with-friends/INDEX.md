@@ -35,7 +35,7 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 
 | Ticket | Finding | Priority | State |
 |---|---|---|---|
-| OT3-1082 | Client creature drift, p90 95 u | high | Awaiting Bake/Sweep (6f48b119e: a creature copy moves at its gait's average, the kwama forager's leap; engine + peer) |
+| OT3-1082 | Client creature drift, p90 95 u | high | Awaiting Bake/Sweep (6f48b119e: a creature copy moves at its gait's average, the kwama forager's leap; engine + peer). Proof on d302fd67: s171 PASS on a kwama forager, lag-tolerant p90 3 u (limit 64), but n=1 moving sample: one more pass wanted |
 | OT3-1083 | A blow on a guard between his arrival and the arrest dialogue is a fresh assault (+40) and a fight | high | Awaiting Bake/Sweep (2c268a715, peer) |
 | OT3-1084 | The respawn teleport is refused and retried on every death | medium | Awaiting Bake/Sweep (f0ac397e7, engine + peer) |
 | OT3-1085 | The harness seams skill to 100, so a real character's hit chance is never tested | high | Awaiting Bake/Sweep (02abb6b2e: s1313 and the roll's inputs logged, engine + peer) |
