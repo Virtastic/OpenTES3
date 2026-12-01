@@ -1145,8 +1145,9 @@ Queue for the next agent:
 Run-bound items first: at 15:02 UTC `~/opentes3-work/logs/` held no `s1283-r6*` or `wgcmp-r12*` (release 6 not
 shipped; its peer bake and proof logs only), and the live gateway's last 24 h held no `[telemetry]` line (two
 `conn.open` in the last hour, the deploy's probes): no player, so the live atlas stays unread. Queue item 7 (run-free)
-took a new subject. One new note; its 📎 comment, INDEX.md's (f8857464) and this log's (ef206483) are updated from
-the committed files at the end of this pass. Scratch readers (sea-floor depth from `LAND`, submerged placements by
+took a new subject. One new note with its 📎 comment (b1a290a1); INDEX.md's comment (f8857464) is updated from the
+committed file. This log's (ef206483) is **stale** (it lacks passes 22-26; about 95 KB, too large to send beside this
+pass's work): queue item 0. Scratch readers (sea-floor depth from `LAND`, submerged placements by
 record type, the `blue coast ref` lights and their reach to dry land, watered interiors; pure Python on `gfxk/esm.py`)
 are in the scratchpad's `gfxw/`; nothing in the repo.
 
@@ -1168,8 +1169,8 @@ are in the scratchpad's `gfxw/`; nothing in the repo.
 
 Queue for the next agent:
 
-0. Check that the three 📎 comments this pass updated (the new note's, INDEX.md's f8857464, this log's ef206483)
-   match the committed files; if a later pass changed a file, update its comment (the log last and alone).
+0. **Update this log's 📎 comment (ef206483) from the committed file, alone in a fresh context, first** (it lacks
+   passes 22-26; about 95 KB in; the echo goes to a tool-results file). Check INDEX.md's (f8857464) matches the file.
 1. The live atlas: `ssh ovh-vps 'docker logs --since 24h opentes3-mp'` (read-only), the `atlas*` fields counted per
    `tier=` and per answer (never a line copied), into `atlas-retail-mip-chains.md` and the INDEX rows; with players,
    the week of telemetry for `budget-realism-per-tier-combined.md`.
