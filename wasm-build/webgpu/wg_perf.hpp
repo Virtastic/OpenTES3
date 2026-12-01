@@ -508,6 +508,9 @@ namespace omw::wg::perf
         // OT3-1025: answers the bridge kept from the block's previous batch without asking (no
         // non-builtin glUniform* since: gUniformAnswersKept, per-frame difference).
         std::uint64_t uniformsKept = 0;
+        // OT3-1029: leaves the bridge's WebGPU leaf drew (WgRenderLeaf: no builtin matrix uniforms,
+        // uniform applies through per-program slots; gFastLeaves, per-frame difference).
+        std::uint64_t fastLeaves = 0;
     };
 
     // ---- OT3-1023: which draws are timed --------------------------------------------------------------
@@ -605,6 +608,7 @@ namespace omw::wg::perf
             mSum.bindGroupMemo += f.bindGroupMemo;
             mSum.uniformsSame += f.uniformsSame;
             mSum.uniformsKept += f.uniformsKept;
+            mSum.fastLeaves += f.fastLeaves;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -625,7 +629,7 @@ namespace omw::wg::perf
 
         std::string line(std::uint64_t frameNumber, double nowMs) const
         {
-            char buf[1280];
+            char buf[1536];
             const double kib = 1.0 / 1024.0;
             std::snprintf(buf, sizeof buf,
                 "[gpu] perf frame %llu (%llu frames, %.1f s): per frame draws=%.1f prims=%.1f drawMs=%.2f "
@@ -633,7 +637,7 @@ namespace omw::wg::perf
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
                 "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f "
-                "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f",
+                "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f leaves=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -647,7 +651,7 @@ namespace omw::wg::perf
                 avg(&FramePerf::passReplays), avg(&FramePerf::passCommands), avg(&FramePerf::arenaDraws),
                 avgMs(&FramePerf::gatherMs), avgMs(&FramePerf::bindMs), avgMs(&FramePerf::replayMs),
                 avg(&FramePerf::timedDraws), avg(&FramePerf::bindGroupMemo), avg(&FramePerf::uniformsSame),
-                avg(&FramePerf::uniformsKept));
+                avg(&FramePerf::uniformsKept), avg(&FramePerf::fastLeaves));
             return buf;
         }
 
@@ -964,6 +968,9 @@ namespace omw::wg::perf
     // The answers DrawInputs implementations kept from a block's previous batch (the perf line's
     // kept=, per-frame difference).
     inline std::uint64_t gUniformAnswersKept = 0;
+    // OT3-1029: the leaves the WebGPU draw traversal drew itself (the bridge's WgRenderLeaf: the
+    // perf line's leaves=, per-frame difference).
+    inline std::uint64_t gFastLeaves = 0;
     inline std::uint64_t newValueToken()
     {
         return ++gValueTokens;

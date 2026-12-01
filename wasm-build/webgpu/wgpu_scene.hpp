@@ -145,6 +145,14 @@ namespace OmwWgpu
         std::uint64_t applies = 0, epoch = 0;
         std::uint8_t volatileCount = 0; // asks to answer again; > kVolatile: all of them
         std::uint8_t volatileAsks[kVolatile] = {};
+        // OT3-1029: with a batch of at most kAsks asks, the program location each answer came from
+        // (-1: none) and the owner's count of the applies the WebGPU leaf made when it was answered
+        // (the bridge: wg_leaf.hpp LocationGenerations): only the asks whose location it applied
+        // since are answered again.
+        static constexpr std::size_t kAsks = 64;
+        std::uint64_t leafApplies = 0;
+        bool located = false; // `location` holds this batch's
+        std::int16_t location[kAsks] = {};
     };
     class DrawInputs
     {

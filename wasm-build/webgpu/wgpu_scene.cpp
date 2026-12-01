@@ -810,6 +810,7 @@ namespace OmwWgpu
         omw::wg::perf::DrawTimeSampler drawTimes;
         std::uint64_t glSkippedSeen = 0; // OT3-983: omw::wg::hiddenGlSkippedCalls() at the last frame end
         std::uint64_t keptSeen = 0; // OT3-1025: omw::wg::perf::gUniformAnswersKept at the last frame end
+        std::uint64_t leavesSeen = 0; // OT3-1029: omw::wg::perf::gFastLeaves at the last frame end
         std::uint64_t osgFindsSeen = 0; // OT3-983 (5e0d6f72 follow-up): omw::wg::perf::gOsgFinds then
         // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
         std::uint64_t frameSerial = 0;
@@ -3061,6 +3062,8 @@ namespace OmwWgpu
             I.glSkippedSeen = glSkipped;
             I.perf.uniformsKept = omw::wg::perf::gUniformAnswersKept - I.keptSeen;
             I.keptSeen = omw::wg::perf::gUniformAnswersKept;
+            I.perf.fastLeaves = omw::wg::perf::gFastLeaves - I.leavesSeen;
+            I.leavesSeen = omw::wg::perf::gFastLeaves;
             // OT3-983 (5e0d6f72 follow-up): the bridge's OSG map searches since the previous frame end.
             I.perf.osgFinds = omw::wg::perf::gOsgFinds - I.osgFindsSeen;
             I.osgFindsSeen = omw::wg::perf::gOsgFinds;
@@ -3104,8 +3107,8 @@ namespace OmwWgpu
                 // the bind groups found by their program group's memo.
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { timed: $0, bgMemo: $1 }); },
                     w.avg(&FramePerf::timedDraws), w.avg(&FramePerf::bindGroupMemo));
-                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { same: $0, kept: $1 }); },
-                    w.avg(&FramePerf::uniformsSame), w.avg(&FramePerf::uniformsKept));
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { same: $0, kept: $1, leaves: $2 }); },
+                    w.avg(&FramePerf::uniformsSame), w.avg(&FramePerf::uniformsKept), w.avg(&FramePerf::fastLeaves));
                 // clang-format on
                 I.perfWindow.restart(now);
             }

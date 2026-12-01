@@ -361,7 +361,7 @@ test('OT3-983 (5e0d6f72 follow-up): a uniform ask finds its program location and
   const fast = pu.indexOf('slotUniform(ProgramAsks{ pcp, gPcpUniforms.of(pcp, gLinkCounter.links()) }, name, token)');
   assert.ok(fast > 0, 'per-program slots by the scene name id, in the link epoch');
   assert.ok(fast < pu.indexOf('const GLint location = pcp->getUniformLocation(name.osgId);'), 'before the searching path');
-  const su = body(bridge, 'const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token)');
+  const su = body(bridge, 'const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token');
   assert.match(su, /PcpUniform& slot = gPcpUniforms\.in\(a\.slots, name\.sceneId, fresh\);/);
   assert.match(su, /if \(fresh\)\s*\{\s*slot\.location = a\.pcp->getUniformLocation\(name\.osgId\);/);
   assert.match(su, /slot\.applied\.find\(a\.pcp->\*get\(LastAppliedUniformsTag\{\}\), static_cast<unsigned int>\(slot\.location\)\)/);
@@ -725,7 +725,7 @@ test('OT3-1023: one Scene::draw in eight is timed (performance.now through JS ~0
   assert.match(body(scene, 'bool Scene::drawTimedNext() const'), /return mImpl->drawTimes\.timedNext\(\);/);
   const perf = read('wg_perf.hpp');
   assert.match(perf, /static constexpr std::uint64_t kEvery = 8;/);
-  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f)?"/);
+  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f( leaves=%\.1f)?)?"/);
   // The bridge stamps the gathering's start only on a timed draw.
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   const rec = body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)');
@@ -814,7 +814,7 @@ test('OT3-1025: the bridge answers a batch with value tokens, holds each token\'
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   // Tokens: per (program, uniform) slot, the uniform held (a ref_ptr: no ABA on a freed light list).
   assert.match(bridge, /omw::wg::perf::SourceToken<osg::ref_ptr<const osg::Uniform>> token;/);
-  const su = body(bridge, 'const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token)');
+  const su = body(bridge, 'const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token');
   assert.match(su, /token = u \? slot\.token\.of\(u, u->getModifiedCount\(\)\) : 0;/);
   const lookup = body(bridge, 'bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,');
   assert.match(lookup, /token = 0;\s*u = leafUniform\(mState, n\.name, fromLeaf\);/, 'a leaf\'s answer has no token');
@@ -824,7 +824,7 @@ test('OT3-1025: the bridge answers a batch with value tokens, holds each token\'
   // The batch: the program's slots once; no special() unless a subclass has values of its own.
   const ids = body(bridge, 'void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,');
   assert.match(ids, /const ProgramAsks program = programAsks\(mState\);/);
-  assert.match(body(bridge, 'bool answer(const UniformAsk& a, UniformValue& o, const ProgramAsks& program, bool& fromLeaf) const'), /if \(mSpecial && special\(a\.name, o\)\)/);
+  assert.match(body(bridge, 'bool answer(const UniformAsk& a, UniformValue& o, const ProgramAsks& program, bool& fromLeaf,'), /if \(mSpecial && special\(a\.name, o\)\)/);
   for (const cls of ['CompositeInputs', 'PostInputs'])
     assert.match(body(bridge, `class ${cls} : public StateInputs`), /mSpecial = true;/, cls);
   // Kept answers: quiet, the same program, no counted glUniform and no link since; a leaf's answer
@@ -832,7 +832,7 @@ test('OT3-1025: the bridge answers a batch with value tokens, holds each token\'
   assert.match(ids, /const bool keepable = !mSpecial && program\.slots && hiddenGlQuietNow\(\) && n <= 256;/);
   assert.match(ids, /if \(keepable && memo\.owner == program\.pcp && memo\.applies == applies && memo\.epoch == epoch/);
   assert.match(ids, /keep = keep && !fromLeaf;/);
-  assert.match(ids, /if \(!found\[i\] \|\| out\[i\]\.token == 0 \|\| askedEveryDraw\(asks\[i\]\)\)/);
+  assert.match(ids, /const bool isVolatile = !found\[i\] \|\| out\[i\]\.token == 0 \|\| askedEveryDraw\(asks\[i\]\);/);
   assert.match(body(bridge, 'static bool askedEveryDraw(const UniformAsk& a)'), /return n\.builtin != BuiltinUniform::None \|\| n\.projectionUniform;/);
   // A double uniform's converted values: one buffer per ask of a batch (answered before any is read).
   assert.match(bridge, /mutable std::list<std::vector<float>> mScratch;/);
@@ -867,6 +867,83 @@ test('OT3-1025: bind group entries are built only for a new group, and an empty 
   assert.match(bind, /WGPUSampler\* fixed = src \? nullptr : &prog\.unboundSampler\(g, si\);/);
   assert.doesNotMatch(scene, /wgpuSamplerRelease/, 'a remembered sampler is never released');
   // The perf line and __omwWgpuPerf say how many members were unchanged and how many answers were kept.
-  assert.match(read('wg_perf.hpp'), /"timed=%\.1f bgMemo=%\.1f same=%\.1f kept=%\.1f"/);
+  assert.match(read('wg_perf.hpp'), /"timed=%\.1f bgMemo=%\.1f same=%\.1f kept=%\.1f/);
   assert.match(body(scene, 'void Scene::endFrame()'), /same: \$0, kept: \$1/);
+});
+
+test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matrix uniforms, OSG\'s State::apply with the uniforms applied through per-program slots', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  assert.match(bridge, /#include "\.\.\/wg_leaf\.hpp"/);
+  // Every leaf the cull visitor hands out is the bridge's.
+  assert.match(bridge, /class WgRenderLeaf final : public osgUtil::RenderLeaf/);
+  const reset = body(bridge, 'void reset() override');
+  assert.match(reset, /osgUtil::CullVisitor::reset\(\);/);
+  assert.match(reset, /if \(typeid\(\*list\[i\]\) != typeid\(WgRenderLeaf\)\)\s*list\[i\] = new WgRenderLeaf;/);
+  assert.match(reset, /while \(list\.size\(\) < want\)\s*list\.push_back\(new WgRenderLeaf\);/);
+  // Its render: OSG's own unless the scene records into a quiet context with counted links; the
+  // builtins refreshed before OSG's runs again; the fast path sets the matrices without uniforms, and
+  // never applies them.
+  const render = body(bridge, 'void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override');
+  assert.match(render, /if \(!fastLeafNow\(\)\)\s*\{\s*if \(gBuiltinsStale\.takeStale\(\)\)\s*static_cast<FastState&>\(state\)\.refreshBuiltins\(\);\s*osgUtil::RenderLeaf::render\(renderInfo, previous\);/);
+  assert.match(render, /fast\.setMatrices\(_projection\.get\(\), _modelview\.get\(\)\);/);
+  assert.doesNotMatch(render, /applyModelViewAndProjectionUniformsIfRequired|applyModelViewMatrix|applyProjectionMatrix|state\.apply\(/);
+  assert.equal((render.match(/fast\.applyFast\(/g) || []).length, 3, 'every StateSet RenderLeaf::render applies');
+  assert.match(render, /_drawable->draw\(renderInfo\);/);
+  assert.match(body(bridge, 'bool fastLeafNow()'), /gLeafMode > 0 && gQuietExtensions\.quiet\(\) && gLinkCounter\.installed\(\) && omw::wg::hiddenGlQuiet\(\)/);
+  const set = body(bridge, 'void setMatrices(const osg::RefMatrix* projection, const osg::RefMatrix* modelView)');
+  assert.doesNotMatch(set, /Uniform|updateModelViewAndProjectionMatrixUniforms/);
+  assert.equal((set.match(/gBuiltinsStale\.skipped\(\);/g) || []).length, 2);
+  assert.match(body(bridge, 'void refreshBuiltins()'), /_projectionMatrixUniform->set\(\*_projection\);[\s\S]*_modelViewMatrixUniform->set\(\*_modelView\);[\s\S]*updateModelViewAndProjectionMatrixUniforms\(\);/);
+  // OSG's State::apply(const StateSet*), its uniforms through the slots (never OSG's map walk).
+  const apply = body(bridge, 'void applyFast(const osg::StateSet* dstate)');
+  for (const call of ['applyModeListOnTexUnit(', 'applyAttributeListOnTexUnit(', 'applyModeMapOnTexUnit(', 'applyAttributeMapOnTexUnit(',
+    'applyModeList(_modeMap, dstate->getModeList());', 'pushDefineList(_defineMap, dstate->getDefineList());',
+    'applyAttributeList(_attributeMap, dstate->getAttributeList());', '_lastAppliedProgramObject->getProgram()->apply(*this);',
+    'applyShaderComposition();', 'popDefineList(_defineMap, dstate->getDefineList());', '_stateStateStack.pop_back();'])
+    assert.ok(apply.includes(call), call);
+  assert.doesNotMatch(apply, /applyUniformList|applyUniformMap/);
+  assert.equal((apply.match(/applyUniformsFast\(/g) || []).length, 4);
+  const fast = body(bridge, 'void applyUniformsFast(const osg::StateSet::UniformList* list)');
+  assert.match(fast, /auto\* owner = gAppliedSlots\.of\(pcp, gLinkCounter\.links\(\)\);/);
+  assert.match(fast, /omw::wg::leaf::applyThrough\(/);
+  assert.match(fast, /u\.apply\(ext, location\);/);
+  assert.match(fast, /byId\.merge\(_uniformMap, \*list, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, apply\);/);
+  assert.doesNotMatch(fast, /->apply\(|getUniformLocation\(u\.getNameID\(\)\)\s*;/, 'no PerContextProgram::apply');
+  // The setting, and the perf line's count of the leaves drawn this way.
+  assert.match(body(bridge, 'int leafMode()'), /\/\[\?&\]wgleaf=\(\[01\]\)\(&\|#\|\$\)\//);
+  assert.match(body(bridge, 'int leafMode()'), /globalThis\.__omwWgpuLeaf/);
+  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG HARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF /);
+  assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'), /extraParams \+= `&wgleaf=\$\{process\.env\.HARNESS_WGLEAF\}`;/);
+  assert.match(render, /\+\+omw::wg::perf::gFastLeaves;/);
+  const perf = read('wg_perf.hpp');
+  assert.match(perf, /kept=%\.1f leaves=%\.1f"/);
+  assert.match(body(read('wgpu_scene.cpp'), 'void Scene::endFrame()'), /same: \$0, kept: \$1, leaves: \$2/);
+  // wg_leaf.hpp is host-tested against OSG's own code.
+  const t = read(join('test', 'wg_leaf_test.cpp'));
+  for (const f of ['mergeOrder();', 'applyThroughLikeOsg();', 'keptAnswers();', 'switches();']) assert.ok(t.includes(f), f);
+});
+
+test('OT3-1029: a kept batch asks again only the answers whose program location the WebGPU leaf applied since', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const ids = body(bridge, 'void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,');
+  assert.match(ids, /const std::uint64_t applies = omw::wg::glquiet::gUniformApplies - gLeafUniformApplies;/);
+  assert.match(ids, /&& \(memo\.leafApplies == leafApplies \|\| memo\.located\)\)/);
+  assert.match(ids, /omw::wg::leaf::refreshChanged\(\*gens, memo\.leafApplies, memo\.location, n,/);
+  assert.match(ids, /return found\[i\] && out\[i\]\.token != 0 && !fromLeaf && location >= 0 \? location : -2;/);
+  assert.match(ids, /memo\.location\[i\] = static_cast<std::int16_t>\(isVolatile \? -1 : location\);/);
+  // The leaf's applies are counted by location, and its share of the quiet stubs' count kept apart.
+  const fast = body(bridge, 'void applyUniformsFast(const osg::StateSet::UniformList* list)');
+  assert.match(fast, /const std::uint64_t before = omw::wg::glquiet::gUniformApplies;\s*u\.apply\(ext, location\);\s*gLeafUniformApplies \+= omw::wg::glquiet::gUniformApplies - before;\s*gens\.issued\(location\);/);
+  assert.match(body(bridge, 'const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token'), /if \(location && u\)\s*\*location = slot\.location;/);
+  const hpp = read('wgpu_scene.hpp');
+  assert.match(body(hpp, 'struct UniformBatchMemo'), /static constexpr std::size_t kAsks = 64;[\s\S]*std::int16_t location\[kAsks\]/);
+});
+
+test('OT3-1029: the cull keeps a drawable\'s leaf StateSet without re-referencing it, and the watch memo covers an exterior', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  assert.match(body(bridge, 'void setLeaf(const osg::StateSet* leaf)'), /if \(mLeaf\.get\(\) != leaf\)\s*mLeaf = leaf;/);
+  assert.match(bridge, /static constexpr std::size_t kRecent = 4096;/);
+  // The tool that measured all of it builds the real OSG, bridge and scene.
+  const tool = readFileSync(join(DIR, 'tools', 'osg-bench', 'build.sh'), 'utf8');
+  for (const f of ['osg_wgpu_bridge.cpp', 'libosgUtil.a', 'libosg.a', 'wg_glquiet', 'pre.js']) assert.ok(tool.includes(f), f);
 });

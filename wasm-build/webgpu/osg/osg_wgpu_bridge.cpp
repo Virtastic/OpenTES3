@@ -66,6 +66,7 @@
 #include "../wg_device.hpp"
 #include "../wg_glquiet.hpp"
 #include "../wg_gui.hpp"
+#include "../wg_leaf.hpp"
 #include "../wg_perf.hpp"
 #include "../wg_post.hpp"
 #include "../wg_shadows.hpp"
@@ -242,7 +243,9 @@ namespace
         // OT3-983: hashed (watch runs per draw for the geometry and each primitive set: a std::set
         // of every watched object was a tree walk of cache misses each time).
         std::unordered_set<const void*> mWatched;
-        static constexpr std::size_t kRecent = 1024;
+        // OT3-1029: 4096 (1024 missed for ~1/3 of an exterior's geometries and primitive sets, a hash
+        // set insert each: osg-bench, 1.7% of the frame).
+        static constexpr std::size_t kRecent = 4096;
         static std::size_t recentSlot(const void* p) { return (reinterpret_cast<std::uintptr_t>(p) >> 4) & (kRecent - 1); }
         std::array<const void*, kRecent> mRecent{}; // OT3-1023: objects known to be in mWatched
     };
@@ -359,6 +362,11 @@ namespace
     };
     omw::wg::perf::OwnerSlots<PcpUniform> gPcpUniforms;
     omw::wg::glquiet::LinkCounter<osg::GLExtensions> gLinkCounter;
+    // OT3-1029: per program, which locations the WebGPU leaf applied (WgRenderLeaf, wg_leaf.hpp
+    // LocationGenerations), and the share of gUniformApplies it made: what moved the counter beyond
+    // it came from elsewhere (OSG's own State::apply), and then a block keeps nothing.
+    omw::wg::leaf::PerOwner<omw::wg::leaf::LocationGenerations> gLocationGens;
+    std::uint64_t gLeafUniformApplies = 0;
 
     // OT3-1025: a draw's asks share one program: its slots are found once for all of them
     // (uniformsId), not per ask. `slots` is null when the asks go by name (no counter installed).
@@ -378,7 +386,7 @@ namespace
 
     // The slot path of programUniform: the uniform OSG last applied at the name's location in the
     // program of `a`, and (OT3-1025) its value token in `token`.
-    const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token)
+    const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token, int* location = nullptr)
     {
         bool fresh = false;
         PcpUniform& slot = gPcpUniforms.in(a.slots, name.sceneId, fresh);
@@ -392,6 +400,8 @@ namespace
         const auto* entry
             = slot.applied.find(a.pcp->*get(LastAppliedUniformsTag{}), static_cast<unsigned int>(slot.location));
         const osg::Uniform* u = entry ? entry->first.get() : nullptr;
+        if (location && u)
+            *location = slot.location; // OT3-1029: where the answer came from
         // The uniform's own modified count, not the entry's: the values read below are its current
         // ones, as before.
         token = u ? slot.token.of(u, u->getModifiedCount()) : 0;
@@ -985,16 +995,24 @@ namespace
         // the answers that came from no program value (a leaf's uniform, none) are asked again.
         // A batch that had a leaf's answer, a subclass with values of its own, or a context that is
         // not quiet keeps nothing.
+        //
+        // OT3-1029: and while the WebGPU leaf applied the uniforms since (wg_leaf.hpp
+        // LocationGenerations: per program, which locations it applied), only the answers from those
+        // locations are asked again; any apply made elsewhere still keeps nothing.
         void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,
             UniformBatchMemo& memo) const override
         {
             const ProgramAsks program = programAsks(mState);
             mScratchNext = mScratch.begin();
             const bool keepable = !mSpecial && program.slots && hiddenGlQuietNow() && n <= 256;
-            const std::uint64_t applies = omw::wg::glquiet::gUniformApplies;
+            // The applies made outside the WebGPU leaf: those it made are told apart per location.
+            const std::uint64_t applies = omw::wg::glquiet::gUniformApplies - gLeafUniformApplies;
             const std::uint64_t epoch = gLinkCounter.links();
+            const omw::wg::leaf::LocationGenerations* gens = keepable ? &gLocationGens.of(program.pcp) : nullptr;
+            const std::uint64_t leafApplies = gens ? gens->counter() : 0;
             if (keepable && memo.owner == program.pcp && memo.applies == applies && memo.epoch == epoch
-                && memo.volatileCount <= UniformBatchMemo::kVolatile)
+                && memo.volatileCount <= UniformBatchMemo::kVolatile
+                && (memo.leafApplies == leafApplies || memo.located))
             {
                 for (std::size_t k = 0; k < memo.volatileCount; ++k)
                 {
@@ -1002,41 +1020,64 @@ namespace
                     bool fromLeaf = false;
                     found[i] = answer(asks[i], out[i], program, fromLeaf);
                 }
-                omw::wg::perf::gUniformAnswersKept += n - memo.volatileCount;
-                return;
+                long again = 0;
+                if (memo.leafApplies != leafApplies)
+                    again = omw::wg::leaf::refreshChanged(*gens, memo.leafApplies, memo.location, n, [&](std::size_t i) {
+                        bool fromLeaf = false;
+                        int location = -1;
+                        found[i] = answer(asks[i], out[i], program, fromLeaf, &location);
+                        // A kept answer must come from a program value again (it did: it was not volatile).
+                        return found[i] && out[i].token != 0 && !fromLeaf && location >= 0 ? location : -2;
+                    });
+                if (again >= 0)
+                {
+                    memo.leafApplies = leafApplies;
+                    omw::wg::perf::gUniformAnswersKept += n - memo.volatileCount - static_cast<std::size_t>(again);
+                    return;
+                }
+                // One no longer comes from a program value: every ask is answered again, below.
             }
             bool keep = keepable;
             std::size_t volatiles = 0;
+            const bool locate = keepable && n <= UniformBatchMemo::kAsks;
             for (std::size_t i = 0; i < n; ++i)
             {
                 bool fromLeaf = false;
-                found[i] = answer(asks[i], out[i], program, fromLeaf);
+                int location = -1;
+                found[i] = answer(asks[i], out[i], program, fromLeaf, locate ? &location : nullptr);
                 keep = keep && !fromLeaf;
                 // Answered again every time: the builtins and whatever no program value answered.
-                if (!found[i] || out[i].token == 0 || askedEveryDraw(asks[i]))
+                const bool isVolatile = !found[i] || out[i].token == 0 || askedEveryDraw(asks[i]);
+                if (isVolatile)
                 {
                     if (volatiles < UniformBatchMemo::kVolatile)
                         memo.volatileAsks[volatiles] = static_cast<std::uint8_t>(i);
                     ++volatiles;
                 }
+                if (locate)
+                    memo.location[i] = static_cast<std::int16_t>(isVolatile ? -1 : location);
             }
             keep = keep && volatiles <= UniformBatchMemo::kVolatile;
             memo.owner = keep ? program.pcp : nullptr;
             memo.applies = applies;
             memo.epoch = epoch;
             memo.volatileCount = static_cast<std::uint8_t>(keep ? volatiles : 0);
+            memo.leafApplies = leafApplies;
+            memo.located = locate;
         }
 
     private:
         // One ask of a batch, as uniformId answers it; `fromLeaf` set when a leaf's uniform answered.
-        bool answer(const UniformAsk& a, UniformValue& o, const ProgramAsks& program, bool& fromLeaf) const
+        // OT3-1029: `location` (when given) gets the program location the answer came from (-1: none).
+        bool answer(const UniformAsk& a, UniformValue& o, const ProgramAsks& program, bool& fromLeaf,
+            int* location = nullptr) const
         {
             o.token = 0;
             if (mSpecial && special(a.name, o))
                 return true;
             if (a.id == omw::wg::perf::NameTable::kNone)
                 return lookup(makeUniformName(a.name), o, nullptr, &fromLeaf);
-            return lookup(nameOf(a), o, &program, &fromLeaf);
+            return lookup(nameOf(a), o, &program, &fromLeaf, location);
         }
         static const UniformName& nameOf(const UniformAsk& a)
         {
@@ -1181,7 +1222,7 @@ namespace
 
         // `asks`: the draw's program slots when the caller found them (uniformsId), else null.
         bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,
-            bool* leafAnswered = nullptr) const
+            bool* leafAnswered = nullptr, int* location = nullptr) const
         {
             if (n.builtin != BuiltinUniform::None)
                 return builtin(n.builtin, out);
@@ -1192,7 +1233,7 @@ namespace
             bool fromLeaf = false;
             std::uint64_t token = 0;
             const osg::Uniform* u = asks && asks->slots && n.sceneId != omw::wg::perf::NameTable::kNone
-                ? slotUniform(*asks, n, token)
+                ? slotUniform(*asks, n, token, location)
                 : programUniform(mState, n);
             if (!u)
             {
@@ -3126,7 +3167,13 @@ namespace
         }
 
         // The StateSet RenderLeaf::render applies last (see gLeaf), from the latest cull.
-        void setLeaf(const osg::StateSet* leaf) { mLeaf = leaf; }
+        // OT3-1029: assigned only when it changed (a ref_ptr assignment takes OSG's reference mutex
+        // twice; every culled drawable, every cull).
+        void setLeaf(const osg::StateSet* leaf)
+        {
+            if (mLeaf.get() != leaf)
+                mLeaf = leaf;
+        }
 
     private:
         osg::ref_ptr<osg::Drawable::DrawCallback> mOriginal;
@@ -3142,6 +3189,254 @@ namespace
         return cb && typeid(*cb) == typeid(RecorderCallback) ? static_cast<RecorderCallback*>(cb) : nullptr;
     }
 
+    // ---- OT3-1029: the WebGPU draw traversal's own leaf -------------------------------------------
+    // What osgUtil::RenderLeaf::render does for every drawn leaf, minus what only GL ever read:
+    //   - the builtin matrix uniforms. State::applyModelViewMatrix/applyProjectionMatrix set
+    //     osg_ModelViewMatrix, osg_ProjectionMatrix, the MVP (a product) and the normal matrix (an
+    //     inverse) for every leaf, and applyModelViewAndProjectionUniformsIfRequired applies all four
+    //     to the program (four PerContextProgram::apply, eight map searches). The bridge answers the
+    //     builtins from the State's matrices itself (StateInputs::builtin) and the quiet stubs drop
+    //     their glUniform* calls, so here only the matrices are set. The uniforms are refreshed before
+    //     OSG's own leaf runs again (gBuiltinsStale), as its applyModelViewMatrix would have left them.
+    //   - the two std::map searches of each uniform applied: State::apply(const StateSet*) is OSG's
+    //     (FastState::applyFast, copied from deps/src/osg State.cpp 3.6.5), its uniform walk picks
+    //     OSG's uniform for every name (wg_leaf.hpp MergeById: by name id, no string comparisons; the
+    //     order of applies differs, nothing applied does), and each PerContextProgram::apply finds the location and
+    //     the last-applied entry through a slot per (program, name id) filled once per program link
+    //     (wg_leaf.hpp applyThrough; gLinkCounter's epoch, as the bridge's uniform slots). The same
+    //     glUniform* calls in the same order, the same last-applied list.
+    // Only while the scene records and the hidden context is quiet (fastLeafNow): before that, and on
+    // any other page or after a loss, OSG's own render. ?wgleaf=0 / __omwWgpuLeaf = false: OSG's.
+    using AppliedEntry = AppliedUniformList::mapped_type;
+    omw::wg::perf::OwnerSlots<omw::wg::leaf::AppliedSlot<AppliedEntry>> gAppliedSlots;
+    omw::wg::leaf::BuiltinStaleness gBuiltinsStale;
+    int gLeafMode = -1; // -1 unread, 0 OSG's leaves, 1 the WebGPU leaf
+
+    int leafMode()
+    {
+        if (gLeafMode < 0)
+        {
+            const int url = EM_ASM_INT({
+                var m = /[?&]wgleaf=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+                return m ? (m[1] === "1" ? 1 : 0) : -1;
+            });
+            const int flag = EM_ASM_INT({
+                var b = globalThis.__omwWgpuLeaf;
+                return b === true ? 1 : b === false ? 0 : -1;
+            });
+            gLeafMode = omw::wg::leaf::leafWanted(url, flag) ? 1 : 0;
+            std::printf("[gpu] draw traversal: %s\n",
+                gLeafMode ? "WebGPU leaves (no builtin matrix uniforms, uniform applies through per-program slots; "
+                            "?wgleaf=0 for OSG's)"
+                          : "OSG's leaves (?wgleaf=0 or __omwWgpuLeaf = false)");
+        }
+        return gLeafMode;
+    }
+
+    // While the scene records into a quiet hidden context whose program links are counted.
+    bool fastLeafNow()
+    {
+        return gLeafMode > 0 && gQuietExtensions.quiet() && gLinkCounter.installed() && omw::wg::hiddenGlQuiet()
+            && Scene::instance().ready();
+    }
+
+    // The program's last-applied list (outside FastState: osg::State::get<T> would hide the accessor).
+    AppliedUniformList& appliedListOf(const osg::Program::PerContextProgram* pcp)
+    {
+        return const_cast<osg::Program::PerContextProgram*>(pcp)->*get(LastAppliedUniformsTag{});
+    }
+
+    struct FastState : osg::State
+    {
+        // State::applyProjectionMatrix / applyModelViewMatrix without the builtin uniforms.
+        void setMatrices(const osg::RefMatrix* projection, const osg::RefMatrix* modelView)
+        {
+            if (_projection != projection)
+            {
+                _projection = projection ? projection : _identity.get();
+                gBuiltinsStale.skipped();
+            }
+            if (_modelView != modelView)
+            {
+                _modelView = modelView ? modelView : _identity.get();
+                gBuiltinsStale.skipped();
+            }
+        }
+
+        // What OSG's applyModelViewMatrix/applyProjectionMatrix would have left in the builtin
+        // uniforms for the current matrices (State::loadModelViewMatrix, applyProjectionMatrix).
+        void refreshBuiltins()
+        {
+            if (!_useModelViewAndProjectionUniforms)
+                return;
+            if (_projectionMatrixUniform.valid())
+                _projectionMatrixUniform->set(*_projection);
+            if (_modelViewMatrixUniform.valid())
+                _modelViewMatrixUniform->set(*_modelView);
+            updateModelViewAndProjectionMatrixUniforms();
+        }
+
+        // PerContextProgram::apply for each uniform of the merged stack (`list`: the StateSet's; null:
+        // the stack alone, State::applyUniformMap), through the per-(program, name id) slots.
+        void applyUniformsFast(const osg::StateSet::UniformList* list)
+        {
+            const osg::Program::PerContextProgram* pcp = _lastAppliedProgramObject;
+            if (!pcp)
+                return;
+            auto* owner = gAppliedSlots.of(pcp, gLinkCounter.links());
+            AppliedUniformList& applied = appliedListOf(pcp);
+            const osg::GLExtensions* ext = _glExtensions.get();
+            omw::wg::leaf::LocationGenerations& gens = gLocationGens.of(pcp);
+            auto apply = [&](const osg::Uniform& u) {
+                bool fresh = false;
+                const unsigned id = u.getNameID();
+                auto& slot = gAppliedSlots.in(owner, id, fresh);
+                omw::wg::leaf::applyThrough(
+                    slot, fresh, u,
+                    [&] {
+                        ++omw::wg::perf::gOsgFinds;
+                        return static_cast<int>(pcp->getUniformLocation(id));
+                    },
+                    [&](int location) -> AppliedEntry& { return applied[static_cast<unsigned int>(location)]; },
+                    [&](int location) {
+                        // the quiet stub counts it (gUniformApplies): this leaf's share, by location
+                        const std::uint64_t before = omw::wg::glquiet::gUniformApplies;
+                        u.apply(ext, location);
+                        gLeafUniformApplies += omw::wg::glquiet::gUniformApplies - before;
+                        gens.issued(location);
+                    });
+            };
+            static omw::wg::leaf::MergeById byId;
+            if (list)
+                byId.merge(_uniformMap, *list, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, apply);
+            else
+                omw::wg::leaf::mergeUniformMap(_uniformMap, apply);
+        }
+
+        // State::apply(const StateSet*) (OSG 3.6.5), its uniforms through applyUniformsFast.
+        void applyFast(const osg::StateSet* dstate)
+        {
+            if (!dstate)
+            {
+                apply(); // OSG's (a leaf graph without a StateSet: no such graph in OpenMW's frame)
+                return;
+            }
+            if (_checkGLErrors == ONCE_PER_ATTRIBUTE)
+                checkGLErrors("start of State::apply(StateSet*)");
+            _stateStateStack.push_back(dstate);
+            _currentShaderCompositionUniformList.clear();
+
+            const osg::StateSet::TextureModeList& ds_textureModeList = dstate->getTextureModeList();
+            const osg::StateSet::TextureAttributeList& ds_textureAttributeList = dstate->getTextureAttributeList();
+            unsigned int unitMax = std::max(static_cast<unsigned int>(ds_textureModeList.size()),
+                static_cast<unsigned int>(ds_textureAttributeList.size()));
+            unitMax = std::max(unitMax, static_cast<unsigned int>(_textureModeMapList.size()));
+            unitMax = std::max(unitMax, static_cast<unsigned int>(_textureAttributeMapList.size()));
+            for (unsigned int unit = 0; unit < unitMax; ++unit)
+            {
+                if (unit < ds_textureModeList.size())
+                    applyModeListOnTexUnit(unit, getOrCreateTextureModeMap(unit), ds_textureModeList[unit]);
+                else if (unit < _textureModeMapList.size())
+                    applyModeMapOnTexUnit(unit, _textureModeMapList[unit]);
+
+                if (unit < ds_textureAttributeList.size())
+                    applyAttributeListOnTexUnit(unit, getOrCreateTextureAttributeMap(unit), ds_textureAttributeList[unit]);
+                else if (unit < _textureAttributeMapList.size())
+                    applyAttributeMapOnTexUnit(unit, _textureAttributeMapList[unit]);
+            }
+
+            const osg::Program::PerContextProgram* previousLastAppliedProgramObject = _lastAppliedProgramObject;
+
+            applyModeList(_modeMap, dstate->getModeList());
+            pushDefineList(_defineMap, dstate->getDefineList());
+            applyAttributeList(_attributeMap, dstate->getAttributeList());
+
+            if ((_lastAppliedProgramObject != nullptr) && (previousLastAppliedProgramObject == _lastAppliedProgramObject)
+                && _defineMap.changed)
+                _lastAppliedProgramObject->getProgram()->apply(*this);
+
+            if (_shaderCompositionEnabled)
+            {
+                if (previousLastAppliedProgramObject == _lastAppliedProgramObject || _lastAppliedProgramObject == nullptr)
+                    applyShaderComposition();
+            }
+
+            if (dstate->getUniformList().empty())
+            {
+                if (_currentShaderCompositionUniformList.empty())
+                    applyUniformsFast(nullptr);
+                else
+                    applyUniformsFast(&_currentShaderCompositionUniformList);
+            }
+            else
+            {
+                if (_currentShaderCompositionUniformList.empty())
+                    applyUniformsFast(&dstate->getUniformList());
+                else
+                {
+                    _currentShaderCompositionUniformList.insert(
+                        dstate->getUniformList().begin(), dstate->getUniformList().end());
+                    applyUniformsFast(&_currentShaderCompositionUniformList);
+                }
+            }
+
+            popDefineList(_defineMap, dstate->getDefineList());
+            _stateStateStack.pop_back();
+            if (_checkGLErrors == ONCE_PER_ATTRIBUTE)
+                checkGLErrors("end of State::apply(StateSet*)");
+        }
+    };
+
+    // The cull visitor's reusable leaves (RecordingCullVisitor::reset). render() is RenderLeaf::render
+    // (OSG 3.6.5) with the matrices and the StateSet applied by FastState, and no
+    // applyModelViewAndProjectionUniformsIfRequired, whenever fastLeafNow(); else OSG's own.
+    class WgRenderLeaf final : public osgUtil::RenderLeaf
+    {
+    public:
+        WgRenderLeaf()
+            : osgUtil::RenderLeaf(nullptr, nullptr, nullptr)
+        {
+        }
+
+        void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override
+        {
+            osg::State& state = *renderInfo.getState();
+            if (!fastLeafNow())
+            {
+                if (gBuiltinsStale.takeStale())
+                    static_cast<FastState&>(state).refreshBuiltins();
+                osgUtil::RenderLeaf::render(renderInfo, previous);
+                return;
+            }
+            if (state.getAbortRendering())
+                return;
+            FastState& fast = static_cast<FastState&>(state);
+            fast.setMatrices(_projection.get(), _modelview.get());
+            if (previous)
+            {
+                osgUtil::StateGraph* prev_rg = previous->_parent;
+                osgUtil::StateGraph* prev_rg_parent = prev_rg->_parent;
+                osgUtil::StateGraph* rg = _parent;
+                if (prev_rg_parent != rg->_parent)
+                {
+                    osgUtil::StateGraph::moveStateGraph(state, prev_rg_parent, rg->_parent);
+                    fast.applyFast(rg->getStateSet());
+                }
+                else if (rg != prev_rg)
+                    fast.applyFast(rg->getStateSet());
+            }
+            else
+            {
+                osgUtil::StateGraph::moveStateGraph(state, nullptr, _parent->_parent);
+                fast.applyFast(_parent->getStateSet());
+            }
+            ++omw::wg::perf::gFastLeaves;
+            _drawable->draw(renderInfo);
+            if (_dynamic)
+                state.decrementDynamicObjectCount();
+        }
+    };
+
     class RecordingCullVisitor : public osgUtil::CullVisitor
     {
     public:
@@ -3153,6 +3448,28 @@ namespace
         }
 
         osgUtil::CullVisitor* clone() const override { return new RecordingCullVisitor(*this); }
+
+        // OT3-1029: every leaf this visitor hands out is a WgRenderLeaf (CullVisitor reuses its leaves:
+        // createOrReuseRenderLeaf takes the next of _reuseRenderLeafList, a new osgUtil::RenderLeaf
+        // only past its end). Before each cull the list is topped up to a quarter more than the last
+        // cull used, and a plain leaf OSG made past its end last time is swapped for a WgRenderLeaf:
+        // the list's reference goes (SceneView resets this visitor before it cleans the previous
+        // StateGraphs, which still hold that leaf and free it then).
+        void reset() override
+        {
+            const std::size_t used = _currentReuseRenderLeafIndex;
+            osgUtil::CullVisitor::reset();
+            if (leafMode() <= 0)
+                return;
+            auto& list = _reuseRenderLeafList;
+            for (std::size_t i = mWgLeaves; i < list.size(); ++i)
+                if (typeid(*list[i]) != typeid(WgRenderLeaf))
+                    list[i] = new WgRenderLeaf;
+            const std::size_t want = used + used / 4 + 64;
+            while (list.size() < want)
+                list.push_back(new WgRenderLeaf);
+            mWgLeaves = list.size();
+        }
 
         // OT3-982 (2): what CullVisitor::apply(osg::Camera&) clears a pre-render/post-render camera's
         // new stage with comes from the stage it is culled in (previous_stage): record that stage's
@@ -3191,6 +3508,9 @@ namespace
                 cb->setLeaf(leaf);
             }
         }
+
+    private:
+        std::size_t mWgLeaves = 0; // OT3-1029: _reuseRenderLeafList[0, mWgLeaves) are WgRenderLeaf
     };
 }
 

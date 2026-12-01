@@ -143,11 +143,12 @@ PASS_ENV=""
 # HARNESS_RETRY=0 (OT3-407): the playtest gate runs without the one retry, so a first failure counts.
 # HARNESS_WGBATCH=0|1 (OT3-1017): ?wgbatch= on every game page (WebGPU pass calls direct / replayed).
 # HARNESS_WGARENA=0|1 (OT3-1020): ?wgarena= on every game page (WebGPU geometry in buffers of its own / arenas).
+# HARNESS_WGLEAF=0|1 (OT3-1029): ?wgleaf= on every game page (OSG's leaves / the bridge's WebGPU leaf).
 # MEASURE_* (docs/MEASUREMENTS.md): the measurement scenarios s470 / s471 skip unless MEASURE_ON=1.
 # QUEST_* (OT3-645): the quest matrix s710 skips unless QUEST_MATRIX=1 (QUESTBOT.md "The matrix");
 # QUEST_PRESET names a slice of it (ci/jenkins/run-quest-matrix.sh runs them all), QUEST_KEEPALIVE=0
 # lets its character and the escorts die (OT3-892, OT3-936).
-for v in HARNESS_SHADERLOG HARNESS_WGBATCH HARNESS_WGARENA HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS \
+for v in HARNESS_SHADERLOG HARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS \
     QUEST_MATRIX QUEST_MODE QUEST_FILTER QUEST_KINDS QUEST_LIMIT QUEST_BUDGET_MIN QUEST_PLANS QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done

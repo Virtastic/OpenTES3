@@ -645,6 +645,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   // OT3-1020: HARNESS_WGARENA=0 gives every WebGPU geometry and primitive set a buffer of its own (?wgarena=0),
   // =1 the shared vertex/index arenas (the engine's default): an A/B of the same bake.
   if (/^[01]$/.test(process.env.HARNESS_WGARENA ?? '') && opts.rawPath === undefined && opts.url === undefined) extraParams += `&wgarena=${process.env.HARNESS_WGARENA}`;
+  // OT3-1029: HARNESS_WGLEAF=0 draws the WebGPU frame with OSG's own leaves (?wgleaf=0), =1 the bridge's
+  // WebGPU leaf (the engine's default): an A/B of the same bake.
+  if (/^[01]$/.test(process.env.HARNESS_WGLEAF ?? '') && opts.rawPath === undefined && opts.url === undefined) extraParams += `&wgleaf=${process.env.HARNESS_WGLEAF}`;
   const gameUrl = opts.rawPath !== undefined ? `http://127.0.0.1:${PLAY_PORT}${opts.rawPath.startsWith('/') ? '' : '/'}${opts.rawPath}` : opts.url ?? (`http://127.0.0.1:${PLAY_PORT}/index.html${world}`
     + `&mp=${encodeURIComponent(mpUrl)}${auth}`
     + extraParams + frag);

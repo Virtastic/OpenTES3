@@ -172,6 +172,7 @@ static void window()
     f.bindGroupMemo = 2600; // and the bind groups found by their program group's memo
     f.uniformsSame = 30000; // OT3-1025: members answered with their last write's token
     f.uniformsKept = 24000; // and of those, answers the bridge kept without asking
+    f.fastLeaves = 2700; // OT3-1029: leaves the WebGPU leaf drew
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -194,7 +195,7 @@ static void window()
     CHECK(line.size() == std::strlen(line.c_str())); // fits the buffer: nothing cut
     CHECK(line.find("keyMemo=1900.0 replays=12.0 batched=13500.0 ") != std::string::npos);
     const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0 "
-                       "same=30000.0 kept=24000.0";
+                       "same=30000.0 kept=24000.0 leaves=2700.0";
     CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
     w.restart(6000.0);
     CHECK(w.frames() == 0);

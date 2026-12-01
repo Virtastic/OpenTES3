@@ -18,8 +18,23 @@ namespace
     {
         const auto* p = static_cast<const unsigned char*>(data);
         std::uint64_t h = gChecksum ^ (offset * 0x9E3779B97F4A7C15ull) ^ size;
+#ifdef OMW_BENCH_WORD_CHECKSUM
+        // OT3-1029 osg-bench: 8 bytes a step (a byte a step cost ~3.5 us a draw of "submit" there, at
+        // ~4 MiB of uniform blocks a frame); a different number than scene-bench's for the same bytes.
+        std::size_t i = 0;
+        for (; i + 8 <= size; i += 8)
+        {
+            std::uint64_t w;
+            std::memcpy(&w, p + i, 8);
+            h = (h ^ w) * 1099511628211ull;
+            h ^= h >> 29;
+        }
+        for (; i < size; ++i)
+            h = (h ^ p[i]) * 1099511628211ull;
+#else
         for (std::size_t i = 0; i < size; ++i)
             h = (h ^ p[i]) * 1099511628211ull;
+#endif
         gChecksum = h;
         gWrittenBytes += size;
     }
@@ -104,5 +119,7 @@ namespace omw::wg
     bool acquireSurfaceTexture(WGPUTexture& t, int& w, int& h) { static WGPUTexture s = fake<WGPUTexture>(); t = s; w = 1920; h = 1080; return true; }
     void runBeforeSubmitHooks(WGPUCommandEncoder, WGPUTexture, int, int) {}
     void runAfterSubmitHooks() {}
+#ifndef OMW_BENCH_WITH_GLQUIET // OT3-1029 osg-bench links the real wg_glquiet.cpp
     std::uint64_t hiddenGlSkippedCalls() { return 0; }
+#endif
 }
