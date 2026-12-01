@@ -47,6 +47,7 @@ export const SECTION_HELP: Record<string, string> = {
   dev: 'Development and testing aids. Should be off on anything real.',
   notifications: 'Outgoing email and webhook alerts. Entirely optional, with no SMTP host set nothing is sent, and password recovery is simply not offered.',
   simPeer: 'The headless OpenMW the server runs itself to simulate NPCs.',
+  aggro: 'Who an NPC fights when several players are on it: a threat table per NPC, earned by damage, healing and pulling. Takes effect when the world simulator restarts.',
   gateway: 'How this game finds the multiplayer server, and the credential it proves itself with. The multiplayer server fills it in for the world it starts.',
   worlds: 'How many games the multiplayer server may run at once, and the memory it may commit to them. Read by the multiplayer server only.',
 };

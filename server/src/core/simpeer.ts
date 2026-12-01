@@ -21,6 +21,7 @@ import { log } from '../log';
 import { metrics } from '../metrics';
 import { isPeerTriageLine, peerTriageLevel } from './triage';
 import { RING_MARGIN_PEER_SLACK } from '../peers/regions';
+import { aggroSpec, type AggroSettings } from './aggro';
 
 export interface SimPeerSettings {
   enabled: boolean;
@@ -118,6 +119,8 @@ interface SimPeerDeps {
   // is not known when the supervisor is constructed, so this is resolved at spawn time.
   wsUrl: () => string;
   password: string; // server password, if one is set
+  /** OT3-1077: [aggro], the peer's threat table (OPENMW_MP_AGGRO); absent = the defaults. */
+  aggro?: AggroSettings;
   spawner?: Spawner; // tests
   /** OT3-278: an unexpected exit (core/peerquarantine.ts); OT3-862: with how it died. */
   onCrash?(key: string, exit: { code?: number; signal?: string; error?: string }): void;
@@ -426,6 +429,9 @@ export class SimPeerSupervisor {
       OPENMW_MP_SCRIPT_RANGE_GATE: s.scriptRangeGate === false ? '0' : '1',
       // OT3-478: '0' = an NPC fights the nearest player body, as vanilla; else the threat-lite rule.
       OPENMW_MP_THREAT: s.threatRule === false ? '0' : '1',
+      // OT3-1077: the MMO threat table's tunables ([aggro]), every key, always set: enabled=0 falls
+      // back to the threat-lite rule above.
+      OPENMW_MP_AGGRO: aggroSpec(this.deps.aggro),
       // OT3-656: the distance-tiered actor simulation (actorutil simFarActorTick): an idle actor
       // outside every player's processing range ticks every Nth frame; '0' = every frame, as
       // before. Always set, so the peer never guesses.

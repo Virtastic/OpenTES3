@@ -2820,6 +2820,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-502: [simPeer] wsUrl (a wss:// or private-network URL); empty = loopback, as before.
     wsUrl: () => config.simPeer.wsUrl || `ws://127.0.0.1:${port}/ws`,
     password: config.server.password,
+    aggro: config.aggro, // OT3-1077
     ...(opts.simPeerSpawner ? { spawner: opts.simPeerSpawner } : {}),
     onCrash: (key, exit) => {
       for (const q of peerQuarantine.onCrash(key, exit).quarantine) {

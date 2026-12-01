@@ -1292,6 +1292,39 @@ redirectUri = ""
 issuer = ""
 scope = ""
 
+# OT3-1077: MMO-STYLE AGGRO. Every NPC the sim peer runs keeps a THREAT TABLE of the players
+# fighting it (one per copy: a fork's private copy has its own), and fights whoever has earned the
+# most threat. Damage earns threat (spells and damage over time too); healing or buffing a player
+# the NPC fights earns a share of it, split over every NPC engaged with that player; any hit, even
+# a miss, puts the attacker in the table at once (the pull). A companion's or summon's threat is its
+# player's. The NPC changes target only when a challenger beats the current target's threat by
+# `melee` (challenger in melee range) or `ranged` (at range). A player out of the leash or invisible
+# decays and is dropped after `forget` s; death, being downed, leaving the room or phase and
+# disconnecting drop at once. When everyone is gone the NPC forgives and (resetHeal) heals.
+# Guards, pursuit and crime fights keep the vanilla rules. Passed to the peer as OPENMW_MP_AGGRO,
+# read once at start. enabled = false falls back to [simPeer] threatRule.
+[aggro]
+enabled = true
+# threat per health point: weapons, hand-to-hand and projectiles / spells and effects over time
+damage = 1.0
+magic = 1.0
+# threat per health point healed on a player the NPC fights / per buff cast on them (both split)
+heal = 0.5
+buff = 4.0
+# first engagement / extra when it starts in melee range / every hit attempt (the pull)
+first = 5.0
+near = 5.0
+pull = 1.0
+# a challenger must beat the current target's threat by this factor: in melee range / at range
+melee = 1.1
+ranged = 1.3
+meleeRange = 320
+# world units; fraction lost per second outside it (or invisible); seconds before the drop
+leash = 4096
+decay = 0.25
+forget = 10
+resetHeal = true
+
 # Phase H — the headless simulation peer.
 # A real (rendering-disabled) OpenMW that connects like a client and holds cell authority,
 # so NPCs are simulated on the operator's machine instead of in a player's browser. This is

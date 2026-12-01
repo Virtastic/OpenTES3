@@ -229,6 +229,7 @@ const SECTION_LABEL: Record<string, string> = {
   dev: 'Development aids',
   notifications: 'Email and alerts',
   simPeer: 'World simulation',
+  aggro: 'NPC aggro',
   gateway: 'Multiplayer server link',
   worlds: 'Multiplayer server capacity',
   engine: 'Engine version',

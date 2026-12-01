@@ -19,7 +19,8 @@ export function triageDiagnostics(): boolean {
 }
 
 /** Peer output lines that are triage-only (see above). */
-const PEER_TRIAGE = /\[mp\] (avatar hit roll:|avatar doc stats:|OnDeath watch )/;
+// OT3-1077: "aggro hit:" is one line per blow on a threat-tracked NPC (mechanics/threat.cpp).
+const PEER_TRIAGE = /\[mp\] (avatar hit roll:|avatar doc stats:|OnDeath watch |aggro hit:)/;
 
 export function isPeerTriageLine(text: string): boolean {
   return PEER_TRIAGE.test(text);

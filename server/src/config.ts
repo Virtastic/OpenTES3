@@ -19,6 +19,7 @@ import { parseRemotePeers, type RemotePeerDef } from './peers/remotepeer';
 import { parseLayerSettings, type LayerSettings } from './gateway/layers';
 import { RESPAWN_DELAY_DEFAULT_SEC, RESPAWN_DELAY_MAX_SEC } from './core/deathwait';
 import { envValue } from './envnames';
+import { AGGRO_BOUNDS, AGGRO_DEFAULTS, type AggroSettings } from './core/aggro';
 
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
@@ -479,6 +480,8 @@ export interface Config {
     /** Browser families that default to WebGPU when webgpu = "default" (RENDERER_FAMILIES). */
     webgpuFor: string[];
   };
+  /** OT3-1077: the sim peer's MMO-style threat table (core/aggro.ts), passed as OPENMW_MP_AGGRO. */
+  aggro: AggroSettings;
   // M7 world state.
   time: { scale: number };
 
@@ -972,6 +975,19 @@ function optNum(t: Tree, sec: string, key: string, dflt: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : dflt;
 }
 
+/** OT3-1077: [aggro]. A number outside the engine's clamp is refused at boot. */
+function aggroConfig(t: Tree): AggroSettings {
+  const out: AggroSettings = { ...AGGRO_DEFAULTS };
+  out.enabled = optBool(t, 'aggro', 'enabled', AGGRO_DEFAULTS.enabled);
+  out.resetHeal = optBool(t, 'aggro', 'resetHeal', AGGRO_DEFAULTS.resetHeal);
+  for (const [k, [lo, hi]] of Object.entries(AGGRO_BOUNDS) as [keyof typeof AGGRO_BOUNDS, readonly [number, number]][]) {
+    const v = optNum(t, 'aggro', k, AGGRO_DEFAULTS[k]);
+    out[k] = v >= lo && v <= hi ? v : fail(`[aggro] ${k}`, `a number from ${lo} to ${hi}`);
+  }
+  if (out.ranged < out.melee) fail('[aggro] ranged', `>= [aggro] melee (${out.melee}): a ranged challenger needs the larger lead`);
+  return out;
+}
+
 /**
  * EVERY SETTING WITH A FIXED SET OF VALUES, in one place.
  *
@@ -1341,6 +1357,7 @@ function validate(t: Tree): Config {
       meshCleanup: optBool(t, 'engine', 'meshCleanup', true),
       refuseTestBuilds: optBool(t, 'engine', 'refuseTestBuilds', true),
     },
+    aggro: aggroConfig(t),
     time: { scale: reqNum(t, 'time', 'scale') },
 
     cellReset: {
