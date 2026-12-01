@@ -23,3 +23,21 @@ Status values:
 | 007 | The last scroll's bolt does no damage: its hit is dropped as 'spell not known to the caster' once the used-up scroll is declared | gameplay (magic), anti-cheat | medium | fixed (unbaked, peer) | [007](007-last-scroll-hit-dropped.md) |
 | 008 | The journal's Topics tab keeps only the newest 2,000 responses across a relog (bounded by the one-frame JournalSync) | persistence, UI | low | open | [008](008-topic-log-cap.md) |
 | 009 | A new account cannot sell to merchants or drop anything for its first 24 h (probation treats a merchant's stock as a shared container) | anti-cheat on honest players, trade | high (open server) | decision | [009](009-probation-blocks-selling.md) |
+| 010 | Named NPCs' corpses drop nothing (noDrop strip): Almalexia's Hopesfire, Vivec's Muatra are unobtainable even after a per-character story kill | gameplay (loot) | medium | decision | [010](010-unique-corpses-stripped.md) |
+
+## Tickets filed by the coordinator from the live logs of 2026-12-01 (~/opentes3-work/logs/live-chargen-20261201/)
+
+These are tracked on their own Plane tickets; the detail lives there.
+
+| Ticket | Finding | Category | Priority | Status |
+|---|---|---|---|---|
+| OT3-1082 | Client creature drift, p90 95 u (s171 on a3dfd333) | combat, network | high | open |
+| OT3-1083 | Swings meant for another target catch a guard and count as assault (check vanilla parity) | crime, combat | high | open |
+| OT3-1084 | The respawn teleport is refused and retried on every death | death and respawn, anti-cheat | medium | open |
+| OT3-1085 | The harness seams skill to 100, so a real character's hit chance is never tested | testing, combat | high | open |
+| OT3-1086 | Combat outcomes are invisible in production logs: add counters | ops, combat | medium | open |
+| OT3-1087 | Clients echo ObjectEnabled for peer spawns (object.not_owner noise) | world state | low | open |
+| OT3-1088 | "Failed to replace escape character ... no implicit reference" x6 at login | dialogue, logs | low | open |
+| OT3-1089 | Arrival stalls of 2-5 s in Seyda Neen | performance, chargen | high | open |
+| OT3-1090 | chargen_over Speed false positive in anti-cheat | anti-cheat on honest players | medium | open |
+| OT3-1091 | fallingScript and lookoutScript parse warnings; a missing bone in first-person animation | scripts, animation | low | open |
