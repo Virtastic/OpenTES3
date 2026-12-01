@@ -2749,6 +2749,19 @@ function activeEffects(add: ActiveOp[]): Eff[] | undefined {
   }
   return out;
 }
+// OT3-1063 (sp-with-friends 006): the magic effects (ESM index) that can only hurt the body they
+// land on: the Harmful flag of components/esm3/loadmgef.cpp's hardcoded table, without Absorb
+// (85-89: a transfer, caster and target are one avatar), Soultrap (58) and Turn Undead (101).
+// Burden 7; Fire/Shock/Frost 14-16; Drain 17-21; Damage 22-26; Poison 27; Weakness 28-36;
+// Disintegrate Weapon/Armor 37-38; Paralyze 45, Silence 46, Blind 47, Sound 48.
+export const SELF_HARM_EFFECTS: ReadonlySet<number> = new Set([7, ...Array.from({ length: 32 }, (_, i) => 14 + i).filter((e) => e <= 38), 45, 46, 47, 48]);
+/** True when every effect this add names is one that only hurts its own body (the record's
+ *  effects at the op's indexes, from the content tables); false when any is unknown or helps. */
+export function selfHarmOnly(op: { id: string; effects?: number[] }): boolean {
+  const fx = cureCheck.effectsOf?.(op.id);
+  if (!fx || fx.length === 0 || !op.effects || op.effects.length === 0) return false;
+  return op.effects.every((i) => { const e = fx[i]; return e !== undefined && SELF_HARM_EFFECTS.has(e[0]); });
+}
 function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = (v: LValue | undefined, withEffects: boolean): ActiveOp[] | undefined => {
     const t = tbl(v);
@@ -2818,18 +2831,29 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // them (blessings.ts: the content ref's own spells, one add per activation), or the same instance
   // this session already relayed (a resync after an avatar rebuild re-adds every running effect).
   const blessed = new Map<string, number>();
-  const unknown = add.find((op) => {
+  const unknownOf = (op: ActiveOp): boolean => {
     if (known(op.id) || player.actives?.get(op.key)?.id === op.id) return false;
+    // OT3-1063 (sp-with-friends 006): ...or an add that can only hurt its own body: a TRAP the
+    // player sprang (468 trapped doors and chests cast trap_fire00, trap_poison00, five fingers of
+    // pain... at whoever opens them), a harmful curse a script casts. No source the player holds
+    // explains it, so it was refused and the avatar -- the body that fights -- never took it: the
+    // damage landed on the client alone and the peer's next report erased it. Traps did nothing.
+    if (selfHarmOnly(op)) return false;
     const lc = op.id.toLowerCase();
     const k = (blessed.get(lc) ?? 0) + 1;
     if (blessings.available(player, lc) < k) return true;
     blessed.set(lc, k);
     return false;
-  });
-  if (unknown) {
-    noteGain(ctx, player, 'active_spell_unknown', { id: unknown.id });
-    return true; // consumed, not forwarded
+  };
+  // OT3-1063 (006): ONE UNKNOWN ADD COSTS ONLY ITSELF. The whole diff used to be consumed: a potion
+  // drunk in the same half second as a refused add never reached the avatar either.
+  for (let k = 0; k < add.length; k++) {
+    const op = add[k]!;
+    if (!unknownOf(op)) continue;
+    noteGain(ctx, player, 'active_spell_unknown', { id: op.id });
+    add.splice(k--, 1);
   }
+  if (add.length === 0 && remove.length === 0) return true; // consumed, nothing to forward
   if (blessed.size > 0) {
     blessings.take(player, blessed);
     log('info', 'state.blessing', { from: player.name, spells: [...blessed.keys()].slice(0, 8) });
