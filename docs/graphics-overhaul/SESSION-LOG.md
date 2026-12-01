@@ -283,3 +283,48 @@ Queue for the next agent:
    cobwebs and decals; and night skies (the moons' light colour, star brightness under HDR).
 5. Check the Bitter Coast / Ascadian Isles region border on the map for where A2's water blend happens (cells that
    share a coastline with two regions).
+
+---
+
+## 2026-12-01: research pass 8 (fifth standing agent, branch ot3-fan-gfx1065e)
+
+Queue item 0 done: the 📎 `effects-spells-in-depth.md` comment (0d56c11b) was updated from the file (it now carries
+pass 7's S5 code read), and this log's 📎 comment (ef206483) is updated with this pass. One new note, two updated;
+each 📎 comment updated in place, the new note's posted.
+
+- **Skin, hair, eyes and heads** (`skin-hair-eyes-heads.md`, new, OT3-1150): all 160 heads and 157 hair meshes read.
+  Heads are one rigid shape (p50 280 vertices, 505 triangles), smooth-welded but faceted (17 degrees between
+  neighbouring faces), and every one carries blink and jaw morph targets. There is no eye geometry, but the eyelid
+  target's 8-10 vertices locate each eye's texture area on 148 of 160 heads (11 have the targets swapped, 1 has no
+  blink). Skin tones measured per race: Dunmer grey (saturation 0.05), Orc olive, Altmer gold, Redguard dark, so the
+  ticket's fixed warm wrap tint would turn Dunmer pink: the scatter tint is the albedo's own chroma squared instead,
+  per class (skin, Khajiit fur, Argonian scales). Hair: 281 of 306 shapes are opaque shells, 24 blended without alpha
+  test (Argonian frills, Khajiit manes, three Dunmer styles); strands follow no UV axis on 82 of 110 hair textures, so
+  the Kajiya-Kay tangent is computed from the crown (a flow map later). K1-K5 with how-tos; the specular colour on 10
+  heads is zeroed by the loader for every Morrowind NIF.
+- **Generator cost measured** (`normals-generated-quality.md`, OT3-1157): a scratch C++ prototype of G1-G4 plus BC5
+  over all 4121 retail textures: 4.3 ms native per 256 px texture after padding the borders (19 ms in the first cut),
+  so 7-9 ms in wasm, not the 1-3 ms estimated; a town cell 1.5-2.5 s at full size. The plan changes: half-size maps
+  by default (6.0 s native for the whole set), generation in idle time only and never on loading frames (no `_n`
+  until the map is cached), SIMD128 next.
+- **Release 2 frames** (`effects-spells-in-depth.md` S7): the proof run of fb7ea79e (engine `morrowind:h4a8bd581`)
+  ran s1300, s1310, s651, s1311, s1312, s1066, s871, s102, s171, s300, s724, s198 and s1020; the only graphics one is
+  s1020, which PASSED on WebGL2 (the distortion bin shifts the view by the expected 0.14 of the screen), so heat haze
+  needs only content and a scrolling noise texture. No s1068, s1283, s1284 or s1280 frames exist yet (not in this
+  run, no harness-out dirs for them in any worktree).
+
+Queue for the next agent:
+
+1. Fold release 2's graphics frames in when a run makes them (s1068 AA, s1283, s1284 lamp and shadow walk, s1280
+   draw-up; look under `~/opentes3-work/logs/` and the pinned sweep worktree's `wasm-build/harness-out/`): AA edges
+   on hair (`skin-hair-eyes-heads.md` K2 waits on it), mips at range, the light cut, the cascades, and the s992 band
+   (`shadows-rock-band-mesh-read.md`).
+2. Interiors' realism beyond lights: dust and haze in window light (Mournhold, Vivec cantons: which interiors have
+   window meshes and a sun-facing direction; a cheap volumetric cone per window mesh vs screen-space shafts),
+   cobwebs and decals.
+3. Night skies: the moons' light colour and phase (`shadows-night-light-and-band.md` archive, OT3-1142), star
+   brightness and the night sky texture under HDR (OT3-1110), and what s992's night frames show.
+4. The skin note's K4 (PN heads) on real data: a host prototype that refines a few retail heads and reports the
+   maximum displacement per head and whether any ear or nose swells past the 0.15 clamp; renders not needed.
+5. The Bitter Coast / Ascadian Isles region border for the water note's A2 colour blend (cells that share a
+   coastline with two regions).

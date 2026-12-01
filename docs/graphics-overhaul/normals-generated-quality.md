@@ -98,11 +98,32 @@ an operator mod still wins, and the generator runs only when a texture is actual
 
 ## Costs and risks
 
-- **Load time.** Estimated (to be measured by the host test below): 1-3 ms of wasm per 256 px texture for decode,
-  filters and BC5 encode with mips. A town cell loads a few hundred textures, so a cold first visit adds up to about
-  0.3-1 s spread over the cell's loading, and nothing once cached. The engine's work queue runs inline on the web, so
-  this lands on the loading frames, where the hitches already are (OT3-1124): generate only on the mid and high tiers,
-  and pre-warm the cache in idle time after the first boot (walk the most-used textures first).
+- **Load time: measured (fifth standing agent, 2026-12-01), and 2-4x the old estimate.** A host prototype of
+  G1-G4 plus BC5 (scratch C++, `g++ -O2`, single thread, SSE2 baseline; DXT decode, wrap test, 0.7 px pre-blur, a
+  three-pass box high-pass of radius w/24, alpha dilation, Sobel with per-axis wrap, median-tilt auto-gain, per-mip
+  heights with the 0.8 fade, a min/max BC5 encoder) ran over **all 4121 retail DDS textures** of 32 px and up outside
+  the G3 exclusions (`tx_b_*`, menus), read straight from the three BSAs:
+
+  | variant | all 4121 | 128 px | 256 px | 512 px | output |
+  |---|---|---|---|---|---|
+  | first cut (modulo in every tap) | 54.4 s | 4.5 ms | 19.0 ms | 60 ms | 190 MB |
+  | padded borders (same output, checked) | **14.2 s** | 1.1 ms | **4.3 ms** | 19.8 ms | 190 MB BC5 |
+  | padded, RG8 instead of BC5 | 10.7 s | 0.8 ms | 3.1 ms | 16.2 ms | 381 MB |
+  | padded, 256 px and up generated at half size | **6.0 s** | 1.3 ms (incl. halved 256s) | 3.4 ms (halved 512s) | 14.6 ms (the 1024s) | 78 MB BC5 |
+
+  By stage (means over all 4121 textures, padded, full size; 3.4 ms in all): decode 0.2, wrap test 0.1, G2 clean 1.1, G3 gain 0.5,
+  normals 0.7, BC5 0.9 ms. The pre-blur and high-pass are the biggest single cost; BC5 is a
+  fifth. **In wasm** (MEMORY64, no SIMD) expect 1.5-2x native, so about **7-9 ms per 256 px texture** at full size,
+  2-3 ms at half size. A town cell's few hundred textures (mostly 128 and 256 px) is then about **1.5-2.5 s** of
+  generation on a cold first visit at full size, about 0.5-0.8 s at half size; the whole retail set about 20-28 s at
+  full size, 9-12 s at half. That is too much for the loading frames (the work queue runs inline on the web,
+  OT3-1124), so the plan changes: (1) **half size by default** (a 256 px diffuse gets a 128 px normal map: the relief
+  is broad after G2 anyway, and the high tier can ask for full size); (2) **never on the loading frames**: until a
+  map exists the archive reports no `_n` for that texture (the object renders as today), and the generator runs in
+  idle time, one texture per frame at most and only on frames with headroom (frame time under the tier's
+  target), nearest cells first; a full-size 256 px map (7-9 ms) is split into its stages across frames; a cell's maps appear on the
+  next load of it, and from the cache on every visit after; (3) wasm SIMD128 for the blur and Sobel loops (all four
+  are separable float loops) is the next 2x, measured before it is relied on.
 - **Tangents.** Every normal-mapped geometry gets 16 bytes per vertex more and a tangent pass at load; skinned meshes
   skin the tangents on the CPU too. Skin and body textures are excluded by G3, which keeps the CPU skinning cost
   unchanged (`actors-npc-draws-skinning.md`).
@@ -127,16 +148,18 @@ generator: image in, mip chain out), `components/vfs/registerarchives.cpp` (regi
    Toksvig, G5 gloss. A host runner like `wasm-build/nif-hosttest` with gtests: a flat image gives (0.5, 0.5); a ramp
    gives one constant tilt; a texture that tiles only in U gives no ridge on its top and bottom rows; an alpha cutout
    gives no rim; the median tilt of `tx_wall_brick_imp_01` (from `play/mwdata`, skip when absent) lands within 1 deg of
-   the class target; timing printed for a 256 px DXT1 (this replaces the estimate above).
+   the class target; timing printed for a 256 px DXT1, which must stay within the measured 4.3 ms native (padded borders: no modulo in
+   an inner loop).
 2. **Archive.** `GeneratedArchive::listResources` adds `textures/<x>_n.dds` (and `_spec.dds` at level 2) for each
    `textures/<x>.dds` in the map whose class allows it, with `try_emplace`; `open()` generates or reads the cache.
    Registered last in `registerArchives` when the setting is above 0. gtest: a real `_n` in a data dir wins; a skin
    texture gets no entry.
 3. **Cache.** An IDBFS mount (`/gencache`) synced like `/userdata`, file name = hash of (path, size, generator
-   version); a version bump abandons the old entries. Idle pre-warm: after the first boot, a low-priority loop
-   generates the textures of the current and neighbouring cells, one per frame at most.
-4. **Settings per tier.** Low 0 (off, today); mid 1 (normals, BC5 where RGTC, else RG8 at half resolution, no gloss);
-   high 2 (normals + gloss). `?gennormals=0|1|2` for the A/B. Integrated GPUs stay on low (`perf-low-tier-laptops.md`).
+   version); a version bump abandons the old entries. Generation happens only in idle time: a low-priority loop generates
+   the textures of the current and neighbouring cells, one per frame at most, only on frames with headroom (a full-size map split by stage across frames); until a texture's map is
+   cached, `listResources`/`contains` do not report its `_n` (the archive re-lists on the next cell load).
+4. **Settings per tier.** Low 0 (off, today); mid 1 (normals at half size, BC5 where RGTC, else RG8, no gloss);
+   high 2 (normals at full size + gloss). `?gennormals=0|1|2` for the A/B. Integrated GPUs stay on low (`perf-low-tier-laptops.md`).
 5. **WebGPU.** Add the normal-mapped object and terrain permutations (or capture them with `?shaderlog=1` and
    `node wasm-build/webgpu/permutations.mjs --add-capture <it>`), regenerate the WGSL, run
    `server/test/webgpu-wgsl.test.ts`.
@@ -148,7 +171,8 @@ generator: image in, mip chain out), `components/vfs/registerarchives.cpp` (regi
 
 **Cost per tier:** low: nothing. Mid: GPU memory +0.5 to +2 bytes per resident texel of the textured set, one extra
 texture fetch and the TBN per lit pixel (about 0.1-0.3 ms at 1080p), 16 bytes per vertex on normal-mapped meshes,
-first-visit generation about 0.3-1 s per new town cell (estimate, then cached). High: + the gloss map (another 1 byte
+generation in idle time only (measured: about 0.5-0.8 s of wasm per new town cell at half size, spread one
+texture per frame; nothing once cached). High: + the gloss map (another 1 byte
 per texel as BC4/BC5 or 4 as RGBA8; the materials note's class uniforms already cover most of it, so gloss can wait).
 Download: 0. **Needs:** engine rebake (C++ and the WGSL corpus); no peer rebuild (the peer renders nothing and
 excludes the archive: register it only when the renderer is on).

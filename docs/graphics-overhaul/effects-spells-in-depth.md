@@ -129,6 +129,17 @@ A distortion extra data on the fire hit and area meshes (strength 0.05 to 0.1), 
 fire spells shimmer the air behind them. **Cost:** the distortion pass only on frames where such a shape is drawn (high
 tier only).
 
+**Proven on release 2 (fifth standing agent, 2026-12-01):** s1020 PASSED on the WebGL2 pass of the release-2 proof run
+(engine `morrowind:h4a8bd581`, OpenTES3 fb7ea79e, `~/opentes3-work/logs/proof-fb7ea79e-lane2.log`): a white billboard
+with `shader: distortion: strength 1` shifted the view behind it by the expected (0.14 W, 0.14 H), signal 0.2052
+against 0.2062 expected, nothing changed outside the square (frames `with.png`, `heading-*.png` and `verdict.json` in
+`wasm-build/harness-out/s1020/webgl2/` of the pinned sweep worktree). So the bin, its target and
+`internal_distortion.omwfx` work on the default renderer; S7 only needs the content. What s1020 does not cover: its
+offset texture is a flat white, so the shift is constant. Heat haze needs a moving offset: a small tiling noise
+texture (RG around 0.5, 64 px, made by us: no licence question) scrolled by a `NifOsg::UVController`
+(`components/nifosg/controller.hpp:269`, what the loader builds for a NIF's `NiUVController`) on the haze shape, and
+a strength of 0.05-0.1, not 1. Add the WebGPU pass of s1020 (`HARNESS_RENDERER=both`) to S7's test before it ships.
+
 ### S8 (P3): sharper effect textures
 
 The VFX textures are 32-128 px and are drawn large, close to the camera. They are the best first candidates for the
