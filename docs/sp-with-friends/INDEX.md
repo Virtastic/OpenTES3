@@ -8,7 +8,7 @@ Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 Hashes up to 5f3ccd565 are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01; later ones up to
 cf0b4af8a on ot3-fan-sp1063d (built on it; cherry-picked into OpenTES3 by d302fd67a); from ffa9d5179 on, on
 ot3-fan-sp1063e (built on OpenTES3 d302fd67a); from 28dd573f7 on, on ot3-fan-sp1063f (built on it); from ece2369a6 on, on
-ot3-fan-sp1063g (built on it); from b07924353 on, on ot3-fan-sp1063h (built on OpenTES3 542e57063); from a9a287e53 on, on ot3-fan-sp1063i (built on OpenTES3 0b1ef2a77); from e0a2ba654 on, on ot3-fan-sp1063j (built on it); from 5bf6bb279 on, on ot3-fan-sp1063k (built on it).
+ot3-fan-sp1063g (built on it); from b07924353 on, on ot3-fan-sp1063h (built on OpenTES3 542e57063); from a9a287e53 on, on ot3-fan-sp1063i (built on OpenTES3 0b1ef2a77); from e0a2ba654 on, on ot3-fan-sp1063j (built on it); from 5bf6bb279 on, on ot3-fan-sp1063k (built on it); from b35ea7186 on, on ot3-fan-sp1063l (built on it).
 
 **2026-12-01: converted to tickets** (the maintainer's "convert now"). Every finding up to 010 is
 its own Plane ticket, a child of OT3-1063, with the finding file's full content in its
@@ -72,3 +72,6 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | 029 | A client's engine errors were logged at info: the broken anti-aliasing (026) reached no warn/error scan | observability, live log | medium (operations) | fixed, unbaked (cb7dfc804: peer) | [029](029-engine-errors-logged-at-info.md) |
 | 030 | A sale refused whole leaves a coin and a -1 purse op, refused and noted as a merchant_gold_refused anomaly against the honest player | economy, anti-cheat false positive, new accounts | low-medium | fixed, unbaked (6d9126dd7: engine); s1336 plays it | [030](030-refused-sale-leaves-a-coin.md) |
 | 031 | Every recurring line of the release 3c live log, classified: findings, fixes (4d9bba675: the peer's per-second equip-push line) and documented harmless lines | live log read | n/a | done (pass 11) | [031](031-live-log-read-release-3c.md) |
+| 032 | A dropped session left no reason: the server logged only its own closes (7 of 10 live leaves unexplained), and the client lost the close code behind the error callback | observability, sessions, live log | medium (operations) | fixed, unbaked (b35ea7186: peer + engine) | [032](032-every-close-says-how.md) |
+| 033 | A spellmaking or enchanting purchase with a friend was never played: no bot verb filled and bought those windows | harness gap, services, economy | low (coverage) | closed, unbaked (3b69f462c: engine TEST_HOOKS; 3f75bc4df: s1335's purchase legs, unrun) | [033](033-spellmaking-enchanting-purchase-unplayed.md) |
+| 034 | The release 4 live log, read: one new recurring client line (the ?nomw demo's missing intro video), made a known quirk | live log read | n/a | done (pass 12; ee0c87f4e: peer) | [034](034-live-log-read-release-4.md) |

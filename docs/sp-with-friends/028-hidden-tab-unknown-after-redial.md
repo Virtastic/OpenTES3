@@ -38,3 +38,6 @@ join; shown while connecting: nothing) and the wiring checks, which fail on the 
 The closes themselves are unexplained: the server logs `player.leave_world` with no `conn.disconnect` reason for 7 of
 10 leaves (the client's "Reconnecting" with no "nothing received" or "no answer" line, so the socket closed under
 both). A reason on the server's close would tell a browser's background-tab drop from an edge timeout.
+
+Since pass 12: finding 032 (b35ea7186) logs every close with its code, reason and closer (`conn.close`), and the
+client prints its own side; the next live read after it ships can tell these closes apart.
