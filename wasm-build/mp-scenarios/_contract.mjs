@@ -9,6 +9,9 @@
 // A scenario hands run() a spec:
 //   { tag, cell, mark: [a, b], faction,
 //     join:  { npc, steps, viaRaise? }   -- steps after talkTo: { topic } | { choice: n }
+//            | { npc, seam: rank, why }  -- (OT3-1030) a mid-line contract whose joiner stands
+//                                           elsewhere: the faction: hook at `rank` (1-based),
+//                                           logged; `npc` is who the run waits to see
 //     take:  { npc, steps, quest, stage, gets?: [[item, n]] }   (null: the join took it)
 //     work:  async (ctx, c, h) => ...    -- what the player does between taking and handing in
 //     hand:  { npc, steps, stage, takes?: [[item, n]], gets?: [[item, n]] }
@@ -156,6 +159,15 @@ export async function handOver(ctx, c, item, n, where) {
   await give(ctx, c, item, n);
 }
 
+/** A faction rank by the faction: hook (1-based, as the factions mirror reports it), logged as a
+ *  seam; waits until the engine reports it. OT3-1030. */
+export async function seamRank(ctx, c, faction, rank, why) {
+  seam(ctx, c, `${faction} rank ${rank} by the faction: hook (${why})`);
+  await c.cmd(`faction:${faction}:${rank}`);
+  for (const until = Date.now() + STEP; Date.now() < until && (await standingOf(c, faction))?.rank !== rank;) await ctx.sleep(500);
+  assert.equal((await standingOf(c, faction))?.rank, rank, `${c.name} is not ${faction} rank ${rank} after the faction: hook`);
+}
+
 /** Join `spec.faction` by the real dialogue; the faction: hook (rank 1) only when the answer
  *  was the refusal. Returns true when the real dialogue did it. */
 export async function joinFaction(ctx, c, spec, side) {
@@ -224,8 +236,13 @@ export async function run(ctx, spec) {
   }
 
   // --- 1. both join, talking to the joiner at once.
-  const real = await Promise.all([joinFaction(ctx, a, spec, 0), joinFaction(ctx, b, spec, Math.PI)]);
-  ctx.log(`ok: both joined ${spec.faction} (${real.map((x) => (x ? 'real dialogue' : 'faction: hook')).join(', ')})`);
+  if (spec.join.seam !== undefined) {
+    for (const c of [a, b]) await seamRank(ctx, c, spec.faction, spec.join.seam, spec.join.why ?? 'the line before this contract is not played');
+    ctx.log(`ok: both put in ${spec.faction} at rank ${spec.join.seam} by the faction: hook`);
+  } else {
+    const real = await Promise.all([joinFaction(ctx, a, spec, 0), joinFaction(ctx, b, spec, Math.PI)]);
+    ctx.log(`ok: both joined ${spec.faction} (${real.map((x) => (x ? 'real dialogue' : 'faction: hook')).join(', ')})`);
+  }
   if (spec.dress) for (const c of [a, b]) await spec.dress(ctx, c);
   if (spec.beforeTake) for (const c of [a, b]) await spec.beforeTake(ctx, c);
   if (spec.promote) for (const c of [a, b]) await spec.promote(ctx, c);
