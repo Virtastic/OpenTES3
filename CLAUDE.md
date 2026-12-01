@@ -154,6 +154,16 @@ effects, performance) and keeps `docs/graphics-overhaul/` current (one file per 
 never code (AGENTS.md "Standing research"). If no agent is working Plane OT3-1065, start one. When
 it finishes, merge its notes and start the next.
 
+## Standing agents: respawn FIRST, before anything else
+
+When a standing agent (OT3-1063 or OT3-1065) reports finished, the **very first tool calls of
+the coordinator's next response** create its successor's worktree and spawn the successor, before
+reading its result in detail, before merging, and before any bake, sweep, deploy or triage. No
+other work comes first, however urgent. At every check-in, also confirm that exactly one agent
+is running per standing ticket. (2026-12-01: a graphics agent finished while the coordinator
+was triaging a proof run, and the ticket sat unstaffed for about 20 minutes. The maintainer
+noticed.)
+
 ## Process
 
 All v2 work commits to `OpenTES3` (one commit per ticket, `CL (OT3-nnn): …`), and each commit is
