@@ -798,6 +798,26 @@ export class WorldState {
     const p = this.cells.getCached(cellKey)?.placed[refKey];
     return p?.actor === true ? p.recordId.toLowerCase() : undefined;
   }
+  /** OT3-1063 (finding 014): THE HOLDER SAID THIS ACTOR LEFT `from` FOR `to` (ActorCellChange).
+   *  The stream is sampled one batch in twenty and an entry lives ACTOR_REF_TTL_MS (cleared early
+   *  only when its cell empties), so a follower who went through a door with its player stayed
+   *  "streamed" in the cell it left for up to ten minutes while a friend stood there, and was
+   *  streamed nowhere else until the new cell's next sample (up to a second, longer while the
+   *  peer loads the cell). In that gap every reach check (refClaim, a hit's actorElsewhere) on
+   *  the follower in the cell it now stands in read "streamed in another cell": a talk, a
+   *  companion share or a blow there refused and noted for moderation. The holder's word moves
+   *  the entry at once. */
+  private actorRefMoved(from: string, to: string, refKey: string): void {
+    if (from === to) return;
+    const left = this.actorRefs.get(from);
+    if (left) { left.delete(refKey); if (left.size === 0) this.actorRefs.delete(from); }
+    // Only into a cell someone stands in (a follower follows a player; onCellVacated clears it):
+    // a key for nobody's cell would never be cleared. Not recorded = streamed nowhere = never refused.
+    if (!this.roster.interest.occupied(to)) return;
+    const there = this.actorRefs.get(to) ?? new Map<string, number>();
+    there.set(refKey, Date.now());
+    this.actorRefs.set(to, there);
+  }
   actorStreamedElsewhere(cellKey: string, refKey: string): boolean {
     if (this.isActorRef(cellKey, refKey)) return false;
     const now = Date.now();
@@ -3372,6 +3392,7 @@ export class WorldState {
         const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
         await this.rehomeNet(cellKey, toCellKey, ref.key, x !== undefined && y !== undefined && z !== undefined ? { x, y, z } : undefined);
       }
+      this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
         await this.storeFollow(f.cellKey, ref.key);
