@@ -61,6 +61,12 @@ export const SPOTS = {
   // normals the repair recomputes (flora_ashtree_05/06/07: 39-67 a copy; 12 refs within 1500 u
   // of 123835,134 in cell 15,0, the Molag Amur edge); this stands 1200 u south, looking north.
   ashtrees: { x: 123835, y: -1066, z: 3000 },
+  // OT3-1185: in front of Caius Cosades' door (the Morrowind.esm ref hlaalu_loaddoor_ 02 at
+  // -15259,-12649, rotation 0: the house wall runs east-west through it), 41 units south of it,
+  // about where the player's 29-unit collision box stops a walk into the wall; and 200 units
+  // further back (the control: nothing in reach).
+  wallfp: { x: -15259, y: -12690, z: 541 },
+  wallback: { x: -15259, y: -12890, z: 541 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -135,6 +141,14 @@ export const VIEWS = {
     what: `from the hill into the morning sun (hour ${SUN_HOUR}): the sun flash and the full-screen glare` },
   // OT3-1108: down Balmora's street, the NPCs of a town frame (drawup.mjs balmora-street's pose).
   'balmora-street': { spot: 'balmora', yaw: -116.57, pitch: 2.56, what: "Balmora down the street from Caius Cosades' door: a town frame's NPCs (OT3-1108)" },
+  // OT3-1185: first person facing the wall (north, at Caius Cosades' door) with something in the
+  // hands (`hold`: s990 equips the item in the right hand, equip:<id>:16, and takes the stance
+  // before posing; a view without `hold` is posed with nothing drawn). The claymore reaches 87
+  // units from the grip, the longsword 60: both past the wall 41 units ahead.
+  'fp-wall-claymore': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { item: 'iron claymore', stance: 'weapon' }, what: 'first person at a house wall, an iron claymore drawn: the blade reaches past the wall (OT3-1185)' },
+  'fp-wall-longsword': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { item: 'iron longsword', stance: 'weapon' }, what: 'first person at a house wall, an iron longsword drawn (OT3-1185)' },
+  'fp-wall-hands': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { stance: 'spell' }, what: 'first person at a house wall, bare hands raised to cast (OT3-1185)' },
+  'fp-back-claymore': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron claymore', stance: 'weapon' }, what: 'the claymore pose 200 units back from the wall: the control, alike before and after (OT3-1185)' },
 };
 const VIEW_ORDER = Object.keys(VIEWS);
 
@@ -317,6 +331,20 @@ export const TICKETS = [
       { name: 'high-meshfoliage1', tier: 'high', params: { meshfoliage: 1, glcount: 1 }, against: 'high-meshalpha1' },
     ],
   },
+  {
+    // OT3-1185 (FP1): the first-person arms and weapon in the front 1% of the depth range
+    // (objects.vert viewmodelDepth), so the wall the player stands against no longer cuts the
+    // blade. Before = ?vmdepth=0 (the world's depth, the old look), after = ?vmdepth=1 (the default
+    // written explicitly: a boot of its own, so the shared high baseline keeps its views). Pass for
+    // the person: the blade whole at the wall, the control 200 units back alike (ssim >= 0.98), no
+    // z-fighting within the arms.
+    id: 'OT3-1185', what: 'first-person arms and weapon drawn in front of the world (before ?vmdepth=0 / after ?vmdepth=1)',
+    weather: 'clear', views: ['fp-wall-claymore', 'fp-wall-longsword', 'fp-wall-hands', 'fp-back-claymore'],
+    variants: [
+      { name: 'high-vmdepth0', tier: 'high', params: { vmdepth: 0 } },
+      { name: 'high-vmdepth1', tier: 'high', params: { vmdepth: 1 } },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
@@ -355,6 +383,8 @@ export const SETTING_OF = {
   meshrepair: ['Models', 'mesh repair', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1131: foliage normals on flora leaf clumps (off by default; ?meshfoliage=1 is the after).
   meshfoliage: ['Models', 'mesh foliage normals', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1185: ?vmdepth=0 draws the first-person arms in the world's depth (the old look), 1 writes the default.
+  vmdepth: ['Camera', 'web viewmodel depth', (v) => (Number(v) === 1 ? 'true' : 'false')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:
@@ -629,6 +659,30 @@ export function poseOf(view) {
   if (!at) throw new Error(`view on an unknown spot ${v.spot}`);
   return { spot: v.spot, x: at.x, y: at.y, z: at.z, yaw: v.yaw, pitch: v.pitch };
 }
+
+/** The stance mirror's word (player.lua mp.set('stance')) for a stance: command's. */
+export const STANCE_MIRROR = { none: 'nothing', weapon: 'weapon', spell: 'spell' };
+
+/**
+ * OT3-1185: what a view wants in the hands (VIEWS `hold`; none = nothing drawn) as harness
+ * commands from what is held now. `held`/the result's `next`: { item (the right hand's record id
+ * s990 equipped, or null), stance ('none' | 'weapon' | 'spell') }. A new item is equipped with
+ * nothing drawn (equip:<id>:16 grants it first), then the stance is taken. Every boot that poses
+ * at a view runs the same commands before it, so the hands are the same on each.
+ */
+export function holdCommands(held, hold) {
+  const want = { item: hold?.item ?? held.item ?? null, stance: hold?.stance ?? 'none' };
+  if (!(want.stance in STANCE_MIRROR)) throw new Error(`unknown stance ${want.stance}`);
+  const cmds = [];
+  const newItem = Boolean(hold?.item) && hold.item !== held.item;
+  if (newItem) {
+    if (held.stance !== 'none') cmds.push('stance:none');
+    cmds.push(`equip:${hold.item}:16`);
+  }
+  if (want.stance !== (newItem ? 'none' : held.stance)) cmds.push(`stance:${want.stance}`);
+  return { cmds, next: want };
+}
+
 
 /** The snapto: command that puts the body at a pose's spot. */
 export const snapCommand = (pose) => `snapto:${Math.round(pose.x)},${Math.round(pose.y)},${Math.round(pose.z)}`;

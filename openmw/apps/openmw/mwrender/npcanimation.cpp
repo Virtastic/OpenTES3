@@ -4,6 +4,7 @@
 
 #include <osg/Depth>
 #include <osg/MatrixTransform>
+#include <osg/Uniform>
 #include <osg/UserDataContainer>
 
 #include <osgUtil/CullVisitor>
@@ -442,9 +443,31 @@ namespace MWRender
             }();
             mObjectRoot->getOrCreateStateSet()->setRenderBinDetails(
                 RenderBin_FirstPerson, "DepthClear", osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
+#ifdef __EMSCRIPTEN__
+            // OT3-1185 (FP1): the web skips the depth clear above (DepthClearCallback), so the arms
+            // and weapon share the world's depth and sank into any wall closer than the blade's
+            // reach. objects.vert moves them into the front 1% of the depth range instead (the
+            // world reaches it only within 1.01 x the near clip, which the near plane already
+            // cuts): window depth [0, 0.01] with a standard buffer, [0.99, 1] with reverse-Z.
+            // A uniform, not an osg::Depth range: a NIF part's own depth state would override one
+            // set here, and the WebGPU bridge reads depth state per drawable.
+            mObjectRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("viewmodelDepth",
+                viewmodelDepthOf(Settings::camera().mWebViewmodelDepth, SceneUtil::AutoDepth::isReversed())));
+#endif
         }
         else if (osg::StateSet* stateset = mObjectRoot->getStateSet())
+        {
             stateset->setRenderBinToInherit();
+            stateset->removeUniform("viewmodelDepth");
+        }
+    }
+
+    osg::Vec2f viewmodelDepthOf(bool enabled, bool reverseZ)
+    {
+        // gl_Position.z += y * w - x * z: (0, 0) changes nothing (the scene root's default).
+        if (!enabled)
+            return osg::Vec2f(0.f, 0.f);
+        return osg::Vec2f(0.99f, reverseZ ? 0.99f : -0.99f);
     }
 
     void NpcAnimation::rebuild()
@@ -563,6 +586,12 @@ namespace MWRender
             mObjectRoot->setNodeMask(Mask_FirstPerson);
             mObjectRoot->addCullCallback(new OverrideFieldOfViewCallback(
                 mFirstPersonFieldOfView, MWBase::Environment::get().getWorld()->getRenderingManager()));
+#ifdef __EMSCRIPTEN__
+            // OT3-1185: a rebuilt first-person root (race, werewolf) keeps the arms' depth slice
+            // (setRenderBin sets it on a view change).
+            mObjectRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("viewmodelDepth",
+                viewmodelDepthOf(Settings::camera().mWebViewmodelDepth, SceneUtil::AutoDepth::isReversed())));
+#endif
         }
 
         mWeaponAnimationTime->updateStartTime();

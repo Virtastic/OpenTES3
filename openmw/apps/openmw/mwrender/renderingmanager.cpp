@@ -394,6 +394,9 @@ namespace MWRender
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("emissiveMult", 1.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("specStrength", 1.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("distortionStrength", 0.f));
+        // OT3-1185: the first-person root overrides it (NpcAnimation::setRenderBin); every other draw
+        // with the objects shader must get (0, 0) back, or a program shared with the arms keeps their value.
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("viewmodelDepth", osg::Vec2f(0.f, 0.f)));
 
         resourceSystem->getSceneManager()->setUpNormalsRTForStateSet(sceneRoot->getOrCreateStateSet(), true);
 

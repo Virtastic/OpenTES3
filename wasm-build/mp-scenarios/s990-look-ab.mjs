@@ -66,8 +66,17 @@
 //                            (views hill-isles, isles-trees, bc-ferns, bc-pond, gash-chokeweed); the
 //                            after boot FAILS on a NIF load error or a mesh fix mismatch ('nif',
 //                            look-ab.mjs nifErrors). Also run alone as s1350.
+//   OT3-1185 first-person     high: ?vmdepth=0 (before: the arms in the world's depth) against
+//            arms at a wall   ?vmdepth=1 (after: the default, written so the boot is its own); views
+//                            fp-wall-claymore, fp-wall-longsword, fp-wall-hands (first person 41
+//                            units from Caius Cosades' house wall, an iron claymore / longsword
+//                            drawn, bare hands in the spell stance) and fp-back-claymore (200 units
+//                            back, the control). A view's `hold` (look-ab.mjs VIEWS) is equipped
+//                            (equip:<id>:16) and drawn (stance:) before the pose, read back from
+//                            the mirror (equippedIds, stance); views without one are posed with
+//                            nothing drawn
 // Variants that boot alike share one boot (high with no switch is the baseline of five tickets),
-// so the default selection is 26 boots, one after the other, one client at a time.
+// so the default selection is 28 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:
@@ -133,7 +142,7 @@ import { compareImages, decodePng, diffImage, encodePng, levelGaps, sceneStats }
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
 import { ACTOR_SAMPLE, GL_SAMPLE, NIF_ERROR_RE, nifErrors, POSE_TOL, actorDrawsOf, actorShare, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
-  hourSpreadOf, LEVELS_FROM, LEVELS_TO, levelsVerdict, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
+  hourSpreadOf, holdCommands, STANCE_MIRROR, LEVELS_FROM, LEVELS_TO, levelsVerdict, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'look-ab');
@@ -222,6 +231,23 @@ async function setupCamera(ctx, c) {
   }
   throw new Error(p && !p.cam ? 'the pose mirror has no camera (an engine baked before the OT3-955 mirror: rebake)'
     : `the camera is ${p?.cam?.mode ?? '?'} after PCForce1stPerson, not FirstPerson`);
+}
+
+/** OT3-1185: runs holdCommands' steps, each read back (the item in hand, the stance mirror).
+ *  Returns the new held state; a step that does not take is thrown with what the mirror says. */
+async function applyHold(ctx, c, held, hold) {
+  const { cmds, next } = holdCommands(held, hold);
+  for (const cmd of cmds) {
+    await c.cmd(cmd);
+    const eq = /^equip:(.+):16$/.exec(cmd);
+    if (eq) await c.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(eq[1])}) >= 0`, 15_000, `${eq[1]} is in hand`);
+    const st = /^stance:(\w+)$/.exec(cmd);
+    if (st) {
+      await c.waitFor(`window.omw.state.stance === ${JSON.stringify(STANCE_MIRROR[st[1]])}`, 10_000, `the ${st[1]} stance`);
+      await ctx.sleep(1500); // the draw animation ends
+    }
+  }
+  return next;
 }
 
 /** Puts the body and the camera at `want` (poseOf) and reads it back until it matches: snap when
@@ -337,12 +363,15 @@ async function shootRun(ctx, run, plan) {
     ctx.log(`  ${run.name}: camera ${out.camera}, vanity off; path ${run.path.join(' > ')}`);
 
     let spot = null, spotT = 0, spotCounters = null, region0 = out.joinedAt.region;
+    let held = { item: null, stance: 'none' }; // setupCamera's stance:none
     for (const view of run.path) {
       const pose = poseOf(view);
       const uses = shotsOf(view);
       const firstAtSpot = pose.spot !== spot;
       let reached;
       try {
+        // OT3-1185: the hands as the view wants them, before the pose (a drawn weapon is posed with).
+        held = await applyHold(ctx, c, held, VIEWS[view].hold);
         if (firstAtSpot) {
           // Arrival: the snap, then (into another region) the weather's transition, then the turn.
           reached = await reachPose(ctx, c, pose, { snap: true });

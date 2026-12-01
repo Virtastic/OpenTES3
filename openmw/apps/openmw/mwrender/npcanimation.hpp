@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #ifndef GAME_RENDER_NPCANIMATION_H
 #define GAME_RENDER_NPCANIMATION_H
 
@@ -10,6 +12,8 @@
 #include "../mwworld/inventorystore.hpp"
 
 #include <array>
+
+#include <osg/Vec2f>
 
 namespace ESM
 {
@@ -27,6 +31,9 @@ namespace MWRender
 
     class RotateController;
     class HeadAnimationTime;
+
+    /// OT3-1185 (FP1): the objects.vert viewmodelDepth of the first-person root ((0, 0) = unchanged).
+    osg::Vec2f viewmodelDepthOf(bool enabled, bool reverseZ);
 
     class NpcAnimation : public ActorAnimation, public WeaponAnimation, public MWWorld::InventoryStoreListener
     {

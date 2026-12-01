@@ -164,6 +164,16 @@ the same picture in ceil(layers / 4) passes. Layers with normal, specular or par
 and composite maps keep the per-layer path; `?terrainpasses=multi` (`OMW_TERRAIN_MULTIPASS=1`)
 forces it for an A/B.
 
+### First-person arms in front of the world (OT3-1185)
+Desktop draws the first-person bin after clearing a proxy depth buffer (`DepthClearCallback`); the
+web skips that FBO dance (GL errors under WebGL2), so the arms and weapon shared the world's depth
+and a blade sank into any wall within its reach. `objects.vert` now moves `gl_Position.z` by the
+`viewmodelDepth` uniform last in `main()`: the scene root (and the character preview) carry
+(0, 0), no change; `NpcAnimation::setRenderBin` / `updateNpcBase` put (0.99, -0.99) (window depth
+[0, 0.01]) or, under reverse-Z, (0.99, 0.99) ([0.99, 1]) on the first-person root, the front 1% of
+the depth range that the world reaches only inside 1.01 x the near clip. Both renderers (the WGSL
+is generated from the same source). `[Camera] web viewmodel depth` (page `?vmdepth=0`) turns it off.
+
 ### Distant land fog clipped to the view distance
 The page writes one `[Fog] distant land fog start/end` reference for every quality tier
 (18432/24576 since OT3-958, against upstream's 40960 end), and each weather scales it (Foggy, Ashstorm, Blizzard, ...), so a weather's
@@ -469,7 +479,8 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/fogmanager.cpp` — OT3-917: the weather's land fog is clipped to the view distance (`webfog.hpp`, new)
 - `openmw/apps/openmw/mwrender/globalmap.cpp`
 - `openmw/apps/openmw/mwrender/localmap.cpp` — OT3-982: under `OMW_WEBGPU` only, a local map camera keeps its frames while the WebGPU device is starting (`MWRender::WebGpu::holdOneShotRtt`)
-- `openmw/apps/openmw/mwrender/npcanimation.cpp`
+- `openmw/apps/openmw/mwrender/npcanimation.cpp` — OT3-1185: the first-person root's `viewmodelDepth` (the arms' depth slice)
+- `openmw/apps/openmw/mwrender/npcanimation.hpp` — OT3-1185: `viewmodelDepthOf`
 - `openmw/apps/openmw/mwrender/objects.cpp` — OT3-1108: the actors' draw counter (`window.__omwActorDraws`)
 - `openmw/apps/openmw/mwrender/objects.hpp` — OT3-1108: `publishWebActorDraws`, `countWebActorDraws`
 - `openmw/apps/openmw/mwrender/pingpongcanvas.cpp`
@@ -552,6 +563,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/settings/categories/terrain.hpp` — OT3-811: `[Terrain] web composite check`
 - `openmw/components/settings/categories/shaders.hpp` — OT3-1104: `[Shaders] web scene dither`
 - `openmw/components/settings/categories/postprocessing.hpp` — OT3-1110: `[Post Processing] web float scene`, `web white point`
+- `openmw/components/settings/categories/camera.hpp` — OT3-1185: `[Camera] web viewmodel depth`
 - `openmw/extern/osg-ffmpeg-videoplayer/audiodecoder.cpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/include/osg-ffmpeg-videoplayer/videostate.hpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/videoplayer.cpp`

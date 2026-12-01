@@ -56,14 +56,14 @@ function pageSettings(search: string): Cfg {
   return out;
 }
 
-test('look-ab plan: twelve tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
+test('look-ab plan: thirteen tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1110', 'OT3-1131']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1110', 'OT3-1131', 'OT3-1185']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 29); // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1
+  assert.equal(p.runs.length, 31); // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1; + OT3-1185's two
   // The default page on high at the scenario's hour is the baseline of five tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
@@ -127,7 +127,7 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : null);
-  assert.equal(asIs.runs.length, 29);
+  assert.equal(asIs.runs.length, 31);
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
@@ -786,4 +786,45 @@ test('OT3-1126: the Bitter Coast tree views ride the OT3-964 boots (?meshalpha=0
   }
   const near = Math.hypot(tree.x - m.SPOTS.bctree.x, tree.y - m.SPOTS.bctree.y), far = Math.hypot(tree.x - m.SPOTS.bc.x, tree.y - m.SPOTS.bc.y);
   assert.ok(near < 500 && far > 1500 && far < 2500, `near ${near.toFixed(0)} u, far ${far.toFixed(0)} u`);
+});
+
+test('OT3-1185: two boots of their own (?vmdepth=0 / ?vmdepth=1) at the house wall with a weapon drawn, the control 200 units back', opts, async () => {
+  const m = await lib();
+  const p = m.buildPlan({ tickets: ['1185'] });
+  assert.deepEqual(p.runs.map((r: Any) => r.query), ['&tier=high&vmdepth=0', '&tier=high&vmdepth=1']);
+  for (const r of p.runs) {
+    assert.deepEqual(r.path, ['fp-wall-claymore', 'fp-wall-longsword', 'fp-wall-hands', 'fp-back-claymore']);
+    assert.equal(r.weather, 'clear');
+  }
+  assert.deepEqual(p.pairs.map((d: Any) => [d.view, d.base, d.variant]), [
+    ['fp-wall-claymore', 'high-vmdepth0', 'high-vmdepth1'], ['fp-wall-longsword', 'high-vmdepth0', 'high-vmdepth1'],
+    ['fp-wall-hands', 'high-vmdepth0', 'high-vmdepth1'], ['fp-back-claymore', 'high-vmdepth0', 'high-vmdepth1']]);
+  // The full plan's shared high baseline does not take these views (its own boots).
+  const base = m.buildPlan().runs.find((r: Any) => r.query === '&tier=high' && r.hour === null);
+  assert.ok(!base.views.some((v: string) => v.startsWith('fp-')));
+  // The wall pose faces the door's wall (north) and stands where the collision box would stop a walk into it.
+  const door = { x: -15259, y: -12649 };
+  const wall = m.poseOf('fp-wall-claymore');
+  assert.equal(wall.yaw, 0);
+  assert.ok(Math.abs(wall.x - door.x) < 1 && door.y - wall.y > 29 && door.y - wall.y < 60, JSON.stringify(wall));
+  assert.equal(m.poseOf('fp-back-claymore').y, wall.y - 200);
+  // The switch reaches the engine, both ways.
+  assert.deepEqual(m.expectedSettings({ vmdepth: 0 }), [{ section: 'Camera', key: 'web viewmodel depth', value: 'false' }]);
+  assert.deepEqual(m.expectedSettings({ vmdepth: 1 }), [{ section: 'Camera', key: 'web viewmodel depth', value: 'true' }]);
+  for (const [q, v] of [['?tier=high&vmdepth=0', 'false'], ['?tier=high&vmdepth=1', 'true']] as const) assert.equal(pageSettings(q).get('Camera/web viewmodel depth'), v);
+});
+
+test('OT3-1185: holdCommands: equip with nothing drawn, then the stance; nothing when the hands already match', opts, async () => {
+  const m = await lib();
+  const none = { item: null, stance: 'none' };
+  assert.deepEqual(m.holdCommands(none, { item: 'iron claymore', stance: 'weapon' }), { cmds: ['equip:iron claymore:16', 'stance:weapon'], next: { item: 'iron claymore', stance: 'weapon' } });
+  const clay = { item: 'iron claymore', stance: 'weapon' };
+  assert.deepEqual(m.holdCommands(clay, { item: 'iron claymore', stance: 'weapon' }).cmds, []);
+  assert.deepEqual(m.holdCommands(clay, { item: 'iron longsword', stance: 'weapon' }).cmds, ['stance:none', 'equip:iron longsword:16', 'stance:weapon']);
+  assert.deepEqual(m.holdCommands(clay, { stance: 'spell' }), { cmds: ['stance:spell'], next: { item: 'iron claymore', stance: 'spell' } });
+  assert.deepEqual(m.holdCommands(clay, undefined), { cmds: ['stance:none'], next: { item: 'iron claymore', stance: 'none' } }, 'a view without hold: nothing drawn');
+  assert.deepEqual(m.holdCommands(none, undefined).cmds, []);
+  assert.throws(() => m.holdCommands(none, { stance: 'fists' }), /unknown stance/);
+  // Every hold view names a known stance and the mirror word for it.
+  for (const v of Object.values(m.VIEWS) as Any[]) if (v.hold) assert.ok(v.hold.stance in m.STANCE_MIRROR, JSON.stringify(v.hold));
 });

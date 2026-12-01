@@ -86,6 +86,13 @@ uniform mat4 osg_ViewMatrixInverse;
 
 uniform vec2 screenRes;
 
+// OT3-1185 (FP1): the first-person arms and weapon draw in the front 1% of the depth range, so the
+// world can never hide them (a claymore no longer sinks into the wall the player stands against).
+// (0, 0), the scene root's default, changes nothing; NpcAnimation::setRenderBin sets (0.99, -0.99)
+// on the first-person root with a standard depth buffer (window depth [0, 0.01]) or (0.99, 0.99)
+// with reverse-Z (window depth [0.99, 1]): z' = z + y * w - x * z.
+uniform vec2 viewmodelDepth;
+
 void main(void)
 {
 #if @particleOcclusion
@@ -190,4 +197,7 @@ void main(void)
 #if (@shadows_enabled)
     setupShadowCoords(viewPos, viewNormal);
 #endif
+
+    // OT3-1185: last, after every use of gl_Position (clipToScreen above reads the unmoved one).
+    gl_Position.z += viewmodelDepth.y * gl_Position.w - viewmodelDepth.x * gl_Position.z;
 }
