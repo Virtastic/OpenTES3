@@ -9640,6 +9640,56 @@ do
   for _, k in ipairs(MODS) do package.loaded[k] = saved[k] end
   package.loaded['scripts.mp.nameplates'] = nil
 end
+-- OT3-1066: a downed marker drawn from the server's x/y/z only when the body fell in OUR space.
+-- A party member hears of every down wherever it is (server downed.ts audience), and a marker
+-- outlives our own cell change: another interior's local coordinates (or the exterior's while
+-- we stand indoors) put a name and a countdown on a spot in our cell where nobody lies.
+print('nameplates.lua -- a downed marker only for a body in our own space (OT3-1066)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  check('sameSpaceKey: one interior, any exterior, never across',
+    np.sameSpaceKey('balmora, guild of mages', 'Balmora, Guild of Mages') and np.sameSpaceKey('-3,-2', '10,4')
+      and not np.sameSpaceKey('balmora, guild of mages', 'caldera, ghorak manor')
+      and not np.sameSpaceKey('-3,-2', 'balmora, guild of mages') and not np.sameSpaceKey(nil, '-3,-2')
+      and not np.sameSpaceKey('-3,-2', nil))
+  local here = 'balmora, guild of mages'
+  local els = {}
+  local env = { now = function() return 0 end, cameraPos = function() return { x = 0, y = 0, z = 0 } end,
+    posOf = function(o) return o end, project = function(x) return 400 + x * 0.01, 300 end,
+    cellKey = function() return here end,
+    create = function()
+      local e = {}
+      e.show = function(txt) e.txt, e.vis = txt, true end
+      e.hide = function() e.vis = false end
+      e.destroy = function() end
+      els[#els + 1] = e
+      return e
+    end }
+  local function shown()
+    local o = {}
+    for _, e in ipairs(els) do if e.vis then o[#o + 1] = e.txt:match('^[^\n]*') end end
+    table.sort(o)
+    return table.concat(o, ',')
+  end
+  local pl = np.new(env)
+  pl.setPlates({})
+  pl.setMarkers({
+    { id = 2, name = 'Ann', bleedMs = 30000, bleedTotalMs = 30000, cellKey = 'balmora, guild of mages', x = 100, y = 200, z = 0 },
+    { id = 3, name = 'Bo', bleedMs = 30000, bleedTotalMs = 30000, cellKey = 'caldera, ghorak manor', x = 150, y = 250, z = 0 },
+    { id = 4, name = 'Cy', bleedMs = 30000, bleedTotalMs = 30000, cellKey = '-3,-2', x = 200, y = 300, z = 0 },
+  })
+  pl.update(0.2)
+  check('indoors: only the marker of the body in our room (old: all three, the other cells\' at their coordinates in ours)',
+    shown() == 'Ann', shown())
+  here = '-3,-2'
+  for _ = 1, 3 do pl.update(0.05) end
+  check('we walk outside: the indoor markers go, the outdoor one shows', shown() == 'Cy', shown())
+  here = nil
+  for _ = 1, 3 do pl.update(0.05) end
+  check('no cell known: no fixed marker', shown() == '', shown())
+  package.loaded['scripts.mp.nameplates'] = nil
+end
 -- OT3-504 (presence #4): level and friend cue on the plate, as the server sent them for this viewer.
 print('nameplates.lua -- level and friend cue (OT3-504)')
 do

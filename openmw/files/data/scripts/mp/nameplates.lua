@@ -324,6 +324,7 @@ end
 -- env = { cameraPos() -> {x,y,z}, project(x,y,z) -> sx, sy | nil (behind the camera),
 --         create() -> element{show(text,x,y,style,alpha), hide(), destroy()}, posOf(obj) -> {x,y,z} | nil,
 --         optional: liveOf(obj) -> bool (OT3-1066: an enabled body in the viewer's own space),
+--         cellKey() -> the viewer's server cell key (OT3-1066: downed markers in our space only),
 --         optional: stealthOf(obj) -> {invis, cham} | nil, occluded(cam, pos) -> bool | nil, now() }
 -- Plates in the list may carry `sneak = true` (global.lua, from the pose flag).
 function M.new(env)
@@ -363,7 +364,7 @@ function M.new(env)
                 m[o.id] = { name = o.name, bleedMs = o.bleedMs, total = o.bleedTotalMs, paused = o.paused == true,
                     by = o.held and o.held.by or nil, at = t,
                     helpAt = o.helpAgoMs and (t - o.helpAgoMs / 1000) or nil,
-                    x = o.x, y = o.y, z = o.z }
+                    x = o.x, y = o.y, z = o.z, cellKey = o.cellKey } -- OT3-1066: drawn only in that space
             end
         end
         self.markers = m
@@ -408,8 +409,12 @@ function M.new(env)
             end
         end
         -- A downed player whose body we do not puppet (out of the plate list): where the server says they fell.
+        -- OT3-1066: only when they fell in OUR space. A party member is told of every down
+        -- (server downed.ts audience), and a marker stays while we change cell: its x/y/z in
+        -- another interior (or outdoors while we are in one) is a spot in ours where nobody lies.
+        local here = env.cellKey and env.cellKey() or nil
         for id, mk in pairs(self.markers) do
-            if not seen[id] and mk.x then
+            if not seen[id] and mk.x and (not env.cellKey or M.sameSpaceKey(here, mk.cellKey)) then
                 live[#live + 1] = { id = id, name = mk.name, marker = mk, pos = { x = mk.x, y = mk.y, z = (mk.z or 0) + M.BODY_Z } }
             end
         end
@@ -625,6 +630,16 @@ function M.inFront(cam, fwd, x, y, z)
     return depth > M.NEAR_PLANE
 end
 
+-- OT3-1066: do two server cell keys ("x,y" outdoors, the lowercased name indoors) name the same
+-- space -- one interior, or the exterior (whose coordinates are world-wide)? Unknown = no.
+local function isExteriorKey(k) return k:match('^%-?%d+,%-?%d+$') ~= nil end
+function M.sameSpaceKey(a, b)
+    if type(a) ~= 'string' or type(b) ~= 'string' or a == '' or b == '' then return false end
+    a, b = string.lower(a), string.lower(b)
+    if a == b then return true end
+    return isExteriorKey(a) and isExteriorKey(b)
+end
+
 -- The real engine environment, built lazily so the module loads (and is testable) without it.
 function M.engineEnv()
     -- OT3-278: the headless sim peer builds no UI at all (both callers in player.lua already
@@ -703,6 +718,16 @@ function M.engineEnv()
             local ok, p = pcall(positionOf, obj)
             return ok and p or nil
         end,
+        -- OT3-1066: the viewer's cell as a server cell key (shared.cellKeyOf), for the downed markers.
+        cellKey = okSelf and me and function()
+            local ok, key = pcall(function()
+                local c = me.cell
+                if not c then return nil end
+                if c.isExterior then return c.gridX .. ',' .. c.gridY end
+                return string.lower(c.name)
+            end)
+            return ok and key or nil
+        end or nil,
         liveOf = okSelf and me and function(obj)
             local ok, live = pcall(liveCheck, obj)
             return ok and live == true
