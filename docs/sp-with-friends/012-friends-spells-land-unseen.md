@@ -5,7 +5,7 @@
 | Category | multiplayer visuals; combat; magic |
 | Severity | medium: a player never sees a friend's spell hit anything, which reads as "the spell did nothing", and a friend under a shield shows no glow |
 | Who | everyone playing beside a friend who casts: the caster sees everything, every other player sees the bolt fly and vanish |
-| Status | part fixed, unbaked: f5728f3ca (branch ot3-fan-sp1063c), the bolt's contact (hit burst, explosion orb, area sound), engine rebake; the shield and relayed-effect glow are still open |
+| Status | fixed, unbaked: f5728f3ca (branch ot3-fan-sp1063c), the bolt's contact (hit burst, explosion orb, area sound), engine rebake; 450b60157 (branch ot3-fan-sp1063d), the relayed effects' burst and the shields' and burning bodies' glow, engine rebake (client Lua) and peer image (holder Lua, server) |
 | Ticket | OT3-1063 (reported by the graphics notes agent, docs/graphics-overhaul/effects-spells-in-depth.md on ot3-fan-gfx1065d, S5) |
 
 ## Where
@@ -52,15 +52,32 @@ half of vanilla's inflict for each Target effect (`mwmp/cosmetichit.hpp`): the h
 struck (`playEffects`), the area static at the contact point (scale 1, or area x 2), and, for an area bolt, the area
 sound. Nothing is applied: no inflict, no damage, no OnPCHitMe. Host-compiled test: `server/test/cosmetichit.test.ts`.
 
-Open (the graphics notes' S5 second half, not done here):
-(a) a `vfx = true` option on `activeSpells:add` that sets a new `Flag_LuaVfx` and plays `playEffects` once on the
-first add of a relayed spell instance (not on a resync);
-(b) a VFX-only relay of the four shields' looping effects (`ContinuousVfx`), played with
-`anim.addVfx(..., { loop = true })` and removed with `anim.removeVfx`, with nothing applied, because a shield applied
-to an observer's copy would change its armour.
+Done (450b60157), the graphics notes' S5 second half, in client Lua with no engine flag
+(`scripts/mp/effectfx.lua`, pure, and puppet.lua's `MP_EffectFx`):
+(a) The relays tell the copy what to show. For the effects an add applied (global.lua
+`MP_AvatarActiveSpells` on an observer, actors.lua `MP_ActorEffects`) the copy plays a burst: vanilla's `playEffects`
+in Lua, so the hit sound (or the school's), and the hit static. A ContinuousVfx static (Levitate's) loops under the
+effect's own id, so the engine's `updateContinuousVfx` ends it with the applied effect. A player's burst is skipped
+on a join's catch-up, which the server now marks `resync: true` (it was cast before the joiner looked). An NPC's
+burst plays only for a spell it cast on itself, because a player's spell on it already burst where it struck (the
+caster's seam, an observer's cosmetic bolt).
+(b) The ContinuousVfx effects that a copy must never be given (every vanilla one but Levitate: the four shields,
+Fire, Shock and Frost Damage, Drain and Damage Health, Poison, Soul Trap) glow without being applied. The copy loops the effect's hit
+static under `mpglow:<id>`, which `updateContinuousVfx` leaves alone. A glow book keeps one entry per relayed
+instance, so two Fire Shields are two entries. Each remove drops one entry, and an entry whose remove never comes
+expires at the record's longest duration plus 2 s. The NPC holder sends `glow` and `self` beside the applied
+`effects`, so an older client adds exactly what it always did. A corpse stops glowing, and a body that comes back
+into view shows its glows again.
+
+Found on the way: a friend who was out of view when they cast (another cell, OT3-509) showed nothing when they walked
+into view, neither the applied effects nor the glows. That is finding 013, fixed by cf0b4af8a.
 
 ## Proof
 
 Read from the code (the graphics notes agent's read, checked here at projectilemanager.cpp and spellcasting.cpp
-`playEffects` and `explodeSpell`). The fix is unrun until an engine rebake. A scenario should then have B look at a
-mudcrab while A's Fire Bite strikes it, and check B's frame for the burst.
+`playEffects` and `explodeSpell`; Flag_Lua at spelleffects.cpp 1398 and 1504; `updateContinuousVfx` at character.cpp,
+which drops only loops named after an effect the body is not under). Tests: `server/test/cosmetichit.test.ts`; the
+Lua runner's "OT3-1063 finding 012" block (the split, the ttl, the book, the wiring; 3809/0); `avatarstats.test.ts`
+(the catch-up is a resync, a live op is not). Unrun until an engine rebake. A scenario should then have B look at
+a mudcrab while A's Fire Bite strikes it and check B's frame for the burst, then have A cast Shield and check B's
+frame for the sheath.

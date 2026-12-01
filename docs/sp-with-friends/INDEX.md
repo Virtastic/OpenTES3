@@ -5,7 +5,8 @@ or the browser cause in a game that Morrowind made for one player on a desktop.
 
 Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 
-Hashes are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01.
+Hashes up to 5f3ccd565 are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01; later ones on
+ot3-fan-sp1063d (built on it).
 
 **2026-12-01: converted to tickets** (the maintainer's "convert now"). Every finding up to 010 is
 its own Plane ticket, a child of OT3-1063, with the finding file's full content in its
@@ -33,7 +34,7 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 
 | Ticket | Finding | Priority | State |
 |---|---|---|---|
-| OT3-1082 | Client creature drift, p90 95 u | high | Backlog |
+| OT3-1082 | Client creature drift, p90 95 u | high | Awaiting Bake/Sweep (6f48b119e: a creature copy moves at its gait's average, the kwama forager's leap; engine + peer) |
 | OT3-1083 | A blow on a guard between his arrival and the arrest dialogue is a fresh assault (+40) and a fight | high | Awaiting Bake/Sweep (2c268a715, peer) |
 | OT3-1084 | The respawn teleport is refused and retried on every death | medium | Awaiting Bake/Sweep (f0ac397e7, engine + peer) |
 | OT3-1085 | The harness seams skill to 100, so a real character's hit chance is never tested | high | Awaiting Bake/Sweep (02abb6b2e: s1313 and the roll's inputs logged, engine + peer) |
@@ -49,4 +50,5 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
 | 011 | After a relog, a quest journal entry's %Name names the player instead of the speaker | persistence, UI, quests | low | fixed, unbaked (30b4d73cf: engine + peer) | [011](011-journal-name-is-player-after-relog.md) |
-| 012 | A friend's spell lands unseen on a third player's screen: no hit burst, explosion or shield glow | multiplayer visuals, magic | medium | bolt contact fixed, unbaked (f5728f3ca: engine); relayed-effect burst and shield glow open | [012](012-friends-spells-land-unseen.md) |
+| 012 | A friend's spell lands unseen on a third player's screen: no hit burst, explosion or shield glow | multiplayer visuals, magic | medium | fixed, unbaked (f5728f3ca: bolt contact, engine; 450b60157: relayed bursts and glows, engine + peer) | [012](012-friends-spells-land-unseen.md) |
+| 013 | A friend who cast in another cell walks into view without it: solid, unlit, falling, unshielded | multiplayer visuals, magic, movement | medium | fixed, unbaked (cf0b4af8a: engine + peer) | [013](013-friend-cast-out-of-view-shows-nothing.md) |
