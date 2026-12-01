@@ -1,5 +1,6 @@
 {
   "_note": "filename -> the OT3-1063 comment id that carries the file's full content (update that comment in place when the file changes). Reset at the 2026-12-01 conversion; OT3-1063 carries only these md-file comments.",
   "STANDING-INSTRUCTIONS.md": "ac235c38-60ab-4f3a-908c-2375f59b9ed8",
-  "INDEX.md": "965c989c-c07c-41cf-80dd-4be5295462ba"
+  "INDEX.md": "965c989c-c07c-41cf-80dd-4be5295462ba",
+  "011-journal-name-is-player-after-relog.md": "60895591-b7d8-4082-80e6-b68d4938a033"
 }

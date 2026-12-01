@@ -37,8 +37,8 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | OT3-1085 | The harness seams skill to 100, so a real character's hit chance is never tested | high | Backlog |
 | OT3-1086 | Combat outcomes are invisible in production logs: add counters | medium | Backlog |
 | OT3-1087 | Clients echo ObjectEnabled for peer spawns (object.not_owner noise) | low | Backlog |
-| OT3-1088 | "Failed to replace escape character ... no implicit reference" x6 at login | low | Backlog |
-| OT3-1089 | Arrival stalls of 2-5 s in Seyda Neen | high | Backlog |
+| OT3-1088 | A replayed Topics-tab entry left the speaker's escapes raw (%Faction, %Rank, ...) and logged "no implicit reference" | low | Awaiting Bake/Sweep (e2c230351, engine) |
+| OT3-1089 | Arrival stalls of 2-5 s in Seyda Neen | high | Awaiting Bake/Sweep (58c527328, engine: levelled creatures named; the rest open on the ticket) |
 | OT3-1090 | chargen_over Speed false positive (the birthsign's abilities); the hp base_step half is open | medium | Awaiting Bake/Sweep (aba19abd, peer) |
 | OT3-1091 | fallingScript and lookoutScript parse warnings; a missing bone in first-person animation | low | Backlog |
 
@@ -46,3 +46,4 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
+| 011 | After a relog, a quest journal entry's %Name names the player instead of the speaker | persistence, UI, quests | low | open | [011](011-journal-name-is-player-after-relog.md) |
