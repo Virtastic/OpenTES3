@@ -20,6 +20,18 @@
 //      mean cost per frame stays under COST_MS; the page's frame rate with plates on and off is
 //      logged beside it. "No measurable cost" is judged on the cost the plates add, not on the
 //      fps of a SwiftShader/loaded harness client, which swings more than any plate could.
+//   5. (OT3-1040) THE WORK, TIMING-FREE, AND A LOAD FLOOR FOR THE TIMING. s871 failed its first
+//      try in the 88b3e8a1 sweep (2 lanes) at 1.488 ms a frame (1.116 per 15 plates) with the
+//      client at 18.6 fps with plates OFF; idle-box runs of the same plates (01d9ab99, c2ab0bde,
+//      871d1e5d) were 0.80-0.93 ms at 23-26 fps. The cost is wall-clock time of one Lua call on
+//      the page's main thread, so a starved client inflates it. Two checks now:
+//      * timing-free, always judged: the plates mirror the work behind the cost
+//        (platesBoxesPerFrame: plate boxes measured, only when a text changes; old code measured
+//        every drawn plate every frame), which must stay under BOXES_PER_FRAME;
+//      * the ms budget is judged when the client renders at least S871_REALTIME_FPS (20) frames
+//        a second with plates OFF (the machine, not the plates); below it the cost is REPORTED,
+//        NOT JUDGED (as s171 does with REALTIME_FPS), unless it is HARD_FACTOR times the budget,
+//        which no load explains.
 // RETAIL DATA + an engine baked with TEST_HOOKS=1 from a tree with this commit's player.lua and
 // nameplates.lua (the plates mirror). WRITTEN WITHOUT A HARNESS RUN.
 import assert from 'node:assert/strict';
@@ -50,7 +62,39 @@ const FACTION = 'fighters guild';
 const RANKS = ['associate', 'apprentice', 'journeyman', 'swordsman', 'protector', 'defender', 'warder', 'guardian', 'champion', 'master'];
 const SEYDA = '-2,-9';
 const CENTRE = { x: -2 * 8192 + 4096, y: -9 * 8192 + 4096 }; // the soak cluster's centre
-const COST_MS = 1.0; // the plates' mean ms per frame with 15+ in range (a 60 fps frame is 16.7)
+export const COST_MS = 1.0; // the plates' mean ms per frame with 15+ in range (a 60 fps frame is 16.7)
+// OT3-1040: the client's frame rate with plates OFF below which the ms budget is reported, not
+// judged (an idle box renders this crowd at 22-26 fps on the Arc; 88b3e8a1's 2 lanes gave 18.6).
+export const REALTIME_FPS = Number(process.env.S871_REALTIME_FPS ?? 20);
+export const HARD_FACTOR = 3; // a cost this many times the budget fails at any frame rate
+export const BOXES_PER_FRAME = 1; // plate boxes measured a frame (texts are steady in the crowd)
+
+/**
+ * OT3-1040: judge the crowd measurement. samples: [{cost, sel, shown, boxes, shows}] (one a
+ * second, from the plates mirror); fpsOff: the page's frame rate with plates off.
+ * -> { mean, worst, sel, per15, boxes, realtime, fails: string[], note: string | null }
+ */
+export function judgePlates(samples, fpsOff, floor = REALTIME_FPS) {
+  const avg = (f) => samples.reduce((s, x) => s + f(x), 0) / samples.length;
+  const mean = avg((x) => x.cost);
+  const worst = Math.max(...samples.map((x) => x.cost));
+  const sel = avg((x) => x.sel);
+  // The budget is for 15 plates; judge per plate so a crowd of 19 in range is not held to 15's cost.
+  const per15 = (mean * 15) / sel;
+  const fails = [];
+  let note = null;
+  if (!samples.every((x) => x.sel >= 15)) fails.push(`fewer than 15 players were in plate range during the measurement: ${JSON.stringify(samples)}`);
+  const boxes = avg((x) => x.boxes);
+  if (!samples.every((x) => Number.isFinite(x.boxes))) fails.push('the engine does not mirror platesBoxesPerFrame (an engine baked without OT3-1040)');
+  else if (boxes >= BOXES_PER_FRAME) fails.push(`nameplates measure ${boxes.toFixed(2)} plate boxes a frame with steady texts (limit ${BOXES_PER_FRAME}: a box is measured when a text changes, not every frame)`);
+  const realtime = Number.isFinite(fpsOff) && fpsOff >= floor;
+  const costLine = `nameplates cost ${mean.toFixed(3)} ms a frame with ${sel.toFixed(1)} in range, ${per15.toFixed(3)} ms per 15 plates (budget ${COST_MS})`;
+  if (per15 >= COST_MS) {
+    if (realtime || per15 >= COST_MS * HARD_FACTOR) fails.push(costLine);
+    else note = `NOT JUDGED here: ${costLine}, but the client rendered ${Number(fpsOff).toFixed(1)} fps with plates off (< ${floor}): the box is loaded and the wall-clock timing is inflated`;
+  }
+  return { mean, worst, sel, per15, boxes, realtime, fails, note };
+}
 
 const texts = async (c) => JSON.parse(String(await c.eval("window.omw.state.platesTexts||'[]'")) || '[]');
 const fpsOf = (c) => c.evalAsync('new Promise(function(r){var n=0,t0=performance.now();function f(){n++; if(performance.now()-t0<3000) requestAnimationFrame(f); else r(n/((performance.now()-t0)/1000));} requestAnimationFrame(f);})');
@@ -137,22 +181,19 @@ export default async function run(ctx) {
     const samples = [];
     for (let i = 0; i < 10; i++) {
       await ctx.sleep(1_100);
-      samples.push({ cost: Number(await a.eval('window.omw.state.platesCostMs')), sel: Number(await a.eval('window.omw.state.platesSelected')), shown: Number(await a.eval('window.omw.state.platesShown')) });
+      samples.push({ cost: Number(await a.eval('window.omw.state.platesCostMs')), sel: Number(await a.eval('window.omw.state.platesSelected')), shown: Number(await a.eval('window.omw.state.platesShown')),
+        boxes: Number(await a.eval("window.omw.state.platesBoxesPerFrame ?? 'NaN'")), shows: Number(await a.eval("window.omw.state.platesShowsPerFrame ?? 'NaN'")) });
     }
     const fpsOn = await fpsOf(a);
     await a.cmd('plates:off');
     await ctx.sleep(2_000);
     const fpsOff = await fpsOf(a);
     await a.cmd('plates:on');
-    const mean = samples.reduce((s, x) => s + x.cost, 0) / samples.length;
-    const worst = Math.max(...samples.map((x) => x.cost));
+    const j = judgePlates(samples, fpsOff);
     ctx.log(`plates with the crowd: ${JSON.stringify(samples)}`);
-    ctx.log(`RESULT: plates cost mean ${mean.toFixed(3)} ms/frame (worst second ${worst.toFixed(3)}) over ${Math.min(...samples.map((x) => x.sel))}-${Math.max(...samples.map((x) => x.sel))} selected; page fps on ${fpsOn.toFixed(1)}, off ${fpsOff.toFixed(1)}`);
-    assert.ok(samples.every((x) => x.sel >= 15), `fewer than 15 players were in plate range during the measurement: ${JSON.stringify(samples)}`);
-    // The budget is for 15 plates; judge per plate so a crowd of 19 in range is not held to 15's cost.
-    const sel = samples.reduce((s, x) => s + x.sel, 0) / samples.length;
-    const per15 = (mean * 15) / sel;
-    assert.ok(per15 < COST_MS, `nameplates cost ${mean.toFixed(3)} ms a frame with ${sel.toFixed(1)} in range, ${per15.toFixed(3)} ms per 15 plates (budget ${COST_MS})`);
+    ctx.log(`RESULT: plates cost mean ${j.mean.toFixed(3)} ms/frame (worst second ${j.worst.toFixed(3)}) over ${Math.min(...samples.map((x) => x.sel))}-${Math.max(...samples.map((x) => x.sel))} selected; ${j.boxes.toFixed(2)} boxes/frame; page fps on ${fpsOn.toFixed(1)}, off ${fpsOff.toFixed(1)} (${j.realtime ? 'judged' : `< ${REALTIME_FPS}: ms budget reported only`})`);
+    if (j.note) ctx.log(j.note);
+    assert.deepEqual(j.fails, [], j.fails.join('; '));
   } finally {
     soak.kill('SIGTERM');
   }

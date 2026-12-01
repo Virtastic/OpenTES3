@@ -256,36 +256,68 @@ function M.nearAlpha(dist)
     return M.NEAR_ALPHA + (1 - M.NEAR_ALPHA) * f
 end
 
--- items: { {sx, sy (the plate's bottom centre), w, h} | false } in distance order, nearest
--- first (false = not drawn). -> { {sy, lifts} | false } per item: the bottom to draw at, or
--- false when the stack is full. Only ever moves a plate up; a plate clear of the others keeps
--- its sy exactly.
-function M.deoverlap(items)
-    local placed, out = {}, {}
-    for i, it in ipairs(items) do
-        if not it then out[i] = false
+-- OT3-1040: the stacking itself, on parallel arrays the caller owns and reuses every frame, so
+-- the per-frame layout allocates nothing (update() runs it 60 times a second over up to 20
+-- plates; s871 on 88b3e8a1 timed the plates at 1.5 ms a frame). X[i] = false: plate i is not
+-- drawn. Writes OSY[i] (the bottom to draw at, or false when the stack is full) and OL[i]
+-- (lifts) for i = 1..n; P = { x0, x1, y0, y1 } scratch arrays of the plates already placed.
+local function stack(n, X, Y, W, H, OSY, OL, P)
+    local px0, px1, py0, py1 = P.x0, P.x1, P.y0, P.y1
+    local np = 0
+    for i = 1, n do
+        local sx = X[i]
+        if not sx then OSY[i] = false; OL[i] = 0
         else
-            local x0, x1 = it.sx - it.w / 2, it.sx + it.w / 2
-            local bottom, lifts = it.sy, 0
+            local hw, h = W[i] / 2, H[i]
+            local x0, x1 = sx - hw, sx + hw
+            local bottom, lifts = Y[i], 0
             local moved = true
             while moved and lifts <= M.STACK_MAX do
                 moved = false
-                for _, p in ipairs(placed) do
-                    if x0 < p.x1 and p.x0 < x1 and bottom - it.h < p.y1 and p.y0 < bottom then
-                        bottom = p.y0 - M.STACK_GAP
+                for k = 1, np do
+                    if x0 < px1[k] and px0[k] < x1 and bottom - h < py1[k] and py0[k] < bottom then
+                        bottom = py0[k] - M.STACK_GAP
                         lifts = lifts + 1
                         moved = true
                         break
                     end
                 end
             end
-            if lifts > M.STACK_MAX then out[i] = false
+            if lifts > M.STACK_MAX then OSY[i] = false; OL[i] = lifts
             else
-                placed[#placed + 1] = { x0 = x0, x1 = x1, y0 = bottom - it.h, y1 = bottom }
-                out[i] = { sy = bottom, lifts = lifts }
+                np = np + 1
+                px0[np], px1[np], py0[np], py1[np] = x0, x1, bottom - h, bottom
+                OSY[i], OL[i] = bottom, lifts
             end
         end
     end
+end
+
+-- Sized up front for `size` plates, so a crowd that stacks differently from one frame to the
+-- next never grows an array mid-game.
+local function scratch(size)
+    local s = { X = {}, Y = {}, W = {}, H = {}, OSY = {}, OL = {}, P = { x0 = {}, x1 = {}, y0 = {}, y1 = {} } }
+    for i = 1, size or 0 do
+        s.X[i], s.Y[i], s.W[i], s.H[i], s.OSY[i], s.OL[i] = false, 0, 0, 0, false, 0
+        s.P.x0[i], s.P.x1[i], s.P.y0[i], s.P.y1[i] = 0, 0, 0, 0
+    end
+    return s
+end
+
+-- items: { {sx, sy (the plate's bottom centre), w, h} | false } in distance order, nearest
+-- first (false = not drawn). -> { {sy, lifts} | false } per item: the bottom to draw at, or
+-- false when the stack is full. Only ever moves a plate up; a plate clear of the others keeps
+-- its sy exactly. (The table form, for callers and tests; update() uses stack() directly.)
+function M.deoverlap(items)
+    local s = scratch()
+    local n = #items
+    for i = 1, n do
+        local it = items[i]
+        if it then s.X[i], s.Y[i], s.W[i], s.H[i] = it.sx, it.sy, it.w, it.h else s.X[i] = false end
+    end
+    stack(n, s.X, s.Y, s.W, s.H, s.OSY, s.OL, s.P)
+    local out = {}
+    for i = 1, n do out[i] = s.OSY[i] and { sy = s.OSY[i], lifts = s.OL[i] } or false end
     return out
 end
 
@@ -295,8 +327,16 @@ end
 -- Plates in the list may carry `sneak = true` (global.lua, from the pose flag).
 function M.new(env)
     local self = { enabled = true, list = {}, pool = {}, acc = 0, status = {}, markers = {}, party = {},
-        sel = {}, drawn = {}, occNext = 1, bubbles = {} }
+        sel = {}, drawn = {}, occNext = 1, bubbles = {},
+        -- OT3-1040: per-frame work, mirrored with the cost: frames updated, plate boxes measured
+        -- (only when a plate's text changed) and elements re-laid out (only when one moved).
+        work = { frames = 0, boxes = 0, shows = 0 } }
     local function now() return env.now and env.now() or 0 end
+    -- OT3-1040: the frame's scratch, reused every frame (update() allocates nothing of its own:
+    -- garbage made 60 times a second is paid for by GC steps inside the frame that makes it).
+    local S = scratch(M.MAX_PLATES)
+    local occPos = { x = 0, y = 0, z = 0 }
+    local spare = {} -- slot -> the drawn-record table of a hidden element, reused when it shows again
 
     -- OT3-450: a chat line from player `data.fromId` (player.lua, every ChatMessage received).
     function self.say(data)
@@ -336,8 +376,14 @@ function M.new(env)
 
     function self.setPlates(list) self.list = list or {} end
 
+    local function forget(i)
+        local c = self.drawn[i]
+        if c then spare[i] = c end
+        self.drawn[i] = false
+    end
+
     function self.hideAll()
-        for i, e in ipairs(self.pool) do e.hide(); self.drawn[i] = false end
+        for i, e in ipairs(self.pool) do e.hide(); forget(i) end
     end
 
     -- THE SLOW HALF (RATE Hz): who gets a plate, its text, style and stealth alpha.
@@ -393,31 +439,40 @@ function M.new(env)
 
     -- Every frame: re-project the selected plates (cheap: <= MAX_PLATES projections), test a
     -- couple for occlusion, step the fades, and touch an element only when something changed.
+    -- OT3-1040: and allocate nothing doing it. A plate's box (plateBox: string scans of its
+    -- text) is measured when its text changes, not every frame; positions, boxes and the stack
+    -- live in the reused scratch S; a drawn record is updated in place. env.beginFrame (when
+    -- given) runs once before the projections, so per-frame engine state (the GUI scale) is
+    -- read once a frame, not once a plate.
     function self.update(dt)
         if not self.enabled and next(self.markers) == nil then return 0 end
         dt = dt or 0
         local cam = env.cameraPos()
         if not cam then self.hideAll(); return 0 end
+        if env.beginFrame then env.beginFrame() end
         self.acc = self.acc + dt
         if self.acc >= M.RATE then
             self.acc = 0
             refresh(cam)
         end
+        local work = self.work
+        work.frames = work.frames + 1
         local t = now()
-        local n = #self.sel
+        local sel = self.sel
+        local n = #sel
         -- Occlusion, round robin over the selection.
         if env.occluded and n > 0 then
             local tested = 0
             for _ = 1, n do
                 if tested >= M.OCC_PER_FRAME then break end
                 if self.occNext > n then self.occNext = 1 end
-                local s = self.sel[self.occNext]
+                local s = sel[self.occNext]
                 self.occNext = self.occNext + 1
                 if not s.occAt or t - s.occAt >= M.OCC_EVERY or t < s.occAt then
                     local pos = s.fixed or (s.obj and env.posOf(s.obj))
                     if pos then
-                        local hz = s.fixed and 0 or s.dz
-                        s.occluded = env.occluded(cam, { x = pos.x, y = pos.y, z = pos.z + hz }) == true
+                        occPos.x, occPos.y, occPos.z = pos.x, pos.y, pos.z + (s.fixed and 0 or s.dz)
+                        s.occluded = env.occluded(cam, occPos) == true
                         s.occAt = t
                         tested = tested + 1
                     end
@@ -426,21 +481,25 @@ function M.new(env)
         end
         local shown = 0
         local step = M.FADE_PER_S * math.max(dt, 0)
+        local X, Y, W, H, OSY = S.X, S.Y, S.W, S.H, S.OSY
+        local down, held, help = M.STYLE.down, M.STYLE.held, M.STYLE.help
         -- Pass 1: project and fade every plate; the boxes of those that will be drawn.
-        local proj, boxes = {}, {}
-        for i, s in ipairs(self.sel) do
-            local pos = s.fixed
-            if not pos and s.obj then
+        for i = 1, n do
+            local s = sel[i]
+            local px, py, pz
+            local f = s.fixed
+            if f then px, py, pz = f.x, f.y, f.z
+            elseif s.obj then
                 local p = env.posOf(s.obj)
-                pos = p and { x = p.x, y = p.y, z = p.z + s.dz } or nil
+                if p then px, py, pz = p.x, p.y, p.z + s.dz end
             end
             local sx, sy
             local target = 0
-            if pos then
-                sx, sy = env.project(pos.x, pos.y, pos.z)
-                local dx, dy, dz = pos.x - cam.x, pos.y - cam.y, pos.z - cam.z
+            if px then
+                sx, sy = env.project(px, py, pz)
+                local dx, dy, dz = px - cam.x, py - cam.y, pz - cam.z
                 local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-                local marker = s.style == M.STYLE.down or s.style == M.STYLE.held or s.style == M.STYLE.help
+                local marker = s.style == down or s.style == held or s.style == help
                 target = (s.want or 1) * distAlpha(d) * (marker and 1 or M.nearAlpha(d)) -- OT3-976
                 if s.occluded and not marker then target = 0 end
             end
@@ -449,38 +508,51 @@ function M.new(env)
             if s.alpha == nil then s.alpha = target
             elseif s.alpha < target then s.alpha = math.min(target, s.alpha + step)
             elseif s.alpha > target then s.alpha = math.max(target, s.alpha - step) end
-            proj[i] = { sx = sx, sy = sy }
+            s.sx = sx
             if sx and s.alpha > 0.01 then
-                local w, h = M.plateBox(s.text)
-                boxes[i] = { sx = sx, sy = sy, w = w, h = h }
+                if s.boxText ~= s.text then -- OT3-1040: measured once per text, not per frame
+                    s.bw, s.bh = M.plateBox(s.text)
+                    s.boxText = s.text
+                    work.boxes = work.boxes + 1
+                end
+                X[i], Y[i], W[i], H[i] = sx, sy, s.bw, s.bh
             else
-                boxes[i] = false
+                X[i] = false
             end
         end
         -- Pass 2 (OT3-976): plates that share a screen spot stack up, nearest at its own spot.
-        local lay = M.deoverlap(boxes)
-        for i, s in ipairs(self.sel) do
+        stack(n, X, Y, W, H, OSY, S.OL, S.P)
+        for i = 1, n do
+            local s = sel[i]
             local e = self.pool[i]
-            if not e then e = env.create(); self.pool[i] = e end
-            local sx, sy = proj[i].sx, lay[i] and lay[i].sy or nil
+            if not e then
+                e = env.create(); self.pool[i] = e
+                spare[i] = { sx = 0, sy = 0, alpha = 0, text = '', style = '' } -- the slot's drawn record, made once
+            end
+            local sx, sy = s.sx, OSY[i]
             -- What element i last drew lives on the ELEMENT: the sort can hand slot i to
             -- another body at the next refresh.
             local c = self.drawn[i]
             if sx and sy and s.alpha > 0.01 then
-                local key = s.text .. '|' .. tostring(s.style)
                 if not c or math.abs(sx - c.sx) >= 0.5 or math.abs(sy - c.sy) >= 0.5
-                    or c.key ~= key or math.abs(c.alpha - s.alpha) >= 0.02 then
+                    or c.text ~= s.text or c.style ~= s.style or math.abs(c.alpha - s.alpha) >= 0.02 then
                     e.show(s.text, sx, sy, s.style, s.alpha)
-                    self.drawn[i] = { sx = sx, sy = sy, key = key, alpha = s.alpha, text = s.text }
+                    work.shows = work.shows + 1
+                    if not c then
+                        c = spare[i] or {}
+                        spare[i] = false -- false, not nil: the key stays, no rehash next time
+                        self.drawn[i] = c
+                    end
+                    c.sx, c.sy, c.alpha, c.text, c.style = sx, sy, s.alpha, s.text, s.style
                 end
                 shown = shown + 1
             elseif c ~= false then
                 e.hide()
-                self.drawn[i] = false
+                forget(i)
             end
         end
         for i = n + 1, #self.pool do
-            if self.drawn[i] ~= false then self.pool[i].hide(); self.drawn[i] = false end
+            if self.drawn[i] ~= false then self.pool[i].hide(); forget(i) end
         end
         return shown
     end
@@ -498,19 +570,27 @@ function M.new(env)
 
     -- OT3-99: the frame cost of the plates, measured by the caller around update() (real seconds)
     -- and mirrored once a second: platesOn, platesShown, platesSelected, platesTexts (JSON) and platesCostMs, the
-    -- mean ms per frame over that second. `set(k, v)` is mp.set (strings only), `encode` json.
+    -- mean ms per frame over that second; OT3-1040: platesBoxesPerFrame and platesShowsPerFrame. `set(k, v)` is mp.set (strings only), `encode` json.
     function self.mirror(costS, t, set, encode)
         self.costAcc = (self.costAcc or 0) + math.max(0, costS or 0)
         self.costFrames = (self.costFrames or 0) + 1
         if self.mirAt and t - self.mirAt < 1 and t >= self.mirAt then return false end
         local ms = self.costFrames > 0 and self.costAcc * 1000 / self.costFrames or 0
         self.mirAt, self.costAcc, self.costFrames = t, 0, 0
+        -- OT3-1040: the work behind the cost, per frame over that second (timing-free, so s871
+        -- can judge it on a loaded machine): boxes measured and elements re-laid out.
+        local w = self.work
+        local fr = math.max(1, w.frames)
+        local boxes, shows = w.boxes / fr, w.shows / fr
+        w.frames, w.boxes, w.shows = 0, 0, 0
         local texts = self.shownTexts()
         set('platesOn', tostring(self.enabled == true))
         set('platesShown', tostring(#texts))
         set('platesSelected', tostring(self.enabled and #self.sel or 0)) -- in range and worked on each frame
         set('platesTexts', encode(texts))
         set('platesCostMs', string.format('%.3f', ms))
+        set('platesBoxesPerFrame', string.format('%.3f', boxes))
+        set('platesShowsPerFrame', string.format('%.3f', shows))
         return true
     end
 
@@ -534,12 +614,18 @@ function M.engineEnv()
     local okCore, core = pcall(require, 'openmw.core')
     -- UI SCALE. worldToViewportVector answers in screen pixels; HUD positions are in UI units,
     -- which the engine's GUI scale stretches. pixels / (screen px per UI unit) = UI units.
+    local function hudSize() return ui.layers[ui.layers.indexOf('HUD')].size end
     local function uiScale()
         local okS, scr = pcall(ui.screenSize)
-        local okL, sz = pcall(function() return ui.layers[ui.layers.indexOf('HUD')].size end)
+        local okL, sz = pcall(hudSize)
         if okS and okL and scr and sz and sz.x and sz.x > 0 and scr.x > 0 then return scr.x / sz.x, scr.y / sz.y end
         return 1, 1
     end
+    -- OT3-1040: read once a frame (beginFrame), not once a projection: it is two engine calls,
+    -- a layer search and two vectors, and update() projects up to MAX_PLATES heads a frame.
+    local kx, ky = uiScale()
+    -- obj.position behind a pcall without a new closure per call (posOf runs per plate per frame).
+    local function positionOf(obj) if obj:isValid() then return obj.position end end
     local COLORS = {
         plate = util.color.rgb(0.95, 0.88, 0.7), down = util.color.rgb(0.96, 0.93, 0.85),
         held = util.color.rgb(0.91, 0.78, 0.42), help = util.color.rgb(0.91, 0.78, 0.42),
@@ -564,12 +650,13 @@ function M.engineEnv()
     end
     return {
         now = function() return okCore and core.getRealTime() or 0 end,
+        beginFrame = function() kx, ky = uiScale() end,
         cameraPos = function()
             local ok, p = pcall(camera.getPosition)
             return ok and p or nil
         end,
         posOf = function(obj)
-            local ok, p = pcall(function() if obj:isValid() then return obj.position end end)
+            local ok, p = pcall(positionOf, obj)
             return ok and p or nil
         end,
         -- The effects mirrored onto the puppet (avatars.lua VISIBLE_EFFECT): what the body shows.
@@ -592,7 +679,6 @@ function M.engineEnv()
         project = function(x, y, z)
             local ok, v = pcall(camera.worldToViewportVector, util.vector3(x, y, z))
             if not ok or not v or v.z <= 0 then return nil end
-            local kx, ky = uiScale()
             return v.x / kx, v.y / ky
         end,
         create = function()

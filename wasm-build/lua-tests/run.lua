@@ -9387,6 +9387,133 @@ do
     near and tostring(near.alpha))
   package.loaded['scripts.mp.nameplates'] = nil
 end
+-- OT3-1040: the per-frame plate update allocates nothing, measures a box once per text and reads
+-- the GUI scale once a frame (s871 on 88b3e8a1 timed 20 plates at 1.5 ms a frame). Counts and
+-- bytes, not milliseconds: these hold on any machine.
+print('nameplates.lua -- per-frame work: no garbage, boxes once per text, GUI scale once a frame (OT3-1040)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  local realBox, boxes = np.plateBox, 0
+  np.plateBox = function(text) boxes = boxes + 1; return realBox(text) end
+  local CAM = { x = 0, y = 0, z = 0 }
+  local shows, hides = 0, 0
+  local env = { now = function() return 0 end, cameraPos = function() return CAM end,
+    posOf = function(o) return o.pos end,
+    -- a crowd seen from the south: x across, y = depth; all within a few hundred UI units
+    project = function(x, y, z) return 320 + x * 0.2, 400 - z * 0.5 + y * 0.01 end,
+    create = function()
+      local e = { txt = '', style = '', x = 0, y = 0, alpha = 0, vis = false }
+      e.show = function(txt, x, y, style, alpha) shows = shows + 1; e.txt, e.x, e.y, e.style, e.alpha, e.vis = txt, x, y, style, alpha, true end
+      e.hide = function() hides = hides + 1; e.vis = false end
+      e.destroy = function() end
+      return e
+    end }
+  local list, bodies = {}, {}
+  for i = 1, 20 do
+    -- a golden-angle disc like bots/soak.ts --layout cluster: plates overlap and stack
+    local r, th = 900 * math.sqrt((i - 1) / 19), i * 2.39996
+    bodies[i] = { pos = { x = r * math.cos(th), y = 1500 + r * math.sin(th), z = 0 } }
+    list[i] = { id = i, name = 's871_' .. i, title = 'Associate', level = 3, obj = bodies[i] }
+  end
+  local pl = np.new(env)
+  pl.setPlates(list)
+  pl.update(0.2)
+  local sel0 = #pl.sel
+  check('the crowd: 20 selected, some stacked plates shown', sel0 == 20 and shows > 0, sel0 .. ' selected, ' .. shows .. ' shows')
+  -- Walk the crowd in circles (bots/soak.ts moves every bot each tick), within one refresh
+  -- period, the bodies' position tables changed in place: only the plates' own work remains.
+  local function walk(frame)
+    for i, b in ipairs(bodies) do
+      b.pos.x = b.pos.x + math.cos(frame / 20 + i) * 6
+      b.pos.y = b.pos.y + math.sin(frame / 20 + i) * 6
+    end
+  end
+  for f = 1, 10 do walk(f); pl.update(0.0005) end -- warm: every slot's record exists
+  boxes, shows = 0, 0
+  local FRAMES = 150
+  collectgarbage('collect')
+  collectgarbage('stop')
+  local kb0 = collectgarbage('count')
+  for f = 11, 10 + FRAMES do walk(f); pl.update(0.0005) end -- 0.075 s: no refresh inside
+  local kb = collectgarbage('count') - kb0
+  collectgarbage('restart')
+  check('a moving crowd of 20: the frame update makes no garbage (old: tables + strings per plate per frame)',
+    kb < 0.5, string.format('%.1f KB over %d frames', kb, FRAMES))
+  check('...measures no plate box while the texts are unchanged (old: one plateBox per plate per frame)',
+    boxes == 0, boxes .. ' boxes over ' .. FRAMES .. ' frames')
+  check('...and still follows the bodies (moving plates are re-laid out)', shows > FRAMES, shows .. ' shows')
+  -- A refresh with new text (a title changed) measures that plate again, once.
+  list[3].title = 'Apprentice'
+  boxes = 0
+  pl.update(0.2)
+  for f = 1, 30 do walk(f); pl.update(0.0005) end
+  check('a changed text is measured once, then cached', boxes == 1, boxes .. ' boxes')
+  local stood = {}
+  for _, e in ipairs(pl.pool) do if e.vis and e.txt:find('Apprentice', 1, true) then stood[#stood + 1] = e end end
+  check('...and the new text is drawn', #stood == 1)
+  -- A still crowd: nothing re-laid out frame after frame.
+  pl.update(0.0005)
+  shows = 0
+  for _ = 1, 30 do pl.update(0.0005) end
+  check('a still crowd: no element touched', shows == 0, shows .. ' shows')
+  -- The mirror carries the work per frame (s871 judges it; timing-free).
+  local got = {}
+  pl.mirror(0.001, 100, function(k, v) got[k] = v end, function() return '[]' end)
+  check('mirror: platesBoxesPerFrame and platesShowsPerFrame', got.platesBoxesPerFrame ~= nil and got.platesShowsPerFrame ~= nil
+    and tonumber(got.platesBoxesPerFrame) < 0.1, tostring(got.platesBoxesPerFrame) .. ' ' .. tostring(got.platesShowsPerFrame))
+  -- The stacking is unchanged by the array form: the table API agrees with the frame's layout.
+  local items = {}
+  for i = 1, 20 do
+    local sx, sy = env.project(bodies[i].pos.x, bodies[i].pos.y, bodies[i].pos.z + np.HEAD_Z)
+    local w, h = realBox(pl.sel[i] and pl.sel[i].text or '')
+    items[i] = { sx = sx, sy = sy, w = w, h = h }
+  end
+  local lay = np.deoverlap(items)
+  local stacked = 0
+  for i = 1, 20 do if lay[i] and lay[i].lifts > 0 then stacked = stacked + 1 end end
+  check('deoverlap (table form) still stacks the crowd', stacked > 0, stacked .. ' lifted')
+  np.plateBox = realBox
+
+  -- engineEnv: the GUI scale (ui.screenSize + the HUD layer) is read once a frame, not once a
+  -- projection; posOf makes no closure per call.
+  local saved = {}
+  for _, k in ipairs({ 'openmw.mp', 'openmw.ui', 'openmw.util', 'openmw.camera', 'openmw.core', 'openmw.types', 'openmw.nearby' }) do saved[k] = package.loaded[k] end
+  local screenCalls, layerCalls = 0, 0
+  package.loaded['openmw.mp'] = { isSystem = function() return false end }
+  package.loaded['openmw.util'] = { vector2 = function(a, b) return { x = a, y = b } end,
+    vector3 = function(a, b, c) return { x = a, y = b, z = c } end, color = { rgb = function(r, g, b) return { r, g, b } end } }
+  package.loaded['openmw.ui'] = {
+    screenSize = function() screenCalls = screenCalls + 1; return { x = 1600, y = 900 } end,
+    layers = setmetatable({ indexOf = function(n) layerCalls = layerCalls + 1; return 1 end },
+      { __index = function(_, i) if i == 1 then return { name = 'HUD', size = { x = 800, y = 450 } } end end }),
+    TYPE = { Text = 'Text' },
+    create = function(l) return { layout = l, update = function() end, destroy = function() end } end,
+  }
+  package.loaded['openmw.camera'] = { getPosition = function() return { x = 0, y = 0, z = 0 } end,
+    worldToViewportVector = function(v) return { x = 800 + v.x * 0.2, y = 600 - v.z * 0.5, z = 1 } end }
+  package.loaded['openmw.core'] = { getRealTime = function() return 0 end }
+  package.loaded['openmw.types'] = {}
+  package.loaded['openmw.nearby'] = {}
+  local okE, eenv = pcall(np.engineEnv)
+  check('engineEnv builds with the engine modules', okE, tostring(eenv))
+  if okE then
+    local objs = {}
+    for i = 1, 20 do objs[i] = { id = i, name = 'p' .. i, obj = { position = { x = i * 40 - 400, y = 1200, z = 0 }, isValid = function() return true end } } end
+    local pe = np.new(eenv)
+    pe.setPlates(objs)
+    pe.update(0.2)
+    screenCalls, layerCalls = 0, 0
+    for _ = 1, 30 do pe.update(0.0005) end
+    check('engineEnv: the GUI scale is read once a frame (old: once per plate projected)',
+      screenCalls == 30 and layerCalls == 30, screenCalls .. ' screenSize, ' .. layerCalls .. ' layer lookups over 30 frames of 20 plates')
+    local x1 = nil
+    for _, s in ipairs(pe.sel) do if s.sx then x1 = s.sx; break end end
+    check('engineEnv: projections are in UI units (pixels / the GUI scale of 2)', x1 ~= nil and x1 < 800, tostring(x1))
+  end
+  for _, k in ipairs({ 'openmw.mp', 'openmw.ui', 'openmw.util', 'openmw.camera', 'openmw.core', 'openmw.types', 'openmw.nearby' }) do package.loaded[k] = saved[k] end
+  package.loaded['scripts.mp.nameplates'] = nil
+end
 -- OT3-504 (presence #4): level and friend cue on the plate, as the server sent them for this viewer.
 print('nameplates.lua -- level and friend cue (OT3-504)')
 do
