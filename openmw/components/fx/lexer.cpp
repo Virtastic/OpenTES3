@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "lexer.hpp"
 
 #include <cctype>
@@ -158,6 +160,36 @@ namespace Fx
                 {
                     mLine++;
                     mColumn = 0;
+                }
+
+                // OT3-1063 (finding 026): comments between and inside the blocks. jump() already
+                // skipped them in a shader's body, but here a '/' was an "unexpected token", so a
+                // technique whose file opens with the licence header (shaders/edgeaa.omwfx) failed
+                // to parse at line 1 and never ran: release 3c had no edge anti-aliasing at all.
+                if (head() == '/' && peekChar('/'))
+                {
+                    while (mHead != mTail && head() != '\n')
+                        advance();
+                    continue;
+                }
+                if (head() == '/' && peekChar('*'))
+                {
+                    advance();
+                    advance();
+                    while (mHead != mTail && !(head() == '*' && peekChar('/')))
+                    {
+                        if (head() == '\n')
+                        {
+                            mLine++;
+                            mColumn = 0;
+                        }
+                        advance();
+                    }
+                    if (mHead == mTail)
+                        error("unterminated comment");
+                    advance();
+                    advance();
+                    continue;
                 }
 
                 if (!std::isspace(head()))

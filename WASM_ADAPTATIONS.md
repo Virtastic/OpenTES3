@@ -469,6 +469,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/files/fixedpath.hpp`
 - `openmw/components/files/linuxpath.cpp`
 - `openmw/components/files/linuxpath.hpp`
+- `openmw/components/fx/lexer.cpp` — OT3-1063 (finding 026): `//` and `/* */` comments are skipped between and inside the blocks, not only in a shader's body (edgeaa.omwfx opens with the licence header and failed to parse at line 1)
 - `openmw/components/fx/pass.cpp`
 - `openmw/components/fx/stateupdater.cpp`
 - `openmw/components/fx/stateupdater.hpp`
