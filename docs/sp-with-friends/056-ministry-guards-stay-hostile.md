@@ -105,7 +105,9 @@ dialoguefights, scriptorders, trust-audit, tablesstamp pass; tsc clean. Lua runn
 calm refused, a listed one carried out).
 
 **Left.** ColonyAssassin runs its lines after the dialogue closes (MenuMode return, a timer): past the conversation
-window its calm is refused (low: Falco's guards). Vanilla's `->SetDisposition 30` on the guards is the talker's own
+window its calm is refused (low: Falco's guards). Pass 25 traced it: the calm is the least of it. The script stages
+Raven Rock's attack on Falco minutes after the talk, and with the class table off none of its fights reach the peer
+(finding 061, open). Vanilla's `->SetDisposition 30` on the guards is the talker's own
 disposition (OT3-155), unchanged.
 
 ## Pass 24's other reads (queue items 4 and 5, no new defect)
