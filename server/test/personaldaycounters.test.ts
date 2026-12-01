@@ -3,7 +3,7 @@
 // OT3-777: the world-only DAY COUNTERS (WaitOneDay, NarisaAdus, BolsIndalen, BrynjolfrScript) bump
 // a local once per game day for their "come back tomorrow" dialogue. A character's rest moves only
 // that character's calendar, so on the peer's shared clock a personal rest never advanced them.
-// The scanner marks them `day-counter`; [sharing] personalDayCounters (default off) takes them as
+// The scanner marks them `day-counter`; [sharing] personalDayCounters (default ON since OT3-1063) takes them as
 // client class, so each character's client runs them on its own calendar and files their locals.
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContentTable } from '../src/core/content-table';
+import { loadConfig } from '../src/config';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -71,6 +72,12 @@ test('content table: off (default) keeps a day counter world class; on takes it 
   // The census class drives [sharing] peerClientLocals: the peer's copy's shared-clock writes are dropped.
   assert.equal(on.censusClassOf('waitoneday'), 'client');
   assert.equal(on.censusClassOf('holamayancover'), 'world');
+});
+
+// OT3-1063: ON BY DEFAULT. Off, a character told "come back tomorrow" by Bols Indalen, Brynjolfr,
+// Kaye or Yagrum Bagarn who sleeps a day is told it again: the counter runs on the shared clock.
+test('OT3-1063: the loader turns personalDayCounters on by default', () => {
+  assert.equal(loadConfig(tmpDir('omw-pdc-')).sharing.personalDayCounters, true);
 });
 
 const PEER_PASS = 'peer-secret-1';

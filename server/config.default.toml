@@ -434,9 +434,11 @@ ownLocalScripts = ["pub_*"]
 # rest moves only that character's calendar, so on the peer's shared clock a personal rest never
 # advances them. true: they are taken as client class, so each character's client runs them on its
 # own calendar and their locals are filed on the character (with scriptClasses off they join
-# ownLocalScripts, and the peer's copy's writes are dropped by peerClientLocals). false (default):
-# the peer runs them on the shared clock, as before. Needs the tables (script-classes.json).
-personalDayCounters = false
+# ownLocalScripts, and the peer's copy's writes are dropped by peerClientLocals). true is the default
+# (OT3-1063): in single player a smith's "come back tomorrow" is answered by sleeping a day, and with
+# friends it must be too. false: the peer runs them on the shared clock, and no rest brings the order
+# closer. Needs the tables (script-classes.json).
+personalDayCounters = true
 # OT3-278: whose sky a quest script's ModRegion / ChangeWeather changes (endgame blight cleared,
 # the Mournhold weather machine). "character" (default): the running character's own, kept on
 # their doc, applied on their engine and their party followers' over the shared weather; the

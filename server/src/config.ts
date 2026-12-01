@@ -265,7 +265,7 @@ export interface Config {
     /** OT3-777: the world-only day counters (script-classes.json why `day-counter`: WaitOneDay,
      *  NarisaAdus, BolsIndalen, BrynjolfrScript) run on each character's client against that
      *  character's calendar, their locals filed on the character, so a personal rest advances
-     *  "come back tomorrow" (default off: the peer runs them on the shared clock, as before). */
+     *  "come back tomorrow" (default ON since OT3-1063: off = the peer runs them on the shared clock). */
     personalDayCounters: boolean;
     /** OT3-319: a sim-peer journal entry with no causer and no recent death behind it
      *  (default drop: counted; holders = every online holder of the quest, the old fallback). */
@@ -1228,7 +1228,7 @@ function validate(t: Tree): Config {
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', [...DEFAULT_PEER_CLIENT_SCRIPTS]), // OT3-901: the Heart chamber's ending; OT3-900: the ash vampires' weakening of Dagoth Ur is the server's
       ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', ['pub_*']),
-      personalDayCounters: optBool(t, 'sharing', 'personalDayCounters', false), // OT3-777
+      personalDayCounters: optBool(t, 'sharing', 'personalDayCounters', true), // OT3-777; OT3-1063: on by default (a personal rest advances "come back tomorrow", as in single player)
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
       peerUnattributedPhase: optEnum(t, 'sharing', 'peerUnattributedPhase', ['drop', 'hold'] as const, 'drop'),
       stageEnables: optBool(t, 'sharing', 'stageEnables', true),
