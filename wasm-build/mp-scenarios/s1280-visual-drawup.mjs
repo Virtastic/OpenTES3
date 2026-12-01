@@ -16,11 +16,15 @@
 // itself hidden by the MWScript ToggleMenus line (mwscript: on Fargoth; checked by the bottom-left
 // HUD box changing while the scene does not), the settings that shape the lighting read back from
 // /settings.cfg ([Shadows], [Shaders] lighting method / max lights, [Camera], [Fog], [Terrain],
-// [Post Processing], [Video], [Water]). Then, per HOUR BLOCK (drawup.mjs HOUR_ORDER: noon 12, dusk
-// 19, night 23; DRAWUP_HOURS picks): back to the Seyda Neen start, rest to the hour (pinHour),
+// [Post Processing], [Video], [Water]). OT3-1106: DRAWUP_QUERY (page switches, e.g. &noshadow=1,
+// &maxlights=8, &gamma=1) goes on the client's URL for the attribution runs, recorded in the
+// manifest, findings.json and the sheet title; anything but &name=value pairs FAILS the run. Then,
+// per HOUR BLOCK (drawup.mjs HOUR_ORDER: noon 12, dusk 19, night 23 by default; nightfall 20 and
+// late 1 when DRAWUP_HOURS names them): back to the Seyda Neen start, rest to the hour (pinHour),
 // Clear forced in every region of the route (ChangeWeather on Fargoth, drawup.mjs REGIONS), and
 // per PLACE (drawup.mjs PLACES; DRAWUP_PLACES picks):
-//   exteriors  seyda-street, seyda-docks, isles-fields, vivec-canton, balmora-street, ghostgate:
+//   exteriors  seyda-street, seyda-docks, isles-fields, vivec-canton, balmora-street, ghostgate,
+//              bitter-rock (OT3-1106: s992's night band on terrain_rock_bc_17/18, cell -2,-7):
 //              snapto: + face: to the place's pose, read back (reachPose); the sky the engine
 //              draws waited for to be Clear (awaitSky, DRAWUP_SKY_S 180 s);
 //   interiors  vivec-waistworks (44 light refs), balmora-mages (30), arkngthand (a Dwemer ruin,
@@ -77,7 +81,7 @@ import { decodePng, encodePng } from '../image-diff.mjs';
 import { SERVER_RULES, faceCommand, snapCommand } from '../look-ab.mjs';
 import { GPU_COUNTERS_RE, HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
 import { CADENCE_MS, CLEAR, DETECT, FRAME_STATE, HOURS, HUD_BOX, REGIONS, SCENE_BOX, SEQUENCES, STILL, TURN, WALK, boxesOn, contactSheet, createAnalyzer, drawBox,
-  drawupIndex, drawupMinutes, drawupPlan, drawupSheet, encodeApng, fovOfSettings, frameGrids, frameStateOf, framesToKeep, gateFindings, meanAbsDiff, placeNamed,
+  drawupIndex, drawupMinutes, drawupPlan, drawupQuery, drawupSheet, encodeApng, fovOfSettings, frameGrids, frameStateOf, framesToKeep, gateFindings, meanAbsDiff, placeNamed,
   rankFindings, sequenceMs, settingsSections, stateSummary, thumbOf, turnTarget } from '../drawup.mjs';
 
 const list = (name) => (process.env[name] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -95,6 +99,8 @@ const GATE = process.env.DRAWUP_GATE === '1';
 const GATE_LEVELS = envNum('DRAWUP_GATE_LEVELS', 20);
 const UNCAPPED = process.env.DRAWUP_UNCAPPED !== '0';
 const READ_CFG = "(function(){try{var fs=(typeof FS!=='undefined')?FS:(window.Module&&Module.FS);return fs?fs.readFile('/settings.cfg',{encoding:'utf8'}):''}catch(e){return ''}})()";
+// OT3-1106: the attribution runs' page switches (A: none, B: &noshadow=1, C: &maxlights=8, D: &gamma=1).
+const QUERY = drawupQuery(process.env.DRAWUP_QUERY);
 const OUTDOORS = '/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))';
 const SEYDA = placeNamed('seyda-street');
 
@@ -148,13 +154,15 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   assert.ok(PLAN, `the plan: ${PLAN_ERROR}`);
+  assert.ok(!QUERY.error, QUERY.error); // refused, never dropped: the run would be read as another
   const pass = openPass(ctx, { dir: 'drawup', title: 's1280 draw-up: the anchor stills', ticket: 'OT3-1032', sampleS: 2,
     intro: 'OT3-1032: each place and hour\'s settled still before its sequences, the same camera on both renderers. The sequences and their findings are on drawup.html.' });
   const { failures, manifest } = pass;
   const OUT = pass.out, R = pass.renderer;
   const FR = `${R}-frames`;
   mkdirSync(join(OUT, FR), { recursive: true });
-  ctx.log(`pass ${R} (SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}); tier ${TIER}; ${PLAN.segments.length} segments (${PLAN.blocks.join(', ')}; ${PLAN.places.join(', ')}); `
+  manifest.checks.query = QUERY.query;
+  ctx.log(`pass ${R} (SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}); tier ${TIER}; page switches ${QUERY.query || '(none: run A)'}; ${PLAN.segments.length} segments (${PLAN.blocks.join(', ')}; ${PLAN.places.join(', ')}); `
     + `cadence ${CADENCE} ms, turn ${TURN_CFG.totalDeg} deg at ${TURN_CFG.rateDegS} deg/s, walk ${WALK_CFG.ms} ms, still ${STILL_CFG.ms} ms; view distance ${VD_FREE ? 'free' : 'pinned at the ceiling'}; budget ${Math.round(timeoutMs / 60_000)} min`);
   const chromeArgs = UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
   const segments = [];
@@ -309,7 +317,7 @@ export default async function run(ctx) {
   }
 
   try {
-    c = await ctx.launchClient('drawup', `&tier=${TIER}`, { ...BOOT, chromeArgs });
+    c = await ctx.launchClient('drawup', `&tier=${TIER}${QUERY.query}`, { ...BOOT, chromeArgs });
     await c.dismissTour().catch(() => {});
     pass.client(c);
     await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});
@@ -349,11 +357,11 @@ export default async function run(ctx) {
     // The findings, the sheet, the index (both renderers on record).
     const rows = segments.flatMap((s) => s.sequences.flatMap((q) => (q.findings ?? []).map((f) => ({ key: s.key, place: s.place, hour: s.hour, ...f }))));
     const lean = segments.map((s) => ({ ...s, sequences: s.sequences.map(({ findings, ...q }) => ({ ...q, findings: findings ?? [] })) }));
-    const record = { renderer: R, engine: manifest.engine, at: manifest.at, ticket: 'OT3-1032', window: windowSize, tier: TIER, cadenceMs: CADENCE, turn: TURN_CFG, walk: WALK_CFG, still: STILL_CFG,
+    const record = { renderer: R, engine: manifest.engine, at: manifest.at, ticket: 'OT3-1032', window: windowSize, tier: TIER, query: QUERY.query, cadenceMs: CADENCE, turn: TURN_CFG, walk: WALK_CFG, still: STILL_CFG,
       viewDistance: VD_FREE ? 'free' : 'pinned at the ceiling', detect: DETECT, settings, hud, plan: PLAN, segments: lean, findings: rows };
     writeFileSync(join(OUT, `${R}-findings.json`), JSON.stringify(record, null, 1) + '\n');
-    writeFileSync(join(OUT, `${R}-drawup.html`), drawupSheet({ renderer: R, engine: manifest.engine, at: manifest.at, segments: lean, settings, hud,
-      notes: [`tier ${TIER}, window ${windowSize}, view distance ${VD_FREE ? 'free' : 'pinned at the ceiling'}, frame every ${CADENCE} ms`] }));
+    writeFileSync(join(OUT, `${R}-drawup.html`), drawupSheet({ renderer: R, engine: manifest.engine, at: manifest.at, segments: lean, settings, hud, query: QUERY.query,
+      notes: [`tier ${TIER}, window ${windowSize}, view distance ${VD_FREE ? 'free' : 'pinned at the ceiling'}, frame every ${CADENCE} ms`, `page switches (DRAWUP_QUERY): ${QUERY.query || 'none (run A, the shipped look)'}`] }));
     const byR = {};
     for (const r of ['webgl2', 'webgpu']) {
       const f = join(OUT, `${r}-findings.json`);

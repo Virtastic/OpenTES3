@@ -62,9 +62,15 @@ export const yawFromTo = (from, to) => Math.round((Math.atan2(to.x - from.x, to.
 // THE PLAN
 // ---------------------------------------------------------------------------------------------
 
-/** The game hours of the draw-up: noon, dusk (sunset 18 + half its 2 h), night (s992's 23). */
-export const HOURS = { noon: 12, dusk: 19, night: 23 };
-export const HOUR_ORDER = ['noon', 'dusk', 'night'];
+/**
+ * The game hours of the draw-up: noon, dusk (sunset 18 + half its 2 h), night (s992's 23), and
+ * (OT3-1106) nightfall (20: the night light lies flat, the long shadow bands) and late (1: the night
+ * light overhead), the hours that tell a shadow from geometry. Asked for by name (DRAWUP_HOURS);
+ * a run that names none takes DEFAULT_HOURS.
+ */
+export const HOURS = { noon: 12, dusk: 19, night: 23, nightfall: 20, late: 1 };
+export const HOUR_ORDER = ['noon', 'dusk', 'night', 'nightfall', 'late'];
+export const DEFAULT_HOURS = ['noon', 'dusk', 'night'];
 /** Clear (core.weather.records order, the ChangeWeather argument). */
 export const CLEAR = 0;
 /** The regions the exterior places stand in (Morrowind.esm CELL RGNN): Clear is forced in all. */
@@ -108,6 +114,12 @@ export const PLACES = [
     what: "Balmora outside Caius Cosades' door (s992 balmora-street), down the street" },
   { name: 'ghostgate', region: 'Ashlands Region', spot: { x: 19715, y: 38795, z: 1369 }, yaw: 180, pitch: 3, walkYaw: 180,
     what: 'Ghostgate (cell 2,4, Ashlands) outside the Tower of Dusk, south through the gate court; Red Mountain behind' },
+  // OT3-1106: s992's region-south stop (webgpu-walk.mjs SPOTS.regionWalker), where the night still
+  // shows a near-black stair-stepped band across terrain_rock_bc_17/18: shadow or geometry? Cell
+  // -2,-7 is the Ascadian Isles side of the Bitter Coast border (webgpu-walk.mjs region-watch: the
+  // walker crossed into it from -2,-8); Clear is forced in both regions.
+  { name: 'bitter-rock', region: 'Ascadian Isles Region', spot: { x: -12551, y: -56900, z: 900 }, yaw: 180, pitch: 2.7, walkYaw: 180,
+    what: 's992 region-south: terrain_rock_bc_17/18, the night band (cell -2,-7)' },
   { name: 'vivec-waistworks', interior: { cell: 'Vivec, Foreign Quarter Upper Waistworks', outsideCell: '3,-10', outside: { x: 32199, y: -79119, z: 3095 } },
     yaw: 90, pitch: 5, what: 'a Vivec canton interior with many lights (Foreign Quarter Upper Waistworks: 44 light refs)' },
   { name: 'balmora-mages', interior: { cell: 'Balmora, Guild of Mages', outsideCell: '-3,-2', outside: { x: -22067, y: -14040, z: 621 } },
@@ -131,7 +143,7 @@ export function drawupPlan({ places = [], hours = [], interiorHours = 'once' } =
   const hs = (hours ?? []).map(lc).filter(Boolean);
   for (const h of hs) if (!(h in HOURS)) throw new Error(`unknown hour "${h}" (${HOUR_ORDER.join(', ')})`);
   const keepP = PLACES.filter((p) => !ps.length || ps.includes(p.name));
-  const keepH = HOUR_ORDER.filter((h) => !hs.length || hs.includes(h));
+  const keepH = HOUR_ORDER.filter((h) => (hs.length ? hs.includes(h) : DEFAULT_HOURS.includes(h)));
   if (!keepP.length || !keepH.length) throw new Error('the selection keeps nothing');
   const ext = keepP.filter((p) => !p.interior), int = keepP.filter((p) => p.interior).sort((a, b) => Number(!!a.dungeon) - Number(!!b.dungeon));
   const seg = (p, h) => ({ key: `${p.name}-${h}`, place: p.name, hour: h, hourValue: HOURS[h], interior: !!p.interior, sequences: [...SEQUENCES] });
@@ -142,6 +154,19 @@ export function drawupPlan({ places = [], hours = [], interiorHours = 'once' } =
   }
   if (interiorHours !== 'all' && int.length) for (const p of int) segments.push(seg(p, keepH[keepH.length - 1]));
   return { hours: keepH, places: keepP.map((p) => p.name), segments, blocks: keepH };
+}
+
+/**
+ * OT3-1106: DRAWUP_QUERY, page switches for an attribution run (&noshadow=1, &maxlights=8,
+ * &gamma=1 ...) appended to the client's URL as they are -- so only &name=value pairs of plain
+ * characters pass. Returns { query } or { error } (the scenario fails on it, never drops it).
+ */
+export const QUERY_FORM = /^(&[a-z0-9]+=[A-Za-z0-9.,_-]*)*$/;
+export function drawupQuery(raw) {
+  const q = String(raw ?? '').trim();
+  if (!QUERY_FORM.test(q)) return { query: q, error: `DRAWUP_QUERY "${q}" is not a list of &name=value page switches (letters, digits and . , _ - only)` };
+  if (/(^|&)tier=/.test(q)) return { query: q, error: 'DRAWUP_QUERY must not set the tier (DRAWUP_TIER does)' };
+  return { query: q };
 }
 
 /** The run's time budget in minutes: the boot, each hour block (rest, weather), each segment. */
@@ -318,6 +343,14 @@ export const DETECT = {
   pumpMin: 4, // a whole-frame delta that counts as a swing
   pumpReversals: 2, // swings that change direction this often are pumping
   pumpJump: 12, // a single whole-frame jump
+  // OT3-1106: night frames. The absolute levels above are blind in the dark (s992's night stills
+  // have a mean luminance of 16-20: a surface going from level 4 to 11, nearly 3x brighter, is under
+  // popMin) and the dark end is posterized, so where both sides of a change are dark it is also
+  // judged as a ratio: |log2((after + logFloor) / (before + logFloor))|.
+  popLog2: 0.6, // a dark cell's (or region's) change, log2 ratio
+  popDarkMax: 48, // "dark": both the before and the after mean under this level
+  logFloor: 2, // levels added to both sides (sensor noise and the 0 level)
+  pumpLog2: 0.25, // a dark whole frame's swing, log2 ratio
   farBand: 0.1, // the far band: rows within this fraction of the frame height of the horizon
   mipRatio: 1.6, // a fine-detail jump
   mipDetailMin: 3, // a tile with less detail than this (sky, a flat wall) is not judged
@@ -445,6 +478,20 @@ function detailOf(g, x0, y0, bw, bh) {
   return n ? s / n : 0;
 }
 
+/** OT3-1106: log2 of a change from `base` by `delta` levels, both sides lifted by the floor. */
+export const logRatio = (o, base, delta) => Math.log2((Math.max(0, base + delta) + o.logFloor) / (Math.max(0, base) + o.logFloor));
+/** Dark: the before and the after under popDarkMax. */
+export const darkPair = (o, base, delta) => Number.isFinite(base) && base < o.popDarkMax && base + delta < o.popDarkMax;
+/**
+ * OT3-1106: a change `delta` from `base` is a pop's size in the direction `sign` (+1 lighter, -1
+ * darker): popMin levels (the day test), or -- both sides dark -- popLog2 as a ratio (a 4 -> 11
+ * surface at night).
+ */
+export function popHit(o, base, delta, sign) {
+  if (delta * sign >= o.popMin) return true;
+  return darkPair(o, base, delta) && sign * logRatio(o, base, delta) >= o.popLog2;
+}
+
 /**
  * The tiles of one frame pair with the motion taken out (the per-tile search around the global
  * shift). Returns { tw, th, tile, shift, valid, dx, dy, delta, residual, coarse, detail,
@@ -458,11 +505,13 @@ export function pairTiles(prevF, curF, shift, o = DETECT) {
   const r = C.scale / CD.scale;
   const IP = integral(P), IC = integral(C);
   const out = { tw, th, tile: T, shift, valid: new Uint8Array(n), dx: new Int16Array(n), dy: new Int16Array(n), delta: new Float32Array(n),
-    residual: new Float32Array(n), coarse: new Float32Array(n), detail: new Float32Array(n), prevDetail: new Float32Array(n), raw: new Float32Array(n) };
+    residual: new Float32Array(n), coarse: new Float32Array(n), detail: new Float32Array(n), prevDetail: new Float32Array(n), raw: new Float32Array(n),
+    base: new Float32Array(n) }; // OT3-1106: the matched previous tile's mean (the "before" of delta)
   // The cells (cell x cell grid px inside each tile) of the matched difference: where in the tile
   // the change is, so a pop that covers part of a tile is measured where it is.
   const CS = Math.max(1, Math.min(T, o.cell ?? 4)), k = Math.floor(T / CS), cw = tw * k, ch = th * k;
-  Object.assign(out, { cell: CS, cw, ch, cellDelta: new Float32Array(cw * ch), cellCons: new Float32Array(cw * ch), cellRes: new Float32Array(cw * ch) });
+  // OT3-1106: cellBase, the previous frame's mean over the matched cell (the "before" of cellDelta).
+  Object.assign(out, { cell: CS, cw, ch, cellDelta: new Float32Array(cw * ch), cellCons: new Float32Array(cw * ch), cellRes: new Float32Array(cw * ch), cellBase: new Float32Array(cw * ch) });
   const TT = T * T, H2 = T >> 1;
   for (let ty = 0; ty < th; ty++) {
     for (let tx = 0; tx < tw; tx++) {
@@ -497,6 +546,7 @@ export function pairTiles(prevF, curF, shift, o = DETECT) {
       out.valid[i] = 1;
       out.dx[i] = bsx; out.dy[i] = bsy;
       out.delta[i] = mc - bmp;
+      out.base[i] = bmp;
       out.residual[i] = best;
       // The coarse structure: the four quadrant means, zero-mean, against the matched tile's.
       let cq = 0;
@@ -510,13 +560,13 @@ export function pairTiles(prevF, curF, shift, o = DETECT) {
       out.prevDetail[i] = detailOf(PD, (x0 + bsx) * r, (y0 + bsy) * r, T * r, T * r);
       for (let cy = 0; cy < k; cy++) {
         for (let cx = 0; cx < k; cx++) {
-          let sum = 0, pos = 0, neg = 0;
+          let sum = 0, pos = 0, neg = 0, before = 0;
           const ds = [];
           for (let y = cy * CS; y < (cy + 1) * CS; y++) {
             const co = (y0 + y) * w + x0, po = (y0 + bsy + y) * w + x0 + bsx;
             for (let x = cx * CS; x < (cx + 1) * CS; x++) {
               const d = C.l[co + x] - P.l[po + x];
-              ds.push(d); sum += d;
+              ds.push(d); sum += d; before += P.l[po + x];
               if (d >= 2) pos++; else if (d <= -2) neg++;
             }
           }
@@ -525,6 +575,7 @@ export function pairTiles(prevF, curF, shift, o = DETECT) {
           for (const d of ds) res += Math.abs(d - md);
           const j = (ty * k + cy) * cw + tx * k + cx;
           out.cellDelta[j] = md;
+          out.cellBase[j] = before / ds.length;
           out.cellCons[j] = (md >= 0 ? pos : neg) / ds.length;
           out.cellRes[j] = res / ds.length;
         }
@@ -687,7 +738,11 @@ export function analyzePairs({ frames, pairs, bands, horizon, opts, meta = {} })
       const cy = (tileRow(i) + 0.5) * T;
       if (farRows && cy >= farRows[0] && cy <= farRows[1]) far.push(t.delta[i]);
     }
-    const rec = { k: p.k, shift: { dx: p.shift.dx, dy: p.shift.dy }, global: all.length >= Math.max(4, n * 0.15) ? r1(median(all)) : null,
+    const enough = all.length >= Math.max(4, n * 0.15);
+    const bases = [];
+    for (let i = 0; i < n; i++) if (matched(i)) bases.push(t.base[i]);
+    const rec = { k: p.k, shift: { dx: p.shift.dx, dy: p.shift.dy }, global: enough ? r1(median(all)) : null,
+      globalBase: enough ? r1(median(bases)) : null, // OT3-1106: the frame's level before the change
       far: far.length >= 3 ? r1(median(far)) : null, matched: all.length, valid: validN };
     perPair.push(rec);
 
@@ -701,7 +756,7 @@ export function analyzePairs({ frames, pairs, bands, horizon, opts, meta = {} })
     for (const sign of [1, -1]) {
       const on = new Uint8Array(cn);
       for (let j = 0; j < cn; j++) {
-        if (t.cellDelta[j] * sign < o.popMin || t.cellCons[j] < o.popConsistency || t.cellRes[j] > o.residualMax) continue;
+        if (!popHit(o, t.cellBase[j], t.cellDelta[j], sign) || t.cellCons[j] < o.popConsistency || t.cellRes[j] > o.residualMax) continue;
         if (cellUsable(j)) on[j] = 1;
       }
       for (const comp of components(on, cw, ch)) {
@@ -721,18 +776,25 @@ export function analyzePairs({ frames, pairs, bands, horizon, opts, meta = {} })
         const m = comp.reduce((acc, j) => acc + t.cellDelta[j], 0) / comp.length;
         const ringMed = median([...ring].map((j) => t.cellDelta[j]));
         const excess = m - ringMed;
-        if (excess * sign < o.popMin) continue;
+        // OT3-1106: in the dark, the excess over the ring as a ratio (the region's change less the
+        // ring's, each in log2 against its own before).
+        const mb = comp.reduce((acc, j) => acc + t.cellBase[j], 0) / comp.length;
+        const ringBase = median([...ring].map((j) => t.cellBase[j]));
+        const dark = darkPair(o, mb, m) && darkPair(o, ringBase, ringMed);
+        const excessLog = dark ? logRatio(o, mb, m) - logRatio(o, ringBase, ringMed) : null;
+        if (excess * sign < o.popMin && !(dark && excessLog * sign >= o.popLog2)) continue;
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (const j of comp) { const x = j % cw, y = (j - x) / cw; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + 1); y1 = Math.max(y1, y + 1); }
         const c = t.cell;
         const bbox = { x0: x0 * c, y0: y0 * c, x1: x1 * c, y1: y1 * c };
-        pops.push({ k: p.k, sign, mag: m, excess, ringMed, cells: comp.length, bbox,
+        pops.push({ k: p.k, sign, mag: m, excess, ringMed, cells: comp.length, bbox, base: mb, excessLog,
           residual: comp.reduce((acc, j) => acc + t.cellRes[j], 0) / comp.length, consistency: comp.reduce((acc, j) => acc + t.cellCons[j], 0) / comp.length });
       }
     }
   }
   for (const e of pops) {
     findings.push({ kind: 'pop', frame: e.k, frames: [e.k - 1, e.k], sign: e.sign > 0 ? 'lighter' : 'darker', magnitude: r1(e.mag), excess: r1(e.excess),
+      before: r1(e.base), ...(e.excessLog !== null ? { excessLog2: r3(e.excessLog) } : {}),
       ringDelta: r1(e.ringMed), cells: e.cells, residual: r1(e.residual), consistency: r3(e.consistency), region: region(e.bbox.x0, e.bbox.y0, e.bbox.x1, e.bbox.y1), state: attribution(e.k - 1, e.k) });
   }
 
@@ -761,11 +823,13 @@ export function analyzePairs({ frames, pairs, bands, horizon, opts, meta = {} })
 
   // Whole-frame jumps and pumping, overall and in the far band.
   for (const [key, kind] of [['global', 'pumping'], ['far', 'far-pumping']]) {
-    const series = perPair.map((p) => ({ k: p.k, v: p[key] })).filter((x) => Number.isFinite(x.v));
+    const series = perPair.map((p) => ({ k: p.k, v: p[key], b: p.globalBase })).filter((x) => Number.isFinite(x.v));
     for (const x of series) {
       if (Math.abs(x.v) >= o.pumpJump) findings.push({ kind: key === 'global' ? 'jump' : 'far-jump', frame: x.k, frames: [x.k - 1, x.k], sign: x.v > 0 ? 'lighter' : 'darker', magnitude: x.v, state: attribution(x.k - 1, x.k) });
     }
-    const swings = series.filter((x) => Math.abs(x.v) >= o.pumpMin);
+    // OT3-1106: a dark frame (its level and the swing's other side under popDarkMax) also swings
+    // by a ratio: pumpLog2 (the far band is judged against the whole frame's level).
+    const swings = series.filter((x) => Math.abs(x.v) >= o.pumpMin || (darkPair(o, x.b, x.v) && Math.abs(logRatio(o, x.b, x.v)) >= o.pumpLog2));
     let reversals = 0;
     for (let i = 1; i < swings.length; i++) if (Math.sign(swings[i].v) !== Math.sign(swings[i - 1].v)) reversals++;
     if (reversals >= o.pumpReversals) {
@@ -1041,7 +1105,7 @@ const fmtRegion = (r) => (r ? `${r.x},${r.y} ${r.w}x${r.h}` : '');
  * One renderer's sheet. seg: [{ key, place, hour, what, interior, anchor (file), sequences: [{ kind,
  * frames, sheet, strip, cols, cell, kept: [{ k, file, marked }], findings, counts, stateSummary }] }].
  */
-export function drawupSheet({ renderer, engine = '', at = '', segments, settings = null, hud = null, notes = [] }) {
+export function drawupSheet({ renderer, engine = '', at = '', segments, settings = null, hud = null, notes = [], query = '' }) {
   const total = {};
   for (const s of segments) for (const q of s.sequences) for (const f of q.findings) total[f.kind] = (total[f.kind] ?? 0) + 1;
   const kinds = KIND_ORDER.filter((k) => segments.some((s) => s.sequences.some((q) => q.counts?.[k])));
@@ -1079,8 +1143,11 @@ export function drawupSheet({ renderer, engine = '', at = '', segments, settings
       + (s.anchor ? `<p>anchor still (settled, paired across renderers on index.html): <a href="${esc(s.anchor)}">${esc(s.anchor)}</a></p>` : '')
       + (s.problems?.length ? `<p class="bad">${s.problems.map(esc).join('<br>')}</p>` : '') + seqs;
   }).join('');
-  return `<!doctype html><meta charset="utf-8"><title>s1280 draw-up ${esc(renderer)}</title><style>${CSS}</style>`
-    + `<h1>s1280 visual draw-up: ${esc(renderer)}</h1><p>OT3-1032. Engine ${esc(engine)}, ${esc(at)}. Findings: ${Object.entries(total).map(([k, v]) => `${v} ${esc(k)}`).join(', ') || 'none'}.</p>`
+  // OT3-1106: the attribution run's page switches (DRAWUP_QUERY) name the sheet: run B (&noshadow=1)
+  // must never be read as run A.
+  const run = query ? ` ${query}` : '';
+  return `<!doctype html><meta charset="utf-8"><title>s1280 draw-up ${esc(renderer)}${esc(run)}</title><style>${CSS}</style>`
+    + `<h1>s1280 visual draw-up: ${esc(renderer)}${query ? ` (page switches ${esc(query)})` : ''}</h1><p>OT3-1032. Engine ${esc(engine)}, ${esc(at)}. Findings: ${Object.entries(total).map(([k, v]) => `${v} ${esc(k)}`).join(', ') || 'none'}.</p>`
     + `<p class="dim">Each place and hour: a still control (2 s, the camera not moving: what changes on its own: flicker, NPCs, water), a slow 360 degree turn and a 5 s walk, a frame every ~200 ms. `
     + 'A finding is a change the camera motion does not explain (wasm-build/drawup.mjs). Compare a place\'s turn and walk with its still control: a kind that shows only when the camera moves is the target.</p>'
     + (hud ? `<p class="dim">HUD: ${esc(JSON.stringify(hud))}</p>` : '') + (settings ? `<details><summary>settings.cfg (the sections that shape lighting)</summary><pre>${esc(JSON.stringify(settings, null, 1))}</pre></details>` : '')

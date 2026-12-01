@@ -61,10 +61,10 @@ function frame(offset: number, edit?: Edit, hud = true) {
   return { width: W, height: H, data };
 }
 /** A sequence of n turn frames (frame k with edits(k)), through the analyzer. */
-async function analyze(n: number, edits: (k: number) => Edit | undefined, { step = STEP, pitch = 0, extra = {} } = {}) {
+async function analyze(n: number, edits: (k: number) => Edit | undefined, { step = STEP, pitch = 0, extra = {}, hud = true } = {}) {
   const m = await lib();
   const an = m.createAnalyzer({ ...T_OPTS, ...extra }, { pitch, fovY: 60, name: 'test' });
-  for (let k = 0; k < n; k++) an.add(m.frameGrids(frame(k * step, edits(k)), { scale: T_OPTS.scale }), { t: k * 200, state: { vd: 7168 + (k === 5 ? 1024 : 0), cell: '-2,-9' } });
+  for (let k = 0; k < n; k++) an.add(m.frameGrids(frame(k * step, edits(k), hud), { scale: T_OPTS.scale }), { t: k * 200, state: { vd: 7168 + (k === 5 ? 1024 : 0), cell: '-2,-9' } });
   return an.finish();
 }
 const kinds = (r: Any) => r.findings.map((f: Any) => f.kind).sort();
@@ -195,14 +195,19 @@ test('the plan: places, hours, interiors once at the end with the dungeon last, 
   const m = await lib();
   const p = m.drawupPlan();
   assert.deepEqual(p.hours, ['noon', 'dusk', 'night']);
-  assert.equal(p.segments.length, 6 * 3 + 3);
+  assert.equal(p.segments.length, 7 * 3 + 3);
   assert.deepEqual(p.segments.slice(-3).map((s: Any) => s.place), ['vivec-waistworks', 'balmora-mages', 'arkngthand']);
   assert.ok(p.segments.slice(-3).every((s: Any) => s.interior && s.hour === 'night'));
   assert.deepEqual(p.segments.slice(0, 6).map((s: Any) => s.key), ['seyda-street-noon', 'seyda-docks-noon', 'isles-fields-noon', 'vivec-canton-noon', 'balmora-street-noon', 'ghostgate-noon']);
   assert.equal(new Set(p.segments.map((s: Any) => s.key)).size, p.segments.length);
   assert.ok(p.segments.every((s: Any) => s.sequences.join() === 'still,turn,walk'));
   const all = m.drawupPlan({ interiorHours: 'all' });
-  assert.equal(all.segments.length, 9 * 3);
+  assert.equal(all.segments.length, 10 * 3);
+  // OT3-1106: the flat-light and the overhead night hours, asked for by name, in HOUR_ORDER; the
+  // Bitter Coast rock pose of s992's night band.
+  const flat = m.drawupPlan({ hours: ['late', 'nightfall'], places: ['bitter-rock'] });
+  assert.deepEqual(flat.segments.map((s: Any) => `${s.key}@${s.hourValue}`), ['bitter-rock-nightfall@20', 'bitter-rock-late@1']);
+  assert.deepEqual(m.drawupPlan({ hours: ['night', 'nightfall', 'late'], places: ['bitter-rock'] }).hours, ['night', 'nightfall', 'late']);
   const sel = m.drawupPlan({ places: ['Balmora-Mages', 'seyda-street'], hours: ['night'] });
   assert.deepEqual(sel.segments.map((s: Any) => s.key), ['seyda-street-night', 'balmora-mages-night']);
   assert.throws(() => m.drawupPlan({ places: ['balmora'] }), /unknown place/);
@@ -239,6 +244,23 @@ test('the places: each exterior has a spot, a pose, a walk heading and a forced 
   // The coordinator's list: Seyda Neen street and docks, Balmora street and a many-light interior, a
   // Vivec canton outside and in, the Ascadian Isles, the Ashlands/Ghostgate, a dungeon.
   for (const n of ['seyda-street', 'seyda-docks', 'balmora-street', 'balmora-mages', 'vivec-canton', 'vivec-waistworks', 'isles-fields', 'ghostgate', 'arkngthand']) assert.ok(names.includes(n), n);
+  // OT3-1106: s992's region-south stop (webgpu-walk.mjs SPOTS.regionWalker, yaw 180, pitch 2.7) in cell -2,-7.
+  const rock = m.placeNamed('bitter-rock');
+  assert.deepEqual([rock.yaw, rock.pitch, rock.walkYaw], [180, 2.7, 180]);
+  assert.equal(gridKey(rock.spot.x, rock.spot.y), '-2,-7');
+});
+
+test('OT3-1106: DRAWUP_QUERY -- page switches pass, anything that could break the URL or set the tier is refused', opts, async () => {
+  const m = await lib();
+  for (const q of ['', '&noshadow=1', '&maxlights=8', '&gamma=1', '&noshadow=1&maxlights=8', '&ppchain=bloomlinear,adjustments', '&gamma=1.2', '&terraindiag=1'])
+    assert.deepEqual(m.drawupQuery(q), { query: q }, q);
+  for (const q of ['&x=<', 'noshadow=1', '&noshadow=1&', '&a=b c', '&a=%3C', '&A=1', '&a=1#x', '&tier=low'])
+    assert.ok(m.drawupQuery(q).error, `refused: ${q}`);
+  // The sheet names the run.
+  const sheet = m.drawupSheet({ renderer: 'webgl2', segments: [], query: '&noshadow=1' });
+  assert.match(sheet, /<title>s1280 draw-up webgl2 &amp;noshadow=1<\/title>/);
+  assert.match(sheet, /page switches &amp;noshadow=1/);
+  assert.doesNotMatch(m.drawupSheet({ renderer: 'webgl2', segments: [] }), /page switches/);
 });
 
 test('the frame state: parsed from the page read, and what changed between two frames', opts, async () => {
@@ -357,4 +379,51 @@ test('s1280 exists, is a measurement on the drawup module, and has its JOURNEY r
   assert.match(src, /from '\.\.\/drawup\.mjs'/);
   assert.match(src, /openPass\(/, 'one pass per renderer (_webgpuab.mjs)');
   assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s1280 \| s1280-visual-drawup\.mjs \|/m);
+  // OT3-1106: the query reaches the client's URL, is refused as a failure, and is on the record.
+  assert.match(src, /const QUERY = drawupQuery\(process\.env\.DRAWUP_QUERY\);/);
+  assert.match(src, /assert\.ok\(!QUERY\.error, QUERY\.error\)/);
+  assert.match(src, /ctx\.launchClient\('drawup', `&tier=\$\{TIER\}\$\{QUERY\.query\}`/);
+  assert.match(src, /manifest\.checks\.query = QUERY\.query;/);
+  assert.match(src, /query: QUERY\.query,/);
+});
+
+// OT3-1106: night frames. The world's texture at a night level (4-20), a region of it darker still (3-5).
+const night = (l: number) => 4 + ((l - 55) * 16) / 140;
+const nearRegion = (u: number, v: number) => u >= 100 && u < 148 && v >= 24 && v < 64;
+const nightEdit = (lift: number) => (u: number, v: number, l: number) => (nearRegion(u, v) ? 3 + ((l - 55) * 2) / 140 + lift : night(l));
+const noisy = (k: number, e: Edit): Edit => (u, v, l, x, y) => e(u, v, l, x, y) + (hash(x, y, 100 + k) < 0.5 ? -1 : 1);
+
+test('OT3-1106: at night a dark surface that goes from level 4 to 11 is a pop (under popMin, 3x brighter)', opts, async () => {
+  const m = await lib();
+  assert.equal(m.popHit(m.DETECT, 4, 7, 1), true, '4 -> 11 at night');
+  assert.equal(m.popHit(m.DETECT, 100, 7, 1), false, 'a 7-level change in daylight is not');
+  assert.equal(m.popHit(m.DETECT, 4, 1, 1), false, 'one level of noise is not');
+  assert.equal(m.popHit(m.DETECT, 11, -7, -1), true, 'and back down');
+  assert.equal(m.popHit(m.DETECT, 100, 14, 1), true, 'the day test still holds');
+  // No HUD box: s1280 hides the HUD (ToggleMenus), and a 20/230 box outweighs a 4-20 scene in the shift search.
+  const r = await analyze(14, (k) => nightEdit(k >= 6 ? 7 : 0), { hud: false });
+  assert.equal(r.moving, true, JSON.stringify(r.perPair.slice(0, 4)));
+  const pops = r.findings.filter((f: Any) => f.kind === 'pop');
+  assert.equal(pops.length, 1, JSON.stringify(r.findings));
+  assert.equal(pops[0].frame, 6);
+  assert.equal(pops[0].sign, 'lighter');
+  assert.ok(pops[0].magnitude < m.DETECT.popMin && pops[0].excessLog2 >= m.DETECT.popLog2, JSON.stringify(pops[0]));
+  assert.ok(pops[0].before < 6, `the before level ${pops[0].before}`);
+  assert.equal(r.findings.filter((f: Any) => f.kind !== 'pop').length, 0, JSON.stringify(r.findings));
+});
+
+test('OT3-1106: night noise of +-1 a pixel on every frame and a +1 whole-frame step find nothing', opts, async () => {
+  const r = await analyze(14, (k) => noisy(k, (u, v, l) => nightEdit(0)(u, v, l) + (k >= 7 ? 1 : 0)), { hud: false });
+  assert.equal(r.moving, true, JSON.stringify(r.perPair.slice(0, 4)));
+  assert.deepEqual(r.findings, [], JSON.stringify(r.findings.slice(0, 3)));
+});
+
+test('OT3-1106: a dark frame swinging by a third is pumping (under pumpMin), a day frame swinging 3 levels is not', opts, async () => {
+  const dark = await analyze(14, (k) => (u, v, l) => nightEdit(0)(u, v, l) * (k % 2 ? 1.25 : 1), { hud: false });
+  const p = dark.findings.filter((f: Any) => f.kind === 'pumping');
+  assert.equal(p.length, 1, JSON.stringify(dark.findings));
+  assert.ok(Math.abs(p[0].magnitude) < 4, `under the day threshold: ${p[0].magnitude}`);
+  assert.ok(dark.perPair.every((x: Any) => x.globalBase === null || x.globalBase < 48), 'each pair carries its level');
+  const day = await analyze(14, (k) => (k % 2 ? (_u, _v, l) => l + 3 : undefined));
+  assert.equal(day.findings.filter((f: Any) => f.kind === 'pumping').length, 0, JSON.stringify(day.findings));
 });
