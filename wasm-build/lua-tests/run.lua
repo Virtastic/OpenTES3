@@ -17482,6 +17482,56 @@ do
       and tick:find('elseif plateState.dirty then', 1, true) ~= nil)
 end
 
+-- OT3-1066: on a CLIENT, no body (and so no nameplate) for a player whose known cell we cannot
+-- see. A client places every puppet in its own cell at the pose's coordinates, and MP_MoveBatch
+-- spawns with no cell test: after we take a door the server, not yet told, still batches the
+-- room we left, and each pose built a body at that room's coordinates inside ours.
+do
+  local GL = './openmw/files/data/scripts/mp/global.lua'
+  local vf = excerpt(GL, 'local function parseExteriorKey(key)\n', 'local function rosterName(id)', nil,
+    'return visibleFrom', { mp = { isSystem = function() return false end } })
+  local visibleFrom = vf and vf()
+  local puppets, created = {}, 0
+  local function body(n)
+    local o = { id = 'c' .. n, isValid = function() return true end }
+    function o:teleport() end
+    function o:addScript() end
+    return o
+  end
+  local remoteCell = { [5] = 'balmora, guild of mages' }
+  local names = {
+    puppets = puppets, puppetBodies = {}, remoteCell = remoteCell, ownCellKeyCache = 'caldera, ghorak manor',
+    visibleFrom = visibleFrom, plateState = {},
+    mp = { isSystem = function() return false end }, guard = freshGuard(),
+    destCellArg = function() return 'caldera, ghorak manor' end,
+    poseInView = function() return true end, rosterName = function(id) return 'p' .. id end,
+    puppetRecordId = function() return 'rec' end, remoteIdentity = { [5] = { appearance = {} }, [6] = { appearance = {} } },
+    world = { createObject = function() created = created + 1; return body(created) end },
+    util = { vector3 = function(x, y, z) return { x = x, y = y, z = z } end },
+    retry = { remove = function() end },
+    av = setmetatable({ downedForget = function() end, pushAvatarPolicy = function() end, applyAvatarDoc = function() end },
+      { __index = function(t, k) local v = {}; rawset(t, k, v); return v end }),
+    combat = { noteAvatarBody = function() end }, actors = { refollow = function() end },
+    applyAvatarPhase = function() end, pushEquipmentToPuppet = function() end, pushStatsToPuppet = function() end,
+    lastFlags = {}, jumpEdges = {},
+  }
+  local fn, err = excerpt(GL, 'local function despawnPuppet(id)\n', '-- Appearance changed for a live puppet', nil,
+    'return spawnPuppet', names)
+  check('client spawnPuppet is where this test expects it', fn ~= nil and visibleFrom ~= nil, tostring(err))
+  if fn then
+    local spawnPuppet = fn()
+    local pose = { x = 300, y = 400, z = 0 }
+    spawnPuppet(5, pose) -- a stale batch pose from the room we just left
+    check('a pose of a player in a room we left builds no body in ours (old: a body at that room\'s coordinates)',
+      puppets[5] == nil and created == 0, 'created=' .. created)
+    remoteCell[5] = 'caldera, ghorak manor'
+    spawnPuppet(5, pose)
+    check('...the same player in our room spawns', puppets[5] ~= nil)
+    spawnPuppet(6, pose)
+    check('...and a player with no known cell (a first sighting) still spawns, as before', puppets[6] ~= nil)
+  end
+end
+
 -- Finding 12: one bad entry (or section) of MP_WorldCellState aborted the whole apply.
 do
   package.loaded['scripts.mp.objects'] = nil

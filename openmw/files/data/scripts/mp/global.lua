@@ -756,6 +756,14 @@ local function spawnPuppet(id, pose)
     end
     if type(pose) ~= 'table' then return end
     if not poseInView(pose) then return end -- the next pose in range spawns it (480)
+    -- OT3-1066: ON A CLIENT, NO BODY FOR A PLAYER WHOSE KNOWN CELL WE CANNOT SEE. A client puts
+    -- every puppet in ITS OWN cell (destCellArg) at the pose's coordinates, and MP_MoveBatch
+    -- spawns with no cell test of its own: after we take a door, the server -- which has not
+    -- heard our cell change yet -- still batches the poses of the room we left, and each one
+    -- built a body (and a nameplate) at the old room's coordinates inside the new one until the
+    -- server's leave-view caught up; poseInView passes anything while we stand indoors. A
+    -- player with no known cell (a first sighting outdoors) still spawns, as before.
+    if not mp.isSystem() and remoteCell[id] ~= nil and not visibleFrom(ownCellKeyCache, remoteCell[id]) then return end
     -- ON THE PEER, NO CELL MEANS NO SPAWN. Falling back to destCellArg() puts the avatar in
     -- the PEER's own cell at the player's coordinates -- interior coords in an exterior, say
     -- -- and its pose stream then hard-snaps the owner into the void. The PlayerCellChange
