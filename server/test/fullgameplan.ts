@@ -19,7 +19,7 @@ export const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d
 export const hasMaster = (name: string) => !!MW && existsSync(join(MW, name));
 
 export type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
-export type Info = { id: string; actor?: string; faction?: string; pcFaction?: string; result: string; text: string; conds: Cond[] };
+export type Info = { id: string; actor?: string; faction?: string; rank?: number; cell?: string; pcFaction?: string; result: string; text: string; conds: Cond[] };
 export type Db = { dials: Map<string, { type: number; infos: Map<string, Info> }>; placed: Map<string, { id: string; cell: string; pos?: number[] }> };
 
 /** What one quoted INFO must be. `actor` null: a line any speaker may say (a class or race
@@ -104,8 +104,57 @@ export async function plannerSteps(re: RegExp): Promise<(quest: string, stage: n
 /** A character's state as far as firstLine judges filters: journal indexes, globals, items held,
  *  the menu choice just made, function values (by function number: 15 PC Blunt Weapon, ...), the
  *  speaker's locals. Names lower case. A filter of another kind fails the call: the test names it. */
-export type Said = { journal?: Record<string, number>; globals?: Record<string, number>; items?: Record<string, number>; choice?: number; fns?: Record<number, number>; locals?: Record<string, number> };
+export type Said = {
+  journal?: Record<string, number>; globals?: Record<string, number>; items?: Record<string, number>; choice?: number;
+  fns?: Record<number, number>; locals?: Record<string, number>; dead?: Record<string, number>;
+  /** The PC's faction and 0-based rank, for lines with a PC faction filter (INFO DATA's PC rank). */
+  pcFaction?: string; pcRank?: number;
+  /** The speaker's disposition towards the PC, for lines with a disposition floor. */
+  disposition?: number;
+};
 const CMPS: ((a: number, b: number) => boolean)[] = [(a, b) => a === b, (a, b) => a !== b, (a, b) => a > b, (a, b) => a >= b, (a, b) => a < b, (a, b) => a <= b];
+
+type InfoData = { pcRank: number; race: string; cls: string; sex: number; disp: number };
+let infoDataCache: Map<string, InfoData> | null = null;
+/** INFO id -> what scan-quests.mjs does not keep: the PC rank its DATA asks for (0-based, -1
+ *  none), the speaker race, class and sex filters. */
+async function infoData(): Promise<Map<string, InfoData>> {
+  if (infoDataCache) return infoDataCache;
+  const { readRecords, zstr, sub } = await import('../tools/esm-reader.mjs' as string) as {
+    readRecords: (f: string) => Iterable<{ type: string; subs: [string, Buffer][] }>; zstr: (b?: Buffer) => string; sub: (r: unknown, k: string) => Buffer | undefined };
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+  infoDataCache = new Map();
+  for (const f of defaultContentList(MW!)) for (const r of readRecords(f)) {
+    if (r.type !== 'INFO') continue;
+    const d = sub(r, 'DATA');
+    infoDataCache.set(zstr(sub(r, 'INAM')), {
+      pcRank: d && d.length >= 11 ? d.readInt8(10) : -1, sex: d && d.length >= 10 ? d.readInt8(9) : -1, disp: d && d.length >= 8 ? d.readInt32LE(4) : 0,
+      race: zstr(sub(r, 'RNAM')).toLowerCase(), cls: zstr(sub(r, 'CNAM')).toLowerCase(),
+    });
+  }
+  return infoDataCache;
+}
+type Npc = { id: string; race: string; cls: string; faction?: string; rank: number; female: boolean };
+let npcCache: Map<string, Npc> | null = null;
+async function npcRecord(id: string): Promise<Npc> {
+  if (!npcCache) {
+    const { loadExtras } = await import('../tools/quest-plans.mjs' as string) as { loadExtras: (f: string[]) => { npcs: Map<string, Npc> } };
+    const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+    npcCache = loadExtras(defaultContentList(MW!)).npcs;
+  }
+  const n = npcCache.get(id);
+  assert.ok(n, `no NPC record ${id}`);
+  return n;
+}
+/** The locals the speaker's own script declares (lower case). */
+async function speakerLocals(id: string): Promise<Set<string>> {
+  const db = await retailDb() as unknown as { scripts: Map<string, string>; attached: Map<string, string[]> };
+  for (const [sid, objs] of db.attached) if (objs.includes(id)) {
+    const text = String(db.scripts.get(sid) ?? '').replace(/;.*$/gm, '');
+    return new Set([...text.matchAll(/^\s*(?:short|long|float)\s+(\w+)/gim)].map((m) => m[1]!.toLowerCase()));
+  }
+  return new Set();
+}
 
 let orderCache: Map<string, { list: string[] }> | null = null;
 /** The INFOs of `topic` in the ENGINE's order (quest-plans.mjs loadExtras, ESM::InfoOrder). */
@@ -124,22 +173,52 @@ export async function engineOrder(topic: string): Promise<Info[]> {
   return out;
 }
 
-/** The first line of `topic` that `actor` says to a character in state `s`, in the engine's order:
- *  lines of another speaker are skipped, a line with no speaker must carry no speaker filter the
- *  caller has not judged (its race/class are not loaded here: such a line fails the call unless
- *  `anyone` lists it as one this speaker does not say). */
-export async function firstLine(topic: string, actor: string, s: Said, { anyone = [] as string[] } = {}): Promise<string | undefined> {
+/** The first line of `topic` that `actor` (an NPC record) says to a character in state `s`, in the
+ *  engine's order (mwdialogue/filter.cpp): the speaker filters (id, race, class, faction and rank,
+ *  sex, cell; the Not* conditions; NotLocal against the speaker's script), the PC faction and rank,
+ *  then the conditions. A function condition the state does not give (`fns`) fails the call, naming
+ *  the line: the test must say what the character reads. `cell` is the speaker's cell (lower case). */
+export async function firstLine(topic: string, actor: string, s: Said & { cell?: string } = {}): Promise<string | undefined> {
+  const npc = await npcRecord(actor);
+  const locals = await speakerLocals(actor);
+  const data = await infoData();
   for (const i of await engineOrder(topic)) {
+    const x = data.get(i.id)!;
     if (i.actor && i.actor !== actor) continue;
-    if (!i.actor && anyone.includes(i.id)) continue;
-    assert.ok(i.actor, `INFO ${i.id} of "${topic}" names no speaker: judge it (anyone) before relying on firstLine`);
-    assert.ok(!i.pcFaction, `INFO ${i.id} of "${topic}" filters on the PC's faction (${i.pcFaction}): firstLine does not judge it`);
+    if (x.race && x.race !== npc.race) continue;
+    if (x.cls && x.cls !== npc.cls) continue;
+    if (x.sex === 0 && npc.female) continue;
+    if (x.sex === 1 && !npc.female) continue;
+    if (i.faction && (i.faction !== npc.faction || (i.rank ?? -1) > npc.rank)) continue;
+    if (i.cell && !(s.cell ?? '').startsWith(i.cell)) continue;
+    // The Not* conditions are inverted booleans (selectwrapper.cpp Type_Inverted): no comparison.
+    const speakerOk = i.conds.every((c) => {
+      if (c.type === '7') return npc.id !== c.name;
+      if (c.type === '8') return npc.faction !== c.name;
+      if (c.type === '9') return npc.cls !== c.name;
+      if (c.type === 'A') return npc.race !== c.name;
+      if (c.type === 'B') return !(s.cell ?? '').startsWith(c.name);
+      // NotLocal: !(the speaker's script declares it AND its value compares true).
+      if (c.type === 'C') return !(locals.has(c.name) && CMPS[Number(c.cmp)]!(s.locals?.[c.name] ?? 0, Number(c.value ?? 0)));
+      return true;
+    });
+    if (!speakerOk) continue;
+    if (x.disp > 0) {
+      assert.ok(s.disposition !== undefined, `INFO ${i.id} of "${topic}" asks for disposition ${x.disp}: give the state a disposition`);
+      if (s.disposition! < x.disp) continue;
+    }
+    if (i.pcFaction) {
+      assert.ok(s.pcFaction !== undefined, `INFO ${i.id} of "${topic}" filters on the PC's faction (${i.pcFaction}): give the state a pcFaction`);
+      if (i.pcFaction !== s.pcFaction || (s.pcRank ?? 0) < x.pcRank) continue;
+    }
     const pass = i.conds.every((c) => {
+      if ('789ABC'.includes(c.type)) return true;
       const cmp = CMPS[Number(c.cmp)]!, v = Number(c.value ?? 0);
       if (c.type === '4') return cmp(s.journal?.[c.name] ?? 0, v);
       if (c.type === '2') return cmp(s.globals?.[c.name] ?? 0, v);
       if (c.type === '5') return cmp(s.items?.[c.name] ?? 0, v);
-      if (c.type === '3') return cmp(s.locals?.[c.name] ?? 0, v);
+      if (c.type === '3') return locals.has(c.name) && cmp(s.locals?.[c.name] ?? 0, v); // filter.cpp: no such local, no match
+      if (c.type === '6') return cmp(s.dead?.[c.name] ?? 0, v);
       if (c.type === '1' && Number(c.fn) === 50) return s.choice !== undefined && cmp(s.choice, v);
       if (c.type === '1' && s.fns?.[Number(c.fn)] !== undefined) return cmp(s.fns[Number(c.fn)]!, v);
       assert.fail(`INFO ${i.id} of "${topic}": filter ${JSON.stringify(c)} is not judged by firstLine`);
