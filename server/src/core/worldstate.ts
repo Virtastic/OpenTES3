@@ -3418,7 +3418,7 @@ export class WorldState {
       if (ref.kind === 'net' && toCellKey !== cellKey) {
         const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
         await this.rehomeNet(cellKey, toCellKey, ref.key, x !== undefined && y !== undefined && z !== undefined ? { x, y, z } : undefined);
-      }
+      } else if (toCellKey !== cellKey) await this.rehomeActorRow(cellKey, toCellKey, ref.key); // OT3-1063 (finding 044)
       this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
@@ -3575,6 +3575,33 @@ export class WorldState {
     // A wandering creature crosses often (a fish along a corner: every few seconds): debug. A row
     // re-filed by a death is one a crossing missed: said.
     log(why === 'died' ? 'info' : 'debug', 'world.net_rehomed', { refKey, from: fromCell, to: toCell, why });
+    return true;
+  }
+
+  /**
+   * OT3-1063 (finding 044): A CONTENT ACTOR'S INVENTORY ROW GOES WITH IT. A live actor's inventory
+   * is a container row (the companion share, a merchant's stock and purse) filed in the doc of the
+   * cell the window was opened in, and only a runtime actor's row moved (rehomeNet). A follower
+   * handed potions in Balmora kept that row in Balmora's doc when it followed its player indoors;
+   * there the next share seeded a second row from the peer's copy. Every later state of either
+   * cell rewrote the follower (objects.lua resolves a row by its ref, wherever the actor stands):
+   * walk back into Balmora, after a relog or not, and the follower carried the Balmora list again,
+   * so what was taken back indoors could be taken a second time and what was given indoors was gone.
+   * The same for an outdoor trader crossing a cell border (a second stock and a full purse). The row
+   * now moves with the actor; a row the destination already holds for it is an older copy left by
+   * a crossing before this fix, and is replaced.
+   */
+  private async rehomeActorRow(fromCell: string, toCell: string, refKey: string): Promise<boolean> {
+    const from = await this.cells.get(fromCell);
+    const cont = from.containers[refKey];
+    if (cont === undefined) return false;
+    const to = await this.cells.get(toCell);
+    const replaced = to.containers[refKey] !== undefined;
+    to.containers[refKey] = cont;
+    delete from.containers[refKey];
+    this.cells.markDirty(fromCell);
+    this.cells.markDirty(toCell);
+    log('debug', 'world.actor_row_rehomed', { refKey, from: fromCell, to: toCell, replaced });
     return true;
   }
 
