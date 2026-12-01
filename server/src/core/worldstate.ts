@@ -1184,6 +1184,9 @@ export class WorldState {
   // actor facts a non-holder may state hang off it (see actorEvent, ActorDisposition).
   talkingTo?: (refKey: string, playerId: number) => boolean;
   talkedBeforeDrop?: (refKey: string, player: Player) => boolean; // OT3-278 outbox (quests.takeDroppedTalk)
+  /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (content table
+   *  dialogueFights). Unset = none: every dialogue combat order is refused, as before. */
+  dialogueFightActors?: (speaker: string, target: string) => string[];
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
   personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number) => void;
   /** OT3-446: when the talker's live conversation began and their modifier then (quests.ts). */
@@ -5371,6 +5374,21 @@ export class WorldState {
     // order (puppets.hpp ordersPuppet needs a class table), so an order then is a forged one: any
     // client could knock out, set hostile or set fighting any NPC in sight for everyone.
     if (args.order === true) {
+      // Finding 055: a DIALOGUE RESULT's NPC-on-NPC fight (Therana->StartCombat "Ra'Zahr") comes as
+      // an order whatever the class table (mwmp dialogueOrdersFight): admitted only for a line the
+      // content has, from a player in (or just out of) a conversation; the peer checks the actor.
+      delete args.actors;
+      if (!player.system && script?.startsWith('@dialogue:')) {
+        const actors = this.dialogueFightOf(player, kind, args, script);
+        if (!actors) {
+          metrics.scriptEffects.inc({ kind, result: 'order_refused' });
+          log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, script, why: 'not a dialogue fight' });
+          return;
+        }
+        args.actors = actors;
+        this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+        return;
+      }
       if (!this.acceptScriptOrders && !player.system) {
         metrics.scriptEffects.inc({ kind, result: 'order_refused' });
         log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key });
@@ -5378,6 +5396,19 @@ export class WorldState {
       }
       this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
     }
+  }
+
+  /** Finding 055: the actors this dialogue-result combat order may move (a fight the content's
+   *  dialogue results start, by the speaker the script names, on that target), or undefined when it
+   *  is none: not a fight on another actor, no such line, or no conversation behind it. */
+  private dialogueFightOf(player: Player, kind: string, args: Record<string, JsLike>, script: string): string[] | undefined {
+    if (kind !== 'combat' || args.on !== true || typeof args.target !== 'string') return undefined;
+    const target = args.target.toLowerCase();
+    if (target === 'player') return undefined;
+    const talking = player.lastTalkKey !== undefined && this.talkingTo?.(player.lastTalkKey, player.id) === true;
+    if (!talking) return undefined;
+    const actors = this.dialogueFightActors?.(script.slice('@dialogue:'.length), target) ?? [];
+    return actors.length > 0 ? actors : undefined;
   }
 
   private async door(player: Player, body: LTable): Promise<void> {

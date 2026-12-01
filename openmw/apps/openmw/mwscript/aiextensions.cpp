@@ -660,6 +660,17 @@ namespace MWScript
                         MWMP::recordScriptNote(std::move(note));
                         return;
                     }
+                    // Finding 055: a dialogue result's NPC-on-NPC fight is the holder's too (the
+                    // server admits it when the data has that line, scriptorders.ts).
+                    if (MWMP::notesEffectOn(actor) && MWMP::dialogueOrdersFight(actor, target))
+                    {
+                        MWMP::ScriptNote note = MWMP::effectNote("combat", actor);
+                        note.mOn = true;
+                        note.mOrder = true;
+                        note.mTarget = targetID.getRefIdString();
+                        MWMP::recordScriptNote(std::move(note));
+                        return;
+                    }
                     // Multiplayer client: "StartCombat Player" from a world script (not a
                     // dialogue result) lands on an AI-off puppet, so the fight never ran on
                     // the holder. Noted like a witness's crime fight; scripts/mp claims it.

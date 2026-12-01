@@ -63,7 +63,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'magic']);
 
 interface ContentTableDoc {
@@ -100,6 +100,11 @@ interface ContentTableDoc {
   effects?: Record<string, [number, number][]>;
   objectEffects?: Record<string, [number, number][]>;
   dialogueEffects?: Record<string, [number, number][]>;
+  // Finding 055 (same tool): the NPC-on-NPC fights the content's dialogue results start, as
+  // [speaker ('*' = any speaker), the actor ordered, its target] record ids, lower case
+  // ("Therana->StartCombat \"Ra'Zahr\"" in Ra'Zahr's "new clothes": ["ra'zahr", "therana",
+  // "ra'zahr"]). Only these may come as a dialogue result's combat order (worldstate.ts).
+  dialogueFights?: [string, string, string][];
   // OT3-946 (same tool; absent in older tables): item ids whose CONSTANT-effect enchantment cures
   // (Restore Attribute, Cure Disease, Remove Curse): a cause while worn. Vanilla has none.
   constantCures?: string[];
@@ -951,6 +956,18 @@ export class ContentTable {
   /** OT3-946: is this a content item whose constant-effect enchantment cures (its effects: effectsOf)? */
   isConstantCure(id: string): boolean {
     return this.doc.constantCures?.some((x) => x === id.toLowerCase()) === true;
+  }
+  /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (dialogueFights);
+   *  empty when the data has no such line (or the table predates it). */
+  dialogueFightActors(speaker: string, target: string): string[] {
+    const sp = speaker.toLowerCase(), tg = target.toLowerCase();
+    const rows = Array.isArray(this.doc.dialogueFights) ? this.doc.dialogueFights : [];
+    const out: string[] = [];
+    for (const r of rows) {
+      if (!Array.isArray(r) || r.length !== 3 || !r.every((x) => typeof x === 'string')) continue;
+      if ((r[0] === sp || r[0] === '*') && r[2] === tg && !out.includes(r[1])) out.push(r[1]);
+    }
+    return out;
   }
   dialogueEffects(speaker: string): [number, number][] | undefined {
     const d = this.doc.dialogueEffects;

@@ -13835,6 +13835,13 @@ do
   check('StartCombat on a story actor the reporter may not hurt: refused on the peer', #selfEv == nSelf and env.calls.testSet.scriptOrder == 'combat:story')
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'guard' }, by = 99 })
   check('...and allowed with the licence', #selfEv == nSelf + 1 and selfEv[#selfEv].data.type == 'Combat' and selfEv[#selfEv].data.target == guard)
+  -- Finding 055: a dialogue result's fight carries the actors its content line names (server:
+  -- dialogueFights); an address that resolves to another actor is not that line.
+  nSelf = #selfEv
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'guard', actors = { 'therana' } }, by = 99, script = "@dialogue:ra'zahr" })
+  check('finding 055: a dialogue fight whose address is not the line\'s actor is refused', #selfEv == nSelf and env.calls.testSet.scriptOrder == 'combat:not-the-line')
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'guard', actors = { 'Ambusher' } }, by = 99, script = "@dialogue:ra'zahr" })
+  check('finding 055: ...and carried out when it is (record ids compared lower case)', #selfEv == nSelf + 1 and selfEv[#selfEv].data.type == 'Combat' and selfEv[#selfEv].data.target == guard)
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'player' }, by = 42 })
   check('no avatar for the reporter: nothing applied', #applied == nApplied and env.calls.testSet.scriptOrder == 'combat:no-avatar')
   env = stubs.install({ system = false })

@@ -43,6 +43,14 @@ end
 scriptorders.nearestByRecord = nearestByRecord
 
 local function isPlayer(target) return string.lower(tostring(target or '')) == 'player' end
+-- Finding 055: is record `rid` in the list of actor record ids an order carries (lower case)?
+function scriptorders.actorListed(list, rid)
+    local want = string.lower(tostring(rid or ''))
+    for _, v in pairs(list) do
+        if string.lower(tostring(v)) == want then return true end
+    end
+    return false
+end
 
 local function toSelf(obj, data)
     pcall(function() obj:sendEvent('MP_ScriptOrderSelf', data) end)
@@ -93,6 +101,12 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
                 if not avatar then mirror('combat:no-avatar'); return end
                 actors.handlers.MP_ActorAI(with({ combat = by }))
             else
+                -- Finding 055: a dialogue result's fight names the actors the content's line sets on
+                -- this target (server: content table dialogueFights); the address the client sent
+                -- must be one of them, or a modified client could set any NPC in sight on it.
+                if type(a.actors) == 'table' and not scriptorders.actorListed(a.actors, rid) then
+                    mirror('combat:not-the-line'); return
+                end
                 local t = nearestByRecord(a.target, obj)
                 if not t then mirror('combat:no-target'); return end
                 -- An order never makes a story actor a victim the reporter may not hurt (OT3-164):

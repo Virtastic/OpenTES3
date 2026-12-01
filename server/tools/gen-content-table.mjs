@@ -22,6 +22,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { newState, collect, finish } from './quest-items.mjs';
+import { dialogueFightsOf } from './dialogue-fights.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
 // `questContainers` (who holds them); OT3-445: `rewardArtifacts` (bound at once, binding.ts).
 const questState = newState();
@@ -87,6 +88,8 @@ const npcName = {};
 const objScript = {};
 const scriptMagic = {};
 const dialogueMagic = {};
+// Finding 055: the NPC-on-NPC fights dialogue results start (dialogue-fights.mjs).
+const dialogueFights = new Set();
 const SCRIPTED = new Set([...ITEM_TYPES, 'ACTI', 'CONT', 'DOOR', 'NPC_', 'CREA']);
 // MWScript: `Cast "<spell>" player` / `ExplodeSpell "<spell>"` (on the caller, who is next to the
 // player) and `player->RemoveSpell "<spell>"`. Ids may be quoted (spaces) or bare.
@@ -183,6 +186,7 @@ function scan(path) {
     if (type === 'INFO') {
       const result = zstr(sub(rec, 'BNAM'));
       if (!result) continue;
+      for (const f of dialogueFightsOf(result, zstr(sub(rec, 'ONAM')).toLowerCase())) dialogueFights.add(f.join('\0'));
       const m = scriptMagicOf(result);
       if (m.cast.size === 0 && m.remove.size === 0) continue;
       const speaker = zstr(sub(rec, 'ONAM')).toLowerCase() || '*';
@@ -330,10 +334,11 @@ for (const [kind, model, cap] of Object.values(enchantable)) {
 }
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
-Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, effects, objectEffects, dialogueEffects, constantCures, itemMax, itemValues, ownKinds,
+Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, effects, objectEffects, dialogueEffects,
+  dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), constantCures, itemMax, itemValues, ownKinds,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
   rewardArtifacts: quest.rewardArtifacts, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
-  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);
+  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${dialogueFights.size} dialogue fights, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);

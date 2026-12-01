@@ -1313,6 +1313,24 @@ namespace MWMP
         return scriptClassOf(script) == ScriptClass::Client;
     }
 
+    bool dialogueOrdersFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+    {
+        if (!isClient() || actor.isEmpty() || !actor.isInCell() || target.isEmpty())
+            return false;
+        const ESM::RefNum ref = actor.getCellRef().getRefNum();
+        if (!isPuppet(ref) || isPlayerPuppet(ref))
+            return false;
+        if (target == MWBase::Environment::get().getWorld()->getPlayerPtr())
+            return false;
+        if (target.isInCell())
+        {
+            const ESM::RefNum t = target.getCellRef().getRefNum();
+            if (isPlayerPuppet(t) || isAvatar(t))
+                return false;
+        }
+        return runningScript().rfind("@dialogue:", 0) == 0;
+    }
+
     bool worldScriptRunning()
     {
         if (!isSimPeer())

@@ -498,6 +498,15 @@ namespace MWMP
      *  records its note with mOrder set and skips applying it to the puppet where the holder's
      *  stream would fight it (AI packages, combat, casts, dynamic stats, resurrect). */
     bool ordersPuppet(const MWWorld::Ptr& target);
+    /** Finding 055: a DIALOGUE RESULT that sets one NPC on another ("Therana->StartCombat
+     *  \"Ra'Zahr\"", Hlormar's StartCombat "Sosia Caristiana", Sterdecan->StartCombat Tul, the
+     *  Sarethi assassins on Athyn Sarethi) runs on the talker's client, where `actor` is an AI-off
+     *  puppet: applied there it fought nowhere, and the client's combat claim speaks only of
+     *  "fights ME". True when this is a multiplayer client, a dialogue result is running, `actor`
+     *  is an NPC/creature puppet and `target` is neither this player nor another player's body:
+     *  the caller then records a combat ORDER (mOrder, mTarget) for the holder instead of the
+     *  local fight. Whatever the class table says (the server checks the line against the data). */
+    bool dialogueOrdersFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
     /** OT3-307: this is the sim peer and the script executing now is a WORLD-class one (never a
      *  dialogue result or "@activate", never with an empty class table): what it shows or plays
      *  here reaches nobody unless it is noted. Both-class scripts run on every client too and
