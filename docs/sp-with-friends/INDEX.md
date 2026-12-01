@@ -41,7 +41,7 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | OT3-1087 | Clients echo ObjectEnabled for peer spawns (object.not_owner noise) | low | Awaiting Bake/Sweep (already fixed by eacc43c4a, OT3-987, which was not in the 17eabffd build that logged it; live since 40625670) |
 | OT3-1088 | A replayed Topics-tab entry left the speaker's escapes raw (%Faction, %Rank, ...) and logged "no implicit reference" | low | Awaiting Bake/Sweep (b0ad101e0, engine) |
 | OT3-1089 | Arrival stalls of 2-5 s in Seyda Neen | high | Awaiting Bake/Sweep (a0e631e64, engine: levelled creatures named; the rest open on the ticket) |
-| OT3-1090 | chargen_over Speed false positive (the birthsign's abilities); the hp base_step half is open | medium | Awaiting Bake/Sweep (a76576c97 on OpenTES3, peer) |
+| OT3-1090 | chargen_over Speed false positive (the birthsign's abilities), and the hp base_step at creation's edge | medium | Awaiting Bake/Sweep (a76576c97 on OpenTES3; the hp half e252a805e; peer) |
 | OT3-1091 | fallingScript and lookoutScript parse warnings; a missing bone in first-person animation | low | Awaiting Bake/Sweep (436c29b05: vanilla-equivalent, logged at debug; the bones are the ?nomw demo's, peer) |
 
 ## New findings (since the conversion)
