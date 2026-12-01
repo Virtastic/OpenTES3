@@ -15,7 +15,7 @@ const T = [
   { npc: 'rithleen', topic: 'rithleen', told: ['1169687611517710353', 'blades_rithleen2'], quest: 'blades_rithleen', welcome: '299520821674915083', again: '611315073149616077', gifts: [/additem steel_cuirass 1/i, /additem steel_helm 1/i] },
   { npc: 'tyermaillin', topic: 'tyermaillin', told: ['29756244422232211876', 'blades_tyermaillin2'], quest: 'blades_tyermaillin', welcome: '199125112316114851', again: '2357887331113424888', gifts: [/additem apparatus_j_alembic_01 1/i] },
   { npc: 'nine_toes', topic: 'nine-toes', told: ['30183198372594919477', 'blades_nine_toes2'], quest: 'blades_nine_toes', welcome: '2322012302362129478', again: '14994101652128814575', gifts: [/additem ingred_moon_sugar_01 4/i] },
-];
+] as const;
 
 test('s1146: one scenario, the Blades trainers, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
