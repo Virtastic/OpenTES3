@@ -126,7 +126,8 @@ the 96 hot spots into the original's flat plateau, which the page dropped the cl
 
 `point = cap * (1 - exp(-point / max(cap, 1e-3)))`
 
-- Near 0 it is `point` itself (slope 1), so faint pools and the night skirt are unchanged.
+- Near 0 it is `point` itself (slope 1), so the night skirt is unchanged and a street pool loses little (Balmora's
+  0.29 becomes 0.25).
 - It never reaches `cap`, so a lit pixel never passes the texture colour: no plateau, no blown disc.
 - By day in the sun `cap` is 0 and the lamps vanish, as in the original. At dusk they fade in smoothly as `cap`
   rises.
@@ -190,8 +191,8 @@ block, 3391-3419), the WebGPU corpus (`permutations.mjs`, as WP2 asks of every s
      - `balmora-lanterns-noon` (Balmora's main street at 14:00, facing a hanging lantern beside an awning):
        the lantern pools on sunlit ground match `?clamplight=1` within one level step; under the awning the pool is
        still there.
-     - `balmora-lanterns-night` (same pose at 22:00): pool luma within 10% of today's (the knee is linear below
-       0.3), no ring at the radius.
+     - `balmora-lanterns-night` (same pose at 22:00): pool luma within 15% of today's (near linear at street
+       scale: Balmora's ground peak 0.29 becomes 0.25 at `cap` 0.87), no ring at the radius.
      - `camp-fire-night` (an Ashlander camp's fire pit, Urshilaku Camp, at 23:00): the ground under the fire under the texture colour
        (no pixel of the disc at 255 in any channel today's frame does not already have), and no flat plateau: the
        luma must still fall monotonically from the centre (count the pixels in the disc whose luma equals the
