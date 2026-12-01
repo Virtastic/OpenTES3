@@ -15,6 +15,10 @@
 # The result carries /usr/local/bin/openmw + its resources; run with OPENMW_HEADLESS=1.
 
 FROM ubuntu:24.04 AS build
+ARG APT_MIRROR=
+# Optional (default: Ubuntu's own archive, unchanged). Set when archive/security.ubuntu.com are
+# unreachable, e.g. --build-arg APT_MIRROR=http://mirrors.edge.kernel.org/ubuntu
+RUN if [ -n "$APT_MIRROR" ]; then sed -i "s#http://archive.ubuntu.com/ubuntu#$APT_MIRROR#g; s#http://security.ubuntu.com/ubuntu#$APT_MIRROR#g" /etc/apt/sources.list.d/ubuntu.sources; fi
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Toolchain + every OpenMW dependency that Ubuntu packages directly.
@@ -97,6 +101,10 @@ RUN --mount=type=cache,target=/ccache,id=omw-native-ccache \
 # Runtime image: the binary, its resources, and the shared libs it links. No game data —
 # that is bring-your-own at the mount, supplied by whoever runs the world.
 FROM ubuntu:24.04 AS runtime
+ARG APT_MIRROR=
+# Optional (default: Ubuntu's own archive, unchanged). Set when archive/security.ubuntu.com are
+# unreachable, e.g. --build-arg APT_MIRROR=http://mirrors.edge.kernel.org/ubuntu
+RUN if [ -n "$APT_MIRROR" ]; then sed -i "s#http://archive.ubuntu.com/ubuntu#$APT_MIRROR#g; s#http://security.ubuntu.com/ubuntu#$APT_MIRROR#g" /etc/apt/sources.list.d/ubuntu.sources; fi
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libopenscenegraph161 libsdl2-2.0-0 libopenal1 \
