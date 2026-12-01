@@ -934,6 +934,9 @@ export class Connection implements Peer {
       if (resumable && this.player.system !== true) this.ctx.trades?.suspend(this.player, 'connection_lost');
       else this.ctx.trades?.end(this.player, 'left');
       this.ctx.pvpConsent?.end(this.player);
+      // OT3-1063 finding 040: a barter whose purse op the client had not sent yet (it waits for the
+      // trade's item ops to be answered) is settled by the server, on the merchant's cell lane.
+      if (this.player.system !== true) this.ctx.world.settleDroppedBarter(this.player);
       this.ctx.busy?.forget(this.player);
       this.ctx.stuck?.forget(this.player);
       this.ctx.ownWater?.forget(this.player); // OT3-943

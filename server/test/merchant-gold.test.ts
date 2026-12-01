@@ -260,3 +260,70 @@ for (const purse of ['shared', 'character'] as const) {
     assert.ok(golds.includes(380), `the purse fell on disk (golds ${JSON.stringify(golds)})`);
   });
 }
+
+// OT3-1063 finding 040: the engine closes the Barter window on every accepted offer, and the client
+// sends the BarterDone and the item ops at once, but the purse delta only once every item op is
+// answered (objects.lua settleBarter). A tab closed in that round trip kept the items and the gold
+// while the purse never moved. The server now settles a dropped session's barter itself, on the
+// merchant's lane, through the same checks; a late op of a resumed session is that same trade.
+async function rejoined(port: number, name: string): Promise<TestClient> {
+  const c = await TestClient.connect(port);
+  await c.joinExisting(name);
+  await c.waitEvent('PlayerList');
+  c.sendCellChange('0,0', 0, 0, 0);
+  return c;
+}
+
+test('finding 040: a sale whose session dropped before its purse op is settled by the server, once', async (t) => {
+  const server = await boot(t); // merchantPurse = character, merchantGoldCheck = enforce
+  const a = await joined(server.port, 'Alice');
+  assert.equal(await open(a), 500);
+  await talk(a);
+  barter(a, 120); // the sale: the purse op never comes (the tab closed)
+  await server.world.drain();
+  a.close();
+  await new Promise((r) => setTimeout(r, 200));
+  await server.world.drain();
+  const a2 = await rejoined(server.port, 'Alice');
+  t.after(() => a2.close());
+  assert.equal(await open(a2), 380, 'the merchant paid for the sale (old code: 500)');
+  // The same client, its session resumed, sends the late op of that trade: answered, nothing moves.
+  await talk(a2);
+  const late = await goldOp(a2, -120);
+  assert.equal(late.ok, true, 'the late op of the settled trade is not refused (old code: no_barter)');
+  assert.equal(await open(a2), 380, 'and the purse does not fall twice');
+  // ...once: a second op of that size is a new claim with no BarterDone.
+  assert.equal((await goldOp(a2, -120)).ok, false);
+});
+
+test('finding 040: a dropped purchase raises the purse; a trade with a refused item op is left alone', async (t) => {
+  const server = await boot(t, { merchantPurse: 'shared' });
+  const a = await joined(server.port, 'Alice');
+  assert.equal(await open(a), 500);
+  await talk(a);
+  a.sendEvent('BarterDone', { ref: REF, cellKey: '0,0', got: [{ id: 'iron_dagger', n: 1 }], gave: [], gold: -30 });
+  await server.world.drain();
+  a.close();
+  await new Promise((r) => setTimeout(r, 200));
+  await server.world.drain();
+  const b = await joined(server.port, 'Bob');
+  t.after(() => b.close());
+  assert.equal(await open(b), 530, 'the purchase paid the shared purse (old code: 500)');
+
+  // Bob sells, but his put is refused (he holds no such item): the client would have taken the
+  // gold back, and the server cannot, so the purse is left as the session left it.
+  await talk(b);
+  b.sendEvent('PlayerInventory', { items: [] });
+  b.sendEvent('BarterDone', { ref: REF, cellKey: '0,0', got: [], gave: [{ id: 'iron_cuirass', n: 1 }], gold: 100 });
+  const opId = ++opSeq;
+  b.sendEvent('ContainerOpRequest', { ref: REF, cellKey: '0,0', opId, op: 'put', itemId: 'iron_cuirass', n: 1 });
+  const put = (await b.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean };
+  assert.equal(put.ok, false, 'the put is refused');
+  await server.world.drain();
+  b.close();
+  await new Promise((r) => setTimeout(r, 200));
+  await server.world.drain();
+  const c = await joined(server.port, 'Carol');
+  t.after(() => c.close());
+  assert.equal(await open(c), 530, 'no settle for a trade whose item op failed');
+});

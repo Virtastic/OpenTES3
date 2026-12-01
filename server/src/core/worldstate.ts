@@ -205,6 +205,10 @@ const GOLD_RESTOCK_HOURS = 24;
 // larger than the unsettled one, so the exceeds_* bounds still hold.
 const GOLD_OPS_PER_MIN = 30;
 const BARTER_PAIR_MS = 20_000;
+// OT3-1063 finding 040: an item op that failed this long before the BarterDone still counts as the
+// trade's own (the client sends the BarterDone first, but a put refused at request time is answered
+// before the BarterDone's lane runs).
+const DROPPED_BARTER_SLACK_MS = 2_000;
 // OT3-585: how long the puts into a merchant's stock count toward that merchant's next purse op
 // (a barter window can stay open for minutes; the purse op comes at its close).
 const SALE_TALLY_MS = 30 * 60_000;
@@ -2375,6 +2379,8 @@ export class WorldState {
         if (pre?.refuse) {
           const opId = finite(body.get('opId'));
           if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: pre.refuse, stateSeq: 0 });
+          const rk = parseObjRef(body)?.key; // OT3-1063 finding 040
+          if (rk && !player.system) player.containerOpFailed = { key: rk, at: Date.now() };
           break;
         }
         // OT3-736: a take is on its way from here until containerOpWith decides it; a declaration
@@ -4610,7 +4616,8 @@ export class WorldState {
     }
     const merchant = doc.containers[ref.key];
     // The purse op that follows (same close, same lane) is checked against this (merchantGold).
-    player.lastBarter = { key: ref.key, gold, at: Date.now() };
+    // OT3-1063 finding 040: where, so a session that drops before its purse op is settled here.
+    player.lastBarter = { key: ref.key, gold, at: Date.now(), cellKey, ref };
     const why = merchant?.gold === undefined ? 'not_a_merchant'
       : (bought.length > 0 && sold.length === 0 && gold >= 0) ? 'free_goods' : undefined;
     if (why) {
@@ -5596,6 +5603,48 @@ export class WorldState {
     return mine ?? { gold: cont.goldOrigin };
   }
 
+  /** OT3-1063 finding 040: dropped sessions' barters this world settled itself: charId -> the
+   *  merchant ref key, the purse delta applied, when. Spent by the late purse op of a resumed
+   *  session (merchantGold), or forgotten after BARTER_PAIR_MS. */
+  private readonly droppedBarters = new Map<string, { key: string; delta: number; at: number }>();
+
+  /**
+   * OT3-1063 finding 040: A BARTER WHOSE SESSION DROPPED BEFORE ITS PURSE OP IS SETTLED HERE. The
+   * engine closes the Barter window on every accepted offer (tradewindow.cpp
+   * onOfferButtonClicked), and the client then sends the BarterDone and the trade's item ops at
+   * once, but the merchant's purse delta only once the server has answered every item op
+   * (objects.lua settleBarter, OT3-278: a refused item is refunded first). A tab closed in that
+   * round trip kept the items and the pack's gold (both declared) while the purse never moved:
+   * a sale left the purse full for that character, a purchase left it short, and a sale's gold was
+   * never credited as a sale. Run on the merchant's cell lane, so after every item op the session
+   * sent; settled as the client would have, through merchantGold's own checks (the talk the
+   * close released is not asked for), and only when no item op of the trade failed: a refused one
+   * needs the client's refund, which the server cannot make for it.
+   */
+  settleDroppedBarter(player: Player): void {
+    const bd = player.lastBarter;
+    if (player.system || !bd || !bd.cellKey || !bd.ref || bd.gold === 0) return;
+    const cellKey = bd.cellKey;
+    const ref = bd.ref;
+    this.enqueue(async () => {
+      if (player.lastBarter !== bd) return; // its purse op came after all
+      const now = Date.now();
+      if (now - bd.at > BARTER_PAIR_MS) return;
+      const failed = player.containerOpFailed;
+      if (failed && failed.key === bd.key && failed.at >= bd.at - DROPPED_BARTER_SLACK_MS) {
+        log('info', 'world.dropped_barter_unsettled', { by: player.name, gold: bd.gold, why: 'item_op_failed', cellKey });
+        return;
+      }
+      const doc = await this.cells.get(cellKey);
+      const cont = doc.containers[bd.key];
+      if (!cont) return;
+      let landed = false;
+      this.merchantGold(player, cont, ref, cellKey, -bd.gold, (ok) => { landed = ok; }, true);
+      log('info', 'world.dropped_barter_settled', { by: player.name, goldDelta: -bd.gold, landed, cellKey });
+      if (landed && player.charId) this.droppedBarters.set(player.charId, { key: bd.key, delta: -bd.gold, at: now });
+    }, cellKey);
+  }
+
   /** MERCHANT PURSE OP (economy finding 1). The delta is client-stated, so: only a player in
    *  conversation with that merchant (dialogue lock or its grace -- every service window is
    *  opened from dialogue, and the travel fare lands inside the grace); a FALL of the purse
@@ -5603,7 +5652,24 @@ export class WorldState {
    *  by at least as much), and never below 0; at most GOLD_OPS_PER_MIN. Refused ops change
    *  nothing (the client's local figure is corrected by the next ContainerState). */
   private merchantGold(player: Player, cont: CellDoc['containers'][string], ref: ObjRef, cellKey: string,
-    goldDelta: number, reply: (ok: boolean, reason: string | undefined, stateSeq: number) => void): void {
+    goldDelta: number, reply: (ok: boolean, reason: string | undefined, stateSeq: number) => void, dropped = false): void {
+    // OT3-1063 finding 040: the purse op of a barter the server already settled when the session
+    // dropped (settleDroppedBarter), sent late by the same client once its session resumed: it is
+    // that same trade, so it is answered as landed and changes nothing (a sale's fall would be
+    // refused as no_barter and noted; a purchase's rise would be paid twice).
+    if (!player.system && !dropped && player.charId) {
+      const d = this.droppedBarters.get(player.charId);
+      const bd = player.lastBarter;
+      const ownPair = bd && bd.key === ref.key && Date.now() - bd.at <= BARTER_PAIR_MS;
+      if (d && Date.now() - d.at > BARTER_PAIR_MS) this.droppedBarters.delete(player.charId);
+      else if (d && !ownPair && d.key === ref.key && goldDelta !== 0 && Math.sign(goldDelta) === Math.sign(d.delta)
+        && Math.abs(goldDelta) <= Math.abs(d.delta)) {
+        this.droppedBarters.delete(player.charId);
+        log('info', 'world.dropped_barter_late_op', { by: player.name, goldDelta, settled: d.delta, cellKey });
+        reply(true, undefined, cont.stateSeq);
+        return;
+      }
+    }
     // What this player's own BarterDone at this merchant says they paid (read before the
     // refusal check consumes it): a purchase is the purse's rise matched by the pack's fall.
     // OT3-539: the claim is the client's own, so it counts only up to gold the server saw in the
@@ -5616,7 +5682,7 @@ export class WorldState {
     const paidIn = heldGold === undefined ? claimed : Math.min(claimed, Math.max(heldGold, peak));
     // OT3-585: what the server saw this player sell here since the last purse op (closed by this one).
     const sale = player.system || this.goldCheck === 'off' ? undefined : this.closeSaleTally(player, ref.key, Date.now());
-    const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta, sale);
+    const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta, sale, dropped);
     if (why) {
       metrics.merchantGoldRefused.inc({ why, mode: this.goldCheck });
       log('warn', 'world.merchant_gold_refused', { by: player.name, account: player.accountKey, goldDelta, why, mode: this.goldCheck, cellKey });
@@ -5761,14 +5827,14 @@ export class WorldState {
   }
 
   /** Why this purse op is not one a barter/service makes, or undefined. Off: never. */
-  private goldOpRefusal(player: Player, key: string, goldDelta: number, sale?: { sold: number }): string | undefined {
+  private goldOpRefusal(player: Player, key: string, goldDelta: number, sale?: { sold: number }, dropped = false): string | undefined {
     if (this.goldCheck === 'off') return undefined;
     const now = Date.now();
     const w = player.goldOpWindow && now - player.goldOpWindow.at < 60_000 ? player.goldOpWindow : { at: now, n: 0 };
     w.n += 1;
     player.goldOpWindow = w;
     if (w.n > GOLD_OPS_PER_MIN) return 'rate';
-    if (!this.talkingTo?.(key, player.id)) return 'not_talking';
+    if (!dropped && !this.talkingTo?.(key, player.id)) return 'not_talking'; // a dropped session's talk is released
     const bd = player.lastBarter;
     const paired = bd && bd.key === key && now - bd.at <= BARTER_PAIR_MS ? bd : undefined;
     if (goldDelta < 0) {
@@ -5812,6 +5878,8 @@ export class WorldState {
     if (pre?.refuse) {
       const opId = finite(body.get('opId'));
       if (opId !== undefined) player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: pre.refuse, stateSeq: 0 });
+      const rk = parseObjRef(body)?.key; // OT3-1063 finding 040
+      if (rk && !player.system) player.containerOpFailed = { key: rk, at: Date.now() };
       return;
     }
     if (!player.system && body.get('op') === 'take') { // OT3-736: on its way again (containerOpWith settles it)
@@ -5839,9 +5907,13 @@ export class WorldState {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
     if (!got) return;
     const { doc, ref, cellKey } = got;
-    if (this.parkOnSeed(player, body, cellKey, ref.key)) return; // its first seed is on its way
+    if (this.parkOnSeed(player, body, cellKey, ref.key)) { // its first seed is on its way
+      if (!player.system) player.containerOpFailed = { key: ref.key, at: Date.now() }; // OT3-1063 finding 040: undecided
+      return;
+    }
     const opId = finite(body.get('opId'));
     if (opId !== undefined && !this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267; OT3-785
+      if (!player.system) player.containerOpFailed = { key: ref.key, at: Date.now() }; // OT3-1063 finding 040
       player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: PHASE_REFUSED, stateSeq: doc.containers[ref.key]?.stateSeq ?? 0 });
       return;
     }
@@ -5860,8 +5932,11 @@ export class WorldState {
       return;
     }
     const cont = doc.containers[ref.key];
-    const reply = (ok: boolean, reason: string | undefined, stateSeq: number) =>
+    const reply = (ok: boolean, reason: string | undefined, stateSeq: number) => {
+      // OT3-1063 finding 040: a take or put that did not land, for settleDroppedBarter.
+      if (!ok && !isGold && !player.system) player.containerOpFailed = { key: ref.key, at: Date.now() };
       player.peer.sendEvent('ContainerOpResult', { opId, ok, ...(reason ? { reason } : {}), stateSeq });
+    };
     // OT3-503 slice 7: an overflow copy of a hub cell writes nothing back, so nothing changes hands.
     if (!player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy', cont?.stateSeq ?? 0); return; }
     // OT3-272 (phase/inventory.ts): the lock their quest put there, the echo of a quest's item

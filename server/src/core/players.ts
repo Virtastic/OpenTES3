@@ -6,6 +6,7 @@
 import type { DisconnectCode } from '../proto/session';
 import type { JsLike } from '../proto/lser';
 import type { PlayerPose } from '../proto/movement';
+import type { ObjRef } from '../proto/ref';
 import { log } from '../log';
 import { fanOut } from '../proto/fanout';
 import { Interest } from '../world/interest';
@@ -228,7 +229,11 @@ export interface Player {
   // Merchant purse check (worldstate.ts merchantGold): this player's last BarterDone (merchant
   // ref key, the player's own gold delta, when), consumed by the purse op that follows it; and
   // the purse-op rate window.
-  lastBarter?: { key: string; gold: number; at: number };
+  lastBarter?: { key: string; gold: number; at: number; cellKey?: string; ref?: ObjRef };
+  // OT3-1063 finding 040: the last of this human's take/put ops that did not land (refused, or
+  // parked behind a seed), by container ref key: a dropped session's barter is settled by the
+  // server only when none of the trade's item ops failed (worldstate.ts settleDroppedBarter).
+  containerOpFailed?: { key: string; at: number };
   // OT3-585: what the SERVER saw this player put into one merchant's stock since that merchant's
   // last purse op (worldstate.ts noteSold): item id -> count and unit value (undefined = the
   // tables cannot price it). A purse fall is bounded by its worth, whatever BarterDone claims.
