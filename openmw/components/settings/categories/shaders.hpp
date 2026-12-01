@@ -47,6 +47,8 @@ namespace Settings
         SettingValue<bool> mWeatherParticleOcclusion{ mIndex, "Shaders", "weather particle occlusion" };
         SettingValue<float> mWeatherParticleOcclusionSmallFeatureCullingPixelSize{ mIndex, "Shaders",
             "weather particle occlusion small feature culling pixel size" };
+        // OT3-1104 (web build): half an 8-bit step of noise on the scene write (lib/util/dither.glsl).
+        SettingValue<bool> mWebSceneDither{ mIndex, "Shaders", "web scene dither" };
     };
 }
 

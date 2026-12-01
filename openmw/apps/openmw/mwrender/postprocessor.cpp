@@ -531,6 +531,9 @@ namespace MWRender
                 if (technique && technique->getName() == "adjustments")
                 {
                     setUniform(technique, "uGamma", gamma);
+                    // OT3-1104: the pass's own 8-bit output gets half a step of noise too, so the
+                    // gamma lift fills the dark levels it would otherwise skip ([Shaders] web scene dither).
+                    setUniform(technique, "uDither", Settings::shaders().mWebSceneDither.get() ? 1.0f : 0.0f);
                     break;
                 }
             }

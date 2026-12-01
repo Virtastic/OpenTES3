@@ -81,6 +81,8 @@ export function sunGlareFade(hour, t = SUN_TIMES) {
 // (Weather_Sun_Glare_Fader_Max 0.5 x that x the cone factor: an orange wash of about 25 levels
 // in red over the whole frame). At noon the sun is 75 deg up, nearly overhead.
 export const SUN_HOUR = 8;
+// OT3-1104: the night hour of the dither A/B (the s992 night stills' 23:00).
+export const NIGHT_HOUR = 23;
 // The sun sits this far above the frame centre (the glare's cone is 30 deg,
 // Weather_Sun_Glare_Fader_Angle_Max; the first person vertical field of view is 60, so 30 each way).
 export const SUN_ABOVE_DEG = 7;
@@ -226,10 +228,25 @@ export const TICKETS = [
       { name: 'high-noactors-noshadow', tier: 'high', params: { glcount: 1, noactors: 1, noshadow: 1 } },
     ],
   },
+  {
+    // OT3-1104: night posterization. The scene is written to 8 bits and the gamma pass (1.2) lifts
+    // the dark end, so the screen's dark levels are only the images of whole scene levels (88b3e8a1's
+    // s992 night stills: no pixel at green 1, 2, 5, 7, 9, 12, 15, 18, 22) and night gradients band.
+    // The dither ([Shaders] web scene dither, on by default) adds half an 8-bit step of noise to the
+    // scene write and to the gamma pass's output. Before = ?dither=0, after = the default page, at
+    // 23:00 Clear. The 'levels' assert fails the default page on any empty green level from 3 to 30
+    // in a night shot (image-diff.mjs levelGaps); the baseline's gaps are recorded beside it.
+    id: 'OT3-1104', what: 'night posterization: the dithered scene write against ?dither=0, at 23:00',
+    weather: 'clear', hour: NIGHT_HOUR, views: ['ground', 'street', 'hill-coast'],
+    variants: [
+      { name: 'high-nodither', tier: 'high', params: { dither: 0 } },
+      { name: 'high-base', tier: 'high', params: {}, asserts: ['levels'] },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
-export const ASSERTS = ['glare', 'shaders'];
+export const ASSERTS = ['glare', 'shaders', 'levels'];
 
 /**
  * The engine setting each switch writes (play/index.html's settings block), as
@@ -249,6 +266,9 @@ export const SETTING_OF = {
   sunglare: ['Video', 'web sun glare', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-918: the post-processing chain, a comma list of technique names (?ppchain=; the page's default is adjustments).
   ppchain: ['Post Processing', 'chain', (v) => String(v)],
+  // OT3-1104: the dither on the 8-bit scene write and the gamma pass's output; ?dither=0 writes false
+  // (the A/B's baseline), ?dither=1 true; anything else leaves the engine default (on).
+  dither: ['Shaders', 'web scene dither', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-964: the mesh fix list's alpha entries (play/streamfs.js engineOpts; the engine default is on).
   meshalpha: ['Models', 'mesh fix alpha', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1108: ?noshadow=1 turns shadows off (the page's QA switch); anything else leaves them on.
@@ -436,6 +456,20 @@ export function channelMeans(img) {
  * WebGL2 queries never answered, as before b14215c9, leave the two frames alike but for clouds.
  * base / variant: channelMeans of the two shots. Returns { ok, dLum, dWarm, reason }.
  */
+/**
+ * OT3-1104: the 'levels' verdict on a night shot: the green levels from LEVELS_FROM to LEVELS_TO
+ * no pixel above the HUD has (image-diff.mjs levelGaps on the decoded shot). ok when there are none,
+ * or when the shot has no pixel in that range at all (nothing to judge: said in the reason).
+ */
+export const LEVELS_FROM = 3;
+export const LEVELS_TO = 30;
+export function levelsVerdict(gaps) {
+  if (!gaps) return { ok: false, reason: 'no level count (the shot is missing)' };
+  if (gaps.empty) return { ok: true, reason: `no pixel at green ${LEVELS_FROM}-${LEVELS_TO}: nothing to judge` };
+  if (gaps.gaps.length) return { ok: false, reason: `empty green levels ${gaps.gaps.join(', ')} (posterized: the dither did not reach the frame)` };
+  return { ok: true, reason: `every green level ${LEVELS_FROM}-${LEVELS_TO} present (${gaps.pixels} px)` };
+}
+
 export const GLARE_MIN = { lum: 6, warm: 4 };
 export function glareVerdict(base, variant, min = GLARE_MIN) {
   if (!base || !variant) return { ok: false, dLum: null, dWarm: null, reason: 'a shot is missing' };

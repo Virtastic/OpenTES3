@@ -262,6 +262,15 @@ the published algorithm, after the user chain: internal (not in `chain`, Lua's `
 HUD), kept last by `enableTechnique`, toggled live by the Options > Video > Detail checkbox
 (`setEdgeAntialiasing`). It runs before the GUI, so menus and text stay sharp; WebGPU runs the
 same pass from the WG5 WGSL bake. The page's `?postaa=0` turns it off for one boot.
+The web scene is written to an 8-bit target and the `adjustments` pass then lifts it with the web's
+gamma (1.2), so each dark 8-bit step lands 2-3 levels apart on screen and night gradients band
+(88b3e8a1's s992 night stills had no pixel at green 1, 2, 5, 7, 9, 12, 15, 18, 22). `[Shaders] web
+scene dither = true` (OT3-1104) defines `sceneDither` (`renderingmanager.cpp`; `getDefaultDefines`
+keeps "0" for desktop): the scene shaders (objects, terrain, groundcover, water, sky, bs/default) add
+half an 8-bit step of screen-fixed interleaved gradient noise (`lib/util/dither.glsl`, new) to the
+final colour after the fog, and `adjustments.omwfx` adds the same to its own output through
+`uDither`, which `PostProcessor::update` sets beside `uGamma`. The WebGPU corpus is baked with the
+define on (`permutations.mjs`); the page's `?dither=0` turns both off for one WebGL2 boot.
 
 ---
 
@@ -457,10 +466,10 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/objects.cpp` — OT3-1108: the actors' draw counter (`window.__omwActorDraws`)
 - `openmw/apps/openmw/mwrender/objects.hpp` — OT3-1108: `publishWebActorDraws`, `countWebActorDraws`
 - `openmw/apps/openmw/mwrender/pingpongcanvas.cpp`
-- `openmw/apps/openmw/mwrender/postprocessor.cpp` — OT3-1068: the edge anti-aliasing pass (`shaders/edgeaa.omwfx`, new) appended after the chain
+- `openmw/apps/openmw/mwrender/postprocessor.cpp` — OT3-1068: the edge anti-aliasing pass (`shaders/edgeaa.omwfx`, new) appended after the chain; OT3-1104: `adjustments`' `uDither` from `[Shaders] web scene dither`
 - `openmw/apps/openmw/mwrender/precipitationocclusion.cpp` — OT3-1014: `orthoDepthMap` samples NEAREST on the web (a LINEAR depth texture is incomplete on WebGL2)
 - `openmw/apps/openmw/mwrender/postprocessor.hpp`
-- `openmw/apps/openmw/mwrender/renderingmanager.cpp`
+- `openmw/apps/openmw/mwrender/renderingmanager.cpp` — OT3-1104: the `sceneDither` define from `[Shaders] web scene dither`
 - `openmw/apps/openmw/mwrender/renderingmanager.hpp` — OT3-1105: `setNight` defined in the .cpp (it tells the shadow counters)
 - `openmw/apps/openmw/mwrender/ripples.cpp`
 - `openmw/apps/openmw/mwrender/screenshotmanager.cpp`
@@ -523,7 +532,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/sdlutil/sdlinputwrapper.cpp`
 - `openmw/components/sdlutil/sdlvideowrapper.cpp`
 - `openmw/components/settings/settings.cpp`
-- `openmw/components/shader/shadermanager.cpp`
+- `openmw/components/shader/shadermanager.cpp` — OT3-1104: `sceneDither` "0" in `getDefaultDefines`
 - `openmw/components/shader/shadermanager.hpp`
 - `openmw/components/shader/shadervisitor.cpp`
 - `openmw/components/shader/shadervisitor.hpp`
@@ -533,13 +542,14 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/terrain/compositemaprenderer.hpp` — OT3-811: a composite map's chunk and render state
 - `openmw/components/terrain/terraindrawable.cpp` — OT3-248: the OMW_WEBGPU engine hands self-culling terrain drawables to the WebGPU recorder; OT3-811: a main-camera cull checks the chunk's composite map was rendered into the texture it samples
 - `openmw/components/settings/categories/terrain.hpp` — OT3-811: `[Terrain] web composite check`
+- `openmw/components/settings/categories/shaders.hpp` — OT3-1104: `[Shaders] web scene dither`
 - `openmw/extern/osg-ffmpeg-videoplayer/audiodecoder.cpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/include/osg-ffmpeg-videoplayer/videostate.hpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/videoplayer.cpp`
 - `openmw/extern/osg-ffmpeg-videoplayer/videostate.cpp`
 - `openmw/files/data/CMakeLists.txt` — list the mp.omwscripts scripts
 - `openmw/files/data/mygui/openmw_settings_window.layout`
-- `openmw/files/data/shaders/adjustments.omwfx`
+- `openmw/files/data/shaders/adjustments.omwfx` — OT3-1104: `uDither`, half an 8-bit step of noise on the output
 - `openmw/files/data/shaders/bloomlinear.omwfx`
 - `openmw/files/shaders/compatibility/bs/default.frag`
 - `openmw/files/shaders/compatibility/bs/default.vert`
@@ -555,6 +565,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/files/shaders/compatibility/terrain_layers.frag` — OT3-1073: new, a chunk's layers four to a pass
 - `openmw/files/shaders/compatibility/terrain.vert`
 - `openmw/files/shaders/compatibility/water.frag`
+- `openmw/files/shaders/lib/util/dither.glsl` — OT3-1104: new, the scene write's dither (objects, terrain, groundcover, water, sky, bs/default call it)
 - `openmw/files/shaders/lib/core/fragment.glsl`
 - `openmw/files/shaders/lib/core/fragment_multiview.glsl`
 - `openmw/files/shaders/lib/core/lighting_fragment.glsl`

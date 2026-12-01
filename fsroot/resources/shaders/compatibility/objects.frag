@@ -94,6 +94,7 @@ varying float passClipDist; // water reflection/refraction clip (see objects.ver
 #include "lib/material/parallax.glsl"
 #include "lib/material/alpha.glsl"
 #include "lib/util/distortion.glsl"
+#include "lib/util/dither.glsl"
 
 #include "fog.glsl"
 #include "vertexcolors.glsl"
@@ -255,6 +256,11 @@ vec2 screenCoords = gl_FragCoord.xy / screenRes;
 #endif
 
     gl_FragData[0] = applyFogAtPos(gl_FragData[0], passViewPos, far);
+
+#if @sceneDither
+    // OT3-1104: half an 8-bit step of screen-fixed noise before the 8-bit scene write (lib/util/dither.glsl).
+    gl_FragData[0].rgb += omw_dither(gl_FragCoord.xy);
+#endif
 
 #if !defined(FORCE_OPAQUE) && @softParticles
     gl_FragData[0].a *= calcSoftParticleFade(

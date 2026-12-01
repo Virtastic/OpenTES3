@@ -45,8 +45,15 @@
 //                            still draws actors (the engine count's main > 0: a release engine or
 //                            the hook missing) or the counter did not arm; the share is recorded
 //                            (>= 25% at balmora-street: OT3-1114; under 10%: drop it)
+//   OT3-1104 night dither    high, rested to hour 23 (look-ab.mjs NIGHT_HOUR), Clear: ?dither=0
+//                            (the baseline: the 8-bit scene write and the gamma pass undithered)
+//                            against the default page (both dithered, [Shaders] web scene dither);
+//                            views ground, street, hill-coast. FAILS when a default-page shot has
+//                            an empty green level from 3 to 30 above the HUD (levelGaps,
+//                            levelsVerdict: the posterized night levels); the baseline's empty
+//                            levels are recorded beside it
 // Variants that boot alike share one boot (high with no switch is the baseline of four tickets),
-// so the default selection is 23 boots, one after the other, one client at a time.
+// so the default selection is 25 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:
@@ -108,11 +115,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measuring, num } from './_measure.mjs';
 import { runLine } from './_trib.mjs';
-import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
+import { compareImages, decodePng, diffImage, encodePng, levelGaps, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
 import { ACTOR_SAMPLE, GL_SAMPLE, POSE_TOL, actorDrawsOf, actorShare, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
-  hourSpreadOf, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
+  hourSpreadOf, LEVELS_FROM, LEVELS_TO, levelsVerdict, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'look-ab');
@@ -443,6 +450,12 @@ async function shootRun(ctx, run, plan) {
   return out;
 }
 
+/** OT3-1104: the empty green levels of a shot (levelGaps over LEVELS_FROM..LEVELS_TO), or null. */
+function gapsOf(file) {
+  if (!existsSync(file)) return null;
+  try { return levelGaps(decodePng(readFileSync(file)), { from: LEVELS_FROM, to: LEVELS_TO }); } catch { return null; }
+}
+
 function compare(a, b, diffPath) {
   if (!existsSync(a) || !existsSync(b)) return { error: 'a screenshot is missing' };
   try {
@@ -502,8 +515,16 @@ export default async function run(ctx) {
       row.glare = glareVerdict(baseRow?.means, row.means);
       ctx.log(`${p.ticket} ${p.view}: ${p.variant} against ${p.base}: ${row.glare.reason} (luminance ${row.glare.dLum}, red - blue ${row.glare.dWarm}; means ${JSON.stringify(row.means)} vs ${JSON.stringify(baseRow?.means ?? null)})`);
     }
+    if (p.asserts.includes('levels')) {
+      // OT3-1104: the night shot must have every dark green level (the dither reached the frame);
+      // the baseline's gaps (?dither=0: the posterized levels) are recorded beside it.
+      const ga = gapsOf(join(OUT, p.a)), gb = gapsOf(join(OUT, p.b));
+      row.levels = { ...levelsVerdict(gb), gaps: gb?.gaps ?? null, baseGaps: ga?.gaps ?? null };
+      ctx.log(`${p.ticket} ${p.view}: ${p.variant}: ${row.levels.reason}; ${p.base} empty levels ${ga ? (ga.gaps.join(',') || 'none') : '?'}`);
+    }
   }
-  const glareFails = rows.filter((r) => r.glare && !r.glare.ok).map((r) => `${r.ticket} ${r.variant} ${r.view}: ${r.glare.reason}`);
+  const glareFails = rows.filter((r) => r.glare && !r.glare.ok).map((r) => `${r.ticket} ${r.variant} ${r.view}: ${r.glare.reason}`)
+    .concat(rows.filter((r) => r.levels && !r.levels.ok).map((r) => `${r.ticket} ${r.variant} ${r.view}: ${r.levels.reason}`));
   for (const r of rows) if (r.still) ctx.log(`${r.ticket} ${r.variant} ${r.view}: standing still 1 s apart: ssim ${r.stillSsim} (${Math.round((r.stillDiffShare ?? 0) * 1000) / 10}% differ)`);
 
   // The same named view is the same camera on every boot, and the boots' clocks agree.

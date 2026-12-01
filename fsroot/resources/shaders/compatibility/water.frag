@@ -88,6 +88,7 @@ uniform vec2 screenRes;
 
 #include "shadows_fragment.glsl"
 #include "fog.glsl"
+#include "lib/util/dither.glsl"
 
 #if @useGLES
 // Guard: the linked-shader merge can pull this block in more than once per compiled unit.
@@ -274,6 +275,11 @@ void main(void)
 #endif
 
     gl_FragData[0] = applyFogAtDist(gl_FragData[0], radialDepth, linearDepth, far);
+
+#if @sceneDither
+    // OT3-1104: half an 8-bit step of screen-fixed noise before the 8-bit scene write (lib/util/dither.glsl).
+    gl_FragData[0].rgb += omw_dither(gl_FragCoord.xy);
+#endif
 
 #if !@disableNormals
     gl_FragData[1].rgb = normalize(gl_NormalMatrix * normal) * 0.5 + 0.5;

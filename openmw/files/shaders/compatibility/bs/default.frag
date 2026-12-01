@@ -44,6 +44,7 @@ uniform float distortionStrength;
 #include "lib/core/fragment.h.glsl"
 #include "lib/material/alpha.glsl"
 #include "lib/util/distortion.glsl"
+#include "lib/util/dither.glsl"
 #include "lib/light/clamp.glsl"
 
 #include "compatibility/vertexcolors.glsl"
@@ -111,6 +112,11 @@ void main()
     gl_FragData[0].xyz = gl_FragData[0].xyz * lighting + specular;
 
     gl_FragData[0] = applyFogAtDist(gl_FragData[0], euclideanDepth, linearDepth, far);
+
+#if @sceneDither
+    // OT3-1104: half an 8-bit step of screen-fixed noise before the 8-bit scene write (lib/util/dither.glsl).
+    gl_FragData[0].rgb += omw_dither(gl_FragCoord.xy);
+#endif
 
 #if defined(FORCE_OPAQUE) && FORCE_OPAQUE
     // having testing & blending isn't enough - we need to write an opaque pixel to be opaque

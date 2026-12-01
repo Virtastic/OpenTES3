@@ -55,14 +55,14 @@ function pageSettings(search: string): Cfg {
   return out;
 }
 
-test('look-ab plan: eight tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
+test('look-ab plan: nine tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 23);
+  assert.equal(p.runs.length, 25);
   // The default page on high at the scenario's hour is the baseline of four tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
@@ -126,7 +126,7 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : null);
-  assert.equal(asIs.runs.length, 23);
+  assert.equal(asIs.runs.length, 25);
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
@@ -487,11 +487,11 @@ test('OT3-925: two boots at the sun\'s hour (?sunglare=0 and the default), their
   // In the full plan the noon base and the sun's base are two boots of the same page.
   const all = m.buildPlan();
   const highs = all.runs.filter((r: Any) => r.query === '&tier=high' && r.weather === 'clear');
-  assert.deepEqual(highs.map((r: Any) => r.hour), [null, m.SUN_HOUR]);
+  assert.deepEqual(highs.map((r: Any) => r.hour), [null, m.SUN_HOUR, m.NIGHT_HOUR]);
   assert.ok(m.planMinutes(p) >= 2 * 6);
   assert.equal(m.buildPlan({ tickets: ['925'], variants: ['high-base'] }).runs.length, 2, 'the variant pulls its base in');
   // Only the sun's boot carries the glare assert: the noon high-base boot the other tickets share does not.
-  assert.deepEqual(highs.map((r: Any) => r.asserts), [[], ['glare']]);
+  assert.deepEqual(highs.map((r: Any) => r.asserts), [[], ['glare'], ['levels']]);
 });
 
 test('OT3-925: glareVerdict passes the wash the engine adds and nothing else', opts, async () => {
@@ -674,4 +674,30 @@ test('OT3-1108: the page -- ?noactors=1 calls the engine hook every frame when i
   // Wired: the pump re-applies it each frame, the telemetry line takes the window's growth.
   assert.match(html, /window\.__omwNoActors = omwNoActors\(location\.search, Module\)/);
   assert.match(html, /\+ omwActorDrawsTelemetry\(lastActorDraws, \(lastActorDraws = globalThis\.__omwActorDraws \|\| null\)\)/);
+});
+
+test('OT3-1104: two night boots (?dither=0 and the default), the default asserted to have every dark level', opts, async () => {
+  const m = await lib();
+  const p = m.buildPlan({ tickets: ['1104'] });
+  assert.deepEqual(p.tickets, ['OT3-1104']);
+  assert.equal(m.NIGHT_HOUR, 23, 'the s992 night stills\' hour');
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.hour, r.weather, r.asserts]), [
+    ['&tier=high&dither=0', m.NIGHT_HOUR, 'clear', []],
+    ['&tier=high', m.NIGHT_HOUR, 'clear', ['levels']],
+  ]);
+  assert.deepEqual(p.pairs.map((d: Any) => [d.view, d.base, d.variant, d.asserts]), ['ground', 'street', 'hill-coast'].map((v) => [v, 'high-nodither', 'high-base', ['levels']]));
+  assert.deepEqual(m.expectedSettings({ dither: 0 }), [{ section: 'Shaders', key: 'web scene dither', value: 'false' }]);
+  assert.deepEqual(m.expectedSettings({ dither: 1 }), [{ section: 'Shaders', key: 'web scene dither', value: 'true' }]);
+  assert.equal(m.queryOf('high', { dither: 0 }), '&tier=high&dither=0');
+  // The verdict: gaps fail, a full range passes, a shot with nothing in the range says so.
+  assert.deepEqual([m.LEVELS_FROM, m.LEVELS_TO], [3, 30]);
+  assert.equal(m.levelsVerdict({ gaps: [5, 7, 9], pixels: 900, empty: false }).ok, false);
+  assert.match(m.levelsVerdict({ gaps: [5, 7, 9], pixels: 900, empty: false }).reason, /5, 7, 9/);
+  assert.equal(m.levelsVerdict({ gaps: [], pixels: 900, empty: false }).ok, true);
+  assert.equal(m.levelsVerdict({ gaps: [3, 4], pixels: 0, empty: true }).ok, true);
+  assert.equal(m.levelsVerdict(null).ok, false);
+  // s990 judges the pair with it and fails the run on a posterized default shot.
+  const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
+  assert.match(s, /if \(p\.asserts\.includes\('levels'\)\) \{[\s\S]*?levelsVerdict\(gb\)/);
+  assert.match(s, /rows\.filter\(\(r\) => r\.levels && !r\.levels\.ok\)/);
 });

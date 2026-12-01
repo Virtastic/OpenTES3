@@ -1225,6 +1225,7 @@ namespace Shader
             { "particle", "0" },
             { "particlePointLighting", "1" },
             { "useGLES", "0" },
+            { "sceneDither", "0" }, // OT3-1104: renderingmanager.cpp sets it on the web
         };
     }
 }

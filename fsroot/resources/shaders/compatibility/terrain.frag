@@ -45,6 +45,7 @@ uniform float far;
 
 #include "lib/material/parallax.glsl"
 #include "fog.glsl"
+#include "lib/util/dither.glsl"
 #include "compatibility/normals.glsl"
 
 void main()
@@ -107,6 +108,11 @@ void main()
     gl_FragData[0].xyz = gl_FragData[0].xyz * lighting + specular;
 
     gl_FragData[0] = applyFogAtDist(gl_FragData[0], euclideanDepth, linearDepth, far);
+
+#if @sceneDither
+    // OT3-1104: half an 8-bit step of screen-fixed noise before the 8-bit scene write (lib/util/dither.glsl).
+    gl_FragData[0].rgb += omw_dither(gl_FragCoord.xy);
+#endif
 
 #if !@disableNormals && @writeNormals
     gl_FragData[1].xyz = viewNormal * 0.5 + 0.5;

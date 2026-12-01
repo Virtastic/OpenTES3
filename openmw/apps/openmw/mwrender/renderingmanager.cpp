@@ -268,8 +268,11 @@ namespace MWRender
 
 #ifdef __EMSCRIPTEN__
         globalDefines["useGLES"] = "1";
+        // OT3-1104: dither the 8-bit scene write (lib/util/dither.glsl, [Shaders] web scene dither).
+        globalDefines["sceneDither"] = Settings::shaders().mWebSceneDither ? "1" : "0";
 #else
         globalDefines["useGLES"] = "0";
+        globalDefines["sceneDither"] = "0";
 #endif
 
         // It is unnecessary to stop/start the viewer as no frames are being rendered yet.

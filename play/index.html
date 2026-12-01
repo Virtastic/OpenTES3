@@ -3373,6 +3373,12 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // so the box never pops; singleplayer keeps the engine default.
            (ENV.OPENMW_MP_URL ? '[Saves]\nautosave = false\n' : '') +
            '[Shaders]\n' +
+           // OT3-1104 (QA only; nothing is written without the parameter, so the engine default
+           // stands: on, half an 8-bit step of noise on the scene write and on the gamma pass's output,
+           // so night gradients do not band): ?dither=0 turns it off for one boot (the A/B's base),
+           // ?dither=1 writes the default explicitly. On WebGPU it switches only the gamma pass's half: the
+           // scene modules are baked with the dither on (permutations.mjs GLOBAL_DEFINES).
+           (/[?&]dither=([01])(?:&|$)/.test(location.search) ? 'web scene dither = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
            // max lights: the point lights one object (a terrain chunk, a merged object-paging chunk, a
            // mesh) is lit by; the nearest by radius/distance win when more reach it
            // (lightmanager.cpp LightListCallback). OT3-1045 (OT3-1032, "dark to light"): 16 was not
