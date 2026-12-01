@@ -180,6 +180,8 @@ export interface ScriptOrderDeps {
   /** OT3-900: is what this script does to other actors the server's to compute (ashvampire's
    *  weakening of Dagoth Ur: core/deathweakens.ts)? Its orders are then dropped ('server_computed'). */
   serverComputed?(script: string): boolean;
+  /** Finding 054: `p`'s script ordered actor `refKey` to fight the actor of record `target`. */
+  orderedFight?(p: Player, refKey: string, target: string): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -293,6 +295,12 @@ export class ScriptOrders {
         if (v !== undefined && (typeof v !== 'number' || Math.abs(v) > MAX_ABS_COORD)) return drop('bounds');
       }
     }
+
+    // Finding 054: an NPC ordered to fight another NPC fights for this character's quest (the
+    // fight is the shared originals', but its deaths are theirs, killeffects.ts). Noted before the
+    // repeat checks: a friend on the same quest step whose copy of the order is the idempotent
+    // repeat of this one ordered the same fight.
+    if (kind === 'combat' && args.on !== false && target !== undefined && !toPlayer) this.deps.orderedFight?.(player, ref.key, target);
 
     // Repeats and rate. A player-relative order (it names or means the reporter) is per
     // character; any other is the same order whoever sends it.

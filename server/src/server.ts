@@ -949,6 +949,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.peerPlayerScoped = (script) => (!config.sharing.scriptClasses && contentTable.censusClassOf(script) === 'client'
     && contentTable.storyGlobalScript(script) ? config.sharing.peerClientLocals : undefined); // OT3-792 (s719)
   world.onFight = (refKey, playerId) => killEffects.noteTarget(refKey, playerId); // OT3-616: it targeted them (weak; killeffects fightersOf)
+  world.onOrderedFight = (refKey, target, playerId) => killEffects.noteOrderedFight(refKey, target, playerId); // finding 054
   KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
   world.viewAs = (p, cellKey) => {

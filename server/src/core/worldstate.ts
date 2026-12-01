@@ -1799,7 +1799,10 @@ export class WorldState {
     talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
     storyConflict: (p, cellKey, refKey, script) => this.orderStoryConflict?.(p, cellKey, refKey, script),
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
+    orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
   });
+  /** Finding 054 (server.ts): a character's script ordered one NPC to fight another (killeffects.ts). */
+  onOrderedFight?: (refKey: string, targetRecordId: string, playerId: number) => void;
   /** OT3-900 (server.ts): a script whose orders on other actors the server computes itself. */
   orderServerComputed?: (script: string) => boolean;
   /** OT3-902 (server.ts): `p`'s story disagrees with a fighter of the shared actor (scriptorders.ts). */

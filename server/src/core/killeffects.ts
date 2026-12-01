@@ -104,6 +104,11 @@ export class KillEffects {
   private fights: Recent = new Map();
   // OT3-616: refKey -> human id -> when it last targeted them (ActorAI combat). Weak evidence.
   private targets: Recent = new Map();
+  // Finding 054: refKey (the ordered attacker) or `rec:<record id>` (the actor it was ordered to
+  // fight) -> human id -> when their script ordered that fight. Kept ORDER_MS.
+  private ordered: Recent = new Map();
+  /** Finding 054: how long a scripted NPC-on-NPC fight stays its orderer's. */
+  static ORDER_MS = 120_000;
 
   /** OT3-319: `playerId` landed a harmful hit on actor `refKey` (combat.ts actorHit). */
   noteFight(refKey: string, playerId: number, now = Date.now()): void {
@@ -116,19 +121,29 @@ export class KillEffects {
     this.note(this.targets, refKey, playerId, now);
   }
 
+  /** OT3-1063 (finding 054): `playerId`'s quest script ordered actor `refKey` to fight the actor of
+   *  record `targetRecordId` (a dialogue result's `Therana->StartCombat "Ra'Zahr"`, scriptorders.ts).
+   *  Neither is a human's fight, so a death in it named no fighter and every witness owned it: a
+   *  friend standing in the room took the quest NPC's `dead` fact for good. The fight is the
+   *  ordering character's: both actors count them as a fighter for ORDER_MS. */
+  noteOrderedFight(refKey: string, targetRecordId: string, playerId: number, now = Date.now()): void {
+    this.note(this.ordered, refKey, playerId, now);
+    this.note(this.ordered, `rec:${targetRecordId.toLowerCase()}`, playerId, now);
+  }
+
   private note(map: Recent, refKey: string, playerId: number, now: number): void {
     if (this.ctx.mode() === 'off' || (this.ctx.isHuman && !this.ctx.isHuman(playerId))) return;
     let m = map.get(refKey);
     if (!m) {
-      if (map.size >= 4096) KillEffects.pruneRecent(map, now);
+      if (map.size >= 4096) KillEffects.pruneRecent(map, now, map === this.ordered ? KillEffects.ORDER_MS : KillEffects.ASSIST_MS);
       map.set(refKey, (m = new Map()));
     }
     m.set(playerId, now);
   }
 
-  private static pruneRecent(map: Recent, now: number): void {
+  private static pruneRecent(map: Recent, now: number, ms = KillEffects.ASSIST_MS): void {
     for (const [k, m] of map) {
-      for (const [id, at] of m) if (now - at > KillEffects.ASSIST_MS) m.delete(id);
+      for (const [id, at] of m) if (now - at > ms) m.delete(id);
       if (m.size === 0) map.delete(k);
     }
   }
@@ -146,6 +161,12 @@ export class KillEffects {
     if (human(kill.killerId)) out.add(kill.killerId);
     for (const id of kill.hitters ?? []) if (human(id)) out.add(id);
     recent(this.fights);
+    // Finding 054: a fight a character's quest script ordered is theirs (noteOrderedFight).
+    for (const key of [kill.refKey, `rec:${kill.recordId.toLowerCase()}`]) {
+      for (const [id, at] of (key !== undefined ? this.ordered.get(key) : undefined) ?? []) {
+        if (now - at <= KillEffects.ORDER_MS && human(id)) out.add(id);
+      }
+    }
     if (out.size > 0) return [...out];
     if (human(kill.foe)) out.add(kill.foe);
     recent(this.targets);
@@ -175,7 +196,8 @@ export class KillEffects {
       // late report of it must not be judged against an older, fought one.
       this.settled = this.settled.filter((o) => o.recordId !== d.recordId || o.cellKey !== d.cellKey);
     }
-    if (kill.refKey !== undefined) { this.fights.delete(kill.refKey); this.targets.delete(kill.refKey); }
+    if (kill.refKey !== undefined) { this.fights.delete(kill.refKey); this.targets.delete(kill.refKey); this.ordered.delete(kill.refKey); }
+    this.ordered.delete(`rec:${kill.recordId.toLowerCase()}`);
     if (this.deaths.length > KillEffects.MAX) this.deaths.splice(0, this.deaths.length - KillEffects.MAX);
   }
 

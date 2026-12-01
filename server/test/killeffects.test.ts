@@ -561,3 +561,29 @@ test('VampKills: observe keeps the bystander\'s write; with no death it is the w
   assert.equal(sentOf(d, 'GlobalVarUpdate').length, 0, 'a character global is relayed to nobody');
   assert.equal(sentOf(h.peer, 'GlobalVarUpdate').length, 0, 'not even the peer');
 });
+
+// OT3-1063 finding 054: A's dialogue result orders Therana to fight the slave Ra'Zahr (stage 72). No
+// human lands a blow, so the death named no fighter and every witness owned it: B, standing in the
+// room, took Ra'Zahr's `dead` fact for good. The ordered fight is A's (and A's party's).
+test('finding 054: an NPC killed in a fight a character\'s script ordered is that character\'s death', () => {
+  const k = new KillEffects({ mode: () => 'observe', isKillStage: () => false, isKillGlobal: () => false,
+    sharesKill: (f, p) => f === 1 && p.id === 3, isHuman: (id) => id < 50 }); // 99: the holder, as ActorDeath names it
+  const pl = (id: number) => fake(id);
+  const t0 = 5_000_000;
+  const kill = { recordId: "Ra'Zahr", cellKey: "tel branora, upper tower: therana's chamber", refKey: 'c:357795:0', killerId: 99 };
+  assert.deepEqual(k.deathOwners(kill, [pl(1), pl(2)], t0).owners.map((p) => p.id), [1, 2], 'before: nobody fought it, every witness owns it');
+  k.noteOrderedFight('c:357797:0', "ra'zahr", 1, t0); // Therana (the ordered attacker) on Ra'Zahr
+  const own = k.deathOwners(kill, [pl(1), pl(2), pl(3)], t0 + 20_000);
+  assert.deepEqual(own.owners.map((p) => p.id), [1, 3], 'the orderer and their party');
+  assert.deepEqual(own.bystanders.map((p) => p.id), [2], 'the friend beside them is a bystander');
+  // the ordered attacker's own death in that fight is theirs too
+  assert.deepEqual(k.fightersOf({ recordId: 'therana', cellKey: kill.cellKey, refKey: 'c:357797:0' }, t0 + 20_000), [1]);
+  // a long fight still counts; past ORDER_MS the order is forgotten
+  assert.deepEqual(k.fightersOf(kill, t0 + KillEffects.ORDER_MS), [1]);
+  assert.deepEqual(k.fightersOf(kill, t0 + KillEffects.ORDER_MS + 1), []);
+  // a human's blow on it adds that human; the death forgets the order
+  k.noteOrderedFight('c:357797:0', "ra'zahr", 1, t0);
+  assert.deepEqual(k.fightersOf({ ...kill, hitters: [2] }, t0 + 1000).sort(), [1, 2]);
+  k.noteKill(kill, t0 + 1000);
+  assert.deepEqual(k.fightersOf(kill, t0 + 2000), []);
+});

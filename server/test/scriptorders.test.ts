@@ -466,3 +466,20 @@ test('GreetOwners: OT3-902 recentFighters is the shared actor\'s strikers within
   assert.deepEqual(g.recentFighters(cell, ref.key, 90_000, 200_000), [], 'the fight lapsed');
   assert.deepEqual(g.recentFighters('-2,-9', ref.key, 90_000, 60_000), [], 'another cell');
 });
+
+// OT3-1063 finding 054: an NPC ordered to fight another NPC (HT_TheranaClothes 72's
+// `Therana->StartCombat "Ra'Zahr"`) fights for the ordering character: the order is noted for each
+// character that sent it, the idempotent repeat of a friend on the same step too; a fight on the
+// player, a StopCombat and a refused order are not.
+test('ScriptOrders: finding 054 an NPC-on-NPC StartCombat names its orderer (killeffects)', async () => {
+  const noted: string[] = [];
+  const r = rig({ extra: { orderedFight: (p, refKey, target) => { noted.push(`${p.name}|${refKey}|${target}`); } } });
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Bo');
+  assert.equal(await r.orders.handle(a, o('combat', { on: true, target: "Ra'Zahr" })), 'forwarded');
+  assert.equal(await r.orders.handle(b, o('combat', { on: true, target: "Ra'Zahr" })), 'idempotent', 'one fight on the shared actors');
+  assert.deepEqual(noted, ["Avis|c:4242:0|ra'zahr", "Bo|c:4242:0|ra'zahr"]);
+  await r.orders.handle(r.add(9, 'Cy'), o('combat', { on: true, target: 'player' }));
+  await r.orders.handle(r.add(10, 'Di'), o('combat', { on: false, target: "ra'zahr" }));
+  await r.orders.handle(r.add(11, 'Far', '20,20'), o('combat', { on: true, target: "ra'zahr" }));
+  assert.equal(noted.length, 2, 'not a fight on the player, a StopCombat or an order out of reach');
+});
