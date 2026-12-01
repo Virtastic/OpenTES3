@@ -178,3 +178,24 @@ levels), `textureatlas.hpp` (`AtlasStats`), `openmw/components/resource/sceneman
 - WebGPU gains the same draw saving.
 - Download: none (built at load). Licences: none (our own code, retail data in memory only).
 - **Needs:** an engine rebake (C++ and page), and s1283 on all three tiers.
+
+## Live, release 5 (read 2026-12-01 14:15-14:58 UTC)
+
+**No reading yet.** The release went live at 14:13 UTC (`opentes3-mp` restarted then). From 14:15 to 14:58 the
+gateway's log (`docker logs --since 3h opentes3-mp`, read-only) held no `[telemetry]` line and two `conn.open`
+events (the deploy's own probes): no player had joined in the first 45 minutes. So whether the atlas now builds for
+players is still open. What the fields will say, and what each answer means:
+
+- **`atlas=1 atlasMeshes=N` with N > 0:** the fix works live. Then read, per tier and per scene: `atlasMerged` (the
+  state sets made equal, the draw saving's upper bound), `atlasMb` and `atlasPeakMb` against the 192 MB budget (a
+  low-tier peak near the budget is the case for the 96 MB low budget in step 5), `atlasMs` (load cost),
+  `atlasRefused=fit/waste/budget` (any budget refusal means the budget binds), and whether `draws=` in towns drops
+  against pre-release lines from the same cells (for scale: release 2c's s1283 Balmora `river` view drew 2,120-2,283
+  on high).
+- **`atlas=1 atlasMeshes=0 atlasWhy=...`:** still nothing; the three largest reasons are named. `mipsShort` on top
+  would mean the A1 gate still misses a retail chain shape the unit tests don't have; `uvRange` or `single` on top is
+  the data's own limit (the scan's upper bound is 17-19% of placements, so `uvRange` leading is expected, but not
+  with 0 meshes).
+- **`atlas=0`:** the client opted out (`?atlas=0`); the page sets no tier override, so every tier runs it by default.
+
+The read is aggregated: count the lines per `tier=` and per answer, never copy a line (they carry session details).

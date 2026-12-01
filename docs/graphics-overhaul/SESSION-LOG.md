@@ -1089,3 +1089,50 @@ Queue for the next agent:
    `?clamplight=1`; name a long candle-lit hall pose for FL2.
 7. Run-free subjects still uncovered: interior dust and light shafts (beyond the windows note's W3), and the storms
    note's open check (soft-particle fade on the 400-unit puffs in Ald'ruhn's streets, once `DRAWUP_WEATHER` exists).
+
+---
+
+## 2026-12-01: research pass 25 (twenty-second standing agent, branch ot3-fan-gfx1065v)
+
+Queue item 0 of pass 24 (INDEX.md's and this log's 📎 comments) was folded into this pass's end: INDEX.md changed
+again here, so its comment (f8857464) is updated once, from the final committed file. This log's comment (ef206483)
+is **stale** (it lacks passes 22-25): queue item 0. One new note with its 📎 comment (25365157); the atlas note's
+comment (c87ffda9) is updated in place. Scratch readers (the `base_anim.nif` collision box, the reach of every WEAP
+mesh from its grip; pure Python on the shared `gfxt/nif.py`) are in the scratchpad's `gfxv/`; nothing in the repo.
+
+- **Live atlas (queue item 1), release 5.** Live since 14:13 UTC (engine `5a5baf2fad2c`). From 14:15 to 14:59 the
+  gateway's log held no `[telemetry]` line and two `conn.open` (the deploy's probes): no player joined in the first
+  45 minutes, so **whether the atlas builds for players is not known yet**. No s1283 ran on `0c9b9989c` either
+  (release 5's proof ran s1068 and the journey list), so the fix went live on its unit tests alone, against the
+  note's own ship rule. `atlas-retail-mip-chains.md` gets a release 5 status section (A1, A2 and A3 except the pinned
+  clock are done) and a "Live, release 5" section saying what each answer of the live fields means.
+- **`first-person-viewmodel-walls-shadow.md` (P1 for FP1).** The web build draws the first-person arms and weapon in
+  the world's depth buffer (`DepthClearCallback`'s `__EMSCRIPTEN__` branch skips the depth isolation upstream added
+  for #1612). The player's box (`base_anim.nif`, 29.28 x 28.48 x 66.5) stops the eye 28.5-29.3 units from a wall,
+  and weapons reach p50 59.8 (long blade), 87.5 (claymore), 54.5 (spear, either end) from the grip over 459 WEAP
+  records, so at any wall the blade is cut off where it meets the surface. In first person the player casts no
+  shadow and has no reflection (`Mask_FirstPerson` is in neither mask) although `player shadows = true` on every
+  tier. FP1 one uniform in `objects.vert` moves the arms' clip z into the first 1% of the depth range (Quake's
+  viewmodel depth range; standard and reverse-Z; both renderers; free), FP2 a shadow-only body on high, FP3 the arms'
+  own projection before any first-person FOV slider.
+
+Queue for the next agent:
+
+0. **Update this log's 📎 comment (ef206483) from the committed file** (it lacks passes 22-25; about 90 KB out, the
+   echo is saved to a tool-results file), alone in its context, first.
+1. The live atlas: `ssh ovh-vps 'docker logs --since 24h opentes3-mp'` (read-only), the `atlas*` fields counted per
+   `tier=` and per answer (never a line copied), into `atlas-retail-mip-chains.md`'s "Live, release 5" and the INDEX
+   rows; with players, also the week of telemetry for `budget-realism-per-tier-combined.md` (old item 4).
+2. s1283 on release 5's images, when the coordinator has a slot (the fix is live without it): `meshes > 0` per tier,
+   the paired draw change, `atlasPeakMb`; lamp and window seams at 2 m and 30 m.
+3. When s1068 gets AA1-AA4 (or a night, hair or candle frame with AA on and off exists): zooms of hair (K2), star
+   points (N3) and far candles (FL2) into `aa-release-5-measured.md`; the pass's GPU time if a run reports it.
+4. After WebGPU round 11: the five views' draw p50, `RenderLeaf / State`, `Scene::draw` into the parity note; s1068
+   on WebGPU.
+5. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+6. The fire note's FL1 A/B (s1280 `balmora-mages-night` with and without `?clamplight=1`); a long candle-lit hall
+   pose for FL2. The first-person note's FP1 frame (claymore at a Balmora wall) whenever a scenario slot is free: it
+   also measures the hands' distance, which the note only estimates.
+7. Run-free subjects still uncovered: interior dust beyond the windows note's W3, NPC and creature eyes at night
+   (eyeshine is not in Morrowind; check the skin note first), and the storms note's open check (soft-particle fade on
+   the 400-unit puffs in Ald'ruhn, once `DRAWUP_WEATHER` exists).
