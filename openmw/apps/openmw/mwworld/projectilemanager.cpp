@@ -15,6 +15,8 @@
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadskil.hpp>
+#include <components/esm3/loadstat.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm3/loadweap.hpp>
 #include <components/esm3/projectilestate.hpp>
@@ -62,6 +64,7 @@
 #include "../mwphysics/physicssystem.hpp"
 #include "../mwphysics/projectile.hpp"
 
+#include "../mwmp/cosmetichit.hpp"
 #include "../mwmp/puppets.hpp"
 
 namespace
@@ -391,6 +394,40 @@ namespace MWWorld
         if (MWMP::isClient() && caster == MWMechanics::getPlayer())
             noteLocalLaunch("magic", spellId, pos, orient * osg::Vec3f(0, 1, 0), state.mSpeed);
         mMagicBolts.push_back(std::move(state));
+    }
+
+    void ProjectileManager::showCosmeticBoltHit(
+        const MagicBoltState& state, const Ptr& target, const osg::Vec3f& hitPosition)
+    {
+        const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
+        const bool onActor = !target.isEmpty() && target.getClass().isActor();
+        for (const ESM::IndexedENAMstruct& info : state.mEffects.mList)
+        {
+            const ESM::MagicEffect* effect = esmStore.get<ESM::MagicEffect>().search(info.mData.mEffectID);
+            if (effect == nullptr)
+                continue;
+            const MWMP::CosmeticHitPlan plan = MWMP::cosmeticHitPlan(info.mData.mRange, info.mData.mArea, onActor);
+            if (plan.hitOnTarget)
+                MWMechanics::playEffects(target, *effect, true);
+            if (plan.spawnArea)
+            {
+                const ESM::Static* areaStatic = !effect->mArea.empty()
+                    ? esmStore.get<ESM::Static>().search(effect->mArea)
+                    : esmStore.get<ESM::Static>().search(ESM::RefId::stringRefId("VFX_DefaultArea"));
+                if (areaStatic != nullptr && !areaStatic->mModel.empty())
+                    world->spawnEffect(Misc::ResourceHelpers::correctMeshPath(areaStatic->mModel.getNormalized()),
+                        effect->mParticle.getOriginal(), hitPosition, plan.areaScale);
+            }
+            if (plan.areaSound)
+            {
+                if (!effect->mAreaSound.empty())
+                    sndMgr->playSound3D(hitPosition, effect->mAreaSound, 1.0f, 1.0f);
+                else if (const ESM::Skill* school = esmStore.get<ESM::Skill>().search(effect->mData.mSchool))
+                    sndMgr->playSound3D(hitPosition, school->mSchool->mAreaSound, 1.0f, 1.0f);
+            }
+        }
     }
 
     void ProjectileManager::launchCosmeticMagicBolt(
@@ -750,7 +787,14 @@ namespace MWWorld
             if (magicBoltState.mCosmetic)
             {
                 if (!projectile->isActive())
+                {
+                    // OT3-1063 (finding 012): ...but it lands as it does on the caster's screen: the
+                    // hit burst and sound on the actor it struck, the explosion orb (and an area
+                    // bolt's sound) where it touched. Visual only (mwmp/cosmetichit.hpp).
+                    showCosmeticBoltHit(magicBoltState, projectile->getTarget(),
+                        Misc::Convert::makeOsgVec3f(projectile->getHitPosition()));
                     magicBoltState.mToDelete = true;
+                }
                 continue;
             }
 

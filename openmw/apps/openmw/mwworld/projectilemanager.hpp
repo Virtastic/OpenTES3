@@ -145,6 +145,8 @@ namespace MWWorld
 
         void cleanupProjectile(ProjectileState& state);
         void cleanupMagicBolt(MagicBoltState& state);
+        /// OT3-1063 (finding 012): a mirrored bolt that touched something shows its hit, visual only.
+        void showCosmeticBoltHit(const MagicBoltState& state, const Ptr& target, const osg::Vec3f& hitPosition);
         void periodicCleanup(float dt);
 
         void moveProjectiles(float dt);

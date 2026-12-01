@@ -47,3 +47,4 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
 | 011 | After a relog, a quest journal entry's %Name names the player instead of the speaker | persistence, UI, quests | low | fixed, unbaked (engine + peer) | [011](011-journal-name-is-player-after-relog.md) |
+| 012 | A friend's spell lands unseen on a third player's screen: no hit burst, explosion or shield glow | multiplayer visuals, magic | medium | bolt contact fixed, unbaked (engine); relayed-effect burst and shield glow open | [012](012-friends-spells-land-unseen.md) |
