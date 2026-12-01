@@ -55,9 +55,19 @@ which stop at particle blocks it does not parse): **149 additive** (`SRC_ALPHA, 
   `MP_CastFx`, `anim.addVfx`), and their bolt flies as a cosmetic copy with its light (OT3-517,
   `combat.lua` `MP_CombatProjectile`). On contact the cosmetic bolt is **deleted with nothing played**
   (`projectilemanager.cpp:747-754`, "a mirrored bolt that touched something vanishes"): the viewer sees the bolt fly
-  and vanish, with no hit burst and no area explosion. Whether the target's own hit effect reaches the viewer some
-  other way (the peer applying the spell to an NPC whose client copy then plays it) is not proven by any scenario:
-  S5's run settles it.
+  and vanish, with no hit burst and no area explosion.
+- **Settled by code read (2026-12-01, fourth standing agent): the viewer never sees the hit some other way.** The peer
+  applies the spell to the NPC (`combat.lua` `MP_CombatSpellHit`, `activeSpells:add`) and relays to observers only
+  the effects in `ACTOR_VISIBLE_EFFECT` (`actors.lua:86`: invisibility, chameleon, light, levitate, slowfall,
+  waterwalking, paralyze, sanctuary) through `MP_ActorEffects`; another player's buffs reach observers through
+  `MP_AvatarActiveSpells` (`global.lua:2104`), filtered to `VISIBLE_EFFECT` (`avatars.lua:942`: invisibility,
+  chameleon, light, levitate, slowfall, waterwalking). Both add the spell from Lua, which stamps `Flag_Lua`, and
+  `spelleffects.cpp:1504` skips `playEffects` for `Flag_Lua` spells. So on a third player's screen: no hit burst and no
+  hit sound for anything; the relayed effects' looping glow (a guard or a friend under Light) only after the actor's
+  animation is rebuilt (`World::applyLoopingParticles` on a cell load, `worldimp.cpp:3206`, plays `ContinuousVfx`
+  effects); and the shields (Shield, Fire, Frost and Lightning Shield) and every damage effect are not relayed at all,
+  so their looping effects never show on anyone else. The caster's own screen does play the hit on the puppet (MP #255,
+  `spelleffects.cpp:1396-1401`). S5 below is therefore a real gap on every observer's screen, not a test question.
 
 ## Improvements
 
@@ -92,6 +102,19 @@ the flames. This is how modern games make magic read as light without changing i
 When a cosmetic bolt touches something, play the spell's hit static (on an actor it touched) or its area static (when
 the spell has an area) at the contact point, plus S2's flash; still no `inflict`, no damage, no `OnPCHitMe`. Visual
 only, and it closes a gap any player notices in the first fight beside a friend.
+
+Second half (from the code read above): a mirrored spell must show what it shows on the caster's screen. (a) For the
+relayed effects, add a
+`vfx = true` option to `activeSpells:add` (`apps/openmw/mwlua/magicbindings.cpp:751`, beside `quiet`) that clears the
+`Flag_Lua` skip for `playEffects` only (no other Lua-spell rule changes), and pass it from `MP_ActorEffects` and
+`MP_AvatarActiveSpells` for the first add of a spell instance (not on a resync, which would replay the burst). The
+relayed effects' burst and sound then play once on every observer, and looping effects (Shield, Fire Shield, Light)
+show at once instead of after a cell change. (b) For effects that must not be applied on an observer's copy (the
+shields would change its armour; damage would fight the bars), relay a **VFX-only** list: the looping shield effects
+(`ContinuousVfx` in their MGEF flags) by effect id with their time left; the observer plays the effect's hit static as
+a looping `anim.addVfx(..., { loop = true, vfxId = <effect id> })` and removes it with `anim.removeVfx` when it ends,
+with no effect applied. Damage effects stay unrelayed (only the bars move), so their burst on an NPC comes from the
+bolt-contact half above.
 
 ### S6 (P3): batched billboards (replaces OT3-1149's E3 "merge")
 
@@ -144,6 +167,17 @@ branch below does), and if it has a hit static and `projectile->getTarget()` is 
 `animation->addEffect(hitModel, "", false, {}, effect->mParticle)`; if the effect has an area, call
 `world->spawnEffect(areaModel, ...)` at the hit position with the same scale rule as `spellcasting.cpp:77-82`; then
 H1's flash. Nothing else: no `CastSpell`, no `inflict`.
+
+Mirrored effects: in `magicbindings.cpp` read `bool vfx = options.get_or("vfx", false)` and set a new
+`ESM::ActiveSpells::Flag_LuaVfx` on the params; in `spelleffects.cpp:1504` (and the MP seam at :1399) play effects when
+`!Flag_Lua || Flag_LuaVfx`. Lua: `actors.lua` `MP_ActorEffects` and `global.lua` `MP_AvatarActiveSpells` pass `vfx =
+true` on an add whose spell instance this client has not seen (the handlers already track instances:
+`av.ownerActive`). The flag is not saved (it matters only on the first application). VFX-only list:
+`actors.lua` `effectsDelta`/`visibleActives` and `avatars.lua` gain a `COSMETIC_LOOP` set (the four shields), sent
+as `{ id = <effect id>, left = <s> }` beside the relayed spells; the receiving handler keeps a per-actor map of the
+loops it plays and calls `anim.addVfx`/`anim.removeVfx` (both already used by `puppet.lua`). Test: a Lua unit case in
+`wasm-build/lua-tests` that the handlers pass `vfx` on a first add and not on a repeat; the scenario below adds B
+looking at A under Shield (cast by A) and checks the frame for the shield's glow.
 
 ### H3: S3 soft billboards
 
