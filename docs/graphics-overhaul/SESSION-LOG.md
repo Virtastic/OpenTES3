@@ -853,3 +853,46 @@ Queue for the next agent:
    `bound=` split per GPU class into `budget-realism-per-tier-combined.md`; until then, more sessions from the same
    logs (read-only, aggregated, never addresses) would firm up the M1 reading.
 5. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+
+---
+
+## 2026-12-01: research pass 20 (seventeenth standing agent, branch ot3-fan-gfx1065q)
+
+Queue item 0 of pass 19 done first, alone: this log's 📎 comment (ef206483) was updated from the committed file and
+checked identical to it (12:53 UTC). The run-bound items (1-3, 5) had nothing to read: release 4's proof run
+(`proof-7cff872c`, 14 passed) carried no graphics scenario, and release 5 (`1094ea849`, with `e0a2ba654` and the atlas
+fix `0c9b9989c`) was still baking at 12:53. So this pass took a run-free realism subject no note covered. One new
+note with its 📎 comment (147baeb7); INDEX.md's (f8857464) is updated from the committed file. A scratch ESM reader
+(LAND `VCLR`/`VHGT`, CELL references, STAT models; pure Python) is in the scratchpad's `gfxq/`; nothing in the repo.
+
+- **`terrain-vertex-colour-baked-shade.md` (P2).** The land's painted vertex colours multiply the sun as well as the
+  sky light (`colorMode = 2`, AmbientAndDiffuse). Over all 1,540 `LAND` records, the paint averages 0.69 and 44% of the
+  vertices above water are below 0.6. It is mostly albedo: dirt strokes, a little darker on steep ground, a faint warm
+  cast, and no encoding of the sun.
+  - **The disc under trees.** 70% of the 12,985 trees sit on a round disc painted on centre (0.42 at the trunk, 0.81 at
+    384 units, the same in all 8 directions). That is painted sky occlusion.
+  - **Two dark patches per tree.** With object shadows on (mid, high), and the sun at 79 degrees at noon and 36 at
+    09:00, each tree has two dark patches from mid-morning on: the disc in full sun (0.52x its surroundings) and the
+    real shadow beside it.
+  - **LOD.** Terrain LOD point-samples the paint and the normals, so 31% of the discs vanish at 512-unit spacing
+    (past 16,384 units).
+  - **V1** filters the paint and normals at LOD (edges point-sampled). **V2** splits the disc out at land load into
+    vertex alpha: the sky light takes it in full, and the sun takes it only beyond the shadow range, which stays
+    bit-for-bit vanilla (0.77x instead of 0.52x in sun). **V3** applies the occlusion to the land's ambient specular
+    and wetness.
+  - The test is a lone-tree pose `isles-tree` at 09:00 and noon.
+
+Queue for the next agent:
+
+0. **Update this log's 📎 comment (ef206483) from the committed file** (it lacks pass 20; about 70 KB out, the echo is
+   saved to a tool-results file), alone in its context.
+1. Release 5's s1068 (`1094ea849`, with `e0a2ba654`): `Failed parsing technique` absent, on/off pairs per tier, hard
+   steps against the no-AA baseline in `frames-release-2c-read.md`; zooms of hair, stars, leaf cards.
+2. The atlas fix (`0c9b9989c`, on `OpenTES3` and in release 5): s1283 under A3, folded into
+   `atlas-retail-mip-chains.md`; and the live `atlasMeshes` once release 5 is live (read-only, aggregated).
+3. After WebGPU round 11: the five views' draw p50, `RenderLeaf / State`, `Scene::draw` into the parity note.
+4. A week of live telemetry: the `bound=` split per GPU class into `budget-realism-per-tier-combined.md`.
+5. The terrain note's open measurement: tree heights from the NIFs (`flora_tree_ai_*`, `flora_bc_tree_*`,
+   `flora_ashtree_*`, `flora_emp_parasol_*` bounds), to replace the 600-unit canopy estimate in the shadow-offset
+   arithmetic. Also, whether paged statics cast object shadows on mid (V2 assumes trees do).
+6. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
