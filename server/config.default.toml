@@ -760,7 +760,10 @@ farTravelPerMin = 6
 # and the server has no door data to check interior-to-interior moves against. So they are
 # rate-limited: past cellLoadsPer10s in any 10 s the change is REFUSED (the server and the peer
 # keep the old cell; omwmp_cell_load_refused_total, a moderation anomaly, conn.cell_load_flood).
-# A door has a load screen, so honest play stays at two or three per 10 s. More than
+# A door has a load screen, so honest play stays at two or three per 10 s. Only a cell the
+# player has not left or entered in the last 10 s counts: going back through a door just used is
+# a hop the peer has just loaded (OT3-1063 finding 042: bouncing through one door reached 8).
+# Hops of any kind are capped at twice cellLoadsPer10s. More than
 # cellLoadKickAfter refusals in 60 s disconnects the session (RATE). Walking between adjacent
 # exteriors is not a load and is never counted. Harness configs and the sim peer are exempt.
 # 0 = off.

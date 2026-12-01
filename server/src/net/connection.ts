@@ -1934,7 +1934,18 @@ export class Connection implements Peer {
   }
 
   /** OT3-278: true = refuse this load-type cell change (over the per-10 s cap); kicks a session
-   *  that keeps at it. Walking into an adjacent (visible) exterior is never a load. */
+   *  that keeps at it. Walking into an adjacent (visible) exterior is never a load.
+   *
+   *  OT3-1063 (finding 042): ONLY A CELL NOT SEEN IN THE WINDOW IS A LOAD. Every change counted
+   *  before, so a player bouncing through one door (a pursuer shaken off, a friend's door game:
+   *  turn, activate, a cached room in well under a second) reached 8 in 10 s, and the refused
+   *  change left the client in the new room while the server and the peer kept the old one: its
+   *  moves judged in the wrong room, its hits and takes refused there, until the next door. What
+   *  the cap protects is the shared peer, and a room the player has just left or entered is one
+   *  the peer has just had. So a change back into such a cell is a hop: it costs nothing against
+   *  `cellLoadsPer10s`, and hops of any kind are bounded at twice that cap (a modified client
+   *  bouncing two rooms as fast as it can send). New cells stay at the cap: an honest player
+   *  reaches a new room only by walking to its door. */
   private cellLoadRefused(player: Player, from: string, to: string): boolean {
     const cap = this.ctx.config.limits.cellLoadsPer10s;
     if (!(cap > 0)) return false;
@@ -1942,14 +1953,25 @@ export class Connection implements Peer {
     const now = Date.now();
     const loads = (player.cellLoads ?? []).filter((t) => now - t < 10_000);
     player.cellLoads = loads;
-    if (loads.length < cap) { loads.push(now); return false; }
+    const hops = (player.cellHops ?? []).filter((t) => now - t < 10_000);
+    player.cellHops = hops;
+    const seen = player.cellsSeen ??= new Map();
+    for (const [k, t] of seen) if (now - t >= 10_000) seen.delete(k);
+    const revisit = seen.has(to);
+    if (hops.length < cap * 2 && (revisit || loads.length < cap)) {
+      if (!revisit) loads.push(now);
+      hops.push(now);
+      seen.set(from, now);
+      seen.set(to, now);
+      return false;
+    }
     const refusals = (player.cellLoadRefusals ?? []).filter((t) => now - t < 60_000);
     refusals.push(now);
     player.cellLoadRefusals = refusals;
     metrics.cellLoadRefused.inc();
     this.ctx.moderation.noteAnomaly(player.accountKey, 'cell_load_flood');
     if (refusals.length === 1 || refusals.length % 10 === 0) {
-      log('warn', 'conn.cell_load_flood', { player: player.name, account: player.accountKey, from, to, inLast10s: loads.length, cap, refusedLastMin: refusals.length });
+      log('warn', 'conn.cell_load_flood', { player: player.name, account: player.accountKey, from, to, inLast10s: loads.length, hopsLast10s: hops.length, cap, refusedLastMin: refusals.length });
     }
     const kick = this.ctx.config.limits.cellLoadKickAfter;
     if (kick > 0 && refusals.length > kick) this.disconnect('RATE', 'cell change rate limit exceeded');

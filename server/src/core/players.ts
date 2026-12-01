@@ -341,8 +341,13 @@ export interface Player {
    *  adjacent cell, and a door goes through an interior, so this list only ever holds real
    *  jumps. Bounded by the rate check that reads it. */
   farJumps?: number[];
-  /** OT3-278: accepted load-type cell changes (last 10 s) and refusals (last 60 s), connection.ts. */
+  /** OT3-278: accepted load-type cell changes into a cell not seen in the last 10 s, and
+   *  refusals (last 60 s), connection.ts. OT3-1063 (finding 042): `cellHops` holds every accepted
+   *  load-type change (last 10 s, capped at twice the load cap), `cellsSeen` the cells this player
+   *  left or entered through one in the last 10 s: going back into one of those is a hop, not a load. */
   cellLoads?: number[];
+  cellHops?: number[];
+  cellsSeen?: Map<string, number>;
   cellLoadRefusals?: number[];
   /** Items this character has acquired SINCE its last full PlayerInventory snapshot.
    *
