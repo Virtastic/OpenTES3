@@ -454,15 +454,28 @@ namespace SceneUtil
         }
     }
 
-    bool isAtlasable(const osg::Image& image, int maxTile)
+    int atlasMipLevelsNeeded(int w, int h)
+    {
+        // Levels down to where the shorter side is 8 texels or less (a 4- or 8-texel texture: its
+        // level 0 alone). The retail chain (256 x 256: 256 ... 8, six levels) passes; the copied
+        // levels never go past sAtlasMaxExactLevels, so a longer chain is not needed either.
+        const int toEight = log2i(std::max(1, std::min(w, h) / 8)) + 1;
+        return std::min(toEight, sAtlasMaxExactLevels);
+    }
+
+    const char* atlasRefusal(const osg::Image& image, int maxTile)
     {
         if (blockBytes(image.getPixelFormat()) == 0 || image.data() == nullptr || image.r() != 1)
-            return false;
+            return "notDxt";
         const int s = image.s(), t = image.t();
         if (!(isPowerOfTwo(s) && isPowerOfTwo(t) && s >= 4 && t >= 4 && s <= maxTile && t <= maxTile))
-            return false;
-        // OT3-1069: mips down to the level where the shorter side is one block.
-        return static_cast<int>(image.getNumMipmapLevels()) >= log2i(std::min(s, t) / 4) + 1;
+            return "notDxt";
+        // OT3-1069: the stored chain must hold every level the atlas may copy from it (buildDxtAtlas
+        // copies no more levels than the shortest input holds, and rebuilds the rest to 1x1). Not
+        // "down to one block" as before: the retail chains stop at 8 texels.
+        if (static_cast<int>(image.getNumMipmapLevels()) < atlasMipLevelsNeeded(s, t))
+            return "mipsShort";
+        return "";
     }
 
     void decodeDxtBlock(const unsigned char* block, GLenum format, unsigned char rgba[64])
@@ -550,6 +563,7 @@ namespace SceneUtil
         const int bb = blockBytes(format);
         long long area = 0;
         int minDim = maxSize;
+        int minLevels = sAtlasMaxExactLevels;
         for (const AtlasInput& in : inputs)
         {
             const osg::Image* img = in.mImage;
@@ -557,6 +571,7 @@ namespace SceneUtil
                 return result;
             area += static_cast<long long>(img->s()) * img->t();
             minDim = std::min({ minDim, img->s(), img->t() });
+            minLevels = std::min(minLevels, static_cast<int>(img->getNumMipmapLevels()));
         }
 
         // The gutter: the widest of 16, 8 and 4 texels (no wider than the smallest tile) whose atlas
@@ -588,7 +603,12 @@ namespace SceneUtil
             return result;
         }
 
-        const int exactLevels = log2i(gutter / 4) + 1;
+        // The levels copied block for block: those where the gutter is at least one block, and only
+        // those every input stores (OT3-1069: a retail chain stops at 8 texels, so a 16-texel tile
+        // has two levels where a 16-texel gutter would allow three). On each of them every tile and
+        // gutter is still whole blocks: l < log2(gutter / 4) + 1 and gutter <= minDim, so a tile is
+        // at least gutter >> l >= 4 texels. The rest is rebuilt from the last of them.
+        const int exactLevels = std::max(1, std::min(log2i(gutter / 4) + 1, minLevels));
         const int levels = log2i(std::max(w, h)) + 1;
         osg::Image::MipmapDataType offsets;
         std::vector<std::size_t> levelOffset(levels);
@@ -750,6 +770,7 @@ namespace SceneUtil
 
             std::vector<Candidate> mCandidates;
             unsigned mKept = 0;
+            AtlasStats mWhy; // the mShapesScanned and mWhy* counters only
 
             void apply(osg::Group& group) override
             {
@@ -774,38 +795,80 @@ namespace SceneUtil
 
             void consider(osg::Group& group)
             {
+                // A textured shape group: a state set with a unit-0 texture, and geometry under it.
+                // Anything else is not a shape and is not counted.
                 osg::StateSet* ss = group.getStateSet();
-                if (ss == nullptr || group.getNumChildren() == 0 || group.getUpdateCallback() != nullptr
-                    || ss->getUpdateCallback() != nullptr || ss->getEventCallback() != nullptr)
-                    return;
-                int overrideFx = 0;
-                if (group.getUserValue("overrideFx", overrideFx))
-                    return;
-                const auto& units = ss->getTextureAttributeList();
-                if (units.size() != 1)
+                if (ss == nullptr || group.getNumChildren() == 0)
                     return;
                 auto* tex = dynamic_cast<osg::Texture2D*>(ss->getTextureAttribute(0, osg::StateAttribute::TEXTURE));
-                if (tex == nullptr || tex->getImage() == nullptr || !isAtlasable(*tex->getImage()))
+                if (tex == nullptr || tex->getImage() == nullptr)
                     return;
-                if (ss->getTextureAttribute(0, osg::StateAttribute::TEXMAT) != nullptr || texMatAbove())
+                bool hasGeometry = false;
+                for (unsigned i = 0; i < group.getNumChildren() && !hasGeometry; ++i)
+                    hasGeometry = group.getChild(i)->asGeometry() != nullptr;
+                if (!hasGeometry)
                     return;
+                ++mWhy.mShapesScanned;
+
+                // OT3-1069: each refusal counted by its first reason, structure first and the
+                // texture's own format last (so mipsShort counts shapes that only their mips stop).
                 const osg::StateAttribute* type = ss->getTextureAttribute(0, TextureType::AttributeType);
-                if (type == nullptr || type->getName() != "diffuseMap")
+                if (ss->getTextureAttributeList().size() != 1 || type == nullptr || type->getName() != "diffuseMap")
+                {
+                    ++mWhy.mWhyUnits;
                     return;
+                }
+                int overrideFx = 0;
+                if (group.getUpdateCallback() != nullptr || ss->getUpdateCallback() != nullptr
+                    || ss->getEventCallback() != nullptr || group.getUserValue("overrideFx", overrideFx))
+                {
+                    ++mWhy.mWhyControllers;
+                    return;
+                }
+                if (ss->getTextureAttribute(0, osg::StateAttribute::TEXMAT) != nullptr || texMatAbove())
+                {
+                    ++mWhy.mWhyTexMat;
+                    return;
+                }
                 Candidate c{ &group, tex, {} };
                 for (unsigned i = 0; i < group.getNumChildren(); ++i)
                 {
                     osg::Geometry* geom = group.getChild(i)->asGeometry();
                     // Exactly osg::Geometry: rig and morph geometry rebuild their arrays.
                     if (geom == nullptr || std::strcmp(geom->className(), "Geometry") != 0
-                        || geom->getUpdateCallback() != nullptr || geom->getStateSet() != nullptr)
+                        || geom->getStateSet() != nullptr)
+                    {
+                        ++mWhy.mWhyRigMorph;
                         return;
+                    }
+                    if (geom->getUpdateCallback() != nullptr)
+                    {
+                        ++mWhy.mWhyControllers;
+                        return;
+                    }
                     if (geom->getNumTexCoordArrays() != 1)
+                    {
+                        ++mWhy.mWhyUnits;
                         return;
+                    }
                     auto* uvs = dynamic_cast<osg::Vec2Array*>(geom->getTexCoordArray(0));
                     if (uvs == nullptr || !texCoordsInUnitRange(*uvs))
+                    {
+                        ++mWhy.mWhyUvRange;
                         return;
+                    }
                     c.mGeometries.push_back(geom);
+                }
+                const char* refused = atlasRefusal(*tex->getImage());
+                if (std::strcmp(refused, "mipsShort") == 0)
+                {
+                    ++mWhy.mWhyMipsShort;
+                    return;
+                }
+                if (*refused != '\0')
+                {
+                    ++mWhy.mWhyNotDxt;
+                    return;
                 }
                 // Last: a texture with a namesake normal or specular map keeps its file name.
                 if (mKeep && mKeep(*tex->getImage()))
@@ -861,13 +924,9 @@ namespace SceneUtil
         const auto start = std::chrono::steady_clock::now();
         CollectVisitor collect(keep);
         root.accept(collect);
-        if (collect.mKept != 0)
-        {
-            std::lock_guard<std::mutex> lock(sStatsMutex);
-            sStats.mKept += collect.mKept;
-        }
-        if (collect.mCandidates.size() < 2)
-            return 0;
+        AtlasStats add = collect.mWhy;
+        add.mMeshesScanned = 1;
+        add.mKept = collect.mKept;
 
         // Bucket by parent and compatible state: only siblings that will merge are worth it.
         std::vector<std::vector<Candidate*>> buckets;
@@ -891,11 +950,18 @@ namespace SceneUtil
         }
 
         unsigned changed = 0;
-        AtlasStats add;
         for (auto& bucket : buckets)
         {
             if (bucket.size() < 2)
+            {
+                // Alone in its bucket: a sibling under the same parent went elsewhere (its state or
+                // format differs), or there is none.
+                const Candidate* c = bucket.front();
+                const bool sibling = std::any_of(collect.mCandidates.begin(), collect.mCandidates.end(),
+                    [c](const Candidate& o) { return &o != c && o.mGroup->getParents() == c->mGroup->getParents(); });
+                ++(sibling ? add.mWhyStateDiffers : add.mWhySingle);
                 continue;
+            }
             // One tile per image AND wrap: the gutter holds what that wrap samples.
             using Key = std::tuple<const osg::Image*, AtlasWrap, AtlasWrap>;
             std::vector<AtlasInput> inputs;
@@ -911,7 +977,10 @@ namespace SceneUtil
                 tileOf.push_back(it->second);
             }
             if (inputs.size() < 2)
+            {
+                add.mWhySingle += bucket.size(); // siblings that all share one texture: nothing to pack
                 continue;
+            }
             if (budgetBytes > 0 && atlasStats().mLiveBytes >= budgetBytes)
             {
                 ++add.mRefusedBudget;
@@ -967,7 +1036,19 @@ namespace SceneUtil
         sStats.mRefusedFit += add.mRefusedFit;
         sStats.mRefusedWaste += add.mRefusedWaste;
         sStats.mRefusedBudget += add.mRefusedBudget;
+        sStats.mKept += add.mKept;
         sStats.mBuildMs += ms;
+        sStats.mMeshesScanned += add.mMeshesScanned;
+        sStats.mShapesScanned += add.mShapesScanned;
+        sStats.mWhyUnits += add.mWhyUnits;
+        sStats.mWhyControllers += add.mWhyControllers;
+        sStats.mWhyTexMat += add.mWhyTexMat;
+        sStats.mWhyRigMorph += add.mWhyRigMorph;
+        sStats.mWhyUvRange += add.mWhyUvRange;
+        sStats.mWhyNotDxt += add.mWhyNotDxt;
+        sStats.mWhyMipsShort += add.mWhyMipsShort;
+        sStats.mWhySingle += add.mWhySingle;
+        sStats.mWhyStateDiffers += add.mWhyStateDiffers;
         return changed;
     }
 }

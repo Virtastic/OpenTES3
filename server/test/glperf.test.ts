@@ -203,4 +203,11 @@ test('OT3-1069 the atlas fields: on/off, packed meshes, merged states, live and 
   assert.equal(omwAtlasTelemetry({ on: 1, meshes: 312, merged: 941, liveMb: 87.25, peakMb: 91.04, buildMs: 1834.6, refusedFit: 0, refusedWaste: 12, refusedBudget: 0 }),
     ' atlas=1 atlasMeshes=312 atlasMerged=941 atlasMb=87.3 atlasPeakMb=91.0 atlasMs=1835 atlasRefused=0/12/0');
   assert.match(html, /\+ omwAtlasTelemetry\(globalThis\.__omwAtlas\)/);
+  // OT3-1069: nothing packed says why (the three largest reasons); once something is, it does not.
+  const why = { units: 3, controllers: 40, texMat: 0, rigMorph: 12, uvRange: 2210, notDxt: 93, mipsShort: 5084, single: 40, stateDiffers: 7 };
+  assert.equal(omwAtlasTelemetry({ on: 1, meshes: 0, why }),
+    ' atlas=1 atlasMeshes=0 atlasMerged=0 atlasMb=0.0 atlasPeakMb=0.0 atlasMs=0 atlasWhy=mipsShort:5084,uvRange:2210,notDxt:93');
+  assert.equal(omwAtlasTelemetry({ on: 1, meshes: 0, why: { single: 4, controllers: 4 } }).replace(/.* atlasWhy=/, ''), 'controllers:4,single:4', 'ties by name');
+  assert.equal(omwAtlasTelemetry({ on: 1, meshes: 0, why: { single: 0 } }), ' atlas=1 atlasMeshes=0 atlasMerged=0 atlasMb=0.0 atlasPeakMb=0.0 atlasMs=0', 'nothing looked at yet');
+  assert.doesNotMatch(omwAtlasTelemetry({ on: 1, meshes: 5, why }), /atlasWhy/);
 });

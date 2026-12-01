@@ -550,13 +550,22 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
  // OT3-1069: what the load-time texture atlas did (the engine's globalThis.__omwAtlas): on or off,
  // the meshes it packed, the shape state sets it made equal (draws each instance can save), the
  // atlas memory alive now and at its peak, and the buckets it refused (fit, waste, budget).
+ // While it has packed nothing, atlasWhy= names the three largest reasons the shapes it looked at
+ // were left alone (the engine's a.why: mipsShort, uvRange, single, ...; OT3-1069).
+ function omwAtlasWhy(why){
+   if (!why || typeof why !== 'object') return '';
+   var top = Object.keys(why).filter(function(k){ return typeof why[k] === 'number' && why[k] > 0; })
+     .sort(function(x, y){ return why[y] - why[x] || (x < y ? -1 : 1); }).slice(0, 3);
+   return top.length ? ' atlasWhy=' + top.map(function(k){ return k + ':' + Math.round(why[k]); }).join(',') : '';
+ }
  function omwAtlasTelemetry(a){
    if (!a || a.on === undefined) return '';
    var r = function(v, d){ return (typeof v === 'number' && isFinite(v) ? v : 0).toFixed(d); };
    if (!a.on) return ' atlas=0';
    return ' atlas=1 atlasMeshes=' + r(a.meshes, 0) + ' atlasMerged=' + r(a.merged, 0) + ' atlasMb=' + r(a.liveMb, 1)
      + ' atlasPeakMb=' + r(a.peakMb, 1) + ' atlasMs=' + r(a.buildMs, 0)
-     + ((a.refusedFit || a.refusedWaste || a.refusedBudget) ? ' atlasRefused=' + r(a.refusedFit, 0) + '/' + r(a.refusedWaste, 0) + '/' + r(a.refusedBudget, 0) : '');
+     + ((a.refusedFit || a.refusedWaste || a.refusedBudget) ? ' atlasRefused=' + r(a.refusedFit, 0) + '/' + r(a.refusedWaste, 0) + '/' + r(a.refusedBudget, 0) : '')
+     + (!(a.meshes > 0) ? omwAtlasWhy(a.why) : '');
  }
  /*END GLPERF*/
  window.__omwGlCount = /[?&]glperf=0\b/.test(location.search) ? null : omwGlPerf(5000);

@@ -130,13 +130,135 @@ namespace
         npot->setImage(48, 64, 1, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_UNSIGNED_BYTE,
             new unsigned char[12 * 16 * 8], osg::Image::USE_NEW_DELETE);
         EXPECT_FALSE(isAtlasable(*npot));
-        // OT3-1069: no mips (or a chain cut short above one block) would cost the whole atlas its mips.
+        // OT3-1069: no mips (or a chain cut short above the levels the atlas copies) would cost the
+        // whole atlas its copied levels.
         auto noMips = makeDxtWith(64, 64, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 1, [](int, int, int) { return 1; });
         EXPECT_FALSE(isAtlasable(*noMips));
-        auto short3 = makeDxtWith(64, 64, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 3, [](int, int, int) { return 1; });
-        EXPECT_FALSE(isAtlasable(*short3));
+        EXPECT_STREQ(atlasRefusal(*noMips), "mipsShort");
+        auto short2 = makeDxtWith(64, 64, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 2, [](int, int, int) { return 1; });
+        EXPECT_FALSE(isAtlasable(*short2));
         auto toBlock = makeDxtWith(64, 64, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 5, [](int, int, int) { return 1; });
         EXPECT_TRUE(isAtlasable(*toBlock));
+        EXPECT_STREQ(atlasRefusal(*rgba), "notDxt");
+        EXPECT_STREQ(atlasRefusal(*toBlock), "");
+    }
+
+    // OT3-1069: THE RETAIL CHAIN. 5,084 of the 6,245 DDS in Morrowind, Tribunal and Bloodmoon stop
+    // their mips where the shorter side is 8 texels (two blocks): a 256 x 256 has 6 levels (256 ...
+    // 8), a 256 x 128 has 5. The old gate wanted the chain down to 4 texels and refused them all, so
+    // the atlas built nothing on retail data.
+    TEST(SceneUtilTextureAtlas, acceptsTheRetailChainThatStopsAtEightTexels)
+    {
+        const auto one = [](int, int, int) { return static_cast<unsigned char>(1); };
+        for (GLenum f : { GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT,
+                 GL_COMPRESSED_RGBA_S3TC_DXT3_EXT })
+        {
+            EXPECT_TRUE(isAtlasable(*makeDxtWith(256, 256, f, 6, one))) << "256x256, 6 levels, format " << f;
+            EXPECT_TRUE(isAtlasable(*makeDxtWith(256, 128, f, 5, one))) << "256x128, 5 levels, format " << f;
+            EXPECT_TRUE(isAtlasable(*makeDxtWith(128, 256, f, 5, one))) << "128x256, 5 levels, format " << f;
+            EXPECT_TRUE(isAtlasable(*makeDxtWith(64, 64, f, 4, one))) << "64x64, 4 levels, format " << f;
+            EXPECT_TRUE(isAtlasable(*makeDxtWith(16, 16, f, 2, one))) << "16x16, 2 levels, format " << f;
+            EXPECT_TRUE(isAtlasable(*makeDxtWith(8, 8, f, 1, one))) << "8x8, its level 0 is the 8-texel one";
+        }
+        EXPECT_EQ(atlasMipLevelsNeeded(256, 256), 3) << "never more than the atlas copies";
+        EXPECT_EQ(atlasMipLevelsNeeded(16, 64), 2);
+        EXPECT_EQ(atlasMipLevelsNeeded(8, 8), 1);
+        EXPECT_EQ(atlasMipLevelsNeeded(4, 16), 1);
+        // A chain stopping at 16 texels: a large texture keeps every level the atlas copies (its
+        // smaller levels are rebuilt like everyone's), a small one does not and is refused.
+        EXPECT_TRUE(isAtlasable(*makeDxtWith(256, 256, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 5, one)));
+        EXPECT_TRUE(isAtlasable(*makeDxtWith(64, 64, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 3, one)));
+        EXPECT_FALSE(isAtlasable(*makeDxtWith(32, 32, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 2, one)));
+        EXPECT_STREQ(atlasRefusal(*makeDxtWith(16, 16, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 1, one)), "mipsShort");
+    }
+
+    // Every texel of every tile and its gutter, on every copied level, is the wrap-mode sample of the
+    // source on that level.
+    void expectExactTiles(const AtlasResult& r, const std::vector<AtlasInput>& in, const char* what)
+    {
+        for (std::size_t i = 0; i < in.size(); ++i)
+        {
+            const osg::Image& src = *in[i].mImage;
+            for (int l = 0; l < r.mExactLevels; ++l)
+            {
+                const int tw = src.s() >> l, th = src.t() >> l, g = r.mGutter >> l;
+                const int ox = r.mOrigins[i].first >> l, oy = r.mOrigins[i].second >> l;
+                for (int y = -g; y < th + g; ++y)
+                    for (int x = -g; x < tw + g; ++x)
+                    {
+                        if (x >= 2 && x < tw - 2 && y >= 2 && y < th - 2 && (x + y) % 5 != 0)
+                            continue;
+                        const auto want = texel(src, l, wrapRef(x, tw, in[i].mWrapS), wrapRef(y, th, in[i].mWrapT));
+                        const auto got = texel(*r.mImage, l, ox + x, oy + y);
+                        ASSERT_EQ(got, want) << what << " tile " << i << " level " << l << " at " << x << "," << y;
+                    }
+            }
+        }
+    }
+
+    TEST(SceneUtilTextureAtlas, packsRetailChainsExactlyAndRebuildsTheLevelsBelow)
+    {
+        for (GLenum f : { GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_COMPRESSED_RGBA_S3TC_DXT3_EXT })
+        {
+            auto square = makeDxtWith(256, 256, f, 6, [](int l, int b, int byte) {
+                return static_cast<unsigned char>((l * 31 + b * 7 + byte * 13) ^ 0x5a);
+            });
+            auto wide = makeDxtWith(256, 128, f, 5, [](int l, int b, int byte) {
+                return static_cast<unsigned char>((l * 17 + b * 11 + byte * 3) ^ 0xa5);
+            });
+            std::vector<AtlasInput> in{ { square.get(), AtlasWrap::Repeat, AtlasWrap::Repeat },
+                { wide.get(), AtlasWrap::Clamp, AtlasWrap::Mirror } };
+            AtlasResult r = buildDxtAtlas(in);
+            ASSERT_TRUE(r.mImage) << "format " << f << ": refused (" << r.mRefused << ")";
+            EXPECT_EQ(r.mGutter, 16);
+            EXPECT_EQ(r.mExactLevels, 3) << "both chains hold the three levels a 16-texel gutter copies";
+            int full = 1;
+            for (int d = std::max(r.mImage->s(), r.mImage->t()); d > 1; d /= 2)
+                ++full;
+            EXPECT_EQ(static_cast<int>(r.mImage->getNumMipmapLevels()), full) << "rebuilt down to 1x1";
+            expectExactTiles(r, in, "retail");
+        }
+        // The rebuilt levels show each tile's own colour, from a chain that stops at 8 texels.
+        auto red = makeDxtWith(64, 64, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 4, [](int, int, int byte) {
+            return static_cast<unsigned char>(byte < 4 ? (byte % 2 == 0 ? 0x00 : 0xf8) : 0);
+        });
+        auto blue = makeDxtWith(64, 64, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 4, [](int, int, int byte) {
+            return static_cast<unsigned char>(byte < 4 ? (byte % 2 == 0 ? 0x1f : 0x00) : 0);
+        });
+        AtlasResult r = buildDxtAtlas({ red.get(), blue.get() });
+        ASSERT_TRUE(r.mImage) << r.mRefused;
+        const int levels = static_cast<int>(r.mImage->getNumMipmapLevels());
+        EXPECT_GT(levels, 4) << "past the inputs' own 8-texel level";
+        for (int l = 0; l < levels; ++l)
+        {
+            const int span = 64 >> l;
+            if (span < 2)
+                break;
+            const auto rc = texel(*r.mImage, l, (r.mOrigins[0].first >> l) + span / 2, (r.mOrigins[0].second >> l) + span / 2);
+            const auto bc = texel(*r.mImage, l, (r.mOrigins[1].first >> l) + span / 2, (r.mOrigins[1].second >> l) + span / 2);
+            EXPECT_GE(rc[0], 240) << "level " << l;
+            EXPECT_LE(rc[2], 16) << "level " << l;
+            EXPECT_GE(bc[2], 240) << "level " << l;
+            EXPECT_LE(bc[0], 16) << "level " << l;
+        }
+    }
+
+    // A small tile with a short chain caps the levels the atlas copies: a 16 x 16 that stops at 8
+    // has two, though a 16-texel gutter would allow three. Copying a third would read past its data.
+    TEST(SceneUtilTextureAtlas, copiesNoMoreLevelsThanTheShortestChainHolds)
+    {
+        auto big1 = makeNoise(128, 128, 21, GL_COMPRESSED_RGB_S3TC_DXT1_EXT);
+        auto big2 = makeNoise(128, 128, 22, GL_COMPRESSED_RGB_S3TC_DXT1_EXT);
+        auto small = makeDxtWith(16, 16, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 2, [](int l, int b, int byte) {
+            return static_cast<unsigned char>(l * 64 + b * 16 + byte);
+        });
+        std::vector<AtlasInput> in{ { big1.get(), AtlasWrap::Repeat, AtlasWrap::Repeat },
+            { big2.get(), AtlasWrap::Repeat, AtlasWrap::Repeat }, { small.get(), AtlasWrap::Repeat, AtlasWrap::Repeat } };
+        AtlasResult r = buildDxtAtlas(in);
+        ASSERT_TRUE(r.mImage) << r.mRefused;
+        EXPECT_EQ(r.mGutter, 16);
+        EXPECT_EQ(r.mExactLevels, 2);
+        expectExactTiles(r, in, "short chain");
     }
 
     TEST(SceneUtilTextureAtlas, refusesAnAtlasWithAnInputWithoutMips)
@@ -493,5 +615,70 @@ namespace
         root->addChild(shape(a.get(), red.get(), { { 0, 0 } }));
         root->addChild(shape(b.get(), blue.get(), { { 0, 0 } }));
         EXPECT_EQ(atlasTextures(*root), 0u);
+    }
+
+    // OT3-1069: retail-shaped meshes through the whole pass, and the counters that say why the rest
+    // was not packed. They count even when nothing is built.
+    TEST(SceneUtilTextureAtlas, atlasesRetailChainsAndCountsWhyTheRestIsNot)
+    {
+        resetAtlasStats();
+        const auto byteOf = [](unsigned char v) { return [v](int l, int, int) { return static_cast<unsigned char>(v + l); }; };
+        auto a = makeDxtWith(256, 256, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 6, byteOf(1));
+        auto b = makeDxtWith(256, 128, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 5, byteOf(2));
+        auto c = makeDxtWith(128, 128, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 5, byteOf(3));
+        auto noMips = makeDxtWith(64, 64, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, 1, byteOf(4));
+        osg::ref_ptr<osg::Image> rgba = new osg::Image;
+        rgba->allocateImage(64, 64, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+        osg::ref_ptr<osg::Material> mat = new osg::Material;
+        osg::ref_ptr<osg::Material> red = new osg::Material;
+        red->setDiffuse(osg::Material::FRONT_AND_BACK, osg::Vec4f(1, 0, 0, 1));
+
+        osg::ref_ptr<osg::Group> root = new osg::Group;
+        auto s1 = shape(a.get(), mat.get(), { { 0, 0 }, { 1, 1 } });
+        auto s2 = shape(b.get(), mat.get(), { { 0, 0 }, { 1, 0.5f } });
+        root->addChild(s1);
+        root->addChild(s2);
+        root->addChild(shape(c.get(), mat.get(), { { 0, 0 }, { 3, 1 } })); // uvRange
+        root->addChild(shape(noMips.get(), mat.get(), { { 0, 0 } })); // mipsShort
+        root->addChild(shape(rgba.get(), mat.get(), { { 0, 0 } })); // notDxt
+        osg::ref_ptr<osg::Group> lone = new osg::Group;
+        lone->addChild(shape(c.get(), mat.get(), { { 0, 0 } })); // single
+        root->addChild(lone);
+        osg::ref_ptr<osg::Group> mixed = new osg::Group;
+        mixed->addChild(shape(a.get(), mat.get(), { { 0, 0 } })); // stateDiffers
+        mixed->addChild(shape(b.get(), red.get(), { { 0, 0 } })); // stateDiffers
+        root->addChild(mixed);
+        osg::ref_ptr<osg::Group> animated = new osg::Group;
+        animated->getOrCreateStateSet()->setTextureAttribute(0, new osg::TexMat);
+        animated->addChild(shape(a.get(), mat.get(), { { 0, 0 } })); // texMat
+        root->addChild(animated);
+
+        EXPECT_EQ(atlasTextures(*root), 2u) << "the two retail-chained siblings share an atlas";
+        EXPECT_EQ(texOf(s1), texOf(s2));
+        AtlasStats st = atlasStats();
+        EXPECT_EQ(st.mMeshes, 1u);
+        EXPECT_EQ(st.mMeshesScanned, 1u);
+        EXPECT_EQ(st.mShapesScanned, 9u);
+        EXPECT_EQ(st.mWhyUvRange, 1u);
+        EXPECT_EQ(st.mWhyMipsShort, 1u);
+        EXPECT_EQ(st.mWhyNotDxt, 1u);
+        EXPECT_EQ(st.mWhySingle, 1u);
+        EXPECT_EQ(st.mWhyStateDiffers, 2u);
+        EXPECT_EQ(st.mWhyTexMat, 1u);
+        EXPECT_EQ(st.mWhyUnits, 0u);
+        EXPECT_EQ(st.mWhyControllers, 0u);
+        EXPECT_EQ(st.mWhyRigMorph, 0u);
+
+        // A mesh where nothing qualifies still counts, and says why.
+        osg::ref_ptr<osg::Group> nothing = new osg::Group;
+        nothing->addChild(shape(noMips.get(), mat.get(), { { 0, 0 } }));
+        nothing->addChild(shape(noMips.get(), mat.get(), { { 0, 0 } }));
+        EXPECT_EQ(atlasTextures(*nothing), 0u);
+        st = atlasStats();
+        EXPECT_EQ(st.mMeshes, 1u);
+        EXPECT_EQ(st.mMeshesScanned, 2u);
+        EXPECT_EQ(st.mWhyMipsShort, 3u);
+        resetAtlasStats();
+        EXPECT_EQ(atlasStats().mWhyMipsShort, 0u);
     }
 }

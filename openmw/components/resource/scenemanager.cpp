@@ -1,5 +1,6 @@
 #include "scenemanager.hpp"
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -501,12 +502,40 @@ namespace Resource
             || exists(mAutoUseSpecularMaps, mSpecularMapPattern);
     }
 
-    void SceneManager::publishAtlasStats()
+    void SceneManager::publishAtlasStats(bool changed)
     {
-#ifdef __EMSCRIPTEN__
-        // OT3-1069: what the atlas pass did (the [telemetry] line's atlas fields and s1283).
+        const std::int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+                                     .count();
+        std::int64_t last = mAtlasPublishedMs.load();
+        if (!changed && last >= 0 && now - last < 1000)
+            return;
+        if (!mAtlasPublishedMs.compare_exchange_strong(last, now) && !changed)
+            return; // another loading thread publishes this second
         const SceneUtil::AtlasStats s = SceneUtil::atlasStats();
         constexpr double mib = 1.0 / (1024.0 * 1024.0);
+
+        // OT3-1069: the atlas acts for every player, so its peak memory goes to the log (each 16 MB
+        // step it reaches) beside the budget, and the first refusals for the budget.
+        constexpr std::int64_t step = 16ll * 1024 * 1024;
+        const std::int64_t peakStep = s.mPeakLiveBytes / step;
+        std::int64_t logged = mAtlasLoggedPeakStep.load();
+        while (peakStep > logged && !mAtlasLoggedPeakStep.compare_exchange_weak(logged, peakStep))
+        {
+        }
+        if (peakStep > logged)
+            Log(Debug::Info) << "Texture atlas: peak " << static_cast<int>(s.mPeakLiveBytes * mib) << " MB live (now "
+                             << static_cast<int>(s.mLiveBytes * mib) << " MB, budget "
+                             << static_cast<int>(SceneUtil::sAtlasBudgetBytes * mib) << " MB), " << s.mMeshes
+                             << " meshes, " << s.mAtlases << " atlases";
+        std::uint64_t budgetLogged = mAtlasLoggedBudget.load();
+        if (s.mRefusedBudget > budgetLogged && budgetLogged < 1
+            && mAtlasLoggedBudget.compare_exchange_strong(budgetLogged, s.mRefusedBudget))
+            Log(Debug::Warning) << "Texture atlas: at the " << static_cast<int>(SceneUtil::sAtlasBudgetBytes * mib)
+                                << " MB budget (" << static_cast<int>(s.mLiveBytes * mib)
+                                << " MB live): no new atlas until templates leave the cache";
+#ifdef __EMSCRIPTEN__
+        // OT3-1069: what the atlas pass did (the [telemetry] line's atlas fields and s1283).
         MAIN_THREAD_ASYNC_EM_ASM(
             {
                 var a = globalThis.__omwAtlas || (globalThis.__omwAtlas = {});
@@ -529,6 +558,29 @@ namespace Resource
             double(s.mBuiltBytes) * mib, double(s.mInputBytes) * mib, double(s.mLiveBytes) * mib,
             double(s.mPeakLiveBytes) * mib, double(s.mRefusedFit), double(s.mRefusedWaste), double(s.mRefusedBudget),
             double(s.mKept), s.mBuildMs);
+        // OT3-1069: why the textured shapes were not packed (SceneUtil::AtlasStats::mWhy*), and the
+        // budget the peak is held to.
+        MAIN_THREAD_ASYNC_EM_ASM(
+            {
+                var a = globalThis.__omwAtlas || (globalThis.__omwAtlas = {});
+                a.scanned = $0;
+                a.shapesScanned = $1;
+                var w = a.why || (a.why = {}); // field by field: a comma here would split the macro
+                w.units = $2;
+                w.controllers = $3;
+                w.texMat = $4;
+                w.rigMorph = $5;
+                w.uvRange = $6;
+                w.notDxt = $7;
+                w.mipsShort = $8;
+                w.single = $9;
+                w.stateDiffers = $10;
+                a.budgetMb = $11;
+            },
+            double(s.mMeshesScanned), double(s.mShapesScanned), double(s.mWhyUnits), double(s.mWhyControllers),
+            double(s.mWhyTexMat), double(s.mWhyRigMorph), double(s.mWhyUvRange), double(s.mWhyNotDxt),
+            double(s.mWhyMipsShort), double(s.mWhySingle), double(s.mWhyStateDiffers),
+            double(SceneUtil::sAtlasBudgetBytes) * mib);
 #endif
     }
 
@@ -1049,10 +1101,9 @@ namespace Resource
                     keep = [this](const osg::Image& image) { return hasNamesakeMaps(image.getFileName()); };
                 const unsigned atlased = SceneUtil::atlasTextures(*loaded, 2048, keep);
                 if (atlased != 0)
-                {
                     Log(Debug::Verbose) << "Texture atlas " << path << ": " << atlased << " shapes";
-                    publishAtlasStats();
-                }
+                // OT3-1069: also when nothing was packed (throttled), or the refusals stay invisible.
+                publishAtlasStats(atlased != 0);
             }
 
             // set filtering settings

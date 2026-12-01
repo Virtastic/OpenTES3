@@ -34,8 +34,9 @@ Models Settings
    gutter holding what the texture's own wrap mode would sample past its edge, so filtering never
    reads a neighbouring tile; the small mip levels where a tile is under one block are rebuilt, so
    the atlas keeps a full mip chain. Only shapes whose texture coordinates stay inside the texture
-   (no tiling), whose state differs only in that texture and whose texture has a full mip chain
-   take part; a texture with a namesake normal or specular map keeps its own texture. Visual only.
+   (no tiling), whose state differs only in that texture and whose texture stores its mips down to
+   8 texels (as the retail textures do) take part; a texture with a namesake normal or specular map
+   keeps its own texture. Visual only.
    Has no effect unless mesh cleanup is on.
 
 .. omw-setting::

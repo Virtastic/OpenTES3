@@ -46,10 +46,25 @@ namespace SceneUtil
         Mirror,
     };
 
-    /// A texture the packer can take: DXT1/DXT3/DXT5, power-of-two, 4..maxTile on both sides,
-    /// image data present, and mipmaps down to the level where its shorter side is one block (a
-    /// texture without them would cost every other tile of its atlas their mip chain).
-    bool isAtlasable(const osg::Image& image, int maxTile = 1024);
+    /// The most levels the atlas copies block for block (a 16-texel gutter: levels 0, 1 and 2, where
+    /// the gutter is 16, 8 and 4 texels); every level below is rebuilt from the last copied one.
+    constexpr int sAtlasMaxExactLevels = 3;
+
+    /// The stored mip levels a texture of w x h needs to be packed: OT3-1069, down to the level where
+    /// its shorter side is 8 texels (two blocks) or less, or sAtlasMaxExactLevels levels if that is
+    /// fewer (the atlas never copies more). The retail textures stop at 8 texels (5,084 of the 6,245
+    /// DDS in the three BSAs); the old gate wanted 4 and so refused 81% of them on their mips alone.
+    int atlasMipLevelsNeeded(int w, int h);
+
+    /// Why a texture cannot be packed: "" when it can, "notDxt" (not DXT1/DXT3/DXT5, not a
+    /// power-of-two 4..maxTile on both sides, or no image data), "mipsShort" (a stored mip chain that
+    /// stops above atlasMipLevelsNeeded: a texture without them would cost every other tile of its
+    /// atlas their copied levels).
+    const char* atlasRefusal(const osg::Image& image, int maxTile = 1024);
+    inline bool isAtlasable(const osg::Image& image, int maxTile = 1024)
+    {
+        return *atlasRefusal(image, maxTile) == '\0';
+    }
 
     struct AtlasInput
     {
@@ -66,6 +81,8 @@ namespace SceneUtil
         /// Per input: the tile's texel origin at level 0 (inside its gutter).
         std::vector<std::pair<int, int>> mOrigins;
         int mGutter = 0;
+        /// Levels copied block for block: the gutter's (16: 3, 8: 2, 4: 1), but no more than the
+        /// shortest stored chain of the inputs (OT3-1069: a 16-texel tile stopping at 8 has 2).
         int mExactLevels = 0;
         /// The atlas's bytes, every level included.
         std::size_t mBytes = 0;
@@ -113,6 +130,22 @@ namespace SceneUtil
         std::uint64_t mRefusedBudget = 0;
         std::uint64_t mKept = 0; // candidate textures kept as they are (a namesake normal/specular map)
         double mBuildMs = 0;
+
+        /// OT3-1069: why the textured shapes were not packed, one count per shape group (a group with
+        /// a unit-0 texture and geometry under it, as nifosg builds a shape) per template load, by the
+        /// first reason met in this order. Published even when nothing was built, so the telemetry
+        /// can tell "nothing qualified" from "everything was refused".
+        std::uint64_t mMeshesScanned = 0; // templates the pass ran over
+        std::uint64_t mShapesScanned = 0; // textured shape groups it looked at
+        std::uint64_t mWhyUnits = 0; // more than one texture unit, a unit-0 texture that is not the diffuse map, or more than one UV set
+        std::uint64_t mWhyControllers = 0; // an update/event callback (a controller) or an effect on the shape
+        std::uint64_t mWhyTexMat = 0; // a texture matrix on the shape or above it
+        std::uint64_t mWhyRigMorph = 0; // rig or morph geometry (rebuilds its arrays), or a geometry with its own state
+        std::uint64_t mWhyUvRange = 0; // unit-0 UVs outside [0,1] (a tiling texture)
+        std::uint64_t mWhyNotDxt = 0; // not DXT1/3/5, not a power of two, or too large
+        std::uint64_t mWhyMipsShort = 0; // a stored mip chain shorter than atlasMipLevelsNeeded
+        std::uint64_t mWhySingle = 0; // no sibling to share an atlas with (or every sibling has the same texture)
+        std::uint64_t mWhyStateDiffers = 0; // siblings exist, but their state differs in more than the texture
     };
     AtlasStats atlasStats();
     void resetAtlasStats();

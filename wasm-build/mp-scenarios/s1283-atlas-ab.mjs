@@ -9,29 +9,39 @@
 // Per tier (MEASURE_TIERS, default high; low,mid,high for the ticket's full table), per scene
 // (MEASURE_SCENES, ';'-separated ?start= cells, default "Seyda Neen;Balmora;Vivec": s989's views,
 // renderer-ab.mjs AB_SCENES) and per renderer (MEASURE_RENDERERS, default webgl2,webgpu; webgpu
-// only on the WEBGPU=1 harness image, SMOKE_GL=webgpu-*, else it is left out with a note), two
-// boots of one retail client at 1280x720 (MEASURE_WINDOW), one after the other, that differ ONLY
-// in ?atlas=0 / ?atlas=1 (wasm-build/atlas-ab.mjs ATLAS_VARIANTS). Each boot, like s989: the world
+// only on the WEBGPU=1 harness image, SMOKE_GL=webgpu-*, else it is left out with a note), boots
+// of one retail client at 1280x720 (MEASURE_WINDOW), one after the other, that differ ONLY in
+// ?atlas=0 / ?atlas=1 (wasm-build/atlas-ab.mjs ATLAS_VARIANTS): MEASURE_ATLAS_ROUNDS (2) per side,
+// alternating B A A B (atlas-ab.mjs bootOrder; OT3-1069 A3: one boot per side could not see a 5%
+// change, two "identical" boots of a view differed by up to 62% in frame time and 8% in draws in
+// release 2c's run). The FIRST boot is an atlas=1 one, and it fails the run at once when the atlas
+// packed no mesh after the settle (atlasGate, with the engine's reasons: __omwAtlas.why), before
+// anything is measured. Each boot, like s989: the world
 // clock frozen (look-ab.mjs SERVER_RULES) and the character rested to noon, the first spot's sky
 // forced Clear (MEASURE_AB_WEATHER_S, 90 s), first person with the vanity orbit off, the view
 // distance pinned at the tier's ceiling (vdpin:max), Chrome's frame cap off (MEASURE_UNCAPPED=0
 // keeps it); then per view the absolute pose reached and read back, the scene settled
-// (_fixedpose.mjs settleScene), a shot, and MEASURE_SAMPLE_S (8, at least 6 so the page's 5 s draw
+// (_fixedpose.mjs settleScene), a shot, and MEASURE_SAMPLE_S (20, at least 6 so the page's 5 s draw
 // window falls inside the view) of displayed frames (rAF deltas) and the engine's 1 s means; then
 // ONE reading of window.__omwGlPerf (WebGL2, OT3-1074: draws, program switches, texture binds and
 // GPU ms per frame) or globalThis.__omwWgpuPerf (WebGPU: the recorder's draws) and of the engine's
 // globalThis.__omwAtlas (atlas on/off, meshes packed, state sets merged, live/peak MB, build ms,
 // refusals). Per boot: the boot marks (runtimeInit, firstFrame, netJoined), the wasm heap and GPU
 // memory (wasm-build/gpu-memory.mjs).
-// Per view the atlas=1 shot is diffed against its atlas=0 twin (image-diff.mjs; MEASURE_ATLAS_MIN_SSIM
-// 0.85, MEASURE_ATLAS_MAX_DIFF 0.08: the atlas must not change the picture; NPCs walk between the two
-// boots, so a view with one in it differs by that much) and both shots are kept for the look check
-// by eye (harness-out/s1283/<tier>/<scene>/<renderer>-<variant>-<view>.png, <renderer>-<view>-diff.png):
-// bleeding or stretched textures at tile edges, at grazing angles and at range.
+// Per view the closest atlas=1/atlas=0 pair of shots is diffed (image-diff.mjs; MEASURE_ATLAS_MIN_SSIM
+// 0.85, MEASURE_ATLAS_MAX_DIFF 0.08: the atlas must not change the picture), and so are two boots of
+// the same side: a view whose atlas pair is no further apart than that passes too (atlas-ab.mjs
+// lookCall: NPCs, water and particles move between boots). The shots are kept for the look check by
+// eye (harness-out/s1283/<tier>/<scene>/<renderer>-<variant>-r<round>-<view>.png,
+// <renderer>-<view>-diff.png): bleeding or stretched textures at tile edges, at grazing angles and at range.
 // PASS (atlas-ab.mjs atlasVerdict): every boot drew, atlas=0 reported off and atlas=1 on with meshes
-// packed, every view measured on both boots with a fresh draw window, every look pair within the
-// thresholds. Reported, not judged unless asked: the draw reduction (MEASURE_ATLAS_DRAW_GATE=1: every
-// view must draw fewer) and the frame time (MEASURE_ATLAS_FRAME_GATE=1, MEASURE_PERF_TOLERANCE 0.05).
+// packed, every view measured on every boot with a fresh draw window, every look pair passing.
+// Reported per view: each side's median over its boots, the same-side spread and a call against it
+// (a change no larger than two boots of one side differ is "no change"); per renderer and tier: the
+// change in draws and frame p50 with its 95% interval over every view and round (pairedEffect) and
+// whether the run resolves MEASURE_ATLAS_DETECT (5) percent. Judged only when asked: the draw
+// reduction (MEASURE_ATLAS_DRAW_GATE=1: every view draws fewer, by more than its boots' spread) and
+// the frame time (MEASURE_ATLAS_FRAME_GATE=1, MEASURE_PERF_TOLERANCE 0.05 plus the spread).
 // Result: wasm-build/harness-out/measure-atlas-ab.json (pairs, rows, summary per renderer and tier,
 // failures). NOT measured here: warm boots (a second boot on a primed cache) and first-boot time
 // beyond the marks; the atlas's own build time is in __omwAtlas.buildMs.
@@ -43,10 +53,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { measuring, num, writeResult } from './_measure.mjs';
-import { compareImages, decodePng, diffImage, encodePng, parityVerdict, sceneStats } from '../image-diff.mjs';
+import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { AB_HOUR, AB_WEATHER, abPlan, bootSummary, deadClient, frameSummary, wgpuPerfLine } from '../renderer-ab.mjs';
-import { ATLAS_VARIANTS, PERF_SAMPLE, atlasOf, atlasVerdict, drawsOf, rowLine, variantQuery } from '../atlas-ab.mjs';
+import { ATLAS_VARIANTS, PERF_SAMPLE, atlasGate, atlasOf, atlasVerdict, bootOrder, drawsOf, lookCall, rowLine, summaryLine, variantQuery, whyLine } from '../atlas-ab.mjs';
 import { SERVER_RULES, poseCheck } from '../look-ab.mjs';
 import { forceWeather, pinHour, pinViewDistance, poseNow, reachPose, settleScene, setupCamera, snapToSpot } from './_fixedpose.mjs';
 
@@ -66,7 +76,10 @@ const CAP_S = num('MEASURE_AB_CAP_S', 60);
 const WEATHER_S = num('MEASURE_AB_WEATHER_S', 90);
 const HOUR = num('MEASURE_AB_HOUR', AB_HOUR);
 const PROBE_S = num('MEASURE_AB_PROBE_S', 3);
-const SAMPLE_S = Math.max(6, num('MEASURE_SAMPLE_S', 8));
+const SAMPLE_S = Math.max(6, num('MEASURE_SAMPLE_S', 20));
+const ROUNDS = Math.max(1, Math.floor(num('MEASURE_ATLAS_ROUNDS', 2)));
+const DETECT = num('MEASURE_ATLAS_DETECT', 5);
+const ORDER = bootOrder(ROUNDS);
 const MIN_SSIM = num('MEASURE_ATLAS_MIN_SSIM', 0.85);
 const MAX_DIFF = num('MEASURE_ATLAS_MAX_DIFF', 0.08);
 const PERF_TOL = num('MEASURE_PERF_TOLERANCE', 0.05);
@@ -84,7 +97,7 @@ export const windowSize = process.env.MEASURE_WINDOW || '1280,720';
 export const managedPeer = true; // the server's peer follows the client to Balmora and Vivec
 const bootMinutes = (sc) => 8 + (SETTLE_S + PROBE_S + 60 + WEATHER_S + 30) / 60
   + sc.views.length * (SPOT_SETTLE_S + QUIET_S + SAMPLE_S + 20) / 60 + new Set(sc.views.map((v) => v.spot)).size * (SPOT_MIN_S + 40) / 60;
-export const timeoutMs = ((PLAN ?? []).reduce((m, sc) => m + TIERS.length * Math.max(1, RENDERERS.length) * ATLAS_VARIANTS.length * bootMinutes(sc), 0) + 15) * 60_000;
+export const timeoutMs = ((PLAN ?? []).reduce((m, sc) => m + TIERS.length * Math.max(1, RENDERERS.length) * ORDER.length * bootMinutes(sc), 0) + 15) * 60_000;
 export const serverRules = SERVER_RULES;
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -109,11 +122,11 @@ async function sampleWindow(ctx, c, ms) {
 
 const reading = async (c) => JSON.parse(await c.eval(PERF_SAMPLE).catch(() => 'null'));
 
-/** One boot: the views of `sc` on `renderer` at `tier` with the atlas `variant`. */
-async function measureBoot(ctx, sc, renderer, tier, variant) {
+/** One boot: the views of `sc` on `renderer` at `tier` with the atlas `variant`, round `round`. */
+async function measureBoot(ctx, sc, renderer, tier, variant, round) {
   const dir = join(OUT, tier, slug(sc.scene));
   mkdirSync(dir, { recursive: true });
-  const name = `at${variant.atlas}-${renderer === 'webgpu' ? 'gpu' : 'gl2'}-${tier}-${slug(sc.scene)}`.slice(0, 40);
+  const name = `at${variant.atlas}r${round}-${renderer === 'webgpu' ? 'gpu' : 'gl2'}-${tier}-${slug(sc.scene)}`.slice(0, 40);
   const t0 = Date.now();
   let c = null;
   try {
@@ -124,7 +137,16 @@ async function measureBoot(ctx, sc, renderer, tier, variant) {
     await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});
     await ctx.sleep(SETTLE_S * 1000);
     const boot = bootSummary(JSON.parse(await c.eval('JSON.stringify(window.__omwBoot || {})')), harnessJoinS);
-    const run = { renderer: c.renderer, variant: variant.name, boot, problems: [], dead: null, shots: {} };
+    const run = { renderer: c.renderer, variant: variant.name, round, boot, problems: [], dead: null, shots: {} };
+    // OT3-1069 A3: an atlas=1 boot whose atlas packed nothing measures nothing (release 2c's run
+    // spent 23 minutes measuring noise and failed at the end).
+    const early = atlasOf(await reading(c));
+    run.atlasAtSettle = early;
+    if (variant.atlas === 1) {
+      const gate = atlasGate(early);
+      if (gate) return { ...run, error: gate, atlas: early, fatal: true };
+      ctx.log(`${tier} ${sc.scene} ${renderer} ${variant.name} r${round}: atlas at the settle: ${early.meshes} meshes of ${early.scanned}, ${early.shapes} shapes, peak ${early.peakMb} MB; left alone: ${whyLine(early.why, 5) || '-'}`);
+    }
     const probe = await sampleWindow(ctx, c, PROBE_S * 1000);
     const dead0 = deadClient(probe);
     if (dead0) { run.dead = `after the boot: ${dead0}`; return run; }
@@ -159,7 +181,7 @@ async function measureBoot(ctx, sc, renderer, tier, variant) {
           continue;
         }
       }
-      const png = join(dir, `${renderer}-${variant.name}-${v.name}.png`);
+      const png = join(dir, `${renderer}-${variant.name}-r${round}-${v.name}.png`);
       await c.screenshot(png);
       const scene = sceneStats(decodePng(readFileSync(png)));
       const since = Number(await c.eval('Math.round(performance.now())').catch(() => NaN));
@@ -168,7 +190,7 @@ async function measureBoot(ctx, sc, renderer, tier, variant) {
       const draws = drawsOf(renderer, rd, since);
       const dead = deadClient(w);
       run.shots[v.name] = { png, scene, frame: w.frame, engine: w.engine, presented: w.presented, draws, dead };
-      ctx.log(`${tier} ${sc.scene} ${renderer} ${variant.name} ${v.name}: draws ${draws.draws ?? '?'} (${draws.source ?? 'no counter'}${draws.stale ? ', STALE' : ''}), `
+      ctx.log(`${tier} ${sc.scene} ${renderer} ${variant.name} r${round} ${v.name}: draws ${draws.draws ?? '?'} (${draws.source ?? 'no counter'}${draws.stale ? ', STALE' : ''}), `
         + `progs ${draws.progs ?? '-'}, texb ${draws.texb ?? '-'}, gpu ${draws.gpuMs ?? '-'} ms; frame p50 ${w.frame.p50} p95 ${w.frame.p95} ms, engine p50 ${w.engine.p50} ms; ${scene.colours} colours`);
       if (renderer === 'webgpu' && rd?.wgpu) ctx.log(`${tier} ${sc.scene} ${renderer} ${variant.name} ${v.name}: wgpu perf ${wgpuPerfLine(rd.wgpu)}`);
       if (dead) { run.dead = `${v.name}: ${dead}`; break; }
@@ -177,7 +199,7 @@ async function measureBoot(ctx, sc, renderer, tier, variant) {
     run.atlas = atlasOf(last);
     const mem = JSON.parse(await c.eval('JSON.stringify(window.__omwMem ? { heapMb: window.__omwMem.heapMb, peakMb: window.__omwMem.peakMb } : null)').catch(() => 'null'));
     run.memory = { wasmHeapMb: mem?.heapMb ?? null, wasmPeakMb: mem?.peakMb ?? null, gpu: gpuProcessMemory(c.chromePid) };
-    ctx.log(`${tier} ${sc.scene} ${renderer} ${variant.name}: atlas ${run.atlas ? JSON.stringify(run.atlas) : 'not reported'}; first frame ${boot.firstFrameS} s, joined ${boot.harnessJoinS} s; `
+    ctx.log(`${tier} ${sc.scene} ${renderer} ${variant.name} r${round}: atlas ${run.atlas ? JSON.stringify(run.atlas) : 'not reported'}; first frame ${boot.firstFrameS} s, joined ${boot.harnessJoinS} s; `
       + `wasm ${run.memory.wasmHeapMb} MB, gpu ${run.memory.gpu.drm ? `${run.memory.gpu.drm.totalMb} MB (${run.memory.gpu.drm.driver})` : run.memory.gpu.error ?? `rss ${run.memory.gpu.rssMb} MB`}`);
     for (const p of run.problems) ctx.log(`${tier} ${sc.scene} ${renderer} ${variant.name}: PROBLEM ${p}`);
     return run;
@@ -189,16 +211,24 @@ async function measureBoot(ctx, sc, renderer, tier, variant) {
   }
 }
 
+// Per view: the shots of every boot of each side (round order), the closest atlas0/atlas1 pair diffed
+// (its diff image kept) and the closest same-side pair as the noise reference (atlas-ab.mjs lookCall).
 function lookPair(sc, renderer, runs, dir) {
   return sc.views.map((v) => {
-    const s0 = runs.atlas0?.shots?.[v.name], s1 = runs.atlas1?.shots?.[v.name];
-    const view = { name: v.name, atlas0: s0 ?? null, atlas1: s1 ?? null, look: null };
-    if (!s0?.png || !s1?.png) return view;
+    const s0 = runs.atlas0.map((r) => r?.error ? { error: `boot: ${r.error}` } : r?.shots?.[v.name] ?? { error: 'not measured' });
+    const s1 = runs.atlas1.map((r) => r?.error ? { error: `boot: ${r.error}` } : r?.shots?.[v.name] ?? { error: 'not measured' });
+    const view = { name: v.name, atlas0: s0, atlas1: s1, look: null };
+    const p0 = s0.filter((s) => s?.png), p1 = s1.filter((s) => s?.png);
+    if (!p0.length || !p1.length) return view;
     try {
-      const a = decodePng(readFileSync(s0.png)), b = decodePng(readFileSync(s1.png));
-      const cmp = compareImages(a, b);
-      writeFileSync(join(dir, `${renderer}-${v.name}-diff.png`), encodePng(diffImage(a, cmp)));
-      view.look = { ssim: cmp.ssim, diffShare: cmp.diffShare, ...parityVerdict(cmp, { minSsim: MIN_SSIM, maxDiffShare: MAX_DIFF }) };
+      const img = new Map();
+      const load = (s) => img.get(s.png) ?? img.set(s.png, decodePng(readFileSync(s.png))).get(s.png);
+      const cmp = (a, b) => ({ a, b, ...compareImages(load(a), load(b)) });
+      const cross = p0.flatMap((a) => p1.map((b) => cmp(a, b)));
+      const noise = [p0, p1].filter((ps) => ps.length >= 2).flatMap((ps) => ps.slice(1).map((b) => cmp(ps[0], b)));
+      const best = cross.slice().sort((x, y) => y.ssim - x.ssim)[0];
+      writeFileSync(join(dir, `${renderer}-${v.name}-diff.png`), encodePng(diffImage(load(best.a), best)));
+      view.look = lookCall(cross, noise, { minSsim: MIN_SSIM, maxDiffShare: MAX_DIFF });
     } catch (e) {
       view.look = { error: errMsg(e) };
     }
@@ -215,30 +245,40 @@ export default async function run(ctx) {
   assert.ok(RENDERERS.length, `MEASURE_RENDERERS=${process.env.MEASURE_RENDERERS}: webgl2 or webgpu (webgpu needs the WEBGPU=1 harness image)`);
   if (ASKED.includes('webgpu') && !WEBGPU_HARNESS) ctx.log(`NOTE: SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}: no WebGPU harness image, so the WebGPU pairs are left out (HARNESS_RENDERER=webgpu on an OMW_WEBGPU=1 bake runs them)`);
   mkdirSync(OUT, { recursive: true });
-  ctx.log(`tiers ${TIERS.join(',')}; scenes ${SCENES.join(' | ')}; renderers ${RENDERERS.join(',')}; variants ${ATLAS_VARIANTS.map((v) => v.name).join(',')}; `
+  ctx.log(`tiers ${TIERS.join(',')}; scenes ${SCENES.join(' | ')}; renderers ${RENDERERS.join(',')}; boots ${ORDER.map((b) => `${b.variant.name}#${b.round}`).join(' ')}; `
     + `window ${windowSize}; ${SAMPLE_S} s a view, frame cap ${UNCAPPED ? 'off' : 'on'}; look ssim >= ${MIN_SSIM}, diff <= ${MAX_DIFF}; `
     + `gates: draws ${DRAW_GATE ? 'on' : 'off'}, frame ${FRAME_GATE ? `on (${PERF_TOL})` : 'off'}; budget ${Math.round(timeoutMs / 60_000)} min`);
   const pairs = [];
+  const result = (verdict) => ({ measure: 'atlas-ab', ticket: 'OT3-1069', tiers: TIERS, window: windowSize,
+    smokeGl: process.env.SMOKE_GL ?? null, uncapped: UNCAPPED, hour: HOUR, weather: 'clear', sampleS: SAMPLE_S, rounds: ROUNDS,
+    order: ORDER.map((b) => `${b.variant.name}#${b.round}`), detect: DETECT,
+    thresholds: { minSsim: MIN_SSIM, maxDiffShare: MAX_DIFF, drawGate: DRAW_GATE, frameGate: FRAME_GATE, perfTolerance: PERF_TOL },
+    pairs, rows: verdict.rows, summary: verdict.summary, pass: verdict.pass, failures: verdict.failures });
   for (const tier of TIERS) {
     for (const sc of PLAN) {
       for (const renderer of RENDERERS) {
-        const runs = {};
-        for (const variant of ATLAS_VARIANTS) runs[variant.name] = await measureBoot(ctx, sc, renderer, tier, variant);
+        const runs = { atlas0: [], atlas1: [] };
+        for (const { variant, round } of ORDER) {
+          const run = await measureBoot(ctx, sc, renderer, tier, variant, round);
+          runs[variant.name][round] = run;
+          if (run.fatal) {
+            // Nothing to measure: the atlas built nothing (atlasGate). Stop here, say why.
+            pairs.push({ scene: sc.scene, renderer, tier, runs, views: [] });
+            const file = writeResult('measure-atlas-ab', result({ rows: [], summary: [], pass: false, failures: [`${tier} ${sc.scene} ${renderer} ${variant.name}#${round}: ${run.error}`] }));
+            ctx.log(`RESULT: FAIL at the first atlas=1 boot, nothing measured -> ${file}: ${run.error}`);
+            assert.fail(`${tier} ${sc.scene} ${renderer}: ${run.error}`);
+          }
+        }
         const views = lookPair(sc, renderer, runs, join(OUT, tier, slug(sc.scene)));
         pairs.push({ scene: sc.scene, renderer, tier, runs, views });
       }
     }
   }
-  const verdict = atlasVerdict(pairs, { drawGate: DRAW_GATE, frameGate: FRAME_GATE, frameTolerance: PERF_TOL });
+  const verdict = atlasVerdict(pairs, { drawGate: DRAW_GATE, frameGate: FRAME_GATE, frameTolerance: PERF_TOL, detect: DETECT });
   for (const r of verdict.rows) ctx.log(rowLine(r));
-  for (const s of verdict.summary) {
-    ctx.log(`summary ${s.renderer} ${s.tier}: ${s.views} views, draws ${s.draws0} -> ${s.draws1} (${s.drawsPct}% mean), frame p50 ${s.frameP50_0} -> ${s.frameP50_1} ms (${s.frameP50Pct}% mean)`);
-  }
+  for (const s of verdict.summary) ctx.log(summaryLine(s, DETECT));
   // The shots' paths stay; the per-view objects are already in the rows.
-  const file = writeResult('measure-atlas-ab', { measure: 'atlas-ab', ticket: 'OT3-1069', tiers: TIERS, window: windowSize,
-    smokeGl: process.env.SMOKE_GL ?? null, uncapped: UNCAPPED, hour: HOUR, weather: 'clear',
-    thresholds: { minSsim: MIN_SSIM, maxDiffShare: MAX_DIFF, drawGate: DRAW_GATE, frameGate: FRAME_GATE, perfTolerance: PERF_TOL },
-    pairs, rows: verdict.rows, summary: verdict.summary, pass: verdict.pass, failures: verdict.failures });
+  const file = writeResult('measure-atlas-ab', result(verdict));
   ctx.log(`RESULT: ${verdict.pass ? 'PASS' : 'FAIL'}: ${verdict.rows.length} views measured -> ${file}${verdict.pass ? '' : `: ${verdict.failures.join('; ')}`}`);
   assert.ok(verdict.pass, verdict.failures.join('; '));
 }
