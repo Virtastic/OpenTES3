@@ -65,17 +65,32 @@ export default async function run(ctx) {
   ctx.log(`spawn net ${x.id} (placed in ${SPAWN_CELL}) at ${Math.round(x.t.x)},${Math.round(x.t.y)} (${cellOf(x.t)})`);
   // A stands 450 u inside -2,-9 level with it; the crab (Fight 83) comes to A across the border
   // (s1320 first run: with A 250 u in, it stopped to bite 32 u past the line).
-  const stand = { x: BORDER_X + 450, y: x.t.y, z: x.t.z + 24 };
-  await snap(a, stand);
+  // THE CRAB MUST COME (68b76f61 proof: it never did). A stood 767 u from it and Seyda Neen's placed
+  // crab (1:341046) was A's nearest, so the provoke (hitn:<record>, A's NEAREST crab) never fired
+  // and net 10 wandered 420 u south inside -3,-9 for 45 s, never engaged. Now the provoke names
+  // this body by its net id (hitnet:, OT3-1163's test hook: a blow that reaches the peer whatever
+  // stands nearer; [limits] reachCheck observes, never refuses, past 800 u), and when the crab still
+  // has not come over after a while, A stands again level with where it is now (a wandering crab
+  // drifts along the border) and provokes it again. Each stand is a fresh chance, three in all.
   await snap(b, { x: BORDER_X + 300, y: x.t.y + 700, z: x.t.z + 24 });
-  let crossed = null;
-  for (const until = Date.now() + 45_000; !crossed && Date.now() < until; await ctx.sleep(500)) {
-    const t = (await tapOf(a)).last[key];
-    if (t && t.x > BORDER_X + 120) crossed = t;
-    const r = await crabRow(a);
-    if (!crossed && r && String(r.net) === x.id && Date.now() + 37_000 < until) await a.cmd(`hitn:${CRAB}:1`); // provoke it once it is A's nearest
+  let crossed = null, last = x.t;
+  for (let stands = 0; stands < 3 && !crossed; stands++) {
+    const t0 = (await tapOf(a)).last[key];
+    if (t0) last = t0;
+    if (last.x > BORDER_X + 120) { crossed = last; break; }
+    const stand = { x: BORDER_X + 450, y: last.y, z: last.z + 24 };
+    if (stands) ctx.log(`  (net ${x.id} has not come over: A stands again level with it at ${Math.round(last.x)},${Math.round(last.y)}, stand ${stands + 1}/3)`);
+    await snap(a, stand);
+    let provoked = 0, nextProvoke = 0;
+    for (const until = Date.now() + 25_000; !crossed && Date.now() < until; await ctx.sleep(500)) {
+      const t = (await tapOf(a)).last[key];
+      if (t) last = t;
+      if (t && t.x > BORDER_X + 120) { crossed = t; break; }
+      // provoked by its net id, a 1-point blow at most twice a stand, 8 s apart (it has to live to be killed in -2,-9)
+      if (provoked < 2 && Date.now() >= nextProvoke) { provoked++; nextProvoke = Date.now() + 8_000; await a.cmd(`hitnet:${x.id}:1`); }
+    }
   }
-  if (!crossed) throw new Error(`net ${x.id} never crossed into -2,-9 toward A (last ${JSON.stringify((await tapOf(a)).last[key] ?? null)})`);
+  if (!crossed) throw new Error(`net ${x.id} never crossed into -2,-9 toward A after 3 stands, provoked by net id (last ${JSON.stringify((await tapOf(a)).last[key] ?? null)})`);
   ctx.log(`  net ${x.id} crossed: ${Math.round(crossed.x)},${Math.round(crossed.y)} (${cellOf(crossed)})`);
 
   // B comes within sight of it, close enough that B's probe row (the record's body nearest B) is
