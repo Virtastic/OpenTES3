@@ -274,7 +274,9 @@ Queue for the next agent:
 
 Queue item 0 of pass 30: the budget note's 📎 comment (9e884890) was updated from the committed file and checked
 identical by `verify.py` (15,625 characters). INDEX.md's (f8857464) and this log's (ef206483) were left to the end of
-this pass, since both change in it, and are updated from the committed files then (one per call). Run-bound items: at
+this pass, since both change in it: both were then updated from the committed files, one per call, and checked
+identical by `verify.py`, as were the new note's comment (d234841d, 11,310 characters) and the glass note's (94c617d9,
+16,420). Run-bound items: at
 16:14 UTC `~/opentes3-work/logs/` held no `s1283-r7*` or `wgcmp-r12*`; release 7 is baked (`release7.out`: engine
 and peer OK at 15:55, head `3374003f1`) and its proof run ended 9 passed, 5 failed: not deployed. The live gateway's
 last 24 h (read once at 16:14, counted, no line copied, the raw copy deleted): the same single high-tier session as
@@ -296,8 +298,8 @@ Scratch reader `gfxab/ench.py` (enchanted records, placements, holders, `MGEF` c
 
 Queue for the next agent:
 
-0. Check that the 📎 comments of INDEX.md (f8857464), this log (ef206483), the glass note (94c617d9) and the new
-   enchant-glow note match the committed files (`verify.py` in the scratchpad; the end of this pass sends them).
+0. Nothing stale at the end of pass 31: every 📎 comment it touched was checked identical to its committed file. A
+   new pass that changes INDEX.md and this log sends both at its end, one per call (`verify.py` in the scratchpad).
 1. s1283 with `MEASURE_ON=1` on release 7's images (the coordinator runs it after release 7 deploys; log
    `~/opentes3-work/logs/s1283-r7.out`): `meshes > 0` per tier, the paired draw change against the same-side spread,
    `atlasPeakMb`, lamp and window seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its two INDEX rows.
