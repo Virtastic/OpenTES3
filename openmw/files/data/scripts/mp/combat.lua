@@ -844,6 +844,40 @@ function combat.castHarms(data, effects)
     return false
 end
 
+-- OT3-1063 (finding 018): A SPELL ON A FOLLOWER OF THE CASTER OR OF A MEMBER OF THE CASTER'S
+-- PARTY is a friendly hit, as a blow is (companion.lua; the spell's native landing runs the engine's
+-- friendlyHit, spelleffects.cpp onHit). The fork verdict asked only about forks, so even the
+-- leader's own Fire Bite on its companion forked it. 'leader' / 'party' / nil (forkrule.friendlyBy):
+-- the leaders are the players the peer's follower registry (actors.followersOf) lists the victim
+-- under, among the caster and the caster's party.
+function combat.friendlyLeaders(victim, attackerId)
+    local a = tonumber(attackerId)
+    local okA, actorsMod = pcall(require, 'scripts.mp.actors')
+    if a == nil or not (okA and actorsMod and actorsMod.followersOf) then return nil end
+    local okV, vid = pcall(function() return victim.id end)
+    if not (okV and vid) then return nil end
+    local okP, parties = pcall(function() return require('openmw.storage').globalSection('mpStory'):get('parties') end)
+    parties = okP and parties or {}
+    local candidates = { a }
+    local mine = parties[string.format('%.0f', a)]
+    if mine ~= nil then
+        for pid, party in pairs(parties) do
+            if party == mine and tonumber(pid) ~= a then candidates[#candidates + 1] = tonumber(pid) end
+        end
+    end
+    local leaders = {}
+    for _, pid in ipairs(candidates) do
+        local list = actorsMod.followersOf(pid)
+        if next(list) == nil then list = actorsMod.followersOf(tostring(pid)) end
+        for _, f in pairs(list) do
+            local okF, fid = pcall(function() return f.obj and f.obj.id end)
+            if okF and fid == vid then leaders[#leaders + 1] = pid end
+        end
+    end
+    return forkrule.friendlyBy(leaders, a, parties)
+end
+local spellFriendly, spellFriendlyN = {}, 0 -- "<victim id>|<player id>" -> friendly spells so far
+
 -- A player's spell on `victim`: true = withheld because the fight forks (the request is sent).
 function combat.forkGate(victim, attackerId)
     if attackerId == nil or variants.isVariant(victim) then return false end
@@ -854,6 +888,15 @@ function combat.forkGate(victim, attackerId)
     info.story = story.actors[rid] == true
     info.licensed = lic ~= nil and lic[rid] == true
     info.open = story.open == true -- OT3-644
+    if combat.friendlyLeaders(victim, attackerId) ~= nil then -- OT3-1063 (finding 018)
+        local key = tostring(victim.id) .. '|' .. string.format('%.0f', tonumber(attackerId) or 0)
+        if spellFriendly[key] == nil then
+            if spellFriendlyN >= 512 then spellFriendly, spellFriendlyN = {}, 0 end
+            spellFriendlyN = spellFriendlyN + 1
+        end
+        spellFriendly[key] = (spellFriendly[key] or 0) + 1
+        info.follower, info.friendlyHits = true, spellFriendly[key]
+    end
     local verdict = forkrule.decide(info)
     if verdict ~= 'fork' then return false end
     if combat.requestFork(victim, tonumber(attackerId), nil) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553

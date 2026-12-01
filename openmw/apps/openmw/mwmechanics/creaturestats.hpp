@@ -51,6 +51,9 @@ namespace MWMechanics
         bool mDied = false; // flag for OnDeath script function
         bool mMurdered = false;
         int mFriendlyHits = 0;
+        // OT3-1063 (finding 018): friendly hits by a member of the leader's party, per attacker
+        // (mwmp/friendlyfire.hpp). Not saved, as mFriendlyHits is not.
+        std::map<ESM::RefNum, int> mFriendlyHitsBy;
         bool mTalkedTo = false;
         bool mAlarmed = false;
         bool mAttacked = false;
@@ -201,6 +204,11 @@ namespace MWMechanics
         ///< Increase number of friendly hits by one.
 
         void resetFriendlyHits();
+        ///< Also forgets every attacker's own count (friendlyHitBy).
+
+        int friendlyHitBy(ESM::RefNum attacker);
+        ///< OT3-1063 (finding 018): one more friendly hit by this attacker, counted apart from the
+        ///< leader's (getFriendlyHits); returns that attacker's count.
 
         bool hasTalkedToPlayer() const;
         ///< Has this creature talked with the player before?

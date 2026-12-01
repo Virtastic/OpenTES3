@@ -37,6 +37,10 @@ Corrections, each checked against the validator or handler named:
   a player's summons and followers -- obeys the rule relayed spells do. The peer refuses any
   avatar->avatar damage whose pair is absent (default deny; an older server sends no table, so
   its peers allow no PvP melee at all). Victims nobody may hurt are left out.
+  `pt` (OT3-1063 finding 018): `{[playerId]: partyId}` for the in-world players in a party. On the
+  peer a blow or a harmful spell of a member of a follower's leader's party is a friendly hit, as
+  the leader's own (vanilla's three forgiven hits, counted per attacker), not an assault or a fork.
+  Absent (an older server) = nobody is in a party.
   An accepted duel is in the table whatever `[rules] pvp` says (`[rules] duels`, default true);
   `SessionWelcome.flags.duels` tells the client, which then forwards harmful spells at another
   player with pvp off and lets the server's plugin judge them (absent = on).

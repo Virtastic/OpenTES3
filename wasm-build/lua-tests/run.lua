@@ -11848,10 +11848,32 @@ do
     and fr.decide({ content = true, fight = 30, follower = true, friendlyHits = 3 }) == nil)
   check('OT3-551: the 4th hit turns it, and the fight forks as any assault', fr.decide({ content = true, fight = 30, follower = true, friendlyHits = 4 }) == 'fork')
   check('OT3-551: an unlicensed blow on a story follower is still spared', fr.decide({ story = true, licensed = false, content = true, follower = true, friendlyHits = 1 }) == 'spare')
+  -- OT3-1063 (finding 018): a blow of a member of the leader's party is a friendly hit too.
+  local pts = { ['3'] = 7, ['5'] = 7, ['6'] = 9 }
+  check('finding 018: the leader\'s own blow is the leader\'s friendly hit', fr.friendlyBy({ 3 }, 3, pts) == 'leader' and fr.friendlyBy({ 3 }, 3, nil) == 'leader')
+  check('finding 018: a member of the leader\'s party strikes the companion: a friendly hit', fr.friendlyBy({ 3 }, 5, pts) == 'party')
+  check('finding 018: a player of another party, or of none, is no friend of it',
+    fr.friendlyBy({ 3 }, 6, pts) == nil and fr.friendlyBy({ 3 }, 8, pts) == nil and fr.friendlyBy({ 4 }, 5, pts) == nil)
+  check('finding 018: nobody leads it, or no attacker: nil', fr.friendlyBy({}, 5, pts) == nil and fr.friendlyBy({ 3 }, nil, pts) == nil
+    and fr.friendlyBy(nil, 5, pts) == nil)
+  check('finding 018: player ids as strings or numbers', fr.friendlyBy({ '3' }, '5', pts) == 'party')
   local cpf = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   check('OT3-551: companion.lua counts its leader\'s blows into the verdict',
-    cpf:find('if followsActor(attack.attacker) then', 1, true) ~= nil and cpf:find('info.follower, info.friendlyHits = true, friendlyHits[aid]', 1, true) ~= nil
+    cpf:find('if followsActor(attack.attacker)\n', 1, true) ~= nil and cpf:find('info.follower, info.friendlyHits = true, friendlyHits[aid]', 1, true) ~= nil
     and cpf:find('local function followsActor(actor)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
+  check('finding 018: companion.lua counts a blow of its leader\'s party as a friendly hit, per attacker',
+    cpf:find("or fr.friendlyBy(leaderPids(avatars), avatars[aid], section:get('parties')) ~= nil then", 1, true) ~= nil
+    and cpf:find('local function leaderPids(avatars)', 1, true) ~= nil
+    and cpf:find('local function leaderPids(avatars)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
+  do
+    local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    local a0 = av:find('function M.applyPvpPairs(data)', 1, true)
+    local a1 = a0 and av:find('\nend\n', a0, true)
+    local body = a0 and a1 and av:sub(a0, a1) or ''
+    check('finding 018: the peer keeps PvpPairs pt for the Lua (mpStory parties) and the engine (mp.setPlayerParties)',
+      body:find("globalSection('mpStory'):set('parties', parties)", 1, true) ~= nil and body:find('pcall(mp.setPlayerParties, parties)', 1, true) ~= nil
+      and body:find('data.pt', 1, true) ~= nil)
+  end
 
   local env = stubs.install({ system = true })
   package.loaded['scripts.mp.world'] = nil
@@ -11882,6 +11904,25 @@ do
   check('OT3-270: an unlicensed player\'s spell on a peaceful unique actor forks too', combat.forkGate(rat, 4) == true)
   local copy = { id = 'cc2', recordId = 'Crassius Curio', isValid = function() return true end }
   check('...and a runtime copy (the variant itself) takes the spell', combat.forkGate(copy, 3) == false)
+  -- OT3-1063 (finding 018): a spell on a follower of the caster or of the caster's party is a
+  -- friendly hit (lands natively: the engine's friendlyHit), the 4th forks as any assault.
+  do
+    local savedStorage, savedActors = package.loaded['openmw.storage'], package.loaded['scripts.mp.actors']
+    local values = { parties = { ['3'] = 7, ['5'] = 7 } }
+    package.loaded['openmw.storage'] = { globalSection = function()
+      return { set = function(_, k, v) values[k] = v end, get = function(_, k) return values[k] end } end }
+    local guar = { id = 'gu', recordId = 'guar_pack', contentFile = 'morrowind.esm', isValid = function() return true end }
+    package.loaded['scripts.mp.actors'] = { followersOf = function(pid) return tonumber(pid) == 5 and { k = { obj = guar } } or {} end }
+    check('finding 018: B\'s spell on A\'s companion (one party) is a friendly hit, not a fork (casts 1-3)',
+      combat.friendlyLeaders(guar, 3) == 'party' and combat.forkGate(guar, 3) == false and combat.forkGate(guar, 3) == false
+      and combat.forkGate(guar, 3) == false)
+    check('finding 018: ...the 4th forks as any assault', combat.forkGate(guar, 3) == true)
+    check('finding 018: the leader\'s own spell on its companion is the leader\'s friendly hit', combat.friendlyLeaders(guar, 5) == 'leader')
+    check('finding 018: a player outside the party is no friend of it', combat.friendlyLeaders(guar, 4) == nil)
+    values.parties = {}
+    check('finding 018: once the party is gone, B is no friend of A\'s companion', combat.friendlyLeaders(guar, 3) == nil)
+    package.loaded['openmw.storage'], package.loaded['scripts.mp.actors'] = savedStorage, savedActors
+  end
   local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   check('companion.lua: a fork verdict withholds the blow and tells the global script',
     cp:find("elseif verdict == 'fork' then", 1, true) ~= nil and cp:find("core.sendGlobalEvent('mpForkHit'", 1, true) ~= nil

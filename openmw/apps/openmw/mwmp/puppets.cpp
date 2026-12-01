@@ -1475,6 +1475,26 @@ namespace MWMP
         return it == avatarPlayers().end() ? 0 : it->second;
     }
 
+    namespace
+    {
+        std::map<int, int>& playerParties()
+        {
+            static std::map<int, int> parties;
+            return parties;
+        }
+    }
+
+    void setPlayerParties(std::map<int, int> parties)
+    {
+        playerParties() = std::move(parties);
+    }
+
+    int partyOfPlayer(int playerId)
+    {
+        const auto it = playerParties().find(playerId);
+        return it == playerParties().end() ? 0 : it->second;
+    }
+
     void setGlobalScriptCauser(std::string_view scriptId, int playerId)
     {
         std::string key = Misc::StringUtils::lowerCase(scriptId);

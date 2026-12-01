@@ -1858,6 +1858,24 @@ namespace MWMP
         // Peer only: the world owner's level, which levelled lists roll against everywhere
         // (mwmechanics/actors.cpp nearestAvatarLevel). 0 = no owner known, nearest avatar rules.
         api["setPartyLevel"] = [](int level) { setPartyLevel(level); };
+        // OT3-1063 (finding 018), peer only: {[player id] = party id} for the players in a party
+        // (PvpPairs pt, avatars.lua applyPvpPairs), the whole table each time. A blow of a member of
+        // a follower's leader's party is a friendly hit (mwmechanics/combat.cpp friendlyHit).
+        api["setPlayerParties"] = [](const sol::table& t) {
+            std::map<int, int> parties;
+            for (const auto& kv : t)
+            {
+                const sol::object& k = kv.first;
+                const int player = k.get_type() == sol::type::string ? std::atoi(k.as<std::string>().c_str())
+                    : k.get_type() == sol::type::number                ? static_cast<int>(k.as<double>())
+                                                                       : 0;
+                const int party
+                    = kv.second.get_type() == sol::type::number ? static_cast<int>(kv.second.as<double>()) : 0;
+                if (player > 0 && party > 0)
+                    parties[player] = party;
+            }
+            setPlayerParties(std::move(parties));
+        };
         api["partyLevel"] = []() { return partyLevel(); };
         api["setLocalSpawns"] = [](bool enabled) { setLocalSpawns(enabled); };
         api["isEnabled"] = []() { return std::getenv("OPENMW_MP_URL") != nullptr; };

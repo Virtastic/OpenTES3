@@ -6,7 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PvpConsent } from '../src/core/pvp-consent';
-import { pvpPairs, PVP_POLICY_EVENT } from '../src/core/pvp-pairs';
+import { partyTable, pvpPairs, PVP_POLICY_EVENT } from '../src/core/pvp-pairs';
+import { join } from 'node:path';
 import { pvp } from '../src/plugins/builtin/pvp';
 import type { Player } from '../src/core/players';
 import type { PluginApi } from '../src/plugins/api';
@@ -325,4 +326,22 @@ test('PvpPairsTable.sync: a pair the input key missed is found by the slow recon
   assert.deepEqual(drift.length, 2, 'both stale pairs found within one round of slices');
   assert.deepEqual(t.sync(ids, allow, near, () => 'same', 'r').v, { 2: [1], 6: [5] });
   assert.deepEqual(t.sync(ids, allow, near, () => 'same', 'r2').v, { 2: [1], 6: [5] }, 'a rules change rebuilds');
+});
+
+// OT3-1063 (finding 018): the peer is told who is in which party, so a friend's stray blow on a
+// party member's companion is a friendly hit there (mwmp/friendlyfire.hpp), not an assault.
+test('OT3-1063: partyTable lists each player in a party, nobody else', () => {
+  const parties: Record<number, number | undefined> = { 1: 7, 2: 7, 3: undefined, 4: 9 };
+  assert.deepEqual(partyTable([1, 2, 3, 4, 5], (id) => parties[id]), { 1: 7, 2: 7, 4: 9 });
+  assert.deepEqual(partyTable([1], () => 0), {}, 'no party id 0');
+  assert.deepEqual(partyTable([1], () => 1.5), {}, 'an integer party id only');
+});
+
+test('OT3-1063: every PvpPairs push carries the party table (server.ts)', () => {
+  const src = readFileSync(join(import.meta.dirname, '..', 'src', 'server.ts'), 'utf8');
+  const push = src.indexOf("pushPvpPairsImpl = (mover?: Player, pass?: boolean): void => {");
+  const send = src.indexOf("peer.peer.sendEvent('PvpPairs', body)", push);
+  assert.ok(push > 0 && send > push, 'the push and its send');
+  assert.ok(/body = \{ \.\.\.body, pt: partyTable\(ids\(\), \(id\) => api\.partyIdOf!\(id\)\) \};/.test(src.slice(push, send)),
+    'the body sent to the peers names the parties');
 });

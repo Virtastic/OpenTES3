@@ -2,6 +2,7 @@
 #include "combat.hpp"
 
 #include <array>
+#include <vector>
 #include <cstdlib>
 
 #include <components/debug/debuglog.hpp>
@@ -28,6 +29,7 @@
 #include "../mwworld/inventorystore.hpp"
 
 #include "../mwmp/phases.hpp"
+#include "../mwmp/friendlyfire.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "actorutil.hpp"
@@ -900,14 +902,42 @@ namespace MWMechanics
 
         std::set<MWWorld::Ptr> followersAttacker;
         MWBase::Environment::get().getMechanicsManager()->getActorsSidingWith(attacker, followersAttacker);
-        if (followersAttacker.find(target) == followersAttacker.end())
+        const bool leads = followersAttacker.find(target) != followersAttacker.end();
+        // OT3-1063 (finding 018): a member of the leader's party strikes it (mwmp/friendlyfire.hpp).
+        int attackerParty = 0;
+        std::vector<int> leaderParties;
+        if (!leads)
+        {
+            const int attackerPlayer = MWMP::avatarPlayer(attacker.getCellRef().getRefNum());
+            attackerParty = attackerPlayer > 0 ? MWMP::partyOfPlayer(attackerPlayer) : 0;
+            if (attackerParty > 0)
+            {
+                std::set<MWWorld::Ptr> sidesWith;
+                MWBase::Environment::get().getMechanicsManager()->getActorsSidingWith(target, sidesWith);
+                for (const MWWorld::Ptr& ally : sidesWith)
+                {
+                    const int player = ally == attacker ? 0 : MWMP::avatarPlayer(ally.getCellRef().getRefNum());
+                    if (player > 0)
+                        leaderParties.push_back(MWMP::partyOfPlayer(player));
+                }
+            }
+        }
+        const MWMP::FriendlyBy by = MWMP::friendlyBy(leads, attackerParty, leaderParties);
+        if (by == MWMP::FriendlyBy::None)
             return false;
 
         MWMechanics::CreatureStats& statsTarget = target.getClass().getCreatureStats(target);
         if (statsTarget.getAiSequence().isInCombat())
             return true;
-        statsTarget.friendlyHit();
-        if (statsTarget.getFriendlyHits() >= 4)
+        int hits = 0;
+        if (by == MWMP::FriendlyBy::Leader)
+        {
+            statsTarget.friendlyHit();
+            hits = statsTarget.getFriendlyHits();
+        }
+        else
+            hits = statsTarget.friendlyHitBy(attacker.getCellRef().getRefNum());
+        if (hits >= 4)
             return false;
 
         if (complain)

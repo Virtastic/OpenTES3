@@ -109,6 +109,22 @@ local function followsActor(actor)
     end
     return false
 end
+-- OT3-1063 (finding 018): the player ids of the avatars we follow or escort (`avatars`: the
+-- mpStory section's body id -> player id), for forkrule.friendlyBy.
+local function leaderPids(avatars)
+    local out = {}
+    for _, kind in ipairs({ 'Follow', 'Escort' }) do
+        local ok, targets = pcall(function() return I.AI.getTargets(kind) end)
+        if ok and targets then
+            for _, t in ipairs(targets) do
+                local okT, tid = pcall(function() return t.id end)
+                local pid = okT and tid and avatars and avatars[tid]
+                if type(pid) == 'number' then out[#out + 1] = pid end
+            end
+        end
+    end
+    return out
+end
 
 -- OT3-553: the actors this one follows or escorts that are not a player's avatar (an NPC leader):
 -- they side with it (vanilla getActorsSidingWith), so a fork of it brings them in.
@@ -352,7 +368,10 @@ return guard.script({
                         info.open = section:get('open') == true -- OT3-644: an unlicensed blow forks too
                         -- OT3-551: our leader's blow is a friendly hit (the engine forgives the
                         -- first ones, Npc::onHit friendlyHit), not a fight to fork.
-                        if followsActor(attack.attacker) then
+                        -- OT3-1063 (finding 018): and a blow of a member of our leader's party is
+                        -- one too, counted per attacker (the engine's friendlyHit does the same).
+                        if followsActor(attack.attacker)
+                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], section:get('parties')) ~= nil then
                             friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
                             info.follower, info.friendlyHits = true, friendlyHits[aid]
                         end

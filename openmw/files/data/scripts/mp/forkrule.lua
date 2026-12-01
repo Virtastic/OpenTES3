@@ -44,6 +44,30 @@ function forkrule.decide(i)
     return 'fork'
 end
 
+-- OT3-1063 (finding 018): WHOSE FRIENDLY HIT. Vanilla forgives a follower its leader's first three
+-- blows (MWMechanics::friendlyHit); nobody else is a leader in single player. With friends, the
+-- other members of the leader's PARTY fight beside the same companion, and one stray swing of theirs
+-- forked it (a copy fighting them, its death permanent for the whole party: a quest companion lost)
+-- or, where nothing forks, made it an assault and a fight. A party member's blow is a friendly hit as
+-- the leader's own is, counted per attacker (a friend's blows never use up the leader's grace, so a
+-- friend can never make it turn on its leader); the 4th of that member's blows turns it on them.
+-- `leaders`: the player ids of the avatars the actor follows or escorts; `attacker`: the striking
+-- player; `parties`: {[player id string] = party id} (PvpPairs pt). Returns 'leader', 'party' or nil.
+function forkrule.friendlyBy(leaders, attacker, parties)
+    local a = tonumber(attacker)
+    if a == nil or type(leaders) ~= 'table' then return nil end
+    for _, l in pairs(leaders) do
+        if tonumber(l) == a then return 'leader' end
+    end
+    -- Keyed as avatars.lua keys them: a wire id with '%.0f'.
+    local party = type(parties) == 'table' and parties[string.format('%.0f', a)] or nil
+    if party == nil then return nil end
+    for _, l in pairs(leaders) do
+        if tonumber(l) ~= nil and parties[string.format('%.0f', tonumber(l))] == party then return 'party' end
+    end
+    return nil
+end
+
 -- OT3-553: does an actor siding with a forked victim (its follower or escort, or the NPC it
 -- follows) join the fork to come to its aid? Exactly when a blow of the same player on it would
 -- fork: a content actor, alive, not Respawn-flagged, peaceful by default, or a story actor the

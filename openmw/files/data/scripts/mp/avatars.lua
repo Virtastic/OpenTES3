@@ -1403,6 +1403,18 @@ function M.applyPvpPairs(data)
     end
     M.pvpMay = may
     pushAvatarPolicy()
+    -- OT3-1063 (finding 018): the party of each player in a party (pt = {[player id] = party id};
+    -- absent from an older server: nobody is in a party). A blow of a member of a follower's
+    -- leader's party is a friendly hit (forkrule.friendlyBy, companion.lua; the engine's
+    -- MWMechanics::friendlyHit through mp.setPlayerParties).
+    local parties = {}
+    for pid, party in pairs(type(data) == 'table' and type(data.pt) == 'table' and data.pt or {}) do
+        local n, id = tonumber(party), tonumber(pid)
+        if id and n then parties[string.format('%.0f', id)] = n end -- a wire id: '%.0f' (Lua 5.4 says '5.0')
+    end
+    M.parties = parties
+    pcall(function() require('openmw.storage').globalSection('mpStory'):set('parties', parties) end)
+    if mp.setPlayerParties then pcall(mp.setPlayerParties, parties) end
 end
 
 -- OT3-294 part 4: DOWNED, ON THE PEER. The peer resolves most damage to an avatar itself (an
