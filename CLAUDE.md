@@ -140,6 +140,13 @@ sweep running on a head you already know is broken (stop it and fix instead).
 - server suite: `cd server && npm test` (tsc + ~1650 tests)
 - a single scenario against the images already built (the sweep command above with one id).
 
+## Standing order: an agent on OT3-1063 at all times
+
+The single-player game must be playable end to end, alone or with friends, with nothing broken by
+multiplayer or the browser (AGENTS.md "Standing goal"). **If no agent is working Plane OT3-1063,
+start one** (own worktree from `OpenTES3`; hunt, log on OT3-1063, fix with tests, keep
+`docs/SP-WITH-FRIENDS-DEFECTS.md` current). When it finishes, merge and start the next.
+
 ## Process
 
 All v2 work commits to `OpenTES3` (one commit per ticket, `CL (OT3-nnn): …`), and each commit is

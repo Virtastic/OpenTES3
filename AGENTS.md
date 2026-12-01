@@ -277,6 +277,28 @@ contradict this section, this section wins.
 
 ---
 
+## Standing goal: the single-player game, with friends (OT3-1063, always staffed)
+
+The maintainer's standing order (2026-12-01): people must be able to play Morrowind **end to end as
+the single-player game**, and do it **with friends**, without any problem caused by multiplayer or
+by the browser. Morrowind was made for one player on a desktop, not for multiplayer and not for a
+browser, so every place the original game assumes "one player" is a place to check.
+
+- **Plane OT3-1063** is the living defect log for this: every issue found (performance, gameplay,
+  mechanics, quests, per-character against shared world state, persistence, UI, graphics, browser
+  adaptations, anti-cheat checks that misfire on honest players) is logged there or as a child
+  ticket, with where, what, how to reproduce, severity, the fix commit and the proof. The running
+  table is `docs/SP-WITH-FRIENDS-DEFECTS.md`.
+- **OT3-1063 always has an agent on it.** At every loop iteration or check-in the coordinator
+  checks; if no agent is working it, the coordinator starts one, in its own worktree from
+  `OpenTES3`, with the standing brief: hunt, log on OT3-1063, fix at the root with tests, update
+  the doc, then report. When one finishes, merge its commits and start the next at once. Feed it
+  every new sweep, quest-matrix, draw-up (s1280) and playtest result.
+- **The bar is perfect gameplay** for a player playing the single-player game with friends. Keep
+  the HUD vanilla: do not add on-screen hints, meters or chat notices (the maintainer removed them).
+
+---
+
 ## The work loop (for autonomous / `/loop` sessions): parallel by default
 
 The machine is 32 cores and 60 GB. A loop iteration is a **coordinator plus a fan-out of
