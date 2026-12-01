@@ -30,13 +30,15 @@ type Step = { stage: number; expectInfo?: string; topic?: string | null; npc?: s
 type Plan = { id: string; steps: Step[] };
 /** [quest, stage, INFO name, choice INFO name?]: the planner's step for that stage is that line. */
 type PlanCheck = [string, number, string, string?];
-type Scenario = { file: string; lines: Record<string, Line>; plans: PlanCheck[]; planQuests: RegExp };
+type Scenario = { file: string; lines: Record<string, Line>; plans: PlanCheck[]; planQuests: RegExp; extra?: (d: Db, mod: Record<string, unknown>) => void };
 
 /** A journal write `Journal "<quest>" <n>` in any of the retail spellings. */
 const journal = (q: string, n: number) => new RegExp(`Journal,?\\s*"?${q}"?\\s*,?\\s*${n}\\b`, 'i');
 const has = (name: string, cmp?: string, value?: number) => (c: Cond[]) => c.some((x) => x.name === name && (cmp === undefined || x.cmp === cmp) && (value === undefined || x.value === value));
 /** A PCLevel filter (function 06). */
 const level = (cmp: string, value: number) => (c: Cond[]) => c.some((x) => x.type === '1' && x.fn === '06' && x.cmp === cmp && x.value === value);
+/** A local of the speaker (type '3'). */
+const local = (name: string, cmp: string, value: number) => (c: Cond[]) => c.some((x) => x.type === '3' && x.name === name && x.cmp === cmp && x.value === value);
 const all = (...fs: ((c: Cond[]) => boolean)[]) => (c: Cond[]) => fs.every((f) => f(c));
 // The comparison byte of an INFO filter: '0' =, '1' !=, '2' >, '3' >=, '4' <, '5' <=.
 const GE = '3', EQ = '0', LT = '4';
@@ -80,6 +82,33 @@ const SCENARIOS: Record<string, Scenario> = {
     plans: [['a1_v_vivecinformants', 1, 'orders'], ['a1_6_addhiranirrinformant', 10, 'sevisa'], ['a1_6_addhiranirrinformant', 12, 'agent'],
       ['a1_6_addhiranirrinformant', 15, 'duvianus', 'lie'], ['a1_6_addhiranirrinformant', 30, 'agentGone'], ['a1_6_addhiranirrinformant', 45, 'sixthHouse']],
   },
+  s1102: {
+    file: 's1102-mehra-milo-moved-per-character.mjs',
+    planQuests: /^a(1_10|2_4)_mehramilo$|^a2_4_milogone$/,
+    lines: {
+      sendsAway: { topic: 'greeting 5', actor: 'mehra milo', writes: ['A1_10_MehraMilo', 10], result: [/AiTravel,?\s*-6,\s*1734/i, /Goodbye/i], cond: has('a1_v_vivecinformants', GE, 1), why: 'A1_10 10, she walks to the back' },
+      arrived: { topic: 'greeting 5', actor: 'mehra milo', writes: ['A1_10_MehraMilo', 20], result: [/addtopic\s+"Progress of Truth"/i], cond: local('traveldone', EQ, 1), why: 'A1_10 20 once travelDone is 1' },
+      notArrived: { topic: 'greeting 5', actor: 'mehra milo', cond: all(local('traveldone', EQ, 0), has('a1_10_mehramilo', GE, 10)), why: 'the not-yet greeting (travelDone 0)' },
+      truth: { topic: 'progress of truth', actor: 'mehra milo', writes: ['A1_10_MehraMilo', 30], cond: has('a2_4_milogone', LT, 1), why: 'A1_10 30' },
+      watched: { topic: 'watched by ordinators', actor: 'mehra milo', writes: ['A1_10_MehraMilo', 40], why: 'A1_10 40' },
+      cult: { topic: 'nerevarine cult', actor: 'mehra milo', writes: ['A1_10_MehraMilo', 50], why: 'A1_10 50' },
+      orders: { topic: 'orders', actor: 'caius cosades', writes: ['A2_4_MiloGone', 1], result: [/PCRaiseRank/i, /"Mehra Milo"->PositionCell,?\s*-680,\s*-363,\s*88,\s*270,\s*"Ministry of Truth, Holding Cells"/i], cond: has('a2_3_corpruscure', GE, 50), why: 'A2_4 1, PCRaiseRank, Mehra moved' },
+      scrolls: { topic: 'divine intervention scrolls', actor: 'mehra milo', result: [/Choice\s+"Continue"\s+1/i], cond: all(has('sc_divineintervention', GE, 1), has('a2_4_milogone', GE, 1)), why: 'the Continue menu with the scroll' },
+      scrollsYes: { topic: 'divine intervention scrolls', actor: 'mehra milo', writes: ['A2_4_MiloGone', 20], result: [/RemoveItem\s+"sc_divineintervention"\s+1/i, /StartScript\s+MoveMehra/i], why: 'A2_4 20, the scroll taken' },
+    },
+    plans: [['a1_10_mehramilo', 10, 'sendsAway'], ['a1_10_mehramilo', 20, 'arrived'], ['a1_10_mehramilo', 30, 'truth'], ['a1_10_mehramilo', 40, 'watched'], ['a1_10_mehramilo', 50, 'cult'],
+      ['a2_4_milogone', 1, 'orders'], ['a2_4_milogone', 20, 'scrolls', 'scrollsYes']],
+    extra: (d, mod) => {
+      // Every greeting B must NOT get is one of Mehra's A2_4 greetings.
+      const greet = d.dials.get('greeting 5')!;
+      for (const id of mod.A24_GREETINGS as string[]) {
+        const i = greet.infos.get(id);
+        assert.ok(i && i.actor === 'mehra milo' && has('a2_4_milogone', GE)(i.conds), `A24_GREETINGS ${id} is not a Mehra greeting filtered on A2_4: ${JSON.stringify(i?.conds)}`);
+      }
+      const all24 = [...greet.infos.values()].filter((i) => i.actor === 'mehra milo' && has('a2_4_milogone', GE)(i.conds)).map((i) => i.id).sort();
+      assert.deepEqual([...(mod.A24_GREETINGS as string[])].sort(), all24, 'A24_GREETINGS lists all of her A2_4 greetings');
+    },
+  },
 };
 
 type Db = { dials: Map<string, { infos: Map<string, Info> }> };
@@ -95,7 +124,8 @@ async function plansFor(re: RegExp): Promise<Plan[]> {
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
   return buildPlans(defaultContentList(MW!), { quests: re }).plans;
 }
-const scenarioInfo = async (file: string) => (await import(pathToFileURL(join(DIR, file)).href) as { INFO: Record<string, string> }).INFO;
+const scenarioMod = async (file: string) => await import(pathToFileURL(join(DIR, file)).href) as Record<string, unknown>;
+const scenarioInfo = async (file: string) => (await scenarioMod(file)).INFO as Record<string, string>;
 
 for (const [id, sc] of Object.entries(SCENARIOS)) {
   test(`${id}: one scenario of that id, documented in JOURNEY.md, its INFO table is the one pinned here`, { skip }, async () => {
@@ -122,6 +152,7 @@ for (const [id, sc] of Object.entries(SCENARIOS)) {
       for (const re of want.result ?? []) assert.match(got.result, re, `${name}: INFO ${iid} (${want.why}): result ${JSON.stringify(got.result)}`);
       if (want.cond) assert.ok(want.cond(got.conds), `${name}: INFO ${iid} (${want.why}) lacks its filter: ${JSON.stringify(got.conds)}`);
     }
+    if (sc.extra) sc.extra(d, await scenarioMod(sc.file));
   });
 
   if (sc.plans.length) {
