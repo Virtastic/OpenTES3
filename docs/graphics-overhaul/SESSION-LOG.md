@@ -1094,10 +1094,10 @@ Queue for the next agent:
 
 ## 2026-12-01: research pass 25 (twenty-second standing agent, branch ot3-fan-gfx1065v)
 
-Queue item 0 of pass 24 (INDEX.md's and this log's 📎 comments) was folded into this pass's end: INDEX.md changed
-again here, so its comment (f8857464) is updated once, from the final committed file. This log's comment (ef206483)
-is **stale** (it lacks passes 22-25): queue item 0. One new note with its 📎 comment (25365157); the atlas note's
-comment (c87ffda9) is updated in place. Scratch readers (the `base_anim.nif` collision box, the reach of every WEAP
+Queue item 0 of pass 24 (INDEX.md's and this log's 📎 comments) is **not done**: INDEX.md changed again here, and
+its comment (39 KB in, about twice that echoed back) did not fit beside this pass's work, so both stay stale for the
+next agent (queue item 0). One new note with its 📎 comment (25365157); the atlas note's comment (c87ffda9) is
+updated in place (15:00 UTC, from the committed file). Scratch readers (the `base_anim.nif` collision box, the reach of every WEAP
 mesh from its grip; pure Python on the shared `gfxt/nif.py`) are in the scratchpad's `gfxv/`; nothing in the repo.
 
 - **Live atlas (queue item 1), release 5.** Live since 14:13 UTC (engine `5a5baf2fad2c`). From 14:15 to 14:59 the
@@ -1118,8 +1118,9 @@ mesh from its grip; pure Python on the shared `gfxt/nif.py`) are in the scratchp
 
 Queue for the next agent:
 
-0. **Update this log's 📎 comment (ef206483) from the committed file** (it lacks passes 22-25; about 90 KB out, the
-   echo is saved to a tool-results file), alone in its context, first.
+0. **Update two stale 📎 comments from the committed files:** INDEX.md (f8857464: rows 1 and 3, the atlas row, the
+   `aa-release-5-measured.md` and `first-person-viewmodel-walls-shadow.md` rows), then this log (ef206483: it lacks
+   passes 22-25; about 90 KB out, the echo is saved to a tool-results file), the log last and alone in its context.
 1. The live atlas: `ssh ovh-vps 'docker logs --since 24h opentes3-mp'` (read-only), the `atlas*` fields counted per
    `tier=` and per answer (never a line copied), into `atlas-retail-mip-chains.md`'s "Live, release 5" and the INDEX
    rows; with players, also the week of telemetry for `budget-realism-per-tier-combined.md` (old item 4).
