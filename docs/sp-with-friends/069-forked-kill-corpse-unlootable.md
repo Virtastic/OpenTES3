@@ -5,7 +5,7 @@
 | Category | per-character world, parties, loot, combat (forks) |
 | Severity | medium: vanilla's "loot whoever you kill" fails for every protected or quest NPC killed outside its story; the body lies there and refuses every open |
 | Who | any player or party that kills an NPC whose fight forks (OT3-269 / OT3-644: a story actor, or a quest actor in a phased cell) and that carries no quest item |
-| Status | fixed, unbaked (pass 30: server TS, peer image; scenario s1345 written, not run) |
+| Status | fixed, unbaked (8f8165084: server TS, peer image; scenario s1345 written, not run) |
 | Ticket | OT3-1063 (pass 29, queue item 3; fixed pass 30) |
 
 ## Where

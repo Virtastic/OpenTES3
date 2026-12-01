@@ -74,3 +74,8 @@ B's use of a shared object stores B's stage. The test fails on the old code (no 
 crossleak319, scriptclasses, blessings, phaseghosts and curecauses pass, as do the 27 other test files that send
 JournalEntry, ObjectActivated or ScriptActivate. Needs the peer image (server TS). No scenario was written: s1344's
 setup (a party in the anchor's world) could add the note.
+
+Scenario (pass 30, 9cc6cb594, not run): s1344 step 6. Still in the party after the Hircine hunt, A (Blades, A2_3 50 by
+SEAMs) asks Caius "orders" (256041812384511341: A2_4 1, the note enabled as A's fact); both are placed in "Vivec, Milo's
+Quarters" (the note's cell in Morrowind.esm); B activates `bk_NoteToAmaya` first: `quest.use_not_own_world` must name B,
+and B's A2_4 must stay unset or 0, in the engine and in the stored record; A's own read then writes A2_4 10.
