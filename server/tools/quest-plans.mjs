@@ -1172,10 +1172,24 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC } = 
   // "advancement" INFO that runs PCRaiseRank under RankRequirement 3 (the faction's own table
   // says what the next rank needs: both favoured attributes, one primary and two favoured skills,
   // the reputation).
+  // OT3-1035: the line that ANSWERS a rank-1 member, not the first PCRaiseRank of the faction. The
+  // Mages Guild's first one (1524214181505124325) needs PC rank index 6 and MG_Advancement >= 60
+  // (the dues line's later ranks), so rank:mages guild would have blocked at its only step; the
+  // line a rank-1 mage hears is 13223869023728562. In the engine's INFO order: skip a line whose
+  // PC rank the member lacks, that answers a choice (Function 50), filters on a journal, or
+  // filters RankRequirement on anything but 3; the first left decides (a later line never
+  // answers past it), and it is the plan only when it raises the rank.
   const adv = db.dials.get('advancement');
+  const answersRankOne = (i) => {
+    if ((ex.infos.get(i.id)?.pcRank ?? -1) > 0) return false;
+    const cs = i.conds.map(decodeCond);
+    if (cs.some((c) => c.kind === 'journal' || (c.kind === 'func' && c.fn === 50))) return false;
+    return cs.some((c) => c.kind === 'func' && c.fn === 2) && cs.every((c) => !(c.kind === 'func' && c.fn === 2) || (c.cmp === 'eq' && c.value === 3));
+  };
   for (const f of ex.factions.values()) {
     if (questRe || !adv || f.ranks.length < 2 || f.skills.length < 3) continue;
-    const info = [...adv.infos.values()].find((i) => i.faction === f.id && /pcraiserank/i.test(i.result) && i.conds.map(decodeCond).some((c) => c.kind === 'func' && c.fn === 2));
+    const first = [...adv.infos.values()].find((i) => i.faction === f.id && answersRankOne(i));
+    const info = first && /pcraiserank/i.test(first.result) ? first : null;
     if (!info) continue;
     const npc = speakerFor({ ...info, conds: info.conds.filter((c) => decodeCond(c).fn !== 2) });
     if (!npc || npc.creature) continue;

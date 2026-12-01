@@ -172,6 +172,28 @@ test('OT3-891: a cell\'s via is never a hidden marker (Pelagiad: prisonmarker, a
   assert.equal(only.cells['1,-1'].via, 'debtor');
 });
 
+test('OT3-1035: the rank-up plays the advancement line a rank-1 member hears, not the first PCRaiseRank of the faction', () => {
+  // The Mages Guild's shape: refusals for RankRequirement 0-2, then a high-rank raise (PC rank 6,
+  // MG_Advancement >= 60), a dues menu and its choice answer (PC rank 3), and last the plain raise.
+  const recs = world().filter((b) => !b.includes(Buffer.from('adv3')));
+  const adv = recs.findIndex((b) => b.includes(Buffer.from('advancement')));
+  recs.splice(adv + 1, 0,
+    info({ id: 'refuse0', faction: 'test guild', conds: [['01020', 0]] }),
+    info({ id: 'refuse2', faction: 'test guild', conds: [['01020', 2]] }),
+    info({ id: 'high', faction: 'test guild', pcFaction: 'test guild', pcRank: 6, conds: [['01020', 3], ['34JX3q_adv', 60]], result: 'PCRaiseRank "test guild"' }),
+    info({ id: 'dues', faction: 'test guild', pcFaction: 'test guild', pcRank: 3, conds: [['01020', 3]], result: 'Choice "Pay" 1 "No" 2' }),
+    info({ id: 'paid', faction: 'test guild', conds: [['01500', 1]], result: 'PCRaiseRank "test guild"' }),
+    info({ id: 'plain', faction: 'test guild', conds: [['01020', 3]], result: 'PCRaiseRank "test guild"' }));
+  const st = run(recs).byId['rank:test guild'].steps[0];
+  assert.equal(st.expectInfo, 'plain', 'a rank-1 member hears neither the PC-rank-6 line, the dues menu nor a choice answer');
+  // A first answering line that does not raise the rank: no plan (it would never be promoted).
+  const none = world().filter((b) => !b.includes(Buffer.from('adv3')));
+  none.splice(none.findIndex((b) => b.includes(Buffer.from('advancement'))) + 1, 0,
+    info({ id: 'note', faction: 'test guild', conds: [['01020', 3]], result: 'Journal q_adv 10' }),
+    info({ id: 'later', faction: 'test guild', conds: [['01020', 3]], result: 'PCRaiseRank' }));
+  assert.equal(run(none).byId['rank:test guild'], undefined);
+});
+
 test('a rank-up: the faction table says what the next rank needs; readmission after an expulsion', () => {
   const t = run(world());
   const r = t.byId['rank:test guild'];
