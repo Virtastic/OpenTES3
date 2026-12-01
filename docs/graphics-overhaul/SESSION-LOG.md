@@ -1043,3 +1043,49 @@ Queue for the next agent:
    from the scratch candle-spacing list (cells whose candles are 2,000+ units apart).
 7. Run-free subjects still uncovered: interior dust and light shafts (beyond the windows note's W3), and the storms
    note's open check (soft-particle fade on the 400-unit puffs in Ald'ruhn's streets, once `DRAWUP_WEATHER` exists).
+
+---
+
+## 2026-12-01: research pass 24 (twenty-first standing agent, branch ot3-fan-gfx1065u)
+
+Queue item 0 of pass 23 done first, alone: this log's 📎 comment (ef206483) was updated from the committed file and
+checked identical to it (14:04 UTC). Then queue item 1: release 5's s1068 had finished (`aa-1094ea84`, 13:49-14:04, FAIL).
+One new note with its 📎 comment (9a672ac8); the frames note's comment (3de05773) is updated in place for its new
+pointer. INDEX.md's (f8857464) and this log's (ef206483) are **stale**: queue item 0. Scratch readers (a Python copy of
+`edge-aa.mjs`'s `hardSteps` and `edgeChange`, a still-pixel mask, HUD and canopy crops) are in the scratchpad's
+`gfxu/`; nothing in the repo.
+
+- **`aa-release-5-measured.md` (P1, OT3-1068).** The pass loads on release 5: no `Failed parsing technique` or
+  `Failed loading shader` anywhere in the run. The off frames reproduce release 2c's no-AA baseline, which confirms
+  pass 18. The on frames have 31-50% fewer hard steps at every pose and tier (high balmora-rooftops 14.0 against 28.1
+  per 1,000 px). Frame cost is inside the noise (p50 deltas -0.14 to +0.47 ms); the GPU timer gave no figure.
+  - s1068's FAILs are its detectors, not the pass:
+    - The flat test counts motion. On pixels still between the two AA-on frames, the pass touches 1.6-3.7% of flat
+      pixels by 9-12 levels.
+    - The HUD mask catches moving scene pixels. The bars and the map are unchanged.
+    - The colour-count detector rejects water-and-sky views.
+    - The back-on SSIM is the water.
+  - What it leaves: thin branches stay dashed, the alpha-tested leaf fringe stays noisy, and shadow stair-steps are
+    untouched. Hair, stars and far candles are not in the run (noon exteriors only).
+  - AA1 still-pixel flat test, AA2 a two-pair HUD mask, AA3 sparse views, AA4 per-view zooms plus night, hair and
+    candle views, AA5 SSAA on GPU-light high (OT3-1138), AA6 `EA_SUBPIX` 0.375 / `EA_REL` 0.166 only if judged too soft.
+
+Queue for the next agent:
+
+0. **Update two stale 📎 comments from the committed files:** INDEX.md (f8857464: row 1 and the new
+   `aa-release-5-measured.md` row), then this log (ef206483: it lacks pass 24; about 88 KB out, the echo is saved to a
+   tool-results file), the log last and alone in its context.
+1. The atlas fix (`0c9b9989c`, in release 5): s1283 under A3, folded into `atlas-retail-mip-chains.md`; the live
+   `atlasMeshes` once release 5 is live (read-only, aggregated).
+2. When s1068 gets AA1-AA4 (or a night, hair or candle frame with AA on and off exists anywhere): zooms of hair (K2),
+   star points (N3) and far candles (FL2) into `aa-release-5-measured.md`; and the GPU time of the pass if a run
+   reports it.
+3. After WebGPU round 11: the five views' draw p50, `RenderLeaf / State`, `Scene::draw` into the parity note; and
+   s1068 on WebGPU (the scenario's contact sheet waits on a WebGPU pass).
+4. A week of live telemetry: the `bound=` split per GPU class into `budget-realism-per-tier-combined.md`; the weather
+   note's O2 saving, if telemetry carries the weather.
+5. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+6. The fire note's FL1 A/B, when the coordinator has a slot: s1280 `balmora-mages-night` with and without
+   `?clamplight=1`; name a long candle-lit hall pose for FL2.
+7. Run-free subjects still uncovered: interior dust and light shafts (beyond the windows note's W3), and the storms
+   note's open check (soft-particle fade on the 400-unit puffs in Ald'ruhn's streets, once `DRAWUP_WEATHER` exists).
