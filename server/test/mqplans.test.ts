@@ -25,7 +25,7 @@ const noData = skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata'
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
 type Info = { id: string; actor?: string; result: string; conds: Cond[]; cell?: string };
-type Line = { topic: string; actor: string; writes?: [string, number]; result?: RegExp[]; cond?: (c: Cond[]) => boolean; why: string };
+type Line = { topic: string; actor: string | undefined; writes?: [string, number]; result?: RegExp[]; cond?: (c: Cond[]) => boolean; why: string };
 type Step = { stage: number; expectInfo?: string; topic?: string | null; npc?: string; choices?: { n: number; expectInfo: string }[] };
 type Plan = { id: string; steps: Step[] };
 /** [quest, stage, INFO name, choice INFO name?]: the planner's step for that stage is that line. */
@@ -147,6 +147,31 @@ const SCENARIOS: Record<string, Scenario> = {
       ['a2_4_milogone', 40, 'nerevarine'], ['a2_4_milogone', 42, 'dissidents'], ['a2_4_milogone', 44, 'dagothUr'], ['a2_4_milogone', 46, 'sixthHouse'],
       ['a2_4_milogone', 48, 'apographa'], ['a2_4_milogone', 49, 'lostAsk', 'lostYes']],
   },
+  s1105: {
+    file: 's1105-incarnate-trials-urshilaku.mjs',
+    planQuests: /^a2_6_incarnate$/,
+    lines: {
+      initiation: { topic: 'initiation rite', actor: 'sul-matuul', writes: ['A2_1_MeetSulMatuul', 45], result: [/PCJoinFaction\s+Ashlanders/i], cond: all(has('a2_1_meetsulmatuul', GE, 40), has('bonebiter_bow_unique', GE, 1)), why: 'A2_1 45 and the Ashlanders' },
+      lost: { topic: 'lost prophecies', actor: 'nibani maesa', writes: ['A2_6_Incarnate', 1], cond: has('a2_4_milogone', GE, 50), why: 'A2_6 1' },
+      judgement: { topic: 'my judgement', actor: 'nibani maesa', result: [/Choice\s+"Continue"\s+1/i], cond: all(has('a2_6_incarnate', GE, 1), local('localdayspassed', GE, 2)), why: 'her judgement, Continue 1' },
+      judgementTell: { topic: 'my judgement', actor: 'nibani maesa', result: [/Choice\s+"Tell how I got corprus disease and was cured"\s+2/i], why: 'choice 2' },
+      judgementDone: { topic: 'my judgement', actor: 'nibani maesa', writes: ['A2_6_Incarnate', 5], why: 'A2_6 5' },
+      trial: { topic: 'third trial', actor: 'sul-matuul', result: [/Choice\s+"Continue"\s+1/i], cond: has('a2_6_incarnate', GE, 5), why: 'the third trial, Continue 1' },
+      trialMore: { topic: 'third trial', actor: 'sul-matuul', result: [/Choice\s+"Continue"\s+2/i], why: 'Continue 2' },
+      trialAccepted: { topic: 'third trial', actor: 'sul-matuul', writes: ['A2_6_Incarnate', 10], why: 'A2_6 10' },
+      tokens: { topic: 'third trial', actor: 'sul-matuul', result: [/Choice\s+"Continue"\s+1/i], cond: all(has('misc_goblet_dagoth', GE, 1), has('shadow_shield', GE, 1), has('ingred_corprus_weepings_01', GE, 1)), why: 'the three tokens, Continue 1' },
+      tokensMore: { topic: 'third trial', actor: 'sul-matuul', result: [/Choice\s+"Continue"\s+2/i], why: 'Continue 2' },
+      tokensDone: { topic: 'third trial', actor: 'sul-matuul', writes: ['A2_6_Incarnate', 15], result: [/PCRaiseRank/i, /AddItem\s+"Malipu_Ataman's_Belt"/i], why: 'A2_6 15, PCRaiseRank, the belt' },
+      needle: { topic: 'eye of the needle', actor: undefined, writes: ['A2_6_Incarnate', 20], cond: has('a2_6_incarnate', GE, 15), why: "Sakiran's riddle 1" },
+      teeth: { topic: 'teeth of the wind', actor: undefined, writes: ['A2_6_Incarnate', 22], cond: has('a2_6_incarnate', GE, 15), why: "Sakiran's riddle 2" },
+      pearl: { topic: 'skin of the pearl', actor: undefined, writes: ['A2_6_Incarnate', 24], cond: has('a2_6_incarnate', GE, 20), why: "Sakiran's riddle 3" },
+      star: { topic: 'the star is the key', actor: 'nibani maesa', writes: ['A2_6_Incarnate', 26], cond: has('a2_6_incarnate', GE, 15), why: 'A2_6 26' },
+      dream: { topic: 'the dream is the door', actor: 'nibani maesa', writes: ['A2_6_Incarnate', 28], cond: has('a2_6_incarnate', GE, 26), why: 'A2_6 28' },
+      cave: { topic: 'mouth of the cave', actor: 'nibani maesa', writes: ['A2_6_Incarnate', 29], cond: has('a2_6_incarnate', GE, 28), why: 'A2_6 29' },
+    },
+    plans: [['a2_6_incarnate', 1, 'lost'], ['a2_6_incarnate', 5, 'judgement', 'judgementDone'], ['a2_6_incarnate', 10, 'trial', 'trialAccepted'], ['a2_6_incarnate', 15, 'tokens', 'tokensDone'],
+      ['a2_6_incarnate', 20, 'needle'], ['a2_6_incarnate', 22, 'teeth'], ['a2_6_incarnate', 24, 'pearl'], ['a2_6_incarnate', 26, 'star'], ['a2_6_incarnate', 28, 'dream'], ['a2_6_incarnate', 29, 'cave']],
+  },
 };
 
 type Db = { dials: Map<string, { infos: Map<string, Info> }> };
@@ -163,7 +188,9 @@ async function plansFor(re: RegExp): Promise<Plan[]> {
   return buildPlans(defaultContentList(MW!), { quests: re }).plans;
 }
 const scenarioMod = async (file: string) => await import(pathToFileURL(join(DIR, file)).href) as Record<string, unknown>;
-const scenarioInfo = async (file: string) => (await scenarioMod(file)).INFO as Record<string, string>;
+/** name -> the INFO ids the scenario accepts for that click (one, or a list any of which may answer). */
+const scenarioInfo = async (file: string) => Object.fromEntries(Object.entries((await scenarioMod(file)).INFO as Record<string, string | string[]>)
+  .map(([k, v]) => [k, Array.isArray(v) ? v : [v]])) as Record<string, string[]>;
 
 for (const [id, sc] of Object.entries(SCENARIOS)) {
   test(`${id}: one scenario of that id, documented in JOURNEY.md, its INFO table is the one pinned here`, { skip }, async () => {
@@ -175,14 +202,13 @@ for (const [id, sc] of Object.entries(SCENARIOS)) {
     const info = await scenarioInfo(sc.file);
     assert.deepEqual(Object.keys(info).sort(), Object.keys(sc.lines).sort(), 'the scenario clicks exactly the pinned lines');
     // Every id the source names in an expectInfo is one of the table's (no stray literal).
-    for (const m of src.matchAll(/expectInfo: '(\d+)'/g)) assert.ok(Object.values(info).includes(m[1]!), `expectInfo ${m[1]} is not in INFO`);
+    for (const m of src.matchAll(/expectInfo: '(\d+)'/g)) assert.ok(Object.values(info).flat().includes(m[1]!), `expectInfo ${m[1]} is not in INFO`);
   });
 
   test(`${id} on the retail masters: every INFO it clicks is the line its comment names`, { skip: noData }, async () => {
     const d = await db();
     const info = await scenarioInfo(sc.file);
-    for (const [name, want] of Object.entries(sc.lines)) {
-      const iid = info[name]!;
+    for (const [name, want] of Object.entries(sc.lines)) for (const iid of info[name]!) {
       const got = d.dials.get(want.topic)?.infos.get(iid);
       assert.ok(got, `${name}: INFO ${iid} (${want.why}) is not in the topic "${want.topic}"`);
       assert.equal(got.actor, want.actor, `${name}: INFO ${iid} is said by ${got.actor}, not ${want.actor}`);
@@ -200,12 +226,8 @@ for (const [id, sc] of Object.entries(SCENARIOS)) {
       for (const [quest, stage, name, choice] of sc.plans) {
         const step = plans.find((p) => p.id === quest)?.steps.find((s) => s.stage === stage);
         assert.ok(step, `the planner has no step for ${quest} ${stage}`);
-        if (choice) {
-          assert.equal(step.expectInfo, info[name], `${quest} ${stage} opens with ${name} (${info[name]}) in the engine's INFO order, not ${step.expectInfo}`);
-          assert.ok(step.choices?.some((c) => c.expectInfo === info[choice]), `${quest} ${stage}: the planner's choices ${JSON.stringify(step.choices)} do not reach ${choice} (${info[choice]})`);
-        } else {
-          assert.equal(step.expectInfo, info[name], `${quest} ${stage} is answered by ${name} (${info[name]}) in the engine's INFO order, not ${step.expectInfo}`);
-        }
+        assert.ok(info[name]!.includes(step.expectInfo ?? ''), `${quest} ${stage} is answered by ${step.expectInfo} in the engine's INFO order, not by ${name} (${info[name]})`);
+        if (choice) assert.ok(step.choices?.some((c) => info[choice]!.includes(c.expectInfo)), `${quest} ${stage}: the planner's choices ${JSON.stringify(step.choices)} do not reach ${choice} (${info[choice]})`);
       }
     });
   }
