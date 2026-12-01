@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 048: A CONTENT ACTOR AWAY FROM ITS HOME CELL IS WHERE THE WORLD FILED IT. Every
 // engine loads a content actor at its placement. A companion its player took indoors was known only
 // to the house's snapshot, which the peer applied only while the companion's home street was

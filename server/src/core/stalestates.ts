@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // OT3-968: WHILE THE PEER'S AVATAR REPORT IS STALE, THE RECORD STILL SPEAKS FOR EACH STACK.
 // The peer reports a player's avatar item states (wear, charge, soul) only while that player is

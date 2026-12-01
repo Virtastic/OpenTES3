@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-257: what s989 (WebGPU vs WebGL2) got wrong on 6ad759d4, pinned without a browser.
 //  1. Its views were compass turns from wherever ?start= put the character, in whatever sky the
 //     world had: Balmora's start is on the hill east of the town, and in rain at dusk three of its

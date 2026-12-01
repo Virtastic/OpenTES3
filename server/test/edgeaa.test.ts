@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1068: edge anti-aliasing. The web scene is single-sample under post-processing (WebGL2
 // cannot resolve multisampled depth into the texture post needs), so the default game had no
 // anti-aliasing on either renderer. shaders/edgeaa.omwfx (an FXAA-style pass written from the

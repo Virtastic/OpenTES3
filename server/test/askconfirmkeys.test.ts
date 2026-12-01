@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-929: a confirmation (play/index.html askConfirm, #omw-ask) answers to Esc and Enter even
 // over Social. It listened on document; the page's key handler on window (capture) runs first, and
 // with Social open its Escape branch closed Social under the dialog and Enter opened chat. Every

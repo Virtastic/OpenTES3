@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-908: s654 must look for a guard OUTSIDE. On f8a771dc (first try) A died in Arrille's
 // Tradehouse to the shop's answer to the theft (Tolvise Othralen, Arrille's summoned skeleton) at
 // the very moment of door:enter: the client read "-2,-9" once, the respawn "where they fell" put A

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1146 plays the Blades trainers for two players (Caius names them; Rithleen, Tyermaillin
 // and Nine-Toes each welcome each character once with a gift). This pins, without a browser, its
 // shape and, on the retail masters, every INFO it expects; each trainer's first "blades trainers"

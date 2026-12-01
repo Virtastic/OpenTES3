@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-525 over real clients: the PvpPairs table the sim peer gets is kept between pushes and
 // re-asked only where an input moved (pvp-pairs.ts PvpPairsTable.sync). The server's wiring of
 // those inputs (server.ts pvpRule) must still follow a duel, a busy window, the 2 s pass and a

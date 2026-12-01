@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1003: s434's mark is a net id both players' probes show as its own row, and when their cell
 // has none both go beside one (wasm-build/mp-scenarios/_realfight.mjs markInBoth / uniqueForBoth /
 // markTarget / besideInCell sideways; swingUntil's respawn read). 0ed264dd's first try: -2,-7

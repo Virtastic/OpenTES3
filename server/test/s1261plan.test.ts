@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1261 plays Mehrunes Dagon's shrine quest (DA_Mehrunes) for two players. It rests on
 // DaedraMehrunes' box (button 0 writes 20), its every-frame distance check (the dagger within 800
 // units writes 30) and its reward (the Razor for the dagger), and on the dagger's one copy in the

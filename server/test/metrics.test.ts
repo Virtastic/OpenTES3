@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Observability layer: the Prometheus renderer's output shape, that the counters actually
 // move when a real session runs through the server, and that /metrics is invisible unless
 // it is switched on and correctly authenticated.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ONE WORLD, OWN CAMPAIGNS (OT3-31). There is no world owner: every player's deeds advance
 // their OWN journal and globals, and nobody is ever shown a borrowed campaign.
 

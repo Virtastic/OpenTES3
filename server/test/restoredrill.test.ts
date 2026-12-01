@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-657: scripts/restore-drill.sh must pass from a checkout. It booted main.ts, which comes up
 // in setup mode without game data and a headless openmw (/healthz 503 by design), so the plain
 // round trip failed at step 1/6 and `--from` failed on every archive. `--from` also booted the

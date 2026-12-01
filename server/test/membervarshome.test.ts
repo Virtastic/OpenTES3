@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 046: AN ACTOR'S SCRIPT LOCALS GO WITH IT. Its locals are filed under the cell it
 // stood in when they were written (the shared row for the peer's writes, the character's own row
 // for theirs), and every cell state replays a row onto its ref wherever the actor stands

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-864: s710's pair-mode isolation check (wasm-build/mp-scenarios/_isolation.mjs). The 349d6da7
 // pair run failed with 24 "A's step talk N moved B's journal null -> V": each compared B's journal
 // after A's step with the stage B's own steps of THAT plan had reached (null at a plan's first

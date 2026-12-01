@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-294: DOWNED, NOT DEAD. With [rules] downed = true a player whose health reaches zero lies
 // where they fell with a bleed-out timer; another player walks up and HOLDS revive for
 // reviveHoldSec and they stand up with a little health. Nobody comes, or they give up: they

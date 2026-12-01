@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-694: deploy-compose.sh purges the CDN copy of the stable-named page files after the swap.
 // The step lives in deploy/lib/cdn-purge.sh; these tests source it with a fake `docker` on PATH
 // (it lists the engine image's page files) and check what it would do: never a network call.

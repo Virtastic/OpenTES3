@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1082: a creature's copy on a client tracks the peer's body while it moves. s171 failed on
 // a3dfd333 with "the client's kwama forager strays from the peer's while moving: lag-tolerant gap
 // p90 95 u (> 64)", and every failing s171 run had a kwama forager; scribs and mudcrabs tracked

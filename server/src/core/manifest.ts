@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Content policy gate. The world's canonical manifest is pinned from the sim peer
 // (setAuthoritative). "names" compares name+order, "strict" adds per-file sha256 from the
 // server's own files, "off" skips the check. The adopt-first fallback in check() (first

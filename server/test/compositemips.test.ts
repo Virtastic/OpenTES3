@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-917: the distant land darkened in square chunks on WebGL2. A terrain composite map is an
 // RTT texture with a mipmapped min filter. OSG sees no texture storage on WebGL2, so the texture
 // is mutable, and FrameBufferObject::apply builds its mip chain from the EMPTY level 0 when the

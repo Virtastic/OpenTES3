@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-952: AFTER A TRADE NOBODY STAYS BUSY. The page opened the Social panel when a trade opened
 // (the card lives there) and never closed it when the trade ended: the engine stayed in
 // Interface, the client kept renewing UiBusy, and every later ask to that player was refused

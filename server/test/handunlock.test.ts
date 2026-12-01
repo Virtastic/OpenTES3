@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-381 (decision OT3-420): a lock opened by hand (lockpick, key) stays open for that
 // character only. The shared row and every other client are left alone. OT3-576 (OT3-535
 // decision 2): a human's unlock WITHOUT `hand` (its poll's report of a script Unlock, or a

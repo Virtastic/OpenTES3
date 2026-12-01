@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1001: s171's mark is a net id, its probe row a record's nearest body
 // (wasm-build/mp-scenarios/_realfight.mjs markRow / selfDown). 0ed264dd's first try: the mudcrab
 // net 3 in -2,-8 bit the player 22 -> 1 hp from 207 u, the player died and respawned in -2,-9,

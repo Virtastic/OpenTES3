@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-650 (OT3-424): FACTION CHAT CHANNELS, one per in-game guild or faction. Nobody joins a
 // channel: membership is the character's own faction standing as the server holds it
 // (PlayerDoc.factions, written by FactionUpdate, quests.ts), read at every send and every

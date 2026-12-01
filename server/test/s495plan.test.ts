@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s495 plays the Fighters' and the Thieves' last contracts on the one Sjoring Hard-Heart
 // for two players. Its clicks name INFO ids read from Morrowind.esm, its trips run a script line on
 // a door of each hall, and its central finding is that Stacey's pay lines want Sjoring DEAD for the

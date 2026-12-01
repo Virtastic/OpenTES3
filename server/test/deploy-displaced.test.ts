@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-876: deploy/deploy-compose.sh step 5b (--displaced-npcs report|apply) runs
 // tools/displaced-npcs.mjs on the host while the server is stopped: report = a dry run on a COPY of
 // the world databases from step 5's tarball, apply = the reviewed refs reset on the stopped data

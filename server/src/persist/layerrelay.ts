@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-503 slice 4 (peer cluster Stage 4, OFF by default): the CROSS-LAYER CHAT RELAY, a mailbox
 // per layer in the shared dir (<shared>/layerrelay.db). A whisper to someone in another layer,
 // or a party line whose members are spread over layers, is posted to the recipient layer's

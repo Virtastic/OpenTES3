@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1266 plays Mephala's quest (DA_Mephala) for two players: Taros Dral's job, the poison
 // in Balyn's pot through poisonfoodScript's box, and the Ring at Mephala's altar, whose script kills
 // Balyn in the poisoner's world. This pins, without a browser: the scenario's shape and its

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1181 plays the Telvanni line end (HT_Archmagister) for two players with its two
 // endings: A proclaimed Magister, Gothren killed, Archmagister; B offered the same menu after A's
 // kill, choosing to stay a Master. Every answer is an INFO of Aryon's "magister" whose filter is

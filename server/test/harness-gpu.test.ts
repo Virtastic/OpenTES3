@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-639: ci/jenkins/run-harness.sh's GPU decision. HARNESS_GPU defaults to auto: the nvidia
 // runtime when Docker has it, else the box's DRI render node through Mesa (the laptop's Arc A750:
 // --device /dev/dri, the render and video groups, SMOKE_GL=angle-gpu), else software GL. An

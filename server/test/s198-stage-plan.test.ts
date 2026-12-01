@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-659: the quest stages s198-party-kill-credit writes, replayed against the server.
 // Release sweep 5 (phase tables on, as in production) failed the gate scenario with "stage 50: B
 // should be paid 60, got 0". The server was right: helper gold is paid only for a stage the quest

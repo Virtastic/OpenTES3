@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-963: on WebGPU the Distortion render bin (bin 14, DISTORTION=1) drew into the open scene pass,
 // because MWRender::DistortionCallback switches FBO_Primary -> FBO_Distortion with raw GL the
 // recording never sees; the post chain's omw_SamplerDistortion read the neutral texture. The plan

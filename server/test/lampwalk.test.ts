@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1071 / OT3-1048: s1284's plan and its verdicts on the engine counters (wasm-build/lampwalk.mjs)
 // without a browser: which of s1280's routes it walks at which hour, and when a frame sequence's
 // window.__omwLightStats / __omwShadowStats readings fail the run (a stale bake, a light cut that

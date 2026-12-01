@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-671 (s405 on 177300fd and 1d545cd5): "no click on ChargenRace's OK button closed it" while
 // uiMode read ChargenRace. Once Jiub's name is in, the boat guard's CharGenWalkNPC puts up the
 // interactive MessageBox "...move...", "Ok", which is modal: over the hooked race window it takes

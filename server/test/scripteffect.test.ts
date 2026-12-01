@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-286: what a quest script did to a ref (AddItem on an NPC, SetDelete, Lock, a script kill,
 // a PositionCell, an AI package) reaches the server as one ScriptEffect, from a client and from
 // the sim peer alike. It is shape-checked, reach-gated, counted and logged -- and not applied.

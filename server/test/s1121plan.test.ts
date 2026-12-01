@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1121 plays the Fighters Guild's road to Master through Stacey (FG_BigBosses, then
 // Persius's unasked FG_KillHardHeart pay) for two players, with B a Thief who still needs Stacey
 // and a Fighter who must not be made Master for A's kill. This pins, without a browser: the

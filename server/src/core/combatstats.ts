@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1086: WHAT EACH PLAYER'S BLOWS DID, ONCE A MINUTE, IN THE PRODUCTION LOG.
 //
 // The sim peer says how every avatar blow ended (npc.cpp, combat.cpp), each line now ending in

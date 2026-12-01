@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-762: the loading screen leaving the Imperial Prison Ship for Seyda Neen (every new player's
 // first exterior, streamed from /mwdata) waited on reads nothing had named in time. The engine now
 // names the whole area of a nearby door's exterior landing while the player is still inside (mode

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-723: THE CLIENT'S ENGINE HOLDS THE CHARACTER'S VIEW OF EVERY REF A SCRIPT CAN ENABLE.
 //
 // World::enable records a script note (and so the client's ObjectEnabled) only when the ref WAS

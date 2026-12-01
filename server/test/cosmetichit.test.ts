@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 (finding 012): another player's spell bolt lands on a third player's screen as it does
 // on the caster's: a mirrored bolt (OT3-517) used to vanish on contact with nothing played. The
 // plan (mwmp/cosmetichit.hpp) is the visual half of vanilla's inflict for one Target effect: the

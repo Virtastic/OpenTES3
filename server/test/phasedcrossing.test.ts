@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 049: A COPY AWAY FROM HOME THAT NO CELL STATE FILES IS HOME AGAIN -- except a
 // phase's own move. A client now sends home a content actor it has away from home when the state of
 // its home cell or of the cell it stands in names no away/visitor row for it (actors.lua

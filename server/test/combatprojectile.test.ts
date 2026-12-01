@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-517: ANOTHER PLAYER'S SHOT IN FLIGHT (CombatProjectile). It decides nothing -- the viewer's
 // engine flies a cosmetic copy that can never hit -- so what the server owns is who hears it (the
 // interest index's 3x3 around the shooter, humans only, never the shooter), how often (a bucket

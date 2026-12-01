@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1244 sends the player who holds a propylon index through the propylon, and only that
 // player. This pins, without a browser: the scenario's shape (its id alone, the managed peer, B
 // refused before A goes, a relog and a restart that do not wait for puppets in an empty chamber, a

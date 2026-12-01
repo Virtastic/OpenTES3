@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-865: the quest matrix runner's pure parts (wasm-build/mp-scenarios/_qmrun.mjs). The 349d6da7
 // solo run blocked 89 of 128 plans, most of them on what EARLIER plans did to its one character,
 // or on a talk that ran in a `dead` seam's victim cell; and its QUEST_OUT was a host path the

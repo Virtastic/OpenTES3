@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-59: no world-wide fan-out for appearance, equipment and map. Only the clock and weather
 // stay shared. A look goes to the people who can see the player, and to whoever comes into view.
 import test from 'node:test';

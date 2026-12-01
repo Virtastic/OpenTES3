@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // OT3-954: child process for test/persiststall.test.ts. Run under LD_PRELOAD=slowsync.so (every
 // fsync/fdatasync sleeps OMW_SLOW_SYNC_MS and is logged to OMW_SYNC_LOG with its thread), it

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278: an actor a character's client-run script places (PlaceAtPC on GetPCSleep: the Dark
 // Brotherhood assassin) is PRIVATE to that character's world. Two sleepers in one inn get one
 // each; a bystander is shown neither; the owner leaving removes theirs.

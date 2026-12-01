@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1241 keeps one player's bounty through a relog and a server restart and has it paid at
 // a guard by the real "Pay Gold." choice. This pins, without a browser: the scenario's shape (its id
 // alone, the managed peer, the relog before and after the fine, the restart, a JOURNEY.md row), the

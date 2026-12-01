@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1074: the WebGL2 draw counter and GPU timer (play/index.html, the GLPERF block). WebGPU
 // published its per-frame draws (globalThis.__omwWgpuPerf) and WebGL2 counted nothing; now the
 // game's context counts draws, program switches and texture binds per engine frame, times the

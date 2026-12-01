@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-295: the dashboard's actions over HTTP on a character whose name has a space, a quote and
 // a non-ASCII letter: structured {cmd, args} commands, the raw line with quoting, the World
 // facts panel, /action by account key, and the Audit page's GET /audit with its outcome filter.

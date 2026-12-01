@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-945: A SHRINE'S BLESSING IS THE SHRINE'S, NOT THE CLIENT'S.
 //
 // The temple shrines, Imperial altars, Tribunal and daedric shrines and Bloodmoon's standing stones

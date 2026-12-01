@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s494 ends the Morag Tong's line for two players by its two branches (A lets Eno Hlaalu
 // retire, B slays him). Its clicks name INFO ids read from Morrowind.esm, and its findings rest on
 // what enoHlaaluScript does; a wrong id or a misread script makes a harness run fail after an hour

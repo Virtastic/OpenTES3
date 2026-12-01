@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1124 plays Aengoth's raid on the Ald-ruhn Mages Guild (TG_LootAldruhnMG) for a Thief
 // and a Mage: the job's StartScript disables nine Mages, its AddItem fills a chest in their hall,
 // and the hand-in enables them again. This pins, without a browser: the scenario's shape (a unique

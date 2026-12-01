@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-319, end to end: a peer-held NPC's death names the peer (the holder), so the kill tally
 // goes to who FOUGHT it (ActorAI combat target, relayed hits) under [sharing] killEffectCheck.
 

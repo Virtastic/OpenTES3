@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-999: s304 was FLAKY on 01d9ab99, "timeout (60000ms) waiting for: the save survived the
 // reboot": F5, one __omwSync and a fixed 2 s, then a navigation, and the rebooted demo had no
 // save. FS.syncfs is asynchronous and a navigation aborts the IndexedDB transaction it has open

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // s243 (wasm-build/mp-scenarios/s243-open-beta-hosted-files.mjs, OT3-1011) runs only through
 // ci/jenkins/run-fresh-install.sh, standalone, on a fresh bake: a mistake of its own costs a whole
 // fresh-install run. This pins, in a second, what it reads:

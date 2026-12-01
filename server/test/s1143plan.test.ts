@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1143 plays the Imperial Cult's first almoner mission (IC_8_Nord_alms) for two players:
 // the Skyrim Mission's four donors must give each character its own alms. This pins, without a
 // browser, its shape and, on the retail masters, every INFO it expects; each donor's lines in the

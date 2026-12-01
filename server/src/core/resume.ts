@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M8 session resume. A browser tab that reloads, a flaky wifi hop or a WebSocket idle
 // timeout should not cost a player a full argon2id login and a chargen-check round trip.
 // When an IN_WORLD session tears down, its sessionToken is parked here with the state

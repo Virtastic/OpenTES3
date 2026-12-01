@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-972: a container op names the stack it moved, and a chest's contents carry each entry's
 // stateful stacks. Before, with a filled and an empty gem of one record in the pack, a put took
 // the record's tail stack (put the empty gem away and the record moved the filled one), a take

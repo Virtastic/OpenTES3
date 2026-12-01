@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-88: [rules].difficulty is pushed to every client AND the sim peer in SessionWelcome; the
 // engine (MWMP::effectiveDifficulty) applies it in place of the local slider.
 

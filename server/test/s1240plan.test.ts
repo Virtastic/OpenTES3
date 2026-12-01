@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1240 trains two players with one trainer through the real Training window. This pins,
 // without a browser: the scenario's shape (its id alone, the managed peer, a frozen clock so a jump
 // on B is A's session, a relog and a restart, a JOURNEY.md row), the skill-name mapping the bot

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Death-penalty seed: [rules] deathPenalty = "none" is the only M2 mode, so this is a
 // deliberate no-op hook — the extension point (gold loss, skill drain, item drop) for
 // operators and later milestones.

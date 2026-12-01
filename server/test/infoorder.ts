@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: WHICH INFO ANSWERS, the engine's way, for the plan tests of scenarios that judge an
 // answer (the s112x guild scenarios). The engine walks a topic's INFOs in order and the first whose
 // every filter holds answers; a later line never answers past it. This walks the retail masters'

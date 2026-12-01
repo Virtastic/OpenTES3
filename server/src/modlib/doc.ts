@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Doc-level helpers: the masters check and the order fix expressed over a ModDoc (which orders
 // MODS) rather than a flat plugin list, and the merge of the operator's mod list with a
 // player's. checkMasters/fixOrder (masters.ts) stay the flat primitives underneath.

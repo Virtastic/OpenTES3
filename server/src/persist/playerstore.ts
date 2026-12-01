@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Per-player persistence (M2): in-memory canonical doc + dirty flag, write-behind to
 // <dataDir>/players/<nameLower>.json via atomic tmp+fsync+rename. Flush points per
 // PROTOCOL.md: cell change, level-up, equipment (10 s debounce), logout, SIGTERM/SIGUSR1,

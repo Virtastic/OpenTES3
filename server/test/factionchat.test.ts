@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-650 (OT3-424): faction chat channels. Membership is the character's own faction
 // standing (PlayerDoc.factions), read at every send and every delivery: a member hears the
 // channel, a non-member does not, and a character EXPELLED from the faction loses the channel

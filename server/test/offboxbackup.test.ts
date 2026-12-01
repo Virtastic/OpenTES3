@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-304: deploy/ops/offbox-backup-host.sh (root's hourly cron on the game host) snapshots in the
 // container and ships from the host, because the peer image has no rclone. A stub `docker` on
 // PATH stands in for both the container and the rclone image.

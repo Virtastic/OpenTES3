@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-774: the harness checks its play server before every scenario and client boot, fails a
 // boot at once on Chrome's error page, and play/server.py takes its port from PORT.
 import test from 'node:test';

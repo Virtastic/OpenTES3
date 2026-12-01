@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-611 (s426, sweeps 3 and 4 on 34ad269c): "the chest n:1 never answered an open" after a deploy.
 // The server half, replayed message by message. A places a chest, opens it empty, and puts an
 // item in. The put goes into A's own copy (OT3-82); the shared row stays empty at stateSeq 1. The

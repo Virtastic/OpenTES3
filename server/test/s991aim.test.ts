@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-994: s991's touch Use goes through the engine's Activate, which takes what the CROSSHAIR is
 // on (World::getFocusObject: a rendering ray from the camera through the screen centre). On
 // 01d9ab99 three Use taps 62 u from Fargoth, facing him at pitch 0, never sent a DialogueLock:

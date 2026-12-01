@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1262 plays Azura's shrine quest (DA_Azura) for two players. It rests on DaedraAzura
 // (the charge's Enables, the Star for the Signet Ring), staadaScript's OnDeath and Staada's ring.
 // This pins, without a browser: the scenario's shape and its JOURNEY.md row, and on the retail

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1242 casts two players' Marks in two cells, restarts the server, relogs A onto a fresh
 // engine and has each Recall to its OWN mark. This pins, without a browser: the scenario's shape
 // (its id alone, the managed peer, a party, the restart BEFORE A's relog so A's mark can only come

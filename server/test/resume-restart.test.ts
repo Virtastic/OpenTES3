@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // s175 (#149): a rolling restart threw every connected player out -- "resume token expired or
 // unknown", then a spent login ticket. The tickets a graceful shutdown parks now reach the
 // next process: once, unexpired, and never from a file a later boot could find again.

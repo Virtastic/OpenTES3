@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Actor authority (PROTOCOL.md §M4). One holder per cell simulates its NPCs/creatures;
 // everyone else renders puppets off the wire. State per cell: {holderId, epoch,
 // lastSnapshot, order}, where `order` is the arrival sequence of current occupants. Every

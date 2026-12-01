@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1184 sends a Hlaalu (HH_DestroyIndarysManor) and a Telvanni (HT_AttackIndarys) after
 // the same rival stronghold lord, Banden Indarys. Its leak check rests on the ORDER of the
 // "banden indarys" lines (Aryon's "already dead?" line answers before his take line), on Banden

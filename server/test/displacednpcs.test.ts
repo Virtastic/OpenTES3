@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-876: tools/displaced-npcs.mjs finds the interior actors whose saved snapshot
 // (world.db cells.doc.actorOverrides) holds a position OT3-874 pushed out of their room, and with
 // --apply puts the content refs back at their ESM placement. Synthetic ESMs + a synthetic world.db.

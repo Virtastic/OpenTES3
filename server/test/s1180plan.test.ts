@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1180 plays the Redoran line end (the Archmaster duel with Bolvyn Venim) and Hlaalu's
 // Councilman step (Dram Bero's champion Garding) for two players in the one Vivec Arena Pit. It
 // rests on Morrowind.esm's arena machinery (vivecArenaScript on the pit's hidden ring, bolvynScript

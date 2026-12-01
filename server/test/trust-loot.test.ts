@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-585: loot provenance claims. A container regrows per character only when the CONTENT says
 // it is organic or respawning (not when its opener says so); one thief's pickpocket flood fills
 // only their own share of the pending rolls.

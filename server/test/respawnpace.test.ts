@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-641: open-world hostiles came back after a fixed 72 game hours whatever the population, so
 // a crowd hunted a starter cave empty for hours. An ordinary content actor's death is now
 // forgotten sooner the more characters use the cell ([respawn], core/respawnpace.ts). The pure

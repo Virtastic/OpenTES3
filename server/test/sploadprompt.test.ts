@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-608: a single-player load that has to ask first (reordered or missing content files) could
 // never be answered in the browser. Two facts of the web build are behind it:
 //   1. its interactive message box does not block (WindowManager::interactiveMessageBox forces

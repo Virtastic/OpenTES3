@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 (finding 026): the post-processing technique lexer (openmw/components/fx/lexer.cpp)
 // skipped comments only inside a shader body (jump()). Between and inside the other blocks a '/'
 // was "unexpected token", so shaders/edgeaa.omwfx, which opens with the licence header, failed at

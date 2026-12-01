@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // THE CLIENT'S SHARED STALE-DROP CURSOR (netmanager.cpp mLastMoveSeqIn) must pass every NPC
 // batch. PlayerStateBatch (own pose), PlayerMoveBatch and ActorMoveBatch share ONE cursor on
 // the client: `if (seq <= last) drop`. A solo player in a peer-held cell receives the first

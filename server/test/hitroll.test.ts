@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1085: the peer's '[mp] avatar hit roll' line carries every input of the roll, and
 // wasm-build/mp-scenarios/_hitroll.mjs reads it back and judges it against vanilla (s1313). Live
 // 2026-12-01: fresh characters missed 125 of 127 connecting blows, and the line said only the chance

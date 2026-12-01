@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-907: s653's scene must HAVE a shared witness. The scenario strikes a peaceful Seyda Neen
 // townsperson and asserts no untagged guard reports it; that proves nothing unless a guard stands
 // within fAlarmRadius (2000) of the crime. With Darvame Hleran as the victim no guard is placed

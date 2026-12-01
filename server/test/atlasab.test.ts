@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1069: the texture atlas is on by default and s1283 (wasm-build/atlas-ab.mjs) measures it
 // against ?atlas=0 on both renderers. Without a browser: the default, the switch, what each boot
 // asks, what a view's reading becomes and the verdict over the pairs.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-253 (WG11): what the first run of s1011-webgpu-gui (webgpu-b7c6786, Arc, HARNESS_RENDERER=both)
 // showed to be the scenario's own failures, on both renderers, pinned without a browser:
 //   - the chargen windows "never came up": the ?start= deep-link's QA auto-chargen (index.html

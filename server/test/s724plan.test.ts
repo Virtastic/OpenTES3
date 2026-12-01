@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1028 (s724 on 88b3e8a1, try 1): A DIED ALONE IN THE EMPTY BLODSKAAL'S HOUSE on the second wolf
 // night. The owner's engine doubles its health maximum at the change (fWereWolfHealth) and claims
 // the new base; the peer's avatar doubled ITSELF as well (MechanicsManager::setWerewolf, the avatar

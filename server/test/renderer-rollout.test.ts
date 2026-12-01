@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-258 (WG16): the WebGPU rollout as the server states it. [renderer] in config (webgpu =
 // off | opt-in | default, webgpuFor = browser families) is published on GET /worlds as
 // `renderer`, and a `webgpu-off` file in the shared dir is the live kill switch. WebGL2 stays

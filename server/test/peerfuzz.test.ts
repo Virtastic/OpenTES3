@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-391: A STRUCTURED FUZZER OVER THE SERVER-TO-PEER PATH. The sim peer parses what the server
 // relays from clients (looks, packs, hits, spawns, facts), and one peer crash stops a region. The
 // peer's own C++ decoder needs a headless build to fuzz; this half runs in CI without one: it

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-251..254 (WG9-WG12): the pure logic of the WebGPU helpers (wasm-build/webgpu/wg_*.hpp) is
 // plain C++17 without webgpu.h, so every wasm-build/webgpu/test/*_test.cpp is compiled with the
 // host c++ and run here. The WebGPU glue (wg_*.cpp) is checked only by an OMW_WEBGPU=1 bake.

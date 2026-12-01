@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1034 (maintainer, 2026-12-01): "chat is getting spammed with reconnects or it says it each
 // time, don't do that, remove that". A drop used to be announced at once by a chat line, the
 // engine HUD's centred notice and the page's loading screen, and its rejoin by "Reconnected." in

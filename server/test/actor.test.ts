@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M4 over real clients: actor codec, grant/info on entry, epoch-guarded & holder-only
 // relay, cell-scoped fan-out, ActorDeath dedup + kill tally, snapshot -> dormant fold ->
 // re-grant.

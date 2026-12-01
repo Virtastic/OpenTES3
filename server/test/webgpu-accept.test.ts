@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The WebGPU acceptance scenarios s1010-s1013 without a browser (wasm-build/webgpu-accept.mjs):
 // the plans, the verdicts, the log patterns pinned to the lines the C++ really prints, and that
 // each scenario wires them. Skips when wasm-build/ is absent (the server image).

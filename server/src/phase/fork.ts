@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-269 (P7): A PLAYER'S FIGHT WITH A PER-CHARACTER ACTOR FORKS INTO THE ATTACKER'S PHASE.
 //
 // THE TRIGGER: THE FIRST BLOW, WITHHELD. The sim peer resolves every melee swing natively (the

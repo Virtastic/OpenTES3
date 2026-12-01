@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1142 plays Bloodmoon's East Empire Company line end (CO_13: A kills Carnius Magius and
 // is named Factor) beside B, Carnius's man. This pins, without a browser, its shape and, on the
 // retail masters, every INFO it expects; that Carnius's OnDeath script writes CO_13 60 from 40;

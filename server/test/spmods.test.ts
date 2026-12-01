@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-293 part 2: single player's own mods (play/spmods.js) with the REAL shared module
 // (src/modlib): the zip reader on archives built here, the data-folder pick on realistic trees,
 // the boot cfg for every plugin kind, groundcover and the operator's optional mods, safe mode,

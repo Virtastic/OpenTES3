@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-638: where the dashboard's second factor lives, and the rules for spending it.
 //
 // ONE FILE, <shared data dir>/admin-totp.json, mode 0600, beside the other secrets

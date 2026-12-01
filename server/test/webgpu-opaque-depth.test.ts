@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-984: on WebGPU Tex_OpaqueDepth (soft particles' and the distortion bin's opaqueDepthTex) was
 // never written: TransparentDepthBinCallback's blit before the transparent bin is raw GL the
 // recording never sees, so the target stayed zero-filled, the far plane under the engine's

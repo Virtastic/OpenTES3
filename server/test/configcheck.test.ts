@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-304: the config profile checker (src/configcheck.ts, tools/check-config.ts). Each rule is
 // driven by a small fixture overlay on a config that is otherwise clean for the playtest, loaded
 // through the real loader exactly as the tool loads it.

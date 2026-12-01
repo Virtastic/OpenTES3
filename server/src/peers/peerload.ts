@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // PEER LOAD, as the server can see it (OT3-70).
 //
 // The peer sets the capacity ceiling: it steps a fixed 1/20 s, and a frame over 50 ms slows sim

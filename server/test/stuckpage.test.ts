@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-647: the page side of /stuck. The server has no slash commands, so the page turns the line
 // into the 'stuck' command instead of sending it to chat; the same command is behind
 // Social > Settings > Stuck?. Executes the page's own matcher.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1185 joins A to Redoran and B to Telvanni by real dialogue and has each refused by the
 // other Houses for its OWN House, then stands both in Indarys Manor, whose lord is there only for a
 // non-Redoran. Its verdicts are twelve INFO ids (which House each refusal names, and the joins'

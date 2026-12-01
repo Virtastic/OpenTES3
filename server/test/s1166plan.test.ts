@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1166 plays the Ahemmusa outcasts (MV_OutcastAshlanders) for two players. Pins, without a
 // browser, the scenario's shape, and on the retail masters: Athanden Girith's four lines and their
 // dead-count filters (the opening line wants both outcasts alive, the pay line both dead), that the

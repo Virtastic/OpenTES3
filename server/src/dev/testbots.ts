@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // DEV/TEST BOTS — fake players that accept friend requests and party invites.
 //
 // For exercising the social flows (and recording them) without a second human. A bot is an

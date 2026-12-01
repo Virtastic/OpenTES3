@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-713 (rename phase 2): the operator variables are OPENTES3_<NAME>; the old OMW_<NAME> keeps
 // working, because the live compose sets OMW_ENGINE_PIN and an unread pin unpins the engine.
 

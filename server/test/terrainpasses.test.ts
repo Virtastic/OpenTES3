@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1073: the web draws a terrain chunk's texture layers four at a time. Upstream draws a chunk
 // once per layer (2.4 layers a quarter-cell chunk, 3.7 a half cell, 5.6 a whole cell on the retail
 // land, counted from the masters' VTEX), and every pass runs the whole terrain fragment shader

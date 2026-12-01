@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-503 slice 4 (layers, OFF by default): what STARTS a layer handoff. A party join across
 // layers moves the joiner to the leader's layer (refused at the leader's hard cap); staff move
 // one player or drain the layer with /layer (rank, outrank, audit); the gateway asks a layer to

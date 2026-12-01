@@ -1,5 +1,5 @@
 <!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app -->
-<!-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3 -->
 # The per-character world, as built
 
 **Status, 2026-11-12.** At the time of writing, everything described here is unit-tested

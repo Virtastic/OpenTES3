@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Generate <sharedDir>/vanilla-manifest.json — the sha256 allow-list the locker checks
 // uploads against, so it only ever accepts real retail Morrowind files and can never
 // become general file hosting (docs/LEGAL.md §2).

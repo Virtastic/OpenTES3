@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1086: each player's blows, counted from the sim peer's lines and said once a minute
 // (core/combatstats.ts, combat.summary). Live 2026-12-01: 125 of 127 connecting blows missed and
 // the production log could not say whose, at what chance, or how many swings met no body.

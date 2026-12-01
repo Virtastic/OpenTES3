@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-294 part 4: the sim peers hear who is downed (PlayerDowned / PlayerRevived /
 // PlayerDownedEnd), a (re)joining or newly chosen peer is handed every current down, a
 // protected player deals no harm through the server, and [rules] downed = false changes nothing.

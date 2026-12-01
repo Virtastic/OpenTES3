@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // STATIC CHECKS ON THE TWO PAGES for the MP UX rows that live in page JS (#88, #89). The
 // pages are not driven headlessly here (pagescope.test.ts proves they resolve); these pin
 // the wiring so the fix cannot be edited away in silence.

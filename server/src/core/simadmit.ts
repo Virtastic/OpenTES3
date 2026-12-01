@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-308: THE SIM PEER'S ADMISSION VALVE. maxPlayers counts heads, but what a peer pays for is
 // the AREA its players cover: every player standing apart from the others is one more 3x3 of
 // cells the peer loads and ticks (AI, physics, navmesh) on one mostly single-threaded engine.

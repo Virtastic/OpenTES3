@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-642: browser tab memory. The page measures the wasm heap (window.__omwMem, the harness's
 // read), warns past its tier budget, offers a rejoin when close to running out, turns a failed
 // growth into a message instead of a dead tab, and the server counts what the clients said.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1072: the free ?nomw demo is its own preload package, out of openmw.data.
 //
 // openmw.data preloaded the whole of fsroot/, demo included (fsroot/gamedata, 144 MB of 205 MB;

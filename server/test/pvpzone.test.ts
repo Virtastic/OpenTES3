@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase 3 PvP zoning: wilderness-only PvP, safe cells, interiors always safe, and the
 // party friendly-fire exemption. Asserted through the plugin gate itself, which is the
 // single place the decision is made.

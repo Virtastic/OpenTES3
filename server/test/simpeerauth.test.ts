@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The sim peer authenticates with [server].password, carried in its OWN field
 // (serverPassword) — distinct from the user password. The client Lua never sent that field,
 // so the gate compared '' against the configured secret and refused every peer with "wrong

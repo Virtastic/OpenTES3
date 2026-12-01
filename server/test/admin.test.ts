@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M8 ops: rank gating for every command at every rank, ban/ipban enforcement including
 // reconnect attempts, the AdminCommand event path, /console gating and auditing, session
 // resume inside and outside the window (and that resume cannot dodge content policy),

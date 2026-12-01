@@ -1,5 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// Stays GPL-3.0-or-later, unlike the AGPL rest of server/: it carries code or tables ported from OpenMW (see NOTICE).
 // OT3-214: rank the vanilla meshes by what they cost the web build, to pick the hand-fix list.
 //
 //   node tools/mesh-cost.mjs --data-dir <Data Files> [--out ../docs/MESH-HANDFIX.md] [--json f] [--top 100]

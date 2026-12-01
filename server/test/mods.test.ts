@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The mod list document, and what it becomes in openmw.cfg.
 //
 // The engine is unforgiving about both halves of this: a content= naming a file that is not

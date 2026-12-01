@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-811: LAND DRAWN BLACK. s989 on b7c67860 (WebGL2 on ANGLE/Mesa, Arc A750, tier high, noon,
 // Clear) drew stretches of land around Balmora pure (0,0,0), with lit rocks, trees and a bridge
 // standing on them and the fog fading over their tops: 2.9% of the east-bank view, 2.4% of the

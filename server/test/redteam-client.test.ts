@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // MODIFIED-CLIENT RED TEAM (MP-BACKLOG 358-370): each block is one row, asserting the refusal
 // AND that the honest shape of the same message still lands. Server-side rules only; the peer
 // half (global.lua stacking, #359) is covered by the Lua runner's source checks.

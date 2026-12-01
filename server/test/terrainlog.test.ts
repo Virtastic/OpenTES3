@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-811: a live client drew no land at all (objects floating over a white void) and the server
 // had nothing to tell a GPU driver, a failed streamed read or a terrain world left off apart.
 // The page now ships the GPU it draws with and the engine's "[terrain]" lines to /clientlog, and

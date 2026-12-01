@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-920: the JS half of wasm-build/webgpu/wg_glquiet.cpp, the wrappers that make the hidden
 // WebGL2 context of the dual engine stop allocating and drawing while WebGPU owns the scene. The
 // decisions are C++ (wg_glquiet.hpp, host-tested by webgpu-logic.test.ts); this runs the EM_JS

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-653: A NEW CHARACTER KEEPS THE CLASS SKILLS IT CHOSE. s132 failed in the release sweep with
 // "the guest character never got a class in the world (longblade stayed at the template 5)", next
 // to OT3-589 now storing a ?nomw bot's template skills. The question that mattered was whether

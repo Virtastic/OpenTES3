@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1163 plays a writ whose target carries a Sanguine item (MT_WritGuril and
 // MT_S_HornyFist) for two players. Pins, without a browser, the scenario's shape, and on the retail
 // masters: the five lines (speaker, filters, results: the 1000 gold, the glove taken, the

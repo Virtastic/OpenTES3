@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Casting plausibility, observe only (core/castcheck.ts): a cast with no magicka spent near it,
 // and a cast rate no animation allows, are counted; nothing is ever refused.
 import test from 'node:test';

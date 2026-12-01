@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: THE BLOODMOON TWO-PLAYER SCENARIOS' DIALOGUE, CHECKED AGAINST THE ESMs. Each of
 // s1220-s1239 exports LINES: every greeting, topic and choice it clicks, the INFO it expects, the
 // character state it clicks it in, and what the line's result should write (`sets`). A harness run

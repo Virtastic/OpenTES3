@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1147 plays the East Empire Company's courier errand (EB_Express: Llaalam Dredil's
 // letter to J'Zhirr and back) for two players. This pins, without a browser, its shape and, on
 // the retail masters, every INFO it expects; Llaalam's and J'Zhirr's first lines for each state

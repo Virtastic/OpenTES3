@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-721: message codes on the wire and the string table (src/l10n). The server sends
 // {code, args, text}: the client renders the code in the player's language and falls back to the
 // English text, which an older client shows as it always did.

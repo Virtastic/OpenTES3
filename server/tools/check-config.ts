@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-304: CHECK A config.toml BEFORE IT IS DEPLOYED.
 //
 //   node dist/tools/check-config.mjs <config.toml | -> [--profile playtest|production]

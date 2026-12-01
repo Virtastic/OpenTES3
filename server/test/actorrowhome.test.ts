@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 044: A FOLLOWER'S INVENTORY ROW GOES WITH IT. A live actor's inventory (the
 // companion share, a merchant's stock) is a container row filed in the doc of the cell the window
 // was opened in. Only a runtime actor's row moved with it (OT3-1163 rehomeNet), so a content

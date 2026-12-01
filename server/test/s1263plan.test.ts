@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1263 plays Malacath's shrine quest (DA_Malacath) for two players by both paths (A the
 // rumour chain by real dialogue, B straight to Farvyn), with a relog of A between the kill and the
 // Helm. It rests on DaedraMalacath's own State local (the Helm wants State 10), farvynScript's

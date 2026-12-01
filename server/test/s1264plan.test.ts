@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1264 plays Sheogorath's shrine quest (DA_Sheogorath) for two players by its two roads
 // (A by Andre Maul, B straight to Big Head, whose greeting at exactly 10 is another INFO), each with
 // its own Fork of Horripilation. It rests on DaedraSheogorath, da_forkScript (60 wielding the fork,

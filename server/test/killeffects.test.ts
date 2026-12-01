@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-292 with [sharing] scriptClasses OFF: every client runs a dead NPC's local script, so a
 // bystander's own engine reports the stage / global its OnDeath reaches. The killer (and a party
 // member the OT3-90 rule credits) keeps it; a bystander's is observed or, under enforce, refused.

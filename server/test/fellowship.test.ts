@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-650 (OT3-424): fellowships, the persistent friend group: create, invite, accept, leave,
 // kick, pass the lead, disband; a roster with online state; one chat channel with scrollback;
 // all of it stored in the social store, so a fellowship of eight keeps its roster and its

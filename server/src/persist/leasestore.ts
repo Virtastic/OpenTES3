@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-503 (peer cluster Stage 4, OFF by default): leases in the SHARED dir, <shared>/leases.db.
 //
 // Several world processes ("layers", docs/PEER-CLUSTER-STAGE4.md) share the one store. Two

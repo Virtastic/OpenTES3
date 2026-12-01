@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1048: two shadow cascades with a blend band. The web ran ONE cascade since 2026-07 (three
 // PSSM cascades "swam" at their splits), so shadows ended 14.6 m from the player on high (7.3 m on
 // low) and a street's shadows were drawn in a short walk ahead: part of the "dark to light"

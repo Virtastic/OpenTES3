@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278: the page's telemetry line carries the client's puppet drift (drift.lua); the
 // /clientlog route files it into bucketed histograms on /metrics.
 import test from 'node:test';

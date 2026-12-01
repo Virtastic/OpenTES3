@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-917: the web build's graphics defaults, run as the page runs them. index.html builds the
 // engine's defaults layer (settings.cfg) per quality tier; this lifts that block out of the page,
 // runs it in a vm for each tier, and checks the values that decide how the world looks.

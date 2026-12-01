@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The peer must stand in the cluster it was spawned to simulate.
 //
 // It did not. `--new-game` sets mNewGame, engine.cpp calls newGame(!mNewGame), and

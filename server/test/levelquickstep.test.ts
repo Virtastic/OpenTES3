@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 (finding 039): TWO LEVEL-UPS IN A ROW. Morrowind takes iLevelUpTotal (10) off the count
 // of skill increases per level-up and opens the dialog again on the next sleep, so a player with 20
 // or more banked (a training spree, a long session without rest) levels twice in a few seconds. The

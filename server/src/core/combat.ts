@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M5 combat relay (PROTOCOL.md §M5). The attacker's client detects the hit; the VICTIM's
 // client applies it — for NPCs/creatures the victim's client is that cell's M4 authority
 // holder. The server validates shape/plausibility and routes; it NEVER computes damage

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // What a file in a mod IS, decided from its name alone. One table, used by the server and by
 // the browser's own mod manager, so the two can never disagree on what counts as a plugin.
 

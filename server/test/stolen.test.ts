@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-505: stolen status survives a relog (doc.stolen, reported by the client) and a trade
 // (the giver's marks for the given records become the receiver's; TradeApply.stolen).
 import { test } from 'node:test';

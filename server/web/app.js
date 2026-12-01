@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // The admin dashboard, as one vanilla ES module. No framework and no build step: this file
 // is served exactly as it is written, which means what you read here is what runs, and a

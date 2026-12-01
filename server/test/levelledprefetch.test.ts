@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1089: the cell prefetch names what a levelled creature ref can become. Stepping off the
 // Imperial Prison Ship (live 2026-12-01 03:38:17) read Morrowind.bsa@70MB (r/xrust rat,
 // r/xslaughterfish) and @92MB (r/babelfish) as blocking misses the prefetch had never named

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // A WORLD MUST NOT REMEMBER A CHARACTER IT IS NOT HOLDING.
 //
 // get() answers from the cache and never re-reads disk; flushKey writes the WHOLE doc with

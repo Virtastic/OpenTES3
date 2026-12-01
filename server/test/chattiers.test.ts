@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase 2.5 chat tiers: global, world chat (everyone in this world), plain
 // say world-wide by default and proximity-scoped where a deployment asks for it.
 

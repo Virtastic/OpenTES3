@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-667: A PARTY TAKES THE SILT STRIDER, AS A REAL CLIENT SENDS IT. Release sweep 5 failed the
 // gate scenario s407 with "the member was never offered to follow the leader's trip", next to a
 // refused fare (world.merchant_gold_refused not_talking). The question that mattered: can real

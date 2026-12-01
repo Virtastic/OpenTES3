@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // In-process metric registry + Prometheus text renderer. No dep, by design (the server
 // ships only ws/argon2/smol-toml). Process-global like log.ts: subsystems import the
 // counters directly instead of threading a registry through every constructor.

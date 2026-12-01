@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-294: the downed overlay in play/index.html. Its markup, CSS and JS each sit in ONE
 // delimited block (other work edits the boot parts of the page in parallel); the timer math is
 // extracted and executed; scope resolution for the whole page is pagescope.test.ts's job.

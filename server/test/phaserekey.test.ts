@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278: the phase tables key refs by the SCANNER's file index; the wire keys them by the
 // world's content list, which starts with builtin.omwscripts. ContentTable.adoptContentList
 // re-keys the tables into that list (s206/s209: Fargoth c:128964:0 in the table, c:128964:1 on

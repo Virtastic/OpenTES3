@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M7 server-owned clock (PROTOCOL.md §M7). The server is the ONLY writer of game time:
 // clients slew towards WorldTime rather than snapping, and never send the time globals
 // (M6 drops GameHour/Day/Month/Year/DaysPassed from GlobalVarUpdate for exactly this

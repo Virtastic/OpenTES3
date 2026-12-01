@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-513: THE REDECLARE DUPE. The inventory is client-declared (playerstate.ts handleInventory).
 // A trade give, a drop and a put take the item off the server's copy of the pack when the server
 // executes them; a modified client then waits out the trade's hold and declares its old pack, item

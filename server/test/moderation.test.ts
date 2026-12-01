@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // A4 moderation: the durable chat log (shape, daily rotation, retention pruning), /report
 // including the context lines an admin actually needs, the rank gate on /reports and
 // /chatlog at both entry points, and what erasure does to all of it.

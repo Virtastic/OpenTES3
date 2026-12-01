@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-713 (rename phase 2): browser storage keys are opentes3* now, and the old omw* keys keep
 // working (play/storagealias.js, the same file as server/web/storagealias.js). Nobody is signed
 // out, no single-player bookkeeping is orphaned, and the readers that still use the old names

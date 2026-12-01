@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-# SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+# SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 #
 # OT3-308 / OT3-306 / OT3-209 / OT3-139: "can this box hold the playtest", and the isolation soak,
 # each as ONE command that is safe on a shared laptop. Every step gets a FRESH server+peer

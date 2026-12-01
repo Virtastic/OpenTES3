@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // OT3-1063 (finding 032): EVERY CLOSED SOCKET SAYS HOW IT CLOSED. The server logged
 // conn.disconnect only for the closes it made itself, so on release 3c seven of ten

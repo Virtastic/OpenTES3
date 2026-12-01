@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1074: the telemetry line's draws= and gpuMs= (play/index.html GLPERF) filed into histograms
 // by renderer and tier, so a graphics change is read off players' machines, not one laptop.
 

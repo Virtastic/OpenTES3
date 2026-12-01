@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-275: HOW MANY PHASE KEYS DOES A POPULATION MAKE? A test helper, not a test.
 //
 // Model (stated, and pessimistic on purpose):

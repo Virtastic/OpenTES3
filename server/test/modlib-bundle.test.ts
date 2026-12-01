@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The shared mod module must run in a browser: no Node built-ins in its import graph, and it
 // must evaluate in a bare V8 context with no process/Buffer/require. Built here with the same
 // options esbuild.mjs uses for dist/modlib.mjs, so the test does not depend on `npm run build`.

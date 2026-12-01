@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-296: s874 failed on 644b6c49 on three expectations of its own, not the HUD (the PNGs and the
 // mirrors show each piece drew what it should):
 //   healthy: A's frame drew "s874b-..." as its second line; the scenario matched /^s874b/im

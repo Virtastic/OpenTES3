@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // "Snapped back to the door after a slow cell load": the peer's avatar spawns at the doorway
 // seconds after the client has walked on. The server must move the AVATAR to the player
 // (bounded by walking reach), not reconcile the player back to the door.

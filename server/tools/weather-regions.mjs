@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-582: the WEATHER REGION table. Every REGN record (its id and its weather chances) and the
 // region of every exterior cell. The server reads it (src/core/regiontable.ts) so a region a client
 // declares is one the content has, and is the region of the cell the server has the player in;

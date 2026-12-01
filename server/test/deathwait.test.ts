@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1076: the wait between a death and its respawn (core/deathwait.ts) on an injected clock,
 // and its seams: the respawn plugin (downed off and on), the downed machine's ends, the config.
 // Before OT3-1076 the respawn plugin sent PlayerResurrect in the death report's own call (alone),

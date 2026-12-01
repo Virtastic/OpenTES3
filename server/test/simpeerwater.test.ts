@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-912: THE SIM PEER'S ONE PHYSICS WATER PLANE. PhysicsSystem keeps a single water collision
 // object (an infinite plane: water walking, projectiles hitting water, the door rays in
 // Scene::addObject, World::getDistToNearestRayHit with water). Vanilla's Scene::loadCell set it

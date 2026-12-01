@@ -1162,3 +1162,37 @@ sales are observed then noted past the threshold, never refused; hours = 0 turns
 `trade-put.test.ts` (a probation account trades), `configcheck.test.ts`. s1336 (renamed
 `s1336-new-account-guide-and-sale.mjs`) now asserts the sale lands and is watched. The totals are
 kept in memory: a restart starts them again, which can only make a note later.
+
+## OT3-1067, OT3-1092 Our server code is AGPL-3.0-or-later; the game-data notice says what the service does (2026-12-01, delegated)
+
+**Decided.** The licence change held on `ot3-fan-license` (e2fbc8b5) is merged: our own server
+code in `server/` is AGPL-3.0-or-later (`server/LICENSE`, `server/package.json`, every SPDX header
+in `server/`), except the five files that port OpenMW code or tables, which stay
+GPL-3.0-or-later and say so in their headers; the engine, the client Lua and the rest of the
+repository stay GPL-3.0-or-later. `NOTICE` carries the licensing map, the GPLv3/AGPLv3 section 7
+terms on Virtastic's material (7b keep the notices and the "OpenTES3 by Virtastic" credit; 7c mark
+modified versions, use another name, never present the work as one's own; 7e no trademark rights),
+a trademark policy and the AGPL network-use statement; the README has "License and use".
+
+OT3-1092 (the game-data wording): Bethesda's game data is not covered by our licences and belongs
+to Bethesda. The notice now states what the official service does: during the current
+invite-only closed test, play.opentes3.com streams a hosted copy to invited testers
+(`[content] serveToInvited`); the open service streams it only to players who prove they own the
+game by uploading their own `.esm` files. Nobody else may host, stream or redistribute Bethesda's
+data through this software without Bethesda's permission.
+
+**Why.** The maintainer's intent: no one may sell this, host the files or claim it as their own
+work. The licences let us enforce what can be enforced: the game data (never ours to license, so
+never licensed to anyone), the names (trademarks, 7e), attribution and origin (7b, 7c), and the
+source of any modified server offered over a network (AGPL). Selling copies of GPL software, or
+charging for a self-hosted modified version under these terms, cannot be forbidden (GPLv3 section
+7 calls such a term a "further restriction" anyone may remove), and the README says so plainly
+rather than promise a ban it cannot hold. The earlier wording ("hosting the data needs Bethesda's
+permission") read as if our own closed test broke it; the notice now describes the service as it
+runs. Not legal advice: a lawyer's review of the trademark policy and the hosted-test position is
+still recommended.
+
+**What changed.** e2fbc8b5 cherry-picked (conflicts in two test headers resolved to AGPL), the 48
+server files added since that branch was cut moved to AGPL as well (none ports OpenMW code),
+`NOTICE` section 4 and the README's "Game data and trademarks", "License and use" and hosted-copy
+bullet reworded. Licence text and comments only: no behaviour change.

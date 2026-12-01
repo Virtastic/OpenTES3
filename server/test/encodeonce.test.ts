@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-452: a relayed event is encoded once for every recipient (proto/fanout.ts), and the bytes
 // each recipient gets are exactly the per-recipient packEvent ones, with its own seq.
 import test from 'node:test';

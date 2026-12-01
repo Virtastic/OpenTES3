@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1182 plays the Hlaalu line end for two players with its two endings: A plays
 // HH_WinSaryoni, kills Orvas Dren and is raised by Vedam Dren's Orvas-is-dead line (HH_WinCamonna
 // 110); B makes Orvas's deal (HH_WinCamonna 50, then 100). The leak check rests on the ORDER of

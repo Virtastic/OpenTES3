@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1064: s1290 walks the whole vanilla tutorial for four new players at once with no seams: every
 // walk follows the cell's own pathgrid, every door and object is used where it stands, and every
 // check leans on one of the tutorial's scripts. A wrong coordinate, an edge the pathgrid does not

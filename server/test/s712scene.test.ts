@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-915: s712 must not stand a character on the Manor District spot where the sim peer's avatar
 // falls through the floor. On 871d1e5d, A was sent back out to (1686,-481), HIDEOUT + 150. Its
 // avatar dropped to z -965/-988 under the water there and drowned over 3.5 min while A stood dry

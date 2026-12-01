@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-682 (s183): A NAME WINDOW CLOSED WITH NOTHING TYPED KEEPS THE NAME. s183 relogs its new
 // character with ?start= (every harness relog does), and the page sets OPENMW_QA_AUTOCHARGEN for
 // that boot, whose CharacterCreation::onFrame closes any creation window it meets by calling its

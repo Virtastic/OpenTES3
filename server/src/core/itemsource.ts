@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278 (re-ticket pending): WHERE DID THAT ITEM COME FROM? An OBSERVE-ONLY attributor.
 //
 // A character's inventory is DECLARED by its client (PlayerInventory, playerstate.ts). The server

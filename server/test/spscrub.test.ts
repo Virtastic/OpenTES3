@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-322 (M4): a single-player boot of play/index.html leaves no online credential where a Lua
 // mod can read it (mp.getResumeToken reads sessionStorage 'omwmp:resume'; the page's own name for it
 // is 'opentes3:resume' since OT3-713, play/storagealias.js keeps the two one key).

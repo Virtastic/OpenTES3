@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-257 (WG15): the logic of the WebGPU-vs-WebGL2 measurement (s989) that needs no browser --
 // the PNG decoder and the perceptual diff (wasm-build/image-diff.mjs), GPU memory from /proc
 // (wasm-build/gpu-memory.mjs), the frame/boot summaries and the verdict (wasm-build/renderer-ab.mjs),

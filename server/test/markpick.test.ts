@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-750: how s218/s219 (wasm-build/mp-scenarios/_hitfeel.mjs) pick the creature they fight. Their
 // first tries in the ee5bc661 sweep waited 30 s for a record standing once in -2,-7 while the
 // levelled lists had rolled three scribs; a duplicated record is a valid mark once its body is pinned.

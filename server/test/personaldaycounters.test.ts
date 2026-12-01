@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-777: the world-only DAY COUNTERS (WaitOneDay, NarisaAdus, BolsIndalen, BrynjolfrScript) bump
 // a local once per game day for their "come back tomorrow" dialogue. A character's rest moves only
 // that character's calendar, so on the peer's shared clock a personal rest never advanced them.

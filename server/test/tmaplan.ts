@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: shared pieces of the plan tests of s1160-s1179 (the Temple, the Morag Tong and the
 // Ashlanders for two players). A scenario's clicks name INFO ids, records and landings read from
 // Morrowind.esm; a wrong one makes a harness run fail after an hour of baking. These read the

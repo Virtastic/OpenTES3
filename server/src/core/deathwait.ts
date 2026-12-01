@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1076: THE WAIT BEFORE A RESPAWN. A death that ends in a respawn lies on the ground for
 // [rules] respawnDelaySeconds (default 60) before the respawn plugin sends the player back. The
 // maintainer, playing live: "you respawn instantly and there is no notice". The respawn used to be

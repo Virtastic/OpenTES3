@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1167 plays a Temple promotion, an expulsion and a readmission for two players at one
 // steward. Pins, without a browser, the scenario's shape, and on the retail masters: the three lines
 // (Temple speakers of rank 8; the RankRequirement 3 filter of the raise, the PCExpelled filter of

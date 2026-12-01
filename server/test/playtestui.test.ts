@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-976: one of the UI faults the agent playtest's screenshots showed (s995 on 17eabffd), on
 // the page's side: a notice ("Party invitation sent.") in the feed was a bare semi-transparent
 // line the game's nameplates read through, kept on screen for good. Executes the page's

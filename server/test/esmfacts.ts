@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The retail facts the OT3-1030 system scenarios (s1240-s1259) stand on, read straight from a
 // master with tools/esm-reader.mjs: an NPC's services, skills and travel rows, where it is placed,
 // a dialogue line's result. A plan test asks these so a wrong id fails in a second, not after a

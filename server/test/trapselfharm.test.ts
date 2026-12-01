@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 (docs/sp-with-friends/006): A TRAP HURTS THE BODY THAT FIGHTS. A trapped door or chest
 // casts its spell (trap_fire00, trap_poison00, five fingers of pain...) at whoever opens it. That
 // lands on the client's own body as a temporary active spell and goes to the server in

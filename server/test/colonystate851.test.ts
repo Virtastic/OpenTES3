@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-851: Bloodmoon's ColonyState (the Raven Rock colony's stage, raised by the East Empire
 // Company contracts) must be a STORY global: the character's own, never relayed to another player
 // and never the sim peer's seed (core/quests.ts). ContentTable.setScriptClasses keeps a global out

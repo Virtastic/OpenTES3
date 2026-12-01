@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-796: ANOTHER PLAYER'S BODY IS NO WITNESS OF A TRANSFORMATION. The werewolf-witness loop in
 // MechanicsManager::setWerewolf counted every NPC in range with line of sight -- player B's puppet
 // included -- so A became a globally known werewolf (PCKnownWerewolf 1), the server relayed it to A's

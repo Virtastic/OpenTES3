@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-518: the real-fight harness's snapBeside under the WoW model ([limits] clientAuthority).
 // The server sends the owner no self samples there, so selfDivergence is never written; the snap
 // must not wait on it (15-30 s a snap, s120's A spent its whole budget) and must not report an

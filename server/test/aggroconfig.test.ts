@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1077: [aggro] reaches the sim peer. The config parses with the defaults the engine uses,
 // refuses what the engine would clamp, and every key rides OPENMW_MP_AGGRO, always set; the engine's
 // own parser (mwmp/aggro.cpp, host c++) applies every key of that string and nothing is lost.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1162 plays a Morag Tong writ (MT_WritSaren) carried out by a party and the next writ's
 // gate (MT_WritSadus) per character. Pins, without a browser, the scenario's shape, and on the
 // retail masters: the four writ lines (said by any Morag Tong member of rank 7: Eno Hlaalu is one),

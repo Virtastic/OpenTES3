@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-293 part 2: SINGLE PLAYER'S MODS MUST NOT MOVE ONE BYTE OF THE ONLINE CFG. The online
 // client's openmw.cfg is built inline in play/index.html (buildLoadOrder + the hosted data
 // path's waitCfg), and the peer refuses a client whose content list differs (BAD_CONTENT).

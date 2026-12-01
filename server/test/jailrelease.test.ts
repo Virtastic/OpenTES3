@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-743: WHERE A RELEASED PRISONER STANDS. A PrisonMarker is a Door record with two positions:
 // its OWN (where the ref stands) and its DESTINATION (DODT, into the prison interior). Seyda
 // Neen's stands outdoors in -2,-9 at (-10204, -71510) and leads to (-67, 341, 192) in the Census

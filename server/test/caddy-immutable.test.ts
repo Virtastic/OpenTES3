@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-695: the engine Caddy's year-long "immutable" header is for content-addressed files only.
 // Caddy's `header` applies to every response the matcher selects, 404s included, so a matcher that
 // names a stable-named file type (*.js) stamped the 404 for a missing script immutable and the CDN

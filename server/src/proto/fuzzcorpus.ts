@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-745: SEED INPUTS FOR THE ENGINE'S INBOUND-DECODE FUZZER (openmw/apps/mwmp_fuzz). The fuzz
 // target decodes one frame the way NetManager::pumpInboundToLua does and deserializes the body
 // it hands to Lua. Its input is

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1077: [aggro], the sim peer's MMO-style threat table (openmw/apps/openmw/mwmp/aggro.hpp,
 // mwmechanics/threat.cpp). The server only carries the tunables to the peer: one
 // OPENMW_MP_AGGRO "key=value;..." string, always set, so the peer never guesses. The keys are the

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1243 sends two players by the Mages Guild guide from Balmora's hall to Caldera's, keeps
 // them there through a relog and a restart and rides one home. This pins, without a browser: the
 // scenario's shape (its id alone, the managed peer, the relog and the restart, a JOURNEY.md row,

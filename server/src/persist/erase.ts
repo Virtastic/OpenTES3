@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M8 erasure (PRIVACY.md): remove everything this server stores about one account —
 // the credential file (name, argon2id hash, timestamps, rank), the character document,
 // any ban entry naming it, and (A4) its chat lines and every report naming it. Note the

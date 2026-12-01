@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Mod manager: which content files load, and in what order.
 //
 // Before this, load order was "whatever readdir returned, sorted alphabetically" — fine

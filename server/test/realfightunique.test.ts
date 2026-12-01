@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-905: s171's way out when the player's own cell holds no unique creature
 // (wasm-build/mp-scenarios/_realfight.mjs uniqueElsewhere / besideInCell). f8a771dc's first try:
 // -2,-7 rolled three scribs (net 29-31) and the probe never showed an n === 1 row in 120 s,

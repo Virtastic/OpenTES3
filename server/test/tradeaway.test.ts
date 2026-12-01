@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-953: A LOCKED TRADE OUTLIVES A DROPPED CONNECTION, AND NO TRADE ENDS IN SILENCE. s463 round 4
 // (rerun at 64a381c7): both sides locked, B dropped an iron dagger that was not on the table, and
 // B's accept was answered no_trade -- with no trade line in the server log. What the log did show:

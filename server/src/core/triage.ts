@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278: TRIAGE DIAGNOSTICS, on for the harness and off on a real server.
 //
 // Some lines exist only so a harness scenario can say where a fault is (the peer's per-swing

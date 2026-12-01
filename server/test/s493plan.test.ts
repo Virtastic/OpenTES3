@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1018: s493 plays the Blades' first errand (A1_2_AntabolisInformant) for two players on the
 // OT3-511 skeleton. Its clicks name INFO ids read from Morrowind.esm; a wrong id or a line that
 // writes another stage makes a harness run fail after an hour of baking. This pins, without a

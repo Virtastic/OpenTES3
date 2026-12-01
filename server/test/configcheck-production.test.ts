@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-327: deploy/config.production.example.toml (the release overlay; deploy-compose.sh checks
 // with --config-profile production by default) loads through the real loader, states only keys
 // the loader reads, is refused only for its placeholders, and once filled passes the production

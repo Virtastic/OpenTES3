@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1071 (the stable per-object light cut) and OT3-1049 (the light-list StateSet cache keyed by
 // light ids only). "Dark to light shading" (the maintainer, OT3-1032): a lamp pool that comes and
 // goes as the player walks, because the quadtree splits a terrain or paging chunk, its bound's

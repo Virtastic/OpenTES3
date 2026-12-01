@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1040: s871 failed its first try in the 88b3e8a1 sweep (2 lanes) at 1.488 ms a frame for 20
 // plates (1.116 per 15, budget 1) with the client at 18.6 fps with plates off; idle-box runs were
 // 0.80-0.93 ms at 23-26 fps. This pins, without a browser, how s871 judges the crowd measurement:

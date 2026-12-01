@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-323: staff /handle -- an offensive account handle replaced live (no disconnect), validated
 // like a player's own change, re-announced through Roster.renameLive, locked so the player cannot
 // change it back, the old handle held for nobody, audited.

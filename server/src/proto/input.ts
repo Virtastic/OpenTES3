@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase 3 input tier: the server (via the sim peer) becomes authoritative over the player's
 // own movement. Three binary types, beside — not replacing — the M1 movement tier, so the
 // client-authored path remains the DEGRADED MODE whenever no peer holds the world.

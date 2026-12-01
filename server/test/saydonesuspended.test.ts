@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-682: THE OPENING MUST NOT WAIT ON AUDIO. Every step of Morrowind's opening waits on SayDone
 // (CharGenNameNPC: Say, then `if ( SayDone == 1 ) EnableNameMenu`; the escort and the dock guard the
 // same). In the browser the engine's output is a Web Audio context that starts suspended until the

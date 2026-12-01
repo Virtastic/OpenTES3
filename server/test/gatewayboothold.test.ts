@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // A DIAL TO A WORLD THAT IS STILL STARTING IS HELD, NOT REFUSED.
 //
 // 2026-10-26: the launcher starts a world and navigates at once; a cached engine dialled before

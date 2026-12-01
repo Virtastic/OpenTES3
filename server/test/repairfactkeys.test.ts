@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-265: tools/repair-fact-keys.ts finds facts written in the scanner's key space and, only
 // with --apply (after a backup), rewrites them; a fact valid as-is is never touched.
 import test from 'node:test';

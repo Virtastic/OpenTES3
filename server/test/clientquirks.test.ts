@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1091: the game data's own warnings, said by every client on every boot (live 2026-12-01:
 // fallingScript line 46, lookoutScript line 41, the Example Suite's first-person bones), ride at
 // debug; every other client line keeps the level its text gives it.

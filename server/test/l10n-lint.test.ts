@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-721: NO PLAYER-FACING ENGLISH ON THE WIRE WITHOUT A CODE. A sentence the server sends a
 // player is a message code plus parameters (src/l10n: msg(), serverLine(), coded()), with the
 // English as the fallback text. The types already hold most of it (serverWhisper, refuse's tell,

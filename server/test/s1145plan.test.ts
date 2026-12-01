@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1145 plays the Imperial Legion's knighthood (IL_KnightShield: the Lord's Mail, then
 // Chrysamere, with Varus Vatinius) for two players on the _contract.mjs skeleton. This pins, without
 // a browser, its shape and, on the retail masters, every INFO it expects; Varus's first "lord's

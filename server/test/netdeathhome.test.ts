@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1163 (s1310 on fb7ea79e): A NAMED RUNTIME ACTOR'S RECORD LIVES IN THE CELL IT IS IN, AND A
 // CORPSE TAKES NO BLOW. A shore mudcrab the peer spawned in -3,-9 walked into -2,-9 and died there.
 // Its death row went to -2,-9's doc while its `placed` row stayed in -3,-9's, so -2,-9's complete

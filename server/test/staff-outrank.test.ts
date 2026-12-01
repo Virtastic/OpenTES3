@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-295: every staff action that names somebody goes through ONE resolver (core/admin.ts
 // resolveTarget) with the outrank rule, online AND offline; every exit writes an explicit audit
 // outcome (ok | refused | error) with why, the target's key and name at the time, the args and

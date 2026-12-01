@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // CHAT SCROLLBACK. The feed lives in the page and a world change RELOADS the page, so every
 // switch wiped the conversation — a player arriving anywhere saw an empty box with no idea
 // what was being discussed. History is shared, like parties and presence, so stepping into

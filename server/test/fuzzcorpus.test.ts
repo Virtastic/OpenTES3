@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-745: the seed corpus and the harness frame capture for the engine's inbound-decode fuzzer
 // (openmw/apps/mwmp_fuzz). The inputs must be in the target's layout ([u8 flags][u32 watermark]
 // [frame]), cover every frame type the decoder branches on, and the event bodies must be LSER the

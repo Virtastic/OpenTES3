@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1094: openmw.data carried the ICU data twice. link-openmw.sh stages fsroot/icudt68l.dat (the
 // gitignored build input) into fsroot/icu/icudt68l.dat and then preloaded the whole of fsroot/,
 // so the manifest held /icudt68l.dat AND /icu/icudt68l.dat, 28,566,176 bytes each. The engine

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-304: IS THIS CONFIG SAFE FOR WHAT IT IS ABOUT TO BE USED FOR?
 //
 // About twenty keys were added in two days, each with a default chosen on its own. This reads a

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-805: a summon the sim peer's engine made for a phase-tagged actor (Almalexia [kA] casting
 // Summon Fabricant in Sotha Sil's dome, s718) inherits the summoner's phases (actors.lua) and the
 // naming request carries them. The server shows it to the viewers of those phases only: the

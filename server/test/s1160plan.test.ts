@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1160 plays the Seven Graces (TT_SevenGraces) for two players: the seven pilgrimage
 // shrines are activator scripts (_pilgrimage.mjs), the hand-in is gated by the steward's local
 // completedGraces (templeStewards). This pins, without a browser, the scenario's shape, and on the

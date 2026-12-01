@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 014: A FOLLOWER JUST THROUGH A DOOR IS NOT "STREAMED IN ANOTHER CELL". The
 // reach checks (refClaim for a talk, an activation or a script local; actorElsewhere for a blow)
 // read the holder's actor stream, sampled one batch in twenty and kept ten minutes, cleared early

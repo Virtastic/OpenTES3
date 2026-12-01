@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1120 plays the Fighters' contract on the three Thieves Guild bosses (FG_KillBosses)
 // for two players: A kills them, B (a Thief and a Fighter) must keep Habasi's work and must never
 // be paid for A's kills. This pins, without a browser: the scenario's shape (a unique id, the

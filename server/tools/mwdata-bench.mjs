@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-44: hosted /mwdata throughput, the way a browser pulls it. N parallel "new players" each fetch
 // /mwdata-manifest.json, then walk the archives in manifest order (BSAs first, then ESMs) with HTTP
 // Range requests of one StreamFS chunk (2 MB, play/streamfs.js) at a time, one chunk in flight per

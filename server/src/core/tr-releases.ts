@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Which Tamriel Rebuilt release an uploaded archive is, decided by the hash of the archive.
 //
 // NOTHING ELSE IDENTIFIES IT. api-mods.ts checks the base game by filename and says, in the

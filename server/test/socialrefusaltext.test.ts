@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-927: every refusal social.ts answers with (SocialResult {op, ok: false, detail}) reads as a
 // sentence. social.lua turns a detail into a cl.social.fail.* code through SOCIAL_FAIL /
 // SOCIAL_FAIL_BY_OP, and anything it does not list fell back to "{op}: {detail}": a tester

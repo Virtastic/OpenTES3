@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1268 plays the first arc of Ahnassi's romance (Romance_Ahnassi) for two suitors of one
 // NPC who take its two branches; B's branch (33) makes ahnassiScript disable her on B's engine.
 // This pins, without a browser: the scenario's shape and its JOURNEY.md row, and on the retail

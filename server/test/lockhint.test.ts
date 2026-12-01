@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-159: the first Esc in play goes to the browser (it releases the pointer lock). The page
 // says so and leaves the next Esc to the engine (the game menu). Executes omwLockHint.
 

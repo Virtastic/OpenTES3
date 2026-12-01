@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-931: s651 asks whether the creature A keeps striking leaves B alone. On 53e84629 two
 // mudcrabs were in the scene: the probe row and hitn: took a shore spawn (net 22) 665 u from the
 // placed crab's home, B stood 100 u from that spawn, and the placed crab bit B all through the

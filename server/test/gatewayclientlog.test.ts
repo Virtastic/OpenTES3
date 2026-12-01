@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // THE PAGE'S ERROR REPORTER REACHES THE GATEWAY. play/index.html ships warnings and errors to
 // POST /clientlog; on the deployed site that lands on the gateway directory, which only a
 // world knew how to answer -- so every client-side failure report was a 404 and the two

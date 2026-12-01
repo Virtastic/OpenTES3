@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-512 (module 05 / module 15 gates): a cheat bot, in the production shape (a sim peer holds
 // the cell and seeds its containers; an honest player stands next to the cheat), tries every
 // transfer path with things it does not have:

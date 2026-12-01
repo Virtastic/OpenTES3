@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-366: a trap disarmed or sprung is persisted on the cell doc, replayed in WorldCellState.traps,
 // and forgotten with a deleted placed ref. OT3-1063 (finding 021): a human's removal is their own
 // (doc.disarmed), as a hand unlock is; [economy] handUnlocksShared keeps it shared and relayed.

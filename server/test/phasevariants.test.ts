@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-268: a phase-only variant of a content actor. The registry, the peer's view (the original
 // retagged "every active phase but K", a `variants` row), routing of requests from K viewers to
 // the variant, the per-phase relay of the peer's reports about it, teardown, a re-read peer

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1161 ends the Temple's line for two players (TT_Assarnibibi, the Ebony Mail, Patriarch).
 // Pins, without a browser, the scenario's shape, and on the retail masters: Tholer Saryoni's three
 // lines (speaker, PC rank filter, journal filter, result), the shrine's script (the four corners it

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-647: the player's own /stuck (core/stuck.ts) on an injected clock -- the channel, every
 // refusal, the cooldown, where it sends them, the audit row -- and one pass through a real
 // server: the StuckRequest event, the AdminTeleport, and the position check taking the landing.

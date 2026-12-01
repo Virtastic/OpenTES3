@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M6 quest layer (PROTOCOL.md §M6): shared journal, MWScript globals/locals, factions,
 // crime, and the dialogue lock. Sharing is a POLICY decision and lives in the `sharing`
 // plugin — this module asks the hook bus per family and only mechanises the arbitration:

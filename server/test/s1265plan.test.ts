@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1265 plays Boethiah's shrine quest (DA_Boethiah) for two players: the ruin's charge,
 // Duma gro-Lag's commission and payment, twenty of the character's own days for the global
 // ShrineBoethiah to rebuild the shrine at Khartag Point, Duma's greeting there and Goldbrand from

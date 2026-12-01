@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // H2: a new account's first [limits] probationHours: no global chat, and one line per 5 s.
 // OT3-1102 (DECISIONS-V2, delegated 2026-12-01): it no longer stops drops or sales to merchants;
 // a new account's merchant sales are watched instead (observe only, [economy] newAccountSales*).

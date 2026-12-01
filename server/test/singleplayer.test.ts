@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-293 part 1: every deployment also serves single player. The server's share is small and
 // deliberately so: one switch ([setup] singlePlayer, default on) published on the listing the
 // front page already reads (GET /worlds), and NOTHING relaxed about who may download retail

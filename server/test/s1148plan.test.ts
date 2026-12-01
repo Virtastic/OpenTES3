@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1148 plays the Imperial Legion's duel of courtesy (IL_Courtesy) for two players with
 // both endings (A wins Salyn Sarethi's riddles, B loses them) and Codus Callonus's once-only free
 // book (his own script local). This pins, without a browser, its shape and, on the retail

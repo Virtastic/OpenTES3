@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-966 (WG6 acceptance walk): the pure half of s992-webgpu-walk (wasm-build/webgpu-walk.mjs)
 // without a browser: the views and how each is aimed, what counts as a WebGPU fault in a client's
 // console (pinned to the lines the C++ really prints), the dropped-frame verdict, the pairing of

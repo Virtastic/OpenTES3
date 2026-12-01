@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Companions to test the social features against: they sit in the world, answer chat, and
 // accept whatever you send them. soak.ts already covers load (movement, combat, containers);
 // this covers the things that need a WILLING SECOND PLAYER — friend requests, invites,

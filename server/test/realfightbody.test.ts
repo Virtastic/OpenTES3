@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1005: a mark is ONE BODY both players' probes show, placed or spawned, pinned by its tap key
 // (wasm-build/mp-scenarios/_realfight.mjs bodyRow / bodyInBoth / netBodiesInBoth / bodyTarget /
 // bodyDeadExpr / pinForBoth), and s59, s51, s109 and s164 read only that body. 0ed264dd's s59

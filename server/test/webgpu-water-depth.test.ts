@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1012: WebGPU water at the shore (s989 seyda-neen grazing on b7c67860: a dotted bright fringe
 // on the waterline, greyer shallow water, a shadow seam through it; WebGL2 smooth and blue). The
 // refraction depth texture is RTTNode's LINEAR depth attachment; GLES 3.0 3.8.13 makes a depth

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-95: world-class scripts run only on the peer that holds their cell. A client's activation
 // of such an object (ScriptActivate) and its StartScript of such a script (ScriptStart) are
 // forwarded there; and the class table itself is well-formed.

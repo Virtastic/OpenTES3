@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1144 plays the Imperial Cult's ranks for two players: two promotions by Lalatia's real
 // "advancement", the Maran Amulet her greeting gives at the third rank, once per character. This
 // pins, without a browser, its shape and, on the retail masters, every INFO it expects; Lalatia's

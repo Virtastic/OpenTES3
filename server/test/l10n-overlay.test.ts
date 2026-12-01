@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-944: the multiplayer overlays speak through the string table. OT3-721 coded the server's
 // lines, the client Lua's notices, the Controls window and the revive HUD; the page's Social panel
 // (trade card, fellowship, mail, settings, status lines), the server prompts (trade ask, follow,

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-117: deploy/deploy-compose.sh smoke-tests the new images BESIDE the live site before it
 // stops anything (deploy/lib/smoke-candidate.sh, run on the host). These tests pin the order in
 // the dry run, and run the host script against a fake `docker` on PATH: it passes only on a

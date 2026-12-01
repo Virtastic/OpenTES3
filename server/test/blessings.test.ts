@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-945: A SHRINE'S BLESSING REACHES THE AVATAR. shrineTemple & co. `Cast "<blessing>" Player` on
 // the activating client; its PlayerActiveSpells add had no source the server knew (#359) and was
 // consumed as active_spell_unknown. It is relayed now when the player activated THAT content ref

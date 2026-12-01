@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-963: s1020's distortion fixture (wasm-build/mp-scenarios/_distort.mjs) and its verdict.
 //   - the NIF is read back by tools/mesh-cost.mjs parseNif (an independent 4.0.0.2 reader, pinned
 //     on the retail meshes by meshcost.test.ts): every record consumed, nothing left over, the

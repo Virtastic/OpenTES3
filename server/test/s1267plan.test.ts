@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1267 plays Umbra (MS_Umbra) for two players: two warrior's deaths for one orc whose
 // death no script turns into a stage. This pins, without a browser: the scenario's shape and its
 // JOURNEY.md row, and on the retail masters (skipped without them) the five INFOs' speakers,

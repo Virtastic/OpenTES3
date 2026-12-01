@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-901: WITH SCRIPT CLASSES OFF THE SIM PEER NEVER RUNS THE HEART CHAMBER'S ENDING.
 // DagothDoorDetector (Morrowind.esm, the two "dagoth destroy detector" buckets in Akulakhan's
 // Chamber) starts EndGame when HeartDestroyed is 1 and "GetDistance Player" < 1200. On the peer

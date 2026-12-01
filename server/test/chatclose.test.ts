@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-971: on a touch screen the chat had no on-screen close. closeChat() ran only from Esc, an
 // Enter on an empty line, a session reset or the engine's openChat toggle; a tablet has no Esc, the
 // touch controls are hidden while chat is open and the canvas takes no pointer. The chat's input

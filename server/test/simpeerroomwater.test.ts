@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-913: ONE WATER PLANE PER HELD INTERIOR ROOM ON THE SIM PEER. PhysicsSystem's shared water
 // plane has no PtrHolder, so it is room 0, the exterior (phasefilter.hpp roomOf); OT3-912 gave it
 // to the held exteriors. Every held interior is its own room (OT3-874), and the room-filtered

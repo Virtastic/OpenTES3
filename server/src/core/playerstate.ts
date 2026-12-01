@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M2 player-state event family (PROTOCOL.md §M2): validate, store into the PlayerStore
 // canonical doc, and relay per-message policy (appearance/equipment -> ALL in-world with
 // id, sender included, mirroring PlayerCellChange; dynamic stats -> VISIBLE only;

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-841: which screencast frames s866 (wasm-build/mp-scenarios/s866-stalled-read-says-so.mjs)
 // compares. The a7c4a005 re-check had no frame in the old fixed early window (tr+200..2700): the
 // compositor sent frames at tr+17..183 and then nothing until the fade at tr+2983.

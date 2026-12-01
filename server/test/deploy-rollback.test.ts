@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-121: deploy/deploy-compose.sh tags the running images :prev before the swap and, when a
 // post-swap gate fails, puts :prev back under the live tags, starts it, and exits non-zero.
 // deploy-smoke.test.ts covers the dry run, the pre-flight and the smoke; this runs the REAL

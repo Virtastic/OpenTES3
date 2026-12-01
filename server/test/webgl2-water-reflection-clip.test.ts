@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1016: the web water reflection's shader clip kept the wrong half-space. The @useGLES scene
 // shaders (objects/terrain/bs; groundcover the same way) compute passClipDist on
 // osg_ViewMatrixInverse * viewPos. osgUtil::SceneView sets osg_ViewMatrixInverse once per frame from

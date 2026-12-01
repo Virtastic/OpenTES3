@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // DEV/TEST BOTS: a friend request must be ACCEPTED, through the same social path a human
 // uses — and the feature must stay off unless asked for. Bots gather in a world that booted
 // in party mode (there is no public world).

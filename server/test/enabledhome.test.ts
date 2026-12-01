@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 047: AN ACTOR'S SCRIPTED ENABLE ROW GOES WITH IT. A script's Enable/Disable is
 // the shared row `enabled[ref]` of the cell named with it (where the actor stood), and every cell
 // state applies its rows by ref wherever the actor stands (objects.lua WorldCellState.enabled).

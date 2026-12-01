@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 045: A CELL'S SNAPSHOT NAMES ONLY THE ACTORS STILL IN IT. The holder's 5 s
 // ActorSnapshot of a cell is handed to the next grant of that cell, which teleports each entry's
 // actor to its pose wherever the actor stands now (actors.lua MP_ActorAuthorityGrant resolves the

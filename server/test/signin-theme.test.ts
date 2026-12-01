@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-692: the sign-in page (/play) wears the shared Morrowind theme. The gateway serves it, and
 // on a bare gateway (the harness, a server with no engine container in front) the engine's /ui/
 // path does not exist, so the gateway carries its own copy in web/ui. These keep that copy equal

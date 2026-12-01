@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // LSER codec: round-trips, adversarial inputs, and engine-produced fixture vectors
 // (test/vectors/*.bin + *.json — skipped with a note until the engine emits them).
 

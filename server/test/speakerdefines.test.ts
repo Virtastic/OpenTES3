@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1088: a Topics-tab entry rebuilt at login (Journal::addTopicEntry, OT3-505) had no speaker,
 // so each speaker escape threw "no implicit reference" (six errors per login, live 2026-12-01)
 // and %Faction, %Rank, %Class, %Race and %NextPCRank stayed in the journal's text. The speaker's

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-719: the names and texts of player-made records reach other players, so they go through
 // the public-channel word filter at RecordCreate (masked, the author told why), and staff can
 // list what an account typed (moderation.db record_texts, /records).

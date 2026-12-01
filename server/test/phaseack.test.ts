@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-829: a viewer whose phase the holder has not applied yet gets none of the cell's actor
 // frames. s660 on 780a3d98: A killed Vivec privately, relogged; A's peer key had been released
 // while A was away (the cell went back to unphased on the peer), and A's new client got one

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-843: the sim peer's threat-lite target rank (openmw/apps/openmw/mwmp/threatrule.hpp) is
 // compiled with the host c++ and checked on the s651 layout: a tank 400 u off who keeps hitting
 // takes the creature off a healer it is biting in melee. OT3-478 clamped the rank at 0, so both

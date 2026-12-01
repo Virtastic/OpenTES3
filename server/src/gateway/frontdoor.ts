@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // F3 — the gateway's front door: SSO (/auth/*) and the storage locker (/locker/*), served on
 // the SAME public port as the world directory.
 //

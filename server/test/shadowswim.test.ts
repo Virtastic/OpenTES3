@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-985: s993's plan and maths (wasm-build/shadow-swim.mjs) without a browser: the variants and
 // their switches, the turn and walk legs, the ground mask (the HUD and the upper half left out),
 // the leg diffs, the yaw-removing reprojection between two turn frames (on synthetic frames

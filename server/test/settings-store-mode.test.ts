@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The dashboard's config layer is owner-only (0600): it can hold SSO client secrets and the
 // generated invite code (OT3-700), and the data dir sits on a shared host.
 import { test } from 'node:test';

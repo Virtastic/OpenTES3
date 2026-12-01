@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Roster of authed/in-world players, u16 playerId allocation, join/leave broadcasts.
 // Peer abstracts the connection so this module stays import-cycle free.
 

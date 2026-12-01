@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-859: A DOWNED BODY STAYS WHERE IT WENT DOWN. core/downed.ts keeps the revive spot (the
 // marker; downed.lua pickPrompt and the server's range check both measure from it) at the pose
 // accepted at the down. In s221 (349d6da7) A's own client then slid the body ~95 u in 4 s (its

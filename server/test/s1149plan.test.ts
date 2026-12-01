@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1149 plays the Imperial Legion's promotions for two players (General Darius's real
 // "advancement", each step paid in armor). This pins, without a browser, its shape and, on the
 // retail masters, every INFO it expects; Darius's first "advancement" line for each rank and

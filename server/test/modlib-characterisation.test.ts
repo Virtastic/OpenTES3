@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Characterisation: pins what the server emits for one small mod list (the stack, the peer cfg
 // lines, the conflict and missing-master reports) so moving the logic into src/modlib/ (OT3-293)
 // cannot change a byte of it. Written against the pre-refactor code and kept green after.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-322: deploy/ops/check-offbox-backup.sh takes the newest object name from the bucket listing
 // and substitutes it into FETCH_CMD, which it evals. A name carrying shell syntax (written by
 // whoever holds the bucket's write credentials) must not run on the checking machine.

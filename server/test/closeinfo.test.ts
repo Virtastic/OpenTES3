@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // OT3-1063 finding 032: every closed socket is logged with its WebSocket close code and reason,
 // who closed it and how long it had been silent. On release 3c seven of ten player.leave_world

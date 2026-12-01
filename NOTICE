@@ -1,23 +1,116 @@
 OpenTES3
 ========
 
-Copyright (C) 2025-2026 Virtastic — https://virtastic.app
+Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 
-OpenTES3 (formerly OpenMW-Web) is the OpenMW game engine (https://openmw.org)
-cross-compiled to WebAssembly by Virtastic, playable in a browser at
-https://morrowind.virtastic.app.
+OpenTES3 (formerly OpenMW-Web) is one shared Morrowind world in the browser, and a
+browser-only single-player game, played at https://play.opentes3.com. It is the OpenMW
+game engine (https://openmw.org) cross-compiled to WebAssembly by Virtastic, plus a
+multiplayer server written by Virtastic.
 
 This work is based on OpenMW, Copyright (C) the OpenMW developers (see
-openmw/AUTHORS.md), at upstream commit recorded in .openmw-base-commit.txt.
-All WebAssembly/WebGL2 adaptations, build tooling, and the web shell are by
-Virtastic; see WASM_ADAPTATIONS.md for a complete technical account.
+openmw/AUTHORS.md), at the upstream commit recorded in .openmw-base-commit.txt. The
+WebAssembly/WebGL2 adaptations, the multiplayer engine code, the build tooling, the web
+pages and the server are by Virtastic; see WASM_ADAPTATIONS.md for the engine changes.
 
-License: GNU General Public License v3.0 or later (see LICENSE).
 
-Additional term under GPLv3 section 7(b): distributions of this work or works
-based on it must preserve the author attributions in this NOTICE file and in
-the source file headers ("Modified by Virtastic" / "Copyright (C) 2025-2026
-Virtastic").
+1. Licensing map
+----------------
 
-Morrowind is a trademark of ZeniMax Media Inc. This project is not affiliated
-with or endorsed by ZeniMax/Bethesda, and no Morrowind game data is included.
+GNU General Public License v3.0 or later (GPL-3.0-or-later), full text in LICENSE:
+  - openmw/ (the engine, including Virtastic's changes to it and the client Lua in
+    openmw/files/data/scripts/mp/)
+  - wasm-build/, play/, deploy/, ci/, fsroot/ configuration, docs/ and every other part
+    of this repository not listed below
+  - these files in server/, which carry code or tables ported from OpenMW and so stay
+    under OpenMW's licence (each says so in its header):
+      server/src/core/bsa-pack.ts        (Bsa::getHash and the BSA header layout,
+                                          components/bsa/bsafile.cpp)
+      server/src/proto/lser.ts           (the Lua value serializer's format and tags,
+                                          components/lua/serialization.cpp)
+      server/src/core/recordschema.ts    (the enchant point formula,
+                                          apps/openmw/mwmechanics/enchanting.cpp)
+      server/tools/gen-content-table.mjs (the magic effect id table,
+                                          components/esm3/loadmgef.cpp)
+      server/tools/mesh-cost.mjs         (the NIF file hash, components/files/hash.cpp,
+                                          and the NIF loader's rules)
+
+GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later), full text in
+server/LICENSE:
+  - server/ (the gateway, the world server, its web pages, tools, bots and tests), except
+    the five GPL files above. All of it was written by Virtastic.
+
+Third-party components keep their own licences: see THIRD-PARTY-LICENSES.md, and the
+licence files next to the vendored web assets and fonts in server/web/.
+
+GPLv3 section 13 and AGPLv3 section 13 allow a GPLv3 work and an AGPLv3 work to be
+linked or combined into a single work. Each part stays under its own licence; the
+AGPLv3's network-use requirement applies to the AGPL part of the combination.
+
+
+2. Additional terms (GPLv3 / AGPLv3 section 7)
+----------------------------------------------
+
+These terms apply to the material Virtastic added to this work (everything that is not
+OpenMW's own code or a third-party component), under section 7 of the GPLv3 and of the
+AGPLv3. They add nothing to OpenMW's own code.
+
+(7b) Attribution. Anyone who conveys this material, or a work based on it, must preserve:
+  - the copyright notices ("Copyright (C) 2025-2026 Virtastic") and the "Modified by
+    Virtastic" lines in source file headers;
+  - the "part of opentes3" text in the SPDX header lines;
+  - this NOTICE file;
+  - the author attribution "OpenTES3 by Virtastic" in the Appropriate Legal Notices that
+    the program shows its users, such as its about page, credits or loading-screen
+    credit line.
+
+(7c) Origin. Modified versions must be clearly marked as modified (for example in the
+about page or credits and in the source), must carry a name different from "OpenTES3",
+and must not be presented as OpenTES3 or as the work of Virtastic. Nobody may present
+this material, or a work based on it, as their own original work.
+
+(7e) Trademarks. These licences grant no rights to the names "OpenTES3" or "Virtastic",
+or to their logos or other trademarks. See the trademark policy below.
+
+
+3. Trademark policy
+-------------------
+
+"OpenTES3", "Virtastic" and their logos identify this project and its official service at
+play.opentes3.com. You may use the names to refer truthfully to the project, for example
+"based on OpenTES3", "a fork of OpenTES3" or "compatible with OpenTES3". You may not use
+them, or anything confusingly similar:
+  - as the name of a fork, a modified version, a hosted service, a product or a domain;
+  - in a way that suggests Virtastic made, endorses, sponsors or operates your version or
+    service.
+For any other use, ask Virtastic first (https://virtastic.app).
+
+
+4. Game data
+------------
+
+The Elder Scrolls III: Morrowind, Tribunal and Bloodmoon, their data files (ESM, BSA and
+the rest) and their names are the property of Bethesda Softworks / ZeniMax Media. They
+are not part of this work, are not covered by these licences, and are not ours to
+license. No Morrowind game data is included in this repository.
+
+How the official service at play.opentes3.com handles that data:
+  - during the current invite-only closed test, it streams a hosted copy of the game data
+    to invited testers;
+  - the open service streams it only to a player who has proved they own the game by
+    uploading their own Morrowind, Tribunal and Bloodmoon .esm files.
+
+Nobody else may host, stream or redistribute Bethesda's game data through this software
+without Bethesda's permission; nothing in these licences grants it. Morrowind and The
+Elder Scrolls are trademarks of ZeniMax Media Inc. This project is not affiliated with or
+endorsed by ZeniMax or Bethesda.
+
+
+5. Network use of the server (AGPL)
+-----------------------------------
+
+The server in server/ is under the AGPLv3. If you modify it and let users interact with
+your modified version over a network (for example by hosting a world people play in),
+section 13 of the AGPLv3 requires you to offer all of those users the complete
+corresponding source of your modified version, including your changes, at no charge,
+through a standard means such as a download link shown to them.

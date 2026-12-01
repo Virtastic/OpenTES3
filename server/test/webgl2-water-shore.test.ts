@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1014: on the web the water never saw the shore. RTTNode (components/sceneutil/rtt.cpp) gave
 // its depth attachments LINEAR filters, and GLES 3.0 section 3.8.13 leaves a depth texture with no
 // compare mode and a LINEAR filter INCOMPLETE: WebGL2 read (0,0,0,1), the far plane under the web's

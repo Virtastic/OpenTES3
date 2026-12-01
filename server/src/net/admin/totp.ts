@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // RFC 6238 TOTP over node:crypto. Sixty lines beats a dependency here: the standard is
 // frozen, the whole algorithm is one HMAC plus a base32 alphabet, and this repo already
 // refuses CDN/vendor weight everywhere else in the admin surface.

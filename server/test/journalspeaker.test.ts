@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 (finding 011): a journal entry written by a speaker's dialogue keeps its speaker, so the
 // text rebuilt after a relog ("I showed %Name my Wizard's Staff.") names the NPC, not the player:
 // the party credit carries it to the member it credits (their engine and their log), and the

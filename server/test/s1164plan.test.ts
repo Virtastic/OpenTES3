@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1164 plays the Ahemmusa side line "The White Guar" (MS_WhiteGuar) for two players.
 // Pins, without a browser, the scenario's shape, and on the retail masters: Urshamusa Rapli's six
 // lines (speaker, filters, results), the guar's and Ashamanu's scripts (the Enable at 20, the Disable

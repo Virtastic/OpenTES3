@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-900: an ash vampire's death weakens Dagoth Ur for the characters who own that death (their
 // `dead` facts on the vampires), never for the whole world. The shared dagoth_ur_2 is held at his
 // fighters' smallest count; a fork's copy at its members'; the peer never runs ashvampire and a

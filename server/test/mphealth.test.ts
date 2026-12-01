@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-196: deploy/mp-health.py reports region handoffs and phase shifts, and no longer has a
 // world reap / world switch section. Run against a test log.
 import { tmpDir } from './tmpdirs';

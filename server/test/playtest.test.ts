@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-159: the pure half of s995 (the agent-run playtest), wasm-build/playtest.mjs, without a
 // browser. The party layout and knobs; the credit rules it restates REPLAYED THROUGH THE SERVER'S
 // OWN Quests + HelperRewards (wired as server.ts wires them, s198-stage-plan's way), so a rule

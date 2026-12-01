@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1123 plays the Fighters', Mages' and Thieves' rank-ups for two players (one qualified,
 // one not, at the same officer) and the Thieves' readmission. Which "advancement" line answers is
 // decided by the engine's INFO order and filters (RankRequirement, PC rank, the speaker's rank, a

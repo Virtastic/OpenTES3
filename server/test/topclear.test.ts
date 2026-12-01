@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-996: the page's "Mouse released" banner sat at top:40px, over the engine's compass strip
 // (partyui.lua, top centre since OT3-296; a row taller per stacked mark since OT3-980). The page's
 // top-centre notes now start at --omw-top-clear, which omwTopClear works out from the strip's box

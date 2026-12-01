@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-825 (s718 on 780a3d98 and 991aa2e6): an area spell cast on the sim peer reached avatars of
 // other phases. Almalexia (tagged base+<kA>) cast Almalexia's Wrath (target, 40 ft area) at A, and
 // B's avatar (another phase), ~400 u away, took it with no melee hit at all: 335 -> 76, 335 -> 10.

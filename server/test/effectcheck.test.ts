@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-287 (S7): a client's quest effect on a phase-relevant ref is checked against the build-time
 // stage tables: known and reachable -> accepted; unknown -> counted (observe) or refused (enforce).
 import test from 'node:test';

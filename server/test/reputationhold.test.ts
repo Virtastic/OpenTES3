@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 (finding 043): A REPUTATION SURPLUS HELD BACK THE WHOLE LEVEL MESSAGE. A rise of more
 // than 10 in one window (#369) refused the PlayerLevel declaration that carried it -- the level,
 // the count of skill increases and each skill's progress with it -- and since the stored reputation

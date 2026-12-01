@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-536: a party survives a deploy with the SAME leader, as the client sees it. s426 failed
 // 'the party leader changed across the deploy' with no handover on the server: Social.wireId
 // hashed under a per-process secret, so the restarted world named the same leader differently.

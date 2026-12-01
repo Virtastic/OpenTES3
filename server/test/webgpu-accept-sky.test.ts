@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The WebGPU module acceptance scenarios (s1000 sky and weather OT3-249, s1001 water OT3-250,
 // s1002 shadows OT3-251) without a browser: the pure half (wasm-build/webgpu-accept-sky.mjs) -- the
 // bake test, the frame sampler run against a fake page, the pairing of the two renderer passes,

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-275 / OT3-209: SYNTHETIC FACTS FOR A SOAK. TEST ONLY.
 //
 // The capacity soak (bots/soak.ts) drives protocol bots that never advance a quest, so no cell

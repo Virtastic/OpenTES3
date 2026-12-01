@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-263: PER-CHARACTER WORLD FACTS AND THE PHASE KEY THEY DERIVE.
 //
 // A quest-caused change to a ref (the smuggler is dead, the bar is built, the door is locked)

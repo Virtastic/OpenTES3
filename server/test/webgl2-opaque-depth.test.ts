@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-962: on WebGL2 the opaque depth (Tex_OpaqueDepth: soft particles, the distortion mask) was
 // never written and omwfx depth (omw_SamplerDepth: bloomlinear's sky test, debug's depth view)
 // read "far" everywhere. Two causes, both in engine C++ that only builds in a bake, so these guards

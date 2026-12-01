@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-700: the invite code (reversing OT3-40). The server generates it, keeps it in the
 // dashboard's config layer, budgets guesses, and never logs it.
 import test from 'node:test';

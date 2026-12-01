@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The log module's two production properties: it must not write credentials down, and it must
 // not pay a syscall per line to find out how big it has got.
 import { tmpDir } from './tmpdirs';

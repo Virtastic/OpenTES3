@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-305: REHEARSAL OF THE v2 TEST SERVER'S DATA UPGRADE, on a data dir an OLDER build of this
 // branch wrote (test/upgradefixture.ts runs that build's own code). SYNTHETIC DATA ONLY.
 //

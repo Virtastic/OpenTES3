@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1091: THE LEVEL OF A CLIENT'S LOG LINE, and the content quirks every client reports on
 // every boot. /clientlog infers the level from the text (a caller could otherwise mark everything
 // 'error'); a few warnings are the game data's own, the same on a desktop OpenMW, and arrive from

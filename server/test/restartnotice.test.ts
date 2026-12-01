@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-804 (s178, gate run rc1 on 31b30b2e): after a SHUTDOWN the redials pass through 'Connecting'
 // for a few ms; the page's poll took that as "back in" and cleared the restart flag, so the screen
 // flipped to "Reconnected." and then "Connection lost". The flag may clear only on 'Joined', and a

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M5 combat relay: target routing matrix, holder/epoch guarding for actor targets, the
 // PvP plugin gate, damage cap rejection, and cosmetic cell-scoped fan-out.
 

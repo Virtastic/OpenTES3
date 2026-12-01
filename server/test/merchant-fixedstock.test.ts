@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-640: a merchant's FIXED stock (first-seen, not a restocking entry) was sold once for the
 // whole world: the first players bought out the starter towns for good. It now returns per item,
 // [economy] fixedStockRestockHours game hours after it went short -- only the shortfall, never a

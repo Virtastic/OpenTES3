@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // OT3-650: the mail table (players.db migration 006-mail). Every write that moves items in or
 // out of a letter's escrow takes the db handle it is GIVEN, so the caller runs it inside the

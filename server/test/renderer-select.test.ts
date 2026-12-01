@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-255 (WG13) / OT3-258 (WG16): the engine page's renderer selection. WebGL2 stays the
 // default and a default boot does nothing new (no probe, no log, no telemetry field, the engine
 // script loads synchronously as before); WebGPU is opt-in (?renderer=, saved setting, a policy

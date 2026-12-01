@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1162: the web build's OSG counts references with wasm atomics, not a pthread mutex.
 // OpenThreads picks its atomics with a CHECK_CXX_SOURCE_RUNS test that cmake runs through emsdk's
 // node 22, which emscripten 6.0.1's output refuses ("requires node v24.0.0"), so every test "failed"

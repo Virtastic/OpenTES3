@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1032: "strange dark to light shadowing" (the maintainer, 2026-12-01). Shading that changes
 // while the camera turns or the player walks, with nothing in the world changing. These pin the
 // root causes fixed in the engine's shaders and the page's defaults, on both renderers (the WebGPU

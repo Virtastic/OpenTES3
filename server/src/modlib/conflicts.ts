@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Loose-file conflicts between mods. Normal and often intended (a texture replacer exists to
 // overwrite), so the job is to SHOW OpenMW's answer: the last data= dir wins. Paths compare
 // case-folded (toLowerCase), as the server has always done and as OpenMW's VFS looks them up.

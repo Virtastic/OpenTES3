@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1070: which retail textures ship block-compressed without mipmaps, and which of them the
 // engine gives a mip chain at load (Resource::buildsMissingMips, components/resource/s3tcdecode.cpp,
 // gtest apps/components_tests/resource/tests3tcdecode.cpp; called by ImageManager on the web).

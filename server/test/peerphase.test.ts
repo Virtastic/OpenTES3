@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-206: the peer gets the base cell and every active phase overlay side by side, each ref
 // that differs tagged with the phase keys it is present in; an unphased cell is untouched.
 import test from 'node:test';

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-326 / OT3-321: the CDP calls the harness sends for a real IME composition and for a tablet's
 // fingers (wasm-build/harness-input.mjs, sent by mp-harness.mjs handle.imeCompose / opts.tablet /
 // handle.touchDown..., driven by s991). Pins the message shapes Chrome takes (Input.dispatchKeyEvent

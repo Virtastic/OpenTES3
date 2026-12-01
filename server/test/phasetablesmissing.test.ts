@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-278: an image built without the phase tables must say so at boot, not degrade silently.
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ONE PvP RULE: the table the peers get (PvpPairs) is the pvp plugin's own answer per ordered
 // pair, so melee/arrows/summons on the peer obey duels, flags, the Arena, zones, sprouts and
 // parties exactly as relayed spells do; and it is re-sent the moment a duel or flag changes.

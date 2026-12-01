@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-641, through a server: an ordinary content actor's shared death is forgotten sooner the more
 // characters use the cell ([respawn]), never while a character that fought it is still in the
 // cell, and the holder is asked to stand it up. A held cell, the sim peer reporting deaths,

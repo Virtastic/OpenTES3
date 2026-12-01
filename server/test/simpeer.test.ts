@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase H4: the sim-peer supervisor. Driven with a FAKE spawner and an injected clock, so
 // the reaper — the part that decides whether per-session peers are affordable or an OOM —
 // is asserted directly instead of by waiting minutes for a real engine to idle out.

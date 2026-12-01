@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-763 told the multiplayer keys three ways after the one-time unlock tour: a creation toast,
 // a corner reminder above the HUD bars ("Enter chat", "O social") that faded once both keys were
 // used, and a Controls window behind a button in Social's header. OT3-1033: the maintainer had the

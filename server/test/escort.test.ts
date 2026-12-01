@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-271 (P9): escorts and follows of a phase-relevant NPC fork per character (phase/escort.ts)
 // over the real fact index, destination index and variant registry. The ticket's acceptance at
 // the routing level: two characters escort the same NPC concurrently, each with their own copy

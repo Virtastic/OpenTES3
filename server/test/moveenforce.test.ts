@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The movement envelope: a counted SIGNAL, never a gate. Every world is somebody's own game,
 // and a false positive would rubber-band someone whose connection merely stalled. Phase 3
 // retires the whole envelope — with the peer simulating the avatar, an implausible pose

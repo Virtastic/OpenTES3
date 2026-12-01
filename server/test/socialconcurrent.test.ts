@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // THE SHARED SOCIAL DATABASE IS OPENED BY EVERY WORLD PROCESS AT ONCE.
 //
 // SocialStore used to open its own DatabaseSync instead of going through openDb, which made it

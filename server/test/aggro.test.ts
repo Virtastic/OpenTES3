@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1077: the sim peer's threat table (openmw/apps/openmw/mwmp/aggro.{hpp,cpp}) is compiled with
 // the host c++ together with its driver (mwmp/test/aggro_test.cpp) and run: pulling, switching
 // with 110%/130% hysteresis, decay and drops (range, invisibility, death, another room or phase,

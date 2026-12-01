@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1183 plays the start of the Redoran stronghold (HR_Stronghold 10 to 70) by real
 // dialogue and the build script's own days, for two Redoran players at different stages at the one
 // site. It rests on five INFO ids, on Strong_Build_Start_R's day count and on the site's stage

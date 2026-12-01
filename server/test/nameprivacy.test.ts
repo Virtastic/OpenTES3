@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // account.name is the LOGIN IDENTIFIER; for an SSO account it is the provider's name claim,
 // i.e. the person's real name. account.username is the public handle (accounts.ts: "shown
 // everywhere in-game"). Every social surface — party rows, friend rows, world-transition

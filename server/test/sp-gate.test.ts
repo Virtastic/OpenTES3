@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-293 deploy gates: ci/jenkins/sp-gate.sh (run by host-gate.sh and deploy-test.sh) and the
 // single-player probe in deploy/mp-health.py, against a local site built from the server's own
 // client routes, healthy and broken in each way a gate must catch. Plus the deploy scripts'

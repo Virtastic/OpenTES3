@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-106: persisted parties — invite/accept, leave, kick, pass lead, cap of 6, reconnect.
 
 import { unwire } from './helpers';

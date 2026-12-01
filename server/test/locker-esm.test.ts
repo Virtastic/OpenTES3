@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // [setup] deliveryModel = "esm": a player proves ownership with the three master files and the
 // server streams its own copy of everything else. What must hold: only an EXACT accepted hash
 // counts (never name+size), the server hashes what actually landed rather than trusting the

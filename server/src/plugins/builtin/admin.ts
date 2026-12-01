@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M8 admin policy. The COMMANDS live in core/admin.ts (one gate for the chat and event
 // paths); this plugin owns the two operator decisions around them:
 //   * who starts out as an owner ([admin] owners, re-applied every boot so an operator

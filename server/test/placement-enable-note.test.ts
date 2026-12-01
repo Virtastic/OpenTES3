@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-987: A PLACEMENT IS NOT A SCRIPT'S ENABLE. world.createObject builds its object disabled in
 // the draft cell, and the Lua teleport that places it ends with World::enable, which records an
 // mp "enable" note for every Enable (the ObjectEnabled relay). Every client therefore reported

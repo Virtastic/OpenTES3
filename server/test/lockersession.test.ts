@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // A DEPLOY MUST NOT SIGN EVERYONE OUT. Locker sessions are how a signed-in player reaches the
 // locker and their saves, and they advertise a 24 h life -- but the store was a bare in-memory
 // Map, so every restart silently invalidated every one of them mid-session. The player does not

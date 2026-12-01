@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-685: a PlayerStatsDynamic right after a respawn was refused as 'shape' (state.invalid_body,
 // a StateRefused, a counted refusal). identity.lua sends only the bars it changed while ITS peer
 // clock (5 s past the last SelfStats) says the peer rules; the server drops its own mark at every

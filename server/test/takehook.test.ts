@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-619: a scroll or book open to read is drawn in MyGUI's scaled JournalBooks layer (600x520,
 // fitted to the screen), so its Take button is not where the window's own coordinates put it:
 // s590 clicked five points of the "centred 512x372 window" and missed every time. mp.testDialogue

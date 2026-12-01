@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-713 (rename phase 2): window.opentes3 is the page<->game bridge under the project's name.
 // window.omw stays exactly as it was: the engine's EM_ASM writes w.omw.state, and every harness
 // scenario reads window.omw. The new name is an accessor onto the same object, never a copy.

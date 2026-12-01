@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-928: a trade that ends or is refused says why in words. TradeEnd {ok: false, why} carries a
 // code (trade.ts fail/cancel and its swap checks, server.ts onDown, connection.ts left/moved) and
 // social.lua showed it as it came: "Trade ended: too_far". The codes are read from the server, so

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-647: "I'M STUCK". A player wedged in geometry, fallen under the world or trapped behind a
 // door that will not open had no way out: the console is off in the shared world, there are no
 // saves, and /unstick, /send and /respawn are staff tools. This is the player's own exit.

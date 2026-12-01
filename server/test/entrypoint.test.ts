@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-299: the container runs the gateway and nothing else. The "single" start mode (the world
 // server without the gateway, chosen by OMW_DEFAULT_MODE or a <data>/.mode marker) is gone; a
 // command passed to `docker run` still runs verbatim, which is how the soak starts a world alone.

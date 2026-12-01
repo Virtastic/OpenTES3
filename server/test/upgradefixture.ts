@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-305: A DATA DIR AS AN OLDER BUILD OF THIS BRANCH WROTE IT. A test helper, not a test, never shipped.
 //
 // The old build's own code writes it: `git archive <commit>` of server/src (+ its test helpers) is

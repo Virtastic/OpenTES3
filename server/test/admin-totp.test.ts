@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-638: the TOTP second factor of /admin. /admin answers from the internet behind the owner
 // sign-in (DECISIONS-V2, OT3-535 decision 1), so this is the only thing between a leaked
 // password and the dashboard: the arithmetic (RFC 6238 vectors, the +-1 step window), the

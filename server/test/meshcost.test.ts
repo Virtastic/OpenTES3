@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-214: tools/mesh-cost.mjs, the tool behind docs/MESH-HANDFIX.md. Synthetic NIF 4.0.0.2 and
 // BSA buffers pin the parser, the loader rules it follows (what is drawn, what merges), the
 // texture facts and the placement count. One test reads the retail data and skips without it.

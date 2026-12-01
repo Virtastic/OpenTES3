@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Changing world means authenticating again: every world is its own process with its own
 // in-memory resume table, and a login ticket is single-use and already spent on the first
 // join. A client arriving at a second world therefore needs a FRESH credential.

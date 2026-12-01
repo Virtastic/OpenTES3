@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The loading screen's boot bar (play/index.html __omwLoading). Players read a stripe that never
 // moved for a minute as a hang (prod 2026-10-20): during boot the bar is now one 0-100 track that
 // only goes forward, creeps on the compositor through the blocking engine start, and reports the

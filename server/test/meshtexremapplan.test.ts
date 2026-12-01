@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1075: the texture-remap kind of the mesh fix list. 58 vanilla meshes give a texture name that
 // no BSA holds (the loader draws its checker texture); tools/mesh-cost.mjs TEXTURE_REMAP maps each
 // name to a vanilla texture and --texture-fixes writes one hash-keyed entry per mesh into

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // IS THIS PLAYER'S CASTING PLAUSIBLE? OBSERVE ONLY.
 //
 // Casting is the client's own word: cast chance and magicka cost are rolled on the caster's

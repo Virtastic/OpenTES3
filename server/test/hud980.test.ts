@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-980: one of the three HUD faults s874 showed on 833e1eaf, on the page (the offline row's
 // name is server-side: partyframe.test.ts; the compass marks that piled on one spot are stacked
 // by the engine compass, partyui.lua, in the Lua runner: the page's own compass is gone, OT3-296).

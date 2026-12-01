@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase B HTTP surface:
 //   GET /auth/providers          -> which providers this server offers (client renders buttons)
 //   GET /auth/:provider/start    -> 302 to the provider, PKCE + state + nonce minted here

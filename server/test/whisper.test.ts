@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Social UX: whisper — a directed line to one recipient chosen from the friend dropdown
 // (client sends channel:'whisper', to:<accountKey>). Delivered to that peer + echoed to the
 // sender; a recipient's mute silently drops their copy but the sender still sees their echo.

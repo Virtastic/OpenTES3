@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-775: Escape closes the page overlay opened LAST (play/index.html omwEscTop). Social opened
 // over the first-join tour took an Escape that closed the tour underneath (s871, s873), leaving
 // Social up and the player busy. Executes the block.

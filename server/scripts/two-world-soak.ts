@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // TWO POPULATED WORLD PROCESSES, ONE SHARED DIRECTORY, FOR AS LONG AS YOU LIKE.
 //
 // This is the direct check on the fault that would have emptied every world on launch day.

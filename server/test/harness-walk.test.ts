@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-997: handle.walk's failure (wasm-build/harness-walk.mjs walkFailure, used by mp-harness.mjs)
 // names the player and says where and why. s198 on 4a2a73a7 (gate g40b) failed "walk:0,1 never
 // moved the player 10 units (6 attempts) — movement is blocked, or the pose mirror is dead": no

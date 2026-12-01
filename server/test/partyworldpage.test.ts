@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-273 (client pass): "whose story the party is in" on play/index.html. Markup, CSS and JS
 // each sit in ONE delimited block; the pure text/co-presence helpers are extracted and run;
 // scope resolution for the whole page is pagescope.test.ts's job.

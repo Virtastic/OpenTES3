@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-450: inspect another player -- [social] inspect decides who may; the answer is only what is
 // already visible on the body; a stranger cannot use it to learn who is online; rate limited.
 

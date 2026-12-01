@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-761: THE PRISON SHIP'S ESCORT PLANS BY THE PATHGRID WHILE THE NAVMESH IS BEING BUILT.
 // Reported live: after the name window, the escort CharGenWalkNPC sends (AiTravel 90,-90,-88, then
 // AiEscort Player to 195,100,170) walked the wrong way for a while, then turned and led correctly.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-179: the stash mechanism (stash.test.ts) shipped with no chest listed. The rented rooms'
 // chests are now generated from the content files (tools/scan-quests.mjs stashChests ->
 // stash-chests.json): for each bed a `rent_*` global lets the player use, the nearest empty,

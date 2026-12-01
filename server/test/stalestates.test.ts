@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-968: with no fresh peer avatar report the declaration merge took the client's item states
 // WHOLESALE. The peer reports only while the player is driving (its own input frames), so a
 // modified client that stopped sending input for 5 s declared any soul, any repair, any refill.

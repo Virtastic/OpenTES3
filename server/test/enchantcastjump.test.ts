@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 (docs/sp-with-friends/004): A RECALL RING OR A SCROLL OF INTERVENTION IS A CAST TOO.
 // A same-cell jump over 1024 u is explained by a cast seconds before it (connection.ts #361). The
 // client said only casts of a selected SPELL, so a Recall cast from an enchanted ring, or a scroll

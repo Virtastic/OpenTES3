@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-582: the weather regions of the content (weather-regions.json, tools/weather-regions.mjs,
 // part of every table set: tools/build-tables.sh). Which regions exist, each one's weather chances,
 // and the region of every exterior cell. core/weather.ts judges a client's region declaration and

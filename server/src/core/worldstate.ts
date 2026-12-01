@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // M3 world objects & containers (PROTOCOL.md §M3). The server is the serialization
 // point: every op runs through a single promise queue, so ops apply and rebroadcast in
 // server-arrival order even though cell docs load lazily from disk. Relays are

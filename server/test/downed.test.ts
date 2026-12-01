@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-294: downed, not dead -- the server state machine (core/downed.ts) on an injected clock,
 // and its seams: the respawn plugin, the death penalty, combat, trade and helper rewards.
 

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Tier detection. The property that matters most is that an EMPTY folder is tier 1 (full
 // multiplayer, client-simulated NPCs) and never "multiplayer off" — breaking that would take
 // the feature away from every self-hoster who cannot put Morrowind on a server.

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The dashboard redesign's new surface: the sign-in landing page at /, one-step account
 // creation, the wizard's persisted answers, inline SSO credentials, and the domain check.
 

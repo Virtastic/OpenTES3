@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1270 plays the paralyzed barbarian (MV_ParalyzedBarbarian), a travelling encounter, for
 // two players: A's potion cure removes WitchWither from Hisin Deep-Raed, and his own script credits
 // ANY character below 100 whose copy of him lacks the spell (65, then the Icecap by "spell to cure

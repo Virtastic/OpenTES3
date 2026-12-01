@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 //
 // OT3-969: AN ITEM'S STATE TRAVELS THROUGH A CONTAINER.
 // A container row held a record id and a count per entry, nothing else. A character's record

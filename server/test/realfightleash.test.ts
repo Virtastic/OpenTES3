@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-897: the fight seam's leash (wasm-build/mp-scenarios/_realfight.mjs leashed). s401 on
 // 358f964e walked both players after a shore spawn of -3,-9 standing on Seyda Neen's west edge,
 // 1150 u from the placed mudcrab that was biting B, because the probe row was the spawn.

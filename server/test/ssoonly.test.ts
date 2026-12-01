@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // SSO-ONLY IS A CONFIG DECISION, AND requireSso MUST ACTUALLY FORCE IT.
 //
 // The shipped defaults are permissive (requireSso = false, allowPasswordLogin = true) because

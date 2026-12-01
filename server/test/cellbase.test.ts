@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-452: a cell entry's nine WorldCellState docs share one built-and-encoded base per cell for
 // every viewer with nothing of their own there (worldstate.ts sharedCellBase). What each player
 // receives must be byte for byte what the per-viewer build sent: every frame of a nine-cell entry

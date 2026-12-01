@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-616 (s445), end to end: Dagoth Gares' CorprusOnPC says `player->AddSpell "Corprus"` on
 // OnDeath. With the class table off every witness's engine runs it and declares the spell in its
 // next PlayerSpellbook. The killer keeps it; a bystander (attacked by him, never landing a blow)

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-793: A RELAYED SCRIPTED SAY CARRIES THE PATH IT PLAYED FROM. MWScript's Say names its file
 // without the "sound/" prefix; OpSay plays it through correctSoundPath, but the note the sim peer
 // relays as ActorSay took the bare literal, and a client's core.sound.say takes its path as is --

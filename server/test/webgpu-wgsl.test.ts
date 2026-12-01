@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-247 (WG5): the offline GLSL ES 3.00 -> WGSL bake (wasm-build/webgpu/wgsl-bake.mjs, the
 // binding-layout prep wgsl-prep.mjs, the host permutations permutations.mjs).
 // Always: the corpus format, the GLSL prep and the WG5 layout (uniform blocks with WGSL offsets,

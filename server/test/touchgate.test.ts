@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-159: the engine page refuses a touch-only device with a clear message (the game has no
 // touch controls), instead of downloading the whole game to a canvas nothing can steer.
 // Scope resolution for the page is pagescope.test.ts's job; this executes the predicate.

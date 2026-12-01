@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-965: a human's drop holds what the server's record of that stack holds, never just the
 // dropper's word. A forged soul on a dropped empty gem used to reach the world object, and
 // through OT3-961's picked-soul credit the picker's record: a soul the declaration path never

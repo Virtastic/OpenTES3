@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Character-name uniqueness folds case in every script, not ASCII only (SQLite's lower() does
 // only ASCII): "Ñandu" and "ñandu" are one name, a combining "n + ~" is the same letter as "ñ",
 // accents are kept ("Nandu" is another name). Existing characters that collide only under this

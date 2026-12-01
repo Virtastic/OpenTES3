@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1029 (round 10): wasm-build/frame-profile.mjs splits a browser frame (a V8 cpuprofile of the
 // page's main thread, a Chrome trace of every process) by phase and kind. Measurement only; these
 // pin the arithmetic and the names it keys on.

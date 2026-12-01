@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Protocol half of the restore drill (scripts/restore-drill.sh). Uses the same omw-mp/1
 // client the test suite uses, so what it proves about a restored data dir is exactly what a
 // real client would experience.

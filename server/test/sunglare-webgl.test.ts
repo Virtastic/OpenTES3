@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-925: WebGL2 drew neither the sun flash nor the sun glare (OSG finds no occlusion query
 // support on the GLES3 build, so both pixel counts stayed 0). skyutil.cpp now has a web-only
 // GridQueryGeometry (boolean ANY_SAMPLES_PASSED per cell of a 4x4 grid, the WebGPU path's

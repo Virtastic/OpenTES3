@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Phase 3.6/3.8: the web dashboard's auth boundary and actions, persistent mutes being
 // enforced at delivery, the plausible-speed anomaly counter, and the shipped harness
 // password being refused unless an operator opts in.

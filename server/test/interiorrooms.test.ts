@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-874: ONE ROOM, ONE WORLD (sim peer physics). The peer holds every occupied interior at once
 // (Scene::setSimAnchors, mSimAnchorInteriors) in ONE Bullet collision world, and interiors share
 // coordinates: most rooms' refs sit within ~1500 u of the origin. Nothing kept two held rooms

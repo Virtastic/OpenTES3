@@ -1,5 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// Stays GPL-3.0-or-later, unlike the AGPL rest of server/: it carries code or tables ported from OpenMW (see NOTICE).
 // TypeScript mirror of the engine's Lua-value serializer ("LSER"):
 // openmw/components/lua/serialization.cpp, FORMAT_VERSION 0. Blob = version byte + one value;
 // the empty blob is nil. Hardened per PROTOCOL.md: depth <= 16, nodes <= 65536, every length

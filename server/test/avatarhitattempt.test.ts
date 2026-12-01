@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-914: an avatar remembers whom it struck while that actor fights, as the player does, so its
 // follower's ~1 s engage check (Actors::engageCombat, an ally's hit-attempt actor) sees the fight.
 // s622 at 871d1e5d: the companion never left Follow after A struck the mudcrab, because the

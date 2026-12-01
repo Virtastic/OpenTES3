@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1090, the hp half: live 2026-12-01 03:40:14 zackns was flagged "base_step hp 35 -> 40" half a
 // second after ChargenComplete. Creation sets the health maximum several times in a few seconds
 // (race, class, sign and its abilities move Strength and Endurance), so the second change fell in

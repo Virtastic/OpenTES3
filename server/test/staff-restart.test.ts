@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-323: /restart <minutes> -- <reason>: a broadcast countdown, joins refused (retryable) in the
 // last 30 s, then the graceful restart path; /restart cancel stops it. Owner only, audited.
 import test from 'node:test';

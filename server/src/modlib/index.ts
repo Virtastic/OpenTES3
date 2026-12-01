@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The shared mod module (OT3-293): every rule about mods that the multiplayer server and the
 // browser's single-player mod manager must agree on, with no Node dependency. The server wraps
 // it with file I/O and logging (core/mods.ts, core/mod-conflicts.ts, core/esm.ts,

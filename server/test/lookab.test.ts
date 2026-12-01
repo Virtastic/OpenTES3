@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-955 / OT3-956 / OT3-957 / OT3-958: the plan of s990 (the look A/B of the OT3-917 audit's four
 // graphics calls), wasm-build/look-ab.mjs, without a browser: which boots, which shots and diffs,
 // how variants that boot alike share a boot, and -- run through play/index.html's own settings

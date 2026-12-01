@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1260 plays Molag Bal's shrine quest (DA_MolagBal) for two players. Its statue, its
 // actor, its key and its artifact are record ids read from Morrowind.esm, and its findings rest on
 // what DaedraMolagBal and mentanaScript do. This pins, without a browser: the scenario's shape (a

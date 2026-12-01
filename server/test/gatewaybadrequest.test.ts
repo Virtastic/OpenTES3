@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ONE BAD REQUEST DOES NOT END THE GATEWAY. Prod 2026-10-14 21:42: a request whose URL `new URL`
 // could not parse threw in the directory's handler -- an uncaughtException, the whole crash
 // shutdown, every world offline (502) until a manual restart.

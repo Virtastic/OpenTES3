@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1030: s1140 plays the Imperial Cult's line end (IC29_Crusher, Lalatia's last Oracle's quest)
 // for two players on the _contract.mjs skeleton. This pins, without a browser, its shape and, on
 // the retail masters, every INFO it clicks or expects (speaker, filter, result), the NPCs it is

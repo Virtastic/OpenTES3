@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // s1030 (wasm-build/mp-scenarios/s1030-item-states-honest-paths.mjs) is the harness proof for the
 // item-state fixes that had unit tests only: OT3-965, 968, 969, 972, 973, 974, 975, 991, 992. A
 // harness run costs an engine bake, a peer build and minutes of two browsers; this pins, in a

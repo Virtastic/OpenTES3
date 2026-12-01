@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // The player app (./play, mounted at /client), served by this server itself.
 //
 // Only Caddy used to serve it, so a self-host that published the server's own port and no

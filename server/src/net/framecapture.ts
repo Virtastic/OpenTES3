@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-745: CAPTURE THE FRAMES THE SERVER SENDS THE SIM PEER, as seeds for the engine's
 // inbound-decode fuzzer (openmw/apps/mwmp_fuzz). Off unless OMW_PEER_FRAME_CAPTURE names a
 // directory: a harness or dev run only, never production (the frames carry players' state).

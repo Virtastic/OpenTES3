@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-302: the production image check (deploy/lib/verify-images.sh verify_peer_image) must
 // require every table tools/build-tables.sh builds. A table added to the build but not to the
 // check ships missing without anyone noticing (door-links.json and cell-water.json did, until

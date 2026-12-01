@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1083: a guard who has just reached a wanted avatar is still making his arrest. In single
 // player the arrest dialogue opens in the arrival's frame, so no blow can land on him before it;
 // on the sim peer the owner's dialogue opens a round trip later, and a swing released in that gap

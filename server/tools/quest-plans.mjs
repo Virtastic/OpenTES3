@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-645: THE QUEST-COMPLETABILITY PLANS. Reads a load order's dialogue, journal, script, NPC,
 // faction and cell records and writes, per quest, the path a player takes through it -- which
 // NPC to stand beside, which topic to ask, which choices to answer, which INFO must answer and

@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-978: the far shore across the Seyda Neen bay was not drawn for minutes after arrival (s990 on
 // 17eabffd: on 15 of 16 boots). The cause is the OT3-212 view-distance controller holding the
 // distance under the tier's ceiling; its behaviour is tested by the Lua runner (viewdistctl.lua).

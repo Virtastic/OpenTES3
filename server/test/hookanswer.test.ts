@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-885: s722 asked B's engine activate:bk_bmtrial_unique, slept 3 s and looked for the miss.
 // Since OT3-878 the hook says the miss only after its own 3 s retry, so on fb598a53 the look came
 // a moment early (console empty) and blamed rignoteScript's per-character hide, which had held.

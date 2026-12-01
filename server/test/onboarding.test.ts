@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Onboarding: ProfileSetup validation (email/username formats, blocklist, uniqueness,
 // rename cooldown), the requireProfile Ready gate, username-as-display-name, the
 // email-never-on-the-wire invariant.

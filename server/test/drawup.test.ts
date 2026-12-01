@@ -1,5 +1,5 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
-// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1032: s1280's plan and detectors (wasm-build/drawup.mjs) without a browser. The detectors run
 // on synthetic frame sequences: a camera turning over a textured panorama (each frame a crop of it,
 // moving a few pixels a frame), with a static HUD box on top. A smooth turn -- even with a slow
