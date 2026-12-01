@@ -363,12 +363,9 @@ regressAllowlist = []
 # the sim peer (it runs the scripts that write it); a client's write is counted and refused
 # (OT3-575, OT3-535 decision 3).
 #
-# partyCredit IS GONE, not merely defaulted off. It advanced co-present party members' OWN
-# journals, which the per-character model forbids outright: every character keeps its own
-# journal (core/quests.ts). The implementation was deleted; the knob outlived it
-# and was still parsed and documented here while nothing read it, and CHANGELOG 1.1.0 went on
-# advertising the feature. A setting that does nothing is worse than a missing one — it reads
-# as a promise. Setting it now is simply ignored, as any unknown key is.
+# partyCredit is NOT gone: [rules] partyCredit below is read (server.ts partyCreditRule) and decides
+# what core/quests.ts creditParty does for a co-present member (one stage behind is moved up, further
+# behind is only told and paid as a helper). Each write is to the member's OWN journal.
 worldGlobals = []
 # OT3-282: send the script-class table (phase-tables/script-classes.json, written from the game
 # data at image build) to every engine at join, so a world-class MWScript runs only on the sim

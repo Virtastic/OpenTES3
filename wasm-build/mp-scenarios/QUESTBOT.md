@@ -681,3 +681,19 @@ quests against verdicts. Built as "The matrix" above.
 **Order of work**: (1) run s440-s442 and fix what the first run shows; (2) the generator for
 R01-only quests and the solo runner; (3) seams for items and kills; (4) the two-player pass;
 (5) persuasion and script message boxes in the bot, which unlocks the quests they gate.
+
+## The Temple / Morag Tong / Ashlander pair run (OT3-1052)
+
+The single-speaker talk/item/kill chains of these lines that s1160-s1167 do not play are the
+matrix's to play, once, as a pair (solo first), on the domain filter (about 100 plans):
+
+```
+QUEST_MATRIX=1 SCENARIOS=s710 QUEST_MODE=pair \
+  QUEST_FILTER='^(tt_|mt_|ms_whiteguar$|mv_(outcast|innocent)ashlanders$|b2[abc]_|town_tel_vos|(rank|readmit):(temple|morag tong)$)' \
+  SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
+Each blocked row becomes a ticket (OT3-1052). Three gaps the matrix cannot judge are hand-written:
+s1420 (the Puzzle Canal drowning puzzle), s1421 (a writ in a party whose members are more than one
+stage apart) and s1422 (the Dark Brotherhood contact chain on per-character dispositions); they are
+in JOURNEY.md. The run needs an engine and peer bake of the head and an idle machine (the gate rule).
