@@ -145,12 +145,12 @@ sweep running on a head you already know is broken (stop it and fix instead).
 The single-player game must be playable end to end, alone or with friends, with nothing broken by
 multiplayer or the browser (AGENTS.md "Standing goal"). **If no agent is working Plane OT3-1063,
 start one** (own worktree from `OpenTES3`; hunt, log on OT3-1063, fix with tests, keep
-`docs/SP-WITH-FRIENDS-DEFECTS.md` current). When it finishes, merge and start the next.
+`docs/sp-with-friends/` (one file per finding plus `INDEX.md`) current). When it finishes, merge and start the next.
 
 ## Standing order: an agent on OT3-1065 at all times (graphics notes)
 
 An agent always researches the graphics overhaul (lighting, textures, meshes, shadows, water, sky,
-effects, performance) and keeps `docs/GRAPHICS-OVERHAUL-NOTES.md` current. It writes notes only,
+effects, performance) and keeps `docs/graphics-overhaul/` current (one file per note plus `INDEX.md`). It writes notes only,
 never code (AGENTS.md "Standing research"). If no agent is working Plane OT3-1065, start one. When
 it finishes, merge its notes and start the next.
 

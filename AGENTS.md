@@ -287,8 +287,10 @@ browser, so every place the original game assumes "one player" is a place to che
 - **Plane OT3-1063** is the living defect log for this: every issue found (performance, gameplay,
   mechanics, quests, per-character against shared world state, persistence, UI, graphics, browser
   adaptations, anti-cheat checks that misfire on honest players) is logged there or as a child
-  ticket, with where, what, how to reproduce, severity, the fix commit and the proof. The running
-  table is `docs/SP-WITH-FRIENDS-DEFECTS.md`.
+  ticket, with where, what, how to reproduce, severity, the fix commit and the proof. Findings live
+  in `docs/sp-with-friends/`: one file per finding (`<nnn>-<slug>.md`: where, what, how to reproduce,
+  who is affected, severity, root cause, the fix and its proof), indexed by `docs/sp-with-friends/INDEX.md`
+  (one line per finding with its status).
 - **OT3-1063 always has an agent on it.** At every loop iteration or check-in the coordinator
   checks; if no agent is working it, the coordinator starts one, in its own worktree from
   `OpenTES3`, with the standing brief: hunt, log on OT3-1063, fix at the root with tests, update
@@ -315,7 +317,9 @@ ticket. Implementing a note is a separate decision for the maintainer.
 - **Every note** gives: what we have now (code paths, settings, evidence), the improvement and how
   to do it, its cost (effort, frame time, memory, download size), the risk for the browser and for
   multiplayer, whether it needs a rebake or new assets, any licensing concern, and a priority.
-- **The running document is `docs/GRAPHICS-OVERHAUL-NOTES.md`.** Concrete candidates may be filed
+- **Notes live in `docs/graphics-overhaul/`:** one file per topic or finding (`<area>-<slug>.md`,
+  for example `lighting-light-limits.md`), indexed by `docs/graphics-overhaul/INDEX.md` with the ranked
+  top 10 and one line per note. Concrete candidates may be filed
   as Backlog tickets that link back to OT3-1065. The look stays Morrowind, with no added HUD.
 - **OT3-1065 always has an agent on it.** Like OT3-1063, the coordinator checks at every iteration
   or check-in, starts one if none is working, and starts the next when one finishes. Feed it every
