@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s1340: THERANA'S CHAMBER WITH A FRIEND: THE COUNCILLOR BOOK, THE SKIRT AND RA'ZAHR'S DEATH
-// (OT3-1063, findings 053 and 054). Everything happens in one room of Morrowind.esm:
+// (OT3-1063, findings 053, 054 and 055). Everything happens in one room of Morrowind.esm:
 // "Tel Branora, Upper Tower: Therana's Chamber" holds Therana (ref 357797), her slave Ra'Zahr
 // (357795) and a Brown Book of 3E 426 (483479).
 //
@@ -11,7 +11,9 @@
 // click was swallowed, the book did not even open) and nobody ran the skirt (it sits in a
 // player's pack): HT_TheranaClothes 70 never came. Finding 054 (9ad22f9a1): Ra'Zahr's "new
 // clothes" choice orders Therana->StartCombat "Ra'Zahr"; no human lands a blow, so his death
-// named no fighter and every witness took his `dead` fact for good.
+// named no fighter and every witness took his `dead` fact for good. Finding 055 (aaa66f9fd): that
+// line is a DIALOGUE RESULT, which never reached the peer at all (applied to B's AI-off puppet of
+// Therana only): now an order the server admits as a fight the content's dialogue results start.
 //
 //   0. A and B start in the Chamber (startCell), the peer holds it, each marked (players.db).
 //   1. THE BOOK, CLICKED BY BOTH: A activates the Brown Book (activate:, the engine's own
@@ -27,8 +29,9 @@
 //      INFO 20576138042911313219 ("Why don't you put it on.").
 //   4. B GIVES THE SKIRT TO RA'ZAHR, A STANDS BY: B asks Ra'Zahr "new clothes" (INFO
 //      1474919062366228919) and chooses 1 "Yes, wear it." (INFO 2995477702150928555: Journal 72,
-//      the skirt to Ra'Zahr, Therana->StartCombat "Ra'Zahr", Goodbye). The server logs B's combat
-//      order on Therana (world.script_order); Ra'Zahr dies on B's screen. Facts: B holds the
+//      the skirt to Ra'Zahr, Therana->StartCombat "Ra'Zahr", Goodbye). The peer logs B's combat
+//      order on Therana ('[mp] script order combat on therana ... @dialogue:'; finding 055); Ra'Zahr
+//      dies on B's screen. Facts: B holds the
 //      `dead` fact on Ra'Zahr, A does NOT (finding 054); A's journal is still 10 and A's stored
 //      kill tally has no Ra'Zahr.
 //   5. A PUTS THE SKIRT ON (use:, OnPCEquip on A's engine): A's copy of Therana reads
@@ -47,15 +50,14 @@
 //   - ForceGreeting from A's own engine (client-class BILL_MT_WritTherana on a puppet) opens A's
 //     dialogue as any client-class greeting does; the greeting's StartCombat Player forks Therana
 //     for A (OT3-358) and A outlasts her first spells (a raised pool).
-// With scriptClasses on (both findings are about the class table; production runs it off: there a
-// client runs every script, the book and the skirt work, and the order never reaches the peer, so
-// Therana never attacks Ra'Zahr: noted in finding 054).
+// With scriptClasses on: 053 is about the class table (production runs it off; there a client runs
+// every script and the book and the skirt work). 055's dialogue order needs no class table.
 // RETAIL DATA + managed peer + phase tables + TEST_HOOKS (activate:, give:, use:, quest:, topic:,
 // lscript:, mwscript:, snapto:, gvar:, bot:). Written, not run: needs the peer with 0efce7263 (the
-// tables) and 9ad22f9a1.
+// tables), 9ad22f9a1 and aaa66f9fd (engine + peer + the tables' dialogueFights).
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, STEP, acctName, deadOrGoneExpr, factsOf, hasFact, ownerToken,
-  realTables, resolveRef, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
+  peerLines, realTables, resolveRef, scriptClassesEnv, waitClasses } from './_phase.mjs';
 import { countOf, give, srvMatching } from './_journey.mjs';
 import { stageExpr, stageOf } from './_dialogue.mjs';
 import { converse, scriptMove, seam } from './_contract.mjs';
@@ -164,14 +166,15 @@ export default async function run(ctx) {
 
   // --- 4. B gives the skirt to Ra'Zahr; A stands beside B.
   await snapTo(ctx, a, { x: RAZAHR_AT.x + 120, y: RAZAHR_AT.y - 160, z: RAZAHR_AT.z }, { cell: CHAMBER, what: "near Ra'Zahr (the witness)", within: 300 });
-  const orders0 = srvEvents(ctx, 'world.script_order').length;
+  const orders0 = peerLines(ctx).length;
   await converse(ctx, b, RAZAHR, [{ topic: 'new clothes', expectInfo: INFO.razahrAsk }, { choice: 1, expectInfo: INFO.razahrWear }]);
   await b.waitFor(stageExpr(QUEST, 72), STEP, `B: "Yes, wear it." did not write ${QUEST} 72 (engine journal ${JSON.stringify(await stageOf(b, QUEST))})`);
   assert.equal(await countOf(b, SKIRT), 0, 'B still holds the skirt it gave Ra\'Zahr');
-  const order = srvEvents(ctx, 'world.script_order').slice(orders0)
-    .find((e) => e.kind === 'combat' && e.key === therana.key);
-  assert.ok(order, `no combat order on Therana (${therana.key}) reached the server after B's choice: ${JSON.stringify(srvEvents(ctx, 'world.script_order').slice(orders0)).slice(0, 400)}`);
-  ctx.log(`ok: 4a. B's choice wrote 72 and ordered Therana on Ra'Zahr (${JSON.stringify(order)})`);
+  const orderRe = /\[mp\] script order combat on therana by player \S+ \(@dialogue:/i;
+  for (const until = Date.now() + STEP; Date.now() < until && !peerLines(ctx).slice(orders0).some((l) => orderRe.test(l));) await ctx.sleep(500);
+  const order = peerLines(ctx).slice(orders0).find((l) => orderRe.test(l));
+  assert.ok(order, `B's dialogue result never ordered Therana on Ra'Zahr on the peer (finding 055); refusals: ${JSON.stringify(srvMatching(ctx, /world\.script_order_(forged|dropped)/).slice(-3)).slice(0, 400)}`);
+  ctx.log(`ok: 4a. B's choice wrote 72 and the peer set Therana on Ra'Zahr (${order.trim().slice(0, 160)})`);
   await b.waitFor(deadOrGoneExpr(RAZAHR), 180_000, "Ra'Zahr is dead on B's screen (Therana's fight)");
   const seenByA = await a.waitFor(deadOrGoneExpr(RAZAHR), 30_000, '').then(() => true, () => false);
   ctx.log(`  (A ${seenByA ? 'saw' : 'did NOT see'} Ra'Zahr die: ${seenByA ? 'the shared originals fought' : 'the fight ran in B\'s phase only'})`);
