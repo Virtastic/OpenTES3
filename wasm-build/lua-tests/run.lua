@@ -2900,9 +2900,29 @@ do
     (q:find("for _, e in ipairs(data.journalLog or {})", 1, true) or math.huge)
       < (q:find("for questId, index in pairs(data.quests or {})", 1, true) or 0))
   check('applyJournalEntry stamps through mp.addJournalEntryAt when stamped, else addJournalEntry',
-    q:find('if stamp then', 1, true) ~= nil
+    q:find('if stamp and stamp.d then', 1, true) ~= nil
       and q:find('mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm)', 1, true) ~= nil
       and q:find('quest:addJournalEntry(index)', 1, true) ~= nil)
+  -- OT3-1063 (finding 011): the speaker rides the log and the live relay into the engine.
+  check('a stamped entry with a speaker is rebuilt as the speaker wrote it',
+    q:find('if named then mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm, named)', 1, true) ~= nil)
+  check('a relayed entry with a speaker (no stamp) is built today with it',
+    q:find('mp.addJournalEntryAt(questId, index, -1, 0, 0, named)', 1, true) ~= nil
+      and q:find("local stamp = (type(data.actor) == 'string' and data.actor ~= '') and { n = data.actor } or nil", 1, true) ~= nil)
+  do
+    package.loaded['scripts.mp.quests'] = nil
+    local qm = require('scripts.mp.quests')
+    local infos = { { id = '111', questStage = 10 }, { id = '222', questStage = 20 }, { id = '333', questStage = 30 } }
+    local entries = {
+      { id = '111', questId = 'mg_staffofmagnus', actorName = 'Trebonius Artorius' },
+      { id = '999', questId = 'other', actorName = 'Fargoth' },
+      { id = '222', questId = 'mg_staffofmagnus', actorName = '' },
+    }
+    check('speakerOf: the stage\'s own entry names its speaker', qm.speakerOf(entries, infos, 10) == 'Trebonius Artorius')
+    check('speakerOf: a script\'s entry (no speaker) is nil', qm.speakerOf(entries, infos, 20) == nil)
+    check('speakerOf: a stage set without its entry (SetJournalIndex) takes no other stage\'s speaker', qm.speakerOf(entries, infos, 30) == nil)
+    check('speakerOf: a stage the quest does not have is nil', qm.speakerOf(entries, infos, 40) == nil and qm.speakerOf(entries, nil, 10) == nil)
+  end
   check('a pre-player entry keeps its stamp and order through the retry',
     q:find("for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end", 1, true) ~= nil)
   -- 259: only a named exterior becomes a visited location.
@@ -12265,7 +12285,7 @@ do
   check('the journal hook reads the causer inside the run and the global hook too',
     pl:find('mp.currentCauser and mp.currentCauser() or 0', 1, true) ~= nil
     and gl:find('quests.onQuestUpdate(data.questId, data.stage, data.by)', 1, true) ~= nil
-    and q:find("outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by) })", 1, true) ~= nil
+    and q:find("outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by), actor = quests.entrySpeaker(questId, stage) })", 1, true) ~= nil
     and q:find('by = globalCauser[name] })', 1, true) ~= nil)
 
   -- Behaviour: the peer stamps `by`; a human never does.

@@ -2305,13 +2305,17 @@ namespace MWMP
         // rebuilds its whole journal from the server at join -- so every entry read as
         // written on the day of the relog. Same dedupe and index handling as addEntry
         // (Journal::addEntryStamped); only the stamp differs.
-        api["addJournalEntryAt"] = [luaManager = context.mLuaManager](
-                                       std::string_view questId, int index, int day, int month, int dayOfMonth) {
+        // OT3-1063 (finding 011): `actorName`, the speaker the entry was written by (the server's
+        // log keeps it), rebuilds the text as that speaker's dialogue wrote it (Journal::
+        // addEntryNamed: %Name is the NPC's, not the player's). Absent or '': the player is the
+        // actor, as before. `day` < 0: dated today (a live relay, not a replay).
+        api["addJournalEntryAt"] = [luaManager = context.mLuaManager](std::string_view questId, int index, int day,
+                                       int month, int dayOfMonth, sol::optional<std::string> actorName) {
             ESM::RefId id = ESM::RefId::deserializeText(questId);
+            std::string name = actorName.value_or(std::string());
             luaManager->addAction(
-                [id, index, day, month, dayOfMonth] {
-                    MWBase::Environment::get().getJournal()->addEntryAt(
-                        id, index, MWMechanics::getPlayer(), day, month, dayOfMonth);
+                [id, index, day, month, dayOfMonth, name] {
+                    MWBase::Environment::get().getJournal()->addEntryNamed(id, index, name, day, month, dayOfMonth);
                 },
                 "MPAddJournalEntryAt");
         };

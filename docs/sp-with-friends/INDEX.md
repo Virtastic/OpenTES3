@@ -46,4 +46,4 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
-| 011 | After a relog, a quest journal entry's %Name names the player instead of the speaker | persistence, UI, quests | low | open | [011](011-journal-name-is-player-after-relog.md) |
+| 011 | After a relog, a quest journal entry's %Name names the player instead of the speaker | persistence, UI, quests | low | fixed, unbaked (engine + peer) | [011](011-journal-name-is-player-after-relog.md) |

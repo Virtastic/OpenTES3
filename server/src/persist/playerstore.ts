@@ -291,7 +291,9 @@ export interface PlayerDoc {
   // Backlog 257: the entries in the order they were earned, stamped with the world clock
   // (d = dayspassed, m = month, dm = day of month), so a relog rebuilds a dated journal
   // instead of one entry per quest all dated today. Capped; the map above stays the truth.
-  journalLog?: { q: string; i: number; d: number; m: number; dm: number }[];
+  // n (OT3-1063 finding 011): the speaker whose dialogue wrote the entry, when one did: a relog's
+  // rebuild names them in the text (%Name), not the player.
+  journalLog?: { q: string; i: number; d: number; m: number; dm: number; n?: string }[];
   // OT3-454: the journal's revision. Changed only when the journal is replaced from outside the
   // game (a moderator's /quest set or clear, a point-in-time restore). A client rejoining the
   // SAME revision keeps the stages its engine reached and sends back what the server lacks; a

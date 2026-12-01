@@ -330,9 +330,17 @@ local function applyJournalEntry(questId, index, stamp, regress)
     -- the engine journal starts EMPTY every session and is rebuilt from JournalSync: with
     -- index-only, every player's journal read blank after a relog while their quests still
     -- gated correctly. Repeats are safe — Topic::addEntry dedupes by info id.
+    -- OT3-1063 (finding 011): `stamp.n`, the speaker the entry was written by (the server's log
+    -- keeps it), rebuilds the text as their dialogue wrote it: "I showed %Name my Wizard's Staff."
+    -- named the PLAYER after every relog. A live relay (no stamp) carries it as `stamp = { n = }`
+    -- too, dated today (d = -1).
     local ok = pcall(function()
-        if stamp then
-            mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm)
+        local named = stamp and type(stamp.n) == 'string' and stamp.n ~= '' and stamp.n or nil
+        if stamp and stamp.d then
+            if named then mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm, named)
+            else mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm) end
+        elseif named and mp.addJournalEntryAt then
+            mp.addJournalEntryAt(questId, index, -1, 0, 0, named)
         else
             quest:addJournalEntry(index)
         end
@@ -392,7 +400,39 @@ function quests.onQuestUpdate(questId, stage, by)
     journalSent = journalSent + 1
     -- OT3-283: on the peer, the player whose activation / started script / kill ran the
     -- script that wrote this entry (the server credits that character alone).
-    outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by) })
+    -- OT3-1063 (finding 011): and the speaker whose dialogue wrote it, kept in the server's log
+    -- so the relog's rebuild names them (%Name), not the player.
+    outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by), actor = quests.entrySpeaker(questId, stage) })
+end
+
+-- OT3-1063 (finding 011): the speaker of this stage's journal entry on this engine (the engine
+-- adds the entry before onQuestUpdate reports the stage), or nil: a script's entry, a stage set
+-- without an entry (SetJournalIndex), an older engine without the field. The entry is matched by
+-- the stage's INFO id, so another stage's speaker is never taken. Pure but for the engine reads
+-- it is handed (journal entries, the quest's infos), so the Lua runner drives it with stubs.
+function quests.speakerOf(entries, infos, stage)
+    local infoId
+    for _, info in ipairs(infos or {}) do
+        if info.questStage == stage then infoId = info.id; break end
+    end
+    if not infoId then return nil end
+    for i = #entries, math.max(1, #entries - 32), -1 do
+        local e = entries[i]
+        if e and e.id == infoId then
+            local n = e.actorName
+            return (type(n) == 'string' and n ~= '') and n or nil
+        end
+    end
+    return nil
+end
+function quests.entrySpeaker(questId, stage)
+    local player = playerObj()
+    if not player then return nil end
+    local ok, name = pcall(function()
+        local rec = core.dialogue.journal.records[questId]
+        return quests.speakerOf(types.Player.journal(player).journalTextEntries, rec and rec.infos, stage)
+    end)
+    return ok and name or nil
 end
 
 -- ================================================================== mwscript globals
@@ -1175,7 +1215,9 @@ local handlers = {}
 handlers.MP_JournalEntry = function(data)
     local index = asInt(data.index)
     if type(data.questId) ~= 'string' or index == nil then return end
-    applyJournalEntry(data.questId, index, nil, data.regress == true)
+    -- OT3-1063 (finding 011): a stage credited from someone else's dialogue names its speaker.
+    local stamp = (type(data.actor) == 'string' and data.actor ~= '') and { n = data.actor } or nil
+    applyJournalEntry(data.questId, index, stamp, data.regress == true)
 end
 
 handlers.MP_JournalSync = function(data)
@@ -1202,7 +1244,8 @@ handlers.MP_JournalSync = function(data)
         local idx = asInt(e.i)
         if type(e.q) == 'string' and idx and type(e.d) == 'number' then
             -- OT3-278: each isolated: one that throws must not lose the rest or journalSynced.
-            guard.entry('JournalSync.log', applyJournalEntry, e.q, idx, { d = asInt(e.d), m = asInt(e.m) or 1, dm = asInt(e.dm) or 1 })
+            guard.entry('JournalSync.log', applyJournalEntry, e.q, idx, { d = asInt(e.d), m = asInt(e.m) or 1, dm = asInt(e.dm) or 1,
+                n = type(e.n) == 'string' and e.n or nil }) -- OT3-1063 finding 011: the speaker
         end
     end
     -- OT3-278: a stage this client wrote that the sync does not include yet -- still in the

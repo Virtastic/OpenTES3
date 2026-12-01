@@ -311,6 +311,17 @@ export function presentForCredit(m: Pick<Player, 'lastInputAt' | 'lastActivityAt
 
 type JournalLogEntry = NonNullable<PlayerDoc['journalLog']>[number];
 
+/** OT3-1063 (finding 011): a JournalEntry's `actor`, the speaker whose dialogue wrote the entry
+ *  (an NPC record's name: retail's longest is under 32 characters). Anything else is no speaker:
+ *  the replay then uses the player, as before. Control characters are refused, not stripped. */
+export const MAX_SPEAKER_NAME = 64;
+export function speakerArg(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  if (t === '' || t.length > MAX_SPEAKER_NAME || /[\u0000-\u001f\u007f]/.test(t)) return undefined;
+  return t;
+}
+
 function index(v: LValue | undefined): number | undefined {
   const n = finite(v);
   return n !== undefined && Number.isInteger(n) && n >= 0 && n <= MAX_INDEX ? n : undefined;
@@ -1095,6 +1106,7 @@ export class Quests {
     const questId = str(body.get('questId'));
     const idx = index(body.get('index'));
     const actorRefId = body.get('actorRefId');
+    const speaker = speakerArg(body.get('actor')); // OT3-1063 finding 011
     // OT3-292: a bystander's kill-reached stage (its engine ran the dead NPC's OnDeath too) is
     // not theirs: observed, or refused before any reward hint under enforce.
     if (questId && idx !== undefined && this.ctx.killEffects && !this.ctx.killEffects.allowJournal(player, questId, idx)) {
@@ -1161,9 +1173,9 @@ export class Quests {
         this.ctx.players.update(h.charId, (doc) => {
           const log = (doc.journal ??= {});
           log[questId] = Math.max(log[questId] ?? -1, idx);
-          this.logEntry(doc, questId, idx);
+          this.logEntry(doc, questId, idx, speaker);
         }, 'now');
-        h.peer.sendEvent('JournalEntry', { questId, index: idx });
+        h.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
       }
       // OT3-283: no causer named (or nobody to credit) -- counted in omwmp_event_causers_total
       // {event="JournalEntry",source="unattributed"} too; `credited` is the fallback's reach.
@@ -1193,12 +1205,12 @@ export class Quests {
     // took it. A quest step a player has earned must survive the next instant.
     this.ctx.players.update(player.charId, (doc) => {
       (doc.journal ??= {})[questId] = idx;
-      this.logEntry(doc, questId, idx);
+      this.logEntry(doc, questId, idx, speaker);
     }, 'debounced');
     // OT3-676: the enables this stage's result script makes are this character's, whether or not
     // its engine reports them (a ref it holds enabled already reports nothing).
     this.ctx.stageReached?.(player, questId, idx, this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script');
-    if (!regressing) this.creditParty(player, questId, idx);
+    if (!regressing) this.creditParty(player, questId, idx, speaker);
   }
 
   // OT3-90: party credit. A member gets the stage the writer just reached when they are
@@ -1249,7 +1261,7 @@ export class Quests {
     return stages === undefined || stages.includes(idx) || this.ctx.unlistedStage?.(questId.toLowerCase(), idx) === true;
   }
 
-  private creditParty(player: Player, questId: string, idx: number): void {
+  private creditParty(player: Player, questId: string, idx: number, speaker?: string): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
     // OT3-660: a stage the quest's content does not have (a modified client's made-up index) is
@@ -1275,9 +1287,9 @@ export class Quests {
       }
       this.ctx.players.update(m.charId, (doc) => {
         (doc.journal ??= {})[questId] = idx;
-        this.logEntry(doc, questId, idx);
+        this.logEntry(doc, questId, idx, speaker);
       }, 'now');
-      m.peer.sendEvent('JournalEntry', { questId, index: idx });
+      m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
   }
@@ -1300,11 +1312,12 @@ export class Quests {
 
   // Backlog 257: the dated, ordered log behind the questId->index map. One line per entry
   // the engine would keep (Journal::addEntry ignores a repeat of the same stage).
-  private logEntry(doc: { journalLog?: JournalLogEntry[] }, q: string, i: number): void {
+  // OT3-1063 (finding 011): `speaker`, the NPC whose dialogue wrote it (speakerArg), kept as `n`.
+  private logEntry(doc: { journalLog?: JournalLogEntry[] }, q: string, i: number, speaker?: string): void {
     const t = this.ctx.cells.worldM7().time;
     const logList = (doc.journalLog ??= []);
     if (logList.some((e) => e.q === q && e.i === i)) return;
-    logList.push({ q, i, d: daysPassed(t), m: t.month, dm: t.day });
+    logList.push({ q, i, d: daysPassed(t), m: t.month, dm: t.day, ...(speaker ? { n: speaker } : {}) });
     if (logList.length > MAX_JOURNAL_LOG) logList.splice(0, logList.length - MAX_JOURNAL_LOG);
   }
 

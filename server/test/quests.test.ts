@@ -510,6 +510,45 @@ test('the journal sync carries the entries in the order they were earned, with t
   assert.deepEqual([third.d, third.m, third.dm], [daysPassed(clock), clock.month, clock.day], 'stamped with the clock as it stood');
 });
 
+// OT3-1063 (finding 011): a journal entry written by a speaker's dialogue ("I showed %Name my
+// Wizard's Staff.") keeps the speaker's name in the log, so the relog's rebuild names the NPC,
+// not the player. A bad name is no name (the rebuild then uses the player, as before).
+test('the journal log keeps the speaker of each entry for the relog\'s rebuild', async (t) => {
+  const { server } = await boot(t);
+  const a = await TestClient.connect(server.port);
+  await a.joinAsNew('Alice');
+  await a.waitEvent('PlayerList');
+  await a.waitEvent('JournalSync');
+  a.sendEvent('JournalEntry', { questId: 'mg_staffofmagnus', index: 10, actor: 'Trebonius Artorius' });
+  a.sendEvent('JournalEntry', { questId: 'a1_1_thelefthanded', index: 10 });
+  a.sendEvent('JournalEntry', { questId: 'a1_2_antabolisinformant', index: 10, actor: 'x'.repeat(65) });
+  a.sendEvent('JournalEntry', { questId: 'ms_lookout', index: 20, actor: 'bad\u0001name' });
+  await fence(a, a);
+  await server.flush();
+  a.close();
+  await a.closed;
+  const again = await TestClient.connect(server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Alice');
+  const sync = (await again.waitEvent('JournalSync')).value as { journalLog: { q: string; i: number; n?: string }[] };
+  assert.deepEqual(sync.journalLog.map((e) => [e.q, e.i, e.n]), [
+    ['mg_staffofmagnus', 10, 'Trebonius Artorius'],
+    ['a1_1_thelefthanded', 10, undefined],
+    ['a1_2_antabolisinformant', 10, undefined],
+    ['ms_lookout', 20, undefined],
+  ]);
+});
+
+test('speakerArg: an NPC name, or nothing', async () => {
+  const { speakerArg, MAX_SPEAKER_NAME } = await import('../src/core/quests');
+  assert.equal(speakerArg('  Fargoth '), 'Fargoth');
+  assert.equal(speakerArg(''), undefined);
+  assert.equal(speakerArg(7), undefined);
+  assert.equal(speakerArg('a'.repeat(MAX_SPEAKER_NAME)), 'a'.repeat(MAX_SPEAKER_NAME));
+  assert.equal(speakerArg('a'.repeat(MAX_SPEAKER_NAME + 1)), undefined);
+  assert.equal(speakerArg('tab\there'), undefined);
+});
+
 test('a full journal log and a large quest map fit one JournalSync frame', async () => {
   const { lserNodeCount, LSER_MAX_NODES } = await import('../src/proto/lser');
   const journalLog = Array.from({ length: 5000 }, (_, i) => ({ q: `quest_${i % 700}`, i: (i % 20) * 10, d: i, m: 1 + (i % 12), dm: 1 + (i % 30) }));
