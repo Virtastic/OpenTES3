@@ -320,7 +320,12 @@ export class ScriptOrders {
     const sig = argSig(args);
     if (this.seen(`c|${player.charId}|${ref.key}|${kind}|${sig}`, at)) return drop('duplicate');
     if (!playerRelative && this.seen(`w|${ref.key}|${kind}|${sig}`, at)) return drop('idempotent');
-    if (!this.withinRate(`k|${player.charId}|${ref.key}|${kind}`, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, at)
+    // Finding 065 (s1343): a stat order is rated per STAT. Ra'tesh's bribe is seven stat orders on
+    // Karrod in one frame (Short Blade, Block, Medium Armor, Strength, Speed, Health, Fatigue) and
+    // the duel's end seven more: one bucket of six for the kind dropped the seventh (`rate`), so the
+    // paid-for Karrod kept his Fatigue and the restore lost a stat. The per-character bound stands.
+    const rateKind = kind === 'stat' && typeof args.stat === 'string' ? `stat:${args.stat}` : kind;
+    if (!this.withinRate(`k|${player.charId}|${ref.key}|${rateKind}`, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, at)
       || !this.withinRate(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
 
     // A follower / escort of THIS character: one owner per actor (the recruit's arbitration).

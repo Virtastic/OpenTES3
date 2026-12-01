@@ -69,3 +69,13 @@ values left alone, companion.lua's branch, the four opcodes in statsextensions.c
 (the bounds; `mod strength` was refused before). Both fail on the old code. Runner 4071 passed, 0 failed. Needs an
 engine rebake (C++, client Lua) and the peer (server TS, the scripts). Scenario s1343 (written, not run) plays the
 bribe and the duel.
+
+## Release 8 proof (s1343 failed): the seventh order was rated away, and the scenario miscounted
+
+On 63759b64 A's bribe sent seven stat orders on Karrod in one frame; the server forwarded six and dropped the seventh
+(`world.script_order_dropped why=rate`: `MAX_PER_REF_KIND_PER_MIN` = 6 per ref and KIND), so Karrod kept his Fatigue,
+and the duel's restore (seven more inside the minute) would have lost all of its orders. The peer logged the six as
+one line plus a folded `"times":5` event, which s1343 counted as 2. **Fix:** a `stat` order is rated per ref and STAT
+(`scriptorders.ts`, the per-character 60 a minute stands), and s1343 counts a folded `simpeer.output` event `times`
+times. `scriptorders.test.ts` "finding 065 (s1343)" sends the bribe and the restore (14 orders, all forwarded; one stat
+past its own bound is still refused); it fails on the old code. Peer image (server TS).

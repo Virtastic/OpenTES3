@@ -110,6 +110,25 @@ test('ScriptOrders: reach, holder, phase, peer and unknown kinds are refused and
   assert.equal(await own.orders.handle(own.add(7, 'Avis'), o('resurrect', {})), 'own_holder');
 });
 
+test("ScriptOrders: finding 065 (s1343) Ra'tesh's bribe and the duel's restore -- fourteen stat orders on Karrod -- all reach the peer", async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const bribe: Array<[string, number]> = [['shortblade', -20], ['block', -20], ['mediumarmor', -20], ['strength', -40], ['speed', -30], ['health', -100], ['fatigue', -100]];
+  const results: string[] = [];
+  for (const [stat, v] of bribe) results.push(await r.orders.handle(a, o('stat', { op: 'mod', stat, value: v }, REF, 'karrodScript')));
+  r.tick(20_000); // the duel
+  for (const [stat, v] of bribe) results.push(await r.orders.handle(a, o('stat', { op: 'mod', stat, value: -v }, REF, 'karrodScript')));
+  assert.deepEqual(results, Array(14).fill('forwarded'), 'every stat of the bribe and of the restore is ordered');
+  assert.equal(r.toPeer().length, 14);
+  // One stat still has its own bound.
+  const results2: string[] = [];
+  for (let i = 0; i < ScriptOrders.MAX_PER_REF_KIND_PER_MIN + 1; i++) {
+    r.tick(10);
+    results2.push(await r.orders.handle(a, o('stat', { op: 'mod', stat: 'speed', value: i + 1 }, REF, 'karrodScript')));
+  }
+  assert.equal(results2.at(-1), 'rate', 'one stat ordered past its own bound');
+});
+
 test('ScriptOrders: a per-frame order is one order; repeats come back after the window; rate per ref per kind', async () => {
   const r = rig();
   const a = r.add(7, 'Avis');

@@ -23,7 +23,7 @@
 // distance). RETAIL DATA (Morrowind + Tribunal) + real tables + managed peer + TEST_HOOKS.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
-import { SCRIPT_CLASSES_RULES, peerLines, realTables, waitClasses, standingExpr } from './_phase.mjs';
+import { SCRIPT_CLASSES_RULES, peerLines, realTables, srvEvents, waitClasses, standingExpr } from './_phase.mjs';
 import { LONG } from './_journey.mjs';
 import { globalByHook, pair, skipped, stageByHook } from './_trib.mjs';
 
@@ -37,10 +37,18 @@ const THRONE = 'Mournhold, Royal Palace Throne Room';
 const KARROD = 'karrod';
 const BASE = ['strength', 'speed', 'shortblade', 'block', 'mediumarmor'];
 
-/** The peer's `[mp] script order <kind> on karrod by player <id> (...)` lines, with their kind. */
+/** The peer's `[mp] script order <kind> on karrod by player <id> (...)` lines, with their kind. The
+ *  server folds a run of identical peer lines into one `simpeer.output` event with `times` (the
+ *  release 8 proof run: six stat orders logged as one line plus `"times":5`), so each event counts
+ *  as many times as it says; the peer's own log tail is the fallback when the server relays none. */
 function karrodOrders(ctx, id) {
   const re = new RegExp(`\\[mp\\] script order (\\w+) on karrod by player ${id} \\(`, 'i');
-  return peerLines(ctx).map((l) => re.exec(l)).filter(Boolean).map((m) => m[1].toLowerCase());
+  const out = [];
+  for (const e of srvEvents(ctx, 'simpeer.output')) {
+    const m = re.exec(String(e.text ?? ''));
+    if (m) for (let i = 0; i < Math.max(1, Number(e.times) || 1); i++) out.push(m[1].toLowerCase());
+  }
+  return out.length ? out : peerLines(ctx).map((l) => re.exec(l)).filter(Boolean).map((m) => m[1].toLowerCase());
 }
 const refusals = (ctx) => peerLines(ctx).filter((l) => /scriptOrder.*(stat:story|not-the-line|:no-actor)/.test(l));
 
