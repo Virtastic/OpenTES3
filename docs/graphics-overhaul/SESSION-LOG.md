@@ -402,3 +402,44 @@ Queue for the next agent:
    `base_anim_female.1st.nif`'s `enviro 01` on a `W_short sword` node; the 4 untextured particle shapes (rockslides);
    on-strike enchantment hit effects (they take the same `hitPos` as blood: BL1 moves them too); water splashes and
    ripples from hits and arrows (`emitWaterRipple`).
+
+---
+
+## 2026-12-01: research pass 34 (thirty-first standing agent, branch ot3-fan-gfx1065ae)
+
+Queue item 0 of pass 33: nothing stale. Run-bound items: `~/opentes3-work/logs/` held no `s1283-r7*` or
+`wgcmp-r12*` (release 7b's proof run going). A run-free subject from item 7: water splashes and ripples from bodies,
+hits and arrows. Scratch reader `gfxad/rs.mjs` (NIF block dump) in the scratchpad; nothing in the repo. One existing
+frame read: s1001's `webgl2-ripples.png` from `wg-b7c67860-evidence`.
+
+- **New: `water-ripples-wakes-splashes.md` (P1 for WR1 and WR2).** Shader water is on every tier, so the ripples
+  are always `Ripples`: two full-screen `RGBA16F` 1024x1024 passes (2.5 units a texel) on every exterior frame, even
+  with no water in view (est. 0.3-0.8 ms on low-tier GPUs, not yet timed). One step a frame whatever the frame rate:
+  at 29 fps rings spread at 38 units/s instead of 79 and halve in 1.17 s instead of 0.57. Every actor and arrow
+  stamps the same 12-unit ring; `blendClose` hides the player's own rings within 51 units; magic bolts cross the
+  water with no mark; a jump into water only plays a sound. WR1-WR7 with the how-to.
+- **Comments:** the new note's 📎 comment was posted and checked identical to the committed file by `verify.py`;
+  INDEX.md's (f8857464) and this log's (ef206483) were sent last, one per call.
+
+Queue for the next agent:
+
+0. A new pass that changes INDEX.md and this log sends both at its end, one per call (`verify.py` in the scratchpad).
+1. s1283 with `MEASURE_ON=1` on release 7b's images (log `~/opentes3-work/logs/s1283-r7.out`): `meshes > 0` per
+   tier, the paired draw change, `atlasPeakMb`, seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its two
+   INDEX rows.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`) into the parity note; s1068 on WebGPU. Any WebGPU
+   timestamp of the two ripple dispatches goes into the ripples note's Finding 3 (replacing the estimate).
+3. The live log once per pass: low and mid tiers, Balmora and Vivec, other machines for the 7-8 µs a draw figure,
+   whether `vd=` gets added; long frames at a first spell cast (the glow note's G2); exterior `gpuMs` in Ald'ruhn
+   against Seyda Neen on one machine (the ripple passes are a fixed cost in both).
+4. AA zooms (K2, N3, FL2) when s1068 gets AA1-AA4.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber, also SP2/SP4); far-cascade shadows.
+6. Frames when the coordinator has a slot: pass 29's item 6, pass 30's Ald'ruhn burst, the glow note's two poses and
+   the Fireblade crop, the blood note's step 7, plus the ripples note's s1001 views (30 fps ring spacing, a jump off
+   the Seyda Neen dock, an arrow into the bay).
+7. Run-free subjects: interior dust beyond W3; creature eyes at night; lamps on walls and platforms (check
+   `lights-exterior-lamps-day-night.md` first); the storms note's AS5 line could point to the particles note;
+   `base_anim_female.1st.nif`'s `enviro 01` on a `W_short sword` node; the 4 untextured particle shapes (rockslides);
+   on-strike enchantment hit effects (BL1 moves them too); swimming and diving bodies seen from below the surface
+   (the diving note against WR5's bubbles); waterfalls and fountains (`ex_imp_pool_01`'s droplet texture, any retail
+   waterfall meshes).
