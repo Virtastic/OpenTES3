@@ -140,7 +140,9 @@ test('installing twice wraps once', () => {
 });
 
 test('the gateway copy and the page copy are the same file', { skip: noPlay }, () => {
-  assert.equal(readFileSync(PLAY_COPY, 'utf8'), SRC);
+  // The licence line differs by design (play/ is GPL, server/web/ AGPL: NOTICE); the code must not.
+  const body = (x: string) => x.replace(/^\/\/ SPDX-License-Identifier: [^\n]*\n/m, '');
+  assert.equal(body(readFileSync(PLAY_COPY, 'utf8')), body(SRC));
 });
 
 /** Index of the first <script ...> tag of an HTML text, and of the alias script's tag. */

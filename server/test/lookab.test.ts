@@ -62,7 +62,7 @@ test('look-ab plan: twelve tickets, every variant x view shot once, alike boots 
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 26);
+  assert.equal(p.runs.length, 29); // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1
   // The default page on high at the scenario's hour is the baseline of five tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
@@ -126,7 +126,7 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : null);
-  assert.equal(asIs.runs.length, 26);
+  assert.equal(asIs.runs.length, 29);
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);

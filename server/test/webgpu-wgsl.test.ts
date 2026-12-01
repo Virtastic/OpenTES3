@@ -441,7 +441,7 @@ test('wgsl-bake checkBlocks: each sidecar block matches its WGSL struct, and bot
     'block 0 1 32', 'uniform 0 1 0 vec4 0 bump', 'uniform 0 1 16 int 0 colorMode']);
   const vgood = reflect(['block 0 4 160', 'uniform 0 4 64 vec3 0 gridSize']);
   const files: Record<string, [string, string]> = { v: [wgsl, vgood], f: [wgsl, good] };
-  const run = () => b.checkBlocks([['v', 'f']], (h: string) => files[h][0], (h: string) => files[h][1]);
+  const run = () => b.checkBlocks([['v', 'f']], (h: string) => files[h]![0], (h: string) => files[h]![1]);
   assert.deepEqual(run(), []);
   // a member at another offset than naga's, a size off, a name the struct lacks, the stages disagreeing
   files.f = [wgsl, good.replace('uniform 0 4 76 float 0 near', 'uniform 0 4 72 float 0 near')];
