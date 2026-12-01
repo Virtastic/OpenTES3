@@ -52,6 +52,7 @@ The rules this work keeps:
 | OT3-1029 | round 8: apply records, the matrix block without a batch, draw records | **written, unbaked (2026-12-01)**: a kept batch answers the locations the WebGPU leaf applied from the leaf's record of the apply (`LocationGenerations::appliedAt`, applied=), the per-draw matrix block comes from `DrawInputs::drawMatrices` (direct=), each geometry keeps its draw record (modules, program, buffers read, pipelines, index lists; `VertexBuf::DrawRecord`, records=), the projectionMatrix remap has a float-keyed front memo; osg-bench gives each reflection its own GLSL. Byte-identical on all three reflection sets. osg-bench: 7.11 -> 5.83 us a draw median with OT3-1162 (-18%); expected balmora-street p50 ~26-26.6 ms: **~0.87-0.89x today's WebGL2 (29.9), ~0.95-0.97x WebGL2 once it has OT3-1162 too (~27.4): parity, not yet 0.9x** (section "OT3-1029", round 8) | `wg_leaf.hpp` (`Applied`, `appliedAt`), the bridge's `uniformsId`, `valuesOf`, `drawMatrices`, `ProjectionUniformFront`; `wgpu_scene.hpp` (`DrawMatrices`), `wgpu_scene.cpp` (`DrawRecord`, `matchRecord`, `recordSlot`, `recordEpoch`), `scene_logic.hpp` (`sameGlState`); tests `wg_leaf_test`, `scene_logic_test`, `wg_perf_test`, `webgpu-perf` |
 | OT3-1029 | round 9: block slices by content, deferred miss counts, projectionMatrix kept | **written, unbaked (2026-12-01)**: a uniform block binds a slice of the frame whose members were written from the same sources (`BlockSliceCache`, `UniformValue::source/version`: the material blocks of a material drawn again, the light list shared by every program of a run; slices=, uniformKiB 2551 -> 490 a frame), a block's unused names and a kept texture group's notes counted per draw and added per name, OpenMW's projectionMatrix kept in a batch of the same clip convention; perf line sameGraph=/sameMesh= (instancing's share, for s992). Same block contents on all three reflection sets (`-DOMW_WGPU_BLOCK_SUM`). osg-bench: 5.50 / 5.81 -> 4.90 / 5.25 us a draw (min / median, -11% / -10%); expected balmora-street p50 ~24.8-25.5 ms: **~0.90-0.93x WebGL2 with OT3-1162 (~27.4)**, at the 0.9x target on the min, short of it on the median (section "OT3-1029", round 9) | `wg_perf.hpp` (`ValueIdent`, `identShare`, `BlockSliceCache`), `wgpu_scene.hpp` (`UniformValue::source`, `UniformBatchMemo::convention`), `wgpu_scene.cpp` (`noteIdent`, `flushUnused`, `flushTextureNotes`), the bridge's `lookup`, `uniformsId`, `askedEveryDraw`, `WgRenderLeaf::render`; tests `wg_perf_test`, `scene_logic_test`, `webgpu-perf` |
 | OT3-1029 | round 10: the browser's frame measured, the A/B failures | **measured (2026-12-01)**: `wasm-build/frame-profile.mjs` (`HARNESS_WG_PROFILE`): the engine's frame is the page's main thread flat out on both renderers (no GPU or present wait); unprofiled, street / east-up: cull 7.4-9, rest 10-12.5 on both, draw WebGL2 12.3 / 14.4 vs WebGPU frameMs 14.7 / 18.7 (8.3 vs 7.0 us a draw): 1.06-1.12x. 0.9x needs WebGPU's draw <= 9.3 / 10.9 ms (-37-42%): a retained draw per unchanged leaf, not more trimming (section "OT3-1029", round 10). Fixed: no disableNormals on web particle keys (the ash storm's; needs the bake's wgsl/out), the rain key check (keys compiled before the state), s1001's cabin poses, chargen-deck's rule | `wasm-build/frame-profile.mjs`, `_webgpuab.mjs`, `mp-harness.mjs` (`browserCdp`), `run-harness.sh`; `permutations.mjs`, `webgpu-accept-sky.mjs`; tests `frame-profile`, `webgpu-accept-sky` |
+| OT3-1029 | round 11: kept draws (step 1 of round 10's plan) | **written, unbaked (2026-12-01)**: an unchanged leaf's draw is drawn again from its last full draw's record. Checked without applying anything: chain structure, moved levels found again by name, textures, geometry stamp. Objects held, OSG's apply owed to the next full leaf, the program's applies replayed. Same block contents and draws checksums keep off/on on every bench scenario and base/head on all three reflection sets. osg-bench: static 5.26 -> 3.13 us a draw (-40%), frame uniforms moving -23%, plus new light lists -10%. Expected **~0.94-0.98x** WebGL2 on the street, 0.86x where only the camera moves: **not 0.9x**. Bundles and more need the frame uniforms in a block of their own (a WGSL change). Section "OT3-1029", round 11 | `wg_keep.hpp`, the bridge's `keepDraw`, `completeKeep`, `KeepSlot`, `WgRenderLeaf::render`; `wgpu_scene.hpp` (`KeptDraw`), `wgpu_scene.cpp` (`recordKeptBlock`, `Scene::drawKept`, `bindGroupFor`); osg-bench change options; tests `wg_keep_test` (ASan/UBSan), `webgpu-perf`, `webgpu-logic` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -1852,6 +1853,107 @@ WebGPU, s1001 PASS on both, ratio median 1.09); chargen-deck judged by the dim r
 
 **Expected ratio at the next bake: unchanged, ~1.06-1.12** (nothing in this round changes the engine's frame). 0.9x
 needs step 1 above, an engine change and its bake.
+
+**Round 11: kept draws (OT3-1029, 2026-12-01, unbaked).** Step 1 of round 10's plan: a leaf whose inputs did not
+change since its last full draw is drawn again from what that draw resolved, without applying, gathering or asking
+anything; only its matrices are computed. `wg_keep.hpp` (OSG-free, host-tested), the bridge's `keepDraw` /
+`completeKeep`, the scene's `KeptDraw` and `Scene::drawKept`. `?wgkeep=0` / `__omwWgpuKeep = false` /
+`HARNESS_WGKEEP=0` turn it off.
+
+How it holds:
+- **The record.** A full draw of a plain geometry (`osg::Geometry`, `TerrainDrawable`) fills a `KeptDraw` in
+  `Scene::draw`: each block's bytes and idents (round 9's), the texture group's bind group and its notes, the
+  buffers, pipelines and index lists (round 8's draw record). The bridge then checks that each uniform the blocks
+  and sampler units read is the one the leaf's own chain answers its name with (`uniformTop`, OSG's
+  OVERRIDE/PROTECTED rule). It keeps that uniform's level, object and modified count, and the program's
+  last-applied node for it. A draw that reads a value another draw left in the program is never kept: GL reads
+  that value, and it depends on the draw order. Neither is a draw with an unfound member some draw set, a
+  sampler unit or texture the state answers otherwise (the opaque depth copy), a bin with a StateSet, or a
+  dynamic, particle or query drawable.
+- **The check, before anything is applied** (`check`): the link epoch, the geometry's stamp (arrays and primitive
+  sets: identity, modified count, size, binding, mode, range), and the leaf chain's structure. Per level that is
+  the modes, the attributes (identity, plus the contents the GL state is read from: blend, depth, cull, colour
+  mask, polygon offset, clip control, divisor, the program's shaders), the defines, the texture modes, and the
+  uniform names with their override values. Each StateGraph's chain is its parent's plus one level
+  (`extendChain`), memoized per camera pass in flat tables stamped by serial. Then the texture at the top of
+  each unit read, and only the levels that moved: another StateSet or other uniform objects (each source found
+  again by name), or other modified counts (each source's count read). OpenMW's light lists are new StateSets
+  with new uniforms every frame, so their level moves every frame and the draw is still kept.
+- **Addresses are identities only while the object lives.** Everything a record compares by address is held:
+  each level's StateSet with its attributes, texture attributes and uniforms, and the geometry's arrays and
+  primitive sets (`KeepSlot::pins`). Without that, the bench's fresh light lists came back at the freed addresses
+  with the same modified counts, and kept draws read the previous frame's lights. Slots are keyed by the chain's
+  structure, the camera and the order within the frame, not by StateGraph, which is another one whenever a
+  StateSet of its chain is.
+- **OSG's state.** A kept leaf still makes OSG's stack moves (a bin inserts its StateSet by the previous leaf's
+  depth), but applies nothing. OSG's State diffs lazily against what it last applied, so the next full leaf
+  applies its StateSet even under the same StateGraph (`gOwedApply`), and the result is as if each leaf had
+  applied. The program's last-applied uniforms are replayed as the full path leaves them (GL's per-program
+  values), before that program's next applies or at the frame's end, while the uniforms are alive. The last
+  kept draw of a program covers every name it asks.
+- **The scene's side** (`drawKept`): every check comes before the first call (epochs, pass formats and
+  conventions, the geometry's upload, the textures' versions, unset members still unset, the matrices). Then the
+  same calls in the same order as `Scene::draw` makes. The matrix block goes through the program's mirror as in
+  bindResources. A material block binds the frame's slice with its idents, else its own copy uploaded. A moved
+  member is written into that copy only when no slice holds it (`Block::unpacked`). The frame's miss counts are
+  counted as the full path counts them.
+
+Correctness on osg-bench (new options: `BENCH_KEEP=0`, `BENCH_LIGHT_FRESH`, `_ANIMATE`, `_UNIFORM_EVERY`,
+`_TEXSWAP`, `_STATE_EVERY`, `_MOVE`, `_HIDE`, `_FRAME_UNIFORM`; `BENCH_CMDSUM=2` is the draws checksum, what each
+draw is made with apart from dynamic offsets; `BENCH_SUMLOG` logs each bound block):
+- Base, head with keep off and head with keep on give the same block contents and draws checksums on all three
+  reflection sets at 200 frames: reflect-shared `0c54bccb6fbd66c6` / `8ec70ba5`, reflect-lb32
+  `9ee32326f8bc0b39` / `f192aee5`, reflect `dc49017590274b7d` / `f1682ee5`.
+- Keep off and keep on give the same two checksums in every change scenario, alone and all together.
+- On the two older reflection sets nothing is kept: their material blocks hold the matrices, answered without
+  a source.
+- The writeBuffer and pass-call checksums matched base byte for byte with an early build of step 1. Since round 9
+  they depend on the heap layout (BlockSliceCache slots by a hash of the uniforms' addresses), so a static
+  allocation elsewhere moves them, keep off included. They are not the invariant any more.
+- Host tests: `wg_keep_test` (a state change, a texture swap, a light change, an animated mesh, a moving object,
+  culled-then-visible; 240 checks). Every `wasm-build/webgpu/test/*_test.cpp` now runs under ASan/UBSan in
+  `webgpu-logic.test.ts` (a probe; `OMW_WG_SANITIZE=0` turns them off), all passing.
+
+Measured on osg-bench (reflect-shared, `BENCH_LIGHTS=32 BENCH_LIGHT_RUN=8 BENCH_ORIENTATIONS=1`, 3 alternating runs of
+900 frames, median us a draw, SceneView::draw + swap; load 5-10):
+
+| frame | keep off / base | kept (step 1) | + step 1b | kept |
+|---|---|---|---|---|
+| static (only the camera moves) | 5.26 | 3.42 | 3.13 (-40%) | 100% |
+| frame uniforms every frame, a tenth moving, a twentieth animated | 5.71 | | 4.42 (-23%) | 96% |
+| + new light lists every frame | 5.57 | 5.27 | 5.02 (-10%) | 96% |
+
+Split of the static kept frame (frameMs a draw): Scene::drawKept 1.29, the bridge (OSG's stack moves, chain,
+slot, stamp, check) 1.65, gather 0.03, submit 0.10. Timed per section (each timer adds ~0.08): chain 0.5, slot 0.3,
+stamp 0.3, check 0.65, drawKept 1.7. With moved members: check +0.4, values +0.35, the held light lists +0.2
+(their deletion moves into the draw: the bench frees them outside the timed frame when they are not held), and the
+scene's repacks.
+
+**Expected at the bake** (round 10's model: the browser's draw ~1.66x the bench's per draw, street 1762 draws,
+WebGPU frameMs 14.68 of a 31.8 ms frame against WebGL2's 30.07):
+- a frame where only the camera moves: frameMs ~8.7, frame ~0.86x;
+- with the frame uniforms moving every frame (the sun, the shadow matrices, which sit in every material block):
+  ~11.3, ~0.94x;
+- with new light lists on most draws as well: ~13.2, ~1.0x.
+
+The game's noon street is between the last two, **~0.94-0.98x: not 0.9x**. The bake's perf line says which:
+`keptDraws=` against `draws=`, and `keepMiss=` with `__omwWgpuPerf.keepNone/Epoch/Geometry/Chain/Texture/Uniform/Scene`.
+
+**Step 2 (render bundles) and step 3 (one upload per buffer), not done, and why.**
+- **Bundles.** A bundle bakes each setBindGroup's dynamic offsets. Every kept draw's matrix block and, in the
+  game, every material block (frame uniforms in it) and lit draw's light block change every frame. A bundle
+  could only be reused with each draw's blocks at fixed offsets rewritten in place each frame, ~2.9 KiB a draw
+  (~5 MiB a frame), where the frame's slices upload ~330 KiB today.
+- **Uploads.** The uniform and vertex rings already upload once per ring buffer at the frame's end (round 9's
+  slices cut the bytes). The game's other ~40 writes a frame are geometry re-uploads into scattered arena ranges
+  (animated meshes), which a mirror-less arena cannot merge.
+
+What both need, and what turns the frame-uniform case into the static one (~0.86x), is a WGSL layout change:
+the frame uniforms (sun, fog, projection, shadow matrices, screen) in one per-frame block shared by every draw,
+the material uniforms alone in theirs, and the per-draw matrices read by instance index from one buffer. The
+material blocks of kept draws would then stay byte-identical between frames, their slices would be persistent,
+and runs of kept draws would have fixed offsets: bundles become possible. That is a wgsl-prep and WG5 corpus
+change (every module) plus the scene's block plans, the next round.
 
 **The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
 run once per renderer pass, so the same walk is shot on both:
