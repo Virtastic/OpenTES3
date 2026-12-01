@@ -263,6 +263,13 @@ namespace MWMP
      *  every frame while the bounty stands, and the owner needs one prompt, not sixty. */
     void recordArrest(ESM::RefNum avatar, ESM::RefNum guard);
 
+    /** OT3-1083: a blow by `avatar` on `guard` while that guard's arrest prompt is on its way to
+     *  the owner (he reached the wanted avatar under kArrestPromptSec ago, and it is still
+     *  wanted). Single player opens the arrest dialogue in the arrival's frame, so such a blow
+     *  cannot happen there: it is no new assault and the guard does not fight back
+     *  (MechanicsManager::actorAttacked). See arrestprompt.hpp. */
+    bool arrestPromptPending(ESM::RefNum avatar, ESM::RefNum guard);
+
     /** Drain the guards that reached ONE avatar since the last call. */
     std::vector<ESM::RefNum> takeArrestsFor(ESM::RefNum avatar);
 

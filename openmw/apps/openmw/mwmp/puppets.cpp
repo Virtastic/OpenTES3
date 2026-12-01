@@ -1,4 +1,5 @@
 #include "puppets.hpp"
+#include "arrestprompt.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -719,8 +720,29 @@ namespace MWMP
         constexpr auto sArrestCooldown = std::chrono::seconds(8);
     }
 
+    namespace
+    {
+        ArrestPrompts<ESM::RefNum>& arrestPrompts()
+        {
+            static ArrestPrompts<ESM::RefNum> p;
+            return p;
+        }
+        double promptClock()
+        {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+    }
+
+    bool arrestPromptPending(ESM::RefNum avatar, ESM::RefNum guard)
+    {
+        return arrestPrompts().pending(avatar, guard, promptClock(), avatarBounty(avatar));
+    }
+
     void recordArrest(ESM::RefNum avatar, ESM::RefNum guard)
     {
+        // OT3-1083: every arrival opens the guard's prompt window, the rate-limited forward or
+        // not -- in single player the arrival IS the dialogue, so no blow lands before it.
+        arrestPrompts().reached(avatar, guard, promptClock());
         const auto now = std::chrono::steady_clock::now();
         auto& at = lastArrestAt();
         const auto it = at.find(avatar);

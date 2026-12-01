@@ -4,6 +4,7 @@
 
 #include <osg/Stats>
 
+#include <components/debug/debuglog.hpp>
 #include <components/misc/rng.hpp>
 
 #include <components/esm/records.hpp>
@@ -1727,6 +1728,21 @@ namespace MWMechanics
         const MWWorld::Ptr& player = getPlayer();
         if (target == player || !attacker.getClass().isActor())
             return false;
+
+        // OT3-1083: a guard who has just reached this wanted avatar is still making his arrest:
+        // in single player the arrest dialogue opens in the arrival's frame, so no blow lands on
+        // him before it. On the peer the dialogue opens on the owner's machine a round trip later,
+        // and a swing released in that gap was a fresh assault (+40) that made him fight instead
+        // of arresting. Inside the prompt window the blow is no crime and no fight, as on a guard
+        // still pursuing (mwmp/arrestprompt.hpp).
+        if (MWMP::isAvatar(attacker.getCellRef().getRefNum())
+            && MWMP::arrestPromptPending(attacker.getCellRef().getRefNum(), target.getCellRef().getRefNum()))
+        {
+            Log(Debug::Info) << "[mp] avatar " << attacker.getCellRef().getRefNum().mIndex << " struck guard "
+                             << target.getCellRef().getRefNum().mIndex
+                             << " during his arrest prompt: no new assault, no fight";
+            return true;
+        }
 
         if (canCommitCrimeAgainst(target, attacker))
             commitCrime(attacker, target, MWBase::MechanicsManager::OT_Assault);
