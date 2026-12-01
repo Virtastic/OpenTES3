@@ -227,13 +227,6 @@ function M.layout(rows, head)
     return { w = w, h = y + M.PAD, prims = p }
 end
 
--- OT3-976: the frame's box on the HUD layer (GUI units), mirrored as hudPartyBox: the page's key
--- reminder hangs at the same left edge from the bottom and must not land across the frame.
-function M.box(lay)
-    if type(lay) ~= 'table' then return nil end
-    return { x = M.X, y = M.Y, w = lay.w, h = lay.h }
-end
-
 -- A signature of what is drawn: re-render only when it changed (bars to the percent).
 function M.sig(lay)
     if not lay then return '' end

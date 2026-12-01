@@ -40,7 +40,7 @@ test('lock hint: announced, says what to do, and Esc is left to the engine', opt
   const m = /if \(e\.key === 'Escape'\)\{\n([\s\S]*?)\n\s*return;\n\s*\}/.exec(html);
   assert.ok(m, 'Esc branch found');
   // OT3-775: the overlay is picked by omwEscTop (the one opened last); each branch names one.
-  for (const line of m[1]!.split('\n')) assert.match(line, /tourEl|keysEl|chatOpen|socialOpen|escTop === '(tour|keys|chat|social)'/, 'only for a page overlay: ' + line.trim());
+  for (const line of m[1]!.split('\n')) assert.match(line, /tourEl|chatOpen|socialOpen|escTop === '(tour|chat|social)'/, 'only for a page overlay: ' + line.trim());
   assert.match(html, /function omwEscTop\(stack, open\)\{[\s\S]*?return null;\n\s*\}/, 'no overlay open: Esc is not handled');
 });
 

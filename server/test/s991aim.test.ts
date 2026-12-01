@@ -81,7 +81,7 @@ test('OT3-994: s991 aims at the body before every Use tap, re-taps Weapon, and e
 
 test('OT3-994: every element touchWhy reads exists on the page, and tcMode reads no input touchWhy leaves out', { skip: skipPage }, () => {
   const html = readFileSync(PAGE, 'utf8');
-  for (const id of ['omw-touch', 'omw-tour', 'omw-ask', 'omw-keys', 'omw-social', 'omw-chat', 'omw-touch-offer']) {
+  for (const id of ['omw-touch', 'omw-tour', 'omw-ask', 'omw-social', 'omw-chat', 'omw-touch-offer']) {
     assert.match(html, new RegExp(`id="${id}"`), `#${id}`);
   }
   const m = /function tcMode\(o\)\{([\s\S]*?)\n {2}\}/.exec(html);

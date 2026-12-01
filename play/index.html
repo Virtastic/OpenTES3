@@ -5486,48 +5486,19 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 #omw-tour .dots{ display:flex; gap:8px; justify-content:center; margin:18px 0 14px; }
 #omw-tour .dot{ width:7px; height:7px; background:var(--mw-frame-lo, #2e2416); border:1px solid var(--mw-frame, #6e5a3a); transition:background .15s ease; }
 #omw-tour .dot.on{ background:var(--mw-text, #caa560); border-color:var(--mw-text-over, #dfc99f); }
-/* OT3-763: where the multiplayer keys are told. #omw-keys is the Controls window (the tour's
-   panel, a key list in a sunken well); #omw-keyhint the small corner reminder after the unlock,
-   fading out once each key has been used; #omw-cgnote the creation-time toast. Flat,
-   matte, the bronze bevel of the other panels: no gradients. */
-#omw-keys{ position:fixed; inset:0; z-index:72; display:none; align-items:center; justify-content:center;
-  background:rgba(6,5,3,.6); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px); }
-#omw-keys.show{ display:flex; }
-#omw-keys *{ box-sizing:border-box; }
-#omw-keys .panel{ position:relative; width:min(560px,94vw); max-height:90vh; overflow:auto; padding:22px 26px 18px; text-align:center; }
-#omw-keys .x{ position:absolute; top:8px; right:8px; width:28px; min-height:28px; height:28px; padding:0; font-size:20px; }
-#omw-keys .kick{ font-size:14px; line-height:1; letter-spacing:.06em; color:var(--mw-text-dim, #8c7a52); }
-#omw-keys h2{ margin:6px 0 12px; font:26px/1.15 var(--mw-font, Georgia, serif); letter-spacing:.04em; color:var(--mw-text-over, #dfc99f); }
-#omw-keys dl{ display:grid; grid-template-columns:auto 1fr; gap:6px 14px; margin:0; padding:10px 12px; text-align:left;
-  background:var(--mw-fill-sunken, rgba(0,0,0,.55)); border:1px solid var(--mw-frame-lo, #2e2416);
-  border-right-color:rgba(163,138,92,.35); border-bottom-color:rgba(163,138,92,.35); }
-#omw-keys dt{ white-space:nowrap; text-align:right; color:var(--mw-text-over, #dfc99f); }
-#omw-keys dd{ margin:0; color:var(--mw-text, #caa560); }
-#omw-keys .note{ margin:10px 0 0; font-size:14px; color:var(--mw-text-dim, #8c7a52); }
-#omw-keys .row{ display:flex; gap:10px; justify-content:center; margin-top:14px; flex-wrap:wrap; }
-#omw-keys .row button{ min-width:120px; }
-#omw-keys button:focus-visible{ outline:1px solid var(--mw-text-over, #dfc99f); outline-offset:2px; }
-#omw-keys .key, #omw-keyhint .key, #omw-cgnote .key{ display:inline-block; padding:0 6px; font:inherit; line-height:1.2;
+/* OT3-763's creation-time notice (#omw-cgnote): a short toast, top left, gone after a few
+   seconds. The Controls window and the corner reminder it also added are gone (OT3-1033, the
+   maintainer: "JUST NO"). Flat, matte, the bronze bevel of the other panels: no gradients. */
+#omw-cgnote .key{ display:inline-block; padding:0 6px; font:inherit; line-height:1.2;
   color:var(--mw-text-pressed, #f3eddd); background:var(--mw-fill-sunken, rgba(0,0,0,.55));
   border:1px solid var(--mw-frame-lo, #2e2416); border-right-color:rgba(163,138,92,.45); border-bottom-color:rgba(163,138,92,.45); }
-/* Bottom left, above the HUD bars (their height is --omw-hud-reserve-b), clear of the chat
-   (bottom right) and of the top-right corner, which is the connection indicator's alone. */
-#omw-keyhint{ position:fixed; left:12px; bottom:calc(10px + var(--omw-hud-reserve-b, 84px)); z-index:40; padding:3px 10px;
-  pointer-events:none; opacity:0; visibility:hidden;
-  font:15px/1.3 var(--mw-font, Georgia, serif); color:var(--mw-text, #caa560); background:var(--mw-fill, rgba(12,9,6,.86));
-  border:1px solid var(--mw-frame, #6e5a3a); border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c);
-  transition:opacity .6s ease, visibility 0s linear .6s; }
-#omw-keyhint.on{ opacity:.9; visibility:visible; transition:opacity .3s ease, visibility 0s; }
-#omw-keyhint .sep{ margin:0 6px; color:var(--mw-text-dim, #8c7a52); }
-body.omw-engine-window #omw-keyhint, #omw-keyhint.off-frame{ opacity:0; visibility:hidden; } /* OT3-976: no room clear of the party frame */
-/* The creation-time notice: a short toast, top left, gone after a few seconds. */
 #omw-cgnote{ position:fixed; left:12px; top:12px; z-index:45; max-width:min(380px, calc(100vw - 24px)); padding:6px 12px;
   pointer-events:none; opacity:0; visibility:hidden; font:15px/1.35 var(--mw-font, Georgia, serif); color:var(--mw-text, #caa560);
   background:var(--mw-fill, rgba(12,9,6,.86)); border:1px solid var(--mw-frame, #6e5a3a);
   border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c);
   text-shadow:0 1px 2px #000; transition:opacity .6s ease, visibility 0s linear .6s; }
 #omw-cgnote.on{ opacity:1; visibility:visible; transition:opacity .3s ease, visibility 0s; }
-@media (prefers-reduced-motion: reduce){ #omw-keys *, #omw-keyhint, #omw-cgnote{ transition:none !important; } }
+@media (prefers-reduced-motion: reduce){ #omw-cgnote{ transition:none !important; } }
 /* CONFIRMATION, in the game's own voice. These warnings are about OTHER PEOPLE — closing a
    world closes it on your guests — so a raw browser confirm() was the
    wrong place to say it: it is the one moment the interface stops looking like the game.
@@ -5730,7 +5701,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   <div class="hd">
     <div class="ttl"><div class="kick" data-l10n="page.ov.kicker">Multiplayer</div><h2 id="omw-social-title" data-l10n="page.social.title">Social</h2></div>
     <span class="seg" id="omw-avail"></span>
-    <button type="button" class="btn" id="omw-social-keys"></button>
     <button class="x" id="omw-social-close" title="Close (O)" aria-label="Close (O)" data-l10n-title="page.social.close_aria" data-l10n-aria="page.social.close_aria">&times;</button>
   </div>
   <div class="body">
@@ -5758,18 +5728,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   <div class="dots" id="omw-tour-dots"></div>
   <button id="omw-tour-next" class="next mw-button mw-button-primary">Next ▸</button>
 </div></div>
-<div id="omw-keys" role="dialog" aria-modal="true" aria-labelledby="omw-keys-title" class="mw"><div class="panel mw-window mw-msgbox">
-  <button id="omw-keys-x" class="x mw-button">×</button>
-  <div class="kick" id="omw-keys-kick"></div>
-  <h2 id="omw-keys-title"></h2>
-  <dl id="omw-keys-list"></dl>
-  <p class="note" id="omw-keys-note"></p>
-  <div class="row">
-    <button id="omw-keys-tour" class="mw-button"></button>
-    <button id="omw-keys-ok" class="mw-button mw-button-primary"></button>
-  </div>
-</div></div>
-<div id="omw-keyhint" aria-hidden="true"></div>
 <div id="omw-cgnote" role="status" aria-live="polite"></div>
 <script>
 (function(){
@@ -6242,7 +6200,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   /*ESCTOP*/
   function omwEscTop(stack, open){
     for (var i = stack.length - 1; i >= 0; i--) if (open[stack[i]]) return stack[i];
-    var order = ['tour', 'keys', 'chat', 'social']; // nothing recorded: the old order
+    var order = ['tour', 'chat', 'social']; // nothing recorded: the old order
     for (var j = 0; j < order.length; j++) if (open[order[j]]) return order[j];
     return null;
   }
@@ -6412,7 +6370,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // diagnostic below logged it as a lost click: prod 2026-10-23, 17 of
   // "[ui] click at N,N went to <omw-tour-next> canvas pointer-events=none" in 3 sessions -- each
   // a player clicking through the tour, the canvas correctly inert while it was up.
-  var OVERLAYS = '#omw-social, #omw-chat, #omw-uname, #omw-tour, #omw-ask, #omw-keys';
+  var OVERLAYS = '#omw-social, #omw-chat, #omw-uname, #omw-tour, #omw-ask';
   ['pointerdown','mousedown','pointerup','mouseup'].forEach(function(type){
     window.addEventListener(type, function(e){
       if (!uiRefs) return;
@@ -6833,7 +6791,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   /*A11YDIALOG*/
   var focusBack = null;
   function visibleDialog(){
-    var ids = ['omw-ask', 'omw-keys', 'omw-tour', 'omw-social']; // top-most first
+    var ids = ['omw-ask', 'omw-tour', 'omw-social']; // top-most first
     for (var i = 0; i < ids.length; i++){
       var d = document.getElementById(ids[i]);
       if (d && d.classList.contains('show')) return d;
@@ -6853,10 +6811,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     else if (!e.shiftKey && a === last){ e.preventDefault(); first.focus(); }
   }
   // OT3-860: preventScroll. The focus is DEFERRED, and on a client running at 1 fps the timer
-  // fires seconds late: focusing the first button (Controls' x, at the top of a panel that
-  // scrolls at 640x360) then scrolled the panel back to the top after it had been scrolled down
-  // to "Show the tour again", under the pointer of the click that was already on its way, and
-  // the click landed on the key list (s910: the tour never replayed). A panel opens at the top,
+  // fires seconds late: focusing the first button (the x at the top of a panel that scrolls at
+  // 640x360) then scrolled the panel back to the top after it had been scrolled down to a button
+  // lower in it, under the pointer of the click that was already on its way, and the click
+  // landed elsewhere (s910, the since-removed Controls window). A panel opens at the top,
   // so its first button is in view without scrolling anything.
   function focusDialog(d){
     if (!focusBack && document.activeElement && document.activeElement !== document.body) focusBack = document.activeElement;
@@ -7617,70 +7575,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (tourIdx < tourDeck.length - 1){ tourIdx++; renderTour(); } else closeTour(); });
   document.getElementById('omw-tour-x').addEventListener('click', closeTour);
 
-  // ============================ OT3-763: WHERE THE KEYS ARE TOLD ============================
-  // "How do I bring up chat and social?" The keys were explained once, by the unlock tour, and
-  // nowhere after. Three places now: a short toast in character creation (what unlocks, and
-  // when), a small reminder after the unlock that fades once each key has been used, and the
-  // Controls window (Social's header) listing every multiplayer key, with the tour on replay.
-  /*KEYHINT*/
-  // Which of the two keys this browser has used. Remembered per browser (a reminder of keys, not
-  // something about the character); storage that cannot be read starts unused, and one that
-  // cannot be written keeps the state for this page only.
-  var OMW_KEYHINT_KEY = 'opentes3-mp-keyhint';
-  function omwKeyHintLoad(store){
-    try { var v = JSON.parse(store.getItem(OMW_KEYHINT_KEY) || '{}') || {};
-      return { chat: v.chat === 1, social: v.social === 1 }; }
-    catch (e){ return { chat: false, social: false }; }
-  }
-  function omwKeyHintUse(store, used, act){
-    if ((act !== 'chat' && act !== 'social') || used[act]) return used;
-    var n = { chat: used.chat || act === 'chat', social: used.social || act === 'social' };
-    try { store.setItem(OMW_KEYHINT_KEY, JSON.stringify({ chat: n.chat ? 1 : 0, social: n.social ? 1 : 0 })); } catch (e){}
-    return n;
-  }
-  // The Controls window shows the reminder again: both keys count as unused until pressed.
-  function omwKeyHintReset(store){ try { store.removeItem(OMW_KEYHINT_KEY); } catch (e){} return { chat: false, social: false }; }
-  // s = { ready, joined, netHold, used }. creation: in the world, before the character exists
-  // (the toast's moment). hint: after the unlock, while a key is still unused; chat / social:
-  // which parts it still names.
-  function omwKeyHintView(s){
-    var u = s.used || {};
-    var hint = !!s.ready && !s.netHold && !(u.chat && u.social);
-    return { creation: !s.ready && !!s.joined, hint: hint, chat: hint && !u.chat, social: hint && !u.social };
-  }
-  // OT3-976: THE REMINDER NEVER SITS INSIDE THE PARTY FRAME. Both hang at the left edge: the
-  // frame from the top (top 96), the reminder from the bottom (above the HUD bars), so on a short
-  // window the reminder landed across the frame, between two members' rows. s = {frame: {top,
-  // bottom} in CSS px (the engine's frame, from hudPartyBox) or null,
-  // viewH, reserveB (the HUD bars' height), hintH, gap?}. -> null: the stylesheet's own spot
-  // (no frame, or the frame is clear of it: unchanged); {top}: just below the frame when that
-  // still clears the HUD bars, else just above it, as its header; {hide: true} when neither fits.
-  function omwKeyHintPlace(s){
-    var f = s && s.frame;
-    if (!f || !(Number(f.bottom) > Number(f.top))) return null;
-    var gap = Number(s.gap) >= 0 ? Number(s.gap) : 6, h = Math.max(0, Number(s.hintH) || 0);
-    var viewH = Number(s.viewH) || 0, resB = Number(s.reserveB) || 0;
-    var bottom = viewH - 10 - resB, top = bottom - h; // #omw-keyhint's bottom: calc(10px + reserve)
-    if (top >= f.bottom + gap || bottom <= f.top - gap) return null;
-    if (f.bottom + gap + h <= viewH - resB) return { top: Math.round(f.bottom + gap) };
-    if (f.top - gap - h >= 0) return { top: Math.round(f.top - gap - h) };
-    return { hide: true };
-  }
-  // The Controls list: key caps (a page.* code is a word to translate, the rest are key names)
-  // and what each does.
-  var OMW_CONTROLS = [
-    { k: ['Enter'], d: 'page.keys.chat' },
-    { k: ['Tab'], d: 'page.keys.channel' },
-    { k: ['/r'], d: 'page.keys.reply' },
-    { k: ['/stuck'], d: 'page.keys.stuck' },
-    { k: ['O'], d: 'page.keys.social' },
-    { k: ['Y', 'N'], d: 'page.keys.trade' },
-    { k: ['page.keys.k_activate'], d: 'page.keys.revive' },
-    { k: ['G', 'H'], d: 'page.keys.downed' },
-    { k: ['T'], d: 'page.keys.rest' },
-    { k: ['Esc'], d: 'page.keys.esc' },
-  ];
-  /*END KEYHINT*/
+  // ============================ OT3-763: THE CREATION TOAST ============================
+  // In character creation a short toast says what unlocks, and when: Chat (Enter) and Social (O)
+  // open once the character leaves the Census office. OT3-763 also put a key reminder bottom left
+  // and a Controls window in Social's header; the maintainer had both removed (OT3-1033,
+  // 2026-12-01: "JUST NO"), and nothing on the page draws them now (keyhelppage.test.ts).
+  /*CGNOTE*/
+  // s = { ready, joined }: in the world, before the character exists (the toast's moment).
+  function omwCgNoteDue(s){ return !s.ready && !!s.joined; }
+  /*END CGNOTE*/
   function pageT(c, a){ try { return window.OMW_L10N ? window.OMW_L10N.t(c, a) : c; } catch (e){ return c; } }
   /*OVERLAYL10N*/
   // OT3-944: the overlays' static markup (Social's header, the confirmation, the downed panel, the
@@ -7699,78 +7602,19 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   /*END OVERLAYL10N*/
   try { omwOverlayL10n(document, pageT); } catch (e){}
   function keyCap(k){ return '<span class="key">' + esc(k) + '</span>'; }
-  function keyStore(){ try { return window.localStorage; } catch (e){ return null; } }
-  var keyHintEl = document.getElementById('omw-keyhint'), cgNoteEl = document.getElementById('omw-cgnote');
-  var keyHintUsed = omwKeyHintLoad(keyStore()), keyHintLast = null, cgNoteShown = false, cgNoteTimer = null;
-  function keyHintMark(act){ keyHintUsed = omwKeyHintUse(keyStore(), keyHintUsed, act); }
+  var cgNoteEl = document.getElementById('omw-cgnote'), cgNoteShown = false, cgNoteTimer = null;
   function showCgNote(){
     cgNoteEl.innerHTML = pageT('page.keys.cg_line', { chat: keyCap('Enter'), social: keyCap('O') });
     cgNoteEl.classList.add('on');
     clearTimeout(cgNoteTimer);
     cgNoteTimer = setTimeout(function(){ cgNoteEl.classList.remove('on'); }, 9000);
   }
-  // From the mirror poll: the creation toast once the intro tour is out of the way, then the
-  // reminder (rebuilt only when what it names changes).
-  function keyHintTick(isReady, joined){
-    var v = omwKeyHintView({ ready: isReady, joined: joined, netHold: netHold, used: keyHintUsed || {} });
-    if (v.creation && !cgNoteShown && !tourEl.classList.contains('show')){ cgNoteShown = true; showCgNote(); }
+  // From the mirror poll: the creation toast once the intro tour is out of the way, gone once the
+  // character exists.
+  function cgNoteTick(isReady, joined){
+    if (omwCgNoteDue({ ready: isReady, joined: joined }) && !cgNoteShown && !tourEl.classList.contains('show')){ cgNoteShown = true; showCgNote(); }
     if (isReady && cgNoteEl.classList.contains('on')){ clearTimeout(cgNoteTimer); cgNoteEl.classList.remove('on'); }
-    var sig = v.hint ? (v.chat ? 'c' : '') + (v.social ? 's' : '') : '';
-    if (sig === keyHintLast) return;
-    keyHintLast = sig;
-    var parts = [];
-    if (v.chat) parts.push(keyCap('Enter') + ' ' + esc(pageT('page.keys.hint_chat')));
-    if (v.social) parts.push(keyCap('O') + ' ' + esc(pageT('page.keys.hint_social')));
-    if (parts.length) keyHintEl.innerHTML = parts.join('<span class="sep">&middot;</span>');
-    keyHintEl.classList.toggle('on', !!sig);
   }
-  // OT3-976: from the mirror poll, after the HUD layout: move the reminder off the party frame.
-  // The frame is the engine's (OT3-296): hudPartyBox, in GUI units ('' while it is hidden).
-  function keyHintPlaceTick(m, uiScale){
-    var frame = null;
-    try {
-      var b = typeof m.hudPartyBox === 'string' && m.hudPartyBox ? pj(m.hudPartyBox) : null, u = Number(uiScale) > 0 ? Number(uiScale) : 1;
-      if (b && Number(b.h) > 0) frame = { top: Number(b.y) * u, bottom: (Number(b.y) + Number(b.h)) * u };
-    } catch (e){ frame = null; }
-    var rs = getComputedStyle(document.documentElement).getPropertyValue('--omw-hud-reserve-b');
-    var p = omwKeyHintPlace({ frame: frame, viewH: window.innerHeight, reserveB: parseFloat(rs) || 84, hintH: keyHintEl.offsetHeight });
-    keyHintEl.style.top = p && p.top != null ? p.top + 'px' : '';
-    keyHintEl.style.bottom = p && p.top != null ? 'auto' : '';
-    keyHintEl.classList.toggle('off-frame', !!(p && p.hide));
-  }
-  var keysEl = document.getElementById('omw-keys');
-  function renderKeys(){
-    document.getElementById('omw-keys-kick').textContent = pageT('page.keys.kicker');
-    document.getElementById('omw-keys-title').textContent = pageT('page.keys.title');
-    document.getElementById('omw-keys-note').textContent = pageT('page.keys.note');
-    document.getElementById('omw-keys-tour').textContent = pageT('page.keys.tour');
-    document.getElementById('omw-keys-ok').textContent = pageT('page.keys.ok');
-    document.getElementById('omw-keys-x').setAttribute('aria-label', pageT('page.keys.close'));
-    document.getElementById('omw-keys-list').innerHTML = OMW_CONTROLS.map(function(r){
-      return '<dt>' + r.k.map(function(k){ return keyCap(k.indexOf('page.') === 0 ? pageT(k) : k); }).join(' ')
-        + '</dt><dd>' + esc(pageT(r.d)) + '</dd>'; }).join('');
-  }
-  function openKeys(){
-    if (keysEl.classList.contains('show')) return;
-    renderKeys(); keysEl.classList.add('show'); uiHold(true); focusDialog(keysEl); escPush('keys');
-    keyHintUsed = omwKeyHintReset(keyStore()); keyHintLast = null;
-  }
-  function closeKeys(){
-    if (!keysEl.classList.contains('show')) return;
-    keysEl.classList.remove('show'); uiHold(false); escDrop('keys');
-    // Opened from Social, which is still up: focus goes back into it, not past it.
-    if (socialOpen) try { skBtn.focus(); } catch (e){} else releaseDialogFocus();
-  }
-  document.getElementById('omw-keys-x').addEventListener('click', closeKeys);
-  document.getElementById('omw-keys-ok').addEventListener('click', closeKeys);
-  document.getElementById('omw-keys-tour').addEventListener('click', function(){
-    closeKeys(); tourShown.unlocked = false; openTour('unlocked'); });
-  keysEl.addEventListener('mousedown', function(e){ if (e.target === keysEl) closeKeys(); });
-  var skBtn = document.getElementById('omw-social-keys');
-  skBtn.textContent = pageT('page.keys.open');
-  skBtn.setAttribute('aria-label', pageT('page.keys.open_aria'));
-  skBtn.addEventListener('click', openKeys);
-  window.__omwOpenControls = openKeys;
 
   // DECLARED, because reading an undeclared identifier THROWS. These two were assigned but
   // never declared, so noticeWatch threw a ReferenceError on its very first tick — and it runs
@@ -8622,7 +8466,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // Before creation: say WHY the online parts are missing, rather than leaving a player to
     // wonder. Gated on being in-world so it lands on the game, not on a black boot screen.
     if (!ready && (m.state || '') === 'Joined' && !tourSeen('intro')) openTour('intro');
-    keyHintTick(ready, (m.state || '') === 'Joined'); // OT3-763
+    cgNoteTick(ready, (m.state || '') === 'Joined'); // OT3-763
     try {
       var hl = omwHudLayout({ uiMode: m.uiMode, ourOverlay: socialOpen || chatOpen, guiScale: m.guiScale, pageScale: window.__guiScale });
       document.body.classList.toggle('omw-engine-window', hl.engineWindow);
@@ -8630,7 +8474,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       rs.setProperty('--omw-ui-scale', String(hl.scale));
       rs.setProperty('--omw-hud-reserve-b', hl.reserveBottom + 'px');
       rs.setProperty('--omw-top-clear', omwTopClear({ box: m.hudCompassBox, scale: hl.scale }) + 'px'); // OT3-996
-      keyHintPlaceTick(m, hl.scale); // OT3-976
     } catch (e) {}
     // OT3-278: the session reset (player.lua MP_SessionReset) closed every engine window, our
     // Interface hold included: drop the overlays that relied on it and any stale prompt.
@@ -8639,8 +8482,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var oc = Number(m.openChat||0), os = Number(m.openSocial||0), cs = Number(m.chatSeq||0);
     if (!ready || Date.now() < suppressUntil){ seenOpenChat = oc; seenOpenSocial = os; }
     else {
-      if (oc > seenOpenChat){ seenOpenChat = oc; keyHintMark('chat'); chatOpen ? closeChat() : openChat(); }
-      if (os > seenOpenSocial){ seenOpenSocial = os; keyHintMark('social'); socialOpen ? closeSocial() : openSocial(); }
+      if (oc > seenOpenChat){ seenOpenChat = oc; chatOpen ? closeChat() : openChat(); }
+      if (os > seenOpenSocial){ seenOpenSocial = os; socialOpen ? closeSocial() : openSocial(); }
       // OT3-73: leaving the census office as a solo sprout opens the party finder once.
       var pfs = pj(m.partyFinder);
       // OT3-278: A SERVER PROMPT NEVER TAKES THE SCREEN. A trade ask, a follow prompt or a
@@ -8991,10 +8834,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (dlg){ trapTab(e, dlg); e.stopImmediatePropagation(); return; } // OT3-145
     }
     if (e.key === 'Escape'){
-      var escTop = omwEscTop(escStack, { tour: tourEl.classList.contains('show'), keys: keysEl.classList.contains('show'),
+      var escTop = omwEscTop(escStack, { tour: tourEl.classList.contains('show'),
         chat: chatOpen, social: socialOpen }); // OT3-775: the one opened last
       if (escTop === 'tour'){ e.preventDefault(); e.stopPropagation(); closeTour(); }
-      else if (escTop === 'keys'){ e.preventDefault(); e.stopPropagation(); closeKeys(); }
       else if (escTop === 'chat'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeChat(); }
       else if (escTop === 'social'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeSocial(); }
       return;
@@ -9041,12 +8883,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // the page has handled. With stopPropagation alone the engine also took the O, its A_Social
     // raised openSocial, and that echo was absorbed only if it landed within suppressSignals'
     // 800 ms. A client running at 1 fps processes the key seconds later: the echo then toggled
-    // Social a second time and counted as a fresh O press (s910: the reminder, just reset by
-    // Controls, read "Enter chat" with no O pressed since). The window stays for the other paths.
+    // Social a second time (s910, since retired with the Controls window, OT3-1033). The window
+    // stays for the other paths.
     e.preventDefault(); e.stopImmediatePropagation(); suppressSignals();
     // An impatient first-timer pressing the keys the tour is describing has understood it.
     if (tourEl.classList.contains('show')) closeTour();
-    if (ready) keyHintMark(act); // OT3-763: the reminder fades once each key has been used
     if (act === 'chat'){ if (chatOpen) tx.focus(); else openChat(); }
     else { socialOpen ? closeSocial() : openSocial(); }
   }, true);

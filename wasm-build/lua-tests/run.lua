@@ -8696,17 +8696,13 @@ do
       and pls:find("mp.set('hudCompassDrawn', json.encode(partyui.texts(marks)))", 1, true) ~= nil
       and pls:find("mp.set('hudReviveDrawn', json.encode(partyui.texts(lay.prims)))", 1, true) ~= nil
       and pls:find("mp.set('hudReviveDrawn', '[]')", 1, true) ~= nil)
-  -- OT3-976: the page keeps its key reminder off the engine's frame, so it needs the frame's box.
-  local fl = pu2.layout(pu2.rows({ { acct = 'a', name = 'Ann', cell = '-2,-9', hp = { 5, 10 } }, { acct = 'b', name = 'Bob', cell = '-2,-9' } }, {}, nil, '-2,-9', 0))
-  local fb = pu2.box(fl)
-  check('partyui.box: the frame drawn, where it is (GUI units)', fb and fb.x == pu2.X and fb.y == pu2.Y and fb.w == fl.w and fb.h == fl.h and fb.h > 40
-    and pu2.box(nil) == nil)
-  check('player.lua mirrors the engine frame\'s box (hudPartyBox) and clears it on hide',
-    pls:find("mp.set('hudPartyBox', json.encode(partyui.box(lay)))", 1, true) ~= nil
-      and pls:find("mp.set('hudPartyDrawn', '[]'); mp.set('hudPartyBox', '')", 1, true) ~= nil)
+  -- OT3-1033: the page's corner key reminder is gone (the maintainer: "remove that dude"), and with
+  -- it the frame's box that kept it off the party frame (OT3-976's hudPartyBox).
   local pidx = io.open('./play/index.html'):read('*a')
-  check('the page places the reminder from hudPartyBox (the engine draws the frame, OT3-296)',
-    pidx:find('m.hudPartyBox', 1, true) ~= nil and pidx:find("classList.contains('omw-hud-party')", 1, true) == nil)
+  check('OT3-1033: no corner key reminder on the page, no hudPartyBox mirror for it, no Controls window',
+    pidx:find('omw-keyhint', 1, true) == nil and pidx:find('hudPartyBox', 1, true) == nil and pidx:find('omw-keys', 1, true) == nil
+      and pls:find('hudPartyBox', 1, true) == nil and pu2.box == nil
+      and pidx:find("classList.contains('omw-hud-party')", 1, true) == nil)
   check('reviveui.lua is installed by CMake', cm:find('scripts/mp/reviveui.lua', 1, true) ~= nil)
   check('OT3-296: the page has no revive HUD of its own and no switch for it, and keeps the live region and the touch controls',
     html:find("opentes3.hudRevive", 1, true) == nil and html:find("applyHud('revive'", 1, true) == nil

@@ -293,7 +293,7 @@ const TOUCH_WHY = `(function(){ var s = window.omw.state, q = function(id, c){ v
   return JSON.stringify({ mode: document.getElementById('omw-touch').getAttribute('data-mode'), uiMode: String(s.uiMode || 'none'),
     uiHold: !!window.__omwUiHold, locked: !!document.pointerLockElement, lastPointer: window.__s991ptr || null, pref: pref,
     state: s.state, chargenDone: s.chargenDone, simReady: s.simReady, tour: q('omw-tour', 'show'), ask: q('omw-ask', 'show'),
-    keys: q('omw-keys', 'show'), social: q('omw-social', 'show'), chat: q('omw-chat', 'active'), uname: !!document.getElementById('omw-uname'),
+    social: q('omw-social', 'show'), chat: q('omw-chat', 'active'), uname: !!document.getElementById('omw-uname'),
     offer: q('omw-touch-offer', 'on'), stance: s.stance, dialogueLock: s.dialogueLock || null,
     msgBox: s.msgBox === undefined ? 'no mirror' : (s.msgBox || null), msgBoxRow: document.getElementById('omw-touch').getAttribute('data-msgbox') }); })()`;
 const touchWhy = async (t) => JSON.parse(await t.eval(TOUCH_WHY));

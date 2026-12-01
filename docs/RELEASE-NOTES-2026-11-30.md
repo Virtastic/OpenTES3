@@ -102,9 +102,11 @@ release exposes it to players, add a line; otherwise leave it out.
 - **Nameplates stack.** When several players stand together, their nameplates stack neatly
   instead of piling into one unreadable spot. The compass does the same for party members in the
   same direction, and shows when a member has gone offline.
-- **Key help stays readable.** The key reminder no longer lands inside the party frame, notices
-  sit on a backing and leave after 10 seconds, and on-screen notes ("Mouse released" and others)
-  sit below the compass instead of over it.
+- **Notices stay readable.** Notices sit on a backing and leave after 10 seconds, and on-screen
+  notes ("Mouse released" and others) sit below the compass instead of over it.
+- **Less on screen.** The "Enter chat · O social" reminder above the health bar and the Controls
+  button in Social are gone. Enter still opens chat and O still opens Social, and the keys are on
+  our FAQ.
 - **Chat has a close button.** An x in the chat's input row closes it and hands the keys back to
   the game.
 - **The keys are on our FAQ.** opentes3.com lists the multiplayer keys (chat, channels, Social,
