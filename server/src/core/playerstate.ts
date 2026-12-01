@@ -3364,15 +3364,31 @@ export function knownWerewolf(doc: PlayerDoc): boolean {
   return false;
 }
 
+/** OT3-1076: the doc holds a death wait not yet ended by its respawn (deathwait.ts clears the
+ *  record at the respawn, a heal's cancel and a staff respawn). Same shape check as deathwait.ts. */
+function deathWaitPending(doc: PlayerDoc): boolean {
+  const r = doc.deathWait;
+  return !!r && typeof r === 'object' && typeof r.at === 'number' && typeof r.until === 'number'
+    && Number.isFinite(r.at) && Number.isFinite(r.until) && r.until >= r.at;
+}
+
 export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number, opts: { bars: boolean } = { bars: true }, player?: Player): JsLike {
   const bounty = liveBounty ?? doc.bounty;
   // NEVER BUILD A CORPSE. Death is a flush point, so a character who died and left has hp 0
   // on record; an avatar built from that is dead on arrival and its first bar report kills
   // the player who just rejoined (identity.lua restores them at a sliver for the same
   // reason -- the two copies must agree). The death was already paid for last session.
+  // OT3-1076: ...UNLESS THE DEATH IS STILL BEING WAITED OUT. A death with a running wait on record
+  // (doc.deathWait: a relog, a reload or a reconnect inside the minute) was NOT paid for yet: the
+  // session resumes it (deathwait.ts onJoin) and the client lies down for it (PlayerDeathWait
+  // resume). Built at a sliver, this body reported hp 3/30 every second, and the client's
+  // stand-up on the peer's word (player.lua MP_SelfStats, OT3-532) stood the owner up under
+  // "You have died." 3.5 s after the relog (s1300 on d302fd67). The two copies agree on a
+  // corpse; the wait's respawn stands both up (PlayerResurrect -> AvatarResurrect), and the
+  // client's death reports meanwhile are the wait's resends, never a new death.
   let stats = doc.stats;
   const hp = stats?.dynamic?.hp;
-  if (stats && hp && hp.c <= 0) {
+  if (stats && hp && hp.c <= 0 && !deathWaitPending(doc)) {
     stats = { ...stats, dynamic: { ...stats.dynamic!, hp: { c: Math.max(1, Math.floor(hp.b * 0.1)), b: hp.b } } };
   }
   if (stats?.dynamic && !opts.bars) {

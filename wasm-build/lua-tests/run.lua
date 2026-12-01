@@ -14239,9 +14239,21 @@ do
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   local h = pl:match('MP_SelfStats = function%(data%)(.-)\n        end,\n')
   check('wired: MP_SelfStats resurrects on standUp.report (with the downed flag), before the bar write',
-    h ~= nil and h:find('standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned(), core.getRealTime())', 1, true) ~= nil
+    h ~= nil and h:find('standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned() or waitingDeath, core.getRealTime())', 1, true) ~= nil
     and h:find('mp.resurrect()', 1, true) ~= nil
-    and h:find('mp.resurrect()', 1, true) < h:find('d.health(self).current = (okd and isDead == true) and data.hp.c', 1, true), tostring(h ~= nil))
+    and h:find('mp.resurrect()', 1, true) < h:find('d.health(self).current = (okd and isDead == true) and (waitingDeath and 0 or data.hp.c)', 1, true), tostring(h ~= nil))
+  -- OT3-1076 (s1300 on d302fd67): a corpse waiting out its death is not stood up on the peer's word
+  -- (a body built alive at a sliver after a relog reported hp 3/30), and its bar stays empty; only the
+  -- server's PlayerResurrect ends the wait. The downed flag carries it (report refuses while downed).
+  check('wired: the death wait holds the stand-up off and the bar at 0 (OT3-1076)',
+    h ~= nil and h:find('local waitingDeath = downedUi.death ~= nil and downedUi.death.isWaiting()', 1, true) ~= nil
+    and h:find('local waitingDeath', 1, true) < h:find('standUp.report(', 1, true))
+  do
+    local W = D.newStandUp()
+    W.report(true, 3, true, 100)
+    check('a waiting corpse with the peer at 3/30 is never stood up (the wait passes as downed)',
+      W.report(true, 3, true, 100 + D.STANDUP_CONFIRM_S + 0.5) == false and not W.isPending())
+  end
   check('wired: standUpTick runs every frame and rebases the bar tracker',
     pl:find("step('standUpTick', standUpTick)", 1, true) ~= nil and pl:find('identity.rebaseBars()', 1, true) ~= nil)
   local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')

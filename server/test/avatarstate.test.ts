@@ -174,6 +174,29 @@ test("a character who left dead is handed to the peer with a sliver of health, n
   assert.ok(hp && hp.c > 0 && hp.c <= 8 && hp.b === 80, `avatar seeded with hp ${JSON.stringify(hp)}: a corpse, or a full heal`);
 });
 
+// OT3-1076: ...but a death still being waited out IS a corpse. A relog inside the minute resumes
+// the wait (deathwait.ts) and the client lies down for it; a body built at a sliver reported hp 3/30
+// and the client's stand-up on the peer's word stood the owner up under "You have died." (s1300 on
+// d302fd67). The wait's respawn (PlayerResurrect -> AvatarResurrect) stands both copies up.
+test('avatarStateBody: a death with a running wait on record is handed to the peer dead; an old one at a sliver', async () => {
+  const { avatarStateBody } = await import('../src/core/playerstate');
+  type B = { stats: { dynamic: { hp: { c: number; b: number } } } };
+  const dyn = { hp: { c: 0, b: 30 }, mp: { c: 10, b: 50 }, ft: { c: 5, b: 100 } };
+  const now = Date.now();
+  const waiting = avatarStateBody(1, { stats: { dynamic: dyn }, deathWait: { at: now - 20_000, until: now + 40_000 } } as never) as unknown as B;
+  assert.equal(waiting.stats.dynamic.hp.c, 0, 'a corpse waiting out its minute was built alive');
+  assert.equal(waiting.stats.dynamic.hp.b, 30);
+  // A wait that ran out while away is still owed its respawn (onJoin arms it 1.5 s on): dead until then.
+  const ranOut = avatarStateBody(1, { stats: { dynamic: dyn }, deathWait: { at: now - 90_000, until: now - 30_000 } } as never) as unknown as B;
+  assert.equal(ranOut.stats.dynamic.hp.c, 0);
+  const paid = avatarStateBody(1, { stats: { dynamic: dyn } } as never) as unknown as B;
+  assert.equal(paid.stats.dynamic.hp.c, 3, 'a death with no wait left (paid last session) comes back at a sliver');
+  const junk = avatarStateBody(1, { stats: { dynamic: dyn }, deathWait: { at: 'x', until: 5 } } as never) as unknown as B;
+  assert.equal(junk.stats.dynamic.hp.c, 3, 'a malformed record is no wait');
+  const alive = avatarStateBody(1, { stats: { dynamic: { ...dyn, hp: { c: 12, b: 30 } } }, deathWait: { at: now, until: now + 60_000 } } as never) as unknown as B;
+  assert.equal(alive.stats.dynamic.hp.c, 12);
+});
+
 // OT3-278: THE PEER OWNS THE BARS. Only a send that seeds a body the peer does not have yet
 // (a joining peer, a joining player, a replacement peer) carries current values; a mid-session
 // refresh carries bases only, or its stale `c` sets the avatar's bars back to an old report.

@@ -2485,7 +2485,11 @@ local script = {
                 -- OT3-532: ...and now it can: the peer's living bar, confirmed like the server's
                 -- death refusal (downed.lua newStandUp), stands us up (not while the server says we are down). Queued BEFORE the write below, so the resurrect's
                 -- refill normally lands first; standUpTick covers the frame where it does not.
-                if standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned(), core.getRealTime()) then
+                -- OT3-1076: nor while the server has us waiting out a death: only its PlayerResurrect
+                -- (the respawn, a party heal) ends that. A peer body built alive meanwhile (a relog
+                -- seeded at a sliver: s1300 on d302fd67) stood the corpse up under the notice.
+                local waitingDeath = downedUi.death ~= nil and downedUi.death.isWaiting()
+                if standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned() or waitingDeath, core.getRealTime()) then
                     identity.rebaseBars()
                     mp.resurrect()
                     print(string.format('[mp] stood up on the peer\'s word: hp=%.1f/%.1f', data.hp.c, tonumber(data.hp.b) or 0))
@@ -2493,8 +2497,9 @@ local script = {
                 -- OT3-1031: a script loss this engine showed and claimed is not put back by a
                 -- report the avatar sent before it got the claim (identity.heldBar). Never while
                 -- the engine holds us dead: the stand-up above needs the peer's bar as it is.
+                -- A corpse waiting out its death keeps an empty bar (no living sliver under the notice).
                 local hpNow = d.health(self).current
-                d.health(self).current = (okd and isDead == true) and data.hp.c
+                d.health(self).current = (okd and isDead == true) and (waitingDeath and 0 or data.hp.c)
                     or identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())
                 if mpB then d.magicka(self).current = mpB.c end
                 if ftB then d.fatigue(self).current = ftB.c end
