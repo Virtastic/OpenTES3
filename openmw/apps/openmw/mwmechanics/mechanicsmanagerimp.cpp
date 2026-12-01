@@ -2170,16 +2170,22 @@ namespace MWMechanics
 
         // An AVATAR on the peer fights with its owner's real form (backlog 152): the stat swap
         // is actor-generic; the GUI and the witness check below stay with the owner's engine.
+        // OT3-1028: ...but not its health maximum. That is the OWNER's: the owner's engine scales
+        // it (fWereWolfHealth) and its base claim brings the result here (playerstate.ts, the
+        // exact doubling OT3-772 accepts). Scaled here as well, the body stood at 2060 for a 1030
+        // wolf (s724 on 88b3e8a1: "werewolf_health before 2060"), its report became the record, the
+        // owner's own maximum came back as a halving, and the body was cut to 0 in an empty room.
+        // At dawn the same double halving left a 515 character at 257.
         if (actor != player->getPlayer() && MWMP::isAvatar(actor.getCellRef().getRefNum()))
         {
             mActors.updateActor(actor, 0.f);
             if (werewolf)
             {
                 saveWerewolfStats(actor);
-                applyWerewolfStats(actor);
+                applyWerewolfStats(actor, false);
             }
             else
-                restoreWerewolfStats(actor);
+                restoreWerewolfStats(actor, false);
         }
 
         if (actor == player->getPlayer())

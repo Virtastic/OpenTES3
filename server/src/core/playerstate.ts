@@ -689,7 +689,18 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     }
     if (!r.hp && !r.mp && !r.ft) return true; // consumed, not applied
     // Measured BEFORE the write: `cur` is the live doc the update below changes.
-    const gains = { hp: r.hp && r.hp.c - (cur?.hp?.c ?? r.hp.c), mp: r.mp && r.mp.c - (cur?.mp?.c ?? r.mp.c), ft: r.ft && r.ft.c - (cur?.ft?.c ?? r.ft.c) };
+    // OT3-1028 (s724 on 88b3e8a1): A LOWERED MAXIMUM IS NO LOSS TO ADD. The change is measured
+    // from the doc's bar CAPPED AT THE NEW BASE: the avatar caps its own bar when the base lands
+    // (avatar.lua mpAvatarStats), so a `g` that also carried the cut took it twice. The werewolf's
+    // morning claim (b 2060 -> 1030 against a doc of 2060/2060) went out as g = -1030, the body
+    // already stood at 1030 (its own maximum written a moment before), and A died alone in an
+    // empty house. A real loss (a spend, a script's or a fall's) still rides `g` in full.
+    const changeOf = (k: 'hp' | 'mp' | 'ft') => {
+      const v = r[k]; if (!v) return undefined;
+      const had = cur?.[k]?.c ?? v.c;
+      return v.c - Math.min(had, v.b);
+    };
+    const gains = { hp: changeOf('hp'), mp: changeOf('mp'), ft: changeOf('ft') };
     ctx.store.update(player.charId, (doc) => {
       const d = doc.stats?.dynamic; if (!d) return;
       if (r.hp) d.hp = r.hp; if (r.mp) d.mp = r.mp; if (r.ft) d.ft = r.ft;

@@ -1089,6 +1089,43 @@ test('a magicka maximum of 0 without lycanthropy is still refused', async (t) =>
   await new Promise((r) => setTimeout(r, 500));
   assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'a forged magicka maximum of 0 was not refused');
 });
+// OT3-1028 (s724 on 88b3e8a1): THE MORNING'S LOWER MAXIMUM IS NOT A LOSS. The avatar had doubled
+// itself on top of the owner's doubled base (2060 for a 1030 wolf); its report put the doc at
+// 2060/2060, and the owner's own base (1030) came back as the exact halving -- sent to the body as
+// g = 1030 - 2060 = -1030. The body, already capped at 1030 by a base written a moment before,
+// added it: 0, and A died alone in an empty house. The change is measured from the doc's bar capped
+// at the new base: a lowered maximum caps the body (it does so itself) and takes nothing more.
+test('a lowered maximum reaches the avatar as a cap, never as a loss on top of it', async (t) => {
+  const { peer, a } = await werewolfWorld(t, false);
+  a.sendEvent('GlobalVarUpdate', { name: 'PCWerewolf', value: 1 });
+  await new Promise((r) => setTimeout(r, 300));
+  // The body doubled once more on the peer (200 x 2): its report is the doc.
+  peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, hp: { c: 400, b: 400 }, mp: { c: 50, b: 50 }, ft: { c: 80, b: 100 } }] });
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 400, 3000);
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 200, b: 200, d: 0 } }); // the owner's own (once-doubled) maximum
+  const ev = await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 200, 3000);
+  const hp = (ev.value as { hp: { c: number; b: number; g: number } }).hp;
+  assert.equal(hp.c, 200, 'the record is capped at the new maximum');
+  assert.equal(hp.g, 0, `the cap went out as a loss too (g ${hp.g})`);
+  // avatar.lua mpAvatarStats: base first, then current + g, capped at the base. A body that already
+  // stands at the new maximum (or lower: a hit the doc has not heard of yet) keeps what it has.
+  for (const body of [200, 150]) assert.equal(Math.max(0, Math.min(hp.b, body + hp.g)), body, `a body at ${body} lost health to a maximum change`);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the morning was refused');
+});
+// A real loss with the lower maximum still rides in full: a script's drain in the same claim.
+test('a script loss in the same claim as a lowered maximum still comes off the avatar', async (t) => {
+  const { peer, a } = await werewolfWorld(t, false);
+  a.sendEvent('GlobalVarUpdate', { name: 'PCWerewolf', value: 1 });
+  await new Promise((r) => setTimeout(r, 300));
+  peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, hp: { c: 400, b: 400 }, mp: { c: 50, b: 50 }, ft: { c: 80, b: 100 } }] });
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 400, 3000);
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 200, b: 200, d: 0, script: 46 } }); // werehungerScript: 23% of 200
+  const ev = await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 200, 3000);
+  const hp = (ev.value as { hp: { c: number; b: number; g: number } }).hp;
+  assert.deepEqual([hp.c, hp.g], [154, -46], 'the drain is taken off the capped bar, once');
+});
 test('the same doubling without lycanthropy is still refused', async (t) => {
   const { peer, a } = await werewolfWorld(t, false);
   peer.inbox.events.length = 0; a.inbox.events.length = 0;

@@ -109,8 +109,10 @@ namespace MWMechanics
      *  player could ever transform correctly; the snapshot now lives in the actor's own
      *  NpcStats. */
     void saveWerewolfStats(const MWWorld::Ptr& actor);
-    void applyWerewolfStats(const MWWorld::Ptr& actor);
-    void restoreWerewolfStats(const MWWorld::Ptr& actor);
+    /** `scaleHealth` false (OT3-1028): the health maximum is left alone -- an AVATAR's is its
+     *  owner's, and the owner's engine already scaled it (its base claim carries fWereWolfHealth). */
+    void applyWerewolfStats(const MWWorld::Ptr& actor, bool scaleHealth = true);
+    void restoreWerewolfStats(const MWWorld::Ptr& actor, bool scaleHealth = true);
 
     /** E5 (MP): apply a level-up to `actor` with the chosen attribute picks (typically 3).
      *  This is the APPLY half only — selection UI is the caller's problem — extracted from

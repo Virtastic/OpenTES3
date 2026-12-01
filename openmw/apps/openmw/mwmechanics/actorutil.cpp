@@ -254,14 +254,15 @@ namespace MWMechanics
             attributes[i] = stats.getAttribute(ESM::Attribute::indexToRefId(static_cast<int>(i))).getModified();
     }
 
-    void applyWerewolfStats(const MWWorld::Ptr& actor)
+    void applyWerewolfStats(const MWWorld::Ptr& actor, bool scaleHealth)
     {
         const auto& store = MWBase::Environment::get().getESMStore();
         const MWWorld::Store<ESM::GameSetting>& gmst = store->get<ESM::GameSetting>();
         MWMechanics::CreatureStats& creatureStats = actor.getClass().getCreatureStats(actor);
         MWMechanics::NpcStats& npcStats = actor.getClass().getNpcStats(actor);
         MWMechanics::DynamicStat<float> health = creatureStats.getDynamic(0);
-        creatureStats.setHealth(health.getBase() * gmst.find("fWereWolfHealth")->mValue.getFloat());
+        if (scaleHealth)
+            creatureStats.setHealth(health.getBase() * gmst.find("fWereWolfHealth")->mValue.getFloat());
         for (const auto& attribute : store->get<ESM::Attribute>())
         {
             MWMechanics::AttributeValue value = npcStats.getAttribute(attribute.mId);
@@ -280,7 +281,7 @@ namespace MWMechanics
         }
     }
 
-    void restoreWerewolfStats(const MWWorld::Ptr& actor)
+    void restoreWerewolfStats(const MWWorld::Ptr& actor, bool scaleHealth)
     {
         const auto& store = MWBase::Environment::get().getESMStore();
         const MWWorld::Store<ESM::GameSetting>& gmst = store->get<ESM::GameSetting>();
@@ -289,7 +290,8 @@ namespace MWMechanics
         const auto& skills = npcStats.werewolfSaveSkills();
         const auto& attributes = npcStats.werewolfSaveAttributes();
         MWMechanics::DynamicStat<float> health = creatureStats.getDynamic(0);
-        creatureStats.setHealth(health.getBase() / gmst.find("fWereWolfHealth")->mValue.getFloat());
+        if (scaleHealth)
+            creatureStats.setHealth(health.getBase() / gmst.find("fWereWolfHealth")->mValue.getFloat());
         for (size_t i = 0; i < skills.size(); ++i)
         {
             auto& skill = npcStats.getSkill(ESM::Skill::indexToRefId(static_cast<int>(i)));

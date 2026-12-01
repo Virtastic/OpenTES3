@@ -152,6 +152,7 @@ export default async function run(ctx) {
   await b.waitFor(`${wolfRow(idA)}.were === true`, 90_000, "B never saw A turn into the wolf on A's night (WereChangeScript; puppets[].were)");
   ctx.log('ok: A turned at night and B saw the wolf');
   await restTo(ctx, a, 8);
+  noDeath(ctx, a.name, 'in the first wolf night'); // OT3-1028: a death fails by name, not as B's view of a respawned A
   await b.waitFor(`${wolfRow(idA)}.were === false`, 90_000, 'A stayed a wolf by day');
   assert.equal(await stageOf(a, DREAM), undefined, `the first change already wrote ${DREAM}`);
   // The change back leaves WereChangeScript at fadecontrol 2 until it has seen 5 real seconds of
@@ -168,11 +169,14 @@ export default async function run(ctx) {
     .catch(async (e) => { throw new Error(`${e.message}; WereChangeScript: ${JSON.stringify(await wereChange(ctx, a))}`); });
   await restTo(ctx, a, 8);
   assert.equal(await stageOf(b, DREAM), undefined, `A's dream wrote B's ${DREAM}`);
-
-  // --- 5. Korst turns the wolf away; the records; the relog.
-  await b.waitFor(`${wolfRow(idA)}.were === false`, 90_000, 'A is still a wolf in the morning');
+  // OT3-1028 (88b3e8a1, try 1): A DIED IN THE EMPTY HOUSE 0.3 s into this rest (player.death,
+  // respawned at -2,-9), B's puppet row of A went with the respawn, and the wait below timed out as
+  // "A is still a wolf in the morning". The deaths are checked first, so one fails by name.
   noDeath(ctx, a.name, 'during the wolf nights');
   noDeath(ctx, b.name, 'during the wolf nights');
+
+  // --- 5. Korst turns the wolf away; the records; the relog.
+  await b.waitFor(`${wolfRow(idA)}.were === false`, 90_000, 'B sees A human again in the morning (puppets[].were false)');
   assert.equal((await a.eval('String(window.omw.state.cell||"")')).toLowerCase(), HOUSE.toLowerCase(),
     `A is not in ${HOUSE} in the morning`);
   wc = await wereChange(ctx, a);
