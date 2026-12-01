@@ -344,13 +344,21 @@ fi
   `# openmw-demo.{data,js} (package-demo.sh below), which only index.html?nomw loads: online` \
   `# play and retail single player never read /gamedata. The glob also keeps any` \
   `# fsroot/gamedata.<something> copy (gamedata.old-retail-DONOTSHIP) out of the public file.` \
-  --preload-file "$ROOT/fsroot@/" --exclude-file "$ROOT/fsroot/gamedata*"
+  `# OT3-1094: fsroot/icudt68l.dat is the STAGING copy of the ICU data (see above); the engine` \
+  `# reads fsroot/icu/icudt68l.dat only (main.cpp u_setDataDirectory("/icu")). Preloading both` \
+  `# shipped 28.5 MB twice, ~7 MB brotli each (too far apart for brotli to share).` \
+  --preload-file "$ROOT/fsroot@/" --exclude-file "$ROOT/fsroot/gamedata*" --exclude-file "$ROOT/fsroot/icudt68l.dat"
 
 # The split, checked on what was built: openmw.js carries the preload manifest, so a /gamedata
 # entry in it means the demo went back into openmw.data. And the demo package's loader calls
 # these four on Module; emscripten exports them because openmw.data is preloaded the same way.
 if grep -q '/gamedata' openmw.js; then
   echo "FATAL: openmw.js names /gamedata: the ?nomw demo is inside openmw.data again (OT3-1072)" >&2; exit 1
+fi
+# OT3-1094: one ICU data file, where the engine reads it.
+grep -q '"/icu/icudt68l\.dat"' openmw.js || { echo "FATAL: openmw.data has no /icu/icudt68l.dat: the engine dies in SettingsWindow with 'null function'" >&2; exit 1; }
+if grep -q '"/icudt68l\.dat"' openmw.js; then
+  echo "FATAL: openmw.data carries the staging copy /icudt68l.dat too (28.5 MB the engine never reads, OT3-1094)" >&2; exit 1
 fi
 for fn in FS_createPath FS_createDataFile addRunDependency removeRunDependency; do
   grep -qE "Module\[[\"']$fn[\"']\] ?=" openmw.js || { echo "FATAL: openmw.js does not export Module[\"$fn\"]; openmw-demo.js cannot load" >&2; exit 1; }

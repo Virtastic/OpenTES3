@@ -42,6 +42,9 @@ verify_engine_image() {
     # must not carry it again, and the demo package must be there for ?nomw.
     if grep -q "/gamedata" "$d/openmw.js"; then echo "FAIL openmw.data carries the ?nomw demo (/gamedata in the preload manifest)"; exit 1; fi
     ls /srv/demo/*/openmw-demo.data /srv/demo/*/openmw-demo.js >/dev/null 2>&1 || { echo "FAIL no demo package (/srv/demo/<hash>/openmw-demo.{js,data})"; exit 1; }
+    # OT3-1094: one ICU data file, at /icu (main.cpp u_setDataDirectory); the staging copy stays out.
+    grep -q "\"/icu/icudt68l.dat\"" "$d/openmw.js" || { echo "FAIL openmw.data has no /icu/icudt68l.dat (the engine dies in SettingsWindow)"; exit 1; }
+    if grep -q "\"/icudt68l.dat\"" "$d/openmw.js"; then echo "FAIL openmw.data carries the ICU data twice (/icudt68l.dat)"; exit 1; fi
     echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua, the demo in its own package ($d)"'
 }
 

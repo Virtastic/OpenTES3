@@ -112,7 +112,7 @@ test('link-openmw.sh: openmw.data is fsroot minus gamedata*, then the demo packa
   const s = read('wasm-build', 'link-openmw.sh');
   const preload = s.match(/--preload-file "\$ROOT\/fsroot@\/"[^\n]*/g) ?? [];
   assert.equal(preload.length, 1, 'one fsroot preload');
-  assert.match(preload[0]!, /--exclude-file "\$ROOT\/fsroot\/gamedata\*"$/);
+  assert.match(preload[0]!, / --exclude-file "\$ROOT\/fsroot\/gamedata\*"( |$)/);
   const link = s.indexOf('--preload-file "$ROOT/fsroot@/"');
   const guard = s.indexOf("if grep -q '/gamedata' openmw.js; then");
   const demo = s.indexOf('bash "$ROOT/wasm-build/package-demo.sh"');

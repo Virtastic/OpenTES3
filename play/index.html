@@ -2710,7 +2710,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
        // NOTE: toLevel() in debugging.cpp only matches UPPERCASE names; 'Info' silently fell
        // through to the Verbose default, leaking Verbose spam. Use the exact uppercase tokens.
        ENV.OPENMW_DEBUG_LEVEL = /[?&]debuglog\b/.test(location.search) ? 'VERBOSE' : 'INFO';
-       ENV.ICU_DATA='/'; // directory holding icudt68l.dat (real ICU locale data)
+       // The directory holding icudt68l.dat (real ICU locale data): /icu, the one copy openmw.data
+       // carries (OT3-1094). The engine sets it in-process too (main.cpp u_setDataDirectory), which
+       // is what this ICU build actually reads; this only keeps the two from disagreeing.
+       ENV.ICU_DATA='/icu';
        // (OPENMW_DONT_PRECOMPILE no longer set: the SingleThreaded viewer runs the
        //  incremental GL precompile on the main GL thread — smooths cell transitions.)
        // A1: disable OSG's per-frame glGetError() check. Default is ONCE_PER_FRAME, and glGetError
