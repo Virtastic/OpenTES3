@@ -63,7 +63,8 @@ The peer had no notion of parties. Friendly fire was defined only as "the follow
   - the leader's own spell, an outsider's, and the spell after the party disbands.
 - The C++ was not compiled in this lane (no docker). The coordinator's bake is its first full compile.
 - **To prove in a run:** a two-player party with a companion following A. B swings at the companion three times: no
-  fork, no fight, no bounty. B's 4th blow turns it on B. A's own first blow afterwards is still forgiven.
+  fork, no fight, no bounty. B's 4th blow turns it on B. A's own first blow afterwards is still forgiven. Written as
+  **s1334** (b67ed1d14, branch ot3-fan-sp1063g), not run yet: the coordinator runs it after the bake of 14bac4e45.
 
 ## Not changed
 

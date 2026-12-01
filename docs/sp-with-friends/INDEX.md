@@ -7,7 +7,8 @@ Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 
 Hashes up to 5f3ccd565 are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01; later ones up to
 cf0b4af8a on ot3-fan-sp1063d (built on it; cherry-picked into OpenTES3 by d302fd67a); from ffa9d5179 on, on
-ot3-fan-sp1063e (built on OpenTES3 d302fd67a); from 28dd573f7 on, on ot3-fan-sp1063f (built on it).
+ot3-fan-sp1063e (built on OpenTES3 d302fd67a); from 28dd573f7 on, on ot3-fan-sp1063f (built on it); from ece2369a6 on, on
+ot3-fan-sp1063g (built on it).
 
 **2026-12-01: converted to tickets** (the maintainer's "convert now"). Every finding up to 010 is
 its own Plane ticket, a child of OT3-1063, with the finding file's full content in its
@@ -57,4 +58,6 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | 015 | A guard chasing one player arrests their friend: "You violated the law", then jail or resist | crime and witnesses, dialogue | high | fixed, unbaked (d8385e390: engine + peer); its run is s126 (28dd573f7) | [015](015-guard-arrests-the-bystander.md) |
 | 016 | Every Propylon trip is counted as a door-link miss | anti-cheat false positive, travel | low (high if enforced) | fixed, unbaked (146c77acc: peer) | [016](016-propylon-counted-as-door-miss.md) |
 | 017 | In s1300's frames a blurred wall covers the right third of the third-person view at the Seyda Neen spawn | camera, harness spawn, content collision | low (harness frames; vanilla behaviour) | investigated: the stone base of the house over Arrille's, beside the harness's ?start and respawn point, not a tree and not multiplayer; diagnostic c8160ad99 (engine rebake: the pose mirror gives the camera's position); proposal for s1300's owner | [017](017-camera-beside-the-stone-base.md) |
-| 018 | A friend's stray blow on your companion is an assault: it fights them, forks, and can die for the whole party | combat, followers, crime | high | fixed, unbaked (14bac4e45: engine + peer) | [018](018-friend-hits-your-companion.md) |
+| 018 | A friend's stray blow on your companion is an assault: it fights them, forks, and can die for the whole party | combat, followers, crime | high | fixed, unbaked (14bac4e45: engine + peer); its run is s1334 (b67ed1d14) | [018](018-friend-hits-your-companion.md) |
+| 019 | Goods confiscated in Seyda Neen can never be taken back; a picked evidence chest stays open for every later arrest | crime and jail, containers, persistence | medium | fixed, unbaked (ece2369a6: engine + peer). Jail with two players checked: a friend cannot loot the goods, the friend's clock and skills do not move, the release spot is right | [019](019-evidence-chest-out-of-reach.md) |
+| 020 | An escort's copy just through a door is "streamed in another cell": talking to it or hitting it is refused | anti-cheat false positive, escorts and phases | low-medium | fixed, unbaked (93eb4d162: peer) | [020](020-escort-copy-through-door-refused.md) |
