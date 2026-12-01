@@ -1362,3 +1362,12 @@ is no other player's story (docs/sp-with-friends/064-ordered-stopcombat-left-npc
 like its health, spells and AI settings (OT3-291), within OT3-902's story-conflict rule. **Why.** karrodScript's
 bribe, ColonyAssassin's Falco and mastriusScript's curse changed only the player's puppet once the class table is on;
 the actor that fights kept its stats (docs/sp-with-friends/065-script-attribute-changes-stay-on-puppet.md).
+
+## Finding 066 A dead actor's OnDeath runs only for characters whose own world had it (2026-12-01, delegated)
+
+**Decision.** A party follower credited with a death (a fighter, or the party sharing it) is granted the actor's
+client-class OnDeath only when their own character's fact about the actor matches the anchor's; the kill's credit,
+tally and party sharing are unchanged. **Why.** Hircine's aspect exists only in the hunter's world; a friend who
+helped kill it ran aspect1Script and got BM_WildHunt 92 in their own journal
+(docs/sp-with-friends/066-friend-kills-hunters-aspect-gets-the-stage.md).
+

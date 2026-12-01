@@ -1895,6 +1895,18 @@ export class WorldState {
     return this.phaseStream.present(judge, refKey, this.viewerPhaseKey(p, judge) ?? BASE_PHASE);
   }
 
+  /** OT3-1063 finding 066: does `p`'s OWN world agree with the world they are looking at about
+   *  `refKey`? True when they see their own world (alone, the anchor, the sim peer); for a party
+   *  follower or a stronghold guest, true when their own character's fact about the actor is the
+   *  one of the character whose world they see (both none, or the same kind): an actor the anchor's
+   *  hunt enabled, or the anchor's facts keep alive, is not in a follower's own world. */
+  ownWorldAgrees(p: Player, cellKey: string, refKey: string): boolean {
+    const seen = this.viewerOf(p, cellKey);
+    if (p.system === true || seen === undefined || seen === p.charId) return true;
+    const theirs = this.viewerFacts?.(seen, cellKey)?.[refKey], mine = this.viewerFacts?.(p.charId, cellKey)?.[refKey];
+    return (theirs?.t ?? null) === (mine?.t ?? null);
+  }
+
   /** OT3-400: is the phase key `p` sees `cellKey` with capped right now (server.ts: PhaseBudget.isCapped)? */
   phaseCapped?: (cellKey: string, key: string) => boolean;
 

@@ -468,3 +468,31 @@ test('wired (s208): following the anchor after a released key: hide, per-viewer 
   assert.equal(gotX(A.c), false, 'A (following B) never gets X\'s base poses');
   assert.equal(gotX(B.c), false, 'nor does B');
 });
+
+// OT3-1063 finding 066: Hircine's aspect stands only in the hunter's world (their `enabled` fact);
+// a party member who fights it beside them must not run its OnDeath (aspect1Script writes
+// BM_WildHunt 92 for whoever runs it, whatever their own hunt).
+test('finding 066: a follower helping kill an actor only the anchor\'s world has is not granted its OnDeath', async (t) => {
+  const { onLog } = await import('../src/log');
+  const notOwn: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (e.event === 'quest.ondeath_not_own_world') notOwn.push(e as never); }));
+  const { server, join } = await world(t);
+  const A = await join('Avis');
+  const B = await join('Brannoc');
+  assert.equal(server.phaseFacts.set(A.charId, CELL, X, { t: 'enabled' }), true, "A's hunt enabled the aspect");
+  await settle();
+  assert.equal(server.world.ownWorldAgrees(B.me, CELL, X), true, 'alone, B sees its own world');
+  assert.equal(server.social.partyInvite(A.me, B.me.accountKey), 'ok');
+  assert.equal(server.social.partyAccept(B.me, A.me.accountKey), 'ok');
+  await B.c.waitEvent('PhaseShift');
+  assert.equal(server.world.ownWorldAgrees(A.me, CELL, X), true, 'the anchor');
+  assert.equal(server.world.ownWorldAgrees(B.me, CELL, X), false, "following A: the aspect is A's world's, not B's");
+  assert.equal(server.world.ownWorldAgrees(B.me, CELL, 'c:11:0'), true, 'an actor neither has a fact about');
+  const kill = { recordId: 'bm_hircine_straspect', cellKey: CELL, killerId: B.me.id, refKey: X, hitters: [A.me.id, B.me.id] };
+  server.world.onDeathCredit?.(CELL, { __refnum: { index: 10, contentFile: 0 } } as never, [A.me.id, B.me.id], kill);
+  assert.equal(notOwn.length, 1, JSON.stringify(notOwn));
+  assert.deepEqual(notOwn[0]?.['members'], ['Brannoc'], 'B, the killer, is the one left out; A keeps it');
+  notOwn.length = 0;
+  server.world.onDeathCredit?.(CELL, { __refnum: { index: 11, contentFile: 0 } } as never, [A.me.id, B.me.id], { ...kill, refKey: 'c:11:0' });
+  assert.equal(notOwn.length, 0, 'a shared actor: both keep it');
+});

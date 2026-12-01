@@ -1792,7 +1792,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.onDeathCredit = (ck, ref, witnesses, kill) => {
     const seen = witnesses.map((id) => roster.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined);
     const { owners, bystanders } = killEffects.deathOwners(kill, seen);
-    quests.sendOnDeath(ck, ref, owners.map((p) => p.id), bystanders.map((p) => p.name));
+    // Finding 066: a party member who fought an actor that stands only in the ANCHOR's world
+    // (Hircine's aspect, enabled by the anchor's own hunt) does not run its OnDeath: their own
+    // world never had it, and its unguarded stage (BM_WildHunt 92) would be written into theirs.
+    const own = kill.refKey === undefined ? owners : owners.filter((p) => world.ownWorldAgrees(p, ck, kill.refKey!));
+    const borrowed = owners.filter((p) => !own.includes(p));
+    if (borrowed.length) log('info', 'quest.ondeath_not_own_world', { cellKey: ck, refKey: kill.refKey, recordId: kill.recordId, members: borrowed.map((p) => p.name) });
+    quests.sendOnDeath(ck, ref, own.map((p) => p.id), bystanders.concat(borrowed).map((p) => p.name));
   };
   // OT3-672: under enforce a bystander's engine never reads the death's OnDeath (ActorDeath `mute`).
   world.deathBystanders = (kill, viewers) => {
