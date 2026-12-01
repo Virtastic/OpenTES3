@@ -6,7 +6,23 @@
 // recordArrest), the peer hands it to the server (PlayerArrest), and the owner's client opens
 // the dialogue with ITS copy of that guard -- vanilla's own greeting does the rest (pay the
 // fine, go to jail, resist). The wanted player stands still so the guard can reach them.
+//
+// OT3-1063 (finding 015): AND ONLY THE WANTED PLAYER. Vanilla's Alarmed (the one filter every
+// guard arrest greeting tests: Greeting 0, class Guard, "You violated the law, %PCName...") is
+// about the one player whose crime set it. Since OT3-505 the holder's single flag reached every
+// client's copy of the guard, so a friend wanted for nothing who talked to the guard chasing A
+// got "You violated the law" and the jail-or-resist choice. Fixed by d8385e390: the holder's
+// combat memory names the players it is alarmed about (cm.alp) and a client sets Alarmed on its
+// copy only when it is one of them. Here a second, innocent client stands beside the same guard:
+//   * A (wanted) is greeted with the arrest: the choice menu offers "Go to Jail." (2) and
+//     "Resist Arrest." (3), as every retail arrest greeting does;
+//   * B (no bounty), talking to that same guard while it is alarmed about A, gets an ordinary
+//     greeting: none of the retail greetings filtered on Alarmed, and no jail-or-resist choice.
+// B talks while A's arrest window is still open, so the guard is alarmed about A at that moment
+// (the old code fails here: B's greeting is one of ALARMED_GREETINGS).
 import assert from 'node:assert/strict';
+import { bot } from './_dialogue.mjs';
+import { snapBeside } from './_realfight.mjs';
 
 export const serverRules = `
 [content]
@@ -15,28 +31,73 @@ enforce = "off"
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const STEP = 30_000;
 const BOUNTY = 6_000;
+// Every retail Greeting 0 INFO of class Guard filtered on Alarmed = 1 (SCVR function 49), read
+// from Morrowind.esm, Tribunal.esm and Bloodmoon.esm: the arrests ("You violated the law"), the
+// prison's "You can't be in here", the chargen theft line, and the vampire and werewolf arrests.
+// None of them may greet a player who is wanted for nothing.
+const ALARMED_GREETINGS = new Set([
+  '5532282632337618941', '1224319899288117550', // You can't be in here (Morrowind, Tribunal)
+  '227322281661726892', // What are you doing! (a theft during chargen)
+  '1556426861203214287', '196804487824232374', '10464318192407517480', // You violated the law. Pay the court...
+  '5642177972930817100', '196287825728868', '19191290671947220251', // ... Since you don't have the gold
+  '12105171323147159', // You've committed a crime, vampire
+  '7685828493065609', '4268234201271522767', '21776189282283124423', // the werewolf arrests (Bloodmoon)
+]);
+const JAIL = 2; // "Go to Jail." in every retail arrest greeting's Choice
+const RESIST = 3; // "Resist Arrest."
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
+const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const isArrest = (r) => Array.isArray(r.choices) && r.choices.includes(JAIL) && r.choices.includes(RESIST);
 
 export default async function run(ctx) {
   const peer = ctx.startSimPeer('-2,-9');
   if (!peer) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset)'); return; }
-  const a = await ctx.launchClient('crook', '', BOOT);
-  await a.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, 'the peer holds the cell');
-  const me = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
+  const [a, b] = await Promise.all([ctx.launchClient('crook', '', BOOT), ctx.launchClient('bystander', '', BOOT)]);
+  for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name}: the peer holds the cell`);
+  const me = await poseOf(a);
   const probe = await probeOf(a);
   const guards = Object.keys(probe).filter((r) => probe[r].guard && !probe[r].dead)
     .sort((x, y) => dist(me, probe[x]) - dist(me, probe[y]));
   assert.ok(guards.length, 'no living guard in this cell');
-  const g = probe[guards[0]];
+  const rid = guards[0];
+  const g = probe[rid];
   // Stand in the guard's face: the arrest needs the guard to REACH us, and pathing across the
-  // village is s78's business, not this scenario's.
+  // village is s78's business, not this scenario's. B stands a little apart, out of A's way.
   await a.cmd(`snapto:${Math.round(g.x + 120)},${Math.round(g.y)},${Math.round(g.z + 8)}`);
+  await b.cmd(`snapto:${Math.round(g.x + 120)},${Math.round(g.y + 180)},${Math.round(g.z + 8)}`);
   await ctx.sleep(4_000);
-  ctx.log(`standing beside ${guards[0]}; uiMode=${await a.eval('window.omw.state.uiMode')}`);
+  ctx.log(`standing beside ${rid}; uiMode=${await a.eval('window.omw.state.uiMode')}`);
+  assert.equal(String(await b.eval('window.omw.state.bounty||"0"')), '0', 'B starts wanted for nothing');
   await a.cmd(`bounty:${BOUNTY}`);
 
   await a.waitFor('String(window.omw.state.uiMode||"") === "Dialogue"', 180_000,
     'the arrest dialogue opened on the wanted player\'s client (PlayerArrest -> MP_OpenDialogue)');
-  ctx.log(`ok: ${guards[0]} caught the player and the arrest dialogue opened (bounty ${await a.eval('window.omw.state.bounty')})`);
+  ctx.log(`ok: ${rid} caught the player and the arrest dialogue opened (bounty ${await a.eval('window.omw.state.bounty')})`);
+
+  // A: the greeting is the arrest (the jail-or-resist choice). A's window stays open below, so
+  // the guard is still alarmed about A while B talks to it.
+  const ra = await bot(a, 'topics', { what: 'the arrest window' });
+  ctx.log(`A's window: inChoice=${ra.inChoice} choices=${JSON.stringify(ra.choices)}`);
+  assert.ok(isArrest(ra), `A, wanted for ${BOUNTY}, was not offered the arrest (choices ${JSON.stringify(ra.choices)}): the guard's copy on A's client is not Alarmed about A`);
+
+  // B: beside the guard that caught A (A's nearest row of the record: it stands at A), on the
+  // far side from A, then the hand's Activate. B's own nearest row must be the same body.
+  const ga = (await probeOf(a))[rid];
+  const pa = await poseOf(a);
+  await snapBeside(ctx, b, ga, Math.atan2(ga.y - pa.y, ga.x - pa.x));
+  await ctx.sleep(2_000);
+  const gb = (await probeOf(b))[rid];
+  assert.ok(gb && ga.id && gb.id === ga.id,
+    `B's nearest ${rid} is not the guard that caught A (A's ${ga.id} at ${Math.round(ga.x)},${Math.round(ga.y)}; B's ${gb && gb.id} at ${gb && Math.round(gb.x)},${gb && Math.round(gb.y)})`);
+  const rb = await bot(b, `talk:${rid}`, { timeoutMs: 45_000, what: `B greets ${rid}, the guard chasing A` });
+  ctx.log(`B's greeting: info=${rb.info} inChoice=${rb.inChoice} choices=${JSON.stringify(rb.choices)} topics=${rb.topics.length}`);
+  assert.ok(!ALARMED_GREETINGS.has(String(rb.info)),
+    `B, wanted for nothing, was greeted as a criminal (INFO ${rb.info}): the guard's alarm about A reached B's copy (finding 015)`);
+  assert.ok(!isArrest(rb), `B was offered jail or resist (choices ${JSON.stringify(rb.choices)})`);
+  assert.equal(String(await b.eval('window.omw.state.bounty||"0"')), '0', 'B became wanted by talking to the guard');
+  await bot(b, 'bye', { allowFail: true });
+  assert.equal(String(await a.eval('window.omw.state.uiMode||""')), 'Dialogue', 'A\'s arrest window closed while B talked to the guard');
+  assert.deepEqual(b.luaErrors(), [], 'no Lua error on B');
+  ctx.log(`ok: the wanted player was arrested and the bystander beside the same guard got an ordinary greeting (${rb.info})`);
 }

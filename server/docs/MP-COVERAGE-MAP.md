@@ -57,7 +57,7 @@ this window), s123 (an escort quest: the NPC leads ~450 units, waits for its cha
 arrives on both screens), s124 ("AITravel" from a dialogue: the NPC walks 2900 units to where it was
 sent, on both screens), s125 (theft: an owned bottle taken in the shop with the owner there;
 the granted take runs the engine's ActionTake, the bounty rises, and the party shares it), s126 (the guard catches you: the peer's guard
-reaches the avatar, PlayerArrest travels, the arrest dialogue opens on the wanted player's client), s127 (a GUEST takes their loot home: joins a
+reaches the avatar, PlayerArrest travels, the arrest dialogue opens on the wanted player's client; OT3-1063 finding 015: a second, innocent client talking to the same guard meanwhile gets an ordinary greeting, not the arrest), s127 (a GUEST takes their loot home: joins a
 friend's world with retail data, picks up what the host dropped, is sent home when the host closes up, and
 still has it), s128 (a guest FIGHTS in a friend's world: through the real door, the host's gateway
 world spawns its own peer -- managedPeer now reaches gateway worlds via the shared config -- and host
@@ -213,7 +213,7 @@ scenario is a code trace only.
 | Follow / Escort (recruit, escort quests) | companion.lua -> ActorAI claim -> holder; replayed to a new peer; carried through doors. companion.lua was listed on two lines (NPC, CREATURE) and the engine keeps the last: NO NPC carried it until 09-12 -- every claim below was creature-only | FIXED 09-10/11, REALLY FIXED 09-12. Live: s114 |
 | Dialogue-started AiTravel | companion.lua reports; lock holder claim (see the two-lines note above: dead on NPCs until 09-12) | FIXED 09-11/12. Live: s124 (travel), s123 (escort) |
 | Dialogue-started AiWander / AiActivate | not relayed; the holder's copy keeps its own package (cosmetic: an NPC told to stand still by a dialogue keeps wandering elsewhere) | OK (cosmetic) |
-| Guards: crime pursuit, arrest dialogue | registry bounty; AiPursue reaches; PlayerArrest to owner | FIXED 09-11. Live: s78 (pursuit), s126 (arrest dialogue opens) |
+| Guards: crime pursuit, arrest dialogue | registry bounty; AiPursue reaches; PlayerArrest to owner | FIXED 09-11. Live: s78 (pursuit), s126 (arrest dialogue opens; the bystander beside the same guard is not arrested) |
 | Assault / murder as crimes | commitCrime/actorKilled accept avatars; PlayerCrime to owner | FIXED 09-11 |
 | Death, loot, corpse | ActorDeath, corpse container canonical | OK. Live: s111 (loot the kill). The TAKE RACE (s31/s111) is server-transaction-only: chesttake: is a direct sendContainerOpByNet, so two players' container-window take diffs racing through the UI path have never been raced live |
 | Content-placed NPCs/creatures | content RefNum, addressable everywhere | OK |
