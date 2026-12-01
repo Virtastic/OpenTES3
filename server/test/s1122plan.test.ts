@@ -83,6 +83,13 @@ test('s1122 on the retail masters: the INFOs, the books and the planner agree wi
   const script = db.scripts.get('ajirareports')!.replace(/;.*$/gm, '');
   assert.match(script, /GetJournalIndex MG_StolenReport > 0\s*\)\s*Set doOnce to 2\s*Enable/i, 'the books are enabled once the character is on the quest');
   assert.match(script, /Set doOnce to 1\s*Disable/i, 'and disabled before');
+  // The phase tables (scan-quests.mjs phase-refs.json) key both books' enable on the quest.
+  const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { refs: Record<string, Record<string, { id: string; ops: string[]; stages: string[] }>> } };
+  const phase = Object.values(scan(files).refs['balmora, guild of mages'] ?? {});
+  for (const r of ['bk_ajira1', 'bk_ajira2']) {
+    const x = phase.find((y) => y.id === r);
+    assert.ok(x && x.ops.includes('enable') && x.stages.some((st) => st.startsWith('mg_stolenreport:')), `phase-refs.json keys ${r}'s enable on MG_StolenReport (${JSON.stringify(x)})`);
+  }
   // The server's default quest items hold both (the per-character copy rule).
   const ct = readFileSync(join(ROOT, 'server', 'src', 'core', 'content-table.ts'), 'utf8');
   assert.match(ct, /'bk_ajira1', 'bk_ajira2'/, 'DEFAULT_QUEST_ITEMS lists both reports');
