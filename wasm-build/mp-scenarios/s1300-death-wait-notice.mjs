@@ -21,10 +21,19 @@
 //   DEATH 2 (the relog): A dies again and reloads the page at 20 s. The wait goes on with the time
 //     the server stored: deathwait.resume's leftMs + (resume - start) = 60 s +- 1.5 s (never
 //     restarted, never extended), A's notice after the rejoin shows that time (or, if the reload
-//     outlasted the minute, A respawns 1.5 s after the join), and the respawn lands at 60 s after
-//     the death (or right after a slow rejoin), never before.
+//     outlasted the minute, A respawns 1.5 s after the join), the body lies dead again (the join
+//     used to stand it up at a sliver of health), and the respawn lands at 60 s after the death
+//     (or right after a slow rejoin), never before.
 // Frames (harness-out/s1300/): A at the death, 1 s, 30 s, 59 s, after the respawn; B's view of
 // A's body at 30 s; A after the relog. The coordinator judges them (see JOURNEY.md).
+// THE FRAMES (release 2 proof, fb7ea79e + the first scenario fix): at the harness's default
+// 640x360 window the page's chat feed (#omw-chat, 24vh tall above an 84 px HUD reserve) sits
+// across the middle of a 273 px viewport and covered "Returning in N..."; B's view was the
+// first-join tour ("You are in the world"), and A's first Esc closed A's tour instead of the
+// journal (the page takes Esc for its topmost overlay). So: a 1280x720 window, both tours closed
+// the way a player does (its x) before anything, and the relog frame taken once the loading
+// screen has cleared (it was "Settling the world..."). Each frame logs A's camera (mode, pitch).
+export const windowSize = '1280,720';
 // RETAIL DATA + the managed sim peer, TEST_HOOKS engine. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -47,13 +56,29 @@ export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 
 const J = { key: 'j', code: 'KeyJ', keyCode: 74, text: 'j' };
-const ESC = { key: 'Escape', code: 'Escape', keyCode: 27 };
+const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
 const waitOf = async (c) => JSON.parse(String(await c.eval('window.omw.state.deathWait||"{}"')) || '{}');
 const drawnOf = async (c) => { const s = String(await c.eval('window.omw.state.deathWaitDrawn||""')); return s ? JSON.parse(s) : null; };
 const poseOf = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
 const uiMode = async (c) => String(await c.eval('String(window.omw.state.uiMode||"none")'));
 const hpOf = async (c) => Number(await c.eval('Number(window.omw.state.hp||"0")'));
 const selfHp = async (c) => { const m = /^(\d+)\//.exec(String(await c.eval('window.omw.state.selfStats') ?? '')); return m ? Number(m[1]) : null; };
+const NO_MODE = 'String(window.omw.state.uiMode||"none") === "none"';
+/** Close the journal J opened. A tap of Esc first (a player's way; `text: ''` as s64/s991 send
+ *  it), then, if a window is still up, the mode it names is removed through I.UI.removeMode
+ *  (svc:close:<mode>, as s873 closes its journal) -- the step that must not fail is the CLOSE,
+ *  so the run reaches the death; what Esc did is logged for the coordinator. */
+async function closeJournal(ctx, c, why) {
+  await c.key(ESC);
+  if (await c.waitFor(NO_MODE, 4_000, `${why}: Esc closes the journal`).then(() => true, () => false)) {
+    ctx.log(`${why}: Esc closed the journal`);
+    return;
+  }
+  const m = await uiMode(c);
+  ctx.log(`NOTE (${why}): Esc left uiMode "${m}" (lastKey ${await c.eval('String(window.omw.state.lastKey)')}); closing it with svc:close:${m}`);
+  if (/^[A-Za-z]+$/.test(m)) await c.cmd(`svc:close:${m}`);
+  await c.waitFor(NO_MODE, 10_000, `${why}: the journal closes`);
+}
 const WAITING = '(function(){var w=JSON.parse(window.omw.state.deathWait||"{}");return w.waiting===true;})()';
 const UP = '(function(){var w=JSON.parse(window.omw.state.deathWait||"{}");return w.waiting!==true&&Number(window.omw.state.hp||"0")>0;})()';
 
@@ -61,10 +86,13 @@ export default async function run(ctx) {
   mkdirSync(SHOTS, { recursive: true });
   const shot = async (c, name) => {
     const p = join(SHOTS, name);
-    try { await c.screenshot(p); ctx.log(`screenshot ${p}`); } catch (e) { ctx.log(`screenshot ${name} failed: ${e.message}`); }
+    const cam = await poseOf(c).then((q) => q && q.cam ? ` (camera ${q.cam.mode}, pitch ${Number(q.cam.pitch).toFixed(2)})` : '', () => '');
+    try { await c.screenshot(p); ctx.log(`screenshot ${p}${cam}`); } catch (e) { ctx.log(`screenshot ${name} failed: ${e.message}`); }
   };
   const p = await twoPlayers(ctx, 'deatha', 'deathb');
   const { a, b, idA } = p;
+  // The first-join tour covers the game (B's 30 s frame was the tour) and takes Esc first.
+  await Promise.all([a.dismissTour(), b.dismissTour()]);
   await b.waitFor('window.omw.state.pvp === "true"', STEP, 'pvp on (the kill is a player blow)');
   // B stands 300 u off, facing A: the frame of A's body.
   const here = await poseOf(a);
@@ -77,10 +105,8 @@ export default async function run(ctx) {
   await a.keyHold(J, 150);
   const journalOk = await a.waitFor('String(window.omw.state.uiMode||"") === "Journal"', 10_000, 'J opens the journal on the living A (the control)')
     .then(() => true, () => false);
-  if (journalOk) {
-    await a.keyHold(ESC, 150);
-    await a.waitFor('String(window.omw.state.uiMode||"none") === "none"', 10_000, 'the journal closes');
-  } else ctx.log(`NOTE: J did not open the journal on the living A (uiMode ${await uiMode(a)}): the J checks are skipped`);
+  if (journalOk) await closeJournal(ctx, a, 'the control');
+  else ctx.log(`NOTE: J did not open the journal on the living A (uiMode ${await uiMode(a)}): the J checks are skipped`);
 
   // ---------------- DEATH 1: the full minute.
   const startsBefore = serverEvents(ctx, 'deathwait.start', idA).length;
@@ -159,7 +185,7 @@ export default async function run(ctx) {
   if (journalOk) {
     await a.keyHold(J, 150);
     await a.waitFor('String(window.omw.state.uiMode||"") === "Journal"', 10_000, 'J opens the journal again after the respawn');
-    await a.keyHold(ESC, 150);
+    await closeJournal(ctx, a, 'after the respawn');
   }
   ctx.log(`ok: respawned ${sent.t - t0} ms after the death (server clock)`);
 
@@ -180,6 +206,10 @@ export default async function run(ctx) {
   ctx.log('A reloads the page at 20 s');
   await a.reload();
   await a.waitFor('window.omw.state.state === "Joined"', 180_000, 'A is back in the world after the reload');
+  // The relog frame is of the game, not of the loading screen ("Settling the world...").
+  await a.waitFor("(function(){var el=document.getElementById('loading');return !el || el.classList.contains('hide') || el.style.display === 'none';})()",
+    60_000, 'the loading screen cleared after the reload');
+  await a.dismissTour(3_000).catch(() => {});
   const resumes = serverEvents(ctx, 'deathwait.resume');
   const r = resumes.at(-1);
   const rejoinedAt = Date.now();
@@ -188,7 +218,11 @@ export default async function run(ctx) {
     const kept = r.leftMs + (r.t - u0);
     assert.ok(Math.abs(kept - 60_000) <= 1_500, `the stored end moved: leftMs ${r.leftMs} at ${r.t - u0} ms = ${kept} ms (want 60000 +- 1500)`);
     await a.waitFor(WAITING, 30_000, 'A waits again after the rejoin (the notice comes back)');
-    await ctx.sleep(1_000);
+    // The body lies down again (fb7ea79e: the join stood the stored corpse up at a sliver of
+    // health, and the resumed minute showed "You have died." over a body on its feet).
+    await a.waitFor('Number(window.omw.state.hp||"1") <= 0', 10_000, 'A\'s body is dead again after the relog (not standing at a sliver)')
+      .catch(async (e) => { throw new Error(`${e.message}: hp ${await hpOf(a)}, selfStats ${await a.eval('window.omw.state.selfStats')}`); });
+    await ctx.sleep(2_500); // the fall
     await shot(a, '06-a-after-relog.png');
     const dr = await drawnOf(a);
     ctx.log(`after the relog (${Math.round((r.t - u0) / 1000)} s in) the server resumed with ${r.leftMs} ms left; A reads "${dr?.line}"`);

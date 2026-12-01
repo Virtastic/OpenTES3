@@ -104,9 +104,11 @@ test('a relog at 20 s resumes at 40 s left: never skipped, never extended', () =
   const back = { ...mk(7), charId: 'c1' } as Player; r.add(back);
   r.w.onJoin(back);
   assert.ok(r.w.isWaiting(7));
-  assert.deepEqual(r.waits(7), [{ leftMs: 37_000, totalMs: MIN }], 'the time left, not a fresh minute');
+  assert.deepEqual(r.waits(7), [{ leftMs: 37_000, totalMs: MIN, resume: true }],
+    'the time left, not a fresh minute; marked a resume (the client lays the body down)');
   // Its first death report on the new session is the same death, not a new one.
   assert.equal(r.w.onDeathReport(back), 'resend');
+  assert.equal(r.waits(7).at(-1)?.resume, undefined, 'a resend\'s answer is never a resume (a heal is not undone)');
   assert.equal(r.respawns.length, 0);
   r.advance(36_999);
   assert.equal(r.respawns.length, 0, 'no respawn before the original end (anti-skip)');
@@ -124,7 +126,7 @@ test('a wait that ran out while away respawns just after the join', () => {
   assert.equal(r.respawns.length, 0, 'nobody to respawn while away');
   const back = { ...mk(2), charId: 'c1' } as Player; r.add(back);
   r.w.onJoin(back);
-  assert.deepEqual(r.waits(2), [{ leftMs: 0, totalMs: MIN }]);
+  assert.deepEqual(r.waits(2), [{ leftMs: 0, totalMs: MIN, resume: true }]);
   r.advance(RESUME_MIN_MS - 1);
   assert.equal(r.respawns.length, 0, 'not in the join\'s own frame');
   r.advance(1);

@@ -14021,10 +14021,15 @@ do
       abt:find('Activate = input.ACTION.Activate,', 1, true) ~= nil and abt:find('input.registerTrigger {', 1, true) ~= nil)
   end
   check('the downed camera: free orbit (Preview) while down, mode control held, the alive view back on stand-up',
-    pls:find('if mode ~= camera.MODE.Preview then pcall(camera.setMode, camera.MODE.Preview) end', 1, true) ~= nil
+    pls:find('if mode ~= camera.MODE.Preview then pcall(camera.setMode, camera.MODE.Preview)\n', 1, true) ~= nil
     and pls:find("pcall(I.Camera.disableModeControl, 'mpdowned')", 1, true) ~= nil
     and pls:find("pcall(I.Camera.enableModeControl, 'mpdowned')", 1, true) ~= nil
     and pls:find('    downedCamera(okD and dead == true)\n', 1, true) ~= nil)
+  -- OT3-1076: the death wait's Preview camera tilts down onto the body once, and is levelled
+  -- again before the alive view comes back (s1300 on fb7ea79e: level, the body below the frame).
+  check('the death camera: tilted onto the body once on entry, levelled on the stand-up',
+    pls:find("pcall(camera.setPitch, require('scripts.mp.deathwait').CAM_PITCH)", 1, true) ~= nil
+    and pls:find('if downedUi.camPitched then downedUi.camPitched = false; pcall(camera.setPitch, 0) end\n        pcall(I.Camera.enableModeControl', 1, true) ~= nil)
   check('Settings > Revive reaches the engine', pls:find("local reviveMode = cmd:match('^revive:(%a+)$')", 1, true) ~= nil)
   -- OT3-294 polish: no death music while merely downed; the engine never pushes the main menu in MP.
   check('Died is swallowed while we are downed (no death music), passed on otherwise',
@@ -23078,6 +23083,10 @@ do
   local DW = require('scripts.mp.deathwait')
   local l10n = require('scripts.mp.l10n')
   local T = function(code, args) return l10n.text(code, args) end
+  -- s1300 on fb7ea79e: the Preview camera stayed level (pitch 0.00) and the body lying on the
+  -- ground was below the frame at 30 s and 59 s. player.lua downedCamera tilts it by CAM_PITCH.
+  check('the death camera looks down onto the body (CAM_PITCH between 0.3 and 0.9 rad)',
+    type(DW.CAM_PITCH) == 'number' and DW.CAM_PITCH >= 0.3 and DW.CAM_PITCH <= 0.9, tostring(DW.CAM_PITCH))
   check('a dead body keeps no game window: inventory, dialogue, barter, a container, the journal close',
     not DW.modeAllowed('Interface', false) and not DW.modeAllowed('Dialogue') and not DW.modeAllowed('Barter')
       and not DW.modeAllowed('Container') and not DW.modeAllowed('Journal') and not DW.modeAllowed('Rest'))
@@ -23142,6 +23151,22 @@ do
   check('a session reset closes it too (the next join re-tells it)', not w.isWaiting() and hides == 2 and sw.Controls == true)
   w.onWait({})
   check('a PlayerDeathWait without leftMs is ignored', not w.isWaiting())
+  -- s1300's relog frame (fb7ea79e): the join restored the corpse standing at a sliver of health
+  -- and the resumed minute drew "You have died." over a body on its feet. The server marks the
+  -- first word of a resumed wait (`resume`); the body lies down for that one only.
+  do
+    local downs = 0
+    local w2 = DW.new({ now = function() return t end, text = T, render = function() end, hide = function() end,
+      getSwitch = function() return true end, setSwitch = function() end, layDown = function() downs = downs + 1 end })
+    w2.onWait({ leftMs = 60000, totalMs = 60000 })
+    check('a fresh death\'s wait does not touch the body (it is already dead)', downs == 0, tostring(downs))
+    w2.onResurrect()
+    w2.onWait({ leftMs = 33000, totalMs = 60000, resume = true })
+    check('a resumed wait lays the body down', downs == 1, tostring(downs))
+    w2.onWait({ leftMs = 28000, totalMs = 60000, resume = true })
+    w2.onWait({ leftMs = 23000, totalMs = 60000 })
+    check('...once: a later word (a resend\'s answer) never kills a body a heal stood up', downs == 1, tostring(downs))
+  end
 
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')

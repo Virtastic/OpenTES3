@@ -24,6 +24,10 @@ M.RATE = 0.2 -- the notice is redrawn at most this often, and only when its text
 M.FADE_S = 1.5 -- the dim fades in over this long (vanilla's death fade)
 M.DIM = 0.55 -- how dark the screen gets behind the box
 M.W, M.H = 360, 96 -- the box, in UI units
+-- The death camera's pitch (radians, > 0 looks down; openmw.camera's convention), set once when
+-- the wait's Preview camera is up (player.lua downedCamera): the body lying on the ground is in
+-- the frame, not below it.
+M.CAM_PITCH = 0.55
 -- Game windows a dead body may keep open: none. These are the system ones (the Escape menu, its
 -- options, a loading screen) and the page's own chat hold (Interface with no windows).
 M.KEEP = { MainMenu = true, SettingsMenu = true, Loading = true, LoadingWallpaper = true }
@@ -62,7 +66,8 @@ function M.sig(v)
 end
 
 -- env = { now(), text(code, args), render(view), hide(),
---         getSwitch(name) -> bool|nil, setSwitch(name, on), closeMode(mode), mirror(state)? }
+--         getSwitch(name) -> bool|nil, setSwitch(name, on), closeMode(mode), mirror(state)?,
+--         layDown()? (a resumed wait: the body, if standing, dies again) }
 function M.new(env)
     local S = { waiting = false, untilT = 0, totalS = 0, startedT = 0, acc = M.RATE, drawnSig = nil, held = nil }
     local function now() return env.now and env.now() or 0 end
@@ -104,6 +109,12 @@ function M.new(env)
         local left = tonumber(data.leftMs)
         if not left then return end
         local t = now()
+        -- A wait this session took over from the record (a relog, a reload: the server's first
+        -- word, `resume`): the join restored the stored corpse standing at a sliver of health
+        -- (identity.lua NEVER RESTORE A CORPSE), so the minute showed "You have died." over a
+        -- body on its feet (s1300's relog frame). It lies down again. Its death edge is no new
+        -- death: the server answers it as the wait's resend (deathwait.ts onDeathReport).
+        if data.resume == true and not S.waiting and env.layDown then env.layDown() end
         if not S.waiting then S.startedT = t end
         S.waiting = true
         S.untilT = t + math.max(0, left) / 1000

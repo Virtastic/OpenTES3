@@ -166,7 +166,7 @@ export class DeathWait {
     const entry: Armed = { charId: p.charId, rec, reason, timer: undefined };
     entry.timer = this.d.setTimer(() => this.fire(p.id, entry), ms);
     this.armed.set(p.id, entry);
-    this.tell(p);
+    this.tell(p, reason === 'resume');
   }
 
   private fire(id: number, entry: Armed): void {
@@ -194,13 +194,20 @@ export class DeathWait {
     this.d.save(charId, undefined);
   }
 
-  private tell(p: Player): void {
+  /** `resume`: the first word of a wait this session took over from the record (a relog, a
+   *  reload, a reconnect). The client lays its body down for it: the join restores a stored corpse
+   *  standing at a sliver of health (identity.lua NEVER RESTORE A CORPSE), so the resumed minute
+   *  showed "You have died." over a body on its feet (s1300's relog frame on fb7ea79e). Only the
+   *  arm's own word carries it, never a resend's answer: a heal standing the body up meanwhile is
+   *  never undone by a late message. */
+  private tell(p: Player, resume = false): void {
     const a = this.armed.get(p.id);
     if (!a) return;
     const now = this.d.now();
     this.d.send(p, 'PlayerDeathWait', {
       leftMs: Math.max(0, a.rec.until - now),
       totalMs: Math.max(0, a.rec.until - a.rec.at),
+      ...(resume ? { resume: true } : {}),
     });
   }
 

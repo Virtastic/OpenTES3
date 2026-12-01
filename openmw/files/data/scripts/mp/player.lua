@@ -1022,11 +1022,24 @@ local function downedCamera(dead)
     if down then
         if not downedUi.camOn then
             downedUi.camOn = true
+            downedUi.camPitched = false
             pcall(I.Camera.disableModeControl, 'mpdowned')
         end
-        if mode ~= camera.MODE.Preview then pcall(camera.setMode, camera.MODE.Preview) end
+        if mode ~= camera.MODE.Preview then pcall(camera.setMode, camera.MODE.Preview)
+        elseif not downedUi.camPitched and downedUi.death ~= nil and downedUi.death.isWaiting() then
+            -- OT3-1076: the camera stays ON the body. Preview orbits the head bone at the pitch
+            -- the death left it (s1300 on fb7ea79e: 0.00, level), so once the body lay down it was
+            -- below the frame for the whole minute: 30 s and 59 s showed only the shore. Tilted
+            -- down once, on entry (Preview does not follow the body's rotation, so it holds; the
+            -- mouse can still orbit it: Looking is not one of the held switches).
+            downedUi.camPitched = true
+            pcall(camera.setPitch, require('scripts.mp.deathwait').CAM_PITCH)
+        end
     elseif downedUi.camOn then
         downedUi.camOn = false
+        -- OT3-1076: level again before the mode goes back (the 3rd-person camera hands its pitch
+        -- to the body: the respawned player would look at their feet).
+        if downedUi.camPitched then downedUi.camPitched = false; pcall(camera.setPitch, 0) end
         pcall(I.Camera.enableModeControl, 'mpdowned')
         pcall(camera.setMode, downedUi.camAlive or camera.MODE.ThirdPerson) -- 1st person queues past the stand-up
     end
@@ -1059,6 +1072,12 @@ downedUi.death = (function()
         end,
         setSwitch = function(k, on) pcall(P.setControlSwitch, self, P.CONTROL_SWITCH[k], on) end,
         closeMode = function(mode) pcall(function() I.UI.removeMode(mode) end) end,
+        -- OT3-1076: a resumed wait finds the body the join stood up at a sliver: it lies down again.
+        layDown = function()
+            pcall(function()
+                if not types.Actor.isDead(self) then types.Actor.stats.dynamic.health(self).current = 0 end
+            end)
+        end,
         mirror = function(st) pcall(mp.set, 'deathWait', json.encode(st)) end,
         destroy = function() if denv then denv.destroy() end end,
     })
