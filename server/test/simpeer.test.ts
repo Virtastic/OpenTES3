@@ -42,11 +42,12 @@ const SETTINGS: SimPeerSettings = {
 // timing the OS does not offer.
 const tick = () => new Promise((r) => setImmediate(r));
 
-function harness(over: Partial<SimPeerSettings> = {}) {
+function harness(over: Partial<SimPeerSettings> = {}, onLine?: (text: string) => void) {
   const spawned: { key: string; env: NodeJS.ProcessEnv; args: string[]; child: FakeChild }[] = [];
   let clock = 1_000_000;
   const sup = new SimPeerSupervisor({
     settings: { ...SETTINGS, ...over },
+    ...(onLine ? { onLine } : {}),
     wsUrl: () => 'ws://127.0.0.1:9/ws',
     password: 'pw',
     now: () => clock,
@@ -631,6 +632,18 @@ test('OT3-1078: the peer hit-roll lines are sampled at info, one per HIT_ROLL_SA
   assert.equal(peerTriageLevel('[mp] OnDeath watch +1s fargoth: valid=true', 10_001), 'debug');
   setTriageDiagnostics(true);
   try { assert.equal(peerTriageLevel(roll, 10_002), 'info', 'diagnostics on: every roll'); } finally { setTriageDiagnostics(false); resetTriageSampling(); }
+});
+
+// OT3-1086: the combat counters see EVERY peer line, the ones the per-second dedupe folds and the
+// debug-level rolls included: a per-player count built from the log would undercount both.
+test('OT3-1086: onLine is handed every peer line, repeats and debug-level lines included', () => {
+  const NL = String.fromCharCode(10);
+  const got: string[] = [];
+  const { sup, spawned } = harness({}, (t) => got.push(t));
+  sup.ensure('world');
+  const blow = '[mp] avatar blow: strength=0.5 success=0 victim="rat" -> applied by=#4';
+  spawned[0]!.child.stdout.emit('data', Buffer.from(blow + NL + blow + NL + '  ' + NL + '[mp] avatar hit roll: chance=9 skill="LongBlade"=5 fatigue=1/1 weapon=w victim="rat" by=#4' + NL));
+  assert.deepEqual(got, [blow, blow, '[mp] avatar hit roll: chance=9 skill="LongBlade"=5 fatigue=1/1 weapon=w victim="rat" by=#4']);
 });
 
 // OT3-478: the threat-lite target rule is switchable without a rebuild, always set like the gate.

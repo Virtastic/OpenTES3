@@ -864,7 +864,8 @@ namespace MWMechanics
 
         if (whyNot && result.isEmpty())
             Log(Debug::Info) << "[mp] avatar swing found nothing: " << targets.size() << " in range,"
-                             << (rejected.empty() ? " none within 400" : rejected);
+                             << (rejected.empty() ? " none within 400" : rejected)
+                             << " by=#" << MWMP::avatarPlayer(actor.getCellRef().getRefNum());
 
         // This hit position is currently used for spawning the blood effect.
         // Morrowind does this elsewhere, but roughly at the same time

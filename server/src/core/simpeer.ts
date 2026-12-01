@@ -124,6 +124,9 @@ interface SimPeerDeps {
   spawner?: Spawner; // tests
   /** OT3-278: an unexpected exit (core/peerquarantine.ts); OT3-862: with how it died. */
   onCrash?(key: string, exit: { code?: number; signal?: string; error?: string }): void;
+  /** OT3-1086: every line the peer prints (trimmed), before the log's level and dedupe: the
+   *  per-player combat counters (core/combatstats.ts) must count the lines the log folds or drops. */
+  onLine?(text: string): void;
   now?: () => number;
 }
 
@@ -504,6 +507,9 @@ export class SimPeerSupervisor {
         for (const line of parts) {
           const t = line.trim();
           if (t === '') continue;
+          if (this.deps.onLine) {
+            try { this.deps.onLine(t); } catch (err) { log('error', 'simpeer.on_line_failed', { key, error: String(err) }); }
+          }
           const bad = /fatal|error|exception|terminate|assert/i.test(t);
           // Our own "[mp]" lines are the peer narrating multiplayer decisions (party level,
           // avatar equipment, spawns): info, so an operator's world log and the harness can

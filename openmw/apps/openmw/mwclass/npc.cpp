@@ -630,7 +630,8 @@ namespace MWClass
                              << " vfterm=" << their.getFatigueTerm()
                              << " vfatigue=" << their.getFatigue().getCurrent() << "/" << their.getFatigue().getModified()
                              << " attack=" << terms.mAttack << " defense=" << terms.mDefense
-                             << " defended=" << (terms.mDefended ? 1 : 0);
+                             << " defended=" << (terms.mDefended ? 1 : 0)
+                             << " by=#" << MWMP::avatarPlayer(ptr.getCellRef().getRefNum());
         }
 
         return Misc::Rng::roll0to99(world->getPrng()) < hitchance;
@@ -650,12 +651,13 @@ namespace MWClass
         // WHERE AN AVATAR'S BLOW ENDS, on the sim peer (#178: three NPCs' hp froze after ~10 landed
         // blows while every later swing left no hit line and no 'found nothing' line either --
         // so it stopped somewhere between the release and the damage). One line per release.
+        // OT3-1086: whose (by=#<player id>): the server counts them per player (core/combatstats.ts).
         const bool avatarBlow = ptr != MWMechanics::getPlayer() && MWMP::isAvatar(ptr.getCellRef().getRefNum());
         const auto say = [&](const char* fate) {
             if (avatarBlow)
                 Log(Debug::Info) << "[mp] avatar blow: strength=" << attackStrength << " success=" << success
                                  << " victim=" << (victim.isEmpty() ? std::string("none") : victim.getCellRef().getRefId().toDebugString())
-                                 << " -> " << fate;
+                                 << " -> " << fate << " by=#" << MWMP::avatarPlayer(ptr.getCellRef().getRefNum());
         };
 
         if (victim.isEmpty()) // Didn't hit anything

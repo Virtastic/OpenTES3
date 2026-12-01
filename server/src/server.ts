@@ -136,6 +136,7 @@ import { fanOut } from './proto/fanout';
 import { startTestBots } from './dev/testbots';
 import { metrics } from './metrics';
 import { SimPeerSupervisor, type Spawner } from './core/simpeer';
+import { CombatStats } from './core/combatstats';
 import { SimHealth } from './core/simhealth';
 import { SimAdmission, SIM_ADMIT_DEFAULTS, projectHeld, footprint } from './core/simadmit';
 import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
@@ -2815,8 +2816,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     log('info', 'simpeer.cfg_written', { configDir: cfgDir, resources });
   }
 
+  // OT3-1086: each player's blows, counted from every peer line, said once a minute (combat.summary).
+  const combatStats = new CombatStats();
+  const combatTick = setInterval(() => {
+    for (const s of combatStats.drain((id) => roster.get(id)?.name)) log('info', 'combat.summary', { ...s });
+  }, 60_000);
+  (combatTick as { unref?: () => void }).unref?.();
   const simPeers = new SimPeerSupervisor({
     settings: config.simPeer,
+    onLine: (text) => { combatStats.note(text); },
     // OT3-502: [simPeer] wsUrl (a wss:// or private-network URL); empty = loopback, as before.
     wsUrl: () => config.simPeer.wsUrl || `ws://127.0.0.1:${port}/ws`,
     password: config.server.password,
@@ -4665,6 +4673,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       clearInterval(stuckTick);
       clearInterval(mailTick); // OT3-650
       clearInterval(econTick);
+      clearInterval(combatTick);
       for (const u of econUnhooks) u();
       econStats.close();
       clearInterval(cureTick);

@@ -137,3 +137,12 @@ test('OT3-1085: the peer logs every input of the roll, from getHitChance\'s own 
   assert.match(combat, /terms->mAttack = attackTerm;/);
   assert.match(combat, /terms->mDefended = true;/);
 });
+
+test('OT3-1086: two avatars swinging at once: each roll pairs with its own player\'s blow (by=#n)', { skip: skipLib }, async () => {
+  const { pairRolls, parseBlow } = await load();
+  const roll = (by: number, chance: number) => `[mp] avatar hit roll: chance=${chance} skill="LongBlade"=5 fatigue=1/1 weapon=w victim="rat" agi=40 by=#${by}`;
+  const blow = (by: number, ok: number) => `[mp] avatar blow: strength=1 success=${ok} victim="rat" -> applied by=#${by}`;
+  assert.deepEqual(parseBlow(blow(3, 1)), { strength: 1, success: true, victim: 'rat', fate: 'applied', by: 3 });
+  const pairs = pairRolls([roll(3, 10), roll(4, 90), blow(4, 1), blow(3, 0)]);
+  assert.deepEqual(pairs.map((p) => [p.by, p.chance, p.success]), [[4, 90, true], [3, 10, false]]);
+});

@@ -36,6 +36,8 @@ export function parseHitRoll(text) {
     weapon: unq(m[6]), victim: unq(m[7]).toLowerCase(),
   };
   const rest = m[8] || '';
+  const by = / by=#(\d+)/.exec(rest);
+  if (by) r.by = +by[1]; // OT3-1086: the avatar's player id
   const kv = {};
   for (const f of rest.matchAll(/(\w+)=(-?[\d.e+-]+)(?:\/(-?[\d.e+-]+))?/g)) kv[f[1]] = f[3] === undefined ? +f[2] : [+f[2], +f[3]];
   if ('agi' in kv) {
@@ -53,9 +55,11 @@ export function parseHitRoll(text) {
 /** One '[mp] avatar blow:' line: { strength, success, victim, fate }; null when not one. */
 export function parseBlow(text) {
   const t = String(text ?? '').replace(/\\"/g, '"');
-  const m = /\[mp\] avatar blow: strength=(-?[\d.e+-]+) success=(\d) victim=("[^"]*"|\S+) -> (.+?)"?}?$/.exec(t);
+  const m = /\[mp\] avatar blow: strength=(-?[\d.e+-]+) success=(\d) victim=("[^"]*"|\S+) -> (.+?)(?: by=#(\d+))?"?}?$/.exec(t);
   if (!m) return null;
-  return { strength: +m[1], success: m[2] === '1', victim: m[3].replace(/^"|"$/g, '').toLowerCase(), fate: m[4].trim() };
+  const out = { strength: +m[1], success: m[2] === '1', victim: m[3].replace(/^"|"$/g, '').toLowerCase(), fate: m[4].trim() };
+  if (m[5] !== undefined) out.by = +m[5];
+  return out;
 }
 
 /** OpenMW CreatureStats::getFatigueTerm. */
@@ -91,14 +95,16 @@ export function rollVanilla(roll) {
  *  came (the log was cut) is left out. */
 export function pairRolls(texts) {
   const out = [];
-  let pending = null;
+  const pending = new Map(); // by player id (OT3-1086 'by=#n'; an older peer: one key for all)
   for (const text of texts) {
     const roll = parseHitRoll(text);
-    if (roll) { pending = roll; continue; }
+    if (roll) { pending.set(roll.by ?? -1, roll); continue; }
     const blow = parseBlow(text);
     if (!blow) continue;
     if (blow.victim === 'none') continue;
-    if (pending) { out.push({ ...pending, success: blow.success, fate: blow.fate, strength: blow.strength }); pending = null; }
+    const key = blow.by ?? -1;
+    const p = pending.get(key);
+    if (p) { out.push({ ...p, success: blow.success, fate: blow.fate, strength: blow.strength }); pending.delete(key); }
   }
   return out;
 }
