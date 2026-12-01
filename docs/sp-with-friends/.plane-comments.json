@@ -38,5 +38,6 @@
   "044-follower-inventory-row-stays-behind.md": "4d3c560e-8e48-4efe-8e46-416f76701b57",
   "045-follower-pulled-back-by-old-snapshot.md": "438953ba-5d75-40f5-a26d-c5ae7b66f485",
   "046-follower-script-locals-stay-behind.md": "f4934ab1-ab9e-438b-9b5b-b71e7d402903",
-  "047-npc-hidden-indoors-reenabled.md": "4296fdab-99bf-48dd-80e5-9fbb63e098fa"
+  "047-npc-hidden-indoors-reenabled.md": "4296fdab-99bf-48dd-80e5-9fbb63e098fa",
+  "048-companion-away-from-home-after-restart.md": "735a4ee2-d4a1-46ab-a1d6-4b6875f77358"
 }

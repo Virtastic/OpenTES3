@@ -52,7 +52,8 @@ through `withoutSnapshotActor` (authority.ts). Logged at debug as `world.snapsho
   its home spot until its player or someone else loads both cells. Proposed: the server adds the content home cell
   (`contentRefCell`) to each grant entry that is not at home; the peer loads that cell store first (as objects.lua
   does for a relocated ref, OT3-271) and teleports into the granted cell, not `obj.cell`; the same lookup for a
-  death row whose ref the peer cannot resolve. Engine (client Lua) + peer. Finding 048 if confirmed by a run.
+  death row whose ref the peer cannot resolve. Engine (client Lua) + peer. **Done as finding 048** (ceca56834),
+  which also covers a friend's client that was not there when the companion crossed.
 
 ## Proof
 
