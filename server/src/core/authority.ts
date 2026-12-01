@@ -66,6 +66,35 @@ export function withoutSnapshotActor(snapshot: ActorSnapshot, refKey: string): A
   return kept.length === actors.length ? snapshot : { ...s, actors: kept };
 }
 
+/**
+ * OT3-1063 (finding 048): EACH ENTRY OF AN ACTOR AWAY FROM ITS HOME SAYS SO. A snapshot names the
+ * actors standing in its cell (finding 045), but the peer resolves a content ref only while the
+ * cell the content files load it in is loaded there, and teleported it within the cell the engine
+ * had it in. A restarted peer has every actor at its placement: a companion left in a dungeon was
+ * skipped by the dungeon's grant (its home street not loaded) or moved within the street, and
+ * stood on its spot at home, alive if it had died away, until both cells loaded. `home` (the
+ * content cell, lower case) on each content entry whose home is another cell: the peer loads that
+ * store and carries the actor in (actors.lua awayEntry). The same snapshot when none is away.
+ */
+export function snapshotWithHomes(snapshot: ActorSnapshot, cellKey: string,
+  homeOf: ((refKey: string) => string | undefined) | undefined): ActorSnapshot {
+  if (!homeOf || snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return snapshot;
+  const s = snapshot as Record<string, JsLike>;
+  const actors = s['actors'];
+  if (!Array.isArray(actors)) return snapshot;
+  const here = cellKey.toLowerCase();
+  let changed = false;
+  const out = actors.map((a) => {
+    const key = snapshotEntryKey(a);
+    if (key === undefined || !key.startsWith('c:')) return a;
+    const home = homeOf(key)?.toLowerCase();
+    if (home === undefined || home === here) return a;
+    changed = true;
+    return { ...(a as Record<string, JsLike>), home };
+  });
+  return changed ? { ...s, actors: out } : snapshot;
+}
+
 // ------------------------------------------------------------------- tuning
 
 interface AuthorityTuning {

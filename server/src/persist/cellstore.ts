@@ -311,6 +311,14 @@ export interface CellDoc {
   // OT3-1063 (finding 021): content traps a CHARACTER disarmed or sprung, refKey -> charIds. Gone
   // for them only, as a hand unlock is open for them only; `traps` stays the shared removal.
   disarmed?: Record<string, string[]>;
+  // OT3-1063 (finding 048): a content ACTOR standing away from the cell the content files load it
+  // in (a companion taken into a dungeon, a trader that wandered over a border). Under its HOME
+  // cell, where it is (`awayActors`: refKey -> the cell and the pose it crossed in at); under the
+  // cell it stands in, where it comes from (`visitors`: refKey -> its home and that pose). Both
+  // move with each crossing (worldstate.ts noteActorAway) and go into the cell states, so an
+  // engine that loads the actor fresh (a restarted peer, a friend's client) carries it there.
+  awayActors?: Record<string, { cell: string; x: number; y: number; z: number; rotZ: number }>;
+  visitors?: Record<string, { from: string; x: number; y: number; z: number; rotZ: number }>;
   // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
   // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
   // doc's epoch is newer than it -- its publish failed).
@@ -431,6 +439,7 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   rekey(doc.moved); rekey(doc.locks); rekey(doc.traps); rekey(doc.doors); rekey(doc.containers);
   rekey(doc.actorDeaths); rekey(doc.memberVars); rekey(doc.enabled); rekey(doc.follows);
   rekey(doc.taken); rekey(doc.unlocked); rekey(doc.disarmed);
+  rekey(doc.awayActors); rekey(doc.visitors); // OT3-1063 (finding 048)
   const deleted: string[] = [];
   for (const k of doc.deleted) {
     const nk = rk(k);
@@ -699,6 +708,9 @@ export class CellStore {
     if (before.memberVars) doc.memberVars = Object.fromEntries(Object.entries(before.memberVars).map(([k, v]) => [k, { ...v }]));
     if (before.follows) doc.follows = Object.fromEntries(Object.entries(before.follows).map(([k, f]) =>
       [k, { charId: f.charId, ...(f.escort ? { escort: { ...f.escort } } : {}) }]));
+    // OT3-1063 (finding 048): where an actor stands is not a delta of this cell's content either.
+    if (before.awayActors) doc.awayActors = Object.fromEntries(Object.entries(before.awayActors).map(([k, a]) => [k, { ...a }]));
+    if (before.visitors) doc.visitors = Object.fromEntries(Object.entries(before.visitors).map(([k, v]) => [k, { ...v }]));
     this.cache.set(cellKey, doc);
     this.dirty.add(cellKey);
     await this.flushKey(cellKey);

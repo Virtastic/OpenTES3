@@ -83,6 +83,8 @@ local function loadCellStore(cellKey)
     end)
 end
 
+variants.loadCellStore = loadCellStore -- OT3-1063 (finding 048): an away actor's home store (actors.lua)
+
 local function cellArgForKey(cellKey)
     return tostring(cellKey):match('^%-?%d+,%-?%d+$') and '' or cellKey
 end

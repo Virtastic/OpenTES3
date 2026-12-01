@@ -19,7 +19,7 @@ import { MONTH_DAYS } from './worldtime';
 import { cellsAround, CellTraffic, CORPSE_RESPAWN_HOURS, DEFAULT_RESPAWN_RULES, respawnDelayHours, type RespawnRules } from './respawnpace';
 import { peekActorMoveBatchEpoch } from '../proto/movement';
 import { MSG_ACTOR_MOVE_BATCH, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
-import { Authority, withoutSnapshotActor, type ActorSnapshot } from './authority';
+import { Authority, snapshotEntryKey, snapshotWithHomes, withoutSnapshotActor, type ActorSnapshot } from './authority';
 import { CellQueue } from '../world/cellqueue';
 import { CellStore, cellMapFull, depositsOver, emptyCellDoc, type CellDoc, type ContainerItems } from '../persist/cellstore';
 import { log } from '../log';
@@ -542,6 +542,10 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
     deaths,
     // Every named actor of the cell is in `placed`: a client drops copies the list lacks.
     actorsComplete: true,
+    // OT3-1063 (finding 048): content actors away from home -- this cell's own (`away`) and those
+    // standing here (`visitors`); only when there are any (objects.lua carries a fresh copy there).
+    ...(doc.awayActors && Object.keys(doc.awayActors).length > 0 ? { away: { ...doc.awayActors } } : {}),
+    ...(doc.visitors && Object.keys(doc.visitors).length > 0 ? { visitors: { ...doc.visitors } } : {}),
   };
   // Bounded like placed/deleted; past the cap the cell simply sends none.
   if (withMemberVars) {
@@ -1596,7 +1600,9 @@ export class WorldState {
     this.roster.interest.onRegroup = (p, gone) => { if (gone && p) this.ghosts.forget(p.id); else this.ghosts.touch(); };
     this.authority = new Authority({
       grant: (playerId, cellKey, epoch, snapshot) => {
-        this.roster.get(playerId)?.peer.sendEvent('ActorAuthorityGrant', { cellKey, epoch, snapshot });
+        const withHomes = snapshotWithHomes(snapshot, cellKey, this.contentRefCell); // OT3-1063 (finding 048)
+        this.roster.get(playerId)?.peer.sendEvent('ActorAuthorityGrant', { cellKey, epoch, snapshot: withHomes });
+        if (withHomes !== snapshot) this.enqueue(() => this.fileAwayFromGrant(cellKey, withHomes), cellKey);
         this.replayFollows(playerId, cellKey); // a new holder (a restarted peer) learns who follows whom
         // A cell that just got a simulator may have swings parked on it (combat.ts `hold`),
         // from the window where it had none. Deliver them now rather than having cost those
@@ -3425,6 +3431,10 @@ export class WorldState {
       if (toCellKey !== cellKey) await this.forgetSnapshotActor(cellKey, ref.key); // OT3-1063 (finding 045)
       if (toCellKey !== cellKey) await this.rehomeMemberVars(cellKey, toCellKey, ref.key); // OT3-1063 (finding 046)
       if (toCellKey !== cellKey) await this.rehomeEnabledRow(cellKey, toCellKey, ref.key); // OT3-1063 (finding 047)
+      if (toCellKey !== cellKey && ref.kind === 'ref') { // OT3-1063 (finding 048)
+        const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
+        if (x !== undefined && y !== undefined && z !== undefined) await this.noteActorAway(cellKey, toCellKey, ref.key, { x, y, z, rotZ: finite(body.get('rotZ')) ?? 0 });
+      }
       this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
@@ -3609,6 +3619,68 @@ export class WorldState {
     this.cells.markDirty(toCell);
     log('debug', 'world.actor_row_rehomed', { refKey, from: fromCell, to: toCell, replaced });
     return true;
+  }
+
+  /**
+   * OT3-1063 (finding 048): WHERE A CONTENT ACTOR AWAY FROM HOME STANDS IS FILED. Every engine loads
+   * a content actor at its placement; the world's only record of one that walked elsewhere was the
+   * snapshot of the cell it stands in, which the peer applied only when the actor's home store was
+   * loaded, and no client ever heard. After a peer restart (every deploy) a companion left in a
+   * dungeon stood on its spot at home, alive if it had died there, until both cells loaded; a
+   * friend who was not there when it crossed saw it frozen at home and nothing where it was. The
+   * home cell's doc names where it went (`awayActors`), the doc of the cell it stands in where it
+   * came from (`visitors`); a return home clears both. Both reach the cell states (cellStateBody).
+   */
+  private async noteActorAway(fromCell: string, toCell: string, refKey: string,
+    pose: { x: number; y: number; z: number; rotZ: number }): Promise<void> {
+    const home = this.contentRefCell?.(refKey)?.toLowerCase();
+    if (home === undefined) return;
+    const from = fromCell.toLowerCase(), to = toCell.toLowerCase();
+    if (from !== home) {
+      const left = await this.cells.get(fromCell);
+      if (left.visitors?.[refKey] !== undefined) {
+        delete left.visitors[refKey];
+        if (Object.keys(left.visitors).length === 0) delete left.visitors;
+        this.cells.markDirty(fromCell);
+      }
+    }
+    const homeDoc = await this.cells.get(home);
+    if (to === home) {
+      if (homeDoc.awayActors?.[refKey] !== undefined) {
+        delete homeDoc.awayActors[refKey];
+        if (Object.keys(homeDoc.awayActors).length === 0) delete homeDoc.awayActors;
+        this.cells.markDirty(home);
+      }
+      log('debug', 'world.actor_home', { refKey, from: fromCell });
+      return;
+    }
+    const away = (homeDoc.awayActors ??= {});
+    if (!cellMapFull(away, refKey, home, 'awayActors', 'ActorCellChange')) {
+      away[refKey] = { cell: toCell, ...pose };
+      this.cells.markDirty(home);
+    }
+    const there = await this.cells.get(toCell);
+    const visitors = (there.visitors ??= {});
+    if (!cellMapFull(visitors, refKey, toCell, 'visitors', 'ActorCellChange')) {
+      visitors[refKey] = { from: home, ...pose };
+      this.cells.markDirty(toCell);
+    }
+    log('debug', 'world.actor_away', { refKey, home, from: fromCell, to: toCell });
+  }
+
+  /** OT3-1063 (finding 048): an actor the grant names away from home with no row filed for it yet
+   *  (it crossed before the rows existed, or the crossing was missed) is filed now, at its pose. */
+  private async fileAwayFromGrant(cellKey: string, snapshot: ActorSnapshot): Promise<void> {
+    const actors = (snapshot as { actors?: unknown }).actors;
+    if (!Array.isArray(actors)) return;
+    const doc = await this.cells.get(cellKey);
+    for (const a of actors as Record<string, JsLike>[]) {
+      const key = snapshotEntryKey(a), home = a['home'];
+      const x = a['x'], y = a['y'], z = a['z'], rotZ = a['rotZ'];
+      if (key === undefined || typeof home !== 'string' || doc.visitors?.[key] !== undefined) continue;
+      if (typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number') continue;
+      await this.noteActorAway(home, cellKey, key, { x, y, z, rotZ: typeof rotZ === 'number' ? rotZ : 0 });
+    }
   }
 
   /**

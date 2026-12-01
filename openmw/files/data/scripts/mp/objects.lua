@@ -358,6 +358,28 @@ local function relocate(refKey, from, cellKey, m)
 end
 objects.relocate = relocate
 
+-- OT3-1063 (finding 048): A SHARED ACTOR AWAY FROM ITS HOME CELL (actors.lua atContentHome). The
+-- cell state of the cell it stands in names it in `visitors` (refKey -> {from = home, x, y, z,
+-- rotZ}), its home's in `away` (refKey -> {cell, x, y, z, rotZ}). A copy this engine still has at
+-- home, unmoved, is carried there (its home store loaded first, as for a relocation); any other
+-- copy is the holder's (its live crossings). A quest relocation of this character's own
+-- (`relocated`, OT3-271) is theirs and wins. Peer and clients alike.
+local function carryIfHome(refKey, from, toCellKey, m, why)
+    if relocated[refKey] ~= nil or type(m) ~= 'table' or type(toCellKey) ~= 'string'
+        or type(m.x) ~= 'number' or type(m.y) ~= 'number' or type(m.z) ~= 'number' then return false end
+    local obj = resolveRelocated(refKey, from)
+    if not (obj and inWorld(obj) and types.Actor.objectIsInstance(obj)) then return false end
+    if not (deps.atContentHomeFn and deps.atContentHomeFn(obj)) then return false end
+    if shared.cellKeyOf(obj.cell) == string.lower(toCellKey) then return false end
+    return deps.carryAwayFn(obj, toCellKey, m, why) and true or false
+end
+function objects.applyVisitor(refKey, cellKey, m)
+    return carryIfHome(refKey, type(m) == 'table' and m.from or nil, cellKey, m, 'visitor')
+end
+function objects.applyAway(refKey, homeCellKey, m)
+    return carryIfHome(refKey, homeCellKey, type(m) == 'table' and m.cell or nil, m, 'away')
+end
+
 local function cellKeyOfObj(obj)
     local cell = obj.cell
     if not cell then return deps.ownCellKeyFn() end
@@ -2538,6 +2560,12 @@ handlers.MP_WorldCellState = function(data)
         for refKey, m in pairs(data.foreign) do
             guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
         end
+    end
+    for refKey, m in pairs(sectionOf(data.visitors)) do -- OT3-1063 (finding 048)
+        guard.entry('WorldCellState.visitors', objects.applyVisitor, refKey, data.cellKey, m)
+    end
+    for refKey, m in pairs(sectionOf(data.away)) do
+        guard.entry('WorldCellState.away', objects.applyAway, refKey, data.cellKey, m)
     end
     for _, refKey in ipairs(sectionOf(data.disabled)) do
         guard.entry('WorldCellState.disabled', function()

@@ -60,6 +60,10 @@ local frameNo = 0 -- actors.tick count
 -- streamed from here even if those poses carry it back into a cell we hold, until that peer's
 -- ActorCellChange hands it back. One simulator per actor.
 local handedOff = {}
+-- OT3-1063 (finding 048): refKey -> true for an actor this ENGINE moved out of where the content
+-- files load it (a crossing this holder saw, a relayed ActorCellChange, an away move below). Engine
+-- life, not session: a reconnect keeps the world as it stands, so it is never reset.
+local leftHome = {}
 
 -- --------------------------------------------------------------- ref helpers
 
@@ -855,6 +859,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                         x = pos.x, y = pos.y, z = pos.z,
                     }, obj)
                     if body then mp.sendEvent('ActorCellChange', body) end
+                    leftHome[refKeyOf(obj)] = true -- OT3-1063 (finding 048)
                 end
             else
                 -- Gone entirely (unloaded or destroyed). Drop the row so a recycled key
@@ -1132,6 +1137,12 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
         -- respawned guard at each re-anchor. WorldCellState -> noteCellDeaths re-asserts a
         -- death that still stands (#287).
         if type(a) ~= 'table' or type(a.x) ~= 'number' or type(a.y) ~= 'number' or type(a.z) ~= 'number' then return end
+        -- OT3-1063 (finding 048): `home`, the server's word that this actor stands here AWAY from the
+        -- cell the content files load it in. This engine may still have it there, unmoved (a
+        -- restarted peer loads every actor at its placement): its home store is loaded so the ref
+        -- resolves, and it is carried into this cell (a dead one too: the record's death row then
+        -- finds its body here).
+        if type(a.home) == 'string' and actors.awayEntry(a, cellKey) then return end
         local obj = (not a.dead) and actorOf(a) or nil
         -- OT3-278 (state F8): what this engine loaded, before the snapshot overwrites it, is the
         -- base the next snapshot's deltas are measured against.
@@ -1159,6 +1170,61 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
     end) end
     print('[mp] actor authority GRANTED for ' .. cellKey .. ' epoch ' .. tostring(data.epoch))
 end
+
+-- OT3-1063 (finding 048): AN ACTOR AWAY FROM ITS HOME CELL IS WHERE THE WORLD FILED IT.
+-- The engine loads every content actor at its content placement. One the world has moved (a
+-- companion its player took into a dungeon, a trader that wandered over a border) is somewhere
+-- else, and every engine that loads it fresh -- a restarted peer, a friend's client that was not
+-- there when it crossed -- had it back home: alive if it died away, standing on its spot while the
+-- holder streamed it somewhere else (poses for a copy in another cell are dropped, OT3-840). The
+-- server now files where it is (CellDoc awayActors under the home cell, visitors under the cell it
+-- stands in) and says so in the grant (`home` on a snapshot entry) and in each cell state
+-- (objects.lua `away`, `visitors`). Only a copy this engine has at home, unmoved, is carried: one it
+-- moved itself is the holder's to correct (its crossings are relayed as ActorCellChange).
+local AT_HOME_REACH = 256 -- a fresh copy stands on its spot; a peer's AI may walk it a little first
+function actors.atContentHome(obj)
+    if not obj then return false end
+    local okV, valid = pcall(function() return obj:isValid() and obj.count > 0 end)
+    if not (okV and valid) or leftHome[refKeyOf(obj)] or retry.pendingTeleport(obj) then return false end
+    local ok, home = pcall(function()
+        local c, sc, p, sp = obj.cell, obj.startingCell, obj.position, obj.startingPosition
+        if not (c and sc and p and sp) or sc ~= c then return false end
+        return (p.x - sp.x) ^ 2 + (p.y - sp.y) ^ 2 + (p.z - sp.z) ^ 2 <= AT_HOME_REACH * AT_HOME_REACH
+    end)
+    return ok and home == true
+end
+-- Carries `obj` (at home, unmoved) into `cellKey` at the pose `m` ({x,y,z,rotZ}); `why` names
+-- the source in the line. The move is this engine's from now on (leftHome).
+function actors.carryAway(obj, cellKey, m, why)
+    local key = refKeyOf(obj)
+    leftHome[key] = true
+    local cellArg = tostring(cellKey):match('^%-?%d+,%-?%d+$') and '' or cellKey
+    local to = util.vector3(m.x, m.y, m.z)
+    actors.noteNpcMove(obj, why, to, cellArg)
+    print(string.format('[mp] actor %s (%s) is away from its home %s: carried into %s (%s)', tostring(obj.recordId),
+        key, tostring(shared.cellKeyOf(obj.cell)), tostring(cellKey), tostring(why)))
+    return retry.teleport(obj, cellArg, to, nil, { rotation = util.transform.rotateZ(tonumber(m.rotZ) or 0) })
+end
+-- A grant snapshot entry with `home`: true when it was handled here (carried, stats applied).
+function actors.awayEntry(a, cellKey)
+    local obj = actorOf(a)
+    if not obj then variants.loadCellStore(a.home); obj = actorOf(a) end
+    if not (obj and actors.atContentHome(obj)) then return false end
+    actors.carryAway(obj, cellKey, a, 'grant away')
+    if a.dead then return true end -- the cell's death row kills it where it now stands
+    actors.seedAiBase(obj)
+    pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
+        ai = type(a.ai) == 'table' and a.ai or nil }) end)
+    applyScriptState(obj, a)
+    if type(a.disp) == 'number' then
+        local ownPlayer = world.players[1]
+        if ownPlayer and ownPlayer:isValid() then
+            pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, a.disp) end)
+        end
+    end
+    return true
+end
+actors._leftHome = function(key) return leftHome[key] == true end -- test handle
 
 -- OT3-501 CLUSTER HANDOVER, the peer's two small parts (server.ts runClusterActions).
 -- SimPrepare {cells}: this peer is about to be granted these cells (they arrive in its anchors
@@ -1312,6 +1378,7 @@ actors.handlers.MP_ActorCellChange = function(data)
     -- so every NPC that walked outdoors kept standing indoors on every other screen.
     local cellArg = data.toCellKey:match('^%-?%d+,%-?%d+$') and '' or data.toCellKey
     movedTo[key] = { cellKey = data.toCellKey, frame = frameNo }
+    leftHome[key] = true -- OT3-1063 (finding 048)
     actors.noteNpcMove(obj, 'cellchange', data) -- OT3-903 (another cell: not judged)
     if actors.isDisabled(obj) then return end -- OT3-1165: a move never enables a body this world holds off
     retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))

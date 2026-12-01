@@ -1563,6 +1563,8 @@ local function start()
         -- headless sim peer rather than something that needs guarding at the call site.
         noticeFn = notice,
         phaseRefusedFn = function(target) toPlayer('MP_PhaseRefused', { target = target }) end, -- OT3-273
+        atContentHomeFn = function(obj) return actors.atContentHome(obj) end, -- OT3-1063 (finding 048)
+        carryAwayFn = function(obj, cellKey, m, why) return actors.carryAway(obj, cellKey, m, why) end,
     })
     -- M4 shared-NPC authority hub (see scripts/mp/actors.lua). isMpPuppetFn tells the actor
     -- sampler which active actors are remote-PLAYER puppets (driven by player move frames) so

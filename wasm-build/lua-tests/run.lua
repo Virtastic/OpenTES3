@@ -8394,7 +8394,7 @@ do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('actors.lua has no bare teleport left (cell change, scripted position, snap, handoff, facing)',
-    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 6) -- 6: OT3-890's put-back
+    ac:find('obj:teleport(', 1, true) == nil and select(2, ac:gsub('retry%.teleport%(obj, ', '')) == 7) -- 6: OT3-890's put-back; 7: finding 048's carryAway
   check('MP_ActorCellChange retries its teleport',
     ac:find("retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))", 1, true) ~= nil)
   check('the speaker-facing turn keeps rotation and onGround through the retry',
@@ -23973,6 +23973,116 @@ do
   check('the engine lists the characters whose unpaid crimes the witness remembers, as player ids',
     cpp:find('for (const std::string& character : witnessCrimeCharacters(ptr.getCellRef().getRefNum()))', 1, true) ~= nil
     and cpp:find('out["alp"] = about;', 1, true) ~= nil)
+end
+
+-- OT3-1063 (finding 048): A CONTENT ACTOR AWAY FROM ITS HOME CELL. A restarted peer (and a friend's
+-- client that was not there when it crossed) has it back on its spot at home; the grant's `home`
+-- and the cell states' `visitors` / `away` carry a copy that is still there, unmoved, to where the
+-- world filed it. One this engine moved itself is left to the holder.
+print('OT3-1063 finding 048 -- an actor away from home is carried where the world filed it')
+do
+  fresh()
+  for _, m in ipairs({ 'scripts.mp.actors', 'scripts.mp.retry', 'scripts.mp.placeheal', 'scripts.mp.variants', 'scripts.mp.objects' }) do package.loaded[m] = nil end
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC.objectIsInstance = function(o) return type(o) == 'table' and o.isNpc == true end
+  env.types.Actor.objectIsInstance = function(o) return type(o) == 'table' and o.isNpc == true end
+  local U = package.loaded['openmw.util']
+  U.transform = { rotateZ = function(y) return { yaw = y } end }
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local W = package.loaded['openmw.world']
+  local loaded = {}
+  local street = { isExterior = true, gridX = 0, gridY = 0, waterLevel = 0 }
+  local function npc(id, index, cell, home)
+    local o = { id = id, recordId = 'fargoth', contentFile = 'morrowind.esm', count = 1, isNpc = true, index = index,
+      cell = cell, startingCell = home or cell, position = { x = 100, y = 100, z = 0 },
+      startingPosition = { x = 100, y = 100, z = 0 }, moves = {}, events = {},
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    -- A content ref resolves only while the store of the cell the content files load it in is loaded.
+    function o:isValid() return loaded['0,0'] == true end
+    function o:addScript() end
+    function o:sendEvent(n, d) self.events[#self.events + 1] = { n = n, d = d } end
+    function o:teleport(c, p, opts) self.moves[#self.moves + 1] = { cell = c, pos = p, opts = opts } end
+    return o
+  end
+  local comp = npc('comp', 77, street)
+  local corpse = npc('corpse', 78, street)
+  local walked = npc('walked', 79, street)
+  env.core.getFormId = function(_, index) return index end
+  local byIndex = { [77] = comp, [78] = corpse, [79] = walked }
+  W.getObjectByFormId = function(index) return loaded['0,0'] and byIndex[index] or nil end
+  W.getCellByName = function(name) return { getAll = function() loaded[string.lower(name)] = true; return {} end } end
+  W.getExteriorCell = function(x, y) return { getAll = function() loaded[x .. ',' .. y] = true; return {} end } end
+  W.activeActors = {}
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    ownCellKeyFn = function() return 'arrille' end })
+  local HOUSE = "seyda neen, arrille's tradehouse"
+  check('a copy that is not loaded is not at home (nothing to carry)', actors.atContentHome(comp) == false)
+  env.calls.prints = {}
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = HOUSE, epoch = 2, snapshot = { actors = {
+    { ref = comp, home = '0,0', x = 15, y = 25, z = 30, rotZ = 1, hp = 33 },
+    { ref = corpse, home = '0,0', x = 5, y = 6, z = 7, dead = true } } } })
+  check('the grant loads the home store so the ref resolves', loaded['0,0'] == true)
+  local m = comp.moves[1]
+  check('...and carries the companion INTO the granted cell (its name), at the snapshot pose',
+    m and m.cell == HOUSE and m.pos.x == 15 and m.pos.z == 30 and m.opts.rotation.yaw == 1,
+    m and tostring(m.cell) or 'no move')
+  local stats
+  for _, e in ipairs(comp.events) do if e.n == 'mpSetStats' then stats = e.d end end
+  check('...with its stats', stats and stats.hp == 33)
+  check('a dead entry away from home is carried too (the record\'s death finds it there), with no stats',
+    corpse.moves[1] and corpse.moves[1].cell == HOUSE and #corpse.events == 0)
+  check('the line says so', table.concat(env.calls.prints, '\n'):find("is away from its home 0,0: carried into " .. HOUSE .. ' (grant away)', 1, true) ~= nil,
+    table.concat(env.calls.prints, '\n'))
+  check('a carried copy has left home: never carried again', actors._leftHome('o:comp') == true and actors.atContentHome(comp) == false)
+  -- A copy this engine moved itself (a relayed crossing) is the holder's: the old in-cell path.
+  actors.handlers.MP_ActorCellChange({ ref = walked, toCellKey = '1,0', x = 9000, y = 0, z = 0 })
+  local before = #walked.moves
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = HOUSE, epoch = 3, snapshot = { actors = {
+    { ref = walked, home = '0,0', x = 1, y = 2, z = 3 } } } })
+  check('a copy this engine moved is not carried across cells by `home`',
+    #walked.moves == before + 1 and walked.moves[#walked.moves].cell == '', tostring(walked.moves[#walked.moves] and walked.moves[#walked.moves].cell))
+  -- A copy walked off its spot is not "at home" either.
+  local wander = npc('wander', 80, street)
+  wander.position = { x = 900, y = 100, z = 0 }
+  check('a copy 800 u off its spot is not at home', actors.atContentHome(wander) == false)
+  wander.position = { x = 200, y = 150, z = 0 }
+  check('...one a step off it is', actors.atContentHome(wander) == true)
+
+  -- THE CELL STATES (objects.lua), peer and clients: `away` in the home's, `visitors` where it stands.
+  env.types.Weapon = env.types.Weapon or {}
+  env.types.Weapon.TYPE = env.types.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end,
+    atContentHomeFn = actors.atContentHome, carryAwayFn = actors.carryAway })
+  local trader = npc('trader', 81, street)
+  byIndex[81] = trader
+  objects.handlers.MP_WorldCellState({ cellKey = '0,0', away = { ['c:81:0'] = { cell = '1,0', x = 8300, y = 50, z = 0, rotZ = 0 } } })
+  check('the home\'s `away` row carries a copy at home to the cell it is in (exterior: empty cell arg)',
+    trader.moves[1] and trader.moves[1].cell == '' and trader.moves[1].pos.x == 8300, trader.moves[1] and tostring(trader.moves[1].cell))
+  objects.handlers.MP_WorldCellState({ cellKey = '0,0', away = { ['c:81:0'] = { cell = '1,0', x = 8300, y = 50, z = 0, rotZ = 0 } } })
+  check('...once: the next state of the street leaves it where it went', #trader.moves == 1)
+  local guest = npc('guest', 82, street)
+  byIndex[82] = guest
+  loaded['0,0'] = false
+  objects.handlers.MP_WorldCellState({ cellKey = HOUSE, visitors = { ['c:82:0'] = { from = '0,0', x = 3, y = 4, z = 5, rotZ = 0 } } })
+  check('the `visitors` row of the cell it stands in loads its home store and carries it in',
+    loaded['0,0'] == true and guest.moves[1] and guest.moves[1].cell == HOUSE and guest.moves[1].pos.z == 5)
+  local stay = npc('stay', 83, { isExterior = false, name = HOUSE }, street)
+  byIndex[83] = stay
+  objects.handlers.MP_WorldCellState({ cellKey = HOUSE, visitors = { ['c:83:0'] = { from = '0,0', x = 3, y = 4, z = 5, rotZ = 0 } } })
+  check('a copy already in that cell is left alone', #stay.moves == 0)
+  objects.handlers.MP_WorldCellState({ cellKey = HOUSE, visitors = { ['c:82:0'] = 'junk', ['c:84:0'] = { from = '0,0' } } })
+  check('malformed rows do nothing', #guest.moves == 1)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.quests'] = nil
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua hands objects.lua the actor checks',
+    gl:find('atContentHomeFn = function(obj) return actors.atContentHome(obj) end', 1, true) ~= nil
+    and gl:find('carryAwayFn = function(obj, cellKey, m, why) return actors.carryAway(obj, cellKey, m, why) end', 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
