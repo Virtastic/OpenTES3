@@ -34,7 +34,7 @@ export type Db = {
 };
 export type Step = { act: string; stage: number; npc?: string; cell?: string; topic?: string | null; script?: string; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: { k: string; id?: string; npc?: string }[] };
 export type Plan = { id: string; kind?: string; exp?: string; steps: Step[] };
-type Retail = { files: string[]; db: Db; plan: (id: string) => Plan | undefined; presetsOf: (p: Plan) => string[]; doors: Door[] };
+type Retail = { files: string[]; db: Db; plan: (id: string) => Plan | undefined; presetsOf: (p: Plan) => string[]; doors: Door[]; items: Map<string, { type: string; items: string[] }> };
 export type Door = { id: string; cell: string; pos: number[]; dest: string; arrive: number[] };
 
 let cached: Promise<Retail> | null = null;
@@ -52,8 +52,14 @@ export function retail(): Promise<Retail> {
     const db = load(files);
     const plans = new Map(buildPlans(files, {}).plans.map((p) => [p.id, p]));
     const doors: Door[] = [];
+    const items = new Map<string, { type: string; items: string[] }>();
     for (const f of files) {
       for (const rec of readRecords(f)) {
+        if (rec.type === 'CONT' || rec.type === 'NPC_' || rec.type === 'CREA') {
+          // What an actor or container carries in the files (NPCO: count, then the item id).
+          const id = zstr(sub(rec, 'NAME')).toLowerCase();
+          if (id) items.set(id, { type: rec.type, items: rec.subs.filter(([k]) => k === 'NPCO').map(([, v]) => zstr(v.subarray(4, 36)).toLowerCase()) });
+        }
         if (rec.type !== 'CELL') continue;
         const d = sub(rec, 'DATA');
         const flags = d ? d.readUInt32LE(0) : 0;
@@ -74,11 +80,14 @@ export function retail(): Promise<Retail> {
         flush();
       }
     }
-    return { files, db, plan: (id) => plans.get(id), presetsOf, doors };
+    return { files, db, plan: (id) => plans.get(id), presetsOf, doors, items };
   })();
   return cached;
 }
 
+/** The records (containers, NPCs, creatures) whose files' inventory holds `item`. */
+export const holdersOf = (items: Map<string, { items: string[] }>, item: string): string[] =>
+  [...items].filter(([, v]) => v.items.includes(item.toLowerCase())).map(([k]) => k);
 /** Every placement of a record (lower-cased id). */
 export const placesOf = (db: Db, id: string): Placed[] => [...db.placed.values()].filter((p) => p.id === id.toLowerCase());
 /** The script text a record carries (its SCRI), or ''. */
