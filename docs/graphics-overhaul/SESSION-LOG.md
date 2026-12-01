@@ -546,3 +546,61 @@ Queue for the next agent:
 5. Interior water and the haze: E1 sets the aerial term to 0 indoors and underwater; check the quasi-exteriors
    (Mournhold, the Vivec cantons' tops, Sotha Sil) which are interiors flagged to behave as exteriors: which fog path
    they take on the web and whether E1 should treat them as exteriors.
+
+---
+
+## 2026-12-01: research pass 13 (tenth standing agent, branch ot3-fan-gfx1065j)
+
+Queue items 2, 3, 4 and 5 of pass 12, plus one new subject (lava); three new notes, each with its own 📎 comment.
+Scratch tools (BSA/DDS decoder with Pillow, a highlight detector run on 16 processes, ESM CELL/REGN/LTEX/VTEX and
+placement readers) are in the scratchpad's `gfxj/`; nothing in the repo.
+
+- **Painted highlights** (`materials-painted-highlights-by-class.md`, new; answers item 2): the speck test of pass 12
+  and a local-contrast test both flag grit (1,600 specks on every Dwemer wall); a bright-and-coherent band detector
+  (`max(170, median + 80)`, saturation under 110, groups of 6 px to 3% peaking 60 over an 8-px blur) checked on four
+  contact sheets: worn and carried metal 70% painted (83% counting weak hits), gear glass 26/31, chitin and bone
+  70-89%, hair 60%, architecture metal 9%, Dwemer architecture's hits are grit, not shine. M2 becomes a class property
+  plus a 29-name exception list; the Dwemer ruins take M1's full highlight with a grit roughness floor (corrects the
+  glass-metal note's class table, which marked Dwemer "painted").
+- **Windows W4** (item 3): `windows-daylight-night-glow.md` now lists all 319 exterior placements by texture and adds
+  `tx_win_weather00` (forts, 89) and `tx_shack_screen` (the shacks, 64) to W4's texture list, with a dimmer, sparser
+  glow for slatted shack screens and fort windows. **Its 📎 comment (77c8cc6a) was not updated in this pass.**
+- **Night haze** (`fog-night-moonlit-haze-mournhold.md`, new; item 4): s992's 23:00 Clear frame gives land about 2x
+  the sky; under N1 the moonlit land is 2.5x the black horizon, where in life a full-moon horizon is about as bright as
+  the ground. NH1: the night horizon and E3's haze colour take `moonIndex * 0.12 * sunNightColour` (full Masser
+  21,27,37; far land/horizon 1.06; k 0.2 overshoots into false dusk); ships after OT3-1104's dither.
+- **Quasi-exteriors** (same note; item 5): only five cells carry the flag, all Mournhold. Code read: weather land fog
+  every frame (the interior F1 never reaches them), sky, outdoor shadows, weather ambient, wind; but `Water::changeCell`
+  treats them as interiors (reflection without sky). E1's height term would haze them 1.8x; Q1 a flat haze, Q2 the
+  exterior reflection only if a frame shows water.
+- **Lava** (`lava-molten-glow-heat.md`, new subject): 866 molten placements (emissive 1, crust over molten on a UV
+  scroll), 294 with no light within 800 units; Bethesda's `lava_light_300/500/700` pattern; the land textures named
+  lava are cold basalt. L1 HDR emissive by luma (with OT3-1110), L2 a light per unlit pool, L3 heat shimmer, L4 crack
+  glow on `MA_lava04` (after OT3-1073).
+- **Release 2c frames:** the coordinator's graphics run (`~/opentes3-work/logs/gfx-d302fd67*`) was in progress at
+  07:17 UTC. s1280's draw-up stills are in the sweep worktree's `wasm-build/harness-out/drawup/` (balmora-street,
+  ghostgate, isles-fields, seyda-docks, seyda-street, vivec-canton at noon and dusk). Read so far: `isles-fields-noon`
+  is a hollow with no far land in view, and `ghostgate-noon` shows one far peak at `105, 111, 119` against the sky's
+  `158, 190, 237` (hazed toward the fog only near the view's end) and crisp land within 2,000 units, as the exterior
+  fog note predicts; neither pose has a long view, so the haze proposals need a long-view pose (see queue). s1068's
+  log shows `Failed loading shader 'edgeaa'` in its off/on toggle on every view: the coordinator's verdict, not judged
+  here. The walk legs of s1280 report "the frames did not move" on every pose.
+
+Queue for the next agent:
+
+0. **Three 📎 comments are stale; update them in place from the files first:** INDEX.md (f8857464; lacks this pass's
+   three rows), SESSION-LOG.md (ef206483; lacks pass 13), windows-daylight-night-glow.md (77c8cc6a; lacks the W4
+   addendum). The three new notes' comments are current (posted 07:17-07:19 UTC). The Plane echo of a full file costs
+   about 3x its size in context: budget for it.
+1. Fold in release 2c's graphics run (`~/opentes3-work/logs/gfx-d302fd67.out`, the lane logs, and
+   `wasm-build/harness-out/{drawup,edge-aa,lampwalk}` in `.claude/worktrees/sweep-d302fd67`): s1068 AA (the edgeaa
+   load failure), s1284's lamp walk (the light cut), s1283, and s1280's stills at dusk and 23:00 against the notes
+   (cascades, s992 band, cloud horizon band, night sky).
+2. A long-view pose for s1280 (a hill above the Ascadian Isles or the Ghostgate ridge looking north, the far land
+   4,000-12,000 units away in the frame) so E1/E3 and NH1 can be judged; add it to the fog notes' test steps.
+3. `materials-glass-metal-classes.md`: when next touched, change the class table's Dwemer row to "painted: no
+   (architecture), yes (gear)" and its step 1 to the class-default rule of the painted-highlights note.
+4. Lava frames: an Akulakhan's Chamber or Mount Kand Cavern pose (one of the 294 unlit pools) to check L2's premise
+   in a frame (how dark an unlit pool's cave reads today).
+5. Snow and ice (Solstheim, Bloodmoon): not covered by any note. Snow sparkle, ice translucency, blizzard fog
+   (Blizzard depth 2.8-3.0), the `tx_bm_snow*` land textures; check what the notes' material classes and E2 do there.

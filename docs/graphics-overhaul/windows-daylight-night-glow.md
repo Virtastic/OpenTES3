@@ -43,10 +43,21 @@ quasi-exteriors (Godsreach, Great Bazaar, Plaza Brindisi Dorom, Royal Palace: Co
 sky, so their windows are facades seen from outside.
 
 **Exterior windows.** At least **289 exterior placements of 36 objects** carry window glass (by texture name; house
-meshes that paint their windows into a wall texture are not counted): `ex_hlaalu_win_01` (37, Balmora, Suran),
+meshes that paint their windows into a wall texture are not counted; pass 12 found none do): `ex_hlaalu_win_01` (37, Balmora, Suran),
 `ex_redoran_window_02` / `_01` (29, Ald-ruhn, Maar Gan), `ex_common_window_01` to `_03` and the dormers (48, Pelagiad,
 Caldera, Ebonheart), `ex_velothi_tower_01` (12), Skaal windows (11); the rest are lanterns (`light_com_lantern_*`,
 about 100), which already carry a light and are left alone.
+
+**Pass 12/13 addendum: the full exterior list is 319 placements, by texture.** The twelve most-placed town facade
+textures (Hlaalu, Imperial, Redoran, stronghold plaster, Vivec base) were decoded: no window is painted into any of them,
+so the window meshes are the whole scope. By texture: `tx_glass_amber_02` 109 (`ex_hlaalu_win_01` 40,
+`ex_redoran_window_02` 22, Velothi towers), `tx_win_weather00` 89 (`ex_stronghold_window00`, the Imperial forts),
+**`tx_shack_screen` 64 (the `ex_de_shack_*` shacks of Seyda Neen, Hla Oad and the fishing villages)**,
+`tx_window_diamond_01` 54 (`ex_common_window_*`, dormers), `tx_s_shutters` 3. The 289 above left out
+`tx_win_weather00` and `tx_shack_screen`; W4's texture list takes both. The shacks matter most: they are the first
+windows a new character sees at night. A shack screen is a slatted shutter, not glass, so it takes a dimmer, broken
+glow (`0.35` instead of `0.6`, the hash lighting 50% rather than 70%), and the stronghold windows (forts, mostly
+unoccupied at night) take 30%.
 
 **Glass elsewhere** is bottles and pots (about 3,000 placements of `tx_glass_bottle_*` and `tx_item_pot_glass_*`), all
 opaque. That belongs to the materials note's class table (a `glass` class: high gloss, strong Fresnel), not here.
@@ -103,8 +114,10 @@ texture is known), `openmw/apps/openmw/mwworld/weather.cpp` and `.hpp`, `openmw/
 shafts at cell load), `fsroot/resources/shaders/compatibility/objects.frag` and its `openmw/files/shaders/compatibility/`
 mirror, `wasm-build/webgpu/permutations.mjs`, `play/index.html` (TIER and `?` switches), `wasm-build/drawup.mjs`.
 
-1. **Data.** `windows.yaml`: `panes:` a list of `{texture, tint: [r,g,b]}` (the seven glass textures above: amber
-   `[1.0, 0.72, 0.35]`, the others near white), `lantern-exclude:` the lantern meshes. A host gtest for the parse.
+1. **Data.** `windows.yaml`: `panes:` a list of `{texture, tint: [r,g,b]}` (the seven glass textures above plus
+   `tx_win_weather00`, `tx_shack_screen` and `tx_s_shutters` from the addendum: amber `[1.0, 0.72, 0.35]`, the
+   others near white; each entry may carry `glow` and `litShare` for W4: shack screens `0.35` / `0.5`, stronghold
+   windows `0.6` / `0.3`, the rest `0.6` / `0.7`), `lantern-exclude:` the lantern meshes. A host gtest for the parse.
 2. **Mark the panes at load.** In the NIF loader, when a shape's base texture is in `panes`, add the define
    `@webWindowPane` to its StateSet and a `windowTint` uniform. No per-placement data is needed for W1; W4 needs the
    reference's hash, which `objects.cpp` sets as a per-object uniform `windowLit` (0 or 1, re-rolled from the
