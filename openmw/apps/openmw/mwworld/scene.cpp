@@ -23,6 +23,7 @@
 #include <components/loadinglistener/loadinglistener.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/resourcehelpers.hpp>
+#include <components/vfs/manager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
@@ -45,6 +46,7 @@
 #include "../mwrender/postprocessor.hpp"
 #include "../mwrender/renderingmanager.hpp"
 
+#include "../mwmp/levelledprefetch.hpp"
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwphysics/actor.hpp"
@@ -1791,6 +1793,29 @@ namespace MWWorld
                 && ptr.getType() != ESM::Door::sRecordId && ptr.getType() != ESM::Container::sRecordId)
                 return true;
             ptr.getClass().getModelsToPreload(ptr, models);
+            // OT3-1089: A LEVELLED CREATURE REF HAS NO MODEL until the cell loads and the roll picks
+            // one (on the sim peer, then on every client as its puppet), so the creatures of the
+            // 132 levelled refs around Seyda Neen were blocking misses on arrival, never named.
+            // Every creature the list can roll is named (mwmp/levelledprefetch.hpp).
+            if (ptr.getType() == ESM::CreatureLevList::sRecordId)
+            {
+                const auto& lists = store.get<ESM::CreatureLevList>();
+                const auto& creatures = store.get<ESM::Creature>();
+                MWMP::forEachLevelledLeaf(
+                    ptr.getCellRef().getRefId(),
+                    [&](const ESM::RefId& id, const auto& visit) {
+                        const ESM::CreatureLevList* list = lists.search(id);
+                        if (list == nullptr)
+                            return false;
+                        for (const auto& item : list->mList)
+                            visit(item.mId);
+                        return true;
+                    },
+                    [&](const ESM::RefId& id) {
+                        if (const ESM::Creature* creature = creatures.search(id))
+                            models.push_back(creature->mModel.getOriginal());
+                    });
+            }
             // AN NPC IN A CELL NEVER VISITED HAS NO INVENTORY YET, so getModelsToPreload names no
             // worn parts. Its base inventory's clothing, armour and weapons are what it will wear.
             if (ptr.getType() == ESM::NPC::sRecordId && !ptr.getRefData().getCustomData())
@@ -1830,6 +1855,19 @@ namespace MWWorld
                 continue;
             out += mesh.value();
             out += '\n';
+            // OT3-1089: an actor's animated model (r/xrust rat.nif) loads its keyframes beside it
+            // (r/xrust rat.kf), often from another chunk; no mesh scan names a .kf.
+            const std::string_view value = mesh.value();
+            if (value.size() > 4 && value.ends_with(".nif"))
+            {
+                std::string kf(value.substr(0, value.size() - 4));
+                kf += ".kf";
+                if (vfs->exists(VFS::Path::Normalized(kf)) && seen.insert(kf).second)
+                {
+                    out += kf;
+                    out += '\n';
+                }
+            }
         }
         // THE GROUND'S TEXTURES (exterior cells): the land record's VTEX indices, resolved the way
         // ESMTerrain::Storage::getTextureName does. The model scan never finds these: no mesh names them.

@@ -1,0 +1,114 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-1089: the cell prefetch names what a levelled creature ref can become. Stepping off the
+// Imperial Prison Ship (live 2026-12-01 03:38:17) read Morrowind.bsa@70MB (r/xrust rat,
+// r/xslaughterfish) and @92MB (r/babelfish) as blocking misses the prefetch had never named
+// (pf=0): Seyda Neen's 5x5 holds 132 levelled creature refs, and Scene::collectCellFiles named
+// only the models refs carry themselves. mwmp/levelledprefetch.hpp walks a list into its
+// sublists; it is compiled with the host c++ on the retail shape of a Bitter Coast list, and the
+// wiring checks pin collectCellFiles' use of it and the .kf beside an actor's model. Skips when
+// openmw/ is absent (the server image) or no host compiler is installed.
+
+import { tmpDir } from './tmpdirs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const MWMP = join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp');
+const HDR = join(MWMP, 'levelledprefetch.hpp');
+const SCENE = join(ROOT, 'openmw', 'apps', 'openmw', 'mwworld', 'scene.cpp');
+const CXX = process.env.CXX || 'c++';
+const haveCxx = spawnSync(CXX, ['--version'], { encoding: 'utf8' }).status === 0;
+const opts = !existsSync(HDR)
+  ? { skip: 'openmw/ is not part of the server image' }
+  : !haveCxx ? { skip: `no host C++ compiler (${CXX})` } : {};
+
+const DRIVER = `
+#include "levelledprefetch.hpp"
+#include <cstdio>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+static int checks = 0, failed = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++failed; std::printf("FAIL line %d: %s\\n", __LINE__, #c); } } while (0)
+using Lists = std::map<std::string, std::vector<std::string>>;
+static std::vector<std::string> leaves(const Lists& lists, const std::string& root, int depth = MWMP::kLevelledPrefetchDepth)
+{
+    std::vector<std::string> out;
+    MWMP::forEachLevelledLeaf(root,
+        [&](const std::string& id, const auto& visit) {
+            const auto it = lists.find(id);
+            if (it == lists.end())
+                return false;
+            for (const auto& c : it->second)
+                visit(c);
+            return true;
+        },
+        [&](const std::string& id) { out.push_back(id); }, depth);
+    return out;
+}
+int main()
+{
+    // The shape of a Bitter Coast list: creatures and a sublist, a creature in both.
+    Lists lists = {
+        { "ex_bittercoast_sleep", { "rat", "mudcrab", "ex_water_lev" } },
+        { "ex_water_lev", { "slaughterfish", "slaughterfish_small", "mudcrab" } },
+        { "loop_a", { "loop_b", "kwama forager" } },
+        { "loop_b", { "loop_a", "cliff racer" } },
+        { "empty", {} },
+    };
+    const auto a = leaves(lists, "ex_bittercoast_sleep");
+    const std::set<std::string> sa(a.begin(), a.end());
+    CHECK(sa == (std::set<std::string>{ "rat", "mudcrab", "slaughterfish", "slaughterfish_small" }));
+    CHECK(a.size() == sa.size()); // each creature once (mudcrab is in both)
+    // A cycle ends; both lists' creatures are found.
+    const auto b = leaves(lists, "loop_a");
+    CHECK(std::set<std::string>(b.begin(), b.end()) == (std::set<std::string>{ "kwama forager", "cliff racer" }));
+    // An empty list names nothing; a ref that is no list names nothing (it is not levelled).
+    CHECK(leaves(lists, "empty").empty());
+    CHECK(leaves(lists, "rat").empty());
+    // The depth bound holds: at depth 0 the sublist is not entered.
+    const auto c = leaves(lists, "ex_bittercoast_sleep", 0);
+    CHECK(c.empty());
+    const auto d = leaves(lists, "ex_bittercoast_sleep", 1);
+    CHECK(std::set<std::string>(d.begin(), d.end()) == (std::set<std::string>{ "rat", "mudcrab" }));
+    std::printf("%d checks, %d failed\\n", checks, failed);
+    return failed == 0 ? 0 : 1;
+}
+`;
+
+test('OT3-1089: every creature a levelled list can roll is named, sublists included, once each (host c++)', opts, () => {
+  const out = tmpDir('omw-levc-');
+  try {
+    const src = join(out, 'levelledprefetch_test.cpp');
+    const exe = join(out, 'levelledprefetch_test');
+    writeFileSync(src, DRIVER);
+    const cc = spawnSync(CXX, ['-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', '-I', MWMP, '-o', exe, src], { encoding: 'utf8' });
+    assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
+    const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
+    assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}`);
+    assert.match(run.stdout, /\d+ checks, 0 failed/);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('OT3-1089: collectCellFiles names a levelled creature ref\'s creatures and an actor model\'s .kf', existsSync(SCENE) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+  const scene = readFileSync(SCENE, 'utf8');
+  const body = scene.slice(scene.indexOf('void Scene::collectCellFiles('));
+  const end = body.indexOf('#endif');
+  const fn = body.slice(0, end);
+  assert.match(scene, /#include "\.\.\/mwmp\/levelledprefetch\.hpp"/);
+  assert.match(fn, /ptr\.getType\(\) == ESM::CreatureLevList::sRecordId/);
+  assert.match(fn, /MWMP::forEachLevelledLeaf\(/);
+  assert.match(fn, /store\.get<ESM::Creature>\(\)/);
+  assert.match(fn, /creature->mModel\.getOriginal\(\)/);
+  assert.match(fn, /kf \+= "\.kf"/);
+  assert.match(fn, /vfs->exists\(/);
+  // The levelled expansion is after the paged-only return: a ring cell names no actors.
+  assert.ok(fn.indexOf('if (pagedOnly') < fn.indexOf('ESM::CreatureLevList::sRecordId'));
+});
