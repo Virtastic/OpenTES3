@@ -183,7 +183,7 @@ test('a heading that walks into the body is skipped, and the yaw turns the world
   const rf = m.nextHeading({ want: N, cur: N, tried: [N], report: S198(1, 'blocked-by-body', { d: 58, dx: 30, dy: 50, id: 'x' }) });
   assert.equal(rf.why, 'left');
   // Facing east (yaw pi/2), a body due east is dead ahead: right is south, and away is backwards.
-  assert.deepEqual(Object.values(m.toControl(58, 0, Math.PI / 2)).map((v) => Math.round(v)), [0, 58]);
+  assert.deepEqual(Object.values(m.toControl(58, 0, Math.PI / 2)).map((v) => Math.round(Number(v))), [0, 58]);
   const east = (n: number) => S198(n, 'blocked-by-body', { d: 58, dx: 58, dy: 0, id: 'x' }, Math.PI / 2);
   const tried: Heading[] = [N];
   for (const want of ['right', 'left', 'away from x']) {
