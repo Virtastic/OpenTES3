@@ -62,6 +62,7 @@
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwmechanics/threat.hpp"
 #include "../mwmechanics/actorutil.hpp"
+#include "../mwworld/actionteleport.hpp"
 #include "../mwmechanics/mechanicsmanagerimp.hpp" // OT3-451: mp.noteForkAssault
 #include "../mwbase/scriptmanager.hpp"
 #include "../mwbase/statemanager.hpp"
@@ -2100,6 +2101,21 @@ namespace MWMP
                 [action] { MWBase::Environment::get().getInputManager()->executeAction(action); },
                 "MPExecuteAction");
             return true;
+        };
+        // OT3-1063 (finding 038): how many followers a Travel service counts for the player now
+        // (mwgui/travelwindow.cpp: price *= 1 + followers, ActionTeleport::getFollowers within
+        // 800 u, not fighting the player). player.lua reads it as the Travel window opens, when the
+        // window prices its destinations, so the party's fare is the leader's fare per head. 0 on
+        // the headless peer.
+        api["travelFollowers"] = []() -> int {
+            if (std::getenv("OPENMW_HEADLESS") != nullptr)
+                return 0;
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            if (player.isEmpty())
+                return 0;
+            std::set<MWWorld::Ptr> followers;
+            MWWorld::ActionTeleport::getFollowers(player, followers, true);
+            return static_cast<int>(followers.size());
         };
         // OT3-1063 (finding 035): the SDL scancode of the key the player has bound to an MP action
         // in Options > Controls (0 = unbound, or bound to a mouse button). The page takes the

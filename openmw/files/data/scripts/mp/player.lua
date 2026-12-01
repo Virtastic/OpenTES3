@@ -811,7 +811,8 @@ local function movementTick()
         if scriptCause then selfScriptMove = nil end
         mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause })
         if travelWatch and (not travelWatch.until_ or now < travelWatch.until_) then
-            local fare = math.max(0, travelWatch.gold - goldCount())
+            -- OT3-1063 (finding 038): per head -- the drop paid for our followers too.
+            local fare = shared.perHeadFare(travelWatch.gold - goldCount(), travelWatch.followers)
             core.sendGlobalEvent('mpSocial', { op = 'PartyTravel', state = travelWatch.cell, value = fare })
             travelWatch = nil
         end
@@ -2684,7 +2685,9 @@ local script = {
             local function talking(m) return m == 'Dialogue' or GOLD_SERVICE_MODES[m] ~= nil end
             -- OT3-79: watch for the trip a Travel window buys (closes with the teleport).
             if data.newMode == 'Travel' then
-                travelWatch = { cell = cellKey(), gold = goldCount() }
+                -- finding 038: the followers the window counted in its prices, read as it opens.
+                local okF, nF = pcall(function() return mp.travelFollowers and mp.travelFollowers() end)
+                travelWatch = { cell = cellKey(), gold = goldCount(), followers = (okF and type(nF) == 'number') and nF or 0 }
             elseif data.oldMode == 'Travel' and travelWatch then
                 travelWatch.until_ = core.getRealTime() + 3
             end

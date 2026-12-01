@@ -356,4 +356,19 @@ function shared.pressedCast(getSpell, getItem)
     return nil
 end
 
+-- OT3-1063 (finding 038): THE PARTY'S TRAVEL FARE IS PER HEAD. The engine's Travel window prices
+-- a trip for the traveller AND their followers (travelwindow.cpp: price *= 1 + followers), so the
+-- leader's gold drop is the fare of the leader's whole group. The server charges each party member
+-- who follows the fare it is sent (social.ts offerFollow / partyFollow): a leader with two
+-- companions charged every member three fares. `followers` is mp.travelFollowers() read as the
+-- window opened (when it priced the trip). Rounded to the nearest gold; never below 0.
+function shared.perHeadFare(drop, followers)
+    drop = tonumber(drop) or 0
+    if drop <= 0 then return 0 end
+    local n = tonumber(followers) or 0
+    if n ~= n or n < 0 then n = 0 end
+    n = math.min(math.floor(n), 50)
+    return math.floor(drop / (1 + n) + 0.5)
+end
+
 return shared

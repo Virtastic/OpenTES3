@@ -887,6 +887,27 @@ do
     'the handler is still building its own message')
 end
 
+-- OT3-1063 (finding 038): the party's travel fare is the leader's fare per head.
+print('shared.lua -- the party travel fare is per head')
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local sh = require('scripts.mp.shared')
+  check('finding 038: alone, the whole drop', sh.perHeadFare(30, 0) == 30, tostring(sh.perHeadFare(30, 0)))
+  check('finding 038: with two companions, a third of it', sh.perHeadFare(90, 2) == 30, tostring(sh.perHeadFare(90, 2)))
+  check('finding 038: rounded to the nearest gold', sh.perHeadFare(91, 2) == 30 and sh.perHeadFare(92, 2) == 31,
+    tostring(sh.perHeadFare(91, 2)) .. ',' .. tostring(sh.perHeadFare(92, 2)))
+  check('finding 038: no follower count (an older engine): the drop', sh.perHeadFare(45, nil) == 45)
+  check('finding 038: nothing paid or a gain: 0', sh.perHeadFare(0, 2) == 0 and sh.perHeadFare(-5, 1) == 0)
+  check('finding 038: a nonsense count is no count', sh.perHeadFare(40, -3) == 40 and sh.perHeadFare(40, 0/0) == 40)
+  local f = io.open('./openmw/files/data/scripts/mp/player.lua')
+  local src = f:read('*a'):gsub('\r\n', '\n'); f:close()
+  check('finding 038: PartyTravel sends the per-head fare',
+    src:find("local fare = shared.perHeadFare(travelWatch.gold - goldCount(), travelWatch.followers)", 1, true) ~= nil)
+  check('finding 038: the followers are read as the Travel window opens',
+    src:find("travelWatch = { cell = cellKey(), gold = goldCount(), followers = (okF and type(nF) == 'number') and nF or 0 }", 1, true) ~= nil
+    and src:find('mp.travelFollowers and mp.travelFollowers()', 1, true) ~= nil)
+end
+
 -- OT3-1063 (finding 035): the Social key the player bound reaches the page (state.socialKey).
 print('social.lua -- the Social binding is mirrored for the page')
 do
