@@ -69,3 +69,13 @@ Nothing new. The closes of finding 028/032 will carry `conn.close` lines once b3
 | `conn.binary_before_in_world` (type 2) | 1 | Finding 028 (83346416c, unbaked) |
 | `[preflight] refused: touch-only` (Android Opera) | 2 | A phone visitor, refused as designed |
 | `auth.invite_redeemed`, `frontdoor.character_provisional` x3 | 1 account | A new invited account (UAT) made three provisional characters in 30 s while the page refused the phone |
+
+## Pass 22 re-read (2026-12-01 15:51 UTC, release 6)
+
+`docker logs --since 3h opentes3-mp`: 583 lines, the container up since 15:23:31 UTC. Nothing new. Warn lines: the
+boot's two `config.profile_check` warnings (engine.enforce, admin.allow, admin.totp: operator settings), the gateway's
+own `register` probe at boot (`account already exists`), one old tab's spent ticket after the deploy
+(`engine.hash_mismatch got c856c5954f86`, then `login ticket expired or already used`: the reload path, as in pass 15),
+three invite-only sign-ups refused (`invite_required`, one with a wrong 6-character code) and one sign-in URL with an
+unknown provider (`unknown_provider nosuchprovider`: a probe, refused). Client lines: telemetry, renderer names, two
+`?nomw` demo boots. No engine E/W line from the sim peer.
