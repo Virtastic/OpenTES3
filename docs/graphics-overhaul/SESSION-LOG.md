@@ -482,3 +482,67 @@ Queue for the next agent:
 5. The painted-highlight list for M2 over all 4,783 textures, not only the metal and glass classes (a host tool that
    decodes DXT is needed anyway for `materials-glass-metal-classes.md` step 1; measure how many unclassified textures
    carry painted shine, e.g. wet rocks, polished floors).
+
+---
+
+## 2026-12-01: research pass 12 (ninth standing agent, branch ot3-fan-gfx1065i)
+
+Queue items 0, 2, 3, 4 and 5 of pass 11; one new note. A scratch ESM/BSA/NIF reader (LAND heights, CELL regions and
+references, REGN weather, DDS decode) and a terrain ray-marcher were written again in the scratchpad; nothing in the
+repo. This log's 📎 comment (ef206483, item 0) and INDEX.md's (f8857464) were updated once, at the end of the pass,
+with this pass in them.
+
+- **Exterior fog** (`fog-exterior-aerial-weather.md`, new; answers item 4): measured on a ray-march of the terrain
+  (1,436 `LAND` records; 16 towns and 24 random points, 8 headings each): in Clear, Cloudy and Overcast (68% of the
+  weather time, land-weighted from `REGN`) 99% of the land carries no haze on the high tier (the original 79%); the
+  thick weathers are clear air with a wall (Ashstorm 0 to 100% between 1,229 and 2,458 units, 68% of the land crisp,
+  the original 0%); the Morrowind.ini land fog depths (Foggy night 1.9) are unused once distant fog is on. E0 the
+  upstream `exponential fog` as a one-line A/B, E1 an exponential height haze under the land fog (H from the measured
+  land heights: median 1,304 units), E2 thick weathers shaped from the eye by the original's depth, E3 the haze in the
+  sky's horizon colour, E4 the tone-curve rule for OT3-1110 (PBR Neutral without its 0.04 toe: the published toe
+  darkens Ashstorm 17% and Blight 33%; a shoulder from 0.6 greys the clear horizon 11-13%).
+- **Painted windows** (item 2): there are none. The twelve most-placed facade textures of town buildings (Hlaalu
+  `tx_hlaalu_wall2_01..03`, Imperial `tx_imp_wall_01..03`, `_half_01`, `_full_01`, `_plain_01`, Redoran
+  `tx_redoran_hut_00`, `tx_ex_stronghold_plaster00`, Vivec `tx_v_base_08`; about 4,600 placements in named cells) were
+  decoded and looked at: plaster, stone blocks and adobe, no window shapes. Windows are separate meshes with their own
+  textures: `tx_glass_amber_02` 109 exterior placements (`ex_hlaalu_win_01` 40, `ex_redoran_window_02` 22, Velothi
+  towers), `tx_win_weather00` 89 (`ex_stronghold_window00`), **`tx_shack_screen` 64 (the Seyda Neen-style
+  `ex_de_shack_*`)**, `tx_window_diamond_01` 54 (`ex_common_window_*`, dormers), `tx_s_shutters` 3: 319 in all. W4's
+  scope is these placements (add `tx_shack_screen` to its texture list if the 289 left it out: the start town's
+  shacks are the first windows a player sees at night). Hlaalu, Redoran and Nord house shells carry no window texture.
+- **Sun and moon textures** (item 3): nothing to fix. The moons and the sun use OSG's default trilinear filter with
+  the generated or stored mips. On screen (vertical FOV 60): Masser's quad is 11.3 degrees (about 204 px at 1080p, 408
+  at 4K, from 512 px DXT3: minified 2.5x and 1.25x), Secunda's 4.1 degrees (74 / 148 px from 256 px); the sun's quad is
+  25.4 degrees, its 128 px uncompressed texture magnified 3.6x at 1080p and 7x at 4K, but the visible disc is a soft
+  glow (alpha 50% at 21 texels, the edge a 16-texel ramp), so the magnification shows no blur. Anisotropy is
+  irrelevant for camera-facing quads.
+- **Painted highlights over all textures** (item 5, first cut, not a list): a simple speck test on a mid mip of all
+  4,739 BSA textures (pixels brighter than mean + 2.5 sd and luma 150, saturation under 0.3, covering 0.3-8% of the
+  texture) flags 1,440, including snow, icons, sparks and cloth patterns, so it is not usable as M2's flag list as is.
+  By name class: glass 59%, metal 48%, skin and creatures 39%, cloth 25%, rock 23%, wood 14% (mostly Telvanni
+  mushroom wood), plaster 16%, floors and tiles only 7%: wet rock and polished floors are rare in the art. M2 needs a
+  blob-size test (a highlight is a 1-6 texel speck, not a pale area) and a look at the hits.
+- **Release 2c frames:** still none for s1068, s1283, s1284 or s1280. The 2c proof run ended at 06:50 UTC (11 passed,
+  3 failed) and the coordinator moved on to the production build (`build-prod-d302fd67.out`); no graphics run was
+  queued in `~/opentes3-work/` by 07:00, and the pinned sweep worktree has no `wasm-build/harness-out/` yet.
+
+Queue for the next agent:
+
+1. Fold release 2c's graphics frames in when a run makes them (s1068 AA, s1283, s1284, s1280 draw-up;
+   `~/opentes3-work/logs/` and the pinned sweep worktree's `wasm-build/harness-out/`): AA on hair and star points, mips
+   at range, the light cut, the cascades, the s992 band, the cloud horizon band, the interior fog (s1280's
+   `vivec-waistworks`: no fog at the far wall today, 0.41 with F1), the bottles on `balmora-mages`' shelves, and now
+   the exterior haze: s1280's `isles-fields` and `ghostgate` stills should show the far land unhazed in Clear and
+   Cloudy (`fog-exterior-aerial-weather.md`: 99% of the land without haze on high), and a frame in a thick weather
+   should show the wall at the linear start.
+2. M2's painted-highlight list done properly: the speck test of pass 12 (item 5 above) plus a blob-size test on the
+   raster (a highlight is a 1-6 texel connected speck, not a pale area), run on the metal, glass and rock classes,
+   with a contact sheet of the hits to look at (the scratch DDS decoder writes PNGs with PIL, which the host has).
+3. `windows-daylight-night-glow.md` W4: when the note is next touched, add `tx_shack_screen` (64 exterior placements,
+   the Seyda Neen-style shacks) to its texture list if its 289 placements left it out, and the 319 total from pass 12.
+4. Night haze colour: with `night-sky-moons-stars.md` N1 (moonlight), the land haze at night is the weather's night fog
+   colour (Clear 9,10,11); should it take a share of the moonlight colour when a moon is up (as E3 takes the sun's
+   glow by day)? Measure what Clear's night fog does to the far land against the moonlit sky under N1.
+5. Interior water and the haze: E1 sets the aerial term to 0 indoors and underwater; check the quasi-exteriors
+   (Mournhold, the Vivec cantons' tops, Sotha Sil) which are interiors flagged to behave as exteriors: which fog path
+   they take on the web and whether E1 should treat them as exteriors.
