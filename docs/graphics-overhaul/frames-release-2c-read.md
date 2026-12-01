@@ -11,9 +11,16 @@ ray-marched in a scratch tool). Related: OT3-1068, OT3-1071, OT3-1048, OT3-1146,
 
 ## What ran
 
-- **s1068 edge AA** (high: 6 poses, mid and low: 2 each): every tier logs "chain load says edge antialiasing on". Only
-  the "on" frames exist: the scenario's `pp:off:edgeaa` toggle cannot reach the engine's internal pass ("Failed
-  loading shader 'edgeaa'"), a test bug another agent fixes. RESULT 0/9 for that reason only.
+- **s1068 edge AA** (high: 6 poses, mid and low: 2 each): every tier logs "chain load says edge antialiasing on", but
+  **the pass never ran** (correction, pass 18). That line is `postprocessor.cpp`'s setting echo (`[pp] edge
+  antialiasing on`), printed whether or not the technique loaded. The technique itself failed to parse on every client:
+  `Fx::Lexer::scanToken` skipped comments only inside a shader body, and `edgeaa.omwfx` (both the repo copy and its
+  fsroot mirror) opens with the licence header, so the engine logged "Failed parsing technique 'edgeaa' ... unexpected
+  token </>" and dropped it from the chain. The scenario's `pp:off:edgeaa` error ("Failed loading shader 'edgeaa'") is
+  the same fault met by the toggle, not a separate test bug. The fix (`e0a2ba654`, OT3-1063 finding 026: comments
+  skipped outside shader bodies, `server/test/fxlexer.test.ts`) is queued for release 5. RESULT 0/9 for that reason.
+  So every `edge-aa/*-on.png` is a frame **without** AA, and so is every other frame of releases 2c to 3c, live
+  included: OT3-1068 has never run for any player.
 - **s1280 draw-up** (high, 21 segments: noon, dusk, 23:00): 5/21 clean. The walk legs report "the frames did not
   move" (walked 157-603 units by the log, so a detector or pose issue, being looked at as a scenario bug).
 - **s1284 lamp walk** (high, 23:00, 6 places, still/turn/walk/back with `__omwLightStats` and `__omwShadowStats`).
@@ -33,7 +40,7 @@ ray-marched in a scratch tool). Related: OT3-1068, OT3-1071, OT3-1048, OT3-1146,
 
 | subject | frames / stats | reading | for |
 |---|---|---|---|
-| Edge AA | `edge-aa/*-on.png`, all tiers | Clean geometric edges, normal colour (the coordinator's verdict on `high-balmora-rooftops`). The black specks in tree canopies are whole leaf cards lit from behind, not aliasing. No A/B possible until the toggle is fixed. | OT3-1068; `foliage-backlit-leaves-canopy-normals.md` |
+| Edge AA | `edge-aa/*-on.png`, all tiers | **No AA in these frames** (correction, pass 18: the technique failed to parse, see above). The coordinator's "clean edges" was read on single-sample frames, so they are the no-AA baseline for release 5. Hard steps per 1,000 px (`edge-aa.mjs` `hardSteps`, step 40, share 0.75; whole frame / upper 45%): high seyda-shore 10.2 / 14.6, seyda-coast 25.4 / 38.6, balmora-rooftops 28.1 / 32.6, balmora-east-bank 25.4 / 23.3, balmora-street 10.4 / 12.0; mid seyda-street 13.2 / 21.3, balmora-rooftops 25.6 / 27.6; low seyda-street 16.1 / 27.7, balmora-rooftops 21.7 / 18.7 (1280 x 633). The black specks in the tree canopies are whole leaf cards lit from behind, not aliasing (the foliage note). | OT3-1068; `foliage-backlit-leaves-canopy-normals.md` |
 | Light cut | `lights` on all 37 readings of s1284 | **overflow 0 everywhere**: at most 20 candidate lights on one node (Balmora street walk) against `max lights = 32` (every tier, `play/index.html`). The OT3-1071 cut never acts in these six places, so any "dark to light" seen there is not a light-list cut. `repicks` 613 and 450 only on the Balmora street and Seyda docks walks: second-view picks (OT3-1049's key), along water. | OT3-1071, OT3-1049, OT3-1106 |
 | Shadow reach | `shadows cascades 2 split 1024` on every exterior reading | Release 2c's tiers: high 4096 units (**58 m**, two cascades split at 1,024, fade from 0.45), mid 3072 (44 m, two), low 512 (7 m, one). In interiors the split follows the scene's depth (Mages Guild 361; the Waistworks walk back 1007 down to 122). | OT3-1048 (landed) |
 | Night shadows | `drawup/webgl2-ghostgate-night.png` | The night light's shadows are black: luma 3-4 inside the band on the rock, 16-31 on the lit rock beside it (5-10x). The 23:00 Balmora street frame shows the same hard NPC shadow. | OT3-1146, `fog-night-moonlit-haze-mournhold.md` |
@@ -85,8 +92,22 @@ and `wasm-build/drawup.mjs` (poses).
    outline present (an edge in the band where high has one); `low-seyda-street` unchanged in the near half; s1283's
    low-tier draws and frame p95 within the limits of step 1.
 
+6. **AA on release 5 (OT3-1068, after `e0a2ba654`):** run s1068 on all three tiers. Before reading any frame, grep each
+   boot's log for `Failed parsing technique` and `Failed loading shader`: the scenario's boot check reads only the
+   `[pp] edge antialiasing on` echo, which printed on release 2c with the pass missing, so it should also fail on
+   either line (a check in `bootState`, `wasm-build/edge-aa.mjs`). Then the within-run pairs decide (hard steps down
+   15% or more, flat pixels changed 3% or less: `EDGE`). As a cross-check across releases, the "on" frames' hard steps
+   should fall below the no-AA numbers in the table above at the same poses (for example high balmora-rooftops under
+   about 24 per 1,000 px from 28.1); a figure at or above the baseline means the pass is missing again. Read the zooms
+   for hair, the star points (`night-sky-moons-stars.md` N3) and the leaf cards.
+7. **Any new `.omwfx` the realism track adds** (the tone curve, SSAO, sharpen, height haze, heat shimmer): the same
+   two log lines must be absent on boot, and `server/test/fxlexer.test.ts` walks every shipped technique in both trees,
+   so add the file to both `openmw/files/data/shaders/` and `fsroot/resources/vfs/shaders/` before running it. Until
+   release 5 ships, a licence header outside the shader bodies silently removes a technique.
+
 **Cost per tier:** LV1 on low only. A: the ring from 8,192 to 12,288 is 1.25x the area of today's disc, at LOD: about
 4-8 more terrain chunks (one draw each with its composite map) plus the object paging chunks there, culled at size
 0.03 (the measurement in step 1 decides); B: the terrain chunks only. GPU: the far pixels are drawn as sky today,
-terrain with one composite map costs about the same. Download: none. Licences: none. **Needs:** A: the engine image
+terrain with one composite map costs about the same. Download: none. Licences: none. Steps 6-7 cost nothing: they are
+readings (the AA pass's own cost per tier is s1068's `costSummary`, OT3-1068). **Needs:** A: the engine image
 (the page ships in it; no C++); B: an engine rebake. No peer rebuild.

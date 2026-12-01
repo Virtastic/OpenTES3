@@ -17,7 +17,7 @@ Bloodmoon's three nebulae (`tx_stars_nebula*_02`, 128 px), the sun (`tx_sun_05`,
 (`tx_sun_flash_grey_05`, 256). Uncompressed data gets a full chain on both renderers: WebGL2 runs `glGenerateMipmap`
 on RGBA8 (OSG's default `LINEAR_MIPMAP_LINEAR` min filter asks for it), and WebGPU's planner sets
 `generateMips = wantsMips && !imageHasMips` for 8-bit data (`scene_logic.cpp:776, :799`) and builds the chain on the
-CPU. OT3-1070's ~137 are the **compressed** textures without mips, where WebGL2 cannot generate a chain; the sky's
+CPU. OT3-1070's list (31 world textures after `ddefbcb03`'s recount, not the first note's ~137) is the **compressed** textures without mips, where WebGL2 cannot generate a chain; the sky's
 moons, stars and constellations are compressed but carry full chains. The one weather texture on OT3-1070's list is
 Bloodmoon's snow particle `tx_bm_snowflakes_01` (DXT3 256 px, one level, used by `snow.nif`, `blizzard.nif` and
 `bm_snow_01.nif`): small flakes seen far away sample a 256 px texture at LINEAR, so they sparkle; OT3-1070's fix

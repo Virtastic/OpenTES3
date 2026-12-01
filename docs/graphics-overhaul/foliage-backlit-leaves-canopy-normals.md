@@ -14,7 +14,9 @@ In `edge-aa/webgl2-high-balmora-rooftops-on.png` (noon, Clear) the West Gash tre
 green on some leaf cards and **black on others**: in a 80 x 80 crop the 5th-percentile luma is 13 and the minimum 3,
 on a sunlit hill whose own p50 is 67. The near tree at the left edge has p5 21. The Bitter Coast trees in
 `webgl2-high-seyda-coast-on.png` read as blue-grey cut-outs; in `drawup/webgl2-seyda-docks-dusk.png` the trees
-against the sunset are silhouettes. The edge AA pass is not the cause: the black cards are whole cards, not edges.
+against the sunset are silhouettes. Anti-aliasing plays no part: the edge AA pass never ran in these frames (nor on
+live; `edgeaa.omwfx` failed to parse on every client until `e0a2ba654`, queued for release 5), and the black cards are
+whole cards, not edges, so AA would not change them either.
 
 ## What the data says
 

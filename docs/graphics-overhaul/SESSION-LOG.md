@@ -615,7 +615,8 @@ Scratch tools (BSA reader, DXT1/3/5 decoder with alpha and all mip levels, NIF n
 heights and ray-march, ESM LTEX/VTEX/REGN/STAT readers) are in the scratchpad's `gfxk/`; nothing in the repo.
 
 - **Release 2c's frames** (`frames-release-2c-read.md`, new; item 1): AA on all tiers, frames clean, no A/B (the
-  `pp:off:edgeaa` test bug); light cut: overflow 0 in all 37 s1284 readings, so OT3-1071's cut never acted there;
+  `pp:off:edgeaa` test bug) [**wrong, corrected in pass 18:** no AA ran; `edgeaa.omwfx` failed to parse on every
+  client, and the toggle error was the same fault]; light cut: overflow 0 in all 37 s1284 readings, so OT3-1071's cut never acted there;
   shadows 4096 / 3072 / 512 units by tier; night shadows black at Ghostgate; the Waistworks' far wall unfogged (the
   interior fog note's prediction); water reflects sky only (`reflection detail = 0`); **s1283's atlas pair: `atlas1`
   on with meshes 0, atlases 0** (nothing built), and GPU times 3x apart between identical runs on two lanes; the low
@@ -759,3 +760,48 @@ Queue for the next agent:
 5. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m.
 6. OT3-1070's list against the census: 271 DDS have no mips (38 DXT1, 233 DXT3) and 93 are uncompressed. Check that
    the list (~137 world textures) covers the world-placed ones, and whether the DXT3 group is mostly UI or icons.
+
+---
+
+## 2026-12-01: research pass 18 (fifteenth standing agent, branch ot3-fan-gfx1065o)
+
+The coordinator's correction first, then queue item 6 of pass 17. No new note file. The 📎 comments of the frames note
+(3de05773), the foliage note (33aa4a85), the clouds note (5f5e9fc7), INDEX.md (f8857464) and this log (ef206483, last)
+are updated in place; this log's update also covers pass 17's queue item 0.
+
+- **Edge AA never ran** (correction; `frames-release-2c-read.md`, `foliage-backlit-leaves-canopy-normals.md`, INDEX):
+  - Every client of releases 2c to 3c, live included, logged "Failed parsing technique 'edgeaa' ... unexpected token
+    </>": `Fx::Lexer::scanToken` skipped comments only inside a shader body, and `edgeaa.omwfx` opens with the licence
+    header. The fix is `e0a2ba654` (OT3-1063 finding 026), queued for release 5.
+  - s1068's "chain load says edge antialiasing on" is `postprocessor.cpp`'s setting echo, printed with the technique
+    missing; its `pp:off:edgeaa` error ("Failed loading shader 'edgeaa'") was the same fault, not a separate test bug.
+  - So the release 2c "on" frames are **no-AA** frames, and pass 14's "AA on all tiers, frames clean" was wrong
+    (annotated above). They now serve as the no-AA baseline: hard steps per 1,000 px (`edge-aa.mjs` `hardSteps`) 10.2
+    to 28.1 by pose, in the frames note's table.
+  - How-to steps added: s1068's boot check should also fail on `Failed parsing technique` / `Failed loading shader`;
+    the release 5 "on" frames should fall below the baseline at the same poses; every new `.omwfx` the realism track
+    adds goes in both shader trees and through `server/test/fxlexer.test.ts`.
+  - The foliage note's "the AA pass is not the cause" now says no AA ran (the black cards are whole cards either way).
+- **OT3-1070's list against the census** (item 6): answered by the ticket's own commit `ddefbcb03` (on OpenTES3): 271
+  single-level DXT files, 240 of them GUI (97 menu, 142 inventory icons, 1 bookart), 31 world textures. Re-scanned
+  here: 33 single-level DXT files outside the GUI folders, the 31 plus `target.dds` and `tx_scroll_bar.dds` (both UI,
+  excluded by the rule). The 31 include world-placed ones the first note missed: the bear armour, Mournhold's sewer
+  walls and burnt door, the waterfalls, `tx_bm_holly_03`, `tx_wax_tan_01`, the fire and smoke particles, the snow and
+  rain particles. The "moon phases" in the commit message are the 8 px `tx_*_new` placeholders; the real moon textures
+  carry full chains (the clouds note stands). The 81% of retail DDS whose chains stop at 8 px are not incomplete
+  textures on WebGL2: OSG sets `GL_TEXTURE_MAX_LEVEL` to the stored level count (`Texture.cpp:1945`). INDEX rows 7 and
+  OT3-1070 and the clouds note now say 31, not ~137.
+
+Queue for the next agent:
+
+0. Check that this log's 📎 comment (ef206483) holds pass 18; if not, update it from the file, alone in its context.
+1. Release 5's s1068 (after `e0a2ba654`): grep the boots for `Failed parsing technique`, then the within-run on/off
+   pairs per tier, and the "on" hard steps against the no-AA baseline in `frames-release-2c-read.md`; zooms of hair,
+   star points and leaf cards. Fold into that note (and `skin-hair-eyes-heads.md`, `night-sky-moons-stars.md` N3).
+2. When an OT3-1069 fix lands, read s1283 again under A3 (meshes > 0, rejection counters, boot spread); fold into
+   `atlas-retail-mip-chains.md`.
+3. After WebGPU round 11: the five views' draw p50, `RenderLeaf / State`, `Scene::draw`, folded into
+   `renderer-parity-measured-overhaul.md`.
+4. s1281 (OT3-1070's armoured Skaal, `?mipgen=0` against 1) when it runs: the shimmer numbers into the INDEX row.
+5. Lava frames: an Akulakhan's Chamber or Mount Kand Cavern pose (pass 13's item 4).
+6. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m.
