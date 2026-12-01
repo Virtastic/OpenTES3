@@ -328,3 +328,58 @@ Queue for the next agent:
    maximum displacement per head and whether any ear or nose swells past the 0.15 clamp; renders not needed.
 5. The Bitter Coast / Ascadian Isles region border for the water note's A2 colour blend (cells that share a
    coastline with two regions).
+
+---
+
+## 2026-12-01: research pass 9 (sixth standing agent, branch ot3-fan-gfx1065f)
+
+Two new notes, two updated (queue items 2-5 of pass 8); each new note has its own 📎 comment, and the updated notes,
+INDEX.md and this log had theirs updated in place. The earlier passes' scratch readers were gone (the scratchpad is
+wiped between sessions), so a small ESM/BSA/NIF reader was written again in the scratchpad (nothing in the repo).
+
+- **Windows** (`windows-daylight-night-glow.md`, new): every window pane is an opaque texture with emissive 0, so a
+  window looks the same at noon and midnight; the interior sun is Morrowind's fixed diagonal; the engine knows the
+  hour and weather indoors (`InteriorDay`) but no vanilla mesh uses it (no switch nodes in any BSA). 195 window
+  placements in 68 of 1328 interiors (Vivec 34, Mournhold 16, Ald-ruhn 6, Skaal Village 5), at least 289 exterior
+  placements with window glass (Hlaalu, Redoran, Imperial, Velothi towers, Skaal). W1 panes emit daylight indoors,
+  W2 a light per window cluster, W3 shafts with dust (high), W4 town windows glow at night (a hashed 70% lit, going
+  out after 23:00), W5 cobwebs into the alpha check.
+- **Night skies** (`night-sky-moons-stars.md`, new): the moon model ported and run over 96 nights: **no moon in the
+  sky on 48% of night time**, Masser up 50% (gibbous or full 56% of that, always 50-127 degrees along its arc), while
+  the night light is a second sun of constant strength. Stars: 9.9 texels per degree on a 60-degree 1080p screen of 18
+  px per degree, so magnified 1.8x into soft blobs (1:1 in the harness's 1280x633 frames, which is why s992's 23:00
+  frames look fine). N1 moonlight from the brightest visible moon (direction plus `0.55 + 0.45 * moonIndex`, OT3-1142
+  made concrete), N2 the moon path on the water (free with N1), N3 crisp point stars, N4 horizon twinkle, N5 halos,
+  N6 the night horizon lift.
+- **Water regions** (`water-absorption-caustics-regions.md`, A2 revised): every exterior cell's region against an
+  enclosure value from WNAM: three quarters of the Bitter Coast region's water is open sea (median enclosure 0.01),
+  Seyda Neen and its harbour are "Bitter Coast", and the Bitter Coast / Ascadian Isles line runs straight through open
+  sea at x = 0 / 1 between Seyda Neen and Ebonheart. A per-player region colour would have painted the start town's
+  harbour olive and recoloured all water on a crossing; A2 is now a 92 KB world-space water map baked at startup in
+  the global map's existing WNAM pass, with the swamp colour only where the water is enclosed.
+- **PN heads measured** (`skin-hair-eyes-heads.md`, K4): one PN level reduces to a per-edge midpoint offset, so all
+  160 head and 302 hair shapes were measured exactly: largest shift p50 0.35 u, max 0.85 (snouts), 2-4 px at 2 m at
+  1080p; the 0.15 clamp engages on a third of the edges (creases), so the rule becomes "creases over 30 degrees stay
+  straight"; 100 hair shapes are two-sided (opposite normals at one position) and need a split weld; refine within
+  4 m only.
+- **Release 2 frames:** still none for s1068, s1283, s1284 or s1280. The release 2 bake (4a8bd581 / fb7ea79e) ran
+  only the gameplay proof scenarios (13, s1020 the only graphics one, folded in by pass 8); a fix run (s1066, s1300,
+  s1311) was going while this pass ran.
+
+Queue for the next agent:
+
+1. Fold release 2's graphics frames in when a run makes them (s1068 AA, s1283, s1284 lamp and shadow walk, s1280
+   draw-up; `~/opentes3-work/logs/` and the pinned sweep worktree's `wasm-build/harness-out/`): AA on hair and on
+   the star points (`night-sky-moons-stars.md` N3 must survive the AA pass), mips at range, the light cut, the
+   cascades, the s992 band (`shadows-rock-band-mesh-read.md`).
+2. The sky textures without mips (`tx_sky_*`, the cloud layers, `sky_night_02`'s nebulae: 512 px uncompressed, no
+   mips): are they on OT3-1070's list of ~137? If not, say so in a note (they shimmer toward the horizon as the
+   clouds scroll).
+3. Glass and metal as material classes for the materials note (`materials-pbr-lite.md`): about 3,000 bottle and pot
+   placements with `tx_glass_bottle_*` / `tx_item_pot_glass_*`, all opaque; what a Fresnel-only glass looks like
+   without transparency, and the Dwemer metal and ebony classes' gloss.
+4. Exterior windows painted into wall textures (Hlaalu and Imperial houses whose windows are not separate glass
+   textures): find them by texture (dark rectangular regions in the facade textures) so W4 covers whole towns, or
+   accept the 289 placements as the scope.
+5. Interior fog and the AMBI fog density (Vivec plazas 0.25, Ald-ruhn Fighters 0.75): how interiors' fog reads
+   under the tone curve, and whether the window shafts (W3) should take the cell's fog colour.

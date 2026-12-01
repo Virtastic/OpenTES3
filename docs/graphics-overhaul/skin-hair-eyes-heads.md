@@ -2,7 +2,7 @@
 
 Area: characters (realism track R7, OT3-1150). Priority: **P2** (K1 skin scatter from each race's own colour, K2
 hair highlight along a computed strand direction), **P3** (K3 an eye glint located by the blink morph, K4 rounder
-head silhouettes, K5 alpha test for the 24 blended hair shapes). Researched 2026-12-01 (fifth standing agent) from
+head silhouettes (measured in pass 9: a 2-4 px change at 2 m, creases kept straight), K5 alpha test for the 24 blended hair shapes). Researched 2026-12-01 (fifth standing agent) from
 the engine code and a read-only scan of the three retail BSAs (the walker of `server/tools/scan-meshes.py` and a DDS
 decoder, both run from the scratchpad; nothing copied, nothing written to the repo). Refines OT3-1150's how-to,
 which assumed hair cards along one UV axis and a fixed warm wrap tint: the data says neither holds.
@@ -132,6 +132,42 @@ the control-point displacement is clamped to 0.15 of the edge length (ear tips a
 1040 instead of 280 vertices while a head talks or blinks; memory about 60 KB per loaded head model (cached per
 model, not per NPC). **Risk:** this changes faces' silhouettes, which is the art: a maintainer call on an A/B pair.
 
+**Measured on real data (2026-12-01, sixth standing agent).** One level of PN refinement only adds a vertex at each
+edge's midpoint, and there the patch reduces to a per-edge offset `d = -((P2-P1).N1 N1 + (P1-P2).N2 N2) / 8` (the
+centre control point plays no part), so every head and hair shell in the BSAs was measured exactly without a renderer
+(a scratch NIF reader; all 306 head and hair NIFs parse, 160 head shapes, 302 hair shapes; the face is toward -y,
+confirmed by the blink morph's eye vertices sitting at the low-y end on 148 of 160 heads):
+
+| | heads (160) | hair (302 shapes) |
+|---|---|---|
+| largest midpoint displacement per mesh | p50 0.35 u, p90 0.51, max 0.85 (Argonian and Khajiit snouts) | p50 0.38 u, p90 1.02, max 1.39 (`b_n_redguard_f_hair_01`) |
+| typical edge (median of each mesh's medians) | 0.06 u (about 1 mm) | 0.10 u |
+| head size (largest bounding extent) | 14.9-21.0 u, p50 15.7 (about 22 cm) | |
+| edges where the 0.15 clamp engages | 126-310 per head (a third of all edges); 15,531 of them at the nose, brow and lips, 992 at the ears | 0-372 per shape |
+| unclamped largest displacement | p50 0.41 u, max 0.85 | |
+| edge tilt from the vertex's tangent plane | 22% under 10 deg, 41% 10-20, 20% 20-30, 18% over 30 | |
+| two-sided shells (same position, opposite normals) | none | **100 of 302** (up to 72 such positions, the Argonian frills) |
+| mostly open cards (over 20% boundary edges) | none | 37 |
+
+What it changes:
+
+- **The visible gain is small and only up close.** Shading is already per pixel, so the facets show only on the
+  silhouette, and the silhouette moves by at most 0.35-0.85 u (5 to 12 mm). At 1080p and a 60-degree field of view a
+  head 2 m away is about 100 px tall, so the largest change is about 2-4 px; at 5 m about 1 px. Hair moves more (up to
+  1.4 u, mostly at the crown and over the ears), and the third-person camera sits about 1.5 m behind the player's own
+  hair, which is where K4 would show most.
+- **The 0.15 clamp is not a rare guard but a rule on a third of the edges**, mostly the designed creases (nostrils,
+  lips, eyelids, brow). It only trims the largest displacement by about 15%, so the clamp is not what protects the
+  face; keeping creases straight is. Better rule: **edges tilted more than 30 degrees from either end's tangent plane
+  (18% of head edges) stay straight** (midpoint = the linear midpoint), everything else uses the unclamped PN
+  midpoint. The lips, eyelids and nostrils keep their shape exactly.
+- **Hair needs a two-sided rule.** On the 100 shells modelled back to back, averaging normals across a position
+  would cancel to zero. Weld normals only among a position's vertices whose normals agree (dot above 0.5), and refine
+  each side with its own normal; boundary edges of the 37 open cards stay straight (no curling card edges).
+- **Refine only near the camera.** Since nothing changes past about 5 m, the refined copy is used only for heads and
+  hair within 4 m (an LOD switch on the part), which also removes most of the CPU cost of morphing 1040 vertices: only
+  the few NPCs a player stands next to pay it.
+
 ### K5 (P3): alpha test for the 24 blended hair shapes
 
 Mesh fix list entries `alpha: test` (threshold 128) for the 16 meshes above (blend kept, so the cut edge stays
@@ -184,13 +220,19 @@ Files `files/shaders/lib/light/util.glsl` (and the `fsroot/resources/shaders/lib
 
 ### H3: K4 PN refinement
 
-New `components/sceneutil/pnrefine.hpp/.cpp`: `osg::ref_ptr<osg::Geometry> refinePN(const osg::Geometry&, float clamp)`
-(one level: per edge the two cubic Bezier control points from the end normals, the midpoint evaluated on the
-patch, normals interpolated quadratically; UVs and colours linear), and the same for `SceneUtil::MorphGeometry`
-(refine the base with PN, each target's offsets linearly). Applied in `NpcAnimation::insertBoundedPart` for head and
-hair parts when `[Shaders] web head refine` is 1, on a copy cached in the scene manager per model path (so 50 NPCs
-sharing a head refine it once). gtest in `apps/components_tests/sceneutil/`: original vertices unchanged, the
-triangle count x4, no open edge added on a closed test shell. Off by default; `?headrefine=1`.
+New `components/sceneutil/pnrefine.hpp/.cpp`: `osg::ref_ptr<osg::Geometry> refinePN(const osg::Geometry&, float
+creaseDeg = 30)` (one level: per edge the midpoint `(P1 + P2) / 2 - ((P2-P1).N1 N1 + (P1-P2).N2 N2) / 8`, or the
+straight midpoint when either end's tilt exceeds `creaseDeg` or the edge is a boundary edge; normals at the new
+vertex quadratic (the PN normal rule); UVs and colours linear; geometry normals welded per position only among
+vertices whose normals agree, dot above 0.5, so two-sided hair keeps two sides), and the same for
+`SceneUtil::MorphGeometry` (refine the base with PN, each target's offsets linearly). Applied in
+`NpcAnimation::insertBoundedPart` for head and hair parts when `[Shaders] web head refine` is 1, on a copy cached in
+the scene manager per model path (so 50 NPCs sharing a head refine it once), and switched in only within 4 m of the
+camera (an `osg::LOD` with the original beyond). gtest in `apps/components_tests/sceneutil/`: original vertices
+unchanged, the triangle count x4, no open edge added on a closed test shell, a back-to-back quad pair refines without
+a zero normal, a 45-degree crease edge stays straight. The measured table above is the acceptance reference: on the
+retail heads the largest displacement must come out at 0.28-0.85 u (a host tool over the player's own BSAs, run once
+by hand, not in CI). Off by default; `?headrefine=1`.
 
 ### H4: K5 data
 
@@ -211,6 +253,7 @@ mesh-fix gtests (`apps/components_tests`) still pass; engine rebake (the list is
   for parity and frame cost; s742 for memory with K4.
 
 **Cost per tier:** low: nothing. Mid: K1 (a few ALU per light on character pixels; under 0.05 ms with 20 NPCs on
-screen at 1080p). High: K1 + K2 + K3 (under 0.1 ms); K4 only after its A/B (CPU about 10 us per talking head per
-frame, +75,000 triangles at 50 NPCs, 60 KB per head model). K5 costs nothing on any tier. Download 0 (everything is
+screen at 1080p). High: K1 + K2 + K3 (under 0.1 ms); K4 only after its A/B and only within 4 m of the camera (CPU
+about 10 us per talking head per frame for the few heads that close, a few thousand extra triangles, 60 KB per
+refined head model; the earlier +75,000 triangles at 50 NPCs no longer applies with the distance switch). K5 costs nothing on any tier. Download 0 (everything is
 computed from the player's own data). **Needs:** engine rebake and WG5 for K1-K4; K5 rebake only; no peer rebuild.
