@@ -8,7 +8,7 @@ Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 Hashes up to 5f3ccd565 are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01; later ones up to
 cf0b4af8a on ot3-fan-sp1063d (built on it; cherry-picked into OpenTES3 by d302fd67a); from ffa9d5179 on, on
 ot3-fan-sp1063e (built on OpenTES3 d302fd67a); from 28dd573f7 on, on ot3-fan-sp1063f (built on it); from ece2369a6 on, on
-ot3-fan-sp1063g (built on it).
+ot3-fan-sp1063g (built on it); from b07924353 on, on ot3-fan-sp1063h (built on OpenTES3 542e57063).
 
 **2026-12-01: converted to tickets** (the maintainer's "convert now"). Every finding up to 010 is
 its own Plane ticket, a child of OT3-1063, with the finding file's full content in its
@@ -62,3 +62,4 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | 019 | Goods confiscated in Seyda Neen can never be taken back; a picked evidence chest stays open for every later arrest | crime and jail, containers, persistence | medium | fixed, unbaked (ece2369a6: engine + peer). Jail with two players checked: a friend cannot loot the goods, the friend's clock and skills do not move, the release spot is right | [019](019-evidence-chest-out-of-reach.md) |
 | 020 | An escort's copy just through a door is "streamed in another cell": talking to it or hitting it is refused | anti-cheat false positive, escorts and phases | low-medium | fixed, unbaked (93eb4d162: peer) | [020](020-escort-copy-through-door-refused.md) |
 | 021 | One character's probe or sprung trap takes the trap away for everyone, for good | lockpicking and traps, per-character world | medium | fixed, unbaked (ebf057185: peer); applies decision OT3-420 (hand unlocks per character) to traps; `[economy] handUnlocksShared` keeps them shared | [021](021-trap-disarmed-for-everyone.md) |
+| 022 | A friend's companion is a witness against you: it reports your assault or murder and turns on you | crime and witnesses, followers, parties | medium | peer side fixed, unbaked (b07924353: engine + peer); the client-side theft witness is open | [022](022-friends-companion-reports-you.md) |
