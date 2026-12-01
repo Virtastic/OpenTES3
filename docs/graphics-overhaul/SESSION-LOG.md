@@ -896,3 +896,52 @@ Queue for the next agent:
    `flora_ashtree_*`, `flora_emp_parasol_*` bounds), to replace the 600-unit canopy estimate in the shadow-offset
    arithmetic. Also, whether paged statics cast object shadows on mid (V2 assumes trees do).
 6. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+
+---
+
+## 2026-12-01: research pass 21 (eighteenth standing agent, branch ot3-fan-gfx1065r)
+
+Queue item 0 of pass 20 done first, alone: this log's 📎 comment (ef206483) was updated from the committed file and
+checked identical to it (13:20 UTC). The run-bound items had nothing to read: release 5 (`1094ea849`) was rebuilt after
+a network fault on the server image, its proof run was in progress at 13:25, and s1068's output
+(`aa-1094ea84.out`) held only the engine-artifact line. So this pass took two run-free realism subjects no note
+covered: the weather's light and rain. Two new notes with their 📎 comments (45f92c6f, b83f75dc); INDEX.md's
+(f8857464) is updated from the committed file (13:29 UTC). Scratch readers (`REGN WEAT` by cell, `LAND` slope by
+`LTEX`, cloud alpha from the BSAs; pure Python) are in the scratchpad's `gfxr/`; nothing in the repo.
+
+- **`weather-overcast-light-cloud-shadows.md` (P1).** 35% of the weather time has no sun (`Glare_View` 0: Overcast,
+  Rain, Thunderstorm, Ashstorm, Blight, Snow, Blizzard; Foggy 0.25), but the shader multiplies the sun by the shadow
+  map the same way in every weather, so the shade there is as deep as on a Clear day (lit : shadow 2.0-2.2x against
+  2.26x; Ashstorm 3.0x). `Glare_View` reaches the renderer only as the sun's specular (`sunVis`). Cloudy (36% of the
+  time, its layer 77% cloud, dense cores 44%) has no cloud shadows. O1 splits the sun term by the interpolated
+  `Glare_View` (direct and shadowed, or spread over the sky dome; Clear and Cloudy bit-for-bit; not `glareFade`, so
+  Clear nights keep moon shadows); O2 skips the shadow pass while the sun is gone (`disableShadows(true)`, the
+  interiors' dummy state, with hysteresis); O3 uses the painted `occ` and SSAO on the sky part; O4 drifting cloud
+  shadows from the sky's own cloud layers (world tile 16,384 units, Clear's layer never reaches the threshold). The
+  test needs a `DRAWUP_WEATHER` env in s1280 (Clear is forced today).
+- **`rain-storm-wet-world-lightning.md` (P2).** Rain is 11% of the weather, 20% in the Bitter Coast and the West Gash.
+  The drops live in a 600-unit box wrapped around the camera (none beyond 300 units), 1,286 a second in Rain and 2,600
+  in a Thunderstorm, `simpleLighting` (no lamps), and fall through roofs until OT3-1148; nothing gets wet. Puddles: the
+  land is steep (6.8% of vertices under 6 degrees) but roads are a quarter flat; heights in 8-unit steps give no
+  usable hollows (0.3%). Lightning: one strike per 15 s, a 0.06-0.25 s white pulse added to fog, ambient and the sun
+  colour, so it lights the land from the sun's side through the shadow map, and at night outshines a Clear noon. R1
+  far-rain cylinders, R2 lamp-lit drops, R3 shelter from the occlusion map, R4 road puddles with the water's
+  `rainCombined` rings, R5 GPU splashes, R6 lightning into the sky and ambient with restrokes (timing, odds and sounds
+  kept), R7 no lens drops.
+
+Queue for the next agent:
+
+0. **Update this log's 📎 comment (ef206483) from the committed file** (it lacks pass 21), alone in its context.
+1. Release 5's s1068 (`1094ea849`, with `e0a2ba654`), once `~/opentes3-work/logs/aa-1094ea84.*` holds a run:
+   `Failed parsing technique` absent, on/off pairs per tier, hard steps against the no-AA baseline in
+   `frames-release-2c-read.md`; zooms of hair, stars, leaf cards.
+2. The atlas fix (`0c9b9989c`, in release 5): s1283 under A3, folded into `atlas-retail-mip-chains.md`; the live
+   `atlasMeshes` once release 5 is live (read-only, aggregated).
+3. After WebGPU round 11: the five views' draw p50, `RenderLeaf / State`, `Scene::draw` into the parity note.
+4. A week of live telemetry: the `bound=` split per GPU class into `budget-realism-per-tier-combined.md`; and the
+   weather note's O2 saving, if telemetry carries the weather.
+5. Tree heights from the NIFs (`flora_tree_ai_*`, `flora_bc_tree_*`, `flora_ashtree_*`, `flora_emp_parasol_*`) for the
+   terrain note's 600-unit canopy estimate; whether paged statics cast object shadows on mid.
+6. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+7. Run-free subjects still uncovered: ash and blight storms (particle density, the sun disc, visibility), fire and
+   flame sprites (torches, braziers: the look, not the cost of OT3-1144), interior dust and light shafts.
