@@ -129,14 +129,59 @@ test('s1220: the colony refs it reads are placed in Raven Rock, and layoutAfter 
   for (const g of Object.keys(fa)) assert.ok(g in s.BUILDINGS, `layoutAfter names ${g}, not a BUILDINGS group`);
 });
 
+// ---------------------------------------------------------------- s1221: the totem, two paths
+interface S1221 { LINES: Line[]; TOMB: string; CHEST: string; TOTEM: string; WOLVES: string; HUNTERS: string[]; managedPeer: boolean }
+
+test('s1221: every Korst line it clicks is the line the ESMs give for the Skaal path and the werewolf', { skip }, async () => {
+  const s = await load<S1221>('s1221');
+  await checkLines('s1221', s.LINES);
+  assert.equal(s.managedPeer, true);
+});
+
+test('s1221: the tomb holds both paths (the wolves, the hunters, the chest with the totem) as the scenario reads them', { skip }, async () => {
+  const s = await load<S1221>('s1221');
+  const files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((x) => join(MW!, x));
+  const tools = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'scan-quests.mjs')).href) as {
+    load: (files: string[]) => { placed: Map<string, { id: string; cell: string }>; attached: Map<string, string[]> };
+    scan: (files: string[]) => { scriptClasses: Record<string, { run?: string }> };
+  };
+  const esm = tools.load(files);
+  const tomb = s.TOMB.toLowerCase();
+  const count = (id: string) => [...esm.placed.values()].filter((p) => p.cell === tomb && p.id === id).length;
+  assert.equal(count(s.WOLVES), 10, `ten ${s.WOLVES} in the tomb`);
+  assert.equal(count(s.HUNTERS[0]!), 5, `five ${s.HUNTERS[0]} in the tomb`);
+  assert.equal(count(s.CHEST), 1, `one ${s.CHEST} in the tomb`);
+  assert.equal(count('active_bm_huntercentral'), 1, 'the hunters\' pop centre is in the tomb');
+  const scriptOn = (obj: string) => [...esm.attached].find(([, objs]) => objs.includes(obj))?.[0];
+  const { db } = await dialogue();
+  const txt = (obj: string) => String(db.scripts.get(scriptOn(obj) ?? '') ?? '').replace(/\s+/g, ' ').toLowerCase();
+  assert.match(txt(s.WOLVES), /getjournalindex bm_ceremony1 < 10 \) disable.*getjournalindex bm_ceremony1 >= 10 \).*enable/, 'the wolves stand from BM_Ceremony1 10');
+  assert.match(txt(s.HUNTERS[0]!), /getjournalindex bm_ceremony2 < 10 \) disable.*getjournalindex bm_ceremony2 >= 10 \) enable.*ondeath == 1 \) set huntersdead to \( huntersdead \+ 1 \)/, 'the placed hunters stand from BM_Ceremony2 10 and count their deaths');
+  assert.match(txt('active_bm_huntercentral'), /huntersdead >= 12 \) return.*huntersdead < 4 \) return.*placeatme skaal_hunter/, 'the pop centre places hunters from 4 deaths to 12');
+  assert.match(txt(s.HUNTERS[1]!), /huntersdead >= 12 \) if \( huntercount == 0 \).*journal bm_ceremony2 50.*journal bm_ceremony2 105/, 'a placed hunter writes 50 at 12 dead, 105 out of the door');
+  assert.match(txt(s.CHEST), /pcwerewolf == 1 \) messagebox.*else activate/, 'the chest refuses a werewolf');
+  assert.match(txt(s.CHEST) + txt(s.TOTEM), /getjournalindex bm_ceremony1 == 20 \) if \( player->getitemcount misc_bm_clawfang_unique > 0 \) journal bm_ceremony1 30/, 'the totem in the pack writes 30');
+  const classes = tools.scan(files).scriptClasses;
+  for (const obj of [s.WOLVES, ...s.HUNTERS, s.CHEST, 'active_bm_huntercentral']) assert.equal(classes[scriptOn(obj)!]?.run, 'client', `${obj}'s script is not client class: the path would not be the character's`);
+  // The chest holds the totem (CONT NPCO).
+  const { readRecords, zstr, sub } = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'esm-reader.mjs')).href) as { readRecords: (f: string) => Iterable<{ type: string; subs: [string, Buffer][] }>; zstr: (b?: Buffer) => string; sub: (r: unknown, n: string) => Buffer | undefined };
+  let holds = 0;
+  for (const r of readRecords(join(MW!, 'Bloodmoon.esm'))) {
+    if (r.type !== 'CONT' || zstr(sub(r, 'NAME')).toLowerCase() !== s.CHEST) continue;
+    for (const [k, v] of r.subs) if (k === 'NPCO' && zstr(v.subarray(4, 36)).toLowerCase() === s.TOTEM) holds += v.readInt32LE(0);
+  }
+  assert.equal(holds, 1, `${s.CHEST} holds ${holds} ${s.TOTEM}`);
+});
+
 test('s1220..s1239: every Bloodmoon scenario in its range exports LINES and has a JOURNEY.md row', { skip: noScen }, () => {
   const journey = readFileSync(join(SCEN, 'JOURNEY.md'), 'utf8');
   const ids = readdirSync(SCEN).map((n) => /^s(12[2-3]\d)-.*\.mjs$/.exec(n)?.[1]).filter(Boolean) as string[];
   assert.ok(ids.length > 0, 'no scenario in s1220-s1239');
   for (const n of ids) {
     const file = scenarioFile(`s${n}`)!;
-    assert.match(journey, new RegExp(`^\\| s${n} \\| ${file.replace(/[.]/g, '\\.')} \\|`, 'm'), `JOURNEY.md has no row for ${file}`);
-    assert.match(readFileSync(join(SCEN, file), 'utf8'), /^export const LINES = \[/m, `${file} exports no LINES`);
-    assert.match(readFileSync(join(ROOT, 'server', 'test', 'bloodmoon-lines.test.ts'), 'utf8'), new RegExp(`checkLines\\('s${n}'`), `bloodmoon-lines.test.ts does not replay s${n}'s LINES`);
+    // assert.ok, not assert.match: a miss must not print the whole of JOURNEY.md (fail small).
+    assert.ok(new RegExp(`^\\| s${n} \\| ${file.replace(/[.]/g, '\\.')} \\|`, 'm').test(journey), `JOURNEY.md has no row for ${file}`);
+    assert.ok(/^export const LINES = \[/m.test(readFileSync(join(SCEN, file), 'utf8')), `${file} exports no LINES`);
+    assert.ok(new RegExp(`checkLines\\('s${n}'`).test(readFileSync(join(ROOT, 'server', 'test', 'bloodmoon-lines.test.ts'), 'utf8')), `bloodmoon-lines.test.ts does not replay s${n}'s LINES`);
   }
 });
