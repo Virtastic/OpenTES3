@@ -66,7 +66,9 @@ was checked identical to the file before this pass changed it. Then item 1 (the 
 release 6 went live at 15:22, engine `5db57bd2a01b`; no `[telemetry]` line, three `conn.open`, the deploy's probes:
 no player, so the live atlas stays unread; added to the atlas note as "Live, release 6") and item 7's last subject.
 `s1283-r6*` and `wgcmp-r12*` did not exist yet at 15:33. One new note with its 📎 comment (88a19ef7); the atlas
-note's (c87ffda9), INDEX.md's (f8857464) and this log's (ef206483) comments are updated from the committed files.
+note's (c87ffda9) and this log's (ef206483) comments are updated from the committed files. INDEX.md's (f8857464) is
+**stale** (it lacks the header's archive sentence, the atlas row's release 6 clause and the sea-glow row; 41 KB, too
+large to send beside this pass's work): queue item 0.
 Scratch readers (exterior light census, a chunk model of OT3-1071's cut at 32/16/8, cyan on dry land and on the
 floor, objects lit only by coast refs; pure Python on `gfxt/ligh.pkl`, `gfxw/under.pkl`, `gfxk/land.pkl`) are in
 the scratchpad's `gfxx/`; nothing in the repo.
@@ -90,7 +92,9 @@ the scratchpad's `gfxx/`; nothing in the repo.
 
 Queue for the next agent:
 
-0. Check that this log's 📎 comment (ef206483) holds pass 27; if not, update it from the file (short now: about 12 KB).
+0. **Update INDEX.md's 📎 comment (f8857464) from the committed file**, alone in a fresh context, first (41 KB out;
+   the echo goes to a tool-results file; compare it with the file by script). Check this log's (ef206483) holds pass
+   27.
 1. s1283 on release 6 (`~/opentes3-work/logs/s1283-r6*`): `meshes > 0` per tier, the paired draw change,
    `atlasPeakMb`; lamp and window seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its INDEX row.
 2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`): the five views' draw p50, `RenderLeaf / State`,
