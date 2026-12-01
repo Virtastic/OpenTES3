@@ -84,7 +84,33 @@ end
 -- Raw attack forwarded from a puppet's onHit handler (see puppet.lua). `data.victim` is the
 -- puppet object itself (a GameObject serializes as its RefNum through the event, so we get a
 -- resolvable object back here).
+-- OT3-1093: THE PEER'S VERDICT ON OUR OWN BLOW. Our engine's roll on a puppet is cosmetic (the
+-- peer's avatar rolls the blow that lands), so it shows nothing; the peer tells us how its roll
+-- went (AvatarBlow -> SelfBlow {ok}) and the body our swing met plays vanilla's miss cue on a miss
+-- (puppet.lua mpBlowMissed). The contact is the last puppet our own player's swing or arrow met;
+-- a verdict older than CONTACT_S after it answers nothing (that swing met nothing here).
+combat.CONTACT_S = 1.5
+local contact = { obj = nil, at = 0, misses = 0 }
+function combat.noteContact(data, now)
+    if type(data) ~= 'table' or data.byMe ~= true or data.mpTest or not data.victim then return end
+    contact.obj, contact.at = data.victim, now or core.getRealTime()
+end
+function combat.onSelfBlow(data, now)
+    if type(data) ~= 'table' then return end
+    now = now or core.getRealTime()
+    local obj = contact.obj
+    if not obj or now - contact.at > combat.CONTACT_S then contact.obj = nil; return end
+    contact.obj = nil -- one verdict answers one contact
+    if data.ok ~= false then return end
+    local okV, isValid = pcall(function() return obj:isValid() end)
+    if not (okV and isValid) then return end
+    pcall(function() obj:sendEvent('mpBlowMissed', {}) end)
+    contact.misses = contact.misses + 1
+    pcall(function() mp.set('selfMiss', tostring(contact.misses)) end)
+end
+
 function combat.onPuppetHit(data)
+    combat.noteContact(data) -- OT3-1093
     -- Phase 4C: WHEN THE PEER SIMULATES, THE AVATAR'S OWN SWING COMPUTES MELEE. The owner's
     -- use bit rides the input tier; the peer's engine swings the avatar and resolves the hit
     -- against the actors it holds -- armor, difficulty, hit chance and all, with no client

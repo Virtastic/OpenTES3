@@ -442,7 +442,7 @@ export interface Config {
     // affected because the rule keys on co-present members beyond the first.
     difficulty: number;
     // OT3-289: the attacker's client plays an NPC hit's sound/blood/flinch at swing time
-    // (puppet.lua predictHit); health and death still come from the peer. Default on.
+    // (puppet.lua predictHit); health and death still come from the peer. Default off (OT3-1093).
     hitPrediction?: boolean;
     // OT3-278: do players' bodies block each other on a viewer's screen? 'off' (default) = a
     // stranger's body is intangible to you while world PvP is off (party members stay solid);
@@ -1342,7 +1342,7 @@ function validate(t: Tree): Config {
       restSky: optEnum(t, 'rules', 'restSky', ['shared', 'personal'] as const, 'shared'),
       restClock: optEnum(t, 'rules', 'restClock', ['character', 'sky'] as const, 'character'), // OT3-1096
       difficulty: reqSignedNum(t, 'rules', 'difficulty'),
-      hitPrediction: optBool(t, 'rules', 'hitPrediction', true),
+      hitPrediction: optBool(t, 'rules', 'hitPrediction', false), // OT3-1093: off by default
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
       ...parseDowned(t),

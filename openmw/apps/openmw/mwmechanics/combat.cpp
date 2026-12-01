@@ -557,6 +557,13 @@ namespace MWMechanics
             damage *= fHandtoHandHealthPer;
         }
 
+        // OT3-1093: NOT FROM THIS ENGINE'S OWN ROLL ON A PUPPET. A puppet is held by the sim peer, where
+        // the player's avatar rolls the same blow again and only that roll lands; a punch sound from
+        // this roll played a connect the peer then missed. The landed punch's fatigue drop plays it on
+        // the puppet (puppet.lua MP_Stats); a miss plays vanilla's miss cue (SelfBlow).
+        if (attacker == getPlayer() && MWMP::isPuppet(victim.getCellRef().getRefNum()))
+            return;
+
         MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         if (isWerewolf)

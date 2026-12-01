@@ -390,15 +390,21 @@ end
 -- movement takes back from on its own. Magic is not predicted (C++ parks it, puppets.hpp).
 local hitPredictedAt = 0 -- real time of the last predicted, not yet confirmed, hit
 local hitPredictCount = 0 -- test mirror
+local blowMissedCount = 0 -- OT3-1093 test mirror: misses the peer rolled for our blows on this body
 local function playFlinch()
     local anim = require('openmw.animation')
     local hits = {}
     for i = 1, 5 do if anim.hasGroup(self, 'hit' .. i) then hits[#hits + 1] = 'hit' .. i end end
     if #hits > 0 then anim.playBlended(self, hits[math.random(#hits)], { priority = anim.PRIORITY.Hit }) end
 end
+-- OT3-1093: OFF unless the server turns it on. The local roll that decides `attack.successful`
+-- here is not the roll that lands: the peer's avatar rolls the blow again (npc.cpp evaluateHit),
+-- so a predicted hit was a coin flip against the real one, and with a fresh character's chances
+-- (5-30%) most predicted connects never landed ("my hits do nothing"). The peer's verdict is the
+-- only one now: the bar drop plays a hit (MP_Stats below), its SelfBlow plays a miss (mpBlowMissed).
 local function hitPredictionOn()
     local ok, v = pcall(function() return require('openmw.storage').globalSection('mpCombat'):get('hitPrediction') end)
-    return not (ok and v == false) -- server flag SessionWelcome.flags.hitPrediction; absent = on
+    return ok and v == true -- server flag SessionWelcome.flags.hitPrediction; absent = off
 end
 -- mphases: untagged meets everything; two tagged refs meet when they share a key (phases.hpp
 -- phaseMasksMeet). mp.phasesMeet when the engine binds it, else the same rule over mp.refPhases.
@@ -431,7 +437,9 @@ local function predictHit(attack)
         if health > 0 then
             core.sound.playSound3d('Health Damage', self)
             if attack.hitPos and I.Combat and I.Combat.spawnBloodEffect then I.Combat.spawnBloodEffect(attack.hitPos) end
-        end -- a punch's sound the engine already played (combat.cpp getHandToHandDamage)
+        else -- a punch: the engine no longer voices a puppet's from its own roll (OT3-1093, combat.cpp)
+            core.sound.playSound3d(math.random(2) == 1 and 'Hand To Hand Hit' or 'Hand To Hand Hit 2', self)
+        end
         -- No flinch on what looks like the killing blow or the knockout: death/knockdown are the peer's.
         local hp = types.Actor.stats.dynamic.health(self).current
         local ft = types.Actor.stats.dynamic.fatigue(self).current
@@ -451,7 +459,9 @@ local function onHitIntercept(attack)
     -- OT3-339: a client-class script on this puppet (the Heart of Lorkhan, the writ bodyguards)
     -- runs only here and must see the player's blow: OnPCHitMe, and HitOnMe <weapon> for a hit
     -- that landed (the engine skips any other class; the peer's avatar blow covers those).
-    if not playerId and attack.attacker and types.Player.objectIsInstance(attack.attacker) then
+    local okMe, byMe = pcall(function() return attack.attacker ~= nil and types.Player.objectIsInstance(attack.attacker) end)
+    byMe = okMe and byMe == true
+    if not playerId and byMe then
         pcall(mp.notePcHit, self.object, attack.ammo or (weapon and weapon.recordId) or nil, attack.successful == true)
     end
     core.sendGlobalEvent('mpCombatHit', {
@@ -465,6 +475,9 @@ local function onHitIntercept(attack)
         ammoId = attack.ammo,
         hitPos = attack.hitPos and { x = attack.hitPos.x, y = attack.hitPos.y, z = attack.hitPos.z } or nil,
         mpTest = attack.mpTest == true, -- Phase 4C: test-hook hits always ride the relay
+        -- OT3-1093: our own player's swing (or arrow) met this body here: combat.lua keeps it as
+        -- the contact the peer's verdict on that blow (SelfBlow) answers.
+        byMe = byMe or nil,
     })
     -- THE FEEL OF THE BLOW is NOT this roll's to give (backlog 310): the local swing and the
     -- avatar's on the peer are independent rolls, so a hit sound here was a coin flip against
@@ -472,11 +485,11 @@ local function onHitIntercept(attack)
     -- swing; the MP_Stats drop that follows plays the sound (and the blood, at this position).
     lastSwingAt = core.getRealTime()
     lastSwingPos = attack.hitPos
-    -- ...EXCEPT A PUNCH, WHICH THIS ENGINE HAS ALREADY VOICED. getHandToHandDamage (combat.cpp)
-    -- plays 'Hand To Hand Hit' before the hit reaches this handler, so the fatigue drop's punch
-    -- below played it a second time: every bare-handed blow sounded twice (prod 2026-10-23).
-    if not weapon and attack.successful and attack.damage and attack.damage.fatigue then lastPunchSoundAt = lastSwingAt end
-    predictHit(attack) -- OT3-289
+    -- A PUNCH IS NOT VOICED HERE EITHER (OT3-1093). getHandToHandDamage (combat.cpp) used to play
+    -- 'Hand To Hand Hit' from this engine's own roll before the hit reached this handler (and the
+    -- drop below skipped its copy, lastPunchSoundAt); it skips a puppet victim now, so the
+    -- fatigue drop the peer's landed punch causes is the one sound.
+    predictHit(attack) -- OT3-289 (off by default, OT3-1093)
     return false -- cancel local damage; the owner applies it
 end
 
@@ -976,6 +989,15 @@ return guard.script({
         end,
     },
     eventHandlers = {
+        -- OT3-1093: THE PEER ROLLED OUR BLOW ON THIS BODY AS A MISS (SelfBlow ok=false, routed here by
+        -- combat.lua to the body our swing met). Vanilla's miss cue, as omw/combat/local.lua plays it
+        -- on the victim of a player's failed attack -- the cue onHitIntercept cancelled with the
+        -- local chain. A landed blow needs nothing: its bar drop plays the hit (MP_Stats).
+        mpBlowMissed = function()
+            pcall(function() core.sound.playSound3d('miss', self) end)
+            blowMissedCount = blowMissedCount + 1
+            pcall(function() mp.set('blowMissed', tostring(blowMissedCount)) end)
+        end,
         -- OT3-103: an emote from the owner's chat line; playFresh over the idle, if the body
         -- has the group at all (pcall: an unknown group throws in the engine).
         MP_Emote = function(e)

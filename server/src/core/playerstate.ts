@@ -2309,6 +2309,33 @@ export function handleAvatarSkillUse(ctx: StateCtx, sender: Player, value: LValu
   p.peer.sendEvent('SelfSkillUse', { skill, useType });
 }
 
+// OT3-1093: THE PEER'S ROLL IS THE ONE THE OWNER SEES. Every player melee swing or arrow at a
+// peer-held actor used to be rolled twice: the owner's engine against its puppet (cosmetic, and
+// with hit prediction on it played a connect) and the avatar on the peer (the one that lands).
+// The peer now says how its roll went for each of an avatar's blows that met a body
+// (companion.lua -> global.lua AvatarBlow {id, ok}); the owner's client plays vanilla's miss cue
+// on a miss (SelfBlow {ok}). World peer only, the avatar's own owner only, bounded like the
+// skill uses: a blow a second or two is play, 10/s is the ceiling.
+const BLOW_WINDOW_MS = 1_000;
+const BLOWS_PER_WINDOW = 10;
+const blowWindow = new WeakMap<Player, { at: number; n: number }>();
+
+export function handleAvatarBlow(ctx: StateCtx, sender: Player, value: LValue | undefined): void {
+  if (sender.system !== true || !ctx.isPeer(sender)) return;
+  const e = tbl(value);
+  if (!e) return;
+  const id = finite(e.get('id'));
+  const ok = e.get('ok');
+  if (id === undefined || typeof ok !== 'boolean') return;
+  const p = ctx.roster.get(id);
+  if (!p || p.system === true || !p.inWorld || !avatarOwner(ctx, sender, p)) return;
+  const now = Date.now();
+  const w = blowWindow.get(p);
+  if (!w || now - w.at >= BLOW_WINDOW_MS) blowWindow.set(p, { at: now, n: 1 });
+  else if (++w.n > BLOWS_PER_WINDOW) return;
+  p.peer.sendEvent('SelfBlow', { ok });
+}
+
 // Phase 4D: the peer's avatar item-state reports (wear, enchantment charge, soul) -- the
 // peer swings the weapon (4C), so the peer is where wear happens. Same shape the doc keeps
 // (record id -> positional bucket), same one-writer gate as bars, same owner forward.

@@ -1992,6 +1992,10 @@ local eventHandlers = {
     MP_SelfSkillUse = function(data)
         toPlayer('MP_SelfSkillUse', data)
     end,
+    -- OT3-1093: how the peer's roll went for our own blow (combat.lua: a miss cue on the body we hit).
+    MP_SelfBlow = function(data)
+        combat.onSelfBlow(data)
+    end,
     -- OT3-322: a cure the server refused (no cause it saw): our sheet goes back to the record.
     MP_SelfAttrDamage = function(data)
         toPlayer('MP_SelfAttrDamage', data)
@@ -3939,6 +3943,18 @@ local eventHandlers = {
         for id, p in pairs(puppets) do
             if p.obj and p.obj:isValid() and p.obj.id == data.obj.id then
                 mp.sendEvent('AvatarSkillUse', { id = id, skill = data.skill, useType = data.useType or 0 })
+                return
+            end
+        end
+    end,
+    -- OT3-1093: an avatar's melee or ranged blow met a body here and was rolled (companion.lua's
+    -- hit handler on the victim): the owner hears how (AvatarBlow -> SelfBlow), so a miss has
+    -- vanilla's cue on their screen. Any other attacker is nobody's avatar: nothing goes out.
+    mpAvatarBlow = function(data)
+        if not (data and data.obj) then return end
+        for id, p in pairs(puppets) do
+            if p.obj and p.obj:isValid() and p.obj.id == data.obj.id then
+                mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true })
                 return
             end
         end

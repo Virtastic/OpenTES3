@@ -1266,7 +1266,8 @@ do
   -- HitOnMe <weapon>): the ammo first, else the weapon, as the engine's own onHit does.
   check('puppet.lua notes the player\'s blow for a client-class script (OT3-339)',
     pp:find("pcall(mp.notePcHit, self.object, attack.ammo or (weapon and weapon.recordId) or nil, attack.successful == true)", 1, true) ~= nil
-    and pp:find('if not playerId and attack.attacker and types.Player.objectIsInstance(attack.attacker) then', 1, true) ~= nil)
+    and pp:find('if not playerId and byMe then', 1, true) ~= nil
+    and pp:find('attack.attacker ~= nil and types.Player.objectIsInstance(attack.attacker)', 1, true) ~= nil)
   -- OT3-339: the player's harmful SPELL on such a puppet sets OnPCHitMe too, inside the puppet
   -- seam's once-per-effect branch (the seam returns before applyProtections' onHit), and only
   -- for the local player's cast on a client-class script.
@@ -3138,9 +3139,15 @@ do
   check('avatar.lua keeps useLatch armed while the body is knocked down or in hit recovery',
     av:find('if not (mp.isKnockedDown(self.object)) then useLatch = false end', 1, true) ~= nil
     and not av:find('\n            useLatch = false\n', 1, true))
-  -- #310: the feel comes from the bar drop, never from the local roll.
-  check('puppet.lua no longer plays the local roll (no miss sound at all)',
-    not pp:find("playSound3d('miss'", 1, true) and pp:find('lastSwingAt = core.getRealTime()', 1, true) ~= nil)
+  -- #310: the feel comes from the bar drop, never from the local roll. OT3-1093: a miss is the
+  -- peer's verdict (mpBlowMissed), never the local roll's.
+  local missAt = pp:find("playSound3d('miss'", 1, true)
+  local missHandler = pp:find('mpBlowMissed = function()', 1, true)
+  local intercept = pp:find('local function onHitIntercept(attack)', 1, true)
+  check('puppet.lua plays no local roll (the miss cue only on the peer\'s verdict)',
+    missAt ~= nil and missHandler ~= nil and missAt > missHandler and missAt - missHandler < 200
+    and select(2, pp:gsub("playSound3d%('miss'", '')) == 1 and intercept ~= nil
+    and pp:find('lastSwingAt = core.getRealTime()', 1, true) ~= nil)
   check('puppet.lua plays Health Damage on an hp drop and a hand-to-hand hit on a fatigue-only drop after a swing',
     pp:find("if hpDrop then", 1, true) ~= nil and pp:find("core.sound.playSound3d('Health Damage', self)", 1, true) ~= nil
     and pp:find("elseif ftDrop and recent then", 1, true) ~= nil
@@ -7065,8 +7072,10 @@ do
   check('the placed branch charges a jump the owner made',
     av:find('if jumpDue or jumpLatch then placedFatigue.jump(bit(ctl.flags, 1)) end', 1, true) ~= nil)
   local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
-  check('puppet.lua remembers a punch this engine already voiced',
-    pp:find('if not weapon and attack.successful and attack.damage and attack.damage.fatigue then lastPunchSoundAt = lastSwingAt end', 1, true) ~= nil)
+  -- OT3-1093: the engine no longer voices its own roll's punch on a puppet (combat.cpp), so the
+  -- drop's punch is the only one and nothing marks a local punch as voiced.
+  check('puppet.lua no longer counts a punch of its own roll as voiced (OT3-1093)',
+    pp:find('then lastPunchSoundAt = lastSwingAt end', 1, true) == nil)
   check('...and the fatigue drop does not voice it again',
     pp:find('if core.getRealTime() - lastPunchSoundAt > SWING_FEEL_WINDOW_S then', 1, true) ~= nil)
 end
@@ -12410,7 +12419,7 @@ do
   check('global.lua ticks combat.tickStoryFights', gl:find("tickStep('combat.tickStoryFights', function() combat.tickStoryFights(now) end)", 1, true) ~= nil)
 end
 
-print('OT3-289 the attacker\'s own landed hit on an NPC puppet plays its feel at swing time, once')
+print('OT3-289 the attacker\'s own landed hit on an NPC puppet plays its feel at swing time, once (when the server turns it on)')
 do
   local names = { 'openmw.core', 'openmw.self', 'openmw.types', 'openmw.interfaces', 'openmw.mp', 'openmw.animation',
     'openmw.storage', 'scripts.mp.interp' }
@@ -12418,15 +12427,17 @@ do
   for _, m in ipairs(names) do saved[m] = package.loaded[m] end
   local now = 100
   local sounds, bloods, flinches, mirrors = {}, {}, {}, {}
-  local flag = nil -- the server's hitPrediction as global.lua stored it (nil = never said)
+  local flag = true -- the server's hitPrediction as global.lua stored it (nil = never said; OT3-1093: off)
   local tags = {} -- object -> phase keys (mp.refPhases)
   local hp, ft = { current = 100, base = 100 }, { current = 100, base = 100 }
   local onHit
   local me = { controls = {}, position = { x = 0, y = 0, z = 0 }, object = { recordId = 'rat' }, enableAI = function() end }
   local player = { recordId = 'player', isPlayer = true }
   local npc = { recordId = 'guard' }
+  local gevents = {} -- OT3-1093: what the puppet tells the global script (mpCombatHit)
   package.loaded['openmw.core'] = { getRealTime = function() return now end,
-    sound = { playSound3d = function(s) sounds[#sounds + 1] = s end }, sendGlobalEvent = function() end }
+    sound = { playSound3d = function(s) sounds[#sounds + 1] = s end },
+    sendGlobalEvent = function(n, d) gevents[#gevents + 1] = { name = n, body = d } end }
   package.loaded['openmw.self'] = me
   package.loaded['openmw.types'] = { Actor = { stats = { dynamic = {
       health = function() return hp end, fatigue = function() return ft end, magicka = function() return nil end },
@@ -12507,7 +12518,35 @@ do
   now = now + 0.25
   pup.eventHandlers.MP_Stats({ hp = { c = 90, b = 100 }, ft = { c = 100, b = 100 } })
   check('...and the bar drop plays the feel as before', count(sounds, 'Health Damage') == 1 and #flinches == 1 and #bloods == 1)
-  flag = nil
+  -- OT3-1093: never said = off (the local roll is not the one that lands).
+  reset(); now = now + 5; flag = nil
+  swing(player)
+  check('OT3-1093: hitPrediction never said predicts nothing at swing time', #sounds == 0 and #flinches == 0 and #bloods == 0)
+  flag = true
+  -- OT3-1093: the contact our own swing made is marked for combat.lua; an NPC's blow is not ours.
+  gevents = {}; reset(); now = now + 5; flag = nil
+  swing(player)
+  local last = gevents[#gevents]
+  check('OT3-1093: our own swing\'s mpCombatHit says byMe (the contact the peer\'s verdict answers)',
+    last and last.name == 'mpCombatHit' and last.body.byMe == true and last.body.victim == me.object)
+  swing(npc)
+  last = gevents[#gevents]
+  check('OT3-1093: another actor\'s blow on the puppet is not our contact', last and last.body.byMe == nil)
+  -- A local punch's success shows nothing: the engine no longer voices it either (combat.cpp).
+  reset()
+  onHit({ attacker = player, successful = true, damage = { fatigue = 5 }, sourceType = 'melee' })
+  check('OT3-1093: a punch the local roll landed plays nothing at swing time', #sounds == 0 and #flinches == 0)
+  now = now + 0.25
+  pup.eventHandlers.MP_Stats({ hp = { c = hp.current, b = 100 }, ft = { c = 90, b = 100 } })
+  check('OT3-1093: ...and the peer\'s landed punch (the fatigue drop) plays the punch sound once',
+    count(sounds, 'Hand To Hand Hit') + count(sounds, 'Hand To Hand Hit 2') == 1 and #flinches == 1,
+    table.concat(sounds, ','))
+  -- The peer's miss, routed here by combat.lua: vanilla's miss cue on this body.
+  reset()
+  pup.eventHandlers.mpBlowMissed({})
+  check('OT3-1093: the peer\'s miss plays vanilla\'s miss cue on the body we struck', count(sounds, 'miss') == 1 and #flinches == 0
+    and mirrors.blowMissed == '1')
+  flag = true
   -- A remote PLAYER's puppet (PvP) is out of scope: untouched.
   local fr = load({ playerId = 7 })
   reset(); now = now + 5
@@ -12515,8 +12554,62 @@ do
   check('nothing is predicted on another player\'s puppet', #sounds == 0 and #flinches == 0)
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
   local nl = io.open('./openmw/files/data/scripts/mp/net.lua'):read('*a')
-  check('net.lua stores the server\'s hitPrediction flag for puppet.lua (absent = on)',
-    nl:find("globalSection('mpCombat'):set('hitPrediction', net.flags.hitPrediction ~= false)", 1, true) ~= nil)
+  check('net.lua stores the server\'s hitPrediction flag for puppet.lua (OT3-1093: absent = off)',
+    nl:find("globalSection('mpCombat'):set('hitPrediction', net.flags.hitPrediction == true)", 1, true) ~= nil)
+end
+
+-- OT3-1093: a player's blow at a peer-held actor is rolled by the peer's avatar, and only that roll
+-- lands. The peer says how it went (companion.lua -> global.lua AvatarBlow), the server forwards it
+-- to the owner (SelfBlow), and combat.lua sends a miss to the body the owner's swing met.
+print('OT3-1093 the peer\'s roll on our blow is the one we see: a miss plays the miss cue on the body we struck')
+do
+  local env = stubs.install({})
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  combat.init({ playerFn = function() return { id = 'me' } end, ownIdFn = function() return 1 end,
+    puppetObjOf = function() return nil end, epochOf = function() return nil end,
+    isHolderOf = function() return false end, cellKeyOfObj = function() return '0,0' end,
+    isPvpEnabled = function() return false end })
+  local sent = {}
+  local function body(name)
+    return { name = name, isValid = function() return true end,
+      sendEvent = function(_, ev, d) sent[#sent + 1] = name .. ':' .. ev end }
+  end
+  local guard, rat = body('guard'), body('rat')
+  -- A miss within the window of our swing at the guard: the guard plays it, once.
+  combat.onPuppetHit({ victim = guard, byMe = true, successful = true }) -- (a real swing: cancel-only)
+  combat.noteContact({ victim = guard, byMe = true }, 10)
+  combat.onSelfBlow({ ok = false }, 10.3)
+  check('a miss the peer rolled for our swing reaches the body we struck', #sent == 1 and sent[1] == 'guard:mpBlowMissed',
+    table.concat(sent, ','))
+  combat.onSelfBlow({ ok = false }, 10.4)
+  check('...once: a second verdict has no contact left to answer', #sent == 1)
+  -- A hit: nothing (the bar drop plays it), and it uses up the contact.
+  combat.noteContact({ victim = rat, byMe = true }, 20)
+  combat.onSelfBlow({ ok = true }, 20.2)
+  combat.onSelfBlow({ ok = false }, 20.3)
+  check('a landed blow plays nothing here and answers its contact', #sent == 1)
+  -- Too late, or a swing that met nothing on our screen, or someone else's blow: nothing.
+  combat.noteContact({ victim = rat, byMe = true }, 30)
+  combat.onSelfBlow({ ok = false }, 30 + combat.CONTACT_S + 0.1)
+  combat.noteContact({ victim = rat }, 40) -- not ours
+  combat.onSelfBlow({ ok = false }, 40.1)
+  combat.noteContact({ victim = rat, byMe = true, mpTest = true }, 50) -- a test hook, not a swing
+  combat.onSelfBlow({ ok = false }, 50.1)
+  check('a stale contact, an NPC\'s blow or a test hook gets no miss cue', #sent == 1, table.concat(sent, ','))
+  -- The wiring: the server's SelfBlow lands in global.lua, the peer's blow goes out as AvatarBlow.
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua hands SelfBlow to combat.lua', gl:find('MP_SelfBlow = function(data)\n        combat.onSelfBlow(data)', 1, true) ~= nil)
+  check('global.lua sends an avatar\'s rolled blow to its owner as AvatarBlow',
+    gl:find("mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true })", 1, true) ~= nil)
+  local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  local at = cp:find("core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true })", 1, true)
+  local veto = cp:find("local verdict = fr.decide(info)", 1, true)
+  check('companion.lua says every avatar blow it is hit by, before any story or fork veto', at ~= nil and veto ~= nil and at < veto)
+  local cc = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
+  local h2h = cc:find('void getHandToHandDamage', 1, true)
+  local skip = cc:find('if (attacker == getPlayer() && MWMP::isPuppet(victim.getCellRef().getRefNum()))\n            return;', h2h, true)
+  local snd = cc:find('Hand To Hand Hit', h2h, true)
+  check('combat.cpp voices no punch of the player\'s own roll on a puppet', skip ~= nil and snd ~= nil and skip < snd)
 end
 
 -- OT3-286: every quest-script effect on a ref is noted at its opcode, client and peer alike, and

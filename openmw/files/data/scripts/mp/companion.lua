@@ -345,6 +345,17 @@ return guard.script({
                     print(string.format('[mp] hit on peer: %s by %s ok=%s health=%s fatigue=%s type=%s',
                         tostring(self.object.recordId), okn and tostring(who) or '?', tostring(attack.successful),
                         tostring(d.health), tostring(d.fatigue), tostring(attack.sourceType)))
+                    -- OT3-1093: THE ROLL IS SAID TO WHOEVER SWUNG. A player's blow is rolled here,
+                    -- by their avatar, and only here; their own engine's roll on its puppet of us
+                    -- shows nothing. global.lua sends it to the owner when the attacker is an
+                    -- avatar (a miss plays vanilla's miss cue on their screen). Before any veto
+                    -- below: a withheld or spared blow was still rolled.
+                    -- (An avatar's body is a record this engine minted, 'Generated:...': the
+                    -- filter keeps every NPC-on-NPC blow from costing a global event.)
+                    if attack.attacker and okn and tostring(who):lower():sub(1, 10) == 'generated:'
+                        and (attack.sourceType == 'melee' or attack.sourceType == 'ranged') then
+                        core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true })
+                    end
                     -- OT3-164: a story actor takes no damage from a player's avatar without a
                     -- licence for it (the server's StoryLicense, mapped by combat.lua). Returning
                     -- false stops the remaining handlers, the engine's damage among them.

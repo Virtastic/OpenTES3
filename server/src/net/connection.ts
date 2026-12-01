@@ -160,7 +160,7 @@ export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: n
   if (edges) for (const [at, carry] of edges) out[at + MOVE_FLAGS_AT] = out[at + MOVE_FLAGS_AT]! | carry;
   return out;
 }
-import { handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation } from '../core/playerstate';
+import { handleAvatarBlow, handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation } from '../core/playerstate';
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
@@ -1368,6 +1368,12 @@ export class Connection implements Peer {
       // Backlog 307: an armour/block skill use on the avatar, for the owner's progression.
       // System-only and rate-limited inside.
       handleAvatarSkillUse(this.ctx.stateCtx, this.player, value);
+      return;
+    }
+    if (name === 'AvatarBlow') {
+      // OT3-1093: how the peer's roll went for an avatar's blow; the owner plays the miss cue.
+      // System-only and rate-limited inside.
+      handleAvatarBlow(this.ctx.stateCtx, this.player, value);
       return;
     }
     if (name === 'PlayerCrime') {
@@ -3047,7 +3053,7 @@ export class Connection implements Peer {
         lodMidRadius: this.ctx.config.limits.lodMidRadius,
         lodNearMaxAvatars: this.ctx.config.limits.lodNearMaxAvatars,
         clientAuthority: this.ctx.config.limits.clientAuthority,
-        hitPrediction: this.ctx.config.rules.hitPrediction !== false,
+        hitPrediction: this.ctx.config.rules.hitPrediction === true, // OT3-1093: off unless set
         playerCollision: this.ctx.config.rules.playerCollision === 'on', // OT3-278
         // OT3-450: which social buttons the page offers (the server decides each use anyway).
         inspect: this.ctx.config.social?.inspect ?? 'party',

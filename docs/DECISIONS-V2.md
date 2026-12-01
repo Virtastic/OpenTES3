@@ -1260,3 +1260,20 @@ same night each wait for it.
 A waits 13 h to 22:00 and Dralas Gilu's sleeper greeting writes A's A1_SleepersAwake 1 while B,
 beside her at the world's 09:00, is not greeted; both skies read 09:00; A's relog keeps 22:00.
 Needs an engine bake (C++ and client Lua) and a peer build (server TS).
+## OT3-1093 The player sees the peer's hit roll, not its own (2026-12-01, delegated)
+
+**Evidence.** Live 2026-12-01: 125 of 127 connecting avatar blows missed, and players reported "my
+hits do nothing". s1313 (OT3-1085) proved the peer rolls at the character's own numbers by
+vanilla's formula (21-35% for a fresh acrobat against Seyda Neen's marks; about 2% for Hand-to-hand
+5 against a guard), so the misses are Morrowind's dice. Every swing was rolled twice, though: by the
+owner's engine against its puppet (hit prediction, OT3-289, on by default, played a connect from
+that roll) and by the avatar on the peer, whose roll is the only one that lands. A miss had no cue
+at all, because the puppet intercept cancelled vanilla's `miss` sound with the local chain.
+
+**Decision.** The ticket's options 2 and 3 together. Hit prediction is off by default
+(`[rules] hitPrediction`, which can still be turned on). The peer reports every avatar blow it
+rolls (`AvatarBlow` -> `SelfBlow {ok}`, owner only). A miss plays vanilla's `miss` cue on the body
+the player's own swing met. A hit keeps its feel from the bar drop, about one round trip later. The
+engine no longer voices a punch from its own roll on a puppet. Option 1, one shared roll per swing
+through a seed, would be instant, but it needs a swing index on PlayerInput, whose 12 bytes are all
+in use. It stays a follow-up if one round trip proves too slow in play.

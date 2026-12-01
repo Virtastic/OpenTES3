@@ -282,7 +282,8 @@ interface SessionFlags {
   // Known at join, before the first cell's authority info -- which is after the first
   // cell's lists have already rolled.
   simulated?: boolean;
-  // OT3-289: cosmetic hit feel at swing time on NPC puppets ([rules] hitPrediction); absent = on.
+  // OT3-289: cosmetic hit feel at swing time on NPC puppets ([rules] hitPrediction); absent = off
+  // (OT3-1093: the local roll is not the one that lands).
   hitPrediction?: boolean;
   // OT3-278: [rules] playerCollision; false = other players' bodies do not block (absent = solid, as before).
   playerCollision?: boolean;
