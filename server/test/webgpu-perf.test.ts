@@ -838,7 +838,7 @@ test('OT3-1025: the bridge answers a batch with value tokens, holds each token\'
   assert.match(ids, /if \(keepable && memo\.owner == program\.pcp && memo\.applies == applies && memo\.epoch == epoch/);
   assert.match(ids, /keep = keep && !fromLeaf;/);
   assert.match(ids, /const bool isVolatile = !found\[i\] \|\| out\[i\]\.token == 0 \|\| askedEveryDraw\(asks\[i\]\);/);
-  assert.match(body(bridge, 'static bool askedEveryDraw(const UniformAsk& a)'), /return n\.builtin != BuiltinUniform::None \|\| n\.projectionUniform;/);
+  assert.match(body(bridge, 'static bool askedEveryDraw(const UniformAsk& a)'), /return (?:n|nameOf\(a\))\.builtin != BuiltinUniform::None(?: \|\| n\.projectionUniform)?;/);
   // A double uniform's converted values: one buffer per ask of a batch (answered before any is read).
   assert.match(bridge, /mutable std::list<std::vector<float>> mScratch;/);
   // The quiet stubs count every glUniform* but the State's builtin matrices'; quiet on and off move it.
@@ -1035,7 +1035,7 @@ test('OT3-1029 (round 8): a kept batch answers the locations the leaf applied fr
   assert.match(fast, /gens\.issued\(location, &u, omw::wg::perf::newValueToken\(\)\);/);
   // A refresh reads the record (no name, slot or list search), the uniform's values as lookup() gives them.
   const ids = body(bridge, 'void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,');
-  assert.match(ids, /const omw::wg::leaf::LocationGenerations::Applied rec = gens->appliedAt\(memo\.location\[i\]\);\s*if \(rec\.value && valuesOf\(\*static_cast<const osg::Uniform\*>\(rec\.value\), out\[i\]\)\)\s*\{\s*out\[i\]\.token = rec\.token;(?:\s*\/\/[^\n]*\n\s*out\[i\]\.source = rec\.value;\s*out\[i\]\.version = [^\n]*)?\s*found\[i\] = true;\s*location = memo\.location\[i\];/);
+  assert.match(ids, /const omw::wg::leaf::LocationGenerations::Applied rec = gens->appliedAt\(memo\.location\[i\]\);\s*(?:\/\/[^\n]*\n\s*)?if \(rec\.value(?: && !nameOf\(asks\[i\]\)\.projectionUniform)?\s*&& valuesOf\(\*static_cast<const osg::Uniform\*>\(rec\.value\), out\[i\]\)\)\s*\{\s*out\[i\]\.token = rec\.token;(?:\s*\/\/[^\n]*\n\s*out\[i\]\.source = rec\.value;\s*out\[i\]\.version = [^\n]*)?\s*found\[i\] = true;\s*location = memo\.location\[i\];/);
   assert.match(body(bridge, 'static bool valuesOf(const osg::Uniform& u, UniformValue& out)'), /getFloatArray\(\)[\s\S]*getIntArray\(\)[\s\S]*getUIntArray\(\)[\s\S]*return false;/);
   // The per-draw matrices' block straight from the state; a subclass with values of its own asks.
   const hpp = read('wgpu_scene.hpp');
@@ -1153,4 +1153,17 @@ test('OT3-1029 (round 9): a kept texture group\'s notes are replayed once per ru
   assert.match(flush, /stats\.missingTextures[\s\S]*stats\.glDefaultTextures[\s\S]*stats\.unusedTextures\)\s*\+= n;/);
   assert.match(body(scene, 'void flushAllUnused()'), /flushTextureNotes\(tp\);\s*tp\.queued = false;/);
   assert.match(scene, /tp\.pendingDraws = 0;\s*tp\.queued = false;\s*\}\s*I\.notedGroups\.clear\(\);/);
+});
+
+test('OT3-1029 (round 9): OpenMW\'s projectionMatrix is kept in a batch answered in the same clip convention, and refreshed remapped', opts, () => {
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const every = body(bridge, 'static bool askedEveryDraw(const UniformAsk& a)');
+  assert.match(every, /return nameOf\(a\)\.builtin != BuiltinUniform::None;/);
+  assert.ok(!every.includes('projectionUniform'), 'the projection uniform is no longer volatile');
+  const ids = body(bridge, 'void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,');
+  assert.match(ids, /const std::uint8_t convention = static_cast<std::uint8_t>\(conventionKey\(\)\);/);
+  assert.match(ids, /memo\.epoch == epoch\s*&& memo\.convention == convention/);
+  assert.match(ids, /if \(rec\.value && !nameOf\(asks\[i\]\)\.projectionUniform\s*&& valuesOf\(/);
+  assert.match(ids, /memo\.located = locate;\s*memo\.convention = convention;/);
+  assert.match(read('wgpu_scene.hpp'), /std::uint8_t convention = 0;/);
 });

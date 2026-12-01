@@ -1041,7 +1041,11 @@ namespace
             const std::uint64_t epoch = gLinkCounter.links();
             const omw::wg::leaf::LocationGenerations* gens = keepable ? &gLocationGens.of(program.pcp) : nullptr;
             const std::uint64_t leafApplies = gens ? gens->counter() : 0;
+            // OT3-1029 (round 9): OpenMW's projectionMatrix is answered remapped to this pass's clip space,
+            // so a batch is kept only for the convention it was answered in.
+            const std::uint8_t convention = static_cast<std::uint8_t>(conventionKey());
             if (keepable && memo.owner == program.pcp && memo.applies == applies && memo.epoch == epoch
+                && memo.convention == convention
                 && memo.volatileCount <= UniformBatchMemo::kVolatile
                 && (memo.leafApplies == leafApplies || memo.located))
             {
@@ -1066,7 +1070,9 @@ namespace
                             // it (any other apply keeps nothing): what it applied there last is the
                             // program's value, with the token taken then. No name, slot or list search.
                             const omw::wg::leaf::LocationGenerations::Applied rec = gens->appliedAt(memo.location[i]);
-                            if (rec.value && valuesOf(*static_cast<const osg::Uniform*>(rec.value), out[i]))
+                            // (OT3-1029 round 9: a projectionMatrix is remapped: answered as lookup() does)
+                            if (rec.value && !nameOf(asks[i]).projectionUniform
+                                && valuesOf(*static_cast<const osg::Uniform*>(rec.value), out[i]))
                             {
                                 out[i].token = rec.token;
                                 // OT3-1029 (round 9): the values' source, as lookup() names it
@@ -1123,6 +1129,7 @@ namespace
             memo.volatileCount = static_cast<std::uint8_t>(keep ? volatiles : 0);
             memo.leafApplies = leafApplies;
             memo.located = locate;
+            memo.convention = convention;
         }
 
     private:
@@ -1147,14 +1154,16 @@ namespace
                 return nm;
             });
         }
-        // Asked again even when nothing was applied: computed per draw from the State's matrices and
-        // this pass's clip convention (the builtins, OpenMW's remapped projectionMatrix).
+        // Asked again even when nothing was applied: computed per draw from the State's matrices (the
+        // builtins). OT3-1029 (round 9): OpenMW's remapped projectionMatrix no longer: its value is the
+        // program's (applied at its location, refreshed when applied again) remapped by this pass's
+        // convention, which a kept batch must have been answered in (UniformBatchMemo::convention), and
+        // its remap's token comes from a memo keyed by both (the same values, the same token).
         static bool askedEveryDraw(const UniformAsk& a)
         {
             if (a.id == omw::wg::perf::NameTable::kNone)
                 return true;
-            const UniformName& n = nameOf(a);
-            return n.builtin != BuiltinUniform::None || n.projectionUniform;
+            return nameOf(a).builtin != BuiltinUniform::None;
         }
 
     public:

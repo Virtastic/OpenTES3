@@ -158,6 +158,9 @@ namespace OmwWgpu
         static constexpr std::size_t kAsks = 64;
         std::uint64_t leafApplies = 0;
         bool located = false; // `location` holds this batch's
+        // OT3-1029 (round 9): the clip convention the batch was answered in (the bridge: a remapped
+        // projectionMatrix is kept only in the same one).
+        std::uint8_t convention = 0;
         std::int16_t location[kAsks] = {};
         // OT3-1029 (round 7): `location` by location (wg_leaf.hpp LocationIndex; `indexed`: it holds),
         // so a refresh visits only the locations applied since, not every ask.
