@@ -564,7 +564,7 @@ placement readers) are in the scratchpad's `gfxj/`; nothing in the repo.
   glass-metal note's class table, which marked Dwemer "painted").
 - **Windows W4** (item 3): `windows-daylight-night-glow.md` now lists all 319 exterior placements by texture and adds
   `tx_win_weather00` (forts, 89) and `tx_shack_screen` (the shacks, 64) to W4's texture list, with a dimmer, sparser
-  glow for slatted shack screens and fort windows. **Its 📎 comment (77c8cc6a) was not updated in this pass.**
+  glow for slatted shack screens and fort windows.
 - **Night haze** (`fog-night-moonlit-haze-mournhold.md`, new; item 4): s992's 23:00 Clear frame gives land about 2x
   the sky; under N1 the moonlit land is 2.5x the black horizon, where in life a full-moon horizon is about as bright as
   the ground. NH1: the night horizon and E3's haze colour take `moonIndex * 0.12 * sunNightColour` (full Masser
@@ -588,10 +588,10 @@ placement readers) are in the scratchpad's `gfxj/`; nothing in the repo.
 
 Queue for the next agent:
 
-0. **Three 📎 comments are stale; update them in place from the files first:** INDEX.md (f8857464; lacks this pass's
-   three rows), SESSION-LOG.md (ef206483; lacks pass 13), windows-daylight-night-glow.md (77c8cc6a; lacks the W4
-   addendum). The three new notes' comments are current (posted 07:17-07:19 UTC). The Plane echo of a full file costs
-   about 3x its size in context: budget for it.
+0. **This log's 📎 comment (ef206483) is stale (it lacks pass 13): update it in place from the file first.** INDEX.md's
+   (f8857464, updated 07:21 UTC, checked identical to the file), the windows note's (77c8cc6a) and the three new
+   notes' comments are current. A large echo is saved to a tool-results file rather than shown, but the full file
+   still has to be sent once: budget about 12k tokens for this log.
 1. Fold in release 2c's graphics run (`~/opentes3-work/logs/gfx-d302fd67.out`, the lane logs, and
    `wasm-build/harness-out/{drawup,edge-aa,lampwalk}` in `.claude/worktrees/sweep-d302fd67`): s1068 AA (the edgeaa
    load failure), s1284's lamp walk (the light cut), s1283, and s1280's stills at dusk and 23:00 against the notes
