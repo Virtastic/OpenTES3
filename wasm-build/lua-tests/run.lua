@@ -20337,13 +20337,13 @@ do
     and ns.view({ state = 'Offline' }, nil) == nil and ns.view({ state = 'Connecting', everJoined = false }, nil) == nil)
   check('a failed session: nothing (the page owns that screen)', ns.view({ state = 'Failed', everJoined = true }, 50) == nil)
   local v = ns.view({ state = 'Reconnecting', everJoined = true }, 50)
-  check('a resume in progress says Reconnecting', v and v.mode == 'reconnecting' and v.text:find('Reconnecting', 1, true) == 1)
+  check('a resume in progress: the corner says offline (OT3-1034: no centred notice)', v and v.mode == 'reconnecting' and v.text == 'offline' and v.sub == nil)
   for _, st in ipairs({ 'Connecting', 'HelloSent', 'Authing' }) do
     local w = ns.view({ state = st, everJoined = true }, nil)
     check('...through ' .. st .. ' too', w and w.mode == 'reconnecting')
   end
   v = ns.view({ state = 'Joined', everJoined = true, silence = 2.6 }, 60)
-  check('Joined with 2.6 s of silence: Connection stalled', v and v.mode == 'stall' and v.text == 'Connection stalled')
+  check('Joined with 2.6 s of silence: the corner says stalled', v and v.mode == 'stall' and v.text == 'stalled')
   v = ns.view({ state = 'Joined', everJoined = true, silence = 1.2 }, 212.4)
   check('Joined and answering: the band and the number', v and v.mode == 'ok' and v.band == 'fair' and v.text == '212 ms' and v.lit == 2)
   local lay = ns.layout(v)
@@ -20352,13 +20352,11 @@ do
   check('layout: three bars, two lit in the band colour, the number beside them, no notice',
     table.concat(bars, ',') == 'fair,fair,off' and texts[1] == '212 ms' and lay.notice == nil, table.concat(bars, ','))
   lay = ns.layout(ns.view({ state = 'Joined', everJoined = true, silence = 5 }, 60))
-  check('layout: a stall dims the bars, says so in the corner and adds the centred notice',
-    lay.notice ~= nil and lay.notice.prims[1].text == 'Connection stalled' and lay.corner.prims[4].text == 'stalled'
-      and lay.corner.prims[1].style == 'off')
-  check('the corner hidden by the player: nothing while healthy, the notice alone in a stall',
+  check('layout: a stall dims the bars and says so in the corner, and OT3-1034: adds no centred notice',
+    lay.notice == nil and lay.corner.prims[4].text == 'stalled' and lay.corner.prims[1].style == 'off')
+  check('the corner hidden by the player: nothing, healthy or stalled (OT3-1034)',
     ns.layout(ns.view({ state = 'Joined', everJoined = true, silence = 0 }, 60), false) == nil
-      and (function() local l = ns.layout(ns.view({ state = 'Joined', everJoined = true, silence = 5 }, 60), false)
-        return l and l.corner == nil and l.notice ~= nil end)())
+      and ns.layout(ns.view({ state = 'Joined', everJoined = true, silence = 5 }, 60), false) == nil)
 
   -- The live object: samples by pong count, redraw only on change, the switch.
   local renders, hides, last = 0, 0, nil
@@ -20380,16 +20378,16 @@ do
   q(510); q(505); hud.update(1)
   check('two samples at 500 ms: red within two pongs', last.corner.prims[1].style == 'poor' and last.corner.prims[2].style == 'off')
   q(nil, 3); hud.update(1)
-  check('a 3 s stall shows the notice', last.notice ~= nil and last.notice.prims[1].text == 'Connection stalled')
+  check('a 3 s stall says so in the corner, with no centred notice', last.notice == nil and last.corner.prims[4].text == 'stalled')
   q(505, 0); hud.update(1)
-  check('...and recovery clears it', last.notice == nil)
+  check('...and recovery shows the number again', last.notice == nil and last.corner.prims[4].text == '505 ms')
   local before = renders
   hud.setEnabled(false); hud.update(1)
   check('hud:net:off hides the corner', hides == 1 and renders == before)
   q(nil, 4); hud.update(1)
-  check('...but a stall is still announced', renders == before + 1 and last.corner == nil and last.notice ~= nil)
+  check('...and OT3-1034: a stall is not announced either', renders == before)
   q(nil, 0, 'Reconnecting'); hud.update(1)
-  check('a reconnect forgets the old link\'s samples and says Reconnecting', #hud.samples == 0 and last.notice.prims[1].text == 'Reconnecting...')
+  check('a reconnect forgets the old link\'s samples, and draws nothing while hidden', #hud.samples == 0 and renders == before)
   package.loaded['scripts.mp.netstatus'] = nil
 
   -- net.lua: the feed (only after a join), the round-trip counter, the 1 s stall probe.
@@ -20511,6 +20509,63 @@ do
   check('the page sends the saved choice (on by default) and has a Settings row',
     html:find("applyHud('net', true)", 1, true) ~= nil and html:find("var HUD_DEFAULT_ON = { net: true };", 1, true) ~= nil
       and html:find("'hud-net-toggle'", 1, true) ~= nil)
+end
+
+-- ============================== OT3-1034: connection state never goes to chat
+-- The maintainer (2026-12-01): "chat is getting spammed with reconnects or it says it each time,
+-- don't do that, remove that". A drop said "Connection lost -- reconnecting" in chat, the rejoin
+-- "Reconnected.", and every boot "Connected to <server> as <name>". None of it may come back.
+print('OT3-1034 net.lua / global.lua -- a drop, its redials and the rejoin put nothing in chat')
+do
+  fresh()
+  local env = stubs.install({ resumeToken = 'tok0' })
+  local net = require('scripts.mp.net')
+  local json = require('scripts.mp.json')
+  local said = {}
+  net.noticeFn = function(t) said[#said + 1] = t end
+  local function join(tok)
+    net.onOpen()
+    net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+    net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = tok, motd = '', characters = {} }))
+  end
+  net.start()
+  join('tok1')
+  local joined1 = net.state
+  -- Three drops, the third with two refused redials before it gets back in.
+  for i = 1, 3 do
+    net.onClose()
+    if i == 3 then
+      for _ = 1, 2 do env.advance(120); net.tick(); net.onClose() end
+    end
+    env.advance(120); net.tick()
+    join('tok' .. (i + 1))
+  end
+  local function codes()
+    local out = {}
+    for _, m in ipairs(said) do out[#out + 1] = type(m) == 'table' and tostring(m.code) or tostring(m) end
+    return table.concat(out, ', ')
+  end
+  check('three drops (one with refused redials) and three rejoins: nothing said', joined1 == 'Joined'
+    and net.state == 'Joined' and #said == 0, codes())
+  package.loaded['scripts.mp.net'] = nil
+  -- No client script names a connection-state chat line, and the string table no longer has them.
+  local strings = require('scripts.mp.strings')
+  local found = {}
+  for _, f in ipairs({ 'global.lua', 'net.lua', 'player.lua', 'netstatus.lua', 'outbox.lua' }) do
+    local fh = io.open('./openmw/files/data/scripts/mp/' .. f)
+    local src = fh and fh:read('*a') or ''
+    if fh then fh:close() end
+    for _, c in ipairs({ 'cl.net.lost', 'cl.net.reconnected', 'cl.net.connected', 'cl.netstatus.reconnecting', 'cl.netstatus.stalled' }) do
+      if src:find("'" .. c, 1, true) then found[#found + 1] = f .. ': ' .. c end
+    end
+  end
+  for _, c in ipairs({ 'cl.net.lost', 'cl.net.reconnected', 'cl.net.connected', 'cl.net.connected_server' }) do
+    if strings.en[c] ~= nil then found[#found + 1] = 'strings.lua: ' .. c end
+  end
+  check('no connection-state chat line in the client scripts or the string table', #found == 0, table.concat(found, '; '))
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local sc = gl:match("net%.onStateChanged = function%(state%).-\n    end\n") or ''
+  check('global.lua: the session state change calls no notice()', sc ~= '' and sc:find('notice(', 1, true) == nil, #sc)
 end
 
 -- ====================================== OT3-469: the quickkey: / mapnote: / uiprobe hooks (s780)

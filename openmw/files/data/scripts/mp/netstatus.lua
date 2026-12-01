@@ -4,12 +4,14 @@
 -- (KNOWN-LIMITS OT3-402), so a player whose swings miss or whose world froze must be able to see
 -- why. Three things, from what net.lua already measures (global.lua relays it as MP_NetQuality):
 --   * the round trip as signal bars (green / amber / red) and the number beside them;
---   * "Connection stalled" when no session frame has come back for STALL_S of play (net.lua's
+--   * "stalled" in the corner when no session frame has come back for STALL_S of play (net.lua's
 --     `silence`, which a 1 s probe ping keeps short on a healthy link);
---   * "Reconnecting" while a dropped session dials back in (the resume ladder).
+--   * "offline" in the corner while a dropped session dials back in (the resume ladder).
+-- OT3-1034: no centred "Reconnecting" / "Connection stalled" notice any more: connection state is
+-- not narrated on screen (the page alone puts one screen up, after a redial has taken > 5 s).
 -- Nothing is drawn before the first join, so single player (no session) never shows it, and
 -- nothing on the sim peer. The corner indicator is on by default and the page's Social > Settings
--- hides it ('hud:net:off'); the stall / reconnecting notice shows either way.
+-- hides it ('hud:net:off').
 --
 -- Like partyui.lua: the bands, the text and the layout (a flat list of positioned primitives)
 -- are plain Lua, executed by wasm-build/lua-tests/run.lua; engineEnv only turns primitives into
@@ -21,7 +23,7 @@ local M = {}
 M.RATE = 0.25 -- redraw check; a redraw happens only when the signature changed
 M.GOOD_MS = 150 -- below: green (a LAN, or a nearby server)
 M.POOR_MS = 400 -- at or above: red (melee feels it: a swing lands a beat late)
-M.STALL_S = 2.5 -- of silence (play time) before the stall notice
+M.STALL_S = 2.5 -- of silence (play time) before the corner says "stalled"
 M.SAMPLES = 3 -- the band follows the median of the last few round trips, not one spike
 -- Where the indicator sits: the top-right corner, under the page's corner buttons.
 M.X, M.Y = 10, 48 -- from the right edge / the top (UI units)
@@ -29,9 +31,6 @@ M.W, M.H = 78, 20
 M.PAD = 4
 M.BAR_W, M.BAR_GAP = 3, 2
 M.BAR_HS = { 4, 8, 12 }
--- The stall / reconnecting notice: centred, under the compass strip.
-M.N_Y, M.N_W, M.N_H = 40, 300, 44
-
 -- A round trip (ms) -> 'good' | 'fair' | 'poor', or nil when unknown.
 function M.band(ms)
     ms = tonumber(ms)
@@ -59,11 +58,11 @@ function M.view(q, ms)
     if type(q) ~= 'table' or q.everJoined ~= true then return nil end -- single player, first boot
     local st = q.state
     if RECONNECTING[st] then
-        return { mode = 'reconnecting', lit = 0, text = l10n.text('cl.netstatus.reconnecting'), sub = l10n.text('cl.netstatus.reconnecting_sub') }
+        return { mode = 'reconnecting', lit = 0, text = l10n.text('cl.netstatus.corner_offline') }
     end
     if st ~= 'Joined' then return nil end -- Failed / Offline: the page's own screen says why
     if (tonumber(q.silence) or 0) >= M.STALL_S then
-        return { mode = 'stall', lit = 0, text = l10n.text('cl.netstatus.stalled'), sub = l10n.text('cl.netstatus.stalled_sub') }
+        return { mode = 'stall', lit = 0, text = l10n.text('cl.netstatus.corner_stalled') }
     end
     local band = M.band(ms)
     return { mode = 'ok', band = band, ms = ms, lit = band and LIT[band] or 0,
@@ -71,13 +70,11 @@ function M.view(q, ms)
 end
 
 -- View -> primitives. The corner indicator (bars + text) unless the player hid it (corner =
--- false); a stall or a reconnect adds the centred notice. Nothing to draw -> nil.
+-- false). Nothing to draw -> nil. OT3-1034: never a centred notice (no `notice` part).
 --   corner: { w, h, prims = { {kind='bar', x, y, w, h, style='good'|'fair'|'poor'|'off'},
 --                             {kind='text', x, y, text, style='normal'|'bad'} } }
---   notice: { w, h, prims = { {kind='text', x, y, text, style='head'|'normal'} } } | nil
 function M.layout(v, corner)
-    if not v then return nil end
-    if corner == false and v.mode == 'ok' then return nil end
+    if not v or corner == false then return nil end
     local prims = {}
     local x, base = M.PAD, M.H - M.PAD
     for i, h in ipairs(M.BAR_HS) do
@@ -85,34 +82,21 @@ function M.layout(v, corner)
             style = (i <= v.lit and v.band) or 'off' }
         x = x + M.BAR_W + M.BAR_GAP
     end
-    local cornerText = v.mode == 'ok' and v.text or l10n.text(v.mode == 'stall' and 'cl.netstatus.corner_stalled' or 'cl.netstatus.corner_offline')
-    prims[#prims + 1] = { kind = 'text', x = x + 4, y = M.H / 2, text = cornerText,
+    prims[#prims + 1] = { kind = 'text', x = x + 4, y = M.H / 2, text = v.text,
         style = v.mode == 'ok' and 'normal' or 'bad' }
-    local out = { corner = corner ~= false and { w = M.W, h = M.H, prims = prims } or nil }
-    if v.mode ~= 'ok' then
-        out.notice = { w = M.N_W, h = M.N_H, prims = {
-            { kind = 'text', x = M.N_W / 2, y = 13, text = v.text, style = 'head' },
-            { kind = 'text', x = M.N_W / 2, y = 31, text = v.sub or '', style = 'normal' },
-        } }
-    end
-    return out
+    return { corner = { w = M.W, h = M.H, prims = prims } }
 end
 
 function M.sig(lay)
     if not lay then return '' end
     local parts = {}
-    for _, part in ipairs({ lay.corner or false, lay.notice or false }) do
-        if part then
-            for _, q in ipairs(part.prims) do parts[#parts + 1] = q.kind == 'text' and q.text or q.style end
-        end
-        parts[#parts + 1] = '/'
-    end
+    for _, q in ipairs(lay.corner.prims) do parts[#parts + 1] = q.kind == 'text' and q.text or q.style end
     return table.concat(parts, '|')
 end
 
 -- env = { render(layout), hide(), destroy() }
 function M.new(env)
-    -- enabled: always (the stall notice is not optional); corner: the indicator, the player's choice.
+    -- enabled: always (it keeps measuring for the view); corner: the indicator, the player's choice.
     local self = { enabled = true, corner = true, q = nil, samples = {}, lastSeq = nil, acc = M.RATE, drawnSig = nil }
 
     function self.setEnabled(on)
@@ -198,7 +182,7 @@ function M.engineEnv()
         end
         return out
     end
-    local corner, notice = nil, nil
+    local corner = nil
     local function put(el, layout)
         if el then el.layout = layout; el:update(); return el end
         return ui.create(layout)
@@ -214,17 +198,10 @@ function M.engineEnv()
             else
                 hideEl(corner)
             end
-            if lay.notice then
-                notice = put(notice, box(lay.notice.w, lay.notice.h, prims(lay.notice.prims, true), {
-                    relativePosition = util.vector2(0.5, 0), anchor = util.vector2(0.5, 0), position = util.vector2(0, M.N_Y) }))
-            else
-                hideEl(notice)
-            end
         end,
-        hide = function() hideEl(corner); hideEl(notice) end,
+        hide = function() hideEl(corner) end,
         destroy = function()
             if corner then corner:destroy(); corner = nil end
-            if notice then notice:destroy(); notice = nil end
         end,
     }
 end

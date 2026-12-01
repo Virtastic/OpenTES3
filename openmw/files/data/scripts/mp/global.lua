@@ -126,9 +126,6 @@ do
 end
 
 local roster = {} -- array of {id=u16, name=string}, server order
--- Said once per session, not once per join: a world switch and every reconnect re-enter the
--- Joined state, and repeating the banner buried the actual conversation.
-local announcedConnect = false
 local function mirrorRoster()
     mp.set('players', json.encode(roster))
     -- WHO WE ARE, by id. The UI used to filter itself out of the Players list by comparing
@@ -1653,14 +1650,9 @@ local function start()
     net.onStateChanged = function(state)
         print('[mp] session state: ' .. state)
         if state == 'Joined' then
-            -- ONCE PER SESSION, not once per join. A world switch and every reconnect come
-            -- back through here, so this repeated the same three lines each time and pushed
-            -- the actual conversation off the top of the log.
-            if not announcedConnect then
-                announcedConnect = true
-                notice(net.serverName and l10n.msg('cl.net.connected', { server = tostring(net.serverName), name = tostring(mp.getName() or '?') })
-                    or l10n.msg('cl.net.connected_server', { name = tostring(mp.getName() or '?') }))
-            end
+            -- OT3-1034: NO CONNECTION LINES IN CHAT. "Connected to <server> as <name>" came
+            -- back with every page boot (and every world switch reboots the page); connection
+            -- state is never chat (the page owns the one screen a long drop puts up).
             -- OT3-480: a RESUME into an engine that was already in play keeps the live
             -- inventory; the stored doc is older than it (a potion drunk or an item dropped just
             -- before the drop), so the restore must not grant the doc's "shortfall" back.

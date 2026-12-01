@@ -47,9 +47,10 @@ export default async function run(ctx) {
   assert.ok(new Set(delays.map((d) => d.toFixed(2))).size > 1,
     `delays are not jittered (all identical): ${JSON.stringify(delays)}`);
 
-  // And the player is told to wait rather than to reload — reloading would cost them the
-  // in-place rejoin the parked resume ticket buys.
+  // OT3-1034: and NOTHING about it in chat (the maintainer, 2026-12-01: "chat is getting spammed
+  // with reconnects"). A redial that runs past 5 s is shown by the page's one loading screen
+  // ("Reconnecting"; s92 asserts it), never by a chat line.
   const line = String(await a.eval('window.omw.state.lastChatLine || ""')).toLowerCase();
-  assert.ok(line.includes('reconnect'), `expected a reconnecting notice, got "${line}"`);
-  ctx.log('ok: self-redial with growing, jittered delays and a wait-not-reload notice');
+  assert.ok(!/connection|reconnect|connected/.test(line), `a connection-state line reached chat: "${line}"`);
+  ctx.log('ok: self-redial with growing, jittered delays and nothing in chat');
 }

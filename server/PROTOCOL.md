@@ -1234,7 +1234,8 @@ the client back to the server's older state. Both sides now keep a sequence:
 - **Liveness** — while Joined the client sends `SessionPing` every 3 s and presumes the
   connection dead after 12 s of SILENCE (no frame received), counted in real-time steps capped
   at 1 s per tick: a long frame (a cell load) or a throttled hidden tab cannot add up to it. It
-  then hangs up and redials ("Connection lost"); one-shots wait in the outbox meanwhile.
+  then hangs up and redials (silently: the page shows a "Reconnecting" screen only past 5 s,
+  OT3-1034); one-shots wait in the outbox meanwhile.
 
 Every client→server event the Lua client sends, by kind:
 

@@ -6,7 +6,6 @@ local mp = require('openmw.mp')
 
 local json = require('scripts.mp.json')
 local guard = require('scripts.mp.guard') -- OT3-278
-local l10n = require('scripts.mp.l10n') -- OT3-721
 -- OT3-278: one-shot events held until the server acknowledges them, replayed after a reconnect.
 local outbox = require('scripts.mp.outbox')
 -- OT3-302: the same read as player.lua's TEST_HOOKS gate, so the hello and the hooks agree.
@@ -250,14 +249,9 @@ local function scheduleReconnect()
     mp.set('nextRetrySeconds', string.format('%.2f', delay))
     setState('Reconnecting')
     print(string.format('[mp] connection lost — reconnecting in %.1fs (attempt %d)', delay, reconnectAttempt))
-    -- TELL THE PLAYER, once. This only ever printed to a console nobody has open, so a dropped
-    -- player saw the world stop responding and nothing else -- and reloading is the one thing
-    -- they must not do, because it throws away the parked resume ticket that buys them an
-    -- in-place rejoin. Announced on the FIRST attempt only: the backoff can run for minutes
-    -- and a line per attempt would bury the chat it is sharing.
-    if reconnectAttempt == 1 then
-        say(l10n.msg('cl.net.lost'))
-    end
+    -- OT3-1034: NOTHING IN CHAT. The drop is the page's to show (play/index.html, the loading
+    -- screen, and only once a redial has taken longer than NET_QUIET_MS): a chat line per drop
+    -- and per rejoin was the spam the maintainer asked to have gone (2026-12-01).
 end
 
 -- ------------------------------------------------------------------ SSO dead-end rescue
@@ -769,10 +763,8 @@ dispatch.SessionWelcome = function(msg)
     mp.set('profileEmail', tostring(net.profile.email or ''))
     mp.set('profileUsername', tostring(net.profile.username or ''))
     -- Back in the world: forget the backoff so the NEXT outage starts from 1s again rather
-    -- than inheriting a 30s ceiling from an earlier bad patch.
-    -- Announce the RECOVERY only if there was an outage to recover from; a first join is not
-    -- a reconnection and saying so would be a lie on every login.
-    if reconnecting then say(l10n.msg('cl.net.reconnected')) end
+    -- than inheriting a 30s ceiling from an earlier bad patch. OT3-1034: and say nothing in
+    -- chat about it (the page takes its screen down, if it ever put one up).
     lateHelloRedials = 0 -- OT3-619
     reconnectAttempt = 0
     reconnectAt = nil

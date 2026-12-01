@@ -132,10 +132,12 @@ Reload gets the latest build (server sends no-cache). Toggle the dev log with th
       profile or machine) sees it.
 - [ ] Without `?mp=` absolutely nothing multiplayer-related appears (boot log, content chain)
 - [ ] Error paths look human. Server unreachable → a modal saying it could not reach the server.
-      Sign-in refused → a modal naming the refusal. Kill the server while playing → an in-game
-      "connection lost — reconnecting…" notice (no modal), and the client rejoins by itself when
-      the server returns. (s90, s91, s92 assert these; this pass is about how they read.)
-- [ ] "Connected to <server> as <name>" pops shortly after the world loads
+      Sign-in refused → a modal naming the refusal. Kill the server while playing → nothing in chat;
+      if the redial takes longer than 5 s, one "Reconnecting" loading screen (no modal), and the
+      client rejoins by itself when the server returns (OT3-1034). (s90, s91, s92 assert these;
+      this pass is about how they read.)
+- [ ] No connection line in chat at any point ("Connected to…", "Connection lost", "Reconnected"
+      are gone, OT3-1034)
 
 ## 10. Multiplayer co-op (M1–M8 — two browsers, ideally two machines)
 
@@ -232,8 +234,8 @@ but not yet judged by a person. These are the specific things to try, and what a
 like, so the session is spent on the parts nothing automated could answer.
 
 ### Losing the connection
-Kill your network or restart the server mid-session. **Expected:** "connection lost —
-reconnecting", then you are back where you left off. **Report if:** you get the fatal modal, or have to reload, or come back
+Kill your network or restart the server mid-session. **Expected:** nothing in chat; a
+"Reconnecting" screen only if it takes longer than 5 s; then you are back where you left off. **Report if:** you get the fatal modal, or have to reload, or come back
 somewhere unexpected. Until today this ejected everyone permanently.
 
 ### Dying

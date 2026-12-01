@@ -7625,21 +7625,38 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // the "I cannot send messages" bug, and it was invisible to every test because nothing in
   // CI ever loads this page. See pagescope.test.ts, which now fails on undeclared identifiers.
   var seenNetState = null, everJoinedOnce = false;
+  // OT3-1034: A DROP SAYS NOTHING FOR ITS FIRST NET_QUIET_MS. The maintainer (2026-12-01): "chat is
+  // getting spammed with reconnects or it says it each time, don't do that, remove that". A drop
+  // used to be announced three times at once (a chat line, the engine HUD's centred
+  // "Reconnecting...", this page's loading screen) and its rejoin twice more ("Reconnected." in
+  // chat and in the social panel's status line), although nearly every drop resumes in place
+  // within a second or two. Now nothing is said in chat or the HUD, and this ONE screen comes up
+  // only when the redial has taken longer than NET_QUIET_MS (input is still paused from the first
+  // instant by the hold below: that is the reconnect's anti-cheat rule, not a message). A server
+  // that announced a restart or a recovery keeps its own screen, at once (the hold below).
+  var NET_QUIET_MS = 5000, netLostAt = 0, netLostShown = false;
+  function netLostWatch(ns){
+    var st = (window.omw && window.omw.state) || {};
+    var announced = String(st.serverRestarting || '') === '1' || String(st.serverRecovering || '') === '1';
+    var lost = everJoinedOnce && ns !== '' && ns !== 'Joined' && ns !== 'Failed' && !announced;
+    if (!lost) { netLostAt = 0; netLostShown = false; return; }
+    if (!netLostAt) netLostAt = Date.now();
+    if (!netLostShown && Date.now() - netLostAt >= NET_QUIET_MS) {
+      netLostShown = true;
+      window.__omwLoading.show('Reconnecting', 'Putting you back in the world…');
+    }
+  }
   function noticeWatch(m){
     var ns = m.netstate == null ? '' : String(m.netstate);
+    netLostWatch(ns);
     if (ns !== seenNetState){
       seenNetState = ns;
-      // The same loading screen a world switch uses: you are not in a live world while the
-      // connection is down, so the game must not stay playable behind a chat line. It comes
-      // down when we rejoin, and the net layer's give-up lands on the error screen.
-      // ONE screen, held until we are actually in. Reacting only to 'Reconnecting' and
-      // 'Joined' let every state BETWEEN them (Offline, Connecting, HelloSent) fall through
-      // with no overlay — so a world switch, which cycles those repeatedly, flashed the
-      // screen on and off instead of covering the wait. Anything that is not Joined means
-      // the player is not in a live world, and the screen stays up.
+      // You are not in a live world while the connection is down; the screen (once the drop
+      // has lasted NET_QUIET_MS, netLostWatch above) comes down when we rejoin, and the net
+      // layer's give-up lands on the error screen. Anything that is not Joined counts as down:
+      // Offline, Connecting, HelloSent and Authing all pass between 'Reconnecting' and 'Joined'.
       if (ns && ns !== 'Joined' && ns !== 'Failed'){
-        if (!everJoinedOnce) { /* first boot: the normal loading screen already owns this */ }
-        else window.__omwLoading.show('Reconnecting', 'Putting you back in the world…');
+        /* first boot: the normal loading screen owns this; after a join: netLostWatch */
       } else if (ns === 'Joined'){
         everJoinedOnce = true;
         // RUBBER BANDING ON ARRIVAL. "Joined" only means the socket authenticated — the sim
@@ -8549,7 +8566,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
           else setStatus('The world is recovering. You will be let in automatically…');
         } else if (String(window.omw.state.serverRestarting || '') === '1') {
           window.__omwLoading.show('The server is restarting', 'Putting you back in…');
-        } else if (everJoinedOnce) window.__omwLoading.show('Connection lost', 'Reconnecting…');
+        } else if (everJoinedOnce) { /* OT3-1034: a plain drop is quiet; netLostWatch puts the screen up after NET_QUIET_MS */ }
         // NEVER BACK OVER A RUNNING GAME. Before the first join the boot screen is either still
         // up (say the world is waking) or already released to a rendering game -- putting it back
         // then was the 2026-10-26 "Waking the server" curtain dropping over a world in view.
@@ -8565,8 +8582,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // flicker, with the engine's music starting in the gap. The settle hold is the single
       // owner of that screen and clears it itself (or by its own dead man's switch).
       else {
-        if (!window.__omwMPSettling) window.__omwLoading.hide();
-        setStatus('Reconnected.');
+        if (!window.__omwMPSettling) window.__omwLoading.hide(); // OT3-1034: and no "Reconnected." line
         // Back in. Consume the restart flag so an ordinary drop later is not still blamed on a
         // restart that finished minutes ago.
         if (mpSt === 'Joined') { try { window.omw.state.serverRestarting = ''; window.omw.state.serverRecovering = ''; } catch (e) {} }
