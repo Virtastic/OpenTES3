@@ -426,6 +426,8 @@ export function load(files) {
   const emptyConts = new Set();   // OT3-179: CONT ids whose record holds no items (no NPCO)
   const guardNpcs = new Set();    // OT3-780: NPC_ ids of class Guard
   const actorIds = new Set();     // OT3-1063 (finding 048): NPC_ and CREA record ids
+  const npcClass = new Map();     // OT3-1063 finding 052: NPC_ id -> class (CNAM), the last record winning
+  const npcFaction = new Map();   // ... and its faction (ANAM)
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -476,6 +478,7 @@ export function load(files) {
           actor: zstr(sub(rec, 'ONAM')).toLowerCase() || undefined,
           faction: zstr(sub(rec, 'FNAM')).toLowerCase() || undefined,
           rank: d && d.length >= 9 ? d.readInt8(8) : -1,
+          cls: zstr(sub(rec, 'CNAM') ?? Buffer.alloc(0)).toLowerCase() || undefined, // finding 052: the speaker's class filter
           cell: zstr(sub(rec, 'ANAM')).toLowerCase() || undefined,
           pcFaction: zstr(sub(rec, 'DNAM')).toLowerCase() || undefined,
           isName: rec.subs.some(([k, v]) => k === 'QSTN' && v.length && v[0]),
@@ -536,7 +539,10 @@ export function load(files) {
         // has to take a client's word for it. A later record replaces an earlier one's flags.
         // OT3-780: an NPC of class Guard (CNAM), the last record's class winning.
         if (id && t === 'NPC_') {
-          if (zstr(sub(rec, 'CNAM') ?? Buffer.alloc(0)).toLowerCase() === 'guard') guardNpcs.add(id); else guardNpcs.delete(id);
+          const cls = zstr(sub(rec, 'CNAM') ?? Buffer.alloc(0)).toLowerCase();
+          if (cls === 'guard') guardNpcs.add(id); else guardNpcs.delete(id);
+          npcClass.set(id, cls);
+          npcFaction.set(id, zstr(sub(rec, 'ANAM') ?? Buffer.alloc(0)).toLowerCase());
         }
         if (id && t === 'CONT') {
           const fl = sub(rec, 'FLAG');
@@ -558,7 +564,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -603,6 +609,36 @@ export function evidenceChests(placed) {
 /** OT3-780: guard-refs.json -- cellKey -> refKey -> 1 for every placed NPC of class Guard, so a
  *  fine paid or a sentence served in dialogue with any guard is a guard's (core/quests.ts
  *  fineGuardCheck), not only one that arrested someone since the server started. */
+/** OT3-1063 finding 052: a dialogue result that LOWERS the speaker's listener's bounty: a fine paid
+ *  (PayFine, PayFineThief), a sentence (GoToJail) or the crime level set to 0. A SetPCCrimeLevel to
+ *  anything else (Tribunal's Torasa Aram: 10000 and up) raises it and is the client's own claim. */
+export const LOWERS_CRIME = /\b(?:PayFine(?:Thief)?|GoToJail)\b|\bSetPCCrimeLevel\s+0+(?![\d.])/i;
+
+/** OT3-1063 finding 052: every NPC id whose dialogue can lower the player's bounty, beside the
+ *  guards: the Thieves Guild's bounty fixers ("price on your head": Phane Rielle, Arantamo,
+ *  Rissinia, Tongue-Toad) and the quest givers whose reward clears it (Aengoth, Habasi, Big Helende,
+ *  Ahnassi, Larrius Varro). Who may speak an info is its own filter: the actor (ONAM), the class
+ *  (CNAM), the faction (FNAM). An info with none of them is a reply in a conversation the topic's
+ *  named speakers lead ("price on your head"'s "Smart thinking... I'll take care of everything" is
+ *  Choice 1 of the fixers' own line), so it takes the topic's named actors. */
+export function fineNpcs(dials, guardNpcs, npcClass = new Map(), npcFaction = new Map()) {
+  const out = new Set(guardNpcs ?? []);
+  for (const dial of dials?.values() ?? []) {
+    for (const info of dial.infos.values()) {
+      if (!LOWERS_CRIME.test(String(info.result ?? '').replace(/;[^\n]*/g, ''))) continue;
+      if (info.actor) { out.add(info.actor); continue; }
+      if (info.cls || info.faction) {
+        for (const [id, cls] of npcClass) {
+          if ((!info.cls || cls === info.cls) && (!info.faction || npcFaction.get(id) === info.faction)) out.add(id);
+        }
+        continue;
+      }
+      for (const other of dial.infos.values()) if (other.actor) out.add(other.actor);
+    }
+  }
+  return out;
+}
+
 export function guardRefs(placed, guardNpcs) {
   const out = {};
   for (const [refKey, p] of placed) if (p.cell && guardNpcs?.has(p.id)) (out[p.cell] ??= {})[refKey] = 1;
@@ -1148,7 +1184,8 @@ export function scan(files, opts = {}) {
   report.actorHomes = Object.values(actors).reduce((n, c) => n + Object.keys(c).length, 0);
   const evidence = evidenceChests(db.placed); // OT3-574
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
-  const guards = guardRefs(db.placed, db.guardNpcs); // OT3-780
+  // OT3-780, and the other NPCs whose dialogue lowers a bounty (OT3-1063 finding 052).
+  const guards = guardRefs(db.placed, fineNpcs(db.dials, db.guardNpcs, db.npcClass, db.npcFaction));
   report.guardRefs = Object.values(guards).reduce((n, c) => n + Object.keys(c).length, 0);
   const blessings = blessingRefs(db.placed, db.scripts, db.attached, db.kinds); // OT3-945
   report.blessingRefs = Object.values(blessings).reduce((n, c) => n + Object.keys(c).length, 0);

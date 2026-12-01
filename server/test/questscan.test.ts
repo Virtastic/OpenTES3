@@ -579,3 +579,47 @@ test('OT3-717: phase-ref-effects.json names each stage\'s writers (a dialogue re
   const en = effs(t, 'hh_guard:50').filter((e) => e.op === 'enable' && e.target === 'drarel');
   assert.deepEqual(en.map((e) => e.source), ['info:greeting 5:g1'], 'only the greeting makes the enable');
 });
+
+// OT3-1063 finding 052: guard-refs.json names every placed NPC whose dialogue can lower the bounty,
+// not only class Guard: a Thieves Guild fixer's "price on your head" (Choice 1 of the fixer's own
+// line, an info with no speaker filter of its own) and a quest giver's reward (SetPCCrimeLevel 0).
+// A fine paid to them was logged quest.crime_drop_nonguard and counted as an anomaly against the
+// honest player, and fineGuardCheck = "enforce" refused it.
+test('finding 052: the fine speakers are the guards, the fixers of a fine topic and the quest givers who clear a bounty', () => {
+  const dir = tmpDir('questscan-fine-');
+  try {
+    const npcRec = (id: string, cls: string, faction = '') => record('NPC_', [['NAME', z(id)], ['CNAM', z(cls)], ...(faction ? [['ANAM', z(faction)] as Sub] : [])]);
+    const recs = [
+      npcRec('imperial guard', 'Guard'),
+      npcRec('phane rielle', 'Thief', 'Thieves Guild'),
+      npcRec('habasi', 'Thief', 'Thieves Guild'),
+      npcRec('torasa aram', 'Commoner'),
+      npcRec('arrille', 'Trader'),
+      npcRec('tg cutpurse', 'Thief', 'Thieves Guild'),
+      dial('price on your head', 0),
+      info({ id: 'p1', actor: 'phane rielle', text: 'Word on the street is...', result: 'Choice "Thanks. I\'ll pay it." 1 "No thanks." 2' }),
+      info({ id: 'p2', text: "Smart thinking. I'll take care of everything.", conds: [['01500', 1]], result: 'Player->RemoveItem Gold_001 CrimeGoldDiscount\r\nSetPCCrimeLevel 0\r\nPayFineThief' }),
+      info({ id: 'p3', faction: 'Thieves Guild', text: 'There are those that can take care of that.' }),
+      dial('south wall', 0),
+      info({ id: 's1', actor: 'habasi', text: 'Well done.', result: 'Journal TG_BalmoraDefenses 100\r\nSetPCCrimeLevel 0\r\nPayFineThief' }),
+      dial('boots of blinding speed', 0),
+      info({ id: 'b1', actor: 'torasa aram', text: 'Thief!', result: 'SetPCCrimeLevel 10000\r\nSet PCThief to 1\r\nGoodbye' }),
+      dial('wares', 0),
+      info({ id: 'w1', actor: 'arrille', text: 'Nothing.', result: '; PayFine is not called here\r\nGoodbye' }),
+      cellRefs('Balmora, South Wall Cornerclub', [[1, 'habasi'], [2, 'tg cutpurse'], [3, 'arrille']]),
+      cellRefs('Sadrith Mora, Wolverine Hall', [[4, 'phane rielle'], [5, 'torasa aram'], [6, 'imperial guard']]),
+    ];
+    const p = join(dir, 'f0.esm');
+    writeFileSync(p, Buffer.concat([header(), ...recs]));
+    const out = join(dir, 'out');
+    const ov = join(dir, 'overrides.json');
+    writeFileSync(ov, JSON.stringify({ overrides: {} }));
+    const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, p], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const g = JSON.parse(readFileSync(join(out, 'guard-refs.json'), 'utf8')) as Record<string, Record<string, number>>;
+    const named = (cellKey: string) => Object.keys(g[cellKey] ?? {}).sort();
+    // FRMR n of f0 is c:n:0.
+    assert.deepEqual(named('balmora, south wall cornerclub'), ['c:1:0'], 'Habasi clears a bounty in her reward; the cutpurse and the trader never do');
+    assert.deepEqual(named('sadrith mora, wolverine hall'), ['c:4:0', 'c:6:0'], 'the fixer Phane Rielle and the guard; Torasa Aram only RAISES a bounty');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
