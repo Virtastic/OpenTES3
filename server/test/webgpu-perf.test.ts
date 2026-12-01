@@ -580,7 +580,7 @@ test('OT3-1017: batching is on unless ?wgbatch=0 or __omwWgpuBatch === false; th
   // (OT3-1020 appends arena= and the frame split after batched=.)
   assert.ok(read('wg_perf.hpp').includes('"plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f '), 'replays= and batched= on the perf line');
   // An A/B on one bake: HARNESS_WGBATCH=0 reaches the harness container and every game page's query.
-  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG HARNESS_WGBATCH /);
+  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG [^\n]*\bHARNESS_WGBATCH\b/);
   assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'),
     /if \(\/\^\[01\]\$\/\.test\(process\.env\.HARNESS_WGBATCH \?\? ''\) && opts\.rawPath === undefined && opts\.url === undefined\) extraParams \+= `&wgbatch=\$\{process\.env\.HARNESS_WGBATCH\}`;/);
 });
@@ -679,7 +679,7 @@ test('OT3-1020: arenas are on unless ?wgarena=0 or __omwWgpuArena === false; the
     /, arena 1400 draws \/ 42\.3 MiB, gather 9 ms, bind 6\.5 ms, replay 1\.25 ms$/);
   assert.match(wgpuPerfLine({ arena: 0, gatherMs: 9, bindMs: 6.5, replayMs: 1.25 }), /, arena off, gather 9 ms/);
   assert.doesNotMatch(wgpuPerfLine({ draws: 1 }), /arena/);
-  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG HARNESS_WGBATCH HARNESS_WGARENA /);
+  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG [^\n]*\bHARNESS_WGBATCH HARNESS_WGARENA\b/);
   assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'),
     /if \(\/\^\[01\]\$\/\.test\(process\.env\.HARNESS_WGARENA \?\? ''\) && opts\.rawPath === undefined && opts\.url === undefined\) extraParams \+= `&wgarena=\$\{process\.env\.HARNESS_WGARENA\}`;/);
 });
@@ -917,7 +917,7 @@ test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matri
   // The setting, and the perf line's count of the leaves drawn this way.
   assert.match(body(bridge, 'int leafMode()'), /\/\[\?&\]wgleaf=\(\[01\]\)\(&\|#\|\$\)\//);
   assert.match(body(bridge, 'int leafMode()'), /globalThis\.__omwWgpuLeaf/);
-  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG HARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF /);
+  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /for v in HARNESS_SHADERLOG [^\n]*\bHARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF\b/);
   assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'), /extraParams \+= `&wgleaf=\$\{process\.env\.HARNESS_WGLEAF\}`;/);
   assert.match(render, /\+\+omw::wg::perf::gFastLeaves;/);
   const perf = read('wg_perf.hpp');
