@@ -581,8 +581,12 @@ test('OT3-1131: ?meshalpha=0 against the default page, both counting GL calls, o
   const m = await lib();
   const p = m.buildPlan({ tickets: ['1131'] });
   assert.deepEqual(p.tickets, ['OT3-1131']);
-  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.asserts]), [['&tier=high&glcount=1&meshalpha=0', []], ['&tier=high&glcount=1', ['nif']]]);
-  assert.deepEqual([...new Set(p.pairs.map((d: Any) => d.view))], ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed']);
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.asserts]), [['&tier=high&glcount=1&meshalpha=0', []], ['&tier=high&glcount=1', ['nif']], ['&tier=high&glcount=1&meshmerge=0', []]]);
+  assert.deepEqual([...new Set(p.pairs.map((d: Any) => d.view))], ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed', 'rr-colony']);
+  // Part 2: the node collapse's before (?meshmerge=0) is diffed against the default page (after).
+  assert.deepEqual([...new Set(p.pairs.map((d: Any) => `${d.base}>${d.variant}`))], ['high-meshalpha0>high-meshalpha1', 'high-meshalpha1>high-meshmerge0']);
+  assert.deepEqual(m.expectedSettings({ meshmerge: 0, glcount: 1 }), [{ section: 'Models', key: 'mesh merge nodes', value: 'false' }]);
+  assert.deepEqual(m.poseOf('rr-colony'), { spot: 'ravenrock', x: -193943, y: 157900, z: 2500, yaw: 0, pitch: 3 });
   assert.ok(m.ASSERTS.includes('nif'));
   // In the full plan it adds no boot: OT3-964's two boots are the same pages (the after is also
   // OT3-1108's base; OT3-1126 rides both).

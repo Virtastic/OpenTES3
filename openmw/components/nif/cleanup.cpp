@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <numeric>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -259,9 +260,208 @@ namespace Nif
             }
             return false;
         }
+
+        // ---------------------------------------------------------------- OT3-1131: node collapse
+
+        // SceneManager's CanOptimizeCallback reserved names (components/resource/scenemanager.cpp,
+        // makeSortedReservedNames), each also with "Tri " in front, matched as a prefix in any case:
+        // nodes the engine finds by name. Kept in step by hand; a node of such a name is never collapsed.
+        constexpr std::string_view sReservedNames[] = { "Head", "Neck", "Chest", "Groin", "Right Hand", "Left Hand",
+            "Right Wrist", "Left Wrist", "Shield Bone", "Right Forearm", "Left Forearm", "Right Upper Arm",
+            "Left Upper Arm", "Right Foot", "Left Foot", "Right Ankle", "Left Ankle", "Right Knee", "Left Knee",
+            "Right Upper Leg", "Left Upper Leg", "Right Clavicle", "Left Clavicle", "Weapon Bone", "Tail", "Bip01",
+            "Root Bone", "BoneOffset", "AttachLight", "Arrow", "Camera", "Collision", "Right_Wrist", "Left_Wrist",
+            "Shield_Bone", "Right_Forearm", "Left_Forearm", "Right_Upper_Arm", "Left_Clavicle", "Weapon_Bone",
+            "Root_Bone" };
+
+        char asciiLower(char c)
+        {
+            return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+        }
+
+        bool ciStartsWith(std::string_view s, std::string_view prefix)
+        {
+            if (s.size() < prefix.size())
+                return false;
+            for (std::size_t i = 0; i < prefix.size(); ++i)
+                if (asciiLower(s[i]) != asciiLower(prefix[i]))
+                    return false;
+            return true;
+        }
+
+        bool isLookedUpName(std::string_view name)
+        {
+            if (name.empty())
+                return false;
+            if (name.size() == 12 && ciStartsWith(name, "Bounding Box"))
+                return true;
+            for (std::string_view r : sReservedNames)
+            {
+                if (ciStartsWith(name, r))
+                    return true;
+                if (ciStartsWith(name, "Tri ") && ciStartsWith(name.substr(4), r))
+                    return true;
+            }
+            return false;
+        }
+
+        // nifosg applies these to the node's own state set (NifOsg::Loader handleProperty); the
+        // material, vertex colour, specular and alpha properties are collected down the chain onto
+        // each shape, the nearest of each type winning, wherever they sit.
+        bool isNodeLevelProperty(int type)
+        {
+            return type == RC_NiTexturingProperty || type == RC_NiZBufferProperty || type == RC_NiStencilProperty
+                || type == RC_NiWireframeProperty || type == RC_NiFogProperty;
+        }
+
+        bool isGeometryLeaf(const NiAVObject& obj)
+        {
+            return obj.mRecordType == RC_NiTriShape || obj.mRecordType == RC_NiTriStrips;
+        }
+
+        // NiTransform::toMatrix() as the 4x4 rows of an osg::Matrixf (row 3 is the translation).
+        using Rows = std::array<std::array<float, 4>, 4>;
+
+        Rows toRows(const NiTransform& t)
+        {
+            Rows m{};
+            for (int i = 0; i < 4; ++i)
+                m[i][i] = 1.f;
+            m[3][0] = t.mTranslation.x();
+            m[3][1] = t.mTranslation.y();
+            m[3][2] = t.mTranslation.z();
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    m[j][i] = t.mRotation.mValues[i][j] * t.mScale;
+            return m;
+        }
+
+        // lhs x rhs, each element added term by term in float as osg's Matrix_implementation
+        // INNER_PRODUCT does (postMult, which `transform *= parent` calls in NifBullet).
+        Rows multiply(const Rows& a, const Rows& b)
+        {
+            Rows out{};
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c)
+                {
+                    const float p0 = a[r][0] * b[0][c];
+                    const float p1 = a[r][1] * b[1][c];
+                    const float p2 = a[r][2] * b[2][c];
+                    const float p3 = a[r][3] * b[3][c];
+                    out[r][c] = ((p0 + p1) + p2) + p3;
+                }
+            return out;
+        }
+
+        // A transform whose toMatrix() is exactly `m` (x * 1.f == x, bit for bit).
+        NiTransform fromRows(const Rows& m)
+        {
+            NiTransform t;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    t.mRotation.mValues[i][j] = m[j][i];
+            t.mTranslation = osg::Vec3f(m[3][0], m[3][1], m[3][2]);
+            t.mScale = 1.f;
+            return t;
+        }
+
+        bool mayCollapse(const NiNode& node, const std::unordered_set<const Record*>& roots)
+        {
+            if (node.mRecordType != RC_NiNode || roots.count(&node) != 0 || node.mParents.size() != 1)
+                return false;
+            if (hasAttachments(node) || !node.mEffects.empty() || node.isHidden() || isLookedUpName(node.mName))
+                return false;
+            for (const auto& child : node.mChildren)
+            {
+                if (child.empty())
+                    continue;
+                if (!isGeometryLeaf(child.get()) || child->mParents.size() != 1)
+                    return false;
+            }
+            for (const auto& p : node.mProperties)
+            {
+                if (p.empty() || !isNodeLevelProperty(p->mRecordType))
+                    continue;
+                for (const auto& child : node.mChildren)
+                    if (!child.empty())
+                        for (const auto& q : child->mProperties)
+                            if (!q.empty() && q->mRecordType == p->mRecordType && q.getPtr() != p.getPtr())
+                                return false;
+            }
+            return true;
+        }
+
+        std::size_t collapseUnder(NiNode& parent, const std::unordered_set<const Record*>& roots,
+            std::unordered_set<const NiAVObject*>& path, unsigned depth)
+        {
+            if (depth > 64 || parent.mRecordType == RC_RootCollisionNode || !path.insert(&parent).second)
+                return 0;
+            std::size_t collapsed = 0;
+            // Children first, so a chain collapses bottom up in NifBullet's multiplication order.
+            for (auto& child : parent.mChildren)
+                if (!child.empty())
+                    if (auto* node = dynamic_cast<NiNode*>(&child.get()))
+                        collapsed += collapseUnder(*node, roots, path, depth + 1);
+            path.erase(&parent);
+            if (parent.mRecordType != RC_NiNode)
+                return collapsed;
+
+            auto& children = parent.mChildren;
+            for (std::size_t k = 0; k < children.size(); ++k)
+            {
+                if (children[k].empty())
+                    continue;
+                auto* node = dynamic_cast<NiNode*>(&children[k].get());
+                if (node == nullptr || !mayCollapse(*node, roots))
+                    continue;
+                const Rows nodeRows = toRows(node->mTransform);
+                std::vector<NiAVObjectPtr> moved;
+                for (auto& grandchild : node->mChildren)
+                {
+                    if (grandchild.empty())
+                        continue;
+                    NiAVObject& obj = grandchild.get();
+                    NiPropertyList pushed;
+                    for (const auto& p : node->mProperties)
+                    {
+                        if (p.empty())
+                            continue;
+                        const bool has = std::any_of(obj.mProperties.begin(), obj.mProperties.end(),
+                            [&](const auto& q) { return !q.empty() && q->mRecordType == p->mRecordType; });
+                        if (!has)
+                            pushed.push_back(p);
+                    }
+                    obj.mProperties.insert(obj.mProperties.begin(), pushed.begin(), pushed.end());
+                    obj.mTransform = fromRows(multiply(toRows(obj.mTransform), nodeRows));
+                    obj.mParents.assign(1, &parent);
+                    moved.push_back(grandchild);
+                }
+                node->mChildren.clear();
+                node->mParents.clear();
+                children.erase(children.begin() + static_cast<std::ptrdiff_t>(k));
+                children.insert(children.begin() + static_cast<std::ptrdiff_t>(k), moved.begin(), moved.end());
+                k += moved.size();
+                --k;
+                ++collapsed;
+            }
+            return collapsed;
+        }
     }
 
-    CleanupStats cleanupFile(NIFFile& file)
+    std::size_t collapseStaticNodes(NIFFile& file)
+    {
+        if (file.mVersion > NIFFile::VER_MW || fileHasOutsidePointers(file))
+            return 0;
+        std::unordered_set<const Record*> roots(file.mRoots.begin(), file.mRoots.end());
+        std::unordered_set<const NiAVObject*> path;
+        std::size_t collapsed = 0;
+        for (Record* root : file.mRoots)
+            if (auto* node = dynamic_cast<NiNode*>(root))
+                collapsed += collapseUnder(*node, roots, path, 0);
+        return collapsed;
+    }
+
+    CleanupStats cleanupFile(NIFFile& file, const CleanupOptions& options)
     {
         CleanupStats stats;
         if (file.mVersion > NIFFile::VER_MW)
@@ -277,6 +477,9 @@ namespace Nif
         for (Record* root : file.mRoots)
             if (auto* obj = dynamic_cast<NiAVObject*>(root))
                 walk(*obj, Effective(), mayRemoveNodes, stats);
+
+        if (options.mCollapseNodes)
+            stats.mCollapsedNodes = collapseStaticNodes(file);
         return stats;
     }
 

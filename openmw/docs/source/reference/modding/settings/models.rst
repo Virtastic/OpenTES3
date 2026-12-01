@@ -62,6 +62,16 @@ Models Settings
    multiplayer the server decides it. Has no effect unless mesh cleanup is on.
 
 .. omw-setting::
+   :title: mesh merge nodes
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Lets the mesh cleanup pass remove the static nodes that only group shapes, handing their
+   properties and transform down to each shape, so shapes under separate parents merge into one
+   draw call. Collision is bit-identical either way. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
    :title: xbaseanim
    :type: string
    :default: meshes/xbase_anim.nif

@@ -58,10 +58,18 @@ namespace Resource
         static void setMeshFixCollision(bool enabled) { sMeshFixCollision = enabled; }
         static bool getMeshFixCollision() { return sMeshFixCollision; }
 
+        /// OT3-1131: whether the cleanup pass collapses static nodes so shapes under separate
+        /// parents merge (Nif::collapseStaticNodes), from [Models] mesh merge nodes (the page's
+        /// ?meshmerge=). The collision it feeds is bit-identical either way, so the browsers and the
+        /// peer may differ. Default on; set once at startup like the cleanup switch.
+        static void setMeshMergeNodes(bool enabled) { sMeshMergeNodes = enabled; }
+        static bool getMeshMergeNodes() { return sMeshMergeNodes; }
+
     private:
         static std::atomic_bool sMeshCleanup;
         static std::atomic_bool sMeshFixAlpha;
         static std::atomic_bool sMeshFixCollision;
+        static std::atomic_bool sMeshMergeNodes;
         std::once_flag mMeshFixesOnce;
         Nif::MeshFixList mMeshFixes;
     };

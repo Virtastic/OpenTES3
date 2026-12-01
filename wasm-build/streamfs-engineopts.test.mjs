@@ -40,6 +40,10 @@ assert.deepEqual(engineOpts('?meshalpha=0&atlas=1'), [['Models', 'texture atlas'
 assert.deepEqual(engineOpts('?meshcollision=1'), [['Models', 'mesh fix collision', 'true']]);
 assert.deepEqual(engineOpts('?meshcollision=0&meshalpha=1'), [['Models', 'mesh fix alpha', 'true'], ['Models', 'mesh fix collision', 'false']]);
 assert.deepEqual(engineOpts('?meshcollision=2'), []);
+// OT3-1131: ?meshmerge= (the cleanup pass's node collapse; collision identical, so the URL decides).
+assert.deepEqual(engineOpts('?meshmerge=0'), [['Models', 'mesh merge nodes', 'false']]);
+assert.deepEqual(engineOpts('?meshmerge=1&meshcollision=0'), [['Models', 'mesh fix collision', 'false'], ['Models', 'mesh merge nodes', 'true']]);
+assert.deepEqual(engineOpts('?meshmerge=2'), []);
 
 // OT3-1070: mip chains for the compressed world textures stored without them (visual only).
 assert.deepEqual(engineOpts('?mipgen=0'), [['General', 'build missing mipmaps', 'false']]);

@@ -44,4 +44,8 @@ namespace Nif
     // OT3-1075: the texture remap test builds NiSourceTexture records.
     void NiSourceTexture::read(NIFStream*) { throw std::logic_error("stub"); }
     void NiSourceTexture::post(Reader&) { throw std::logic_error("stub"); }
+    // OT3-1131: the node-collapse test hangs texturing and z-buffer properties on nodes.
+    void NiTexturingProperty::read(NIFStream*) { throw std::logic_error("stub"); }
+    void NiTexturingProperty::post(Reader&) { throw std::logic_error("stub"); }
+    void NiZBufferProperty::read(NIFStream*) { throw std::logic_error("stub"); }
 }

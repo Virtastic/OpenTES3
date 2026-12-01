@@ -44,6 +44,10 @@
 // --repeated-dump <file> also writes every shape it reaches for the C++ cross-check
 // (wasm-build/nif-hosttest, OMW_REPEATED_TRIS_DUMP). That file holds retail vertex data: keep it
 // out of the repo and delete it after.
+//
+// OT3-1131: --merge-survey prints the faithful optimizer model (tools/mop-merge.mjs: per osg group,
+// as SceneUtil::Optimizer merges) of every placed world model, before and after the cleanup pass's
+// node collapse, without and with the texture atlas, and the cells whose draws drop the most.
 
 import { closeSync, openSync, readFileSync, readSync, writeFileSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
@@ -483,6 +487,7 @@ export function analyseNif(nif, tex = () => null, path = '') {
     collisionTris: 0, hasCollisionNode: false, particles: 0, skinned: 0, textures: new Map(), // path -> info
     findings: new Set(), warnings: new Set(),
     blendShapes: [], // OT3-964: every drawn sorted blended shape, { name, testable }
+    shapeInfo: new Map(), // OT3-1131: shape block -> { testable, blended, dynamic, nv, layout, tris }
   };
   if (nif.error) m.warnings.add(`parse error: ${nif.error}`);
   if (nif.stoppedAt) m.warnings.add(`not walked past ${nif.stoppedAt}`);
@@ -622,6 +627,8 @@ export function analyseNif(nif, tex = () => null, path = '') {
     const sigs = [...props.entries()].sort();
     const keyOf = (skipTex, test) => sigs.map(([t, i]) => (t === 'NiTexturingProperty' && skipTex ? 'tex' : t === 'NiAlphaProperty' && test ? 'test' : propSig(t, i))).join('|') + layout;
     const add = (map, key) => map.set(key, (map.get(key) ?? 0) + Math.max(1, s.nv));
+    // OT3-1131: what the faithful optimizer model (tools/mop-merge.mjs) needs of each drawn shape.
+    m.shapeInfo.set(o, { testable, blended, dynamic, nv: s.nv, layout, tris: s.tris });
     if (dynamic || !merge) { m.draws++; fixed.tested++; fixed.atlas++; return; }
     if (blended && !testable) { m.draws++; fixed.tested++; fixed.atlas++; return; }
     if (blended) m.draws++; else add(groups, keyOf(false, false));
@@ -1685,6 +1692,18 @@ if (isMain) {
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
   const dataDir = opt('--data-dir');
   if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml] [--texture-fixes meshfixes.yaml] [--mop-fixes meshfixes.yaml]\n       node tools/mesh-cost.mjs --data-dir <Data Files> --repeated [--fix-list meshfixes.yaml] [--repeated-dump file]'); process.exit(2); }
+  if (args.includes('--merge-survey')) {
+    // OT3-1131 part 2: the faithful optimizer model before and after the node collapse
+    // (tools/mop-merge.mjs, which imports this file: loaded once this module has finished).
+    const top = Number(opt('--top') ?? 40);
+    import('./mop-merge.mjs').then(({ mergeSurvey }) => mergeSurvey({ dataDir, top })).then((res) => {
+      console.log(JSON.stringify(res.totals));
+      console.log('placed\tdraws\tatlas now\tatlas after\tnodes\tmesh');
+      for (const r of res.rows) console.log([r.count, r.now, r.nowAtlas, r.afterAtlas, r.collapsed, r.path].join('\t'));
+      console.log('\ncell\tdraws\tatlas now\tatlas after');
+      for (const c of res.cells.slice(0, top)) console.log([c.cell, c.now, c.nowAtlas, c.afterAtlas].join('\t'));
+    });
+  } else {
   if (args.includes('--repeated')) {
     // OT3-1015: the repeated triangles the cleanup pass drops, over every vanilla NIF.
     const list = opt('--fix-list') ?? fileURLToPath(new URL('../../openmw/files/data/meshfixes/meshfixes.yaml', import.meta.url));
@@ -1719,4 +1738,5 @@ if (isMain) {
   const json = opt('--json');
   if (json) writeFileSync(json, JSON.stringify({ stats: res.stats, meshes: res.perCopy.map((r) => ({ path: r.path, placed: r.count, draws: r.m.draws, tris: r.m.tris, blendedTris: r.m.blendedTris, texMB: r.s.texMBTotal, score: r.s.score, world: r.world, reasons: r.s.reasons })) }, null, 1));
   console.error(JSON.stringify(res.stats));
+  }
 }

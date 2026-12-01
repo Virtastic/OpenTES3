@@ -177,6 +177,7 @@ namespace
         // OT3-210: same collision as the engine that will use the result.
         Resource::NifFileManager::setMeshCleanup(Settings::models().mMeshCleanup);
         Resource::NifFileManager::setMeshFixCollision(Settings::models().mMeshFixCollision); // OT3-1131
+        Resource::NifFileManager::setMeshMergeNodes(Settings::models().mMeshMergeNodes); // OT3-1131
         Resource::NifFileManager nifFileManager(&vfs, &encoder.getStatelessEncoder());
         Resource::BgsmFileManager bgsmFileManager(&vfs, expiryDelay);
         Resource::SceneManager sceneManager(&vfs, &imageManager, &nifFileManager, &bgsmFileManager, expiryDelay);

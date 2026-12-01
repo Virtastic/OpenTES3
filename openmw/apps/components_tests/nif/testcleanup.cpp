@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -14,6 +15,10 @@
 #include <limits>
 
 #include "node.hpp"
+
+#ifdef OPENMW_HOSTTEST_OSG_MATRIX
+#include <osg/Matrixf>
+#endif
 
 namespace Nif
 {
@@ -425,6 +430,235 @@ namespace Nif
             EXPECT_EQ(dropped, expectDropped);
             for (uint32_t i = 0; i < numShapes; ++i)
                 ASSERT_EQ(shapes[i].mTriangles, expected[i]) << "shape " << i;
+        }
+
+        // ------------------------------------------------------------------ OT3-1131: node collapse
+
+        // A turn of `degrees` about z, then a tilt of `tilt` degrees about x (so every matrix
+        // element is non-zero and rounding shows), a scale and a translation.
+        NiTransform turned(float degrees, float scale, osg::Vec3f trans, float tilt = 0.f)
+        {
+            NiTransform t = NiTransform::getIdentity();
+            const float r = degrees * 3.14159265f / 180.f, x = tilt * 3.14159265f / 180.f;
+            const float z[3][3] = { { std::cos(r), -std::sin(r), 0 }, { std::sin(r), std::cos(r), 0 }, { 0, 0, 1 } };
+            const float a[3][3] = { { 1, 0, 0 }, { 0, std::cos(x), -std::sin(x) }, { 0, std::sin(x), std::cos(x) } };
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    t.mRotation.mValues[i][j] = z[i][0] * a[0][j] + z[i][1] * a[1][j] + z[i][2] * a[2][j];
+            t.mScale = scale;
+            t.mTranslation = trans;
+            return t;
+        }
+
+        struct NifCollapseTest : NifCleanupTest
+        {
+            template <class T>
+            T& prop(RecordType type)
+            {
+                T& p = add<T>(type);
+                p.mController = NiTimeControllerPtr(nullptr);
+                p.mExtra = ExtraPtr(nullptr);
+                return p;
+            }
+
+            NiTriShape& leaf()
+            {
+                return shape(&data(quad(), { 0, 1, 2, 0, 2, 3 }));
+            }
+
+#ifdef OPENMW_HOSTTEST_OSG_MATRIX
+            // What NifBullet::BulletNifLoader::handleGeometry multiplies: the shape's transform, then
+            // each parent's up to the root, with osg::Matrixf's own *= (linked from deps/src/osg).
+            static osg::Matrixf collisionTransform(const NiAVObject& shape)
+            {
+                osg::Matrixf transform = shape.mTransform.toMatrix();
+                for (const NiNode* p = shape.mParents.empty() ? nullptr : shape.mParents[0]; p != nullptr;
+                     p = p->mParents.empty() ? nullptr : p->mParents[0])
+                    transform *= p->mTransform.toMatrix();
+                return transform;
+            }
+#endif
+        };
+
+        TEST_F(NifCollapseTest, aPropertyNodeOfShapesHandsThemToItsParent)
+        {
+            NiTexturingProperty& tex = prop<NiTexturingProperty>(RC_NiTexturingProperty);
+            NiZBufferProperty& z = prop<NiZBufferProperty>(RC_NiZBufferProperty);
+            NiMaterialProperty& mat = prop<NiMaterialProperty>(RC_NiMaterialProperty);
+            NiMaterialProperty& own = prop<NiMaterialProperty>(RC_NiMaterialProperty);
+
+            NiNode& root = node("root");
+            NiTriShape& before = leaf();
+            attach(root, before);
+            NiNode& group = node("Box01"); // a name nothing looks up
+            group.mProperties.emplace_back(&tex);
+            group.mProperties.emplace_back(&z);
+            group.mProperties.emplace_back(&mat);
+            group.mTransform = turned(30.f, 1.25f, { 10.f, -4.f, 2.5f });
+            NiTriShape& a = leaf();
+            NiTriShape& b = leaf();
+            b.mProperties.emplace_back(&own); // its own material still wins
+            attach(group, a);
+            attach(group, b);
+            attach(root, group);
+            NiTriShape& after = leaf();
+            attach(root, after);
+            mFile.mRoots.push_back(&root);
+
+            EXPECT_EQ(cleanupFile(mFile).mCollapsedNodes, 1u);
+            ASSERT_EQ(root.mChildren.size(), 4u);
+            EXPECT_EQ(&root.mChildren[0].get(), &before);
+            EXPECT_EQ(&root.mChildren[1].get(), &a);
+            EXPECT_EQ(&root.mChildren[2].get(), &b);
+            EXPECT_EQ(&root.mChildren[3].get(), &after);
+            ASSERT_EQ(a.mProperties.size(), 3u);
+            EXPECT_EQ(a.mProperties[0].getPtr(), &tex);
+            EXPECT_EQ(a.mProperties[1].getPtr(), &z);
+            EXPECT_EQ(a.mProperties[2].getPtr(), &mat);
+            ASSERT_EQ(b.mProperties.size(), 3u);
+            EXPECT_EQ(b.mProperties[2].getPtr(), &own);
+            EXPECT_EQ(a.mParents, std::vector<NiNode*>{ &root });
+            EXPECT_TRUE(group.mChildren.empty());
+            EXPECT_EQ(a.mTransform.mScale, 1.f);
+            EXPECT_NEAR(a.mTransform.mTranslation.x(), 10.f, 1e-6f);
+            EXPECT_NEAR(a.mTransform.mRotation.mValues[0][0], 1.25f * std::cos(3.14159265f / 6), 1e-6f);
+        }
+
+#ifdef OPENMW_HOSTTEST_OSG_MATRIX
+        // The point of multiplying in NifBullet's order: the collision of a collapsed file is the
+        // same to the last bit, so the navmesh template still matches. A chain of three collapses
+        // bottom up; awkward angles, scales and translations so rounding would show.
+        TEST_F(NifCollapseTest, collisionTransformsStayBitIdentical)
+        {
+            NiNode& root = node("root");
+            root.mTransform = turned(17.f, 0.9f, { 1234.567f, -89.01f, 3.3f }, 23.f);
+            NiNode& outer = node("outer");
+            outer.mTransform = turned(-41.3f, 1.37f, { 0.1f, 0.2f, -7.77f }, -61.f);
+            NiNode& mid = node();
+            mid.mTransform = turned(93.7f, 0.333f, { -5.5f, 12.25f, 0.003f }, 12.9f);
+            NiNode& inner = node();
+            inner.mTransform = turned(7.1f, 2.1f, { 3.f, -1.f, 9.99f }, 77.7f);
+            std::vector<NiTriShape*> shapes;
+            for (int i = 0; i < 3; ++i)
+            {
+                NiTriShape& s = leaf();
+                s.mTransform = turned(11.f * (i + 1), 1.f + 0.07f * i, { 0.5f * i, -0.25f * i, 1.f / (i + 3) }, 31.f + 5.f * i);
+                shapes.push_back(&s);
+            }
+            attach(inner, *shapes[0]);
+            attach(inner, *shapes[1]);
+            attach(mid, inner);
+            attach(outer, mid);
+            attach(outer, *shapes[2]);
+            attach(root, outer);
+            mFile.mRoots.push_back(&root);
+
+            std::vector<osg::Matrixf> expected;
+            for (const NiTriShape* s : shapes)
+                expected.push_back(collisionTransform(*s));
+            EXPECT_EQ(cleanupFile(mFile).mCollapsedNodes, 3u);
+            ASSERT_EQ(root.mChildren.size(), 3u);
+            for (std::size_t i = 0; i < shapes.size(); ++i)
+            {
+                EXPECT_EQ(shapes[i]->mParents, std::vector<NiNode*>{ &root });
+                const osg::Matrixf got = collisionTransform(*shapes[i]);
+                EXPECT_EQ(std::memcmp(got.ptr(), expected[i].ptr(), sizeof(float) * 16), 0) << "shape " << i;
+            }
+        }
+#endif
+
+        TEST_F(NifCollapseTest, aChildWithAnotherRecordOfANodeLevelPropertyKeepsTheNode)
+        {
+            NiTexturingProperty& tex = prop<NiTexturingProperty>(RC_NiTexturingProperty);
+            NiTexturingProperty& other = prop<NiTexturingProperty>(RC_NiTexturingProperty);
+            NiNode& root = node("root");
+            NiNode& group = node();
+            group.mProperties.emplace_back(&tex);
+            NiTriShape& a = leaf();
+            a.mProperties.emplace_back(&other); // osg would combine the two texture state sets unit by unit
+            attach(group, a);
+            attach(root, group);
+            mFile.mRoots.push_back(&root);
+
+            EXPECT_EQ(cleanupFile(mFile).mCollapsedNodes, 0u);
+            EXPECT_EQ(&root.mChildren[0].get(), &group);
+        }
+
+        TEST_F(NifCollapseTest, nodesTheEngineLooksUpOrThatHoldNodesStay)
+        {
+            NiNode& root = node("root");
+            const char* kept[] = { "AttachLight", "Bip01 Spine", "Bounding Box", "Tri Bip01 x", "ARROWBONE" };
+            for (const char* name : kept)
+            {
+                NiNode& n = node(name);
+                attach(n, leaf());
+                attach(root, n);
+            }
+            NiNode& holder = node();
+            NiNode& hidden = node();
+            hidden.mFlags = 1; // hidden: its subtree is never drawn
+            attach(hidden, leaf());
+            attach(holder, hidden);
+            attach(root, holder);
+            mFile.mRoots.push_back(&root);
+
+            EXPECT_EQ(cleanupFile(mFile).mCollapsedNodes, 0u);
+            EXPECT_EQ(root.mChildren.size(), 6u);
+        }
+
+        TEST_F(NifCollapseTest, nothingCollapsesUnderTheSwitchOrInFilesWithControllersOrInCollision)
+        {
+            {
+                NiNode& root = node("root");
+                NiNode& n = node();
+                attach(n, leaf());
+                attach(root, n);
+                mFile.mRoots.push_back(&root);
+                CleanupOptions off;
+                off.mCollapseNodes = false;
+                EXPECT_EQ(cleanupFile(mFile, off).mCollapsedNodes, 0u);
+                EXPECT_EQ(&root.mChildren[0].get(), &n);
+                EXPECT_EQ(cleanupFile(mFile).mCollapsedNodes, 1u); // the same file, switch on
+            }
+            {
+                NIFFile file{ path };
+                file.mVersion = NIFFile::VER_MW;
+                std::swap(mFile.mRecords, file.mRecords);
+                mFile.mRoots.clear();
+                NiNode& root = node("root");
+                NiNode& rcn = add<NiNode>(RC_RootCollisionNode);
+                initAV(rcn);
+                NiNode& n = node();
+                attach(n, leaf());
+                attach(rcn, n);
+                attach(root, rcn);
+                mFile.mRoots.push_back(&root);
+                EXPECT_EQ(cleanupFile(mFile).mCollapsedNodes, 0u);
+                EXPECT_EQ(&rcn.mChildren[0].get(), &n);
+
+                NiNode& m = node();
+                attach(m, leaf());
+                attach(root, m);
+                NiKeyframeController& ctrl = add<NiKeyframeController>(RC_NiKeyframeController);
+                Testing::init(static_cast<NiTimeController&>(ctrl));
+                EXPECT_EQ(cleanupFile(mFile).mCollapsedNodes, 0u);
+            }
+        }
+
+        TEST_F(NifCollapseTest, aShapeTwoNodesHoldStaysWhereItIs)
+        {
+            NiNode& root = node("root");
+            NiNode& a = node();
+            NiNode& b = node();
+            NiTriShape& shared = leaf();
+            attach(a, shared);
+            attach(b, shared);
+            attach(root, a);
+            attach(root, b);
+            mFile.mRoots.push_back(&root);
+
+            EXPECT_EQ(cleanupFile(mFile).mCollapsedNodes, 0u);
+            EXPECT_EQ(shared.mParents.size(), 2u);
         }
     }
 }

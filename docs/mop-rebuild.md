@@ -102,10 +102,71 @@ leaves.
    image with a generated `openmw.cfg`; give that run a `settings.cfg` with `[Models] mesh fix
    collision = true` (the same line `buildPeerSettings` writes), then point `[simPeer]
    navmeshTemplate` at the result. `navmeshtool` and `bulletobjecttool` read the same setting.
-3. Decide the rest of the 77 flora meshes with leaf cards and no collision node (31, mostly all-leaf:
-   heather, grass tufts, shrubs; a few whose cards are unnamed or share a stem's name): today they
-   collide whole, as in vanilla Morrowind; dropping their collision entirely is a gameplay change
-   for the maintainer.
+3. The rest of the 77 flora meshes with leaf cards and no collision node (31, mostly all-leaf:
+   heather, grass tufts, shrubs; a few whose cards are unnamed or share a stem's name) **keep
+   vanilla whole-mesh collision**. Decided 2026-12-01 (coordinator, on the maintainer's delegation):
+   heather, grass tufts and shrubs are not changed; the collision pass only ever takes leaf cards
+   out where opaque stems still collide.
+
+### 3. Shapes under separate parent nodes: the node collapse (on)
+
+MOP's "less bloated mesh structure". Measured first with a faithful model of the optimizer
+(`server/tools/mop-merge.mjs` `osgDraws`, run by `node tools/mesh-cost.mjs --data-dir <Data Files>
+--merge-survey`): MERGE_GEOMETRY merges the Geometry children of ONE osg group; REMOVE_REDUNDANT_NODES
+drops a static group with no state set and no reserved name, and MergeGroupsVisitor joins sibling
+groups of one (shared) state set. A NiNode with a node-level property (texturing, z-buffer, stencil,
+wireframe, fog: `NifOsg::Loader::handleProperty`) becomes a group with a state set that stays.
+
+What the model says, over every placed world model (4682 models, 340289 CELL references, draws per
+copy x placements, the alpha fixes on):
+
+| | mesh-cost's whole-file model (a lower bound) | faithful, today | faithful, after the collapse |
+|---|---:|---:|---:|
+| no atlas | 876192 | 876171 | 876171 |
+| texture atlas on (the browser default) | 479789 | 486496 | **480073** (-6423, -1.3%) |
+
+- **Without the atlas there is nothing to win**: shapes of equal effective state under separate
+  parents already meet (the parents are removed as redundant, or merged as equal-state siblings);
+  shapes under nodes with different node-level state differ in state anyway. MOP's draw reduction on
+  this axis is what our optimizer already does at load.
+- **With the atlas there is**: `SceneUtil::atlasTextures` packs the base textures of sibling shape
+  groups of ONE parent (it runs before the optimizer), so shapes of different textures under separate
+  parents never share an atlas, and a mesh whose same-texture shapes sit under several parents can
+  draw MORE with the atlas than without (the model: `in_de_shipwreck_top` 22 -> 42, the Raven Rock
+  colony houses, the Dunmer ships). After the collapse they are siblings and pack together.
+- Where it shows: Raven Rock (-25,19) 686 -> 400 draws, (-24,19) 662 -> 383 (about -42%), Raven
+  Rock's bar 560 -> 467; the Solstheim belladonna wilderness (-18,23) 332 -> 242; Vos 523 -> 459;
+  the marshmerrow of the Bitter Coast and Ascadian Isles (1505 placements, 2 -> 1 a copy), gold
+  kanet, the Ascadian trees. Mainland towns barely move (Balmora 756 -> 753, Seyda Neen 1020 ->
+  993). At about 8 us of CPU per draw, Raven Rock's -280 draws are about 2 ms a frame there. (Cell
+  numbers count every reference of the three masters in the cell, edits not followed, nothing
+  culled: an estimate of what is in view, not a frame.)
+
+The pass: `Nif::collapseStaticNodes` (`components/nif/cleanup.cpp`), run last in `cleanupFile`
+behind `[Models] mesh merge nodes` (on; the page's `?meshmerge=0` for the before/after), so the
+browsers and the peer load the same tree. Bottom up, a plain NiNode collapses into its plain NiNode
+parent when the file has no controller, skin, particles or dynamic effect; it is not a root, has one
+parent, no extra data, controller, effects, collision object, is not a bone or hidden, not inside a
+RootCollisionNode, and its name is not one the engine looks up (the optimizer's reserved names,
+"Bounding Box"); every child is a NiTriShape/NiTriStrips only it holds; and no child carries a
+different record of a node-level property type it carries (osg would combine the two state sets unit
+by unit). Its children take its place in order, its properties go in front of each child's of the
+types the child lacks (nearest still wins), and each child's transform becomes child x node.
+
+**Collision stays bit-identical.** NifBullet composes a shape's transform as `shape x parent x
+grandparent ...` with `osg::Matrixf::operator*=`, left to right. The collapse multiplies child x node
+exactly as `Matrix_implementation::postMult` does (each element added term by term in float) and
+stores the product with scale 1, so `NiTransform::toMatrix()` returns it bit for bit; leaf-only
+children and the bottom-up order keep the multiplication order. The peer's collision, and the navmesh
+template keyed by it, are unchanged; the compound shape's children keep their order. Proven by
+`NifCollapseTest.collisionTransformsStayBitIdentical` (against OSG's own `Matrixf`, linked from
+`deps/src/osg`; it fails if the sum is associated differently) and, on every one of the 287 retail
+models the collapse changes, by `mopmerge.test.ts` (the JS twin, every drawn shape's composed matrix
+compared as bits).
+
+287 placed models change, 4322 nodes go. Measure: s1350 now boots a third page, `?meshmerge=0`, and
+diffs it against the default page at its views plus `rr-colony` (Raven Rock, north up the colony):
+`glDrawsDelta` > 0 there is what the collapse saves.
 
 ## Not done (candidates)
 
@@ -116,10 +177,6 @@ leaves.
 - **Tree RootCollisionNode accuracy:** vanilla trees mostly have a collision node, sometimes crude
   (boxes into the canopy). An automated check would compare each collision subtree's bounds with the
   opaque trunk's and list the outliers for hand entries; not measured yet.
-- **Merging across separate parent groups:** mesh-cost's draw count is a lower bound because the
-  optimizer only merges geometry inside one group (MergeGroupsVisitor joins adjacent groups with one
-  shared state set). A load-time pass that pushes identical node properties down so the groups
-  collapse could win more draws on multi-node statics; measure first with a faithful model.
 - **MOP's named meshes:** read the live readme by hand and file the ones we can reproduce as hand
   entries.
 
@@ -135,6 +192,10 @@ leaves.
   entries.
 - `server/test/mwdata-serve.test.ts`, `gamedata.test.ts`, `wasm-build/streamfs-engineopts.test.mjs`:
   the switch reaches the peer and every browser.
+- `server/test/mopmerge.test.ts`: the faithful optimizer model, the collapse's rules (the JS twin of
+  the C++), and on the retail data the survey's totals and bit-identical collision on every changed
+  model. `testcleanup.cpp` `NifCollapseTest.*`: the C++ pass (the bit-identical test needs OSG's
+  sources at `deps/src/osg`, which `run.sh` compiles with a GLES2 type stub; `OSGSRC=` overrides).
 - s1350 (harness, MEASURE_ON=1): the before/after on s990's flora views, with the NIF error assert.
 
 ## Rebake

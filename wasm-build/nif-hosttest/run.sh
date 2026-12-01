@@ -57,11 +57,28 @@ $CXX -Wall -Wextra -c "${INC[@]}" "$O/components/nif/meshfixes.cpp" -o "$OBJ/mes
 $CXX -c "${INC[@]}" -DOPENMW_MESHFIXES_YAML="\"$O/files/data/meshfixes/meshfixes.yaml\"" \
   "$O/apps/components_tests/nif/testmeshfixes.cpp" -o "$OBJ/testmeshfixes.o"
 $CXX -Wall -Wextra -c "${INC[@]}" "$O/components/nif/cleanup.cpp" -o "$OBJ/cleanup.o"
-$CXX -c "${INC[@]}" "$O/apps/components_tests/nif/testcleanup.cpp" -o "$OBJ/testcleanup.o"
+# OT3-1131: the node-collapse test checks collision transforms bit for bit against osg::Matrixf's
+# own multiplication, so it links OSG's matrix sources (deps/src/osg, from wasm-build/fetch-deps.sh)
+# when they are there. GLES2/gl2.h is stubbed (osg/GL includes it; nothing here calls GL).
+OSGSRC="${OSGSRC:-$DEPS/../src/osg/src/osg}"
+OSGOBJ=()
+OSGDEF=()
+if [ -f "$OSGSRC/Matrixf.cpp" ]; then
+  for f in Matrixf Matrixd Quat; do
+    $CXX -c -I"$ROOT/wasm-build/nif-hosttest/glstub" -I"$DEPS/include" "$OSGSRC/$f.cpp" -o "$OBJ/osg-$f.o"
+    OSGOBJ+=("$OBJ/osg-$f.o")
+  done
+  $CXX -c -I"$ROOT/wasm-build/nif-hosttest/glstub" -I"$DEPS/include" "$ROOT/wasm-build/nif-hosttest/osgstubs.cpp" -o "$OBJ/osgstubs.o"
+  OSGOBJ+=("$OBJ/osgstubs.o")
+  OSGDEF=(-DOPENMW_HOSTTEST_OSG_MATRIX=1)
+else
+  echo "nif-hosttest: no OSG sources at $OSGSRC (set OSGSRC=): the bit-identical collision test is left out" >&2
+fi
+$CXX -c "${INC[@]}" "${OSGDEF[@]}" -I"$ROOT/wasm-build/nif-hosttest/glstub" "$O/apps/components_tests/nif/testcleanup.cpp" -o "$OBJ/testcleanup.o"
 $CXX -c "${INC[@]}" "$ROOT/wasm-build/nif-hosttest/stubs.cpp" -o "$OBJ/stubs.o"
 # OT3-1070: the S3TC decoder ImageManager uses to give mip-less compressed textures a chain.
 $CXX -Wall -Wextra -c "${INC[@]}" "$O/components/resource/s3tcdecode.cpp" -o "$OBJ/s3tcdecode.o"
 $CXX -c "${INC[@]}" "$O/apps/components_tests/resource/tests3tcdecode.cpp" -o "$OBJ/tests3tcdecode.o"
 ${CXX%% *} -o "$OBJ/meshfixes-test" "$OBJ/meshfixes.o" "$OBJ/testmeshfixes.o" "$OBJ/cleanup.o" "$OBJ/testcleanup.o" \
-  "$OBJ/s3tcdecode.o" "$OBJ/tests3tcdecode.o" "$OBJ/stubs.o" "$OBJ"/libs/*.o -lpthread
+  "$OBJ/s3tcdecode.o" "$OBJ/tests3tcdecode.o" "$OBJ/stubs.o" "${OSGOBJ[@]}" "$OBJ"/libs/*.o -lpthread
 "$OBJ/meshfixes-test" "$@"

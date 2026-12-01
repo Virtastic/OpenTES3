@@ -52,6 +52,11 @@ export const SPOTS = {
   // OT3-1126: under a Bitter Coast tree (flora_bc_tree_01 at -54494,-43853, z 808, cell -7,-6: the
   // nearest copy to the bc spot, from the retail CELL refs), 350 u south-east of its trunk.
   bctree: { x: -54244, y: -44103, z: 1200 },
+  // OT3-1131 (part 2, node collapse): Raven Rock, where the collapse cuts the most draws (the
+  // colony houses, 20-97 draws a copy with the atlas, 4-7 after; cells -25,19 and -24,19 about
+  // 40% fewer). The densest cluster of their retail CELL refs is centred at -193943,159169 (59
+  // refs within 1500 u); this stands 1270 u south of it, on the road, looking north up the colony.
+  ravenrock: { x: -193943, y: 157900, z: 2500 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -119,6 +124,8 @@ export const VIEWS = {
   'bc-tree': { spot: 'bc', yaw: -113.5, pitch: -6.0, what: 'a Bitter Coast tree at ~28 m (flora_bc_tree_01, OT3-1126 alpha entries)' },
   'bctree-near': { spot: 'bctree', yaw: -45.0, pitch: -30.0, what: 'up into a Bitter Coast tree\'s leaves from ~5 m (flora_bc_tree_01, OT3-1126)' },
   'gash-chokeweed': { spot: 'gash', yaw: 53.0, pitch: 8.0, what: 'a West Gash chokeweed field (flora_chokeweed_01: 23 draws a copy, 2 alpha-tested)' },
+  // OT3-1131: the Raven Rock colony houses, whose shapes sit under separate textured nodes.
+  'rr-colony': { spot: 'ravenrock', yaw: 0.0, pitch: 3.0, what: 'north up the Raven Rock colony: ex_colony_* houses (OT3-1131 node collapse)' },
   'hill-sun': { spot: 'hill', yaw: Math.round(SUN_AT.yaw * 10) / 10, pitch: Math.round(-(SUN_AT.elev - SUN_ABOVE_DEG) * 10) / 10, sky: true,
     what: `from the hill into the morning sun (hour ${SUN_HOUR}): the sun flash and the full-screen glare` },
   // OT3-1108: down Balmora's street, the NPCs of a town frame (drawup.mjs balmora-street's pose).
@@ -286,11 +293,16 @@ export const TICKETS = [
     // The after boot also FAILS on any NIF load error or mesh-fix mismatch in its console ('nif':
     // the fix list's entries are keyed by retail hash, so a warning means an entry did not apply).
     // Run as s1350 (MEASURE_LOOK_TICKETS=1131 by default there).
-    id: 'OT3-1131', what: 'our MOP rebuild: the alpha test on every placed world mesh on binary blending (before ?meshalpha=0 / after), no NIF errors',
-    weather: 'clear', views: ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed'],
+    // Part 2 (node collapse, [Models] mesh merge nodes): a third boot with ?meshmerge=0 (every
+    // static node of shapes kept, as before), diffed against the default page: its glDrawsDelta is
+    // what the collapse saves (> 0: the page without it draws more), at the flora views (the
+    // Ascadian trees, marshmerrow) and at rr-colony (Raven Rock, the largest saving).
+    id: 'OT3-1131', what: 'our MOP rebuild: the alpha test on every placed world mesh on binary blending (before ?meshalpha=0 / after), no NIF errors; the node collapse (?meshmerge=0 against the default)',
+    weather: 'clear', views: ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed', 'rr-colony'],
     variants: [
       { name: 'high-meshalpha0', tier: 'high', params: { meshalpha: 0, glcount: 1 } },
       { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 }, asserts: ['nif'] },
+      { name: 'high-meshmerge0', tier: 'high', params: { meshmerge: 0, glcount: 1 }, against: 'high-meshalpha1' },
     ],
   },
 ];
@@ -325,6 +337,8 @@ export const SETTING_OF = {
   meshalpha: ['Models', 'mesh fix alpha', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1108: ?noshadow=1 turns shadows off (the page's QA switch); anything else leaves them on.
   noshadow: ['Shadows', 'enable shadows', (v) => (Number(v) === 1 ? 'false' : 'true')],
+  // OT3-1131: the cleanup pass's node collapse (play/streamfs.js engineOpts; the engine default is on).
+  meshmerge: ['Models', 'mesh merge nodes', (v) => (Number(v) === 1 ? 'true' : 'false')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:

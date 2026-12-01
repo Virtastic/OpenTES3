@@ -37,6 +37,7 @@ namespace Resource
     std::atomic_bool NifFileManager::sMeshCleanup{ false };
     std::atomic_bool NifFileManager::sMeshFixAlpha{ true };
     std::atomic_bool NifFileManager::sMeshFixCollision{ false };
+    std::atomic_bool NifFileManager::sMeshMergeNodes{ true };
 
     NifFileManager::NifFileManager(const VFS::Manager* vfs, const ToUTF8::StatelessUtf8Encoder* encoder)
         // NIF files aren't needed any more once the converted objects are cached in SceneManager / BulletShapeManager,
@@ -73,13 +74,15 @@ namespace Resource
                 else
                     Log(Debug::Verbose) << "Mesh fixes " << name.value() << ": " << fixed.mApplied << " applied";
             }
-            const Nif::CleanupStats stats = Nif::cleanupFile(*file);
+            Nif::CleanupOptions options;
+            options.mCollapseNodes = sMeshMergeNodes;
+            const Nif::CleanupStats stats = Nif::cleanupFile(*file, options);
             if (stats.total() != 0)
                 Log(Debug::Verbose) << "Mesh cleanup " << name.value() << ": " << stats.mDegenerateTriangles
                                     << " degenerate triangles, " << stats.mRepeatedTriangles
                                     << " repeated triangles, " << stats.mEmptyShapes << " empty shapes, "
                                     << stats.mEmptyNodes << " empty nodes, " << stats.mRedundantProperties
-                                    << " redundant properties";
+                                    << " redundant properties, " << stats.mCollapsedNodes << " collapsed nodes";
         }
         obj = new NifFileHolder(file);
         mCache->addEntryToObjectCache(name.value(), obj);
