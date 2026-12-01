@@ -402,9 +402,32 @@ end
 -- or a jump. It still swings, blocks and readies from the owner's inputs (avatar.lua), and
 -- NPCs fight and see it where the player really is. Only on a real move: a still player costs
 -- nothing, and a body mid-swing is not nudged for a rounding error.
+-- OT3-1084: A RESPAWN IS ONE MOVE. The server stands the body up at the respawn point
+-- (MP_AvatarResurrect) a few hundred ms before the owner's own game gets there: until then every
+-- pose the owner sends is still the death spot. Placed on those, the body went straight back to
+-- its killer (and, placed in the same frame, it made the respawn's own teleport refused and
+-- retried: live 2026-12-01 04:00:46 and 04:02:13, Control's two deaths). So a respawn holds the
+-- placement until the owner's pose comes within RESPAWN_HOLD_NEAR of the respawn point (they
+-- arrived) or RESPAWN_HOLD_S passes (they never did: the poses rule again).
+local RESPAWN_HOLD_S = 10
+local RESPAWN_HOLD_NEAR = 256 -- player.lua SNAP_DIST: nearer is the owner walking there
+local respawnHolds = {} -- id -> { x, y, z, until_ }
+kit.respawnHolds = respawnHolds
+function kit.holdForRespawn(id, pose, now)
+    respawnHolds[id] = { x = pose.x, y = pose.y, z = pose.z, until_ = now + RESPAWN_HOLD_S }
+end
 function kit.placeAvatar(obj, id, e)
     local key = remoteCell[id]
     if not key or isChargenCell(key) or not obj:isValid() then return end -- the chargen sanctuary
+    local hold = respawnHolds[id]
+    if hold then
+        local dx, dy, dz = e.x - hold.x, e.y - hold.y, e.z - hold.z
+        if dx * dx + dy * dy + dz * dz <= RESPAWN_HOLD_NEAR * RESPAWN_HOLD_NEAR or core.getRealTime() > hold.until_ then
+            respawnHolds[id] = nil
+        else
+            return -- the owner's game has not reached the respawn point yet: a stale pose
+        end
+    end
     local tgt = util.vector3(e.x, e.y, e.z)
     local okp, cur = pcall(function() return obj.position end)
     if okp and cur and (cur - tgt):length2() <= 4 then return end -- within 2 units
@@ -896,7 +919,15 @@ local function revivePuppet(id, cellArg, pose)
     local okD, wasDead = pcall(types.Actor.isDead, p.obj)
     if okD and wasDead then p.falls = (p.falls or 0) + 1 end
     pcall(mp.resurrect, p.obj)
-    if pose then tryTeleport(p.obj, cellArg, util.vector3(pose.x, pose.y, pose.z)) end
+    if pose then
+        -- OT3-1084: a body the peer placed on its owner's pose earlier in this frame is already
+        -- mid-teleport (count 0 until the frame ends): queue the respawn for the next tick rather
+        -- than have it refused. The placement then holds off until the owner arrives (placeAvatar).
+        local okc, n = pcall(function() return p.obj.count end)
+        local to = util.vector3(pose.x, pose.y, pose.z)
+        if okc and n == 0 then retry.queue(p.obj, cellArg, to) else tryTeleport(p.obj, cellArg, to) end
+        if mp.isSystem() then kit.holdForRespawn(id, pose, core.getRealTime()) end
+    end
     pcall(function() p.obj:sendEvent('MP_Revive', {}) end)
     pushStatsToPuppet(id)
 end

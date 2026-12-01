@@ -3472,7 +3472,9 @@ do
   -- #138: revive in place through the per-actor resurrect (#293), on the peer and on clients.
   check('revivePuppet resurrects the standing body, moves it to the pose, clears the dead latch and pushes the bars',
     g:find('local function revivePuppet(id, cellArg, pose)', 1, true) ~= nil
-    and g:find('pcall(mp.resurrect, p.obj)\n    if pose then tryTeleport(p.obj, cellArg, util.vector3(pose.x, pose.y, pose.z)) end\n    pcall(function() p.obj:sendEvent(\'MP_Revive\', {}) end)\n    pushStatsToPuppet(id)', 1, true) ~= nil
+    and g:find('pcall(mp.resurrect, p.obj)\n    if pose then\n', 1, true) ~= nil -- OT3-1084: the move is tryTeleport, or queued (checked below)
+    and g:find('if okc and n == 0 then retry.queue(p.obj, cellArg, to) else tryTeleport(p.obj, cellArg, to) end', 1, true) ~= nil
+    and g:find("    pcall(function() p.obj:sendEvent('MP_Revive', {}) end)\n    pushStatsToPuppet(id)", 1, true) ~= nil
     and g:find('revivePuppet(data.id, remoteCell[data.id] and inviteCellArg(remoteCell[data.id]), pose)', 1, true) ~= nil
     and g:find('revivePuppet(data.id, destCellArg(), lastPose[data.id])', 1, true) ~= nil
     and g:find('THERE IS NO PER-ACTOR RESURRECT', 1, true) == nil)
@@ -6705,10 +6707,13 @@ end
 print('global.lua -- the peer places an avatar on its owner\'s pose (clientAuthority)')
 do
   local g = globalSrc()
+  local a0 = g:find('local RESPAWN_HOLD_S = ', 1, true) -- OT3-1084: the respawn hold sits just above it
   local a = g:find('function kit.placeAvatar(', 1, true)
   local b = a and select(2, g:find('\nend\n', a, true))
-  local mk = a and b and loadstring('local remoteCell, isChargenCell, util, inviteCellArg = ...\nlocal kit = {}\n'
-    .. g:sub(a, b) .. '\nreturn kit.placeAvatar')
+  local clock = { t = 0 }
+  local coreS = { getRealTime = function() return clock.t end }
+  local mk = a0 and a and b and loadstring('local remoteCell, isChargenCell, util, inviteCellArg, core = ...\nlocal kit = {}\n'
+    .. g:sub(a0, b) .. '\nreturn kit.placeAvatar, kit')
   check('placeAvatar is where this test expects it', mk ~= nil)
   check('MP_MoveBatch places avatars only on the peer under clientAuthority',
     g:find("mp.isSystem() and net.flags and net.flags.clientAuthority == true then\n                    kit.placeAvatar(p.obj, e.id, e)", 1, true) ~= nil)
@@ -6730,9 +6735,9 @@ do
       function o:teleport(cell, pos, opt) self.tp[#self.tp + 1] = { cell = cell, pos = pos, opt = opt }; self.position = pos end
       return o
     end
-    local cells = { [7] = '3,4', [8] = 'imperial prison ship' }
-    local place = mk(cells, function(k) return k == 'imperial prison ship' end, utilS,
-      function(k) return k:match('^%-?%d+,%-?%d+$') and '' or k end)
+    local cells = { [7] = '3,4', [8] = 'imperial prison ship', [9] = nil, [11] = '-2,-9' }
+    local place, kitP = mk(cells, function(k) return k == 'imperial prison ship' end, utilS,
+      function(k) return k:match('^%-?%d+,%-?%d+$') and '' or k end, coreS)
     local o = body(0, 0, 0)
     place(o, 7, { x = 100, y = 0, z = 5, yaw = 1.5 })
     check('a moved owner moves the avatar there', #o.tp == 1 and o.tp[1].pos.x == 100 and o.tp[1].cell == '' and o.tp[1].opt.onGround == false)
@@ -6746,7 +6751,52 @@ do
     local u = body(0, 0, 0)
     place(u, 9, { x = 50, y = 0, z = 0 })
     check('no cell yet, no placement', #u.tp == 0)
+    -- OT3-1084 (live 2026-12-01 04:00:46, Control's deaths): the respawn stands the body up at the
+    -- respawn point before the owner's game gets there; its stale death-spot poses must not drag
+    -- the body back, until the owner arrives (within 256 u) or 10 s pass.
+    local r = body(5000, 5000, 0)
+    clock.t = 100
+    kitP.holdForRespawn(11, { x = -11000, y = -70000, z = 300 }, clock.t)
+    place(r, 11, { x = 5000, y = 5100, z = 0 }) -- still the death spot
+    check('a respawned body is not placed back on its owner\'s death spot', #r.tp == 0, tostring(#r.tp))
+    clock.t = 100.4
+    place(r, 11, { x = -11100, y = -70000, z = 300 }) -- the owner arrived
+    check('the owner at the respawn point: placement resumes', #r.tp == 1 and r.tp[1].pos.x == -11100)
+    check('...and the hold is gone', kitP.respawnHolds[11] == nil)
+    local s2 = body(0, 0, 0)
+    kitP.holdForRespawn(11, { x = -11000, y = -70000, z = 300 }, clock.t)
+    clock.t = 111
+    place(s2, 11, { x = 4000, y = 0, z = 0 })
+    check('an owner who never reached the respawn point rules again after 10 s', #s2.tp == 1)
   end
+  -- OT3-1084: revivePuppet queues the respawn move when a placement holds the body this frame
+  -- (count 0), and opens the hold on the peer.
+  local rv = g:sub(g:find('local function revivePuppet(', 1, true), select(2, g:find('\nend\n', g:find('local function revivePuppet(', 1, true), true)))
+  check('a body mid-teleport gets the respawn queued for the next tick, not refused',
+    rv:find('if okc and n == 0 then retry.queue(p.obj, cellArg, to) else tryTeleport(p.obj, cellArg, to) end', 1, true) ~= nil)
+  check('the peer holds placement for the respawn', rv:find('if mp.isSystem() then kit.holdForRespawn(id, pose, core.getRealTime()) end', 1, true) ~= nil)
+end
+
+print('retry.lua -- OT3-1084: queue() is a quiet move for the next tick')
+do
+  package.loaded['scripts.mp.retry'] = nil
+  local retry = require('scripts.mp.retry')
+  local said = {}
+  local o = { id = 'q1', recordId = 'Generated:0x10', moves = 0 }
+  function o:isValid() return true end
+  function o:teleport(cell, pos) self.moves = self.moves + 1; self.at = { cell = cell, pos = pos } end
+  local rawPrint = print
+  print = function(x) said[#said + 1] = x end
+  local landed = 0
+  local q = retry.queue(o, '', 7, function() landed = landed + 1 end)
+  print = rawPrint
+  check('queue() does not move now and says nothing', q == true and o.moves == 0 and #said == 0)
+  check('pendingTeleport names it', retry.pendingTeleport(o) and retry.pendingTeleport(o).pos == 7)
+  retry.tick(1)
+  check('the next tick lands it once, with its onLanded', o.moves == 1 and o.at.pos == 7 and landed == 1)
+  retry.tick(2)
+  check('and only once', o.moves == 1)
+  check('nil cell or a missing body queues nothing', retry.queue(o, nil, 1) == false and retry.queue(nil, '', 1) == false)
 end
 
 -- ====================================== a placed avatar pays for its owner's movement

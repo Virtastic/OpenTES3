@@ -65,6 +65,18 @@ function retry.teleport(obj, cellArg, pos, onLanded, opts)
     return false
 end
 
+-- OT3-1084: a move for the NEXT tick, not tried now. For a body already mid-teleport this frame
+-- (the peer placed the avatar on its owner's pose a moment earlier in the same event batch): the
+-- try would only be refused, said ('teleport refused ... retrying'), and retried anyway. Same queue,
+-- same latest-wins, same onLanded as a refused retry.teleport. Returns whether it was queued.
+function retry.queue(obj, cellArg, pos, onLanded, opts)
+    if not obj or cellArg == nil or not valid(obj) then return false end
+    local id = idOf(obj)
+    if removes[id] then return false end
+    teleports[id] = { obj = obj, cellArg = cellArg, pos = pos, opts = opts, onLanded = onLanded }
+    return true
+end
+
 -- The queued target for `obj`, or nil: where it is GOING, which obj.position does not say yet.
 function retry.pendingTeleport(obj)
     return obj and teleports[idOf(obj)] or nil
