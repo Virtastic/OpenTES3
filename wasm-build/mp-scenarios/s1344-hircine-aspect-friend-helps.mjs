@@ -14,14 +14,27 @@
 //   4. B lands the blows (A keeps toughened beside it) until the aspect dies: A reaches 92 by its own
 //      OnDeath; B's journal stays at the baseline, the server logs quest.ondeath_not_own_world naming
 //      B, and quest.ondeath_grant does not name B.
-//   5. B's stored record has no BM_WildHunt 92; no Lua error.
-// THE HOOKS: quest: (SEAM), snapto:, bot:msgbox, hitn:, sethp:/toughen, social: (the party).
+//   5. B's stored record has no BM_WildHunt 92.
+//   6. THE NOTE TO AMAYA (finding 067, f5ceabaa5), still in the party: AmayaJournal (client class, on
+//      bk_NoteToAmaya in "Vivec, Milo's Quarters") writes `Journal A2_4_MiloGone 10` for whoever
+//      activates the note, with no other check; the note starts disabled and Caius's "orders" line
+//      (256041812384511341, A2_3_CorprusCure >= 50) enables it as A's fact (OT3-676). A in the
+//      Blades (SEAM: faction:) at A2_3 50 (SEAM: quest:; s492 plays the cure) asks Caius "orders"
+//      in his house (SEAM: PositionCell) and gets A2_4 1; both are placed in Milo's Quarters (SEAM).
+//      B, who never had A2_4, activates the note in A's world first: the server logs
+//      quest.use_not_own_world naming B and B's A2_4 stays unset (or is put back to 0,
+//      quest.use_journal_corrected); then A activates it and reaches A2_4 10. B's stored record
+//      has no A2_4. No Lua error.
+// THE HOOKS: quest: (SEAM), faction:, snapto:, bot:msgbox, hitn:, sethp:/toughen, social: (the party),
+// mwscript: PositionCell (goTo), activate:, svc:close.
 // SKIPS without Bloodmoon.esm. RETAIL DATA + real tables + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { SCRIPT_CLASSES_RULES, deadOrGoneExpr, hitUntil, killUntil, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, STEP, toughen } from './_journey.mjs';
 import { stageOf } from './_dialogue.mjs';
-import { snapTo } from './_dayone.mjs';
+import { closeWindows, snapTo } from './_dayone.mjs';
+import { CAIUS, CAIUS_HOUSE, goTo, room } from './_mq.mjs';
+import { converse } from './_contract.mjs';
 import { acct, noLuaErrors, pairIn, pressBox, seam, seamStage, skipWithoutBloodmoon, stageIs, storedOf, storedStage, tablesEnv, waitBox } from './_solstheim.mjs';
 
 export const managedPeer = true;
@@ -34,6 +47,10 @@ const HALL = "Solstheim, Mortrag Glacier: Huntsman's Hall";
 const HIRCINE_AT = { x: 330, y: 5616, z: -960 }, GIANT = 'bm_frost_giant';
 const HUNT = 'bm_wildhunt', ASPECT = 'bm_hircine_straspect';
 const MARKS = [766, 767];
+// Finding 067: the Note to Amaya (Morrowind.esm: "Vivec, Milo's Quarters", ref DATA -14 258 -29).
+const NOTE = 'bk_notetoamaya', A23 = 'a2_3_corpruscure', A24 = 'a2_4_milogone';
+const ORDERS = '256041812384511341'; // Caius's "orders" (A2_3 >= 50): A2_4 1, the note enabled
+const MILO_ROOM = room("Vivec, Milo's Quarters", { x: 40, y: 200, z: -20 });
 
 function keepFull(ctx, c, hp) {
   let on = true;
@@ -90,6 +107,33 @@ export default async function run(ctx) {
   // 5. Stored.
   const docB = await storedOf(ctx, MARKS[1]);
   assert.notEqual(storedStage(docB, HUNT), 92, "B's stored record has BM_WildHunt 92");
+
+  // 6. Finding 067: the Note to Amaya, enabled in A's world only, read by B first.
+  assert.equal((await stageOf(b, A24)) ?? null, null, `B already has ${A24}`);
+  seam(ctx, a, 'the Blades by faction:blades:1 (s444/s493 play the join)');
+  await a.cmd('faction:blades:1');
+  await seamStage(ctx, a, A23, 50, 'the Corprus cure at Tel Fyr: s492 plays it');
+  await goTo(ctx, a, CAIUS_HOUSE, 'the trip to Balmora is not played');
+  await goTo(ctx, b, CAIUS_HOUSE, 'beside A', { i: 1 });
+  await converse(ctx, a, CAIUS, [{ topic: 'orders', expectInfo: ORDERS }]);
+  await stageIs(a, A24, 1, "Caius's orders");
+  await goTo(ctx, a, MILO_ROOM, "Mehra's quarters: the walk is not played", { via: CAIUS });
+  await goTo(ctx, b, MILO_ROOM, 'beside A', { via: CAIUS, i: 1 });
+  await ctx.sleep(5_000);
+  const notOwn0 = srvEvents(ctx, 'quest.use_not_own_world').length;
+  await b.cmd(`activate:${NOTE}`);
+  await ctx.sleep(6_000);
+  await closeWindows(ctx, b); // the note's window, if the read opened one
+  const bA24 = (await stageOf(b, A24)) ?? null;
+  assert.ok(bA24 === null || Number(bA24) === 0, `B's ${A24} is ${bA24}: reading the note A's orders enabled wrote A's stage into B's journal`);
+  const used = srvEvents(ctx, 'quest.use_not_own_world').slice(notOwn0);
+  assert.ok(used.some((e) => e.from === b.name || String(e.from).startsWith('h66-b')), `no quest.use_not_own_world naming ${b.name}: ${JSON.stringify(used)} (did B's activate reach the note?)`);
+  ctx.log(`B's use of the note: ${JSON.stringify(used)}; corrected: ${JSON.stringify(srvEvents(ctx, 'quest.use_journal_corrected').slice(-2))}`);
+  await a.cmd(`activate:${NOTE}`);
+  await stageIs(a, A24, 10, "A's own read of the note");
+  await closeWindows(ctx, a);
+  const docB2 = await storedOf(ctx, MARKS[1]);
+  assert.ok(!(Number(storedStage(docB2, A24) ?? 0) > 0), `B's stored record has ${A24} ${storedStage(docB2, A24)}`);
   noLuaErrors(a, b);
-  ctx.log("PASS: a friend who fought A's aspect in A's party world helped the kill and kept their own Wild Hunt");
+  ctx.log("PASS: a friend who fought A's aspect in A's party world helped the kill and kept their own Wild Hunt, and reading the Note to Amaya in A's world gave them no A2_4");
 }
