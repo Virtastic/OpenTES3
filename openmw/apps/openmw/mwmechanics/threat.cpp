@@ -243,9 +243,12 @@ namespace MWMechanics::Threat
         const Key ally = ownerKeyOf(target);
         if (healer == 0 || ally == 0)
             return;
+        // A cast or a potion only: a player's own regeneration gear or ability is nobody's help.
+        if (!temporary)
+            return;
         if (healthDelta > 0.f)
             registry().support(healer, ally, healthDelta, tunables());
-        else if (firstApply && temporary)
+        else if (firstApply)
             registry().buff(healer, ally, tunables());
     }
 
