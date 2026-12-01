@@ -15174,7 +15174,7 @@ do
   -- ghost player
   ghosts.handlers.MP_PlayerGhost({ id = 7, on = true })
   run(1)
-  check('a ghost player fades in to Chameleon 60 on its puppet (local only)', cham.puppetA == 60, tostring(cham.puppetA))
+  check('a ghost player fades in to Chameleon 75 on its puppet (local only; OT3-1080: alpha 0.25, the engine floor)', cham.puppetA == 75, tostring(cham.puppetA))
   check('nothing travelled on the wire', #env.calls.events == 0)
   ghosts.handlers.MP_PlayerGhost({ id = 7, on = false })
   run(1)
@@ -15202,10 +15202,10 @@ do
   ghosts.pose({ net = ghosts.GHOST_ID_BASE + 99, x = 0, y = 0, z = 0 }, 2) -- not subscribed
   check('an unsubscribed ghost id builds nothing', #created == 1)
   run(1)
-  check('the ghost fades in', cham[g.id] == 60, tostring(cham[g.id]))
+  check('the ghost fades in (OT3-1080: to 75)', cham[g.id] == 75, tostring(cham[g.id]))
   -- OT3-1078: the page mirror says what this viewer is shown (a scenario reads it beside a screenshot)
-  check('OT3-1078: window.omw.state.ghostDump names the ghost body, faded to 60',
-    env.calls.testSet.ghostDump == 'g3=obj/60', tostring(env.calls.testSet.ghostDump))
+  check('OT3-1078: window.omw.state.ghostDump names the ghost body, faded to 75',
+    env.calls.testSet.ghostDump == 'g3=obj/75', tostring(env.calls.testSet.ghostDump))
   ghosts.handlers.MP_GhostActor({ gid = gid, of = 7, cellKey = '3,4', ref = orig, dead = true })
   check('dead: the copy is killed locally', sent[#sent].name == 'MP_Kill' and sent[#sent].id == g.id)
   ghosts.handlers.MP_GhostActorEnd({ gid = gid })
@@ -15234,7 +15234,7 @@ do
     ghosts.pose({ net = gid2, x = 1, y = 1, z = 1 }, clock)
     local o = created[#created]
     run(1)
-    check('OT3-531: a ghost body stands, faded in', o ~= nil and ghosts.isGhost(o) and cham[o.id] == 60)
+    check('OT3-531: a ghost body stands, faded in', o ~= nil and ghosts.isGhost(o) and cham[o.id] == 75)
     -- mid-teleport: count 0, remove() throws as the engine does
     o.count = 0
     o.remove = function() error("Can't remove 0 of 0") end
@@ -15742,6 +15742,26 @@ do
     io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a'):find("elseif n.kind == 'enable' and objects.claimEnableNote then%s+.-pcall%(objects.claimEnableNote, n%)") ~= nil)
   check('a network apply echo is still muted when claimed',
     objects.claimEnableNote({ kind = 'enable', ref = wall, cellKey = '-22,17', on = true, script = 'x' }) == false)
+  -- OT3-1080: a fork's variant (the peer's own copy) standing up is no world state: nothing goes
+  -- out and nothing is said (it was 'OUTBOUND DROPPED: ObjectEnabled why=unaddressable' at every fork).
+  do
+    local V = require('scripts.mp.variants')
+    local hadIs = V.isVariant
+    local copy = ref('vodunius nuccius', false)
+    copy.contentFile = nil
+    V.isVariant = function(o) return o == copy end
+    local before, printed = #enabledSent(), #env.calls.prints
+    local nCopy = { kind = 'enable', ref = copy, cellKey = '-2,-9', on = true }
+    local claimed = objects.claimEnableNote(nCopy)
+    objects.onScriptNote({ kind = 'enable', ref = copy, cellKey = '-2,-9', on = true })
+    local said = 0
+    for i = printed + 1, #env.calls.prints do
+      if env.calls.prints[i]:find('vodunius', 1, true) then said = said + 1 end
+    end
+    check('OT3-1080: a variant\'s own enable is not claimed, sent or said', claimed == false and #enabledSent() == before and said == 0,
+      string.format('claimed=%s sent=%d said=%d', tostring(claimed), #enabledSent() - before, said))
+    V.isVariant = hadIs
+  end
   C.contentFiles, C.getFormId = hadList, hadForm
   package.loaded['scripts.mp.objects'] = nil
 end

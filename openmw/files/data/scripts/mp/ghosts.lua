@@ -35,7 +35,11 @@ ghosts.GHOST_PHASE = '\0ghost'
 ghosts.VIEWER_PHASE = '\0viewer'
 -- OT3-278: the key a body that must not block this viewer is tagged with (see bodyKey).
 ghosts.PLAYER_PHASE = '\0player'
-local CHAMELEON = 60 -- alpha 0.4
+-- OT3-1080: alpha 0.25, the engine's floor (character.cpp setVisibility clamps 1 - n/100 to
+-- .25-.75). At 60 (alpha 0.4) a bystander took another player's private fight for a solid NPC he
+-- could not hurt (live 2026-12-01: Control at RAcast's Vodunius Nuccius, his own solid copy back
+-- at its post 394 u away). A ghost must read as a ghost at a glance; nothing else is added.
+local CHAMELEON = 75
 local FADE_SECONDS = 0.5
 
 local deps = {} -- { playerObjOf(id) -> puppet object }
@@ -325,9 +329,9 @@ end
 -- ------------------------------------------------------------------ fades (actors.tick)
 
 -- OT3-1078: THE PAGE MIRROR of what this viewer is shown (window.omw.state.ghostDump: the dump
--- below, e.g. 'g3=obj/60 p7=on/60'), said on change only. s639 proved the server's gauges and
+-- below, e.g. 'g3=obj/75 p7=on/75'), said on change only. s639 proved the server's gauges and
 -- said itself that nothing proved the ghost on the bystander's SCREEN; a scenario now reads this
--- (a ghost body exists, faded to Chameleon 60) beside its screenshot.
+-- (a ghost body exists, faded to Chameleon 75, OT3-1080) beside its screenshot.
 local lastDumpSaid = nil
 local function sayDump()
     local d = ghosts.dump()

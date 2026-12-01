@@ -2788,6 +2788,16 @@ function objects.claimEnableNote(n)
         n._claimed = false
         return false
     end
+    -- OT3-1080: A FORK'S VARIANT IS THE PEER'S OWN COPY (variants.lua: world.createObject, placed
+    -- and enabled for one phase). Its enable is no world state anyone could address: reported, it
+    -- was refused here as 'OUTBOUND DROPPED: ObjectEnabled why=unaddressable <npc>' at every fork,
+    -- which read like the cause of a bystander's broken view. The server already knows the variant
+    -- (it asked for it); nothing goes out and nothing is logged.
+    if variants.isVariant(obj) then
+        enableWatch[obj.id] = on
+        n._claimed = false
+        return false
+    end
     -- OT3-278: the ref usually does NOT resolve here (unloaded cell): obj.recordId needs the
     -- live object and throws "Object is not available"; obj.id does not. Read it guarded.
     local okR, rid = pcall(function() return obj.recordId end)

@@ -26,7 +26,7 @@
 //   2. THE PRIVATE FIGHT. A strikes a peaceful townsperson X (_phase PEACEFUL) for real: the peer
 //      forks it (phase.fork). On B's screen: X stands solid at full health (B's probe row), and the
 //      ghost mirror (window.omw.state.ghostDump, ghosts.lua, OT3-1078) holds a ghost BODY faded to
-//      Chameleon 60 ('g<n>=obj/60'). Screenshots of both screens (harness-out/s1311/). B then
+//      Chameleon 75 ('g<n>=obj/75', OT3-1080: alpha 0.25). Screenshots of both screens (harness-out/s1311/). B then
 //      swings at the ghost where A's copy fights: the peer's avatar swing meets it only as another
 //      phase ('"X"@0:phase'), A's copy loses no health to B, B's solid X neither, no second fork.
 //      B walks up to its own X and talks to it (a real Activate, the dialogue opens), goodbye.
@@ -221,8 +221,8 @@ export default async function run(ctx) {
   await snapTo(ctx, a, { x: home.x + awayX, y: home.y + awayY, z: home.z + 8 }, { what: 'away from the townsperson\'s spot', within: 500 });
   await ctx.sleep(4_000);
   await withEvidence(ctx, pair, /phase\.fork|phase\.variant|ghost|GhostActor/, async () => {
-    await b.waitFor('/g\\d+=obj\\/60/.test(String(window.omw.state.ghostDump||""))', 30_000,
-      `B is shown A's copy of "${X}" as a ghost body faded to Chameleon 60 (ghostDump "${await b.eval('String(window.omw.state.ghostDump||"")')}")`);
+    await b.waitFor('/g\\d+=obj\\/75/.test(String(window.omw.state.ghostDump||""))', 30_000,
+      `B is shown A's copy of "${X}" as a ghost body faded to Chameleon 75 (ghostDump "${await b.eval('String(window.omw.state.ghostDump||"")')}")`);
   });
   assert.equal(await b.eval(standingExpr(X)), true, `B's own "${X}" is not standing while A fights its private copy`);
   const rowB = await probeOf(b, X);
