@@ -1698,6 +1698,10 @@ M.avatarItemStatesTick = avatarItemStatesTick
 M.ownerActive = ownerActive
 M.visibleEffectIndexes = visibleEffectIndexes
 M.effectFxOf = effectFxOf
+-- OT3-1063 (finding 013): on an observer, what each player is under as the server last said
+-- (id -> { op key -> op }), and the puppets that must be given it again (a body spawned or rebuilt).
+M.observedActives = {}
+M.activesReplay = {}
 M.withoutBarCarried = withoutBarCarried
 M.rolledMagnitudes = rolledMagnitudes
 M.avatarSpellsReported = avatarSpellsReported

@@ -865,6 +865,8 @@ local function spawnPuppet(id, pose)
     if mp.isSystem() then actors.refollow(id, obj) end -- companions aim at the new body
     av.pushAvatarPolicy()
     av.applyAvatarDoc(id) -- Phase 2b: a doc that arrived before the body existed lands now
+    -- OT3-1063 (finding 013): what this player is under goes on the new body (once it is placed).
+    if not mp.isSystem() and av.observedActives[id] and next(av.observedActives[id]) then av.activesReplay[id] = true end
     print('[mp] puppet spawned for ' .. name .. ' (#' .. tostring(id) .. ')')
     -- Identity that arrived before the spawn applies now, so the first visible frame
     -- already has the right look/equipment/health.
@@ -2164,11 +2166,56 @@ local eventHandlers = {
     -- are mirrored, and a local Damage Health on it would fight that mirror.
     MP_AvatarActiveSpells = function(data)
         if not data or not data.id then return end
+        local observer = not (mp.isSystem())
+        -- OT3-1063 (finding 013): AN OBSERVER REMEMBERS WHAT EACH PLAYER IS UNDER, body or no
+        -- body. The catch-up (a resync: the server hands it over whenever that player comes into
+        -- view) often lands before the body exists or just before a look rebuilds it, and a
+        -- rebuilt body starts bare; spawnPuppet then queues the replay (activesReplayTick).
+        if observer and not data.replay then
+            local seen = av.observedActives[data.id]
+            if data.resync or not seen then seen = {}; av.observedActives[data.id] = seen end
+            -- The owner's instance key (a string on the wire; a number keyed as '%.0f').
+            local function opKey(sp, i)
+                local k = sp.key
+                if k == nil then k = sp.id or i end
+                return type(k) == 'number' and string.format('%.0f', k) or tostring(k)
+            end
+            for i, sp in ipairs(data.add or {}) do
+                if type(sp) == 'table' then local k = opKey(sp, i); seen[k] = sp end
+            end
+            for _, sp in ipairs(data.remove or {}) do
+                if type(sp) == 'table' then
+                    local k = sp.key ~= nil and opKey(sp, 0) or nil
+                    if k and seen[k] then
+                        seen[k] = nil
+                    else
+                        for k, v in pairs(seen) do if v.id == sp.id then seen[k] = nil; break end end
+                    end
+                end
+            end
+        end
         local p = puppets[data.id]
         if not (p and p.obj and p.obj:isValid()) then return end
+        -- A body not placed yet takes the whole set next frame instead (activesReplayTick).
+        if observer and data.resync and not data.replay and not p.obj.cell then
+            av.activesReplay[data.id] = true
+            return
+        end
         local spells = types.Actor.activeSpells(p.obj)
-        local observer = not (mp.isSystem())
         av.ownerActive[data.id] = av.ownerActive[data.id] or {}
+        -- A RESYNC IS THE WHOLE SET: what the body carries from before goes first (its glows too),
+        -- so a set handed over twice is applied once.
+        if observer and data.resync then
+            av.ownerActive[data.id] = {}
+            pcall(function()
+                local old = {}
+                for _, active in pairs(spells) do
+                    if active.temporary and active.activeSpellId then old[#old + 1] = active.activeSpellId end
+                end
+                for _, aid in ipairs(old) do spells:remove(aid) end
+            end)
+            pcall(function() p.obj:sendEvent('MP_EffectFx', { reset = true }) end)
+        end
         for _, sp in ipairs(data.add or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
             local effects = sp.effects or {}
@@ -2492,6 +2539,8 @@ local eventHandlers = {
             end
         end
         despawnPuppet(data.id)
+        av.observedActives[data.id] = nil -- OT3-1063: gone for good, and a rejoin is caught up afresh
+        av.activesReplay[data.id] = nil
         actors.forgetFollowers(data.id) -- gone for good: their companions stop being theirs
         remoteCell[data.id] = nil
         lastPose[data.id] = nil
@@ -4337,6 +4386,25 @@ guard.handlers(eventHandlers, { mpBody = true })
 -- OT3-278: one sub-tick of onUpdate that throws (a stale object: "Object is not available")
 -- must not abort every tick after it in the frame, frame after frame. Each runs guarded; a
 -- failure is logged with WHICH tick and a traceback, at most once per tick per 5 s.
+-- OT3-1063 (finding 013): a body that was spawned or rebuilt, or one the catch-up reached before
+-- it was placed, is given what its player is under as soon as it stands in a cell: the whole set,
+-- as a resync (no landing burst; what it carried goes first, so a second replay changes nothing).
+local function activesReplayTick()
+    for id in pairs(av.activesReplay) do
+        local p = puppets[id]
+        local okV, valid = pcall(function() return p and p.obj:isValid() end)
+        if not (okV and valid) then
+            av.activesReplay[id] = nil
+        elseif p.obj.cell then
+            av.activesReplay[id] = nil
+            local add = {}
+            for _, sp in pairs(av.observedActives[id] or {}) do add[#add + 1] = sp end
+            if #add > 0 then
+                eventHandlers.MP_AvatarActiveSpells({ id = id, add = add, remove = {}, resync = true, replay = true })
+            end
+        end
+    end
+end
 local tickStep = guard.step -- logs '[mp] onUpdate tick <name> failed: <msg>', rate-limited
 
 return guard.script({
@@ -4384,6 +4452,7 @@ return guard.script({
             tickStep('restoreTick', restoreTick)
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
             tickStep('puppetTick', puppetTick)
+            tickStep('activesReplayTick', activesReplayTick) -- OT3-1063 finding 013
             tickStep('chargenTick', chargenTick)
             tickStep('chargenSealTick', kit.chargenSealTick) -- OT3-724: no opening replay for a finished character
             if net.state == 'Joined' then

@@ -23324,6 +23324,29 @@ do
   check('effectfx.lua is packed and installed', cm:find('scripts/mp/effectfx.lua', 1, true) ~= nil)
 end
 
+print('OT3-1063 finding 013: a friend who cast out of view shows it when they come into view (the catch-up, the mirror, the replay)')
+do
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+  local h = gl:sub(gl:find('MP_AvatarActiveSpells = function(data)', 1, true) or 1, (gl:find('MP_AvatarRestore = function(data)', 1, true) or 2) - 1)
+  local iMirror = h:find('if observer and not data.replay then', 1, true)
+  local iBody = h:find('if not (p and p.obj and p.obj:isValid()) then return end', 1, true)
+  check('an observer keeps what each player is under BEFORE asking for the body (an op for no body was lost)',
+    iMirror ~= nil and iBody ~= nil and iMirror < iBody
+    and h:find('if data.resync or not seen then seen = {}; av.observedActives[data.id] = seen end', 1, true) ~= nil)
+  check('a catch-up for a body not placed yet waits for the replay',
+    h:find('if observer and data.resync and not data.replay and not p.obj.cell then\n            av.activesReplay[data.id] = true', 1, true) ~= nil)
+  check('a resync is the whole set: the body\'s temporary spells and glows go first, so twice is once',
+    h:find('for _, aid in ipairs(old) do spells:remove(aid) end', 1, true) ~= nil
+    and h:find("p.obj:sendEvent('MP_EffectFx', { reset = true })", 1, true) ~= nil
+    and pp:find('if data.reset == true then glowBook = EffectFx.newBook() end', 1, true) ~= nil)
+  check('a spawned or rebuilt body queues the replay, and the tick hands it the set as a resync once it stands in a cell',
+    gl:find('if not mp.isSystem() and av.observedActives[id] and next(av.observedActives[id]) then av.activesReplay[id] = true end', 1, true) ~= nil
+    and gl:find("eventHandlers.MP_AvatarActiveSpells({ id = id, add = add, remove = {}, resync = true, replay = true })", 1, true) ~= nil
+    and gl:find("tickStep('activesReplayTick', activesReplayTick)", 1, true) ~= nil)
+  check('a player who leaves the world is forgotten', gl:find('av.observedActives[data.id] = nil -- OT3-1063', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

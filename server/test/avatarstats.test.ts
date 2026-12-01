@@ -533,7 +533,13 @@ test("a player's active effects reach the other clients, and a late joiner is ca
 
   const c = await TestClient.connect(server.port);
   t.after(() => c.close());
-  await c.joinAsNew('Latecomer');
+  const { playerId: cId } = await c.joinAsNew('Latecomer');
+  await c.waitEvent('PlayerList');
+  // OT3-1063 (finding 013): the catch-up comes with A's looks, when A comes into view.
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(c.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'not before A is in view');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === cId);
   const catchUp = await c.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
   assert.deepEqual((catchUp.value as { add: { key: string; id: string }[] }).add.map((s) => s.id), ['invisibility'],
     'a late joiner is told what A is under');
@@ -545,10 +551,43 @@ test("a player's active effects reach the other clients, and a late joiner is ca
   await b.waitEvent('AvatarActiveSpells', (v) => ((v as { remove?: unknown[] })?.remove?.length ?? 0) > 0);
   const d = await TestClient.connect(server.port);
   t.after(() => d.close());
-  await d.joinAsNew('Later');
+  const { playerId: dId } = await d.joinAsNew('Later');
   await d.waitEvent('PlayerList');
+  d.sendCellChange('0,0', 0, 0, 0);
+  await d.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === dId);
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(d.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'nothing to catch up on');
+});
+
+// OT3-1063 (finding 013): A FRIEND WHO CAST OUT OF VIEW. The op went only to those in view
+// (OT3-509), so whoever walked up to A afterwards saw A solid, unlit, unshielded for the
+// effect's whole duration. Coming into view hands over what A is under, as a resync, either way
+// round: B walking to A, and A walking to B.
+test('OT3-1063: coming into view of a player hands over what they are under (a resync)', async (t) => {
+  const { server, a } = await world(t);
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  const { playerId: bId } = await b.joinAsNew('Wanderer');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange("Arrille's Tradehouse", 0, 0, 0); // indoors: out of A's view
+  await b.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === bId);
+  b.inbox.events.length = 0;
+  a.sendEvent('PlayerSpellbook', { add: ['invisibility'] });
+  a.sendEvent('PlayerActiveSpells', { add: [{ key: '9', id: 'invisibility', effects: [0] }], remove: [] });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(b.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'B is out of view: no op (OT3-509)');
+  b.sendCellChange('0,0', 0, 0, 0);
+  const got = await b.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
+  const body = got.value as { add: { key: string; id: string }[]; resync?: boolean };
+  assert.deepEqual(body.add.map((s) => s.id), ['invisibility'], 'B walking up to A learns what A is under');
+  assert.equal(body.resync, true, 'as a resync: no landing burst on B\'s screen');
+  // ...and the other way round: A walks to where B now stands, after B stepped away again.
+  b.sendCellChange("Arrille's Tradehouse", 0, 0, 0);
+  await b.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === bId && (v as { cellKey?: string }).cellKey === "Arrille's Tradehouse");
+  b.inbox.events.length = 0;
+  a.sendCellChange("Arrille's Tradehouse", 100, 0, 0);
+  const again = await b.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
+  assert.equal((again.value as { resync?: boolean }).resync, true, 'A walking up to B: the same catch-up');
 });
 
 // A DEATH THE PEER DOES NOT CONFIRM IS NOT A DEATH. The raise-only path already refuses a

@@ -186,6 +186,16 @@ export function sendLooks(store: PlayerStore, to: Player, of: Player): void {
   if (doc?.appearance) to.peer.sendEvent('PlayerAppearance', { id: of.id, ...doc.appearance });
   const eq = (of.inWorld && of.equipRelayed) || doc?.equipment; // OT3-629: a live conjured blade too
   if (eq) to.peer.sendEvent('PlayerEquipment', { id: of.id, slots: equipmentToL(eq) });
+  // OT3-1063 (finding 013): ...AND WHAT THEY ARE UNDER. An active-spell op goes only to those in
+  // view of its owner (OT3-509), so a friend who drank Invisibility, cast Light or Levitate, or
+  // raised a Shield in another cell walked into view solid, dark, falling under their streamed
+  // pose and unsheathed, for as long as the effect lasted. Whoever comes into view of a player
+  // (a join, either one's cell change) is handed what that player is under, as a resync: the
+  // copy applies it without the landing burst (global.lua MP_AvatarActiveSpells). The peer gets
+  // its own from each owner's resyncActive.
+  if (to.system !== true && of.system !== true && of.actives && of.actives.size > 0) { // OT3-569: at most MAX_LIVE_ACTIVES
+    to.peer.sendEvent('AvatarActiveSpells', { id: of.id, add: [...of.actives.values()], remove: [], resync: true });
+  }
 }
 
 // ------------------------------------------------------- per-message handlers
@@ -3275,13 +3285,9 @@ export function syncStateOnJoin(ctx: StateCtx, joiner: Player): void {
     const doc = ctx.store.getCached(other.charId);
     // OT3-59: looks only for those in view (the rest arrive with the cell change, sendLooks).
     if (joiner.system === true || other.system === true || cellsVisible(other.cellKey, joiner.cellKey)) sendLooks(ctx.store, joiner, other);
-    // What the others are under right now (a joining PEER gets these from each owner's
-    // resyncActive on SimReady instead, with their real instance keys).
-    if (joiner.system !== true && other.actives && other.actives.size > 0) { // OT3-569: at most MAX_LIVE_ACTIVES each
-      // OT3-1063 (finding 012): `resync`, so the joiner's puppet shows the glows without replaying
-      // each effect's landing burst and sound (global.lua MP_AvatarActiveSpells).
-      joiner.peer.sendEvent('AvatarActiveSpells', { id: other.id, add: [...other.actives.values()], remove: [], resync: true });
-    }
+    // What the others in view are under right now rides sendLooks above (OT3-1063 finding 013:
+    // a resync, sent again whenever one comes into view; a joining PEER gets these from each
+    // owner's resyncActive on SimReady instead, with their real instance keys).
     // Phase 2b: a JOINING PEER gets the whole character of everyone already here.
     if (joiner.system === true && !other.system && doc) {
       joiner.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED, other));
