@@ -72,6 +72,21 @@ namespace MWMP
         const float dist = along > 0.f ? std::abs(side * c - fwd * s) : len;
         return dist <= slack;
     }
+
+    /** OT3-1416: does a candidate body beat the best one so far for a swing's contact? A body inside
+     *  vanilla's reach and arc (`inVanilla`) always beats one that only the lag slack let in; between
+     *  two of the same kind the nearer wins (vanilla's rule). Without this the slack's widened arc let
+     *  a party member's avatar standing beside or a step behind the swinger (overlapping, at -50 u)
+     *  outrank the creature both were hitting at 60 u in plain sight: every blow went to the friend,
+     *  the pvp veto dropped it, and the creature never took one (gate 169dd1e1: s109, s118). */
+    inline bool meleeContactBetter(bool inVanilla, float dist, bool haveBest, bool bestInVanilla, float bestDist)
+    {
+        if (!haveBest)
+            return true;
+        if (inVanilla != bestInVanilla)
+            return inVanilla;
+        return dist < bestDist;
+    }
 }
 
 #endif

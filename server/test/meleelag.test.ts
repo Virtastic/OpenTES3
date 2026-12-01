@@ -61,6 +61,15 @@ int main()
     CHECK(inMeleeArc(100.f, 0.f, 1.f, 0.f, sinHalf, 0.f) && !inMeleeArc(-30.f, 0.f, 1.f, 0.f, sinHalf, 24.f));
     // On top of the attacker: only with slack.
     CHECK(inMeleeArc(0.f, 0.f, 0.f, 1.f, sinHalf, 24.f) && !inMeleeArc(0.f, 0.f, 0.f, 1.f, sinHalf, 0.f));
+    // OT3-1416 (gate 169dd1e1, s109/s118): a friend's avatar overlapping the swinger (-50 u, in only
+    // through the slack) never outranks the creature both hit at 60 u inside vanilla's arc, in
+    // either order of the actor list; among equals the nearer wins, as vanilla.
+    using MWMP::meleeContactBetter;
+    CHECK(meleeContactBetter(true, 60.f, true, false, -50.f)); // forager after the friend: it wins
+    CHECK(!meleeContactBetter(false, -50.f, true, true, 60.f)); // friend after the forager: it loses
+    CHECK(meleeContactBetter(false, -50.f, false, false, 0.f)); // nothing better: the slack still serves
+    CHECK(meleeContactBetter(true, 40.f, true, true, 60.f) && !meleeContactBetter(true, 70.f, true, true, 60.f));
+    CHECK(meleeContactBetter(false, 10.f, true, false, 30.f) && !meleeContactBetter(false, 30.f, true, false, 10.f));
     std::printf("%d checks, %d failed\\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }
@@ -89,6 +98,10 @@ test('OT3-1081: getHitContact and the hit\'s reach recheck use the slack for ava
   assert.match(contact, /const float slack = whyNot \? avatarMeleeSlack\(actor, target\) : 0\.f;/);
   assert.match(contact, /!isInMeleeReach\(actor, target, reach \+ slack\)/);
   assert.match(contact, /MWMP::inMeleeArc\(actorToTargetRaw\.x\(\), actorToTargetRaw\.y\(\), actorDirXY\.x\(\), actorDirXY\.y\(\),\s*fCombatAngleXY, slack\)/);
+  // OT3-1416: the contact is ranked vanilla-first, so the slack never steals a blow from a body in plain reach.
+  assert.match(contact, /const bool inVanilla = !behind && !wide && isInMeleeReach\(actor, target, reach\);/);
+  assert.match(contact, /MWMP::meleeContactBetter\(inVanilla, dist, !result\.isEmpty\(\), !lagged, minDist\)/);
+  assert.doesNotMatch(contact, /dist >= minDist \|\|/);
   // whyNot is the avatar test (an NPC's swing keeps slack 0 and vanilla's checks).
   assert.match(contact, /const bool whyNot = actor != getPlayer\(\) && MWMP::isAvatar\(actor\.getCellRef\(\)\.getRefNum\(\)\);/);
   const npc = readFileSync(NPC, 'utf8');

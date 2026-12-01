@@ -829,9 +829,9 @@ namespace MWMechanics
             // anyone else: vanilla).
             const float slack = whyNot ? avatarMeleeSlack(actor, target) : 0.f;
             const float dist = getDistanceToBounds(actor, target);
-            if (dist >= minDist || !isInMeleeReach(actor, target, reach + slack))
+            if (!isInMeleeReach(actor, target, reach + slack))
             {
-                reject(target, dist >= minDist ? "farther" : "reach", dist);
+                reject(target, "reach", dist);
                 continue;
             }
 
@@ -855,6 +855,15 @@ namespace MWMechanics
                         fCombatAngleXY, slack)))
             {
                 reject(target, behind ? "behind" : "angleXY", dist);
+                continue;
+            }
+
+            // OT3-1416: a body inside vanilla's reach and arc outranks one only the lag slack let in
+            // (a friend's avatar overlapping the swinger), nearer first among equals.
+            const bool inVanilla = !behind && !wide && isInMeleeReach(actor, target, reach);
+            if (!MWMP::meleeContactBetter(inVanilla, dist, !result.isEmpty(), !lagged, minDist))
+            {
+                reject(target, "farther", dist);
                 continue;
             }
 
@@ -887,7 +896,7 @@ namespace MWMechanics
             minDist = dist;
             result = target;
             // OT3-1081: say when only the lag slack let it in (a live read of how much it is used).
-            lagged = slack > 0.f && (behind || wide || !isInMeleeReach(actor, target, reach));
+            lagged = !inVanilla;
             laggedSlack = slack;
         }
         if (whyNot && lagged && !result.isEmpty())
