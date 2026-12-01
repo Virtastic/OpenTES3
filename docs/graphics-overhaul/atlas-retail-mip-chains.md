@@ -204,5 +204,5 @@ The read is aggregated: count the lines per `tier=` and per answer, never copy a
 
 **Still no reading.** Release 6 went live at 15:22 UTC (engine `5db57bd2a01b`; `opentes3-mp` restarted then, so the
 gateway's log starts there). From 15:23 to 15:33 it held no `[telemetry]` line and three `conn.open` events (the
-deploy's probes): no player yet. Release 5's 69 minutes before it held none either. The live answer waits on players;
+deploy's probes): no player yet. Release 5's log held none up to 15:02 either (passes 25 and 26). The live answer waits on players;
 s1283 on release 6's images (the coordinator's `~/opentes3-work/logs/s1283-r6*`) is the nearer source.
