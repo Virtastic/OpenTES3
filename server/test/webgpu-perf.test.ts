@@ -1214,7 +1214,9 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   assert.match(render, /if \(keepDraw\(renderInfo, fast, \*this\)\)\s*\{\s*gOwedApply = needApply;/);
   assert.match(render, /if \(gOwedApply && previous && previous->_parent == _parent\)\s*state\.apply\(_parent->getStateSet\(\)\);/);
   // what a record compares by address is held; records are made after the full draw, by the draw's chain
-  assert.match(body(bridge, 'void pinLevel(KeepSlot& slot, std::uint32_t l, const osg::StateSet* ss)'), /pins\.emplace_back\(ss\);/);
+  // (round 13: through pinSet, which the shared blocks use too)
+  assert.match(body(bridge, 'void pinLevel(KeepSlot& slot, std::uint32_t l, const osg::StateSet* ss)'), /pinSet\(slot\.pins\[l\], ss\);/);
+  assert.match(body(bridge, 'void pinSet(std::vector<osg::ref_ptr<const osg::Referenced>>& pins, const osg::StateSet* ss)'), /pins\.emplace_back\(ss\);/);
   const complete = body(bridge, 'void completeKeep(KeepSlot& slot, const osgUtil::StateGraph* graph, osg::State& state, const osg::Geometry& g,');
   assert.match(complete, /if \(ks\.value\.source != top \|\| ks\.value\.version != top->getModifiedCount\(\)\)\s*return refused\(\);/);
   assert.match(complete, /pinGeometry\(slot, g\);/);
@@ -1276,4 +1278,46 @@ test('OT3-1029 (round 12): the frame uniforms have one block of their own (bindi
   assert.match(read(join('tools', 'osg-bench', 'osg_bench.cpp')), /osg-bench: named contents checksum %016llx/);
   // the host test of a root uniform set every frame
   assert.ok(read(join('test', 'wg_keep_test.cpp')).includes('frameUniformsEveryFrame();'));
+});
+
+test('OT3-1029 (round 13): a kept draw\'s frame and light-list blocks are shared by the records reading them from the same uniforms, synced once and bound from one slice', opts, () => {
+  // the scene's frame block is wgsl-prep's FRAME_BLOCK (group 0, binding 4), its light block OmwLightUniforms
+  const prep = read('wgsl-prep.mjs');
+  const binding = /export const FRAME_BLOCK = \{\s*binding: (\d+),/.exec(prep);
+  const light = /\{ binding: (\d+), name: 'OmwLightUniforms'/.exec(prep);
+  assert.ok(binding && light);
+  const hpp = read('wgpu_scene.hpp');
+  assert.match(hpp, new RegExp(`constexpr std::uint32_t kFrameBlockBinding = ${binding[1]};`));
+  assert.match(hpp, new RegExp(`constexpr std::uint32_t kLightBlockBinding = ${light[1]};`));
+  assert.match(hpp, /constexpr std::uint32_t kFrameBlockGroup = 0;/);
+  // wg_keep.hpp: the shared sources leave the record's level loop and are synced in check(), once in sync
+  const keep = read('wg_keep.hpp');
+  assert.match(keep, /struct Shared\s*\{/);
+  assert.match(keep, /bool sync\(Shared& s, const Chain& c, Ops& ops, std::uint64_t& refound\)/);
+  assert.match(keep, /for \(Shared\* s : r\.shared\)\s*\{\s*if \(!s \|\| !s->valid \|\| \(!s->inSync\(c\) && !ops\.syncShared\(\*s, c\)\)\)\s*return Verdict::Uniform;/);
+  assert.match(keep, /while \(i < own && sources\[i\]\.level < l\)/);
+  assert.match(keep, /const Source& s = r\.current\(own\);/);
+  // the scene: a frame block with every member answered may be shared; a shared one binds its cached slice
+  const scene = read('wgpu_scene.cpp');
+  assert.match(scene, /kb\.shareable = g == kFrameBlockGroup && \(b\.binding == kFrameBlockBinding \|\| b\.binding == kLightBlockBinding\)\s*&& !unsetHere;/);
+  const kept = body(scene, 'bool Scene::drawKept(KeptDraw& k, const DrawInputs& matrices)');
+  assert.match(kept, /if \(kb\.shared\)\s*\{[\s\S]*?if \(sh\.sliceSerial == I\.frameSerial && sh\.sliceGen == sh\.gen\)/);
+  assert.ok(kept.indexOf('if (kb.shared)') < kept.indexOf('else if (kb.matrices)'));
+  // the bridge: joined in completeKeep before the sources are sorted, synced through KeepOps, swept
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const complete = body(bridge, 'void completeKeep(KeepSlot& slot, const osgUtil::StateGraph* graph, osg::State& state, const osg::Geometry& g,');
+  assert.ok(complete.indexOf('shareKeptBlocks(slot, chain);') > 0 && complete.indexOf('shareKeptBlocks(slot, chain);') < complete.indexOf('r.sortSources()'));
+  assert.match(complete, /r\.shared\.clear\(\);[^\n]*\n\s*slot\.shared\.clear\(\);/);
+  assert.match(bridge, /bool syncShared\(omw::wg::keep::Shared& sh, const omw::wg::keep::Chain& c\) const/);
+  assert.match(bridge, /e\.scene\.moved\(src\.scene, value\);/);
+  // a block two light lists pull apart in one pass: the second record moves to the block of its own sets
+  assert.match(bridge, /if \(sh\.seen == gKeepSerial\)/);
+  assert.match(bridge, /conflict = &sh;\s*return false;/);
+  assert.match(bridge, /if \(rejoinShared\(\*slot, \*conflict, chain\)\)\s*v = omw::wg::keep::check\(/);
+  assert.match(read('wg_keep.hpp'), /s->seen = ops\.pass\(\);/);
+  assert.match(bridge, /sweepSharedBlocks\(\); \/\/ OT3-1029 \(round 13\)/);
+  assert.match(bridge, /gens\.issued\(s\.location, r\.current\(s\)\.uniform,/);
+  // the host test and the bench's counters
+  assert.ok(read(join('test', 'wg_keep_test.cpp')).includes('sharedFrameBlock();'));
+  assert.match(read(join('tools', 'osg-bench', 'osg_bench.cpp')), /osg-bench: shared blocks: %llu joins, %llu made, %\.2f syncs a frame/);
 });

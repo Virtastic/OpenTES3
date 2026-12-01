@@ -540,6 +540,12 @@ int main(int argc, char** argv)
     std::printf("osg-bench: kept draws %.1f a frame (%.1f%% of %d objects)\n",
         double(omw::wg::perf::gKeptDraws - keptBefore) / measured,
         100.0 * double(omw::wg::perf::gKeptDraws - keptBefore) / measured / drawCount, drawCount);
+    // OT3-1029 (round 13): the kept draws' shared frame blocks (records joined, blocks made, syncs: a sync a
+    // frame per shared block whose sources moved, not one a draw).
+    std::printf("osg-bench: shared blocks: %llu joins, %llu made, %.2f syncs a frame\n",
+        static_cast<unsigned long long>(omw::wg::perf::gKeepSharedJoins),
+        static_cast<unsigned long long>(omw::wg::perf::gKeepSharedMade),
+        double(omw::wg::perf::gKeepSharedSyncs) / frames);
     const double frameMs = bench_perf_field("frameMs"), drawMs = bench_perf_field("drawMs"),
                  gatherMs = bench_perf_field("gatherMs"), replayMs = bench_perf_field("replayMs"),
                  submitMs = bench_perf_field("submitMs");

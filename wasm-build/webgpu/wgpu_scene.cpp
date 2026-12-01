@@ -2840,6 +2840,7 @@ namespace OmwWgpu
                 recordFail = !direct;
                 return;
             }
+            bool unsetHere = false; // (round 13: a member of this block GL answers from the program's last value)
             for (std::size_t k = 0; k < plan.asked.size(); ++k)
             {
                 const BlockPlan::Member& mem = plan.members[plan.asked[k]];
@@ -2867,6 +2868,7 @@ namespace OmwWgpu
                 {
                     const std::uint8_t seen = mem.m->uniformLogged[mem.ui];
                     r.unset.emplace_back(mem.id, static_cast<std::uint8_t>(seen ? seen - 1 : 0));
+                    unsetHere = true;
                 }
             }
             if (plan.layoutId)
@@ -2879,6 +2881,9 @@ namespace OmwWgpu
                 kb.layoutId = plan.layoutId;
                 kb.identHash = plan.identHash;
                 kb.idents = plan.idents;
+                // OT3-1029 (round 13): the frame or light-list block, every member answered: it may be shared.
+                kb.shareable = g == kFrameBlockGroup && (b.binding == kFrameBlockBinding || b.binding == kLightBlockBinding)
+                    && !unsetHere;
             }
             kb.bytes.assign(plan.last.data(), plan.last.data() + b.size);
         }
@@ -4582,6 +4587,40 @@ namespace OmwWgpu
     // the frame's miss counts and by-name lines too (the record's unset members, the blocks' unused
     // names, the texture groups' notes, as the full path counts them). Everything that can refuse is
     // checked before the first call.
+    bool Scene::shareKept(const KeptDraw& k, std::uint32_t bi, KeptShared& out) const
+    {
+        out = KeptShared();
+        if (!k.valid || bi >= k.blocks.size())
+            return false;
+        const KeptDraw::Block& kb = k.blocks[bi];
+        if (!kb.shareable || !kb.layoutId || kb.matrices || !kb.plan || !kb.unpacked.empty()
+            || kb.idents.size() != static_cast<const Impl::BlockPlan*>(kb.plan)->members.size())
+            return false;
+        const Impl::BlockPlan& plan = *static_cast<const Impl::BlockPlan*>(kb.plan);
+        for (const KeptDraw::Source& src : k.sources)
+        {
+            if (src.block != bi || src.texture)
+                continue;
+            if (src.dirty || src.unpacked || src.member >= plan.members.size())
+                return false;
+            const Impl::BlockPlan::Member& mem = plan.members[src.member];
+            KeptShared::Source& s = out.sources.emplace_back();
+            s.value = src.value;
+            s.member = src.member;
+            s.uniform = mem.m->reflection.uniforms[mem.ui];
+            s.layout = mem.layout;
+        }
+        if (out.sources.empty())
+            return false;
+        out.layoutId = kb.layoutId;
+        out.size = static_cast<std::uint32_t>(kb.bytes.size());
+        out.identHash = kb.identHash;
+        out.idents = kb.idents;
+        out.bytes = kb.bytes;
+        out.valid = true;
+        return true;
+    }
+
     bool Scene::drawKept(KeptDraw& k, const DrawInputs& matrices)
     {
         Impl& I = *mImpl;
@@ -4720,7 +4759,57 @@ namespace OmwWgpu
                 ++I.perf.uniformBlocks;
                 std::uint32_t chunk = 0;
                 std::uint64_t offset = 0;
-                if (kb.matrices)
+                if (kb.shared)
+                {
+                    // OT3-1029 (round 13): the block every kept draw sharing it binds, its slice of the frame found
+                    // or written once per frame and change of its values (the bridge handed those in: moved()).
+                    KeptShared& sh = *kb.shared;
+                    if (!sh.valid || sh.size != b.size || sh.layoutId != kb.layoutId)
+                        return refuse();
+                    if (sh.sliceSerial == I.frameSerial && sh.sliceGen == sh.gen)
+                    {
+                        chunk = sh.chunk;
+                        offset = sh.offset;
+                        ++I.perf.uniformSlices;
+                    }
+                    else
+                    {
+                        if (const omw::wg::perf::BlockSliceCache::Slice* hit = I.blockSlices.find(
+                                sh.layoutId, sh.identHash, sh.idents.data(), sh.idents.size(), I.frameSerial))
+                        {
+                            chunk = hit->chunk;
+                            offset = hit->offset;
+                            ++I.perf.uniformSlices;
+                        }
+                        else
+                        {
+                            for (const std::uint32_t i : sh.unpacked)
+                            {
+                                KeptShared::Source& src = sh.sources[i];
+                                src.unpacked = false;
+                                std::uint64_t token = 0;
+                                omw::wg::uniforms::writeAnswer(src.uniform, src.layout, token, src.value.floats,
+                                    src.value.ints, src.value.count, src.value.token, sh.bytes.data(), b.size,
+                                    I.blockScratch.data());
+                            }
+                            sh.unpacked.clear();
+                            const std::optional<RingSlice> off = I.ringAlloc(I.uniformRing, b.size);
+                            if (!off)
+                                return refuse();
+                            chunk = off->chunk;
+                            offset = off->offset;
+                            I.perf.uniformBytes += b.size;
+                            std::memcpy(I.uniformRing.mirrors[chunk].data() + offset, sh.bytes.data(), b.size);
+                            I.blockSlices.keep(sh.layoutId, sh.identHash, sh.idents.data(), sh.idents.size(), I.frameSerial,
+                                chunk, offset);
+                        }
+                        sh.sliceSerial = I.frameSerial;
+                        sh.sliceGen = sh.gen;
+                        sh.chunk = chunk;
+                        sh.offset = offset;
+                    }
+                }
+                else if (kb.matrices)
                 {
                     // bindResources' direct path: the three matrices into the program's mirror, a member whose
                     // answer carries its last write's token kept, the slice reused when no byte changed.

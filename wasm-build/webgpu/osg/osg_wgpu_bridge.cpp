@@ -1699,6 +1699,7 @@ namespace
     void flushKeepReplay(omw::wg::keep::Record& r);
     void flushKeepReplays();
     void dropKeepReplay(omw::wg::keep::Record& r);
+    void sweepSharedBlocks(); // OT3-1029 (round 13)
 
     // ---- the recorder ----------------------------------------------------------------------------
     struct Recorder
@@ -1909,6 +1910,7 @@ namespace
             endFrame();
             frame = f;
             ++gKeepFrame; // OT3-1029 (round 11): the kept draws' per-frame memos start over
+            sweepSharedBlocks(); // OT3-1029 (round 13)
             ++gKeepSerial;
             applyOcclusionResults(); // WG7: finished readbacks, for the next cull's getVisibleRatio
             frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
@@ -2164,7 +2166,25 @@ namespace
     // draw, the bridge's half (what the draw read: wg_keep.hpp Record) and the scene's (what it resolved:
     // OmwWgpu::KeptDraw). The WebGPU leaf checks it before applying anything (WgRenderLeaf::render,
     // keepDraw) and, when it holds, the scene draws it again with only the matrices computed.
-    struct KeepSlot
+    // OT3-1029 (round 13): a frame or light-list block kept draws share (wg_keep.hpp Shared, the scene's
+    // KeptShared), keyed by its layout and the StateSets its sources resolve at (gSharedBlocks); every record
+    // that joined it holds it (KeepSlot::shared). `pins`: the StateSets (and their uniforms) of its levels as
+    // last synced. It follows its StateSets when they are others (a light list: OpenMW's are new
+    // StateSets every frame, one per set of lights, so every draw of that list follows it to the same new one).
+    // A block already read in this pass that a record finds on other StateSets is one two lists pull apart (a
+    // kept slot drawn by another instance of its drawable): that record moves to the block of its own sets
+    // (rejoinShared) instead of moving it.
+    struct SharedEntry
+    {
+        omw::wg::keep::Shared keep;
+        OmwWgpu::KeptShared scene;
+        std::uint64_t key = 0;
+        std::array<std::vector<osg::ref_ptr<const osg::Referenced>>, omw::wg::keep::kMaxDepth> pins;
+    };
+    std::unordered_map<std::uint64_t, std::vector<std::shared_ptr<SharedEntry>>> gSharedBlocks;
+    std::size_t gSharedCount = 0;
+
+        struct KeepSlot
     {
         // Its key's chain structure (RecorderCallback::keepSlot: with the camera and the order of the
         // drawable's leaves with that key in the frame). Not the StateGraph: a StateGraph is another one
@@ -2178,6 +2198,7 @@ namespace
         OmwWgpu::KeptDraw scene;
         omw::wg::keep::Backoff backoff;
         bool zeroToOne = false; // the GL clip control the draw's projection was remapped with
+        std::vector<std::shared_ptr<SharedEntry>> shared; // OT3-1029 (round 13): the blocks its record shares
     };
     // The record the leaf being drawn in full wants made (recordGeometry), for its drawable.
     struct KeepAsk
@@ -2426,9 +2447,8 @@ namespace
     }
 
     // OT3-1029 (round 11): what a record compares by address, held (KeepSlot::pins).
-    void pinLevel(KeepSlot& slot, std::uint32_t l, const osg::StateSet* ss)
+    void pinSet(std::vector<osg::ref_ptr<const osg::Referenced>>& pins, const osg::StateSet* ss)
     {
-        auto& pins = slot.pins[l];
         pins.clear();
         if (!ss)
             return;
@@ -2440,6 +2460,10 @@ namespace
                 pins.emplace_back(entry.first.get());
         for (const auto& [name, entry] : ss->getUniformList())
             pins.emplace_back(entry.first.get());
+    }
+    void pinLevel(KeepSlot& slot, std::uint32_t l, const osg::StateSet* ss)
+    {
+        pinSet(slot.pins[l], ss);
     }
     void pinGeometry(KeepSlot& slot, const osg::Geometry& g)
     {
@@ -2468,6 +2492,9 @@ namespace
     // value an earlier draw left in the program, which GL reads, depends on the draw order: not kept); its
     // level, object and modified count are kept, and the program's last-applied node for it (the replay).
     // Each texture unit read: the texture at its top. Then the geometry's stamp, the link epoch.
+    void shareKeptBlocks(KeepSlot& slot, const omw::wg::keep::Chain& chain); // (round 13, below KeepOps)
+    bool rejoinShared(KeepSlot& slot, omw::wg::keep::Shared& from, const omw::wg::keep::Chain& chain);
+    std::uint64_t sharedKey(std::uint32_t layoutId, std::uint64_t levels, const omw::wg::keep::Chain& chain);
     void completeKeep(KeepSlot& slot, const osgUtil::StateGraph* graph, osg::State& state, const osg::Geometry& g,
         const StateInputs& inputs)
     {
@@ -2476,6 +2503,8 @@ namespace
         r.valid = false;
         r.sources.clear();
         r.textures.clear();
+        r.shared.clear(); // (OT3-1029 round 13: the blocks it shared go with its sources)
+        slot.shared.clear();
         auto refused = [&]() { slot.backoff.refused(gKeepFrame); };
         if (!slot.scene.valid)
             return refused();
@@ -2534,6 +2563,7 @@ namespace
                 return refused(); // (the opaque depth copy, or a unit the state answers otherwise)
             r.textures.push_back(omw::wg::keep::TextureUse{ static_cast<std::uint8_t>(t.unit), top, t.src });
         }
+        shareKeptBlocks(slot, chain); // OT3-1029 (round 13): its frame and light blocks, shared with the records reading the same
         if (!r.sortSources())
             return refused();
         r.geometry = geometryStamp(g);
@@ -2567,7 +2597,261 @@ namespace
         {
             return textureSource(gCasts.texture.cast(static_cast<const osg::StateAttribute*>(t.texture))) == t.expect;
         }
+        // OT3-1029 (round 13): a shared block brought to `c` (wg_keep.hpp sync), its moved values handed to the
+        // scene's half once for every record sharing it; the levels read again by name held.
+        std::uint64_t pass() const { return gKeepSerial; }
+        mutable omw::wg::keep::Shared* conflict = nullptr; // (round 13) the block syncShared would have pulled apart
+        bool syncShared(omw::wg::keep::Shared& sh, const omw::wg::keep::Chain& c) const
+        {
+            SharedEntry& e = *static_cast<SharedEntry*>(sh.owner);
+            // Read in this pass already and on other StateSets here: the record moves to another block (keepDraw).
+            if (sh.seen == gKeepSerial)
+                for (std::uint64_t m = sh.levels; m; m &= m - 1)
+                {
+                    const unsigned l = static_cast<unsigned>(__builtin_ctzll(m));
+                    if (l < c.depth && (c.sets[l] != sh.sets[l] || c.uniforms[l] != sh.uniforms[l]))
+                    {
+                        conflict = &sh;
+                        return false;
+                    }
+                }
+            std::uint64_t refound = 0;
+            if (!omw::wg::keep::sync(sh, c, *this, refound))
+            {
+                e.scene.valid = false;
+                return false;
+            }
+            ++omw::wg::perf::gKeepSharedSyncs;
+            for (std::uint32_t l = 0; refound; ++l, refound >>= 1)
+                if (refound & 1)
+                    pinSet(e.pins[l], static_cast<const osg::StateSet*>(c.sets[l]));
+            for (const std::uint32_t i : sh.changed)
+            {
+                const omw::wg::keep::Source& src = sh.sources[i];
+                const auto* u = static_cast<const osg::Uniform*>(src.uniform);
+                OmwWgpu::UniformValue value;
+                if (!StateInputs::valuesOf(*u, value))
+                {
+                    sh.valid = false;
+                    e.scene.valid = false;
+                    return false;
+                }
+                value.source = u;
+                value.version = src.version;
+                value.token = 0;
+                e.scene.moved(src.scene, value);
+            }
+            return true;
+        }
     };
+
+    // OT3-1029 (round 13): record `r` (just made, sources in the scene's order) joins a shared block for each
+    // of its frame and light-list blocks that can be shared: one of the same layout whose sources resolve at the same levels
+    // of the same StateSets and whose members hold the same idents, else a new one made from it. Its sources
+    // of that block then leave its own level loop (Source::sharedAt) and the scene binds the shared block.
+    void shareKeptBlocks(KeepSlot& slot, const omw::wg::keep::Chain& chain)
+    {
+        omw::wg::keep::Record& r = slot.record;
+        OmwWgpu::KeptDraw& k = slot.scene;
+        std::vector<std::uint32_t> idx;
+        for (std::uint32_t bi = 0; bi < k.blocks.size(); ++bi)
+        {
+            OmwWgpu::KeptDraw::Block& kb = k.blocks[bi];
+            if (!kb.shareable || r.shared.size() >= 0xff)
+                continue;
+            idx.clear();
+            std::uint64_t levels = 0;
+            for (std::uint32_t j = 0; j < r.sources.size(); ++j)
+            {
+                const OmwWgpu::KeptDraw::Source& ks = k.sources[r.sources[j].scene];
+                if (ks.block == bi && !ks.texture)
+                {
+                    idx.push_back(j);
+                    levels |= 1ull << r.sources[j].level;
+                }
+            }
+            if (idx.empty())
+                continue;
+            const std::uint64_t key = sharedKey(kb.layoutId, levels, chain);
+            KeepOps ops;
+            std::vector<std::shared_ptr<SharedEntry>>& bucket = gSharedBlocks[key];
+            std::shared_ptr<SharedEntry> entry;
+            for (const std::shared_ptr<SharedEntry>& e : bucket)
+            {
+                if (!e->keep.valid || !e->scene.valid || e->keep.levels != levels || e->scene.layoutId != kb.layoutId
+                    || e->scene.sources.size() != idx.size())
+                    continue;
+                bool same = true;
+                for (std::uint64_t m = levels; m && same; m &= m - 1)
+                    same = e->keep.sets[__builtin_ctzll(m)] == chain.sets[__builtin_ctzll(m)];
+                if (!same || (!e->keep.inSync(chain) && !ops.syncShared(e->keep, chain)))
+                    continue;
+                if (OmwWgpu::keptSharedSameAs(e->scene, k, bi))
+                {
+                    entry = e;
+                    break;
+                }
+            }
+            if (!entry)
+            {
+                auto e = std::make_shared<SharedEntry>();
+                if (!Scene::instance().shareKept(k, bi, e->scene) || e->scene.sources.size() != idx.size())
+                    continue;
+                for (std::uint32_t t = 0; t < idx.size(); ++t)
+                {
+                    omw::wg::keep::Source s = r.sources[idx[t]];
+                    s.scene = t;
+                    s.entry = nullptr;
+                    s.location = -1;
+                    s.sharedAt = -1;
+                    e->keep.sources.push_back(std::move(s));
+                }
+                if (!e->keep.sortSources())
+                    continue;
+                e->keep.setLevels(chain);
+                e->keep.owner = e.get();
+                e->keep.valid = true;
+                e->key = key;
+                for (std::uint64_t m = levels; m; m &= m - 1)
+                {
+                    const unsigned l = static_cast<unsigned>(__builtin_ctzll(m));
+                    pinSet(e->pins[l], static_cast<const osg::StateSet*>(chain.sets[l]));
+                }
+                // (a dead one of the key goes: no record joins it again)
+                bucket.erase(std::remove_if(bucket.begin(), bucket.end(),
+                                 [](const std::shared_ptr<SharedEntry>& x) { return !x->keep.valid && x.use_count() == 1; }),
+                    bucket.end());
+                bucket.push_back(e);
+                ++gSharedCount;
+                ++omw::wg::perf::gKeepSharedMade;
+                entry = std::move(e);
+            }
+            // The record's sources of the block, by member, to the shared block's.
+            const std::uint8_t ref = static_cast<std::uint8_t>(r.shared.size());
+            std::vector<std::int32_t> at(idx.size(), -1);
+            for (std::uint32_t t = 0; t < idx.size(); ++t)
+            {
+                const std::uint32_t member = k.sources[r.sources[idx[t]].scene].member;
+                for (std::uint32_t p = 0; p < entry->keep.sources.size(); ++p)
+                    if (entry->scene.sources[entry->keep.sources[p].scene].member == member)
+                    {
+                        if (entry->keep.sources[p].level != r.sources[idx[t]].level
+                            || entry->keep.sources[p].projection != r.sources[idx[t]].projection)
+                            break;
+                        at[t] = static_cast<std::int32_t>(p);
+                        break;
+                    }
+                if (at[t] < 0)
+                    break;
+            }
+            if (std::find(at.begin(), at.end(), -1) != at.end())
+                continue;
+            for (std::uint32_t t = 0; t < idx.size(); ++t)
+            {
+                r.sources[idx[t]].sharedAt = at[t];
+                r.sources[idx[t]].sharedRef = ref;
+            }
+            r.shared.push_back(&entry->keep);
+            kb.shared = &entry->scene;
+            slot.shared.push_back(std::move(entry));
+            ++omw::wg::perf::gKeepSharedJoins;
+        }
+    }
+
+    std::uint64_t sharedKey(std::uint32_t layoutId, std::uint64_t levels, const omw::wg::keep::Chain& chain)
+    {
+        std::uint64_t key = omw::wg::keep::mix(0x5ba7edull, layoutId);
+        for (std::uint64_t m = levels; m; m &= m - 1)
+        {
+            const unsigned l = static_cast<unsigned>(__builtin_ctzll(m));
+            key = omw::wg::keep::mixPtr(omw::wg::keep::mix(key, l), chain.sets[l]);
+        }
+        return key;
+    }
+
+    // OT3-1029 (round 13): the record of `slot` reads `from` on other StateSets than the ones `from` was read on
+    // in this pass: it moves to a block of its own sets, found by key (in sync, the same sources in the same
+    // order) or made as a copy of `from` brought to them (sync reads every source that differs: exact). False
+    // when none can be made (the record then refuses).
+    bool rejoinShared(KeepSlot& slot, omw::wg::keep::Shared& from, const omw::wg::keep::Chain& chain)
+    {
+        omw::wg::keep::Record& r = slot.record;
+        std::size_t ref = 0;
+        while (ref < r.shared.size() && r.shared[ref] != &from)
+            ++ref;
+        if (ref >= r.shared.size() || ref >= slot.shared.size() || &slot.shared[ref]->keep != &from)
+            return false;
+        SharedEntry& old = *slot.shared[ref];
+        for (std::uint64_t m = from.levels; m; m &= m - 1)
+            if (__builtin_ctzll(m) >= chain.depth)
+                return false;
+        const std::uint64_t key = sharedKey(old.scene.layoutId, from.levels, chain);
+        std::vector<std::shared_ptr<SharedEntry>>& bucket = gSharedBlocks[key];
+        KeepOps ops;
+        std::shared_ptr<SharedEntry> entry;
+        for (const std::shared_ptr<SharedEntry>& e : bucket)
+        {
+            if (e.get() == &old || !e->keep.valid || !e->scene.valid || e->keep.levels != from.levels
+                || e->scene.layoutId != old.scene.layoutId || e->keep.sources.size() != from.sources.size())
+                continue;
+            bool same = true;
+            for (std::size_t i = 0; i < from.sources.size() && same; ++i)
+                same = e->keep.sources[i].name == from.sources[i].name && e->keep.sources[i].level == from.sources[i].level
+                    && e->keep.sources[i].projection == from.sources[i].projection
+                    && e->scene.sources[e->keep.sources[i].scene].member == old.scene.sources[from.sources[i].scene].member;
+            for (std::uint64_t m = from.levels; m && same; m &= m - 1)
+                same = e->keep.sets[__builtin_ctzll(m)] == chain.sets[__builtin_ctzll(m)];
+            if (!same || (!e->keep.inSync(chain) && !ops.syncShared(e->keep, chain)))
+                continue;
+            entry = e;
+            break;
+        }
+        if (!entry)
+        {
+            auto e = std::make_shared<SharedEntry>();
+            e->keep = from;
+            e->keep.owner = e.get();
+            e->keep.seen = ~0ull;
+            e->scene = old.scene;
+            e->scene.sliceSerial = ~0ull;
+            e->key = key;
+            if (!ops.syncShared(e->keep, chain))
+                return false;
+            for (std::uint64_t m = from.levels; m; m &= m - 1)
+            {
+                const unsigned l = static_cast<unsigned>(__builtin_ctzll(m));
+                pinSet(e->pins[l], static_cast<const osg::StateSet*>(chain.sets[l]));
+            }
+            bucket.push_back(e);
+            ++gSharedCount;
+            ++omw::wg::perf::gKeepSharedMade;
+            entry = std::move(e);
+        }
+        for (OmwWgpu::KeptDraw::Block& kb : slot.scene.blocks)
+            if (kb.shared == &old.scene)
+                kb.shared = &entry->scene;
+        r.shared[ref] = &entry->keep;
+        slot.shared[ref] = std::move(entry); // (`old` may go here: nothing below reads it)
+        ++omw::wg::perf::gKeepSharedJoins;
+        return true;
+    }
+
+    // OT3-1029 (round 13): the shared blocks no record holds any more go (at most once every 64 frames).
+    void sweepSharedBlocks()
+    {
+        if (gSharedCount < 64 || (gKeepFrame & 63))
+            return;
+        gSharedCount = 0;
+        for (auto it = gSharedBlocks.begin(); it != gSharedBlocks.end();)
+        {
+            auto& bucket = it->second;
+            bucket.erase(std::remove_if(bucket.begin(), bucket.end(),
+                             [](const std::shared_ptr<SharedEntry>& x) { return x.use_count() == 1; }),
+                bucket.end());
+            gSharedCount += bucket.size();
+            it = bucket.empty() ? gSharedBlocks.erase(it) : std::next(it);
+        }
+    }
 
     bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)
     {
@@ -3898,7 +4182,7 @@ namespace
             return;
         omw::wg::leaf::LocationGenerations& gens = gLocationGens.of(pcp);
         omw::wg::keep::replayApplies<AppliedEntry, const osg::Uniform*>(r, [&](const omw::wg::keep::Source& s) {
-            gens.issued(s.location, s.uniform, omw::wg::perf::newValueToken());
+            gens.issued(s.location, r.current(s).uniform, omw::wg::perf::newValueToken()); // (round 13: a shared one's)
         });
     }
     void flushKeepReplays()
@@ -4145,8 +4429,16 @@ namespace
             return miss(omw::wg::keep::Verdict::None);
         KeepOps ops;
         std::uint64_t refound = 0;
-        const omw::wg::keep::Verdict v = omw::wg::keep::check(slot->record, chain,
-            cb->keepStamp(static_cast<const osg::Geometry&>(*drawable)), gLinkCounter.links(), ops, gKeepChanged, refound);
+        const std::uint64_t stamp = cb->keepStamp(static_cast<const osg::Geometry&>(*drawable));
+        omw::wg::keep::Verdict v = omw::wg::keep::check(slot->record, chain, stamp, gLinkCounter.links(), ops, gKeepChanged, refound);
+        // OT3-1029 (round 13): a shared block two StateSets pull apart in one pass: to the block of this chain's.
+        if (v == omw::wg::keep::Verdict::Uniform && ops.conflict)
+        {
+            omw::wg::keep::Shared* conflict = ops.conflict;
+            ops.conflict = nullptr;
+            if (rejoinShared(*slot, *conflict, chain))
+                v = omw::wg::keep::check(slot->record, chain, stamp, gLinkCounter.links(), ops, gKeepChanged, refound);
+        }
         if (v != omw::wg::keep::Verdict::Keep)
             return miss(v);
         // the levels whose StateSet or uniforms are others now: those held instead

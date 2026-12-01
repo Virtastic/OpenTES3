@@ -137,6 +137,21 @@ namespace
             const auto it = textureChanged.find(t.texture);
             return it == textureChanged.end() || !it->second;
         }
+        std::uint64_t pass() const { return 1; }
+        // (round 13) the bridge's: sync() and the moved values handed on; here counted.
+        mutable int syncs = 0;
+        mutable std::vector<std::string> synced; // the names each sync found moved
+        bool syncShared(K::Shared& s, const K::Chain& c) const
+        {
+            ++syncs;
+            std::uint64_t refound = 0;
+            const bool ok = K::sync(s, c, *this, refound);
+            synced.clear();
+            for (const std::uint32_t i : s.changed)
+                synced.push_back(s.sources[i].name);
+            std::sort(synced.begin(), synced.end());
+            return ok;
+        }
     };
 
     // The leaf: root (frame uniforms; projectionMatrix answered remapped), a light list, the material.
@@ -436,6 +451,126 @@ namespace
         CHECK(changed.empty());
     }
 
+    // OT3-1029 (round 13): two leaves under the same root share its frame sources (wg_keep.hpp Shared, made
+    // from the first record as the bridge's shareKeptBlocks does): their own level loops no longer carry them,
+    // the first check of a frame that moved them syncs the shared block once, the second finds it in sync. A
+    // root found again (new uniform objects) is followed; a remapped source that moves, or a name gone,
+    // refuses every record sharing it.
+    void sharedFrameBlock()
+    {
+        World a;
+        World b;
+        b.root = a.root; // the same scene root
+        K::Record ra = a.record(), rb = b.record();
+        K::Shared sh;
+        // the root level's sources (projectionMatrix, fogColor), as the bridge copies them
+        for (const K::Source& src : ra.sources)
+            if (src.level == 0)
+            {
+                K::Source c = src;
+                c.scene = static_cast<std::uint32_t>(sh.sources.size());
+                sh.sources.push_back(c);
+            }
+        CHECK(sh.sources.size() == 2);
+        CHECK(sh.sortSources());
+        CHECK(sh.levels == 1);
+        sh.setLevels(a.chain());
+        sh.valid = true;
+        auto join = [&](K::Record& r) {
+            for (K::Source& src : r.sources)
+                for (std::uint32_t p = 0; p < sh.sources.size(); ++p)
+                    if (sh.sources[p].name == src.name)
+                    {
+                        src.sharedAt = static_cast<std::int32_t>(p);
+                        src.sharedRef = 0;
+                    }
+            r.shared = { &sh };
+            CHECK(r.sortSources());
+            // the own sources first, the shared ones out of every level's range
+            CHECK(r.levelStart[0] == 0 && r.levelStart[1] == 0);
+            CHECK(r.levelStart[K::kMaxDepth] == r.sources.size() - 2);
+            CHECK(r.sources[r.sources.size() - 1].sharedAt >= 0 && r.sources[r.sources.size() - 2].sharedAt >= 0);
+        };
+        join(ra);
+        join(rb);
+        Ops ops;
+        std::vector<std::uint32_t> changed;
+        std::uint64_t refound = 0;
+        auto keep = [&](K::Record& r, const World& w) { return check(r, w, ops, changed, refound) == K::Verdict::Keep; };
+        CHECK(keep(ra, a) && keep(rb, b));
+        CHECK(ops.syncs == 0);
+        const std::uint64_t gen = sh.gen;
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            ++a.root->uniforms["fogColor"].first->modified;
+            CHECK(keep(ra, a));
+            CHECK(changed.empty()); // (the record's own: none moved)
+            CHECK(ops.syncs == frame + 1);
+            CHECK((ops.synced == std::vector<std::string>{ "fogColor" }));
+            CHECK(keep(rb, b));
+            CHECK(changed.empty());
+            CHECK(ops.syncs == frame + 1); // already in sync: not read again
+        }
+        CHECK(sh.gen == gen + 3);
+        const K::Source& fog = *std::find_if(sh.sources.begin(), sh.sources.end(), [](const K::Source& x) { return x.name == "fogColor"; });
+        CHECK(fog.version == a.root->uniforms["fogColor"].first->modified);
+        // the replay reads the shared block's uniform and count
+        for (const K::Source& src : ra.sources)
+            if (src.name == "fogColor")
+                CHECK(ra.current(src).version == fog.version && ra.current(src).uniform == fog.uniform);
+        // A record's own level still moves on its own (new light lists).
+        a.freshLights();
+        CHECK(keep(ra, a));
+        CHECK((movedNames(ra, changed) == std::vector<std::string>{ "LightBuffer", "PointLightCount" }));
+        CHECK(refound == (1ull << 1));
+        // The root found again: another StateSet, a new fogColor object (projectionMatrix the same one: a remapped
+        // source that is another object refuses, as a record's own does), the same names.
+        {
+            Set* root = set();
+            *root = *a.root;
+            addUniform(*root, "fogColor", 2);
+            a.root = b.root = root;
+        }
+        const int before = ops.syncs;
+        CHECK(keep(ra, a));
+        CHECK(ops.syncs == before + 1);
+        CHECK(refound == 1); // (the record holds the new root too)
+        CHECK(fog.uniform == a.root->uniforms["fogColor"].first.get());
+        // projectionMatrix moved: a new object of its own is fine only when found as a new level above; set
+        // in place (a new count), the remap would be another one: refused, for every sharer.
+        CHECK(keep(rb, b));
+        ++a.root->uniforms["projectionMatrix"].first->modified;
+        CHECK(check(ra, a) == K::Verdict::Uniform); // (a fresh Ops: the default world's)
+        CHECK(!sh.valid);
+        CHECK(check(rb, b, ops, changed, refound) == K::Verdict::Uniform);
+        // A name gone from the root refuses too.
+        {
+            World c;
+            K::Record rc = c.record();
+            K::Shared s2;
+            for (const K::Source& src : rc.sources)
+                if (src.level == 0)
+                {
+                    K::Source x = src;
+                    x.scene = static_cast<std::uint32_t>(s2.sources.size());
+                    s2.sources.push_back(x);
+                }
+            CHECK(s2.sortSources());
+            s2.setLevels(c.chain());
+            s2.valid = true;
+            Ops lose;
+            lose.lose = true;
+            std::uint64_t rf = 0;
+            ++c.root->uniforms["fogColor"].first->modified;
+            CHECK(!s2.inSync(c.chain()));
+            Set* root = set(); // another StateSet: found again by name, which the ops lose
+            *root = *c.root;
+            c.root = root;
+            CHECK(!K::sync(s2, c.chain(), lose, rf));
+            CHECK(!s2.valid);
+        }
+    }
+
     void animated()
     {
         World w;
@@ -592,6 +727,7 @@ int main()
     textureSwaps();
     lightChanges();
     frameUniformsEveryFrame();
+    sharedFrameBlock();
     animated();
     culledThenVisible();
     stackRule();

@@ -333,7 +333,138 @@ namespace omw::wg::keep
         bool projection = false;
         void* entry = nullptr;
         int location = -1;
+        // OT3-1029 (round 13): a source of a block the record shares (Shared): checked there, once for every
+        // record that shares it, not in the record's level loop. `sharedAt` its index in that Shared's sources.
+        std::int32_t sharedAt = -1;
+        std::uint8_t sharedRef = 0; // which of Record::shared
     };
+
+    // OT3-1029 (round 13): one block's sources, read the same by every kept draw that shares the block (the
+    // frame uniforms: the same StateSets at the same chain levels answer every name of it). The record of
+    // each such draw names it (Record::shared) instead of carrying the sources itself, so a frame that moves
+    // them (the sun, the view matrix, the simulation time) finds them moved once, not once a draw: sync()
+    // brings it to a chain's levels, and a chain that is already in sync costs a compare per level.
+    // `owner`: the caller's (the bridge's entry holding it and the scene's half).
+    struct Shared
+    {
+        bool valid = false;
+        std::uint64_t levels = 0; // bit l: a source resolves at level l
+        std::array<const void*, kMaxDepth> sets{};
+        std::array<std::uint64_t, kMaxDepth> uniforms{};
+        std::array<std::uint64_t, kMaxDepth> versions{};
+        std::vector<Source> sources; // by level (sortSources); `scene` the caller's index
+        std::array<std::uint16_t, kMaxDepth + 1> levelStart{};
+        std::uint64_t gen = 0; // moves whenever a source's uniform or modified count does
+        std::uint64_t seen = ~0ull; // the caller's pass (Ops::pass) a record last read it in
+        void* owner = nullptr;
+        std::vector<std::uint32_t> changed; // the last sync's moved sources (their new uniform and version taken)
+        struct Found
+        {
+            const void* uniform = nullptr;
+            std::uint32_t version = 0;
+        };
+        std::vector<Found> found; // sync()'s scratch
+
+        bool sortSources()
+        {
+            std::stable_sort(sources.begin(), sources.end(),
+                [](const Source& a, const Source& b) { return a.level < b.level; });
+            if (sources.size() > 0xffff)
+                return false;
+            levels = 0;
+            for (const Source& src : sources)
+                levels |= 1ull << src.level;
+            std::size_t i = 0;
+            for (std::size_t l = 0; l <= kMaxDepth; ++l)
+            {
+                while (i < sources.size() && sources[i].level < l)
+                    ++i;
+                levelStart[l] = static_cast<std::uint16_t>(i);
+            }
+            return true;
+        }
+        // Takes the chain's levels (those of `levels`) as synced.
+        void setLevels(const Chain& c)
+        {
+            for (std::uint64_t m = levels; m; m &= m - 1)
+            {
+                const unsigned l = static_cast<unsigned>(__builtin_ctzll(m));
+                sets[l] = c.sets[l];
+                uniforms[l] = c.uniforms[l];
+                versions[l] = c.versions[l];
+            }
+        }
+        // Whether its levels are the chain's (nothing to read).
+        bool inSync(const Chain& c) const
+        {
+            for (std::uint64_t m = levels; m; m &= m - 1)
+            {
+                const unsigned l = static_cast<unsigned>(__builtin_ctzll(m));
+                if (l >= c.depth || c.sets[l] != sets[l] || c.uniforms[l] != uniforms[l] || c.versions[l] != versions[l])
+                    return false;
+            }
+            return true;
+        }
+    };
+
+    // Brings `s` to chain `c`'s levels: as check() does a record's, each level whose StateSet or uniform
+    // objects are others is read again by name, each level whose modified counts moved is read. `changed`
+    // lists the sources that moved (their uniform and version updated: the caller repacks them), `refound`
+    // the levels read again by name. False (and `s` no longer valid) when a source is gone, a remapped one
+    // (projection) moved or the chain is shallower: every record sharing it then refuses.
+    template <class Ops>
+    bool sync(Shared& s, const Chain& c, Ops& ops, std::uint64_t& refound)
+    {
+        s.changed.clear();
+        refound = 0;
+        if (!s.valid)
+            return false;
+        s.found.resize(s.sources.size());
+        for (std::uint64_t m = s.levels; m; m &= m - 1)
+        {
+            const unsigned l = static_cast<unsigned>(__builtin_ctzll(m));
+            if (l >= c.depth || c.overflow)
+            {
+                s.valid = false;
+                return false;
+            }
+            const bool refind = c.sets[l] != s.sets[l] || c.uniforms[l] != s.uniforms[l];
+            if (!refind && c.versions[l] == s.versions[l])
+                continue;
+            if (refind)
+                refound |= 1ull << l;
+            for (std::uint32_t i = s.levelStart[l]; i < s.levelStart[l + 1]; ++i)
+            {
+                const Source& src = s.sources[i];
+                const void* u = refind ? ops.uniformAt(c.sets[l], src.name) : src.uniform;
+                if (!u)
+                {
+                    s.valid = false;
+                    return false;
+                }
+                const std::uint32_t version = ops.versionOf(u);
+                if (u != src.uniform || version != src.version)
+                {
+                    if (src.projection)
+                    {
+                        s.valid = false;
+                        return false;
+                    }
+                    s.changed.push_back(i);
+                    s.found[i] = Shared::Found{ u, version };
+                }
+            }
+        }
+        for (const std::uint32_t i : s.changed)
+        {
+            s.sources[i].uniform = s.found[i].uniform;
+            s.sources[i].version = s.found[i].version;
+        }
+        if (!s.changed.empty())
+            ++s.gen;
+        s.setLevels(c);
+        return true;
+    }
 
     struct TextureUse
     {
@@ -350,8 +481,11 @@ namespace omw::wg::keep
         std::array<const void*, kMaxDepth> sets{};
         std::array<std::uint64_t, kMaxDepth> uniforms{};
         std::array<std::uint64_t, kMaxDepth> versions{};
-        std::vector<Source> sources; // by level (sortSources)
-        std::array<std::uint16_t, kMaxDepth + 1> levelStart{}; // sources[levelStart[l], levelStart[l + 1]) are level l's
+        std::vector<Source> sources; // its own by level, then the shared ones (sortSources)
+        std::array<std::uint16_t, kMaxDepth + 1> levelStart{}; // sources[levelStart[l], levelStart[l + 1]) are level l's own
+        // OT3-1029 (round 13): the blocks it shares with other records (their sources: Source::sharedAt). The
+        // caller holds each for as long as the record names it.
+        std::vector<Shared*> shared;
         std::vector<TextureUse> textures;
         std::uint64_t geometry = 0; // the bridge's stamp of the drawable's arrays and primitive sets
         std::uint64_t epoch = 0; // the program link epoch
@@ -376,20 +510,32 @@ namespace omw::wg::keep
             versions = c.versions;
         }
         // Orders the sources by level and indexes them (check() goes through the levels that moved only).
+        // (round 13: the shared sources after all the own ones, out of the level ranges)
         bool sortSources()
         {
-            std::stable_sort(sources.begin(), sources.end(),
-                [](const Source& a, const Source& b) { return a.level < b.level; });
+            std::stable_sort(sources.begin(), sources.end(), [](const Source& a, const Source& b) {
+                const bool as = a.sharedAt >= 0, bs = b.sharedAt >= 0;
+                return as != bs ? bs : (!as && a.level < b.level);
+            });
             if (sources.size() > 0xffff)
                 return false;
+            std::size_t own = 0;
+            while (own < sources.size() && sources[own].sharedAt < 0)
+                ++own;
             std::size_t i = 0;
             for (std::size_t l = 0; l <= kMaxDepth; ++l)
             {
-                while (i < sources.size() && sources[i].level < l)
+                while (i < own && sources[i].level < l)
                     ++i;
                 levelStart[l] = static_cast<std::uint16_t>(i);
             }
             return true;
+        }
+        // The uniform and modified count source `s` was last read with (a shared one's: its Shared's).
+        const Source& current(const Source& s) const
+        {
+            return s.sharedAt >= 0 && s.sharedRef < shared.size() ? shared[s.sharedRef]->sources[static_cast<std::size_t>(s.sharedAt)]
+                                                               : s;
         }
     };
 
@@ -473,6 +619,16 @@ namespace omw::wg::keep
                 }
             }
         }
+        // The shared blocks (round 13): each brought to this chain once (a later record sharing it finds it in
+        // sync). `ops.syncShared(shared, chain)` runs sync() and hands the moved values on; false refuses.
+        // `ops.pass()` stamps it read in this pass (a block another record moves to other StateSets later in the
+        // same pass is then one two lists pull apart: the bridge moves that record to a block of its own sets).
+        for (Shared* s : r.shared)
+        {
+            if (!s || !s->valid || (!s->inSync(c) && !ops.syncShared(*s, c)))
+                return Verdict::Uniform;
+            s->seen = ops.pass();
+        }
         // Then changed (a refusal above leaves `r` as it was).
         for (const std::uint32_t i : changed)
         {
@@ -494,16 +650,17 @@ namespace omw::wg::keep
     std::size_t replayApplies(const Record& r, Issued&& issued)
     {
         std::size_t n = 0;
-        for (const Source& s : r.sources)
+        for (const Source& own : r.sources)
         {
-            if (!s.entry || s.location < 0)
+            if (!own.entry || own.location < 0)
                 continue;
-            Entry& e = *static_cast<Entry*>(s.entry);
+            const Source& s = r.current(own); // (the entry and location are the record's program's)
+            Entry& e = *static_cast<Entry*>(own.entry);
             if (static_cast<const void*>(e.first.get()) == s.uniform && e.second == s.version)
                 continue;
             e.first = static_cast<Pointer>(s.uniform);
             e.second = s.version;
-            issued(s);
+            issued(own);
             ++n;
         }
         return n;

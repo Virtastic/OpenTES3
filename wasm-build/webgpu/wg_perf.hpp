@@ -1153,6 +1153,11 @@ namespace omw::wg::perf
     inline std::array<std::uint64_t, 8> gKeepMisses{};
     inline std::uint64_t gKeepRecords = 0;
     inline std::uint64_t gKeptDraws = 0; // the scene's kept draws since the start (osg-bench's share)
+    // OT3-1029 (round 13): kept draws' shared blocks (wg_keep.hpp Shared): the records that joined one, the
+    // shared blocks made, and their syncs (a chain's levels moved: read once for every record sharing it).
+    inline std::uint64_t gKeepSharedJoins = 0;
+    inline std::uint64_t gKeepSharedMade = 0;
+    inline std::uint64_t gKeepSharedSyncs = 0;
 #ifdef OMW_WGPU_BLOCK_SUM
     // osg-bench (round 9): every bound block's contents, folded in draw order (wgpu_scene.cpp bindResources).
     inline std::uint64_t gBlockSum = 0;
