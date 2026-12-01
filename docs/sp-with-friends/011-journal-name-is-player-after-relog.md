@@ -5,7 +5,7 @@
 | Category | persistence (relog); UI (the journal); quests |
 | Severity | low: five journal texts in the masters read wrong after a relog ("I showed Control my Wizard's Staff." where single player wrote the NPC's name) |
 | Who | anyone, solo or with friends, who has one of those five entries and logs in again |
-| Status | fixed (unbaked): engine rebake and peer image rebuild |
+| Status | fixed, unbaked: 30b4d73cf (branch ot3-fan-sp1063c); engine rebake and peer image rebuild |
 | Ticket | OT3-1063 (found beside OT3-1088) |
 
 ## Where

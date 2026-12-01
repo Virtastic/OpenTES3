@@ -5,6 +5,8 @@ or the browser cause in a game that Morrowind made for one player on a desktop.
 
 Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 
+Hashes are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01.
+
 **2026-12-01: converted to tickets** (the maintainer's "convert now"). Every finding up to 010 is
 its own Plane ticket, a child of OT3-1063, with the finding file's full content in its
 description. The files are kept in [archive/](archive/), and the summaries the agents posted on
@@ -32,19 +34,19 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | Ticket | Finding | Priority | State |
 |---|---|---|---|
 | OT3-1082 | Client creature drift, p90 95 u | high | Backlog |
-| OT3-1083 | A blow on a guard between his arrival and the arrest dialogue is a fresh assault (+40) and a fight | high | Awaiting Bake/Sweep (bbe6ae8a0, peer) |
-| OT3-1084 | The respawn teleport is refused and retried on every death | medium | Backlog |
-| OT3-1085 | The harness seams skill to 100, so a real character's hit chance is never tested | high | Backlog |
-| OT3-1086 | Combat outcomes are invisible in production logs: add counters | medium | Backlog |
-| OT3-1087 | Clients echo ObjectEnabled for peer spawns (object.not_owner noise) | low | Backlog |
-| OT3-1088 | A replayed Topics-tab entry left the speaker's escapes raw (%Faction, %Rank, ...) and logged "no implicit reference" | low | Awaiting Bake/Sweep (e2c230351, engine) |
-| OT3-1089 | Arrival stalls of 2-5 s in Seyda Neen | high | Awaiting Bake/Sweep (58c527328, engine: levelled creatures named; the rest open on the ticket) |
-| OT3-1090 | chargen_over Speed false positive (the birthsign's abilities); the hp base_step half is open | medium | Awaiting Bake/Sweep (aba19abd, peer) |
-| OT3-1091 | fallingScript and lookoutScript parse warnings; a missing bone in first-person animation | low | Backlog |
+| OT3-1083 | A blow on a guard between his arrival and the arrest dialogue is a fresh assault (+40) and a fight | high | Awaiting Bake/Sweep (2c268a715, peer) |
+| OT3-1084 | The respawn teleport is refused and retried on every death | medium | Awaiting Bake/Sweep (f0ac397e7, engine + peer) |
+| OT3-1085 | The harness seams skill to 100, so a real character's hit chance is never tested | high | Awaiting Bake/Sweep (02abb6b2e: s1313 and the roll's inputs logged, engine + peer) |
+| OT3-1086 | Combat outcomes are invisible in production logs: add counters | medium | Awaiting Bake/Sweep (2a9cbee9a: combat.summary per player per minute, peer) |
+| OT3-1087 | Clients echo ObjectEnabled for peer spawns (object.not_owner noise) | low | Awaiting Bake/Sweep (already fixed by eacc43c4a, OT3-987, which was not in the 17eabffd build that logged it; live since 40625670) |
+| OT3-1088 | A replayed Topics-tab entry left the speaker's escapes raw (%Faction, %Rank, ...) and logged "no implicit reference" | low | Awaiting Bake/Sweep (b0ad101e0, engine) |
+| OT3-1089 | Arrival stalls of 2-5 s in Seyda Neen | high | Awaiting Bake/Sweep (a0e631e64, engine: levelled creatures named; the rest open on the ticket) |
+| OT3-1090 | chargen_over Speed false positive (the birthsign's abilities); the hp base_step half is open | medium | Awaiting Bake/Sweep (a76576c97 on OpenTES3, peer) |
+| OT3-1091 | fallingScript and lookoutScript parse warnings; a missing bone in first-person animation | low | Awaiting Bake/Sweep (436c29b05: vanilla-equivalent, logged at debug; the bones are the ?nomw demo's, peer) |
 
 ## New findings (since the conversion)
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
-| 011 | After a relog, a quest journal entry's %Name names the player instead of the speaker | persistence, UI, quests | low | fixed, unbaked (engine + peer) | [011](011-journal-name-is-player-after-relog.md) |
-| 012 | A friend's spell lands unseen on a third player's screen: no hit burst, explosion or shield glow | multiplayer visuals, magic | medium | bolt contact fixed, unbaked (engine); relayed-effect burst and shield glow open | [012](012-friends-spells-land-unseen.md) |
+| 011 | After a relog, a quest journal entry's %Name names the player instead of the speaker | persistence, UI, quests | low | fixed, unbaked (30b4d73cf: engine + peer) | [011](011-journal-name-is-player-after-relog.md) |
+| 012 | A friend's spell lands unseen on a third player's screen: no hit burst, explosion or shield glow | multiplayer visuals, magic | medium | bolt contact fixed, unbaked (f5728f3ca: engine); relayed-effect burst and shield glow open | [012](012-friends-spells-land-unseen.md) |

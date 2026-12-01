@@ -5,7 +5,7 @@
 | Category | multiplayer visuals; combat; magic |
 | Severity | medium: a player never sees a friend's spell hit anything, which reads as "the spell did nothing", and a friend under a shield shows no glow |
 | Who | everyone playing beside a friend who casts: the caster sees everything, every other player sees the bolt fly and vanish |
-| Status | part fixed, unbaked: the bolt's contact (hit burst, explosion orb, area sound), engine rebake; the shield and relayed-effect glow are still open |
+| Status | part fixed, unbaked: f5728f3ca (branch ot3-fan-sp1063c), the bolt's contact (hit burst, explosion orb, area sound), engine rebake; the shield and relayed-effect glow are still open |
 | Ticket | OT3-1063 (reported by the graphics notes agent, docs/graphics-overhaul/effects-spells-in-depth.md on ot3-fan-gfx1065d, S5) |
 
 ## Where
@@ -47,7 +47,7 @@ active spells are added from Lua, and the engine's `Flag_Lua` rule skips `playEf
 
 ## Fix
 
-Done (this commit): when a mirrored bolt touches something, `ProjectileManager::showCosmeticBoltHit` plays the visual
+Done (f5728f3ca): when a mirrored bolt touches something, `ProjectileManager::showCosmeticBoltHit` plays the visual
 half of vanilla's inflict for each Target effect (`mwmp/cosmetichit.hpp`): the hit static and hit sound on an actor it
 struck (`playEffects`), the area static at the contact point (scale 1, or area x 2), and, for an area bolt, the area
 sound. Nothing is applied: no inflict, no damage, no OnPCHitMe. Host-compiled test: `server/test/cosmetichit.test.ts`.
