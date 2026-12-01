@@ -88,3 +88,12 @@ closed or the network dropped while the engine downloaded). The rest is routine:
 `world.named_actors_purged`, `econ.pass`, a dialogue hold. The live peer's class line confirms `[sharing]
 scriptClasses` is off (finding 053's note).
 
+## Pass 24 (2026-12-01 16:45 UTC, release 6, the last 40 minutes)
+
+2,760 lines; a new invited player (SaintJiub) played its first half hour in Seyda Neen. New: finding 058 (the census
+office's loot logged as unexplained). Known: 13 puts refused at Arrille's and a drop refused (`contain.put_refused`,
+`contain.drop_refused`: probation, OT3-1102, fixed unbaked by 1d3e25fff), one `merchant_gold_refused exceeds_paid 329`
+(the refused trade's purse op, finding 030's class), one `quest.dropped MemberVarUpdate cell out of reach` during
+creation, one `weather.region_not_here` from the census office, invite-only sign-ups refused (20 `auth.sso_failed`:
+`invite_required`, `provider_refused`, then the sign-in rate limit for one address), one old tab's spent ticket, one
+aborted engine download. Copy in ~/opentes3-work/sp1063x/live-mp.log.
