@@ -25,6 +25,7 @@
 // browser's), its own timing of SceneView::draw + the swap a frame, and the writeBuffer checksum of
 // every buffer write (two builds that must record the same frame print the same number).
 #include "scene_logic.hpp"
+#include "wg_perf.hpp"
 #include "wgpu_scene.hpp"
 
 #include <osg/BlendFunc>
@@ -444,7 +445,7 @@ int main(int argc, char** argv)
     std::printf("osg-bench: SceneView::cull %.3f ms a frame, cull %.3f us a draw\n", cullSum / measured,
         cullSum / measured * 1000.0 / (draws > 0 ? draws : drawCount));
     const char* fields[] = { "drawMs", "frameMs", "gatherMs", "bindMs", "replayMs", "submitMs", "lookups", "reused",
-        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo", "sparse", "applied", "direct", "records" };
+        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo", "sparse", "applied", "direct", "records", "slices", "sameGraph", "sameMesh" };
     std::printf("osg-bench: last perf window:");
     for (const char* f : fields)
         std::printf(" %s=%.2f", f, bench_perf_field(f));
@@ -458,5 +459,10 @@ int main(int argc, char** argv)
             frameMs * 1000 / draws, drawMs * 1000 / draws, gatherMs * 1000 / draws,
             (frameMs - drawMs - gatherMs - replayMs - submitMs) * 1000 / draws, replayMs * 1000 / draws,
             submitMs * 1000 / draws);
+#ifdef OMW_WGPU_BLOCK_SUM
+    // OT3-1029 (round 9): CXXX=-DOMW_WGPU_BLOCK_SUM: what every draw's shaders read from its uniform blocks
+    // (the bytes at each bound slice, in draw order): equal for two builds that bind the same contents.
+    std::printf("osg-bench: block contents checksum %016llx\n", static_cast<unsigned long long>(omw::wg::perf::gBlockSum));
+#endif
     return 0;
 }

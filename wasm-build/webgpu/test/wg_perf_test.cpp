@@ -178,6 +178,9 @@ static void window()
     f.appliedAnswers = 9000; // OT3-1029 (round 8): answers from the leaf's apply records
     f.drawBlocksDirect = 2700; // per-draw matrix blocks without a batch
     f.drawRecords = 2600; // draws bound from their geometry's kept draw record
+    f.uniformSlices = 2850; // OT3-1029 (round 9): blocks bound at a slice of the frame with their idents
+    f.sameGraphLeaves = 160; // leaves under the previous leaf's StateGraph
+    f.sameMeshLeaves = 30; // and with its drawable
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -201,7 +204,7 @@ static void window()
     CHECK(line.find("keyMemo=1900.0 replays=12.0 batched=13500.0 ") != std::string::npos);
     const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0 "
                        "same=30000.0 kept=24000.0 leaves=2700.0 texMemo=2650.0 sparse=2900.0 applied=9000.0 direct=2700.0 "
-                       "records=2600.0";
+                       "records=2600.0 slices=2850.0 sameGraph=160.0 sameMesh=30.0";
     CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
     w.restart(6000.0);
     CHECK(w.frames() == 0);
@@ -249,6 +252,100 @@ static void drawTimes()
     none.drawMs = 1.0; // nothing was timed: the sums say nothing
     DrawTimeSampler::scale(none);
     CHECK(none.drawMs == 0.0);
+}
+
+// OT3-1029 (round 9): the frame's block slices by their members' idents. A block's bytes are a function
+// of its layout and what each member was last written from (packUniform* from the values alone; a member
+// never written is zero), so a hit must give a slice whose bytes are the block's: modelled here with
+// three "programs" sharing a layout, random writes from a few sources and versions, and the bytes of each
+// member a function of its ident.
+static void blockSlices()
+{
+    // identShare: 0 for a member never written; the XOR over members moves by a member's change alone.
+    CHECK(identShare(3, ValueIdent()) == 0);
+    int a = 0, b = 0;
+    CHECK(identShare(0, ValueIdent{ &a, 1 }) != identShare(1, ValueIdent{ &a, 1 })); // by position
+    CHECK(identShare(0, ValueIdent{ &a, 1 }) != identShare(0, ValueIdent{ &a, 2 })); // by version
+    CHECK(identShare(0, ValueIdent{ &a, 1 }) != identShare(0, ValueIdent{ &b, 1 })); // by source
+    CHECK(identShare(0, ValueIdent{ nullptr, 7 }) != 0); // a token alone names values too
+
+    BlockSliceCache c;
+    ValueIdent ids[3] = { { &a, 1 }, { nullptr, 9 }, {} };
+    std::uint64_t h = 0;
+    for (std::size_t i = 0; i < 3; ++i)
+        h ^= identShare(i, ids[i]);
+    CHECK(!c.find(1, h, ids, 3, 5)); // nothing kept
+    c.keep(1, h, ids, 3, 5, 2, 768);
+    const BlockSliceCache::Slice* s = c.find(1, h, ids, 3, 5);
+    CHECK(s && s->chunk == 2 && s->offset == 768);
+    CHECK(!c.find(2, h, ids, 3, 5)); // another layout
+    CHECK(!c.find(1, h, ids, 3, 6)); // the ring rewound: another frame
+    CHECK(!c.find(1, h, ids, 2, 5)); // another member count
+    ValueIdent other[3] = { { &a, 2 }, { nullptr, 9 }, {} };
+    CHECK(!c.find(1, h, other, 3, 5)); // the same hash, other idents: checked member by member
+    c.keep(0, h, ids, 3, 5, 0, 0); // layout 0 is never kept
+    CHECK(!c.find(0, h, ids, 3, 5));
+    c.keep(1, h, ids, 3, 6, 0, 256); // a new frame: the old frame's entries are gone
+    CHECK(!c.find(1, h, ids, 3, 5));
+    CHECK(c.find(1, h, ids, 3, 6) && c.find(1, h, ids, 3, 6)->offset == 256);
+
+    // The model: 3 blocks of one 4-member layout, a frame of 400 draws, 6 frames.
+    std::uint64_t rng = 1029;
+    auto next = [&] {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        return rng;
+    };
+    int sources[5] = {};
+    auto bytesOf = [](const ValueIdent& v) { return v.source || v.version ? identShare(0, v) | 1 : 0ull; };
+    struct Plan
+    {
+        ValueIdent idents[4];
+        std::uint64_t mirror[4] = {}, hash = 0;
+    } plans[3];
+    std::size_t hits = 0, misses = 0, wrong = 0;
+    for (std::uint64_t frame = 1; frame <= 6; ++frame)
+    {
+        std::vector<std::vector<std::uint64_t>> ring;
+        for (int draw = 0; draw < 400; ++draw)
+        {
+            Plan& p = plans[next() % 3];
+            const std::size_t writes = next() % 3;
+            for (std::size_t w = 0; w < writes; ++w)
+            {
+                const std::size_t m = next() % 4;
+                const ValueIdent now = next() % 4 == 0 ? ValueIdent{ nullptr, 100 + next() % 3 }
+                                                       : ValueIdent{ &sources[next() % 5], next() % 2 };
+                p.hash ^= identShare(m, p.idents[m]) ^ identShare(m, now);
+                p.idents[m] = now;
+            }
+            std::uint64_t h2 = 0;
+            for (std::size_t m = 0; m < 4; ++m)
+                h2 ^= identShare(m, p.idents[m]);
+            CHECK(h2 == p.hash); // the incremental hash is the hash of the idents
+            if (const BlockSliceCache::Slice* hit = c.find(7, p.hash, p.idents, 4, frame))
+            {
+                ++hits;
+                for (std::size_t m = 0; m < 4; ++m)
+                {
+                    p.mirror[m] = ring[hit->offset][m]; // the slice's bytes into the mirror
+                    if (p.mirror[m] != bytesOf(p.idents[m]))
+                        ++wrong;
+                }
+            }
+            else
+            {
+                ++misses;
+                for (std::size_t m = 0; m < 4; ++m)
+                    p.mirror[m] = bytesOf(p.idents[m]); // written
+                ring.push_back(std::vector<std::uint64_t>(p.mirror, p.mirror + 4));
+                c.keep(7, p.hash, p.idents, 4, frame, 0, ring.size() - 1);
+            }
+        }
+    }
+    CHECK(wrong == 0);
+    CHECK(hits > 500 && misses > 500); // (937 and 1463 with this seed: both paths taken often)
 }
 
 static void blockReuse()
@@ -754,6 +851,7 @@ int main()
     seen();
     window();
     blockReuse();
+    blockSlices();
     drawTimes();
     return CHECK_DONE();
 }

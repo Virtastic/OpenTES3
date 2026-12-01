@@ -1069,6 +1069,9 @@ namespace
                             if (rec.value && valuesOf(*static_cast<const osg::Uniform*>(rec.value), out[i]))
                             {
                                 out[i].token = rec.token;
+                                // OT3-1029 (round 9): the values' source, as lookup() names it
+                                out[i].source = rec.value;
+                                out[i].version = static_cast<const osg::Uniform*>(rec.value)->getModifiedCount();
                                 found[i] = true;
                                 location = memo.location[i];
                                 ++omw::wg::perf::gAppliedAnswers;
@@ -1129,6 +1132,7 @@ namespace
             int* location = nullptr) const
         {
             o.token = 0;
+            o.source = nullptr; // OT3-1029 (round 9): lookup() names the uniform it read
             if (mSpecial && special(a.name, o))
                 return true;
             if (a.id == omw::wg::perf::NameTable::kNone)
@@ -1280,6 +1284,7 @@ namespace
         bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,
             bool* leafAnswered = nullptr, int* location = nullptr) const
         {
+            out.source = nullptr; // OT3-1029 (round 9): set below when an osg::Uniform's values answer
             if (n.builtin != BuiltinUniform::None)
                 return builtin(n.builtin, out);
             // GL's truth first (the program's last applied value), then what the state holds
@@ -1326,6 +1331,11 @@ namespace
                 return set(out, front.remapped.f, 16);
             }
             out.token = token;
+            // OT3-1029 (round 9): the uniform and its modified count name these values (the scene's
+            // frame slices: wg_perf.hpp ValueIdent), wherever they are answered from (a program
+            // location, a leaf's StateSet; a double array's floats are converted from them).
+            out.source = u;
+            out.version = u->getModifiedCount();
             if (const osg::FloatArray* f = u->getFloatArray())
                 return set(out, f->empty() ? nullptr : &(*f)[0], f->size());
             if (const osg::IntArray* i = u->getIntArray())
@@ -3523,6 +3533,14 @@ namespace
                 fast.applyFast(_parent->getStateSet());
             }
             ++omw::wg::perf::gFastLeaves;
+            // OT3-1029 (round 9): how often the draw order repeats a state, and a mesh under it (what
+            // instancing would merge: the same drawable, only the model-view between).
+            if (previous && previous->_parent == _parent)
+            {
+                ++omw::wg::perf::gSameGraphLeaves;
+                if (previous->_drawable == _drawable)
+                    ++omw::wg::perf::gSameMeshLeaves;
+            }
             _drawable->draw(renderInfo);
             if (_dynamic)
                 state.decrementDynamicObjectCount();

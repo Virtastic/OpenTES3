@@ -479,6 +479,17 @@ namespace OmwWgpu
             // model-view, 1 the MVP, 2 the normal matrix).
             bool matrices = false;
             std::vector<std::uint8_t> matrix;
+            // OT3-1029 (round 9): what `last` holds, member by member (by member index): each member's
+            // ident (wg_perf.hpp ValueIdent: the source and version, or the token, it was last written
+            // from; {} never written), `opaqueMembers` the members whose bytes no ident names (written
+            // from an answer with neither), `identHash` the XOR of their identShare, and `layoutId` the
+            // block's interned member signature (0: the frame's slices are not used for it).
+            std::vector<omw::wg::perf::ValueIdent> idents;
+            std::vector<std::uint8_t> opaque;
+            std::uint32_t opaqueMembers = 0;
+            std::uint64_t identHash = 0;
+            std::uint32_t layoutId = 0;
+            bool sliceable() const { return layoutId != 0 && !matrices && opaqueMembers == 0; }
         };
 
         struct Program
@@ -715,6 +726,12 @@ namespace OmwWgpu
         // (OT3-982: missing-texture lines are printed once per (name id, unit, bound source) through
         // missKinds below, which also caches the miss's kind.)
         std::vector<std::uint8_t> blockScratch;
+        // OT3-1029 (round 9): the frame's uniform block slices by their members' idents (wg_perf.hpp
+        // BlockSliceCache), the block layouts by signature (BlockPlan::layoutId), and the asks of a
+        // block to write once the frame's slices were looked at.
+        omw::wg::perf::BlockSliceCache blockSlices;
+        std::unordered_map<std::string, std::uint32_t> blockLayoutIds;
+        std::vector<std::uint32_t> scratchPending;
         // OT3-983: what the open render pass has bound (set* calls with exactly that are skipped).
         // Reset for every new pass encoder and whenever a bindable object is released (a new one
         // may reuse its address).
@@ -899,6 +916,7 @@ namespace OmwWgpu
         std::uint64_t keptSeen = 0; // OT3-1025: omw::wg::perf::gUniformAnswersKept at the last frame end
         std::uint64_t leavesSeen = 0; // OT3-1029: omw::wg::perf::gFastLeaves at the last frame end
         std::uint64_t appliedSeen = 0; // OT3-1029 (round 8): omw::wg::perf::gAppliedAnswers at the last frame end
+        std::uint64_t sameGraphSeen = 0, sameMeshSeen = 0; // OT3-1029 (round 9): gSameGraphLeaves, gSameMeshLeaves
         std::uint64_t osgFindsSeen = 0; // OT3-983 (5e0d6f72 follow-up): omw::wg::perf::gOsgFinds then
         // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
         std::uint64_t frameSerial = 0;
@@ -1540,6 +1558,21 @@ namespace OmwWgpu
                     }
                     if (blockScratch.size() < info.blocks[bi].size)
                         blockScratch.resize(info.blocks[bi].size); // OT3-1023: writeFloats/writeInts' scratch
+                    // OT3-1029 (round 9): the block's member signature (size; each member's name id, offset,
+                    // type, array count and extent, in member order): blocks of one signature hold the same
+                    // bytes for the same member idents, whichever program they belong to.
+                    std::string sig = std::to_string(info.blocks[bi].size);
+                    for (const BlockPlan::Member& mem : plans[bi].members)
+                    {
+                        const ReflectedUniform& u = mem.m->reflection.uniforms[mem.ui];
+                        sig += '|' + std::to_string(mem.id) + ':' + std::to_string(u.offset) + ':'
+                            + std::to_string(static_cast<int>(u.type)) + ':' + std::to_string(u.arrayCount) + ':'
+                            + std::to_string(mem.layout.extent);
+                    }
+                    plans[bi].layoutId
+                        = blockLayoutIds.try_emplace(sig, static_cast<std::uint32_t>(blockLayoutIds.size() + 1)).first->second;
+                    plans[bi].idents.assign(plans[bi].members.size(), omw::wg::perf::ValueIdent());
+                    plans[bi].opaque.assign(plans[bi].members.size(), 0);
                 }
                 p->blockPlans.push_back(std::move(plans));
                 p->groupMemos.emplace_back();
@@ -2626,6 +2659,29 @@ namespace OmwWgpu
             plan.listed = true;
         }
 
+        // OT3-1029 (round 9): member `i` of `plan` is written from `v`: its ident (wg_perf.hpp ValueIdent)
+        // is the answer's source and version, else its token; an answer with neither is opaque (the block
+        // is neither found nor kept while it holds it), one with no values writes nothing (the ident
+        // stays: so do the bytes).
+        static void noteIdent(BlockPlan& plan, std::uint32_t i, const UniformValue& v)
+        {
+            if (!v.floats && !v.ints)
+                return;
+            omw::wg::perf::ValueIdent now;
+            if (v.source)
+                now = omw::wg::perf::ValueIdent{ v.source, v.version };
+            else if (v.token)
+                now = omw::wg::perf::ValueIdent{ nullptr, v.token };
+            const std::uint8_t opaque = !v.source && !v.token ? 1 : 0;
+            plan.identHash ^= omw::wg::perf::identShare(i, plan.idents[i]) ^ omw::wg::perf::identShare(i, now);
+            plan.idents[i] = now;
+            if (opaque != plan.opaque[i])
+            {
+                plan.opaque[i] = opaque;
+                plan.opaqueMembers += opaque ? 1u : std::uint32_t(-1);
+            }
+        }
+
         // OT3-1029 (round 8): which of DrawInputs::DrawMatrices a name is (3: none).
         static std::uint8_t drawMatrixOf(std::string_view name)
         {
@@ -2711,6 +2767,8 @@ namespace OmwWgpu
                     // and keeps whether a byte changed, which is what comparing the whole block said.
                     std::uint8_t* block = plan.last.data();
                     bool changed = false;
+                    std::vector<std::uint32_t>& pending = scratchPending; // OT3-1029 (round 9): asks to write
+                    pending.clear();
                     // OT3-983: a name the GL compiler dropped is never read: not asked for at all (the
                     // block keeps its bytes), counted as unused (scene_logic skipUniformAsk).
                     // OT3-1023: the GL verdict is the member's own (asked until the program says).
@@ -2791,11 +2849,8 @@ namespace OmwWgpu
                             }
                             return;
                         }
-                        // OT3-1023: what packUniformFloats/Ints did to a copy of the block, done to the
-                        // block itself; true when a byte changed. OT3-1025: and the answer's token kept.
-                        changed |= omw::wg::uniforms::writeAnswer(u, mem.layout, mem.token, v.floats, v.ints, v.count,
-                            v.token, block, b.size, blockScratch.data());
-                        prog.markSet(id);
+                        // OT3-1029 (round 9): written below, once the frame's slices were looked at.
+                        pending.push_back(static_cast<std::uint32_t>(k));
                         ++written;
                     };
                     // OT3-1029 (round 7): a sparse batch (the bridge kept it: OT3-1025/1029) is gone through
@@ -2846,13 +2901,54 @@ namespace OmwWgpu
                         }
                         plan.tracked = true;
                     }
+                    // OT3-1029 (round 9): what `last` holds once the asks are written, member by member; then a
+                    // slice this frame already holds with the same idents (this layout's block of another
+                    // program: the light list a run of several programs shares, a material drawn again) is
+                    // bound and its bytes taken into the mirror, instead of writing, copying and uploading.
+                    // Looked for only when this block has written something new or has no slice this frame.
+                    const omw::wg::perf::BlockSliceCache::Slice* hit = nullptr;
+                    if (plan.layoutId && !plan.matrices)
+                        for (const std::uint32_t k : pending)
+                            noteIdent(plan, plan.asked[k], plan.answers[k]);
+                    if ((!pending.empty() || plan.memo.serial != frameSerial) && plan.sliceable())
+                        hit = blockSlices.find(plan.layoutId, plan.identHash, plan.idents.data(), plan.idents.size(), frameSerial);
+                    if (hit)
+                    {
+                        if (!pending.empty()) // (nothing new: the mirror already holds those bytes)
+                            std::memcpy(block, uniformRing.mirrors[hit->chunk].data() + hit->offset, b.size);
+                        for (const std::uint32_t k : pending)
+                        {
+                            BlockPlan::Member& mem = plan.members[plan.asked[k]];
+                            mem.token = plan.answers[k].token; // as writeAnswer keeps it
+                            prog.markSet(mem.id);
+                        }
+                    }
+                    else
+                        for (const std::uint32_t k : pending)
+                        {
+                            // OT3-1023: what packUniformFloats/Ints did to a copy of the block, done to the
+                            // block itself; true when a byte changed. OT3-1025: and the answer's token kept.
+                            BlockPlan::Member& mem = plan.members[plan.asked[k]];
+                            const UniformValue& v = plan.answers[k];
+                            const ReflectedUniform& u = mem.m->reflection.uniforms[mem.ui];
+                            changed |= omw::wg::uniforms::writeAnswer(u, mem.layout, mem.token, v.floats, v.ints, v.count,
+                                v.token, block, b.size, blockScratch.data());
+                            prog.markSet(mem.id);
+                        }
                     perf.uniformsSame += same;
                     ++perf.uniformBlocks;
                     // OT3-983: the same bytes this block already put in the ring this frame (a
                     // static material drawn again, the sky, the GUI, post passes): that slice again.
                     std::uint32_t chunk = 0;
                     std::uint64_t offset = 0;
-                    if (plan.memo.reusable(frameSerial, !changed))
+                    if (hit)
+                    {
+                        chunk = hit->chunk;
+                        offset = hit->offset;
+                        plan.memo.remember(frameSerial, chunk, offset);
+                        ++perf.uniformSlices;
+                    }
+                    else if (plan.memo.reusable(frameSerial, !changed))
                     {
                         chunk = plan.memo.chunk;
                         offset = plan.memo.offset;
@@ -2872,7 +2968,18 @@ namespace OmwWgpu
                         perf.uniformBytes += b.size;
                         std::memcpy(uniformRing.mirrors[off->chunk].data() + off->offset, block, b.size);
                         plan.memo.remember(frameSerial, chunk, offset);
+                        if (plan.sliceable()) // OT3-1029 (round 9): for the frame's blocks of this layout
+                            blockSlices.keep(plan.layoutId, plan.identHash, plan.idents.data(), plan.idents.size(),
+                                frameSerial, chunk, offset);
                     }
+#ifdef OMW_WGPU_BLOCK_SUM
+                    // OT3-1029 (round 9), osg-bench only: what each draw's shaders read from each block (the
+                    // bytes at its bound slice), folded in draw order: the same for two builds that bind the
+                    // same contents, wherever the slices are.
+                    omw::wg::perf::gBlockSum = (omw::wg::perf::gBlockSum ^ (std::uint64_t(g) << 56 | std::uint64_t(bi) << 48))
+                            * 0x100000001b3ull
+                        ^ omw::wg::perf::wordHash(uniformRing.mirrors[chunk].data() + offset, b.size);
+#endif
                     WGPUBuffer ringBuffer = uniformRing.buffers[chunk];
                     dynamicOffsets.push_back(static_cast<std::uint32_t>(offset));
                     key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));
@@ -3435,6 +3542,10 @@ namespace OmwWgpu
             I.leavesSeen = omw::wg::perf::gFastLeaves;
             I.perf.appliedAnswers = omw::wg::perf::gAppliedAnswers - I.appliedSeen; // OT3-1029 (round 8)
             I.appliedSeen = omw::wg::perf::gAppliedAnswers;
+            I.perf.sameGraphLeaves = omw::wg::perf::gSameGraphLeaves - I.sameGraphSeen; // OT3-1029 (round 9)
+            I.sameGraphSeen = omw::wg::perf::gSameGraphLeaves;
+            I.perf.sameMeshLeaves = omw::wg::perf::gSameMeshLeaves - I.sameMeshSeen;
+            I.sameMeshSeen = omw::wg::perf::gSameMeshLeaves;
             // OT3-983 (5e0d6f72 follow-up): the bridge's OSG map searches since the previous frame end.
             I.perf.osgFinds = omw::wg::perf::gOsgFinds - I.osgFindsSeen;
             I.osgFindsSeen = omw::wg::perf::gOsgFinds;
@@ -3483,6 +3594,8 @@ namespace OmwWgpu
                     w.avg(&FramePerf::textureGroupMemo), w.avg(&FramePerf::uniformBatchesSparse));
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { applied: $0, direct: $1, records: $2 }); },
                     w.avg(&FramePerf::appliedAnswers), w.avg(&FramePerf::drawBlocksDirect), w.avg(&FramePerf::drawRecords));
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { slices: $0, sameGraph: $1, sameMesh: $2 }); },
+                    w.avg(&FramePerf::uniformSlices), w.avg(&FramePerf::sameGraphLeaves), w.avg(&FramePerf::sameMeshLeaves));
                 // clang-format on
                 I.perfWindow.restart(now);
             }

@@ -124,6 +124,12 @@ namespace OmwWgpu
         // newValueToken: one counter, never reused for other values); 0: no promise. A block member
         // whose last write came with this token keeps its bytes without a comparison.
         std::uint64_t token = 0;
+        // OT3-1029 (round 9): the object the values are read from and its version (the bridge: the
+        // osg::Uniform and its modified count). While the source lives, the same (source, version) is
+        // the same values, whichever program or location it is answered for (a token only says "the
+        // same as the last answer with this token"). Null: no source (the token, if any, names them).
+        const void* source = nullptr;
+        std::uint32_t version = 0;
     };
     // OT3-1025: one ask of a batch (DrawInputs::uniformsId): the scene's name id and the name.
     // (OMW_WGPU_UNIFORM_TOKENS: tools/scene-bench builds against scenes before and after this.)
