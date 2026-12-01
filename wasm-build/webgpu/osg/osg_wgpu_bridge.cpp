@@ -934,6 +934,17 @@ namespace
     };
     omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionMemo; // GL projection + convention
     omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionUniformMemo; // OpenMW's projectionMatrix
+    // OT3-1029 (round 8): in front of it, the last projectionMatrix by its float values (as the
+    // uniform holds them) and convention: the ask every draw of every program makes (a volatile one)
+    // without building the 17-double key or copying the result out. Equal floats are an equal key,
+    // so it answers what the memo would (the same values, the same token).
+    struct ProjectionUniformFront
+    {
+        bool valid = false;
+        double convention = 0;
+        float gl[16] = {};
+        RemappedProjection remapped;
+    } gProjectionUniformFront;
     // OT3-1023: keyed by the 13 model-view elements the normal matrix reads (setTrans(0, 0, 0) zeroes
     // 12..14 before the inverse): the meshes of one orientation share it wherever they stand (terrain
     // chunks, unrotated statics), not only those under one transform.
@@ -973,6 +984,24 @@ namespace
             if (conv.flipY)
                 for (int c = 0; c < 4; ++c)
                     p.ptr()[c * 4 + 1] = -p.ptr()[c * 4 + 1];
+        }
+
+        // OT3-1029 (round 8): the per-draw matrices' block (OmwDrawUniforms) without a batch: the same
+        // values builtin() answers for the three (a subclass with values of its own asks them).
+        bool drawMatrices(DrawMatrices& out) const override
+        {
+            if (mSpecial)
+                return false;
+            UniformValue v;
+            builtin(BuiltinUniform::ModelView, v);
+            out.modelView = v.floats;
+            builtin(BuiltinUniform::ModelViewProjection, v);
+            out.modelViewProjection = v.floats;
+            v.token = 0;
+            builtin(BuiltinUniform::Normal, v);
+            out.normal = v.floats;
+            out.normalToken = v.token;
+            return true;
         }
 
         // By name (a caller without the scene's id): resolved on the spot.
@@ -1033,7 +1062,19 @@ namespace
                         memo.indexKey, memo.indexAsk, [&](std::size_t i) {
                             bool fromLeaf = false;
                             int location = -1;
-                            found[i] = answer(asks[i], out[i], program, fromLeaf, &location);
+                            // OT3-1029 (round 8): the location was applied since by the leaf, and only by
+                            // it (any other apply keeps nothing): what it applied there last is the
+                            // program's value, with the token taken then. No name, slot or list search.
+                            const omw::wg::leaf::LocationGenerations::Applied rec = gens->appliedAt(memo.location[i]);
+                            if (rec.value && valuesOf(*static_cast<const osg::Uniform*>(rec.value), out[i]))
+                            {
+                                out[i].token = rec.token;
+                                found[i] = true;
+                                location = memo.location[i];
+                                ++omw::wg::perf::gAppliedAnswers;
+                            }
+                            else
+                                found[i] = answer(asks[i], out[i], program, fromLeaf, &location);
                             if (answeredCount < UniformBatchMemo::kAsks)
                                 memo.answered[answeredCount] = static_cast<std::uint8_t>(i);
                             ++answeredCount; // (past kAsks: not sparse, below)
@@ -1267,12 +1308,22 @@ namespace
                 const osg::FloatArray* f = u->getFloatArray();
                 if (!f || f->size() < 16)
                     return false;
-                double gl[16];
-                for (int i = 0; i < 16; ++i)
-                    gl[i] = (*f)[i];
-                const RemappedProjection& rp = remapped(gProjectionUniformMemo, gl, mProjectionUniform);
-                out.token = rp.token; // the memo's (keyed by the values and the convention)
-                return set(out, rp.f, 16);
+                ProjectionUniformFront& front = gProjectionUniformFront;
+                const float* values = &(*f)[0];
+                const double convention = conventionKey();
+                if (!(front.valid && front.convention == convention
+                        && std::memcmp(front.gl, values, sizeof front.gl) == 0))
+                {
+                    double gl[16];
+                    for (int i = 0; i < 16; ++i)
+                        gl[i] = values[i];
+                    front.remapped = remapped(gProjectionUniformMemo, gl, mProjectionUniform);
+                    std::memcpy(front.gl, values, sizeof front.gl);
+                    front.convention = convention;
+                    front.valid = true;
+                }
+                out.token = front.remapped.token; // the memo's (keyed by the values and the convention)
+                return set(out, front.remapped.f, 16);
             }
             out.token = token;
             if (const osg::FloatArray* f = u->getFloatArray())
@@ -1300,6 +1351,30 @@ namespace
                 std::vector<float>& scratch = *mScratchNext++;
                 scratch.assign(d->begin(), d->end());
                 return set(out, scratch.data(), scratch.size());
+            }
+            return false;
+        }
+
+        // OT3-1029 (round 8): a program value's floats or ints as lookup() hands them out (no remap: a
+        // projection uniform is answered every draw, never from a location); false for a double array
+        // (its scratch buffer is lookup()'s) or no values.
+        static bool valuesOf(const osg::Uniform& u, UniformValue& out)
+        {
+            if (const osg::FloatArray* f = u.getFloatArray())
+                return set(out, f->empty() ? nullptr : &(*f)[0], f->size());
+            if (const osg::IntArray* i = u.getIntArray())
+            {
+                out.floats = nullptr;
+                out.ints = i->empty() ? nullptr : reinterpret_cast<const std::int32_t*>(&(*i)[0]);
+                out.count = i->size();
+                return out.ints != nullptr;
+            }
+            if (const osg::UIntArray* ui = u.getUIntArray())
+            {
+                out.floats = nullptr;
+                out.ints = ui->empty() ? nullptr : reinterpret_cast<const std::int32_t*>(&(*ui)[0]);
+                out.count = ui->size();
+                return out.ints != nullptr;
             }
             return false;
         }
@@ -3318,7 +3393,9 @@ namespace
                         const std::uint64_t before = omw::wg::glquiet::gUniformApplies;
                         u.apply(ext, location);
                         gLeafUniformApplies += omw::wg::glquiet::gUniformApplies - before;
-                        gens.issued(location);
+                        // OT3-1029 (round 8): with what was applied and a token of its own, so a kept
+                        // batch answers this location from here (StateInputs::uniformsId).
+                        gens.issued(location, &u, omw::wg::perf::newValueToken());
                     });
             };
             static omw::wg::leaf::MergeById byId;

@@ -211,17 +211,39 @@ namespace omw::wg::leaf
         // its asks (appliedSince).
         static constexpr std::size_t kLog = 64;
 
-        void issued(int location)
+        // OT3-1029 (round 8): what the leaf applied at a location last, recorded when it applied it:
+        // the uniform (the caller's object, held alive by the program's last-applied list while it is
+        // the applied one) and a value token taken then (wg_perf.hpp newValueToken: one per apply,
+        // never another's). A batch kept since answers a location applied since from here, without
+        // finding the uniform again by name (StateInputs::uniformsId).
+        struct Applied
+        {
+            const void* value = nullptr;
+            std::uint64_t token = 0;
+        };
+
+        void issued(int location, const void* value = nullptr, std::uint64_t token = 0)
         {
             ++mCounter;
             mLog[mCounter % kLog] = location;
             if (location < 0)
                 return;
             if (static_cast<std::size_t>(location) >= mGen.size())
+            {
                 mGen.resize(static_cast<std::size_t>(location) + 1, 0);
+                mApplied.resize(static_cast<std::size_t>(location) + 1);
+            }
             mGen[static_cast<std::size_t>(location)] = mCounter;
+            mApplied[static_cast<std::size_t>(location)] = Applied{ value, token };
         }
         std::uint64_t counter() const { return mCounter; }
+        // The leaf's last apply at `location` (value null: never applied with a record).
+        Applied appliedAt(int location) const
+        {
+            return location >= 0 && static_cast<std::size_t>(location) < mApplied.size()
+                ? mApplied[static_cast<std::size_t>(location)]
+                : Applied();
+        }
         // `f(location)` once for every location applied after the counter stood at `since` (at its
         // last apply, in apply order); false, calling nothing, when the log does not reach back to
         // `since` (the caller looks at each ask instead).
@@ -248,6 +270,7 @@ namespace omw::wg::leaf
     private:
         std::uint64_t mCounter = 0;
         std::vector<std::uint64_t> mGen;
+        std::vector<Applied> mApplied; // parallel to mGen
         std::array<int, kLog> mLog{};
     };
 

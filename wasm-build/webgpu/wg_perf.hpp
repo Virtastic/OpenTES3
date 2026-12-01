@@ -517,6 +517,14 @@ namespace omw::wg::perf
         // OT3-1029 (round 7): uniform blocks gone through only at the asks their kept batch answered
         // again (UniformBatchMemo::sparse) and the unfound ones.
         std::uint64_t uniformBatchesSparse = 0;
+        // OT3-1029 (round 8): answers taken from the WebGPU leaf's record of what it applied
+        // (gAppliedAnswers, per-frame difference), and per-draw matrix blocks filled straight from
+        // the draw's state (DrawInputs::drawMatrices, no batch).
+        std::uint64_t appliedAnswers = 0;
+        std::uint64_t drawBlocksDirect = 0;
+        // OT3-1029 (round 8): draws that bound what their geometry's kept record says (VertexBuf::
+        // DrawRecord: modules, program, vertex buffers read, pipelines and index lists), not derived.
+        std::uint64_t drawRecords = 0;
     };
 
     // ---- OT3-1023: which draws are timed --------------------------------------------------------------
@@ -566,8 +574,10 @@ namespace omw::wg::perf
     //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
     //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.. replays=.. batched=.. arena=..
     //  gatherMs=.. bindMs=.. replayMs=.. timed=.. bgMemo=.. same=.. kept=.. leaves=.. texMemo=.."
-    //  sparse=.." (OT3-1029: leaves drawn by the WebGPU leaf; texMemo: texture groups bound by TextureBindMemo;
-    //  sparse: blocks gone through at their kept batch's answered asks only) (OT3-1023: drawMs,
+    //  sparse=.. applied=.. direct=.. records=.." (OT3-1029: leaves drawn by the WebGPU leaf; texMemo: texture groups
+    //  bound by TextureBindMemo; sparse: blocks gone through at their kept batch's answered asks only;
+    //  round 8: applied: answers from the leaf's apply records; direct: matrix blocks without a batch;
+    //  records: draws bound from their geometry's kept draw record) (OT3-1023: drawMs,
     //  gatherMs and bindMs from the `timed` draws a frame, scaled to all of them; bgMemo: bind groups
     //  found by the memo; OT3-1025: same: block members answered with their last write's value token,
     //  kept: of those, answers the bridge kept without asking)
@@ -619,6 +629,9 @@ namespace omw::wg::perf
             mSum.fastLeaves += f.fastLeaves;
             mSum.textureGroupMemo += f.textureGroupMemo;
             mSum.uniformBatchesSparse += f.uniformBatchesSparse;
+            mSum.appliedAnswers += f.appliedAnswers;
+            mSum.drawBlocksDirect += f.drawBlocksDirect;
+            mSum.drawRecords += f.drawRecords;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -647,7 +660,7 @@ namespace omw::wg::perf
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
                 "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f "
-                "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f leaves=%.1f texMemo=%.1f sparse=%.1f",
+                "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f leaves=%.1f texMemo=%.1f sparse=%.1f applied=%.1f direct=%.1f records=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -662,7 +675,8 @@ namespace omw::wg::perf
                 avgMs(&FramePerf::gatherMs), avgMs(&FramePerf::bindMs), avgMs(&FramePerf::replayMs),
                 avg(&FramePerf::timedDraws), avg(&FramePerf::bindGroupMemo), avg(&FramePerf::uniformsSame),
                 avg(&FramePerf::uniformsKept), avg(&FramePerf::fastLeaves), avg(&FramePerf::textureGroupMemo),
-                avg(&FramePerf::uniformBatchesSparse));
+                avg(&FramePerf::uniformBatchesSparse), avg(&FramePerf::appliedAnswers), avg(&FramePerf::drawBlocksDirect),
+                avg(&FramePerf::drawRecords));
             return buf;
         }
 
@@ -982,6 +996,10 @@ namespace omw::wg::perf
     // OT3-1029: the leaves the WebGPU draw traversal drew itself (the bridge's WgRenderLeaf: the
     // perf line's leaves=, per-frame difference).
     inline std::uint64_t gFastLeaves = 0;
+    // OT3-1029 (round 8): answers of kept batches taken from the WebGPU leaf's own record of what it
+    // applied at their location (wg_leaf.hpp LocationGenerations::appliedAt), not found again by name
+    // (the perf line's applied=, per-frame difference).
+    inline std::uint64_t gAppliedAnswers = 0;
     inline std::uint64_t newValueToken()
     {
         return ++gValueTokens;

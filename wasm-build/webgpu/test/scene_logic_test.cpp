@@ -1853,6 +1853,29 @@ int main()
         }
     });
 
+    run("OT3-1029 (round 8): sameGlState tells every field apart (a kept draw record holds only for the same state)", [] {
+        const GlDrawState base;
+        CHECK(sameGlState(base, base));
+        const std::vector<std::function<void(GlDrawState&)>> changes = {
+            [](GlDrawState& g) { g.blend = true; }, [](GlDrawState& g) { g.srcRGB = Gl::SRC_ALPHA; },
+            [](GlDrawState& g) { g.dstRGB = Gl::ONE_MINUS_SRC_ALPHA; }, [](GlDrawState& g) { g.srcAlpha = Gl::ZERO; },
+            [](GlDrawState& g) { g.dstAlpha = Gl::ONE; }, [](GlDrawState& g) { g.eqRGB = Gl::FUNC_SUBTRACT; },
+            [](GlDrawState& g) { g.eqAlpha = Gl::FUNC_SUBTRACT; }, [](GlDrawState& g) { g.depthTest = true; },
+            [](GlDrawState& g) { g.depthWrite = false; }, [](GlDrawState& g) { g.depthFunc = Gl::LEQUAL; },
+            [](GlDrawState& g) { g.cull = true; }, [](GlDrawState& g) { g.cullFace = Gl::FRONT; },
+            [](GlDrawState& g) { g.frontFace = Gl::CW; }, [](GlDrawState& g) { g.colorMask[2] = false; },
+            [](GlDrawState& g) { g.polygonOffset = true; }, [](GlDrawState& g) { g.offsetFactor = 1.f; },
+            [](GlDrawState& g) { g.offsetUnits = 2.f; }, [](GlDrawState& g) { g.alphaToCoverage = true; },
+            [](GlDrawState& g) { g.depthNear = 1.f; }, [](GlDrawState& g) { g.depthFar = 0.5f; } };
+        for (const auto& change : changes)
+        {
+            GlDrawState g = base;
+            change(g);
+            CHECK(!sameGlState(base, g) && !sameGlState(g, base));
+            CHECK(sameGlState(g, g));
+        }
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

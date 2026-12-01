@@ -196,6 +196,23 @@ namespace OmwWgpu
                 found[i] = uniformId(asks[i].id, asks[i].name, out[i]);
             }
         }
+        // OT3-1029 (round 8): the per-draw matrices straight from the draw's state, for a block that
+        // holds only them (wgsl-prep SHARED_BLOCKS OmwDrawUniforms): what uniformsId would answer for
+        // osg_ModelViewMatrix (16 floats), osg_ModelViewProjectionMatrix (16) and osg_NormalMatrix (9,
+        // with its token), without a batch. False: ask them (the default; an implementation with values
+        // of its own for them, such as the composite pass's flipped model-view, says false too).
+        struct DrawMatrices
+        {
+            const float* modelView = nullptr;
+            const float* modelViewProjection = nullptr;
+            const float* normal = nullptr;
+            std::uint64_t normalToken = 0;
+        };
+        virtual bool drawMatrices(DrawMatrices& out) const
+        {
+            (void)out;
+            return false;
+        }
         virtual const TextureSource* texture(std::uint32_t unit) const = 0;
         // OT3-982: what the GL program of this draw says about a name uniform() had no value for
         // (scene_logic GlBinding): unused there, read at its default there, or a real miss.

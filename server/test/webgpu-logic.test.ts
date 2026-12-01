@@ -341,7 +341,8 @@ test('OT3-248: instanced draws (groundcover) step their divisor arrays per insta
   const draw = scene.slice(scene.indexOf('bool Scene::draw('), scene.indexOf('bool Scene::dispatch('));
   assert.match(draw, /d\.stride = vertexBufferStride\(d\.buffer, d\.stride, instanced\);/);
   assert.match(draw, /I\.passSetVertexBuffer\(PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE\);/);
-  assert.match(draw, /const std::uint32_t instances = drawInstanceCount\(p\.instances, usesInstance, layout\.instanceCount\);/);
+  // (OT3-1029 round 8: a recorded draw keeps the count its record derived this way.)
+  assert.match(draw, /(const std::uint32_t )?instances = drawInstanceCount\(p\.instances, usesInstance, layout\.instanceCount\);/);
   // (OT3-1020: from the geometry's first index/vertex, 0 in buffers of its own; instanced geometry stays out of the arena.)
   assert.match(draw, /I\.passDrawIndexed\(ib->count, instances, ib->firstIndex, baseVertex, 0\);/);
   assert.match(draw, /I\.passDraw\(p\.count, instances, p\.first \+ static_cast<std::uint32_t>\(baseVertex\), 0\);/);

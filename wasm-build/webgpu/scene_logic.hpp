@@ -274,6 +274,18 @@ namespace OmwWgpu
         float depthNear = 0.f, depthFar = 1.f;
     };
 
+    // OT3-1029 (round 8): two draws' fixed-function state are the same (every field: what
+    // derivePipelineState and the depth range read, and the rest).
+    inline bool sameGlState(const GlDrawState& a, const GlDrawState& b)
+    {
+        return a.blend == b.blend && a.srcRGB == b.srcRGB && a.dstRGB == b.dstRGB && a.srcAlpha == b.srcAlpha
+            && a.dstAlpha == b.dstAlpha && a.eqRGB == b.eqRGB && a.eqAlpha == b.eqAlpha && a.depthTest == b.depthTest
+            && a.depthWrite == b.depthWrite && a.depthFunc == b.depthFunc && a.cull == b.cull && a.cullFace == b.cullFace
+            && a.frontFace == b.frontFace && a.colorMask == b.colorMask && a.polygonOffset == b.polygonOffset
+            && a.offsetFactor == b.offsetFactor && a.offsetUnits == b.offsetUnits && a.alphaToCoverage == b.alphaToCoverage
+            && a.depthNear == b.depthNear && a.depthFar == b.depthFar;
+    }
+
     // OT3-922: the depth function GL applied for an osg::Depth. SceneUtil::AutoDepth (which
     // ReplaceDepthVisitor puts in place of every scene osg::Depth) applies the mirrored function
     // when AutoDepth::isReversed() (depth.hpp getReversedDepthFunction: LESS <-> GREATER, LEQUAL

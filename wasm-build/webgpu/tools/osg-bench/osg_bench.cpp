@@ -265,7 +265,13 @@ int main(int argc, char** argv)
             return it->second;
         const Reflection r
             = readReflection(reflectDir + "/" + hash + (vertex ? ".vert" : ".frag") + ".wgsl.reflect");
-        const std::string glsl = glslFor(r);
+        // OT3-1029 (round 8): each reflection its own GLSL (its hash in a comment), as each of the
+        // game's programs has its own source. The declarations alone made the objects programs' fragment
+        // stages one module (three of four reflections declare the same uniforms), so four osg::Programs
+        // shared one WebGPU program and its blocks' batches went from one program to another every few
+        // draws (42% answered in full). BENCH_SHARED_MODULES=1: the old collapsed modules.
+        const std::string glsl = glslFor(r)
+            + (bench_env_int("BENCH_SHARED_MODULES", 0) ? std::string() : "// " + hash + "\n");
         std::string converted = glsl;
         state->convertVertexShaderSourceToOsgBuiltIns(converted); // what the bridge hashes
         const std::string hash16 = OmwWgpu::sha256Hex(converted).substr(0, 16);
@@ -438,7 +444,7 @@ int main(int argc, char** argv)
     std::printf("osg-bench: SceneView::cull %.3f ms a frame, cull %.3f us a draw\n", cullSum / measured,
         cullSum / measured * 1000.0 / (draws > 0 ? draws : drawCount));
     const char* fields[] = { "drawMs", "frameMs", "gatherMs", "bindMs", "replayMs", "submitMs", "lookups", "reused",
-        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo", "sparse" };
+        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo", "sparse", "applied", "direct", "records" };
     std::printf("osg-bench: last perf window:");
     for (const char* f : fields)
         std::printf(" %s=%.2f", f, bench_perf_field(f));

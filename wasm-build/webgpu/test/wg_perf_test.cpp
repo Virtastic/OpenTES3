@@ -175,6 +175,9 @@ static void window()
     f.fastLeaves = 2700; // OT3-1029: leaves the WebGPU leaf drew
     f.textureGroupMemo = 2650; // OT3-1029 (round 7): texture groups bound from TextureBindMemo
     f.uniformBatchesSparse = 2900; // and blocks gone through at their kept batch's answered asks only
+    f.appliedAnswers = 9000; // OT3-1029 (round 8): answers from the leaf's apply records
+    f.drawBlocksDirect = 2700; // per-draw matrix blocks without a batch
+    f.drawRecords = 2600; // draws bound from their geometry's kept draw record
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -197,7 +200,8 @@ static void window()
     CHECK(line.size() == std::strlen(line.c_str())); // fits the buffer: nothing cut
     CHECK(line.find("keyMemo=1900.0 replays=12.0 batched=13500.0 ") != std::string::npos);
     const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0 "
-                       "same=30000.0 kept=24000.0 leaves=2700.0 texMemo=2650.0 sparse=2900.0";
+                       "same=30000.0 kept=24000.0 leaves=2700.0 texMemo=2650.0 sparse=2900.0 applied=9000.0 direct=2700.0 "
+                       "records=2600.0";
     CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
     w.restart(6000.0);
     CHECK(w.frames() == 0);

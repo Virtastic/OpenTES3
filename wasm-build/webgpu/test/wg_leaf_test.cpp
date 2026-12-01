@@ -469,6 +469,89 @@ namespace
         CHECK(L::LocationIndex::find(key, ask, -1) == -1);
     }
 
+    // OT3-1029 (round 8): what the leaf applied at a location, recorded at the apply: a kept batch's
+    // refresh answers each location applied since from the record, which must be exactly what the
+    // program's last-applied list holds there (the reference below), with a token taken at that apply
+    // (tokens never repeat, so a member whose last write had it holds those values).
+    void appliedRecords()
+    {
+        struct Value
+        {
+            int v = 0;
+        };
+        std::vector<Value> pool(40);
+        std::uint64_t tokens = 0;
+        for (int round = 0; round < 200; ++round)
+        {
+            const int locations = 70 + static_cast<int>(rnd(200)); // more than a batch can ask (64)
+            L::LocationGenerations gens;
+            std::map<int, std::pair<const Value*, std::uint64_t>> applied; // the reference: location -> (value, token)
+            // a batch over some of the locations
+            const std::size_t n = 1 + rnd(64);
+            std::vector<std::int16_t> loc(n);
+            std::set<int> used;
+            for (auto& l : loc)
+            {
+                int x;
+                do
+                    x = static_cast<int>(rnd(static_cast<unsigned>(locations)));
+                while (used.count(x));
+                used.insert(x);
+                l = static_cast<std::int16_t>(x);
+            }
+            std::int16_t key[L::LocationIndex::kSlots];
+            std::uint8_t ask[L::LocationIndex::kSlots];
+            bool indexed = L::LocationIndex::build(key, ask, loc.data(), n);
+            std::uint64_t since = gens.counter();
+            for (int draw = 0; draw < 50; ++draw)
+            {
+                const unsigned applies = rnd(8) == 0 ? 40 + rnd(60) : rnd(10);
+                for (unsigned a = 0; a < applies; ++a)
+                {
+                    const int l = rnd(12) == 0 ? -1 : static_cast<int>(rnd(static_cast<unsigned>(locations)));
+                    const Value* v = &pool[rnd(static_cast<unsigned>(pool.size()))];
+                    const std::uint64_t t = ++tokens;
+                    gens.issued(l, v, t);
+                    if (l >= 0)
+                        applied[l] = { v, t };
+                }
+                std::vector<int> refreshed;
+                const long r = L::refreshApplied(gens, since, loc.data(), n, indexed, key, ask, [&](std::size_t i) {
+                    const L::LocationGenerations::Applied rec = gens.appliedAt(loc[i]);
+                    const auto it = applied.find(loc[i]);
+                    CHECK(it != applied.end());
+                    if (it != applied.end())
+                    {
+                        CHECK(rec.value == it->second.first);
+                        CHECK(rec.token == it->second.second);
+                    }
+                    refreshed.push_back(static_cast<int>(i));
+                    return static_cast<int>(loc[i]);
+                });
+                CHECK(r == static_cast<long>(refreshed.size()));
+                // every location of the batch applied since was refreshed, and only those
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const bool changed = gens.changedSince(loc[i], since);
+                    CHECK(changed == (std::find(refreshed.begin(), refreshed.end(), static_cast<int>(i)) != refreshed.end()));
+                }
+                since = gens.counter();
+            }
+            // what was never applied has no record; nor has a negative location
+            for (int l = 0; l < locations + 5; ++l)
+                if (!applied.count(l))
+                    CHECK(gens.appliedAt(l).value == nullptr && gens.appliedAt(l).token == 0);
+            CHECK(gens.appliedAt(-1).value == nullptr);
+        }
+        // issued() without a record (the leaf before round 8): the location's record is empty.
+        L::LocationGenerations g;
+        Value v;
+        g.issued(4, &v, 7);
+        CHECK(g.appliedAt(4).value == &v && g.appliedAt(4).token == 7);
+        g.issued(4);
+        CHECK(g.appliedAt(4).value == nullptr && g.appliedAt(4).token == 0);
+    }
+
     void switches()
     {
         CHECK(L::leafWanted(-1, -1));
@@ -491,6 +574,7 @@ int main()
     applyThroughLikeOsg();
     keptAnswers();
     appliedRefresh();
+    appliedRecords();
     switches();
     std::printf("wg_leaf_test: %d checks, %d failed\n", omwcheck::passes() + omwcheck::failures(), omwcheck::failures());
     return omwcheck::failures() ? 1 : 0;
