@@ -12,6 +12,11 @@ are held for chain17 (OT3-1021 weather, client Lua; OT3-1022 item duplication, s
 (WebGPU code), the s243 scenario fix (`4e74422d`) and the redirect page polish (OT3-1019) on top of `88b3e8a1`. The
 release head is proven only once chain17 has run ("Still open for the release" in the `88b3e8a1` section).
 
+**2026-12-01 (OT3-1058): the release stays invite-only.** The maintainer kept the invite code instead of opening
+sign-up, superseding the 2026-11-30 open-beta decision for this release (DECISIONS-V2 "OT3-1058"): `[login]
+requireInvite = true` and `[content] serveToInvited = true` stay, `[content] serveToAll` stays off, and the live config
+gains `[login] inviteHelpUrl` = the Discord invite. s243 (the open-beta path) is no longer a release requirement.
+
 Legend: **gate 88b3e8a1** = the OT3-407 40-list pair of 2026-11-30 evening; **chain16 88b3e8a1** = the other 1-lane
 runs of chain16 on `h88b3e8a` (s994, s243, s995/s996, s493); **wg 88b3e8a1** = the early WebGPU runs on
 `morrowind:webgpu-88b3e8a`; **sweep 88b3e8a1** = the 2-lane full sweep that was still running at the time of writing;
@@ -44,8 +49,8 @@ dashboard. Logs are under `~/opentes3-work/logs/`; `file:N` is a line number in 
 | 17 Region peers | capacity number with the peer; region kill isolated | OT3-308 closed by the maintainer 2026-11-17 | capacity number with a peer; the two-peer kill test |
 | 18 Server phases | per-character world, gate lines (1)-(6) | full 0ed264dd, one scenario per line: (1) s200, s207, s242, s428; (2) s206; (3) s208; escorts s340 (FLAKY there, PASS in fixed 1d7e11cf); items and locks s209, s201; staff clear s220; gate 1d7e11cf and gate 88b3e8a1: s200, s206, s207, s208, s209, s242, s340, s428 2 of 2; OT3-306 isolation soak PASS 2026-11-17 | (4) Raven Rock at 3 colony stages **deferred past 2.0**; (5) 100 players across 20 phased cells (OT3-209) not measured; (6) full sweep green: 0ed264dd had 6 FLAKY and s994, all fixed and passed on `h1d7e11c`; sweep 88b3e8a1 (the first full sweep with those fixes) was still running, with s1030 FAIL so far |
 | 19 Engine variant refs | 100 players across 20 phased cells | none | **deferred past 2.0** |
-| 20 opentes3.com launch | new accounts reach chargen; deploy reconnect < 20 s; a stopped world pages someone | `17eabffd` deployed 2026-11-28 01:34 UTC (below); full 0ed264dd, gate 1d7e11cf and gate 88b3e8a1: s426 (deploy TERM and crash KILL under two partied players); s170 PASS in gate 1d7e11cf run 2 and in both runs of gate 88b3e8a1; the redirect page for the old address (OT3-1019, `808150b6`, `0fb78a0a`) is built | alerting and the real-account sign-ins are **owner**; the open-beta deploy waits on chain17 and the maintainer's go-ahead; the redirect page deploys after the release, with the maintainer's confirmation |
-| 21 Open | full sweep, human playtest, capped beta | full 0ed264dd (below); the Claude-simulated playtest (maintainer's 2026-11-30 decision): s995 PASS (`playtest3-01d9ab99.out`, `playtest6-f04bb9d2.out`, `playtest-88b3e8a1.out:633`) and s996 PASS, 265 checks, 0 failed (`playtest-88b3e8a1.out:800`); OT3-159 Merged on it | sweep 88b3e8a1 not finished; the open beta (OT3-161, open sign-up by the 2026-11-30 decision, `maxPlayers = 30` concurrent) is **owner** to launch |
+| 20 opentes3.com launch | new accounts reach chargen; deploy reconnect < 20 s; a stopped world pages someone | `17eabffd` deployed 2026-11-28 01:34 UTC (below); full 0ed264dd, gate 1d7e11cf and gate 88b3e8a1: s426 (deploy TERM and crash KILL under two partied players); s170 PASS in gate 1d7e11cf run 2 and in both runs of gate 88b3e8a1; the redirect page for the old address (OT3-1019, `808150b6`, `0fb78a0a`) is built | alerting and the real-account sign-ins are **owner**; the release deploy (invite-only, OT3-1058) waits on chain17 and the maintainer's go-ahead; the redirect page deploys after the release, with the maintainer's confirmation |
+| 21 Open | full sweep, human playtest, capped beta | full 0ed264dd (below); the Claude-simulated playtest (maintainer's 2026-11-30 decision): s995 PASS (`playtest3-01d9ab99.out`, `playtest6-f04bb9d2.out`, `playtest-88b3e8a1.out:633`) and s996 PASS, 265 checks, 0 failed (`playtest-88b3e8a1.out:800`); OT3-159 Merged on it | sweep 88b3e8a1 not finished; the 2.0 playtest is **invite-only** (OT3-1058, 2026-12-01, superseding the 2026-11-30 open sign-up), `maxPlayers = 30` concurrent, and is **owner** to launch; opening sign-up (OT3-161) is a later decision |
 | 22-25 | built-in performance, cleanup, WebGPU | 25: the WebGPU acceptance table below (s1002, s1013, s1020, look918 PASS; s992 PASS on WebGPU on `b7c67860`); wg 88b3e8a1: s989 Balmora parity 4/4 (ssim 0.9597-0.9936) and **OT3-811 black land fixed** on WebGL2 (0 black composite maps); s992 WebGL2 PASS | 25: s992's WebGPU pass FAILED on 88b3e8a1 (OT3-1021, a product weather bug, fix held for chain17); s1000, s1001, s1010-s1012 still open; OT3-983: WebGPU frames about 1.5x WebGL2's; WebGL2 stays the default (OT3-258) until WebGPU matches or beats it; 22 unmeasured |
 
 ## Evidence 2026-11-30: RC `88b3e8a1` (chain16)
@@ -119,12 +124,25 @@ s1030 (no verdict line yet). **Not evidence yet**: the counts are a snapshot.
 
 ### Maintainer decisions of 2026-11-30 (evening): open-beta settings
 Set in the deploy's config edit (docs/RELEASE-2026-11-30.md sections 3.2 and 3.3):
-- `[login] requireInvite = false` and `[content] serveToAll = true` (OT3-161 / OT3-1011).
+- ~~`[login] requireInvite = false` and `[content] serveToAll = true` (OT3-161 / OT3-1011).~~ **Superseded on
+  2026-12-01 by OT3-1058** (next section): invite-only stays.
 - `[server] maxPlayers = 30`: the concurrent cap ("uncapped" was said of sign-ups), to be raised once the alerts and
   metrics are calm.
 - `[limits] probationHours = 24`.
 - `[moderation] appealContact = "https://discord.gg/PzFfDkbSue"`.
 - `[admin] requireTotp`: not decided; left as it is.
+
+### Maintainer decision of 2026-12-01: invite-only at the release (OT3-1058)
+Supersedes the open-sign-up line above for this release (DECISIONS-V2 "OT3-1058"); the deploy's config edit
+(docs/RELEASE-2026-11-30.md section 3) is now:
+- `[login] requireInvite = true` (unchanged) and `[content] serveToInvited = true` (unchanged): new players need the
+  invite code, given on the Discord; invited accounts get the hosted files with nothing to install or upload.
+- `[login] inviteHelpUrl = "https://discord.gg/PzFfDkbSue"` (new): the invite screen says "Need an invite code? Join our
+  Discord and ask there." (`ff7a4478`; `server/test/play-front-door.test.ts` 29/29).
+- `[content] serveToAll`: not set. The OT3-1011 code ships dormant.
+- maxPlayers 30, probationHours 24 and appealContact (the Discord link) stand.
+- The landing site (`~/opentes3-site`, branch `faq-2026-11-30`) says invite-only again (`accd7ee`, supersedes
+  `88ad1e8`); the release notes say the same.
 
 ### Release plan (chain17)
 `~/opentes3-work/chain17.sh`, on the release head = `OpenTES3` with OT3-1021 (`679977e5`) and OT3-1022 (`bc7019a8`):
@@ -132,7 +150,8 @@ Set in the deploy's config edit (docs/RELEASE-2026-11-30.md sections 3.2 and 3.3
 2. rebake engine and peer, regenerate the WGSL, bake the WebGPU engine;
 3. s992 on both renderers and s1000/s1001 on both (OT3-1021's proof), then the script's `EXTRA_SCENARIOS` run at 2
    lanes, which is to carry s1030 (OT3-1022's proof) and any other FAIL the `88b3e8a1` sweep turns up once fixed;
-4. the OT3-407 gate pair again on the release head (idle box), then s243;
+4. the OT3-407 gate pair again on the release head (idle box), then s243 (the dormant `serveToAll` path; not a
+   release requirement since OT3-1058);
 5. `deploy/build-prod.sh` with verify-images;
 6. the deploy, by docs/RELEASE-2026-11-30.md, only with the maintainer's go-ahead for it.
 
@@ -147,13 +166,14 @@ by its README, with the maintainer's confirmation first. Not deployed.
 1. **Sweep 88b3e8a1** to finish; every FAIL becomes a ticket (s1030 already is: OT3-1022).
 2. **chain17 on the release head**: bake, the gate pair, build-prod, as above. Nothing on the release head is proven yet.
 3. **s1030 PASS** on the rebuilt peer (OT3-1022, a live duplication; Awaiting Bake/Sweep until then, as is OT3-1021).
-4. **s243 PASS** (the open-beta front door; product path seen working on `88b3e8a1`, scenario fixed by `4e74422d`).
+4. ~~**s243 PASS** (the open-beta front door)~~: no longer required for this release (OT3-1058 keeps invite-only;
+   s243 proves the dormant `serveToAll` path). The invite-code sign-in is s176 (no run on the release head yet).
 5. **s992 WebGPU and s1000** on the OT3-1021 fix.
 6. **Quest matrix** (OT3-645, solo and pair): chain16 step 6 runs it after the sweep; last run on `8fcd3763`.
 7. chain16's WebGPU set (s992, s989, s1000-s1002, s1011, s1020, s1010, s1012, s1013) and the look runs (s990 for
    OT3-925, 964, 958, 957): queued after the quest matrix. WebGPU is not a release blocker while WebGL2 is the default.
-8. **The deploy** with the live config edits above and the new engine pin, on the maintainer's go-ahead; then the
-   redirect page (OT3-1019).
+8. **The deploy** with the live config edits above (invite-only, `inviteHelpUrl`, no `serveToAll`; OT3-1058) and the
+   new engine pin, on the maintainer's go-ahead; then the redirect page (OT3-1019).
 
 ## Evidence 2026-11-28 to 2026-11-30 (heads `17eabffd` to `1d7e11cf`; branch head `4c5e81c6`)
 
@@ -265,7 +285,8 @@ now: `__ENGINE_VER = "25bf46200948"` on play.opentes3.com at the time of writing
 ### Maintainer decisions of 2026-11-30
 - **Deploy when proven**: the release deploys once the final head passes its bake, sweep and gate (OT3-998).
 - **Open beta, uncapped, hosted files for everyone**: `[login] requireInvite = false` and the new `[content] serveToAll
-  = true` (DECISIONS-V2 "OT3-161 / OT3-1011"; code `19480449`, scenario s243).
+  = true` (DECISIONS-V2 "OT3-161 / OT3-1011"; code `19480449`, scenario s243). **Superseded on 2026-12-01 by
+  OT3-1058: invite-only stays at this release.**
 - **WebGPU must match or beat WebGL2 before a default flip**; until then WebGL2 is the default (OT3-258's switch).
 - **Fog reference 24576** on every tier (OT3-958, DECISIONS-V2; `83a7b96c`).
 - **Sun glare on** for WebGL2 by default (OT3-925, `2a66582d`).

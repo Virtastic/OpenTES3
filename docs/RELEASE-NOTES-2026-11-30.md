@@ -7,8 +7,12 @@ Range: 17eabffd (live since 2026-11-28) .. 73ca34a1 (142 commits). Add anything 
 PENDING VERIFICATION: nothing below is proven on the release head yet. Every item needs the
 release head's bake, full sweep and 40-list gate pair (docs/GATE-EVIDENCE-V2.md, "Still open for
 the release (OT3-998)"). Per item, what exists today and what must pass:
-- Open beta (OT3-1011, 19480449 + 096a64a5): unit tests only. s243 has not run. Also needs the
-  live config change (requireInvite = false, serveToAll = true) and the CDN purge.
+- Invite-only playtest (OT3-1058, maintainer 2026-12-01; supersedes the 2026-11-30 open beta,
+  OT3-161 / OT3-1011): requireInvite = true and serveToInvited = true stay, serveToAll stays
+  off, and the live config gains [login] inviteHelpUrl = the Discord invite (ff7a4478 shows
+  "Need an invite code? Join our Discord and ask there."; play-front-door test). Needs the live
+  config change and the CDN purge (docs/RELEASE-2026-11-30.md sections 3 and 6). Never put the
+  invite code itself in these notes: it is given on the Discord.
 - Distant land (OT3-811, 8ccab4e9 / 723db3f8 / 8b7f24ac + the part-2 fix): 8b7f24ac alone did not
   cure it (s992 on 73ca34a1 still drew black land on WebGL2). The part-2 fix gives each composite
   pass its osg_ModelViewMatrix uniform (it read the zero matrix). Unproven until s989 reports no
@@ -38,13 +42,14 @@ release exposes it to players, add a line; otherwise leave it out.
 
 # OpenTES3 update: 30 November 2026
 
-## Morrowind Online is open
+## The 2.0 playtest: invite-only
 
-- **No invite code.** Anyone can sign in with Google or Discord and play. Invite links that are
-  already out still work.
-- **Nothing to upload.** Every signed-in player gets the complete game from our server:
-  Morrowind, Tribunal and Bloodmoon, with their music, voices and video. You no longer need your
-  own game files to play online. If you uploaded your files before, nothing changes for you.
+- **Invite only, for now.** Morrowind Online 2.0 is an invite-only playtest. Invite codes are
+  given on our Discord (https://discord.gg/PzFfDkbSue). You enter the code once, the first time
+  you sign in, and the sign-in page points you to the Discord if you do not have one yet.
+- **Nothing to install or upload.** Invited players get the complete game from our server:
+  Morrowind, Tribunal and Bloodmoon, with their music, voices and video. It plays in your
+  browser. If you uploaded your files before, nothing changes for you.
 - Sign-in (Google or Discord) and the minimum age of 13 are unchanged. Single player works as
   before, and gets the fixes to the world below too.
 

@@ -261,6 +261,9 @@ config: `[login] requireInvite = true` and, when wanted, `[content] serveToInvit
 
 ## OT3-161 / OT3-1011 Open beta: no invite, hosted files for every signed-in account (2026-11-30)
 
+**Superseded for the 2026-11-30 release by OT3-1058 (2026-12-01), below: the server stays
+invite-only.** The `serveToAll` switch described here is built and ships, switched off.
+
 **Decision (maintainer, 2026-11-30).** The beta is uncapped with no invite code
 (`[login] requireInvite = false`), and every signed-in account gets the hosted retail game files
 with no upload ("Everyone, no upload"). This supersedes the UAT note above for play.opentes3.com.
@@ -285,6 +288,33 @@ with no upload ("Everyone, no upload"). This supersedes the UAT note above for p
 **Implies.** Peer build (server) and engine bake (play/ pages). Live config at the release deploy,
 with the maintainer's confirmation: `[login] requireInvite = false` and `[content] serveToAll = true`
 (`serveToInvited = true` may stay). Both are in `deploy/config.playtest.example.toml`.
+
+## OT3-1058 Invite-only at the 2.0 release; the sign-in page points to the Discord (2026-12-01)
+
+**Decision (maintainer, 2026-12-01).** Keep invite-only at this release instead of opening
+sign-up. This supersedes the 2026-11-30 open-beta decision (OT3-161 / OT3-1011, above) for this
+release; opening sign-up is a later decision of the maintainer's.
+
+- `[login] requireInvite = true` stays: a new account needs the invite code once (OT3-700).
+  The 2.0 announcement on the Discord gives the code to players. The code is never written into
+  a tracked file, a ticket or a log; owners read and rotate it on the dashboard overview.
+- `[content] serveToInvited = true` stays: invited accounts play from the server's hosted Data
+  Files with nothing to install or upload.
+- `[content] serveToAll` is **not set** (off). The code (OT3-1011) ships dormant.
+- New: `[login] inviteHelpUrl = "https://discord.gg/PzFfDkbSue"`. When the help link is a Discord
+  invite, the invite screen says "Need an invite code? Join our Discord and ask there." (`ff7a4478`,
+  server/web/play.js; any other https link keeps "Get an invite code here.").
+- The maxPlayers 30, probationHours 24 and appealContact (the Discord link) answers of
+  2026-11-30 stand.
+- The landing site (opentes3.com, branch `faq-2026-11-30`) says the same: an invite code from the
+  Discord, Google or Discord sign-in, 13+, nothing to install or upload.
+
+**Implies.** No new build beyond the release (`ff7a4478` is in it). Live config at the release
+deploy, with the maintainer's confirmation: add `inviteHelpUrl`, leave `requireInvite` and
+`serveToInvited` as they are, keep `serveToAll` unset (docs/RELEASE-2026-11-30.md section 3). The
+example configs (`deploy/config.playtest.example.toml`, `deploy/config.production.example.toml`)
+and `server/test/playtest-profile.test.ts` still carry the open-beta values; they are not the
+live config, and a deploy never rewrites the live config from them.
 
 ## OT3-640 A merchant's fixed stock in a shared world (2026-11-16, delegated)
 
