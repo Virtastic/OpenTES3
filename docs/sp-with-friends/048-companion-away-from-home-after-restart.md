@@ -5,7 +5,7 @@
 | Category | followers, actor authority, persistence, deploys |
 | Severity | medium: after every deploy a companion left in a dungeon is back home on its spot, alive if it died there, until both cells load on the peer; at any time, a friend who arrives after the companion crossed sees it frozen on its spot at home and nothing where it really is |
 | Who | anyone with a companion (or any NPC that walked out of its content cell: a trader over a border, an escort) when the peer restarts; every friend who meets that NPC later |
-| Status | fixed, unbaked (ceca56834). Engine (client Lua) + peer (server TS) |
+| Status | fixed, unbaked (ceca56834: engine + peer; c5bd1c0c3 on ot3-fan-r7fix: the home table, without which nothing was filed, release 7 s1337/s1338) |
 | Ticket | OT3-1063 (pass 18, queue item 1: the open note of finding 045) |
 
 ## Where
@@ -87,3 +87,26 @@ applied only by the peer, only when the home store was loaded, and only within t
   load its home store, leave one already in the cell alone, ignore malformed rows.
 - snapshotleft, actorrowhome, actor, authority, followerreach, celllifecycle, membervarshome, enabledhome,
   regionhandoff, netdeathhome, relocate, worldstartup pass; tsc clean.
+
+## Release 7's proof run: the fix filed nothing in the real game (c5bd1c0c3, branch ot3-fan-r7fix)
+
+Moved here from a fix agent's comment on OT3-1063 (2026-12-01 16:31 UTC, release 7 proof triage, head 3374003f,
+images morrowind:h3374003f / openmw-mp:h3374003f).
+
+- **s1337 and s1338 failed with one root cause.** The 048 fix looked up an actor's home through `contentRefCell`,
+  which reads `ref-positions.json`. That table leaves NPCs and creatures out on purpose (scan-quests.mjs
+  INTERACTABLE: an actor's content pose would refuse an honest barter), so the lookup returned nothing for every
+  actor: no `away`/`visitors` rows and no `home` in any grant. The unit tests passed only because they stubbed
+  `contentRefCell` with an NPC's home.
+  - s1337: after the relog, A's fresh client never carried the companion into the house.
+  - s1338: the restarted peer left the companion on its spot in the street.
+  - Finding 049's `homeUnlessFiled`, with no rows to read, would also send home any copy a friend saw cross.
+- **Fix (c5bd1c0c3, peer: server TS + tables):** the scanner writes a new table, `actor-homes.json` (cellKey ->
+  refKey -> 1 for every placed NPC and creature: 4,798 refs in the retail data). `ContentTable.actorHome` reads it,
+  the world's new `contentActorCell` feeds `noteActorAway` and the grant's `snapshotWithHomes`. `build-tables.sh`
+  and `verify-images.sh` require the file. awayhome.test.ts loads the tables through the real loader (fails on the
+  old code).
+- **Classification:** not a regression. Before release 7 a client that did not see the companion cross never got it
+  in the other cell either; this is the older bug 048 was meant to fix.
+- No Lua or C++ change: the harness builds the server and the tables from the checkout, so a worktree pinned at the
+  commit proves it on the release 7 images. Production needs a new peer image.

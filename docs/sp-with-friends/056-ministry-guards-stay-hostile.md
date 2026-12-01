@@ -107,3 +107,22 @@ calm refused, a listed one carried out).
 **Left.** ColonyAssassin runs its lines after the dialogue closes (MenuMode return, a timer): past the conversation
 window its calm is refused (low: Falco's guards). Vanilla's `->SetDisposition 30` on the guards is the talker's own
 disposition (OT3-155), unchanged.
+
+## Pass 24's other reads (queue items 4 and 5, no new defect)
+
+- **Two players at one merchant on the same day (queue item 4).** The stock is one shared shop by decision OT3-640:
+  the record's restocking entries come back every 24 game hours (OT3-126, only the shortfall), the rest of the
+  first-seen stock on its own 72-hour timer from the sale that left it short (restockFixedStock / noteStockShort, read:
+  a sale back that covers the shortfall clears the timer, nothing doubles, a dead merchant restocks nothing); the
+  merchant's gold is each character's own purse (OT3-411). B, shopping after A the same day, finds what A left,
+  which is the decided trade for one world. One-time pickups (OT3-165): quest items never deplete (questItems), a
+  carried quest item is owed once per credited character (questloot.ts), quest-reward artifacts bind (OT3-445).
+  Nothing new.
+- **The Stacey Skeleton Key lead (queue item 5).** `staceyScript` OnDeath: `if ( doneKey == 0 ) AddItem
+  Skeleton_key 1, set doneKey to 1` (onto his own corpse; Skeleton_key is neither a quest item nor a reward
+  artifact). The worry: with the class table off the PEER runs it, so its copy's doneKey = 1 after the first kill and a
+  second character's kill of Stacey would drop no key. Read: when the server forgets a storied death (the reset that
+  stands Stacey up for the next character), the holder revives its actor fresh, the script's locals at 0
+  (actors.lua reviveLocal, OT3-826: `mp.resurrect(obj, { fresh = true })`, luabindings resetToRecord); a puppet's
+  client-run locals are reset too (OT3-833). So each kill finds doneKey 0 and drops a key. No defect. (A friend in
+  the same fight may loot the key off the shared corpse first: ordinary shared loot, as for any party.)
