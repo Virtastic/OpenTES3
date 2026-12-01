@@ -205,6 +205,61 @@ const SCENARIOS: Record<string, Scenario> = {
       }
     },
   },
+  // OT3-1053: the Ashlander tribes' Nerevarine chains, two players each (s1400-s1402).
+  s1400: {
+    file: 's1400-ahemmusa-safe-per-character.mjs',
+    planQuests: /^b2_ahemmusasafe$/,
+    lines: {
+      safePlace: { topic: 'safe place', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 1], cond: has('a2_6_incarnate', GE, 50), why: 'B2 1' },
+      makeItSafe: { topic: 'make it safe', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 5], why: 'B2 5' },
+      accompany: { topic: 'accompany you', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 10], why: 'B2 10' },
+      crossWater: { topic: 'cross the water', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 15], why: 'B2 15' },
+      gameMenu: { topic: 'player of the game', actor: 'hlireni indavel', result: [/Choice\s+"Plead the pitiful case of the Ahemmusa\."\s+1/i], cond: has('b2_ahemmusasafe', GE, 1), why: 'the plea menu' },
+      gamePlead: { topic: 'player of the game', actor: 'hlireni indavel', writes: ['B2_AhemmusaSafe', 20], result: [/startScript fightStopWitches/i], why: 'B2 20, the witches stop' },
+      whoAreYou: { topic: 'who are you', actor: 'bethes sarothril', result: [/Choice\s+"Yes, I'm here to worship\."\s+1/i], cond: has('a2_6_incarnate', GE, 50), why: "Bethes' menu" },
+      whoLoot: { topic: 'who are you', actor: 'bethes sarothril', writes: ['B2_AhemmusaSafe', 35], result: [/startScript fightStopOrdinators/i], why: 'B2 35' },
+      nameNerevarine: { topic: 'name you nerevarine', actor: 'sinnammu mirpal', writes: ['B2_AhemmusaSafe', 50], result: [/AddItem\s+"Madstone"\s+1/i], cond: has('b2_ahemmusasafe', GE, 40), why: 'B2 50 and the Madstone' },
+    },
+    plans: [['b2_ahemmusasafe', 1, 'safePlace'], ['b2_ahemmusasafe', 5, 'makeItSafe'], ['b2_ahemmusasafe', 10, 'accompany'], ['b2_ahemmusasafe', 15, 'crossWater'],
+      ['b2_ahemmusasafe', 20, 'gameMenu', 'gamePlead'], ['b2_ahemmusasafe', 35, 'whoAreYou', 'whoLoot'], ['b2_ahemmusasafe', 50, 'nameNerevarine']],
+  },
+  s1401: {
+    file: 's1401-zainab-bride-per-character.mjs',
+    planQuests: /^b3_zainabbride$/,
+    lines: {
+      nerevarine1: { topic: 'nerevarine', actor: 'kaushad', writes: ['B3_ZainabBride', 1], why: 'B3 1' },
+      counsel3: { topic: 'counsel', actor: 'sonummu zabamat', writes: ['B3_ZainabBride', 3], cond: has('b3_zainabbride', GE, 1), why: 'B3 3' },
+      shoes: { topic: 'exquisite shoes', actor: 'kaushad', writes: ['B3_ZainabBride', 4], cond: has('exquisite_shoes_01', GE, 1), why: 'B3 4, the shoes' },
+      nerevarineMenu: { topic: 'nerevarine', actor: 'kaushad', result: [/Choice\s+"Politely steer the conversation away from the topic"\s+1/i], why: "Kaushad's menu" },
+      nerevarineStory: { topic: 'nerevarine', actor: 'kaushad', result: [/Choice\s+"Ask Kaushad to set you a task\."\s+5/i], why: 'story, choice 5' },
+      nerevarineTask: { topic: 'nerevarine', actor: 'kaushad', writes: ['B3_ZainabBride', 5], why: 'B3 5' },
+      calvarioDead: { topic: 'nerevarine', actor: 'kaushad', result: [/Choice\s+"Continue"\s+3/i], cond: (c) => c.some((x) => x.name === 'calvario' && x.value === 1), why: "Calvario's Dead filter, Continue 3" },
+      calvarioDone: { topic: 'nerevarine', actor: 'kaushad', writes: ['B3_ZainabBride', 20], result: [/"falura llervu"->enable/i], why: 'B3 22 and 20, Falura enabled' },
+      counsel25: { topic: 'counsel', actor: 'sonummu zabamat', writes: ['B3_ZainabBride', 25], cond: has('b3_zainabbride', GE, 22), why: 'B3 25' },
+      special30: { topic: 'something special', actor: 'savile imayn', writes: ['B3_ZainabBride', 30], cond: has('b3_zainabbride', GE, 25), why: 'B3 30' },
+      special35: { topic: 'something special', actor: 'savile imayn', writes: ['B3_ZainabBride', 35], cond: has('exquisite_skirt_01', GE, 1), why: 'B3 35, the clothes' },
+      specialMenu: { topic: 'something special', actor: 'savile imayn', result: [/Choice\s+"I'll buy her for 1200 drakes\."\s+2/i], cond: has('gold_001', GE, 1200), why: 'the sale menu' },
+      specialBuy: { topic: 'something special', actor: 'savile imayn', writes: ['B3_ZainabBride', 40], result: [/AddItem\s+"Key_SavileCageKey"/i], why: 'B3 40, the cage key' },
+      presents: { topic: 'some presents', actor: 'falura llervu', writes: ['B3_ZainabBride', 45], result: [/removeitem\s+"exquisite_shirt_01"/i], cond: has('b3_zainabbride', GE, 40), why: 'B3 45' },
+      telvanniBride: { topic: 'telvanni bride', actor: 'kaushad', writes: ['B3_ZainabBride', 50], result: [/additem\s+"Thong"/i], cond: has('b3_zainabbride', GE, 47), why: 'B3 50, the Thong' },
+    },
+    plans: [['b3_zainabbride', 1, 'nerevarine1'], ['b3_zainabbride', 3, 'counsel3'], ['b3_zainabbride', 4, 'shoes'], ['b3_zainabbride', 5, 'nerevarineMenu', 'nerevarineTask'],
+      ['b3_zainabbride', 20, 'calvarioDead', 'calvarioDone'], ['b3_zainabbride', 25, 'counsel25'], ['b3_zainabbride', 30, 'special30'], ['b3_zainabbride', 35, 'special35'],
+      ['b3_zainabbride', 40, 'specialMenu', 'specialBuy'], ['b3_zainabbride', 45, 'presents'], ['b3_zainabbride', 50, 'telvanniBride']],
+  },
+  s1402: {
+    file: 's1402-erabenimsun-war-lovers-per-character.mjs',
+    planQuests: /^b4_killwarlovers$/,
+    lines: {
+      prophecies: { topic: 'nerevarine prophecies', actor: 'manirai', result: [/Choice\s+"Continue"\s+1/i], cond: has('a2_6_incarnate', GE, 50), why: "Manirai's menu" },
+      propheciesYes: { topic: 'nerevarine prophecies', actor: 'manirai', writes: ['B4_KillWarLovers', 5], why: 'B4 5' },
+      allDead: { topic: 'nerevarine prophecies', actor: 'manirai', writes: ['B4_KillWarLovers', 10], cond: all(has('ulath-pal', GE, 1), has('ashu-ahhe', GE, 1), has('ahaz', GE, 1), has('ranabi', GE, 1)), why: 'B4 10, the four dead' },
+      ashkhanMenu: { topic: 'want to be ashkhan', actor: 'han-ammu', result: [/Choice\s+"Give Robe of Erur-Dan the Wise and make a little speech\."\s+1/i], cond: has('robe_of_erur_dan', GE, 1), why: "Han-Ammu's menu" },
+      ashkhanRobe: { topic: 'want to be ashkhan', actor: 'han-ammu', writes: ['B4_KillWarLovers', 41], cond: all(has('b4_heartfire', GE, 1), has('b4_waraxe', GE, 1)), why: 'B4 41' },
+      nameNerevarine: { topic: 'name you nerevarine', actor: 'han-ammu', writes: ['B4_KillWarLovers', 50], cond: has('b4_killwarlovers', GE, 35), why: 'B4 50' },
+    },
+    plans: [['b4_killwarlovers', 5, 'prophecies', 'propheciesYes'], ['b4_killwarlovers', 10, 'allDead'], ['b4_killwarlovers', 41, 'ashkhanMenu', 'ashkhanRobe'], ['b4_killwarlovers', 50, 'nameNerevarine']],
+  },
   // OT3-1096: the same first sleeper greeting, reached on A's own night by a Wait under the
   // shipped rules (restSky shared, restClock character).
   s1096: {
