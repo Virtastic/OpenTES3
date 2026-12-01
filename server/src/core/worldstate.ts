@@ -1125,6 +1125,9 @@ export class WorldState {
   onHolderGained?: (cellKey: string) => void;
   /** OT3-113: a character's own NPC locals in one cell (refKey -> name -> value). */
   charMemberVars?: (charId: string, cellKey: string) => Record<string, Record<string, number>> | undefined;
+  /** OT3-1063 (finding 046): an actor walked from one cell to another: each character's own
+   *  locals of it move with it (quests.ts rehomeCharMemberVars). */
+  moveCharMemberVars?: (fromCell: string, toCell: string, refKey: string) => void;
   /** OT3-278: an item moved between this cell and the character (signed `credit` to the
    *  character, when the server knows it): both docs are persisted together (persist/atomic.ts). */
   /** OT3-969: a take's `states` (the row's stacks it moved) land on the character's record; a
@@ -3420,6 +3423,7 @@ export class WorldState {
         await this.rehomeNet(cellKey, toCellKey, ref.key, x !== undefined && y !== undefined && z !== undefined ? { x, y, z } : undefined);
       } else if (toCellKey !== cellKey) await this.rehomeActorRow(cellKey, toCellKey, ref.key); // OT3-1063 (finding 044)
       if (toCellKey !== cellKey) await this.forgetSnapshotActor(cellKey, ref.key); // OT3-1063 (finding 045)
+      if (toCellKey !== cellKey) await this.rehomeMemberVars(cellKey, toCellKey, ref.key); // OT3-1063 (finding 046)
       this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
@@ -3628,6 +3632,36 @@ export class WorldState {
       }
     }
     if (live || folded) log('debug', 'world.snapshot_actor_left', { cellKey, refKey, live, folded });
+  }
+
+  /**
+   * OT3-1063 (finding 046): AN ACTOR'S SCRIPT LOCALS GO WITH IT. Its locals are filed under the
+   * cell it stood in when they were written (the shared row: the peer's writes; each character's
+   * own: their dialogue results, quests.ts storeCharMemberVar), and every cell state replays a
+   * row onto its ref WHEREVER the actor stands (objects.lua WorldCellState.memberVars; a replay
+   * passes the peer's claimed-cell check). A follower whose script state changed indoors still had
+   * the street's older row: the street's next state, to the peer on its next grant or to a client
+   * walking by, wound the follower's script back to what it was on the street. The rows now move
+   * with the actor; a value written where it is going earlier is older and the moving one wins.
+   */
+  private async rehomeMemberVars(fromCell: string, toCell: string, refKey: string): Promise<void> {
+    const from = await this.cells.get(fromCell);
+    const vars = from.memberVars?.[refKey];
+    if (vars !== undefined) {
+      const to = await this.cells.get(toCell);
+      const there = (to.memberVars ??= {});
+      let total = 0;
+      for (const v of Object.values(there)) total += Object.keys(v).length;
+      if (!cellMapFull(there, refKey, toCell, 'memberVars', 'actor_cell_change', total)) {
+        there[refKey] = { ...(there[refKey] ?? {}), ...vars };
+        this.cells.markDirty(toCell);
+      }
+      // Left behind either way: in the cell it left, the row only ever rewinds it.
+      delete from.memberVars![refKey];
+      this.cells.markDirty(fromCell);
+      log('debug', 'world.member_vars_rehomed', { refKey, from: fromCell, to: toCell, vars: Object.keys(vars).length });
+    }
+    this.moveCharMemberVars?.(fromCell, toCell, refKey);
   }
 
   /** OT3-1163: where a named runtime actor's `placed` row is, when not in `cellKey`: the cells

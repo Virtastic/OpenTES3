@@ -1919,6 +1919,31 @@ export class Quests {
     });
   }
 
+  /**
+   * OT3-1063 (finding 046): an actor walked from `fromCell` to `toCell`: each character's own
+   * locals of it (filed under the cell it stood in) move with it, so the cell it left no longer
+   * replays an older value onto it and the peer-echo rule (ownMemberVar) reads the right row.
+   * The characters in the world: a character offline keeps its rows until its next write.
+   */
+  rehomeCharMemberVars(fromCell: string, toCell: string, refKey: string): number {
+    let moved = 0;
+    for (const p of this.ctx.roster.inWorld()) {
+      if (p.system === true || p.bot === true || !p.charId) continue;
+      if (this.ctx.players.getCached(p.charId)?.memberVars?.[fromCell]?.[refKey] === undefined) continue;
+      this.ctx.players.update(p.charId, (doc) => {
+        const cells = doc.memberVars;
+        const vars = cells?.[fromCell]?.[refKey];
+        if (!cells || vars === undefined) return;
+        const there = (cells[toCell] ??= {});
+        there[refKey] = { ...(there[refKey] ?? {}), ...vars };
+        delete cells[fromCell]![refKey];
+        if (Object.keys(cells[fromCell]!).length === 0) delete cells[fromCell];
+      });
+      moved++;
+    }
+    return moved;
+  }
+
   private storeMemberVar(cellKey: string, ref: ObjRef, name: string, value: number, by: string): Promise<void> {
     const work = (): Promise<void> => this.storeMemberVarNow(cellKey, ref, name, value, by);
     return this.ctx.inQueue ? this.ctx.inQueue(work) : work();
