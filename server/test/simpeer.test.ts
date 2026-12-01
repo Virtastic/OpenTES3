@@ -592,8 +592,11 @@ test('sim peer: [simPeer].scriptRangeGate reaches the spawner as OPENMW_MP_SCRIP
 
 // OT3-278: the harness's per-swing triage lines ride at debug on a real server (core/triage.ts),
 // so at the default info level they never reach the log; other "[mp]" lines still do.
+// OT3-1078: except a SAMPLE of the hit rolls (one per HIT_ROLL_SAMPLE_MS) and the doc-stats line:
+// live had 125 of 127 blows miss and not one roll in the log to say why.
 test('sim peer: triage-only [mp] lines are debug unless triage diagnostics are on', async () => {
-  const { setTriageDiagnostics } = await import('../src/core/triage');
+  const { setTriageDiagnostics, resetTriageSampling } = await import('../src/core/triage');
+  resetTriageSampling();
   const NL = String.fromCharCode(10);
   const lines = '[mp] avatar hit roll: chance=80 skill=longblade=5 fatigue=1/1 weapon=w victim=v' + NL
     + '[mp] avatar doc stats: skills=27 longblade=100 level=3' + NL
@@ -608,9 +611,26 @@ test('sim peer: triage-only [mp] lines are debug unless triage diagnostics are o
       sup.ensure('world');
       spawned[0]!.child.stdout.emit('data', Buffer.from(lines));
     } finally { off(); setTriageDiagnostics(false); }
-    assert.equal(seen.length, on ? 4 : 1, `diagnostics ${on ? 'on' : 'off'}: ${seen.join(' | ')}`);
+    assert.equal(seen.length, on ? 4 : 3, `diagnostics ${on ? 'on' : 'off'}: ${seen.join(' | ')}`);
     assert.ok(seen.some((t) => t.includes('party level')));
+    assert.ok(seen.some((t) => t.includes('avatar hit roll')), 'a hit roll reaches the log');
+    assert.ok(seen.some((t) => t.includes('avatar doc stats')), 'the doc stats reach the log');
+    assert.equal(seen.some((t) => t.includes('OnDeath watch')), on, 'OnDeath watch only with diagnostics');
   }
+});
+
+test('OT3-1078: the peer hit-roll lines are sampled at info, one per HIT_ROLL_SAMPLE_MS', async () => {
+  const { peerTriageLevel, resetTriageSampling, setTriageDiagnostics, HIT_ROLL_SAMPLE_MS } = await import('../src/core/triage');
+  setTriageDiagnostics(false);
+  resetTriageSampling();
+  const roll = '[mp] avatar hit roll: chance=6 skill="HandToHand"=5 fatigue=158/160 weapon=none victim="imperial guard"';
+  assert.equal(peerTriageLevel(roll, 10_000), 'info', 'the first roll is sampled');
+  assert.equal(peerTriageLevel(roll.replace('6', '7'), 10_500), 'debug', 'the next within the window is not');
+  assert.equal(peerTriageLevel(roll, 10_000 + HIT_ROLL_SAMPLE_MS), 'info', 'the next window samples again');
+  assert.equal(peerTriageLevel('[mp] avatar doc stats: skills=27 longblade=5 level=1', 10_001), 'info');
+  assert.equal(peerTriageLevel('[mp] OnDeath watch +1s fargoth: valid=true', 10_001), 'debug');
+  setTriageDiagnostics(true);
+  try { assert.equal(peerTriageLevel(roll, 10_002), 'info', 'diagnostics on: every roll'); } finally { setTriageDiagnostics(false); resetTriageSampling(); }
 });
 
 // OT3-478: the threat-lite target rule is switchable without a rebuild, always set like the gate.
