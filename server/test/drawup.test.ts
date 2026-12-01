@@ -1,0 +1,333 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-1032: s1280's plan and detectors (wasm-build/drawup.mjs) without a browser. The detectors run
+// on synthetic frame sequences: a camera turning over a textured panorama (each frame a crop of it,
+// moving a few pixels a frame), with a static HUD box on top. A smooth turn -- even with a slow
+// lighting drift -- must give no finding; a region of the world that brightens (a pop), brightens
+// and goes back (a flip), a brightness step that stays on the same screen rows (a cascade seam),
+// a whole frame swinging (pumping), a whole-frame step (a jump) and a patch losing its fine detail
+// (a mip pop) must each be found, at the right frame and place. wasm-build/ is not in the peer
+// image's server/ copy: every test skips there.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const WB = join(ROOT, 'wasm-build');
+const opts = existsSync(join(WB, 'drawup.mjs')) ? {} : { skip: 'wasm-build/ is not part of the server image' };
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+const lib = async (): Promise<Any> => import(join(WB, 'drawup.mjs'));
+const idiff = async (): Promise<Any> => import(join(WB, 'image-diff.mjs'));
+
+const W = 256, H = 144, PANO = 1024;
+const STEP = 6; // full-res px a frame (3 grid px at scale 2): a yaw turn sliding the world left
+// Small grids for the tests: scale 2 (a 128x72 luminance grid), 8 px tiles (16x9 tiles).
+const T_OPTS = { scale: 2, tile: 8, search: 3, maxShift: 16, maxShiftY: 4 };
+
+/** A deterministic hash -> 0..1. */
+function hash(x: number, y: number, s = 0): number {
+  let h = (x * 374761393 + y * 668265263 + s * 2147483647) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+/** Value noise with `cell` px cells, bilinear: the world's texture at (u, v) (u wraps the panorama). */
+function noise(u: number, v: number, cell: number, s: number): number {
+  const gx = Math.floor(u / cell), gy = Math.floor(v / cell), fx = u / cell - gx, fy = v / cell - gy;
+  const P = PANO / cell;
+  const n = (x: number, y: number) => hash(((x % P) + P) % P, y, s);
+  return n(gx, gy) * (1 - fx) * (1 - fy) + n(gx + 1, gy) * fx * (1 - fy) + n(gx, gy + 1) * (1 - fx) * fy + n(gx + 1, gy + 1) * fx * fy;
+}
+const BASE = new Float32Array(PANO * H);
+for (let v = 0; v < H; v++) for (let u = 0; u < PANO; u++) {
+  BASE[v * PANO + u] = 70 + 70 * noise(u, v, 12, 1) + 40 * noise(u, v, 5, 2) + 30 * (hash(u, v, 3) - 0.5);
+}
+/** A frame of the turn: the panorama from `offset`, plus `edit(u, v, lum, x, y)` and a static HUD box bottom-left. */
+type Edit = (u: number, v: number, lum: number, x: number, y: number) => number;
+function frame(offset: number, edit?: Edit, hud = true) {
+  const data = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const u = (((x + offset) % PANO) + PANO) % PANO;
+    let l = BASE[y * PANO + u]!;
+    if (edit) l = edit(u, y, l, x, y);
+    if (hud && x >= 16 && x < 80 && y >= 112 && y < 144) l = x < 18 || x >= 78 || y < 114 || y >= 142 ? 230 : 20; // a framed dark box (tiles 1-4 of the last two rows)
+    const v = Math.max(0, Math.min(255, Math.round(l)));
+    const o = (y * W + x) * 4;
+    data[o] = v; data[o + 1] = v; data[o + 2] = v; data[o + 3] = 255;
+  }
+  return { width: W, height: H, data };
+}
+/** A sequence of n turn frames (frame k with edits(k)), through the analyzer. */
+async function analyze(n: number, edits: (k: number) => Edit | undefined, { step = STEP, pitch = 0, extra = {} } = {}) {
+  const m = await lib();
+  const an = m.createAnalyzer({ ...T_OPTS, ...extra }, { pitch, fovY: 60, name: 'test' });
+  for (let k = 0; k < n; k++) an.add(m.frameGrids(frame(k * step, edits(k)), { scale: T_OPTS.scale }), { t: k * 200, state: { vd: 7168 + (k === 5 ? 1024 : 0), cell: '-2,-9' } });
+  return an.finish();
+}
+const kinds = (r: Any) => r.findings.map((f: Any) => f.kind).sort();
+
+// A world region: u in [400, 448), v in [24, 64) (inside the frame from offset 160 to 400).
+const inRegion = (u: number, v: number) => u >= 400 && u < 448 && v >= 24 && v < 64;
+
+test('a smooth turn with a slow lighting drift and a static HUD box: no finding', opts, async () => {
+  const r = await analyze(16, (k) => (_u, _v, l) => l + 0.8 * k);
+  assert.equal(r.moving, true);
+  assert.ok(r.perPair.every((p: Any) => p.shift.dx === STEP / 2 && p.shift.dy === 0), `the global shift is the turn: ${JSON.stringify(r.perPair.map((p: Any) => p.shift))}`);
+  assert.ok(r.staticTiles.length >= 4, `the HUD box is masked (${r.staticTiles.length} static tiles)`);
+  assert.deepEqual(r.findings, [], JSON.stringify(r.findings.slice(0, 3)));
+});
+
+test('a region of the world that brightens as the camera turns is a pop, at its frame, and nothing else is found', opts, async () => {
+  // u 100..147 stays on screen through 14 frames of 6 px (offsets 0..78).
+  const near = (u: number, v: number) => u >= 100 && u < 148 && v >= 24 && v < 64;
+  const r = await analyze(14, (k) => (k >= 6 ? (u, v, l) => (near(u, v) ? l + 40 : l) : undefined));
+  const pops = r.findings.filter((f: Any) => f.kind === 'pop');
+  assert.equal(pops.length, 1, JSON.stringify(r.findings));
+  const p = pops[0];
+  assert.equal(p.frame, 6);
+  assert.deepEqual(p.frames, [5, 6]);
+  assert.equal(p.sign, 'lighter');
+  assert.ok(p.magnitude >= 30 && p.magnitude <= 45, `magnitude ${p.magnitude}`);
+  assert.ok(p.region.x >= 64 - 16 && p.region.x + p.region.w <= 112 + 16, `x ${JSON.stringify(p.region)}`);
+  assert.ok(p.region.y >= 24 - 16 && p.region.y + p.region.h <= 64 + 16, `y ${JSON.stringify(p.region)}`);
+  assert.equal(r.findings.filter((f: Any) => f.kind !== 'pop').length, 0, JSON.stringify(r.findings));
+});
+
+test('the pop is found where the region is on screen, and the engine state between the frames goes with it', opts, async () => {
+  // Offset 40 a frame: the region (u 400..447) is at x = 400 - 40k; at k = 6 it is at 160..207.
+  const r = await analyze(12, (k) => (k >= 6 ? (u, v, l) => (inRegion(u, v) ? l + 40 : l) : undefined), { step: 40, extra: { maxShift: 48 } });
+  const pops = r.findings.filter((f: Any) => f.kind === 'pop');
+  assert.equal(pops.length, 1, JSON.stringify(r.findings));
+  const p = pops[0];
+  assert.equal(p.frame, 6);
+  assert.ok(p.region.x >= 160 - 16 && p.region.x + p.region.w <= 208 + 16, `x ${JSON.stringify(p.region)}`);
+  assert.ok(Math.abs(p.region.fx - p.region.x / W) < 0.01);
+  // The test's state: the view distance stepped at frame 5 (and back at 6): attribution for 5 -> 6.
+  assert.deepEqual(p.state, [{ what: 'view distance', from: 8192, to: 7168 }]);
+});
+
+test('a region that lights up and goes dark again two frames later is a flip (and the two pops)', opts, async () => {
+  const r = await analyze(14, (k) => (k === 6 || k === 7 ? (u, v, l) => (inRegion(u, v) ? l + 40 : l) : undefined), { step: 40, extra: { maxShift: 48 } });
+  const flips = r.findings.filter((f: Any) => f.kind === 'flip');
+  assert.equal(flips.length, 1, JSON.stringify(r.findings));
+  assert.deepEqual(flips[0].frames, [5, 6, 8]);
+  assert.equal(flips[0].sign, 'lit then dark');
+  const pops = r.findings.filter((f: Any) => f.kind === 'pop').map((f: Any) => [f.frame, f.sign]);
+  assert.deepEqual(pops, [[6, 'lighter'], [8, 'darker']]);
+});
+
+test('a brightness step on the same screen rows through the turn is a seam; texture rows are not', opts, async () => {
+  const m = await lib();
+  // The horizon at pitch 0 is mid-frame (row 72); the step at row 100 (grid row 50), lighter below.
+  const r = await analyze(14, () => (_u, _v, l, _x, y) => (y >= 100 ? l + 14 : l), { step: 40, extra: { maxShift: 48 } });
+  assert.equal(r.seamJudged, true);
+  assert.ok(r.sweep >= 2, `the scene slid ${r.sweep} widths`);
+  const seams = r.findings.filter((f: Any) => f.kind === 'seam');
+  assert.equal(seams.length, 1, JSON.stringify(r.findings));
+  assert.ok(Math.abs(seams[0].row - 100) <= 4, `row ${seams[0].row}`);
+  assert.equal(seams[0].sign, 'lighter below');
+  assert.ok(seams[0].share >= 0.9);
+  assert.equal(r.findings.filter((f: Any) => f.kind !== 'seam').length, 0, JSON.stringify(r.findings));
+  // Above the horizon (the sky line, distant land) nothing is read.
+  const above = await analyze(14, () => (_u, _v, l, _x, y) => (y >= 50 ? l + 14 : l), { step: 40, extra: { maxShift: 48 } });
+  assert.equal(above.findings.filter((f: Any) => f.kind === 'seam').length, 0);
+  assert.equal(m.horizonRowOf(0, 60, 72), 36);
+  assert.ok(m.horizonRowOf(10, 60, 72) < 36, 'looking down puts the horizon higher');
+});
+
+test('the whole frame swinging lighter and darker is pumping; one whole-frame step is a jump', opts, async () => {
+  const swing = await analyze(14, (k) => (k % 2 ? (_u, _v, l) => l + 8 : undefined));
+  const p = swing.findings.filter((f: Any) => f.kind === 'pumping');
+  assert.equal(p.length, 1, JSON.stringify(swing.findings));
+  assert.ok(p[0].reversals >= 10 && Math.abs(p[0].magnitude) >= 7, JSON.stringify(p[0]));
+  assert.equal(swing.findings.filter((f: Any) => f.kind === 'pop').length, 0, 'a whole-frame change is not a pop');
+  const step = await analyze(12, (k) => (k >= 6 ? (_u, _v, l) => l + 20 : undefined));
+  const jumps = step.findings.filter((f: Any) => f.kind === 'jump');
+  assert.equal(jumps.length, 1, JSON.stringify(step.findings));
+  assert.equal(jumps[0].frame, 6);
+  assert.equal(step.findings.filter((f: Any) => f.kind === 'pumping').length, 0);
+});
+
+test('a patch that loses its fine detail at the same mean is a mip pop', opts, async () => {
+  // The region's texture box-blurred (3x3) from frame 6 on: the mean stays, the detail drops.
+  const blurred = new Float32Array(PANO * H);
+  for (let v = 0; v < H; v++) for (let u = 0; u < PANO; u++) {
+    let s = 0, n = 0;
+    for (let dv = -1; dv <= 1; dv++) for (let du = -1; du <= 1; du++) { const vv = v + dv, uu = (u + du + PANO) % PANO; if (vv >= 0 && vv < H) { s += BASE[vv * PANO + uu]!; n++; } }
+    blurred[v * PANO + u] = s / n;
+  }
+  const r = await analyze(12, (k) => (k >= 6 ? (u, v, l) => (inRegion(u, v) ? blurred[v * PANO + u]! : l) : undefined), { step: 40, extra: { maxShift: 48 } });
+  const mips = r.findings.filter((f: Any) => f.kind === 'mip');
+  assert.equal(mips.length, 1, JSON.stringify(r.findings));
+  assert.equal(mips[0].frame, 6);
+  assert.equal(mips[0].sign, 'blurrier');
+  assert.ok(mips[0].magnitude < 1 / 1.6);
+  assert.equal(r.findings.filter((f: Any) => f.kind === 'pop' || f.kind === 'flip').length, 0, JSON.stringify(r.findings));
+});
+
+test('a still control (no motion) masks nothing and reads a flicker as pops', opts, async () => {
+  const r = await analyze(8, (k) => (k === 4 ? (u, v, l) => (inRegion(u, v) ? l + 30 : l) : undefined), { step: 0 });
+  assert.equal(r.moving, false);
+  assert.equal(r.staticTiles.length, 0);
+  assert.equal(r.seamJudged, false, 'a texture row stays put when nothing moves: no seam is read');
+  // Offset 0: the region u 400.. is off screen; nothing to find.
+  assert.deepEqual(r.findings, []);
+  const flick = await analyze(8, (k) => (k === 4 ? (u, v, l) => (u >= 100 && u < 148 && v >= 24 && v < 64 ? l + 30 : l) : undefined), { step: 0 });
+  assert.deepEqual(flick.findings.filter((f: Any) => f.kind === 'pop').map((f: Any) => [f.frame, f.sign]), [[4, 'lighter'], [5, 'darker']]);
+  assert.equal(flick.findings.filter((f: Any) => f.kind === 'flip').length, 1);
+});
+
+test('globalShift finds the turn and the walk-like zero shift', opts, async () => {
+  const m = await lib();
+  const a = m.lumaGrid(frame(0, undefined, false), 2), b = m.lumaGrid(frame(10, undefined, false), 2);
+  assert.deepEqual({ dx: m.globalShift(a, b, { maxShift: 16, maxShiftY: 4 }).dx, dy: m.globalShift(a, b, { maxShift: 16, maxShiftY: 4 }).dy }, { dx: 5, dy: 0 });
+  assert.equal(m.globalShift(a, a, { maxShift: 16, maxShiftY: 4 }).dx, 0);
+  // A brightness change alone does not move it (zero-mean cost).
+  const c = m.lumaGrid(frame(10, (_u: number, _v: number, l: number) => l + 30, false), 2);
+  assert.equal(m.globalShift(a, c, { maxShift: 16, maxShiftY: 4 }).dx, 5);
+  assert.throws(() => m.globalShift(a, m.lumaGrid({ width: 64, height: 64, data: new Uint8Array(64 * 64 * 4) }, 2)), /size differs/);
+});
+
+test('the plan: places, hours, interiors once at the end with the dungeon last, selections', opts, async () => {
+  const m = await lib();
+  const p = m.drawupPlan();
+  assert.deepEqual(p.hours, ['noon', 'dusk', 'night']);
+  assert.equal(p.segments.length, 6 * 3 + 3);
+  assert.deepEqual(p.segments.slice(-3).map((s: Any) => s.place), ['vivec-waistworks', 'balmora-mages', 'arkngthand']);
+  assert.ok(p.segments.slice(-3).every((s: Any) => s.interior && s.hour === 'night'));
+  assert.deepEqual(p.segments.slice(0, 6).map((s: Any) => s.key), ['seyda-street-noon', 'seyda-docks-noon', 'isles-fields-noon', 'vivec-canton-noon', 'balmora-street-noon', 'ghostgate-noon']);
+  assert.equal(new Set(p.segments.map((s: Any) => s.key)).size, p.segments.length);
+  assert.ok(p.segments.every((s: Any) => s.sequences.join() === 'still,turn,walk'));
+  const all = m.drawupPlan({ interiorHours: 'all' });
+  assert.equal(all.segments.length, 9 * 3);
+  const sel = m.drawupPlan({ places: ['Balmora-Mages', 'seyda-street'], hours: ['night'] });
+  assert.deepEqual(sel.segments.map((s: Any) => s.key), ['seyda-street-night', 'balmora-mages-night']);
+  assert.throws(() => m.drawupPlan({ places: ['balmora'] }), /unknown place/);
+  assert.throws(() => m.drawupPlan({ hours: ['dawn'] }), /unknown hour/);
+  const min = m.drawupMinutes(p);
+  assert.ok(min >= 60 && min <= 180, `budget ${min} min`);
+  assert.equal(m.sequenceMs('turn'), 12_600);
+  assert.equal(m.sequenceMs('walk'), 5_400);
+  assert.equal(m.sequenceMs('still'), 2_000);
+  assert.deepEqual(m.turnTarget(170, 1000), { yaw: -160, turned: 30, done: false });
+  assert.equal(m.turnTarget(10, 20_000).done, true);
+  assert.equal(m.turnTarget(10, 20_000).yaw, 10);
+});
+
+test('the places: each exterior has a spot, a pose, a walk heading and a forced region; each interior a door outside in its cell', opts, async () => {
+  const m = await lib();
+  const names = m.PLACES.map((p: Any) => p.name);
+  assert.equal(new Set(names).size, names.length);
+  const gridKey = (x: number, y: number) => `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
+  for (const p of m.PLACES) {
+    assert.ok(Number.isFinite(p.yaw) && Number.isFinite(p.pitch) && p.pitch > -30 && p.pitch < 30, p.name);
+    assert.ok(p.what, p.name);
+    if (p.interior) {
+      assert.equal(gridKey(p.interior.outside.x, p.interior.outside.y), p.interior.outsideCell, `${p.name}: the outside spot is in ${p.interior.outsideCell}`);
+      assert.ok(p.interior.cell.length > 3);
+    } else {
+      assert.ok(Number.isFinite(p.spot.x) && Number.isFinite(p.spot.y) && Number.isFinite(p.spot.z), p.name);
+      assert.ok(Number.isFinite(p.walkYaw), p.name);
+      assert.ok(m.REGIONS.includes(p.region), `${p.name}: ${p.region} is forced Clear`);
+    }
+  }
+  assert.ok(Math.abs(m.placeNamed('seyda-docks').yaw - 122.73) < 0.01, 'along the pier');
+  assert.equal(m.PLACES.filter((p: Any) => p.dungeon).length, 1);
+  // The coordinator's list: Seyda Neen street and docks, Balmora street and a many-light interior, a
+  // Vivec canton outside and in, the Ascadian Isles, the Ashlands/Ghostgate, a dungeon.
+  for (const n of ['seyda-street', 'seyda-docks', 'balmora-street', 'balmora-mages', 'vivec-canton', 'vivec-waistworks', 'isles-fields', 'ghostgate', 'arkngthand']) assert.ok(names.includes(n), n);
+});
+
+test('the frame state: parsed from the page read, and what changed between two frames', opts, async () => {
+  const m = await lib();
+  const raw = JSON.stringify({ t: 5, pose: JSON.stringify({ x: 1.4, y: 2.6, z: 3, yaw: Math.PI / 2, pitch: 0.1, cam: { mode: 'FirstPerson', yaw: Math.PI / 2, pitch: 0.1 } }),
+    vd: '8192', vdWhy: 'pinned 22ms c8192', sky: JSON.stringify({ current: 0, next: 0, transition: 0 }), hour: 12.0001, cell: '-2,-9', region: 'Bitter Coast Region',
+    frameMs: 16.66, paging: [10, 200], misses: 4, lights: null, shadows: null });
+  const s = m.frameStateOf(raw);
+  assert.equal(s.vd, 8192);
+  assert.equal(s.vdPinned, true);
+  assert.equal(s.pose.yaw, 90);
+  assert.equal(s.pose.cam.mode, 'FirstPerson');
+  assert.equal(s.sky.current, 0);
+  assert.equal(s.hour, 12);
+  assert.equal(m.frameStateOf('not json'), null);
+  const t = { ...s, vd: 7168, paging: [11, 230], misses: 6, frameMs: 40, sky: { current: 0, next: 4 }, lights: { obj: 8 } };
+  const d = m.stateDelta(s, t).map((x: Any) => x.what);
+  assert.deepEqual(d, ['view distance', 'sky', 'paging chunks', 'streamed reads', 'frame ms', 'lights']);
+  assert.deepEqual(m.stateDelta(s, s), []);
+  assert.match(m.stateSummary([s, t]), /view distance 8192\/7168 \(pinned\).*paging \+1 chunks.*light stats recorded.*shadow stats not exposed/);
+  // FRAME_STATE is one expression the page can run.
+  assert.doesNotThrow(() => new Function(`return ${m.FRAME_STATE}`));
+});
+
+test('settings.cfg sections and the field of view', opts, async () => {
+  const m = await lib();
+  const s = m.settingsSections('[Shadows]\nenable shadows = true\nnumber of shadow maps = 3\n[Shaders]\nlighting method = shaders compatibility\nmax lights = 8\n[Camera]\nfield of view = 55\n[Other]\nx = 1\n[Shaders]\nmax lights = 16\n');
+  assert.equal(s.Shadows['number of shadow maps'], '3');
+  assert.equal(s.Shaders['max lights'], '16', 'a later line wins');
+  assert.equal(s.Shaders['lighting method'], 'shaders compatibility');
+  assert.equal(s.Other, undefined);
+  assert.equal(m.fovOfSettings(s), 55);
+  assert.equal(m.fovOfSettings({}), 60);
+});
+
+test('the pictures: thumbnails, boxes, the contact sheet and an APNG strip a PNG reader opens at frame 0', opts, async () => {
+  const m = await lib();
+  const d = await idiff();
+  const frames = [0, 1, 2].map((k) => m.thumbOf(frame(k * 8), 4));
+  assert.deepEqual([frames[0].width, frames[0].height], [64, 36]);
+  const apng = m.encodeApng(frames, [200, 210, 220]);
+  const chunks = m.pngChunks(apng).map((c: Any) => c.kind);
+  assert.deepEqual(chunks, ['IHDR', 'acTL', 'fcTL', 'IDAT', 'fcTL', 'fdAT', 'fcTL', 'fdAT', 'IEND']);
+  const actl = m.pngChunks(apng).find((c: Any) => c.kind === 'acTL').body;
+  assert.equal(actl.readUInt32BE(0), 3);
+  const seqs = m.pngChunks(apng).filter((c: Any) => c.kind === 'fcTL' || c.kind === 'fdAT').map((c: Any) => c.body.readUInt32BE(0));
+  assert.deepEqual(seqs, [0, 1, 2, 3, 4], 'one sequence over fcTL and fdAT');
+  const back = d.decodePng(apng);
+  assert.deepEqual(Buffer.from(back.data), Buffer.from(frames[0].data), 'frame 0 is the default image');
+  const sheet = m.contactSheet(frames, { cols: 2, gap: 4 });
+  assert.deepEqual([sheet.width, sheet.height, sheet.rows], [2 * 64 + 3 * 4, 2 * 36 + 3 * 4, 2]);
+  const img = m.thumbOf(frame(0), 4);
+  m.drawBox(img, { fx: 0.25, fy: 0.25, fw: 0.5, fh: 0.5 }, [255, 0, 0], 1);
+  const o = (9 * 64 + 16) * 4;
+  assert.deepEqual([...img.data.subarray(o, o + 3)], [255, 0, 0]);
+  const a = frame(0), b = frame(0, (_u: number, _v: number, l: number, x: number, y: number) => (x < 50 && y > 125 ? l + 60 : l), false);
+  assert.ok(m.meanAbsDiff(a, b, m.HUD_BOX) > 6);
+  assert.equal(m.meanAbsDiff(a, b, m.SCENE_BOX), 0);
+});
+
+test('the findings: boxes per frame, the frames kept at full resolution, the gate, the sheets', opts, async () => {
+  const m = await lib();
+  const r = await analyze(12, (k) => (k === 6 || k === 7 ? (u, v, l) => (inRegion(u, v) ? l + 40 : l) : undefined), { step: 40, extra: { maxShift: 48 } });
+  const f = r.findings.map((x: Any) => ({ ...x, sequence: 'turn' }));
+  assert.ok(m.boxesOn(f, 6).length >= 1);
+  assert.equal(m.boxesOn(f, 3).length, 0);
+  assert.deepEqual(m.framesToKeep(f, 12), [0, 5, 6, 7, 8]);
+  assert.deepEqual(m.framesToKeep(f, 12, 2), [0, 5]);
+  const rows = f.map((x: Any) => ({ key: 'a-noon', ...x }));
+  assert.equal(m.gateFindings(rows, 20).length, 3, 'the flip and its two pops');
+  assert.equal(m.gateFindings(rows.map((x: Any) => ({ ...x, sequence: 'still' })), 20).length, 0, 'the still control never gates');
+  assert.equal(m.rankFindings(f)[0].kind, 'flip');
+  const seg = { key: 'a-noon', place: 'a', hour: 'noon', what: 'w', sequences: [{ kind: 'turn', frames: 12, durationMs: 2400, moving: true, sheet: 's.png', strip: 't.png', sheetW: 100, sheetH: 50,
+    cols: 8, cell: { w: 10, h: 5, gap: 2 }, kept: [{ k: 6, file: 'f006.png', marked: 'f006-marked.png' }], findings: f, counts: r.counts, stateSummary: 'x' }] };
+  const html = m.drawupSheet({ renderer: 'webgl2', engine: 'e', at: 'now', segments: [seg] });
+  assert.match(html, /<h1>s1280 visual draw-up: webgl2<\/h1>/);
+  assert.match(html, /class="k-flip">flip/);
+  assert.match(html, /f006-marked\.png/);
+  const idx = m.drawupIndex({ webgl2: { engine: 'e', at: 'now', segments: [seg] }, webgpu: null });
+  assert.match(idx, /webgl2-drawup\.html/);
+  assert.doesNotMatch(idx, /webgpu-drawup\.html/);
+});
+
+test('s1280 exists, is a measurement on the drawup module, and has its JOURNEY row', opts, async () => {
+  const scen = join(WB, 'mp-scenarios', 's1280-visual-drawup.mjs');
+  assert.ok(existsSync(scen));
+  const src = readFileSync(scen, 'utf8');
+  assert.match(src, /measuring\(\)/, 'skips unless MEASURE_ON=1');
+  assert.match(src, /from '\.\.\/drawup\.mjs'/);
+  assert.match(src, /openPass\(/, 'one pass per renderer (_webgpuab.mjs)');
+  assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s1280 \| s1280-visual-drawup\.mjs \|/m);
+});
