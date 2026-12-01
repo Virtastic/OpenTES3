@@ -47,6 +47,7 @@ The rules this work keeps:
 | OT3-1023 | per-draw wasm CPU after OT3-1020 | **written, unbaked (2026-11-30)**: uniform block members planned once per program and written straight into the program's mirror (`wg_uniforms.hpp`: no scratch block, no scalar-by-scalar pack, no full-block memcmp; same bytes, same reuse verdict), one draw in eight timed (`DrawTimeSampler`; five performance.now() a draw before), a per-group bind-group memo, flat defaults, a sampler memo, a cursor-written pipeline key, and in the bridge a recent-slot watch, a texture-record memo and a translation-free normal-matrix memo. Measured with `tools/scene-bench` (the real Scene::draw in V8 over a Balmora-like frame): 6.1-7.2 to 3.7-4.3 us a draw (~-43%); expected balmora-street frameMs ~22-23 ms, frame p50 ~38-39 ms against WebGL2's 29.9: **not parity**, the rest is OSG's own traversal and the per-draw uniform blocks (section "OT3-1023"); host-tested, em++ built (scene) and syntax-checked (bridge) | `wasm-build/webgpu/wg_uniforms.hpp`, `wg_perf.hpp` (`DrawTimeSampler`), `wgpu_scene.cpp` (`bindResources`, `Scene::draw`, `defaultTexture`, `samplerFor`), `scene_logic.cpp` (`encodeInto`), the bridge's `ForgetObserver::watch`, `textureSource`, `StateInputs::builtin`; tests `webgpu/test/wg_uniforms_test.cpp`, `wg_perf_test.cpp`, `scene_logic_test.cpp`, `server/test/webgpu-perf.test.ts`; `tools/scene-bench/` |
 | OT3-1025 | the rest of the gap to WebGL2 after OT3-1023 | **written, unbaked (2026-11-30)**: value tokens on uniform answers (a block member answered with its last write's token is neither compared nor copied), one batched ask per block (`DrawInputs::uniformsId`), the bridge keeping a block's answers while no non-builtin glUniform* was applied (the quiet stubs count them, `wg_glquiet.hpp` `gUniformApplies`; only the builtin matrices, projectionMatrix and the unanswered asked again), bind group entries built only for a new group, an empty unit's sampler found once. Measured with `tools/scene-bench` (same uniform bytes: a checksum of every buffer write): OT3-1023's frame 4.0-4.5 to 3.6-4.1 us a draw (~-10%), the same frame with the real game's block reuse (`BENCH_LIGHT_RUN=8 BENCH_ORIENTATIONS=1`) 3.6-4.0 to 2.3-2.6 (~-35%); expected balmora-street frame p50 ~36-37.5 ms against WebGL2's 29.9: **~1.2x, not parity**; (a) a per-draw block measured: no wasm CPU gain, half the uniform bytes, not done (section "OT3-1025"); host-tested, bench-built (scene) and em++ syntax-checked (bridge) | `wgpu_scene.hpp` (`UniformValue::token`, `UniformAsk`, `UniformBatchMemo`, `DrawInputs::uniformsId`), `wgpu_scene.cpp` (`listBlock`, `bindResources`, `groupEntries`, `Program::unboundSampler`), `wg_uniforms.hpp` (`sameToken`, `writeAnswer`), `wg_perf.hpp` (`SourceToken`, `newValueToken`, `OwnerSlots::of/in`, `same=`/`kept=`), `wg_glquiet.hpp` (`UniformNoop`, `gUniformApplies`, `gBuiltinUniformData`), the bridge's `StateInputs::uniformsId`, `slotUniform`, `registerBuiltinUniforms`; tests `webgpu/test/wg_uniforms_test.cpp`, `wg_perf_test.cpp`, `wg_glquiet_test.cpp`, `server/test/webgpu-perf.test.ts`; `tools/scene-bench/` (checksum, reuse knobs) |
 | OT3-1029 | round 6: OSG's draw traversal and the bridge, measured with the real OSG | **written, unbaked (2026-12-01)**: a new bench, `tools/osg-bench` (the real OSG of deps/wasm64, the real bridge, quiet layer and scene in V8 over a Balmora-like SceneView frame: everything frameMs holds), put the rest at ~10-11 us a draw: Scene::draw ~5.5-6, OSG's traversal ~3 (State::applyUniformList and PerContextProgram::apply's map searches the largest single cost), the gathering ~0.9, the submit ~0.7. Done: the bridge's own leaf (`WgRenderLeaf`: no builtin matrix uniforms, OSG's State::apply with each uniform applied through a per-(program, name id) slot, names matched by id, `?wgleaf=0` for OSG's), a kept batch re-asking only the locations the leaf applied since (kept= 5306 to 32440 a frame), `setLeaf` without re-referencing, a 4096-slot watch memo. Measured: -14..17% a draw (game-like 10.2 to 8.6 us median), the same writeBuffer checksum; expected balmora-street p50 ~33-34.5 ms against WebGL2's 29.9: **~1.1-1.15x, not parity** (section "OT3-1029"); host-tested, em++ built (bridge with the OpenMW headers, scene) | `wasm-build/webgpu/wg_leaf.hpp`, the bridge's `WgRenderLeaf`, `FastState`, `RecordingCullVisitor::reset`, `StateInputs::uniformsId`; `wgpu_scene.hpp` (`UniformBatchMemo::location`), `wg_perf.hpp` (`gFastLeaves`, `leaves=`); tests `webgpu/test/wg_leaf_test.cpp`, `server/test/webgpu-perf.test.ts`; `tools/osg-bench/` |
+| OT3-1029 | round 7: texture groups, uniform traffic, the measuring scenarios | **written, unbaked (2026-12-01)**: texture groups kept by the sources on their units (`TextureBindMemo`, texMemo=), kept batches refreshed in apply order and gone through sparsely (sparse=), the matrices and the light list in uniform blocks of their own shared by both stages (`wgsl-prep.mjs SHARED_BLOCKS`: ~71% fewer uniform bytes a frame), faster map hashes, a 65536-slot watch memo; s1000/s1001 log the frame p50 ratio per pair. osg-bench on today's shaders: 9.85 -> 8.70 us a draw median (-12%; min -17%), submit 1.09 -> 0.34; expected balmora-street p50 ~32-33.5 ms vs WebGL2 29.9: **~1.07-1.12x, not parity** (section "OT3-1029", round 7) | `wg_perf.hpp` (`TextureBindMemo`, `wordHash`), `wg_leaf.hpp` (`LocationIndex`, `refreshApplied`), `wgpu_scene.cpp/.hpp`, the bridge's `uniformsId`, `wgsl-prep.mjs`; `tools/osg-bench/reflect-{lb32,shared}`, `BENCH_CMDSUM`; `_webgpuab.mjs`, `webgpu-accept-sky.mjs speedSummary`; tests `wg_perf_test`, `wg_leaf_test`, `webgpu-perf`, `webgpu-wgsl`, `webgpu-accept-sky` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -1458,6 +1459,101 @@ std::map walk per leaf, modes and attributes, VAO bind, ref_ptr mutexes), the ga
 virtual array reads, glStateOf), the submit ~0.7 (the ~4 MiB of uniform blocks a frame: OT3-1025's (a), a
 per-draw block, halves it). WebGL2's whole draw traversal is ~9.5 us a draw in the browser (~7 in node's
 terms); this frame is ~8.6. Parity needs about another 1.5-2 us a draw, most of it in bindResources.
+
+**Round 7: the texture group, the uniform traffic and the measuring scenarios (OT3-1029, 2026-12-01, unbaked).**
+Target: WebGPU frame time at most 0.9x WebGL2's on the same views. Measured first with osg-bench, by
+ablation (a build that skips one piece, the output wrong, the time right): on round 6's head the texture
+groups cost ~1.1 us a draw of Scene::draw's ~4.8 (the sampler unit asks, the texture on each unit, its
+WebGPU texture by hash, the sample type checks, each sampler by hash, a ~13-handle key and the bind group
+lookup); the uniform blocks ~2.1 us of bindResources (asks ~1.05, writes plus the ring copy ~1.0) and the
+whole "submit" (0.67, the ring upload); the rest of Scene::draw ~1.1. And osg-bench's reflections were
+stale: since OT3-1032 (9058ab79) LightBuffer is mat4[32], 2 KiB in BOTH stage blocks, so today's objects
+draw writes 2592 + 2368 bytes (5.4 KiB of ring with the 256-byte alignment), ~6.8 MiB a frame at 1477
+draws in the bench (`uniformKiB=6803`). The bench now carries today's shaders too:
+`tools/osg-bench/reflect-lb32/` (the base's WGSL bake of the corpus, five programs in `pairs.txt`) and
+`reflect-shared/` (the same programs after step 3), `node <name>.js <frames> reflect-lb32 BENCH_LIGHTS=32`.
+`BENCH_CMDSUM=1` folds every replayed pass call (its name and arguments, handles by stub address) into a
+second checksum: bind groups and pipelines carry no bytes, so a byte-identical A/B now also proves the
+same calls with the same objects in the same order.
+
+Done (each step committed alone):
+1. **Texture groups kept by their sources** (`wg_perf.hpp TextureBindMemo`, `Program::TextureGroupPlan`):
+   a texture-only group of the scene pass asks its sampler units in one batch (`uniformsId` with a
+   `UniformBatchMemo`, as a block) and finds its bind group by the sources on those units (TextureSource,
+   version, size): one hash search. Valid while neither the scene's `texGen` (a texture created or released
+   for a source, a cascade slot assigned or forgotten, a cascade array created or retired) nor its
+   `bindGroupEpoch` moved; the misses counted resolving it are replayed (`noteRecord`), so the miss counts are
+   unchanged. A group holding a post target or the opaque depth copy (their texture changes without a
+   version) or a sampler on a unit of its own is never kept. A comparison sampler the GL compiler dropped
+   is inactive as any other (`samplerVerdict`). `texMemo=` on the perf line.
+2. **A kept batch refreshed in apply order, gone through sparsely**: LocationGenerations keeps its last 64
+   applies and the batch an index of its asks by location (`wg_leaf.hpp LocationIndex`, `refreshApplied`:
+   the asks refreshChanged answers, each once); the bridge says which asks it answered
+   (`UniformBatchMemo::sparse`, `answered[]`) and the scene goes through those and the unfound ones only.
+   `sparse=` on the perf line.
+3. **The per-draw matrices and the light list in blocks of their own** (`wgsl-prep.mjs SHARED_BLOCKS`):
+   `OmwDrawUniforms` (osg_ModelViewMatrix, osg_ModelViewProjectionMatrix, osg_NormalMatrix; group 0 binding
+   2, 176 bytes) and `OmwLightUniforms` (PointLightCount, LightBuffer[n]; binding 3, 2064 bytes at n = 32),
+   each ONE binding both stages share (the scene merges it, visible to both; a member the vertex module
+   already planned at that offset is not planned twice), in a fixed layout (every member declared whenever
+   the stage declares one, the array last, highp), so both stages agree byte for byte; a stage declaring one
+   of them with another type keeps it in its own block. The block memo (OT3-983) then reuses the light
+   list's slice for every draw of its run and the material's for a run of one material; only the 176-byte
+   draw block is new each draw. The local WGSL bake (glslang + naga from .tools, the corpus of the last bake)
+   translates and validates 130/130 sources and 31 clip variants, 99 programs' stage interfaces checked;
+   objects: blocks 416 (vertex) + 256 (fragment) + 176 + 2064 instead of 2592 + 2368.
+4. The pipeline and bind group maps hash 8 bytes a step (`wordHash`; fnv1a64 took a byte a step over a
+   ~150-byte key on each pipeline-memo miss); the watch memo has 65536 slots (4096 still sent a third of an
+   exterior's geometries and primitive sets to the hash set).
+5. The measuring half (`_webgpuab.mjs`, s1000/s1001/s1002): each WebGPU shot logs the recording's split
+   (`perf: ...`, __omwWgpuPerf), and the sheet logs `speed (OT3-1029): frame p50 webgpu/webgl2 over N
+   pair(s): median, worst; target <= 0.9` over the comparable pairs (same engine, pinned view distance,
+   same sky: OT3-1013), `webgpu-accept-sky.mjs speedSummary`. A measurement, not a failure.
+
+Byte-identical (steps 1, 2, 4): the writeBuffer and pass-call checksums of the base on scene-bench's
+reflections (2e8b1c69cbd07141 at 400 frames; b9f865ae / 05005ee5, 8e73dc54 / bc5e3b05 at 200) and on
+today's shaders (c2d23392 / 453a0385, 1681c05b / b4c76505). Step 3 changes the layout by design (no
+checksum can match); its proof is the WGSL bake's validation and the scene's generic block path.
+
+Measured on osg-bench (alternating runs, node us a draw, min / median; the laptop under other agents'
+load, load average 7-15, so the medians are wide):
+
+| frame | base (a3dfd333) | head | |
+|---|---|---|---|
+| today's shaders, game-like (reflect-lb32 / -shared, BENCH_LIGHTS=32, 6 runs) | 9.53 / 9.85 | 7.90 / 8.70 | -17% / -12% |
+| of which Scene::draw | 5.41 / 5.51 | 4.74 / 4.92 | |
+| bindResources | 4.48 / 4.56 | 3.93 / 3.97 | |
+| submit (the ring upload) | 1.08 / 1.09 | 0.33 / 0.34 | uniformKiB 6803 -> 1969 a frame |
+| gather | 0.81 / 0.89 | 0.76 / 0.89 | |
+| OSG traversal (the rest) | 2.19 / 2.33 | 2.03 / 2.44 | |
+| same shaders, steps 1, 2, 4 only (reflect-lb32 on both, byte-identical) | 9.53 / 9.85 | 9.06 / 9.65 | bind 4.56 -> 4.25 |
+| scene-bench's reflections, game-like (6 runs, byte-identical) | 8.59 / 8.86 | 7.92 / 8.64 | bind 3.81 -> 3.21, Scene::draw 4.88 -> 4.32 |
+| scene-bench's reflections, no reuse (4 runs, byte-identical) | 10.10 / 10.13 | 8.65 / 9.30 | -8% median |
+
+Step 1 alone, measured before the others on a quieter machine (6 runs): game-like 8.02 / 8.21 -> 7.59 / 7.89,
+Scene::draw 4.83 -> 4.29; texMemo 1475 of 1477 draws.
+
+**Expected at the next `OMW_WEBGPU=1` bake** (s992 balmora-street, `HARNESS_RENDERER=both HARNESS_GPU=intel`;
+wgsl/out regenerated by wgsl-bake.mjs as for every bake, so the shared blocks are in it): the perf line
+ends `texMemo=` about `draws=` and `sparse=` about 4 blocks a draw; `uniformKiB=` about a third of what
+a3dfd333 shows; `submitMs` down by about two thirds. The a3dfd333 bake carries LightBuffer[32], which
+round 6's estimate (16-light reflections) did not: on today's shaders the base is ~1 us a draw slower than
+round 6 measured. With node's ~1.35x to the browser and 1477 draws, frameMs ~15.8-17.4 ms (base
+~19-19.6); with the ~16.2 ms of the frame outside frameMs (88b3e8a1: p50 44.7 - frameMs 28.5), **the frame
+p50 about 32-33.5 ms against WebGL2's 29.9: ~1.07-1.12x. Not parity, and not the 0.9x target** (that needs
+frameMs ~10.7 ms, ~5.4 us a draw in node terms: ~38% below the head). s1000/s1001 now print the ratio per
+pair (`speed (OT3-1029): ...`).
+
+What is left, head on today's shaders (node --cpu-prof, inclusive shares of the measured frame): the uniform
+asks, ~2 us a draw (`StateInputs::uniformsId` 18% of all CPU, four batches a draw now: slotUniform, lookup,
+nameOf, the remapped projectionMatrix asked every draw), the rest of bindResources ~1.9, OSG's traversal ~2.1
+(the WebGPU leaf, applyUniformsFast, ref_ptr mutexes: OT3-1162, the OSG build's OpenThreads atomics are a
+pthread mutex, ~6% of all CPU for both renderers), the gathering ~0.9, the replay ~0.05, the submit ~0.35.
+Next: answer the draw block's matrices straight from the State (no ask, no token: it is new every draw by
+construction), give the leaf's applied uniforms their tokens at apply time (applyThrough knows when a location
+changes, and OSG's last-applied list already holds the uniform alive: no SourceToken ref churn), and keep each
+drawable's gathered DrawSource between frames. Render bundles (idea 2) and instancing (idea 3) both need the
+per-draw block to stop depending on the camera (model and view apart in the WGSL), so they wait for that.
 
 **The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
 run once per renderer pass, so the same walk is shot on both:
