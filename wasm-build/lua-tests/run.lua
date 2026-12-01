@@ -13889,8 +13889,9 @@ do
     #cast == 2 and cast[1][1] == actorObj and cast[1][2] == 'fireball' and cast[1][3] == avatars[8] and cast[2][3] == actorObj)
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = false }, by = 7 })
   local last = selfEv[#selfEv]
-  check('StopCombat ends the fight with THAT player only (companion.lua filters by target)',
-    last.name == 'MP_ScriptOrderSelf' and last.data.kind == 'stopcombat' and last.data.target == avatars[7])
+  check('StopCombat ends the fight with THAT player (companion.lua filters by target) and the NPC fights (finding 064)',
+    last.name == 'MP_ScriptOrderSelf' and last.data.kind == 'stopcombat' and last.data.target == avatars[7]
+    and last.data.npcs == true)
   H({ ref = 'R', cellKey = '0,0', kind = 'aisetting', args = { op = 'set', setting = 'fight', value = 90 }, by = 7 })
   H({ ref = 'R', cellKey = '0,0', kind = 'stat', args = { op = 'mod', stat = 'health', value = -10 }, by = 7 })
   H({ ref = 'R', cellKey = '0,0', kind = 'ai', args = { package = 'wander', range = 256, duration = 5, x = 0, y = 0, z = 0 }, by = 7 })
@@ -14004,8 +14005,21 @@ do
   -- companion.lua applies the self-gated parts.
   local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   local h = cp:match('MP_ScriptOrderSelf = function%(data%)(.-)\n        end,') or ''
-  check('companion.lua: stopcombat removes only the Combat packages aimed at that avatar',
-    h:find("return not (p.type == 'Combat' and p.target == t)", 1, true) ~= nil)
+  check('companion.lua: stopcombat filters through shared.stopCombatKeeps with the player check',
+    h:find("I.AI.filterPackages(function(p) return keeps(p, t, npcs, leaderIsPlayer) end)", 1, true) ~= nil)
+  do -- finding 064: which fights an ordered StopCombat ends
+    local keeps = require('scripts.mp.shared').stopCombatKeeps
+    local reporter, friend, baslod, rat = { id = 'a7' }, { id = 'a8' }, { id = 'baslod' }, { id = 'rat' }
+    local function isPlayer(o) return o == reporter or o == friend end
+    check('finding 064: the fight with the reporter ends', keeps({ type = 'Combat', target = reporter }, reporter, true, isPlayer) == false)
+    check('finding 064: the fight with an NPC (Falco on Baslod) ends', keeps({ type = 'Combat', target = baslod }, reporter, true, isPlayer) == false
+      and keeps({ type = 'Combat', target = rat }, nil, true, isPlayer) == false)
+    check('finding 064: a fight with ANOTHER player goes on', keeps({ type = 'Combat', target = friend }, reporter, true, isPlayer) == true)
+    check('finding 064: other packages stay', keeps({ type = 'Wander' }, reporter, true, isPlayer) == true
+      and keeps({ type = 'Follow', target = baslod }, reporter, true, isPlayer) == true)
+    check('finding 064: without npcs (an older order) only the reporter\'s fight ends',
+      keeps({ type = 'Combat', target = baslod }, reporter, false, isPlayer) == true)
+  end
   check('companion.lua: an ordered health change never goes below 1', h:find("local floor = a.stat == 'health' and 1", 1, true) ~= nil)
 end
 

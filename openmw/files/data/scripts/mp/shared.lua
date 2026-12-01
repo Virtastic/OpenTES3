@@ -392,4 +392,16 @@ function shared.perHeadFare(drop, followers)
     return math.floor(drop / (1 + n) + 0.5)
 end
 
+
+-- Finding 064: does an ordered StopCombat KEEP this AI package? It ends the Combat package aimed
+-- at the reporter's body (`target`) and, with `npcs`, every Combat package aimed at an NPC or a
+-- creature (isPlayerFn(target) false): "Falco Galenus"->StopCombat after the Baslod fight the
+-- same script started. A fight with another player's body goes on.
+function shared.stopCombatKeeps(pkg, target, npcs, isPlayerFn)
+    if type(pkg) ~= 'table' or pkg.type ~= 'Combat' then return true end
+    if target ~= nil and pkg.target == target then return false end
+    if npcs and pkg.target ~= nil and not isPlayerFn(pkg.target) then return false end
+    return true
+end
+
 return shared

@@ -116,9 +116,10 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
                 pcall(function() obj:sendEvent('StartAIPackage', { type = 'Combat', target = t }) end)
             end
         else
-            -- StopCombat from ONE character's script ends the fight with THAT character only;
+            -- StopCombat from ONE character's script ends the fight with THAT character and the
+            -- actor's fights with NPCs and creatures (finding 064: Falco went on fighting Baslod);
             -- a fight another player is in goes on.
-            if avatar then toSelf(obj, { kind = 'stopcombat', target = avatar }) end
+            toSelf(obj, { kind = 'stopcombat', target = avatar, npcs = true })
         end
     elseif kind == 'aisetting' or kind == 'spell' then
         toSelf(obj, { kind = kind, args = a })

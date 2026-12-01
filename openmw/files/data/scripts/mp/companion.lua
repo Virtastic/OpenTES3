@@ -615,9 +615,13 @@ return guard.script({
             if data.kind == 'wander' then
                 pcall(function() I.AI.startPackage({ type = 'Wander', distance = data.range or 0, duration = data.duration or 0 }) end)
             elseif data.kind == 'stopcombat' then
-                local t = data.target
+                -- The reporter's fight ends; so does every fight with an NPC or a creature
+                -- (finding 064: a script's "Falco Galenus"->StopCombat after the Baslod fight it
+                -- started). A fight with ANOTHER player goes on: their story is not the reporter's.
+                local t, npcs = data.target, data.npcs == true
+                local keeps = require('scripts.mp.shared').stopCombatKeeps
                 pcall(function()
-                    I.AI.filterPackages(function(p) return not (p.type == 'Combat' and p.target == t) end)
+                    I.AI.filterPackages(function(p) return keeps(p, t, npcs, leaderIsPlayer) end)
                 end)
             elseif data.kind == 'aisetting' then
                 pcall(function()

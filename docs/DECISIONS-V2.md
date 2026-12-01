@@ -1331,3 +1331,11 @@ stored character already does. Characters stored lowered by a tab closed during 
 spells of a corpse), so the corpse's base was stored as a loss and the respawn logged as an implausible raise;
 subtracting the abilities instead would change what every stored record means. A repair would need to know which
 characters were hit, which nothing records (docs/sp-with-friends/063-death-lowers-ability-attributes.md).
+
+## Finding 064 An ordered StopCombat ends the NPC fights too (2026-12-01, delegated)
+
+**Decision.** A client-class script's StopCombat, carried out on the sim peer, ends the actor's fight with the
+reporting player and every fight it has with an NPC or a creature; a fight with another player goes on (OT3-291's
+rule, kept for players). **Why.** Raven Rock's ColonyAssassin stops Falco, the guards and Baslod after the fight it
+started; ending only the reporter's fight left them fighting each other and Baslod never fled. A fight between NPCs
+is no other player's story (docs/sp-with-friends/064-ordered-stopcombat-left-npc-fights.md).
