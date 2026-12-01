@@ -124,6 +124,29 @@ const SCENARIOS: Record<string, Scenario> = {
     plans: [['a1_11_zainsubaniinformant', 1, 'orders'], ['a1_11_zainsubaniinformant', 20, 'giftAsk'], ['a1_11_zainsubaniinformant', 31, 'giftHymns'],
       ['a1_11_zainsubaniinformant', 35, 'hannat'], ['a1_11_zainsubaniinformant', 50, 'notes'], ['a1_11_zainsubanigift', 1, 'boderi']],
   },
+  s1104: {
+    file: 's1104-holamayan-lost-prophecies.mjs',
+    planQuests: /^a2_4_milogone$/,
+    lines: {
+      ...BLADES,
+      orders: { topic: 'orders', actor: 'caius cosades', writes: ['A2_4_MiloGone', 1], result: [/PCRaiseRank/i], cond: has('a2_3_corpruscure', GE, 50), why: 'A2_4 1' },
+      prophecyAsk: { topic: 'the lost prophecy', actor: 'gilvas barelo', result: [/Choice\s+"Continue"\s+1/i], cond: has('a2_4_milogone', GE, 20), why: 'the prophecy, Continue 1' },
+      prophecyYes: { topic: 'the lost prophecy', actor: 'gilvas barelo', writes: ['A2_4_MiloGone', 25], why: 'A2_4 25' },
+      cursesAsk: { topic: 'the seven curses', actor: 'gilvas barelo', result: [/Choice\s+"Continue"\s+1/i], why: 'the curses, Continue 1' },
+      cursesMore: { topic: 'the seven curses', actor: 'gilvas barelo', result: [/Choice\s+"Continue"\s+2/i], why: 'more curses, Continue 2' },
+      cursesDone: { topic: 'the seven curses', actor: 'gilvas barelo', writes: ['A2_4_MiloGone', 30], why: 'A2_4 30' },
+      nerevarine: { topic: 'nerevarine', actor: 'gilvas barelo', writes: ['A2_4_MiloGone', 40], why: 'A2_4 40' },
+      dissidents: { topic: 'dissident priests', actor: 'gilvas barelo', writes: ['A2_4_MiloGone', 42], why: 'A2_4 42' },
+      dagothUr: { topic: 'dagoth ur', actor: 'gilvas barelo', writes: ['A2_4_MiloGone', 44], why: 'A2_4 44' },
+      sixthHouse: { topic: 'sixth house', actor: 'gilvas barelo', writes: ['A2_4_MiloGone', 46], why: 'A2_4 46' },
+      apographa: { topic: 'apographa', actor: 'gilvas barelo', writes: ['A2_4_MiloGone', 48], why: 'A2_4 48' },
+      lostAsk: { topic: 'lost prophecies', actor: 'gilvas barelo', result: [/Choice\s+"Continue"\s+1/i], cond: has('a2_4_milogone', GE, 20), why: 'Continue 1' },
+      lostYes: { topic: 'lost prophecies', actor: 'gilvas barelo', writes: ['A2_4_MiloGone', 50], result: [/AddItem\s+"bk_TheLostProphecy"/i, /AddItem\s+"bk_TheSevenCurses"/i, /AddItem\s+"bk_Kagrenac'sTools"/i], why: 'A2_4 50 and the three books' },
+    },
+    plans: [['a2_4_milogone', 1, 'orders'], ['a2_4_milogone', 25, 'prophecyAsk', 'prophecyYes'], ['a2_4_milogone', 30, 'cursesAsk', 'cursesDone'],
+      ['a2_4_milogone', 40, 'nerevarine'], ['a2_4_milogone', 42, 'dissidents'], ['a2_4_milogone', 44, 'dagothUr'], ['a2_4_milogone', 46, 'sixthHouse'],
+      ['a2_4_milogone', 48, 'apographa'], ['a2_4_milogone', 49, 'lostAsk', 'lostYes']],
+  },
 };
 
 type Db = { dials: Map<string, { infos: Map<string, Info> }> };
