@@ -1425,6 +1425,13 @@ namespace OmwWgpu
                             const ReflectedUniform& u = m->reflection.uniforms[ui];
                             if (u.group == g && u.binding == info.blocks[bi].binding)
                             {
+                                // OT3-1029 (round 7): a block both stages declare (wgsl-prep SHARED_BLOCKS:
+                                // the matrices, the light list) is one binding visible to both; a member
+                                // the vertex module already put at this offset is asked once.
+                                const std::uint32_t id = m->uniformIds[ui];
+                                if (std::any_of(plans[bi].members.begin(), plans[bi].members.end(),
+                                        [&](const BlockPlan::Member& x) { return x.id == id && x.layout.offset == u.offset; }))
+                                    continue;
                                 BlockPlan::Member mem;
                                 mem.m = m;
                                 mem.ui = ui;

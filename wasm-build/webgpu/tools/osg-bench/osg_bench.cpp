@@ -40,6 +40,7 @@
 
 #include <emscripten/emscripten.h>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -240,9 +241,22 @@ int main(int argc, char** argv)
     state->setUseVertexAttributeAliasing(true);
 
     // ---- programs: three objects pairs (one with a specular map) and terrain ----
-    const char* pairs[5][2] = { { "0419e21257202e70", "211f85c7473557a3" }, { "0419e21257202e70", "1be9ab1743e3ccf2" },
-        { "09180406cd05a1a2", "20f7acb68d1d9c09" }, { "0419e21257202e70", "389ca08c9094f934" },
-        { "b0025b8f55619016", "0017d31ead3e8a8f" } };
+    std::vector<std::array<std::string, 2>> pairs = { { "0419e21257202e70", "211f85c7473557a3" },
+        { "0419e21257202e70", "1be9ab1743e3ccf2" }, { "09180406cd05a1a2", "20f7acb68d1d9c09" },
+        { "0419e21257202e70", "389ca08c9094f934" }, { "b0025b8f55619016", "0017d31ead3e8a8f" } };
+    // OT3-1029 (round 7): <reflect dir>/pairs.txt names five (vertex, fragment) hash pairs of another
+    // bake instead (three objects, an objects with a specular map second, terrain last): the
+    // reflections of today's shaders (LightBuffer[32], OT3-1032) and of the shared uniform blocks.
+    if (std::ifstream pf(reflectDir + "/pairs.txt"); pf)
+    {
+        std::vector<std::array<std::string, 2>> read;
+        std::string v, f;
+        while (pf >> v >> f)
+            read.push_back({ v, f });
+        if (read.size() == 5)
+            pairs = read;
+        std::printf("osg-bench: programs from %s/pairs.txt (%zu)\n", reflectDir.c_str(), read.size());
+    }
     std::vector<osg::ref_ptr<osg::Program>> programs;
     std::map<std::string, osg::ref_ptr<osg::Shader>> shaders;
     auto shaderFor = [&](const std::string& hash, bool vertex) {
@@ -293,8 +307,11 @@ int main(int argc, char** argv)
     for (auto& l : lightLists)
     {
         l = new osg::StateSet;
-        osg::ref_ptr<osg::Uniform> buf = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "LightBuffer", 16);
-        for (unsigned i = 0; i < 16; ++i)
+        // BENCH_LIGHTS: the light list's size (16 in scene-bench's reflections; 32 since OT3-1032,
+        // reflect-lb32/ and reflect-shared/).
+        const unsigned lights = static_cast<unsigned>(std::max(1, bench_env_int("BENCH_LIGHTS", 16)));
+        osg::ref_ptr<osg::Uniform> buf = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "LightBuffer", lights);
+        for (unsigned i = 0; i < lights; ++i)
         {
             osg::Matrixf m;
             for (int k = 0; k < 16; ++k)
@@ -417,7 +434,7 @@ int main(int argc, char** argv)
     std::printf("osg-bench: SceneView::draw + swap %.3f ms a frame, %.3f us a draw (%.0f draws a frame)\n",
         drawSum / measured, drawSum / measured * 1000.0 / (draws > 0 ? draws : drawCount), draws);
     const char* fields[] = { "drawMs", "frameMs", "gatherMs", "bindMs", "replayMs", "submitMs", "lookups", "reused",
-        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo" };
+        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo", "sparse" };
     std::printf("osg-bench: last perf window:");
     for (const char* f : fields)
         std::printf(" %s=%.2f", f, bench_perf_field(f));

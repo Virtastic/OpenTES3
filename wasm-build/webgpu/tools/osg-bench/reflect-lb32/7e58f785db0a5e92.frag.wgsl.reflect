@@ -1,0 +1,49 @@
+omw-wgsl-reflect 1
+# compatibility/objects.frag
+stage fragment
+entry main
+block 0 1 2368
+uniform 0 1 0 mat3 0 osg_NormalMatrix
+uniform 0 1 48 vec4 0 osg_FrontMaterial_emission
+uniform 0 1 64 vec4 0 osg_FrontMaterial_ambient
+uniform 0 1 80 vec4 0 osg_FrontMaterial_diffuse
+uniform 0 1 96 vec4 0 osg_FrontMaterial_specular
+uniform 0 1 112 float 0 osg_FrontMaterial_shininess
+uniform 0 1 128 vec4 0 osg_Fog_color
+uniform 0 1 144 float 0 osg_Fog_start
+uniform 0 1 148 float 0 osg_Fog_end
+uniform 0 1 152 float 0 osg_Fog_scale
+uniform 0 1 156 float 0 osg_Fog_density
+uniform 0 1 160 vec2 0 screenRes
+uniform 0 1 168 float 0 near
+uniform 0 1 172 float 0 far
+uniform 0 1 176 float 0 alphaRef
+uniform 0 1 180 float 0 distortionStrength
+uniform 0 1 184 float 0 emissiveMult
+uniform 0 1 188 float 0 specStrength
+uniform 0 1 192 float 0 skyBlendingStart
+uniform 0 1 196 int 0 colorMode
+uniform 0 1 200 float 0 maximumShadowMapDistance
+uniform 0 1 204 float 0 shadowFadeStart
+uniform 0 1 208 mat4 32 LightBuffer
+uniform 0 1 2256 int 0 PointLightCount
+uniform 0 1 2272 vec4 0 sun_position
+uniform 0 1 2288 vec4 0 sun_diffuse
+uniform 0 1 2304 vec4 0 sun_ambient
+uniform 0 1 2320 vec4 0 sun_specular
+uniform 0 1 2336 float 0 clusterFar
+uniform 0 1 2352 vec3 0 gridSize
+texture 1 0 0 2d float diffuseMap
+texture 1 2 1 2d float specularMap
+texture 1 4 2 2d depth shadowTexture0
+texture 1 6 3 2d float reflectionMap
+texture 1 8 4 2d float lastShader
+texture 1 10 5 2d float sky
+texture 1 12 6 2d unfilterable opaqueDepthTex
+sampler 1 1 0 filtering diffuseMap
+sampler 1 3 1 filtering specularMap
+sampler 1 5 2 comparison shadowTexture0
+sampler 1 7 3 filtering reflectionMap
+sampler 1 9 4 filtering lastShader
+sampler 1 11 5 filtering sky
+sampler 1 13 6 nonfiltering opaqueDepthTex

@@ -7,7 +7,9 @@
 //
 // What WebGL GLSL has that WGSL (or naga's SPIR-V reader) does not, and what this does about it:
 //   - loose `uniform`s: WGSL has none. Each stage's loose uniforms become ONE std140 block,
-//     group 0, binding 0 (vertex) / 1 (fragment), members in declaration order. Types whose std140
+//     group 0, binding 0 (vertex) / 1 (fragment), members in declaration order. OT3-1029 (round 7):
+//     but for SHARED_BLOCKS (the per-draw matrices, the light list), each a block of its own at a
+//     binding both stages share, in a fixed layout. Types whose std140
 //     and WGSL-uniform layouts differ are widened so the two agree byte for byte: mat2 -> vec4
 //     (uses read mat2(v.xy, v.zw)), float/int/vec2/vec3 arrays -> vec4/ivec4 arrays (uses read
 //     .x/.xy/.xyz). Offsets are then the WGSL ones (layoutBlock below = scene_logic's layoutBlock).
@@ -35,6 +37,20 @@
 
 export const UNIFORM_GROUP = 0;
 export const UNIFORM_BINDING = { vert: 0, frag: 1, comp: 0 };
+// OT3-1029 (round 7): the uniforms whose bytes change at another rate than the rest, each set in a
+// block of its own at one group 0 binding shared by the vertex and fragment stages (one ring slice a
+// draw for both: the WG6 scene merges a binding both modules declare, visible to both). In one block
+// per stage, every draw copied and uploaded the whole block for the matrices that change per draw
+// (objects: 2592 + 2368 bytes a draw, LightBuffer[32] 2 KiB of each), ~7 MiB a frame at 1477 draws;
+// now the matrices are 176 bytes a draw, the light list is written once per light list, and the
+// rest (material, fog, sun) when it changes. The layout is fixed (members in this order, every
+// member declared whenever the stage declares one of them, an array only last) so both stages
+// agree byte for byte; a stage declaring one with another type keeps it in its own block.
+export const SHARED_BLOCKS = [
+  { binding: 2, name: 'OmwDrawUniforms', members: [['osg_ModelViewMatrix', 'mat4'], ['osg_ModelViewProjectionMatrix', 'mat4'], ['osg_NormalMatrix', 'mat3']] },
+  { binding: 3, name: 'OmwLightUniforms', members: [['PointLightCount', 'int'], ['LightBuffer', 'mat4', 'array']] },
+];
+export const SHARED_STAGES = new Set(['vert', 'frag']);
 export const TEXTURE_GROUP = { frag: 1, vert: 2, comp: 1 };
 
 // osg::State compact vertex attribute aliasing is NOT what the WebGPU path uses: locations here
@@ -393,6 +409,26 @@ export function prepareForWgsl(pre, stage, locations = null, { clipFlip = false 
     if (!LAYOUT[u.glslType]) throw new Error(`uniform ${u.name} of type ${u.glslType} has no WGSL uniform layout`);
     return { ...u, type: u.glslType, reflectType: u.glslType, blockName: u.name, blockType: u.glslType };
   });
+  // OT3-1029 (round 7): the shared sets out of the stage's own block, each in its fixed layout.
+  const shared = [];
+  if (SHARED_STAGES.has(stage)) {
+    for (const sb of SHARED_BLOCKS) {
+      const mine = sb.members.map(([name, type, array]) => {
+        const m = members.find((x) => x.name === name);
+        const ok = m && m.blockType === type && m.type === type && (array ? m.arrayCount > 0 : !m.arrayCount);
+        return { name, type, array, m, ok };
+      });
+      if (!mine.some((x) => x.m) || mine.some((x) => x.m && !x.ok)) continue; // none, or not in this shape
+      const arrayMissing = mine.some((x) => x.array && !x.m);
+      const list = mine.filter((x) => !(x.array && !x.m)).map((x) => ({ ...(x.m || { name: x.name, glslType: x.type, arrayCount: 0,
+        type: x.type, reflectType: x.type, blockName: x.name, blockType: x.type }), precision: 'highp' })); // one text in both stages
+      if (arrayMissing && list.length === 0) continue;
+      for (const x of mine) if (x.m) members.splice(members.indexOf(x.m), 1); // the originals (list holds copies)
+      const l = layoutBlock(list.map((m) => ({ type: m.blockType, arrayCount: m.arrayCount })));
+      list.forEach((m, k) => { m.offset = l.offsets[k]; });
+      shared.push({ binding: sb.binding, name: sb.name, size: l.size, members: list });
+    }
+  }
   const layout = layoutBlock(members.map((m) => ({ type: m.blockType === 'ivec4' || m.blockType === 'uvec4' ? 'vec4' : m.blockType, arrayCount: m.arrayCount })));
   members.forEach((m, k) => { m.offset = layout.offsets[k]; });
 
@@ -412,10 +448,11 @@ export function prepareForWgsl(pre, stage, locations = null, { clipFlip = false 
   }).join('');
 
   // Emit the declarations.
-  const block = members.length
+  const memberDecls = (list) => list.map((m) => `    ${m.precision ? m.precision + ' ' : ''}${m.blockType} ${m.blockName}${m.arrayCount ? `[${m.arrayCount}]` : ''};\n`).join('');
+  const block = (members.length
     ? `layout(std140, set = ${UNIFORM_GROUP}, binding = ${UNIFORM_BINDING[stage]}) uniform Omw${stage === 'vert' ? 'Vertex' : 'Fragment'}Uniforms {\n` +
-      members.map((m) => `    ${m.precision ? m.precision + ' ' : ''}${m.blockType} ${m.blockName}${m.arrayCount ? `[${m.arrayCount}]` : ''};\n`).join('') + '};\n'
-    : '';
+      memberDecls(members) + '};\n'
+    : '') + shared.map((b) => `layout(std140, set = ${UNIFORM_GROUP}, binding = ${b.binding}) uniform ${b.name} {\n${memberDecls(b.members)}};\n`).join('');
   let samplersPlaced = false;
   for (let idx = 0; idx < out.length; idx++) {
     const it = out[idx];
@@ -542,6 +579,9 @@ export function prepareForWgsl(pre, stage, locations = null, { clipFlip = false 
     stage,
     block: members.length ? { group: UNIFORM_GROUP, binding: UNIFORM_BINDING[stage], size: layout.size,
       members: members.map((m) => ({ name: m.name, type: m.reflectType, arrayCount: m.arrayCount, offset: m.offset })) } : null,
+    // OT3-1029 (round 7): the SHARED_BLOCKS this stage declares, by binding.
+    shared: shared.map((b) => ({ group: UNIFORM_GROUP, binding: b.binding, size: b.size,
+      members: b.members.map((m) => ({ name: m.name, type: m.reflectType, arrayCount: m.arrayCount, offset: m.offset })) })),
     textures: samplers.map((s) => ({ group: tg, binding: s.binding, unit: s.binding / 2, dim: s.dim, sample: s.sample, name: s.name })),
     samplers: samplers.map((s) => ({ group: tg, binding: s.binding + 1, unit: s.binding / 2, kind: s.samplerKind, name: s.name })),
     inputs: inputs.sort((a, b) => a.location - b.location),
@@ -608,8 +648,8 @@ export function reflectText(meta, wgsl, origin = '') {
   const lines = ['omw-wgsl-reflect 1'];
   if (origin) lines.push(`# ${origin}`);
   lines.push(`stage ${meta.stage === 'vert' ? 'vertex' : meta.stage === 'frag' ? 'fragment' : 'compute'}`, 'entry main');
-  if (meta.block && declared.has(`${meta.block.group}:${meta.block.binding}`)) {
-    const b = meta.block;
+  for (const b of [meta.block, ...(meta.shared || [])]) {
+    if (!b || !declared.has(`${b.group}:${b.binding}`)) continue;
     lines.push(`block ${b.group} ${b.binding} ${b.size}`);
     for (const u of b.members) lines.push(`uniform ${b.group} ${b.binding} ${u.offset} ${u.type} ${u.arrayCount} ${u.name}`);
   }

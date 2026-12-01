@@ -317,13 +317,55 @@ test('wgsl-prep: the vertex stage gets fixed input locations, widened arrays, an
   assert.match(glsl, /vec4 positions\[4\];/);
   assert.match(glsl, /positions\[1\]\.xyz \* alphaRef/);
   const pos = meta.block.members.find((m: Any) => m.name === 'positions');
-  assert.deepEqual(pos, { name: 'positions', type: 'vec3', arrayCount: 4, offset: 128 } /* mat4 64 + mat3 48 + float 4, array aligned to 16 */);
+  // OT3-1029 (round 7): the matrices went to the shared draw block (SHARED_BLOCKS), so the stage's own
+  // block is alphaRef then the array, aligned to 16
+  assert.deepEqual(pos, { name: 'positions', type: 'vec3', arrayCount: 4, offset: 16 });
   assert.equal(meta.block.binding, 0);
+  assert.deepEqual(meta.block.members.map((m: Any) => m.name), ['alphaRef', 'positions']);
+  assert.deepEqual(meta.shared, [{ group: 0, binding: 2, size: 176, members: [
+    { name: 'osg_ModelViewMatrix', type: 'mat4', arrayCount: 0, offset: 0 },
+    { name: 'osg_ModelViewProjectionMatrix', type: 'mat4', arrayCount: 0, offset: 64 },
+    { name: 'osg_NormalMatrix', type: 'mat3', arrayCount: 0, offset: 128 }] }]);
+  assert.match(glsl, /layout\(std140, set = 0, binding = 2\) uniform OmwDrawUniforms \{\n    highp mat4 osg_ModelViewMatrix;\n    highp mat4 osg_ModelViewProjectionMatrix;\n    highp mat3 osg_NormalMatrix;\n\};/);
   // a vertex output no paired fragment reads keeps no location: a private, not an interface value
   assert.match(glsl, /^float unusedByFragment;$/m);
   assert.match(glsl, /layout\(location = 4\) centroid out vec3 passLighting;/);
   assert.match(glsl, /void main\(\)\n\{\n    omw_wgsl_main\(\);\n    normalToViewMatrix_c0 = normalToViewMatrix\[0\];\n    normalToViewMatrix_c1 = normalToViewMatrix\[1\];\n    normalToViewMatrix_c2 = normalToViewMatrix\[2\];\n\}/);
   assert.throws(() => p.prepareForWgsl('#version 310 es\nin vec4 mystery;\nvoid main(){ gl_Position = mystery; }\n', 'vert'), /mystery has no location/);
+});
+
+// OT3-1029 (round 7): the per-draw matrices and the light list each in a block of their own, one
+// binding both stages share, in a fixed layout both agree on whatever each declares.
+test('wgsl-prep SHARED_BLOCKS: the matrices and the light list leave the stage blocks for shared bindings with one layout', opts, async () => {
+  const p = await loadPrep();
+  assert.deepEqual(p.SHARED_BLOCKS.map((b: Any) => [b.binding, b.name]), [[2, 'OmwDrawUniforms'], [3, 'OmwLightUniforms']]);
+  const head = '#version 310 es\nprecision highp float;\nprecision highp int;\n';
+  const vert = head + 'in vec4 osg_Vertex;\nuniform mat4 osg_ModelViewMatrix;\nuniform mat4 projectionMatrix;\nuniform mat4 LightBuffer[32];\nuniform int PointLightCount;\nout vec4 c;\n' +
+    'void main(){ gl_Position = projectionMatrix * osg_ModelViewMatrix * osg_Vertex; c = LightBuffer[PointLightCount][0]; }\n';
+  const frag = head + 'layout(location = 0) out vec4 o;\nin vec4 c;\nuniform mat3 osg_NormalMatrix;\nuniform int PointLightCount;\nuniform float alphaRef;\n' +
+    'void main(){ o = vec4(osg_NormalMatrix * c.xyz, float(PointLightCount) * alphaRef); }\n';
+  const v = p.prepareForWgsl(vert, 'vert', new Map([['c', 0]])).meta;
+  const f = p.prepareForWgsl(frag, 'frag', new Map([['c', 0]])).meta;
+  const at = (m: Any, binding: number) => m.shared.find((b: Any) => b.binding === binding);
+  // the draw block: every matrix declared in both stages, at the same offsets
+  assert.deepEqual(at(v, 2), at(f, 2));
+  assert.equal(at(v, 2).size, 176);
+  // the light list: the count first, the array last, so a stage without the array agrees on the count
+  assert.deepEqual(at(v, 3).members.map((m: Any) => `${m.offset} ${m.name}`), ['0 PointLightCount', '16 LightBuffer']);
+  assert.equal(at(v, 3).size, 16 + 64 * 32);
+  assert.deepEqual(at(f, 3).members.map((m: Any) => `${m.offset} ${m.name}`), ['0 PointLightCount']);
+  // what stays in each stage's own block
+  assert.deepEqual(v.block.members.map((m: Any) => m.name), ['projectionMatrix']);
+  assert.deepEqual(f.block.members.map((m: Any) => m.name), ['alphaRef']);
+  // the sidecar lists every block the WGSL declares
+  const text = p.reflectText(v, '@group(0) @binding(0) var<uniform> a: A;\n@group(0) @binding(2) var<uniform> b: B;\n@group(0) @binding(3) var<uniform> c: C;\n', '');
+  assert.deepEqual(text.split('\n').filter((l: string) => l.startsWith('block')), ['block 0 0 64', 'block 0 2 176', 'block 0 3 2064']);
+  assert.ok(text.includes('uniform 0 3 16 mat4 32 LightBuffer'));
+  // another shape (a vec4 light array) stays in the stage's block; so do omwfx-only uniforms
+  const odd = p.prepareForWgsl(head + 'uniform vec4 LightBuffer[8];\nuniform int PointLightCount;\nlayout(location = 0) out vec4 o;\nvoid main(){ o = LightBuffer[PointLightCount]; }\n', 'frag').meta;
+  assert.deepEqual(odd.shared, []);
+  assert.deepEqual(odd.block.members.map((m: Any) => m.name), ['LightBuffer', 'PointLightCount']);
+  assert.deepEqual(p.prepareForWgsl(PRE_FX_VERT.replace('layout(location = 0) ', ''), 'vert').meta.shared, []);
 });
 
 // OT3-252 (WG10): the omwfx vertex stages write clip space from _omw_Vertex with no projection

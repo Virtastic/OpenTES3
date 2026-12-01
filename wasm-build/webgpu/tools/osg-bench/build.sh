@@ -41,6 +41,10 @@ if [ -z "$YAML_INC" ]; then
 fi
 mkdir -p "$OUT/wgsl" "$OUT/emcache" "$OUT/reflect"
 cp "$HERE"/../scene-bench/reflect/*.reflect "$OUT/reflect/"
+# OT3-1029 (round 7): today's shaders (LightBuffer[32]) before and after the shared uniform blocks
+# (wgsl-prep SHARED_BLOCKS), each with its pairs.txt: node <name>.js <frames> reflect-lb32|reflect-shared
+# (BENCH_LIGHTS=32). An A/B of the split runs the base on reflect-lb32 and the head on reflect-shared.
+for set in reflect-lb32 reflect-shared; do mkdir -p "$OUT/$set" && cp "$HERE/$set"/* "$OUT/$set/"; done
 docker run --rm --network=host -m 6g -e EM_CACHE=/c -e CXXX="${CXXX:-}" -e LINKX="${LINKX:-}" \
   -v "$OUT/emcache":/c -v "$OUT":/o -v "$ROOT":/r:ro -v "$DEPS":/deps:ro -v "$YAML_INC":/yaml:ro -v "$HERE/..":/t:ro \
   -w /o openmw-builder64:1 bash -c "

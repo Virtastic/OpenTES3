@@ -1007,3 +1007,14 @@ test('OT3-1029 (round 7): a kept batch is refreshed in apply order and gone thro
   assert.match(read(join('test', 'wg_leaf_test.cpp')), /appliedRefresh\(\);/);
 });
 
+test('OT3-1029 (round 7): the per-draw matrices and the light list have uniform blocks of their own, shared by both stages', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  // A block both stages declare (wgsl-prep SHARED_BLOCKS) is planned once per member.
+  assert.match(scene, /return x\.id == id && x\.layout\.offset == u\.offset;/);
+  const prep = readFileSync(join(DIR, 'wgsl-prep.mjs'), 'utf8');
+  assert.match(prep, /\{ binding: 2, name: 'OmwDrawUniforms', members: \[\['osg_ModelViewMatrix', 'mat4'\], \['osg_ModelViewProjectionMatrix', 'mat4'\], \['osg_NormalMatrix', 'mat3'\]\] \}/);
+  assert.match(prep, /\{ binding: 3, name: 'OmwLightUniforms', members: \[\['PointLightCount', 'int'\], \['LightBuffer', 'mat4', 'array'\]\] \}/);
+  // The bench measures today's shaders before and after (reflect-lb32, reflect-shared).
+  for (const set of ['reflect-lb32', 'reflect-shared'])
+    assert.ok(existsSync(join(DIR, 'tools', 'osg-bench', set, 'pairs.txt')), set);
+});
