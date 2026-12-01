@@ -599,18 +599,38 @@ namespace MWClass
         if (!weapon.isEmpty())
             weapskill = weapon.getClass().getEquipmentSkill(weapon);
 
-        float hitchance = MWMechanics::getHitChance(ptr, victim, static_cast<int>(getSkill(ptr, weapskill)));
+        MWMechanics::HitChanceTerms terms;
+        float hitchance
+            = MWMechanics::getHitChance(ptr, victim, static_cast<int>(getSkill(ptr, weapskill)), &terms);
 
         // s118: indoors every avatar swing at a forked copy rolled a miss (0 of ~90). What the roll
         // was made from, once per swing, on the peer only.
+        // OT3-1085: and every input of it, so a scenario (s1313) can recompute the vanilla chance from
+        // the character's own stats and the victim's: the attacker's Agility, Luck and fatigue term
+        // (combat.cpp getHitChance: (skill + agi/5 + luck/10) x fatigue term + Fortify Attack - Blind),
+        // the victim's (its evasion: (agi/5 + luck/10) x its fatigue term + Sanctuary, counted only
+        // when `defended`), and the two terms the engine used.
         if (ptr != MWMechanics::getPlayer() && MWMP::isAvatar(ptr.getCellRef().getRefNum()))
         {
             const MWMechanics::CreatureStats& own = getCreatureStats(ptr);
+            const MWMechanics::CreatureStats& their = victim.getClass().getCreatureStats(victim);
+            const MWMechanics::MagicEffects& fx = own.getMagicEffects();
             Log(Debug::Info) << "[mp] avatar hit roll: chance=" << hitchance << " skill=" << weapskill.toDebugString()
                              << "=" << getSkill(ptr, weapskill) << " fatigue=" << own.getFatigue().getCurrent() << "/"
                              << own.getFatigue().getModified() << " weapon="
                              << (weapon.isEmpty() ? std::string("none") : weapon.getCellRef().getRefId().toDebugString())
-                             << " victim=" << victim.getCellRef().getRefId().toDebugString();
+                             << " victim=" << victim.getCellRef().getRefId().toDebugString()
+                             << " agi=" << own.getAttribute(ESM::Attribute::Agility).getModified()
+                             << " luck=" << own.getAttribute(ESM::Attribute::Luck).getModified()
+                             << " fterm=" << own.getFatigueTerm()
+                             << " fortify=" << fx.getOrDefault(ESM::MagicEffect::FortifyAttack).getMagnitude()
+                             << " blind=" << fx.getOrDefault(ESM::MagicEffect::Blind).getMagnitude()
+                             << " vagi=" << their.getAttribute(ESM::Attribute::Agility).getModified()
+                             << " vluck=" << their.getAttribute(ESM::Attribute::Luck).getModified()
+                             << " vfterm=" << their.getFatigueTerm()
+                             << " vfatigue=" << their.getFatigue().getCurrent() << "/" << their.getFatigue().getModified()
+                             << " attack=" << terms.mAttack << " defense=" << terms.mDefense
+                             << " defended=" << (terms.mDefended ? 1 : 0);
         }
 
         return Misc::Rng::roll0to99(world->getPrng()) < hitchance;

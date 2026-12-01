@@ -1547,6 +1547,17 @@ local function dispatch(cmd)
             core.sendGlobalEvent('mpGrantItem', { id = grantId })
             pendingTestEquip = { id = grantId, slot = tonumber(grantSlot), until_ = core.getRealTime() + 5 }
         end
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- unequip:<slot>: take off what a slot holds, the rest stays on (OT3-1085, s1313: the same
+        -- character fights with its fists, then with a dagger, then with its fists again).
+        local unSlot = cmd:match('^unequip:(%d+)$')
+        if unSlot then
+            local eq = {}
+            pcall(function() for slot, it in pairs(types.Actor.getEquipment(self)) do eq[slot] = it end end)
+            eq[tonumber(unSlot)] = nil
+            pcall(types.Actor.setEquipment, self, eq)
+        end
+        -- @testhook end
         -- give:<recordId> puts one in the pack without equipping it; use:<recordId> uses it
         -- the way the inventory click does (drink a potion, read a scroll, light a torch).
         local giveId = cmd:match('^give:(.+)$')

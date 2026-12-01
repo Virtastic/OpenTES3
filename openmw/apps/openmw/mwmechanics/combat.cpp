@@ -338,8 +338,11 @@ namespace MWMechanics
         }
     }
 
-    float getHitChance(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, int skillValue)
+    float getHitChance(
+        const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, int skillValue, HitChanceTerms* terms)
     {
+        if (terms)
+            *terms = HitChanceTerms();
         MWMechanics::CreatureStats& stats = attacker.getClass().getCreatureStats(attacker);
         const MWMechanics::MagicEffects& mageffects = stats.getMagicEffects();
 
@@ -356,6 +359,8 @@ namespace MWMechanics
             if (!(victimStats.getKnockedDown() || victimStats.isParalyzed() || unaware))
             {
                 defenseTerm = victimStats.getEvasion();
+                if (terms)
+                    terms->mDefended = true;
             }
             static const float fCombatInvisoMult = gmst.find("fCombatInvisoMult")->mValue.getFloat();
             defenseTerm += std::min(100.f,
@@ -371,6 +376,11 @@ namespace MWMechanics
         attackTerm += mageffects.getOrDefault(ESM::MagicEffect::FortifyAttack).getMagnitude()
             - mageffects.getOrDefault(ESM::MagicEffect::Blind).getMagnitude();
 
+        if (terms)
+        {
+            terms->mAttack = attackTerm;
+            terms->mDefense = defenseTerm;
+        }
         return round(attackTerm - defenseTerm);
     }
 
