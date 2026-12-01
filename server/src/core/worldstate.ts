@@ -1537,15 +1537,7 @@ export class WorldState {
    *  The events are the ones a `dead` fact on a standing actor gets (ObjectEnabled false). */
   hideCorpseFor(charIds: string[], cellKey: string, refKey: string): Promise<void> {
     const chars = new Set(charIds);
-    return this.inCellQueue(cellKey, async () => {
-      const viewers = this.roster.inWorld().filter((p) => p.system !== true && cellsVisible(p.cellKey, cellKey)
-        && chars.has(this.viewerOf(p, cellKey) ?? ''));
-      if (viewers.length === 0) return;
-      const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
-      const out = this.refDeltaEvents(doc, cellKey, refKey, undefined, { t: 'dead' });
-      for (const p of viewers) this.sendDeadHide(p, this.viewerOf(p, cellKey) ?? '', cellKey, refKey, out); // OT3-814
-      log('info', 'phase.private_corpse_hidden', { cellKey, refKey, viewers: viewers.map((p) => p.name) });
-    });
+    return this.inCellQueue(cellKey, () => this.hideCorpseForNow([...chars], cellKey, refKey)); // OT3-814 (sendDeadHide)
   }
 
   /** The live events (name, body) that move a screen from fact `before` to `after` for one ref. */
@@ -5607,6 +5599,119 @@ export class WorldState {
     return true;
   }
 
+  // OT3-1063 (finding 069): A PRIVATE FIGHT'S CORPSE BELONGS TO ITS KILLERS (DECISIONS-V2 OT3-644),
+  // AND THEY LOOT IT AS IN VANILLA. A fork's copy and its inventory live only on the holder, the
+  // copy goes with the cell state that writes the members' `dead` fact, and that fact puts the
+  // ref out of their phase: every open of the body still lying on their screens was refused
+  // absent_in_phase (live, release 7: three killers of Thavere Vedrano, 19 refusals), and the
+  // original's row is the living NPC's (everyone else's). So at the copy's death the holder is
+  // asked for that body (as OT3-678 asks for a relocated copy's), before the fact is written; its
+  // answer becomes a row of its own (`forkCorpses`) that only the fork's members open, each from
+  // their own copy (containerView, OT3-82). The quest items questloot.ts already paid are not in
+  // it. No answer by FORK_CORPSE_WAIT_MS, or nothing left to take: the body is taken off their
+  // screens (OT3-758's hide), so it never invites a take the server must refuse.
+  static FORK_CORPSE_WAIT_MS = 8000;
+  static FORK_CORPSE_TTL_MS = 6 * 3600_000; // the body goes at their next load of the cell anyway
+  static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
+  private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>;
+    waiters: { player: Player; body: LTable }[] }>();
+
+  /** True while the holder's answer for this fork corpse is awaited (questloot's hide waits for it). */
+  forkCorpseAsked(cellKey: string, refKey: string): boolean {
+    for (const k of this.forkCorpseAsks.keys()) if (k.startsWith(`${cellKey}|${refKey}|`)) return true;
+    return false;
+  }
+
+  /** The fork copy (cellKey, refKey, phase) just died, `chars` are the fork's members: ask the
+   *  holder for its body now. False = nothing asked (no holder, no such copy). */
+  seedForkCorpse(cellKey: string, refKey: string, phase: string, chars: string[], recordId?: string): boolean {
+    const ref = parseRefKey(refKey);
+    const holder = this.authority.holderOf(cellKey);
+    const hp = holder === undefined ? undefined : this.roster.get(holder);
+    const members = [...new Set(chars.filter(Boolean))];
+    if (!ref || hp?.system !== true || members.length === 0 || this.variants.get(cellKey, refKey, phase) === undefined) return false;
+    const k = `${cellKey}|${refKey}|${phase}`;
+    const had = this.forkCorpseAsks.get(k);
+    if (had) clearTimeout(had.timer);
+    const timer = setTimeout(() => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), timer, waiters: had?.waiters ?? [] });
+    hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: phase });
+    log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, phase, why: 'fork_corpse', members: members.length });
+    return true;
+  }
+
+  private async forkCorpseUnanswered(k: string, cellKey: string, refKey: string): Promise<void> {
+    const ask = this.forkCorpseAsks.get(k);
+    if (!ask) return;
+    this.forkCorpseAsks.delete(k);
+    metrics.phaseRefused.inc({ event: 'ForkCorpseUnanswered' });
+    log('warn', 'phase.fork_corpse_unanswered', { cellKey, refKey, members: ask.chars.length });
+    await this.hideCorpseForNow(ask.chars, cellKey, refKey);
+  }
+
+  /** The holder's read of a fork copy's body: it becomes the members' corpse row. */
+  private forkCorpseAnswered(k: string, doc: CellDoc, cellKey: string, refKey: string, contents: ContainerItems,
+    ask: { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>; waiters: { player: Player; body: LTable }[] }): { hide: boolean } {
+    clearTimeout(ask.timer);
+    this.forkCorpseAsks.delete(k);
+    // questloot.ts paid its quest items at the death (and the unique no-drop rule leaves nothing else).
+    const unique = this.noDrop && ask.recordId !== undefined && this.uniqueActors.has(ask.recordId.toLowerCase());
+    const items = unique ? [] : contents.filter((i) => !this.questItems.has(i.id.toLowerCase())).map((i) => ({ ...i }));
+    if (items.length === 0) {
+      log('info', 'phase.fork_corpse_empty', { cellKey, refKey, members: ask.chars.length, unique });
+      return { hide: true };
+    }
+    const rows = (doc.forkCorpses ??= {});
+    rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now() };
+    const keys = Object.keys(rows);
+    if (keys.length > WorldState.MAX_FORK_CORPSES) {
+      keys.sort((a, b) => rows[a]!.at - rows[b]!.at);
+      for (const old of keys.slice(0, keys.length - WorldState.MAX_FORK_CORPSES)) delete rows[old];
+    }
+    this.cells.markDirty(cellKey);
+    log('info', 'phase.fork_corpse_seeded', { cellKey, refKey, members: ask.chars.length, stacks: items.length });
+    return { hide: false };
+  }
+
+  /** The fork corpse row `p` may loot here, if any: a member, whose own world has the actor
+   *  dead (or still in the fight), while the row is fresh. */
+  private forkCorpseOf(p: Player, doc: CellDoc, cellKey: string, refKey: string): (CellDoc['containers'][string] & { chars: string[]; at: number }) | undefined {
+    const fc = doc.forkCorpses?.[refKey];
+    if (!fc || p.system === true || !p.charId || !fc.chars.includes(p.charId)) return undefined;
+    if (Date.now() - fc.at > WorldState.FORK_CORPSE_TTL_MS) {
+      delete doc.forkCorpses![refKey];
+      if (Object.keys(doc.forkCorpses!).length === 0) delete doc.forkCorpses;
+      this.cells.markDirty(cellKey);
+      return undefined;
+    }
+    const t = this.factsFor(p, cellKey)?.[refKey]?.t;
+    return t === 'dead' || t === 'forked' ? fc : undefined;
+  }
+
+  /** A member's open while the holder's answer is on its way: it waits for it. */
+  private parkOnForkCorpse(p: Player, body: LTable, cellKey: string, refKey: string): boolean {
+    if (p.system === true || !p.charId) return false;
+    for (const [k, ask] of this.forkCorpseAsks) {
+      if (!k.startsWith(`${cellKey}|${refKey}|`) || !ask.chars.includes(p.charId)) continue;
+      if (!ask.waiters.some((w) => w.player === p) && ask.waiters.length < SEED_ASK_MAX_PARKED) ask.waiters.push({ player: p, body });
+      return true;
+    }
+    return false;
+  }
+
+  /** hideCorpseFor from inside the cell's queue (the caller already holds it). */
+  private async hideCorpseForNow(charIds: string[], cellKey: string, refKey: string): Promise<void> {
+    const chars = new Set(charIds);
+    const viewers = this.roster.inWorld().filter((p) => p.system !== true && cellsVisible(p.cellKey, cellKey)
+      && chars.has(this.viewerOf(p, cellKey) ?? ''));
+    if (viewers.length === 0) return;
+    const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+    const out = this.refDeltaEvents(doc, cellKey, refKey, undefined, { t: 'dead' });
+    for (const p of viewers) this.sendDeadHide(p, this.viewerOf(p, cellKey) ?? '', cellKey, refKey, out);
+    log('info', 'phase.private_corpse_hidden', { cellKey, refKey, viewers: viewers.map((p) => p.name) });
+  }
+
   /** A take/put/gold op on a container whose seed is being asked for waits for it. */
   private parkOnSeed(player: Player, body: LTable, cellKey: string, refKey: string): boolean {
     const ask = player.system ? undefined : this.seedAsks.get(`${cellKey}|${refKey}`);
@@ -5688,6 +5793,15 @@ export class WorldState {
     let corpseStrip = false;
     if (vphase !== undefined) {
       const k = `${cellKey}|${ref.key}|${vphase}`;
+      const fork = this.forkCorpseAsks.get(k); // OT3-1063 (finding 069): a fork copy's body
+      if (fork) {
+        const contents = body.get('contents') === undefined ? [] : parseItems(body.get('contents'));
+        if (contents === undefined) { this.invalid(player, 'ContainerOpen'); return; }
+        const { hide } = this.forkCorpseAnswered(k, doc, cellKey, ref.key, contents, fork);
+        if (hide) await this.hideCorpseForNow(fork.chars, cellKey, ref.key);
+        for (const w of fork.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
+        return;
+      }
       const asked = this.variantSeeds.get(k);
       this.variantSeeds.delete(k);
       if (this.variants.get(cellKey, ref.key, vphase)?.from === undefined && !(asked && asked.until >= Date.now())) {
@@ -5704,6 +5818,15 @@ export class WorldState {
         log('info', 'world.unique_no_drop', { refId: asked?.recordId ?? null, cellKey, phase: vphase });
       }
     }
+    // OT3-1063 (finding 069): a fork's member opens the corpse of the copy they killed: their own copy of it.
+    const forkCorpse = vphase === undefined ? this.forkCorpseOf(player, doc, cellKey, ref.key) : undefined;
+    if (forkCorpse) {
+      const view = containerView(forkCorpse, player.charId, false, false);
+      player.peer.sendEvent('ContainerState', { ...objRefToJs(ref), items: wireItems(view.items), stateSeq: view.stateSeq });
+      log('info', 'phase.fork_corpse_open', { player: player.name, cellKey, key: ref.key });
+      return;
+    }
+    if (vphase === undefined && this.parkOnForkCorpse(player, body, cellKey, ref.key)) return;
     if (!this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase; OT3-785: but the shared corpse they killed
     this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
     // OT3-272: locked in their world (their quest's lock, or a content lock only someone else's
@@ -6242,7 +6365,8 @@ export class WorldState {
       return;
     }
     const opId = finite(body.get('opId'));
-    if (opId !== undefined && !this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267; OT3-785
+    const forkCorpse = this.forkCorpseOf(player, doc, cellKey, ref.key); // OT3-1063 (finding 069): their own copy of it
+    if (opId !== undefined && !forkCorpse && !this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267; OT3-785
       if (!player.system) player.containerOpFailed = { key: ref.key, at: Date.now() }; // OT3-1063 finding 040
       player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: PHASE_REFUSED, stateSeq: doc.containers[ref.key]?.stateSeq ?? 0 });
       return;
@@ -6261,7 +6385,7 @@ export class WorldState {
       this.invalid(player, 'ContainerOpRequest');
       return;
     }
-    const cont = doc.containers[ref.key];
+    const cont = forkCorpse ?? doc.containers[ref.key];
     const reply = (ok: boolean, reason: string | undefined, stateSeq: number) => {
       // OT3-1063 finding 040: a take or put that did not land, for settleDroppedBarter.
       if (!ok && !isGold && !player.system) player.containerOpFailed = { key: ref.key, at: Date.now() };

@@ -914,6 +914,87 @@ test('OT3-785 wired: the credited killer opens and loots the shared corpse of a 
   assert.equal(r['ok'], true);
 });
 
+// OT3-1063 (finding 069, live on release 7): three party members killed Thavere Vedrano in a
+// private fight and every open and take of her body was refused absent_in_phase (19 times): the
+// copy and its inventory were gone and their `dead` fact put the ref out of their phase. Now the
+// holder is asked for the copy's body at its death, and each killer loots their own copy of it.
+test('OT3-1063 finding 069 wired: each killer of a private fight loots their own copy of the body; a bystander never sees it', async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const c = await join('Cyrus'); // a bystander in the base
+  await license(a); await license(b);
+  const acct = (id: number) => server.roster.get(id)!.accountKey;
+  b.c.sendEvent('PartyInvite', { acct: acct(a.id) });
+  await b.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyInvite');
+  a.c.sendEvent('PartyAccept', { acct: acct(b.id) });
+  assert.equal(((await a.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyAccept')).value as { ok: boolean }).ok, true);
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  assert.ok(K, 'B fights their own copy');
+  assert.equal(server.phases.keyOf(a.charId, CELL), K, 'A, in B\'s party beside them, shares the fork');
+  peer.inbox.events.length = 0;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  const ask = (await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000)).value as Body;
+  assert.equal(ask['cellKey'], CELL, 'the holder is asked for the copy\'s body at its death');
+  // The ask is sent before the cell state that takes the copy away (the `dead` fact's).
+  const order = peer.inbox.events.map((e) => e.name);
+  const askAt = order.indexOf('ContainerSeedAsk');
+  const stateAt = order.indexOf('WorldCellState');
+  assert.ok(stateAt === -1 || askAt < stateAt, `asked before the copy goes (${order.join(',')})`);
+  const DAGGER = 'iron dagger';
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: DAGGER, n: 1 }, { id: 'gold_001', n: 12 }] });
+  await settle(300);
+  assert.equal(server.world.refPresentFor(server.roster.get(b.id)!, CELL, X), false, 'the body is out of the killers\' phase (the refused case)');
+
+  const open = async (who: typeof a): Promise<{ id: string; n: number }[] | undefined> => {
+    who.c.inbox.events.length = 0;
+    who.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, contents: [] });
+    await settle(400);
+    const st = evs(who.c, 'ContainerState').pop();
+    return st?.['items'] as { id: string; n: number }[] | undefined;
+  };
+  let opId = 100;
+  const take = async (who: typeof a, itemId: string, n: number): Promise<Body> => {
+    const id = ++opId;
+    who.c.sendEvent('ContainerOpRequest', { ref: R(50), cellKey: CELL, opId: id, op: 'take', itemId, n });
+    await who.c.waitUntil(() => evs(who.c, 'ContainerOpResult').some((v) => v['opId'] === id), 'answered');
+    return evs(who.c, 'ContainerOpResult').find((v) => v['opId'] === id)!;
+  };
+  const sa = await open(a);
+  assert.ok(sa?.some((i) => i.id === DAGGER), `A is sent the body's contents, not refused absent_in_phase (${JSON.stringify(sa)})`);
+  assert.equal((await take(a, DAGGER, 1))['ok'], true, 'A takes the dagger');
+  assert.equal((await take(a, DAGGER, 1))['reason'], 'gone', 'once');
+  const sb = await open(b);
+  assert.ok(sb?.some((i) => i.id === DAGGER), 'B\'s own copy still has it');
+  assert.equal((await take(b, DAGGER, 1))['ok'], true, 'B takes their own');
+  assert.equal((await take(b, 'gold_001', 12))['ok'], true, 'and the gold');
+  // The bystander's original (alive, in the base) is never the killers' body.
+  const doc = await server.world['cells'].get(CELL);
+  assert.equal(doc.forkCorpses?.[X]?.chars.includes(c.charId), false, 'the bystander is no member');
+  const rc = await take(c, DAGGER, 1);
+  assert.equal(rc['ok'], false, 'the bystander takes nothing from the killers\' body');
+  assert.equal(doc.containers[X]?.items.some((i) => i.id === DAGGER) ?? false, false, 'the original\'s row is untouched');
+});
+
+test('OT3-1063 finding 069 wired: no answer for the body, or nothing left after the paid quest items: it leaves the killers\' screens', async (t) => {
+  const was = WorldState.FORK_CORPSE_WAIT_MS;
+  WorldState.FORK_CORPSE_WAIT_MS = 400;
+  t.after(() => { WorldState.FORK_CORPSE_WAIT_MS = was; });
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t);
+  const b = await join('Brannoc');
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  await settle(200);
+  assert.equal(evs(b.c, 'ObjectEnabled').length, 0, 'the body stays while its answer is on its way');
+  await b.c.waitUntil(() => evs(b.c, 'ObjectEnabled').some((e) => e['enabled'] === false), 'unanswered: the body is taken off B\'s screen');
+  assert.equal(server.world.forkCorpseAsked(CELL, X), false);
+});
+
 // OT3-799 (s712 on a8e57a07): Dandras dies by his greeting's SetHealth 0 on A's client: a captured
 // script kill, A's `dead` fact and no shared death. questLoot.onDead never ran and his body (out of
 // A's phase) refused A's take of the contract. The captured kill of a quest carrier now pays its

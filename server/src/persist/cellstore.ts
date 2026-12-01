@@ -319,6 +319,12 @@ export interface CellDoc {
   // engine that loads the actor fresh (a restarted peer, a friend's client) carries it there.
   awayActors?: Record<string, { cell: string; x: number; y: number; z: number; rotZ: number }>;
   visitors?: Record<string, { from: string; x: number; y: number; z: number; rotZ: number }>;
+  // OT3-1063 (finding 069): A PRIVATE FIGHT'S CORPSE, LOOTED BY ITS KILLERS. refKey -> what the
+  // holder's copy carried at its death (minus the quest items questloot.ts already paid), the
+  // fork's members (`chars`) and the wall clock it was seeded at (`at`). The original's own row
+  // stays in `containers` (it still stands, alive, for everyone else); each member loots their
+  // own copy (`views`, made on their first take/put, as OT3-82's) and nobody else sees it.
+  forkCorpses?: Record<string, CellDoc['containers'][string] & { chars: string[]; at: number }>;
   // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
   // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
   // doc's epoch is newer than it -- its publish failed).
@@ -440,6 +446,7 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   rekey(doc.actorDeaths); rekey(doc.memberVars); rekey(doc.enabled); rekey(doc.follows);
   rekey(doc.taken); rekey(doc.unlocked); rekey(doc.disarmed);
   rekey(doc.awayActors); rekey(doc.visitors); // OT3-1063 (finding 048)
+  rekey(doc.forkCorpses); // OT3-1063 (finding 069)
   const deleted: string[] = [];
   for (const k of doc.deleted) {
     const nk = rk(k);
@@ -1085,6 +1092,13 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
   }
   if (doc.follows) {
     for (const [ref, f] of Object.entries(doc.follows)) if (gone(f.charId)) { delete doc.follows[ref]; n++; }
+  }
+  for (const [key, fc] of Object.entries(doc.forkCorpses ?? {})) { // OT3-1063 (finding 069)
+    const keep = fc.chars.filter((id) => !gone(id));
+    for (const id of Object.keys(fc.views ?? {})) if (gone(id)) delete fc.views![id];
+    n += fc.chars.length - keep.length;
+    if (keep.length === 0) delete doc.forkCorpses![key];
+    else fc.chars = keep;
   }
   return n;
 }

@@ -3366,7 +3366,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     metric: (result) => metrics.questCorpseLoot.inc({ result }),
     schedule: (fn, ms) => { setTimeout(fn, ms).unref(); },
     now: () => Date.now(),
-    hideBody: (charIds, cellKey, refKey) => { void world.hideCorpseFor(charIds, cellKey, refKey); }, // OT3-758
+    // OT3-758; OT3-1063 (finding 069): not while the killers' own corpse is on its way (seedForkCorpse
+    // hides it itself when nothing comes, or nothing is left to take).
+    hideBody: (charIds, cellKey, refKey) => { if (!world.forkCorpseAsked(cellKey, refKey)) void world.hideCorpseFor(charIds, cellKey, refKey); },
   });
   const forks = new PhaseForks({
     player: (id) => roster.get(id),
@@ -3470,7 +3472,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     log('info', 'phase.relocated_killed', { cellKey: d.cellKey, home, refKey: d.refKey, refId: d.recordId ?? null, phase: d.phase, members: holding.length, corpseAsked: asked });
     return true;
   };
-  world.onVariantDeath = (d) => { if (!forks.onDeath(d) && !escorts.onDeath(d)) relocatedDeath(d); };
+  // OT3-1063 (finding 069): a fork copy's body is asked for before forks.onDeath writes the members'
+  // `dead` fact (the cell state that follows takes the copy off the holder): the killers loot it.
+  const forkCorpse = (d: VariantDeath): void => {
+    if (d.from !== undefined) return; // a relocated copy: relocatedDeath's own ask
+    const f = forks.find(d.cellKey, d.refKey, d.phase);
+    if (f?.actors.get(d.refKey)?.state === 'live') world.seedForkCorpse(d.cellKey, d.refKey, d.phase, f.members, d.recordId);
+  };
+  world.onVariantDeath = (d) => { forkCorpse(d); if (!forks.onDeath(d) && !escorts.onDeath(d)) relocatedDeath(d); };
   world.onSharedUniqueDeath = (cellKey, refKey, credited, recordId) => { forks.sharedDeath(cellKey, refKey, credited, recordId); }; // OT3-270
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
   world.questItemTakenBefore = (p, cellKey, refKey, itemId) => questLoot.hasTaken(p.charId, cellKey, refKey, itemId); // OT3-386

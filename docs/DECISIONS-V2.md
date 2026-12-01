@@ -1390,3 +1390,15 @@ frame later. Its crossing was never reported, so the world kept the companion fi
 player back out (s1337), and a friend's copy stayed frozen indoors (s1338)
 (docs/sp-with-friends/068-companion-left-behind-by-revoked-house.md). Keeping the interior held for a grace would also
 have worked, but that changes authority for every cell, and this fix touches only the one event.
+
+## Finding 069 Each killer of a private fight loots their own copy of the body (2026-12-01, delegated)
+
+**Decision.** When a fork's copy dies, the sim peer is asked for its body before the killers' `dead` fact takes the copy
+away. Its contents, minus the quest items already paid to the killers (OT3-337/758), become a corpse row that only the
+fork's members open, each from their own copy (OT3-82). Nobody else ever sees it; the original's own row is untouched.
+If the peer does not answer within 8 s, or nothing is left after the quest items, the body leaves the killers' screens as
+OT3-758 already did. The row lasts 6 h, at most 32 per cell (the body goes at their next load of the cell anyway).
+**Why.** Three party members killed Thavere Vedrano in a private fight on release 7, and all 19 of their opens and
+takes of her body were refused "not here in the story you are in"
+(docs/sp-with-friends/069-forked-kill-corpse-unlootable.md). DECISIONS OT3-644 says the corpse of a private fight belongs
+to its killers, and in vanilla you loot whoever you kill. The coordinator chose this option over just hiding the body.
