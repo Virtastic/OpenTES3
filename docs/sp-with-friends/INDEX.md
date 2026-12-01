@@ -4,7 +4,15 @@ The living log of every defect found by the OT3-1063 standing agents: problems t
 or the browser cause in a game that Morrowind made for one player on a desktop. Each finding has
 its own file with the full detail: where, what, how to reproduce, who is affected, severity, root
 cause, the fix or the proposed fix, and how it was or will be proven. A short summary of each is
-also on OT3-1063.
+in SESSION-LOG.md.
+
+Two more files sit beside the findings:
+- [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md): the maintainer's and the coordinator's
+  standing rules for this log, word for word and dated. Read it first.
+- [SESSION-LOG.md](SESSION-LOG.md): the agents' running summaries, newest last.
+
+Every file here is attached to OT3-1063 as one "📎 <filename>" comment with its full content
+(the map is `.plane-comments.json`), and OT3-1063 carries no other kind of comment.
 
 Status values:
 - **fixed (unbaked)**: committed; needs the rebake named in the file and a run.
