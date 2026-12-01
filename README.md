@@ -11,8 +11,8 @@ WebAssembly, with a server that owns the world. By [Virtastic](https://virtastic
   <a href="https://play.opentes3.com"><b>▶ Play at play.opentes3.com</b></a> ·
   <a href="https://discord.gg/PzFfDkbSue">Discord</a> ·
   <a href="https://www.youtube.com/@Virtastic-Apps">YouTube</a> ·
-  <a href="https://github.com/Virtastic/openmw-web/issues">Issues</a> ·
-  <a href="https://github.com/Virtastic/openmw-web/discussions">Discussions</a>
+  <a href="https://github.com/Virtastic/OpenTES3/issues">Issues</a> ·
+  <a href="https://github.com/Virtastic/OpenTES3/discussions">Discussions</a>
 </p>
 
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.gg/PzFfDkbSue)
@@ -23,13 +23,19 @@ WebAssembly, with a server that owns the world. By [Virtastic](https://virtastic
 ![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPLv3-blue)
 ![Platform: Chrome desktop](https://img.shields.io/badge/browser-Chrome%20%2F%20Chromium-brightgreen)
 
-OpenTES3 (formerly openmw-web; this is v2, branch `OpenTES3`) is a WebAssembly build of
+> **openmw-web is now OpenTES3.** This repository was renamed from `openmw-web` on 2026-12-01
+> for the 2.0 release: a massive overhaul from a browser port into one shared Morrowind world.
+> Old links, clones and forks of `Virtastic/openmw-web` redirect here. `main` is OpenTES3 (v2);
+> the original openmw-web (v1) is kept on the `v1` branch and the `v1-final` tag.
+
+OpenTES3 (formerly openmw-web) is a WebAssembly build of
 [OpenMW](https://openmw.org/), the open-source reimplementation of *The Elder Scrolls III:
 Morrowind*, joined to one shared world that everyone plays in. The engine runs client-side in a
 desktop browser - no plugins, no streaming service, and no game data included: you prove you
 own Morrowind once and the server does the rest.
 
-v1 (the single-player and self-hosted openmw-web at morrowind.virtastic.app) lives on `main`.
+v1 (the single-player and self-hosted openmw-web that ran at morrowind.virtastic.app, which now
+redirects to play.opentes3.com) is frozen on the `v1` branch and the `v1-final` tag.
 
 ## Running the world (v2)
 
@@ -197,10 +203,10 @@ and ships no Bethesda assets.
   logs, and other native-to-browser ports.
 - **[Reddit (r/virtastic)](https://www.reddit.com/r/virtastic)** - releases and discussion.
 - **[LinkedIn](https://www.linkedin.com/company/virtastic)** - company news.
-- **[GitHub Discussions](https://github.com/Virtastic/openmw-web/discussions)** - longer
+- **[GitHub Discussions](https://github.com/Virtastic/OpenTES3/discussions)** - longer
   questions and showcases.
 
-Bugs and features go to [Issues](https://github.com/Virtastic/openmw-web/issues); pull
+Bugs and features go to [Issues](https://github.com/Virtastic/OpenTES3/issues); pull
 requests are welcome, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Support the project

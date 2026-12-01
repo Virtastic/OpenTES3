@@ -4,10 +4,10 @@ Thanks for your interest in OpenTES3!
 
 ## Bugs & ideas
 
-- **Bug reports** → [Issues](https://github.com/Virtastic/openmw-web/issues).
+- **Bug reports** → [Issues](https://github.com/Virtastic/OpenTES3/issues).
   Use the bug template — browser, GPU, and the URL/flags you ran with matter a
   lot here (this project is Chrome/Chromium-only by design).
-- **Questions & discussion** → [Discussions](https://github.com/Virtastic/openmw-web/discussions).
+- **Questions & discussion** → [Discussions](https://github.com/Virtastic/OpenTES3/discussions).
 
 ## Pull requests
 

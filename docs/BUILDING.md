@@ -3,7 +3,7 @@
 # Building the engine from source
 
 You do not need any of this to play or to run a server - the
-[releases](https://github.com/Virtastic/openmw-web/releases) ship a prebuilt engine. This is
+[releases](https://github.com/Virtastic/OpenTES3/releases) ship a prebuilt engine. This is
 for people changing the engine itself. Stuck? Ask in
 [Discord](https://discord.gg/PzFfDkbSue).
 
