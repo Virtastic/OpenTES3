@@ -409,7 +409,7 @@ int main(int argc, char** argv)
     osg::ref_ptr<osg::FrameStamp> fs = new osg::FrameStamp;
     sv->setFrameStamp(fs.get());
 
-    double drawSum = 0;
+    double drawSum = 0, cullSum = 0;
     int measured = 0;
     for (int f = 0; f < frames; ++f)
     {
@@ -417,7 +417,8 @@ int main(int argc, char** argv)
         fs->setReferenceTime(f / 60.0);
         sv->setViewMatrixAsLookAt(osg::Vec3(0.01f * f, -10.f, 50.f), osg::Vec3(0.01f * f, 800.f, 0.f), osg::Vec3(0, 0, 1));
         omw::wg::quietHiddenGl(); // omw_webgpu.cpp drawFrame, before the viewer's frame
-        sv->cull();
+        const double c0 = emscripten_get_now();
+        sv->cull(); // OT3-1162: timed too (the cull is the same work on both renderers)
         const double t0 = emscripten_get_now();
         sv->draw();
         gc->swapBuffers(); // the bridge's EndFrameSwap: the scene's endFrame (finish + submit)
@@ -425,6 +426,7 @@ int main(int argc, char** argv)
         if (f >= frames / 3)
         {
             drawSum += t1 - t0;
+            cullSum += t0 - c0;
             ++measured;
         }
     }
@@ -433,6 +435,8 @@ int main(int argc, char** argv)
         drawCount, lightRun, orientations);
     std::printf("osg-bench: SceneView::draw + swap %.3f ms a frame, %.3f us a draw (%.0f draws a frame)\n",
         drawSum / measured, drawSum / measured * 1000.0 / (draws > 0 ? draws : drawCount), draws);
+    std::printf("osg-bench: SceneView::cull %.3f ms a frame, cull %.3f us a draw\n", cullSum / measured,
+        cullSum / measured * 1000.0 / (draws > 0 ? draws : drawCount));
     const char* fields[] = { "drawMs", "frameMs", "gatherMs", "bindMs", "replayMs", "submitMs", "lookups", "reused",
         "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo", "sparse" };
     std::printf("osg-bench: last perf window:");

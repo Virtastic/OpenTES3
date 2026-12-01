@@ -6,6 +6,10 @@
 //    Every other call does nothing. It is only the hidden context a WebGPU page keeps: the WebGPU path
 //    never draws through it (the quiet layer drops the state calls before they get here).
 globalThis.location = { search: '' };
+// OT3-1162: BENCH_WGLEAF=0 draws with OSG's own RenderLeaf::render (?wgleaf=0): the State work WebGL2's
+// traversal does too (its GL calls aside), to see what a change to OSG itself gives that renderer.
+if (typeof process !== 'undefined' && process.env.BENCH_WGLEAF === '0')
+  globalThis.__omwWgpuLeaf = false;
 (function () {
   const pass = { drawIndexed() {}, draw() {}, setBindGroup() {}, setVertexBuffer() {}, setIndexBuffer() {}, setPipeline() {},
     setViewport() {}, beginOcclusionQuery() {}, endOcclusionQuery() {}, setScissorRect() {}, setBlendConstant() {},

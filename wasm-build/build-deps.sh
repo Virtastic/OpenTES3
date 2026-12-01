@@ -263,6 +263,10 @@ build_openal_stub() {
 
 # --- OSG (the hardest; already scripted). Requires the patch applied to deps/src/osg first:
 #     cd deps/src/osg && git apply "$ROOT/wasm-build/patches/osg-emscripten.patch"
+# OT3-1162: build-osg.sh sets OpenThreads' atomics to the GCC builtins (wasm's lock-free atomics)
+# instead of letting a try_run that cannot start under emsdk's node 22 fall back to a pthread mutex in
+# every osg::Referenced::ref()/unref(); it refuses a staged Config that still says MUTEX. The layout of
+# osg::Referenced changes with it: rebuild `osg` here, then the engine (both images) against it.
 build_osg() { log "osg (-> build-osg.sh)"; ROOT="$ROOT" EM_LIBEXEC="$EM_LIBEXEC" bash "$ROOT/wasm-build/build-osg.sh"; }
 
 # --- Emscripten-provided sysroot libs: multithreaded ICU (libicu_*-mt.a) + libGL-getprocaddr.a.
