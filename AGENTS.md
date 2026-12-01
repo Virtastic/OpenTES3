@@ -299,6 +299,30 @@ browser, so every place the original game assumes "one player" is a place to che
 
 ---
 
+## Standing research: the graphics overhaul (OT3-1065, notes only, always staffed)
+
+The maintainer's standing order (2026-12-01): an agent always researches how to overhaul the
+graphics and writes down what it finds. It is **notes only**: no code changes come from this
+ticket. Implementing a note is a separate decision for the maintainer.
+
+- **Scope:** everything. That means lighting (light limits and pops, sun, interiors, HDR and tone
+  mapping, fog), shadows, textures (resolution, web compression such as KTX2/Basis, mipmaps,
+  normal and specular maps, replacer packs and their licences), meshes (vanilla fixes, LOD,
+  distant land and objects, groundcover), water, sky, weather, particles, post-processing, both
+  renderers (WebGL2 and WebGPU), performance (draw calls, batching, culling, streaming, memory,
+  GPU time per tier) and loading. It also covers what OpenMW upstream and the Morrowind modding
+  community already do.
+- **Every note** gives: what we have now (code paths, settings, evidence), the improvement and how
+  to do it, its cost (effort, frame time, memory, download size), the risk for the browser and for
+  multiplayer, whether it needs a rebake or new assets, any licensing concern, and a priority.
+- **The running document is `docs/GRAPHICS-OVERHAUL-NOTES.md`.** Concrete candidates may be filed
+  as Backlog tickets that link back to OT3-1065. The look stays Morrowind, with no added HUD.
+- **OT3-1065 always has an agent on it.** Like OT3-1063, the coordinator checks at every iteration
+  or check-in, starts one if none is working, and starts the next when one finishes. Feed it every
+  new draw-up (s1280), WebGPU measurement and screenshot set.
+
+---
+
 ## The work loop (for autonomous / `/loop` sessions): parallel by default
 
 The machine is 32 cores and 60 GB. A loop iteration is a **coordinator plus a fan-out of

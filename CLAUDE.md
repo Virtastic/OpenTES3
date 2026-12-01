@@ -147,6 +147,13 @@ multiplayer or the browser (AGENTS.md "Standing goal"). **If no agent is working
 start one** (own worktree from `OpenTES3`; hunt, log on OT3-1063, fix with tests, keep
 `docs/SP-WITH-FRIENDS-DEFECTS.md` current). When it finishes, merge and start the next.
 
+## Standing order: an agent on OT3-1065 at all times (graphics notes)
+
+An agent always researches the graphics overhaul (lighting, textures, meshes, shadows, water, sky,
+effects, performance) and keeps `docs/GRAPHICS-OVERHAUL-NOTES.md` current. It writes notes only,
+never code (AGENTS.md "Standing research"). If no agent is working Plane OT3-1065, start one. When
+it finishes, merge its notes and start the next.
+
 ## Process
 
 All v2 work commits to `OpenTES3` (one commit per ticket, `CL (OT3-nnn): …`), and each commit is
