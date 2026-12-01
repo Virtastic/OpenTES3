@@ -103,19 +103,33 @@ export default async function run(ctx) {
   }
   if (!(await nearB())) ctx.log(`  (B's nearest mudcrab is not net ${x.id}: ${JSON.stringify(await crabRow(b))}; step 2 reads it anyway)`);
 
-  // A kills it in -2,-9.
-  let killedAt = null;
+  // A kills it in -2,-9: beside it, by its net id.
+  // NOT "A's nearest mudcrab" (7c's proof runs on 0a770f4b, twice: "A could not kill net 12").
+  // Seyda Neen's placed crab (1:341046) aggroes whoever stands nearest it; when that was A (the
+  // spawn had come over within 130 u of the line, so A's first stand was right beside the town
+  // crab's ground) it ran up to A, A's probe row (the record's body nearest A) was that crab, and
+  // the old loop only ever waited for the row to turn into net 12: no blow went out in 6 tries.
+  // On release 7 the town crab had picked B. Now A stands beside the spawn when its row is
+  // another body (as B does above), and every blow names the spawn (hitnet:), so a crab that
+  // runs in between can neither take the blow nor hide the kill.
+  const nearA = async () => { const r = await crabRow(a); return r && String(r.net) === x.id ? r : null; };
+  let killedAt = null, standsA = 0;
   for (let blow = 0; blow < 6 && !killedAt; blow++) {
-    const r = await crabRow(a);
-    if (!(r && String(r.net) === x.id)) { await ctx.sleep(700); continue; }
-    if (r.dead) { killedAt = Date.now(); break; }
-    await a.cmd(`hitn:${CRAB}:100`);
+    let r = await nearA();
+    if (!r && standsA < 3) {
+      standsA++;
+      const t = (await tapOf(a)).last[key] ?? crossed;
+      await snap(a, { x: Math.max(t.x + 60, BORDER_X + 140), y: t.y - 120, z: t.z + 24 });
+      for (const until = Date.now() + 3_000; !(r = await nearA()) && Date.now() < until; await ctx.sleep(250));
+      if (!r) ctx.log(`  (A's nearest mudcrab is not net ${x.id} after standing beside it: ${JSON.stringify(await crabRow(a))})`);
+    }
+    if (r?.dead) { killedAt = Date.now(); break; }
+    await a.cmd(`hitnet:${x.id}:100`);
     for (const until = Date.now() + 2_000; Date.now() < until && !killedAt; await ctx.sleep(50)) {
-      const q = await crabRow(a);
-      if (q && String(q.net) === x.id && q.dead) killedAt = Date.now();
+      if ((await nearA())?.dead) killedAt = Date.now();
     }
   }
-  if (!killedAt) throw new Error(`A could not kill net ${x.id}`);
+  if (!killedAt) throw new Error(`A could not kill net ${x.id} (A's nearest mudcrab ${JSON.stringify(await crabRow(a))})`);
   const deathAt = (await tapOf(a)).last[key];
   ctx.log(`  A sees net ${x.id} dead at ${deathAt ? `${Math.round(deathAt.x)},${Math.round(deathAt.y)} (${cellOf(deathAt)})` : '?'}`);
   if (deathAt && cellOf(deathAt) === SPAWN_CELL) ctx.log('  (it died back in its own cell: the crossing case is not exercised this run)');
