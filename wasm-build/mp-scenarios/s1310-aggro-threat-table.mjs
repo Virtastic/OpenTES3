@@ -208,7 +208,7 @@ export default async function run(ctx) {
   await snap(a, { x: here.x + 5_000, y: here.y, z: here.z + 8 }); // out of its way: past the leash, A drops off its table
   const near = besideInCell({ ...here, cell: `${Math.floor(here.x / 8192)},${Math.floor(here.y / 8192)}` }, 250);
   await snap(b, near);
-  await b.waitFor(`String(window.omw.state.cell||"") === "${Math.floor(here.x / 8192)},${Math.floor(here.y / 8192)}"`, 60_000, 'B is back in the crab\'s cell');
+  await b.waitFor(`String(window.omw.state.cell||"").toLowerCase() === "${Math.floor(here.x / 8192)},${Math.floor(here.y / 8192)}".toLowerCase()`, 60_000, 'B is back in the crab\'s cell');
   await prepareCast(b, ctx, SUMMON_SCAMP, 'conjuration');
   let actives = '';
   for (let i = 0; i < 4 && !actives.split(',').includes(SUMMON_SCAMP); i++) {
