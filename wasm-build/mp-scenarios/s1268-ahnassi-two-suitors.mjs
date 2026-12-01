@@ -6,8 +6,8 @@
 // Tavern" unless named:
 //   - "thieves guild" for a suitor of the other sex, outside the Thieves Guild, Agility >= 50 (INFO
 //     1360325103014126085: bk_HonorThieves, 1); "her profession" (2875712351909012565: a choice),
-//     choice 1 (2007643192535827435: a "Continue" choice 3), choice 3 (23130724226028218: 30,
-//     ModDisposition 10).
+//     choice 1 (2007643192535827435: a "Continue" choice 3), choice 3 (23130724226028218: 32 then
+//     30, which leaves the index at 32; ModDisposition 10).
 //   - "share a care" from 30 (36152103399286957: a choice): choice 1 (16065291001071126082: 40,
 //     "Daren Adryn"->Enable in Nadene Rotheran's shack in Gnaar Mok, AddTopic ahnassi); choice 2
 //     (675710523272372743: 33).
@@ -16,7 +16,7 @@
 //     (27780212171067528311: 45, SetPCCrimeLevel 0, ModDisposition 20). Daren is a story actor of
 //     romance_ahnassi 45.
 // What it proves:
-//   1. A courts her by real clicks (1, the book, 30, +10 disposition) while B beside A keeps no stage
+//   1. A courts her by real clicks (1, the book, 32, +10 disposition) while B beside A keeps no stage
 //      and ITS disposition with her (FINDING: one suitor's +10 moved the other's); B courts her too.
 //   2. A offers to deal with the bad man (40); B only expresses concern (33): her own script then
 //      hides her from B, and she must stay for A (FINDING: one suitor's refusal took her from the
@@ -55,6 +55,10 @@ export const INFO = {
   care: '36152103399286957', offer: '16065291001071126082', concern: '675710523272372743', daren: '28803227101115229726',
   thanks: '27780212171067528311',
 };
+// OT3-1030 (s1268 on 68b76f61): the friendship INFO's result is `Journal romance_ahnassi 32`
+// (Hrordis' belt) THEN `Journal "Romance_Ahnassi" 30`. Journal never lowers the index (OpenMW's
+// Quest::addEntry, as the original engine): the second line only adds the entry, the index reads 32.
+export const FRIEND_STAGE = 32;
 export const AT = { tavern: { x: 234, y: -261, z: 86 }, shack: { x: 4230, y: 4206, z: 14714 } };
 export const ANCHOR = { 'pelagiad, halfway tavern': 'in_c_plain_endcap', "gnaar mok, nadene rotheran's shack": 'furn_log_01' };
 
@@ -78,7 +82,7 @@ async function court(ctx, f, c, side) {
     { choice: 1, expectInfo: INFO.friend },
     { choice: 3, expectInfo: INFO.cont },
   ], { side });
-  await mustReach(ctx, f, c, 30, "Ahnassi's friendship (choice 3)");
+  await mustReach(ctx, f, c, FRIEND_STAGE, "Ahnassi's friendship (choice 3)");
   if ((await countOf(c, BOOK)) < 1) f.add(`${c.name} did not get ${BOOK} from "thieves guild"`);
 }
 

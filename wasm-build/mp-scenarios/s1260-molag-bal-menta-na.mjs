@@ -34,8 +34,8 @@
 import assert from 'node:assert/strict';
 import { countOf, countUntil, toughen } from './_journey.mjs';
 import { RETAIL, deadOrGoneExpr, standingExpr } from './_phase.mjs';
-import { pair, snapshotOf, sameAs, stageByHook, stageWithin } from './_trib.mjs';
-import { atStatue, closeOut, findings, go, oneEach, slay, stageNow, statueQuiet } from './_daedric.mjs';
+import { snapshotOf, sameAs, stageByHook, stageWithin } from './_trib.mjs';
+import { atStatue, clearFoes, pairCleared, closeOut, findings, go, oneEach, slay, stageNow, statueQuiet } from './_daedric.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -65,6 +65,9 @@ async function mustReach(ctx, f, c, stage, what) {
 async function intoCave(ctx, c, o) {
   await go(ctx, c, ANCHOR, CAVE, AT.cave, "the walk to Kora-Dur and its locked door (Menta Na's key)");
   if (o) await go(ctx, o, ANCHOR, CAVE, { ...AT.cave, x: AT.cave.x + 120 }, 'the bystander follows');
+  // OT3-1030 (s1260 run 2): Kora-Dur's other daedroths and Menta Na together took A's 275 in the
+  // 15 s before the first blow. The cave's own daedra are cleared; Menta Na is the quest's.
+  await clearFoes(ctx, c, { keep: [MENTA], why: "Kora-Dur's daedroths beside Menta Na" });
 }
 async function toShrine(ctx, c, dx = 0) {
   await go(ctx, c, ANCHOR, SHRINE, { ...AT.shrine, x: AT.shrine.x + dx }, 'the walk back to Yansirramus');
@@ -74,7 +77,7 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('12,4')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
-  let { a, b, boot } = await pair(ctx, 'dmb', SHRINE);
+  let { a, b, boot } = await pairCleared(ctx, 'dmb', SHRINE);
   for (const c of [a, b]) {
     assert.equal(await stageNow(c, QUEST), null, `${c.name} already has ${QUEST}`);
     for (const it of [KEY, MACE]) assert.equal(await countOf(c, it), 0, `${c.name} already holds ${it}`);
@@ -90,10 +93,10 @@ export default async function run(ctx) {
   await statueQuiet(ctx, f, b, STATUE, "A took Molag Bal's charge");
 
   // --- 2. Kora-Dur: Menta Na is A's.
-  await Promise.all([toughen(ctx, a, 4), toughen(ctx, b, 4)]);
+  await Promise.all([toughen(ctx, a, 6), toughen(ctx, b, 6)]);
   await intoCave(ctx, a, b);
   await a.waitFor(standingExpr(MENTA), 120_000, `A does not see Menta Na in ${CAVE} at ${QUEST} 10 (the statue's Enable did not reach A's world)`);
-  await ctx.sleep(15_000);
+  await ctx.sleep(5_000); // B has stood in the cave since A's arrival: its probe would list him by now
   if (await b.eval(standingExpr(MENTA))) f.add(`B (no ${QUEST}) sees Menta Na standing in ${CAVE}: A's statue enabled him for everyone`);
   else ctx.log('ok: Menta Na stands for A and not for B');
 
@@ -116,7 +119,7 @@ export default async function run(ctx) {
   if ((await stageNow(a, QUEST)) !== 30) f.add(`B's charge moved A's ${QUEST} to ${await stageNow(a, QUEST)}`);
   await intoCave(ctx, b, a);
   await b.waitFor(standingExpr(MENTA), 120_000, `B does not see Menta Na in ${CAVE} at ${QUEST} 10: A's kill took him from B's world`);
-  await ctx.sleep(10_000);
+  await ctx.sleep(5_000);
   if (!(await a.eval(deadOrGoneExpr(MENTA)))) f.add(`Menta Na stands on A's screen again (A killed him; B's copy is B's): A's kill did not hold for A`);
   await slay(ctx, b, MENTA);
   await mustReach(ctx, f, b, 20, "Menta Na's death (mentanaScript OnDeath)");

@@ -29,12 +29,12 @@ test('s1268: one scenario of that id, both branches, documented in JOURNEY.md', 
 
 test('s1268 on the retail masters: the INFOs, ahnassiScript, Daren and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
   const { db, doors, plan, presetsOf } = await retail();
-  const m = await scenarioExports(FILE!) as { AHNASSI: string; DAREN: string; BOOK: string; TAVERN: string; SHACK: string; INFO: Record<string, string>; AT: Record<string, Pt>; ANCHOR: Record<string, string> };
+  const m = await scenarioExports(FILE!) as { AHNASSI: string; DAREN: string; BOOK: string; TAVERN: string; SHACK: string; FRIEND_STAGE: number; INFO: Record<string, string>; AT: Record<string, Pt>; ANCHOR: Record<string, string> };
   const want: Record<string, { topic: string; actor: string; result: RegExp; choice?: number }> = {
     guild: { topic: 'thieves guild', actor: m.AHNASSI, result: /Player->AddItem "bk_HonorThieves" 1\s+Journal "Romance_Ahnassi" 1/i },
     profession: { topic: 'her profession', actor: m.AHNASSI, result: /Choice "Give Ahnassi the gift of friendship\." 1/i },
     friend: { topic: 'her profession', actor: m.AHNASSI, result: /choice "Continue" 3/i, choice: 1 },
-    cont: { topic: 'her profession', actor: m.AHNASSI, result: /Journal "Romance_Ahnassi" 30\s+modDisposition 10/i, choice: 3 },
+    cont: { topic: 'her profession', actor: m.AHNASSI, result: /Journal romance_ahnassi (\d+)\s+Journal "Romance_Ahnassi" 30\s+modDisposition 10/i, choice: 3 },
     care: { topic: 'share a care', actor: m.AHNASSI, result: /Choice "Offer to take care of the bad person for Ahnassi\." 1 "Express concern, but make no commitment\." 2/i },
     offer: { topic: 'share a care', actor: m.AHNASSI, result: /Journal Romance_Ahnassi 40\s+"Daren Adryn"->enable/i, choice: 1 },
     concern: { topic: 'share a care', actor: m.AHNASSI, result: /Journal Romance_Ahnassi 33/i, choice: 2 },
@@ -48,6 +48,9 @@ test('s1268 on the retail masters: the INFOs, ahnassiScript, Daren and the plann
     assert.match(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
     if (w.choice) assert.ok(info.conds.some((c) => c.fn === '50' && c.value === w.choice), `${k} answers choice ${w.choice}`);
   }
+  // OT3-1030: Journal never lowers the index, so the friendship leaves the highest of its two lines.
+  const lines = [...infoOf(db, 'her profession', m.INFO.cont!)!.result.matchAll(/Journal "?Romance_Ahnassi"? (\d+)/gi)].map((x) => Number(x[1]));
+  assert.equal(m.FRIEND_STAGE, Math.max(...lines), `the friendship's stage is the highest of ${JSON.stringify(lines)}`);
   assert.ok(infoOf(db, 'share a care', m.INFO.thanks!)!.conds.some((c) => c.name === m.DAREN && c.value === 1), 'the thanks wants Daren dead');
   const as = scriptOn(db, m.AHNASSI);
   assert.equal(as.name, 'ahnassiscript');

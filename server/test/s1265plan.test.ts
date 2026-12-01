@@ -32,10 +32,14 @@ test('s1265: one scenario of that id, both characters through the rebuild, docum
 
 test('s1265 on the retail masters: the shrines, the INFOs, ShrineBoethiah, the arrivals and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
   const { db, doors, plan, presetsOf } = await retail();
-  const m = await scenarioExports(FILE!) as { RUIN: string; FIXED: string; DUMA: string; DUMA2: string; BOOK: string; GOLDBRAND: string; MANOR: string; SEA: string; TOWN: string; POINT: string; DAYS: number; INFO: Record<string, string>; AT: Record<string, Pt>; ANCHOR: Record<string, string> };
+  const m = await scenarioExports(FILE!) as { RUIN: string; FIXED: string; DUMA: string; DUMA2: string; BOOK: string; GOLDBRAND: string; MANOR: string; SEA: string; SEA_DX: number; TOWN: string; POINT: string; DAYS: number; INFO: Record<string, string>; AT: Record<string, Pt>; ANCHOR: Record<string, string> };
   const ruin = placesOf(db, m.RUIN);
   assert.deepEqual(ruin.map((p) => p.cell), [m.SEA], 'the ruined shrine is placed once, in the sea');
   assert.ok(Math.hypot(ruin[0]!.pos![0]! - m.AT.sea!.x, ruin[0]!.pos![1]! - m.AT.sea!.y) < 400, 'the sea arrival is above the head');
+  // OT3-1030: each arrival, with the bystander's offset, lands in the cell the move waits for.
+  const cellAt = (x: number, y: number) => `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
+  for (const dx of [0, m.SEA_DX]) assert.equal(cellAt(m.AT.sea!.x + dx, m.AT.sea!.y), m.SEA, `the sea arrival at dx ${dx} is in ${m.SEA}`);
+  for (const dx of [0, 150]) assert.equal(cellAt(m.AT.point!.x + dx, m.AT.point!.y), m.POINT, `the point arrival at dx ${dx} is in ${m.POINT}`);
   const r = scriptOn(db, m.RUIN);
   assert.equal(r.name, 'daedraboethiah');
   const rt = code(r.text);

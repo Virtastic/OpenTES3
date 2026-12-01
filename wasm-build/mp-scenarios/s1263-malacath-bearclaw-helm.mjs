@@ -40,8 +40,8 @@ import assert from 'node:assert/strict';
 import { countOf, give, relogFresh, toughen } from './_journey.mjs';
 import { RETAIL, deadOrGoneExpr, standingExpr } from './_phase.mjs';
 import { converse } from './_contract.mjs';
-import { pair, sameAs, seam, snapshotOf, stageByHook, stageWithin } from './_trib.mjs';
-import { SAY_MS, atStatue, closeOut, findings, go, oneEach, slay, stageNow, statueQuiet } from './_daedric.mjs';
+import { sameAs, seam, snapshotOf, stageByHook, stageWithin } from './_trib.mjs';
+import { SAY_MS, atStatue, pairCleared, closeOut, findings, go, oneEach, slay, stageNow, statueQuiet } from './_daedric.mjs';
 import { localsOf } from './_mwread.mjs';
 
 export const managedPeer = true;
@@ -82,7 +82,7 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('0,21')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
-  let { a, b, boot } = await pair(ctx, 'dml', SHRINE);
+  let { a, b, boot } = await pairCleared(ctx, 'dml', SHRINE);
   for (const c of [a, b]) {
     assert.equal(await stageNow(c, QUEST), null, `${c.name} already has ${QUEST}`);
     assert.equal(await countOf(c, HELM), 0, `${c.name} already holds the Helm`);

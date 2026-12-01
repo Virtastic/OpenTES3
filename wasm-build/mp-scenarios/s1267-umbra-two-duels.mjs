@@ -31,8 +31,10 @@
 // toughened character outlasts him.
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, mwscript:, hitn:, loot:). Unrun at commit time.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { countOf, toughen } from './_journey.mjs';
-import { RETAIL, deadOrGoneExpr, standingExpr } from './_phase.mjs';
+import { RETAIL, ROOT, deadOrGoneExpr, standingExpr } from './_phase.mjs';
 import { converse } from './_contract.mjs';
 import { goodbye } from './_dialogue.mjs';
 import { MARKS, inDialogue, pair, relogBoth, stageByHook, stageWithin, stored, storedHas, storedStage } from './_trib.mjs';
@@ -51,6 +53,8 @@ export const INFO = {
   rumour: '2102521282120885888', name: '202192173398937963', warrior: '1069934151909518569',
   fight: '92389111277639271', spare: '6380274872805310243',
 };
+/** BM_Rumors 50: "there is now a boat in Khuul"; its Frostmoth rumour wants BM_Rumors < 50. */
+export const BM_HEARD = 50;
 export const AT = { hill: { x: 61200, y: -52100, z: 2800 } };
 export const ANCHOR = { "suran, desele's house of earthly delights": 'furn_de_p_bookshelf_01', '7,-7': 'terrain_rock_ma_59' };
 
@@ -83,6 +87,14 @@ export default async function run(ctx) {
   }
 
   // --- 1. the rumour, each its own.
+  // OT3-1030 (s1267 on 68b76f61): WITH BLOODMOON LOADED, HELVIANE TELLS OF FORT FROSTMOTH FIRST.
+  // Bloodmoon's "latest rumors" INFO 29678150921094025770 (BM_Rumors < 50, no speaker filter) is
+  // linked in at the 6th place of the topic, Helviane's Umbra rumour at the 213th, so every NPC
+  // gives the Frostmoth rumour until BM_Rumors reaches 50 (the boat from Khuul): the game's own
+  // order, as the engine answered. A character who has heard of the boat hears hers: SEAM.
+  if (existsSync(join(ROOT, 'play', 'mwdata', 'Bloodmoon.esm'))) {
+    for (const c of [a, b]) await stageByHook(ctx, c, 'bm_rumors', BM_HEARD, "Bloodmoon's Fort Frostmoth rumour comes before Helviane's until the boat from Khuul is known");
+  }
   await converse(ctx, a, HELVIANE, [{ topic: 'latest rumors', expectInfo: INFO.rumour }], { side: 0 });
   await converse(ctx, b, HELVIANE, [{ topic: 'latest rumors', expectInfo: INFO.rumour }], { side: Math.PI });
   for (const c of [a, b]) await mustReach(ctx, f, c, 10, "Helviane's rumour");

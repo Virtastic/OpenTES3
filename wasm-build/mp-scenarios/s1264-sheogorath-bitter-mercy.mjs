@@ -39,8 +39,8 @@ import assert from 'node:assert/strict';
 import { countOf, countUntil, give, toughen } from './_journey.mjs';
 import { RETAIL, deadOrGoneExpr, standingExpr } from './_phase.mjs';
 import { converse } from './_contract.mjs';
-import { pair, sameAs, seam, snapshotOf, stageByHook, stageWithin } from './_trib.mjs';
-import { atStatue, closeOut, findings, go, oneEach, slay, stageNow, statueQuiet } from './_daedric.mjs';
+import { sameAs, seam, snapshotOf, stageByHook, stageWithin } from './_trib.mjs';
+import { atStatue, pairCleared, closeOut, findings, go, oneEach, slay, stageNow, statueQuiet } from './_daedric.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -102,7 +102,7 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('3,-12')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
-  let { a, b, boot } = await pair(ctx, 'dsh', SHRINE);
+  let { a, b, boot } = await pairCleared(ctx, 'dsh', SHRINE);
   for (const c of [a, b]) {
     assert.equal(await stageNow(c, QUEST), null, `${c.name} already has ${QUEST}`);
     for (const it of [FORK, SPEAR]) assert.equal(await countOf(c, it), 0, `${c.name} already holds ${it}`);
