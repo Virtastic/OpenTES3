@@ -3424,6 +3424,7 @@ export class WorldState {
       } else if (toCellKey !== cellKey) await this.rehomeActorRow(cellKey, toCellKey, ref.key); // OT3-1063 (finding 044)
       if (toCellKey !== cellKey) await this.forgetSnapshotActor(cellKey, ref.key); // OT3-1063 (finding 045)
       if (toCellKey !== cellKey) await this.rehomeMemberVars(cellKey, toCellKey, ref.key); // OT3-1063 (finding 046)
+      if (toCellKey !== cellKey) await this.rehomeEnabledRow(cellKey, toCellKey, ref.key); // OT3-1063 (finding 047)
       this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
@@ -3662,6 +3663,31 @@ export class WorldState {
       log('debug', 'world.member_vars_rehomed', { refKey, from: fromCell, to: toCell, vars: Object.keys(vars).length });
     }
     this.moveCharMemberVars?.(fromCell, toCell, refKey);
+  }
+
+  /**
+   * OT3-1063 (finding 047): AN ACTOR'S SCRIPTED ENABLE ROW GOES WITH IT. A script's Enable or
+   * Disable of a ref is the shared row `enabled[ref]` of the cell named with it, which is where
+   * the actor stood, and every cell state applies its rows by ref wherever the actor stands
+   * (objects.lua WorldCellState.enabled / .disabled). A quest NPC revealed on the street (a row
+   * `true` there) that walked indoors and was Disabled there by a later script (a row `false`
+   * indoors) came back: the street's next state, to a client passing by or to the peer on the
+   * street's next grant, enabled it again wherever it stood. The row moves with the actor; the
+   * moving one wins over an older row at the destination.
+   */
+  private async rehomeEnabledRow(fromCell: string, toCell: string, refKey: string): Promise<void> {
+    const from = await this.cells.get(fromCell);
+    const on = from.enabled?.[refKey];
+    if (on === undefined) return;
+    const to = await this.cells.get(toCell);
+    const there = (to.enabled ??= {});
+    if (!cellMapFull(there, refKey, toCell, 'enabled', 'actor_cell_change')) {
+      there[refKey] = on;
+      this.cells.markDirty(toCell);
+    }
+    delete from.enabled![refKey];
+    this.cells.markDirty(fromCell);
+    log('debug', 'world.enabled_row_rehomed', { refKey, from: fromCell, to: toCell, enabled: on });
   }
 
   /** OT3-1163: where a named runtime actor's `placed` row is, when not in `cellKey`: the cells
