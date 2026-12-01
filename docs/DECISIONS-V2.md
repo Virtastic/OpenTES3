@@ -1299,3 +1299,13 @@ carry them. **Why.** It is the single-player game's rule; an escort quest is wal
 the companion keeps its Follow package and is fetched as in vanilla
 (docs/sp-with-friends/025-followers-carried-by-recall.md).
 
+
+## Finding 060 A world item picked up with a window open is taken at once and asked for afterwards (2026-12-01, delegated)
+
+**Decision.** A click on a loose item in the world with the inventory or a container window open stays the engine's
+native pickup: the item lands on the cursor at once, as in vanilla. The client asks the server for the take right
+after (as it asks for a book window's Take, OT3-600), and a refused take (someone else's won the race; a phase) takes
+the copy back out of the pack. **Why.** Turning the click into an activation that waits for the server would delay
+every loot-gathering click by a round trip and change books (an activation reads a book; the click picks it up); a
+lost race is rare, and it is settled the way the book's Take already settles it
+(docs/sp-with-friends/060-window-pickup-never-asked.md).

@@ -47,10 +47,15 @@ as before; `refuseUnownedPuts` reads the declared pack and is unchanged.
 `server/test/itemsource.test.ts` "finding 058": the live sequence (2 bowls inside, the book 11 s past the door) is
 likely, and an uncredited gain long after the door is unexplained again. It fails on the old code. 28/0; tsc clean.
 
-## Open lead from the same log (not traced yet)
+## The open lead from the same log: traced (pass 25)
 
 Tarhiel's journal (`bk_falljournal_unique`, -3,-8, 16:29:48) and a loaf of bread (`ingred_bread_01`, -2,-10, 16:42:18)
-were unexplained too. The ring's last credits named Tarhiel's corpse loot (`extravagant_shoes_02`, `sc_icarianflight`,
-already spent: `n: 0`), but none named the journal, so its take was not credited. Not traced in pass 24:
-the next pass reads the corpse-take credit path (worldstate.ts container take, `itemSources.credit(..., 'container',
-...)`) for a zero count.
+were unexplained too. Neither was a chargen or a corpse-credit problem; each is its own finding:
+
+- the journal is a placed reference beside Tarhiel, picked up from the world with his corpse's loot window open: a
+  native take the client never asked for (finding 060, fixed by 21c9e325e: engine);
+- the bread was a drop refused by probation and put back into the pack, with no credit for the return (finding 059,
+  fixed by bbe69704f: peer).
+
+The same log's second new character (WHEEZYOUTTAHERE, 16:48) shows 058's own case again: 4 bread from the census
+office declared at -2,-9 seconds after the door, `item.unexplained_increase` on release 6 (likely with 60ec12da7).
