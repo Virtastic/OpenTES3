@@ -945,3 +945,53 @@ Queue for the next agent:
 6. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
 7. Run-free subjects still uncovered: ash and blight storms (particle density, the sun disc, visibility), fire and
    flame sprites (torches, braziers: the look, not the cost of OT3-1144), interior dust and light shafts.
+
+---
+
+## 2026-12-01: research pass 22 (nineteenth standing agent, branch ot3-fan-gfx1065s)
+
+Queue item 0 of pass 21 done first, alone: this log's 📎 comment (ef206483) was updated from the committed file and
+checked identical to it (13:34 UTC). The run-bound items had nothing to read: release 5's proof run (`proof-1094ea84`)
+was still going at 13:45 and `aa-1094ea84.out` held only the engine-artifact line (no `edge-aa` frames in the sweep
+worktree). So this pass took queue item 7's first subject and item 5's measurement. One new note with its 📎 comment
+(0b97ef46); the terrain note's comment (147baeb7) is updated in place. INDEX.md's (f8857464) and this log's (ef206483)
+are **stale**: queue item 0. Scratch readers (NIF particle controllers, node transforms and tree vertex heights, a
+puff Monte Carlo; pure Python) are in the scratchpad's `gfxs/`; nothing in the repo.
+
+- **`storms-ash-blight-particles-veils.md` (P2).** Ashstorm is 30% of the Ashlands' weather and 20% of Molag Amur's;
+  Blight is all of Red Mountain's (4.7% and 2.4% over all cells). The storm is the fog, an opaque sunless sky
+  (`Glare_View` 0 sets the sun disc's alpha to 0) and `ashcloud.nif`/`blightcloud.nif`: six emitters 550-675 units
+  upwind, 72 faint puffs of 400 units (alpha mean 0.077), plus 100 black 4.5-unit flakes.
+  - The puffs are **glued to the camera**: the particle node hangs under the sky's `CameraRelativeTransform` and the
+    NIF's particles are local-space; rain and snow get the `WrapAroundOperator`'s camera-travel compensation, the
+    storms do not.
+  - Puffs pop in at full size (grow 0, constant alpha); a Monte Carlo gives 2.3-4.3 screen layers, a uniform 17-29%
+    veil at the eye and nothing between 1,500 units and the fog; no grit; ash under roofs; ash's emissive makes the
+    puffs glow orange at night (about 1.5x the fog).
+  - AS1 world-anchored puffs, AS2 fades, AS3 GPU grit streaks (mid 600, high 1,500), AS4 noise ash veils in a post
+    pass (4/8 steps, storms only), AS5 shelter with OT3-1148, AS6 night emissive and lamp-lit ash, AS7 a dim sun disc
+    (maintainer's call). Paid for by O2's skipped shadow pass in the same hours.
+- **Tree heights** (item 5, into `terrain-vertex-colour-baked-shade.md`): over 12,801 of 13,364 tree placements, the
+  top is p50 627 units and the canopy p50 423 (p25 329, p75 624); the 600-unit estimate was the top. The shadow clears
+  the disc from about 09:30 (82 units out at noon, 582 at 09:00 for the median tree). Paged trees do cast on mid and
+  high (`Mask_Static` on the chunks, in the terrain root's mask and the shadow cast mask).
+
+Queue for the next agent:
+
+0. **Update two stale 📎 comments from the committed files:** INDEX.md (f8857464: the storms row and the terrain
+   row's canopy sentence), then this log (ef206483: it lacks pass 22; about 77 KB out, the echo is saved to a
+   tool-results file), the log last and alone in its context.
+1. Release 5's s1068 (`1094ea849`, with `e0a2ba654`), once `~/opentes3-work/logs/aa-1094ea84.*` holds a run and the
+   frames are in `.claude/worktrees/sweep-1094ea84/wasm-build/harness-out/edge-aa/`: `Failed parsing technique`
+   absent, on/off pairs per tier, hard steps against the no-AA baseline in `frames-release-2c-read.md`; zooms of hair,
+   stars, leaf cards.
+2. The atlas fix (`0c9b9989c`, in release 5): s1283 under A3, folded into `atlas-retail-mip-chains.md`; the live
+   `atlasMeshes` once release 5 is live (read-only, aggregated).
+3. After WebGPU round 11: the five views' draw p50, `RenderLeaf / State`, `Scene::draw` into the parity note.
+4. A week of live telemetry: the `bound=` split per GPU class into `budget-realism-per-tier-combined.md`; the weather
+   note's O2 saving, if telemetry carries the weather.
+5. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+6. Run-free subjects still uncovered: fire and flame sprites (torches, braziers: the look, not the cost of OT3-1144),
+   interior dust and light shafts; and the storms note's open check: whether the soft-particle fade on the 400-unit
+   puffs (`particleSize` 400) hides their wall intersections in Ald'ruhn's streets, from a frame once `DRAWUP_WEATHER`
+   exists.
