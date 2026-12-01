@@ -180,9 +180,10 @@ gateway's last 24 h (read once at 15:51, counted only) held **the first player t
 `[telemetry]` lines from 15:48 to 15:51, one high-tier session in character creation. **The atlas builds live**
 (prison ship 2 meshes; Seyda Neen 22 meshes, 46 merged, 1.6 MB, peak 2.1 MB, 30 ms; no `atlasWhy`), written into
 `atlas-retail-mip-chains.md` ("Live, release 6: the first reading") and its two INDEX rows; the draw saving still
-needs s1283's A/B. Then item 7's subject: the modelled exterior lamps by day. One new note with its 📎 comment; the
-atlas note's (c87ffda9), the mood-lights note's (0df7e769, one MD3 pointer), INDEX.md's (f8857464) and this log's
-(ef206483) comments are updated from the committed files. Scratch readers (`attach.py`: the lamp NIFs'
+needs s1283's A/B. Then item 7's subject: the modelled exterior lamps by day. One new note with its 📎 comment
+(287ef28d); the atlas note's (c87ffda9) and this log's (ef206483) comments are updated from the committed files.
+INDEX.md's (f8857464) and the mood-lights note's (0df7e769, one MD3 pointer added) are **stale** (43 KB and 18 KB,
+too large to send beside this pass's work): queue item 0. Scratch readers (`attach.py`: the lamp NIFs'
 `AttachLight` offsets; `lamps.py`: the mood-lights method per lamp class and per town) are in the scratchpad's
 `gfxz/`, pure Python on `gfxt/ligh.pkl`, `gfxw/under.pkl`, `gfxk/land.pkl`; nothing in the repo.
 
@@ -198,8 +199,10 @@ atlas note's (c87ffda9), the mood-lights note's (0df7e769, one MD3 pointer), IND
 
 Queue for the next agent:
 
-0. Check that INDEX.md's (f8857464) and this log's (ef206483) 📎 comments match the committed files (compare by
-   script; the echo goes to a tool-results file, and retrieving the INDEX comment is about 87 KB of JSON).
+0. **Update INDEX.md's 📎 comment (f8857464) and the mood-lights note's (0df7e769) from the committed files**, first,
+   in a fresh context (pass 29 changed both: the atlas rows, the lamps row; MD3's pointer to LE1). Compare by script;
+   each update echoes the full comment back (about 2x the file), so send them alone. Check this log's (ef206483)
+   holds pass 29.
 1. s1283 on release 7 (`~/opentes3-work/logs/s1283-r7*`): `meshes > 0` per tier, the paired draw change against the
    same-side spread, `atlasPeakMb`; lamp and window seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its
    two INDEX rows (the live reading already shows it building in Seyda Neen).
