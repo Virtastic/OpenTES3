@@ -1,7 +1,7 @@
 {
  "format": "omw-capture-hashes/1",
  "origin": "?nomw&skipintro=1&start=Village&renderer=webgpu&shaderlog=1 on morrowind:webgpu (06d58973), Chrome on the Arc A750, 2026-11-24",
- "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too; OT3-1045 raised the web's max lights from 16 to 32 (the maxLights global define every lit source expands): those entries are recomputed host expansions; OT3-1048 blends the shadow cascades in shadows_fragment.glsl (every shadowed source): those entries are recomputed host expansions (one shadow map, as captured); OT3-1104 dithers the scene shaders' final colour (objects, terrain, sky, ...) and the adjustments pass's output: those entries are recomputed host expansions too; OT3-1110 adds the highlight shoulder to the adjustments pass: its entries are recomputed host expansions",
+ "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too; OT3-1045 raised the web's max lights from 16 to 32 (the maxLights global define every lit source expands): those entries are recomputed host expansions; OT3-1048 blends the shadow cascades in shadows_fragment.glsl (every shadowed source): those entries are recomputed host expansions (one shadow map, as captured); OT3-1104 dithers the scene shaders' final colour (objects, terrain, sky, ...) and the adjustments pass's output: those entries are recomputed host expansions too; OT3-1110 adds the highlight shoulder to the adjustments pass: its entries are recomputed host expansions; OT3-1175 adds the sky-light split to the lighting shader (every lit source, objects and terrain): those entries are recomputed host expansions",
  "entries": [
   {
    "key": "compatibility/gui.vert",
@@ -40,8 +40,8 @@
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "3b45fd72057b1553",
-   "recomputed": "OT3-1048: the cascade blend in shadows_fragment.glsl (was 5cdf62bc0b492b5e); OT3-1042: the shadow fade takes the radial distance (was 47cfec9fc941cd9e); hash from permutations.mjs; OT3-1045: max lights 32 (was ca04a742d908d0c9); hash from permutations.mjs; OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 4f48ac8bdcaf355d); hash from permutations.mjs"
+   "hash": "4af5b2fd0b0c86ea",
+   "recomputed": "OT3-1175: the lighting shader splits the sun by the weather's Glare_View (was 3b45fd72057b1553); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
@@ -50,14 +50,14 @@
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "5d61f7708d88dd85",
-   "recomputed": "OT3-1048: the cascade blend in shadows_fragment.glsl (was 459766a1a98ef672); OT3-1042: the shadow fade takes the radial distance (was 399ee81c500b6b0a); hash from permutations.mjs; OT3-1045: max lights 32 (was 82a39300c3758171); hash from permutations.mjs; OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 7fd1a1d4b7906bb2); hash from permutations.mjs"
+   "hash": "35ca4614ec7f8c67",
+   "recomputed": "OT3-1175: the lighting shader splits the sun by the weather's Glare_View (was 5d61f7708d88dd85); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
    "osgDefines": "#define FORCE_OPAQUE 1\n",
-   "hash": "5b495840911c390a",
-   "recomputed": "OT3-1048: the cascade blend in shadows_fragment.glsl (was 4c86fc38df2bb18b); OT3-1042: the shadow fade takes the radial distance (was d24ea4f89dec1f06); hash from permutations.mjs; OT3-1045: max lights 32 (was 93bb287528450986); hash from permutations.mjs; OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 0eb8fd2077f58692); hash from permutations.mjs"
+   "hash": "d603a7f0ac1ea64f",
+   "recomputed": "OT3-1175: the lighting shader splits the sun by the weather's Glare_View (was 5b495840911c390a); hash from permutations.mjs"
   },
   {
    "key": "compatibility/ripples_blobber.frag|rippleMapSize=1024.0",
@@ -74,8 +74,8 @@
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "380a37bcdd568d25",
-   "recomputed": "OT3-1048: the cascade blend in shadows_fragment.glsl (was df3f8725c92c2a45); OT3-1042: the shadow fade takes the radial distance (was a9018a00e367c00d); hash from permutations.mjs; OT3-1045: max lights 32 (was cf6657937b829c86); hash from permutations.mjs; OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 55fc5748c69fef4c); hash from permutations.mjs"
+   "hash": "6d9ca0dd47b6631b",
+   "recomputed": "OT3-1175: the lighting shader splits the sun by the weather's Glare_View (was 380a37bcdd568d25); hash from permutations.mjs"
   },
   {
    "key": "compatibility/terrain_composite.vert|blendMap=0|textureMatrixUniforms=0,1",
@@ -93,8 +93,8 @@
   },
   {
    "key": "compatibility/terrain.frag|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=1",
-   "hash": "2b1dd66b9e848e2c",
-   "recomputed": "OT3-1048: the cascade blend in shadows_fragment.glsl (was 66e8a6011e7e3326); OT3-923: the capture (ec99c5e06ebf1a51) predates textureMatrixUniforms; hash from permutations.mjs; OT3-1042: the shadow fade takes the radial distance (was c757134c5c3ca580); hash from permutations.mjs; OT3-1045: max lights 32 (was 1f1373d3f7997890); hash from permutations.mjs; OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 2d351520d404a034); hash from permutations.mjs"
+   "hash": "7604666474052179",
+   "recomputed": "OT3-1175: the lighting shader splits the sun by the weather's Glare_View (was 2b1dd66b9e848e2c); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
@@ -103,8 +103,8 @@
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "ffcacbd16e354bfc",
-   "recomputed": "OT3-1048: the cascade blend in shadows_fragment.glsl (was a200b80cf2e21e12); OT3-1042: the shadow fade takes the radial distance (was e6cdc3b7aa8a9e23); hash from permutations.mjs; OT3-1045: max lights 32 (was 2745b2f263655363); hash from permutations.mjs; OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was afc09c56865f758e); hash from permutations.mjs"
+   "hash": "2230028a2f64aaa1",
+   "recomputed": "OT3-1175: the lighting shader splits the sun by the weather's Glare_View (was ffcacbd16e354bfc); hash from permutations.mjs"
   },
   {
    "key": "compatibility/sky.vert|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0",

@@ -291,6 +291,23 @@ export const TICKETS = [
     ],
   },
   {
+    // OT3-1175 (O1): the sun's light split by the weather's Glare_View into a shadowed beam and unshadowed
+    // sky light (lib/light/skylight.glsl, [Shaders] weather light), against ?wxlight=0 (the old look: every
+    // weather's sun shadows as deep as Clear's; it also keeps OT3-1187's shadow pass in sunless weather).
+    // At noon in Overcast (Glare_View 0: no shadow-map edges, a wall facing away from the sun near one
+    // facing it, open ground within 15% of the old) and in Clear (d = 1: the pixels must not change).
+    // Each variant names its own weather (the ticket asks about both); the Clear default page is the
+    // noon base boot the other tickets share. Which look is better is the maintainer's call.
+    id: 'OT3-1175', what: 'sunless sky light: no hard sun shadows in Overcast (?wxlight=0 against the default), Clear unchanged',
+    weather: 'overcast', views: ['ground', 'street', 'hill-isles'],
+    variants: [
+      { name: 'high-overcast-wxlight0', tier: 'high', params: { wxlight: 0 }, weather: 'overcast' },
+      { name: 'high-overcast', tier: 'high', params: {}, weather: 'overcast' },
+      { name: 'high-clear-wxlight0', tier: 'high', params: { wxlight: 0 }, weather: 'clear' },
+      { name: 'high-clear', tier: 'high', params: {}, weather: 'clear', against: 'high-clear-wxlight0' },
+    ],
+  },
+  {
     // OT3-1110: the scene rendered to RGBA16F ([Post Processing] web float scene, OFF by default)
     // with the adjustments pass's highlight shoulder (white point 2.0: luminance 0.6..2 rolled into
     // 0.6..1; below 0.6 unchanged) against the default 8-bit scene, at noon in the sun. The variant
@@ -372,6 +389,8 @@ export const SETTING_OF = {
   // (the A/B's baseline), ?dither=1 true; anything else leaves the engine default (on).
   // OT3-1110: the RGBA16F scene target with the adjustments shoulder (off by default); ?floatscene=1 on.
   floatscene: ['Post Processing', 'web float scene', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
+  // OT3-1175: the sun split by Glare_View; ?wxlight=0 writes false (the A/B's baseline), ?wxlight=1 true; anything else leaves the default (on).
+  wxlight: ['Shaders', 'weather light', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   dither: ['Shaders', 'web scene dither', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-964: the mesh fix list's alpha entries (play/streamfs.js engineOpts; the engine default is on).
   meshalpha: ['Models', 'mesh fix alpha', (v) => (Number(v) === 1 ? 'true' : 'false')],
@@ -467,7 +486,8 @@ export function buildPlan({ tickets, variants, weatherOn = true, fogWeather = nu
     for (const v of keep) { const b = baselineOf(t, v); if (b) names.add(b); }
     const vs = t.variants.filter((v) => names.has(v.name));
     for (const v of vs) {
-      const weather = t.weather === 'clear' ? (weatherOn ? 'clear' : null) : (fogWeather ?? t.weather);
+      // A variant that names its weather (OT3-1175: Overcast and Clear in one ticket) always gets it.
+      const weather = v.weather ?? (t.weather === 'clear' ? (weatherOn ? 'clear' : null) : (fogWeather ?? t.weather));
       if (weather !== null && !(weather in WEATHER)) throw new Error(`${t.id}: unknown weather ${weather}`);
       const query = queryOf(v.tier, v.params);
       const hour = Number.isFinite(t.hour) ? t.hour : null;

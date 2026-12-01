@@ -69,7 +69,11 @@ namespace SceneUtil
 
         void setPlayerPos(osg::Vec3f playerPos);
 
+        // OT3-1175: the share of the sun that is a direct beam (lib/light/skylight.glsl); 1 = all of it
+        void setSunDirectness(float directness);
+
     private:
+        float mSunDirectness = 1.f;
         float mNear = 0.f;
         float mFar = 0.f;
         float mWindSpeed = 0.f;

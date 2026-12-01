@@ -109,6 +109,7 @@ namespace SceneUtil
         stateset->addUniform(new osg::Uniform("windSpeed", 0.0f));
         stateset->addUniform(new osg::Uniform("playerPos", osg::Vec3f(0.f, 0.f, 0.f)));
         stateset->addUniform(new osg::Uniform("useTreeAnim", false));
+        stateset->addUniform(new osg::Uniform("sunDirectness", 1.f));
     }
 
     void SharedUniformStateUpdater::apply(osg::StateSet* stateset, osg::NodeVisitor* nv)
@@ -119,6 +120,7 @@ namespace SceneUtil
         setIfChanged(stateset->getUniform("screenRes"), mScreenRes);
         setIfChanged(stateset->getUniform("windSpeed"), mWindSpeed);
         setIfChanged(stateset->getUniform("playerPos"), mPlayerPos);
+        setIfChanged(stateset->getUniform("sunDirectness"), mSunDirectness);
     }
 
     void SharedUniformStateUpdater::setNear(float near)
@@ -144,6 +146,11 @@ namespace SceneUtil
     void SharedUniformStateUpdater::setPlayerPos(osg::Vec3f playerPos)
     {
         mPlayerPos = playerPos;
+    }
+
+    void SharedUniformStateUpdater::setSunDirectness(float directness)
+    {
+        mSunDirectness = directness;
     }
 
     void StateUpdater::setDefaults(osg::StateSet* stateset)

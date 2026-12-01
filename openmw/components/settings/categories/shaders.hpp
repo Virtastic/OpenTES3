@@ -49,6 +49,9 @@ namespace Settings
             "weather particle occlusion small feature culling pixel size" };
         // OT3-1104 (web build): half an 8-bit step of noise on the scene write (lib/util/dither.glsl).
         SettingValue<bool> mWebSceneDither{ mIndex, "Shaders", "web scene dither" };
+        // OT3-1175 (O1): split the sun's light by the weather's Glare_View into a shadowed direct part and an
+        // unshadowed sky part (lib/light/skylight.glsl), so overcast weather has no hard sun shadows.
+        SettingValue<bool> mWeatherLight{ mIndex, "Shaders", "weather light" };
     };
 }
 

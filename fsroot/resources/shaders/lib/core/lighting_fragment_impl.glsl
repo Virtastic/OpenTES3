@@ -11,6 +11,13 @@
 #endif
 
 #include "lib/light/util.glsl"
+#if @weatherLight
+#include "lib/light/skylight.glsl"
+// OT3-1175: the weather's share of the sun that is a direct beam (1 outdoors on a sunny day and in
+// interiors), and the view matrix to find the sky overhead in view space.
+uniform float sunDirectness;
+uniform mat4 osg_ViewMatrix;
+#endif
 
 uniform float near;
 uniform vec2 screenRes;
@@ -26,7 +33,13 @@ void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess
 
     calcDirectionalLighting(sun, viewDir, viewNormal, shininess, diffuseLight, ambientLight, specularLight);
 
+#if @weatherLight
+    // The shadow map only shades the direct share; the sky share is unshadowed (specular already follows sunVis).
+    vec3 viewUp = (osg_ViewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz;
+    diffuseLight = sunSkySplit(diffuseLight, sun.diffuse.xyz, shadowing, sunDirectness, viewNormal, viewUp);
+#else
     diffuseLight *= shadowing;
+#endif
     specularLight *= shadowing;
 
 #if @lightingMethodClustered

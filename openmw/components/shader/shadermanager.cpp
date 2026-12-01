@@ -1224,6 +1224,7 @@ namespace Shader
             { "numViews", "1" },
             { "particle", "0" },
             { "particlePointLighting", "1" },
+            { "weatherLight", "0" }, // OT3-1175: renderingmanager.cpp sets it from [Shaders] weather light
             { "useGLES", "0" },
             { "sceneDither", "0" }, // OT3-1104: renderingmanager.cpp sets it on the web
         };

@@ -255,6 +255,7 @@ namespace MWRender
         globalDefines["exponentialFog"] = exponentialFog ? "1" : "0";
         globalDefines["skyBlending"] = mSkyBlending ? "1" : "0";
         globalDefines["particlePointLighting"] = Settings::shaders().mParticlePointLighting ? "1" : "0";
+        globalDefines["weatherLight"] = Settings::shaders().mWeatherLight ? "1" : "0"; // OT3-1175 (O1)
 
         for (auto itr = lightDefines.begin(); itr != lightDefines.end(); itr++)
             globalDefines[itr->first] = itr->second;
@@ -595,6 +596,9 @@ namespace MWRender
         osg::Vec4f diffuse = SceneUtil::colourFromRGB(cell.getMood().mDirectionalColor);
 
         setSunColour(diffuse, diffuse, 1.f);
+        // OT3-1175: an interior's sun is its own light, never a weather's veiled one (the weather
+        // update does not run indoors, so nothing else resets the uniform).
+        mSharedUniformStateUpdater->setSunDirectness(1.f);
         // This is total nonsense but it's what Morrowind uses
         static const osg::Vec4f interiorSunPos
             = osg::Vec4f(-1.f, osg::DegreesToRadians(45.f), osg::DegreesToRadians(45.f), 0.f);
@@ -616,6 +620,10 @@ namespace MWRender
     void RenderingManager::setSunDirectness(float directness)
     {
         mShadowManager->setSunDirectness(directness);
+        // OT3-1175 (O1): the lighting shader's split of the sun into a shadowed beam and unshadowed sky light.
+        // [Shaders] weather light = false (?wxlight=0) keeps the old look on both renderers: the WebGPU
+        // modules are baked with the define on, so the off state is the uniform at 1.
+        mSharedUniformStateUpdater->setSunDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
     }
 
     void RenderingManager::setSunDirection(const osg::Vec3f& direction)

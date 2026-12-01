@@ -3671,6 +3671,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // ?dither=1 writes the default explicitly. On WebGPU it switches only the gamma pass's half: the
            // scene modules are baked with the dither on (permutations.mjs GLOBAL_DEFINES).
            (/[?&]dither=([01])(?:&|$)/.test(location.search) ? 'web scene dither = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
+           // OT3-1175 (O1, QA only; nothing is written without the parameter, so the engine default stands:
+           // the sun's light is split by the weather's Glare_View into a shadowed beam and unshadowed sky
+           // light, no hard sun shadows under overcast): ?wxlight=0 keeps the old look for one boot (the A/B's
+           // base; it also keeps the shadow pass in sunless weather, OT3-1187), ?wxlight=1 writes the default.
+           (/[?&]wxlight=([01])(?:&|$)/.test(location.search) ? 'weather light = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
            // max lights: the point lights one object (a terrain chunk, a merged object-paging chunk, a
            // mesh) is lit by; the nearest by radius/distance win when more reach it
            // (lightmanager.cpp LightListCallback). OT3-1045 (OT3-1032, "dark to light"): 16 was not

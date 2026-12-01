@@ -39,7 +39,7 @@ export const GLOBAL_DEFINES = {
   // Shader::getDefaultDefines (shadermanager.cpp)
   forcePPL: '0', clamp: '1', preLightEnv: '0', radialFog: '0', exponentialFog: '0', reverseZ: '0',
   waterRefraction: '0', classicFalloff: '1', skyBlending: '0', disableNormals: '1', useGPUShader4: '0',
-  useOVR_multiview: '0', distorionRTRatio: '0', numViews: '1', particle: '0', particlePointLighting: '1', useGLES: '0', sceneDither: '0',
+  useOVR_multiview: '0', distorionRTRatio: '0', numViews: '1', particle: '0', particlePointLighting: '1', useGLES: '0', sceneDither: '0', weatherLight: '0',
   // ShadowManager::getShadowDefines (shadow.cpp): enable shadows = true, number of shadow maps = 1
   // (low; mid and high write 2 since OT3-1048: GLOBAL_DEFINE_SETS below expands both),
   // orthographic hint, normal offset distance 1.0, maximum shadow map distance > 0
@@ -68,6 +68,9 @@ Object.assign(GLOBAL_DEFINES, {
   // ?dither=), so renderingmanager.cpp defines sceneDither 1 on the web. The WGSL corpus is baked
   // with the default: ?dither=0 is a WebGL2 A/B switch (the WebGPU modules keep the dither).
   sceneDither: '1',
+  // OT3-1175 (O1): [Shaders] weather light = true (settings-default.cfg; ?wxlight=0 sets the uniform to 1 instead,
+  // the WebGPU modules keep the define: lib/light/skylight.glsl, lighting_fragment_impl.glsl).
+  weatherLight: '1',
 });
 
 const STEREO = { useOVR_multiview: '0', numViews: '1' }; // Stereo::shaderStereoDefines, no multiview on the web

@@ -487,7 +487,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/postprocessor.cpp` — OT3-1068: the edge anti-aliasing pass (`shaders/edgeaa.omwfx`, new) appended after the chain; OT3-1104: `adjustments`' `uDither` from `[Shaders] web scene dither`; OT3-1110: `Tex_Scene` RGBA16F under `[Post Processing] web float scene`, `adjustments`' `uWhite`
 - `openmw/apps/openmw/mwrender/precipitationocclusion.cpp` — OT3-1014: `orthoDepthMap` samples NEAREST on the web (a LINEAR depth texture is incomplete on WebGL2)
 - `openmw/apps/openmw/mwrender/postprocessor.hpp`
-- `openmw/apps/openmw/mwrender/renderingmanager.cpp` — OT3-1104: the `sceneDither` define from `[Shaders] web scene dither` (OT3-1110: off under the float scene)
+- `openmw/apps/openmw/mwrender/renderingmanager.cpp` — OT3-1175: the `weatherLight` define from `[Shaders] weather light` and the `sunDirectness` uniform (the weather's Glare_View; 1 indoors; `openmw/files/shaders/lib/light/skylight.glsl` splits the sun into a shadowed beam and unshadowed sky light); OT3-1104: the `sceneDither` define from `[Shaders] web scene dither` (OT3-1110: off under the float scene)
 - `openmw/apps/openmw/mwrender/renderingmanager.hpp` — OT3-1105: `setNight` defined in the .cpp (it tells the shadow counters)
 - `openmw/apps/openmw/mwrender/webscene.hpp` — OT3-1110: new, the scene target's format, the dither under it and the shoulder's white point
 - `openmw/apps/openmw/mwrender/ripples.cpp`

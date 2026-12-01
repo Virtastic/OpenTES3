@@ -1,0 +1,78 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1175 (O1): under a sunless sky there are no hard sun shadows. The weather's Glare_View (OT3-1187
+// already feeds it to the shadow manager) splits the sun's light in the lighting shader into a shadowed
+// direct part and an unshadowed sky part (lib/light/skylight.glsl). The maths is compiled and run on the
+// host (wasm-build/skylight-hosttest); the rest pins the wiring on both renderers and the A/B switch.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const p = (...a: string[]): string => join(root, ...a);
+const hostTest = p('wasm-build', 'skylight-hosttest', 'test.cpp');
+const there = existsSync(hostTest) && existsSync(p('openmw', 'files', 'shaders'));
+const skip = there ? {} : { skip: 'openmw/ is not part of the server image' };
+const hasGxx = spawnSync('g++', ['--version'], { stdio: 'ignore' }).status === 0;
+const read = (...a: string[]): string => readFileSync(p(...a), 'utf8');
+const strip = (s: string): string => s.replace(/^\/\/ Modified by[^\n]*\n\/\/ See WASM_ADAPTATIONS[^\n]*\n/, '');
+
+test('OT3-1175: the host test of the sky-light split passes (d = 1 bit-for-bit, d = 0 no shadow edge, old code 2.2x)', there && hasGxx ? {} : { skip: 'no openmw/ or no host g++' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'skylight-'));
+  try {
+    const exe = join(dir, 'skylight');
+    execFileSync('g++', ['-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', hostTest, '-o', exe], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const run = spawnSync(exe, [], { encoding: 'utf8', maxBuffer: 1 << 20 });
+    const out = String(run.stdout ?? '');
+    assert.equal(run.status, 0, out.split('\n').filter((l) => l.startsWith('FAIL')).slice(0, 5).join('\n'));
+    assert.match(out, /0 failure\(s\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('OT3-1175: both shader trees split the sun behind @weatherLight, the shadow map only on the direct share', skip, () => {
+  for (const [file, header] of [[p('openmw', 'files', 'shaders'), true], [p('fsroot', 'resources', 'shaders'), false]] as const) {
+    void header;
+    const imp = readFileSync(join(file, 'lib', 'core', 'lighting_fragment_impl.glsl'), 'utf8');
+    assert.match(imp, /#if @weatherLight\n#include "lib\/light\/skylight\.glsl"\n[^]*?uniform float sunDirectness;\nuniform mat4 osg_ViewMatrix;\n#endif/);
+    assert.match(imp, /#if @weatherLight\n[^]*?vec3 viewUp = \(osg_ViewMatrix \* vec4\(0\.0, 0\.0, 1\.0, 0\.0\)\)\.xyz;\n\s*diffuseLight = sunSkySplit\(diffuseLight, sun\.diffuse\.xyz, shadowing, sunDirectness, viewNormal, viewUp\);\n#else\n\s*diffuseLight \*= shadowing;\n#endif\n\s*specularLight \*= shadowing;/);
+  }
+  assert.equal(strip(read('openmw', 'files', 'shaders', 'lib', 'light', 'skylight.glsl')), read('fsroot', 'resources', 'shaders', 'lib', 'light', 'skylight.glsl'), 'the two trees carry one file');
+  assert.equal(strip(read('openmw', 'files', 'shaders', 'lib', 'core', 'lighting_fragment_impl.glsl')), read('fsroot', 'resources', 'shaders', 'lib', 'core', 'lighting_fragment_impl.glsl'));
+  assert.match(read('openmw', 'files', 'shaders', 'CMakeLists.txt'), /lib\/light\/skylight\.glsl/);
+  assert.match(read('openmw', 'files', 'shaders', 'lib', 'light', 'skylight.glsl'), /direct \* \(shadowing \* directness\) \+ sunColour \* \(SKYLIGHT_FILL \* hemisphere \* \(1\.0 - directness\)\)/);
+});
+
+test('OT3-1175: the uniform and the define are fed from the weather and the setting, interiors keep the sun whole', skip, () => {
+  const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
+  assert.match(rm, /globalDefines\["weatherLight"\] = Settings::shaders\(\)\.mWeatherLight \? "1" : "0";/);
+  assert.match(rm, /mSharedUniformStateUpdater->setSunDirectness\(Settings::shaders\(\)\.mWeatherLight \? directness : 1\.f\);/);
+  assert.match(rm, /setSunColour\(diffuse, diffuse, 1\.f\);[^]*?mSharedUniformStateUpdater->setSunDirectness\(1\.f\);/, 'an interior resets it');
+  // the value is the interpolated Glare_View, never the night glareFade (Clear nights keep moon shadows)
+  assert.match(read('openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp'), /setSunDirectness\(mResult\.mGlareView\)/);
+  const su = read('openmw', 'components', 'sceneutil', 'stateupdater.cpp');
+  assert.match(su, /new osg::Uniform\("sunDirectness", 1\.f\)/);
+  assert.match(su, /setIfChanged\(stateset->getUniform\("sunDirectness"\), mSunDirectness\);/);
+  assert.match(read('openmw', 'components', 'settings', 'categories', 'shaders.hpp'), /SettingValue<bool> mWeatherLight\{ mIndex, "Shaders", "weather light" \};/);
+  assert.match(read('openmw', 'files', 'settings-default.cfg'), /\nweather light = true\n/);
+  assert.match(read('openmw', 'components', 'shader', 'shadermanager.cpp'), /\{ "weatherLight", "0" \}/, 'tools that never set it keep the old light');
+  assert.ok(!/weatherLight|SkyLight|setSunDirectness/.test(read('openmw', 'components', 'sceneutil', 'mwshadowtechnique.cpp')), 'the light-space fit is untouched');
+  assert.ok(!/ssao|occlusion/i.test(read('openmw', 'files', 'shaders', 'lib', 'light', 'skylight.glsl')), 'the AO side is OT3-1192');
+});
+
+test('OT3-1175: the page switch ?wxlight=0 writes [Shaders] weather light = false, the default writes nothing', skip, () => {
+  const page = read('play', 'index.html');
+  assert.match(page, /\/\[\?&\]wxlight=\(\[01\]\)\(\?:&\|\$\)\/\.test\(location\.search\) \? 'weather light = ' \+ \(RegExp\.\$1 === '1' \? 'true' : 'false'\)/);
+});
+
+test('OT3-1175: WebGPU bakes the define on; the corpus carries the split and the setting-off state is the uniform', skip, () => {
+  const perm = read('wasm-build', 'webgpu', 'permutations.mjs');
+  assert.match(perm, /sceneDither: '0', weatherLight: '0',/);
+  assert.match(perm, /sceneDither: '1',[^]*?weatherLight: '1',\n\}\);/);
+});

@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918, OT3-964, OT3-1108, OT3-1104, OT3-1126, OT3-1110, OT3-1131): THE LOOK A/B OF THE OT3-917
+// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918, OT3-964, OT3-1108, OT3-1104, OT3-1126, OT3-1110, OT3-1131, OT3-1175): THE LOOK A/B OF THE OT3-917
 // AUDIT'S FOUR GRAPHICS CALLS, and of the WebGL2 sun glare and the bloomlinear technique, side by
 // side, for a person to choose from. A measurement, not a gate: it SKIPS unless
 // MEASURE_ON=1 (docs/MEASUREMENTS.md), like s989. Retail, the managed sim peer, WebGL2 clients on
@@ -66,6 +66,13 @@
 //                            (views hill-isles, isles-trees, bc-ferns, bc-pond, gash-chokeweed); the
 //                            after boot FAILS on a NIF load error or a mesh fix mismatch ('nif',
 //                            look-ab.mjs nifErrors). Also run alone as s1350.
+//   OT3-1175 sunless light   high, noon: Overcast (forced, ?wxlight=0 against the default page) and Clear
+//                            (?wxlight=0 against the default page, the noon base boot the other tickets
+//                            share); views ground, street, hill-isles. The weather's Glare_View splits
+//                            the sun's light into a shadowed beam and unshadowed sky light
+//                            (lib/light/skylight.glsl): Overcast should have no shadow-map edges and a wall
+//                            facing away from the sun near one facing it, Clear should not change (its
+//                            diff share should be 0). Recorded, not judged; the maintainer picks.
 //   OT3-1185 first-person     high: ?vmdepth=0 (before: the arms in the world's depth) against
 //            arms at a wall   ?vmdepth=1 (after: the default, written so the boot is its own); views
 //                            fp-wall-claymore, fp-wall-longsword, fp-wall-hands (first person 41
@@ -184,7 +191,7 @@ function alias(from, to) {
 }
 
 // The weathers whose fog fills most of a frame: the scene check allows a dominant colour up to 80% in them.
-export const THICK = new Set(['foggy', 'ash', 'blight', 'snow', 'blizzard']);
+export const THICK = new Set(['foggy', 'overcast', 'ash', 'blight', 'snow', 'blizzard']);
 
 async function forceWeather(ctx, c, weather) {
   const idx = WEATHER[weather];
