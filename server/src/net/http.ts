@@ -8,6 +8,7 @@
 // routes get a parsed URL and these three primitives, and nothing else.
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
+import { clientLogLevel } from '../core/clientquirks';
 import { timingSafeEqual } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 import { renderMetrics, metrics } from '../metrics';
@@ -560,9 +561,9 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         if (typeof raw !== 'string') continue;
         const text = raw.slice(0, MAX_CLIENT_LOG_LINE);
         // Level is INFERRED here rather than taken from the client: a caller could otherwise
-        // mark everything 'error' and drown the operator's real alerts.
-        const level = /\berror\b|\bABORT\b|\bfatal\b/i.test(text) ? 'error'
-          : /\bwarn/i.test(text) ? 'warn' : 'info';
+        // mark everything 'error' and drown the operator's real alerts. OT3-1091: the game data's
+        // own known quirks, said by every client on every boot, at debug (core/clientquirks.ts).
+        const level = clientLogLevel(text);
         if (level === 'error') metrics.clientErrors.inc();
         observePuppetDrift(text); // OT3-278
         observeClientMemory(text); // OT3-642
