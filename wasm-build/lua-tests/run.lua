@@ -23420,6 +23420,64 @@ do
   check('hitnet:<net>:<dmg> strikes one named runtime actor, dead or alive here (s1320)',
     pl:find("cmd:match('^hitnet:(%d+):([%d.]+)$')", 1, true) ~= nil
       and gl:find("        elseif data.net then\n            -- OT3-1163 (s1320): that one body, even dead here.\n            local o = objects.objOfNet(data.net)", 1, true) ~= nil)
+print('OT3-1063 finding 015: a guard alarmed about one player greets only that player as a criminal (alp)')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({ system = true })
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local guardObj = { id = 'g1', recordId = 'imperial guard', contentFile = 'morrowind.esm', isValid = function() return true end }
+  local engineAlp = { 5 }
+  env.mp.combatMemory = function() return { fh = 0, att = false, al = true, alp = engineAlp } end
+  local written = {}
+  env.mp.setCombatMemory = function(_, t) written[#written + 1] = t end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 9 end, netIdOf = function() return nil end })
+  -- Holder: the engine's per-character crime book, plus the chases clients claimed.
+  local cm = actors.combatMemory(guardObj)
+  check('the holder names who the guard is alarmed about (the engine\'s book)', cm and cm.al == true and #cm.alp == 1 and cm.alp[1] == 5)
+  local before = actors.cmFp(cm)
+  -- A client-judged theft's chase claimed by player 8 lands in crimePursuers under the guard's key.
+  local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('a guard\'s chase over a client claim is remembered per thief (alarmed about them)',
+    ac:find("elseif data.crime == true and pursue and mp.isSystem() then", 1, true) ~= nil
+    and ac:find("local list = actors.crimePursuers[data.combat] or {}", 1, true) ~= nil)
+  engineAlp = {}
+  for k in pairs(actors.crimeWitnesses) do actors.crimeWitnesses[k] = nil end
+  -- alarmedAbout reads the claims by the witness's ref key (refKeyOf is local to actors.lua): a
+  -- table that records the key it is asked for tells it.
+  local keys = {}
+  local probe = actors.alarmedAbout(guardObj, {})
+  check('no claim, empty engine book: alarmed about nobody', #probe == 0)
+  local mt = setmetatable({}, { __index = function(t, k) keys[#keys + 1] = k; return nil end })
+  actors.crimePursuers[8] = mt
+  actors.alarmedAbout(guardObj, {})
+  local gkey = keys[1]
+  actors.crimePursuers[8] = { [gkey] = true }
+  actors.crimeWitnesses[3] = { [gkey] = guardObj }
+  local both = actors.alarmedAbout(guardObj, { 5, 8 })
+  check('the claims join the engine\'s book, each player once, sorted', #both == 3 and both[1] == 3 and both[2] == 5 and both[3] == 8,
+    table.concat(both, ','))
+  cm = actors.combatMemory(guardObj)
+  check('...and a change of who is in it changes the beat\'s fingerprint (it is sent)', actors.cmFp(cm) ~= before)
+  actors.calmCrimeWitnesses(8, nil)
+  check('a paid fine forgets the chase (alarmed about them no more)', actors.crimePursuers[8] == nil)
+  actors.crimeWitnesses[3] = nil
+  -- Client: Alarmed is "about me".
+  written = {}
+  actors.applyCombatMemory(guardObj, { fh = 0, att = false, al = true, alp = { 5 } }, 9)
+  check('a guard alarmed about player 5 is not alarmed on player 9\'s copy (no arrest greeting for a bystander)', written[1] and written[1].al == false)
+  actors.applyCombatMemory(guardObj, { fh = 0, att = false, al = true, alp = { 5, 9 } }, 9)
+  check('...and is, once player 9 is wanted by it', written[2] and written[2].al == true)
+  actors.applyCombatMemory(guardObj, { fh = 0, att = false, al = true, alp = {} }, 9)
+  check('an empty list is alarmed about nobody', written[3] and written[3].al == false)
+  actors.applyCombatMemory(guardObj, { fh = 0, att = false, al = true }, 9)
+  check('an older holder (no alp) keeps the shared flag', written[4] and written[4].al == true)
+  check('the client passes its own id', ac:find('actors.applyCombatMemory(obj, data.cm, deps.ownIdFn and deps.ownIdFn())', 1, true) ~= nil)
+  local cpp = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('the engine lists the characters whose unpaid crimes the witness remembers, as player ids',
+    cpp:find('for (const std::string& character : witnessCrimeCharacters(ptr.getCellRef().getRefNum()))', 1, true) ~= nil
+    and cpp:find('out["alp"] = about;', 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

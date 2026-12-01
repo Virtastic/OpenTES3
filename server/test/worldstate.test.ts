@@ -744,6 +744,19 @@ test('ActorDisposition cm: bounded from the holder, stripped from a talker (OT3-
   const got = (await bob.waitEvent('ActorDisposition')).value as { cm?: Record<string, unknown> };
   assert.deepEqual(got.cm, { fh: 4, att: true, al: false }, 'three bounded fields, nothing else');
 
+  // OT3-1063 (finding 015): `alp`, who the witness is alarmed ABOUT, relays as positive player ids
+  // (at most 32); an empty list stays a list (alarmed about nobody, not the shared flag).
+  bob.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 52, cm: { fh: 0, att: false, al: true, alp: [7, 0, -3, 2.5, 'x', 9] } });
+  assert.deepEqual(((await bob.waitEvent('ActorDisposition')).value as { cm?: unknown }).cm, { fh: 0, att: false, al: true, alp: [7, 9] },
+    'the alarmed-about list reaches every client');
+  bob.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 53, cm: { fh: 0, att: false, al: true, alp: [] } });
+  assert.deepEqual(((await bob.waitEvent('ActorDisposition')).value as { cm?: unknown }).cm, { fh: 0, att: false, al: true, alp: [] });
+  bob.inbox.events.length = 0;
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 54, cm: { fh: 0, att: false, al: true, alp: Array.from({ length: 40 }, (_, i) => i + 1) } });
+  assert.equal((((await bob.waitEvent('ActorDisposition')).value as { cm: { alp: number[] } }).cm.alp).length, 32, 'bounded');
+
   bob.inbox.events.length = 0;
   peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 51, cm: 'nope' });
   const plain = (await bob.waitEvent('ActorDisposition')).value as { cm?: unknown };

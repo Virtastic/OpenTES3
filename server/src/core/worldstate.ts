@@ -3426,7 +3426,12 @@ export class WorldState {
       if (cm !== null && typeof cm === 'object' && !Array.isArray(cm)) {
         const m = cm as Record<string, JsLike>;
         const fh = typeof m['fh'] === 'number' && Number.isFinite(m['fh']) ? Math.max(0, Math.min(4, Math.floor(m['fh']))) : 0;
-        out['cm'] = { fh, att: m['att'] === true, al: m['al'] === true };
+        // OT3-1063 (finding 015): `alp`, the players the witness is alarmed ABOUT (each client
+        // reads Alarmed as "about me"): up to 32 player ids. Absent = an older holder (the shared flag).
+        const rawAlp = m['alp'];
+        const alpIn = Array.isArray(rawAlp) ? rawAlp : rawAlp !== null && typeof rawAlp === 'object' ? Object.values(rawAlp) : undefined;
+        const alp = alpIn?.filter((v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0).slice(0, 32);
+        out['cm'] = { fh, att: m['att'] === true, al: m['al'] === true, ...(alp !== undefined ? { alp } : {}) };
       } else delete out['cm'];
     }
     // OT3-356: the holder's AI package and combat target (GetCurrentAIPackage / GetTarget on a

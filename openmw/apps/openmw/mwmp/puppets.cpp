@@ -652,6 +652,20 @@ namespace MWMP
         return false;
     }
 
+    std::vector<std::string> witnessCrimeCharacters(ESM::RefNum witness)
+    {
+        std::vector<std::string> out;
+        if (witnessCrimes().empty())
+            return out;
+        const auto w = witnessCrimes().find(witness);
+        if (w == witnessCrimes().end())
+            return out;
+        for (const auto& entry : w->second)
+            if (entry.second.mCrimeId != -1)
+                out.push_back(entry.first);
+        return out;
+    }
+
     std::vector<std::string> takePaidWitnessCrimes(ESM::RefNum witness, int sharedPaidCrimeId)
     {
         std::vector<std::string> out;

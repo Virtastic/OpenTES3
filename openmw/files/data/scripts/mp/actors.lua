@@ -131,19 +131,53 @@ end
 -- that ran the fight holds it (CreatureStats on the holder); a talker's own engine never
 -- did, so those INFO lines never matched. Rides ActorDisposition as `cm`, change-only like
 -- `ai`. nil on an engine without the binding, and then nothing changes on the wire.
+--
+-- OT3-1063 (finding 015): ALARMED IS ABOUT SOMEONE. Vanilla's Alarmed is set by the one player's
+-- crime and cleared when that player pays, and the guards' arrest greetings ("You violated the
+-- law, %PCName...", the pay / jail / resist choice) test only it. One guard pursuing A read
+-- Alarmed on every client, so B, wanted for nothing, was greeted as a criminal and could only go
+-- to jail or resist. `alp` lists the players the witness is alarmed about: the engine's per-
+-- character crime book (mp.combatMemory) plus the crimes clients claimed to this holder (a
+-- witness's fight, a guard's chase: crime-law F4); the talker's client reads Alarmed as "about me".
+-- A holder without alp (an older one) keeps the shared flag.
+actors.crimePursuers = {} -- holder: playerId -> { refKey = true }, a guard's arrest chase over a client claim
+local function alarmedAbout(obj, fromEngine)
+    local key = refKeyOf(obj)
+    local seen, out = {}, {}
+    local function add(pid)
+        pid = math.floor(tonumber(pid) or 0)
+        if pid > 0 and not seen[pid] and #out < 32 then seen[pid] = true; out[#out + 1] = pid end
+    end
+    if type(fromEngine) == 'table' then for _, pid in ipairs(fromEngine) do add(pid) end end
+    for pid, list in pairs(actors.crimeWitnesses) do if list[key] then add(pid) end end
+    for pid, list in pairs(actors.crimePursuers) do if list[key] then add(pid) end end
+    table.sort(out)
+    return out
+end
+actors.alarmedAbout = alarmedAbout
 function actors.combatMemory(obj)
     if not mp.combatMemory then return nil end
     local ok, m = pcall(mp.combatMemory, obj)
     if not ok or type(m) ~= 'table' then return nil end
-    return { fh = math.max(0, math.min(4, math.floor(tonumber(m.fh) or 0))), att = m.att == true, al = m.al == true }
+    local alp = alarmedAbout(obj, m.alp)
+    return { fh = math.max(0, math.min(4, math.floor(tonumber(m.fh) or 0))), att = m.att == true,
+        al = m.al == true or #alp > 0, alp = alp }
 end
 local function cmFp(cm)
-    return cm and (tostring(cm.fh) .. (cm.att and 'a' or '-') .. (cm.al and 'l' or '-')) or ''
+    return cm and (tostring(cm.fh) .. (cm.att and 'a' or '-') .. (cm.al and 'l' or '-')
+        .. (type(cm.alp) == 'table' and table.concat(cm.alp, ',') or '')) or ''
 end
--- The receiving half: the holder's flags onto our copy of the actor.
-function actors.applyCombatMemory(obj, cm)
+actors.cmFp = cmFp
+-- The receiving half: the holder's flags onto our copy of the actor. `me` = our player id.
+function actors.alarmedFor(cm, me)
+    if type(cm.alp) ~= 'table' then return cm.al == true end -- an older holder: the shared flag
+    for _, pid in ipairs(cm.alp) do if pid == me then return true end end
+    return false
+end
+function actors.applyCombatMemory(obj, cm, me)
     if type(cm) ~= 'table' or not mp.setCombatMemory then return false end
-    local t = { fh = math.max(0, math.min(4, math.floor(tonumber(cm.fh) or 0))), att = cm.att == true, al = cm.al == true }
+    local t = { fh = math.max(0, math.min(4, math.floor(tonumber(cm.fh) or 0))), att = cm.att == true,
+        al = actors.alarmedFor(cm, me) }
     return (pcall(mp.setCombatMemory, obj, t))
 end
 
@@ -1417,7 +1451,7 @@ actors.handlers.MP_ActorDisposition = function(data)
         if type(data.personal) == 'number' then actors.notePersonalFor(obj, data.personalFor, data.personal) end
         return
     end
-    actors.applyCombatMemory(obj, data.cm) -- OT3-505: only a holder's beat carries it
+    actors.applyCombatMemory(obj, data.cm, deps.ownIdFn and deps.ownIdFn()) -- OT3-505: only a holder's beat carries it
     actors.applyAiPackage(obj, data.ap, deps.ownIdFn and deps.ownIdFn()) -- OT3-356: likewise
     local ownPlayer = world.players[1]
     if not (ownPlayer and ownPlayer:isValid()) then return end
@@ -1752,6 +1786,7 @@ actors.crimeWitnesses = {}
 function actors.calmCrimeWitnesses(playerId, body)
     local list = actors.crimeWitnesses[playerId]
     actors.crimeWitnesses[playerId] = nil
+    actors.crimePursuers[playerId] = nil -- OT3-1063 (015): no longer alarmed about them
     if not (list and body) then return 0 end
     local n = 0
     for _, w in pairs(list) do
@@ -2177,6 +2212,11 @@ actors.handlers.MP_ActorAI = function(data)
                 local list = actors.crimeWitnesses[data.combat] or {}
                 actors.crimeWitnesses[data.combat] = list
                 list[refKeyOf(obj)] = obj
+            elseif data.crime == true and pursue and mp.isSystem() then
+                -- OT3-1063 (015): a guard chasing to arrest is alarmed about that player (alp).
+                local list = actors.crimePursuers[data.combat] or {}
+                actors.crimePursuers[data.combat] = list
+                list[refKeyOf(obj)] = true
             end
             -- The provoking shout (#227): rolled here, once at the fight's start, UNLESS the
             -- holder is known to relay its own AI's lines (OT3-278 actors.noteVoice): then every

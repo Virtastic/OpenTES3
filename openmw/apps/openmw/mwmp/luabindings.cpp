@@ -1104,6 +1104,21 @@ namespace MWMP
             out["fh"] = std::min(stats.getFriendlyHits(), 4);
             out["att"] = stats.getAttacked();
             out["al"] = stats.isAlarmed();
+            // OT3-1063 (finding 015): WHO the witness is alarmed ABOUT. Vanilla's Alarmed is about
+            // the one player; here one guard pursuing A read Alarmed for every talker, and B,
+            // wanted for nothing, got "You violated the law" and the jail-or-resist choice. The
+            // player ids of the characters whose unpaid crimes it remembers (in the world now);
+            // the talker's client reads Alarmed as "about me".
+            sol::table about(state, sol::create);
+            int n = 0;
+            for (const std::string& character : witnessCrimeCharacters(ptr.getCellRef().getRefNum()))
+            {
+                const ESM::RefNum body = avatarBodyOf(character);
+                const int player = body.isSet() ? avatarPlayer(body) : 0;
+                if (player > 0)
+                    about[++n] = player;
+            }
+            out["alp"] = about;
             return out;
         };
         // OT3-356: what the holder's copy is doing, for the GetCurrentAIPackage / GetTarget a

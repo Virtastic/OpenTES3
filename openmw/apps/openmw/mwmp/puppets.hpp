@@ -204,6 +204,9 @@ namespace MWMP
     int witnessCrimeDisposition(ESM::RefNum witness, ESM::RefNum avatar);
     /** True while that witness remembers an unpaid crime of any avatar. */
     bool hasWitnessCrimes(ESM::RefNum witness);
+    /** OT3-1063 (finding 015): the characters whose unpaid crimes that witness remembers. The
+     *  witness's one Alarmed flag (the guard's arrest greeting) is about these characters only. */
+    std::vector<std::string> witnessCrimeCharacters(ESM::RefNum witness);
     /** Settle every crime this witness remembers whose id is paid -- by its character's own mark
      *  or by `sharedPaidCrimeId` (the dummy's mark: a party-wide fine). Returns those characters;
      *  the caller ends the pursuit and fight with each one's body (avatarBodyOf), nobody else. */
