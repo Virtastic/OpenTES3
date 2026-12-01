@@ -2655,6 +2655,10 @@ export class WorldState {
 
   // Validates {cellKey, epoch} against the current authority for the sender's cell.
   // Actors are content refs only.
+  /** OT3-1063 (finding 068): how long after walking out of a cell its last holder may still say
+   *  an actor left it (ActorCellChange only). Matches the peer's DEPART_GRACE_S (actors.lua). */
+  static readonly DEPART_GRACE_MS = 5000;
+
   private authCheck(player: Player, body: LTable, name: string): { cellKey: string; ref: ObjRef } | undefined {
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     const epoch = finite(body.get('epoch'));
@@ -2665,6 +2669,12 @@ export class WorldState {
       return undefined;
     }
     if (this.authority.holderOf(cellKey) !== player.id || this.authority.currentEpoch(cellKey) !== epoch) {
+      // OT3-1063 (finding 068): the companion the peer carried out of the house it just left.
+      if (name === 'ActorCellChange' && player.system === true
+        && this.authority.recentlyHeld(cellKey, player.id, epoch, WorldState.DEPART_GRACE_MS)) {
+        log('info', 'actor.cellchange_after_revoke', { from: player.name, cellKey, epoch, key: ref.key });
+        return { cellKey, ref };
+      }
       log('warn', 'actor.dropped', { from: player.name, name, cellKey, epoch }); // stale/non-holder
       return undefined;
     }

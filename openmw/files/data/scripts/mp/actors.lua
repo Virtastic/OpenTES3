@@ -1262,10 +1262,49 @@ actors.handlers.MP_SimFreeze = function(data)
     end
 end
 
+-- OT3-1063 (finding 068): A COMPANION CARRIED OUT OF A CELL ITS HOLDER JUST LEFT. The server revokes
+-- an interior the moment the peer's avatar walks out of it (nobody else is inside), but the avatar's
+-- followers cross on its landing (global.lua onLanded), a frame or more later: the cell's rows were
+-- gone with the authority, so the follower's ActorCellChange was never said. The world kept it filed
+-- in the house (finding 048's away and visitor rows), every client kept its copy indoors, and the
+-- street's poses for it were dropped (OT3-840): the companion did not follow its player back out
+-- (s1337), and a friend's copy stood frozen in the house (s1338). The left cell's rows stay for
+-- DEPART_GRACE_S after the revoke, and an actor that turns up in another cell meanwhile is reported
+-- under the epoch it was held with (the server takes that from the cell's last holder for the same
+-- grace: worldstate.ts DEPART_GRACE_MS). Nothing else is said for those rows.
+actors.DEPART_GRACE_S = 5 -- a cold exterior load may defer the landing (global.lua onLanded)
+actors.departing = {} -- cellKey -> { epoch, actors, untilT }
+function actors.departTick(now)
+    for cellKey, d in pairs(actors.departing) do
+        if held[cellKey] or now > d.untilT then
+            actors.departing[cellKey] = nil
+        else
+            for key, tracked in pairs(d.actors) do
+                local obj = tracked.obj
+                local ok, toCell, pos = pcall(function()
+                    if obj and obj:isValid() and obj.count > 0 then return cellKeyOf(obj.cell), obj.position end
+                end)
+                if ok and toCell and pos and toCell ~= cellKey and tracked.leftTo ~= toCell then
+                    tracked.leftTo = toCell
+                    local body = withAddr({
+                        cellKey = cellKey, epoch = d.epoch, toCellKey = toCell,
+                        x = pos.x, y = pos.y, z = pos.z,
+                    }, obj)
+                    if body then mp.sendEvent('ActorCellChange', body) end
+                    leftHome[refKeyOf(obj)] = obj -- OT3-1063 (finding 048)
+                    d.actors[key] = nil
+                end
+            end
+        end
+    end
+end
+
 actors.handlers.MP_ActorAuthorityRevoke = function(data)
     local cellKey = data.cellKey
     if not cellKey or not held[cellKey] then return end
+    local was = held[cellKey]
     held[cellKey] = nil
+    actors.departing[cellKey] = { epoch = was.epoch, actors = was.actors, untilT = core.getRealTime() + actors.DEPART_GRACE_S }
     -- The peer walked its avatar out of a cell it still occupies via another anchor; the
     -- server re-grants at once (there is nobody else to hand it to). Attach in the gap.
     attachActorPuppets(cellKey)
@@ -3129,6 +3168,7 @@ function actors.tick(now)
     -- One knob, on the server, instead of two that alias against each other.
     local okB, byCell = guard.entry('actors.actorsByCell', function() return next(held) and actorsByCell() or nil end)
     byCell = okB and byCell or {}
+    if next(actors.departing) ~= nil then guard.step('actors.departTick', actors.departTick, now) end -- finding 068
     for cellKey, cell in pairs(held) do
         if cell.deathKeys then guard.entry('actors.killRecorded', killRecorded, cell, now) end
         guard.entry('actors.broadcastCell', broadcastCell, cellKey, cell.epoch, cell, now, byCell[cellKey] or {})

@@ -19145,7 +19145,7 @@ end
 -- Finding 20: the holder tick had no per-cell isolation.
 do
   local cells, done = { a = { epoch = 1 }, b = { epoch = 1 }, c = { epoch = 1 } }, {}
-  local names = { guard = freshGuard(), held = cells, frameNo = 0, actors = { flushSettlingMoves = function() end },
+  local names = { guard = freshGuard(), held = cells, frameNo = 0, actors = { flushSettlingMoves = function() end, departing = {} },
     onDeathWatch = {}, variants = { tick = function() error('variants boom') end }, ghosts = { tick = function() end },
     lastAttachSweep = 1e9, ATTACH_SWEEP_SECONDS = 1, actorsByCell = function() return {} end,
     broadcastCell = function(k) if k == 'b' then error('Object is not available') end; done[#done + 1] = k end,
@@ -24760,6 +24760,84 @@ do
   check('a level-up after the hold is declared', #s == before + 1 and s[#s] == 66, table.concat(s, ','))
   ty.Actor.isDead = prevDead
 end
+
+-- OT3-1063 (finding 068): A COMPANION CARRIED OUT OF A CELL ITS HOLDER JUST LEFT. The server revokes
+-- the house the moment the peer's avatar walks out; the follower crosses on the avatar's landing, a
+-- frame later. Its ActorCellChange is still said, for the house, under the house's last epoch, while
+-- the grace lasts; a re-grant or the grace's end drops the left rows (s1337, s1338).
+print('OT3-1063 finding 068 -- a follower carried out of a just-revoked cell is still reported')
+do
+  fresh()
+  for _, m in ipairs({ 'scripts.mp.actors', 'scripts.mp.retry' }) do package.loaded[m] = nil end
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC = env.types.NPC or {}
+  env.types.NPC.objectIsInstance = function() return true end
+  local hadUnpack = table.unpack
+  table.unpack = table.unpack or unpack
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  env.mp.sendActorMoveBatch = function() end
+  env.mp.refPhases = function() return {} end
+  local HOUSE = 'seyda neen, census and excise warehouse'
+  local house = { isExterior = false, name = 'Seyda Neen, Census and Excise Warehouse' }
+  local street = { isExterior = true, gridX = -2, gridY = -9 }
+  local comp = { id = 'comp', recordId = 'darvame hleran', contentFile = 'morrowind.esm', count = 1, index = 77,
+    cell = house, position = { x = 1, y = 2, z = 3 },
+    rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+  function comp:isValid() return true end
+  function comp:addScript() end
+  function comp:sendEvent() end
+  local W = package.loaded['openmw.world']
+  W.activeActors = { comp }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end, netIdOf = function() return nil end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    ownCellKeyFn = function() return HOUSE end })
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = HOUSE, epoch = 11 })
+  pcall(actors.tick, 10)
+  pcall(actors.tick, 10.05)
+  local function changes()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ActorCellChange' then out[#out + 1] = e.body end end
+    return out
+  end
+  check('held, standing in the house: no crossing said', #changes() == 0)
+  env.core.getRealTime = function() return 10.1 end
+  actors.handlers.MP_ActorAuthorityRevoke({ cellKey = HOUSE }) -- the avatar walked out first
+  W.activeActors = {}
+  pcall(actors.tick, 10.1) -- the follower is mid-teleport (count 0)
+  comp.count = 0
+  pcall(actors.tick, 10.15)
+  comp.count, comp.cell, comp.position = 1, street, { x = -9892, y = -71565, z = 153 }
+  local ok, err = pcall(actors.tick, 10.2) -- it lands on the street with the avatar
+  local cc = changes()[1]
+  check('the house\'s crossing is said after the revoke, under the epoch it was held with',
+    ok and cc ~= nil and cc.cellKey == HOUSE and cc.epoch == 11 and cc.toCellKey == '-2,-9' and cc.x == -9892,
+    tostring(err) .. ' ' .. tostring(cc and cc.cellKey) .. ' ' .. tostring(cc and cc.epoch) .. ' ' .. tostring(cc and cc.toCellKey))
+  pcall(actors.tick, 10.25)
+  check('...once', #changes() == 1, tostring(#changes()))
+  check('the actor is this engine\'s away from home now (finding 048)', actors._leftHome('o:comp') == true)
+  -- Past the grace, nothing more is said of the left cell's rows.
+  local other = { id = 'other', recordId = 'guard', contentFile = 'morrowind.esm', count = 1, index = 78,
+    cell = house, position = { x = 0, y = 0, z = 0 },
+    rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+  function other:isValid() return true end
+  function other:addScript() end
+  function other:sendEvent() end
+  env.core.getRealTime = function() return 20 end
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = HOUSE, epoch = 21 })
+  W.activeActors = { other }
+  pcall(actors.tick, 20)
+  actors.handlers.MP_ActorAuthorityRevoke({ cellKey = HOUSE })
+  W.activeActors = {}
+  pcall(actors.tick, 20 + actors.DEPART_GRACE_S + 0.5)
+  other.cell = street
+  pcall(actors.tick, 20 + actors.DEPART_GRACE_S + 0.6)
+  check('past the grace the left rows are dropped: a later move is not said for the old cell', #changes() == 1, tostring(#changes()))
+  check('...and the left cell is forgotten', actors.departing[HOUSE] == nil)
+  table.unpack = hadUnpack
+end
+
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))

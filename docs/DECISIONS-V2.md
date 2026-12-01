@@ -1380,3 +1380,13 @@ enabled it, or took it away) is refused and their engine put back to their chara
 conversation is never refused this way. **Why.** The Note to Amaya exists only after the anchor's Caius dialogue;
 a friend reading it beside them ran AmayaJournal and got A2_4_MiloGone 10 in their own journal
 (docs/sp-with-friends/067-friend-reads-anchors-note-gets-the-stage.md). Same rule as finding 066's OnDeath, for a use.
+
+## Finding 068 A cell's last holder may report an actor leaving it for 5 s after the revoke (2026-12-01, delegated)
+
+**Decision.** For 5 s after the sim peer is revoked from a cell, and only while nobody holds that cell, the server accepts
+the peer's ActorCellChange for it under the epoch it last held. It accepts no other actor event that way. **Why.** The
+server revokes an interior as soon as the peer's avatar walks out, and the companion crosses on the avatar's landing a
+frame later. Its crossing was never reported, so the world kept the companion filed in the house: it did not follow its
+player back out (s1337), and a friend's copy stayed frozen indoors (s1338)
+(docs/sp-with-friends/068-companion-left-behind-by-revoked-house.md). Keeping the interior held for a grace would also
+have worked, but that changes authority for every cell, and this fix touches only the one event.

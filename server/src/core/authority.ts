@@ -167,6 +167,8 @@ interface Cell {
   lastActorFrame: number;
   grantedAt: number; // when the current holder took the cell (liveness grace starts here)
   silentReported: boolean; // reported once per silence, not once per sweep
+  // OT3-1063 (finding 068): the holder that last walked out of the cell and the epoch it held.
+  revoked?: { id: number; epoch: number; at: number };
 }
 
 interface AuthorityOptions {
@@ -258,6 +260,17 @@ export class Authority {
     if (key === undefined) return undefined;
     const c = this.cells.get(key);
     return c && c.holderId !== null && c.epoch === epoch ? key : undefined;
+  }
+
+  /** OT3-1063 (finding 068): `playerId` held `cellKey` under `epoch` until at most `withinMs` ago
+   *  and nobody holds it since (dormant, epoch retained). The sim peer walks its avatar out of an
+   *  interior and is revoked at once, but the companion it carries through the door lands a frame
+   *  later: its ActorCellChange for the cell it left is said under that last epoch. */
+  recentlyHeld(cellKey: string, playerId: number, epoch: number, withinMs: number): boolean {
+    const c = this.cells.get(cellKey);
+    const r = c?.revoked;
+    return c !== undefined && c.holderId === null && r !== undefined && r.id === playerId && r.epoch === epoch
+      && c.epoch === epoch && this.now() - r.at <= withinMs;
   }
 
   occupants(cellKey: string): number[] {
@@ -396,6 +409,7 @@ export class Authority {
     c.enteredAt.delete(playerId);
     if (c.holderId !== playerId) return; // a non-holder left; occupancy shrank, holder stands
     if (connected) this.send.revoke(playerId, cellKey, c.epoch);
+    c.revoked = connected ? { id: playerId, epoch: c.epoch, at: this.now() } : undefined; // finding 068
     const next = this.bestCandidate(c, playerId);
     if (next !== null) {
       // Forced handoff: the seat is empty, so no margin test — take the fittest candidate.
