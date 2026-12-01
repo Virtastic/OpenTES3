@@ -314,5 +314,10 @@ export function wgpuPerfLine(p) {
       + `, gather ${r(p.gatherMs, 2)} ms, bind ${r(p.bindMs, 2)} ms, replay ${r(p.replayMs, 2)} ms`)
     // OT3-1025: uniform block members whose answer carried their last write's value token (not
     // compared), and of those the answers the bridge kept without asking.
-    + (p.same === undefined ? '' : `, uniforms unchanged ${r(p.same)} (${r(p.kept)} not asked)`);
+    + (p.same === undefined ? '' : `, uniforms unchanged ${r(p.same)} (${r(p.kept)} not asked)`)
+    // OT3-1029: leaves the WebGPU leaf drew; round 7: texture groups bound from TextureBindMemo, uniform
+    // blocks gone through at their kept batch's answered asks only.
+    + (p.leaves === undefined ? '' : `, WebGPU leaves ${r(p.leaves)}`)
+    + (p.texMemo === undefined ? '' : `, texture groups kept ${r(p.texMemo)}`)
+    + (p.sparse === undefined ? '' : `, sparse blocks ${r(p.sparse)}`);
 }

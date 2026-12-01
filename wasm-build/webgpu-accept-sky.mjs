@@ -78,6 +78,29 @@ export function acceptPairVerdict(a, b) {
   return { comparable: reasons.length === 0, ok: reasons.length === 0, reasons };
 }
 
+// OT3-1029 (round 7): the maintainer's bar (2026-11-30) is WebGPU at most WebGL2's frame time, and
+// round 7's target 0.9x of it on the same views. Every comparable pair of a pass (same engine, same
+// pinned view distance, same sky: acceptPairVerdict) has a frame p50 on each renderer: the ratio
+// webgpu / webgl2 per pair, their median and the worst, and whether every pair is at or under the
+// target. A measurement, logged for the ticket: it does not fail a pass (s992 and s989 are the gate).
+export const SPEED_TARGET = 0.9;
+export function speedSummary(rows, target = SPEED_TARGET) {
+  const ratios = [];
+  for (const r of rows ?? []) {
+    const gl = Number(r?.gl?.p50), gpu = Number(r?.gpu?.p50);
+    if (!(gl > 0) || !(gpu > 0) || (r.reasons && r.reasons.length)) continue; // not comparable
+    ratios.push({ view: r.view, ratio: Math.round((gpu / gl) * 1000) / 1000, gl, gpu });
+  }
+  if (!ratios.length) return { pairs: 0, ratios, median: null, worst: null, met: false, line: 'speed: no comparable pair with a frame p50 on both renderers' };
+  const sorted = ratios.map((x) => x.ratio).sort((a, b) => a - b);
+  const median = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : Math.round(((sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) * 1000) / 1000;
+  const worst = ratios.reduce((w, x) => (x.ratio > w.ratio ? x : w));
+  const met = ratios.every((x) => x.ratio <= target);
+  const line = `speed (OT3-1029): frame p50 webgpu/webgl2 over ${ratios.length} pair(s): median ${median}, worst ${worst.ratio} (${worst.view}); `
+    + `target <= ${target}: ${met ? 'met on every pair' : `missed on ${ratios.filter((x) => x.ratio > target).map((x) => `${x.view} ${x.ratio}`).join(', ')}`}`;
+  return { pairs: ratios.length, ratios, median, worst: worst.ratio, met, line };
+}
+
 /** The sky the engine draws, from the skyWeather mirror's text ({ current, next, transition }), or
  *  null (indoors, no mirror, unreadable). */
 export function skyOf(raw) {

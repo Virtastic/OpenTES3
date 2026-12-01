@@ -716,3 +716,35 @@ test('OT3-1021: awaitSky forces the weather again while the engine heads for ano
     Date.now = realNow;
   }
 });
+
+test('OT3-1029 (round 7): every comparable pair gets its frame p50 ratio, webgpu / webgl2, against the 0.9 target; the A/B passes log it', opts, async () => {
+  const L = await lib();
+  assert.equal(L.SPEED_TARGET, 0.9);
+  const rows = [
+    { view: 'noon', gl: { p50: 30 }, gpu: { p50: 26.4 }, reasons: [] },
+    { view: 'dawn', gl: { p50: 20 }, gpu: { p50: 19 }, reasons: [] },
+    { view: 'rain', gl: { p50: 25 }, gpu: { p50: 20 }, reasons: [] },
+    { view: 'far', gl: { p50: 25 }, gpu: { p50: 10 }, reasons: ['two view distances'] }, // not the same picture: left out
+    { view: 'dead', gl: { p50: null }, gpu: { p50: 12 }, reasons: [] }, // no frames on one side: left out
+  ];
+  const s = L.speedSummary(rows);
+  assert.equal(s.pairs, 3);
+  assert.deepEqual(s.ratios.map((x: Any) => `${x.view} ${x.ratio}`), ['noon 0.88', 'dawn 0.95', 'rain 0.8']);
+  assert.equal(s.median, 0.88);
+  assert.equal(s.worst, 0.95);
+  assert.equal(s.met, false);
+  assert.match(s.line, /median 0\.88, worst 0\.95 \(dawn\); target <= 0\.9: missed on dawn 0\.95/);
+  const ok = L.speedSummary(rows.filter((r) => r.view !== 'dawn'));
+  assert.equal(ok.met, true);
+  assert.equal(ok.median, 0.84);
+  assert.match(ok.line, /met on every pair/);
+  assert.equal(L.speedSummary([]).pairs, 0);
+  assert.equal(L.speedSummary([]).met, false);
+  // the shared A/B half logs it with the sheet, and each WebGPU shot carries the recording's split
+  const ab = read(join(SC, '_webgpuab.mjs'));
+  assert.match(ab, /const speed = speedSummary\(rows\);\s*ctx\.log\(speed\.line\);/);
+  assert.match(ab, /globalThis\.__omwWgpuPerf/);
+  assert.match(ab, /perf: \$\{wgpuPerfLine\(perf\)\}/);
+  // s1000 and s1001 shoot through it, pinned (OT3-1013)
+  for (const id of ['s1000', 's1001']) assert.match(scenario(id).text, /_webgpuab\.mjs/);
+});

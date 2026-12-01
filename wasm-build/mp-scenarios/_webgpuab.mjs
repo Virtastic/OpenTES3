@@ -20,10 +20,10 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
-import { frameSummary } from '../renderer-ab.mjs';
+import { frameSummary, wgpuPerfLine } from '../renderer-ab.mjs';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
 import { GPU_COUNTERS_RE, dropVerdict, gpuFaults, isScene } from '../webgpu-walk.mjs';
-import { SKY_ARRIVE_S, acceptPairVerdict, acceptSheet, isWebgpuBake, pairPasses, sampleExpr, skyArrived, skyOf } from '../webgpu-accept-sky.mjs';
+import { SKY_ARRIVE_S, acceptPairVerdict, acceptSheet, isWebgpuBake, pairPasses, sampleExpr, skyArrived, skyOf, speedSummary } from '../webgpu-accept-sky.mjs';
 import { pinViewDistance, poseNow, settleScene, viewDistNow } from './_fixedpose.mjs';
 
 export const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -185,7 +185,11 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
         faultMarks.set(c.name, lines.length);
         shot.webgpu.counters = (c.logMatches(GPU_COUNTERS_RE).slice(-1)[0] ?? '').trim().slice(0, 240);
         shot.webgpu.newFaults = fresh;
-        extra = `; presented ${s.presented}/${ticks} (${shot.webgpu.drop.ok ? 'ok' : shot.webgpu.drop.reason}), new faults ${fresh.errors.length + fresh.notRecorded.length + fresh.lost.length}; ${shot.webgpu.counters || 'no counters line yet'}`;
+        // OT3-1029: the recording's split at this shot (__omwWgpuPerf, the engine's last 5 s window).
+        const perf = await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)').then((t) => JSON.parse(t || 'null')).catch(() => null);
+        shot.webgpu.perf = perf;
+        extra = `; presented ${s.presented}/${ticks} (${shot.webgpu.drop.ok ? 'ok' : shot.webgpu.drop.reason}), new faults ${fresh.errors.length + fresh.notRecorded.length + fresh.lost.length}; ${shot.webgpu.counters || 'no counters line yet'}`
+          + (perf ? `; perf: ${wgpuPerfLine(perf)}` : '');
       }
       shots.push(shot);
       ctx.log(`VIEW ${name} [${renderer}] by ${c.name} in ${shot.cell}: frame p50 ${frame.p50} p95 ${frame.p95} ms (${frame.frames} frames), `
@@ -252,8 +256,11 @@ function writeSheet(ctx, out, { title, intro, names, whatOf }) {
       + `view distance ${row.viewDist.webgl2 ?? '?'}/${row.viewDist.webgpu ?? '?'}${pv.reasons.length ? `; ${pv.reasons.join('; ')}` : ''}`);
     return row;
   });
+  // OT3-1029 (round 7): WebGPU's frame p50 against WebGL2's on every comparable pair (target 0.9x).
+  const speed = speedSummary(rows);
+  ctx.log(speed.line);
   writeFileSync(join(out, 'index.json'), JSON.stringify({ engine: gl.engine, webgl2: gl.at, webgpu: gpu.at, checks: { webgl2: gl.checks, webgpu: gpu.checks },
-    clients: { webgl2: gl.clients, webgpu: gpu.clients }, rows }, null, 2) + '\n');
+    clients: { webgl2: gl.clients, webgpu: gpu.clients }, rows, speed }, null, 2) + '\n');
   writeFileSync(join(out, 'index.html'), acceptSheet(rows, { title, intro, engine: gl.engine, when: `webgl2 ${gl.at}, webgpu ${gpu.at}` }));
   ctx.log(`contact sheet: ${join(out, 'index.html')} (${rows.length} shots; judge by eye)${problems.length ? `; ${problems.length} pair(s) not the same picture` : ''}`);
   return problems;
