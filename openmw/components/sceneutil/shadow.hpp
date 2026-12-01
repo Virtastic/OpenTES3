@@ -1,6 +1,7 @@
 #ifndef COMPONENTS_SCENEUTIL_SHADOW_H
 #define COMPONENTS_SCENEUTIL_SHADOW_H
 
+#include <components/sceneutil/sungate.hpp>
 #include <components/shader/shadermanager.hpp>
 
 namespace osg
@@ -45,10 +46,17 @@ namespace SceneUtil
 
         void enableOutdoorMode();
 
+        // OT3-1187: the weather's sun directness (Glare_View, interpolated). Outdoors, no direct sun
+        // skips the shadow pass (the dummy state interiors use); see sungate.hpp.
+        void setSunDirectness(float directness);
+
     protected:
         static ShadowManager* sInstance;
 
         bool mEnableShadows;
+        bool mOutdoors = true;
+        bool mWeatherSuppress = true; // ?wxlight=0 turns it off
+        SunShadowGate mSunGate;
 
         osg::ref_ptr<osgShadow::ShadowedScene> mShadowedScene;
         osg::ref_ptr<osgShadow::ShadowSettings> mShadowSettings;

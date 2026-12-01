@@ -144,6 +144,8 @@ namespace MWRender
         const osg::Vec4f& getSunLightPosition() const { return mSunLight->getPosition(); }
         void setSunDirection(const osg::Vec3f& direction);
         void setSunColour(const osg::Vec4f& diffuse, const osg::Vec4f& specular, float sunVis);
+        // OT3-1187: the weather's interpolated Glare_View, for the sunless-weather shadow skip
+        void setSunDirectness(float directness);
         void setNight(bool isNight);
 
         void configureAmbient(const MWWorld::Cell& cell);

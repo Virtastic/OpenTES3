@@ -2,6 +2,10 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "shadow.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <osgShadow/ShadowSettings>
 #include <osgShadow/ShadowedScene>
 
@@ -37,6 +41,13 @@ namespace SceneUtil
         }
 
         mShadowTechnique->enableShadows();
+#ifdef __EMSCRIPTEN__
+        // OT3-1187: ?wxlight=0 on the page keeps the shadow pass in sunless weather (A/B).
+        mWeatherSuppress
+            = emscripten_run_script_int("/[?&]wxlight=0\\b/.test(location.search)?0:1") != 0;
+#endif
+        if (mOutdoors && mSunGate.mSuppressed && mWeatherSuppress)
+            mShadowTechnique->disableShadows(true);
 
         mShadowSettings->setLightNum(0);
         mShadowSettings->setReceivesShadowTraversalMask(~0u);
@@ -219,6 +230,7 @@ namespace SceneUtil
 
     void ShadowManager::enableIndoorMode(const Settings::ShadowsCategory& settings)
     {
+        mOutdoors = false;
         if (settings.mEnableIndoorShadows)
             mShadowSettings->setCastsShadowTraversalMask(mIndoorShadowCastingMask);
         else
@@ -227,8 +239,29 @@ namespace SceneUtil
 
     void ShadowManager::enableOutdoorMode()
     {
+        mOutdoors = true;
         if (mEnableShadows)
-            mShadowTechnique->enableShadows();
+        {
+            if (mSunGate.mSuppressed)
+                mShadowTechnique->disableShadows(true);
+            else
+                mShadowTechnique->enableShadows();
+        }
         mShadowSettings->setCastsShadowTraversalMask(mOutdoorShadowCastingMask);
+    }
+
+    void ShadowManager::setSunDirectness(float directness)
+    {
+        if (!mWeatherSuppress || !mEnableShadows)
+            return;
+        const bool was = mSunGate.mSuppressed;
+        const bool now = mSunGate.update(directness);
+        // Indoors the interior mode owns the state; the gate keeps tracking and enableOutdoorMode applies it.
+        if (!mOutdoors || now == was)
+            return;
+        if (now)
+            mShadowTechnique->disableShadows(true);
+        else
+            mShadowTechnique->enableShadows();
     }
 }

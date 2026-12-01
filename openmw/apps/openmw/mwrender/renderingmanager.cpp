@@ -613,6 +613,11 @@ namespace MWRender
         mPostProcessor->getStateUpdater()->setSunVis(sunVis);
     }
 
+    void RenderingManager::setSunDirectness(float directness)
+    {
+        mShadowManager->setSunDirectness(directness);
+    }
+
     void RenderingManager::setSunDirection(const osg::Vec3f& direction)
     {
         osg::Vec3f position = -direction;

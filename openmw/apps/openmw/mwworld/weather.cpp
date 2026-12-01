@@ -913,6 +913,7 @@ namespace MWWorld
             mResult.mFogDepth, underwaterFog, mResult.mDLFogFactor, mResult.mDLFogOffset / 100.0f, mResult.mFogColor);
         mRendering.setAmbientColour(mResult.mAmbientColor);
         mRendering.setSunColour(mResult.mSunColor, mResult.mSunColor, mResult.mGlareView * glareFade);
+        mRendering.setSunDirectness(mResult.mGlareView); // OT3-1187
 
         mRendering.getSkyManager()->setWeather(mResult);
 
