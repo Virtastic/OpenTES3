@@ -280,7 +280,8 @@
   <p class="note muted" id="ch-separate">Characters are separate: a Morrowind character never appears online, and an online one never appears here.</p>
 </main>
 
-<!-- Morrowind: where the game files come from. Only the hosted copy needs an account. -->
+<!-- Morrowind: where the game files come from. Only the hosted copy needs an account: the server
+     hands its copy only to a signed-in player with an invite or proven ownership (OT3-1413). -->
 <section class="ch-step" id="sp-source" hidden aria-labelledby="sp-title">
   <header class="mw-masthead" aria-hidden="true">
     <div class="mw-masthead-glyph">opentes</div>
@@ -291,12 +292,12 @@
     <div class="m-kicker mw-window-title">Single player</div>
     <h2 id="sp-title" tabindex="-1">Where are your game files?</h2>
     <div class="ch-opts">
-      <button class="ch-opt" id="src-hosted" type="button" hidden><b>Continue with my game</b><span>Your copy of Morrowind on this server, from any device.</span></button>
-      <button class="ch-opt" id="src-verify" type="button" hidden><b>Use my game on this server</b><span>Confirm once that you own Morrowind (your three .esm files are checked, nothing is kept). The complete game, with its music, voices and video, then streams to you on any device.</span></button>
+      <button class="ch-opt" id="src-hosted" type="button" hidden><b>Continue with my game</b><span>You are signed in: play the server’s copy of Morrowind, from any device.</span></button>
+      <button class="ch-opt" id="src-verify" type="button" hidden><b>Use my game on this server</b><span>You are signed in, but this account has no invite. Confirm once that you own Morrowind (your three .esm files are checked, nothing is kept). The complete game, with its music, voices and video, then streams to you on any device.</span></button>
       <button class="ch-opt" id="src-local" type="button"><b>Use my Morrowind files</b><span>Pick your whole Data Files folder: the .esm and .bsa files with Music, Sound and Video. It is read on this computer and never uploaded.</span></button>
       <button class="ch-opt" id="src-demo" type="button"><b>Try the free demo</b><span>A small example world. No account and no game files needed.</span></button>
     </div>
-    <div class="sp-signin-row"><a class="ch-link" id="src-signin" href="/play" hidden>Sign in to play on any device</a></div>
+    <div class="sp-signin-row"><a class="ch-link" id="src-signin" href="/play" hidden>Have an invite? Sign in to play the server’s copy on any device</a></div>
     <label class="mw-check sp-safe-row">
       <input type="checkbox" id="sp-safe"> Play without my mods (safe mode)
     </label>

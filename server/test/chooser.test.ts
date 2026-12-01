@@ -84,7 +84,10 @@ test('the hosted copy is offered only to a verified owner; others get the check 
   // And the page wires exactly those three: hidden by default, never a wall.
   assert.match(html, /<button class="ch-opt" id="src-hosted" type="button" hidden>/);
   assert.match(html, /<button class="ch-opt" id="src-verify" type="button" hidden>/);
-  assert.match(html, /<a class="ch-link" id="src-signin" href="\/play" hidden>Sign in to play on any device<\/a>/);
+  // OT3-1413: the wording says the server's copy needs a sign-in (with an invite).
+  assert.match(html, /<a class="ch-link" id="src-signin" href="\/play" hidden>Have an invite\? Sign in to play the server’s copy on any device<\/a>/);
+  assert.match(/id="src-hosted"[^]*?<\/button>/.exec(html)![0], /signed in/);
+  assert.match(/id="src-verify"[^]*?<\/button>/.exec(html)![0], /signed in/);
   // The demo and the player's own files never wait on an account.
   assert.doesNotMatch(/<button class="ch-opt" id="src-local"[^>]*>/.exec(html)![0], /hidden|disabled/);
   assert.doesNotMatch(/<button class="ch-opt" id="src-demo"[^>]*>/.exec(html)![0], /hidden|disabled/);
@@ -236,4 +239,14 @@ test('OT3-1011: the arrivals notice says no invite on an open server, bring your
   assert.doesNotMatch(html, /For the shared world, bring your invite\. The whole game/, 'no hard-coded invite in the page');
   assert.match(html, /<p id="nt-papers">/);
   assert.match(html, /fetch\('\/auth\/providers'[\s\S]{0,200}C\.papers\(auth\)[\s\S]{0,80}\$\('nt-papers'\)\.innerHTML = t/);
+});
+
+test('OT3-1413: the game page tells a single player refused the server\'s copy to sign in, not "no data"', opts, () => {
+  const page = readFileSync(join(PLAY, 'index.html'), 'utf8');
+  const fn = /function noGameData\(why, status\)\{[^]*?\n         \}/.exec(page);
+  assert.ok(fn, 'noGameData takes the manifest status');
+  assert.match(fn![0], /status === 404 && !window\.__omwMPEnabled/);
+  assert.match(fn![0], /only for signed-in players with an invite/);
+  assert.match(fn![0], /your own Morrowind files or the free demo/);
+  assert.match(page, /noGameData\('no manifest \(HTTP '\+r\.status\+'\)', r\.status\)/);
 });

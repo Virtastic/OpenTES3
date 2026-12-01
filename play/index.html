@@ -4945,7 +4945,18 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // Whether a host stages game data is the OPERATOR'S choice, so its absence is an
          // ordinary configuration and not a crash. Without this it surfaced as a 404 mid-chain
          // and a loading bar that simply stopped moving, explaining nothing.
-         function noGameData(why){
+         function noGameData(why, status){
+           // OT3-1413: the server hands its copy only to a signed-in player with an invite (or
+           // proven ownership), and answers 404 to anyone else. In single player that 404 means
+           // "sign in", not "no data here": say so, and name the two choices that need no account.
+           if (status === 404 && !window.__omwMPEnabled) {
+             fatalOverlay('Sign in to play the server\u2019s copy',
+               'The server\u2019s copy of Morrowind is only for signed-in players with an invite. '
+               + 'Sign in first, or play with your own Morrowind files or the free demo.',
+               false,
+               { kicker: 'Game data', actionLabel: 'Back', actionHref: '/?play=sp' });
+             throw new Error(why);
+           }
            fatalOverlay('No game data on this server',
              'This server does not host a copy of Morrowind, so there is nothing here to play. '
              + 'Ask the operator to install the game data.',
@@ -4961,7 +4972,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // front.
          window.__mwRootFiles = new Map(); window.__mwHasVideoBik = false;
          fetch('mwdata-manifest.json')
-         .then(function(r){ if (!r.ok) return noGameData('no manifest (HTTP '+r.status+')'); window.__mwDataOrigin = r.headers.get('x-mwdata-origin') || ''; return r.json(); },
+         .then(function(r){ if (!r.ok) return noGameData('no manifest (HTTP '+r.status+')', r.status); window.__mwDataOrigin = r.headers.get('x-mwdata-origin') || ''; return r.json(); },
                function(){ return noGameData('no manifest'); })
          .then(function(list){
            // OT3-44: the operator may host the BULK bytes on a data origin (an S3-compatible bucket or a CDN

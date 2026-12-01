@@ -1402,3 +1402,20 @@ OT3-758 already did. The row lasts 6 h, at most 32 per cell (the body goes at th
 takes of her body were refused "not here in the story you are in"
 (docs/sp-with-friends/069-forked-kill-corpse-unlootable.md). DECISIONS OT3-644 says the corpse of a private fight belongs
 to its killers, and in vanilla you loot whoever you kill. The coordinator chose this option over just hiding the body.
+
+## OT3-1413 The server's copy of the game goes only to signed-in players (2026-12-01, maintainer)
+
+**Decision.** "Do not serve single player WHO do not sign in the files; if you do sign in with invite code its fine."
+The retail game data (`/mwdata/*`, `/mwdata-manifest.json`, `/mwdata-mods.json`) is served only to a request carrying
+a live sign-in session (the locker token, as a Bearer header or the `omw_mw` cookie) whose account has proven it owns
+the game or holds the hosted-files grant (an invited account under `[content] serveToInvited`, every account under
+`[content] serveToAll`). Anyone else gets a `404` with `no-store`. A signed-in invited player may still play the
+server's copy in single player; a player who is not signed in plays the free demo or their own Data Files.
+**Proof.** `server/test/mwdata-signin.test.ts` drives every route (GET, HEAD, Range) through the real gate with no
+credential, unknown or empty tokens, a Basic header and stray cookies (all `404 no-store`, even with both switches on),
+and shows an invited session gets the data. The audit found no other route that streams retail data: the static site
+(`client-routes.ts`) refuses `mwdata/`, the engine image carries only the free demo, locker blobs need a signed
+capability, and the dashboard is owner-only. Two things stay outside the gate and are the operator's to keep closed:
+`[content] dataOrigin` (a bucket or CDN serving the bulk bytes must not be public), and `serveToAll` (it makes any
+signed-in account, invited or not, a reader).
+**Wording.** The chooser and the game page say the server's copy needs a sign-in with an invite.
