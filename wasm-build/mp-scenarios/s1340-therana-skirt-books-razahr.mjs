@@ -22,8 +22,8 @@
 //      B's record has none of the topics. Then B clicks the same book: B's Book window opens and
 //      B's record gains them too (the old peer swallowed this click).
 //   2. A BOOK READ FROM THE PACK: A is given a Yellow Book of 3E 426 (give:, seam) and reads it
-//      from the inventory (use:, OnPCEquip): A's record gains the five Hlaalu councillor topics
-//      (CouncilorTopicsHlaalu). The old peer never ran this at all.
+//      from the inventory (use:): the Book window opens. The topics are only logged: OpenMW sets no
+//      OnPCEquip for a book (InventoryWindow::useItem), in single player too (see step 2 below).
 //   3. BOTH ON THE ERRAND: quest: HT_TheranaClothes 10 and one Therana's Skirt each (seams: Felisa
 //      Ulessen's handover in Sadrith Mora is not played). A asks Therana about "new clothes":
 //      INFO 20576138042911313219 ("Why don't you put it on.").
@@ -149,9 +149,15 @@ export default async function run(ctx) {
   await a.cmd(`use:${YELLOW}`);
   await a.waitFor(bookOpenExpr, STEP, `A: reading the Yellow Book from the pack opened no Book window`);
   await closeWindows(ctx, a);
-  const dA2 = await recordUntil(ctx, MA, (d) => topicsHeld(d, HLAALU).length === HLAALU.length);
-  assert.deepEqual(topicsHeld(dA2, HLAALU), HLAALU, `A read the Yellow Book from the pack and its record holds ${JSON.stringify(topicsHeld(dA2, HLAALU))} of the Hlaalu councillors (OnPCEquip ran nowhere)`);
-  ctx.log('ok: 2. the Yellow Book read from the pack taught A the five Hlaalu councillors');
+  // NOT ASSERTED (release 8 proof, 63759b64): this engine never sets OnPCEquip for a book read from
+  // the pack. InventoryWindow::useItem (upstream OpenMW): "Ingredients, books and repair hammers must
+  // not have OnPCEquip set to 1 here"; a book gets PCSkipEquip instead, which yellowBookScript does
+  // not declare. So the Yellow Book's OnPCEquip branch runs in no single-player OpenMW game either:
+  // reading it from the pack teaches nothing there, and the same here is no multiplayer defect.
+  // Finding 053's class fix is proven by step 1 (OnActivate, both readers) and step 5 (the skirt,
+  // OnPCEquip on clothing). Logged, so a future engine that does set it shows up here.
+  const dA2 = await recordUntil(ctx, MA, (d) => topicsHeld(d, HLAALU).length === HLAALU.length, 10_000).catch(() => null);
+  ctx.log(`ok: 2. the Yellow Book opened from the pack; A's record holds ${JSON.stringify(topicsHeld(dA2, HLAALU))} of the Hlaalu councillors (single-player OpenMW: none, no OnPCEquip for books)`);
 
   // --- 3. both on the errand; A hears "put it on".
   for (const c of [a, b]) {

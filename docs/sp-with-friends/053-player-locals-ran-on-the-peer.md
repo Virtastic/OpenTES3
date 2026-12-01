@@ -80,3 +80,14 @@ public playtest"). The live peer logs `script classes: 0 world ... 1172 both`, a
 engine runs every script: the reader's client runs the book's script and the wearer's client runs the skirt's, so
 neither defect shows live. The fix matters the day the class table is switched on. s1340 (138a88de0, 8163f0cc2)
 plays both with the table on, not run.
+
+## Release 8 proof (s1340 failed at step 2): reading a councillor book from the pack teaches nothing in OpenMW itself
+
+On 63759b64 s1340 step 1 passed (the Brown Book clicked by A, then by B, each learned the Telvanni councillors: the
+class fix holds) and step 2 failed: A read the Yellow Book from the pack (the Book window opened) and learned none of
+the Hlaalu councillors. Not a multiplayer defect: this engine never sets `OnPCEquip` for a book.
+`InventoryWindow::useItem` (upstream OpenMW): "Ingredients, books and repair hammers must not have OnPCEquip set to 1
+here"; a book gets `PCSkipEquip` instead, which yellowBookScript does not declare. So the books' `OnPCEquip` branch runs
+in no single-player OpenMW game either. The "reading it from the inventory" path above is therefore not reachable on
+this engine; the class change still matters for the click (both readers) and for the skirt (clothing does set
+`OnPCEquip`). s1340 step 2 now only logs the topics (a scenario fix); the scenario's other steps are unchanged.
