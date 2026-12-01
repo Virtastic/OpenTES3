@@ -52,3 +52,20 @@ Nothing new. The closes of finding 028/032 will carry `conn.close` lines once b3
 |---|---|---|
 | `script enable note: misc_soulgem_petty id=@0x9a ... cell=0,0 -> ObjectEnabled`, then `OUTBOUND DROPPED: ObjectEnabled why=unaddressable misc_soulgem_petty` | 1 per peer boot (also in the release 3c and older logs) | The peer's boot disables two of its own runtime-made objects (an `@` id has no network address). `objects.lua` drops the outbound echo, as designed |
 | `script enable note: (not loaded) ... script=BMStartUpScript` / `chargencollision - extra ... CharGenDisable` | about 40 per peer boot | The start scripts' Enable/Disable on cells the peer has not loaded, relayed as `ObjectEnabled` facts: the normal boot path |
+
+## Pass 15 re-read (2026-12-01 14:02 UTC)
+
+- The container is the same: release 4, engine c856c5954f86, up since 12:48:53. The log now has 1,470 lines (copy in
+  ~/opentes3-work/sp1063o/live-mp.log).
+- No `conn.cell_load_flood`, `far_travel_flood` or `cell_change_refused` lines, on this release or on release 3c.
+  Finding 042 is fixed from a reading of the code, not from a live trip.
+- Nothing needs a fix. The new lines are classified below.
+
+| Line | Count | Why |
+|---|---|---|
+| `engine.hash_mismatch got 7b1f2acfa470` | 7 in all | The tab loaded before the deploy, in a hidden tab in chargen, redialled at 13:25 and 13:26. At 13:35, after 9 minutes away, `resume token expired`, then `login ticket expired`. Then `auth dead-end ... asking the page for a fresh ticket`, and the page booted the new engine (session tn9feqxv, no mismatch after). A second old tab (77.69.184.118, 13:54) followed the same path. The reload path works |
+| `ws.pong_timeout_drop` | 2 | The same player's socket went silent for 50 s, 50 to 55 s after a rejoin. The IPv6 privacy address and the IPv4 address changed between sessions (a network change or sleep). The browser answers protocol pings even in a hidden tab, so this is the network, not the page. `silentMs` is logged once finding 032's b35ea7186 is live |
+| `player.leave_world` with no `conn.close` (13:25:52, 13:26:03, 13:48:23) | 3 | Closes from the client side. The reason line arrives with finding 032 (unbaked) |
+| `conn.binary_before_in_world` (type 2) | 1 | Finding 028 (83346416c, unbaked) |
+| `[preflight] refused: touch-only` (Android Opera) | 2 | A phone visitor, refused as designed |
+| `auth.invite_redeemed`, `frontdoor.character_provisional` x3 | 1 account | A new invited account (UAT) made three provisional characters in 30 s while the page refused the phone |
