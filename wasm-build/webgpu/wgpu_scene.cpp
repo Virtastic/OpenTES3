@@ -490,6 +490,12 @@ namespace OmwWgpu
             std::uint64_t identHash = 0;
             std::uint32_t layoutId = 0;
             bool sliceable() const { return layoutId != 0 && !matrices && opaqueMembers == 0; }
+            // OT3-1029 (round 9): the names of `unused` the program never set (counted unused for each
+            // draw: OT3-983), as of the program's setGen `unusedGen`, and the draws counted since they
+            // were last added to the frame's miss counts (Impl::flushUnused).
+            std::vector<std::uint32_t> unusedLive;
+            std::uint64_t unusedGen = 0;
+            std::uint64_t unusedDraws = 0;
         };
 
         struct Program
@@ -559,8 +565,11 @@ namespace OmwWgpu
             {
                 if (id >= everSet.size())
                     everSet.resize(static_cast<std::size_t>(id) + 1, 0);
+                if (!everSet[id])
+                    ++setGen; // OT3-1029 (round 9): a block's unused names never set may have changed
                 everSet[id] = 1;
             }
+            mutable std::uint64_t setGen = 1;
         };
 
         struct Tex
@@ -732,6 +741,8 @@ namespace OmwWgpu
         omw::wg::perf::BlockSliceCache blockSlices;
         std::unordered_map<std::string, std::uint32_t> blockLayoutIds;
         std::vector<std::uint32_t> scratchPending;
+        // OT3-1029 (round 9): the block plans with draws whose unused names are not counted yet.
+        std::vector<BlockPlan*> unusedPlans;
         // OT3-983: what the open render pass has bound (set* calls with exactly that are skipped).
         // Reset for every new pass encoder and whenever a bindable object is released (a new one
         // may reuse its address).
@@ -1636,6 +1647,27 @@ namespace OmwWgpu
             ++n;
         }
         void clearMisses() { missCounts.clear(); }
+
+        // OT3-1029 (round 9): the draws `plan` counted since, for each of its unused names never set: as
+        // many noteMiss(false, Unused, id) as there were draws (the per-frame counts and the names'
+        // counts are the same as one call a draw; the order of the calls never showed).
+        void flushUnused(BlockPlan& plan)
+        {
+            const std::uint64_t n = plan.unusedDraws;
+            if (!n)
+                return;
+            plan.unusedDraws = 0;
+            for (const std::uint32_t id : plan.unusedLive)
+                if (id != omw::wg::perf::NameTable::kNone)
+                    missCounts.add(false, MissKind::Unused, id, static_cast<std::uint32_t>(n));
+            stats.unusedUniforms += n * plan.unusedLive.size();
+        }
+        void flushAllUnused()
+        {
+            for (BlockPlan* p : unusedPlans)
+                flushUnused(*p);
+            unusedPlans.clear();
+        }
 
         // OT3-982: a texture replaced or forgotten while a frame is open may already be used by a
         // pass of that frame (a composite map sampled before its first compile rebuilds it with its
@@ -2774,10 +2806,26 @@ namespace OmwWgpu
                     // OT3-1023: the GL verdict is the member's own (asked until the program says).
                     // OT3-1025: the verdicts decide the block's batch once they are all known.
                     if (!plan.listed || plan.unknown)
+                    {
+                        flushUnused(plan); // (counted with the names it had)
+                        plan.unusedGen = 0;
                         listBlock(plan, inputs);
-                    for (const std::uint32_t id : plan.unused)
-                        if (!prog.wasSet(id))
-                            noteMiss(false, MissKind::Unused, id);
+                    }
+                    // OT3-1029 (round 9): each draw counts the block's unused names the program never set
+                    // (one noteMiss each, ~17 an objects draw); they change only when the program sets
+                    // a name the first time (setGen) or the block is listed again, so the draws are
+                    // counted here and added once per name (flushUnused: then, and at the frame's end).
+                    if (plan.unusedGen != prog.setGen)
+                    {
+                        flushUnused(plan);
+                        plan.unusedLive.clear();
+                        for (const std::uint32_t id : plan.unused)
+                            if (!prog.wasSet(id))
+                                plan.unusedLive.push_back(id);
+                        plan.unusedGen = prog.setGen;
+                    }
+                    if (!plan.unusedLive.empty() && plan.unusedDraws++ == 0)
+                        unusedPlans.push_back(&plan);
                     // OT3-983: every uniform by the scene's name id: the bridge resolves a name once,
                     // not per draw. OT3-1025: the block's asks in one call.
                     const std::size_t asked = plan.asked.size();
@@ -3467,6 +3515,9 @@ namespace OmwWgpu
         I.cascades.beginFrame();
         I.postSceneThisFrame = I.postDepthResolved = false;
         I.inner = Impl::InnerPass(); // OT3-963: an inner pass never spans frames
+        for (Impl::BlockPlan* p : I.unusedPlans)
+            p->unusedDraws = 0; // OT3-1029 (round 9): a frame that never ended: its counts go with its stats
+        I.unusedPlans.clear();
         I.stats = FrameStats();
         I.perf = omw::wg::perf::FramePerf();
         I.encState.clearCounts();
@@ -3523,6 +3574,7 @@ namespace OmwWgpu
         I.surfaceView = nullptr;
         I.surfaceTexture = nullptr;
         I.frameOpen = false;
+        I.flushAllUnused(); // OT3-1029 (round 9): this frame's draws' unused names, before the counts are read
         I.last = I.stats;
         // OT3-983: the frame's cost breakdown, averaged over 5 s.
         {

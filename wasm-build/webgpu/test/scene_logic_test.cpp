@@ -1400,6 +1400,19 @@ int main()
         CHECK_EQ(mc.tally(nameOf).line(5), std::string());
         mc.add(false, MissKind::Missing, 2);
         CHECK_EQ(mc.tally(nameOf).line(5), std::string("uniforms missing gridSize 1"));
+        // OT3-1029 (round 9): n misses at once are n single ones (a block's unused names, added per name
+        // once per frame for the draws that counted them); 0 touches nothing.
+        MissCounts one, many;
+        for (int i = 0; i < 17; ++i)
+            one.add(false, MissKind::Unused, 1);
+        one.add(true, MissKind::Unused, 3);
+        many.add(false, MissKind::Unused, 4, 0);
+        CHECK_EQ(many.touched(), 0u);
+        many.add(true, MissKind::Unused, 3, 1);
+        many.add(false, MissKind::Unused, 1, 9);
+        many.add(false, MissKind::Unused, 1, 8);
+        CHECK_EQ(many.touched(), 2u);
+        CHECK_EQ(many.tally(nameOf).line(5), one.tally(nameOf).line(5));
         // A texture miss is classified once per key; later misses read the cached kind.
         MissKindCache kc;
         int calls = 0;

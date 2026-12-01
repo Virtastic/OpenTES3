@@ -237,7 +237,7 @@ test('OT3-983 (11-30): a draw asks only for the uniforms GL reads, finds its sha
   assert.ok(skip > 0 && skip < list.indexOf('plan.asks.push_back('), 'the GL verdict before the ask is listed');
   assert.match(list, /if \(mem\.gl == 0\)\s*mem\.gl = static_cast<std::uint8_t>\(inputs\.glBinding\(mem\.m->reflection\.uniforms\[mem\.ui\]\.name\)\);/);
   assert.match(list, /if \(mem\.gl == 0\)\s*\+\+plan\.unknown;/);
-  assert.match(bind, /if \(!plan\.listed \|\| plan\.unknown\)\s*listBlock\(plan, inputs\);/);
+  assert.match(bind, /if \(!plan\.listed \|\| plan\.unknown\)\s*(?:\{[^{}]*?)?listBlock\(plan, inputs\);/);
   assert.match(scene, /mem\.webgpuOnly = uniformReadByWebGpuOnly\(u\.name\);/);
   // The shader records of a draw by its PerContextProgram (no define string built per draw),
   // checked against the program's shaders and the PCP's define string, dropped with a shader.
@@ -800,7 +800,10 @@ test('OT3-1025: a block\'s uniforms are asked in one batch, and a member answere
   // The batch's arrays and the inputs' memo are reset whenever the asks are listed again.
   const list = body(scene, 'void listBlock(BlockPlan& plan, const DrawInputs& inputs)');
   assert.match(list, /plan\.batch = UniformBatchMemo\(\);/);
-  assert.match(blocks, /for \(const std::uint32_t id : plan\.unused\)\s*if \(!prog\.wasSet\(id\)\)\s*noteMiss\(false, MissKind::Unused, id\);/);
+  // (OT3-1029 round 9: the unused names never set are listed once per program setGen, their draws
+  // counted and added per name at the frame's end: the same counts.)
+  assert.match(blocks, /for \(const std::uint32_t id : plan\.unused\)\s*if \(!prog\.wasSet\(id\)\)\s*plan\.unusedLive\.push_back\(id\);/);
+  assert.match(body(scene, 'void flushUnused(BlockPlan& plan)'), /missCounts\.add\(false, MissKind::Unused, id, static_cast<std::uint32_t>\(n\)\);[\s\S]*stats\.unusedUniforms \+= n \* plan\.unusedLive\.size\(\);/);
   // Host-tested: same bytes and same block verdict as writing every answer (wg_uniforms_test testTokens).
   const hdr = read('wg_uniforms.hpp');
   assert.match(body(hdr, 'inline bool sameToken(std::uint64_t last, std::uint64_t token)'), /return token != 0 && token == last;/);
@@ -1118,4 +1121,22 @@ test('OT3-1029 (round 9): a uniform block binds a slice of the frame whose membe
   assert.match(perf, /records=%\.1f "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f"/);
   assert.match(scene, /slices: \$0, sameGraph: \$1, sameMesh: \$2/);
   assert.match(read(join('test', 'wg_perf_test.cpp')), /blockSlices\(\);/);
+});
+
+test('OT3-1029 (round 9): a block\'s unused names never set are counted per draw and added per name, before the frame\'s counts are read', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,');
+  // Listed again when the program sets a name the first time (setGen) or the block is listed again,
+  // the draws counted before with the names they had.
+  assert.match(bind, /if \(plan\.unusedGen != prog\.setGen\)\s*\{\s*flushUnused\(plan\);/);
+  assert.match(bind, /flushUnused\(plan\); \/\/ \(counted with the names it had\)\s*plan\.unusedGen = 0;\s*listBlock\(plan, inputs\);/);
+  assert.match(bind, /if \(!plan\.unusedLive\.empty\(\) && plan\.unusedDraws\+\+ == 0\)\s*unusedPlans\.push_back\(&plan\);/);
+  assert.ok(!bind.includes('noteMiss(false, MissKind::Unused, id)'), 'no per-draw noteMiss for an unused name');
+  assert.match(scene, /if \(!everSet\[id\]\)\s*\+\+setGen;/);
+  // At the frame's end before the counts are copied; dropped with a frame that never ended.
+  const end = body(scene, 'void Scene::endFrame()');
+  assert.match(end, /I\.flushAllUnused\(\);[^\n]*\n\s*I\.last = I\.stats;/);
+  assert.match(scene, /p->unusedDraws = 0;[^\n]*\n\s*\}?\s*I\.unusedPlans\.clear\(\);\s*I\.stats = FrameStats\(\);/);
+  assert.match(read('scene_logic.hpp'), /void add\(bool texture, MissKind kind, std::uint32_t id, std::uint32_t n = 1\)/);
+  assert.match(read(join('test', 'scene_logic_test.cpp')), /CHECK_EQ\(many\.tally\(nameOf\)\.line\(5\), one\.tally\(nameOf\)\.line\(5\)\);/);
 });

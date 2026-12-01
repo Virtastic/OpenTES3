@@ -1345,13 +1345,15 @@ namespace OmwWgpu
     class MissCounts
     {
     public:
-        void add(bool texture, MissKind kind, std::uint32_t id)
+        // `n` misses at once (OT3-1029 round 9: a block's unused names, counted per draw, added per name).
+        void add(bool texture, MissKind kind, std::uint32_t id, std::uint32_t n = 1)
         {
             const std::size_t i = static_cast<std::size_t>(id) * 6 + (texture ? 3 : 0) + static_cast<std::size_t>(kind);
             if (i >= mCounts.size())
                 mCounts.resize(std::max<std::size_t>(i + 1, mCounts.size() * 2), 0);
-            if (mCounts[i]++ == 0)
+            if (n && mCounts[i] == 0)
                 mTouched.push_back(static_cast<std::uint32_t>(i));
+            mCounts[i] += n;
         }
         void clear()
         {
