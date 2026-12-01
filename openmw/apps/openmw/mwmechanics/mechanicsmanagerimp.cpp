@@ -36,6 +36,7 @@
 #include "actors.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/phases.hpp"
+#include "../mwmp/friendlyfire.hpp"
 #include "actorutil.hpp"
 #include "aicombat.hpp"
 #include "aipursue.hpp"
@@ -106,6 +107,40 @@ namespace
             victim = MWBase::Environment::get().getWorld()->searchPtr(cellref.getOwner(), true, false);
 
         return isOwned || isFactionOwned;
+    }
+
+    // OT3-1063 (finding 022): A FRIEND'S COMPANION IS NO WITNESS AGAINST YOU. Vanilla's followers
+    // never report their leader's crimes (canReportCrime: playerFollowers). With friends, the
+    // companions of the other members of the criminal's party stand beside them too, and on the
+    // peer each was a witness like any townsperson: the assault or murder was reported (a bounty
+    // for the friend), and the companion turned on the friend. The same rule as a friendly hit
+    // (mwmp/friendlyfire.hpp): an actor that follows a member of the criminal avatar's party.
+    // `out` gets every such neighbour; it is the witness exemption only, never startCombat's allies.
+    void addPartyFollowers(
+        const MWWorld::Ptr& criminal, const std::vector<MWWorld::Ptr>& neighbors, std::set<MWWorld::Ptr>& out)
+    {
+        const int criminalPlayer = MWMP::avatarPlayer(criminal.getCellRef().getRefNum());
+        const int party = criminalPlayer > 0 ? MWMP::partyOfPlayer(criminalPlayer) : 0;
+        if (party <= 0)
+            return;
+        for (const MWWorld::Ptr& actor : neighbors)
+        {
+            if (actor == criminal || !actor.getClass().isActor()
+                || !actor.getClass().getCreatureStats(actor).getAiSequence().hasPackage(
+                    MWMechanics::AiPackageTypeId::Follow))
+                continue;
+            std::set<MWWorld::Ptr> sidesWith;
+            MWBase::Environment::get().getMechanicsManager()->getActorsSidingWith(actor, sidesWith);
+            std::vector<int> leaderParties;
+            for (const MWWorld::Ptr& ally : sidesWith)
+            {
+                const int player = ally == criminal ? 0 : MWMP::avatarPlayer(ally.getCellRef().getRefNum());
+                if (player > 0)
+                    leaderParties.push_back(MWMP::partyOfPlayer(player));
+            }
+            if (MWMP::friendlyBy(false, party, leaderParties) == MWMP::FriendlyBy::Party)
+                out.insert(actor);
+        }
     }
 }
 
@@ -1248,6 +1283,9 @@ namespace MWMechanics
         // get the player's followers / allies (works recursively) that will not report crimes
         std::set<MWWorld::Ptr> playerFollowers;
         getActorsSidingWith(player, playerFollowers);
+        // OT3-1063 (finding 022): and the followers of the criminal's party report nothing either.
+        std::set<MWWorld::Ptr> notWitnesses = playerFollowers;
+        addPartyFollowers(player, neighbors, notWitnesses);
 
         // Did anyone see it?
         bool crimeSeen = false;
@@ -1258,10 +1296,10 @@ namespace MWMechanics
         bool murderHeardOutsidePhase = false;
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
-            if (!canReportCrime(neighbor, victim, playerFollowers))
+            if (!canReportCrime(neighbor, victim, notWitnesses))
             {
                 if (type == OT_Murder && !victim.isEmpty() && neighbor != victim
-                    && canReportCrime(neighbor, victim, playerFollowers, true))
+                    && canReportCrime(neighbor, victim, notWitnesses, true))
                     murderHeardOutsidePhase = true;
                 continue;
             }
@@ -1459,11 +1497,14 @@ namespace MWMechanics
 
         std::set<MWWorld::Ptr> playerFollowers;
         getActorsSidingWith(player, playerFollowers);
+        // OT3-1063 (finding 022): the followers of the criminal's party report nothing either.
+        std::set<MWWorld::Ptr> notWitnesses = playerFollowers;
+        addPartyFollowers(player, neighbors, notWitnesses);
 
         // Tell everyone (including the original reporter) in alarm range
         for (const MWWorld::Ptr& actor : neighbors)
         {
-            if (!canReportCrime(actor, victim, playerFollowers))
+            if (!canReportCrime(actor, victim, notWitnesses))
                 continue;
 
             // Will the witness report the crime?
@@ -1478,7 +1519,7 @@ namespace MWMechanics
 
         for (const MWWorld::Ptr& actor : neighbors)
         {
-            if (!canReportCrime(actor, victim, playerFollowers))
+            if (!canReportCrime(actor, victim, notWitnesses))
                 continue;
 
             NpcStats& observerStats = actor.getClass().getNpcStats(actor);

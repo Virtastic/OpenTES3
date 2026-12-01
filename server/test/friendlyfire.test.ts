@@ -98,3 +98,27 @@ test('finding 018: the per-attacker count is forgotten with the leader\'s, and t
   assert.match(fn, /if \(player > 0 && party > 0\)\s*parties\[player\] = party;/);
   assert.match(fn, /setPlayerParties\(std::move\(parties\)\);/);
 });
+
+// OT3-1063 (finding 022): A FRIEND'S COMPANION IS NO WITNESS AGAINST YOU. Vanilla's followers never
+// report their leader's crimes; on the peer the companions of the criminal's party members were
+// witnesses like anyone (a bounty, the companion turning on the friend). The exemption is the
+// friendly-hit rule, and it is the witness test's only: startCombat's allies stay the criminal's own.
+test('finding 022: followers of the criminal\'s party report none of its crimes', srcOpts, () => {
+  const src = readFileSync(join(APP, 'mwmechanics', 'mechanicsmanagerimp.cpp'), 'utf8');
+  assert.match(src, /#include "\.\.\/mwmp\/friendlyfire\.hpp"/);
+  const h = src.slice(src.indexOf('void addPartyFollowers('), src.indexOf('namespace MWMechanics'));
+  assert.ok(h.length > 0, 'the helper exists, before MWMechanics');
+  assert.match(h, /MWMP::partyOfPlayer\(criminalPlayer\)/);
+  assert.match(h, /if \(party <= 0\)\s*return;/);
+  assert.match(h, /hasPackage\(\s*MWMechanics::AiPackageTypeId::Follow\)/, 'followers only, as vanilla');
+  assert.match(h, /ally == criminal \? 0 : MWMP::avatarPlayer\(ally\.getCellRef\(\)\.getRefNum\(\)\)/);
+  assert.match(h, /MWMP::friendlyBy\(false, party, leaderParties\) == MWMP::FriendlyBy::Party/);
+  for (const name of ['bool MechanicsManager::commitCrime(', 'bool MechanicsManager::reportCrime(']) {
+    const at = src.indexOf(name);
+    assert.ok(at > 0, name);
+    const fn = src.slice(at, src.indexOf('\n    }\n', at));
+    assert.match(fn, /std::set<MWWorld::Ptr> notWitnesses = playerFollowers;\s*addPartyFollowers\(player, neighbors, notWitnesses\);/, name);
+    assert.doesNotMatch(fn, /canReportCrime\([a-z]+, victim, playerFollowers/, `${name}: every witness test uses notWitnesses`);
+    assert.doesNotMatch(fn, /startCombat\([^;]*notWitnesses/, `${name}: never the combat allies`);
+  }
+});
