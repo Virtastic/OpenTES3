@@ -109,6 +109,21 @@ const SCENARIOS: Record<string, Scenario> = {
       assert.deepEqual([...(mod.A24_GREETINGS as string[])].sort(), all24, 'A24_GREETINGS lists all of her A2_4 greetings');
     },
   },
+  s1103: {
+    file: 's1103-zainsubani-informant.mjs',
+    planQuests: /^a1_11_/,
+    lines: {
+      ...BLADES,
+      orders: { topic: 'orders', actor: 'caius cosades', writes: ['A1_11_ZainsubaniInformant', 1], result: [/additem\s+gold_001\s+100/i], cond: all(local('localdayspassed', GE, 1), has('a1_v_vivecinformants', GE, 50)), why: 'A1_11 1 a day after the Vivec report' },
+      giftAsk: { topic: 'thoughtful gift', actor: 'hassour zainsubani', writes: ['A1_11_ZainsubaniInformant', 20], result: [/Goodbye/i], cond: has('a1_11_zainsubaniinformant', GE, 1), why: 'A1_11 20' },
+      boderi: { topic: 'wanted to know', actor: 'boderi farano', writes: ['A1_11_ZainsubaniGift', 1], cond: has('a1_11_zainsubaniinformant', GE, 20), why: 'the gift hint' },
+      giftHymns: { topic: 'thoughtful gift', actor: 'hassour zainsubani', writes: ['A1_11_ZainsubaniInformant', 31], result: [/SetDisposition\s+70/i, /removeitem\s+"bk_Ashland_Hymns"\s+1/i], cond: has('bk_ashland_hymns', GE, 1), why: 'the hymns taken, A1_11 31' },
+      hannat: { topic: 'hannat zainsubani', actor: 'hassour zainsubani', writes: ['A1_11_ZainsubaniInformant', 35], cond: has('a1_11_zainsubaniinformant', GE, 31), why: 'A1_11 35' },
+      notes: { topic: 'ashlanders', actor: 'hassour zainsubani', writes: ['A1_11_ZainsubaniInformant', 50], result: [/AddItem,?\s*"bk_A1_11_ZainsubaniNotes",\s*1/i, /"hannat zainsubani"->enable/i], cond: has('a1_11_zainsubaniinformant', GE, 31), why: 'the notes, A1_11 50' },
+    },
+    plans: [['a1_11_zainsubaniinformant', 1, 'orders'], ['a1_11_zainsubaniinformant', 20, 'giftAsk'], ['a1_11_zainsubaniinformant', 31, 'giftHymns'],
+      ['a1_11_zainsubaniinformant', 35, 'hannat'], ['a1_11_zainsubaniinformant', 50, 'notes'], ['a1_11_zainsubanigift', 1, 'boderi']],
+  },
 };
 
 type Db = { dials: Map<string, { infos: Map<string, Info> }> };
