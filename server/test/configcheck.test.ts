@@ -383,7 +383,11 @@ test('a peerClientScripts override that drops the OT3-900/901 scripts is a WARN'
   const old = run({ sharing: { peerClientScripts: '["strong*"]' } });
   assert.deepEqual(sev(old.findings, 'sharing.peer_client_scripts'), ['WARN']);
   assert.match(old.findings.find((f) => f.rule === 'sharing.peer_client_scripts')!.reason, /dagothdoordetector, endgame, ashvampire/);
-  assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["Strong*", "DagothDoorDetector", "EndGame", "AshVampire", "mine"]' } }).findings, 'sharing.peer_client_scripts'), []);
+  assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["Strong*", "DagothDoorDetector", "EndGame", "AshVampire", "DreamerWorkerScript", "mine"]' } }).findings, 'sharing.peer_client_scripts'), []);
+  // finding 037: a list written before dreamerworkerscript joined the default is told so.
+  const four = run({ sharing: { peerClientScripts: '["strong*", "dagothdoordetector", "endgame", "ashvampire"]' } });
+  assert.deepEqual(sev(four.findings, 'sharing.peer_client_scripts'), ['WARN']);
+  assert.match(four.findings.find((f) => f.rule === 'sharing.peer_client_scripts')!.reason, /lacks dreamerworkerscript /);
   assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["strong*"]', scriptClasses: 'true' } }).findings, 'sharing.peer_client_scripts'), [], 'ignored with scriptClasses on');
 });
 

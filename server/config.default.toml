@@ -426,7 +426,11 @@ peerWorldSeedOnly = false
 # Willpower, Speed, -50 Health ...): on the peer every vampire death, anyone's and again after each
 # reset, weakened the ONE shared Dagoth Ur for everyone. The server now weakens him from each
 # fighter's own `dead` facts on the vampires (core/deathweakens.ts).
-peerClientScripts = ["strong*", "dagothdoordetector", "endgame", "ashvampire"]
+# OT3-1063 (finding 037): dreamerworkerscript (the three dreamer workers in Akulakhan's Chamber).
+# It kills them when HeartDestroyed is 1 or GetDeadCount "dagoth_ur_2" > 0: on the peer that is
+# the destroying character's HeartDestroyed and the whole world's tally, so one character's Heart
+# or kill killed them for every friend still on the way in, and for every later player for good.
+peerClientScripts = ["strong*", "dagothdoordetector", "endgame", "ashvampire", "dreamerworkerscript"]
 # OT3-153: with scriptClasses off, client-class script ids (a trailing * matches a prefix) whose
 # NPC locals a client files on its character whenever it stands in the object's cell, not only
 # inside a conversation. An inn's publican script (Pub_*) ends a rental by itself on the first

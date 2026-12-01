@@ -724,8 +724,10 @@ export const DASHBOARD_SNAPSHOTS = 5;
 
 /** The shipped [sharing] peerClientScripts. OT3-901: dagothdoordetector + endgame (the Heart
  *  chamber's ending); OT3-900: ashvampire (the server weakens Dagoth Ur from each fighter's own
- *  facts). A config that sets the key keeps only its own list (configcheck.ts warns). */
-export const DEFAULT_PEER_CLIENT_SCRIPTS: readonly string[] = ['strong*', 'dagothdoordetector', 'endgame', 'ashvampire'];
+ *  facts); OT3-1063 finding 037: dreamerworkerscript (Akulakhan's Chamber's workers die on the
+ *  destroyer's HeartDestroyed or the world's Dagoth Ur tally). A config that sets the key keeps only
+ *  its own list (configcheck.ts warns). */
+export const DEFAULT_PEER_CLIENT_SCRIPTS: readonly string[] = ['strong*', 'dagothdoordetector', 'endgame', 'ashvampire', 'dreamerworkerscript'];
 
 /** OT3-906: the longest revive protection window [rules].reviveProtectSec may set. The sim peer
  *  (avatars.lua / avatar.lua PROTECT_MAX_S) caps a revive's protectMs at this same value, only to

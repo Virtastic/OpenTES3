@@ -282,7 +282,7 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     const have = new Set(cfg.sharing.peerClientScripts.map((s) => s.toLowerCase()));
     const lost = DEFAULT_PEER_CLIENT_SCRIPTS.filter((s) => !have.has(s));
     if (lost.length) add('sharing.peer_client_scripts', '[sharing] peerClientScripts', 'WARN',
-      `lacks ${lost.join(', ')} from the shipped list: the sim peer runs ${lost.length === 1 ? 'it' : 'them'} for the whole world (endgame/dagothdoordetector: one character's ending kills the shared Dagoth Ur, OT3-901; ashvampire: every vampire death weakens him for everyone, OT3-900)`,
+      `lacks ${lost.join(', ')} from the shipped list: the sim peer runs ${lost.length === 1 ? 'it' : 'them'} for the whole world (endgame/dagothdoordetector: one character's ending kills the shared Dagoth Ur, OT3-901; ashvampire: every vampire death weakens him for everyone, OT3-900; dreamerworkerscript: one character's Heart kills the chamber's workers for everyone)`,
       `peerClientScripts = [${DEFAULT_PEER_CLIENT_SCRIPTS.map((s) => `"${s}"`).join(', ')}] plus your own, or remove the key to take the default`);
   }
   if (!cfg.sharing.peerStoryIsolation && !cfg.sharing.scriptClasses) add('sharing.peer_story', '[sharing] peerStoryIsolation', 'WARN',
