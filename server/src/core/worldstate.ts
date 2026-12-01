@@ -19,7 +19,7 @@ import { MONTH_DAYS } from './worldtime';
 import { cellsAround, CellTraffic, CORPSE_RESPAWN_HOURS, DEFAULT_RESPAWN_RULES, respawnDelayHours, type RespawnRules } from './respawnpace';
 import { peekActorMoveBatchEpoch } from '../proto/movement';
 import { MSG_ACTOR_MOVE_BATCH, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
-import { Authority, type ActorSnapshot } from './authority';
+import { Authority, withoutSnapshotActor, type ActorSnapshot } from './authority';
 import { CellQueue } from '../world/cellqueue';
 import { CellStore, cellMapFull, depositsOver, emptyCellDoc, type CellDoc, type ContainerItems } from '../persist/cellstore';
 import { log } from '../log';
@@ -3419,6 +3419,7 @@ export class WorldState {
         const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
         await this.rehomeNet(cellKey, toCellKey, ref.key, x !== undefined && y !== undefined && z !== undefined ? { x, y, z } : undefined);
       } else if (toCellKey !== cellKey) await this.rehomeActorRow(cellKey, toCellKey, ref.key); // OT3-1063 (finding 044)
+      if (toCellKey !== cellKey) await this.forgetSnapshotActor(cellKey, ref.key); // OT3-1063 (finding 045)
       this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
@@ -3603,6 +3604,30 @@ export class WorldState {
     this.cells.markDirty(toCell);
     log('debug', 'world.actor_row_rehomed', { refKey, from: fromCell, to: toCell, replaced });
     return true;
+  }
+
+  /**
+   * OT3-1063 (finding 045): THE CELL AN ACTOR LEFT NO LONGER NAMES IT IN ITS SNAPSHOT. The next
+   * grant of a cell teleports every actor of its last snapshot to that pose, wherever the actor
+   * stands (authority.ts withoutSnapshotActor): a follower that walked indoors with its player
+   * was still in the street's last 5 s snapshot, folded into the street's doc when the street
+   * emptied, and the next grant of the street (a friend walking by, the player coming out, a peer
+   * restart) put it back there, inside the house's coordinates. Both copies go: the live one the
+   * authority holds and the one folded into the doc.
+   */
+  private async forgetSnapshotActor(cellKey: string, refKey: string): Promise<void> {
+    const live = this.authority.dropSnapshotActor(cellKey, refKey);
+    const doc = await this.cells.get(cellKey);
+    let folded = false;
+    if (doc.actorOverrides !== undefined) {
+      const next = withoutSnapshotActor(doc.actorOverrides as ActorSnapshot, refKey);
+      if (next !== doc.actorOverrides) {
+        doc.actorOverrides = next;
+        this.cells.markDirty(cellKey);
+        folded = true;
+      }
+    }
+    if (live || folded) log('debug', 'world.snapshot_actor_left', { cellKey, refKey, live, folded });
   }
 
   /** OT3-1163: where a named runtime actor's `placed` row is, when not in `cellKey`: the cells

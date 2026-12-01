@@ -36,6 +36,36 @@ export interface AuthoritySenders {
   foldOverrides(cellKey: string, snapshot: ActorSnapshot): Promise<void>;
 }
 
+/** The ref key ("c:<index>:<file>" / "n:<netId>") a snapshot entry names, or undefined. */
+export function snapshotEntryKey(a: JsLike): string | undefined {
+  if (a === null || typeof a !== 'object' || Array.isArray(a)) return undefined;
+  const e = a as Record<string, JsLike>;
+  const ref = e['ref'] as { __refnum?: { index?: unknown; contentFile?: unknown } } | undefined;
+  const rn = ref !== null && typeof ref === 'object' ? ref.__refnum : undefined;
+  if (rn && typeof rn.index === 'number' && typeof rn.contentFile === 'number') return `c:${rn.index}:${rn.contentFile}`;
+  const net = e['net'];
+  return typeof net === 'number' ? `n:${net}` : undefined;
+}
+
+/**
+ * OT3-1063 (finding 045): A SNAPSHOT NAMES ONLY THE ACTORS STILL IN ITS CELL. The holder's 5 s
+ * ActorSnapshot of a cell is folded into the cell doc when the cell goes dormant and handed to
+ * the next grant, which teleports each entry's actor to its pose WHEREVER it stands now
+ * (actors.lua MP_ActorAuthorityGrant resolves the ref, not the cell). A follower that went
+ * through a door with its player stayed in the street's last snapshot (taken up to 5 s before it
+ * crossed, folded when the street emptied), so the next grant of the street pulled it out of the
+ * house and onto the doorstep, into the house's own coordinates (the teleport keeps the actor's
+ * current cell). The same snapshot without that actor; the same object when it held none.
+ */
+export function withoutSnapshotActor(snapshot: ActorSnapshot, refKey: string): ActorSnapshot {
+  if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return snapshot;
+  const s = snapshot as Record<string, JsLike>;
+  const actors = s['actors'];
+  if (!Array.isArray(actors)) return snapshot;
+  const kept = actors.filter((a) => snapshotEntryKey(a) !== refKey);
+  return kept.length === actors.length ? snapshot : { ...s, actors: kept };
+}
+
 // ------------------------------------------------------------------- tuning
 
 interface AuthorityTuning {
@@ -209,6 +239,18 @@ export class Authority {
   setSnapshot(cellKey: string, snapshot: ActorSnapshot): void {
     const c = this.cells.get(cellKey);
     if (c) c.lastSnapshot = snapshot;
+  }
+
+  /** OT3-1063 (finding 045): the actor left this cell (its holder's ActorCellChange): its entry in
+   *  the cell's last snapshot is gone, so a later grant of the cell does not put it back here.
+   *  True when an entry was dropped. */
+  dropSnapshotActor(cellKey: string, refKey: string): boolean {
+    const c = this.cells.get(cellKey);
+    if (!c || c.lastSnapshot === null) return false;
+    const next = withoutSnapshotActor(c.lastSnapshot, refKey);
+    if (next === c.lastSnapshot) return false;
+    c.lastSnapshot = next;
+    return true;
   }
 
   private cell(cellKey: string): Cell {
