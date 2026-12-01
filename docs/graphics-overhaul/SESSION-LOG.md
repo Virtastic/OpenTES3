@@ -429,3 +429,52 @@ Queue for the next agent:
    (`skyutil.cpp:896`) also skip `applyFilterSettings`; they are camera-facing quads, so anisotropy does not matter,
    but check whether their min filter and the night sky's `AtmosphereNightUpdater` texture (`skyutil.cpp:655`) are
    what the art expects at 1080p and 4K (the night-sky note's N3 may already cover the stars).
+
+---
+
+## 2026-12-01: research pass 11 (eighth standing agent, branch ot3-fan-gfx1065h)
+
+Queue items 2 and 4 of pass 10; two new notes, each with its own 📎 comment; INDEX.md's and this log's 📎 comments
+updated once, at the end of the pass. The scratch ESM/BSA reader was written again (now also an NIF-property scanner
+and a DXT1/3/5 decoder) in the scratchpad; nothing in the repo.
+
+- **Glass and metal** (`materials-glass-metal-classes.md`, new; answers item 2): the NIFs cannot seed the classes:
+  the engine zeroes specular for Morrowind-version NIFs, Morrowind.bsa's 12,399 material blocks have specular 0, and
+  6,999 of Tribunal's and Bloodmoon's 7,016 carry the Max exporter's default (0.9, gloss 0.25) on everything. No NIF
+  uses the gloss slot. 40 NIFs carry Bethesda's `enviro 01` sphere map (64 px, mean luma 16): glass armour, ebony
+  cuirass, silver claymore, the Telvanni crystals, propylon portals. Bottles and glass pots are 10,293 placements of 49
+  meshes (not 3,000), 99% indoors (Vivec, Ald-ruhn, Balmora), opaque DXT1, dark, no painted highlight; potions add
+  1,618 (`tx_bottle_*`). Painted highlights in ebony 24/34, silver 27/30, Dwemer 30/128 textures. A full metal would
+  make Arkngthand 2-4x darker, so half-metal. A modelled bottle (16 px, supersampled): the glint does the work (peak
+  0.26 to 1.2-1.6, 2-4 px, on the shoulder: a vertical side cannot catch a lamp above the eye), the Fresnel rim adds 5%
+  indoors and 18% under the sky. G1 opaque glass (sphere lights, specular AA, hemisphere reflection), G2 light through
+  glass, G3 see-through pale vessels on high (premultiplied, both faces), M1 half-metal, M2 painted-highlight flag
+  (names computed offline), M3 the NIF's env map 2.5x; a class table and the name rules' exclusions.
+- **Interior fog** (`interior-fog-distance-colour.md`, new; answers item 4): the page's distant fog leaves the interior
+  fog at `0..16384`, so with density d the fog runs `16384 (1 - d)..16384`, 2.3x the classic `7168 (1 - d)..7168`.
+  On 1,316 interiors (density 1.0 in 580, 0.75 in most of the rest; far wall p50 2406 units): the far wall's fog is
+  p50 0.05 / p75 0.29 on the web against 0.21 / 0.68 originally (Waistworks 0.07 vs 0.59, Arkngthand's Hall of
+  Centrifuge 0.37 vs 0.84). The 0.25 interior floor raised 1,091 ambients and no fog colour: rooms with fog brighter
+  than ambient (a haze) went from 658 to 55. F1 two settings lines (`distant interior fog end = 7168`), F2 the fog
+  colour times the floor's factor (max 3x), F3 the window shafts (W3) take the fog's chroma and a strength from the
+  density, F4 analytic point-light in-scattering on high in dense interiors.
+- **Release 2c frames:** still none for s1068, s1283, s1284 or s1280 (`~/opentes3-work/logs/` holds the 2c bakes,
+  npm test runs and the deathsync and fix runs only).
+
+Queue for the next agent:
+
+1. Fold release 2c's graphics frames in when a run makes them (s1068 AA, s1283, s1284, s1280 draw-up;
+   `~/opentes3-work/logs/` and the pinned sweep worktree's `wasm-build/harness-out/`): AA on hair and star points, mips
+   at range, the light cut, the cascades, the s992 band, the cloud horizon band, and now the interior fog (s1280's
+   `vivec-waistworks` far hall: `interior-fog-distance-colour.md` F1 predicts 0.07 fog today) and the bottles on
+   `balmora-mages`' shelves (a frame to set G1's glint against).
+2. Exterior windows painted into wall textures (Hlaalu and Imperial facades): find them by texture so W4 covers whole
+   towns, or accept the 289 placements as the scope.
+3. The other run-time sky textures: the moons and the sun skip `applyFilterSettings` (`skyutil.cpp:575-578`, :896);
+   check their min filter and the night sky's `AtmosphereNightUpdater` texture (:655) at 1080p and 4K.
+4. Exterior fog colour against the tone curve: the weathers' fog colours by hour (Morrowind.ini) through OT3-1110's
+   filmic curve, and whether the land fog (distant fog, 0.75 x end start) wants the aerial-perspective tint
+   (OT3-1119) or an exponential ramp; the interior note left the linear curve alone until frames judge it.
+5. The painted-highlight list for M2 over all 4,783 textures, not only the metal and glass classes (a host tool that
+   decodes DXT is needed anyway for `materials-glass-metal-classes.md` step 1; measure how many unclassified textures
+   carry painted shine, e.g. wet rocks, polished floors).
