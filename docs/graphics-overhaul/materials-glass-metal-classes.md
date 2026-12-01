@@ -17,7 +17,7 @@ NIF-property and DXT reader; nothing in the repo). Placements are CELL reference
   `materials-pbr-lite.md` proposed.
 - **No gloss slot is ever used.** The `NiTexturingProperty` slots across all 7,319 NIFs: base 25,787, dark 36, glow 20;
   gloss, bump and decal 0.
-- **Bethesda's own shine: 40 NIFs carry an `NiTextureEffect` sphere map**, all `enviro 01` (64 x 64 DXT1, mean luma
+- **Bethesda's own shine: 34 NIFs carry an `NiTextureEffect` sphere map of `enviro 01`** (64 x 64 DXT1, mean luma
   16 of 255, a dark sky over a lighter floor): glass pauldrons and boots, the ebony cuirass, the silver claymore, the
   daedric battleaxe and longspear, the Telvanni crystals (`in_t_crystal_01`, 102 placements; `_02`, 18), the Council
   Hall, `ex_dwrv_ruin30`, the eleven propylon portals (`active_port_*`). OpenMW draws them (`nifloader.cpp:587-626`, `envMap` in
@@ -118,7 +118,8 @@ textures and shipped as names only: 30 Dwemer, 24 ebony, 27 silver, 19 glass arm
 iron...), the class's specular strength times 0.35 and its roughness plus 0.15: the added highlight is a soft sheen
 that moves with the light, and the painted one stays the main one.
 
-**M3. Keep the NIF's own shine.** Where a shape already has an `envMap` (the 40 `enviro 01` NIFs), skip the hemisphere
+**M3. Keep the NIF's own shine.** Where a shape already has an `envMap` (the 34 `enviro 01` NIFs; six more are
+werewolf and spell effects), skip the hemisphere
 reflection and multiply `envMapColor` by 2.5, so Bethesda's sheen is finally visible and is not doubled.
 
 **Class values** (`f0` as linear luminance or colour, roughness, metal):

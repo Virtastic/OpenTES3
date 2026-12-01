@@ -441,7 +441,7 @@ and a DXT1/3/5 decoder) in the scratchpad; nothing in the repo.
 - **Glass and metal** (`materials-glass-metal-classes.md`, new; answers item 2): the NIFs cannot seed the classes:
   the engine zeroes specular for Morrowind-version NIFs, Morrowind.bsa's 12,399 material blocks have specular 0, and
   6,999 of Tribunal's and Bloodmoon's 7,016 carry the Max exporter's default (0.9, gloss 0.25) on everything. No NIF
-  uses the gloss slot. 40 NIFs carry Bethesda's `enviro 01` sphere map (64 px, mean luma 16): glass armour, ebony
+  uses the gloss slot. 34 NIFs carry Bethesda's `enviro 01` sphere map (64 px, mean luma 16): glass armour, ebony
   cuirass, silver claymore, the Telvanni crystals, propylon portals. Bottles and glass pots are 10,293 placements of 49
   meshes (not 3,000), 99% indoors (Vivec, Ald-ruhn, Balmora), opaque DXT1, dark, no painted highlight; potions add
   1,618 (`tx_bottle_*`). Painted highlights in ebony 24/34, silver 27/30, Dwemer 30/128 textures. A full metal would
