@@ -31,7 +31,7 @@ import { departures, type RedeclareBasis } from './departures';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
 import { blessings } from './blessings';
 import { castCheck } from './castcheck';
-import { progressCheck } from './progresscheck';
+import { progressCheck, INCREASES_PER_LEVEL, PROGRESS_STEP } from './progresscheck';
 import { refusals } from './refusals';
 import { triageLevel } from './triage';
 import { noteUnstolen, parseStolen } from './stolen';
@@ -1275,7 +1275,8 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   // 255 in four seconds; a level-up takes minutes of play.
   const nowMs = Date.now();
   if (had !== undefined && level > had) {
-    if (!ctx.harness && player.levelStepAt !== undefined && nowMs - player.levelStepAt < LEVEL_STEP_MS) {
+    if (!ctx.harness && player.levelStepAt !== undefined && nowMs - player.levelStepAt < LEVEL_STEP_MS
+      && !earnedQuickStep(hadStats?.levelProgress?.progress, level - had, parseLevelProgress(body)?.progress)) {
       noteGain(ctx, player, 'level_rate', { from: had, to: level });
       return no('level_rate');
     }
@@ -1314,6 +1315,22 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     ...(skillProgress ? { skillProgress } : {}),
   }), progressOnly ? 'sweep' : 'now');
   return true;
+}
+
+/** OT3-1063 (finding 039): a level-up inside LEVEL_STEP_MS of the last one is honest when the
+ *  stored count of skill increases already held another one. Morrowind takes iLevelUpTotal (10)
+ *  off the count per level-up and opens the dialog again on the next sleep, so a player who
+ *  trained or played long without resting levels twice in a few seconds (OK, T, Rest, OK). The
+ *  timer alone refused that second step; the client's three retries fell inside the window too, so
+ *  a relog before the next skill rise lost the level while the +5s were kept (and the next sleep
+ *  granted them again), and a third level-up declared two above the stored level: level_jump, which
+ *  quarantines the account (OT3-497). A quick step is taken only one level at a time, from a stored
+ *  count of at least 10, and when the declaration's own count shows the 10 spent (no more than
+ *  PROGRESS_STEP left over from rises in between). The count is the client's, as before: this lets
+ *  nobody level faster than the increases they declared earned. */
+function earnedQuickStep(storedProgress: number | undefined, step: number, declaredProgress: number | undefined): boolean {
+  if (step !== 1 || storedProgress === undefined || declaredProgress === undefined) return false;
+  return storedProgress >= INCREASES_PER_LEVEL && declaredProgress <= storedProgress - INCREASES_PER_LEVEL + PROGRESS_STEP;
 }
 
 // Skill increases counted toward the next level-up: `progress` (the 10 that opens the dialog),
