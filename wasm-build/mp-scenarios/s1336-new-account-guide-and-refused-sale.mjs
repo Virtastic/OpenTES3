@@ -46,6 +46,7 @@ export const BUYER = 'ajira';
 export const WARES = ['ingred_marshmerrow_01', 'ingred_scales_01', 'ingred_kwama_cuttle_01'];
 export const MA = 1336, MB = 1337;
 const SETTLE_MS = 12_000;
+const PURSE_MS = 5_000; // the server's purse for this character (ContainerState) has arrived (s442)
 
 /** The row's price as the Travel window shows it. */
 export function fareOf(destinations, name) {
@@ -99,7 +100,9 @@ export default async function run(ctx) {
   for (const w of WARES) before[w] = await countOf(b, w);
   await talkTo(ctx, b, BUYER);
   await openService(b, 'Barter');
+  await ctx.sleep(PURSE_MS);
   const purse0 = await purseOf(b, BUYER);
+  assert.ok(Number.isFinite(purse0) && purse0 > 0, `Ajira's purse as B sees it is ${purse0}`);
   for (const w of WARES) await sell(b, w, 1);
   const r = await offer(b);
   ctx.log(`  (B's offer: goldDelta ${r.goldDelta})`);
@@ -110,7 +113,19 @@ export default async function run(ctx) {
   assert.ok(refused.length >= WARES.length, `B's puts were not refused (${refused.length}): is B on probation?`);
   assert.equal(await goldOf(b), g0.b, `B's gold after the refused sale is ${await goldOf(b)}, was ${g0.b} (finding 030: undone to the coin)`);
   for (const w of WARES) assert.equal(await countOf(b, w), before[w], `${w} did not come back to B's pack`);
-  assert.equal(await purseOf(b, BUYER), purse0, 'Ajira\'s purse moved for a sale that never happened');
+  // The purse is read with Ajira's window open again: bot:disp: reports the purse of the NPC
+  // the bot is talking to (questbot finish(): bot.target), and goodbye/close drop that target,
+  // so a read after closeAll() came back undefined (release 5: "undefined !== 800"). Opened
+  // again, the figure is also the server's for B (ContainerState, merchantPurse = "character"),
+  // not just the engine's: a purse op left by the refused sale would show there.
+  await talkTo(ctx, b, BUYER);
+  await openService(b, 'Barter');
+  await ctx.sleep(PURSE_MS);
+  const purse1 = await purseOf(b, BUYER);
+  ctx.log(`  (Ajira's purse on B: ${purse0} before, ${purse1} after)`);
+  await goodbye(b).catch(() => {});
+  await closeAll(b);
+  assert.equal(purse1, purse0, 'Ajira\'s purse moved for a sale that never happened');
   const gold = srvMatching(ctx, /^world\.merchant_gold_refused$/).filter((e) => e.by === names[1]);
   assert.deepEqual(gold, [], `the refused sale left a purse op the server refused and noted against B: ${JSON.stringify(gold)}`);
   ctx.log('ok: B\'s sale was refused whole and undone to the coin, with no purse op left over');
