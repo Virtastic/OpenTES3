@@ -48,6 +48,7 @@ set(SHADER_FILES
     compatibility/objects.frag
     compatibility/terrain.vert
     compatibility/terrain.frag
+    compatibility/terrain_layers.frag
     compatibility/terrain_composite.vert
     compatibility/terrain_composite.frag
     compatibility/shadows_vertex.glsl

@@ -2692,6 +2692,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
        if (/[?&]debug\b/.test(location.search)) ENV.OSG_NOTIFY_LEVEL='INFO';
        // ?shadowdbg -> per-frame shadow texel/latch diagnostics (mwshadowtechnique BASE/CROP logs)
        if (/[?&]shadowdbg\b/.test(location.search)) ENV.OMW_SHADOW_DEBUG='1';
+       // ?terrainpasses=multi -> one terrain pass per texture layer, as upstream (OT3-1073 A/B, QA);
+       // by default the web draws a chunk's layers four at a time (terrain/material.cpp).
+       if (/[?&]terrainpasses=multi\b/.test(location.search)) ENV.OMW_TERRAIN_MULTIPASS='1';
        // Engine log level: Info by default (the per-tile navmesh Debug logs flood the console
        // and the HUD status line); ?debuglog restores full Verbose logging.
        // NOTE: toLevel() in debugging.cpp only matches UPPERCASE names; 'Info' silently fell

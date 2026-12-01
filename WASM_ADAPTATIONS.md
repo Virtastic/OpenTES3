@@ -137,6 +137,15 @@ against near-equal newcomers (`components/sceneutil/lightcut.hpp`, host-tested i
 view matrix as well as the ids, re-picking a node's list for a second view in the same frame
 (`components/sceneutil/lightmanager.cpp`).
 
+### Terrain layers four to a pass (OT3-1073)
+Upstream draws a terrain chunk once per texture layer, each pass lit, fogged and blended by its
+blendmap. The web binds up to four layers and their blendmaps in one pass
+(`components/terrain/material.cpp` `createGroupedPasses`, `compatibility/terrain_layers.frag`),
+sums them before lighting and writes the group's weight as alpha, so the same blend functions give
+the same picture in ceil(layers / 4) passes. Layers with normal, specular or parallax maps (mods)
+and composite maps keep the per-layer path; `?terrainpasses=multi` (`OMW_TERRAIN_MULTIPASS=1`)
+forces it for an A/B.
+
 ### Distant land fog clipped to the view distance
 The page writes one `[Fog] distant land fog start/end` reference for every quality tier
 (18432/24576 since OT3-958, against upstream's 40960 end), and each weather scales it (Foggy, Ashstorm, Blizzard, ...), so a weather's
@@ -522,6 +531,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/files/shaders/compatibility/shadows_fragment.glsl`
 - `openmw/files/shaders/compatibility/sky.frag`
 - `openmw/files/shaders/compatibility/terrain.frag`
+- `openmw/files/shaders/compatibility/terrain_layers.frag` — OT3-1073: new, a chunk's layers four to a pass
 - `openmw/files/shaders/compatibility/terrain.vert`
 - `openmw/files/shaders/compatibility/water.frag`
 - `openmw/files/shaders/lib/core/fragment.glsl`

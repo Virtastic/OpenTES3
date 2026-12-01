@@ -700,7 +700,8 @@ test('OT3-923: terrain and sky list their texture matrix units, and the call sit
   for (const [t, d, label] of perms) if (t.startsWith('objects.') && !/\(UV animated\)/.test(label)) assert.equal(d.textureMatrixUniforms, undefined, `${label}: only UV-animated objects list units (OT3-924)`);
   const mat = read('openmw', 'components', 'terrain', 'material.cpp');
   assert.match(mat, /constexpr const char\* sTextureMatrixUnits = "0,1";/);
-  assert.equal(mat.match(/\["textureMatrixUniforms"\] = sTextureMatrixUnits;/g)?.length, 2, 'terrain and terrain_composite');
+  assert.equal(mat.match(/\["textureMatrixUniforms"\] = sTextureMatrixUnits;/g)?.length, 3, 'terrain, terrain_composite and the grouped layer passes (OT3-1073)');
+  for (const v of keysOf('terrain_layers')) assert.equal(v, '0,1');
   assert.match(mat, /stateset->addUniform\(TexMatUniform::value\(0, layerTexMat\)\);\n\s+stateset->addUniform\(TexMatUniform::value\(1, blendmapTexMat\)\);/);
   const sky = read('openmw', 'apps', 'openmw', 'mwrender', 'sky.cpp');
   assert.match(sky, /defines\["textureMatrixUniforms"\] = "0";\n\s+mEarlyRenderBinRoot->getOrCreateStateSet\(\)->addUniform\(new osg::Uniform\("osg_TextureMatrix0", osg::Matrixf\(\)\)\);/);

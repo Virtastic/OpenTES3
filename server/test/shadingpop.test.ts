@@ -76,6 +76,7 @@ const TIERS = ['low', 'mid', 'high'] as const;
 const FADE_CALLERS: { file: string; arg: RegExp }[] = [
   { file: 'compatibility/objects.frag', arg: /unshadowedLightRatio\(length\(passViewPos\)\)/ },
   { file: 'compatibility/terrain.frag', arg: /unshadowedLightRatio\(euclideanDepth\)/ },
+  { file: 'compatibility/terrain_layers.frag', arg: /unshadowedLightRatio\(euclideanDepth\)/ }, // OT3-1073: four layers a pass
   { file: 'compatibility/groundcover.frag', arg: /unshadowedLightRatio\(euclideanDepth\)/ },
   { file: 'compatibility/bs/default.frag', arg: /unshadowedLightRatio\(euclideanDepth\)/ },
   { file: 'compatibility/water.frag', arg: /unshadowedLightRatio\(distance\(position\.xyz, \(gl_ModelViewMatrixInverse \* vec4\(0\.0, 0\.0, 0\.0, 1\.0\)\)\.xyz\)\)/ },

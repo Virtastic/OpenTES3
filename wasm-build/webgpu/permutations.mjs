@@ -226,6 +226,16 @@ export function permutations() {
     'normal(rg)+blend': { normalMap: true, reconstructNormalZ: true, blendMap: true },
     'base layer normal': { normalMap: true, writeNormals: false }, 'base layer specular': { normalMap: true, specularMap: true, writeNormals: false },
   })) program('terrain', terrainDefines(t), `terrain ${label}`);
+  // OT3-1073: the grouped layer passes (material.cpp createGroupedPasses): terrain.vert as the
+  // blended layer above, byte for byte, with terrain_layers.frag for 2-4 layers of a group (a group
+  // of 1 is a chunk whose layer count is 1 more than a multiple of 4), last group or not.
+  for (const layerCount of ['1', '2', '3', '4']) {
+    for (const writeNormals of [false, true]) {
+      const d = terrainDefines({ blendMap: true, writeNormals }), id = nextId++;
+      const l = `terrain ${layerCount} layers in one pass${writeNormals ? ' (last pass)' : ''}`;
+      out.push(['terrain.vert', d, l, [id]], ['terrain_layers.frag', { ...d, layerCount }, l, [id]]);
+    }
+  }
   for (const blend of ['0', '1']) program('terrain_composite', { blendMap: blend, ...TERRAIN_TEXMAT }, `terrain composite blendMap=${blend}`); // material.cpp createPasses
   program('sky', { ...STEREO, ...SKY_TEXMAT }, 'sky'); // sky.cpp
   program('water', WATER(true), 'water refraction'); // water.cpp:744

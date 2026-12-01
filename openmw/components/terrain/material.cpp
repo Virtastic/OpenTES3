@@ -14,7 +14,10 @@
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/stereomanager.hpp>
 
+#include <algorithm>
+#include <cstdlib>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -216,12 +219,127 @@ namespace
     };
 }
 
+#ifdef __EMSCRIPTEN__
+namespace
+{
+    // OT3-1073: the web draws a chunk's texture layers kLayersPerPass at a time. Upstream draws the
+    // chunk once per layer (2.4-3.7 times for a near chunk of the retail land, counted from the
+    // masters' VTEX), and every pass runs the whole terrain fragment shader: 32 point lights, the
+    // shadow lookup, fog. terrain_layers.frag blends up to four layers' textures by their blendmaps
+    // and lights the result once, writing rgb = sum(w_i * tex_i) / W and alpha = W (W = sum of the
+    // group's weights); with the first group's SRC_ALPHA, ZERO and the others' SRC_ALPHA, ONE the
+    // framebuffer gets sum over groups of W * lit(sum/W) = sum over layers of w_i * lit(tex_i): the
+    // multi-pass result (lighting, specular and fog are linear in the colour and the blend weights
+    // of a chunk sum to 1), in ceil(n / 4) passes. Retail land layers have no normal, specular or
+    // parallax maps; a chunk with any (a mod) keeps the per-layer path, as do composite maps.
+    // OMW_TERRAIN_MULTIPASS=1 (the page's ?terrainpasses=multi, QA) forces the per-layer path.
+    constexpr std::size_t kLayersPerPass = 4;
+
+    bool groupedLayersApply(const std::vector<Terrain::TextureLayer>& layers,
+        const std::vector<osg::ref_ptr<osg::Texture2D>>& blendmaps, bool isComposite, bool esm4terrain)
+    {
+        if (isComposite || esm4terrain || layers.size() < 2 || blendmaps.size() != layers.size())
+            return false;
+        for (const auto& layer : layers)
+            if (layer.mNormalMap || layer.mSpecular || layer.mParallax)
+                return false;
+        static const bool forcedOff = [] {
+            const char* v = std::getenv("OMW_TERRAIN_MULTIPASS");
+            return v != nullptr && v[0] == '1';
+        }();
+        return !forcedOff;
+    }
+}
+#endif
+
 namespace Terrain
 {
+#ifdef __EMSCRIPTEN__
+    // OT3-1073: a pass per group of up to kLayersPerPass layers (groupedLayersApply above).
+    static std::vector<osg::ref_ptr<osg::StateSet>> createGroupedPasses(Resource::SceneManager* sceneManager,
+        const std::vector<TextureLayer>& layers, const std::vector<osg::ref_ptr<osg::Texture2D>>& blendmaps,
+        int blendmapScale, float layerTileSize)
+    {
+        auto& shaderManager = sceneManager->getShaderManager();
+        std::vector<osg::ref_ptr<osg::StateSet>> passes;
+        const osg::TexMat* layerTexMat = layerTileSize != 1.f ? LayerTexMat::value(layerTileSize).get() : nullptr;
+        const osg::TexMat* blendmapTexMat = BlendmapTexMat::value(blendmapScale).get();
+
+        for (std::size_t first = 0; first < layers.size(); first += kLayersPerPass)
+        {
+            const std::size_t count = std::min(kLayersPerPass, layers.size() - first);
+            const bool firstPass = first == 0;
+            const bool lastPass = first + count == layers.size();
+
+            osg::ref_ptr<osg::StateSet> stateset(new osg::StateSet);
+            stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
+            if (sceneManager->getSupportsNormalsRT())
+                stateset->setAttribute(new osg::Disablei(GL_BLEND, 1));
+            stateset->setRenderBinDetails(firstPass ? 0 : 1, "RenderBin");
+            if (firstPass)
+            {
+                stateset->setAttributeAndModes(BlendFuncFirst::value(), osg::StateAttribute::ON);
+                stateset->setAttributeAndModes(LequalDepth::value(), osg::StateAttribute::ON);
+            }
+            else
+            {
+                stateset->setAttributeAndModes(BlendFunc::value(), osg::StateAttribute::ON);
+                stateset->setAttributeAndModes(EqualDepth::value(), osg::StateAttribute::ON);
+            }
+
+            // Layer k of the group: its texture on unit 2k+1 and its blendmap on 2k+2, except the
+            // group's first (units 0 and 1, as the per-layer path binds them, with their TexMats).
+            // Unit 2 stays the per-layer path's normal map slot.
+            for (std::size_t k = 0; k < count; ++k)
+            {
+                const unsigned int diffuseUnit = k == 0 ? 0 : static_cast<unsigned int>(2 * k + 1);
+                const unsigned int blendUnit = k == 0 ? 1 : static_cast<unsigned int>(2 * k + 2);
+                stateset->setTextureAttributeAndModes(diffuseUnit, layers[first + k].mDiffuseMap);
+                stateset->setTextureAttributeAndModes(blendUnit, blendmaps[first + k].get());
+                const std::string suffix = k == 0 ? std::string() : std::to_string(k);
+                stateset->addUniform(shaderManager.getConstUniform("diffuseMap" + suffix, static_cast<int>(diffuseUnit)));
+                stateset->addUniform(shaderManager.getConstUniform("blendMap" + suffix, static_cast<int>(blendUnit)));
+            }
+            if (layerTexMat)
+                stateset->setTextureAttributeAndModes(0, LayerTexMat::value(layerTileSize), osg::StateAttribute::ON);
+            stateset->setTextureAttributeAndModes(1, BlendmapTexMat::value(blendmapScale));
+            stateset->addUniform(TexMatUniform::value(0, layerTexMat));
+            stateset->addUniform(TexMatUniform::value(1, blendmapTexMat));
+
+            // The vertex shader is the per-layer path's blended layer, byte for byte (same source,
+            // same hash, the module WebGPU already has); the fragment shader adds the layer count.
+            Shader::ShaderManager::DefineMap defineMap;
+            defineMap["normalMap"] = "0";
+            defineMap["blendMap"] = "1";
+            defineMap["specularMap"] = "0";
+            defineMap["parallax"] = "0";
+            defineMap["writeNormals"] = lastPass ? "1" : "0";
+            defineMap["reconstructNormalZ"] = "0";
+            Stereo::shaderStereoDefines(defineMap);
+            defineMap["textureMatrixUniforms"] = sTextureMatrixUnits;
+            Shader::ShaderManager::DefineMap fragDefines = defineMap;
+            fragDefines["layerCount"] = std::to_string(count);
+            auto vert = shaderManager.getShader("terrain.vert", defineMap, osg::Shader::VERTEX);
+            auto frag = shaderManager.getShader("terrain_layers.frag", fragDefines, osg::Shader::FRAGMENT);
+            if (!vert || !frag)
+                throw std::runtime_error("failed initializing shader: terrain_layers");
+            stateset->setAttributeAndModes(shaderManager.getProgram(std::move(vert), std::move(frag)));
+            stateset->addUniform(UniformCollection::value().mColorMode);
+
+            passes.push_back(stateset);
+        }
+        return passes;
+    }
+#endif
+
     std::vector<osg::ref_ptr<osg::StateSet>> createPasses(Resource::SceneManager* sceneManager,
         const std::vector<TextureLayer>& layers, const std::vector<osg::ref_ptr<osg::Texture2D>>& blendmaps,
         int blendmapScale, float layerTileSize, bool isComposite, bool esm4terrain)
     {
+#ifdef __EMSCRIPTEN__
+        if (groupedLayersApply(layers, blendmaps, isComposite, esm4terrain))
+            return createGroupedPasses(sceneManager, layers, blendmaps, blendmapScale, layerTileSize);
+#endif
         auto& shaderManager = sceneManager->getShaderManager();
         std::vector<osg::ref_ptr<osg::StateSet>> passes;
 
