@@ -7,8 +7,8 @@
 // frame. On the harness loopback (no link shaper) the true round trip is a few ms:
 //   1. over 40 s the shown round trip (omw.state.rttMs, one per answered 3 s ping) has a median
 //      under S932_MAX_MS (default 30), whatever the client's frame time;
-//   2. the indicator's view (omw.state.netview) is ok|good.
-// s740 still proves the bands against a shaped link (the shaper delays the pong frame itself).
+//   (It also read the top-right indicator's view, omw.state.netview; that indicator is gone, OT3-1036.)
+// s740 still proves the ranges against a shaped link (the shaper delays the pong frame itself).
 //
 //   SCENARIOS="s932" bash ci/jenkins/run-harness.sh
 import assert from 'node:assert/strict';
@@ -18,7 +18,7 @@ export const timeoutMs = 420_000;
 
 export default async function run(ctx) {
   const a = await ctx.launchClient('ping-a', '', { joinTimeoutMs: 300_000 });
-  await a.waitFor('/^ok\\|\\w+\\|\\d+$/.test(String(window.omw.state.netview||""))', 60_000, 'the indicator has a first round trip');
+  await a.waitFor('/^\\d+$/.test(String(window.omw.state.rttMs||""))', 60_000, 'a first round trip');
   const samples = [];
   let last = '';
   const t0 = Date.now();
@@ -33,7 +33,5 @@ export default async function run(ctx) {
   const sorted = [...samples].sort((x, y) => x - y);
   const median = sorted[Math.floor(sorted.length / 2)];
   assert.ok(median < MAX_MS, `the loopback round trip shows under ${MAX_MS} ms (median ${median})`);
-  const view = String(await a.eval('String(window.omw.state.netview||"")'));
-  assert.match(view, /^ok\|good\|/, `the indicator is green on the loopback (${view})`);
-  ctx.log(`PASS: median ${median} ms over ${samples.length} samples; ${view}`);
+  ctx.log(`PASS: median ${median} ms over ${samples.length} samples`);
 }

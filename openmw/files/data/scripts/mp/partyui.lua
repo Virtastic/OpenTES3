@@ -461,37 +461,34 @@ function M.newCompass(env)
 end
 
 -- The pieces behind one object for player.lua: the same state feeds each, a switch apiece.
--- net (optional, OT3-652): the connection indicator (netstatus.new), fed by setNet.
 -- revive (optional, OT3-296 part 1): the revive HUD (reviveui.new), fed by setRevive.
-function M.newHud(env, net, revive)
-    local hud = { frame = M.new(env), compass = M.newCompass(env), net = net, revive = revive }
+-- OT3-1036: no connection indicator piece any more (the top-right latency meter is gone).
+function M.newHud(env, revive)
+    local hud = { frame = M.new(env), compass = M.newCompass(env), revive = revive }
     function hud.setMembers(list) hud.frame.setMembers(list); hud.compass.setMembers(list) end
     function hud.setDowned(others) hud.frame.setDowned(others); hud.compass.setDowned(others) end
     function hud.setWorld(w) hud.frame.setWorld(w) end
-    function hud.setNet(q) if hud.net then hud.net.push(q) end end
     function hud.setRevive(snap) if hud.revive then hud.revive.setSnapshot(snap) end end
-    -- what = 'party' | 'compass' | 'net' | 'revive' (| 'giveup'); -> true when it named a piece
+    -- what = 'party' | 'compass' | 'revive' (| 'giveup'); -> true when it named a piece
     function hud.setEnabled(what, on)
         if what == 'party' then hud.frame.setEnabled(on) return true end
         if what == 'compass' then hud.compass.setEnabled(on) return true end
-        if what == 'net' and hud.net then hud.net.setEnabled(on) return true end
         if what == 'revive' and hud.revive then hud.revive.setEnabled(on) return true end
         -- Not a piece: the page saying its give-up hold started / ended (the revive HUD draws it).
         if what == 'giveup' and hud.revive then hud.revive.setGiveUp(on) return true end
         return false
     end
-    -- OT3-296: a game window is open (M.menuHides): the frame and the compass hide; the net
-    -- indicator and the revive HUD stay (see the header). -> true on an edge (open/close).
+    -- OT3-296: a game window is open (M.menuHides): the frame and the compass hide; the revive
+    -- HUD stays (see the header). -> true on an edge (open/close).
     function hud.setMenu(open)
         local a = hud.frame.setMenu(open)
         local b = hud.compass.setMenu(open)
         return a or b
     end
-    function hud.active() return hud.frame.enabled or hud.compass.enabled or (hud.net ~= nil and hud.net.enabled)
+    function hud.active() return hud.frame.enabled or hud.compass.enabled
         or (hud.revive ~= nil and hud.revive.enabled) end
     function hud.update(dt)
         hud.frame.update(dt); hud.compass.update(dt)
-        if hud.net then hud.net.update(dt) end
         if hud.revive then hud.revive.update(dt) end
     end
     return hud

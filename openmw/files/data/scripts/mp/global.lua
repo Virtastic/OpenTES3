@@ -1742,8 +1742,6 @@ end
 net.onProfileResult = function(msg)
     toPlayer('MP_ProfileResult', { ok = msg.ok == true, error = msg.error or '' })
 end
--- OT3-652: the connection indicator's feed (state, round trip, silence), 2 Hz and on each state change.
-net.qualityFn = function(q) toPlayer('MP_NetQuality', q) end
 
 local eventHandlers = {
     MP_TransportOpen = function() net.onOpen() end,

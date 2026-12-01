@@ -76,9 +76,9 @@ test('the HTML HUD is gone: no frame, no compass, no rings, no protection pill, 
   assert.doesNotMatch(html, /omw-hud-(party|compass|revive)/, 'no body class for a page twin');
   assert.doesNotMatch(html, /opentes3\.hud(Party|Compass|Revive)/, 'no saved switch');
   assert.doesNotMatch(html, /hud-' \+ h\[0\] \+ '-toggle|page\.set\.hud_/, 'no Settings rows for them');
-  assert.match(html, /var HUD_KEYS = \{ net: 'opentes3\.hudNet' \};/, 'only the connection indicator keeps a page switch');
+  // OT3-1036: and the connection indicator's switch went with the indicator.
+  assert.doesNotMatch(html, /HUD_KEYS|opentes3\.hudNet|hud-net-toggle|applyHud\(|page\.set\.net|omw\.state\.netview/, 'no page HUD switch at all');
   assert.doesNotMatch(html, /function renderParty|PARTYCOMPASS|compassLayout|dnCompassMarks/);
-  assert.match(html, /if \(ready\) applyHud\('net', true\);/);
 });
 
 test('touch and gamepad still give up, call for help and start a revive', opts, () => {

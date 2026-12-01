@@ -5289,8 +5289,8 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 .omw-modal .omw-err{ margin:12px 0 0; min-height:1.2em; color:var(--mw-bad, #d7643c); font-size:15px; }
 .omw-modal .omw-back{ display:inline-block; margin-top:10px; font-size:15px; color:var(--mw-text, #caa560); }
 /* Small corner buttons over the game (single player's Download save): the theme's button, sized
-   for the corner. Multiplayer puts nothing of the page's in the top-right corner: it is the
-   connection indicator's alone (OT3-763). */
+   for the corner. Multiplayer puts nothing of the page's in the top-right corner (OT3-763; the
+   connection indicator that sat there is gone, OT3-1036). */
 .omw-corner-btn{ min-height:30px; padding:3px 12px; cursor:pointer; font:15px/1.1 var(--mw-font, Georgia, serif); letter-spacing:.03em;
   color:var(--mw-text, #caa560); background:var(--mw-fill, rgba(12,9,6,.86)); border:1px solid var(--mw-frame, #6e5a3a); border-radius:0;
   border-color:var(--mw-frame-hi, #a38a5c) var(--mw-frame-lo, #2e2416) var(--mw-frame-lo, #2e2416) var(--mw-frame-hi, #a38a5c);
@@ -6676,26 +6676,10 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     try { localStorage.setItem('opentes3.plates', on ? '1' : '0'); } catch(e){}
     cmd('plates:' + (on ? 'on' : 'off'));
   }
-  // OT3-652: 'net', the connection indicator the game draws (scripts/mp/netstatus.lua): ON unless
-  // the player hid it, remembered per browser like the nameplates.
   // OT3-296: the party frame, the compass and the revive HUD are the game's alone (partyui.lua,
-  // reviveui.lua: on by default in the engine), so they have no page switch any more; the engine
-  // still takes hud:party|compass|revive:on|off (a QA switch, not a setting).
-  var HUD_KEYS = { net: 'opentes3.hudNet' };
-  var HUD_DEFAULT_ON = { net: true };
-  function hudOn(what){
-    try {
-      var v = localStorage.getItem(HUD_KEYS[what]);
-      return HUD_DEFAULT_ON[what] ? v !== '0' : v === '1';
-    } catch(e){ return !!HUD_DEFAULT_ON[what]; }
-  }
-  function applyHud(what, send){
-    if (send) cmd('hud:' + what + ':' + (hudOn(what) ? 'on' : 'off'));
-  }
-  function setHud(what, on){
-    try { localStorage.setItem(HUD_KEYS[what], on ? '1' : '0'); } catch(e){}
-    applyHud(what, true);
-  }
+  // reviveui.lua: on by default in the engine), so they have no page switch; the engine still
+  // takes hud:party|compass|revive:on|off (a QA switch, not a setting). OT3-1036: the connection
+  // indicator (the top-right latency meter, OT3-652) and its Settings row are gone.
   function setChatHidden(v){
     try { localStorage.setItem('opentes3.chatHidden', v ? '1' : '0'); } catch(e){}
     applyChatVisibility();
@@ -6839,7 +6823,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       .then(function(d){ if (d && d.ticket) window.__omwSpareTicket = { ticket: d.ticket, at: Date.now() }; })
       .catch(function(){});
   }
-  // OT3-763 (maintainer, 2026-11-17): the top-right corner holds only the connection indicator,
+  // OT3-763 (maintainer, 2026-11-17): nothing of the page's in the top-right corner (it then held only the
+  // connection indicator, itself gone since OT3-1036),
   // so OT3-370's Friends button is gone and the friend list opens once creation is done. A whisper
   // a friend sends during creation still shows in the feed, and Enter (in the world, no engine
   // window open) opens the whisper-only chat to answer it (omwKeyRoute 'chat' before ready).
@@ -7313,25 +7298,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       plRow.appendChild(el('div','setlbl',pageT('page.set.plates')));
       plRow.appendChild(plBtn);
       sec.appendChild(plRow);
-      // OT3-652: the connection indicator (top right, drawn by the game) and the round trip now.
-      var ncRow = el('div','setrow');
-      var nv = String((window.omw && window.omw.state && window.omw.state.netview) || '').split('|');
-      var NC_BAND = { good: 'page.set.net_good', fair: 'page.set.net_fair', poor: 'page.set.net_poor' };
-      var ncNote = nv[0] === 'ok' && nv[2] ? pageT('page.set.net_rtt', { ms: nv[2], band: pageT(NC_BAND[nv[1]] || 'page.set.net_measuring') })
-        : pageT(nv[0] === 'stall' ? 'page.set.net_stall' : 'page.set.net_rtt_measuring');
-      var ncBtn = el('button','btn', pageT(hudOn('net') ? 'page.set.net_hide' : 'page.set.net_show'));
-      ncBtn.setAttribute('data-t','hud-net-toggle');
-      ncBtn.setAttribute('aria-pressed', hudOn('net') ? 'true' : 'false');
-      ncBtn.onclick = function(){
-        setHud('net', !hudOn('net'));
-        ncBtn.textContent = pageT(hudOn('net') ? 'page.set.net_hide' : 'page.set.net_show');
-        ncBtn.setAttribute('aria-pressed', hudOn('net') ? 'true' : 'false');
-        setStatus(pageT(hudOn('net') ? 'page.set.net_shown' : 'page.set.net_hidden'));
-      };
-      ncRow.appendChild(el('div','setlbl',pageT('page.set.net')));
-      ncRow.appendChild(ncBtn);
-      sec.appendChild(ncRow);
-      sec.appendChild(el('div','note', pageT('page.set.net_note', { now: ncNote })));
       dnSettingsRow(sec); // OT3-294: revive hold / toggle
       tcSettingsRow(sec); // OT3-296: touch controls
       rendererSettingsRow(sec); // OT3-258: WebGL2 / WebGPU, only where there is a choice
@@ -8449,7 +8415,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // The lines carried across a world switch are on screen before anyone speaks.
       if (ready && chatPrior.length) renderFeed();
       if (ready) cmd('plates:' + (platesOn() ? 'on' : 'off')); // OT3-99: the saved choice reaches the engine
-      if (ready) applyHud('net', true); // OT3-652: and the connection indicator's
       // The moment multiplayer unlocks, walk a first-timer through what just appeared.
       if (ready && !tourSeen('unlocked')) openTour('unlocked');
     }

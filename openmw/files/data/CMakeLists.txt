@@ -143,7 +143,6 @@ set(BUILTIN_DATA_FILES
     scripts/mp/partyui.lua
     scripts/mp/reviveui.lua
     scripts/mp/partymap.lua
-    scripts/mp/netstatus.lua
     scripts/mp/drift.lua
     scripts/mp/net.lua
     scripts/mp/objects.lua

@@ -231,19 +231,7 @@ do
             mp.set('hudCompassBox', json.encode(partyui.compassBox(marks))) end,
         hideCompass = function() if penv then penv.hideCompass() end; mp.set('hudCompassDrawn', '[]'); mp.set('hudCompassBox', '') end,
         destroy = function() if penv then penv.destroy() end end,
-    }, (function() -- OT3-652: the connection indicator, on by default (hud:net:off hides it)
-        local netstatus = require('scripts.mp.netstatus')
-        local nenv = nil
-        local function nengine()
-            if not nenv and not mp.isSystem() then nenv = netstatus.engineEnv() end
-            return nenv
-        end
-        return netstatus.new({
-            render = function(lay) local e = nengine(); if e then e.render(lay) end end,
-            hide = function() if nenv then nenv.hide() end end,
-            destroy = function() if nenv then nenv.destroy() end end,
-        })
-    end)(), (function() -- OT3-296 part 1: the revive HUD, off until hud:revive:on
+    }, (function() -- OT3-296 part 1: the revive HUD, off until hud:revive:on
         local reviveui = require('scripts.mp.reviveui')
         local renv = nil
         local function rengine()
@@ -1426,7 +1414,6 @@ local function dispatch(cmd)
         end
         -- OT3-296: in-play HUD pieces drawn by the engine GUI, on by default; 'hud:party|compass|revive:on|off'
         -- switches one (a QA switch: the page no longer has a setting for them).
-        -- OT3-652: 'hud:net:on|off', the connection indicator (on unless the player hid it).
         -- 'hud:giveup:on|off' is not a piece: the page's give-up hold started / ended, which the
         -- engine downed panel draws as a bar (reviveui.setGiveUp; mirrored as hud_giveup).
         local hudWhat, hudOn = cmd:match('^hud:(%a+):(%a+)$')
@@ -2325,14 +2312,6 @@ local script = {
             if partyUi and partyUi.map then partyUi.map.set(type(data) == 'table' and data.members or {}) end -- OT3-744
         end,
         MP_PhaseRefused = pwOnRefused,
-        -- OT3-652: the connection indicator's feed (global.lua net.qualityFn, 2 Hz + state changes).
-        MP_NetQuality = function(q)
-            if not partyUi or not partyUi.net then return end
-            partyUi.setNet(q)
-            -- What the indicator shows (mode|band|ms), for the scenarios and the page's Settings row.
-            local v = partyUi.net.view()
-            mp.set('netview', v and (v.mode .. '|' .. tostring(v.band or '') .. '|' .. tostring(v.ms and math.floor(v.ms + 0.5) or '')) or 'none')
-        end,
         -- Phase 3: our authoritative pose from the peer (own entry of PlayerStateBatch).
         MP_SelfState = onSelfState,
         -- Phase 4A: our authoritative bars, as the peer simulated them (NPC swings, falls,

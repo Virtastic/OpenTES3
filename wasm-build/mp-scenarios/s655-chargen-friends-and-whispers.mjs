@@ -9,8 +9,8 @@
 // locked: the feed shows whispers only until creation ends.
 //   1. A starts a NEW game (in creation, s313's boot); B is an established character in Seyda
 //      Neen;
-//   2. OT3-763 (maintainer, 2026-11-17): the top-right corner is the connection indicator's
-//      alone, so the Friends button is gone: no page button sits there during creation;
+//   2. OT3-763 (maintainer, 2026-11-17): the page puts nothing in the top-right corner (then the
+//      connection indicator's; that went in OT3-1036), so the Friends button is gone: no page button sits there during creation;
 //   3. B whispers A by account key: A receives it (chat mirror, channel whisper) and A's feed
 //      is on screen and shows it (Enter answers it); B's World line never shows in A's feed
 //      while A is in creation;
@@ -25,7 +25,7 @@ const st = async (c, k) => String(await c.eval(`String(window.omw.state.${k}||''
 const nameOf = async (c) => String(await c.eval('window.__omwSelfName || ""'));
 const say = (c, channel, to, text) => c.eval(`window.omw.send(${JSON.stringify(`chatx:${channel}:${to}:${text}`)})`);
 const FRIENDS_BTN = `[...document.querySelectorAll('button')].find(function(b){return b.getAttribute('aria-label')==='Friends and whispers';})`;
-// Any page button fixed in the top-right corner (the connection indicator is the engine's).
+// Any page button fixed in the top-right corner (OT3-763: there must be none).
 const topRightButtons = `[...document.querySelectorAll('button')].filter(function(b){var r=b.getBoundingClientRect();return r.width>0&&r.top<80&&r.right>innerWidth-120;}).map(function(b){return b.id||b.textContent;}).join(',')`;
 const feedOnScreen = `(function(){var c=document.getElementById('omw-chat');return !!c&&c.style.display!=='none';})()`;
 const socialShown = `!!document.getElementById('omw-social')&&document.getElementById('omw-social').classList.contains('show')`;

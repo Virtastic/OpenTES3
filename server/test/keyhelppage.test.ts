@@ -6,7 +6,7 @@
 // reminder and the Controls window removed ("JUST NO", "AGAIN no remove that dude"); the reminder
 // had come back once before, so this file fails if either does, on the page, in the string table
 // or in the client Lua. The creation toast stays (the CGNOTE block, executed here), and so does
-// the maintainer's call that the top-right corner is the connection indicator's alone.
+// the maintainer's call that the page puts nothing in the top-right corner (the connection indicator that sat there went in OT3-1036).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -79,7 +79,7 @@ test('the creation toast: in the world before the character exists; its line nam
   assert.match(html, /if \(act === 'locked'\)\{ showCgNote\(\); return; \}/, 'Enter or O before the unlock says why');
 });
 
-test('the top-right corner is the connection indicator\'s alone (maintainer, OT3-763)', opts, () => {
+test('nothing of the page in the top-right corner (maintainer, OT3-763; the indicator there is gone, OT3-1036)', opts, () => {
   assert.doesNotMatch(html, /cgBtn/, 'the Friends button is gone');
   assert.doesNotMatch(html, /'Friends and whispers'/);
   // The single-player Download save button is the only page element pinned top right, and

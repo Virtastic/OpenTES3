@@ -53,7 +53,7 @@ export const SWIM_DEFAULTS = {
  * The ground mask, as fractions of the frame: the lower half below the crosshair, without the
  * HUD strip along the bottom (the health/magicka/fatigue bars and the weapon/spell boxes on the
  * left, the minimap on the right: the bottom ~20 % at 1280x720) and a margin at the sides. The
- * compass and the net indicator are at the top, outside it.
+ * compass is at the top, outside it.
  */
 export const GROUND_MASK = { x0: 0.04, x1: 0.96, y0: 0.55, y1: 0.78 };
 /** How much more (absolute share) the objshadow variant may change than its base and still read "not worse". */
