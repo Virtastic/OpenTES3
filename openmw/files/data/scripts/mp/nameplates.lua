@@ -402,10 +402,16 @@ function M.new(env)
             local mk = self.markers[p.id]
             if pos and (self.enabled or mk) then
                 seen[p.id] = true
-                -- A body lying down: the marker sits lower than a standing head.
+                -- A body lying down: the marker sits lower than a standing head. OT3-1066: so does
+                -- a DEAD one's name. A corpse lies a whole minute now (OT3-1076's wait) and its
+                -- plate stayed at head height, 120 u over the origin of a body flat on the ground:
+                -- a name in the air over nobody (s1300's 30 s frame from B: A's name hung over the
+                -- water, high above A's body lying on the shore).
+                local low = mk or (env.deadOf and env.deadOf(p.obj) == true)
+                local dz = low and M.BODY_Z or M.HEAD_Z
                 live[#live + 1] = { id = p.id, obj = p.obj, name = p.name, title = p.title, status = self.status[p.id], marker = mk,
-                    sneak = p.sneak == true, dz = mk and M.BODY_Z or M.HEAD_Z, level = p.level, friend = p.friend == true,
-                    pos = { x = pos.x, y = pos.y, z = pos.z + (mk and M.BODY_Z or M.HEAD_Z) } }
+                    sneak = p.sneak == true, dz = dz, level = p.level, friend = p.friend == true,
+                    pos = { x = pos.x, y = pos.y, z = pos.z + dz } }
             end
         end
         -- A downed player whose body we do not puppet (out of the plate list): where the server says they fell.
@@ -619,7 +625,32 @@ end
 -- never culled anything: every player behind the viewer within MAX_DIST had a plate drawn at
 -- that mirrored spot in front, where nobody stands. Depth along the view direction decides
 -- instead; points closer than NEAR_PLANE (inside the near clip plane) are not drawn either.
+--
+-- OT3-1066 (release 2 proof, fb7ea79e): the first fix took the view direction from
+-- camera.viewportToWorldVector(centre). That binding returns inverse(view) * (0,0,-1) MINUS
+-- camera.getPosition(): a point ONE unit ahead of the view matrix's eye, less a position that is
+-- only the same eye when the two agree. In first person they do not, by design: updateCamera
+-- re-reads the head bone after the animation for the view (camera.cpp "It is a hack ... becomes
+-- different from mPosition"), while getPosition is Camera::update's mPosition; and the eye sits
+-- ~70 000 u from the origin in float. Against a 1-unit vector, any gap of a unit or more turns the
+-- "direction" round. The depth now comes from the very matrix worldToViewportVector projects
+-- with (camera.getViewTransform: mViewMatrix), as the point's eye-space z (OSG eye space looks
+-- down -z): in front iff z_eye < -NEAR_PLANE. One source for the cull and the projection.
 M.NEAR_PLANE = 1
+--- In front of the camera, from the point's eye-space z (the view transform applied to it).
+function M.inFrontEye(zEye)
+    zEye = tonumber(zEye)
+    if not zEye then return true end -- no view transform: the old behaviour
+    return zEye < -M.NEAR_PLANE
+end
+--- The view direction (unit) from the camera's yaw and pitch as openmw.camera gives them (the
+--- objects' convention: yaw 0 = +y, clockwise toward +x; pitch > 0 looks down): camera.cpp
+--- getOrient applied to +y. The fallback when the view transform cannot be read.
+function M.forwardOf(yaw, pitch)
+    yaw, pitch = tonumber(yaw) or 0, tonumber(pitch) or 0
+    local cp = math.cos(pitch)
+    return { x = math.sin(yaw) * cp, y = math.cos(yaw) * cp, z = -math.sin(pitch) }
+end
 -- cam = {x,y,z} the camera position, fwd = {x,y,z} the view direction (any length > 0).
 function M.inFront(cam, fwd, x, y, z)
     if not (cam and fwd) then return true end -- no view direction known: the old behaviour
@@ -662,17 +693,22 @@ function M.engineEnv()
     -- OT3-1040: read once a frame (beginFrame), not once a projection: it is two engine calls,
     -- a layer search and two vectors, and update() projects up to MAX_PLATES heads a frame.
     local kx, ky = uiScale()
-    -- OT3-1066: the camera's position and view direction, read once a frame with the GUI scale
-    -- (beginFrame): the centre ray of the viewport is the direction the camera looks.
-    local camP, camF = nil, nil
-    local centre = util.vector2(0.5, 0.5)
+    -- OT3-1066: the view, read once a frame with the GUI scale (beginFrame): the view transform
+    -- worldToViewportVector projects with (see M.inFrontEye). Without one, the camera's position
+    -- and its yaw/pitch (M.forwardOf), never viewportToWorldVector (not a clean direction).
+    local viewT, camP, camF = nil, nil, nil
     local function viewFrame()
+        local okT, T = pcall(camera.getViewTransform)
+        viewT = okT and T or nil
+        if viewT then camP, camF = nil, nil; return end
         local okP, p = pcall(camera.getPosition)
-        local okF, f = pcall(camera.viewportToWorldVector, centre)
+        local okY, yaw = pcall(camera.getYaw)
+        local okI, pitch = pcall(camera.getPitch)
         camP = okP and p or nil
-        camF = okF and f or nil
+        camF = (okY and okI) and M.forwardOf(yaw, pitch) or nil
     end
     viewFrame()
+    local function eyeZ(v) return (viewT * v).z end
     -- obj.position behind a pcall without a new closure per call (posOf runs per plate per frame).
     -- OT3-1066: count 0 = removed (a despawned body: valid, still with its last position) or a
     -- teleport in flight (the position is the old spot): no plate either way.
@@ -728,6 +764,11 @@ function M.engineEnv()
             end)
             return ok and key or nil
         end or nil,
+        -- OT3-1066: a dead body (types.Actor.isDead, as the puppets mirror reads it): its name lies low.
+        deadOf = okT and function(obj)
+            local ok, dead = pcall(function() return types.Actor.isDead(obj) end)
+            return ok and dead == true
+        end or nil,
         liveOf = okSelf and me and function(obj)
             local ok, live = pcall(liveCheck, obj)
             return ok and live == true
@@ -750,9 +791,14 @@ function M.engineEnv()
             return ok and hit or nil
         end or nil,
         project = function(x, y, z)
-            -- OT3-1066: behind the camera = no plate (see M.inFront; v.z is a distance, never <= 0).
-            if not M.inFront(camP, camF, x, y, z) then return nil end
-            local ok, v = pcall(camera.worldToViewportVector, util.vector3(x, y, z))
+            -- OT3-1066: behind the camera = no plate (v.z is a distance, never <= 0): the point's
+            -- depth in the projection's own view transform (M.inFrontEye), else M.inFront.
+            local p = util.vector3(x, y, z)
+            if viewT then
+                local okZ, ze = pcall(eyeZ, p)
+                if okZ and not M.inFrontEye(ze) then return nil end
+            elseif not M.inFront(camP, camF, x, y, z) then return nil end
+            local ok, v = pcall(camera.worldToViewportVector, p)
             if not ok or not v then return nil end
             return v.x / kx, v.y / ky
         end,

@@ -19,14 +19,23 @@
 //   6. B walks back out; A, still in the shop, draws none for 6 s.
 //   7. TRAVEL. A walks out too; B travels far (snapto: to Bensiberib Camp, 13,3): none for 6 s,
 //      and A stops puppeting B.
-//   8. LOGOUT. B comes back beside A (A draws the plate again), then B's tab closes: once A's
+//   8. LOGOUT. A back at step 1's spot, B comes back beside A (A draws the plate again), then B's tab closes: once A's
 //      roster drops B, no plate of B's for 6 s.
 // Each "none" is sampled every 250 ms over the window, after the plates mirror's own 1 s cadence
-// has passed the transition; a failure names the texts, both cells and A's puppets.
+// has passed the transition; a failure names the texts, both cells, A's puppets and both poses
+// (the camera's mode and yaw included).
+// THE CAMERA (release 2 proof, fb7ea79e): A's camera is first person with the idle vanity orbit
+// OFF (_fixedpose.mjs setupCamera). A bot sends no input, so after fVanityDelay (30 s) the
+// engine's camera.lua put A's camera in Vanity and orbited it round the body: step 8 then read
+// camera yaw -2.48 with the body facing B at +1.57 (B behind the CAMERA: no plate, correctly), and
+// in step 2 the orbiting camera could face B while the body faced away -- a plate over B on
+// screen, correct, read as a failure. Step 2 now also checks that the camera itself looks away
+// from B before it samples, so the verdict is about the plates, not about where the bot looked.
 // RETAIL DATA + an engine baked with TEST_HOOKS=1 from a tree with OT3-1066's nameplates.lua and
 // global.lua. WRITTEN WITHOUT A HARNESS RUN.
 import assert from 'node:assert/strict';
 import { CAVE, YURT, cellOf, enterDoor, poseOf } from './_journey.mjs';
+import { setupCamera } from './_fixedpose.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -49,7 +58,10 @@ const face = (c, p) => c.cmd(`face:${Math.round(p.x)},${Math.round(p.y)},${Math.
 async function what(a, b, idB) {
   const texts = String(await a.eval("window.omw.state.platesTexts||'[]'"));
   const cellB = b ? await cellOf(b).catch(() => '?') : '(closed)';
-  return `A plates=${texts}, A cell "${await cellOf(a)}", B cell "${cellB}", A puppets B: ${await a.eval(puppetsExpr(idB))}`;
+  const pa = await poseOf(a).catch(() => null);
+  const pb = b ? await poseOf(b).catch(() => null) : null;
+  return `A plates=${texts}, A cell "${await cellOf(a)}", B cell "${cellB}", A puppets B: ${await a.eval(puppetsExpr(idB))}`
+    + `, A pose ${JSON.stringify(pa)}, B pose ${JSON.stringify(pb)}`;
 }
 
 /** A draws no plate of B's for `ms`, sampled every 250 ms. */
@@ -80,6 +92,8 @@ export default async function run(ctx) {
   const idB = String(await b.eval('window.omw.state.playerId'));
   await a.waitFor(puppetsExpr(idB), STEP, 'A puppets B');
   await a.cmd('plates:on');
+  // First person, the vanity orbit off: A's camera looks where A's body faces (see the header).
+  ctx.log(`A's camera: ${await setupCamera(ctx, a, 'fargoth')}, vanity off`);
 
   // 1. The control, outdoors.
   const pa = await poseOf(a);
@@ -92,6 +106,17 @@ export default async function run(ctx) {
   await face(a, { x: pa2.x - 300, y: pa2.y, z: pa2.z });
   await ctx.sleep(1_000);
   assert.equal(await a.eval(puppetsExpr(idB)), true, '2. B must still be puppeted on A\'s screen (the plate is culled, not the body)');
+  // The CAMERA looks away from B (not only the body): its yaw (objects' convention: 0 = +y,
+  // +pi/2 = +x) against the direction to B. Otherwise B is on screen and a plate is right.
+  await a.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||'null');return !!(p&&p.cam&&p.cam.mode==='FirstPerson'&&Math.sin(p.cam.yaw)<-0.9);})()`,
+    10_000, '2. A\'s camera is first person and looks west, away from B')
+    .catch(async (e) => { throw new Error(`${e.message}\n${await what(a, b, idB)}`); });
+  {
+    const pc = await poseOf(a); const pb = await poseOf(b);
+    const dot = Math.sin(pc.cam.yaw) * (pb.x - pc.x) + Math.cos(pc.cam.yaw) * (pb.y - pc.y);
+    assert.ok(dot < -100, `2. B is not behind A's camera (depth ${dot.toFixed(0)} u along the camera's yaw ${pc.cam.yaw.toFixed(2)})`);
+    ctx.log(`2. A's camera yaw ${pc.cam.yaw.toFixed(2)} (${pc.cam.mode}): B is ${(-dot).toFixed(0)} u behind it`);
+  }
   await noPlate(ctx, a, b, idB, '2. B behind the camera', 5_000);
   await sees(ctx, a, b, idB, '2. A turns back to B');
 
@@ -123,7 +148,14 @@ export default async function run(ctx) {
   await noPlate(ctx, a, b, idB, `7. B travelled to ${YURT.outsideCell}, A in Seyda Neen`);
   await a.waitFor(`!(${puppetsExpr(idB)})`, STEP, '7. A stops puppeting B (far away)');
 
-  // 8. Back beside A, then the tab closes.
+  // 8. Back beside A, then the tab closes. A goes back to step 1's spot first: by the Tradehouse
+  // door, B snapped 300 u east landed 138 u below A, and with A's first-person camera facing it
+  // (yaw 1.57, pitch 0.43) no plate came in 30 s: the occlusion ray (terrain and statics hide a
+  // head) is the one cull left on that path. Step 1's spot is where B 300 u east is in sight.
+  await a.cmd(`snapto:${Math.round(pa.x)},${Math.round(pa.y)},${Math.round(pa.z + 8)}`);
+  await a.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||'null');return !!p && Math.hypot(p.x-(${pa.x}),p.y-(${pa.y})) < 64;})()`,
+    STEP, '8. A is back at the step 1 spot');
+  await ctx.sleep(2_000);
   const pa3 = await poseOf(a);
   await b.cmd(`snapto:${Math.round(pa3.x + 300)},${Math.round(pa3.y)},${Math.round(pa3.z + 8)}`);
   await b.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(await cellOf(a))}`, LONG, '8. B is back in A\'s cell');

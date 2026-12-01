@@ -9602,9 +9602,12 @@ do
   -- The engine's camera, as camerabindings.cpp answers: at the origin looking north (+y); the
   -- projection divides by the depth (w = y), so a point behind comes out mirrored, and z is
   -- the distance from the camera, always positive.
+  -- No getViewTransform here: the fallback (position + yaw/pitch, M.forwardOf) is what runs.
+  local camYaw = 0
   package.loaded['openmw.camera'] = {
     getPosition = function() return { x = 0, y = 0, z = 0 } end,
-    viewportToWorldVector = function() return { x = 0, y = 1, z = 0 } end,
+    getYaw = function() return camYaw end,
+    getPitch = function() return 0 end,
     worldToViewportVector = function(v)
       return { x = 800 + 800 * v.x / v.y, y = 450 - 450 * v.z / v.y, z = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
     end }
@@ -9623,13 +9626,171 @@ do
     check('the player ahead has a plate', texts:find('Ahead', 1, true) ~= nil, texts)
     check('the player behind the camera has none (old: drawn mirrored in front of the viewer)', texts:find('Behind', 1, true) == nil, texts)
     -- Turned round: now the other one.
-    package.loaded['openmw.camera'].viewportToWorldVector = function() return { x = 0, y = -1, z = 0 } end
+    camYaw = math.pi
     local back = package.loaded['openmw.camera'].worldToViewportVector
     package.loaded['openmw.camera'].worldToViewportVector = function(v) return back({ x = -v.x, y = -v.y, z = v.z }) end
     for _ = 1, 3 do pe.update(0.05) end
     texts = table.concat(pe.shownTexts(), '|')
     check('turned round: the plate follows the view (Behind drawn, Ahead gone)', texts:find('Behind', 1, true) ~= nil
       and texts:find('Ahead', 1, true) == nil, texts)
+  end
+  for _, k in ipairs(MODS) do package.loaded[k] = saved[k] end
+  package.loaded['scripts.mp.nameplates'] = nil
+end
+-- OT3-1066 (release 2 proof, fb7ea79e). The first fix took the view direction from
+-- camera.viewportToWorldVector(centre), which camerabindings.cpp computes as
+-- inverse(mViewMatrix) * (0,0,-1) - camera->getPosition(): a point ONE unit ahead of the view
+-- matrix's eye, minus mPosition. The two are only the same eye when they agree; in first person
+-- updateCamera builds the view from the head bone re-read after the animation (camera.cpp "It is
+-- a hack ... becomes different from mPosition"). This camera answers as the engine does, at
+-- Seyda Neen's real coordinates: the view matrix (OSG lookAt, row-vector layout as Matrixf
+-- preMult) from one eye, getPosition from another a few units off. A faces west; B stands 300 u
+-- east, straight behind. The first fix's cull keeps B; the new one asks the view transform.
+print('nameplates.lua -- behind the camera by the projection\'s own view transform (OT3-1066)')
+do
+  local function lookAt(eye, f)
+    -- OSG makeLookAt(eye, eye + f, up = +z): s = f x up, u = s x f; v * M = ((v-e).s, (v-e).u, -(v-e).f)
+    local up = { x = 0, y = 0, z = 1 }
+    local function cross(a, b) return { x = a.y * b.z - a.z * b.y, y = a.z * b.x - a.x * b.z, z = a.x * b.y - a.y * b.x } end
+    local function norm(a) local l = math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z); return { x = a.x / l, y = a.y / l, z = a.z / l } end
+    local sv = norm(cross(f, up)); local uv = cross(sv, f)
+    local function apply(v)
+      local d = { x = v.x - eye.x, y = v.y - eye.y, z = v.z - eye.z }
+      return { x = d.x * sv.x + d.y * sv.y + d.z * sv.z, y = d.x * uv.x + d.y * uv.y + d.z * uv.z, z = -(d.x * f.x + d.y * f.y + d.z * f.z) }
+    end
+    -- inverse(view) applied to an eye-space point: eye + x*s + y*u - z*f
+    local function unapply(p) return { x = eye.x + p.x * sv.x + p.y * uv.x - p.z * f.x,
+      y = eye.y + p.x * sv.y + p.y * uv.y - p.z * f.y, z = eye.z + p.x * sv.z + p.y * uv.z - p.z * f.z } end
+    return setmetatable({ apply = apply, unapply = unapply }, { __mul = function(T, v) return apply(v) end })
+  end
+  local W, H, FOVT = 1600, 900, math.tan(math.rad(60) / 2)
+  -- A at Seyda Neen (s1066's spot), eye 120 u up, looking west (-x); getPosition 10 u west of
+  -- the view's eye (the gap under test; the sweep below runs 0 to 25 u either way).
+  local eyeView = { x = -12415, y = -70046, z = 547 }
+  local fwd = { x = -1, y = 0, z = 0 }
+  local mPosition = { x = eyeView.x - 10, y = eyeView.y, z = eyeView.z }
+  local V = lookAt(eyeView, fwd)
+  local camera = {
+    getPosition = function() return mPosition end,
+    getYaw = function() return -math.pi / 2 end, getPitch = function() return 0 end,
+    getViewTransform = function() return V end,
+    viewportToWorldVector = function(c) -- camerabindings.cpp, as written
+      local aspect = W / H
+      local p = V.unapply({ x = (c.x * 2 - 1) * aspect * FOVT, y = (1 - c.y * 2) * FOVT, z = -1 })
+      return { x = p.x - mPosition.x, y = p.y - mPosition.y, z = p.z - mPosition.z }
+    end,
+    worldToViewportVector = function(v) -- view * projection * window, then z = the distance
+      local e = V.apply(v)
+      local w = -e.z
+      local dx, dy, dz = v.x - mPosition.x, v.y - mPosition.y, v.z - mPosition.z
+      return { x = W / 2 + (W / 2) * (e.x / (FOVT * W / H)) / w, y = H / 2 - (H / 2) * (e.y / FOVT) / w,
+        z = math.sqrt(dx * dx + dy * dy + dz * dz) }
+    end,
+  }
+  -- What the first fix read as "the view direction" on these numbers.
+  local seen = camera.viewportToWorldVector({ x = 0.5, y = 0.5 })
+  check('the engine\'s viewportToWorldVector(centre) is no direction when the eyes differ (points EAST, A looks west)',
+    seen.x > 0, string.format('%.2f,%.2f,%.2f', seen.x, seen.y, seen.z))
+  local MODS = { 'openmw.mp', 'openmw.ui', 'openmw.util', 'openmw.camera', 'openmw.core', 'openmw.types', 'openmw.nearby', 'openmw.self' }
+  local saved = {}
+  for _, k in ipairs(MODS) do saved[k] = package.loaded[k] end
+  local function install(cam)
+    package.loaded['openmw.mp'] = { isSystem = function() return false end }
+    package.loaded['openmw.util'] = { vector2 = function(a, b) return { x = a, y = b } end,
+      vector3 = function(a, b, c) return { x = a, y = b, z = c } end, color = { rgb = function(r, g, b) return { r, g, b } end } }
+    package.loaded['openmw.ui'] = {
+      screenSize = function() return { x = W, y = H } end,
+      layers = setmetatable({ indexOf = function() return 1 end },
+        { __index = function(_, i) if i == 1 then return { name = 'HUD', size = { x = W, y = H } } end end }),
+      TYPE = { Text = 'Text' },
+      create = function(l) return { layout = l, update = function() end, destroy = function() end } end,
+    }
+    package.loaded['openmw.camera'] = cam
+    package.loaded['openmw.core'] = { getRealTime = function() return 0 end }
+    package.loaded['openmw.types'] = {}
+    package.loaded['openmw.nearby'] = {}
+    package.loaded['openmw.self'] = { cell = { isInSameSpace = function() return true end } }
+  end
+  local function body(x, y, z) return { position = { x = x, y = y, z = z }, isValid = function() return true end } end
+  -- B 300 u east of A's feet (straight behind), C 300 u west (ahead).
+  local plates = { { id = 1, name = 'Behind', obj = body(eyeView.x + 300, eyeView.y, eyeView.z - 120) },
+    { id = 2, name = 'Ahead', obj = body(eyeView.x - 300, eyeView.y, eyeView.z - 120) } }
+  local function drawn(path)
+    package.loaded['scripts.mp.nameplates'] = nil
+    local np = dofile(path)
+    local okE, env = pcall(np.engineEnv)
+    if not okE then return 'engineEnv: ' .. tostring(env) end
+    local pe = np.new(env)
+    pe.setPlates(plates)
+    pe.update(0.2)
+    for _ = 1, 3 do pe.update(0.05) end
+    return table.concat(pe.shownTexts(), '|')
+  end
+  install(camera)
+  -- The first fix (commit 20254539, baked into fb7ea79e) culled with M.inFront(getPosition(),
+  -- viewportToWorldVector(centre), point): on these numbers it keeps B's head as "in front".
+  do
+    package.loaded['scripts.mp.nameplates'] = nil
+    local np0 = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+    local b = plates[1].obj.position
+    check('the first fix\'s cull keeps B (straight behind) as in front when getPosition is not the view\'s eye',
+      np0.inFront(mPosition, seen, b.x, b.y, b.z + np0.HEAD_Z) == true)
+  end
+  local t = drawn('./openmw/files/data/scripts/mp/nameplates.lua')
+  check('the view transform: no plate for B behind A', t:find('Behind', 1, true) == nil, t)
+  check('the view transform: the player ahead keeps its plate', t:find('Ahead', 1, true) ~= nil, t)
+  -- Any lag, either way, and standing still: the verdict is the view matrix's alone.
+  for _, lag in ipairs({ -25, -10, -1, 0, 1, 10, 25 }) do
+    mPosition = { x = eyeView.x + lag, y = eyeView.y + lag / 2, z = eyeView.z + lag / 3 }
+    local tl = drawn('./openmw/files/data/scripts/mp/nameplates.lua')
+    check('lag ' .. lag .. ' u between getPosition and the view: B never drawn, the one ahead always',
+      tl:find('Behind', 1, true) == nil and tl:find('Ahead', 1, true) ~= nil, tl)
+  end
+  -- Turned round (the matrix of a camera looking east): B ahead, C behind.
+  V = lookAt(eyeView, { x = 1, y = 0, z = 0 })
+  local tr = drawn('./openmw/files/data/scripts/mp/nameplates.lua')
+  check('turned round: B drawn, the other gone', tr:find('Behind', 1, true) ~= nil and tr:find('Ahead', 1, true) == nil, tr)
+  -- The fallback without a view transform: position + yaw/pitch (M.forwardOf), not viewportToWorldVector.
+  camera.getViewTransform = nil
+  V = lookAt(eyeView, fwd)
+  mPosition = { x = eyeView.x - 10, y = eyeView.y, z = eyeView.z }
+  local tf = drawn('./openmw/files/data/scripts/mp/nameplates.lua')
+  check('no view transform: yaw/pitch decide (B not drawn)', tf:find('Behind', 1, true) == nil and tf:find('Ahead', 1, true) ~= nil, tf)
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  local f0, fw, fd = np.forwardOf(0, 0), np.forwardOf(-math.pi / 2, 0), np.forwardOf(0, math.pi / 4)
+  check('forwardOf: yaw 0 = north, -pi/2 = west, pitch > 0 looks down',
+    math.abs(f0.y - 1) < 1e-9 and math.abs(fw.x + 1) < 1e-9 and fd.z < 0 and fd.y > 0,
+    string.format('%.2f,%.2f / %.2f,%.2f / %.2f,%.2f', f0.x, f0.y, fw.x, fw.y, fd.y, fd.z))
+  check('inFrontEye: eye space looks down -z', np.inFrontEye(-300) == true and np.inFrontEye(300) == false
+    and np.inFrontEye(-0.5) == false and np.inFrontEye(nil) == true)
+  -- A DEAD body's name lies low (BODY_Z, as a downed marker), not at head height over a corpse
+  -- flat on the ground (s1300's frame from B: A's name over the water, the body on the shore).
+  camera.getViewTransform = function() return V end
+  package.loaded['openmw.types'] = { Actor = { isDead = function(o) return o.dead == true end } }
+  do
+    package.loaded['scripts.mp.nameplates'] = nil
+    local npd = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+    local okE, env = pcall(npd.engineEnv)
+    check('engineEnv with openmw.types builds', okE, tostring(env))
+    if okE then
+      local alive = body(eyeView.x - 300, eyeView.y + 40, eyeView.z - 120)
+      local corpse = body(eyeView.x - 300, eyeView.y - 40, eyeView.z - 120); corpse.dead = true
+      local pe = npd.new(env)
+      pe.setPlates({ { id = 1, name = 'Alive', obj = alive }, { id = 2, name = 'Corpse', obj = corpse } })
+      pe.update(0.2)
+      local dz = {}
+      for _, sl in ipairs(pe.sel) do dz[sl.id or sl.name] = sl.dz end
+      local function dzOf(id, name) return dz[id] or dz[name] end
+      check('a dead body\'s plate sits at BODY_Z, a living one\'s at HEAD_Z',
+        dzOf(2, 'Corpse') == npd.BODY_Z and dzOf(1, 'Alive') == npd.HEAD_Z,
+        tostring(dzOf(1, 'Alive')) .. ' / ' .. tostring(dzOf(2, 'Corpse')))
+      corpse.dead = false
+      pe.update(0.2)
+      dz = {}
+      for _, sl in ipairs(pe.sel) do dz[sl.id or sl.name] = sl.dz end
+      check('up again (respawned in place): back to head height', dzOf(2, 'Corpse') == npd.HEAD_Z, tostring(dzOf(2, 'Corpse')))
+    end
   end
   for _, k in ipairs(MODS) do package.loaded[k] = saved[k] end
   package.loaded['scripts.mp.nameplates'] = nil
@@ -9655,9 +9816,12 @@ do
     TYPE = { Text = 'Text' },
     create = function(l) return { layout = l, update = function() end, destroy = function() end } end,
   }
+  -- No getViewTransform here: the fallback (position + yaw/pitch, M.forwardOf) is what runs.
+  local camYaw = 0
   package.loaded['openmw.camera'] = {
     getPosition = function() return { x = 0, y = 0, z = 0 } end,
-    viewportToWorldVector = function() return { x = 0, y = 1, z = 0 } end,
+    getYaw = function() return camYaw end,
+    getPitch = function() return 0 end,
     worldToViewportVector = function(v)
       return { x = 800 + 800 * v.x / v.y, y = 450 - 450 * v.z / v.y, z = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
     end }
