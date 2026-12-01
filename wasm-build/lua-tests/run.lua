@@ -442,6 +442,36 @@ do
   check('...once: an unchanged pack is silent again', #decls() == d0 + 4, #decls() .. ' declarations')
 end
 
+-- OT3-1063 (finding 040): a fee paid (training, travel, a spell) is declared at once, like a drink:
+-- the skill or the cell change goes out within a second, and a tab closed before the 2 s beat kept
+-- both the service and the gold.
+print('identity.lua -- gold paid out is declared at once (finding 040)')
+do
+  fresh()
+  env = stubs.install({})
+  local idg = require('scripts.mp.identity')
+  local function decls()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpInventoryOut' then out[#out + 1] = c.body end end
+    return out
+  end
+  local function goldIn(body)
+    for _, e in ipairs(body.items or {}) do if e.id == 'gold_001' then return e.n end end
+    return 0
+  end
+  env.setInventory({ { recordId = 'gold_001', count = 300 }, { recordId = 'iron arrow', count = 50, kind = 'Weapon' } })
+  idg.markBaselineReady()
+  idg.tick(300.0)
+  local d0 = #decls()
+  env.setInventory({ { recordId = 'gold_001', count = 180 }, { recordId = 'iron arrow', count = 50, kind = 'Weapon' } })
+  idg.tick(300.3)
+  local ds = decls()
+  check('finding 040: a fee paid is declared at once', #ds == d0 + 1 and goldIn(ds[#ds]) == 180,
+    #ds .. ' declarations by 300.3 (the beat is 302.0)')
+  idg.tick(300.6)
+  check('finding 040: once', #decls() == d0 + 1, #decls() .. ' declarations')
+end
+
 -- OT3-834 (s428 on 0eac52f8): a potion handed over and drunk between two acquisition passes
 -- (0.25 s) left the pack as the last pass saw it: no credit, no declaration. Its effect reached
 -- the server with no source (active_spell_unknown: consumed, never saved) and the relog lost it.

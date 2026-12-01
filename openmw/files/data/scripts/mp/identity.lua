@@ -75,6 +75,10 @@ local USED_MIN_GAP = 0.5
 local usedKind = {} -- recordId -> true for a used-up kind seen in the pack (kept: a used-up stack is gone)
 local usedNow, usedAt = false, nil
 local function isUsedKind(item)
+    -- OT3-1063 (finding 040): gold paid out too. A trainer, a strider, a spell merchant take the fee
+    -- in the frame the service lands, and the skill or the cell change goes out within a second
+    -- while the fall waited for the 2 s beat: a tab closed in between kept the service and the gold.
+    if item.recordId == 'gold_001' then return true end
     for _, k in ipairs(USED_KINDS) do
         local T = types[k]
         if T and T.objectIsInstance then
