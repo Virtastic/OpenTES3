@@ -14,6 +14,7 @@
 #include "niffile.hpp"
 #include "node.hpp"
 #include "property.hpp"
+#include "texture.hpp"
 
 namespace Nif
 {
@@ -199,6 +200,24 @@ namespace Nif
                 data.mUVList[fix.mUVSet][v] = *fix.mUV;
             return true;
         }
+        // OT3-1075: every external NiSourceTexture named `from` names `to` instead. Names compare
+        // as the VFS does (case-insensitive, either slash). False when the file names no such texture.
+        bool remapTexture(NIFFile& file, const MeshFix& fix)
+        {
+            const std::string from = normalizePath(*fix.mTextureFrom);
+            bool hit = false;
+            for (const auto& rec : file.mRecords)
+                if (rec && rec->mRecordType == RC_NiSourceTexture)
+                {
+                    auto& texture = static_cast<NiSourceTexture&>(*rec);
+                    if (texture.mExternal != 0 && normalizePath(texture.mFile) == from)
+                    {
+                        texture.mFile = fix.mTextureTo;
+                        hit = true;
+                    }
+                }
+            return hit;
+        }
     }
 
     void makeAlphaTested(NiAlphaProperty& property, std::uint8_t threshold)
@@ -256,6 +275,21 @@ namespace Nif
                 const YAML::Node f = fixes[j];
                 const std::string fwhere = std::format("{}.fixes[{}]", where, j);
                 MeshFix fix;
+                if (f["texture"])
+                {
+                    // OT3-1075: texture: {from: <name>, to: <name>}
+                    const YAML::Node t = f["texture"];
+                    if (f["shape"] || f["vertex"] || f["drop_triangle"] || f["alpha"] || f["threshold"])
+                        throw std::runtime_error(fwhere + ": texture is a fix of its own (no shape, vertex, drop_triangle or alpha)");
+                    if (!t.IsMap() || !t["from"] || !t["to"])
+                        throw std::runtime_error(fwhere + ": texture needs {from: <name>, to: <name>}");
+                    fix.mTextureFrom = t["from"].as<std::string>();
+                    fix.mTextureTo = t["to"].as<std::string>();
+                    if (fix.mTextureFrom->empty() || fix.mTextureTo.empty())
+                        throw std::runtime_error(fwhere + ": texture from and to must not be empty");
+                    entry.mFixes.push_back(std::move(fix));
+                    continue;
+                }
                 if (f["alpha"])
                 {
                     if (f["vertex"] || f["drop_triangle"])
@@ -351,10 +385,15 @@ namespace Nif
                 for (std::size_t i = 0; i < group.size(); ++i)
                     ++((all ? matched[0] : matched[i]) ? stats.mApplied : stats.mSkipped);
             }
+            // OT3-1075: texture names. Always applied (no switch): a remap only ever replaces the
+            // checker texture of a name no archive holds.
+            for (const MeshFix& fix : entry.mFixes)
+                if (fix.mTextureFrom)
+                    ++(remapTexture(file, fix) ? stats.mApplied : stats.mSkipped);
             // Drops are applied highest index first, so one drop does not move the next.
             std::vector<const MeshFix*> order;
             for (const MeshFix& fix : entry.mFixes)
-                if (!fix.mAlphaTest)
+                if (!fix.mAlphaTest && !fix.mTextureFrom)
                     order.push_back(&fix);
             std::stable_sort(order.begin(), order.end(), [](const MeshFix* a, const MeshFix* b) {
                 return a->mDropTriangle.value_or(0) > b->mDropTriangle.value_or(0);

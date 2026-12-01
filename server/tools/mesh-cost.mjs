@@ -4,6 +4,8 @@
 //
 //   node tools/mesh-cost.mjs --data-dir <Data Files> [--out ../docs/MESH-HANDFIX.md] [--json f] [--top 100]
 //                            [--alpha-fixes ../openmw/files/data/meshfixes/meshfixes.yaml]
+//                            [--hand-fixes ../openmw/files/data/meshfixes/meshfixes.yaml]
+//                            [--texture-fixes ../openmw/files/data/meshfixes/meshfixes.yaml]
 //
 // Read-only. It reads the three retail BSAs (directory, then each .nif and each texture's header)
 // and the three masters (records with a model, plus every CELL reference), and writes a ranked
@@ -30,6 +32,10 @@
 // entry per top-list mesh with an "alpha test instead" row (blended shapes on binary alpha), keyed
 // by the retail file's content hash, less the meshes the list's `alpha-exclude:` lines name. It
 // writes mesh paths, shape names and hashes, nothing else.
+//
+// OT3-1075: --texture-fixes rewrites the texture-remap block: every vanilla NIF that names a texture
+// no BSA holds gets a `texture: {from, to}` entry per name, from TEXTURE_REMAP (a name with no
+// entry there stops the tool), keyed by the retail hash.
 //
 // OT3-1015: --repeated lists the triangles the OT3-210 cleanup pass drops as repeats (the same
 // rule as Nif::dropRepeatedTriangles, after the fix list's hand entries) over every vanilla NIF;
@@ -1095,6 +1101,134 @@ export function replaceHandBlock(text, lines) {
   return text.slice(0, a) + [HAND_BEGIN, ...lines].join('\n') + '\n' + text.slice(b);
 }
 
+// ------------------------------------------------------------------------- texture remaps
+
+/**
+ * OT3-1075: the vanilla texture each name the retail meshes give but no BSA holds is drawn with
+ * instead of the loader's checker texture. Keyed by the name as the NIF gives it, lowercased;
+ * `to` is a name the engine resolves as any other (textures\ prefix, the .dds sibling), checked
+ * against the retail BSAs by server/test/meshcost.test.ts. Chosen from what the mesh's own
+ * siblings draw with (the same set's other pieces), else the nearest name of the same material;
+ * `why` says which. docs/MESH-FIXES.md lists the table. Names only: no texture data ships.
+ */
+export const TEXTURE_REMAP = new Map(Object.entries({
+  'tx_a_indoril_la_mail.tga': { to: 'tx_a_indoril_ua_mail.dds', why: 'the same armour\'s upper-arm mail' },
+  'tx_c_c_shirtcom03.bmp': { to: 'tx_c_c_shirtcom04.dds', why: 'common shirt 03 has no textures at all: common shirt 04\'s chest' },
+  'tx_c_ua_shirtcom03.bmp': { to: 'tx_c_ua_shirtcom04.dds', why: 'common shirt 04\'s upper arm' },
+  'tx_c_la_shirtcom03.bmp': { to: 'tx_c_ua_shirtcom04.dds', why: 'common shirt 04\'s wrist piece draws with its upper-arm texture' },
+  'tx_metal_circles_01.tga': { to: 'tx_metal_brass_01.dds', why: 'a gong: brass' },
+  'tx_cropmuck_base_01.tga': { to: 'tx_mucksponge_01.dds', why: 'the other six muckspunge meshes\' texture' },
+  'tx_cropmuck_rim_01.tga': { to: 'tx_mucksponge_01.dds', why: 'the other six muckspunge meshes\' texture' },
+  'tx_banner_temple_04.tga': { to: 'tx_banner_temple_03.dds', why: 'the other temple banners' },
+  'tx_misc_banner_red_01.tga': { to: 'tx_rug_03.dds', why: 'furn_rug_03: the rug of its number' },
+  'test skull.psd': { to: 'tx_bone_skull_01.dds', why: 'the other skull meshes\' texture' },
+  'tx_bm_snowrock_01.dds': { to: 'tx_bm_snow_rock_01.dds', why: 'the same name with an underscore' },
+  'tx_ma_rock01.tga': { to: 'tx_ma_rock04.dds', why: 'the Molag Amur rocks\' rock texture' },
+  'tx_s_stone_edges.dds': { to: 'tx_colony_stone_edges.dds', why: 'the Raven Rock colony\'s stone edges (the oven\'s other textures are colony stone)' },
+  'tx_eggmine_bannerback.tga': { to: 'tx_banner_redoran_01.dds', why: 'an Ald\'ruhn banner: Redoran' },
+  'tx_eggmine_banner.tga': { to: 'tx_banner_redoran_01.dds', why: 'an Ald\'ruhn banner: Redoran' },
+  'tx_lavacrust00.tga': { to: 'tx_lavacrust01.dds', why: 'the next lava crust' },
+  'tx_stone_base04.dds': { to: 'tx_stone_base03.dds', why: 'the other Old Mournhold walls\' base stone' },
+  'tx_border_adobe_blue_01.tga': { to: 'tx_redoran_border_01.dds', why: 'the Redoran interior set\'s border' },
+  'tx_border_adobe_blue_02.tga': { to: 'tx_redoran_border_02.dds', why: 'the Redoran interior set\'s second border' },
+  'tx_adobe_ltblue_01.tga': { to: 'tx_redoran_blue_01.dds', why: 'the Redoran interior set\'s blue' },
+  'tx_column_blue_01.tga': { to: 'tx_redoran_column_01.dds', why: 'the Redoran interior set\'s column' },
+  'tx_tile_blue_squares_01.tga': { to: 'tx_redoran_tile_03.dds', why: 'the Redoran interior set\'s tile' },
+  'tx_border_adobe_brown_05.tga': { to: 'tx_border_redoran_step_01.dds', why: 'on steps and stairs: the Redoran step border' },
+  'tx_border_wood_01.tga': { to: 'tx_wood_brown_posts_01.dds', why: 'the wood the same staircases and hanging lights draw with' },
+  'tx_block_marble_white_01.tga': { to: 'tx_redoran_marble_white.dds', why: 'the Redoran white marble' },
+  'tx_ci_azura_01.tga': { to: 'tx_ci_azura_02.dds', why: 'the next one (an editor test cavern)' },
+  'tx_menu_outerbevel_default.tga': { to: 'tx_menu_8x8grad.dds', why: 'unused menu model: the gradient its own other shapes draw with' },
+  'tx_menu_innerbevel_default.tga': { to: 'tx_menu_8x8black.dds', why: 'unused menu model: the black its own other shapes draw with' },
+  'tx_block_metal_gold_02.tga': { to: 'tx_block_metal_gold_01.dds', why: 'the first gold block' },
+  'tx_border_metal_gold_01.tga': { to: 'tx_border_metal_gold_03.dds', why: 'the gold border light_stand_01 draws with' },
+  'tx_border_metal_gold_02.tga': { to: 'tx_border_metal_gold_03.dds', why: 'the gold border light_stand_01 draws with' },
+  'tx_dome_metal_goldsection_01.tga': { to: 'tx_block_metal_gold_01.dds', why: 'gold metal' },
+  'tx_block_metal_goldtaper_01.tga': { to: 'tx_block_metal_gold_01.dds', why: 'gold metal' },
+  'tx_dome_metal_goldwedge_01.tga': { to: 'tx_block_metal_gold_01.dds', why: 'gold metal' },
+  'tx_stain_brown_01.tga': { to: 'tx_stain_pueblo00.dds', why: 'the stain the Velothi ruins draw with' },
+  'tx_rope_net_01.tga': { to: 'tx_rope_woven_01.dds', why: 'woven rope' },
+  'poxyclouds2.tga': { to: 'tx_sky_cloudy.dds', why: 'the cloud texture the same model\'s other shape draws with' },
+  'tx_moon2.tga': { to: 'tx_masser_full.dds', why: 'the large moon: Masser' },
+  'tx_moon.tga': { to: 'tx_secunda_full.dds', why: 'the small moon: Secunda' },
+  'tx_ashlands_01.tga': { to: 'tx_ashlands_08.dds', why: 'the land texture AL_ash_01 draws with' },
+  'tx_ashlands_02.tga': { to: 'tx_ashlands_08.dds', why: 'the land texture AL_ash_01 draws with' },
+  'tx_hlaalu_wall1_01.tga': { to: 'tx_hlaalu_wall2_01.dds', why: 'the Hlaalu wall the same balconies draw with' },
+  'tx_hlaalu_wall1_02.tga': { to: 'tx_hlaalu_wall2_02.dds', why: 'the Hlaalu wall the same balconies draw with' },
+  'tx_hlaalu_wall1_03.tga': { to: 'tx_hlaalu_wall2_03.dds', why: 'the Hlaalu wall the same balconies draw with' },
+  'droplet1.bmp': { to: 'nvwater\\droplet1.dds', why: 'the same file, in textures\\nvwater' },
+}));
+
+/** External texture names of a parsed NIF that resolve to no file (`has(name)`), first spelling of each. */
+export function missingTextures(nif, has) {
+  const seen = new Map();
+  for (const b of nif.blocks) {
+    if (b?.type !== 'NiSourceTexture' || !b.external || !b.file) continue;
+    const k = b.file.toLowerCase();
+    if (!seen.has(k) && !resolveTexture(b.file, has)) seen.set(k, b.file);
+  }
+  return [...seen.values()];
+}
+
+/** The remap fixes of one NIF: { fixes: [{ from, to, why }], unmapped: [name] }. */
+export function textureFixPlan(nif, has, remap = TEXTURE_REMAP) {
+  const fixes = [], unmapped = [];
+  for (const from of missingTextures(nif, has)) {
+    const r = remap.get(from.toLowerCase());
+    if (r) fixes.push({ from, to: r.to, why: r.why }); else unmapped.push(from);
+  }
+  return { fixes, unmapped };
+}
+
+/** Nif::applyMeshFixes's remap on a parsed NIF: every external texture named `from` (case, slashes) names `to`. */
+export function applyTextureFixes(nif, fixes) {
+  const norm = (s) => s.toLowerCase().replace(/\\/g, '/');
+  let applied = 0, skipped = 0;
+  for (const f of fixes) {
+    let hit = false;
+    for (const b of nif.blocks) if (b?.type === 'NiSourceTexture' && b.external && norm(b.file) === norm(f.from)) { b.file = f.to; hit = true; }
+    if (hit) applied++; else skipped++;
+  }
+  return { applied, skipped };
+}
+
+export const TEXTURE_BEGIN = '  # BEGIN OT3-1075 texture remaps: generated by server/tools/mesh-cost.mjs --texture-fixes, do not edit by hand';
+export const TEXTURE_END = '  # END OT3-1075 texture remaps';
+
+/** The YAML lines of the texture-remap block for [{ path, hash, plan }]. */
+export function textureFixYaml(list) {
+  const L = [];
+  for (const { path, hash, plan } of list) {
+    L.push(`  - mesh: ${path.replace(/\\/g, '/')}`, `    hash: ${hash}`, '    fixes:');
+    for (const f of plan.fixes) {
+      L.push(`      # ${f.from} is in no BSA: ${f.why}`);
+      L.push(`      - {texture: {from: ${yamlStr(f.from)}, to: ${yamlStr(f.to.replace(/\\/g, '/'))}}}`);
+    }
+  }
+  return L;
+}
+
+/** Replace the texture-remap block of a mesh fix list (the markers must be there, inside meshes:). */
+export function replaceTextureBlock(text, lines) {
+  const a = text.indexOf(TEXTURE_BEGIN), b = text.indexOf(TEXTURE_END);
+  if (a < 0 || b < a) throw new Error('mesh fix list: the OT3-1075 texture-remap markers are missing');
+  return text.slice(0, a) + [TEXTURE_BEGIN, ...lines].join('\n') + '\n' + text.slice(b);
+}
+
+/** The entries of the texture-remap block back as [{ mesh, hash, fixes: [{ from, to }] }]. */
+export function parseTextureBlock(text) {
+  const a = text.indexOf(TEXTURE_BEGIN), b = text.indexOf(TEXTURE_END);
+  if (a < 0 || b < a) return [];
+  const out = [];
+  for (const line of text.slice(a + TEXTURE_BEGIN.length, b).split('\n')) {
+    let m;
+    if ((m = /^  - mesh: (.+)$/.exec(line))) out.push({ mesh: m[1], hash: '', fixes: [] });
+    else if ((m = /^    hash: ([0-9a-f]+)$/.exec(line))) out[out.length - 1].hash = m[1];
+    else if ((m = /^      - \{texture: \{from: (.+), to: (.+)\}\}$/.exec(line))) out[out.length - 1].fixes.push({ from: unq(m[1]), to: unq(m[2]) });
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------------------- placements
 
 const MODEL_TYPES = new Set(['ACTI', 'ALCH', 'APPA', 'ARMO', 'BOOK', 'CLOT', 'CONT', 'CREA', 'DOOR', 'INGR', 'LIGH', 'LOCK', 'MISC', 'PROB', 'REPA', 'STAT', 'WEAP']);
@@ -1268,11 +1402,16 @@ export function run({ dataDir, top = 100, exclude = new Set(), handExclude = new
     const stats = { nifs: 0, walked: 0, stopped: 0, errors: 0, stoppedTypes: '' };
     const stoppedTypes = new Map();
     const meshes = [];
+    const textureFixes = [];
     for (const name of [...vfs.files.keys()].sort()) {
       if (!name.endsWith('.nif')) continue;
       stats.nifs++;
-      const nif = parseNif(vfs.read(name));
+      const buf = vfs.read(name);
+      const nif = parseNif(buf);
       if (nif.error) stats.errors++; else if (nif.stoppedAt) { stats.stopped++; stoppedTypes.set(nif.stoppedAt, (stoppedTypes.get(nif.stoppedAt) ?? 0) + 1); } else stats.walked++;
+      // OT3-1075: the texture remaps (every vanilla NIF, placed or not), before analyseNif.
+      const tplan = textureFixPlan(nif, (n) => vfs.files.has(n));
+      if (tplan.fixes.length || tplan.unmapped.length) textureFixes.push({ path: name, hash: nifHashHex(buf), plan: tplan });
       meshes.push({ path: name, m: analyseNif(nif, tex, name) });
     }
     stats.stoppedTypes = [...stoppedTypes].sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} x${n}`).join(', ');
@@ -1345,7 +1484,10 @@ export function run({ dataDir, top = 100, exclude = new Set(), handExclude = new
     stats.alphaFixPlaced = alphaFixes.reduce((a, f) => a + f.r.count, 0);
     stats.alphaFixDraws = alphaFixes.reduce((a, f) => a + f.r.m.draws * f.r.count, 0);
     stats.alphaFixDrawsAfter = alphaFixes.reduce((a, f) => a + f.r.m.drawsTested * f.r.count, 0);
-    return { stats, perCopy, world, top, alphaFixes, handFixes };
+    stats.textureFixMeshes = textureFixes.length;
+    stats.textureFixEntries = textureFixes.reduce((a, f) => a + f.plan.fixes.length, 0);
+    stats.textureUnmapped = [...new Set(textureFixes.flatMap((f) => f.plan.unmapped))].join(', ');
+    return { stats, perCopy, world, top, alphaFixes, handFixes, textureFixes };
   } finally { vfs.close(); }
 }
 
@@ -1354,7 +1496,7 @@ if (isMain) {
   const args = process.argv.slice(2);
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
   const dataDir = opt('--data-dir');
-  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml]\n       node tools/mesh-cost.mjs --data-dir <Data Files> --repeated [--fix-list meshfixes.yaml] [--repeated-dump file]'); process.exit(2); }
+  if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml] [--texture-fixes meshfixes.yaml]\n       node tools/mesh-cost.mjs --data-dir <Data Files> --repeated [--fix-list meshfixes.yaml] [--repeated-dump file]'); process.exit(2); }
   if (args.includes('--repeated')) {
     // OT3-1015: the repeated triangles the cleanup pass drops, over every vanilla NIF.
     const list = opt('--fix-list') ?? fileURLToPath(new URL('../../openmw/files/data/meshfixes/meshfixes.yaml', import.meta.url));
@@ -1372,6 +1514,11 @@ if (isMain) {
   if (out) writeFileSync(out, md); else process.stdout.write(md);
   if (alpha) writeFileSync(alpha, replaceAlphaBlock(readFileSync(alpha, 'utf8'), alphaFixYaml(res.alphaFixes)));
   if (hand) writeFileSync(hand, replaceHandBlock(readFileSync(hand, 'utf8'), handFixYaml(res.handFixes)));
+  const texfix = opt('--texture-fixes');
+  if (texfix) {
+    if (res.stats.textureUnmapped) { console.error(`texture names with no TEXTURE_REMAP entry: ${res.stats.textureUnmapped}`); process.exit(1); }
+    writeFileSync(texfix, replaceTextureBlock(readFileSync(texfix, 'utf8'), textureFixYaml(res.textureFixes)));
+  }
   const json = opt('--json');
   if (json) writeFileSync(json, JSON.stringify({ stats: res.stats, meshes: res.perCopy.map((r) => ({ path: r.path, placed: r.count, draws: r.m.draws, tris: r.m.tris, blendedTris: r.m.blendedTris, texMB: r.s.texMBTotal, score: r.s.score, world: r.world, reasons: r.s.reasons })) }, null, 1));
   console.error(JSON.stringify(res.stats));

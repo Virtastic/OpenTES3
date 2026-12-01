@@ -2,6 +2,7 @@
 #include <components/nif/meshfixes.hpp>
 #include <components/nif/node.hpp>
 #include <components/nif/property.hpp>
+#include <components/nif/texture.hpp>
 
 #include <gtest/gtest.h>
 
@@ -134,6 +135,125 @@ meshes:
             EXPECT_EQ(stats.mApplied, 0u);
             EXPECT_EQ(stats.mSkipped, 4u);
             EXPECT_EQ(mData->mTriangles.size(), 9u);
+        }
+
+        // OT3-1075: the texture remap kind. A texture name the file gives but no archive holds
+        // (the loader draws its checker texture) is renamed at load to a vanilla texture.
+        TEST(NifMeshFixList, parsesTextureRemaps)
+        {
+            const MeshFixList list = MeshFixList::parse(R"(version: 1
+meshes:
+  - mesh: meshes/x/ex_test.nif
+    fixes:
+      - {texture: {from: Tx_Hlaalu_Wall1_01.tga, to: tx_hlaalu_wall2_01.dds}}
+      - texture:
+          from: "test skull.psd"
+          to: tx_bone_skull_01.dds
+)");
+            const auto* entries = list.find("meshes/x/ex_test.nif");
+            ASSERT_NE(entries, nullptr);
+            const auto& fixes = entries->front().mFixes;
+            ASSERT_EQ(fixes.size(), 2u);
+            EXPECT_EQ(fixes[0].mTextureFrom, "Tx_Hlaalu_Wall1_01.tga");
+            EXPECT_EQ(fixes[0].mTextureTo, "tx_hlaalu_wall2_01.dds");
+            EXPECT_EQ(fixes[1].mTextureFrom, "test skull.psd");
+            EXPECT_FALSE(fixes[0].mAlphaTest);
+            EXPECT_FALSE(fixes[0].mVertex);
+        }
+
+        TEST(NifMeshFixList, rejectsMalformedTextureRemaps)
+        {
+            const auto entry = [](const char* fix) {
+                return MeshFixList::parse(
+                    std::string("version: 1\nmeshes:\n  - mesh: a.nif\n    fixes:\n      - ") + fix + "\n");
+            };
+            EXPECT_THROW(entry("{texture: {from: a.tga}}"), std::runtime_error);
+            EXPECT_THROW(entry("{texture: {to: b.dds}}"), std::runtime_error);
+            EXPECT_THROW(entry("{texture: b.dds}"), std::runtime_error);
+            EXPECT_THROW(entry("{texture: {from: '', to: b.dds}}"), std::runtime_error);
+            EXPECT_THROW(entry("{texture: {from: a.tga, to: b.dds}, shape: s}"), std::runtime_error);
+            EXPECT_THROW(entry("{texture: {from: a.tga, to: b.dds}, alpha: test}"), std::runtime_error);
+            EXPECT_NO_THROW(entry("{texture: {from: a.tga, to: b.dds}}"));
+        }
+
+        struct NifMeshFixTextureTest : NifMeshFixesTest
+        {
+            NiSourceTexture* mMissing = nullptr;
+            NiSourceTexture* mMissingAgain = nullptr;
+            NiSourceTexture* mPresent = nullptr;
+            NiSourceTexture* mInternal = nullptr;
+
+            NiSourceTexture* add(const std::string& name, bool external)
+            {
+                auto texture = std::make_unique<NiSourceTexture>();
+                texture->mRecordType = RC_NiSourceTexture;
+                texture->mExternal = external ? 1 : 0;
+                texture->mFile = name;
+                NiSourceTexture* raw = texture.get();
+                mFile.mRecords.push_back(std::move(texture));
+                return raw;
+            }
+
+            NifMeshFixTextureTest()
+            {
+                mMissing = add("Tx_Hlaalu_Wall1_01.tga", true);
+                mMissingAgain = add("textures\\TX_HLAALU_WALL1_01.TGA", true);
+                mPresent = add("Tx_hlaalu_wall2_02.tga", true);
+                mInternal = add("Tx_Hlaalu_Wall1_01.tga", false); // embedded pixel data: no file to remap
+            }
+        };
+
+        TEST_F(NifMeshFixTextureTest, remapsEveryExternalTextureOfThatName)
+        {
+            const MeshFixList list = MeshFixList::parse(R"(version: 1
+meshes:
+  - mesh: meshes/x/ex_test.nif
+    hash: 01ab
+    fixes:
+      - {texture: {from: tx_hlaalu_wall1_01.tga, to: tx_hlaalu_wall2_01.dds}}
+      - {texture: {from: textures/tx_hlaalu_wall1_01.tga, to: tx_hlaalu_wall2_03.dds}}
+)");
+            const MeshFixStats stats = applyMeshFixes(mFile, *list.find("meshes/x/ex_test.nif"));
+            EXPECT_EQ(stats.mApplied, 2u);
+            EXPECT_EQ(stats.mSkipped, 0u);
+            EXPECT_EQ(mMissing->mFile, "tx_hlaalu_wall2_01.dds");
+            EXPECT_EQ(mMissingAgain->mFile, "tx_hlaalu_wall2_03.dds");
+            EXPECT_EQ(mPresent->mFile, "Tx_hlaalu_wall2_02.tga");
+            EXPECT_EQ(mInternal->mFile, "Tx_Hlaalu_Wall1_01.tga");
+            // Geometry untouched.
+            EXPECT_EQ(mData->mTriangles.size(), 9u);
+        }
+
+        TEST_F(NifMeshFixTextureTest, aNameTheFileDoesNotGiveIsSkipped)
+        {
+            const MeshFixList list = MeshFixList::parse(
+                "version: 1\nmeshes:\n  - mesh: meshes/x/ex_test.nif\n    fixes:\n"
+                "      - {texture: {from: tx_nowhere.tga, to: tx_hlaalu_wall2_01.dds}}\n");
+            const MeshFixStats stats = applyMeshFixes(mFile, *list.find("meshes/x/ex_test.nif"));
+            EXPECT_EQ(stats.mApplied, 0u);
+            EXPECT_EQ(stats.mSkipped, 1u);
+            EXPECT_EQ(mMissing->mFile, "Tx_Hlaalu_Wall1_01.tga");
+        }
+
+        TEST_F(NifMeshFixTextureTest, aHashMismatchLeavesTheNamesAlone)
+        {
+            const MeshFixList list = MeshFixList::parse(
+                "version: 1\nmeshes:\n  - mesh: meshes/x/ex_test.nif\n    hash: ffff\n    fixes:\n"
+                "      - {texture: {from: tx_hlaalu_wall1_01.tga, to: tx_hlaalu_wall2_01.dds}}\n");
+            const MeshFixStats stats = applyMeshFixes(mFile, *list.find("meshes/x/ex_test.nif"));
+            EXPECT_TRUE(stats.mHashMismatch);
+            EXPECT_EQ(stats.mApplied, 0u);
+            EXPECT_EQ(mMissing->mFile, "Tx_Hlaalu_Wall1_01.tga");
+        }
+
+        // The alpha switch (?meshalpha=0) is about alpha entries only: a remap still applies.
+        TEST_F(NifMeshFixTextureTest, theAlphaSwitchKeepsRemaps)
+        {
+            const MeshFixList list = MeshFixList::parse(
+                "version: 1\nmeshes:\n  - mesh: meshes/x/ex_test.nif\n    fixes:\n"
+                "      - {texture: {from: tx_hlaalu_wall1_01.tga, to: tx_hlaalu_wall2_01.dds}}\n");
+            EXPECT_EQ(applyMeshFixes(mFile, *list.find("meshes/x/ex_test.nif"), false).mApplied, 1u);
+            EXPECT_EQ(mMissing->mFile, "tx_hlaalu_wall2_01.dds");
         }
 
         // OT3-964: the alpha fix kind (sorted blend -> alpha test).
@@ -407,8 +527,8 @@ meshes:
         }
 
         // OT3-214: the fix table loads without measurable boot cost. NifFileManager parses it once
-        // (std::call_once) on the first NIF load; this times that parse of the shipped list (both
-        // generated blocks: ~110 meshes, ~400 entries) and holds it under 50 ms even in an -O1
+        // (std::call_once) on the first NIF load; this times that parse of the shipped list (all three
+        // generated blocks: ~170 meshes, ~500 entries) and holds it under 50 ms even in an -O1
         // host build. Applying an entry costs only the meshes it names, as each one loads.
         TEST(NifMeshFixList, shippedListLoadsCheaply)
         {
@@ -424,11 +544,21 @@ meshes:
                 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / runs;
             std::cout << "[ shipped  ] " << meshes << " meshes, " << text.size() << " bytes, parsed in " << ms
                       << " ms\n";
-            EXPECT_GE(meshes, 100u);
+            EXPECT_GE(meshes, 160u);
             EXPECT_LT(ms, 50.0);
             // A hand fix and an alpha fix of the shipped list, found by their normalised paths.
             EXPECT_NE(MeshFixList::parse(text).find("meshes/i/in_prison_ship.nif"), nullptr);
             EXPECT_NE(MeshFixList::parse(text).find("meshes/o/flora_chokeweed_01.nif"), nullptr);
+            // OT3-1075: the texture-remap block (58 meshes, 85 names) and the Bonewalker UV entries.
+            const MeshFixList shipped = MeshFixList::parse(text);
+            const auto* balcony = shipped.find("meshes/x/ex_hlaalu_balcony_01.nif");
+            ASSERT_NE(balcony, nullptr);
+            std::size_t remaps = 0;
+            for (const MeshFix& fix : balcony->front().mFixes)
+                remaps += fix.mTextureFrom ? 1 : 0;
+            EXPECT_EQ(remaps, 3u);
+            ASSERT_NE(shipped.find("meshes/r/greatbonewalker.nif"), nullptr);
+            EXPECT_TRUE(shipped.find("meshes/r/greatbonewalker.nif")->front().mFixes.front().mUV);
         }
     }
 }

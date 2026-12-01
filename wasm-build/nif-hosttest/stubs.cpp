@@ -10,6 +10,7 @@
 #include <components/nif/effect.hpp>
 #include <components/nif/node.hpp>
 #include <components/nif/property.hpp>
+#include <components/nif/texture.hpp>
 #include <stdexcept>
 namespace Nif
 {
@@ -39,4 +40,7 @@ namespace Nif
     void NiKeyframeController::post(Reader&) { throw std::logic_error("stub"); }
     void NiSkinInstance::read(NIFStream*) { throw std::logic_error("stub"); }
     void NiSkinInstance::post(Reader&) { throw std::logic_error("stub"); }
+    // OT3-1075: the texture remap test builds NiSourceTexture records.
+    void NiSourceTexture::read(NIFStream*) { throw std::logic_error("stub"); }
+    void NiSourceTexture::post(Reader&) { throw std::logic_error("stub"); }
 }

@@ -22,8 +22,8 @@ namespace Nif
     /// The list is YAML (openmw/files/data/meshfixes/meshfixes.yaml, VFS path
     /// meshfixes/meshfixes.yaml); see that file for the format. Each fix names a mesh path, an
     /// optional content hash (so a mod's replacement with the same path is left alone), a shape
-    /// by name, and either one vertex to correct, one triangle to drop, or (OT3-964) an alpha
-    /// fix that turns sorted alpha blending into an alpha test.
+    /// by name, and either one vertex to correct, one triangle to drop, (OT3-964) an alpha fix
+    /// that turns sorted alpha blending into an alpha test, or (OT3-1075) a texture name to remap.
     struct MeshFix
     {
         /// NiTriShape name, case-insensitive; first match in record order. For an alpha fix:
@@ -40,6 +40,13 @@ namespace Nif
         /// which the optimizer never merges; on binary alpha (DXT1 leaves) a test draws the same
         /// pixels, unsorted, and lets the shapes merge.
         std::optional<std::uint8_t> mAlphaTest;
+        /// OT3-1075 (`texture: {from: <name>, to: <name>}`): every external NiSourceTexture of the
+        /// file whose name is `from` (case-insensitive, either slash) names `to` instead. The
+        /// loader then resolves `to` as it resolves any texture name (textures/ prefix, the .dds
+        /// sibling). For a texture the file names but no archive holds (the checker texture).
+        /// Render only: collision never reads a texture, so the sim peer is unaffected.
+        std::optional<std::string> mTextureFrom;
+        std::string mTextureTo;
     };
 
     struct MeshFixEntry

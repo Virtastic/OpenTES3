@@ -18,9 +18,10 @@ The *cost* ranking (draw calls, triangles, blending, texture memory, placements 
 The ticket asks for a table keyed by mesh path, applied at load, never replacement NIFs. That
 loader is on branch `ot3-meshes` (commit 4c224fa4, `Nif::MeshFixList`, `meshfixes/meshfixes.yaml`
 shipped empty), merged as 120c6691; the rows below become entries.
-Per-vertex and per-triangle entries exist there; a **texture remap** (replace a NiSourceTexture
-file name) is the entry kind the findings below need, and is not in that loader: add it (small,
-the same hash-keyed lookup) or do it in the mod VFS as a name alias. Until then, nothing ships.
+Per-vertex and per-triangle entries exist there. OT3-1075 added the **texture remap** kind
+(`texture: {from: <name>, to: <name>}`: every external NiSourceTexture of the file named `from`,
+case-insensitive, names `to` instead, and the loader resolves it as any texture name); the
+missing-texture rows below ship as its generated block (see "Texture remaps").
 
 OT3-964 added a third kind, `alpha: test` (sorted alpha blending -> an alpha test, GREATER 128, for
 every sorted blended shape of the mesh or for named shapes; a property an unnamed shape shares is
@@ -36,7 +37,7 @@ The first batch of vertex and triangle entries (OT3-214, 2026-11-30) is the seco
 far edge's ends, under 1 u) or a z-fighting duplicate face in one shape (the later dropped), each keyed
 by its retail hash and listed with what was wrong in `docs/MESH-HANDFIX.md` "Hand fixes". The retail
 test applies every entry to its file the way `Nif::applyMeshFixes` does and checks nothing is left.
-The whole list (110 meshes, 56 KB) parses in about 13 ms once, on the first NIF load (gtest
+The whole list (170 meshes, 78 KB since OT3-1075) parses in about 18 ms once, on the first NIF load (gtest
 `shippedListLoadsCheaply`, -O1 host build).
 The gtest runs natively with `ci/capped.sh 4 -- bash wasm-build/nif-hosttest/run.sh`.
 
@@ -44,7 +45,7 @@ The gtest runs natively with `ci/capped.sh 4 -- bash wasm-build/nif-hosttest/run
 
 | check | meshes | verdict |
 |---|---|---|
-| missing texture (external texture in no BSA) | 58 | the real list; the table below |
+| missing texture (external texture in no BSA) | 58 | remapped at load (OT3-1075); the table below |
 | NaN/inf in positions, normals or UVs | 2 (`greatbonewalker`, `xgreatbonewalker`, shape `Bonewalker00 13`) | listed below |
 | degenerate triangles (repeated/out-of-range index, zero area) | 60 | already dropped at load by the OT3-210 cleanup pass; no entry needed |
 | zero or non-unit normals | 0 | clean |
@@ -56,107 +57,85 @@ So the "worst vanilla meshes" are almost all one kind: **missing textures** (the
 checker texture). Seams and bad vertex normals did not show up in the data at all; those MOP fixes
 need an in-game look and a player report, as the ticket says.
 
-## Texture fixes (mesh path, problem, proposed fix, priority)
+## Texture remaps (OT3-1075, shipped)
 
-Priority: high = a vanilla record (STAT/ACTI/CLOT/ARMO...) places this model, so a player can
-meet it; medium = an architecture, light, container or flora model likely placed in a cell
-(the ESM match is by file name and misses some references); low = editor leftovers, UI/sky models
-the engine replaces, or models no record names. Replacement textures are the nearest names in
-the BSAs, a starting point for a visual check, not a verified match.
+58 vanilla meshes give 45 texture names that are in no BSA (85 NiSourceTexture slots), and the
+loader draws its checker texture there. Each name is remapped at load to the vanilla texture below,
+by the third generated block of `meshfixes/meshfixes.yaml` (`--texture-fixes`, one entry per mesh,
+keyed by its retail hash, so a mod's replacement is left alone). The table is
+`server/tools/mesh-cost.mjs` `TEXTURE_REMAP`; a name with no row stops the generator.
 
-| mesh | problem | proposed fix | priority |
+How each was chosen: first what the same mesh set's other pieces draw with (the Redoran interior
+pieces, the Hlaalu balconies, the muckspunges, the temple banners, the skulls), then the same
+texture under a near name (`tx_bm_snowrock_01` -> `tx_bm_snow_rock_01`, `droplet1` in
+`textures\nvwater`), then the nearest material.
+
+**None of the 58 is placed in the vanilla game** (2026-12-01, `countPlacements` over the three
+masters: 0 CELL references). Three are named by a record that nothing places or wears (STAT
+`ex_cave_ash00`, BODY `c_m_shirt_c_common03` and `c_m_shirt_ua_common03`); the other 55 by no
+record at all. So a retail player never meets the checker texture these rows fix: they matter for
+content that uses the meshes (mods, a later content pass) and keep the scan clean. A row costs
+nothing until its mesh loads. The menu and sky models are not drawn by OpenMW at all (MyGUI and the
+sky code replace them). These are a best match by name and use, not a look check: s1281 places
+`ex_cave_ash00` beside the player and shoots it.
+
+`server/test/meshtexremapplan.test.ts` checks against the retail BSAs (and skips without
+`play/mwdata`): every `to` resolves, the shipped block is exactly what the tool generates, every
+entry applies to its retail file and leaves it with no missing texture.
+
+| missing name | drawn with | why | meshes |
 |---|---|---|---|
-| `meshes/c/c_m_shirt_c_common03.nif` | texture `TX_C_C_shirtcom03.bmp` is in no BSA | remap to `textures\tx_c_c_shirtcom04.dds` (nearest by name; check it visually) | high |
-| `meshes/c/c_m_shirt_ua_common03.nif` | texture `TX_C_UA_shirtcom03.bmp` is in no BSA | remap to `textures\tx_c_ua_shirtcom04.dds` (nearest by name; check it visually) | high |
-| `meshes/f/terrain_rock_ma_01.nif` | texture `Tx_MA_rock01.tga` is in no BSA | remap to `textures\tx_ma_rock04.dds` (nearest by name; check it visually) | high |
-| `meshes/x/ex_cave_ash00.nif` | texture `Tx_ashlands_01.tga` is in no BSA | remap to `textures\tx_ashlands_08.dds` (nearest by name; check it visually) | high |
-| `meshes/f/active_gong_01.nif` | texture `Tx_metal_circles_01.tga` is in no BSA | remap to `textures\tx_metal_brass_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/f/flora_muckspunge_07.nif` | texture `Tx_cropmuck_base_01.tga` is in no BSA | remap to `textures\tx_rock_glass_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/f/flora_muckspunge_07.nif` | texture `Tx_cropmuck_rim_01.tga` is in no BSA | remap to `textures\tx_crock_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/f/furn_banner_temple_04.nif` | texture `Tx_banner_temple_04.tga` is in no BSA | remap to `textures\tx_banner_temple_03.dds` (nearest by name; check it visually) | medium |
-| `meshes/f/furn_rug_03.nif` | texture `Tx_Misc_banner_red_01.tga` is in no BSA | remap to `textures\tx_banner_redoran_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/f/furn_skull_01.nif` | texture `test skull.psd` is in no BSA | drop the slot (untextured fallback); no close substitute | medium |
-| `meshes/f/terrain_rock_bm_55.nif` | texture `Tx_BM_snowrock_01.dds` is in no BSA | remap to `textures\tx_bm_snow_rock_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/f/terrain_rock_bm_58.nif` | texture `Tx_BM_snowrock_01.dds` is in no BSA | remap to `textures\tx_bm_snow_rock_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_arch_02.nif` | texture `Tx_border_adobe_blue_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_arch_02.nif` | texture `Tx_adobe_LTblue_01.tga` is in no BSA | remap to `textures\tx_plate_blue_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_bridge_03.nif` | texture `Tx_border_adobe_blue_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_ledge_01.nif` | texture `Tx_border_adobe_blue_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_ledge_02.nif` | texture `Tx_column_blue_01.tga` is in no BSA | remap to `textures\tx_redoran_blue_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_ledge_02.nif` | texture `Tx_border_adobe_blue_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_ledge_03.nif` | texture `Tx_column_blue_01.tga` is in no BSA | remap to `textures\tx_redoran_blue_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_ledge_03.nif` | texture `Tx_border_adobe_blue_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_stairs_04.nif` | texture `Tx_column_blue_01.tga` is in no BSA | remap to `textures\tx_redoran_blue_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_stairs_04.nif` | texture `Tx_tile_blue_squares_01.tga` is in no BSA | remap to `textures\tx_metal_square_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_stairs_04.nif` | texture `Tx_border_adobe_blue_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_stairs_04.nif` | texture `Tx_border_adobe_blue_02.tga` is in no BSA | remap to `textures\tx_border_adobe_brown_02.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_stairs_04.nif` | texture `Tx_border_adobe_brown_05.tga` is in no BSA | remap to `textures\tx_border_adobe_brown_04.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_stairs_04.nif` | texture `Tx_adobe_LTblue_01.tga` is in no BSA | remap to `textures\tx_plate_blue_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_stairs_04.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_steps_01.nif` | texture `Tx_border_adobe_brown_05.tga` is in no BSA | remap to `textures\tx_border_adobe_brown_04.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_steps_01.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_steps_02.nif` | texture `Tx_border_adobe_brown_05.tga` is in no BSA | remap to `textures\tx_border_adobe_brown_04.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_steps_02.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_steps_03.nif` | texture `Tx_border_adobe_brown_05.tga` is in no BSA | remap to `textures\tx_border_adobe_brown_04.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_r_s_int_steps_03.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_redoran_staircase_02.nif` | texture `Tx_border_adobe_brown_05.tga` is in no BSA | remap to `textures\tx_border_adobe_brown_04.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_redoran_staircase_02.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_redoran_staircase_03.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_redoran_staircase_04.nif` | texture `Tx_block_marble_white_01.tga` is in no BSA | remap to `textures\tx_block_adobe_white_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_redoran_staircase_04.nif` | texture `Tx_border_adobe_brown_05.tga` is in no BSA | remap to `textures\tx_border_adobe_brown_04.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_redoran_staircase_04.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_redoran_steps_02.nif` | texture `Tx_border_adobe_brown_05.tga` is in no BSA | remap to `textures\tx_border_adobe_brown_04.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_redoran_steps_02.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/i/in_redoran_woodrail_01.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/l/light_hangingl_blue_01.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/l/light_hangings_blue_01.nif` | texture `Tx_border_wood_01.tga` is in no BSA | remap to `textures\tx_border_adobe_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/l/light_stand_01.nif` | texture `Tx_block_metal_gold_02.tga` is in no BSA | remap to `textures\tx_block_metal_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/l/light_velothismall_01.nif` | texture `Tx_border_metal_gold_02.tga` is in no BSA | remap to `textures\tx_border_metal_gold_04.dds` (nearest by name; check it visually) | medium |
-| `meshes/l/light_velothismall_01.nif` | texture `Tx_block_metal_gold_02.tga` is in no BSA | remap to `textures\tx_block_metal_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/o/contain_ropecage_01.nif` | texture `Tx_rope_net_01.tga` is in no BSA | remap to `textures\tx_rope_woven_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/o/contain_ropesphere_01.nif` | texture `Tx_rope_net_01.tga` is in no BSA | remap to `textures\tx_rope_woven_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/o/contain_ropesphere_02.nif` | texture `Tx_rope_net_01.tga` is in no BSA | remap to `textures\tx_rope_woven_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_cave_ash10.nif` | texture `Tx_ashlands_02.tga` is in no BSA | remap to `textures\tx_ashlands_08.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_hlaalu_balcony_01.nif` | texture `Tx_hlaalu_wall1_01.tga` is in no BSA | remap to `textures\tx_hlaalu_wall2_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_hlaalu_balcony_01.nif` | texture `Tx_hlaalu_wall1_02.tga` is in no BSA | remap to `textures\tx_hlaalu_wall2_02.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_hlaalu_balcony_01.nif` | texture `Tx_hlaalu_wall1_03.tga` is in no BSA | remap to `textures\tx_hlaalu_wall2_03.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_hlaalu_balcony_02.nif` | texture `Tx_hlaalu_wall1_01.tga` is in no BSA | remap to `textures\tx_hlaalu_wall2_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_hlaalu_balcony_02.nif` | texture `Tx_hlaalu_wall1_02.tga` is in no BSA | remap to `textures\tx_hlaalu_wall2_02.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_hlaalu_balcony_02.nif` | texture `Tx_hlaalu_wall1_03.tga` is in no BSA | remap to `textures\tx_hlaalu_wall2_03.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_hlaalu_fb_02.nif` | texture `Tx_hlaalu_wall1_01.tga` is in no BSA | remap to `textures\tx_hlaalu_wall2_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_hlaalu_steps_01.nif` | texture `Tx_hlaalu_wall1_02.tga` is in no BSA | remap to `textures\tx_hlaalu_wall2_02.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_hlaalu_steps_02.nif` | texture `Tx_hlaalu_wall1_02.tga` is in no BSA | remap to `textures\tx_hlaalu_wall2_02.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_imp_pool_01.nif` | texture `Droplet1.bmp` is in no BSA | remap to `textures\nvwater\droplet1.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_velothi_dome_01.nif` | texture `Tx_border_metal_gold_01.tga` is in no BSA | remap to `textures\tx_border_metal_gold_04.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_velothi_dome_01.nif` | texture `Tx_dome_metal_goldsection_01.tga` is in no BSA | remap to `textures\tx_block_metal_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_velothi_dome_01.nif` | texture `Tx_block_metal_goldtaper_01.tga` is in no BSA | remap to `textures\tx_block_metal_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_velothi_dome_01.nif` | texture `Tx_dome_metal_goldwedge_01.tga` is in no BSA | remap to `textures\tx_block_metal_gold_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/x/ex_velothi_tower_01_a.nif` | texture `Tx_stain_brown_01.tga` is in no BSA | remap to `textures\tx_saint_seryn_01.dds` (nearest by name; check it visually) | medium |
-| `meshes/a/a_indoril_m_fa_mail.nif` | texture `TX_A_Indoril_LA_mail.tga` is in no BSA | remap to `textures\tx_a_indoril_ua_mail.dds` (nearest by name; check it visually) | low |
-| `meshes/c/c_m_shirt_fa_common03.nif` | texture `TX_C_UA_shirtcom03.bmp` is in no BSA | remap to `textures\tx_c_ua_shirtcom04.dds` (nearest by name; check it visually) | low |
-| `meshes/c/c_m_shirt_gnd_common03.nif` | texture `TX_C_C_shirtcom03.bmp` is in no BSA | remap to `textures\tx_c_c_shirtcom04.dds` (nearest by name; check it visually) | low |
-| `meshes/c/c_m_shirt_w_common03.nif` | texture `TX_C_LA_shirtcom03.bmp` is in no BSA | remap to `textures\tx_c_la_shirtcom02.dds` (nearest by name; check it visually) | low |
-| `meshes/i/bm_colony_stoneoven_02.nif` | texture `tx_S_stone_edges.dds` is in no BSA | remap to `textures\tx_s_stone_head.dds` (nearest by name; check it visually) | low |
-| `meshes/i/in_ar_bridge_01.nif` | texture `Tx_eggmine_bannerback.tga` is in no BSA | remap to `textures\tx_eggmine1_water00.dds` (nearest by name; check it visually) | low |
-| `meshes/i/in_ar_bridge_01.nif` | texture `Tx_eggmine_banner.tga` is in no BSA | remap to `textures\tx_eggmine1_water00.dds` (nearest by name; check it visually) | low |
-| `meshes/i/in_lavalayer00.nif` | texture `tx_lavacrust00.tga` is in no BSA | remap to `textures\tx_lavacrust02.dds` (nearest by name; check it visually) | low |
-| `meshes/i/in_om_wall_pillar.nif` | texture `tx_stone_base04.dds` is in no BSA | remap to `textures\tx_stone_base06.dds` (nearest by name; check it visually) | low |
-| `meshes/i/test _cavern_i_01.nif` | texture `Tx_CI_azura_01.tga` is in no BSA | remap to `textures\tx_ci_azura_02.dds` (nearest by name; check it visually) | low |
-| `meshes/inventory_window.nif` | texture `Tx_menu_outerbevel_default.tga` is in no BSA | remap to `textures\tx_menubook_journal_idle.dds` (nearest by name; check it visually) | low |
-| `meshes/menu_contents.nif` | texture `Tx_menu_outerbevel_default.tga` is in no BSA | remap to `textures\tx_menubook_journal_idle.dds` (nearest by name; check it visually) | low |
-| `meshes/menu_contents.nif` | texture `Tx_menu_innerbevel_default.tga` is in no BSA | drop the slot (untextured fallback); no close substitute | low |
-| `meshes/menu_help.nif` | texture `Tx_menu_innerbevel_default.tga` is in no BSA | drop the slot (untextured fallback); no close substitute | low |
-| `meshes/menu_main.nif` | texture `Tx_menu_outerbevel_default.tga` is in no BSA | remap to `textures\tx_menubook_journal_idle.dds` (nearest by name; check it visually) | low |
-| `meshes/menu_messagebox.nif` | texture `Tx_menu_outerbevel_default.tga` is in no BSA | remap to `textures\tx_menubook_journal_idle.dds` (nearest by name; check it visually) | low |
-| `meshes/sky_clouds_01_no_tex.nif` | texture `poxyclouds2.tga` is in no BSA | remap to `textures\tx_steamclouds2.dds` (nearest by name; check it visually) | low |
-| `meshes/sky_moon_large.nif` | texture `tx_moon2.tga` is in no BSA | remap to `textures\tx_mount.dds` (nearest by name; check it visually) | low |
-| `meshes/sky_moon_small.nif` | texture `tx_moon.tga` is in no BSA | remap to `textures\tx_mount.dds` (nearest by name; check it visually) | low |
+| `droplet1.bmp` | `nvwater\droplet1.dds` | the same file, in textures\nvwater | `x/ex_imp_pool_01.nif` |
+| `poxyclouds2.tga` | `tx_sky_cloudy.dds` | the cloud texture the same model's other shape draws with | `sky_clouds_01_no_tex.nif` |
+| `test skull.psd` | `tx_bone_skull_01.dds` | the other skull meshes' texture | `f/furn_skull_01.nif` |
+| `tx_a_indoril_la_mail.tga` | `tx_a_indoril_ua_mail.dds` | the same armour's upper-arm mail | `a/a_indoril_m_fa_mail.nif` |
+| `tx_adobe_ltblue_01.tga` | `tx_redoran_blue_01.dds` | the Redoran interior set's blue | `i/in_r_s_int_arch_02.nif`, `i/in_r_s_int_stairs_04.nif` |
+| `tx_ashlands_01.tga` | `tx_ashlands_08.dds` | the land texture AL_ash_01 draws with | `x/ex_cave_ash00.nif` |
+| `tx_ashlands_02.tga` | `tx_ashlands_08.dds` | the land texture AL_ash_01 draws with | `x/ex_cave_ash10.nif` |
+| `tx_banner_temple_04.tga` | `tx_banner_temple_03.dds` | the other temple banners | `f/furn_banner_temple_04.nif` |
+| `tx_block_marble_white_01.tga` | `tx_redoran_marble_white.dds` | the Redoran white marble | `i/in_redoran_staircase_04.nif` |
+| `tx_block_metal_gold_02.tga` | `tx_block_metal_gold_01.dds` | the first gold block | `l/light_stand_01.nif`, `l/light_velothismall_01.nif` |
+| `tx_block_metal_goldtaper_01.tga` | `tx_block_metal_gold_01.dds` | gold metal | `x/ex_velothi_dome_01.nif` |
+| `tx_bm_snowrock_01.dds` | `tx_bm_snow_rock_01.dds` | the same name with an underscore | `f/terrain_rock_bm_55.nif`, `f/terrain_rock_bm_58.nif` |
+| `tx_border_adobe_blue_01.tga` | `tx_redoran_border_01.dds` | the Redoran interior set's border | `i/in_r_s_int_arch_02.nif`, `i/in_r_s_int_bridge_03.nif`, `i/in_r_s_int_ledge_01.nif`, `i/in_r_s_int_ledge_02.nif`, `i/in_r_s_int_ledge_03.nif`, `i/in_r_s_int_stairs_04.nif` |
+| `tx_border_adobe_blue_02.tga` | `tx_redoran_border_02.dds` | the Redoran interior set's second border | `i/in_r_s_int_stairs_04.nif` |
+| `tx_border_adobe_brown_05.tga` | `tx_border_redoran_step_01.dds` | on steps and stairs: the Redoran step border | `i/in_r_s_int_stairs_04.nif`, `i/in_r_s_int_steps_01.nif`, `i/in_r_s_int_steps_02.nif`, `i/in_r_s_int_steps_03.nif`, `i/in_redoran_staircase_02.nif`, `i/in_redoran_staircase_04.nif`, `i/in_redoran_steps_02.nif` |
+| `tx_border_metal_gold_01.tga` | `tx_border_metal_gold_03.dds` | the gold border light_stand_01 draws with | `x/ex_velothi_dome_01.nif` |
+| `tx_border_metal_gold_02.tga` | `tx_border_metal_gold_03.dds` | the gold border light_stand_01 draws with | `l/light_velothismall_01.nif` |
+| `tx_border_wood_01.tga` | `tx_wood_brown_posts_01.dds` | the wood the same staircases and hanging lights draw with | `i/in_r_s_int_stairs_04.nif`, `i/in_r_s_int_steps_01.nif`, `i/in_r_s_int_steps_02.nif`, `i/in_r_s_int_steps_03.nif`, `i/in_redoran_staircase_02.nif`, `i/in_redoran_staircase_03.nif`, `i/in_redoran_staircase_04.nif`, `i/in_redoran_steps_02.nif`, `i/in_redoran_woodrail_01.nif`, `l/light_hangingl_blue_01.nif`, `l/light_hangings_blue_01.nif` |
+| `tx_c_c_shirtcom03.bmp` | `tx_c_c_shirtcom04.dds` | common shirt 03 has no textures at all: common shirt 04's chest | `c/c_m_shirt_c_common03.nif`, `c/c_m_shirt_gnd_common03.nif` |
+| `tx_c_la_shirtcom03.bmp` | `tx_c_ua_shirtcom04.dds` | common shirt 04's wrist piece draws with its upper-arm texture | `c/c_m_shirt_w_common03.nif` |
+| `tx_c_ua_shirtcom03.bmp` | `tx_c_ua_shirtcom04.dds` | common shirt 04's upper arm | `c/c_m_shirt_fa_common03.nif`, `c/c_m_shirt_ua_common03.nif` |
+| `tx_ci_azura_01.tga` | `tx_ci_azura_02.dds` | the next one (an editor test cavern) | `i/test _cavern_i_01.nif` |
+| `tx_column_blue_01.tga` | `tx_redoran_column_01.dds` | the Redoran interior set's column | `i/in_r_s_int_ledge_02.nif`, `i/in_r_s_int_ledge_03.nif`, `i/in_r_s_int_stairs_04.nif` |
+| `tx_cropmuck_base_01.tga` | `tx_mucksponge_01.dds` | the other six muckspunge meshes' texture | `f/flora_muckspunge_07.nif` |
+| `tx_cropmuck_rim_01.tga` | `tx_mucksponge_01.dds` | the other six muckspunge meshes' texture | `f/flora_muckspunge_07.nif` |
+| `tx_dome_metal_goldsection_01.tga` | `tx_block_metal_gold_01.dds` | gold metal | `x/ex_velothi_dome_01.nif` |
+| `tx_dome_metal_goldwedge_01.tga` | `tx_block_metal_gold_01.dds` | gold metal | `x/ex_velothi_dome_01.nif` |
+| `tx_eggmine_banner.tga` | `tx_banner_redoran_01.dds` | an Ald'ruhn banner: Redoran | `i/in_ar_bridge_01.nif` |
+| `tx_eggmine_bannerback.tga` | `tx_banner_redoran_01.dds` | an Ald'ruhn banner: Redoran | `i/in_ar_bridge_01.nif` |
+| `tx_hlaalu_wall1_01.tga` | `tx_hlaalu_wall2_01.dds` | the Hlaalu wall the same balconies draw with | `x/ex_hlaalu_balcony_01.nif`, `x/ex_hlaalu_balcony_02.nif`, `x/ex_hlaalu_fb_02.nif` |
+| `tx_hlaalu_wall1_02.tga` | `tx_hlaalu_wall2_02.dds` | the Hlaalu wall the same balconies draw with | `x/ex_hlaalu_balcony_01.nif`, `x/ex_hlaalu_balcony_02.nif`, `x/ex_hlaalu_steps_01.nif`, `x/ex_hlaalu_steps_02.nif` |
+| `tx_hlaalu_wall1_03.tga` | `tx_hlaalu_wall2_03.dds` | the Hlaalu wall the same balconies draw with | `x/ex_hlaalu_balcony_01.nif`, `x/ex_hlaalu_balcony_02.nif` |
+| `tx_lavacrust00.tga` | `tx_lavacrust01.dds` | the next lava crust | `i/in_lavalayer00.nif` |
+| `tx_ma_rock01.tga` | `tx_ma_rock04.dds` | the Molag Amur rocks' rock texture | `f/terrain_rock_ma_01.nif` |
+| `tx_menu_innerbevel_default.tga` | `tx_menu_8x8black.dds` | unused menu model: the black its own other shapes draw with | `menu_contents.nif`, `menu_help.nif` |
+| `tx_menu_outerbevel_default.tga` | `tx_menu_8x8grad.dds` | unused menu model: the gradient its own other shapes draw with | `inventory_window.nif`, `menu_contents.nif`, `menu_main.nif`, `menu_messagebox.nif` |
+| `tx_metal_circles_01.tga` | `tx_metal_brass_01.dds` | a gong: brass | `f/active_gong_01.nif` |
+| `tx_misc_banner_red_01.tga` | `tx_rug_03.dds` | furn_rug_03: the rug of its number | `f/furn_rug_03.nif` |
+| `tx_moon.tga` | `tx_secunda_full.dds` | the small moon: Secunda | `sky_moon_small.nif` |
+| `tx_moon2.tga` | `tx_masser_full.dds` | the large moon: Masser | `sky_moon_large.nif` |
+| `tx_rope_net_01.tga` | `tx_rope_woven_01.dds` | woven rope | `o/contain_ropecage_01.nif`, `o/contain_ropesphere_01.nif`, `o/contain_ropesphere_02.nif` |
+| `tx_s_stone_edges.dds` | `tx_colony_stone_edges.dds` | the Raven Rock colony's stone edges (the oven's other textures are colony stone) | `i/bm_colony_stoneoven_02.nif` |
+| `tx_stain_brown_01.tga` | `tx_stain_pueblo00.dds` | the stain the Velothi ruins draw with | `x/ex_velothi_tower_01_a.nif` |
+| `tx_stone_base04.dds` | `tx_stone_base03.dds` | the other Old Mournhold walls' base stone | `i/in_om_wall_pillar.nif` |
+| `tx_tile_blue_squares_01.tga` | `tx_redoran_tile_03.dds` | the Redoran interior set's tile | `i/in_r_s_int_stairs_04.nif` |
 
 ## Geometry
 
 | mesh | problem | proposed fix | priority |
 |---|---|---|---|
-| `meshes/r/greatbonewalker.nif`, `meshes/r/xgreatbonewalker.nif` | shape `Bonewalker00 13` holds NaN/inf in vertex data | per-vertex entry: zero the bad vertices (or drop the shape's triangles that use them); check in game first, the engine may already discard them | medium |
+| `meshes/r/greatbonewalker.nif`, `meshes/r/xgreatbonewalker.nif` | shape `Tri Bonewalker00 13`: NaN texture coordinates on vertices 328 (u), 330 (u) and 342 (v) | **shipped (OT3-1075)**: three `uv` vertex entries per file, by hand outside the generated blocks, each NaN replaced by its neighbour's finite value; the plan test checks every UV of the shape is finite after them | medium |
 
 Degenerate triangles (86 shape entries; the largest are `meshes/e/magic_area_poison.nif` Tri GeoSphere02 x576/576, then dremora BODY 15 and the armour skins): removed at load by the mesh cleanup
 pass (OT3-210, `[Models] mesh cleanup`), so no row is needed while that pass is on.
