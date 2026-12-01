@@ -430,4 +430,48 @@ function shared.baseStatOrder(stat, op, value, base)
     return group, math.max(0, nb)
 end
 
+-- Finding 063 follow-up (s1342, release 8 proof): THE RESTORE COUNTED A LEARNED ABILITY TWICE.
+-- An ability's Fortify Attribute / Fortify Skill is applied to the BASE (Flag_AffectsBaseValues),
+-- and the stored base includes it. identity.lua applyPhase2 writes the stored base, then empties
+-- the spellbook and the active spells (mp.clearActiveSpells: each ACTIVE ability takes its points
+-- back off the base) and adds the record's spells (each ability puts its points on the base on the
+-- next update). That nets to the stored value only for an ability that was active when the base
+-- was written -- one buildPlayer granted (race, birthsign). An ability the character LEARNED (a
+-- vampire's attributes, skills and clan specials; mooncalf ability in s1342) was not active yet:
+-- its points were added on top of a base that already held them, on every relog (live: 55 -> 80
+-- -> 105 Agility over two relogs, s9901 probe on the release 8 images). And an active ability the
+-- record does not hold took its points off a base that never had them.
+-- Returns stat id -> the shift to add to the stored base before writing it: + the points of each
+-- active base-affecting spell the record does not keep, - the points of each record ability that
+-- is not active yet. `active` = { { id = spellId, effects = { { stat =, mag = } } } } (only spells
+-- that affect base values); `recordIds` = the record's spell ids; `abilityOf(id)` = the same
+-- effects list for an ABILITY record, nil for anything else. Ids are compared without case.
+function shared.abilityRestoreShift(active, recordIds, abilityOf)
+    local shift, activeIds, keep = {}, {}, {}
+    local function add(effects, sign)
+        for _, e in ipairs(effects or {}) do
+            local m = tonumber(e.mag)
+            if type(e.stat) == 'string' and m and m == m and m > 0 then
+                shift[e.stat] = (shift[e.stat] or 0) + sign * m
+            end
+        end
+    end
+    for _, id in ipairs(recordIds or {}) do keep[string.lower(tostring(id))] = true end
+    for _, sp in ipairs(active or {}) do
+        local id = string.lower(tostring(sp.id))
+        activeIds[id] = true
+        if not keep[id] then add(sp.effects, 1) end
+    end
+    local seen = {}
+    for _, id in ipairs(recordIds or {}) do
+        local k = string.lower(tostring(id))
+        if not activeIds[k] and not seen[k] then
+            seen[k] = true
+            local effects = abilityOf and abilityOf(id) or nil
+            if effects then add(effects, -1) end
+        end
+    end
+    return shift
+end
+
 return shared

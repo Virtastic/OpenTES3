@@ -24761,6 +24761,71 @@ do
   ty.Actor.isDead = prevDead
 end
 
+-- Finding 063 follow-up (s1342, release 8 proof; s9901 probe: 55 -> 80 -> 105 over two relogs):
+-- THE RESTORE COUNTED A LEARNED ABILITY TWICE. The stored base holds every ability's points; the
+-- restore writes it, purges the active spells (an ACTIVE ability takes its points off) and re-adds
+-- the record's spells (each ability puts its points on again). An ability buildPlayer had not
+-- granted (learned: mooncalf in s1342, a vampire's) was not active, so its points landed on top.
+print('identity.lua -- finding 063 follow-up: the restore never counts an ability twice')
+do
+  local sh = require('scripts.mp.shared')
+  local LOVER = { { stat = 'agility', mag = 25 } }
+  local abilities = { ['mooncalf ability'] = LOVER,
+    ['vampire attributes'] = { { stat = 'strength', mag = 20 }, { stat = 'willpower', mag = 20 }, { stat = 'speed', mag = 20 } } }
+  local abilityOf = function(id) return abilities[string.lower(id)] end
+  local s1 = sh.abilityRestoreShift({}, { 'mooncalf ability' }, abilityOf)
+  check('a record ability not active yet: its points come off the written base', s1.agility == -25)
+  local s2 = sh.abilityRestoreShift({ { id = 'mooncalf ability', effects = LOVER } }, { 'Mooncalf Ability' }, abilityOf)
+  check('...an ability already active and kept (a birthsign buildPlayer granted): no shift', next(s2) == nil)
+  local s3 = sh.abilityRestoreShift({ { id = 'mooncalf ability', effects = LOVER } }, { 'fireball' }, abilityOf)
+  check('...an active ability the record no longer holds: the purge takes its points, added back first', s3.agility == 25)
+  local s4 = sh.abilityRestoreShift({}, { 'vampire attributes', 'vampire attributes', 'fireball' }, abilityOf)
+  check('...a vampire: every fortified attribute once, a listed twice ability once, a spell nothing',
+    s4.strength == -20 and s4.willpower == -20 and s4.speed == -20 and s4.agility == nil)
+
+  -- The restore end to end: a stored Agility 55 with mooncalf learned; the engine (stubbed here)
+  -- applies the record's not-yet-active ability on the next update: the written base must be 30.
+  fresh()
+  package.loaded['scripts.mp.shared'] = nil
+  env = stubs.install({})
+  env.core.magic.SPELL_TYPE = { Spell = 0, Ability = 1 }
+  env.core.magic.spells.records['mooncalf ability'] = { id = 'mooncalf ability', type = 1,
+    effects = { { id = 'fortifyattribute', affectedAttribute = 'agility', magnitudeMin = 25, magnitudeMax = 25 } } }
+  env.core.magic.spells.records['fireball'] = { id = 'fireball', type = 0,
+    effects = { { id = 'fortifyattribute', affectedAttribute = 'agility', magnitudeMin = 99, magnitudeMax = 99 } } }
+  local identity = require('scripts.mp.identity')
+  identity.applyRecord({ stats = { attributes = { agility = 55, strength = 40 } }, spells = { 'mooncalf ability', 'fireball' } })
+  identity.equipRetryTick(1.0)
+  check('the restore writes Agility 30 for a stored 55 whose learned ability is re-applied next update (the old code wrote 55: 80 in game)',
+    env.attrs.agility.base == 30, 'agility base ' .. tostring(env.attrs.agility.base))
+  check('...an attribute no ability touches is written as stored', env.attrs.strength.base == 40, tostring(env.attrs.strength.base))
+  -- A birthsign ability buildPlayer granted is already active: the stored value is written as is.
+  fresh()
+  package.loaded['scripts.mp.shared'] = nil
+  env = stubs.install({})
+  env.core.magic.SPELL_TYPE = { Spell = 0, Ability = 1 }
+  env.core.magic.spells.records['mooncalf ability'] = { id = 'mooncalf ability', type = 1,
+    effects = { { id = 'fortifyattribute', affectedAttribute = 'agility', magnitudeMin = 25, magnitudeMax = 25 } } }
+  env.setActive({ { id = 'mooncalf ability', affectsBaseValues = true,
+    effects = { { id = 'fortifyattribute', affectedAttribute = 'agility', magnitudeThisFrame = 25 } } } })
+  identity = require('scripts.mp.identity')
+  identity.applyRecord({ stats = { attributes = { agility = 55 } }, spells = { 'mooncalf ability' } })
+  identity.equipRetryTick(1.0)
+  check('...a Lover by birth (the ability active since buildPlayer): written 55, as before', env.attrs.agility.base == 55,
+    tostring(env.attrs.agility.base))
+  -- No spells in the record: nothing is purged or re-added, nothing shifts.
+  fresh()
+  package.loaded['scripts.mp.shared'] = nil
+  env = stubs.install({})
+  env.core.magic.SPELL_TYPE = { Spell = 0, Ability = 1 }
+  env.setActive({ { id = 'mooncalf ability', affectsBaseValues = true,
+    effects = { { id = 'fortifyattribute', affectedAttribute = 'agility', magnitudeThisFrame = 25 } } } })
+  identity = require('scripts.mp.identity')
+  identity.applyRecord({ stats = { attributes = { agility = 55 } } })
+  identity.equipRetryTick(1.0)
+  check('...a record without spells: written as stored', env.attrs.agility.base == 55, tostring(env.attrs.agility.base))
+end
+
 -- OT3-1063 (finding 068): A COMPANION CARRIED OUT OF A CELL ITS HOLDER JUST LEFT. The server revokes
 -- the house the moment the peer's avatar walks out; the follower crosses on the avatar's landing, a
 -- frame later. Its ActorCellChange is still said, for the house, under the house's last epoch, while

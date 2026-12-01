@@ -116,3 +116,26 @@ old code (50). configcheck, playtest-profile, persistence and chargenskills pass
 
 **Decision (2026-12-01, delegated).** The repair exists, report-only by default; applying it is the maintainer's.
 Recorded in DECISIONS-V2 ("Finding 063 follow-up").
+
+## Release 8 proof: the restore counted a learned ability twice (live since before release 7c)
+
+s1342 failed on the release 8 images (63759b64): after the relog during the death wait A's base Agility was 80, not 55.
+Not the death and not finding 063's hold: a probe on the same images (s9901, a plain relog while alive, never
+committed) read 55 -> 80 -> 105 over two relogs. The restore (`identity.lua applyPhase2`, unchanged since well before
+release 7c, so live today) writes the stored base, which already holds every ability's points, then purges the active
+spells (`mp.clearActiveSpells`: an ACTIVE ability takes its points off) and re-adds the record's spells (each ability
+puts its points on at the next update). That nets out only for an ability buildPlayer granted half a second earlier
+(race, birthsign: already active). An ability the character LEARNED was not active yet, so its points were added on
+top, once per login. Retail player cases: a vampire (vampire attributes +20 Strength, Willpower, Speed; vampire skills
++30 on eight skills; the clan's specials), each relog. s1342's expected 55 is right (the vanilla value).
+
+**Fix.** `shared.abilityRestoreShift` / `identity.abilityRestoreShift`: each written base is the stored value less the
+points of every record ability not active yet, plus those of an active base-affecting spell the record no longer
+holds (the purge takes them off). A birthsign ability (active and kept) shifts nothing, as before; a record without
+spells (no purge) shifts nothing.
+
+**Proof.** Lua runner "finding 063 follow-up" (8 checks: the shift for a learned ability, a kept active one, a dropped
+one, a vampire's three attributes; the restore end to end writes 30 for a stored 55 with mooncalf learned, 55 for a
+birth Lover, 55 without spells). The end-to-end check fails on the old identity.lua (agility base 55, which the engine
+turns into 80). Needs the engine and peer bake (client Lua). Characters already inflated by relogs (vampires above all)
+are not repaired by this: see the backlog ticket filed with this commit's report.

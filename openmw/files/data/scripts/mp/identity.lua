@@ -1810,6 +1810,41 @@ function identity.applyRecord(record)
     phase2At = core.getRealTime() + 0.5
 end
 
+-- Finding 063 follow-up (s1342): the stored base already holds every ability's points; the shift
+-- that keeps the purge-and-re-add below from counting an ability twice (shared.abilityRestoreShift).
+-- {} when the record carries no spells (then nothing is purged or re-added).
+function identity.abilityRestoreShift(record)
+    if type(record) ~= 'table' or type(record.spells) ~= 'table' or next(record.spells) == nil then return {} end
+    local function effectsOf(list, magOf)
+        local out = {}
+        for _, e in ipairs(list or {}) do
+            local id = string.lower(tostring(e.id))
+            local stat = (id == 'fortifyattribute' and e.affectedAttribute) or (id == 'fortifyskill' and e.affectedSkill) or nil
+            if type(stat) == 'string' and stat ~= '' then out[#out + 1] = { stat = string.lower(stat), mag = magOf(e) } end
+        end
+        return out
+    end
+    local active = {}
+    pcall(function()
+        for _, sp in pairs(Actor.activeSpells(self)) do
+            if sp.affectsBaseValues then
+                active[#active + 1] = { id = sp.id, effects = effectsOf(sp.effects, function(e) return e.magnitudeThisFrame end) }
+            end
+        end
+    end)
+    local ids = {}
+    for _, id in pairs(record.spells) do ids[#ids + 1] = id end
+    local ability = core.magic.SPELL_TYPE and core.magic.SPELL_TYPE.Ability
+    return shared.abilityRestoreShift(active, ids, function(id)
+        local ok, effects = pcall(function()
+            local r = core.magic.spells.records[id]
+            if not r or ability == nil or r.type ~= ability then return nil end
+            return effectsOf(r.effects, function(e) return e.magnitudeMin end)
+        end)
+        return ok and effects or nil
+    end)
+end
+
 local function applyPhase2(record)
     -- OT3-899: is the record a werewolf's, and is this body one already (then setWerewolf(true)
     -- below changes nothing, health included)?
@@ -1841,17 +1876,20 @@ local function applyPhase2(record)
                 end
             end)
         end
+        -- Finding 063 follow-up: each base less the points of a record ability not active yet
+        -- (it adds them again on the next update) and plus those of an active one the purge takes off.
+        local shift = identity.abilityRestoreShift(record)
         for id, v in pairs(stats.attributes or {}) do
             local base = id:match('^(.-)_damage$')
             local stat = Actor.stats.attributes[base or id]
             if stat and base then stat(self).damage = v
-            elseif stat then stat(self).base = v end
+            elseif stat then stat(self).base = math.max(0, v + (shift[string.lower(id)] or 0)) end
         end
         for id, v in pairs(stats.skills or {}) do
             local base = id:match('^(.-)_damage$') -- OT3-448: snapProgression's skill damage
             local stat = NPC.stats.skills[base or id]
             if stat and base then pcall(function() stat(self).damage = v end)
-            elseif stat then stat(self).base = v end
+            elseif stat then stat(self).base = math.max(0, v + (shift[string.lower(id)] or 0)) end
         end
         -- OT3-278 (state F2): progress toward each skill's next point, after its base.
         for id, v in pairs(type(stats.skillProgress) == 'table' and stats.skillProgress or {}) do
