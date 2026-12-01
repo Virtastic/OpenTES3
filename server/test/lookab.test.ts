@@ -55,10 +55,10 @@ function pageSettings(search: string): Cfg {
   return out;
 }
 
-test('look-ab plan: eleven tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
+test('look-ab plan: twelve tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1110']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1110', 'OT3-1131']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
@@ -575,6 +575,52 @@ test('OT3-918: one boot with ?ppchain=bloomlinear,adjustments beside the noon ba
   }
 });
 
+// OT3-1131 (our MOP rebuild): the before/after of the alpha pass over every placed world mesh, the
+// same two boots as OT3-964's (shared in the full plan), the after one asserted free of NIF errors.
+test('OT3-1131: ?meshalpha=0 against the default page, both counting GL calls, on the flora views; the after boot asserts nif', opts, async () => {
+  const m = await lib();
+  const p = m.buildPlan({ tickets: ['1131'] });
+  assert.deepEqual(p.tickets, ['OT3-1131']);
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.asserts]), [['&tier=high&glcount=1&meshalpha=0', []], ['&tier=high&glcount=1', ['nif']]]);
+  assert.deepEqual([...new Set(p.pairs.map((d: Any) => d.view))], ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed']);
+  assert.ok(m.ASSERTS.includes('nif'));
+  // In the full plan it adds no boot: OT3-964's two boots are the same pages (the after is also
+  // OT3-1108's base; OT3-1126 rides both).
+  const all = m.buildPlan();
+  const before = all.runs.find((r: Any) => r.query === '&tier=high&glcount=1&meshalpha=0');
+  assert.deepEqual(before.uses.map((u: Any) => u.ticket).sort(), ['OT3-1126', 'OT3-1131', 'OT3-964']);
+  assert.deepEqual(before.asserts, []);
+  const after = all.runs.find((r: Any) => r.query === '&tier=high&glcount=1');
+  assert.deepEqual(after.uses.map((u: Any) => u.ticket).sort(), ['OT3-1108', 'OT3-1126', 'OT3-1131', 'OT3-964']);
+  assert.ok(after.asserts.includes('nif'));
+  // s1350 is s990 with this ticket by default.
+  const s1350 = readFileSync(join(WB, 'mp-scenarios', 's1350-mop-flora.mjs'), 'utf8');
+  assert.match(s1350, /process\.env\.MEASURE_LOOK_TICKETS \?\?= 'OT3-1131'/);
+  assert.match(s1350, /await import\('\.\/s990-look-ab\.mjs'\)/);
+});
+
+test('OT3-1131: nifErrors reads NIF load failures and mesh fix mismatches, and nothing else', opts, async () => {
+  const m = await lib();
+  const bad = [
+    "[12:00:01.123 E] Failed to load 'meshes/f/flora_bc_fern_02.nif': NIFFile Error: Unknown record type, using marker_error instead",
+    '[12:00:01.124 W] Mesh fixes meshes/o/flora_wickwheat_04.nif: 0 applied, 2 did not match',
+    '[12:00:01.125 W] Mesh fixes meshes/f/flora_tree_04.nif: 0 applied, 0 did not match, hash differs (file is 0011)',
+    '[12:00:01.126 E] Mesh fix list meshfixes/meshfixes.yaml ignored: bad file',
+  ];
+  const ok = [
+    'Mesh fix list: 323 meshes',
+    '[12:00:01.127 V] Mesh fixes meshes/o/flora_wickwheat_04.nif: 3 applied',
+    "Failed to load 'textures/tx_missing.dds'",
+    '[cfg] Models mesh fix collision = false (server)',
+  ];
+  assert.deepEqual(m.nifErrors([...ok, ...bad, bad[0]]), bad);
+  assert.deepEqual(m.nifErrors(ok), []);
+  assert.deepEqual(m.nifErrors(undefined), []);
+  const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
+  assert.match(s, /out\.nifErrors = nifErrors\(c\?\.logMatches\?\.\(NIF_ERROR_RE\) \?\? \[\]\);/);
+  assert.match(s, /if \(run\.asserts\?\.includes\('nif'\)\) \{[\s\S]*?else if \(out\.nifErrors\.length\) out\.problems\.push\(/);
+});
+
 test('OT3-918: shaderErrors reads OSG\'s compile/link failures, the compilers\' reserved-word errors and the fx errors, and nothing else', opts, async () => {
   const m = await lib();
   const bad = [
@@ -618,10 +664,10 @@ test('OT3-1108: the actors A/B -- the default page, ?noactors=1 and ?noactors=1&
     assert.equal(r.weather, 'clear');
   }
   assert.deepEqual(p.pairs.filter((d: Any) => d.variant === 'high-noactors').map((d: Any) => d.base), ['high-glcount', 'high-glcount', 'high-glcount']);
-  // The default page with ?glcount=1 is one boot for OT3-964's after, OT3-1108's base and OT3-1126's after.
+  // The default page with ?glcount=1 is one boot for OT3-964's after, OT3-1108's base and OT3-1126's and OT3-1131's after.
   const all = m.buildPlan();
   const shared = all.runs.find((r: Any) => r.query === '&tier=high&glcount=1');
-  assert.deepEqual(shared.uses.map((u: Any) => u.ticket), ['OT3-964', 'OT3-1108', 'OT3-1126']);
+  assert.deepEqual(shared.uses.map((u: Any) => u.ticket), ['OT3-964', 'OT3-1108', 'OT3-1126', 'OT3-1131']);
   // The pose is drawup.mjs's balmora-street, in a region the weather is forced in.
   const d = await import(join(WB, 'drawup.mjs'));
   const place = d.PLACES.find((x: Any) => x.name === 'balmora-street');
@@ -718,7 +764,7 @@ test('OT3-1126: the Bitter Coast tree views ride the OT3-964 boots (?meshalpha=0
   const flora = all.runs.filter((r: Any) => r.uses.some((u: Any) => u.ticket === 'OT3-1126'));
   assert.equal(flora.length, 2);
   assert.deepEqual(flora.map((r: Any) => r.query), ['&tier=high&glcount=1&meshalpha=0', '&tier=high&glcount=1']);
-  assert.deepEqual(flora.map((r: Any) => r.uses.map((u: Any) => u.ticket)), [['OT3-964', 'OT3-1126'], ['OT3-964', 'OT3-1108', 'OT3-1126']]);
+  assert.deepEqual(flora.map((r: Any) => r.uses.map((u: Any) => u.ticket)), [['OT3-964', 'OT3-1126', 'OT3-1131'], ['OT3-964', 'OT3-1108', 'OT3-1126', 'OT3-1131']]);
   for (const r of flora) {
     assert.ok(r.views.includes('bc-tree') && r.views.includes('gash-chokeweed'));
   }

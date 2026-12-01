@@ -278,10 +278,25 @@ export const TICKETS = [
       { name: 'high-floatscene', tier: 'high', params: { floatscene: 1 }, asserts: ['shaders'] },
     ],
   },
+  {
+    // OT3-1131 (our rebuild of the Morrowind Optimization Patch, docs/mop-rebuild.md): the flora pass
+    // now covers every placed world mesh on binary blending (OT3-964's 40 plus 135: the Bitter Coast
+    // ferns, lichens, bittergreen, kanet, tree_wg_06, tapestries, banners, awnings). Before =
+    // ?meshalpha=0 (no alpha entry), after = the default page, both counting GL calls (?glcount=1).
+    // The after boot also FAILS on any NIF load error or mesh-fix mismatch in its console ('nif':
+    // the fix list's entries are keyed by retail hash, so a warning means an entry did not apply).
+    // Run as s1350 (MEASURE_LOOK_TICKETS=1131 by default there).
+    id: 'OT3-1131', what: 'our MOP rebuild: the alpha test on every placed world mesh on binary blending (before ?meshalpha=0 / after), no NIF errors',
+    weather: 'clear', views: ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed'],
+    variants: [
+      { name: 'high-meshalpha0', tier: 'high', params: { meshalpha: 0, glcount: 1 } },
+      { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 }, asserts: ['nif'] },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
-export const ASSERTS = ['glare', 'shaders', 'levels'];
+export const ASSERTS = ['glare', 'shaders', 'levels', 'nif'];
 
 /**
  * The engine setting each switch writes (play/index.html's settings block), as
@@ -527,6 +542,19 @@ export function glareVerdict(base, variant, min = GLARE_MIN) {
  * "Technique ... requires GLSL version"). Distinct lines, trimmed, in order.
  */
 export const SHADER_ERROR_RE = /glCompileShader\b.*FAILED|glLinkProgram\b.*FAILED|reserved word|program not valid|Failed parsing technique|Could not load technique|Technique \S+ requires GLSL version/i;
+/** OT3-1131: a NIF that failed to load (the engine draws marker_error instead), a mesh fix list
+ *  that did not parse, or fix-list entries that did not match their file (scenemanager.cpp,
+ *  niffilemanager.cpp, nif/exception.hpp). */
+export const NIF_ERROR_RE = /NIFFile Error|Failed to load '[^']*\.nif'|Mesh fix list \S+ ignored|Mesh fixes \S+: \d+ applied, \d+ did not match|hash differs \(file is/i;
+export function nifErrors(lines) {
+  const out = [];
+  for (const raw of lines ?? []) {
+    const l = String(raw).trim();
+    if (NIF_ERROR_RE.test(l) && !out.includes(l)) out.push(l);
+  }
+  return out;
+}
+
 export function shaderErrors(lines) {
   const out = [];
   for (const raw of lines ?? []) {

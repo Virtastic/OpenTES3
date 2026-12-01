@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918, OT3-964, OT3-1108): THE LOOK A/B OF THE OT3-917
+// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918, OT3-964, OT3-1108, OT3-1104, OT3-1126, OT3-1110, OT3-1131): THE LOOK A/B OF THE OT3-917
 // AUDIT'S FOUR GRAPHICS CALLS, and of the WebGL2 sun glare and the bloomlinear technique, side by
 // side, for a person to choose from. A measurement, not a gate: it SKIPS unless
 // MEASURE_ON=1 (docs/MEASUREMENTS.md), like s989. Retail, the managed sim peer, WebGL2 clients on
@@ -62,6 +62,10 @@
 //                            views inland, street, hill-coast. FAILS on any shader compile/link or
 //                            technique error in the float boot's console (shaderErrors); its
 //                            "[pp] scene target" line says whether the float target was used
+//   OT3-1131 MOP rebuild     the same before/after for the alpha pass over every placed world mesh
+//                            (views hill-isles, isles-trees, bc-ferns, bc-pond, gash-chokeweed); the
+//                            after boot FAILS on a NIF load error or a mesh fix mismatch ('nif',
+//                            look-ab.mjs nifErrors). Also run alone as s1350.
 // Variants that boot alike share one boot (high with no switch is the baseline of five tickets),
 // so the default selection is 26 boots, one after the other, one client at a time.
 //
@@ -128,7 +132,7 @@ import { runLine } from './_trib.mjs';
 import { compareImages, decodePng, diffImage, encodePng, levelGaps, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { ACTOR_SAMPLE, GL_SAMPLE, POSE_TOL, actorDrawsOf, actorShare, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
+import { ACTOR_SAMPLE, GL_SAMPLE, NIF_ERROR_RE, nifErrors, POSE_TOL, actorDrawsOf, actorShare, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
   hourSpreadOf, LEVELS_FROM, LEVELS_TO, levelsVerdict, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -454,6 +458,15 @@ async function shootRun(ctx, run, plan) {
       if (!c?.logMatches) out.problems.push('no console to read for shader errors');
       else if (out.shaderErrors.length) out.problems.push(`${out.shaderErrors.length} shader/technique error line(s): ${out.shaderErrors.slice(0, 3).map((l) => l.slice(0, 160)).join(' | ')}`);
       else ctx.log(`  ${run.name}: no shader compile/link failure or technique error in the console (${run.query})`);
+    }
+    // OT3-1131: what the boot's console says about NIF loads and the mesh fix list. Recorded for
+    // every boot; a run with the 'nif' assert fails on any.
+    out.nifErrors = nifErrors(c?.logMatches?.(NIF_ERROR_RE) ?? []);
+    for (const l of out.nifErrors.slice(0, 10)) ctx.log(`  ${run.name}: NIF ${l.slice(0, 240)}`);
+    if (run.asserts?.includes('nif')) {
+      if (!c?.logMatches) out.problems.push('no console to read for NIF errors');
+      else if (out.nifErrors.length) out.problems.push(`${out.nifErrors.length} NIF / mesh fix error line(s): ${out.nifErrors.slice(0, 3).map((l) => l.slice(0, 160)).join(' | ')}`);
+      else ctx.log(`  ${run.name}: no NIF load error or mesh fix mismatch in the console (${run.query})`);
     }
     await c?.close?.();
   }
