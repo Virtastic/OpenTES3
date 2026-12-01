@@ -104,3 +104,29 @@ SESSION-LOG.md), posted as 📎 comments, then deleted.
 
 "From now on, never post a non-md comment on OT3-1065. Updates go into the files, and their 📎
 comments get updated."
+
+---
+
+## 2026-12-01: "convert now" (the maintainer, through the coordinator)
+
+"THE MAINTAINER SAYS CONVERT NOW. This is the trigger in STANDING-INSTRUCTIONS."
+
+1. "Every improvement in docs/graphics-overhaul/*.md (each 'Improvement N' in each note, the
+   realism track included) becomes its own Plane ticket: parent = OT3-1065; Backlog; its
+   priority: P0=urgent, P1=high, P2=medium, P3=low; the name is the improvement's title; the
+   description_html is the note's relevant content: the current state, the how-to, cost, risks,
+   licensing (the repo is private, so the content goes into the ticket itself). DO NOT duplicate
+   improvements that already have a ticket (OT3-1068 to 1075, OT3-1048, OT3-1049, OT3-1093,
+   OT3-1094, OT3-1029 and others named in the notes): set their parent to OT3-1065 and append the
+   how-to to that ticket's description instead."
+2. "Move the note files to docs/graphics-overhaul/archive/. Make INDEX.md the ranked list ->
+   ticket id. Commit."
+3. "DELETE EVERY COMMENT on OT3-1065: all of them, the 📎 ones and the plain ones, the
+   maintainer's instructions included (they stay in STANDING-INSTRUCTIONS.md)."
+4. "Then post fresh: one 📎 STANDING-INSTRUCTIONS.md and one 📎 INDEX.md, and from now on a 📎
+   comment per new note. Reset .plane-comments.json."
+5. "Then continue the research (the realism track and the how-tos) as before."
+
+After the conversion the ticket starts from a clean slate: new notes go in
+docs/graphics-overhaul/ (not archive/), each with its own 📎 comment, and INDEX.md keeps the ranked
+list of tickets plus any new notes.

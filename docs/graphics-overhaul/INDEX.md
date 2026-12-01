@@ -1,124 +1,124 @@
-# Graphics overhaul notes (OT3-1065): index
+# Graphics overhaul (OT3-1065): ranked list of tickets
 
-Notes only: research on how to make the browser game look and run better, keeping the Morrowind
-look and adding no HUD. Nothing here is implemented; each candidate is a separate decision for the
-maintainer. One file per topic in this directory; each gives the current state with evidence, how
-to improve it, cost, browser and multiplayer risk, rebake/asset needs, licensing and a priority.
+The research notes were converted into Plane tickets on 2026-12-01, on the maintainer's "convert now"
+(`STANDING-INSTRUCTIONS.md`). Each ticket, a child of OT3-1065 in Backlog, carries its note's current state,
+how-to, cost per tier, risks and licensing in full. The notes themselves are archived in `archive/`;
+`SESSION-LOG.md` keeps the research passes. New research goes into new notes in this directory, each with
+its own "📎 <file>" comment on OT3-1065, and is listed at the end of this file.
 
-Priorities: **P0** do next (high value, small effort, no product risk); **P1** worth doing soon;
-**P2** worth doing after the P0/P1 set or behind a look decision; **P3** listed, not recommended now.
-Effort: S = hours to 2 days, M = 3-10 days, L = 2+ weeks.
-
-Ticket rules and history live in two files here: `STANDING-INSTRUCTIONS.md` (the maintainer's dated rules: notes
-only, no tickets until he says so, every comment on OT3-1065 is a "📎 <file>" comment updated in place, the
-realism track, a how-to at the end of every note) and `SESSION-LOG.md` (every research pass's summary).
+Priorities: P0 = urgent, P1 = high, P2 = medium, P3 = low.
 
 ## Ranked top 10
 
-Backlog tickets filed from these notes (2026-12-01): OT3-1068 (AA pass), OT3-1069 (atlas measure), OT3-1070
-(mipmaps), OT3-1071 (stable light cut), OT3-1072 (demo out of openmw.data), OT3-1073 (single-pass terrain),
-OT3-1074 (WebGL2 draw/GPU telemetry), OT3-1075 (texture-remap fix kind). Existing: OT3-1048 (cascades), OT3-1049.
-Second agent's pass (2026-12-01): no tickets filed (maintainer: notes become tickets only when he says so); new
-items are notes only.
+| # | what | tickets |
+|---|---|---|
+| 1 | Post-process AA pass (SMAA 1x / FXAA-style) | OT3-1068 |
+| 2 | Settle "dark to light": s1280 night-aware detectors and attribution runs, then the stats hooks | OT3-1106, OT3-1105 |
+| 3 | Measure, then default on, the texture atlas | OT3-1069 |
+| 4 | Night posterization: dither, then an RGBA16F scene and a filmic curve | OT3-1104, OT3-1110 |
+| 5 | The free demo out of openmw.data | OT3-1072 |
+| 6 | Actor draws: count, then one draw per NPC body | OT3-1108, OT3-1114 |
+| 7 | Mipmaps for the ~137 world textures without them | OT3-1070 |
+| 8 | A stable light cut (with the light-list cache fix) | OT3-1071, OT3-1049 |
+| 9 | Two shadow cascades with a blend band | OT3-1048 |
+| 10 | Telemetry that tells CPU from GPU, then a GPU-aware tier | OT3-1074, OT3-1134 |
 
-| # | what | note | pri | effort | rebake |
-|---|---|---|---|---|---|
-| 1 | **An SMAA (MIT) or FXAA-style pass in the post chain.** The default game has no anti-aliasing at all: post-processing is on by default and forces the scene single-sample, and the only web AA is SSAA through the Options dropdown (off by default, 2.25-4x fragment cost). Hair cards and alpha-tested flora are the worst edges. | `post-antialiasing.md` (OT3-1068) | P0 | S-M | engine + WG5 |
-| 2 | **Settle "dark to light" with s1280 on the bake of 7cc68555** (it carries the radial shadow fade and the 32-light cap): first make the detectors see night changes (they use absolute levels; night frames average 17-20), add a `DRAWUP_QUERY` so the same run repeats with `&noshadow=1`, `&maxlights=8`, `&gamma=1`, and add the Bitter Coast rock pose. Scenario-only, no rebake. | `lighting-dark-to-light-s1280.md` (relates to OT3-1032) | P0 | S | none |
-| 3 | **Measure, then default on, the load-time texture atlas** (OT3-211, built and off "until measured"). `MESH-HANDFIX.md` puts it at -59% of the top-100 meshes' draws on top of the alpha fixes; the frame is CPU-bound on draws. | `meshes-alpha-atlas-drawcalls.md` (OT3-1069) | P0 | S | none to measure |
-| 4 | **Night posterization:** the 8-bit scene through the 1.2 gamma leaves output levels 1, 2, 5, 7, 9, 12, 15, 18 unused (counted on the s992 night stills), so night gradients band and the bands slide as the camera turns. A +-0.5 LSB dither at the scene write fixes it for free; an `RGBA16F` scene also serves the tone curve. | `post-tonemap-bloom-grading.md` | P1 | S (dither) / M (float) | engine + WG5 |
-| 5 | **Take the free demo's 139 MB out of `openmw.data`**: live cold boots spend 18-25 s before the engine starts (2 of 8 boots on 2026-12-01), most of it this 33.7 MB brotli download that no online player reads; it repeats after every release. | `loading-boot-and-streaming.md` (OT3-1072) | P1 | S-M | engine |
-| 6 | **Count the actors' draws, then merge each NPC's body parts.** An NPC is ~22-25 draws (12 body textures for a Dark Elf male, read from the NIFs), drawn again into the shadow map, skinned on the CPU with a full vertex re-upload each frame; towns show 15-40 characters. Per-texture merge plus the OT3-211 block atlas takes a bare body to ~3-4 draws; GPU skinning after. | `actors-npc-draws-skinning.md` | P1 | S (count) / M-L | hook: engine |
-| 7 | **Mipmaps for the ~137 world textures that ship without them** (armour, clothes, weapons; counted from the retail BSAs): built in the browser, so they stop shimmering on NPCs at range. | `textures-missing-mipmaps.md` (OT3-1070) | P1 | S | engine |
-| 8 | **A stable light cut** (distance to the bound, not its centre; hysteresis) and OT3-1049 in the same function, so lamp pools stop popping wherever more than 32 lights reach a chunk. Run #2 first. | `lighting-light-limits.md` (OT3-1071) | P1 | S | engine |
-| 9 | **Two shadow cascades with a blend band** (OT3-1048): shadows to ~58 m instead of 15 m on high, and half the shadow memory (2 x 4096 instead of 8192). | `shadows-reach-softness.md` (OT3-1048) | P1 | M | engine + WG5 |
-| 10 | **Telemetry that tells CPU from GPU, then a GPU-aware tier:** add a coarse GPU token, the render size, the SSAA factor and draws to the `[telemetry]` line (two live sessions ran an Intel UHD 630 on the high tier: 256 MB shadow map, 4 MP cap, nothing lowers resolution), then cap integrated GPUs at mid shadows and add dynamic resolution. | `perf-low-tier-laptops.md`, `perf-cpu-draw-calls.md` (OT3-1074) | P1 / P2 | S / M | page |
+## Realism track (maintainer's direction)
 
-Next in line: the texture-remap fix kind (`meshes-fixes-smoothing.md`, OT3-1075, P1, S); re-judging water
-reflections on a bake with OT3-1016 (`water-reflection-shore.md`, P1, S); a night shadow floor and keeping the
-night light off the horizon (`shadows-night-light-and-band.md`, P2, S: a look call); night and interior
-readability without more gamma (`lighting-ambient-interiors-night.md`, P2); single-pass terrain splatting
-(`terrain-single-pass-triplanar.md`, OT3-1073: now estimated at only 7-9% of a frame's draws, so a GPU/iGPU item,
-P1 for laptops, P2 for the CPU-bound frame); weather particle occlusion on (`sky-weather-sunglare-particles.md`,
-P2, S); depth-only SSAO and CAS sharpening (`post-ssao-sharpen.md`, P2); soft shadow PCF (P2, S); clustered
-lighting on WebGPU (P2, L); MOP as a served mod, a maintainer decision (`meshes-mop-served-mod.md`: the OT3-278 mod
-route already serves one mod set to the browsers and the peer; no plugin, so no table change).
+Morrowind's architecture, palette and mood stay; the rendering moves toward modern realism. Dependencies first:
+the AA pass (#1), the posterization fix (#4) and the mipmaps (#7).
 
-## Realism track (ranked; maintainer's direction 2026-12-01)
+| item | tickets |
+|---|---|
+| R1 HDR + filmic tone map, eye adaptation | OT3-1110, OT3-1109 |
+| R2 AO, contact shadows, soft PCF | OT3-1133, OT3-1145 |
+| R3 aerial perspective, height fog, god rays | OT3-1119, OT3-1115 |
+| R4 water: reflections, depth colour, foam, SSR | OT3-1156, OT3-1147, OT3-1153 |
+| R5 browser-generated normal and gloss maps | OT3-1157 |
+| R6 higher-resolution textures (licence-clean upscaling) | OT3-1158 |
+| R7 skin and hair shading | OT3-1150 |
+| R8 sky scattering and cloud parallax | OT3-1141 |
+| R9 grass and groundcover | OT3-1129 |
 
-The maintainer wants the game to look more realistic as well as cleaner and faster, with Morrowind's
-architecture, palette and mood kept. Full note with per-tier budgets, ports and licences: `realism-track.md`.
-Its dependencies come first: the AA pass (#1), the night posterization fix (#4) and the mipmaps (#7).
+## Every ticket from the notes
 
-| # | item | low | mid | high | effort |
-|---|---|---|---|---|---|
-| R1 | HDR scene + filmic tone map, later eye adaptation | RGBA8 + dither, shoulder curve | RGBA16F filmic | + eye adaptation | M |
-| R2 | GTAO/SSAO + contact shadows + soft PCF | off | half-res SSAO | GTAO + contact + PCF | M |
-| R3 | Aerial perspective, height fog, god rays | aerial tint | + height fog | + sun shafts | S-M |
-| R4 | Water: depth colour, shore foam, reflections/SSR | foam + depth colour | same | + reflections or SSR | S-M |
-| R5 | Normal and gloss maps generated in the browser from the player's own textures | off | on | on | M-L |
-| R6 | Higher-resolution textures (server upscale for verified owners, or in-browser upscale) | vanilla | 2x terrain/architecture | 2x | L + legal |
-| R7 | Skin wrap lighting, hair anisotropic highlight | vanilla | skin | skin + hair | S-M |
-| R8 | Sky scattering tint, cloud parallax | vanilla | tint | + parallax | M |
-| R9 | Grass/groundcover (licensed mod or procedural) | none | sparse | dense | M + assets |
+| ticket | pri | title | source note (archive/) |
+|---|---|---|---|
+| OT3-1106 | P0 | s1280: see night changes, attribution runs (DRAWUP_QUERY) and the Bitter Coast rock pose | lighting-dark-to-light-s1280.md |
+| OT3-1068 (existing) | P1 | Graphics: a post-process anti-aliasing pass (SMAA or FXAA-style) in the default chain -- the default game has no AA on either renderer | post-antialiasing.md |
+| OT3-1069 (existing) | P1 | Graphics/perf: measure the load-time texture atlas (OT3-211, built, off) on every tier and turn it on by default if it holds | meshes-alpha-atlas-drawcalls.md, perf-cpu-draw-calls.md |
+| OT3-1104 | P1 | Night posterization: dither the scene write so dark gradients stop banding | post-tonemap-bloom-grading.md |
+| OT3-1105 | P1 | Engine test hooks __omwLightStats and __omwShadowStats for the draw-up | lighting-dark-to-light-s1280.md |
+| OT3-1108 | P1 | Count the actors' draws (hook, A/B, actorDraws in telemetry) | actors-npc-draws-skinning.md |
+| OT3-1110 | P1 | HDR scene (RGBA16F) and a filmic tone curve | post-tonemap-bloom-grading.md, realism-track.md |
+| OT3-1114 | P1 | One draw per NPC body: merge rigid body parts per texture and atlas the race's body textures | actors-npc-draws-skinning.md |
+| OT3-1120 | P1 | s1280 anchor stills: black-land and missing-texture detectors | meshes-distant-land-objects.md |
+| OT3-1126 | P1 | Alpha test for the soft-alpha flora rows (Bitter Coast trees) | meshes-alpha-atlas-drawcalls.md |
+| OT3-1131 | P1 | Serve the Morrowind Optimization Patch through the operator-mod route (maintainer decision) | meshes-mop-served-mod.md |
+| OT3-1156 | P1 | Re-judge water reflections on a bake with OT3-1016 (re-run the OT3-957 A/B) | water-reflection-shore.md |
+| OT3-1048 (existing) | P2 | Shadows reach only 7-15 m on the web: a longer reach needs blended cascades (A/B against the single 1024-unit cascade) | perf-memory-gpu-budget.md, shadows-reach-softness.md |
+| OT3-1070 (existing) | P2 | Graphics: ~137 retail world textures (armour, clothes, weapons) ship without mipmaps and shimmer at range on the web -- build their mip chains in the browser | textures-missing-mipmaps.md |
+| OT3-1071 (existing) | P2 | Graphics: a stable per-object light cut (distance to the bound, hysteresis) so lamp pools stop popping where more than max lights reach a chunk | lighting-light-limits.md |
+| OT3-1072 (existing) | P2 | Loading: openmw.data carries the free ?nomw demo (fsroot/gamedata, 139 MB) for every player -- move it to a package loaded only for the demo | loading-boot-and-streaming.md |
+| OT3-1073 (existing) | P2 | Graphics/perf: terrain draws each near chunk once per texture layer (2.4-5.6 passes, each fully lit and shadowed) -- single-pass splatting with a texture array | terrain-single-pass-triplanar.md |
+| OT3-1074 (existing) | P2 | Telemetry: draws, program switches and GPU time per frame on WebGL2, so graphics changes are measured on players' machines | perf-cpu-draw-calls.md, perf-low-tier-laptops.md |
+| OT3-1075 (existing) | P2 | Mesh fix list: a texture-remap entry kind, and entries for the 58 vanilla meshes whose texture is in no BSA (checker texture today) | meshes-fixes-smoothing.md |
+| OT3-1112 | P2 | GPU skinning (vertex-shader bone palette) | actors-npc-draws-skinning.md |
+| OT3-1113 | P2 | Night readability: a night-ambient multiplier instead of more gamma | lighting-ambient-interiors-night.md |
+| OT3-1115 | P2 | Height fog and screen-space god rays | realism-track.md |
+| OT3-1117 | P2 | Interiors: a lower brightness floor with the tone curve, for contrast | lighting-ambient-interiors-night.md |
+| OT3-1118 | P2 | Content-addressed packages that survive releases (ICU, fonts, demo) | loading-boot-and-streaming.md |
+| OT3-1119 | P2 | Aerial perspective: desaturate and tint the far vista toward the horizon | lighting-fog-view-distance.md, realism-track.md |
+| OT3-1121 | P2 | Clustered lighting on the WebGPU renderer | lighting-light-limits.md, renderer-webgpu-webgl2.md |
+| OT3-1124 | P2 | Loading hitches: pack voice lines, NIF parse off the main thread | loading-boot-and-streaming.md, perf-cpu-draw-calls.md |
+| OT3-1125 | P2 | Instanced statics for the most placed meshes (kelp, menhirs, cave plants) | meshes-alpha-atlas-drawcalls.md |
+| OT3-1127 | P2 | Dynamic resolution driven by GPU load | perf-low-tier-laptops.md |
+| OT3-1128 | P2 | LOD meshes for distant objects, generated at load (meshoptimizer) | meshes-distant-land-objects.md |
+| OT3-1130 | P2 | Next mesh hand-fix batches, guided by MOP's defect list | meshes-fixes-smoothing.md |
+| OT3-1132 | P2 | Small-feature culling per tier | perf-cpu-draw-calls.md |
+| OT3-1133 | P2 | Ambient occlusion (depth-only SSAO/GTAO) and contact shadows | post-ssao-sharpen.md, realism-track.md |
+| OT3-1134 | P2 | A GPU-aware quality tier (integrated GPUs capped at mid shadows) | perf-low-tier-laptops.md |
+| OT3-1136 | P2 | Keep the night light off the horizon (20:00 and 06:00) | shadows-night-light-and-band.md |
+| OT3-1137 | P2 | GPU memory estimate and context-loss count in telemetry | perf-memory-gpu-budget.md |
+| OT3-1138 | P2 | SSAA 1.5x by default on high where the GPU has room | post-antialiasing.md |
+| OT3-1139 | P2 | Contrast-adaptive sharpening (CAS) | post-ssao-sharpen.md |
+| OT3-1145 | P2 | Soft shadow edges (4-tap rotated PCF) | realism-track.md, shadows-night-light-and-band.md, shadows-reach-softness.md |
+| OT3-1146 | P2 | A night shadow floor so night shadows read as shade, not black | shadows-night-light-and-band.md, shadows-reach-softness.md |
+| OT3-1147 | P2 | Water: depth colour and shore foam | realism-track.md, water-reflection-shore.md |
+| OT3-1148 | P2 | Weather particle occlusion on (rain stays out from under roofs) | sky-weather-sunglare-particles.md |
+| OT3-1149 | P2 | Spell and hit effects: merge an effect's shapes and cut distant ones | effects-spell-vfx.md |
+| OT3-1150 | P2 | Skin wrap lighting and an anisotropic hair highlight | realism-track.md |
+| OT3-1152 | P2 | Triplanar terrain mapping on steep slopes | terrain-single-pass-triplanar.md |
+| OT3-1157 | P2 | Normal and gloss maps generated in the browser from the player's own textures | realism-track.md, upstream-openmw-community.md |
+| OT3-1158 | P2 | Higher-resolution textures by licence-clean upscaling (server for verified owners, or in the browser) | realism-track.md, upstream-openmw-community.md |
+| OT3-1049 (existing) | P3 | Light-list StateSet cache is keyed by light ids only: RTT cameras with another view (interior water reflection, local map) get the main view's light positions | lighting-light-limits.md |
+| OT3-1107 | P3 | Subtle bloom on the high tier | post-tonemap-bloom-grading.md |
+| OT3-1109 | P3 | Eye adaptation between interiors and exteriors | post-tonemap-bloom-grading.md, realism-track.md |
+| OT3-1111 | P3 | Faces: head and hair texture sharpening at load | actors-npc-draws-skinning.md |
+| OT3-1116 | P3 | A very-high tier with a 24576-unit vista | lighting-fog-view-distance.md |
+| OT3-1122 | P3 | Clustered lighting on WebGL2 through data textures | lighting-light-limits.md |
+| OT3-1123 | P3 | Load-time normal smoothing (crease angle) | meshes-fixes-smoothing.md |
+| OT3-1129 | P3 | Grass and groundcover (licensed mod or procedural) | meshes-distant-land-objects.md, realism-track.md |
+| OT3-1135 | P3 | A very-low tier for weak integrated GPUs | perf-low-tier-laptops.md |
+| OT3-1140 | P3 | Pass normals on WebGL2 | post-ssao-sharpen.md |
+| OT3-1141 | P3 | Sky: horizon scattering tint and cloud parallax | realism-track.md, sky-weather-sunglare-particles.md |
+| OT3-1142 | P3 | Moonlit nights: scale the night light by the moons' phase | shadows-night-light-and-band.md |
+| OT3-1143 | P3 | Terrain detail texture up close | terrain-single-pass-triplanar.md |
+| OT3-1144 | P3 | Torch and sconce particle cost | sky-weather-sunglare-particles.md |
+| OT3-1151 | P3 | Clients without S3TC: count them, then a software decode if needed | textures-compression-ktx2-basis.md |
+| OT3-1153 | P3 | Water: screen-space reflections | water-reflection-shore.md |
+| OT3-1154 | P3 | BC7 or KTX2 for textures we make ourselves | textures-compression-ktx2-basis.md |
+| OT3-1155 | P3 | Port permissively licensed community post shaders (wareya, Apache-2.0) and ask the others | upstream-openmw-community.md |
+| OT3-1159 | P3 | WebGPU render bundles for static paging chunks (after OT3-1029 parity) | perf-cpu-draw-calls.md, renderer-webgpu-webgl2.md |
+| OT3-1160 | P3 | WebGPU compute particle simulation (after OT3-1029 parity) | effects-spell-vfx.md, renderer-webgpu-webgl2.md |
+| OT3-260 (existing) | P3 | MSAA under post-processing on WebGL2 (refiled from WG10) | post-antialiasing.md |
 
-## All notes
+Not converted (nothing to do, by the notes' own reading): torch flicker (leave the vanilla 15 fps), interior
+point-light shadows (not Morrowind's look), and the renderer note's procedures (they are how-to steps reused by
+every ticket, kept in `archive/renderer-webgpu-webgl2.md`). OT3-1093 (melee hit rolls) and OT3-1094 (ICU twice in
+openmw.data) are not graphics improvements from these notes and were left as they are; OT3-1094 is related to
+the demo split (OT3-1072).
 
-| file | title | area | pri | effort |
-|---|---|---|---|---|
-| `lighting-light-limits.md` | Point lights: the per-object cap, light pops, clustered lighting | lighting | P1 / P2 / P3 | S / L / L |
-| `lighting-ambient-interiors-night.md` | Ambient, interiors, nights, per-pixel lighting, torches | lighting | P2 | S |
-| `lighting-fog-view-distance.md` | Fog, view distance, aerial perspective | lighting/sky | P2 / P3 | S |
-| `sky-weather-sunglare-particles.md` | Sky, weather, sun glare, rain occlusion, particles | sky/weather | P2 / P3 | S |
-| `shadows-reach-softness.md` | Shadow reach, cascades, soft edges, night shadows | shadows | P1 / P2 | M / S |
-| `textures-missing-mipmaps.md` | 137 world textures without mipmaps | textures | P1 | S |
-| `textures-compression-ktx2-basis.md` | BC on the web, KTX2/Basis, clients without S3TC | textures | P3 (P2 for mobile) | S |
-| `upstream-openmw-community.md` | Upstream 0.49-0.52, MGE XE, community shaders, MOP/PfP/Atlas, texture packs, licences | upstream | P1 / P2 / P3 | varies |
-| `meshes-fixes-smoothing.md` | Vanilla mesh defects, the fix list, load-time smoothing | meshes | P1 / P2 / P3 | S / M / M |
-| `meshes-alpha-atlas-drawcalls.md` | Alpha test, the texture atlas, instanced statics | meshes/perf | P0 / P1 / P2 | S / S / L |
-| `terrain-single-pass-triplanar.md` | Terrain: one draw per texture layer (2.4-5.6 per chunk, counted), single-pass splatting, triplanar slopes, detail texture | terrain/perf | P1 / P2 / P3 | L / S / S |
-| `meshes-distant-land-objects.md` | Distant land (OT3-811), object paging, LOD, groundcover | meshes/terrain | P1 / P2 / P3 | S / L / M |
-| `water-reflection-shore.md` | Water reflections, refraction, shore, SSR | water | P1 / P2 / P3 | S / S / L |
-| `post-antialiasing.md` | Anti-aliasing: SMAA/FXAA, MSAA under post, SSAA | post | P0 / P1 / P2 | S / L / S |
-| `post-tonemap-bloom-grading.md` | Tone mapping, HDR targets, night posterization (dither / float scene), bloom, eye adaptation, LUT grading | post | P1 / P2 / P3 | S-M |
-| `post-ssao-sharpen.md` | Depth-only SSAO, CAS sharpening, pass normals | post | P2 / P3 | M / S / L |
-| `perf-cpu-draw-calls.md` | CPU-bound frame, draws, counters, culling, threads | performance | P0 / P1 / P2 | S-L |
-| `perf-memory-gpu-budget.md` | wasm heap, GPU memory, Firefox WebGPU heap limit | performance | P1 / P2 | S |
-| `lighting-dark-to-light-s1280.md` | "Dark to light": what s1280 must capture (night-blind thresholds, missing stats hooks, attribution passes) | lighting/measure | P0 | S |
-| `shadows-night-light-and-band.md` | The night light (the sun on a second orbit, horizontal at 20:00/06:00), night shadow strength, the black rock band | shadows | P1 / P2 | S |
-| `actors-npc-draws-skinning.md` | NPC draws (22-25 each), CPU skinning, body-part merge, GPU skinning, faces | characters/perf | P1 / P2 / P3 | S / M-L / L |
-| `perf-low-tier-laptops.md` | Tier by memory only, iGPUs on high, no dynamic resolution, telemetry fields | performance | P1 / P2 / P3 | S / M |
-| `meshes-mop-served-mod.md` | MOP permissions re-checked, AIO normal maps not hostable, serving MOP to browsers and peer | meshes/upstream | P1 (decision) | S |
-| `effects-spell-vfx.md` | Spell/hit effects: shapes and particle systems per effect (first look; `cure_hit` is 44 shapes) | effects | P2 | - |
-| `realism-track.md` | The realism track: HDR/filmic, AO, aerial fog and god rays, water, generated normal maps, upscaling routes, skin/hair, sky, grass; per-tier budgets and licences | realism | P1 / P2 | S-L |
-| `loading-boot-and-streaming.md` | The demo inside `openmw.data`, release re-downloads, hitches | loading | P1 / P2 | S-M |
-| `renderer-webgpu-webgl2.md` | What each item means for both renderers; WebGPU-only wins | renderers | P1 / P2 | - |
+## New notes since the conversion
 
-## Evidence used (first pass, 2026-12-01)
-
-- Screenshots read: s989 (wg-1d7e11cf: Seyda Neen street/coast, Balmora rooftops) and s992 night walk
-  (88b3e8a1: Balmora street, region south, interior) under `~/opentes3-work/logs/*-evidence`.
-- Numbers: `measure-renderer-ab-high.json` (wg-1d7e11cf); 24 h of live `[telemetry]` lines (5
-  visible sessions, read-only `docker logs` on the VPS); a read-only DDS header scan of the three
-  retail BSAs (6307 textures).
-- Web research: web3dsurvey.com (WebGL2/WebGPU capability shares), OpenMW docs and CHANGELOG, GitHub/
-  GitLab repos of the community shaders, Nexus permission lines (from search snippets; re-check).
-- A read-only count of the land texture layers per cell and chunk from the masters' LAND `VTEX` records, and of the `LTEX` textures' sizes.
-- Not yet available: s1280 (the draw-up) has never run; no s905/s850 result is stored.
-
-## Evidence used (second agent, 2026-12-01)
-
-- s1280/s850/s905: no output anywhere; all three SKIP in every stored sweep (MEASURE_ON). OT3-648 was closed by
-  the maintainer: loading numbers come from live players. The bake of 7cc68555 (2026-12-01 04:06) carries
-  87c2a84a and 9058ab79.
-- Live `[boot]`, `[gl]` and `[telemetry]` lines, read-only from the VPS (8 boots, 2026-12-01 02:59-03:54 UTC;
-  aggregated, no addresses or session ids kept).
-- The s992 night stills re-read pixel by pixel (the rock band; the dark-level histogram).
-- Read-only scans of the retail masters and BSAs: the refs around the s992 rock pose, its NIF material, body part
-  shapes and textures, head/hair/body texture sizes, and a model of the terrain quadtree's chunk choice with the
-  per-chunk layer counts (the scripts live in the agent's scratchpad, not the repo).
-- Engine code: the night sun orbit (`weather.cpp`), `setSunDirection`, CPU skinning (`riggeometry.cpp`), the
-  terrain LOD callback, the navmesh tile key; the mod route (`mwdata-routes.ts`).
-- Permission pages through search quotations (Nexus still 403s automated reads).
-- Every note is also on OT3-1065 as one comment per file (maintainer's rule); `.plane-comments.json` maps each
-  file to its comment id, and a changed file updates that same comment.
+(none yet)

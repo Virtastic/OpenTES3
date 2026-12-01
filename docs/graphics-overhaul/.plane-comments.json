@@ -1,34 +1,5 @@
 {
-  "_about": "OT3-1065 standing rule: one comment per note on OT3-1065 carrying the file's full content (heading '📎 <filename>', content in <pre>). When a file changes, UPDATE that comment (workitem_comment update with this id); do not post a new one. Files missing here have no comment yet.",
+  "_about": "OT3-1065: one comment per file in docs/graphics-overhaul/ (not archive/), heading '📎 <filename>' with the full content in <pre>. When a file changes, UPDATE that comment by this id; a new note gets a new comment. Reset 2026-12-01 at the conversion into tickets.",
   "workitem_id": "98ca42df-9e6e-4cb6-a606-0a3f9abbea14",
-  "comments": {
-    "INDEX.md": "9632f8af-d815-4dce-b328-35e30e0acf63",
-    "SESSION-LOG.md": "845c7bb1-19c6-4919-8a9b-d7b824381834",
-    "STANDING-INSTRUCTIONS.md": "17e74120-39e0-4d27-b427-f54f38056bfc",
-    "actors-npc-draws-skinning.md": "4b42efc4-75e3-4f80-b864-2072f1f9f4fe",
-    "lighting-ambient-interiors-night.md": "f015c139-353e-4b5a-b251-a9bcb67160b6",
-    "lighting-dark-to-light-s1280.md": "82f1b5b2-4e10-4d29-8f0d-08c2259a9de4",
-    "lighting-fog-view-distance.md": "beb65326-833a-49bf-951a-9d86379e60ec",
-    "lighting-light-limits.md": "5e47ce08-8561-4682-9028-cb82836fac8b",
-    "loading-boot-and-streaming.md": "45ea48fa-af96-4c8b-8a31-f2e882b1fcaa",
-    "meshes-alpha-atlas-drawcalls.md": "e97ae90e-7c07-4510-9145-9287b9a8f184",
-    "meshes-distant-land-objects.md": "38da174f-e655-4861-bf81-602a9ca776ee",
-    "meshes-fixes-smoothing.md": "ff286b20-3832-4afa-8d4e-26555e67788d",
-    "meshes-mop-served-mod.md": "f103531f-342d-4a08-9a1a-793c96c864a0",
-    "perf-cpu-draw-calls.md": "c544302e-c6d7-4604-aeef-cf967a0a72d6",
-    "perf-low-tier-laptops.md": "5540ac1c-bcde-41b8-92f4-d8af850a0deb",
-    "perf-memory-gpu-budget.md": "5d82b8d5-eeb1-4d41-81ce-884682c52da3",
-    "post-antialiasing.md": "4dbcba0d-cf10-4e16-87fa-eb085efb7cc7",
-    "post-ssao-sharpen.md": "bd9b8e45-f58e-4744-99ec-244dbd50da8d",
-    "post-tonemap-bloom-grading.md": "c76cf8fb-e073-4815-851c-bf4f75ea3aa5",
-    "renderer-webgpu-webgl2.md": "65654d3f-05c9-4ad5-a284-1316750c7bec",
-    "shadows-night-light-and-band.md": "e8eba7a3-0369-4295-ac3e-1bb20b6ccc7f",
-    "shadows-reach-softness.md": "5e2f06c5-3683-4f8d-9af6-8da25bb63a8e",
-    "sky-weather-sunglare-particles.md": "fd605d0a-2f6b-4fb7-b8fe-ed5db2ec4d37",
-    "terrain-single-pass-triplanar.md": "8a8d4f00-0961-4f72-b529-8e8b84ec6004",
-    "textures-compression-ktx2-basis.md": "d9953a9c-a9d7-4a27-aff8-7d11b9b57023",
-    "textures-missing-mipmaps.md": "ff09f306-e852-4833-a3e8-07ebad31bd9f",
-    "upstream-openmw-community.md": "24c44a5e-d5a5-4ddd-9d4c-f90d7e14d170",
-    "water-reflection-shore.md": "cb1d695c-8485-4970-a103-9262b6380f91"
-  }
+  "comments": {}
 }
