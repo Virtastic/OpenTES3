@@ -260,6 +260,67 @@ const SCENARIOS: Record<string, Scenario> = {
     },
     plans: [['b4_killwarlovers', 5, 'prophecies', 'propheciesYes'], ['b4_killwarlovers', 10, 'allDead'], ['b4_killwarlovers', 41, 'ashkhanMenu', 'ashkhanRobe'], ['b4_killwarlovers', 50, 'nameNerevarine']],
   },
+  // OT3-1054: the Hortator votes, two players each (s1403-s1405).
+  s1403: {
+    file: 's1403-redoran-hortator-per-character.mjs',
+    planQuests: /^b5_redoranhort$/,
+    lines: {
+      arobar: { topic: 'redoran hortator', actor: 'miner arobar', writes: ['B5_ArobarHort', 50], cond: has('b5_sarethihort', GE, 50), why: 'B5_ArobarHort 50' },
+      llethri: { topic: 'redoran hortator', actor: 'garisa llethri', writes: ['B5_LlethriHort', 50], cond: has('b5_sarethihort', GE, 50), why: 'B5_LlethriHort 50' },
+      ramoran: { topic: 'redoran hortator', actor: 'hlaren ramoran', writes: ['B5_RamoranHort', 50], cond: has('b5_sarethihort', GE, 50), why: 'B5_RamoranHort 50' },
+      morvayn: { topic: 'redoran hortator', actor: 'brara morvayn', writes: ['B5_MorvaynHort', 50], cond: has('b5_sarethihort', GE, 50), why: 'B5_MorvaynHort 50' },
+      venimDuel: { topic: 'redoran hortator', actor: 'bolvyn venim', writes: ['B5_VenimHort', 30], cond: all(has('b5_arobarhort', GE, 50), has('b5_llethrihort', GE, 50), has('b5_morvaynhort', GE, 50), has('b5_ramoranhort', GE, 50), has('b5_sarethihort', GE, 50)), why: 'B5_VenimHort 30, the duel' },
+      sarethiContinue: { topic: 'redoran hortator', actor: 'athyn sarethi', result: [/Choice\s+"Continue"\s+3/i], why: "Sarethi's Continue 3" },
+      sarethiNames: { topic: 'redoran hortator', actor: 'athyn sarethi', writes: ['B5_RedoranHort', 50], result: [/AddItem\s+"hortatorring"/i], why: 'B5_RedoranHort 50 and the ring' },
+    },
+    plans: [['b5_redoranhort', 50, 'sarethiContinue', 'sarethiNames']],
+    extra: (d, mod) => {
+      // The scenario clicks the councillors and Venim after the matrix's own plan: pin the ENGINE order, so no
+      // earlier line of the speaker passes for a character whose only stage is B5_SarethiHort 50 (plus the
+      // earlier councillors' 50). A line before the click needs a filter those stages do not meet.
+      const info = mod.INFO as Record<string, string | string[]>;
+      for (const [key, actor] of [['arobar', 'miner arobar'], ['llethri', 'garisa llethri'], ['ramoran', 'hlaren ramoran'], ['morvayn', 'brara morvayn']] as const) {
+        const target = String(info[key]);
+        for (const i of d.dials.get('redoran hortator')!.infos.values()) {
+          if (i.id === target) break;
+          if (i.actor !== actor) continue;
+          const needs = i.conds.some((c) => (c.type === '2' && c.name === 'redoranmurdered') || (c.type === '6') || (c.name === `b5_${key}hort` && c.cmp === GE) || (c.type === '1' && c.fn === '50') || (c.name === 'b5_venimhort' && c.cmp === GE) || (c.name === 'b5_arobarhort' && c.cmp === GE) || (c.name === 'b5_llethrihort' && c.cmp === GE) || (c.name === 'b5_morvaynhort' && c.cmp === GE) || (c.name === 'b5_ramoranhort' && c.cmp === GE) || (c.name === 'b5_redoranhort' && c.cmp === GE));
+          assert.ok(needs, `${key}: ${actor}'s INFO ${i.id} comes before ${target} and a character with B5_SarethiHort 50 may meet its filter: ${JSON.stringify(i.conds)}`);
+        }
+      }
+    },
+  },
+  s1404: {
+    file: 's1404-telvanni-hortator-votes-per-character.mjs',
+    planQuests: /^b7_telvannihort$/,
+    lines: {
+      greeting: { topic: 'greeting 1', actor: 'aryon', result: [/StartScript CountTelvanniHortator/i], cond: all(has('b7_aryonhort', GE, 50), has('b7_telvannihort', LT, 50)), why: 'the count starts' },
+      notYet: { topic: 'telvanni hortator', actor: 'aryon', result: [/^\s*$/], cond: has('b7_aryonhort', GE, 50), why: 'the empty line before the vote is won' },
+      confirmed: { topic: 'telvanni hortator', actor: 'aryon', writes: ['B7_TelvanniHort', 50], result: [/Journal\s+"B7_TelvanniHort"\s+70/i, /AddItem\s+hortatorrobe/i], cond: has('hortatorvotes', '2', 5), why: 'HortatorVotes > 5: B7 50, 70, the robe' },
+    },
+    plans: [],
+    extra: (d, mod) => {
+      // With four councillors' stages and no Aryon-dead line, the greeting (not the topic's menu) must be what
+      // starts the count: the empty line comes BEFORE the menu in the engine's order, so the menu never opens.
+      const t = [...d.dials.get('telvanni hortator')!.infos.values()].filter((i) => i.actor === 'aryon').map((i) => i.id);
+      const info = mod.INFO as Record<string, string>;
+      assert.ok(t.indexOf(info.notYet!) < t.indexOf('1912932156604710196'), "Aryon's empty line comes before the menu that starts the count");
+      assert.ok(t.indexOf(info.confirmed!) < t.indexOf(info.notYet!), "Aryon's confirmation comes before the empty line");
+      // CountTelvanniHortator: the deaths it counts and Gothren the only dead-only vote.
+      const text = d.scripts.get('counttelvannihortator') ?? '';
+      assert.match(text, /GetDeadCount\s+Gothren\s*>=\s*1/i, 'the script counts Gothren dead');
+      assert.doesNotMatch(text.split(/GetDeadCount\s+Gothren/i)[1]!.split(/GetDeadCount\s+Neloth/i)[0]!, /GetJournalIndex/i, "Gothren has no journal stage in the count");
+    },
+  },
+  s1405: {
+    file: 's1405-hlaalu-hortator-sum-per-character.mjs',
+    planQuests: /^b6_hlaaluhort$/,
+    lines: {
+      sum: { topic: 'hlaalu hortator', actor: 'crassius curio', writes: ['B6_HlaaluHort', 50], result: [/AddItem\s+hortatorbelt\s+1/i], cond: all(has('b6_berohort', GE, 50), has('b6_curiohort', GE, 50), has('b6_omanihort', GE, 50), has('b6_uleshort', GE, 50), has('b6_ynglinghort', GE, 50)), why: 'B6_HlaaluHort 50 and the belt' },
+      alreadyVoted: { topic: 'hlaalu hortator', actor: 'crassius curio', result: [/^\s*$/], cond: has('b6_curiohort', GE, 50), why: 'the empty line for a vote already won' },
+    },
+    plans: [['b6_hlaaluhort', 50, 'sum']],
+  },
   // OT3-1096: the same first sleeper greeting, reached on A's own night by a Wait under the
   // shipped rules (restSky shared, restClock character).
   s1096: {
