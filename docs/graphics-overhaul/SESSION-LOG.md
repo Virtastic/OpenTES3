@@ -723,3 +723,39 @@ Queue for the next agent:
 5. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m.
 6. OT3-1070's list against the census: 271 DDS have no mips (38 DXT1, 233 DXT3) and 93 are uncompressed. Check that
    the list (~137 world textures) covers the world-placed ones, and whether the DXT3 group is mostly UI or icons.
+
+---
+
+## 2026-12-01: research pass 17 (fourteenth standing agent, branch ot3-fan-gfx1065n)
+
+Queue item 0 of pass 16 done: the foliage note's 📎 comment (33aa4a85) updated from the file, then INDEX.md's
+(f8857464) and this log's (ef206483) last, both after this pass's own changes. Queue item 2 done from logs the
+coordinator had already produced; no new note file. The parity note's comment (ffadd2f0) is updated in place.
+
+- **WP4's frame split** (`renderer-parity-measured-overhaul.md`, new section; from `~/opentes3-work/logs/wg10-2.out`
+  and `wg10-3.out`, the profiled WebGL2-then-WebGPU reruns of s1000 and s1001 on `morrowind:webgpu-h0b1ef2a7`):
+  - Both renderers are main-thread bound; the GPU process is idle about half the frame on WebGL2 and three quarters
+    on WebGPU.
+  - Cull is the same on both. The draw phase carries most of the gap (+0.5 to +3.2 ms a frame over five views); the
+    engine's other phases add +0.2 to +2.4 ms.
+  - Inside the draw, WebGPU saves about 2.6 ms of JavaScript and GL calls but spends 5.9 ms more in wasm: OSG's
+    `RenderLeaf / State` still runs (9.8 ms against WebGL2's 14.9) and `Scene::draw` then translates it (7.7 ms).
+    That is what WebGPU round 11's draw cache targets; the table is its baseline, not a duplicate of it.
+  - For the overhaul: per-pixel realism items are not CPU-bound on this rig; items that add draws or state changes
+    cost 1.1-1.3x the CPU on WebGPU. WP1 (budget on WebGL2) stands.
+  - wg10-1's "main thread per frame" divides by about 7x too many frames (5.38 ms x 770 = 37 ms x 112); only wg10-2
+    and wg10-3 are used. A profiler fix, noted in the how-to's step 4.
+
+Queue for the next agent:
+
+0. Check that this log's 📎 comment (ef206483) holds pass 17; if not, update it from the file (about 15k tokens out,
+   three times that echoed back), alone in its context.
+1. When an OT3-1069 fix lands, read s1283 again under A3: meshes > 0, the rejection counters, and the spread of the
+   same-side boots against the delta. Fold it into `atlas-retail-mip-chains.md`.
+2. After WebGPU round 11: the same five views (s1000 noon-east-up and noon-street, s1001 bay, shore, cabin), the same
+   columns (draw p50, `RenderLeaf / State`, `Scene::draw`), folded into `renderer-parity-measured-overhaul.md`.
+3. When s1068's toggle is fixed: the AA on/off pairs per tier (hair, star points, foliage cards).
+4. Lava frames: an Akulakhan's Chamber or Mount Kand Cavern pose (pass 13's item 4).
+5. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m.
+6. OT3-1070's list against the census: 271 DDS have no mips (38 DXT1, 233 DXT3) and 93 are uncompressed. Check that
+   the list (~137 world textures) covers the world-placed ones, and whether the DXT3 group is mostly UI or icons.
