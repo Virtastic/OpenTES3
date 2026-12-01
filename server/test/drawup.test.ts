@@ -427,3 +427,53 @@ test('OT3-1106: a dark frame swinging by a third is pumping (under pumpMin), a d
   const day = await analyze(14, (k) => (k % 2 ? (_u, _v, l) => l + 3 : undefined));
   assert.equal(day.findings.filter((f: Any) => f.kind === 'pumping').length, 0, JSON.stringify(day.findings));
 });
+
+// OT3-1120: the anchor stills prove the black land (OT3-811) and the missing-texture magenta absent.
+function still(fill: number[], paint?: (x: number, y: number) => number[] | null) {
+  const data = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const c = paint?.(x, y) ?? fill;
+    const o = (y * W + x) * 4;
+    data[o] = c[0]!; data[o + 1] = c[1]!; data[o + 2] = c[2]!; data[o + 3] = 255;
+  }
+  return { width: W, height: H, data };
+}
+
+test('OT3-1120: an anchor with black land or warning magenta fails, a clean night anchor passes', opts, async () => {
+  const m = await lib();
+  // A clean night scene: dark but never exact black above the HUD; the HUD's black bar below 78% is not judged.
+  const clean = still([10, 12, 18], (x, y) => (y >= H * 0.8 ? [0, 0, 0] : [6 + (x % 7), 8 + (y % 5), 14]));
+  const ok = m.anchorCheck(clean, m.placeNamed('seyda-street'), 'seyda-street-night');
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.blackLand.pixels, 0);
+  assert.equal(ok.magenta.pixels, 0);
+  // A black mountain side: a block of exact black above the HUD (s989 on wg-1d7e11cf read 2.4-2.9% on Balmora).
+  const hill = still([60, 70, 50], (x, y) => (x < 40 && y < 0.78 * H * 0.75 ? [0, 0, 0] : null));
+  const bad = m.anchorCheck(hill, m.placeNamed('balmora-street'), 'balmora-street-noon');
+  assert.equal(bad.blackLand.black, true);
+  assert.equal(bad.problems.length, 1);
+  assert.match(bad.problems[0], /^balmora-street-noon: black land \(OT3-811\): \d+(\.\d)?% .*terraindiag=1/);
+  // Just under and over the 0.5% line.
+  const rows = Math.floor(H * 0.78), band = rows * W;
+  const blackPx = (n: number) => still([60, 70, 50], (x, y) => (y * W + x < n ? [0, 0, 0] : null));
+  assert.equal(m.anchorCheck(blackPx(Math.floor(band * 0.004))).problems.length, 0);
+  assert.equal(m.anchorCheck(blackPx(Math.ceil(band * 0.006))).problems.length, 1);
+  // A place's own blackMax raises the line (a dim dungeon), never removes the check.
+  assert.equal(m.anchorCheck(blackPx(Math.ceil(band * 0.006)), { blackMax: 0.01 }).problems.length, 0);
+  assert.equal(m.anchorCheck(blackPx(Math.ceil(band * 0.02)), { blackMax: 0.01 }).problems.length, 1);
+  // One missing texture's warning magenta, lit (moonlit magenta ~(38,0,64)), fails; Morrowind's purples carry green.
+  const tex = still([60, 70, 50], (x, y) => (x >= 100 && x < 104 && y >= 20 && y < 24 ? [200, 0, 210] : null));
+  const t = m.anchorCheck(tex, null, 'x');
+  assert.equal(t.magenta.pixels, 16);
+  assert.match(t.problems.join(), /missing textures: 16 warning-magenta pixels/);
+  assert.equal(m.anchorCheck(still([120, 60, 130])).problems.length, 0, 'a purple with green is not the warning colour');
+  assert.equal(m.BLACK_MAX, 0.005);
+});
+
+test('OT3-1120: s1280 checks every anchor still, both shot paths, and fails on what it finds', opts, () => {
+  const src = readFileSync(join(WB, 'mp-scenarios', 's1280-visual-drawup.mjs'), 'utf8');
+  assert.match(src, /const chk = anchorCheck\(img, place\);/);
+  assert.match(src, /for \(const m of chk\.problems\) fail\(/);
+  assert.match(src, /const \{ shot, img \} = await pass\.shot\([\s\S]{0,200}checkAnchor\(img\);/, 'the pinned anchor');
+  assert.match(src, /checkAnchor\(decodePng\(readFileSync\(join\(OUT, file\)\)\)\);/, 'the DRAWUP_VD=free anchor');
+});

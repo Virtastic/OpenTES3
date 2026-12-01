@@ -33,7 +33,9 @@
 //              DRAWUP_INTERIORS=all shoots them in every hour block).
 //   At each: an ANCHOR still (settled, the view distance pinned at the tier's ceiling: _webgpuab.mjs
 //   pass.shot, harness-out/drawup/<renderer>-<place>-<hour>.png), paired across the renderers on
-//   index.html when both passes are on record for one engine; then three SEQUENCES, a full-res
+//   index.html when both passes are on record for one engine, and (OT3-1120) checked: more than
+//   0.5% exact black above the HUD (the OT3-811 black land; a place's blackMax may raise it) or any
+//   warning-magenta pixel (a missing texture) FAILS the run (drawup.mjs anchorCheck); then three SEQUENCES, a full-res
 //   frame every DRAWUP_CADENCE_MS (200) through Page.captureScreenshot at the window's native size
 //   (DRAWUP_WINDOW 1280,720), each frame with its engine state (drawup.mjs FRAME_STATE: pose, view
 //   distance and why, sky, hour, cell, region, frame time, paging chunks, streamed reads, and the
@@ -80,7 +82,7 @@ import { awaitSky, envNum, openPass } from './_webgpuab.mjs';
 import { decodePng, encodePng } from '../image-diff.mjs';
 import { SERVER_RULES, faceCommand, snapCommand } from '../look-ab.mjs';
 import { GPU_COUNTERS_RE, HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { CADENCE_MS, CLEAR, DETECT, FRAME_STATE, HOURS, HUD_BOX, REGIONS, SCENE_BOX, SEQUENCES, STILL, TURN, WALK, boxesOn, contactSheet, createAnalyzer, drawBox,
+import { CADENCE_MS, CLEAR, DETECT, anchorCheck, FRAME_STATE, HOURS, HUD_BOX, REGIONS, SCENE_BOX, SEQUENCES, STILL, TURN, WALK, boxesOn, contactSheet, createAnalyzer, drawBox,
   drawupIndex, drawupMinutes, drawupPlan, drawupQuery, drawupSheet, encodeApng, fovOfSettings, frameGrids, frameStateOf, framesToKeep, gateFindings, meanAbsDiff, placeNamed,
   rankFindings, sequenceMs, settingsSections, stateSummary, thumbOf, turnTarget } from '../drawup.mjs';
 
@@ -253,6 +255,14 @@ export default async function run(ctx) {
     const place = placeNamed(seg.place);
     const rec = { key: seg.key, place: seg.place, hour: seg.hour, hourValue: seg.hourValue, interior: seg.interior, what: place.what, problems: [], sequences: [] };
     const fail = (m) => { rec.problems.push(m); failures.push(`${seg.key}: ${m}`); ctx.log(`  ${seg.key}: FAIL ${m}`); };
+    // OT3-1120: every anchor still proves the black land (OT3-811) and missing textures absent.
+    const checkAnchor = (img) => {
+      const chk = anchorCheck(img, place);
+      rec.blackLand = chk.blackLand;
+      rec.magenta = chk.magenta;
+      ctx.log(`  ${seg.key}: anchor exact black ${Math.round(chk.blackLand.share * 1000) / 10}%, warning magenta ${chk.magenta.pixels} px`);
+      for (const m of chk.problems) fail(`anchor (${seg.place}, ${seg.hour}): ${m}`);
+    };
     let want = null, arrival = null;
     try {
       if (place.interior) {
@@ -278,14 +288,16 @@ export default async function run(ctx) {
       rec.cell = String(await c.eval('window.omw.state.cell||""').catch(() => ''));
       // The anchor: a settled still at the place's pose (paired across the renderers).
       if (!VD_FREE) {
-        const { shot } = await pass.shot(c, seg.key, { what: `${place.what} (${seg.hour})`, night: !place.interior && seg.hour !== 'noon', dim: !!place.interior });
+        const { shot, img } = await pass.shot(c, seg.key, { what: `${place.what} (${seg.hour})`, night: !place.interior && seg.hour !== 'noon', dim: !!place.interior });
         rec.anchor = shot.file;
         anchors.push(seg.key);
+        checkAnchor(img);
       } else {
         const st = await settleScene(ctx, c, { minS: 4, quietS: 3, capS: 60 });
         const file = `${R}-${seg.key}.png`;
         await c.screenshot(join(OUT, file));
         rec.anchor = file;
+        checkAnchor(decodePng(readFileSync(join(OUT, file))));
         rec.anchorSettled = st.verdict.settled;
         rec.viewDist = (await viewDistNow(c)).raw;
       }

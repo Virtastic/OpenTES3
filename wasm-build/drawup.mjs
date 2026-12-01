@@ -43,6 +43,7 @@
 // distance, the sky, the cell and region, paging chunks built, streamed reads, the frame time,
 // and the light and shadow stats if the engine exposes them) so a person can attribute it.
 import { deflateSync } from 'node:zlib';
+import { blackLand, warningMagenta } from './image-diff.mjs';
 import { viewDistOf } from './renderer-ab.mjs';
 import { skyOf } from './webgpu-accept-sky.mjs';
 
@@ -128,6 +129,27 @@ export const PLACES = [
     yaw: 180, pitch: 5, what: 'a Dwemer ruin (Arkngthand, Hall of Centrifuge: 27 light refs; its nearest actor is 1648 u from the door)' },
 ];
 export const placeNamed = (name) => PLACES.find((p) => p.name === name) ?? null;
+
+/** OT3-1120: the exact-black share above the HUD an anchor still may have (image-diff.mjs blackLand). */
+export const BLACK_MAX = 0.005;
+/**
+ * OT3-1120: an anchor still checked for the two web-only rendering failures every draw-up run must
+ * prove absent: black land (OT3-811: an RTT pass with an unset uniform or no VAO left composite
+ * maps pure black; no rendered scene of record, night included, has more than 0.2% exact black
+ * above the HUD) and missing textures (the engine's warning magenta, OT3-966/OT3-1075). A place may
+ * carry its own `blackMax` (a dim dungeon whose anchor trips it), never a skip.
+ * Returns { blackLand: { share, pixels, black }, magenta: { share, pixels }, problems: [] }.
+ */
+export function anchorCheck(img, place = null, label = '') {
+  const maxShare = Number.isFinite(place?.blackMax) ? place.blackMax : BLACK_MAX;
+  const black = blackLand(img, { maxShare });
+  const magenta = warningMagenta(img);
+  const problems = [];
+  const at = label ? `${label}: ` : '';
+  if (black.black) problems.push(`${at}black land (OT3-811): ${Math.round(black.share * 1000) / 10}% of the frame above the HUD is pure black (max ${Math.round(maxShare * 1000) / 10}%); re-run the place with DRAWUP_QUERY=&terraindiag=1 for the composite maps`);
+  if (magenta.pixels > 0) problems.push(`${at}missing textures: ${magenta.pixels} warning-magenta pixels above the HUD (share ${magenta.share})`);
+  return { blackLand: black, magenta, problems };
+}
 
 const lc = (s) => String(s).trim().toLowerCase();
 /**
