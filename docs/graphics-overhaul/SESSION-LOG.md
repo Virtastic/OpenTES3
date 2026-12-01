@@ -341,6 +341,8 @@ the scratchpad; nothing in the repo.
   line copied, the raw copy deleted): 523 `[telemetry]` lines, all high tier, all around Seyda Neen; the exterior
   lines give 7.1 µs a draw (the 8 µs line holds); `gpuMs` 0.56 of `frameMs`; atlas up to 101 meshes, 203 merged,
   peak 2.3 MB; no `vd=` yet.
+- **Comments:** the three notes' 📎 comments (6a617e63, d234841d, 9e884890) were updated from the committed files
+  and checked identical by `verify.py`; INDEX.md's (f8857464) and this log's (ef206483) were sent last, one per call.
 
 Queue for the next agent:
 
