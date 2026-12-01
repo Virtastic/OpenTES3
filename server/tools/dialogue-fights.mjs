@@ -27,3 +27,40 @@ export function dialogueFightsOf(result, speaker) {
   }
   return out;
 }
+
+// Finding 056: THE CALMS A DIALOGUE-STARTED SCRIPT ORDERS. A dialogue result's `StartScript
+// PrisonSafe` (the Temple's pass into the Ministry of Truth prison), CorprusBeastSafe (Divayth
+// Fyr's corprus beasts), fightStopOrdinators, fightStopWitches, ColonyAssassin ... run on the
+// talker's client and stop themselves on their first frame, so the sim peer never runs them, and
+// their `"<actor>"->StopCombat` / `->SetFight <calm>` landed on AI-off puppets only. The engine now
+// orders them (mwmp/puppets globalScriptOrdersPuppet) and the server admits only these lines
+// (content-table.json dialogueCalms [script, actor, 'fight' | 'stopcombat', value], worldstate.ts).
+// Only CALMING lines: a SetFight at or above HOSTILE_FIGHT would set a shared NPC on everyone
+// for one character's story (ShishiOdirniranFights' Fight 90 on the rival house), and stays local.
+export const HOSTILE_FIGHT = 80;
+const CALM_RE = new RegExp(String.raw`^\s*` + ARG + String.raw`\s*->\s*(stopcombat|setfight)\b\s*,?\s*(-?\d+)?\s*$`, 'i');
+const START_RE = /\bstartscript\s*,?\s*(?:"([^"]+)"|([\w]+))/ig;
+
+/** The global scripts one dialogue result starts, lower case. */
+export function scriptsStartedBy(result) {
+  const out = [];
+  for (const raw of String(result).split(/\r?\n/)) {
+    for (const m of raw.replace(/;.*$/, '').matchAll(START_RE)) out.push((m[1] ?? m[2]).toLowerCase());
+  }
+  return out;
+}
+
+/** [actor, 'stopcombat' | 'fight', value] for each calming line of a script's text, lower case. */
+export function calmLinesOf(text) {
+  const out = [];
+  for (const raw of String(text).split(/\r?\n/)) {
+    const m = CALM_RE.exec(raw.replace(/;.*$/, ''));
+    if (!m) continue;
+    const actor = (m[1] ?? m[2]).toLowerCase();
+    if (actor === 'player') continue;
+    if (m[3].toLowerCase() === 'stopcombat') { if (m[4] === undefined) out.push([actor, 'stopcombat', 0]); continue; }
+    const v = Number(m[4]);
+    if (m[4] !== undefined && v >= 0 && v < HOSTILE_FIGHT) out.push([actor, 'fight', v]);
+  }
+  return out;
+}

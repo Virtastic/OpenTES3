@@ -1277,3 +1277,17 @@ the player's own swing met. A hit keeps its feel from the bar drop, about one ro
 engine no longer voices a punch from its own roll on a puppet. Option 1, one shared roll per swing
 through a seed, would be instant, but it needs a swing index on PlayerInput, whose 12 bytes are all
 in use. It stays a follow-up if one round trip proves too slow in play.
+## Finding 056 A dialogue-started calm is the shared NPCs' (2026-12-01, delegated)
+
+**Context.** PrisonSafe (the Temple's pass into the Ministry of Truth prison), CorprusBeastSafe, fightStopOrdinators,
+fightStopWitches and ColonyAssassin calm named NPCs (StopCombat, SetFight 10) for the one player of vanilla. Here the
+NPCs are the shared world's (docs/sp-with-friends/056-ministry-guards-stay-hostile.md).
+
+**Decision.** A CALMING line (StopCombat; SetFight below 80) of a script a dialogue result starts reaches the shared
+NPCs, with or without the class table: once one character earns the pass, the guards are calm for everyone, the
+friends with them included. A HOSTILE line from such a script (SetFight 80 or more) is never shared; it stays the
+talker's (a per-character hostility is OT3-358's fork).
+
+**Why.** It is what the class-table path already did; friends who go in together are not split; a stranger loses a
+fight, never a quest; a per-character calm would fork whole prisons into copies for a setting.
+

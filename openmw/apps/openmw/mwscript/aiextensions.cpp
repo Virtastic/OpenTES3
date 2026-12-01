@@ -78,7 +78,9 @@ namespace MWScript
         // is off), and ordered to the holder, whose actor is the one that decides to attack.
         static void noteAiSettingOrder(const MWWorld::Ptr& ptr, MWMechanics::AiSetting index, const char* op, int value)
         {
-            if (!MWMP::ordersPuppet(ptr))
+            // Finding 056: with no class table, a dialogue-started global script's calm (PrisonSafe's
+            // SetFight 10) is ordered too; the server admits only the content's calming lines.
+            if (!MWMP::ordersPuppet(ptr) && !MWMP::globalScriptOrdersPuppet(ptr))
                 return;
             const char* name = nullptr;
             switch (index)
@@ -709,7 +711,8 @@ namespace MWScript
                 {
                     MWMP::ScriptNote note = MWMP::effectNote("combat", actor);
                     note.mOn = false;
-                    note.mOrder = order;
+                    // Finding 056: still stopped here (no class table), and ordered to the holder.
+                    note.mOrder = order || MWMP::globalScriptOrdersPuppet(actor);
                     MWMP::recordScriptNote(std::move(note));
                 }
             }

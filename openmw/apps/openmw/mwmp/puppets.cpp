@@ -12,6 +12,7 @@
 #include <components/misc/strings/lower.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/scriptmanager.hpp"
 #include "../mwbase/world.hpp"
 
 #include "../mwworld/cell.hpp"
@@ -19,6 +20,8 @@
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
+
+#include "../mwscript/globalscripts.hpp"
 
 #include <unordered_map>
 #include <unordered_set>
@@ -1932,6 +1935,22 @@ namespace MWMP
                 return true; // a hole in the table must not break the game; the sweep reports it
             }
         }
+    }
+
+    bool globalScriptOrdersPuppet(const MWWorld::Ptr& target)
+    {
+        // With a class table ordersPuppet decides (a client-class script orders; a world-class one
+        // runs on the peer itself, OT3-95's startscript note).
+        if (!isClient() || target.isEmpty() || !target.isInCell() || !scriptClasses().empty())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        if (!isPuppet(ref) || isPlayerPuppet(ref))
+            return false;
+        const std::string& script = runningScript();
+        if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
+            return false;
+        return MWBase::Environment::get().getScriptManager()->getGlobalScripts().isRunning(
+            ESM::RefId::stringRefId(script));
     }
 
     std::vector<std::string> takeUnclassifiedScripts()

@@ -69,6 +69,13 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
     local function with(t) for k, v in pairs(addr) do t[k] = v end; return t end
     local rid = tostring(obj.recordId)
     print(string.format('[mp] script order %s on %s by player %s (%s)', tostring(kind), rid, tostring(by), tostring(data.script)))
+    -- Findings 055 and 056: an order the server admitted as a content line (a dialogue result's
+    -- NPC-on-NPC fight, dialogueFights; a dialogue-started script's calm, dialogueCalms) names the
+    -- actors that line moves. The address the client sent must be one of them, or a modified
+    -- client could set any NPC in sight fighting, or calm it.
+    if type(a.actors) == 'table' and not scriptorders.actorListed(a.actors, rid) then
+        mirror(tostring(kind) .. ':not-the-line'); return
+    end
 
     if kind == 'ai' then
         local pkg = a.package
@@ -101,12 +108,6 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
                 if not avatar then mirror('combat:no-avatar'); return end
                 actors.handlers.MP_ActorAI(with({ combat = by }))
             else
-                -- Finding 055: a dialogue result's fight names the actors the content's line sets on
-                -- this target (server: content table dialogueFights); the address the client sent
-                -- must be one of them, or a modified client could set any NPC in sight on it.
-                if type(a.actors) == 'table' and not scriptorders.actorListed(a.actors, rid) then
-                    mirror('combat:not-the-line'); return
-                end
                 local t = nearestByRecord(a.target, obj)
                 if not t then mirror('combat:no-target'); return end
                 -- An order never makes a story actor a victim the reporter may not hurt (OT3-164):

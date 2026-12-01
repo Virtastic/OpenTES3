@@ -1,11 +1,11 @@
-# 056: The Ministry of Truth's prison guards probably stay hostile after the Temple's pass (PrisonSafe)
+# 056: The Ministry of Truth's prison guards stay hostile after the Temple's pass (PrisonSafe), and four other dialogue-started calms never happen
 
 | | |
 |---|---|
 | Category | sim peer, main quest (A2_4 Mehra Milo), AI settings from a client's global script |
 | Severity | medium if a run confirms it: the peaceful way into the Ministry of Truth prison (Temple rank above Adept, or the Grand Inquisitor's "proper authorization") does not make three of the four guards peaceful. The player has to fight Ervas Aradil, Fadren Dalis and Favas Nilem (Fight 90) to reach Mehra Milo. The quest is not blocked |
-| Who | every player on the Temple route of A2_4, with `[sharing] scriptClasses` off (the live config) |
-| Status | OPEN, read from the code, not run. Proposed fix below |
+| Who | every player on the Temple route of A2_4, every player Divayth Fyr cures (CorprusBeastSafe: the Corprusarium's seven beasts), every player who talks down Mournhold's Ordinators (fightStopOrdinators) or Bloodmoon's witches (fightStopWitches), the Colony's CO_12 (ColonyAssassin); all with `[sharing] scriptClasses` off (the live config) |
+| Status | fixed, unbaked (see the commit in INDEX: engine + peer + tables). DECIDED (2026-12-01, delegated): the calm is the shared NPCs'. Read from the code and the data; the run in "How to reproduce" is still the proof |
 | Ticket | OT3-1063 (pass 23, queue item 3: "the Ministry of Truth and the Nerevarine trials with friends at different stages") |
 
 ## Where
@@ -61,3 +61,49 @@ Not fixed in pass 23: the run in step 3 should confirm it first.
   cure, the Incarnate) and the s710 matrix rows. Both pass with A and B a stage apart.
 - `assantusScript` (TT_MinistryHeathen, client class): "Thank you" and journal 50 when Assantus Hansar is cured. It
   runs on each client against its own journal; a friend's cure is that friend's.
+
+## Pass 24: the class of the bug, the decision and the fix
+
+**The class.** A retail scan (server/tools/dialogue-fights.mjs `scriptsStartedBy` + `calmLinesOf` over the three
+ESMs) finds six global scripts that a dialogue result starts and that set AI on named NPCs, every one ending in
+`StopScript` on its first run: PrisonSafe (4 guards), CorprusBeastSafe (7 corprus beasts, main quest A2_3: after
+the cure they no longer attack), fightStopOrdinators (8 Mournhold Ordinators, Tribunal), fightStopWitches (14 of the
+Glenmoril coven, Bloodmoon), ColonyAssassin (CO_12) and ShishiOdirniranFights (the Telvanni/Hlaalu sides at
+Odirniran). With the class table off each ran only on the talker's client, on AI-off puppets: nothing changed on the
+peer. With the table on, PrisonSafe and CorprusBeastSafe (client class, they read the journal) were already ordered
+(OT3-291); the four others are world class and the peer runs them (OT3-95's startscript note).
+
+**Decision (2026-12-01, delegated; DECISIONS-V2 "Finding 056").** A dialogue-started CALM is the shared NPCs':
+the four guards are Fight 10 for everyone once a character earns the pass. Why: it is what the class-table path has
+always done (an aisetting order reaches the shared actor); the friend who goes in with the Temple player walks in
+peacefully with them, which is what playing the game together means; a stranger who later finds calm guards loses a
+fight, never a quest; the calm persists in the cell snapshot (actors.lua SNAP_AI), as in the earner's save. A
+per-character calm (a fork of every guard for each character with the pass) would need a new variant kind for AI
+settings and would split the prison into copies; not worth it for a calm. HOSTILE lines are NOT shared: a SetFight
+at 80 or above from such a script (ShishiOdirniranFights' Fight 90 on the rival house) would set shared NPCs on every
+player for one character's rank, so it stays on the talker's puppets as before (a per-character hostility is OT3-358's
+fork, the open follow-up).
+
+**Fix.**
+- Engine: `MWMP::globalScriptOrdersPuppet` (puppets.cpp): a multiplayer client with NO class table, an NPC/creature
+  puppet, and a running GLOBAL script. `noteAiSettingOrder` then records the SetFight as an order too (still applied
+  to the puppet), and `StopCombat` marks its combat-off note as an order (still stopped here). C++ read, not compiled.
+- Tables: gen-content-table.mjs writes `dialogueCalms` [script, actor, 'fight' | 'stopcombat', value]: every
+  calming line (StopCombat; SetFight under 80) of every script a dialogue result starts. 81 lines in the retail data.
+- Server: worldstate.ts `dialogueCalmOf` admits such an order with the class table off only for a line the table has
+  (the script, StopCombat or exactly the value the line sets) from a player in (or just out of) a conversation, and
+  hands the line's actors to the peer. Any other order from a global script is refused at debug (honest clients now
+  send them; the peer runs those scripts itself). The order then takes ScriptOrders' path (reach, holder, phase,
+  repeats, rate, the story check).
+- Peer: scriptorders.lua refuses any order carrying `actors` whose actor is not listed (now for every kind: 055's
+  fight check moved up front), so a modified client cannot calm or set fighting any NPC in sight.
+
+**Proof.** server/test/dialoguecalms.test.ts (4): the scan (a hostile Fight and the player never listed), the table
+lookup, PrisonSafe's StopCombat and SetFight 10 reach the holder with the line's actors (fails on the old server), and
+the refusals (no conversation, a value or script the content lacks, a fight, a dialogue result's own line).
+dialoguefights, scriptorders, trust-audit, tablesstamp pass; tsc clean. Lua runner 4032 passed (2 new: an unlisted
+calm refused, a listed one carried out).
+
+**Left.** ColonyAssassin runs its lines after the dialogue closes (MenuMode return, a timer): past the conversation
+window its calm is refused (low: Falco's guards). Vanilla's `->SetDisposition 30` on the guards is the talker's own
+disposition (OT3-155), unchanged.

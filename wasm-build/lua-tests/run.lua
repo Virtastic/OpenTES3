@@ -13842,6 +13842,17 @@ do
   check('finding 055: a dialogue fight whose address is not the line\'s actor is refused', #selfEv == nSelf and env.calls.testSet.scriptOrder == 'combat:not-the-line')
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'guard', actors = { 'Ambusher' } }, by = 99, script = "@dialogue:ra'zahr" })
   check('finding 055: ...and carried out when it is (record ids compared lower case)', #selfEv == nSelf + 1 and selfEv[#selfEv].data.type == 'Combat' and selfEv[#selfEv].data.target == guard)
+  -- Finding 056: a dialogue-started script's calm (PrisonSafe's "Ervas Aradil"->SetFight 10 and
+  -- ->StopCombat) carries the actors of its content line (server: dialogueCalms).
+  nSelf = #selfEv
+  H({ ref = 'R', cellKey = '0,0', kind = 'aisetting', args = { op = 'set', setting = 'fight', value = 10, actors = { 'ervas aradil' } }, by = 7, script = 'PrisonSafe' })
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = false, actors = { 'ervas aradil' } }, by = 7, script = 'PrisonSafe' })
+  check('finding 056: a calm whose address is not the line\'s actor is refused (SetFight and StopCombat)', #selfEv == nSelf and env.calls.testSet.scriptOrder == 'combat:not-the-line')
+  H({ ref = 'R', cellKey = '0,0', kind = 'aisetting', args = { op = 'set', setting = 'fight', value = 10, actors = { 'ambusher' } }, by = 7, script = 'PrisonSafe' })
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = false, actors = { 'ambusher' } }, by = 7, script = 'PrisonSafe' })
+  check('finding 056: ...and carried out on the line\'s actor (Fight to its own script, the fight with the reporter ended)',
+    #selfEv == nSelf + 2 and selfEv[nSelf + 1].data.kind == 'aisetting' and selfEv[nSelf + 1].data.args.value == 10
+    and selfEv[nSelf + 2].data.kind == 'stopcombat' and selfEv[nSelf + 2].data.target == avatars[7])
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'player' }, by = 42 })
   check('no avatar for the reporter: nothing applied', #applied == nApplied and env.calls.testSet.scriptOrder == 'combat:no-avatar')
   env = stubs.install({ system = false })

@@ -1745,6 +1745,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   { const n = quests.loadDroppedTalks(droppedTalksFile); if (n > 0) log('info', 'quests.dropped_talks_restored', { talks: n }); }
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   world.dialogueFightActors = (speaker, target) => contentTable.dialogueFightActors(speaker, target); // finding 055
+  world.dialogueCalmActors = (script, what, fight) => contentTable.dialogueCalmActors(script, what, fight); // finding 056
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357
   // OT3-902: a client-class script's order on the shared actor's own condition is taken only from a
   // character whose story globals (the script's) agree with a fighter's (scriptorders.ts).

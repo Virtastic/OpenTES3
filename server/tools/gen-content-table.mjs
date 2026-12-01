@@ -22,7 +22,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { newState, collect, finish } from './quest-items.mjs';
-import { dialogueFightsOf } from './dialogue-fights.mjs';
+import { dialogueFightsOf, scriptsStartedBy, calmLinesOf } from './dialogue-fights.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
 // `questContainers` (who holds them); OT3-445: `rewardArtifacts` (bound at once, binding.ts).
 const questState = newState();
@@ -90,6 +90,9 @@ const scriptMagic = {};
 const dialogueMagic = {};
 // Finding 055: the NPC-on-NPC fights dialogue results start (dialogue-fights.mjs).
 const dialogueFights = new Set();
+// Finding 056: the scripts dialogue results start, and every script's text (dialogueCalms).
+const dialogueStarted = new Set();
+const scriptText = {};
 const SCRIPTED = new Set([...ITEM_TYPES, 'ACTI', 'CONT', 'DOOR', 'NPC_', 'CREA']);
 // MWScript: `Cast "<spell>" player` / `ExplodeSpell "<spell>"` (on the caller, who is next to the
 // player) and `player->RemoveSpell "<spell>"`. Ids may be quoted (spaces) or bare.
@@ -179,7 +182,7 @@ function scan(path) {
     if (type === 'SCPT') {
       // SCHD: name char[32], then counts. SCTX: the source text.
       const name = zstr(sub(rec, 'SCHD')?.subarray(0, 32)).toLowerCase();
-      if (name) scriptMagic[name] = scriptMagicOf(zstr(sub(rec, 'SCTX')));
+      if (name) scriptMagic[name] = scriptMagicOf(scriptText[name] = zstr(sub(rec, 'SCTX')));
       n++;
       continue;
     }
@@ -187,6 +190,7 @@ function scan(path) {
       const result = zstr(sub(rec, 'BNAM'));
       if (!result) continue;
       for (const f of dialogueFightsOf(result, zstr(sub(rec, 'ONAM')).toLowerCase())) dialogueFights.add(f.join('\0'));
+      for (const id of scriptsStartedBy(result)) dialogueStarted.add(id);
       const m = scriptMagicOf(result);
       if (m.cast.size === 0 && m.remove.size === 0) continue;
       const speaker = zstr(sub(rec, 'ONAM')).toLowerCase() || '*';
@@ -332,13 +336,23 @@ for (const [kind, model, cap] of Object.values(enchantable)) {
   magic.enchantCaps[k] = Math.max(magic.enchantCaps[k] ?? 0, cap);
   magic.enchantCapMax[kind] = Math.max(magic.enchantCapMax[kind] ?? 0, cap);
 }
+// Finding 056: [script, actor, 'fight' | 'stopcombat', value] for each calming line of a script a
+// dialogue result starts (the last plugin's text of the script wins, as the engine's store).
+const dialogueCalms = [];
+for (const id of [...dialogueStarted].sort()) {
+  const seen = new Set();
+  for (const [actor, what, value] of calmLinesOf(scriptText[id] ?? '')) {
+    const k = `${actor}\0${what}\0${value}`;
+    if (!seen.has(k)) { seen.add(k); dialogueCalms.push([id, actor, what, value]); }
+  }
+}
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
 Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, effects, objectEffects, dialogueEffects,
-  dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), constantCures, itemMax, itemValues, ownKinds,
+  dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, itemMax, itemValues, ownKinds,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
   rewardArtifacts: quest.rewardArtifacts, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
-  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${dialogueFights.size} dialogue fights, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);
+  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${dialogueFights.size} dialogue fights, ${dialogueCalms.length} dialogue calms, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);

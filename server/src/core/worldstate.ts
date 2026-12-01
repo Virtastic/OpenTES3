@@ -1187,6 +1187,9 @@ export class WorldState {
   /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (content table
    *  dialogueFights). Unset = none: every dialogue combat order is refused, as before. */
   dialogueFightActors?: (speaker: string, target: string) => string[];
+  /** Finding 056: the actors a dialogue-started script may calm (content table dialogueCalms).
+   *  Unset = none: such an order is refused without a class table, as before. */
+  dialogueCalmActors?: (script: string, what: 'stopcombat' | 'fight', fight?: number) => string[];
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
   personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number) => void;
   /** OT3-446: when the talker's live conversation began and their modifier then (quests.ts). */
@@ -5390,8 +5393,20 @@ export class WorldState {
         return;
       }
       if (!this.acceptScriptOrders && !player.system) {
+        // Finding 056: with no class table an honest client orders a global script's calm on a
+        // puppet (mwmp globalScriptOrdersPuppet): admitted for a calming line of a script the
+        // content's dialogue results start, from a player in (or just out of) a conversation.
+        const calm = script !== undefined && !script.startsWith('@') ? this.dialogueCalmOf(player, kind, args, script) : undefined;
+        if (calm) {
+          args.actors = calm;
+          this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+          return;
+        }
         metrics.scriptEffects.inc({ kind, result: 'order_refused' });
-        log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key });
+        // Such a global script's other AI lines now come as orders from every honest client too
+        // (the peer runs that script itself): noted at debug, not as a forgery.
+        const fromGlobal = script !== undefined && !script.startsWith('@') && (kind === 'aisetting' || (kind === 'combat' && args.on !== true));
+        log(fromGlobal ? 'debug' : 'warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, ...(fromGlobal ? { script, why: 'not a content calm' } : {}) });
         return;
       }
       this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
@@ -5409,6 +5424,21 @@ export class WorldState {
     if (!talking) return undefined;
     const actors = this.dialogueFightActors?.(script.slice('@dialogue:'.length), target) ?? [];
     return actors.length > 0 ? actors : undefined;
+  }
+
+  /** Finding 056: the actors this order from a dialogue-started global script may calm (a
+   *  StopCombat, or a SetFight to the value a calming line of `script` sets), or undefined: not a
+   *  calm, no such line, or no conversation behind it (the script runs on the frame after the
+   *  result, inside the conversation). */
+  private dialogueCalmOf(player: Player, kind: string, args: Record<string, JsLike>, script: string): string[] | undefined {
+    let actors: string[] | undefined;
+    if (kind === 'combat' && args.on !== true && args.target === undefined) actors = this.dialogueCalmActors?.(script, 'stopcombat');
+    else if (kind === 'aisetting' && args.op === 'set' && args.setting === 'fight' && typeof args.value === 'number') {
+      actors = this.dialogueCalmActors?.(script, 'fight', args.value);
+    }
+    if (!actors || actors.length === 0) return undefined;
+    const talking = player.lastTalkKey !== undefined && this.talkingTo?.(player.lastTalkKey, player.id) === true;
+    return talking ? actors : undefined;
   }
 
   private async door(player: Player, body: LTable): Promise<void> {

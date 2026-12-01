@@ -63,7 +63,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
   'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'magic']);
 
 interface ContentTableDoc {
@@ -105,6 +105,11 @@ interface ContentTableDoc {
   // ("Therana->StartCombat \"Ra'Zahr\"" in Ra'Zahr's "new clothes": ["ra'zahr", "therana",
   // "ra'zahr"]). Only these may come as a dialogue result's combat order (worldstate.ts).
   dialogueFights?: [string, string, string][];
+  // Finding 056 (same tool): the CALMING lines of the global scripts dialogue results start, as
+  // [script, actor, 'fight' | 'stopcombat', value] lower case (PrisonSafe's "ervas aradil"->SetFight
+  // 10: ["prisonsafe", "ervas aradil", "fight", 10]). With no class table these come as orders from
+  // the talker's client and only these are admitted (worldstate.ts dialogueCalmOf).
+  dialogueCalms?: [string, string, string, number][];
   // OT3-946 (same tool; absent in older tables): item ids whose CONSTANT-effect enchantment cures
   // (Restore Attribute, Cure Disease, Remove Curse): a cause while worn. Vanilla has none.
   constantCures?: string[];
@@ -966,6 +971,19 @@ export class ContentTable {
     for (const r of rows) {
       if (!Array.isArray(r) || r.length !== 3 || !r.every((x) => typeof x === 'string')) continue;
       if ((r[0] === sp || r[0] === '*') && r[2] === tg && !out.includes(r[1])) out.push(r[1]);
+    }
+    return out;
+  }
+  /** Finding 056: the actors whose calm `script` may order: a 'stopcombat' line, or a 'fight' line
+   *  setting exactly `fight`. Empty when the data has none (or the table predates it). */
+  dialogueCalmActors(script: string, what: 'stopcombat' | 'fight', fight = 0): string[] {
+    const sc = script.toLowerCase();
+    const rows = Array.isArray(this.doc.dialogueCalms) ? this.doc.dialogueCalms : [];
+    const out: string[] = [];
+    for (const r of rows) {
+      if (!Array.isArray(r) || r.length !== 4 || typeof r[0] !== 'string' || typeof r[1] !== 'string' || typeof r[3] !== 'number') continue;
+      if (r[0] !== sc || r[2] !== what || (what === 'fight' && r[3] !== fight) || out.includes(r[1])) continue;
+      out.push(r[1]);
     }
     return out;
   }

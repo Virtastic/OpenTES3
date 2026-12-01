@@ -507,6 +507,14 @@ namespace MWMP
      *  the caller then records a combat ORDER (mOrder, mTarget) for the holder instead of the
      *  local fight. Whatever the class table says (the server checks the line against the data). */
     bool dialogueOrdersFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+    /** Finding 056: with NO class table, a GLOBAL script a dialogue result started on this
+     *  client (PrisonSafe, CorprusBeastSafe, fightStopOrdinators, fightStopWitches ...) that calms a
+     *  puppet ("Ervas Aradil"->StopCombat, ->SetFight 10) stops itself on its first frame, so the
+     *  peer never runs it and the change landed on the AI-off puppet only. True when this is a
+     *  multiplayer client with no class table, `target` is an NPC/creature puppet and a global
+     *  script is running: the caller also records the change as an ORDER for the holder. The server
+     *  admits only a calming line the content has (content table dialogueCalms). */
+    bool globalScriptOrdersPuppet(const MWWorld::Ptr& target);
     /** OT3-307: this is the sim peer and the script executing now is a WORLD-class one (never a
      *  dialogue result or "@activate", never with an empty class table): what it shows or plays
      *  here reaches nobody unless it is noted. Both-class scripts run on every client too and
