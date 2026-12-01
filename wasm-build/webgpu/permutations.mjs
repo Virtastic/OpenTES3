@@ -74,6 +74,9 @@ const TEXTURES = ['diffuseMap', 'normalMap', 'emissiveMap', 'darkMap', 'detailMa
 // "OpenGL ES 3.0"), so alpha-tested materials get useGPUShader4=1; [Shaders] antialias alpha
 // test = true only converts with MSAA (antialiasing > 1), so both alphaToCoverage values occur;
 // adjust coverage for alpha test = true (settings-default.cfg).
+let normalsRTMemo = null;
+const normalsRT = () => (normalsRTMemo ??= webSupportsNormalsRT());
+
 export function materialDefines({ maps = { diffuseMap: 0 }, alphaFunc = GL.ALWAYS, additive = false, alphaBlend = false,
   particle = false, simpleLighting = false, soft = false, a2c = false, diffuseParallax = false, parallax = false,
   reconstructNormalZ = false, particleOcclusion = false } = {}) {
@@ -96,7 +99,11 @@ export function materialDefines({ maps = { diffuseMap: 0 }, alphaFunc = GL.ALWAY
   if (simpleLighting) d.simpleLighting = '1';
   if (simpleLighting || particle) d.forcePPL = '0';
   d.particleOcclusion = particleOcclusion ? '1' : '0'; // weather particle occlusion = false (default)
-  if (alphaBlend && soft) d.disableNormals = '1'; // mSupportsNormalsRT: post processing on
+  // shadervisitor.cpp sets disableNormals only when reqs.mAlphaBlend && mSupportsNormalsRT, and the
+  // web build never supports the normals target (webSupportsNormalsRT: postprocessor.cpp nulls
+  // ext->glDisablei under __EMSCRIPTEN__), so no web key carries it (OT3-1029 round 10: s1000's ash
+  // key on 0b1ef2a7; every key of both renderers' captures, additive particles included, lacks it).
+  if (alphaBlend && soft && normalsRT()) d.disableNormals = '1';
   d.softParticles = soft ? '1' : '0';
   Object.assign(d, STEREO);
   return d;
@@ -141,10 +148,6 @@ export const OBJECT_MATERIALS = {
   'weather particle': { particle: true, alphaBlend: true, simpleLighting: true, soft: true },
   'weather particle additive': { particle: true, alphaBlend: true, additive: true, simpleLighting: true, soft: true },
   'weather particle alpha-tested': { particle: true, alphaBlend: true, alphaFunc: GL.GREATER, simpleLighting: true, soft: true },
-  // OT3-1029 (round 10): the ash storm's NIF effect (s1000's ash state, both renderers, 0b1ef2a7):
-  // soft (the loader's soft effect) but with no alpha blend ShaderVisitor sees (reqs.mAlphaBlend
-  // false), so no disableNormals and no colour mask on the normals target; alphaFunc ALWAYS.
-  'weather particle (unblended)': { particle: true, simpleLighting: true, soft: true },
   'simple lighting': { simpleLighting: true },
 };
 

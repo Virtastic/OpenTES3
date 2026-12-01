@@ -147,7 +147,7 @@ test('OT3-249: the weather keys are exactly permutations.mjs\'s inferred weather
   const perms = P.permutations();
   const keyOf = ([t, d]: Any) => P.permutationKey(t, d);
   const weather = perms.filter((p: Any) => /^objects weather particle/.test(p[2])).map(keyOf);
-  assert.equal(weather.length, 10, 'five weather materials, a vertex and a fragment key each');
+  assert.equal(weather.length, 8, 'four weather materials, a vertex and a fragment key each');
   for (const k of weather) assert.ok(isWeatherKey(k), k);
   for (const p of perms.filter((x: Any) => /^objects (particle|diffuse$|simple lighting)/.test(x[2]))) assert.equal(isWeatherKey(keyOf(p)), false, p[2]);
   // The 2026-11-24 capture's particles (NIF effects, no simpleLighting) are not weather keys.
@@ -162,7 +162,8 @@ test('OT3-249: the weather keys are exactly permutations.mjs\'s inferred weather
   assert.deepEqual(miss.missing, [odd]);
   assert.equal(weatherKeyCheck(['compatibility/sky.vert|x=1'], known).ok, false, 'no weather key at all: unconfirmed');
   // OT3-1029 (round 10): the ash storm's NIF effect as the engine recorded it on 0b1ef2a7 (both
-  // renderers): soft, no alpha blend ShaderVisitor sees (no disableNormals). Now in the corpus.
+  // renderers): soft and blended, but no disableNormals: the web never has the normals target
+  // (permutations.mjs webSupportsNormalsRT). 'weather particle' now expands to it.
   const ash = 'compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0'
     + '|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0'
     + '|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0'
