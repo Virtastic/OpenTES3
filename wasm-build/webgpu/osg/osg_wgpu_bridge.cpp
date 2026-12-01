@@ -244,8 +244,10 @@ namespace
         // of every watched object was a tree walk of cache misses each time).
         std::unordered_set<const void*> mWatched;
         // OT3-1029: 4096 (1024 missed for ~1/3 of an exterior's geometries and primitive sets, a hash
-        // set insert each: osg-bench, 1.7% of the frame).
-        static constexpr std::size_t kRecent = 4096;
+        // set insert each: osg-bench, 1.7% of the frame). Round 7: 65536 (512 KiB): an exterior's
+        // ~3000 geometries and primitive sets direct-mapped into 4096 slots still collided for about a
+        // third of them (osg-bench: the hash set insert 1.6% of the frame); at 65536 a few percent.
+        static constexpr std::size_t kRecent = 65536;
         static std::size_t recentSlot(const void* p) { return (reinterpret_cast<std::uintptr_t>(p) >> 4) & (kRecent - 1); }
         std::array<const void*, kRecent> mRecent{}; // OT3-1023: objects known to be in mWatched
     };
@@ -1014,24 +1016,35 @@ namespace
                 && memo.volatileCount <= UniformBatchMemo::kVolatile
                 && (memo.leafApplies == leafApplies || memo.located))
             {
+                // OT3-1029 (round 7): the asks answered again, for the scene (UniformBatchMemo::sparse).
+                std::size_t answeredCount = 0;
                 for (std::size_t k = 0; k < memo.volatileCount; ++k)
                 {
                     const std::size_t i = memo.volatileAsks[k];
                     bool fromLeaf = false;
                     found[i] = answer(asks[i], out[i], program, fromLeaf);
+                    memo.answered[answeredCount++] = static_cast<std::uint8_t>(i);
                 }
                 long again = 0;
+                // OT3-1029 (round 7): the locations applied since, in apply order (refreshApplied), not
+                // every ask's (refreshChanged, its fallback): the same asks answered again.
                 if (memo.leafApplies != leafApplies)
-                    again = omw::wg::leaf::refreshChanged(*gens, memo.leafApplies, memo.location, n, [&](std::size_t i) {
-                        bool fromLeaf = false;
-                        int location = -1;
-                        found[i] = answer(asks[i], out[i], program, fromLeaf, &location);
-                        // A kept answer must come from a program value again (it did: it was not volatile).
-                        return found[i] && out[i].token != 0 && !fromLeaf && location >= 0 ? location : -2;
-                    });
+                    again = omw::wg::leaf::refreshApplied(*gens, memo.leafApplies, memo.location, n, memo.indexed,
+                        memo.indexKey, memo.indexAsk, [&](std::size_t i) {
+                            bool fromLeaf = false;
+                            int location = -1;
+                            found[i] = answer(asks[i], out[i], program, fromLeaf, &location);
+                            if (answeredCount < UniformBatchMemo::kAsks)
+                                memo.answered[answeredCount] = static_cast<std::uint8_t>(i);
+                            ++answeredCount; // (past kAsks: not sparse, below)
+                            // A kept answer must come from a program value again (it did: it was not volatile).
+                            return found[i] && out[i].token != 0 && !fromLeaf && location >= 0 ? location : -2;
+                        });
                 if (again >= 0)
                 {
                     memo.leafApplies = leafApplies;
+                    memo.sparse = answeredCount <= UniformBatchMemo::kAsks;
+                    memo.answeredCount = static_cast<std::uint8_t>(memo.sparse ? answeredCount : 0);
                     omw::wg::perf::gUniformAnswersKept += n - memo.volatileCount - static_cast<std::size_t>(again);
                     return;
                 }
@@ -1058,6 +1071,8 @@ namespace
                     memo.location[i] = static_cast<std::int16_t>(isVolatile ? -1 : location);
             }
             keep = keep && volatiles <= UniformBatchMemo::kVolatile;
+            memo.sparse = false; // every ask answered
+            memo.indexed = locate && omw::wg::leaf::LocationIndex::build(memo.indexKey, memo.indexAsk, memo.location, n);
             memo.owner = keep ? program.pcp : nullptr;
             memo.applies = applies;
             memo.epoch = epoch;

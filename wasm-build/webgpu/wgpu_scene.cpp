@@ -389,7 +389,7 @@ namespace OmwWgpu
         {
             std::size_t operator()(const std::vector<std::uintptr_t>& v) const
             {
-                return static_cast<std::size_t>(fnv1a64(v.data(), v.size() * sizeof(std::uintptr_t)));
+                return static_cast<std::size_t>(omw::wg::perf::wordHash(v.data(), v.size() * sizeof(std::uintptr_t))); // OT3-1029
             }
         };
 
@@ -466,6 +466,14 @@ namespace OmwWgpu
             std::vector<std::uint32_t> unused;
             std::uint32_t unknown = 0; // members still without a GL verdict
             bool listed = false;
+            // OT3-1029 (round 7): which asks the last full pass found (`wasFound`, `foundCount`, the
+            // others in `unfound`), so a batch the inputs answered sparsely (UniformBatchMemo::sparse:
+            // only the asks it lists answered again, every other answer and found flag as left) is
+            // gone through at those asks and the unfound ones only. `tracked`: they hold.
+            bool tracked = false;
+            std::vector<std::uint8_t> wasFound;
+            std::size_t foundCount = 0;
+            std::vector<std::uint32_t> unfound;
         };
 
         struct Program
@@ -2288,7 +2296,8 @@ namespace OmwWgpu
                 ++perf.pipelineKeyMemo;
                 return *last;
             }
-            const std::uint64_t h = fnv1a64(scratchKeyBytes.data(), scratchKeyBytes.size()); // PipelineKey::hash's value
+            // OT3-1029 (round 7): 8 bytes a step (the map's own index; PipelineKey::hash keeps fnv1a64).
+            const std::uint64_t h = omw::wg::perf::wordHash(scratchKeyBytes.data(), scratchKeyBytes.size());
             auto& bucket = pipelines[h];
             for (const auto& [k, p] : bucket)
                 if (k == scratchKeyBytes)
@@ -2504,6 +2513,7 @@ namespace OmwWgpu
                 plan.found.reset(new bool[plan.asks.size()]());
             }
             plan.batch = UniformBatchMemo(); // the answers left in `answers` are for other asks
+            plan.tracked = false;
             plan.listed = true;
         }
 
@@ -2596,11 +2606,13 @@ namespace OmwWgpu
                     // not per draw. OT3-1025: the block's asks in one call.
                     const std::size_t asked = plan.asked.size();
                     perf.uniformLookups += asked;
+                    plan.batch.sparse = false; // OT3-1029: only an implementation that kept the batch says so
                     if (asked)
                         inputs.uniformsId(plan.asks.data(), asked, plan.answers.data(), plan.found.get(), plan.batch);
-                    std::uint64_t same = 0;
-                    for (std::size_t k = 0; k < asked; ++k)
-                    {
+                    // One ask of the batch: kept (its last write's token), written, or not found (the
+                    // program's last value kept, its miss counted).
+                    std::uint64_t same = 0, written = 0;
+                    auto member = [&](std::size_t k, bool missesToo) {
                         BlockPlan::Member& mem = plan.members[plan.asked[k]];
                         const UniformValue& v = plan.answers[k];
                         const bool found = plan.found[k];
@@ -2609,7 +2621,7 @@ namespace OmwWgpu
                         if (found && omw::wg::uniforms::sameToken(mem.token, v.token))
                         {
                             ++same;
-                            continue;
+                            return;
                         }
                         const std::uint32_t id = mem.id;
                         Module* m = mem.m;
@@ -2617,6 +2629,8 @@ namespace OmwWgpu
                         const ReflectedUniform& u = m->reflection.uniforms[ui];
                         if (!found)
                         {
+                            if (!missesToo)
+                                return;
                             // keeps the program's last value (the mirror), as GL does
                             if (!prog.wasSet(id))
                             {
@@ -2638,13 +2652,62 @@ namespace OmwWgpu
                                 }
                                 noteMiss(false, static_cast<MissKind>(seen - 1), id);
                             }
-                            continue;
+                            return;
                         }
                         // OT3-1023: what packUniformFloats/Ints did to a copy of the block, done to the
                         // block itself; true when a byte changed. OT3-1025: and the answer's token kept.
                         changed |= omw::wg::uniforms::writeAnswer(u, mem.layout, mem.token, v.floats, v.ints, v.count,
                             v.token, block, b.size, blockScratch.data());
                         prog.markSet(id);
+                        ++written;
+                    };
+                    // OT3-1029 (round 7): a sparse batch (the bridge kept it: OT3-1025/1029) is gone through
+                    // at the asks it answered again (the builtins, the locations the WebGPU leaf applied)
+                    // and at the unfound ones (their misses are counted every draw): every other ask is
+                    // found with its last write's token, which the whole loop would only count as `same`.
+                    if (asked && plan.batch.sparse && plan.tracked)
+                    {
+                        bool flipped = false;
+                        for (std::size_t j = 0; j < plan.batch.answeredCount; ++j)
+                        {
+                            const std::size_t k = plan.batch.answered[j];
+                            const bool found = plan.found[k];
+                            if (found != (plan.wasFound[k] != 0))
+                            {
+                                plan.wasFound[k] = found ? 1 : 0;
+                                plan.foundCount += found ? 1 : std::size_t(-1);
+                                flipped = true;
+                            }
+                            member(k, false);
+                        }
+                        if (flipped)
+                        {
+                            plan.unfound.clear();
+                            for (std::size_t k = 0; k < asked; ++k)
+                                if (!plan.wasFound[k])
+                                    plan.unfound.push_back(static_cast<std::uint32_t>(k));
+                        }
+                        for (const std::uint32_t k : plan.unfound)
+                            member(k, true);
+                        same = plan.foundCount - written; // the kept asks and the answered ones unchanged
+                        ++perf.uniformBatchesSparse;
+                    }
+                    else
+                    {
+                        for (std::size_t k = 0; k < asked; ++k)
+                            member(k, true);
+                        plan.wasFound.resize(asked);
+                        plan.unfound.clear();
+                        plan.foundCount = 0;
+                        for (std::size_t k = 0; k < asked; ++k)
+                        {
+                            plan.wasFound[k] = plan.found[k] ? 1 : 0;
+                            if (plan.found[k])
+                                ++plan.foundCount;
+                            else
+                                plan.unfound.push_back(static_cast<std::uint32_t>(k));
+                        }
+                        plan.tracked = true;
                     }
                     perf.uniformsSame += same;
                     ++perf.uniformBlocks;
@@ -3276,9 +3339,9 @@ namespace OmwWgpu
                 // the bind groups found by their program group's memo.
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { timed: $0, bgMemo: $1 }); },
                     w.avg(&FramePerf::timedDraws), w.avg(&FramePerf::bindGroupMemo));
-                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { same: $0, kept: $1, leaves: $2, texMemo: $3 }); },
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { same: $0, kept: $1, leaves: $2, texMemo: $3, sparse: $4 }); },
                     w.avg(&FramePerf::uniformsSame), w.avg(&FramePerf::uniformsKept), w.avg(&FramePerf::fastLeaves),
-                    w.avg(&FramePerf::textureGroupMemo));
+                    w.avg(&FramePerf::textureGroupMemo), w.avg(&FramePerf::uniformBatchesSparse));
                 // clang-format on
                 I.perfWindow.restart(now);
             }

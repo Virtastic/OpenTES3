@@ -416,7 +416,7 @@ test('OT3-983 (5e0d6f72 follow-up): a cached geometry keeps its pipeline attribu
   assert.match(draw, /if \(!draw\.dynamic\)\s*for \(Impl::VertexBuf::AttributePlan& ap : cached\.plans\)/);
   const pipe = body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)');
   assert.match(pipe, /key\.encodeInto\(scratchKeyBytes\);\s*if \(const WGPURenderPipeline\* last = lastPipeline\.get\(scratchKeyBytes\)\)/);
-  assert.ok(pipe.indexOf('lastPipeline.get(') < pipe.indexOf('fnv1a64('), 'the memo before the hash');
+  assert.ok(pipe.indexOf('lastPipeline.get(') < pipe.indexOf('wordHash('), 'the memo before the hash'); // OT3-1029: 8 bytes a step
   assert.equal((pipe.match(/lastPipeline\.remember\(scratchKeyBytes, p\);/g) ?? []).length, 2, 'found and created');
   assert.doesNotMatch(scene, /scratchKeyBytes = key\.encode\(\);/);
   // Counted on the perf line and in __omwWgpuPerf.
@@ -725,7 +725,7 @@ test('OT3-1023: one Scene::draw in eight is timed (performance.now through JS ~0
   assert.match(body(scene, 'bool Scene::drawTimedNext() const'), /return mImpl->drawTimes\.timedNext\(\);/);
   const perf = read('wg_perf.hpp');
   assert.match(perf, /static constexpr std::uint64_t kEvery = 8;/);
-  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f( leaves=%\.1f( texMemo=%\.1f)?)?)?"/);
+  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f( leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f)?)?)?)?"/);
   // The bridge stamps the gathering's start only on a timed draw.
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   const rec = body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)');
@@ -793,7 +793,7 @@ test('OT3-1025: a block\'s uniforms are asked in one batch, and a member answere
   const same = blocks.indexOf('if (found && omw::wg::uniforms::sameToken(mem.token, v.token))');
   const write = blocks.indexOf('omw::wg::uniforms::writeAnswer(');
   assert.ok(batch > 0 && batch < same && same < write, 'one batch, then the token check before any write');
-  assert.match(blocks, /\+\+same;\s*continue;/);
+  assert.match(blocks, /\+\+same;\s*(continue|return);/);
   assert.match(blocks, /perf\.uniformsSame \+= same;/);
   // The batch's arrays and the inputs' memo are reset whenever the asks are listed again.
   const list = body(scene, 'void listBlock(BlockPlan& plan, const DrawInputs& inputs)');
@@ -916,7 +916,7 @@ test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matri
   assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'), /extraParams \+= `&wgleaf=\$\{process\.env\.HARNESS_WGLEAF\}`;/);
   assert.match(render, /\+\+omw::wg::perf::gFastLeaves;/);
   const perf = read('wg_perf.hpp');
-  assert.match(perf, /kept=%\.1f leaves=%\.1f( texMemo=%\.1f)?"/);
+  assert.match(perf, /kept=%\.1f leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f)?)?"/);
   assert.match(body(read('wgpu_scene.cpp'), 'void Scene::endFrame()'), /same: \$0, kept: \$1, leaves: \$2/);
   // wg_leaf.hpp is host-tested against OSG's own code.
   const t = read(join('test', 'wg_leaf_test.cpp'));
@@ -928,7 +928,8 @@ test('OT3-1029: a kept batch asks again only the answers whose program location 
   const ids = body(bridge, 'void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,');
   assert.match(ids, /const std::uint64_t applies = omw::wg::glquiet::gUniformApplies - gLeafUniformApplies;/);
   assert.match(ids, /&& \(memo\.leafApplies == leafApplies \|\| memo\.located\)\)/);
-  assert.match(ids, /omw::wg::leaf::refreshChanged\(\*gens, memo\.leafApplies, memo\.location, n,/);
+  // (round 7: refreshApplied, in apply order, falling back to refreshChanged)
+  assert.match(ids, /omw::wg::leaf::refreshApplied\(\*gens, memo\.leafApplies, memo\.location, n,/);
   assert.match(ids, /return found\[i\] && out\[i\]\.token != 0 && !fromLeaf && location >= 0 \? location : -2;/);
   assert.match(ids, /memo\.location\[i\] = static_cast<std::int16_t>\(isVolatile \? -1 : location\);/);
   // The leaf's applies are counted by location, and its share of the quiet stubs' count kept apart.
@@ -942,7 +943,7 @@ test('OT3-1029: a kept batch asks again only the answers whose program location 
 test('OT3-1029: the cull keeps a drawable\'s leaf StateSet without re-referencing it, and the watch memo covers an exterior', opts, () => {
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   assert.match(body(bridge, 'void setLeaf(const osg::StateSet* leaf)'), /if \(mLeaf\.get\(\) != leaf\)\s*mLeaf = leaf;/);
-  assert.match(bridge, /static constexpr std::size_t kRecent = 4096;/);
+  assert.match(bridge, /static constexpr std::size_t kRecent = 65536;/);
   // The tool that measured all of it builds the real OSG, bridge and scene.
   const tool = readFileSync(join(DIR, 'tools', 'osg-bench', 'build.sh'), 'utf8');
   for (const f of ['osg_wgpu_bridge.cpp', 'libosgUtil.a', 'libosg.a', 'wg_glquiet', 'pre.js']) assert.ok(tool.includes(f), f);
@@ -976,7 +977,33 @@ test('OT3-1029 (round 7): a texture group asks its units in one batch and binds 
   // A comparison sampler the GL compiler dropped is inactive as any other (no ask by name).
   assert.match(body(scene, 'GlBinding samplerVerdict('), /if \(t\.sample == TextureSample::Depth && gl != GlBinding::Inactive\)\s*return GlBinding::Unknown;/);
   // The perf line and __omwWgpuPerf say how many texture groups the memo bound.
-  assert.match(read('wg_perf.hpp'), /leaves=%\.1f texMemo=%\.1f"/);
+  assert.match(read('wg_perf.hpp'), /leaves=%\.1f texMemo=%\.1f( sparse=%\.1f)?"/);
   assert.match(scene, /texMemo: \$3/);
   assert.match(read(join('test', 'wg_perf_test.cpp')), /textureBindMemo\(\);/);
 });
+
+test('OT3-1029 (round 7): a kept batch is refreshed in apply order and gone through at its answered asks; the matrices and the light list have blocks of their own', opts, () => {
+  const leaf = read('wg_leaf.hpp');
+  // The apply log and the batch's location index: a refresh visits the locations applied since.
+  assert.match(leaf, /static constexpr std::size_t kLog = 64;/);
+  assert.match(body(leaf, 'bool appliedSince(std::uint64_t since, F&& f) const'), /if \(since > mCounter \|\| mCounter - since > kLog\)\s*return false;/);
+  assert.match(leaf, /long refreshApplied\(const LocationGenerations& gens, std::uint64_t since, std::int16_t\* location, std::size_t n,/);
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const ids = body(bridge, 'void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,');
+  assert.match(ids, /omw::wg::leaf::refreshApplied\(\*gens, memo\.leafApplies, memo\.location, n, memo\.indexed,/);
+  assert.match(ids, /memo\.sparse = answeredCount <= UniformBatchMemo::kAsks;/);
+  assert.match(ids, /memo\.sparse = false; \/\/ every ask answered/);
+  // The scene: sparse only when the inputs said so this call, and the unfound asks still counted.
+  const scene = read('wgpu_scene.cpp');
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,');
+  assert.match(bind, /plan\.batch\.sparse = false; \/\/ OT3-1029: only an implementation that kept the batch says so/);
+  assert.match(bind, /if \(asked && plan\.batch\.sparse && plan\.tracked\)/);
+  assert.match(bind, /for \(const std::uint32_t k : plan\.unfound\)\s*member\(k, true\);/);
+  assert.match(bind, /same = plan\.foundCount - written;/);
+  // The maps' hash 8 bytes a step, and the watch memo sized for an exterior.
+  assert.match(read('wg_perf.hpp'), /inline std::uint64_t wordHash\(const void\* data, std::size_t n\)/);
+  assert.match(body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)'), /omw::wg::perf::wordHash\(scratchKeyBytes\.data\(\), scratchKeyBytes\.size\(\)\)/);
+  assert.match(read('wg_perf.hpp'), /texMemo=%\.1f sparse=%\.1f"/);
+  assert.match(read(join('test', 'wg_leaf_test.cpp')), /appliedRefresh\(\);/);
+});
+

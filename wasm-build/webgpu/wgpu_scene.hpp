@@ -153,6 +153,17 @@ namespace OmwWgpu
         std::uint64_t leafApplies = 0;
         bool located = false; // `location` holds this batch's
         std::int16_t location[kAsks] = {};
+        // OT3-1029 (round 7): `location` by location (wg_leaf.hpp LocationIndex; `indexed`: it holds),
+        // so a refresh visits only the locations applied since, not every ask.
+        bool indexed = false;
+        std::int16_t indexKey[128] = {};
+        std::uint8_t indexAsk[128] = {};
+        // OT3-1029 (round 7), read by the scene: true when this call kept the batch, answering again
+        // only the `answeredCount` asks in `answered`; every other entry of `out` and `found` is as
+        // the previous call of this block left it. false: every ask was answered.
+        bool sparse = false;
+        std::uint8_t answeredCount = 0;
+        std::uint8_t answered[kAsks] = {};
     };
     class DrawInputs
     {

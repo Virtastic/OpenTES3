@@ -514,6 +514,9 @@ namespace omw::wg::perf
         // OT3-1029 (round 7): texture groups bound from their program group's TextureBindMemo (the
         // sources on their units seen before: no texture, sampler or bind group lookup).
         std::uint64_t textureGroupMemo = 0;
+        // OT3-1029 (round 7): uniform blocks gone through only at the asks their kept batch answered
+        // again (UniformBatchMemo::sparse) and the unfound ones.
+        std::uint64_t uniformBatchesSparse = 0;
     };
 
     // ---- OT3-1023: which draws are timed --------------------------------------------------------------
@@ -563,7 +566,8 @@ namespace omw::wg::perf
     //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
     //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.. replays=.. batched=.. arena=..
     //  gatherMs=.. bindMs=.. replayMs=.. timed=.. bgMemo=.. same=.. kept=.. leaves=.. texMemo=.."
-    //  (OT3-1029: leaves drawn by the WebGPU leaf; texMemo: texture groups bound by TextureBindMemo) (OT3-1023: drawMs,
+    //  sparse=.." (OT3-1029: leaves drawn by the WebGPU leaf; texMemo: texture groups bound by TextureBindMemo;
+    //  sparse: blocks gone through at their kept batch's answered asks only) (OT3-1023: drawMs,
     //  gatherMs and bindMs from the `timed` draws a frame, scaled to all of them; bgMemo: bind groups
     //  found by the memo; OT3-1025: same: block members answered with their last write's value token,
     //  kept: of those, answers the bridge kept without asking)
@@ -614,6 +618,7 @@ namespace omw::wg::perf
             mSum.uniformsKept += f.uniformsKept;
             mSum.fastLeaves += f.fastLeaves;
             mSum.textureGroupMemo += f.textureGroupMemo;
+            mSum.uniformBatchesSparse += f.uniformBatchesSparse;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -642,7 +647,7 @@ namespace omw::wg::perf
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
                 "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f "
-                "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f leaves=%.1f texMemo=%.1f",
+                "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f leaves=%.1f texMemo=%.1f sparse=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -656,7 +661,8 @@ namespace omw::wg::perf
                 avg(&FramePerf::passReplays), avg(&FramePerf::passCommands), avg(&FramePerf::arenaDraws),
                 avgMs(&FramePerf::gatherMs), avgMs(&FramePerf::bindMs), avgMs(&FramePerf::replayMs),
                 avg(&FramePerf::timedDraws), avg(&FramePerf::bindGroupMemo), avg(&FramePerf::uniformsSame),
-                avg(&FramePerf::uniformsKept), avg(&FramePerf::fastLeaves), avg(&FramePerf::textureGroupMemo));
+                avg(&FramePerf::uniformsKept), avg(&FramePerf::fastLeaves), avg(&FramePerf::textureGroupMemo),
+                avg(&FramePerf::uniformBatchesSparse));
             return buf;
         }
 
@@ -979,6 +985,26 @@ namespace omw::wg::perf
     inline std::uint64_t newValueToken()
     {
         return ++gValueTokens;
+    }
+
+    // ---- OT3-1029 (round 7): a hash of bytes, 8 a step --------------------------------------------------
+    // For the scene's own maps (pipelines by key bytes, bind groups by handle list): fnv1a64 takes a
+    // byte a step (a ~150-byte pipeline key on every pipeline-memo miss, 0.75% of osg-bench's frame).
+    // The value only indexes in-memory maps (never stored or compared across builds).
+    inline std::uint64_t wordHash(const void* data, std::size_t n)
+    {
+        const unsigned char* p = static_cast<const unsigned char*>(data);
+        std::uint64_t h = 0xcbf29ce484222325ull ^ n;
+        for (; n >= 8; p += 8, n -= 8)
+        {
+            std::uint64_t w;
+            std::memcpy(&w, p, 8);
+            h = (h ^ w) * 0x100000001b3ull;
+            h ^= h >> 29;
+        }
+        for (; n; ++p, --n)
+            h = (h ^ *p) * 0x100000001b3ull;
+        return h ^ (h >> 32);
     }
 
     // ---- OT3-1029 (round 7): a texture group's bind group by the sources its units held -------------

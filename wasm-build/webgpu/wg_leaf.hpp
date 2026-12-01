@@ -23,8 +23,11 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace omw::wg::leaf
@@ -203,9 +206,15 @@ namespace omw::wg::leaf
     class LocationGenerations
     {
     public:
+        // OT3-1029 (round 7): the last kLog applies (counter, location), so a batch kept since a
+        // counter at most kLog behind finds the locations applied since without looking at each of
+        // its asks (appliedSince).
+        static constexpr std::size_t kLog = 64;
+
         void issued(int location)
         {
             ++mCounter;
+            mLog[mCounter % kLog] = location;
             if (location < 0)
                 return;
             if (static_cast<std::size_t>(location) >= mGen.size())
@@ -213,6 +222,22 @@ namespace omw::wg::leaf
             mGen[static_cast<std::size_t>(location)] = mCounter;
         }
         std::uint64_t counter() const { return mCounter; }
+        // `f(location)` once for every location applied after the counter stood at `since` (at its
+        // last apply, in apply order); false, calling nothing, when the log does not reach back to
+        // `since` (the caller looks at each ask instead).
+        template <class F>
+        bool appliedSince(std::uint64_t since, F&& f) const
+        {
+            if (since > mCounter || mCounter - since > kLog)
+                return false;
+            for (std::uint64_t c = since + 1; c <= mCounter; ++c)
+            {
+                const int location = mLog[c % kLog];
+                if (location >= 0 && mGen[static_cast<std::size_t>(location)] == c)
+                    f(location);
+            }
+            return true;
+        }
         // Whether `location` was applied after the counter stood at `since`.
         bool changedSince(int location, std::uint64_t since) const
         {
@@ -223,6 +248,59 @@ namespace omw::wg::leaf
     private:
         std::uint64_t mCounter = 0;
         std::vector<std::uint64_t> mGen;
+        std::array<int, kLog> mLog{};
+    };
+
+    // OT3-1029 (round 7): a batch's asks by the program location each was answered from: open
+    // addressing over kSlots slots of (location + 1, ask index), 0 empty (UniformBatchMemo carries
+    // the two arrays). A location appears at most once in a batch (one name, one location).
+    struct LocationIndex
+    {
+        static constexpr std::size_t kSlots = 128;
+        static void clear(std::int16_t* key) { std::fill(key, key + kSlots, std::int16_t(0)); }
+        // False when the table is full (the caller then never looks a location up in it).
+        static bool add(std::int16_t* key, std::uint8_t* ask, int location, std::size_t index)
+        {
+            if (location < 0 || location >= 32767)
+                return location < 0;
+            for (std::size_t k = 0; k < kSlots; ++k)
+            {
+                const std::size_t s = (static_cast<std::size_t>(location) + k) & (kSlots - 1);
+                if (key[s] == 0 || key[s] == location + 1)
+                {
+                    key[s] = static_cast<std::int16_t>(location + 1);
+                    ask[s] = static_cast<std::uint8_t>(index);
+                    return true;
+                }
+            }
+            return false;
+        }
+        // The ask answered from `location`, or -1.
+        static int find(const std::int16_t* key, const std::uint8_t* ask, int location)
+        {
+            if (location < 0 || location >= 32767)
+                return -1;
+            for (std::size_t k = 0; k < kSlots; ++k)
+            {
+                const std::size_t s = (static_cast<std::size_t>(location) + k) & (kSlots - 1);
+                if (key[s] == 0)
+                    return -1;
+                if (key[s] == location + 1)
+                    return ask[s];
+            }
+            return -1;
+        }
+        // Built from a batch's locations (-1: none); false when they do not fit.
+        static bool build(std::int16_t* key, std::uint8_t* ask, const std::int16_t* location, std::size_t n)
+        {
+            clear(key);
+            if (n > 255)
+                return false;
+            for (std::size_t i = 0; i < n; ++i)
+                if (!add(key, ask, location[i], i))
+                    return false;
+            return true;
+        }
     };
 
     // One T per owner (a PerContextProgram's address), the previous owner memoized. Entries live
@@ -270,6 +348,53 @@ namespace omw::wg::leaf
             location[i] = static_cast<std::int16_t>(loc);
         }
         return answered;
+    }
+
+    // OT3-1029 (round 7): refreshChanged in the order of the applies instead of the asks: with the
+    // batch's location index (`indexed`) and a log reaching back to `since`, only the asks answered
+    // from a location applied since are visited (a draw of a state-sorted bin applies ~9 of ~40). The
+    // same asks are answered again as refreshChanged answers (the latest apply of each location, each
+    // ask once), in another order; `location[i]` takes again(i)'s answer, and an ask answered from
+    // another location than before moves the index (`indexed` false if it no longer fits). Falls back
+    // to refreshChanged when the log does not reach back or there is no index.
+    template <class Again>
+    long refreshApplied(const LocationGenerations& gens, std::uint64_t since, std::int16_t* location, std::size_t n,
+        bool& indexed, std::int16_t* indexKey, std::uint8_t* indexAsk, Again&& again)
+    {
+        if (indexed)
+        {
+            long answered = 0;
+            bool dropped = false, moved = false;
+            const bool reached = gens.appliedSince(since, [&](int applied) {
+                if (dropped)
+                    return;
+                const int i = LocationIndex::find(indexKey, indexAsk, applied);
+                if (i < 0 || static_cast<std::size_t>(i) >= n || location[i] != applied)
+                    return;
+                const int loc = again(static_cast<std::size_t>(i));
+                ++answered;
+                if (loc == -2)
+                {
+                    dropped = true;
+                    return;
+                }
+                if (loc != location[i])
+                    moved = true;
+                location[i] = static_cast<std::int16_t>(loc);
+            });
+            if (reached)
+            {
+                if (dropped)
+                    return -1;
+                if (moved)
+                    indexed = LocationIndex::build(indexKey, indexAsk, location, n);
+                return answered;
+            }
+        }
+        const long r = refreshChanged(gens, since, location, n, std::forward<Again>(again));
+        if (r >= 0 && indexed)
+            indexed = LocationIndex::build(indexKey, indexAsk, location, n); // refreshChanged may move one
+        return r;
     }
 
     // Whether the WebGPU traversal's own leaf render runs (?wgleaf=0 / globalThis.__omwWgpuLeaf =
