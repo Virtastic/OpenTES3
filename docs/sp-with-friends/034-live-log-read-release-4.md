@@ -79,3 +79,12 @@ own `register` probe at boot (`account already exists`), one old tab's spent tic
 three invite-only sign-ups refused (`invite_required`, one with a wrong 6-character code) and one sign-in URL with an
 unknown provider (`unknown_provider nosuchprovider`: a probe, refused). Client lines: telemetry, renderer names, two
 `?nomw` demo boots. No engine E/W line from the sim peer.
+
+## Pass 23 (2026-12-01 16:14 UTC, release 6, since 15:51)
+
+Nothing new. 1,111 lines in three hours. Warn/error: four `auth.sso_failed invite_required` (invite-only sign-ups,
+by design) and one `client.log` error "wasm streaming compile failed ... Response body loading was aborted" (a page
+closed or the network dropped while the engine downloaded). The rest is routine: relay stats, rtt, the peer's output,
+`world.named_actors_purged`, `econ.pass`, a dialogue hold. The live peer's class line confirms `[sharing]
+scriptClasses` is off (finding 053's note).
+

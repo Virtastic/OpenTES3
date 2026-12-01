@@ -81,3 +81,12 @@ both actors) would be the larger follow-up; the permanent loss is what this remo
   StartCombat) within 10 s is the same order and moves the NPC once (`idempotent`); a follow or escort of a
   phase-relevant NPC forks a copy per character (OT3-271); a travel order waits for the other player's conversation to
   end (OT3-357).
+
+## Pass 23 note: the dialogue lines were never orders (finding 055)
+
+HT_TheranaClothes 72, MV_AbusedHealer 60 and IL_ProtectEntius 40 are DIALOGUE RESULTS, not client-class scripts. Until
+finding 055 (aaa66f9fd) a dialogue result's NPC-on-NPC StartCombat never reached the peer at all, in any config:
+Therana never attacked Ra'Zahr, so nobody died. Since 055 those lines come as `@dialogue:` orders and take
+ScriptOrders' path, so this finding's attribution applies to them too (`orderedFight` runs before the repeat checks
+for every combat order). The client-class scripts in the table above (DrathasThugScript and the rest) were orders
+already, with the class table on. s1340 (8163f0cc2) plays the Ra'Zahr case, not run.

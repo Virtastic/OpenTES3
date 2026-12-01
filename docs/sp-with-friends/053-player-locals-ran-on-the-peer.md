@@ -72,3 +72,11 @@ scriptclasstable pass. A retail scan before and after: only those four classes c
 - **Tel Vos's teleport lights** (`TelVosTeleport1`, world, OnActivate + Position): covered by OT3-349.
 - **Therana's own script** (`BILL_MT_WritTherana`), Neloth's, Aryon's and every other councillor script are client
   class (journal, story globals); two players run their own copies. No defect.
+
+## Pass 23 note: the live config runs the class table off
+
+The live server runs `[sharing] scriptClasses = false` (`deploy/config.playtest.example.toml`, "not validated for a
+public playtest"). The live peer logs `script classes: 0 world ... 1172 both`, and clients get no table. There every
+engine runs every script: the reader's client runs the book's script and the wearer's client runs the skirt's, so
+neither defect shows live. The fix matters the day the class table is switched on. s1340 (138a88de0, 8163f0cc2)
+plays both with the table on, not run.
