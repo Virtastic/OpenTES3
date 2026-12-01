@@ -155,3 +155,128 @@ test('OT3-1032: ?shadowfade=F still overrides it for an A/B, and nothing else mo
   }
   assert.equal(get(pageSettings('?tier=high&shadowfade=abc'), 'Shadows', 'shadow fade start'), '0.6', 'a malformed value falls back');
 });
+
+// ---------------------------------------------------------------------------------------------
+// 2. The per-object light cap (OT3-1045).
+//
+// WebGL2 has no clustered lighting (it needs GLSL 430 SSBOs: lightmanager.cpp supportsSSBO), so
+// every object takes ONE list of [Shaders] max lights point lights: the nearest by radius/distance
+// of those whose sphere (radius x light radius multiplier 1.75) reaches its bound
+// (LightListCallback::pushLightState). A terrain chunk of a cell or less (chunkmanager.cpp) and an
+// active-grid object-paging chunk (objectpaging.cpp, a town's merged buildings) are single objects
+// whose size the quadtree changes as the player walks, so with too small a cap the lamps that win
+// change with the chunk: lamp pools came and went.
+
+const lightingTestOpts = existsSync(indexPath) ? {} : { skip: 'play/ is not part of the server image' };
+
+test('OT3-1045: every tier lights an object with 32 point lights, a value the Options menu offers, inside WebGL2\'s uniform minimum', lightingTestOpts, () => {
+  for (const tier of TIERS) {
+    assert.equal(get(pageSettings(`?tier=${tier}`), 'Shaders', 'max lights'), '32', tier);
+    assert.equal(get(pageSettings(`?tier=${tier}`, 0), 'Shaders', 'max lights'), '32', `${tier}, no deviceMemory`);
+  }
+  assert.equal(get(pageSettings('?tier=high&maxlights=8'), 'Shaders', 'max lights'), '8', '?maxlights still overrides');
+  // uniform mat4 LightBuffer[@maxLights] (lib/light/bindings-legacy.glsl): 4 vec4 each. WebGL2
+  // guarantees 224 fragment and 256 vertex uniform vectors; leave the rest of the shader 64.
+  assert.ok(32 * 4 + 64 <= 224, 'the light buffer fits the WebGL2 minimum');
+  const layoutPath = join(root, 'openmw', 'files', 'data', 'mygui', 'openmw_settings_window.layout');
+  if (existsSync(layoutPath)) {
+    const layout = read(layoutPath);
+    const box = layout.slice(layout.indexOf('name="MaxLights"'), layout.indexOf('</Widget>', layout.indexOf('name="MaxLights"')));
+    const items = [...box.matchAll(/<Property key="AddItem" value="(\d+)"\/>/g)].map((m) => m[1]);
+    assert.ok(items.includes('32'), `the Options menu offers 32 (${items.join(' ')}), so a player's own pick still stands`);
+  }
+});
+
+test('OT3-1045: the WebGPU corpus is expanded with the page\'s max lights (else every lit module misses)', lightingTestOpts, async (t) => {
+  const permPath = join(root, 'wasm-build', 'webgpu', 'permutations.mjs');
+  if (!existsSync(permPath)) { t.skip('wasm-build/ is not part of the server image'); return; }
+  const m = await import(permPath);
+  assert.equal(m.GLOBAL_DEFINES.maxLights, get(pageSettings('?tier=high'), 'Shaders', 'max lights'));
+});
+
+// The retail exteriors, counted: which object-sized chunks more lights reach than the cap.
+const MW = [process.env.OMW_MWDATA, join(root, 'play', 'mwdata'), join(root, '..', '..', '..', 'play', 'mwdata')]
+  .find((d) => !!d && existsSync(join(d!, 'Morrowind.esm')));
+
+interface ExtLight { cx: number; cy: number; x: number; y: number; z: number; r: number }
+
+function exteriorLights(esm: Buffer): ExtLight[] {
+  const radius = new Map<string, number>();
+  const records: { name: string; at: number; end: number }[] = [];
+  for (let o = 0; o + 16 <= esm.length;) {
+    const size = esm.readUInt32LE(o + 4);
+    records.push({ name: esm.toString('latin1', o, o + 4), at: o + 16, end: o + 16 + size });
+    o += 16 + size;
+  }
+  const subs = function* (at: number, end: number) {
+    for (let o = at; o + 8 <= end;) {
+      const size = esm.readUInt32LE(o + 4);
+      yield { name: esm.toString('latin1', o, o + 4), at: o + 8, size };
+      o += 8 + size;
+    }
+  };
+  const zstr = (at: number, size: number) => esm.toString('latin1', at, at + size).replace(/\0.*$/s, '').toLowerCase();
+  for (const r of records) {
+    if (r.name !== 'LIGH') continue;
+    let id: string | null = null, rad: number | null = null;
+    for (const s of subs(r.at, r.end)) {
+      if (s.name === 'NAME') id = zstr(s.at, s.size);
+      if (s.name === 'LHDT') rad = esm.readInt32LE(s.at + 12); // weight f, value i, time i, radius i, colour, flags
+    }
+    if (id !== null && rad !== null) radius.set(id, rad);
+  }
+  const out: ExtLight[] = [];
+  for (const r of records) {
+    if (r.name !== 'CELL') continue;
+    let flags: number | null = null, cx = 0, cy = 0;
+    let ref: { id?: string; done?: boolean } | null = null;
+    for (const s of subs(r.at, r.end)) {
+      if (s.name === 'DATA' && flags === null) { flags = esm.readInt32LE(s.at); cx = esm.readInt32LE(s.at + 4); cy = esm.readInt32LE(s.at + 8); continue; }
+      if (s.name === 'FRMR') ref = {};
+      else if (s.name === 'NAME' && ref && ref.id === undefined) ref.id = zstr(s.at, s.size);
+      else if (s.name === 'DATA' && ref && !ref.done && s.size === 24) {
+        ref.done = true;
+        const rad = ref.id !== undefined ? radius.get(ref.id) : undefined;
+        if (!((flags ?? 1) & 1) && rad !== undefined) out.push({ cx, cy, x: esm.readFloatLE(s.at), y: esm.readFloatLE(s.at + 4), z: esm.readFloatLE(s.at + 8), r: rad * 1.75 });
+      }
+    }
+  }
+  return out;
+}
+
+/** The most lights reaching any chunk of `size` cells (bound: the sphere round its square, 0-2000 units high). */
+function worstChunks(lights: ExtLight[], size: number, cap: number): { worst: number; over: number } {
+  const CELL = 8192;
+  const byCell = new Map<string, ExtLight[]>();
+  for (const l of lights) { const k = `${l.cx},${l.cy}`; (byCell.get(k) ?? byCell.set(k, []).get(k)!).push(l); }
+  const half = (size * CELL) / 2, cz = 1000;
+  const br = Math.sqrt(2 * half * half + 1000 * 1000);
+  let worst = 0, over = 0;
+  for (const key of byCell.keys()) {
+    const [gx, gy] = key.split(',').map(Number) as [number, number];
+    const near: ExtLight[] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) near.push(...(byCell.get(`${gx + dx},${gy + dy}`) ?? []));
+    const steps = Math.round(1 / size);
+    for (let i = 0; i < steps; i++) for (let j = 0; j < steps; j++) {
+      const x = gx * CELL + (i + 0.5) * size * CELL, y = gy * CELL + (j + 0.5) * size * CELL;
+      const n = near.filter((l) => Math.hypot(l.x - x, l.y - y, l.z - cz) < br + l.r).length;
+      worst = Math.max(worst, n);
+      if (n > cap) over++;
+    }
+  }
+  return { worst, over };
+}
+
+test('OT3-1045 on the retail exteriors: no terrain/object-paging chunk of half a cell or less is reached by more lights than the page lights it with (16 dropped lamps in 15 of them)', { skip: MW ? false : 'no retail Morrowind.esm (play/mwdata or OMW_MWDATA)' }, () => {
+  const lights = exteriorLights(readFileSync(join(MW!, 'Morrowind.esm')));
+  assert.ok(lights.length > 1000, `exterior lights read: ${lights.length}`);
+  const cap = existsSync(indexPath) ? Number(get(pageSettings('?tier=high'), 'Shaders', 'max lights')) : 32;
+  for (const size of [0.5, 0.25, 0.125]) {
+    const old = worstChunks(lights, size, 16);
+    const now = worstChunks(lights, size, cap);
+    assert.equal(now.over, 0, `${size}-cell chunks reached by more than ${cap} lights (worst ${now.worst})`);
+    if (size === 0.5) assert.ok(old.over >= 10 && old.worst > 16, `the old cap of 16 dropped lamps on half-cell chunks (${old.over}, worst ${old.worst})`);
+  }
+  const whole = worstChunks(lights, 1, cap);
+  assert.ok(whole.over <= 5, `whole-cell chunks over ${cap}: ${whole.over} (worst ${whole.worst}), out where the lights fade`);
+});

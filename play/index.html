@@ -3169,9 +3169,21 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // so the box never pops; singleplayer keeps the engine default.
            (ENV.OPENMW_MP_URL ? '[Saves]\nautosave = false\n' : '') +
            '[Shaders]\n' +
-           // max lights: dynamic point lights evaluated per object. Higher = richer lit scenes but
-           // more per-object shading cost. ?maxlights=N overrides (QA); default measured for 60fps.
-           'max lights = ' + ((/[?&]maxlights=(\d+)/.exec(location.search)||[])[1] || '16') + '\n' +
+           // max lights: the point lights one object (a terrain chunk, a merged object-paging chunk, a
+           // mesh) is lit by; the nearest by radius/distance win when more reach it
+           // (lightmanager.cpp LightListCallback). OT3-1045 (OT3-1032, "dark to light"): 16 was not
+           // enough for a town. In the retail exteriors (light radius x 1.75, the engine's
+           // multiplier) a half-cell chunk of Balmora (-3,-2) or ten other town cells is reached
+           // by up to 26 lamps and a whole cell by up to 46, so 10+ were dropped -- and WHICH ones
+           // depends on the chunk's bound, which the terrain/object-paging quadtree changes as the
+           // player walks (a 1-cell chunk splits into halves and quarters): lamp pools on walls and
+           // streets came and went at night. 32 (one of the Options menu's 8..64 steps, a uniform array of
+           // 128 vec4, inside WebGL2's 224 minimum) holds every chunk of half a cell or less; only
+           // three whole-cell chunks still overflow, out where the lights fade (maximum light
+           // distance). The shader loop runs the lights an object really has, so the cost is only
+           // where 17-32 lamps reach one object. permutations.mjs's maxLights follows this value
+           // (the WebGPU corpus). ?maxlights=N overrides (QA).
+           'max lights = ' + ((/[?&]maxlights=(\d+)/.exec(location.search)||[])[1] || '32') + '\n' +
            // F46 -- REVERTED 2026-08-29. Setting this to 4096 BREAKS s64-real-input, reliably.
            //
            // The reasoning still looks right: maximum light distance decides which objects come
@@ -3198,7 +3210,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // Per-pixel lighting: MW geometry is low-poly, so per-VERTEX lighting looks faceted
            // (flat-shaded walls, banding on terrain). Per-pixel smooths the gradients across each
            // face. Pure fragment-shader path (already GLES-ported); fill cost is bounded by
-           // max lights=8. Big look upgrade for lit interiors and sunlit exteriors alike.
+           // the lights an object really has. Big look upgrade for lit interiors and sunlit exteriors alike.
            'force per pixel lighting = true\n' +
            // Alpha-to-coverage: convert alpha-TEST edges (foliage, fences, grates, hair) to
            // alpha-to-coverage so they smooth under MSAA instead of aliasing as hard cutouts.
@@ -3213,7 +3225,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            'minimum interior brightness = 0.25\n' +
            // Light particle systems with nearby point lights. Without this, particles get only
            // ambient+emission, so interior smoke/fire (lit solely by the hearth/torch point
-           // light) renders as a black quad. Cheap at max lights=8.
+           // light) renders as a black quad. Cheap: per vertex, the lights a particle system really has.
            'particle point lighting = true\n' +
            // MODERN LIGHTING knobs (the pipeline itself is already modern: per-object-uniform
            // shader point lights + forced per-pixel; clustered lighting needs GLSL-430 SSBOs so

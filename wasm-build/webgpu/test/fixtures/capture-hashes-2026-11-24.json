@@ -1,7 +1,7 @@
 {
  "format": "omw-capture-hashes/1",
  "origin": "?nomw&skipintro=1&start=Village&renderer=webgpu&shaderlog=1 on morrowind:webgpu (06d58973), Chrome on the Arc A750, 2026-11-24",
- "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too",
+ "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too; OT3-1045 raised the web's max lights from 16 to 32 (the maxLights global define every lit source expands): those entries are recomputed host expansions",
  "entries": [
   {
    "key": "compatibility/gui.vert",
@@ -21,7 +21,8 @@
   },
   {
    "key": "compatibility/debug.vert",
-   "hash": "958acd794d9ca7ef"
+   "hash": "709fc917c12df25e",
+   "recomputed": "OT3-1045: max lights 32 (was 958acd794d9ca7ef); hash from permutations.mjs"
   },
   {
    "key": "compatibility/debug.frag",
@@ -29,31 +30,34 @@
   },
   {
    "key": "compatibility/fullscreen_tri.vert",
-   "hash": "b2618defcd2e0657"
+   "hash": "f3ff6a832943a3f4",
+   "recomputed": "OT3-1045: max lights 32 (was b2618defcd2e0657); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "55ba5b5e70a5bd5f"
+   "hash": "d42f1923e1bf3780",
+   "recomputed": "OT3-1045: max lights 32 (was 55ba5b5e70a5bd5f); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "ca04a742d908d0c9",
-   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was 47cfec9fc941cd9e); hash from permutations.mjs"
+   "hash": "5cdf62bc0b492b5e",
+   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was 47cfec9fc941cd9e); hash from permutations.mjs; OT3-1045: max lights 32 (was ca04a742d908d0c9); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "791d2e3bb31adea8"
+   "hash": "a548e48db81138f0",
+   "recomputed": "OT3-1045: max lights 32 (was 791d2e3bb31adea8); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "82a39300c3758171",
-   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was 399ee81c500b6b0a); hash from permutations.mjs"
+   "hash": "459766a1a98ef672",
+   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was 399ee81c500b6b0a); hash from permutations.mjs; OT3-1045: max lights 32 (was 82a39300c3758171); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
    "osgDefines": "#define FORCE_OPAQUE 1\n",
-   "hash": "93bb287528450986",
-   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was d24ea4f89dec1f06); hash from permutations.mjs"
+   "hash": "4c86fc38df2bb18b",
+   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was d24ea4f89dec1f06); hash from permutations.mjs; OT3-1045: max lights 32 (was 93bb287528450986); hash from permutations.mjs"
   },
   {
    "key": "compatibility/ripples_blobber.frag|rippleMapSize=1024.0",
@@ -65,12 +69,13 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "7708b59b3793f4cc"
+   "hash": "156fc52361a0292a",
+   "recomputed": "OT3-1045: max lights 32 (was 7708b59b3793f4cc); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "cf6657937b829c86",
-   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was a9018a00e367c00d); hash from permutations.mjs"
+   "hash": "df3f8725c92c2a45",
+   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was a9018a00e367c00d); hash from permutations.mjs; OT3-1045: max lights 32 (was cf6657937b829c86); hash from permutations.mjs"
   },
   {
    "key": "compatibility/terrain_composite.vert|blendMap=0|textureMatrixUniforms=0,1",
@@ -83,26 +88,28 @@
   },
   {
    "key": "compatibility/terrain.vert|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=1",
-   "hash": "b0025b8f55619016"
+   "hash": "65122adb8065ac72",
+   "recomputed": "OT3-1045: max lights 32 (was b0025b8f55619016); hash from permutations.mjs"
   },
   {
    "key": "compatibility/terrain.frag|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=1",
-   "hash": "1f1373d3f7997890",
-   "recomputed": "OT3-923: the capture (ec99c5e06ebf1a51) predates textureMatrixUniforms; hash from permutations.mjs; OT3-1042: the shadow fade takes the radial distance (was c757134c5c3ca580); hash from permutations.mjs"
+   "hash": "66e8a6011e7e3326",
+   "recomputed": "OT3-923: the capture (ec99c5e06ebf1a51) predates textureMatrixUniforms; hash from permutations.mjs; OT3-1042: the shadow fade takes the radial distance (was c757134c5c3ca580); hash from permutations.mjs; OT3-1045: max lights 32 (was 1f1373d3f7997890); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "bd4052c7596c3da3"
+   "hash": "be48d971d9835474",
+   "recomputed": "OT3-1045: max lights 32 (was bd4052c7596c3da3); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "2745b2f263655363",
-   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was e6cdc3b7aa8a9e23); hash from permutations.mjs"
+   "hash": "a200b80cf2e21e12",
+   "recomputed": "OT3-1042: the shadow fade takes the radial distance (was e6cdc3b7aa8a9e23); hash from permutations.mjs; OT3-1045: max lights 32 (was 2745b2f263655363); hash from permutations.mjs"
   },
   {
    "key": "compatibility/sky.vert|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0",
-   "hash": "8c87f9ccddf6f281",
-   "recomputed": "OT3-923: the capture (13a62c76775b55d9) predates textureMatrixUniforms; hash from permutations.mjs"
+   "hash": "e77d3287172e81f2",
+   "recomputed": "OT3-923: the capture (13a62c76775b55d9) predates textureMatrixUniforms; hash from permutations.mjs; OT3-1045: max lights 32 (was 8c87f9ccddf6f281); hash from permutations.mjs"
   },
   {
    "key": "compatibility/sky.frag|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0",

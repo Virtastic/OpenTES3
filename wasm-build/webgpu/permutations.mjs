@@ -48,8 +48,9 @@ export const GLOBAL_DEFINES = {
   // maps = true, classic falloff = false (default); [Fog] radial fog = true, exponential fog = false,
   // sky blending = true; particle point lighting = true
   // (renderingmanager.cpp:244-252)
-  // LightManager::getLightDefines (lightmanager.cpp): per-object lighting, max lights = 16
-  maxLights: '16', lightingMethodClustered: '0', simpleLighting: '0',
+  // LightManager::getLightDefines (lightmanager.cpp): per-object lighting, [Shaders] max lights as
+  // play/index.html writes it (32 since OT3-1045; shadingpop.test.ts keeps the two equal)
+  maxLights: '32', lightingMethodClustered: '0', simpleLighting: '0',
   // groundcover rendering distance 6144, stomp mode 2, stomp intensity 1 (settings-default.cfg)
   groundcoverFadeStart: f(6144 * 0.9), groundcoverFadeEnd: f(6144), groundcoverStompMode: '2', groundcoverStompIntensity: '1',
 };
