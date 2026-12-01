@@ -16,3 +16,4 @@ Status values:
 |---|---|---|---|---|---|
 | 001 | A werewolf who waits several hours dies from its hunger: each hourly drain read a stale bar (OT3-1031) | gameplay: lycanthropy, rest | high | fixed (unbaked, engine) | [001](001-werewolf-hunger-wait-kills.md) |
 | 002 | "Come back tomorrow" (Bols Indalen, Brynjolfr, Kaye, Yagrum ...) ignores a character's rest: the day counters ran on the shared clock | quests, rest and time | high | fixed (unbaked, peer) | [002](002-come-back-tomorrow-ignores-rest.md) |
+| 003 | Waiting or resting cannot bring the night: time-of-day quest steps (Fargoth's lookout, Taren Andoren, the Raven Rock conspirators, sleepers) need real-time waits under the shared sky | rest and time, quests | high | decision | [003](003-wait-cannot-bring-night.md) |
