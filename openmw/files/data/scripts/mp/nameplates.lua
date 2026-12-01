@@ -602,6 +602,24 @@ function M.new(env)
     return self
 end
 
+-- OT3-1066: IS A POINT IN FRONT OF THE CAMERA? camera.worldToViewportVector cannot say: its z is
+-- the DISTANCE from the camera (camerabindings.cpp sets vpCoords.z = |pos - camera|), never
+-- negative, and its x/y come through osg's perspective divide, which for a point BEHIND the
+-- camera (clip w < 0) mirrors it through the screen centre. The old `v.z <= 0` test therefore
+-- never culled anything: every player behind the viewer within MAX_DIST had a plate drawn at
+-- that mirrored spot in front, where nobody stands. Depth along the view direction decides
+-- instead; points closer than NEAR_PLANE (inside the near clip plane) are not drawn either.
+M.NEAR_PLANE = 1
+-- cam = {x,y,z} the camera position, fwd = {x,y,z} the view direction (any length > 0).
+function M.inFront(cam, fwd, x, y, z)
+    if not (cam and fwd) then return true end -- no view direction known: the old behaviour
+    local fx, fy, fz = fwd.x, fwd.y, fwd.z
+    local len = math.sqrt(fx * fx + fy * fy + fz * fz)
+    if not (len > 0) then return true end
+    local depth = ((x - cam.x) * fx + (y - cam.y) * fy + (z - cam.z) * fz) / len
+    return depth > M.NEAR_PLANE
+end
+
 -- The real engine environment, built lazily so the module loads (and is testable) without it.
 function M.engineEnv()
     -- OT3-278: the headless sim peer builds no UI at all (both callers in player.lua already
@@ -624,6 +642,17 @@ function M.engineEnv()
     -- OT3-1040: read once a frame (beginFrame), not once a projection: it is two engine calls,
     -- a layer search and two vectors, and update() projects up to MAX_PLATES heads a frame.
     local kx, ky = uiScale()
+    -- OT3-1066: the camera's position and view direction, read once a frame with the GUI scale
+    -- (beginFrame): the centre ray of the viewport is the direction the camera looks.
+    local camP, camF = nil, nil
+    local centre = util.vector2(0.5, 0.5)
+    local function viewFrame()
+        local okP, p = pcall(camera.getPosition)
+        local okF, f = pcall(camera.viewportToWorldVector, centre)
+        camP = okP and p or nil
+        camF = okF and f or nil
+    end
+    viewFrame()
     -- obj.position behind a pcall without a new closure per call (posOf runs per plate per frame).
     local function positionOf(obj) if obj:isValid() then return obj.position end end
     local COLORS = {
@@ -650,7 +679,7 @@ function M.engineEnv()
     end
     return {
         now = function() return okCore and core.getRealTime() or 0 end,
-        beginFrame = function() kx, ky = uiScale() end,
+        beginFrame = function() kx, ky = uiScale(); viewFrame() end,
         cameraPos = function()
             local ok, p = pcall(camera.getPosition)
             return ok and p or nil
@@ -677,8 +706,10 @@ function M.engineEnv()
             return ok and hit or nil
         end or nil,
         project = function(x, y, z)
+            -- OT3-1066: behind the camera = no plate (see M.inFront; v.z is a distance, never <= 0).
+            if not M.inFront(camP, camF, x, y, z) then return nil end
             local ok, v = pcall(camera.worldToViewportVector, util.vector3(x, y, z))
-            if not ok or not v or v.z <= 0 then return nil end
+            if not ok or not v then return nil end
             return v.x / kx, v.y / ky
         end,
         create = function()

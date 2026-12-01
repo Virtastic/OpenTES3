@@ -9514,6 +9514,66 @@ do
   for _, k in ipairs({ 'openmw.mp', 'openmw.ui', 'openmw.util', 'openmw.camera', 'openmw.core', 'openmw.types', 'openmw.nearby' }) do package.loaded[k] = saved[k] end
   package.loaded['scripts.mp.nameplates'] = nil
 end
+-- OT3-1066: a player BEHIND the camera got a plate. worldToViewportVector's z is the distance
+-- (camerabindings.cpp), never <= 0, and its x/y are mirrored through the screen centre for a
+-- point behind the camera (osg's perspective divide by a negative w): the plate floated in
+-- front of the viewer where nobody stood.
+print('nameplates.lua -- no plate for a player behind the camera (OT3-1066)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  check('inFront: ahead of the camera', np.inFront({ x = 0, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, 10, 500, 0) == true)
+  check('inFront: behind the camera', np.inFront({ x = 0, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, 10, -500, 0) == false)
+  check('inFront: beside it (on the camera plane) is not in front', np.inFront({ x = 0, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, 300, 0, 0) == false)
+  check('inFront: an unnormalised view direction', np.inFront({ x = 5, y = 5, z = 5 }, { x = 0, y = 0, z = -40 }, 5, 5, -100) == true
+    and np.inFront({ x = 5, y = 5, z = 5 }, { x = 0, y = 0, z = -40 }, 5, 5, 100) == false)
+  local saved = {}
+  local MODS = { 'openmw.mp', 'openmw.ui', 'openmw.util', 'openmw.camera', 'openmw.core', 'openmw.types', 'openmw.nearby', 'openmw.self' }
+  for _, k in ipairs(MODS) do saved[k] = package.loaded[k] end
+  package.loaded['openmw.mp'] = { isSystem = function() return false end }
+  package.loaded['openmw.util'] = { vector2 = function(a, b) return { x = a, y = b } end,
+    vector3 = function(a, b, c) return { x = a, y = b, z = c } end, color = { rgb = function(r, g, b) return { r, g, b } end } }
+  package.loaded['openmw.ui'] = {
+    screenSize = function() return { x = 1600, y = 900 } end,
+    layers = setmetatable({ indexOf = function() return 1 end },
+      { __index = function(_, i) if i == 1 then return { name = 'HUD', size = { x = 1600, y = 900 } } end end }),
+    TYPE = { Text = 'Text' },
+    create = function(l) return { layout = l, update = function() end, destroy = function() end } end,
+  }
+  -- The engine's camera, as camerabindings.cpp answers: at the origin looking north (+y); the
+  -- projection divides by the depth (w = y), so a point behind comes out mirrored, and z is
+  -- the distance from the camera, always positive.
+  package.loaded['openmw.camera'] = {
+    getPosition = function() return { x = 0, y = 0, z = 0 } end,
+    viewportToWorldVector = function() return { x = 0, y = 1, z = 0 } end,
+    worldToViewportVector = function(v)
+      return { x = 800 + 800 * v.x / v.y, y = 450 - 450 * v.z / v.y, z = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
+    end }
+  package.loaded['openmw.core'] = { getRealTime = function() return 0 end }
+  package.loaded['openmw.types'] = {}
+  package.loaded['openmw.nearby'] = {}
+  local okE, eenv = pcall(np.engineEnv)
+  check('engineEnv builds', okE, tostring(eenv))
+  if okE then
+    local function body(x, y, z) return { position = { x = x, y = y, z = z }, isValid = function() return true end } end
+    local pe = np.new(eenv)
+    pe.setPlates({ { id = 1, name = 'Ahead', obj = body(100, 1500, 0) }, { id = 2, name = 'Behind', obj = body(-100, -1500, 0) } })
+    pe.update(0.2)
+    local texts = table.concat(pe.shownTexts(), '|')
+    check('the player ahead has a plate', texts:find('Ahead', 1, true) ~= nil, texts)
+    check('the player behind the camera has none (old: drawn mirrored in front of the viewer)', texts:find('Behind', 1, true) == nil, texts)
+    -- Turned round: now the other one.
+    package.loaded['openmw.camera'].viewportToWorldVector = function() return { x = 0, y = -1, z = 0 } end
+    local back = package.loaded['openmw.camera'].worldToViewportVector
+    package.loaded['openmw.camera'].worldToViewportVector = function(v) return back({ x = -v.x, y = -v.y, z = v.z }) end
+    for _ = 1, 3 do pe.update(0.05) end
+    texts = table.concat(pe.shownTexts(), '|')
+    check('turned round: the plate follows the view (Behind drawn, Ahead gone)', texts:find('Behind', 1, true) ~= nil
+      and texts:find('Ahead', 1, true) == nil, texts)
+  end
+  for _, k in ipairs(MODS) do package.loaded[k] = saved[k] end
+  package.loaded['scripts.mp.nameplates'] = nil
+end
 -- OT3-504 (presence #4): level and friend cue on the plate, as the server sent them for this viewer.
 print('nameplates.lua -- level and friend cue (OT3-504)')
 do
