@@ -406,6 +406,36 @@ namespace
         }
     }
 
+    // OT3-1029 (round 12): the frame uniforms move every frame (the sun, the shadow matrices: the root's values
+    // set in place). Each frame reports exactly the source that moved, with its new count, and a level found
+    // again at the same time (new light lists) reports its sources too; then nothing.
+    void frameUniformsEveryFrame()
+    {
+        World w;
+        K::Record r = w.record();
+        Ops ops;
+        std::vector<std::uint32_t> changed;
+        std::uint64_t refound = 0;
+        for (int frame = 0; frame < 5; ++frame)
+        {
+            ++w.root->uniforms["fogColor"].first->modified;
+            CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
+            CHECK((movedNames(r, changed) == std::vector<std::string>{ "fogColor" }));
+            CHECK(refound == 0);
+            CHECK(r.sources[changed[0]].version == w.root->uniforms["fogColor"].first->modified);
+        }
+        w.freshLights();
+        ++w.root->uniforms["fogColor"].first->modified;
+        CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
+        CHECK((movedNames(r, changed) == std::vector<std::string>{ "LightBuffer", "PointLightCount", "fogColor" }));
+        CHECK(refound == (1ull << 1));
+        ++w.light->uniforms["PointLightCount"].first->modified; // the new light list's, set in place
+        CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
+        CHECK((movedNames(r, changed) == std::vector<std::string>{ "PointLightCount" }));
+        CHECK(check(r, w, ops, changed, refound) == K::Verdict::Keep);
+        CHECK(changed.empty());
+    }
+
     void animated()
     {
         World w;
@@ -561,6 +591,7 @@ int main()
     stateChanges();
     textureSwaps();
     lightChanges();
+    frameUniformsEveryFrame();
     animated();
     culledThenVisible();
     stackRule();

@@ -1274,4 +1274,6 @@ test('OT3-1029 (round 12): the frame uniforms have one block of their own (bindi
   assert.equal((scene.match(/omw::wg::perf::namedMember\(mem\.m->reflection\.uniforms\[mem\.ui\]\.name,/g) || []).length, 2);
   assert.equal((scene.match(/omw::wg::perf::namedFold\(\);/g) || []).length, 2);
   assert.match(read(join('tools', 'osg-bench', 'osg_bench.cpp')), /osg-bench: named contents checksum %016llx/);
+  // the host test of a root uniform set every frame
+  assert.ok(read(join('test', 'wg_keep_test.cpp')).includes('frameUniformsEveryFrame();'));
 });
