@@ -651,6 +651,8 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   // OT3-1029: HARNESS_WGLEAF=0 draws the WebGPU frame with OSG's own leaves (?wgleaf=0), =1 the bridge's
   // WebGPU leaf (the engine's default): an A/B of the same bake.
   if (/^[01]$/.test(process.env.HARNESS_WGLEAF ?? '') && opts.rawPath === undefined && opts.url === undefined) extraParams += `&wgleaf=${process.env.HARNESS_WGLEAF}`;
+  // OT3-1029 (round 11): HARNESS_WGKEEP=0 draws every leaf in full (?wgkeep=0), =1 keeps unchanged draws (the default).
+  if (/^[01]$/.test(process.env.HARNESS_WGKEEP ?? '') && opts.rawPath === undefined && opts.url === undefined) extraParams += `&wgkeep=${process.env.HARNESS_WGKEEP}`;
   const gameUrl = opts.rawPath !== undefined ? `http://127.0.0.1:${PLAY_PORT}${opts.rawPath.startsWith('/') ? '' : '/'}${opts.rawPath}` : opts.url ?? (`http://127.0.0.1:${PLAY_PORT}/index.html${world}`
     + `&mp=${encodeURIComponent(mpUrl)}${auth}`
     + extraParams + frag);

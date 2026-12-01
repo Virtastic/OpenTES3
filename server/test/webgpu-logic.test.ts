@@ -9,7 +9,7 @@ import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,13 +22,31 @@ const opts = !existsSync(TESTS)
   ? { skip: 'wasm-build/ is not part of the server image' }
   : !haveCxx ? { skip: `no host C++ compiler (${CXX})` } : {};
 const files = existsSync(TESTS) ? readdirSync(TESTS).filter((f) => f.endsWith('_test.cpp')).sort() : [];
+// OT3-1029 (round 11): under AddressSanitizer and UndefinedBehaviorSanitizer whenever the host compiler can
+// build and run with them (a probe; OMW_WG_SANITIZE=0 turns them off), so an out-of-bounds read or an
+// undefined operation in a helper fails its test instead of passing by luck.
+const SANITIZE = ['-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all'];
+function sanitizersWork(): boolean {
+  if (!haveCxx || process.env.OMW_WG_SANITIZE === '0') return false;
+  const dir = tmpDir('omw-wg-san-');
+  try {
+    const exe = join(dir, 'probe');
+    const src = join(dir, 'probe.cpp');
+    writeFileSync(src, '#include <vector>\nint main() { std::vector<int> v(3, 1); return v[2] - 1; }\n');
+    return spawnSync(CXX, ['-std=c++17', ...SANITIZE, '-o', exe, src], { encoding: 'utf8' }).status === 0
+      && spawnSync(exe, [], { encoding: 'utf8', timeout: 20_000 }).status === 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const sanitize = existsSync(TESTS) && sanitizersWork() ? SANITIZE : [];
 
 for (const file of files) {
   test(`wasm-build/webgpu/test/${file} compiles and passes on the host`, opts, () => {
     const out = tmpDir('omw-wg-');
     try {
       const exe = join(out, file.replace(/\.cpp$/, ''));
-      const cc = spawnSync(CXX, ['-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', '-o', exe, join(TESTS, file)], { encoding: 'utf8' });
+      const cc = spawnSync(CXX, ['-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', ...sanitize, '-o', exe, join(TESTS, file)], { encoding: 'utf8' });
       assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
       const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
       assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}${(run.stderr || '').slice(-1000)}`);

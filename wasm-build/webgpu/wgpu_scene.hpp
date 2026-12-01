@@ -22,6 +22,7 @@
 
 #include "scene_logic.hpp"
 #include "wg_device.hpp"
+#include "wg_perf.hpp"
 #include "wg_post.hpp"
 #include "wg_shadows.hpp"
 
@@ -232,6 +233,88 @@ namespace OmwWgpu
         }
     };
 
+    // OT3-1029 (round 11): a draw kept from an earlier frame (wg_keep.hpp). Scene::draw fills it for a draw
+    // whose every input can be checked without gathering (DrawSource::record): what its blocks hold and
+    // were written from, its bind groups, buffers, pipelines and index lists. The bridge checks the
+    // `sources` and `textures` against this frame's state (wg_keep.hpp check) and hands the record to
+    // Scene::drawKept with the draw's matrices; a source whose uniform or version moved is handed in
+    // `value` with `dirty` set, and the scene writes it into the record's copy of its block. Everything
+    // below `textures` is the scene's alone.
+    struct KeptDraw
+    {
+        struct Source
+        {
+            std::uint32_t id = 0; // the scene's name id (NameTable)
+            std::string_view name; // the reflected name (the scene's NameTable keeps it)
+            UniformValue value; // as last written (values read from the source only when dirty or unpacked)
+            bool dirty = false; // set by the bridge (and listed in dirtyList): `value` holds new values
+            bool unpacked = false; // the block's bytes do not hold `value` yet (Block::unpacked lists it)
+            bool texture = false; // a texture group's sampler unit ask (a change refuses)
+            std::uint32_t block = 0; // index into blocks (a block member)
+            std::uint32_t member = 0; // index into the block plan's members
+        };
+        struct Texture
+        {
+            std::uint32_t unit = 0;
+            const TextureSource* src = nullptr;
+            std::uint32_t version = 0, width = 0, height = 0;
+        };
+        bool valid = false;
+        std::vector<Source> sources;
+        std::vector<Texture> textures;
+        std::vector<std::uint32_t> dirtyList; // the sources the bridge set dirty (drawKept clears them)
+
+        struct Block
+        {
+            std::uint32_t group = 0, index = 0; // the program's group and block (binding order)
+            const void* plan = nullptr; // the program's BlockPlan
+            bool matrices = false; // the per-draw matrix block: computed every draw
+            std::uint32_t layoutId = 0;
+            std::uint64_t identHash = 0;
+            std::vector<omw::wg::perf::ValueIdent> idents;
+            std::vector<std::uint8_t> bytes; // what the block holds (not for `matrices`), but for `unpacked`
+            // Sources whose values `bytes` does not hold yet: a block bound at a slice of the frame that holds
+            // them is not rewritten; they are written into `bytes` when it is uploaded next (their values stay
+            // readable: the bridge holds their uniforms, and a uniform set since is dirty again).
+            std::vector<std::uint32_t> unpacked;
+        };
+        struct Group
+        {
+            bool textures = false; // a texture group (its kept bind group), else blocks only
+            const void* bindGroup = nullptr;
+            std::vector<std::uint64_t> notes; // a texture group's misses, counted per draw as its memo's
+        };
+        struct Prim
+        {
+            bool skip = true;
+            const void* pipeline = nullptr;
+            const void* indices = nullptr; // the scene's index list (null: a DrawArrays)
+            std::uint32_t count = 0, first = 0, instances = 0;
+        };
+        std::vector<Block> blocks;
+        std::vector<Group> groups;
+        std::vector<std::pair<std::uint32_t, std::uint8_t>> unset; // unfound, never set: (id, miss kind)
+        const void* program = nullptr;
+        const void* geometry = nullptr; // the scene's VertexBuf
+        std::uint64_t geometryVersion = 0;
+        std::uint64_t epoch = 0, bindGroupEpoch = 0, texGen = 0, setGen = 0;
+        // the pass it was drawn in (formats and conventions)
+        std::array<TexFormat, 4> colors{};
+        std::uint8_t colorCount = 0, opaqueAlpha = 0, samples = 1;
+        TexFormat depth = TexFormat::Undefined;
+        bool reversedZ = false, flipY = false, clip = false;
+        float depthNear = 0.f, depthFar = 1.f;
+        const void* vbuf = nullptr;
+        const void* dbuf = nullptr;
+        const void* ibuf = nullptr;
+        std::uint64_t voff = 0, doff = 0, ioff = 0;
+        std::int32_t baseVertex = 0;
+        std::uint32_t reads = 0;
+        bool usesConstant = false, usesInstance = false;
+        std::uint8_t primCount = 0;
+        std::array<Prim, 4> prims;
+    };
+
     struct DrawSource
     {
         ShaderSource vertex, fragment;
@@ -253,6 +336,8 @@ namespace OmwWgpu
         // cell of the query grid (scene_logic occlusionGrid) and draws inside its own WebGPU
         // occlusion query; the results come back through takeOcclusionResults(). Null otherwise.
         OcclusionKey occlusion;
+        // OT3-1029 (round 11): filled (valid) when the draw can be kept for a later frame (KeptDraw).
+        KeptDraw* record = nullptr;
     };
 
     struct PassTarget
@@ -335,6 +420,11 @@ namespace OmwWgpu
         void beginPass(const PassTarget& target);
         void endPass();
         bool draw(const DrawSource& draw);
+        // OT3-1029 (round 11): `kept` drawn again with this draw's matrices (`matrices`: drawMatrices).
+        // False, with nothing drawn or bound, when the scene's side of it no longer holds (another pass
+        // format, a cache dropped, the geometry uploaded again, a texture rebound): the caller then draws
+        // in full (and `kept` is no longer valid).
+        bool drawKept(KeptDraw& kept, const DrawInputs& matrices);
         // OT3-1023: whether the next draw() is one the perf line times (one in
         // perf::DrawTimeSampler::kEvery): the bridge stamps DrawSource::gatherStartMs only then.
         bool drawTimedNext() const;

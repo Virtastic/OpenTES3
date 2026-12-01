@@ -21,6 +21,15 @@
 // BENCH_ORIENTATIONS=n draws each object's rotation from n (the normal matrix, and so the fragment
 // block, is then the same for neighbouring draws, as the game's statics), BENCH_DRAWS=n the objects.
 //
+// OT3-1029 (round 11): what changes between frames, so kept draws (wg_keep.hpp) are checked against every
+// way a draw's inputs move (BENCH_KEEP=0 draws every leaf in full; the checksums of the two must match):
+// BENCH_LIGHT_FRESH=1 new light-list StateSets every frame with values that move with the frame (OpenMW's
+// LightManager), BENCH_ANIMATE=n every n-th geometry's vertices dirtied every frame (skinning, morphs),
+// BENCH_UNIFORM_EVERY=n every n-th material's diffuse uniform set every frame (a controller), BENCH_TEXSWAP=n
+// a material's texture swapped every n frames, BENCH_STATE_EVERY=n a material's blending toggled every n
+// frames, BENCH_MOVE=n every n-th object moved every frame, BENCH_HIDE=n every n-th object hidden every other
+// frame (culled, then visible again).
+//
 // It prints the scene's own "[gpu] perf" lines (drawMs, frameMs, gatherMs, bindMs, replayMs as the
 // browser's), its own timing of SceneView::draw + the swap a frame, and the writeBuffer checksum of
 // every buffer write (two builds that must record the same frame print the same number).
@@ -391,9 +400,11 @@ int main(int argc, char** argv)
         geom->setCullingActive(false);
         geoms[g] = geom;
     }
+    std::vector<osg::ref_ptr<osg::MatrixTransform>> objects;
     for (int d = 0; d < drawCount; ++d)
     {
         osg::ref_ptr<osg::MatrixTransform> t = new osg::MatrixTransform;
+        objects.push_back(t);
         // BENCH_ORIENTATIONS=n: each object's rotation from n (unrotated statics, terrain chunks)
         const float angle = orientations > 0 ? float(rng() % unsigned(orientations)) * 0.37f : rnd();
         t->setMatrix(osg::Matrix::rotate(angle, osg::Vec3(0, 0, 1)) * osg::Matrix::translate(rnd() * 500, rnd() * 500 + 800, rnd() * 50));
@@ -416,13 +427,81 @@ int main(int argc, char** argv)
     osg::ref_ptr<osg::FrameStamp> fs = new osg::FrameStamp;
     sv->setFrameStamp(fs.get());
 
+    const int lightFresh = bench_env_int("BENCH_LIGHT_FRESH", 0);
+    const int animate = bench_env_int("BENCH_ANIMATE", 0);
+    const int uniformEvery = bench_env_int("BENCH_UNIFORM_EVERY", 0);
+    const int texSwap = bench_env_int("BENCH_TEXSWAP", 0);
+    const int stateEvery = bench_env_int("BENCH_STATE_EVERY", 0);
+    const int move = bench_env_int("BENCH_MOVE", 0);
+    const int hide = bench_env_int("BENCH_HIDE", 0);
+    const unsigned lightCount = static_cast<unsigned>(std::max(1, bench_env_int("BENCH_LIGHTS", 16)));
+    std::vector<osg::Matrix> placed;
+    for (const auto& t : objects)
+        placed.push_back(t->getMatrix());
+    osg::ref_ptr<osg::BlendFunc> benchBlend = new osg::BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // What moves between frames (round 11), before the frame's cull, as OpenMW's update traversal would.
+    auto change = [&](int f) {
+        if (lightFresh)
+        {
+            std::vector<osg::ref_ptr<osg::StateSet>> fresh(lightLists.size());
+            for (std::size_t i = 0; i < fresh.size(); ++i)
+            {
+                fresh[i] = new osg::StateSet;
+                osg::ref_ptr<osg::Uniform> buf = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "LightBuffer", lightCount);
+                for (unsigned k = 0; k < lightCount; ++k)
+                {
+                    osg::Matrixf m;
+                    for (int e = 0; e < 16; ++e)
+                        m.ptr()[e] = std::sin(0.01f * f + 0.37f * float(i * 16 + k) + float(e));
+                    buf->setElement(k, m);
+                }
+                fresh[i]->addUniform(buf);
+                fresh[i]->addUniform(new osg::Uniform("PointLightCount", int(1 + (i + unsigned(f) / 50) % 8)));
+            }
+            for (std::size_t d = 0; d < objects.size(); ++d)
+                objects[d]->setStateSet(fresh[(d / static_cast<std::size_t>(lightRun)) % fresh.size()].get());
+            lightLists.swap(fresh);
+        }
+        if (animate)
+            for (std::size_t g = 0; g < geoms.size(); g += static_cast<std::size_t>(animate))
+            {
+                auto* v = static_cast<osg::Vec3Array*>(geoms[g]->getVertexArray());
+                (*v)[0].x() = 0.001f * float(f % 100);
+                v->dirty();
+            }
+        if (uniformEvery)
+            for (std::size_t m = 0; m < materials.size(); m += static_cast<std::size_t>(uniformEvery))
+                materials[m]->getUniform("osg_FrontMaterial_diffuse")->set(osg::Vec4f(std::sin(0.02f * f), 0.5f, 0.25f, 1.f));
+        if (texSwap && f % texSwap == 0)
+            materials[13]->setTextureAttributeAndModes(0, textures[(13 + std::size_t(f / texSwap)) % textures.size()].get(),
+                osg::StateAttribute::ON);
+        if (stateEvery && f % stateEvery == 0)
+        {
+            if ((f / stateEvery) % 2)
+                materials[21]->setAttributeAndModes(benchBlend.get(), osg::StateAttribute::ON);
+            else
+                materials[21]->removeAttribute(benchBlend.get());
+        }
+        if (move)
+            for (std::size_t d = 0; d < objects.size(); d += static_cast<std::size_t>(move))
+                objects[d]->setMatrix(placed[d] * osg::Matrix::translate(0.f, 0.f, 0.05f * float(f % 40)));
+        if (hide)
+            for (std::size_t d = 0; d < objects.size(); d += static_cast<std::size_t>(hide))
+                objects[d]->setNodeMask(f % 2 ? 0u : ~0u);
+    };
+#ifdef OMW_WGPU_BLOCK_SUM
+    if (const char* log = std::getenv("BENCH_SUMLOG"))
+        omw::wg::perf::gBlockSumLog = std::fopen(log, "w");
+#endif
     double drawSum = 0, cullSum = 0;
     int measured = 0;
+    std::uint64_t keptBefore = 0; // OT3-1029 (round 11): kept draws in the measured frames
     for (int f = 0; f < frames; ++f)
     {
         fs->setFrameNumber(static_cast<unsigned>(f + 1));
         fs->setReferenceTime(f / 60.0);
         sv->setViewMatrixAsLookAt(osg::Vec3(0.01f * f, -10.f, 50.f), osg::Vec3(0.01f * f, 800.f, 0.f), osg::Vec3(0, 0, 1));
+        change(f);
         omw::wg::quietHiddenGl(); // omw_webgpu.cpp drawFrame, before the viewer's frame
         const double c0 = emscripten_get_now();
         sv->cull(); // OT3-1162: timed too (the cull is the same work on both renderers)
@@ -430,6 +509,8 @@ int main(int argc, char** argv)
         sv->draw();
         gc->swapBuffers(); // the bridge's EndFrameSwap: the scene's endFrame (finish + submit)
         const double t1 = emscripten_get_now();
+        if (f + 1 == frames / 3)
+            keptBefore = omw::wg::perf::gKeptDraws;
         if (f >= frames / 3)
         {
             drawSum += t1 - t0;
@@ -445,11 +526,16 @@ int main(int argc, char** argv)
     std::printf("osg-bench: SceneView::cull %.3f ms a frame, cull %.3f us a draw\n", cullSum / measured,
         cullSum / measured * 1000.0 / (draws > 0 ? draws : drawCount));
     const char* fields[] = { "drawMs", "frameMs", "gatherMs", "bindMs", "replayMs", "submitMs", "lookups", "reused",
-        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo", "sparse", "applied", "direct", "records", "slices", "sameGraph", "sameMesh" };
+        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo", "sparse", "applied", "direct", "records", "slices", "sameGraph", "sameMesh",
+        "keptDraws", "keepMiss", "keepRecords" };
     std::printf("osg-bench: last perf window:");
     for (const char* f : fields)
         std::printf(" %s=%.2f", f, bench_perf_field(f));
     std::printf("\n");
+    // OT3-1029 (round 11): the share of the measured frames' draws drawn from their kept record.
+    std::printf("osg-bench: kept draws %.1f a frame (%.1f%% of %d objects)\n",
+        double(omw::wg::perf::gKeptDraws - keptBefore) / measured,
+        100.0 * double(omw::wg::perf::gKeptDraws - keptBefore) / measured / drawCount, drawCount);
     const double frameMs = bench_perf_field("frameMs"), drawMs = bench_perf_field("drawMs"),
                  gatherMs = bench_perf_field("gatherMs"), replayMs = bench_perf_field("replayMs"),
                  submitMs = bench_perf_field("submitMs");

@@ -66,6 +66,7 @@
 #include "../wg_device.hpp"
 #include "../wg_glquiet.hpp"
 #include "../wg_gui.hpp"
+#include "../wg_keep.hpp"
 #include "../wg_leaf.hpp"
 #include "../wg_perf.hpp"
 #include "../wg_post.hpp"
@@ -122,6 +123,7 @@
 #include <cstring>
 #include <list>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -974,6 +976,17 @@ namespace
                 = gCasts.clipControl.cast(reads.attribute(reads.clipControl, osg::StateAttribute::CLIPCONTROL));
             mZeroToOne = cc && cc->getDepthMode() == osg::ClipControl::ZERO_TO_ONE;
         }
+        // OT3-1029 (round 11): a kept draw's matrices: its GL clip control as recorded (the state's stacks
+        // are not applied for it).
+        StateInputs(osg::State& state, const PassConvention& conv, bool zeroToOne)
+            : mState(state)
+            , mConv(conv)
+            , mModelViewD(state.getModelViewMatrix())
+            , mProjectionGl(state.getProjectionMatrix())
+            , mZeroToOne(zeroToOne)
+        {
+        }
+        bool zeroToOne() const { return mZeroToOne; }
 
         static void remap(osg::Matrixd& p, const PassConvention& conv, bool zeroToOne)
         {
@@ -1374,9 +1387,10 @@ namespace
             return false;
         }
 
+    public:
         // OT3-1029 (round 8): a program value's floats or ints as lookup() hands them out (no remap: a
         // projection uniform is answered every draw, never from a location); false for a double array
-        // (its scratch buffer is lookup()'s) or no values.
+        // (its scratch buffer is lookup()'s) or no values. (OT3-1029 round 11: a kept draw's moved members.)
         static bool valuesOf(const osg::Uniform& u, UniformValue& out)
         {
             if (const osg::FloatArray* f = u.getFloatArray())
@@ -1629,6 +1643,41 @@ namespace
         observer().watch(&g);
     }
 
+    // OT3-1029 (round 11): the kept draws' pending applies (keepDraw, flushKeepReplay below).
+    // Per PerContextProgram, its last kept draw's record: open addressing (a run has a few hundred programs at
+    // most; full, a kept draw's applies are replayed at once), entries kept for the run.
+    struct PendingReplays
+    {
+        static constexpr std::size_t kSlots = 1024; // a power of two
+        struct Slot
+        {
+            const void* program = nullptr;
+            omw::wg::keep::Record* record = nullptr;
+        };
+        std::array<Slot, kSlots> slots{};
+        // The program's entry (created when `create`), or null.
+        Slot* of(const void* program, bool create)
+        {
+            std::size_t i = (reinterpret_cast<std::uintptr_t>(program) >> 4) * 0x9e3779b97f4a7c15ull >> 54;
+            for (std::size_t n = 0; n < kSlots; ++n, i = (i + 1) & (kSlots - 1))
+            {
+                if (slots[i].program == program)
+                    return &slots[i];
+                if (!slots[i].program)
+                {
+                    if (!create)
+                        return nullptr;
+                    slots[i].program = program;
+                    return &slots[i];
+                }
+            }
+            return nullptr;
+        }
+    } gPendingReplay;
+    void flushKeepReplay(omw::wg::keep::Record& r);
+    void flushKeepReplays();
+    void dropKeepReplay(omw::wg::keep::Record& r);
+
     // ---- the recorder ----------------------------------------------------------------------------
     struct Recorder
     {
@@ -1685,6 +1734,7 @@ namespace
         void endFrame()
         {
             reportRttPass();
+            flushKeepReplays(); // OT3-1029 (round 11): while the uniforms the kept draws read are alive
             Scene& scene = Scene::instance();
             if (scene.inFrame())
                 scene.endFrame();
@@ -1722,6 +1772,10 @@ namespace
     };
 
     Recorder gRecorder;
+    std::uint64_t gKeepFrame = 0; // OT3-1029 (round 11): moved at each scene frame start (Recorder::ensureFrame)
+    // and the serial of the kept draws' StateSet memos: moved at each frame start and each camera's pass (a
+    // camera culled after another drew may have changed a StateSet in its cull: OpenMW's cull callbacks)
+    std::uint64_t gKeepSerial = 0;
 
     // ---- OT3-983 (b7c67860 follow-up): OSG's state calls into the quiet hidden context -----------
     // While the hidden GL context is quiet (wg_glquiet.cpp, omw::wg::hiddenGlQuiet), the uniform,
@@ -1832,6 +1886,8 @@ namespace
             // A frame whose swap never came (no context swap on this path) ends here.
             endFrame();
             frame = f;
+            ++gKeepFrame; // OT3-1029 (round 11): the kept draws' per-frame memos start over
+            ++gKeepSerial;
             applyOcclusionResults(); // WG7: finished readbacks, for the next cull's getVisibleRatio
             frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
             preGuiDone = false;
@@ -1999,6 +2055,7 @@ namespace
             }
             camera = cam;
             passOpen = true;
+            ++gKeepSerial; // OT3-1029 (round 11)
         }
         return true;
     }
@@ -2080,6 +2137,419 @@ namespace
         return true;
     }
 
+    // ---- OT3-1029 (round 11): draws kept from an earlier frame (wg_keep.hpp) ------------------------------
+    // Per drawable (its RecorderCallback) and per (leaf StateGraph, camera): the record of its last full
+    // draw, the bridge's half (what the draw read: wg_keep.hpp Record) and the scene's (what it resolved:
+    // OmwWgpu::KeptDraw). The WebGPU leaf checks it before applying anything (WgRenderLeaf::render,
+    // keepDraw) and, when it holds, the scene draws it again with only the matrices computed.
+    struct KeepSlot
+    {
+        // The key: the camera, the leaf chain's structure (wg_keep.hpp Chain::structure) and the order of
+        // the drawable's leaves with that key in the frame (`seen`: the keep frame it was taken in). Not the
+        // StateGraph: a StateGraph is another one whenever a StateSet of the chain is (a light list).
+        std::uint64_t structure = 0;
+        const osg::Camera* camera = nullptr;
+        std::uint64_t seen = ~0ull;
+        // Every object the record compares by address, held (wg_keep.hpp check): per level its StateSet,
+        // attributes, texture attributes and uniforms, and the geometry's arrays and primitive sets.
+        std::array<std::vector<osg::ref_ptr<const osg::Referenced>>, omw::wg::keep::kMaxDepth> pins;
+        std::vector<osg::ref_ptr<const osg::Referenced>> geometryPins;
+        omw::wg::keep::Record record;
+        OmwWgpu::KeptDraw scene;
+        omw::wg::keep::Backoff backoff;
+        bool zeroToOne = false; // the GL clip control the draw's projection was remapped with
+        std::uint64_t used = 0; // the keep frame it was last looked up in
+    };
+    // The record the leaf being drawn in full wants made (recordGeometry), for its drawable.
+    struct KeepAsk
+    {
+        KeepSlot* slot = nullptr;
+        const osg::Drawable* drawable = nullptr;
+        const osgUtil::StateGraph* graph = nullptr;
+    } gKeepAsk;
+    int gKeepMode = -1; // -1 unread, 0 off, 1 on
+    std::vector<std::uint32_t> gKeepChanged;
+
+    int keepMode()
+    {
+        if (gKeepMode < 0)
+        {
+            const int url = EM_ASM_INT({
+                var m = /[?&]wgkeep=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+                return m ? (m[1] === "1" ? 1 : 0) : -1;
+            });
+            const int flag = EM_ASM_INT({
+                var b = globalThis.__omwWgpuKeep;
+                return b === true ? 1 : b === false ? 0 : -1;
+            });
+            gKeepMode = omw::wg::keep::keepWanted(url, flag) ? 1 : 0;
+            std::printf("[gpu] kept draws: %s\n",
+                gKeepMode ? "on (an unchanged leaf's draw is drawn again from its record; ?wgkeep=0 for every draw in full)"
+                          : "off (?wgkeep=0 or __omwWgpuKeep = false)");
+        }
+        return gKeepMode;
+    }
+
+    // What a draw reads of an attribute beyond its identity: the values glStateOf, the clip control,
+    // the attribute divisor and the program's shaders are taken from (each can change in place).
+    std::uint64_t attributeContent(const osg::StateAttribute* a)
+    {
+        using omw::wg::keep::mix;
+        if (!a)
+            return 0;
+        using SA = osg::StateAttribute;
+        auto bits = [](float f) {
+            std::uint32_t u;
+            std::memcpy(&u, &f, 4);
+            return static_cast<std::uint64_t>(u);
+        };
+        auto dbits = [](double d) {
+            std::uint64_t u;
+            std::memcpy(&u, &d, 8);
+            return u;
+        };
+        std::uint64_t h = 0x5a;
+        switch (a->getType())
+        {
+            case SA::BLENDFUNC:
+                if (const auto* bf = gCasts.blendFunc.cast(a))
+                    h = mix(mix(mix(mix(h, bf->getSourceRGB()), bf->getDestinationRGB()), bf->getSourceAlpha()),
+                        bf->getDestinationAlpha());
+                break;
+            case SA::BLENDEQUATION:
+                if (const auto* be = gCasts.blendEquation.cast(a))
+                    h = mix(mix(h, be->getEquationRGB()), be->getEquationAlpha());
+                break;
+            case SA::DEPTH:
+                if (const auto* d = gCasts.depth.cast(a))
+                    h = mix(mix(mix(mix(h, d->getFunction()), d->getWriteMask() ? 1 : 0), dbits(d->getZNear())),
+                        dbits(d->getZFar()));
+                break;
+            case SA::CULLFACE:
+                if (const auto* c = gCasts.cullFace.cast(a))
+                    h = mix(h, c->getMode());
+                break;
+            case SA::FRONTFACE:
+                if (const auto* f = gCasts.frontFace.cast(a))
+                    h = mix(h, f->getMode());
+                break;
+            case SA::COLORMASK:
+                if (const auto* m = gCasts.colorMask.cast(a))
+                    h = mix(h, (m->getRedMask() ? 1 : 0) | (m->getGreenMask() ? 2 : 0) | (m->getBlueMask() ? 4 : 0)
+                            | (m->getAlphaMask() ? 8 : 0));
+                break;
+            case SA::POLYGONOFFSET:
+                if (const auto* p = gCasts.polygonOffset.cast(a))
+                    h = mix(mix(h, bits(p->getFactor())), bits(p->getUnits()));
+                break;
+            case SA::CLIPCONTROL:
+                if (const auto* cc = gCasts.clipControl.cast(a))
+                    h = mix(mix(h, cc->getOrigin()), cc->getDepthMode());
+                break;
+            case SA::VERTEX_ATTRIB_DIVISOR:
+                if (const auto* v = gCasts.divisor.cast(a))
+                    h = mix(mix(h, v->getIndex()), v->getDivisor());
+                break;
+            case SA::PROGRAM:
+                if (const auto* prog = dynamic_cast<const osg::Program*>(a))
+                {
+                    h = mix(h, prog->getNumShaders());
+                    for (unsigned i = 0; i < prog->getNumShaders(); ++i)
+                        h = omw::wg::keep::mixPtr(h, prog->getShader(i));
+                }
+                break;
+            default:
+                break;
+        }
+        return h;
+    }
+
+    // This pass's StateSet hashes and StateGraph chains (the StateSets do not change while a camera draws:
+    // OpenMW's updaters run in the update and cull traversals; gKeepSerial moves with each camera's pass).
+    // Each StateGraph's chain is its parent's one level deeper (wg_keep.hpp extendChain), so a level is
+    // hashed once a pass however many leaves are under it. Both memos are flat tables stamped by serial
+    // (wg_keep.hpp SerialMemo): nothing allocated or freed per StateGraph or StateSet (OpenMW's light lists
+    // are new StateSets, under new StateGraphs, every frame).
+    struct KeepFrameMemo
+    {
+        omw::wg::keep::SerialMemo<omw::wg::keep::SetHash, 16384> sets;
+        omw::wg::keep::SerialMemo<omw::wg::keep::Chain, 16384> graphs;
+        const osgUtil::StateGraph* lastGraph = nullptr;
+        const omw::wg::keep::Chain* lastChain = nullptr;
+        std::uint64_t serial = ~0ull;
+        omw::wg::keep::Chain scratch; // a chain past the memo's capacity (its levels' memos may be lost)
+        void start(std::uint64_t s)
+        {
+            if (serial == s)
+                return;
+            serial = s;
+            lastGraph = nullptr;
+            lastChain = nullptr;
+        }
+    } gKeepMemo;
+
+    omw::wg::keep::SetHash keepSetHash(const osg::StateSet& ss)
+    {
+        bool fresh = false;
+        omw::wg::keep::SetHash* h = gKeepMemo.sets.find(&ss, gKeepMemo.serial, fresh);
+        if (!h)
+            return omw::wg::keep::hashSet(ss, osg::StateAttribute::TEXTURE, attributeContent);
+        if (fresh)
+            *h = omw::wg::keep::hashSet(ss, osg::StateAttribute::TEXTURE, attributeContent);
+        return *h;
+    }
+
+    const omw::wg::keep::Chain& keepGraphChain(const osgUtil::StateGraph* sg)
+    {
+        bool fresh = false;
+        omw::wg::keep::Chain* m = gKeepMemo.graphs.find(sg, gKeepMemo.serial, fresh);
+        if (m && !fresh)
+            return *m;
+        omw::wg::keep::Chain built;
+        const omw::wg::keep::Chain* parent = sg->_parent ? &keepGraphChain(sg->_parent) : nullptr;
+        if (parent == &gKeepMemo.scratch)
+        {
+            built = *parent; // (the scratch is about to be this level's)
+            parent = &built;
+        }
+        omw::wg::keep::Chain& out = m ? *m : gKeepMemo.scratch;
+        const osg::StateSet* ss = const_cast<osgUtil::StateGraph*>(sg)->getStateSet();
+        omw::wg::keep::extendChain(parent, ss, ss ? keepSetHash(*ss) : omw::wg::keep::SetHash(),
+            osg::StateAttribute::TEXTURE, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, out);
+        if (!parent) // AutoDepth mirrors every depth function under the engine's reverse-Z (glStateOf)
+            out.structure = omw::wg::keep::mix(out.structure, SceneUtil::AutoDepth::isReversed() ? 1 : 2);
+        return out;
+    }
+
+    const omw::wg::keep::Chain& keepChain(const osgUtil::StateGraph* rg)
+    {
+        gKeepMemo.start(gKeepSerial);
+        if (gKeepMemo.lastGraph == rg && gKeepMemo.lastChain)
+            return *gKeepMemo.lastChain;
+        const omw::wg::keep::Chain& c = keepGraphChain(rg);
+        gKeepMemo.lastGraph = rg;
+        gKeepMemo.lastChain = &c == &gKeepMemo.scratch ? nullptr : &c;
+        return c;
+    }
+
+    // The drawable's arrays and primitive sets as fillGeometry and addPrimitives read them (each array's
+    // identity, modified count, size and binding; each set's identity, modified count, mode, instances
+    // and range): another stamp is another geometry for the scene (an animated, skinned or morphed
+    // mesh's output arrays are dirtied every frame they move).
+    std::uint64_t geometryStamp(const osg::Geometry& g)
+    {
+        using omw::wg::keep::mix;
+        std::uint64_t h = 0x9e01;
+        auto array = [&](const osg::Array* a) {
+            if (!a)
+            {
+                h = mix(h, 0);
+                return;
+            }
+            h = omw::wg::keep::mixPtr(h, a);
+            h = mix(mix(mix(h, a->getModifiedCount()), a->getNumElements()), static_cast<std::uint64_t>(a->getBinding()));
+        };
+        array(g.getVertexArray());
+        array(g.getNormalArray());
+        array(g.getColorArray());
+        array(g.getSecondaryColorArray());
+        array(g.getFogCoordArray());
+        h = mix(h, g.getNumTexCoordArrays());
+        for (unsigned i = 0; i < g.getNumTexCoordArrays(); ++i)
+            array(g.getTexCoordArray(i));
+        h = mix(h, g.getNumVertexAttribArrays());
+        for (unsigned i = 0; i < g.getNumVertexAttribArrays(); ++i)
+            array(g.getVertexAttribArray(i));
+        for (const auto& ps : g.getPrimitiveSetList())
+        {
+            const osg::PrimitiveSet* p = ps.get();
+            h = omw::wg::keep::mixPtr(h, p);
+            if (!p)
+                continue;
+            h = mix(mix(mix(h, p->getModifiedCount()), p->getMode()), static_cast<std::uint64_t>(p->getNumInstances()));
+            switch (p->getType())
+            {
+                case osg::PrimitiveSet::DrawArraysPrimitiveType:
+                {
+                    const auto* da = static_cast<const osg::DrawArrays*>(p);
+                    h = mix(mix(h, static_cast<std::uint64_t>(da->getFirst())), static_cast<std::uint64_t>(da->getCount()));
+                    break;
+                }
+                case osg::PrimitiveSet::DrawArrayLengthsPrimitiveType:
+                {
+                    const auto* dl = static_cast<const osg::DrawArrayLengths*>(p);
+                    h = mix(mix(h, static_cast<std::uint64_t>(dl->getFirst())), dl->size());
+                    for (const auto len : *dl)
+                        h = mix(h, static_cast<std::uint64_t>(len));
+                    break;
+                }
+                case osg::PrimitiveSet::DrawElementsUBytePrimitiveType:
+                case osg::PrimitiveSet::DrawElementsUShortPrimitiveType:
+                case osg::PrimitiveSet::DrawElementsUIntPrimitiveType:
+                    h = mix(h, const_cast<osg::PrimitiveSet*>(p)->getNumIndices());
+                    break;
+                default:
+                    h = mix(h, 0xbad);
+                    break;
+            }
+        }
+        return h;
+    }
+
+    // A bin with a StateSet of its own inserts it into OSG's stack under the leaf's chain: a leaf drawn in
+    // one is never kept (none in OpenMW's frame that the scene draws through the WebGPU leaf).
+    bool keepableBins(osg::RenderInfo& info)
+    {
+        for (const osgUtil::RenderBin* bin : info.getRenderBinStack())
+            if (bin && bin->getStateSet())
+                return false;
+        return true;
+    }
+
+    // OT3-1029 (round 11): what a record compares by address, held (KeepSlot::pins).
+    void pinLevel(KeepSlot& slot, std::uint32_t l, const osg::StateSet* ss)
+    {
+        auto& pins = slot.pins[l];
+        pins.clear();
+        if (!ss)
+            return;
+        pins.emplace_back(ss);
+        for (const auto& [key, entry] : ss->getAttributeList())
+            pins.emplace_back(entry.first.get());
+        for (const auto& list : ss->getTextureAttributeList())
+            for (const auto& [key, entry] : list)
+                pins.emplace_back(entry.first.get());
+        for (const auto& [name, entry] : ss->getUniformList())
+            pins.emplace_back(entry.first.get());
+    }
+    void pinGeometry(KeepSlot& slot, const osg::Geometry& g)
+    {
+        auto& pins = slot.geometryPins;
+        pins.clear();
+        auto array = [&](const osg::Array* a) {
+            if (a)
+                pins.emplace_back(a);
+        };
+        array(g.getVertexArray());
+        array(g.getNormalArray());
+        array(g.getColorArray());
+        array(g.getSecondaryColorArray());
+        array(g.getFogCoordArray());
+        for (unsigned i = 0; i < g.getNumTexCoordArrays(); ++i)
+            array(g.getTexCoordArray(i));
+        for (unsigned i = 0; i < g.getNumVertexAttribArrays(); ++i)
+            array(g.getVertexAttribArray(i));
+        for (const auto& ps : g.getPrimitiveSetList())
+            if (ps.valid())
+                pins.emplace_back(ps.get());
+    }
+
+    // After the full draw of a leaf the scene recorded (KeptDraw valid): the bridge's half. Each uniform the
+    // draw's blocks and sampler units read must be the one the leaf's own chain answers its name with (a
+    // value an earlier draw left in the program, which GL reads, depends on the draw order: not kept); its
+    // level, object and modified count are kept, and the program's last-applied node for it (the replay).
+    // Each texture unit read: the texture at its top. Then the geometry's stamp, the link epoch.
+    void completeKeep(KeepSlot& slot, const osgUtil::StateGraph* graph, osg::State& state, const osg::Geometry& g,
+        const StateInputs& inputs)
+    {
+        omw::wg::keep::Record& r = slot.record;
+        flushKeepReplay(r); // (its sources are about to be another draw's)
+        r.valid = false;
+        r.sources.clear();
+        r.textures.clear();
+        auto refused = [&]() { slot.backoff.refused(gKeepFrame); };
+        if (!slot.scene.valid)
+            return refused();
+        const omw::wg::keep::Chain& chain = keepChain(graph);
+        const osg::Program::PerContextProgram* pcp = state.getLastAppliedProgramObject();
+        if (chain.overflow || !pcp || !gLinkCounter.installed())
+            return refused();
+        const osg::StateSet* sets[omw::wg::keep::kMaxDepth];
+        for (std::uint32_t l = 0; l < chain.depth; ++l)
+            sets[l] = static_cast<const osg::StateSet*>(chain.sets[l]);
+        const AppliedUniformList& applied = pcp->*get(LastAppliedUniformsTag{});
+        r.sources.reserve(slot.scene.sources.size());
+        for (std::uint32_t i = 0; i < slot.scene.sources.size(); ++i)
+        {
+            const OmwWgpu::KeptDraw::Source& ks = slot.scene.sources[i];
+            omw::wg::keep::Source s;
+            s.name.assign(ks.name.data(), ks.name.size());
+            int level = -1;
+            const osg::Uniform* top = static_cast<const osg::Uniform*>(omw::wg::keep::uniformTop(
+                sets, chain.depth, s.name, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, level));
+            if (!top || level < 0)
+                return refused();
+            const GLint location = pcp->getUniformLocation(top->getNameID());
+            const auto entry = location >= 0 ? applied.find(static_cast<unsigned>(location)) : applied.end();
+            if (ks.value.source)
+            {
+                if (ks.value.source != top || ks.value.version != top->getModifiedCount())
+                    return refused();
+            }
+            else if (s.name == "projectionMatrix" && ks.value.token && !ks.texture)
+            {
+                // answered remapped from the program's value: that value must be the chain's
+                if (entry == applied.end() || entry->second.first.get() != top)
+                    return refused();
+                s.projection = true;
+            }
+            else
+                return refused();
+            s.level = static_cast<std::uint8_t>(level);
+            s.uniform = top;
+            s.version = top->getModifiedCount();
+            s.scene = i;
+            if (entry != applied.end())
+            {
+                s.entry = const_cast<void*>(static_cast<const void*>(&entry->second));
+                s.location = location;
+            }
+            r.sources.push_back(std::move(s));
+        }
+        for (const OmwWgpu::KeptDraw::Texture& t : slot.scene.textures)
+        {
+            if (t.unit >= omw::wg::keep::kUnits)
+                return refused();
+            const osg::StateAttribute* top = static_cast<const osg::StateAttribute*>(chain.textures[t.unit]);
+            if (textureSource(gCasts.texture.cast(top)) != t.src)
+                return refused(); // (the opaque depth copy, or a unit the state answers otherwise)
+            r.textures.push_back(omw::wg::keep::TextureUse{ static_cast<std::uint8_t>(t.unit), top, t.src });
+        }
+        if (!r.sortSources())
+            return refused();
+        r.geometry = geometryStamp(g);
+        r.epoch = gLinkCounter.links();
+        r.program = pcp;
+        r.setChain(chain);
+        if (chain.structure != slot.structure)
+            return refused();
+        for (std::uint32_t l = 0; l < omw::wg::keep::kMaxDepth; ++l)
+            pinLevel(slot, l, l < chain.depth ? sets[l] : nullptr);
+        pinGeometry(slot, g);
+        slot.zeroToOne = inputs.zeroToOne();
+        r.valid = true;
+        ++omw::wg::perf::gKeepRecords;
+    }
+
+    // wg_keep.hpp check()'s view of OSG.
+    struct KeepOps
+    {
+        const void* uniformAt(const void* set, const std::string& name) const
+        {
+            const auto* ss = static_cast<const osg::StateSet*>(set);
+            if (!ss)
+                return nullptr;
+            const auto& list = ss->getUniformList();
+            const auto it = list.find(name);
+            return it != list.end() ? it->second.first.get() : nullptr;
+        }
+        std::uint32_t versionOf(const void* u) const { return static_cast<const osg::Uniform*>(u)->getModifiedCount(); }
+        bool textureCurrent(const omw::wg::keep::TextureUse& t) const
+        {
+            return textureSource(gCasts.texture.cast(static_cast<const osg::StateAttribute*>(t.texture))) == t.expect;
+        }
+    };
+
     bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)
     {
         // OT3-983: one DrawSource for every draw of the run (Scene::draw consumes it before it
@@ -2105,7 +2575,16 @@ namespace
         d.gl = glStateOf(state);
         StateInputs inputs(state, conv);
         d.inputs = &inputs;
-        return scene.draw(d);
+        // OT3-1029 (round 11): the record the WebGPU leaf asked for (its drawable's, this draw), made with it.
+        KeepSlot* const keep = gKeepAsk.drawable == &g && !dynamic ? gKeepAsk.slot : nullptr;
+        const osgUtil::StateGraph* const keepGraph = gKeepAsk.graph;
+        gKeepAsk = KeepAsk();
+        d.record = keep ? &keep->scene : nullptr;
+        const bool drew = scene.draw(d);
+        d.record = nullptr;
+        if (keep)
+            completeKeep(*keep, keepGraph, state, g, inputs);
+        return drew;
     }
 
     // WG7 (OT3-249): osgParticle systems (rain, snow, blight/ash, NIF emitters). osgParticle
@@ -3243,6 +3722,11 @@ namespace
             , mReadback(original && isReadbackCallback(*original)) // OT3-983: once, not per draw
         {
         }
+        ~RecorderCallback() override
+        {
+            for (const auto& k : mKeep) // OT3-1029 (round 11): never replayed once the drawable goes
+                dropKeepReplay(k->record);
+        }
 
         void drawImplementation(osg::RenderInfo& info, const osg::Drawable* drawable) const override
         {
@@ -3284,10 +3768,51 @@ namespace
                 mLeaf = leaf;
         }
 
+        bool readback() const { return mReadback; }
+
+        // OT3-1029 (round 11): the kept-draw record of this drawable's next leaf with this chain structure in
+        // `camera`'s pass this frame (a drawable drawn under several states, by several cameras, or several
+        // times under one state has one each, up to kSlots; a new one takes the least recently used slot not
+        // taken this frame). Null: none (or none free).
+        static constexpr std::size_t kSlots = 8;
+        KeepSlot* keepSlot(std::uint64_t structure, const osg::Camera* camera, bool create) const
+        {
+            for (const auto& k : mKeep)
+                if (k->structure == structure && k->camera == camera && k->seen != gKeepFrame)
+                {
+                    k->seen = gKeepFrame;
+                    k->used = gKeepFrame;
+                    return k.get();
+                }
+            if (!create)
+                return nullptr;
+            KeepSlot* slot = nullptr;
+            if (mKeep.size() < kSlots)
+                slot = mKeep.emplace_back(std::make_unique<KeepSlot>()).get();
+            else
+            {
+                for (const auto& k : mKeep)
+                    if (k->seen != gKeepFrame && (!slot || k->used < slot->used))
+                        slot = k.get();
+                if (!slot)
+                    return nullptr;
+            }
+            flushKeepReplay(slot->record);
+            slot->structure = structure;
+            slot->camera = camera;
+            slot->record.valid = false;
+            slot->scene.valid = false;
+            slot->backoff = omw::wg::keep::Backoff();
+            slot->seen = gKeepFrame;
+            slot->used = gKeepFrame;
+            return slot;
+        }
+
     private:
         osg::ref_ptr<osg::Drawable::DrawCallback> mOriginal;
         const bool mReadback;
         osg::ref_ptr<const osg::StateSet> mLeaf;
+        mutable std::vector<std::unique_ptr<KeepSlot>> mKeep;
     };
 
     // OT3-983: the drawable's callback as the recorder's, or null. Called twice per culled drawable
@@ -3317,6 +3842,39 @@ namespace
     // Only while the scene records and the hidden context is quiet (fastLeafNow): before that, and on
     // any other page or after a loss, OSG's own render. ?wgleaf=0 / __omwWgpuLeaf = false: OSG's.
     using AppliedEntry = AppliedUniformList::mapped_type;
+
+    // OT3-1029 (round 11): a kept draw's applies, into its program's last-applied list (wg_keep.hpp
+    // replayApplies) with the WebGPU leaf's record of each (LocationGenerations), unless a link since
+    // rebuilt the list. Only within the frame the draw was kept in (the frame's end flushes them all).
+    void flushKeepReplay(omw::wg::keep::Record& r)
+    {
+        if (!r.pending)
+            return;
+        const void* pcp = r.pending;
+        r.pending = nullptr;
+        if (PendingReplays::Slot* owner = gPendingReplay.of(pcp, false); owner && owner->record == &r)
+            owner->record = nullptr;
+        if (r.epoch != gLinkCounter.links())
+            return;
+        omw::wg::leaf::LocationGenerations& gens = gLocationGens.of(pcp);
+        omw::wg::keep::replayApplies<AppliedEntry, const osg::Uniform*>(r, [&](const omw::wg::keep::Source& s) {
+            gens.issued(s.location, s.uniform, omw::wg::perf::newValueToken());
+        });
+    }
+    void flushKeepReplays()
+    {
+        for (PendingReplays::Slot& s : gPendingReplay.slots)
+            if (s.record)
+                flushKeepReplay(*s.record);
+    }
+    void dropKeepReplay(omw::wg::keep::Record& r)
+    {
+        if (!r.pending)
+            return;
+        if (PendingReplays::Slot* owner = gPendingReplay.of(r.pending, false); owner && owner->record == &r)
+            owner->record = nullptr;
+        r.pending = nullptr;
+    }
     omw::wg::perf::OwnerSlots<omw::wg::leaf::AppliedSlot<AppliedEntry>> gAppliedSlots;
     omw::wg::leaf::BuiltinStaleness gBuiltinsStale;
     int gLeafMode = -1; // -1 unread, 0 OSG's leaves, 1 the WebGPU leaf
@@ -3396,6 +3954,9 @@ namespace
             AppliedUniformList& applied = appliedListOf(pcp);
             const osg::GLExtensions* ext = _glExtensions.get();
             omw::wg::leaf::LocationGenerations& gens = gLocationGens.of(pcp);
+            // OT3-1029 (round 11): the program's kept draws' applies first, as if each had applied them.
+            if (const PendingReplays::Slot* pending = gPendingReplay.of(pcp, false); pending && pending->record)
+                flushKeepReplay(*pending->record);
             auto apply = [&](const osg::Uniform& u) {
                 bool fresh = false;
                 const unsigned id = u.getNameID();
@@ -3498,6 +4059,112 @@ namespace
         }
     };
 
+    // OT3-1029 (round 11): OSG's state owes the leaves drawn since it was last applied: a kept leaf applies
+    // nothing (OSG's State only diffs what it last applied against its stacks, so the next leaf drawn in
+    // full applies its own StateSet even under the same StateGraph, and everything is as if each had).
+    bool gOwedApply = false;
+    // The leaf's draw kept from its record, when the record holds (wg_keep.hpp check, then the scene's
+    // side: Scene::drawKept). Asks for a record to be made by the full draw otherwise (gKeepAsk).
+    bool keepDraw(osg::RenderInfo& info, FastState& state, osgUtil::RenderLeaf& leaf)
+    {
+        gKeepAsk = KeepAsk();
+        if (keepMode() <= 0)
+            return false;
+        const osg::Drawable* drawable = leaf._drawable.get();
+        const std::type_info& type = typeid(*drawable);
+        if (type != typeid(osg::Geometry) && type != typeid(Terrain::TerrainDrawable))
+            return false;
+        const RecorderCallback* cb = recorderOf(const_cast<osg::Drawable*>(drawable)->getDrawCallback());
+        if (!cb || cb->readback() || !keepableBins(info))
+            return false;
+        // The frame first: its start moves the keep frame the chain and slot memos go by.
+        if (!gRecorder.ensureFrameAndPass(info))
+            return false;
+        const osg::Camera* camera = info.getCurrentCamera();
+        const omw::wg::keep::Chain& chain = keepChain(leaf._parent);
+        if (chain.overflow)
+            return false;
+        KeepSlot* slot = cb->keepSlot(chain.structure, camera, true);
+        if (!slot)
+            return false;
+        auto record = [&]() {
+            if (slot->backoff.ready(gKeepFrame))
+                gKeepAsk = KeepAsk{ slot, drawable, leaf._parent };
+            return false;
+        };
+        auto miss = [&](omw::wg::keep::Verdict v) {
+            ++omw::wg::perf::gKeepMisses[static_cast<std::size_t>(v) & 7];
+            if (v != omw::wg::keep::Verdict::None)
+            {
+                slot->record.valid = false;
+                slot->backoff.refused(gKeepFrame);
+            }
+            return record();
+        };
+        if (!slot->record.valid || !slot->scene.valid)
+            return miss(omw::wg::keep::Verdict::None);
+        KeepOps ops;
+        std::uint64_t refound = 0;
+        const omw::wg::keep::Verdict v = omw::wg::keep::check(slot->record, chain,
+            geometryStamp(static_cast<const osg::Geometry&>(*drawable)), gLinkCounter.links(), ops, gKeepChanged, refound);
+        if (v != omw::wg::keep::Verdict::Keep)
+            return miss(v);
+        // the levels whose StateSet or uniforms are others now: those held instead
+        for (std::uint32_t l = 0; refound; ++l, refound >>= 1)
+            if (refound & 1)
+                pinLevel(*slot, l, static_cast<const osg::StateSet*>(chain.sets[l]));
+        // This frame's opaque depth copy answers its unit for the scene (StateInputs::texture): the full path.
+        if (gOpaqueDepth.written && state.getFrameStamp())
+            for (const omw::wg::keep::TextureUse& t : slot->record.textures)
+                if (const auto* tex = gCasts.texture.cast(static_cast<const osg::StateAttribute*>(t.texture)))
+                    if (opaqueDepthFor(gOpaqueDepth.mark, tex, state.getFrameStamp()->getFrameNumber(), gOpaqueDepth.written))
+                        return miss(omw::wg::keep::Verdict::Texture);
+        for (const std::uint32_t i : gKeepChanged)
+        {
+            const omw::wg::keep::Source& src = slot->record.sources[i];
+            OmwWgpu::KeptDraw::Source& ks = slot->scene.sources[src.scene];
+            const auto* u = static_cast<const osg::Uniform*>(src.uniform);
+            OmwWgpu::UniformValue value;
+            if (!StateInputs::valuesOf(*u, value))
+                return miss(omw::wg::keep::Verdict::Uniform);
+            value.source = u;
+            value.version = src.version;
+            value.token = 0;
+            ks.value = value;
+            if (!ks.dirty)
+                slot->scene.dirtyList.push_back(src.scene);
+            ks.dirty = true;
+        }
+        const StateInputs matrices(state, gRecorder.conv, slot->zeroToOne);
+        if (!Scene::instance().drawKept(slot->scene, matrices))
+        {
+            slot->record.valid = false;
+            slot->backoff.refused(gKeepFrame);
+            return record();
+        }
+        // The program's applied values as the full draw leaves them (a later draw reading a value its own
+        // state lacks reads this one's, as on GL): replayed before the program's next uniform applies or at
+        // the frame's end. Every kept draw of a program covers each name it asks (its own state answers them
+        // all), so the last one's replay is what the replays of all of them would leave.
+        const void* pcp = slot->record.program;
+        if (PendingReplays::Slot* pending = gPendingReplay.of(pcp, true))
+        {
+            if (pending->record && pending->record != &slot->record)
+                pending->record->pending = nullptr; // superseded
+            pending->record = &slot->record;
+            slot->record.pending = pcp;
+        }
+        else
+        {
+            slot->record.pending = pcp; // (no entry free: now)
+            flushKeepReplay(slot->record);
+        }
+        slot->backoff.kept();
+        if (gRecorder.rttOpen)
+            ++gRecorder.rttDraws;
+        return true;
+    }
+
     // The cull visitor's reusable leaves (RecordingCullVisitor::reset). render() is RenderLeaf::render
     // (OSG 3.6.5) with the matrices and the StateSet applied by FastState, and no
     // applyModelViewAndProjectionUniformsIfRequired, whenever fastLeafNow(); else OSG's own.
@@ -3516,6 +4183,11 @@ namespace
             {
                 if (gBuiltinsStale.takeStale())
                     static_cast<FastState&>(state).refreshBuiltins();
+                // OT3-1029 (round 11): OSG's leaf applies nothing under the previous leaf's StateGraph; when
+                // kept leaves before it applied nothing either, the StateSet is applied here first.
+                if (gOwedApply && previous && previous->_parent == _parent)
+                    state.apply(_parent->getStateSet());
+                gOwedApply = false;
                 osgUtil::RenderLeaf::render(renderInfo, previous);
                 return;
             }
@@ -3523,24 +4195,22 @@ namespace
                 return;
             FastState& fast = static_cast<FastState&>(state);
             fast.setMatrices(_projection.get(), _modelview.get());
+            // OSG's stack moves, always (a bin's StateSet is inserted by the depth of the previous leaf's
+            // chain); the leaf's StateSet applied unless the leaf is kept.
+            bool needApply = true;
             if (previous)
             {
                 osgUtil::StateGraph* prev_rg = previous->_parent;
                 osgUtil::StateGraph* prev_rg_parent = prev_rg->_parent;
                 osgUtil::StateGraph* rg = _parent;
                 if (prev_rg_parent != rg->_parent)
-                {
                     osgUtil::StateGraph::moveStateGraph(state, prev_rg_parent, rg->_parent);
-                    fast.applyFast(rg->getStateSet());
-                }
-                else if (rg != prev_rg)
-                    fast.applyFast(rg->getStateSet());
+                else if (rg == prev_rg)
+                    needApply = false;
             }
             else
-            {
                 osgUtil::StateGraph::moveStateGraph(state, nullptr, _parent->_parent);
-                fast.applyFast(_parent->getStateSet());
-            }
+            needApply = needApply || gOwedApply;
             ++omw::wg::perf::gFastLeaves;
             // OT3-1029 (round 9): how often the draw order repeats a state, and a mesh under it (what
             // instancing would merge: the same drawable, only the model-view between).
@@ -3550,7 +4220,19 @@ namespace
                 if (previous->_drawable == _drawable)
                     ++omw::wg::perf::gSameMeshLeaves;
             }
+            // OT3-1029 (round 11): the leaf's draw kept from an earlier frame, nothing applied or gathered.
+            if (keepDraw(renderInfo, fast, *this))
+            {
+                gOwedApply = needApply;
+                if (_dynamic)
+                    state.decrementDynamicObjectCount();
+                return;
+            }
+            if (needApply)
+                fast.applyFast(_parent->getStateSet());
+            gOwedApply = false;
             _drawable->draw(renderInfo);
+            gKeepAsk = KeepAsk();
             if (_dynamic)
                 state.decrementDynamicObjectCount();
         }

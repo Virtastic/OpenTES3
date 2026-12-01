@@ -181,6 +181,11 @@ static void window()
     f.uniformSlices = 2850; // OT3-1029 (round 9): blocks bound at a slice of the frame with their idents
     f.sameGraphLeaves = 160; // leaves under the previous leaf's StateGraph
     f.sameMeshLeaves = 30; // and with its drawable
+    f.keptDraws = 2300; // OT3-1029 (round 11): draws kept from an earlier frame
+    f.keptRefused = 10; // kept draws the scene refused (drawn in full)
+    f.keepRecords = 40; // records made by full draws
+    f.keepMisses[1] = 100; // leaves without a record (not a miss: not in keepMiss=)
+    f.keepMisses[3] = 20; // records whose geometry moved (animated)
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -204,8 +209,14 @@ static void window()
     CHECK(line.find("keyMemo=1900.0 replays=12.0 batched=13500.0 ") != std::string::npos);
     const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0 "
                        "same=30000.0 kept=24000.0 leaves=2700.0 texMemo=2650.0 sparse=2900.0 applied=9000.0 direct=2700.0 "
-                       "records=2600.0 slices=2850.0 sameGraph=160.0 sameMesh=30.0";
+                       "records=2600.0 slices=2850.0 sameGraph=160.0 sameMesh=30.0 keptDraws=2300.0 keepMiss=30.0 "
+                       "keepRecords=40.0";
     CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
+    // OT3-1029 (round 11): the misses by verdict (wg_keep.hpp: 1 none, 3 geometry; 8 the scene's refusals)
+    CHECK_NEAR(w.keepMissesAvg(), 30.0, 1e-9);
+    CHECK_NEAR(w.keepMissesAvg(1), 100.0, 1e-9);
+    CHECK_NEAR(w.keepMissesAvg(3), 20.0, 1e-9);
+    CHECK_NEAR(w.keepMissesAvg(8), 10.0, 1e-9);
     w.restart(6000.0);
     CHECK(w.frames() == 0);
     CHECK(!w.due(10999.0));

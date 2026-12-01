@@ -913,7 +913,7 @@ test('OT3-250: the bake derives a hardware clip-distances variant from every ver
 test('OT3-250: only water RTT passes on a clip-distances device take the variant; WebGL2 and every other pass are unchanged', opts, async () => {
   const scene = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
   // (OT3-983: looked up when the draw's shaders or clip variant differ from the previous draw's)
-  assert.match(scene, /const bool clipHw = I\.passClip && omw::wg::hasFeature\(WGPUFeatureName_ClipDistances\);\n[\s\S]{0,1600}?&& pm\.clip == clipHw\)\)\s*\{\s*const auto vsp = I\.moduleFor\(draw\.vertex, clipHw\);\n\s+const auto fsp = I\.moduleFor\(draw\.fragment, false\);/);
+  assert.match(scene, /const bool clipHw = I\.passClip && omw::wg::hasFeature\(WGPUFeatureName_ClipDistances\);\n[\s\S]{0,2800}?&& pm\.clip == clipHw\)\)\s*\{\s*const auto vsp = I\.moduleFor\(draw\.vertex, clipHw\);\n\s+const auto fsp = I\.moduleFor\(draw\.fragment, false\);/);
   assert.match(scene, /I\.passClip = t\.clipPlane;/);
   assert.equal(scene.match(/I\.passClip = false;/g)?.length, 1, 'the post scene pass never clips');
   // the bridge flags exactly the cameras water.cpp gives a clipPlane uniform (not the root default)

@@ -1,0 +1,539 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+//
+// OT3-1029 (round 11): a draw kept from an earlier frame. Header-only and free of OSG (host-tested in
+// test/wg_keep_test.cpp with stand-ins shaped as OSG's StateSet containers); the bridge
+// (osg/osg_wgpu_bridge.cpp, WgRenderLeaf) instantiates it on osg::StateSet.
+//
+// Round 10 measured the browser: WebGPU's draw is ~8.3 us a leaf, ~4.9 of which is work that gives the
+// same answer every frame for a leaf whose state did not change (OSG's StateSet apply, the gathering,
+// the uniform asks, the bind group finds). A kept draw re-emits what the leaf's last recorded draw
+// resolved (pipeline, bind groups, buffers, index range) with only the per-draw matrices computed, once
+// everything the draw read is shown to be the same, without applying or gathering anything:
+//   - the leaf's StateGraph chain (Chain): per level, the StateSet's modes, attributes (identity and, for
+//     the ones the draw's fixed-function state is read from, their contents), defines, texture modes,
+//     the non-texture attributes of each unit, and the names and override flags of its uniforms
+//     (SetHash::structure). Equal structure is the same program, the same GL state and the same uniform
+//     answering each name at the same level.
+//   - each uniform the draw's blocks read (Source): the osg::Uniform at its level and its modified count.
+//     A level whose StateSet (or its list of uniform objects) is another one this frame is read again by
+//     name: OpenMW's light lists are new StateSets every frame (LightManager's per-frame cache), with
+//     the same names; their values are repacked, never assumed.
+//   - each texture unit the draw reads: the texture at the top of the unit (Chain::textures).
+//   - the geometry's arrays and primitive sets (the bridge's stamp), the program's link epoch.
+// Anything else refuses (Verdict), and the leaf takes the full path, which records the draw again.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace omw::wg::keep
+{
+    constexpr std::size_t kMaxDepth = 32; // StateGraph levels a chain may have (deeper: never kept)
+    constexpr std::size_t kUnits = 16; // texture units tracked (a draw reading beyond: never kept)
+
+    inline std::uint64_t mix(std::uint64_t h, std::uint64_t v)
+    {
+        h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+        h *= 0xbf58476d1ce4e5b9ull;
+        return h ^ (h >> 31);
+    }
+    inline std::uint64_t mixPtr(std::uint64_t h, const void* p)
+    {
+        return mix(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(p)));
+    }
+    inline std::uint64_t hashString(std::string_view s)
+    {
+        std::uint64_t h = 1469598103934665603ull;
+        for (const char c : s)
+            h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+        return h;
+    }
+
+    // A StateSet as a kept draw reads it: `structure` everything but the uniform objects and the
+    // texture attributes (Chain::textures resolves those), `uniforms` the identity of its uniform objects,
+    // `versions` their modified counts (a level whose three are the same holds the same values).
+    struct SetHash
+    {
+        std::uint64_t structure = 0;
+        std::uint64_t uniforms = 0;
+        std::uint64_t versions = 0;
+    };
+
+    // `Set` is shaped as osg::StateSet: getModeList() (mode -> value), getAttributeList() ((type, member)
+    // -> (ref_ptr attribute, value)), getTextureModeList() / getTextureAttributeList() (one of those per
+    // unit), getUniformList() (name -> (ref_ptr uniform, value)), getDefineList() (name -> (string,
+    // value)). `textureType` is StateAttribute::TEXTURE (its entries are left to textureTops).
+    // `content(attribute)` hashes what the draw reads of an attribute beyond its identity (0: nothing):
+    // the bridge's fixed-function state is read from BlendFunc, Depth, CullFace, ... whose values can be
+    // set in place without a new object.
+    template <class Set, class Content>
+    SetHash hashSet(const Set& s, unsigned textureType, Content&& content)
+    {
+        SetHash h;
+        std::uint64_t st = 0x1029;
+        for (const auto& [mode, value] : s.getModeList())
+            st = mix(mix(st, static_cast<std::uint64_t>(mode)), static_cast<std::uint64_t>(value));
+        st = mix(st, 0xa77ull);
+        for (const auto& [key, entry] : s.getAttributeList())
+        {
+            st = mix(mix(st, static_cast<std::uint64_t>(key.first)), static_cast<std::uint64_t>(key.second));
+            st = mixPtr(st, entry.first.get());
+            st = mix(st, static_cast<std::uint64_t>(entry.second));
+            st = mix(st, content(entry.first.get()));
+        }
+        st = mix(st, 0x7e7ull);
+        std::uint64_t unit = 0;
+        for (const auto& modes : s.getTextureModeList())
+        {
+            for (const auto& [mode, value] : modes)
+                st = mix(mix(mix(st, unit), static_cast<std::uint64_t>(mode)), static_cast<std::uint64_t>(value));
+            ++unit;
+        }
+        st = mix(st, 0x7a7ull);
+        unit = 0;
+        for (const auto& list : s.getTextureAttributeList())
+        {
+            for (const auto& [key, entry] : list)
+            {
+                if (static_cast<unsigned>(key.first) == textureType)
+                    continue; // resolved per unit (textureTops)
+                st = mix(mix(mix(st, unit), static_cast<std::uint64_t>(key.first)), static_cast<std::uint64_t>(key.second));
+                st = mixPtr(st, entry.first.get());
+                st = mix(st, static_cast<std::uint64_t>(entry.second));
+            }
+            ++unit;
+        }
+        st = mix(st, 0xd3full);
+        for (const auto& [name, entry] : s.getDefineList())
+        {
+            st = mix(st, hashString(name));
+            st = mix(st, hashString(entry.first));
+            st = mix(st, static_cast<std::uint64_t>(entry.second));
+        }
+        st = mix(st, 0x0f0ull);
+        std::uint64_t un = 0x0f1ull, ver = 0x0f2ull;
+        for (const auto& [name, entry] : s.getUniformList())
+        {
+            // the uniform's name id (osg::Uniform::getNameID: one per name for the run) names it as the key
+            // does, without hashing the string; a list entry without a uniform by its key
+            st = mix(mix(st, entry.first.get() ? 0x1d0000000ull + entry.first->getNameID() : hashString(name)),
+                static_cast<std::uint64_t>(entry.second));
+            un = mixPtr(un, entry.first.get());
+            ver = mix(ver, entry.first.get() ? static_cast<std::uint64_t>(entry.first->getModifiedCount()) : 0);
+        }
+        h.structure = st;
+        h.uniforms = un;
+        h.versions = ver;
+        return h;
+    }
+
+    // A leaf's StateGraph chain this frame, root first (the StateSets OSG's stack holds for it, then the
+    // leaf graph's own, which OSG applies without pushing: the same override rule either way).
+    struct Chain
+    {
+        std::uint32_t depth = 0;
+        bool overflow = false; // deeper than kMaxDepth: never kept
+        std::uint64_t structure = 0; // the levels' structures, in order
+        std::array<const void*, kMaxDepth> sets{};
+        std::array<std::uint64_t, kMaxDepth> uniforms{};
+        std::array<std::uint64_t, kMaxDepth> versions{};
+        std::array<const void*, kUnits> textures{}; // the texture at the top of each unit (null: none)
+        std::array<unsigned, kUnits> textureValues{}; // and its override value (the stack rule)
+    };
+
+    // OSG's stack rule (State::pushAttributeList / pushUniformList, and the merge of the applied leaf
+    // StateSet): a level's entry replaces the one above unless that one is OVERRIDE and this one is not
+    // PROTECTED. `entryOf(level)` gives the level's (object, value) for the key, or (null, 0).
+    template <class EntryOf>
+    const void* resolveTop(std::size_t depth, unsigned overrideBit, unsigned protectedBit, EntryOf&& entryOf,
+        int* levelOut = nullptr)
+    {
+        const void* top = nullptr;
+        unsigned topValue = 0;
+        int level = -1;
+        for (std::size_t l = 0; l < depth; ++l)
+        {
+            const auto [object, value] = entryOf(l);
+            if (!object)
+                continue;
+            if (top && (topValue & overrideBit) && !(static_cast<unsigned>(value) & protectedBit))
+                continue;
+            top = object;
+            topValue = static_cast<unsigned>(value);
+            level = static_cast<int>(l);
+        }
+        if (levelOut)
+            *levelOut = level;
+        return top;
+    }
+
+    // `parent`'s chain one level deeper, with `set` (null: a level with nothing in it) and its hash: what
+    // each level of a StateGraph chain is made of once per frame, from the level above's (the bridge keeps
+    // one per StateGraph node). `parent` null: the root level.
+    template <class Set>
+    void extendChain(const Chain* parent, const Set* set, const SetHash& h, unsigned textureType, unsigned overrideBit,
+        unsigned protectedBit, Chain& out)
+    {
+        if (parent && (parent->overflow || parent->depth >= kMaxDepth))
+        {
+            out.overflow = true;
+            return;
+        }
+        const std::uint32_t l = parent ? parent->depth : 0;
+        if (parent)
+        {
+            // only the levels in use and the tops (the arrays past `depth` are never read)
+            std::copy(parent->sets.begin(), parent->sets.begin() + l, out.sets.begin());
+            std::copy(parent->uniforms.begin(), parent->uniforms.begin() + l, out.uniforms.begin());
+            std::copy(parent->versions.begin(), parent->versions.begin() + l, out.versions.begin());
+            out.textures = parent->textures;
+            out.textureValues = parent->textureValues;
+            out.structure = parent->structure;
+        }
+        else
+        {
+            out.textures.fill(nullptr);
+            out.textureValues.fill(0u);
+            out.structure = 0xc4a1ull;
+        }
+        out.overflow = false;
+        out.depth = l + 1;
+        out.sets[l] = set;
+        out.uniforms[l] = set ? h.uniforms : 0;
+        out.versions[l] = set ? h.versions : 0;
+        out.structure = mix(mix(out.structure, l + 1), set ? h.structure : 0);
+        if (!set)
+            return;
+        const auto& lists = set->getTextureAttributeList();
+        for (std::size_t unit = 0; unit < lists.size() && unit < kUnits; ++unit)
+            for (const auto& [key, entry] : lists[unit])
+            {
+                if (static_cast<unsigned>(key.first) != textureType || key.second != 0 || !entry.first.get())
+                    continue;
+                const unsigned value = static_cast<unsigned>(entry.second);
+                if (!(out.textures[unit] && (out.textureValues[unit] & overrideBit) && !(value & protectedBit)))
+                {
+                    out.textures[unit] = entry.first.get();
+                    out.textureValues[unit] = value;
+                }
+            }
+    }
+
+    // The chain of `sets` (root first; null levels count, with nothing in them): their hashes through
+    // `hashOf(set)` (the caller's per-frame memo) and each unit's texture.
+    template <class Set, class HashOf>
+    void buildChain(const Set* const* sets, std::size_t n, unsigned textureType, unsigned overrideBit,
+        unsigned protectedBit, HashOf&& hashOf, Chain& out)
+    {
+        out = Chain();
+        if (n > kMaxDepth)
+        {
+            out.overflow = true;
+            return;
+        }
+        Chain parent;
+        static const SetHash kNone;
+        for (std::size_t l = 0; l < n; ++l)
+        {
+            const SetHash& h = sets[l] ? hashOf(*sets[l]) : kNone;
+            extendChain(l ? &parent : nullptr, sets[l], h, textureType, overrideBit, protectedBit, out);
+            if (l + 1 < n)
+                parent = out;
+        }
+    }
+
+    // A memo of one pass by address, without allocating per entry: open addressing over kSlots (a power of
+    // two) slots stamped with the serial they were filled in; a slot of another serial is empty for this one
+    // (nothing is erased within a serial, so a probe stops at the first slot that is not this serial's or is
+    // the key's). Values live in a pool indexed per serial. find() returns null when the table is a quarter
+    // full this serial (the caller then computes without a memo).
+    template <class V, std::size_t kSlots>
+    class SerialMemo
+    {
+    public:
+        static_assert((kSlots & (kSlots - 1)) == 0, "a power of two");
+        V* find(const void* key, std::uint64_t serial, bool& fresh)
+        {
+            if (serial != mSerial)
+            {
+                mSerial = serial;
+                mUsed = 0;
+            }
+            std::size_t i = static_cast<std::size_t>(
+                                (static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key)) >> 3) * 0x9e3779b97f4a7c15ull >> 40)
+                & (kSlots - 1);
+            for (std::size_t n = 0; n < kSlots; ++n, i = (i + 1) & (kSlots - 1))
+            {
+                Slot& s = mSlots[i];
+                if (s.serial == serial)
+                {
+                    if (s.key != key)
+                        continue;
+                    fresh = false;
+                    return &mPool[s.index];
+                }
+                if (mUsed >= kSlots / 4)
+                    return nullptr;
+                s.key = key;
+                s.serial = serial;
+                s.index = static_cast<std::uint32_t>(mUsed++);
+                fresh = true;
+                return &mPool[s.index];
+            }
+            return nullptr;
+        }
+
+    private:
+        struct Slot
+        {
+            const void* key = nullptr;
+            std::uint64_t serial = ~0ull;
+            std::uint32_t index = 0;
+        };
+        std::vector<Slot> mSlots = std::vector<Slot>(kSlots);
+        std::vector<V> mPool = std::vector<V>(kSlots / 4); // never resized: a value's address holds for its serial
+        std::size_t mUsed = 0;
+        std::uint64_t mSerial = ~0ull;
+    };
+
+    // The uniform answering `name` for a chain (OSG's merge), and its level (-1: none).
+    template <class Set>
+    const void* uniformTop(const Set* const* sets, std::size_t n, const std::string& name, unsigned overrideBit,
+        unsigned protectedBit, int& level)
+    {
+        return resolveTop(n, overrideBit, protectedBit, [&](std::size_t l) -> std::pair<const void*, unsigned> {
+            if (!sets[l])
+                return { nullptr, 0u };
+            const auto& list = sets[l]->getUniformList();
+            const auto it = list.find(name);
+            if (it == list.end() || !it->second.first.get())
+                return { nullptr, 0u };
+            return { it->second.first.get(), static_cast<unsigned>(it->second.second) };
+        }, &level);
+    }
+
+    // One uniform a kept draw read: by name at its level, the object and its modified count when last
+    // drawn; `scene` its index in the scene's record (OmwWgpu::KeptDraw::sources). `entry`/`location`:
+    // the program's last-applied list node for it (the bridge's), so a kept draw leaves the program's
+    // applied values as the full path would (replayApplies). `projection`: answered remapped (OpenMW's
+    // projectionMatrix): a change refuses (the full path remaps it).
+    struct Source
+    {
+        std::string name;
+        std::uint8_t level = 0;
+        const void* uniform = nullptr;
+        std::uint32_t version = 0;
+        std::uint32_t scene = 0;
+        bool projection = false;
+        void* entry = nullptr;
+        int location = -1;
+    };
+
+    struct TextureUse
+    {
+        std::uint8_t unit = 0;
+        const void* texture = nullptr; // the texture attribute at the top of the unit
+        const void* expect = nullptr; // what the scene bound for it (the bridge's TextureSource)
+    };
+
+    struct Record
+    {
+        bool valid = false;
+        std::uint32_t depth = 0;
+        std::uint64_t structure = 0;
+        std::array<const void*, kMaxDepth> sets{};
+        std::array<std::uint64_t, kMaxDepth> uniforms{};
+        std::array<std::uint64_t, kMaxDepth> versions{};
+        std::vector<Source> sources; // by level (sortSources)
+        std::array<std::uint16_t, kMaxDepth + 1> levelStart{}; // sources[levelStart[l], levelStart[l + 1]) are level l's
+        std::vector<TextureUse> textures;
+        std::uint64_t geometry = 0; // the bridge's stamp of the drawable's arrays and primitive sets
+        std::uint64_t epoch = 0; // the program link epoch
+        const void* program = nullptr; // the GL program (PerContextProgram) the sources were applied to
+        // The program this record's applies are still to be replayed into (replayApplies: the bridge does
+        // it before that program's next uniform applies, or at the frame's end), null when none.
+        const void* pending = nullptr;
+        struct Found
+        {
+            const void* uniform = nullptr;
+            std::uint32_t version = 0;
+        };
+        std::vector<Found> found; // check()'s scratch
+
+        // Takes the chain as recorded.
+        void setChain(const Chain& c)
+        {
+            depth = c.depth;
+            structure = c.structure;
+            sets = c.sets;
+            uniforms = c.uniforms;
+            versions = c.versions;
+        }
+        // Orders the sources by level and indexes them (check() goes through the levels that moved only).
+        bool sortSources()
+        {
+            std::stable_sort(sources.begin(), sources.end(),
+                [](const Source& a, const Source& b) { return a.level < b.level; });
+            if (sources.size() > 0xffff)
+                return false;
+            std::size_t i = 0;
+            for (std::size_t l = 0; l <= kMaxDepth; ++l)
+            {
+                while (i < sources.size() && sources[i].level < l)
+                    ++i;
+                levelStart[l] = static_cast<std::uint16_t>(i);
+            }
+            return true;
+        }
+    };
+
+    enum class Verdict : std::uint8_t
+    {
+        Keep,
+        None, // no record
+        Epoch, // a program was linked since
+        Geometry, // the arrays or primitive sets changed (animated, skinned, morphed, rebuilt)
+        Chain, // a level's state differs (a mode, an attribute, a define, the uniform names; the depth)
+        Texture, // a unit read holds another texture, or its contents changed
+        Uniform, // a uniform could not be found again, or a remapped one changed
+    };
+    inline const char* verdictName(Verdict v)
+    {
+        switch (v)
+        {
+            case Verdict::Keep: return "keep";
+            case Verdict::None: return "none";
+            case Verdict::Epoch: return "epoch";
+            case Verdict::Geometry: return "geometry";
+            case Verdict::Chain: return "chain";
+            case Verdict::Texture: return "texture";
+            case Verdict::Uniform: return "uniform";
+        }
+        return "?";
+    }
+
+    // Whether `r` holds for this frame's chain `c`. `ops.uniformAt(set, name)`: the uniform `set` lists
+    // under name (null: none); `ops.versionOf(uniform)`: its modified count; `ops.textureCurrent(use)`:
+    // the unit's texture contents are as the scene recorded them. On Keep, `changed` lists the sources
+    // whose uniform or modified count moved (their uniform and version updated in `r`: the caller hands
+    // the new values to the scene), `refound` the levels whose StateSet or uniform objects are others now
+    // (bit l: level l; the caller holds the new ones), and `r` takes the chain's levels.
+    //
+    // Every object `r` names by address must be held alive by the caller for as long as `r` names it (the
+    // bridge holds each level's StateSet with its attributes and uniforms, the geometry's arrays): a freed
+    // object's address can come back as another one's, with the same modified count (OpenMW's light lists
+    // are new StateSets and uniforms every frame), and only a live object's address is its identity.
+    template <class Ops>
+    Verdict check(Record& r, const Chain& c, std::uint64_t geometry, std::uint64_t epoch, Ops& ops,
+        std::vector<std::uint32_t>& changed, std::uint64_t& refound)
+    {
+        changed.clear();
+        refound = 0;
+        if (!r.valid)
+            return Verdict::None;
+        if (r.epoch != epoch)
+            return Verdict::Epoch;
+        if (r.geometry != geometry)
+            return Verdict::Geometry;
+        if (c.overflow || c.depth != r.depth || c.structure != r.structure)
+            return Verdict::Chain;
+        for (const TextureUse& t : r.textures)
+            if (t.unit >= kUnits || c.textures[t.unit] != t.texture || !ops.textureCurrent(t))
+                return Verdict::Texture;
+        // Only the levels that moved: another StateSet or other uniform objects (each source found again by
+        // name), or the same ones with another modified count (each source's count read). A level whose
+        // three are as recorded holds the same values: its sources are not looked at.
+        r.found.resize(r.sources.size());
+        for (std::uint32_t l = 0; l < c.depth; ++l)
+        {
+            const bool refind = c.sets[l] != r.sets[l] || c.uniforms[l] != r.uniforms[l];
+            if (!refind && c.versions[l] == r.versions[l])
+                continue;
+            if (refind)
+                refound |= 1ull << l;
+            for (std::uint32_t i = r.levelStart[l]; i < r.levelStart[l + 1]; ++i)
+            {
+                const Source& s = r.sources[i];
+                const void* u = refind ? ops.uniformAt(c.sets[l], s.name) : s.uniform;
+                if (!u)
+                    return Verdict::Uniform;
+                const std::uint32_t version = ops.versionOf(u);
+                if (u != s.uniform || version != s.version)
+                {
+                    if (s.projection)
+                        return Verdict::Uniform;
+                    changed.push_back(i);
+                    r.found[i] = Record::Found{ u, version };
+                }
+            }
+        }
+        // Then changed (a refusal above leaves `r` as it was).
+        for (const std::uint32_t i : changed)
+        {
+            r.sources[i].uniform = r.found[i].uniform;
+            r.sources[i].version = r.found[i].version;
+        }
+        r.sets = c.sets;
+        r.uniforms = c.uniforms;
+        r.versions = c.versions;
+        return Verdict::Keep;
+    }
+
+    // What the full path leaves in the program's last-applied list for the uniforms a kept draw read:
+    // PerContextProgram::apply's (the uniform and its modified count at the location), so a later draw of
+    // the program that reads a name its own state lacks (GL keeps the program's last value) reads the
+    // value the kept draw would have applied. `Entry` is the list's (ref_ptr uniform, unsigned) pair;
+    // `issued(source)` is told of each apply (the bridge's LocationGenerations). Returns the applies.
+    template <class Entry, class Pointer, class Issued>
+    std::size_t replayApplies(const Record& r, Issued&& issued)
+    {
+        std::size_t n = 0;
+        for (const Source& s : r.sources)
+        {
+            if (!s.entry || s.location < 0)
+                continue;
+            Entry& e = *static_cast<Entry*>(s.entry);
+            if (static_cast<const void*>(e.first.get()) == s.uniform && e.second == s.version)
+                continue;
+            e.first = static_cast<Pointer>(s.uniform);
+            e.second = s.version;
+            issued(s);
+            ++n;
+        }
+        return n;
+    }
+
+    // When a leaf records again after its record did not hold: at once the first time (a state that
+    // changed once: kept again from the next frame), then after 1, 3, 7, ... 63 frames while it keeps not
+    // holding, so a draw that changes every frame (an animated mesh) costs a record at most every 64
+    // frames. A kept draw starts it over.
+    struct Backoff
+    {
+        std::uint32_t wait = 0;
+        std::uint64_t until = 0;
+        bool ready(std::uint64_t frame) const { return frame >= until; }
+        void refused(std::uint64_t frame)
+        {
+            wait = wait ? (wait < 64 ? wait * 2 : 64) : 1;
+            until = frame + wait - 1;
+        }
+        void kept() { wait = 0; }
+    };
+
+    // Whether the WebGPU leaf keeps unchanged draws (?wgkeep=0 / globalThis.__omwWgpuKeep = false turn
+    // it off for an A/B): url and flag are -1 (unset), 0 or 1; the URL wins; on by default.
+    inline bool keepWanted(int url, int flag)
+    {
+        if (url >= 0)
+            return url == 1;
+        if (flag >= 0)
+            return flag == 1;
+        return true;
+    }
+}

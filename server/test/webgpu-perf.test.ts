@@ -178,7 +178,9 @@ test('OT3-983: a texture released by streaming drops only the bind groups naming
   assert.match(keep, /releasedViews\.insert\(reinterpret_cast<std::uintptr_t>\(t\.view\)\);/);
   assert.match(keep, /releasedViews\.insert\(reinterpret_cast<std::uintptr_t>\(t\.attachView\)\);/);
   // Purged right before the lookup: a view created in this bind (textureFor) may reuse a released address.
-  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  // (OT3-1029 round 11: the lookup is bindGroupFor, shared with Scene::drawKept.)
+  assert.match(body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs'), /const WGPUBindGroup bg = bindGroupFor\(prog, g, info, key, entries\);/);
+  const bind = body(scene, 'WGPUBindGroup bindGroupFor(const Program& prog, std::uint32_t g, const BindGroupLayoutInfo& info,');
   // (OT3-1023: the program group's memo first, stale once any bind group was released.)
   assert.match(bind, /purgeReleasedViews\(\);\s*WGPUBindGroup bg;[\s\S]*?Program::GroupMemo& gm = prog\.groupMemos\[g\];[\s\S]*?else if \(auto it = bindGroups\.find\(key\);/);
 });
@@ -727,17 +729,17 @@ test('OT3-1023: one Scene::draw in eight is timed (performance.now through JS ~0
   assert.match(body(scene, 'bool Scene::drawTimedNext() const'), /return mImpl->drawTimes\.timedNext\(\);/);
   const perf = read('wg_perf.hpp');
   assert.match(perf, /static constexpr std::uint64_t kEvery = 8;/);
-  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f( leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f)?)?)?)?)?)?"/);
+  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f( leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?)?)?)?)?"/);
   // The bridge stamps the gathering's start only on a timed draw.
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   const rec = body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)');
   assert.match(rec, /d\.gatherStartMs = scene\.drawTimedNext\(\) \? emscripten_get_now\(\) : 0\.0;/);
-  assert.match(rec, /return scene\.draw\(d\);/);
+  assert.match(rec, /return scene\.draw\(d\);|const bool drew = scene\.draw\(d\);/); // (round 11: the kept record after)
 });
 
 test('OT3-1023: a program group binds its previous bind group by key (stale after any release); defaults, samplers and the pipeline key are found without maps or per-field pushes', opts, () => {
   const scene = read('wgpu_scene.cpp');
-  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
+  const bind = body(scene, 'WGPUBindGroup bindGroupFor(const Program& prog, std::uint32_t g, const BindGroupLayoutInfo& info,');
   assert.match(bind, /if \(gm\.bg && gm\.epoch == bindGroupEpoch && gm\.key\.size\(\) == key\.size\(\)\s*&& std::equal\(key\.begin\(\), key\.end\(\), gm\.key\.begin\(\)\)\)/);
   assert.match(bind, /\+\+perf\.bindGroupMemo;/);
   // Every bind group release moves the epoch (a memo may hold that group).
@@ -858,9 +860,10 @@ test('OT3-1025: bind group entries are built only for a new group, and an empty 
   const scene = read('wgpu_scene.cpp');
   const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
   assert.doesNotMatch(bind.replace(/\/\/[^\n]*/g, ''), /entries\.push_back|WGPUBindGroupEntry e = \{\}/);
-  const create = bind.indexOf('bg = wgpuDeviceCreateBindGroup(omw::wg::device(), &d);');
-  const entries = bind.indexOf('groupEntries(info, key, entries);');
-  assert.ok(entries > 0 && entries < create && entries > bind.indexOf('else if (auto it = bindGroups.find(key); it != bindGroups.end())'), 'on a miss only');
+  const lookup = body(scene, 'WGPUBindGroup bindGroupFor(const Program& prog, std::uint32_t g, const BindGroupLayoutInfo& info,');
+  const create = lookup.indexOf('bg = wgpuDeviceCreateBindGroup(omw::wg::device(), &d);');
+  const entries = lookup.indexOf('groupEntries(info, key, entries);');
+  assert.ok(entries > 0 && entries < create && entries > lookup.indexOf('else if (auto it = bindGroups.find(key); it != bindGroups.end())'), 'on a miss only');
   // The key's order is the entries' order: blocks, textures, samplers, storage textures.
   const ge = body(scene, 'static void groupEntries(const BindGroupLayoutInfo& info, const std::vector<std::uintptr_t>& key,');
   const order = ['for (const ReflectedBlock& b : info.blocks)', 'for (const ReflectedTexture& t : info.textures)',
@@ -889,10 +892,14 @@ test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matri
   // builtins refreshed before OSG's runs again; the fast path sets the matrices without uniforms, and
   // never applies them.
   const render = body(bridge, 'void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override');
-  assert.match(render, /if \(!fastLeafNow\(\)\)\s*\{\s*if \(gBuiltinsStale\.takeStale\(\)\)\s*static_cast<FastState&>\(state\)\.refreshBuiltins\(\);\s*osgUtil::RenderLeaf::render\(renderInfo, previous\);/);
+  // (OT3-1029 round 11: OSG's leaf after kept leaves under the same StateGraph applies the StateSet first.)
+  assert.match(render, /if \(!fastLeafNow\(\)\)\s*\{\s*if \(gBuiltinsStale\.takeStale\(\)\)\s*static_cast<FastState&>\(state\)\.refreshBuiltins\(\);[\s\S]*?osgUtil::RenderLeaf::render\(renderInfo, previous\);/);
   assert.match(render, /fast\.setMatrices\(_projection\.get\(\), _modelview\.get\(\)\);/);
-  assert.doesNotMatch(render, /applyModelViewAndProjectionUniformsIfRequired|applyModelViewMatrix|applyProjectionMatrix|state\.apply\(/);
-  assert.equal((render.match(/fast\.applyFast\(/g) || []).length, 3, 'every StateSet RenderLeaf::render applies');
+  const fastPart = render.slice(render.indexOf('if (state.getAbortRendering())'));
+  assert.doesNotMatch(fastPart, /applyModelViewAndProjectionUniformsIfRequired|applyModelViewMatrix|applyProjectionMatrix|state\.apply\(/);
+  // every StateSet RenderLeaf::render applies (round 11: once, unless the leaf is kept)
+  assert.equal((fastPart.match(/fast\.applyFast\(/g) || []).length, 1);
+  assert.match(fastPart, /if \(needApply\)\s*fast\.applyFast\(_parent->getStateSet\(\)\);/);
   assert.match(render, /_drawable->draw\(renderInfo\);/);
   assert.match(body(bridge, 'bool fastLeafNow()'), /gLeafMode > 0 && gQuietExtensions\.quiet\(\) && gLinkCounter\.installed\(\) && omw::wg::hiddenGlQuiet\(\)/);
   const set = body(bridge, 'void setMatrices(const osg::RefMatrix* projection, const osg::RefMatrix* modelView)');
@@ -921,7 +928,7 @@ test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matri
   assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'), /extraParams \+= `&wgleaf=\$\{process\.env\.HARNESS_WGLEAF\}`;/);
   assert.match(render, /\+\+omw::wg::perf::gFastLeaves;/);
   const perf = read('wg_perf.hpp');
-  assert.match(perf, /kept=%\.1f leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f)?)?)?)?"/);
+  assert.match(perf, /kept=%\.1f leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?)?)?"/);
   assert.match(body(read('wgpu_scene.cpp'), 'void Scene::endFrame()'), /same: \$0, kept: \$1, leaves: \$2/);
   // wg_leaf.hpp is host-tested against OSG's own code.
   const t = read(join('test', 'wg_leaf_test.cpp'));
@@ -983,7 +990,7 @@ test('OT3-1029 (round 7): a texture group asks its units in one batch and binds 
   // A comparison sampler the GL compiler dropped is inactive as any other (no ask by name).
   assert.match(body(scene, 'GlBinding samplerVerdict('), /if \(t\.sample == TextureSample::Depth && gl != GlBinding::Inactive\)\s*return GlBinding::Unknown;/);
   // The perf line and __omwWgpuPerf say how many texture groups the memo bound.
-  assert.match(read('wg_perf.hpp'), /leaves=%\.1f texMemo=%\.1f( sparse=%\.1f)?( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f)?)?"/);
+  assert.match(read('wg_perf.hpp'), /leaves=%\.1f texMemo=%\.1f( sparse=%\.1f)?( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?"/);
   assert.match(scene, /texMemo: \$3/);
   assert.match(read(join('test', 'wg_perf_test.cpp')), /textureBindMemo\(\);/);
 });
@@ -1009,7 +1016,7 @@ test('OT3-1029 (round 7): a kept batch is refreshed in apply order and gone thro
   // The maps' hash 8 bytes a step, and the watch memo sized for an exterior.
   assert.match(read('wg_perf.hpp'), /inline std::uint64_t wordHash\(const void\* data, std::size_t n\)/);
   assert.match(body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)'), /omw::wg::perf::wordHash\(scratchKeyBytes\.data\(\), scratchKeyBytes\.size\(\)\)/);
-  assert.match(read('wg_perf.hpp'), /texMemo=%\.1f sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f)?)?"/);
+  assert.match(read('wg_perf.hpp'), /texMemo=%\.1f sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?"/);
   assert.match(read(join('test', 'wg_leaf_test.cpp')), /appliedRefresh\(\);/);
 });
 
@@ -1048,7 +1055,7 @@ test('OT3-1029 (round 8): a kept batch answers the locations the leaf applied fr
   assert.match(bind, /plan\.batch\.owner = nullptr;\s*\+\+perf\.drawBlocksDirect;/);
   assert.match(body(scene, 'void listBlock(BlockPlan& plan, const DrawInputs& inputs)'), /plan\.matrices = !plan\.asks\.empty\(\)/);
   // The perf line says how many of each.
-  assert.match(read('wg_perf.hpp'), /applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f)?"/);
+  assert.match(read('wg_perf.hpp'), /applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?"/);
   assert.match(scene, /applied: \$0, direct: \$1, records: \$2/);
   assert.match(read(join('test', 'wg_leaf_test.cpp')), /appliedRecords\(\);/);
 });
@@ -1119,7 +1126,7 @@ test('OT3-1029 (round 9): a uniform block binds a slice of the frame whose membe
   // The leaves under the previous leaf's StateGraph, and with its drawable.
   const render = body(bridge, 'void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override');
   assert.match(render, /if \(previous && previous->_parent == _parent\)\s*\{\s*\+\+omw::wg::perf::gSameGraphLeaves;\s*if \(previous->_drawable == _drawable\)\s*\+\+omw::wg::perf::gSameMeshLeaves;/);
-  assert.match(perf, /records=%\.1f "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f"/);
+  assert.match(perf, /records=%\.1f "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?"/);
   assert.match(scene, /slices: \$0, sameGraph: \$1, sameMesh: \$2/);
   assert.match(read(join('test', 'wg_perf_test.cpp')), /blockSlices\(\);/);
 });
@@ -1166,4 +1173,78 @@ test('OT3-1029 (round 9): OpenMW\'s projectionMatrix is kept in a batch answered
   assert.match(ids, /if \(rec\.value && !nameOf\(asks\[i\]\)\.projectionUniform\s*&& valuesOf\(/);
   assert.match(ids, /memo\.located = locate;\s*memo\.convention = convention;/);
   assert.match(read('wgpu_scene.hpp'), /std::uint8_t convention = 0;/);
+});
+
+test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: checked without applying, held objects, the scene\'s side drawn again', opts, () => {
+  const keep = read('wg_keep.hpp');
+  // What is checked: the epoch, the geometry, the chain's structure, the textures read, then only the
+  // levels that moved (another StateSet or uniform objects: found again by name; other modified counts).
+  const check = body(keep, 'Verdict check(Record& r, const Chain& c, std::uint64_t geometry, std::uint64_t epoch, Ops& ops,');
+  const order = ['return Verdict::Epoch;', 'return Verdict::Geometry;', 'return Verdict::Chain;', 'return Verdict::Texture;',
+    'const bool refind = c.sets[l] != r.sets[l] || c.uniforms[l] != r.uniforms[l];'].map((m) => check.indexOf(m));
+  assert.ok(order.every((v, i) => v > 0 && (i === 0 || v > order[i - 1]!)), 'checked in that order');
+  assert.match(check, /if \(!refind && c\.versions\[l\] == r\.versions\[l\]\)\s*continue;/);
+  assert.match(check, /const void\* u = refind \? ops\.uniformAt\(c\.sets\[l\], s\.name\) : s\.uniform;/);
+  assert.match(check, /if \(s\.projection\)\s*return Verdict::Uniform;/);
+  // a refusal changes nothing in the record: the sources are updated after every level was gone through
+  assert.ok(check.indexOf('r.sources[i].uniform = r.found[i].uniform;') > check.lastIndexOf('return Verdict::Uniform;'));
+  // the structure: uniform names (by name id) and override values, attributes with their contents, not
+  // the texture attributes (per unit) nor the uniform objects (their own hash and modified counts)
+  const hash = body(keep, 'SetHash hashSet(const Set& s, unsigned textureType, Content&& content)');
+  assert.match(hash, /st = mix\(st, content\(entry\.first\.get\(\)\)\);/);
+  assert.match(hash, /if \(static_cast<unsigned>\(key\.first\) == textureType\)\s*continue;/);
+  assert.match(hash, /ver = mix\(ver, entry\.first\.get\(\) \? static_cast<std::uint64_t>\(entry\.first->getModifiedCount\(\)\) : 0\);/);
+  // the per-pass memo never moves a value within a serial
+  assert.match(keep, /std::vector<V> mPool = std::vector<V>\(kSlots \/ 4\); \/\/ never resized/);
+  // The bridge: the frame (and pass) first, the chain, the slot by structure, the check, the moved levels
+  // held, the moved values handed over, the scene; then the applies replayed lazily.
+  const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
+  const kd = body(bridge, 'bool keepDraw(osg::RenderInfo& info, FastState& state, osgUtil::RenderLeaf& leaf)');
+  const steps = ['if (!gRecorder.ensureFrameAndPass(info))', 'const omw::wg::keep::Chain& chain = keepChain(leaf._parent);',
+    'KeepSlot* slot = cb->keepSlot(chain.structure, camera, true);', 'omw::wg::keep::check(slot->record, chain,',
+    'pinLevel(*slot, l, static_cast<const osg::StateSet*>(chain.sets[l]));', 'if (!StateInputs::valuesOf(*u, value))',
+    'if (!Scene::instance().drawKept(slot->scene, matrices))', 'slot->record.pending = pcp;'].map((m) => kd.indexOf(m));
+  assert.ok(steps.every((v, i) => v > 0 && (i === 0 || v > steps[i - 1]!)), 'keepDraw in that order');
+  assert.match(kd, /if \(type != typeid\(osg::Geometry\) && type != typeid\(Terrain::TerrainDrawable\)\)\s*return false;/);
+  assert.match(kd, /if \(!cb \|\| cb->readback\(\) \|\| !keepableBins\(info\)\)\s*return false;/);
+  assert.match(kd, /opaqueDepthFor\(gOpaqueDepth\.mark, tex,/);
+  // the leaf: OSG's stack moves always, the StateSet applied unless kept, and owed to the next full leaf
+  const render = body(bridge, 'void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override');
+  assert.match(render, /needApply = needApply \|\| gOwedApply;/);
+  assert.match(render, /if \(keepDraw\(renderInfo, fast, \*this\)\)\s*\{\s*gOwedApply = needApply;/);
+  assert.match(render, /if \(gOwedApply && previous && previous->_parent == _parent\)\s*state\.apply\(_parent->getStateSet\(\)\);/);
+  // what a record compares by address is held; records are made after the full draw, by the draw's chain
+  assert.match(body(bridge, 'void pinLevel(KeepSlot& slot, std::uint32_t l, const osg::StateSet* ss)'), /pins\.emplace_back\(ss\);/);
+  const complete = body(bridge, 'void completeKeep(KeepSlot& slot, const osgUtil::StateGraph* graph, osg::State& state, const osg::Geometry& g,');
+  assert.match(complete, /if \(ks\.value\.source != top \|\| ks\.value\.version != top->getModifiedCount\(\)\)\s*return refused\(\);/);
+  assert.match(complete, /pinGeometry\(slot, g\);/);
+  // the replay before the program's next applies and at the frame's end; the StateSet memos per pass
+  assert.match(body(bridge, 'void applyUniformsFast(const osg::StateSet::UniformList* list)'), /flushKeepReplay\(\*pending->record\);/);
+  assert.match(bridge, /flushKeepReplays\(\); \/\/ OT3-1029 \(round 11\)/);
+  assert.match(bridge, /passOpen = true;\s*\+\+gKeepSerial;/);
+  assert.match(body(bridge, 'int keepMode()'), /\/\[\?&\]wgkeep=\(\[01\]\)\(&\|#\|\$\)\//);
+  // The scene: recorded by the full draw, drawn again with every check before the first call.
+  const scene = read('wgpu_scene.cpp');
+  const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
+  assert.match(draw, /I\.recording = kr && recordable \? kr : nullptr;/);
+  assert.match(draw, /if \(I\.recording && drew && !I\.recordFail && kr->groups\.size\(\) == prog->groups\.size\(\)\)/);
+  const block = body(scene, 'void recordKeptBlock(const Program& prog, std::uint32_t g, std::size_t bi, const ReflectedBlock& b,');
+  assert.match(block, /else if \(prog\.wasSet\(mem\.id\)\)\s*\{\s*recordFail = true;/);
+  const kept = body(scene, 'bool Scene::drawKept(KeptDraw& k, const DrawInputs& matrices)');
+  const first = ['I.purgeReleasedViews();', 'k.epoch != I.recordEpoch || k.bindGroupEpoch != I.bindGroupEpoch || k.texGen != I.texGen',
+    'cached.version != k.geometryVersion', 'if (!matrices.drawMatrices(dm))', 'const bool timed = I.drawTimes.tick(I.perf);'].map((m) => kept.indexOf(m));
+  assert.ok(first.every((v, i) => v > 0 && (i === 0 || v > first[i - 1]!)), 'drawKept checks before it binds');
+  assert.ok(kept.indexOf('I.passSetBindGroup(') > kept.indexOf('const bool timed'), 'nothing bound before the checks');
+  assert.match(kept, /I\.blockSlices\.find\(kb\.layoutId, kb\.identHash, kb\.idents\.data\(\), kb\.idents\.size\(\), I\.frameSerial\)/);
+  assert.match(kept, /for \(const std::uint32_t i : kb\.unpacked\)/);
+  // the perf line, the bench and the host test
+  assert.match(read('wg_perf.hpp'), /sameMesh=%\.1f keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f"/);
+  assert.match(scene, /keptDraws: \$0, keepMiss: \$1, keepRecords: \$2/);
+  const bench = read(join('tools', 'osg-bench', 'osg_bench.cpp'));
+  for (const v of ['BENCH_LIGHT_FRESH', 'BENCH_ANIMATE', 'BENCH_UNIFORM_EVERY', 'BENCH_TEXSWAP', 'BENCH_STATE_EVERY', 'BENCH_MOVE', 'BENCH_HIDE'])
+    assert.ok(bench.includes(`"${v}"`), v);
+  assert.match(read(join('tools', 'osg-bench', 'pre.js')), /process\.env\.BENCH_KEEP === '0'/);
+  const t = read(join('test', 'wg_keep_test.cpp'));
+  for (const f of ['stateChanges();', 'textureSwaps();', 'lightChanges();', 'animated();', 'unchangedAndMoving();', 'culledThenVisible();'])
+    assert.ok(t.includes(f), f);
 });

@@ -10,6 +10,9 @@ globalThis.location = { search: '' };
 // traversal does too (its GL calls aside), to see what a change to OSG itself gives that renderer.
 if (typeof process !== 'undefined' && process.env.BENCH_WGLEAF === '0')
   globalThis.__omwWgpuLeaf = false;
+// OT3-1029 (round 11): BENCH_KEEP=0 draws every leaf in full (?wgkeep=0): no kept draws.
+if (typeof process !== 'undefined' && process.env.BENCH_KEEP === '0')
+  globalThis.__omwWgpuKeep = false;
 (function () {
   const pass = { drawIndexed() {}, draw() {}, setBindGroup() {}, setVertexBuffer() {}, setIndexBuffer() {}, setPipeline() {},
     setViewport() {}, beginOcclusionQuery() {}, endOcclusionQuery() {}, setScissorRect() {}, setBlendConstant() {},
@@ -19,7 +22,13 @@ if (typeof process !== 'undefined' && process.env.BENCH_WGLEAF === '0')
   // handles by their stub address: setBindGroup's bind group, setPipeline's pipeline, the buffers) into
   // a checksum printed at exit, so an A/B also proves the same calls with the same objects in the same
   // order, beside the writeBuffer checksum (bind groups and pipelines carry no bytes). Not for timing.
-  if (typeof process !== 'undefined' && process.env.BENCH_CMDSUM === '1') {
+  // OT3-1029 (round 11): BENCH_CMDSUM=2 folds, at each draw, what the draw reads: its arguments, the pipeline,
+  // each bound group and every vertex and index buffer bound, but not the bind groups' dynamic offsets (where in
+  // the uniform ring a block is, not what it holds: OMW_WGPU_BLOCK_SUM checks that). Two builds that draw the
+  // same with the same contents bound from other slices (and so other or skipped setBindGroup calls) print the
+  // same number.
+  const cmdsum = typeof process !== 'undefined' ? process.env.BENCH_CMDSUM : undefined;
+  if (cmdsum === '1' || cmdsum === '2') {
     let h = 0x811c9dc5 >>> 0, calls = 0;
     const fold = (v) => {
       if (v === undefined) v = -1;
@@ -30,16 +39,34 @@ if (typeof process !== 'undefined' && process.env.BENCH_WGLEAF === '0')
       h = Math.imul(h ^ (hi >>> 0), 16777619) >>> 0;
     };
     const proto = {};
+    const bound = { pipeline: undefined, groups: [], vertex: [], index: [] };
+    const draws = { draw: true, drawIndexed: true };
     for (const name of Object.keys(pass))
       proto[name] = function (...args) {
+        if (cmdsum === '2') {
+          if (name === 'setPipeline') bound.pipeline = args[0];
+          else if (name === 'setBindGroup') bound.groups[args[0]] = args[1];
+          else if (name === 'setVertexBuffer') bound.vertex[args[0]] = args.slice(1);
+          else if (name === 'setIndexBuffer') bound.index = args;
+          else if (draws[name]) {
+            ++calls;
+            fold(name);
+            for (const a of args) fold(a);
+            fold(bound.pipeline);
+            for (const g of bound.groups) fold(g);
+            for (const v of bound.vertex) if (v) for (const a of v) fold(a);
+            for (const a of bound.index) fold(a);
+          }
+          return;
+        }
         ++calls;
         fold(name);
         // setBindGroup(index, group, u32array, start, count): the offsets themselves
-        if (name === 'setBindGroup' && args.length === 5) { fold(args[0]); fold(args[1]); for (let k = 0; k < args[4]; k++) fold(args[2][args[3] + k]); return; }
+        if (name === 'setBindGroup' && args.length === 5) { fold(args[0]); fold(args[1]); if (cmdsum === '1') for (let k = 0; k < args[4]; k++) fold(args[2][args[3] + k]); return; }
         for (const a of args) fold(a);
       };
     globalThis.WebGPU.getJsObject = (p) => (p ? { __proto__: proto, h: Number(p) } : undefined);
-    process.on('exit', () => console.log('pass calls checksum ' + h.toString(16).padStart(8, '0') + ' over ' + calls + ' calls'));
+    process.on('exit', () => console.log((cmdsum === '2' ? 'draws checksum ' : 'pass calls checksum ') + h.toString(16).padStart(8, '0') + ' over ' + calls + ' calls'));
   }
 })();
 

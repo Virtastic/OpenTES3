@@ -734,6 +734,12 @@ namespace OmwWgpu
         // OT3-1029 (round 8): moved by every forgetObject (VertexBuf::DrawRecord: a module, program
         // or index list it names may be gone).
         std::uint64_t recordEpoch = 1;
+        // OT3-1029 (round 11): the KeptDraw the draw in progress fills (Scene::draw with DrawSource::record),
+        // and whether something of it cannot be kept (then it is left invalid).
+        KeptDraw* recording = nullptr;
+        bool recordFail = false;
+        std::vector<std::uint32_t> keptOffsets;
+        std::vector<std::uintptr_t> keptKey;
 
         std::string wgslRoot = "/resources/shaders/wgsl";
         // OT3-983: dense ids of every reflected uniform and sampler name (DrawInputs::uniformId).
@@ -936,6 +942,8 @@ namespace OmwWgpu
         std::uint64_t leavesSeen = 0; // OT3-1029: omw::wg::perf::gFastLeaves at the last frame end
         std::uint64_t appliedSeen = 0; // OT3-1029 (round 8): omw::wg::perf::gAppliedAnswers at the last frame end
         std::uint64_t sameGraphSeen = 0, sameMeshSeen = 0; // OT3-1029 (round 9): gSameGraphLeaves, gSameMeshLeaves
+        std::array<std::uint64_t, 8> keepMissesSeen{}; // OT3-1029 (round 11): gKeepMisses
+        std::uint64_t keepRecordsSeen = 0; // and gKeepRecords
         std::uint64_t osgFindsSeen = 0; // OT3-983 (5e0d6f72 follow-up): omw::wg::perf::gOsgFinds then
         // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
         std::uint64_t frameSerial = 0;
@@ -2811,6 +2819,157 @@ namespace OmwWgpu
         }
 
         // Packs every block of `prog` from `inputs` into the uniform ring and binds all groups.
+        // OT3-1029 (round 11): one block of the draw being recorded for keeping (KeptDraw): what it holds and
+        // what each asked member was written from. Not kept: a member answered from no source and no token
+        // (nothing names its value), an unfound member some draw set (GL reads the program's last value:
+        // order-dependent), a matrix block answered by a batch (a subclass's own matrices).
+        void recordKeptBlock(const Program& prog, std::uint32_t g, std::size_t bi, const ReflectedBlock& b,
+            const BlockPlan& plan, bool direct)
+        {
+            if (recordFail)
+                return;
+            KeptDraw& r = *recording;
+            const std::uint32_t index = static_cast<std::uint32_t>(r.blocks.size());
+            KeptDraw::Block& kb = r.blocks.emplace_back();
+            kb.group = g;
+            kb.index = static_cast<std::uint32_t>(bi);
+            kb.plan = &plan;
+            kb.matrices = plan.matrices;
+            if (plan.matrices)
+            {
+                recordFail = !direct;
+                return;
+            }
+            for (std::size_t k = 0; k < plan.asked.size(); ++k)
+            {
+                const BlockPlan::Member& mem = plan.members[plan.asked[k]];
+                if (plan.found[k])
+                {
+                    const UniformValue& v = plan.answers[k];
+                    if ((!v.source && !v.token) || (!v.floats && !v.ints))
+                    {
+                        recordFail = true;
+                        return;
+                    }
+                    KeptDraw::Source& src = r.sources.emplace_back();
+                    src.id = mem.id;
+                    src.name = mem.m->reflection.uniforms[mem.ui].name;
+                    src.value = v;
+                    src.block = index;
+                    src.member = plan.asked[k];
+                }
+                else if (prog.wasSet(mem.id))
+                {
+                    recordFail = true;
+                    return;
+                }
+                else
+                {
+                    const std::uint8_t seen = mem.m->uniformLogged[mem.ui];
+                    r.unset.emplace_back(mem.id, static_cast<std::uint8_t>(seen ? seen - 1 : 0));
+                }
+            }
+            if (plan.layoutId)
+            {
+                if (plan.opaqueMembers)
+                {
+                    recordFail = true;
+                    return;
+                }
+                kb.layoutId = plan.layoutId;
+                kb.identHash = plan.identHash;
+                kb.idents = plan.idents;
+            }
+            kb.bytes.assign(plan.last.data(), plan.last.data() + b.size);
+        }
+
+        // OT3-1029 (round 11): a texture group of the draw being recorded, bound from (or kept in) its
+        // TextureBindMemo: the bind group, the misses its memo replays, the unit asks and each read unit's source.
+        void recordKeptTextures(const Program::TextureGroupPlan& tp, const BindGroupLayoutInfo& info, const void* bindGroup,
+            const std::vector<std::uint64_t>& notes)
+        {
+            if (recordFail)
+                return;
+            KeptDraw& r = *recording;
+            for (std::size_t k = 0; k < tp.asks.size(); ++k)
+            {
+                const UniformValue& v = tp.answers[k];
+                if (!tp.found[k] || !v.source)
+                {
+                    recordFail = true;
+                    return;
+                }
+                KeptDraw::Source& src = r.sources.emplace_back();
+                src.id = tp.asks[k].id;
+                src.name = tp.asks[k].name;
+                src.value = v;
+                src.texture = true;
+            }
+            (void)info;
+            for (const std::uint32_t ti : tp.asking) // the bindings whose unit is read (inactive ones: defaults)
+            {
+                KeptDraw::Texture& t = r.textures.emplace_back();
+                t.unit = tp.units[ti];
+                t.src = tp.srcs[ti];
+                if (t.src)
+                {
+                    t.version = t.src->version;
+                    t.width = t.src->width;
+                    t.height = t.src->height;
+                }
+            }
+            KeptDraw::Group& kg = r.groups.emplace_back();
+            kg.textures = true;
+            kg.bindGroup = bindGroup;
+            kg.notes = notes;
+        }
+
+        // OT3-1023: the bind group of `key` (built by bindResources: [0] the layout, then each entry's
+        // resource): the program group's last one when the key is the same, else the device's cache, else
+        // a new one. OT3-1029 (round 11): shared with Scene::drawKept.
+        WGPUBindGroup bindGroupFor(const Program& prog, std::uint32_t g, const BindGroupLayoutInfo& info,
+            const std::vector<std::uintptr_t>& key, std::vector<WGPUBindGroupEntry>& entries)
+        {
+            // Before any lookup: a view released above (textureFor replacing a version) may have
+            // come back at the same address as one of this key's.
+            purgeReleasedViews();
+            WGPUBindGroup bg;
+            // OT3-1023: the bind group this program's group had last, when the key is the same
+            // (a run of one material, group 0's ring buffers): no hash of the key, no map search.
+            // The memo is stale once any bind group was released (bindGroupEpoch).
+            Program::GroupMemo& gm = prog.groupMemos[g];
+            if (gm.bg && gm.epoch == bindGroupEpoch && gm.key.size() == key.size()
+                && std::equal(key.begin(), key.end(), gm.key.begin()))
+            {
+                bg = gm.bg;
+                ++perf.bindGroupMemo;
+            }
+            else if (auto it = bindGroups.find(key); it != bindGroups.end())
+                bg = it->second;
+            else
+            {
+                if (bindGroups.size() > 8192)
+                    dropBindGroups(); // a crude bound; textures streaming in and out churn it
+                // OT3-1025: the entries only for a new bind group, from the key (built in the
+                // same order: blocks, textures, samplers, storage textures).
+                groupEntries(info, key, entries);
+                WGPUBindGroupDescriptor d = {};
+                d.layout = info.layout;
+                d.entryCount = entries.size();
+                d.entries = entries.data();
+                bg = wgpuDeviceCreateBindGroup(omw::wg::device(), &d);
+                ++perf.bindGroupsCreated;
+                bindGroups.emplace(key, bg);
+            }
+            if (gm.bg != bg)
+            {
+                gm.key.assign(key.begin(), key.end()); // capacity kept
+                gm.bg = bg;
+            }
+            gm.epoch = bindGroupEpoch;
+            return bg;
+        }
+
         bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,
             WGPUComputePassEncoder cp)
         {
@@ -2870,8 +3029,10 @@ namespace OmwWgpu
                     // answers the batch would give (each new every draw: the builtins are always asked
                     // again), without it. Its memo then holds nothing (another path's answers are in `answers`).
                     DrawInputs::DrawMatrices dm;
+                    bool direct = false; // OT3-1029 (round 11): for a kept draw's record
                     if (asked && plan.matrices && inputs.drawMatrices(dm))
                     {
+                        direct = true;
                         for (std::size_t k = 0; k < asked; ++k)
                         {
                             UniformValue& v = plan.answers[k];
@@ -3062,7 +3223,12 @@ namespace OmwWgpu
                     omw::wg::perf::gBlockSum = (omw::wg::perf::gBlockSum ^ (std::uint64_t(g) << 56 | std::uint64_t(bi) << 48))
                             * 0x100000001b3ull
                         ^ omw::wg::perf::wordHash(uniformRing.mirrors[chunk].data() + offset, b.size);
+                    if (omw::wg::perf::gBlockSumLog)
+                        std::fprintf(omw::wg::perf::gBlockSumLog, "F %u %zu %016llx\n", g, bi,
+                            (unsigned long long)omw::wg::perf::wordHash(uniformRing.mirrors[chunk].data() + offset, b.size));
 #endif
+                    if (recording)
+                        recordKeptBlock(prog, g, bi, b, plan, direct);
                     WGPUBuffer ringBuffer = uniformRing.buffers[chunk];
                     dynamicOffsets.push_back(static_cast<std::uint32_t>(offset));
                     key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));
@@ -3117,6 +3283,8 @@ namespace OmwWgpu
                             notedGroups.emplace_back(&prog, g);
                         }
                         ++perf.textureGroupMemo;
+                        if (recording)
+                            recordKeptTextures(*tp, info, e->bindGroup, e->notes);
                         WGPUBindGroup kept = static_cast<WGPUBindGroup>(e->bindGroup);
                         if (encState.bindGroup(g, kept, nullptr, 0))
                             passSetBindGroup(g, kept, 0, nullptr);
@@ -3297,43 +3465,7 @@ namespace OmwWgpu
                     key.push_back(reinterpret_cast<std::uintptr_t>(tex->attachView));
                 }
 
-                // Before any lookup: a view released above (textureFor replacing a version) may have
-                // come back at the same address as one of this key's.
-                purgeReleasedViews();
-                WGPUBindGroup bg;
-                // OT3-1023: the bind group this program's group had last, when the key is the same
-                // (a run of one material, group 0's ring buffers): no hash of the key, no map search.
-                // The memo is stale once any bind group was released (bindGroupEpoch).
-                Program::GroupMemo& gm = prog.groupMemos[g];
-                if (gm.bg && gm.epoch == bindGroupEpoch && gm.key.size() == key.size()
-                    && std::equal(key.begin(), key.end(), gm.key.begin()))
-                {
-                    bg = gm.bg;
-                    ++perf.bindGroupMemo;
-                }
-                else if (auto it = bindGroups.find(key); it != bindGroups.end())
-                    bg = it->second;
-                else
-                {
-                    if (bindGroups.size() > 8192)
-                        dropBindGroups(); // a crude bound; textures streaming in and out churn it
-                    // OT3-1025: the entries only for a new bind group, from the key (built in the
-                    // same order: blocks, textures, samplers, storage textures).
-                    groupEntries(info, key, entries);
-                    WGPUBindGroupDescriptor d = {};
-                    d.layout = info.layout;
-                    d.entryCount = entries.size();
-                    d.entries = entries.data();
-                    bg = wgpuDeviceCreateBindGroup(omw::wg::device(), &d);
-                    ++perf.bindGroupsCreated;
-                    bindGroups.emplace(key, bg);
-                }
-                if (gm.bg != bg)
-                {
-                    gm.key.assign(key.begin(), key.end()); // capacity kept
-                    gm.bg = bg;
-                }
-                gm.epoch = bindGroupEpoch;
+                const WGPUBindGroup bg = bindGroupFor(prog, g, info, key, entries);
                 if (tp)
                 {
                     // OT3-1029 (round 7): this bind group for these sources, at these generations (the
@@ -3341,6 +3473,17 @@ namespace OmwWgpu
                     noteRecord = nullptr;
                     if (keepGroup)
                         tp->memo.keep(tp->now.data(), tp->asks.size(), texGen, bindGroupEpoch, bg, tp->notes);
+                }
+                // OT3-1029 (round 11): a kept draw binds this group again as a texture group kept with its
+                // sources, or as blocks only (looked up again from the frame's slices); nothing else.
+                if (recording)
+                {
+                    if (tp && keepGroup)
+                        recordKeptTextures(*tp, info, bg, tp->notes);
+                    else if (!info.textures.empty() || !info.samplers.empty() || !info.storage.empty() || !rp)
+                        recordFail = true;
+                    else
+                        recording->groups.emplace_back();
                 }
                 // Dynamic offsets go in binding order; info.blocks is sorted by binding.
                 // OT3-983: a render pass skips a group it already has bound with these offsets.
@@ -3650,6 +3793,13 @@ namespace OmwWgpu
             I.sameGraphSeen = omw::wg::perf::gSameGraphLeaves;
             I.perf.sameMeshLeaves = omw::wg::perf::gSameMeshLeaves - I.sameMeshSeen;
             I.sameMeshSeen = omw::wg::perf::gSameMeshLeaves;
+            for (std::size_t i = 0; i < I.keepMissesSeen.size(); ++i) // OT3-1029 (round 11)
+            {
+                I.perf.keepMisses[i] = omw::wg::perf::gKeepMisses[i] - I.keepMissesSeen[i];
+                I.keepMissesSeen[i] = omw::wg::perf::gKeepMisses[i];
+            }
+            I.perf.keepRecords = omw::wg::perf::gKeepRecords - I.keepRecordsSeen;
+            I.keepRecordsSeen = omw::wg::perf::gKeepRecords;
             // OT3-983 (5e0d6f72 follow-up): the bridge's OSG map searches since the previous frame end.
             I.perf.osgFinds = omw::wg::perf::gOsgFinds - I.osgFindsSeen;
             I.osgFindsSeen = omw::wg::perf::gOsgFinds;
@@ -3700,6 +3850,13 @@ namespace OmwWgpu
                     w.avg(&FramePerf::appliedAnswers), w.avg(&FramePerf::drawBlocksDirect), w.avg(&FramePerf::drawRecords));
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { slices: $0, sameGraph: $1, sameMesh: $2 }); },
                     w.avg(&FramePerf::uniformSlices), w.avg(&FramePerf::sameGraphLeaves), w.avg(&FramePerf::sameMeshLeaves));
+                // OT3-1029 (round 11): kept draws, and why the others were not (wg_keep.hpp Verdict; keepScene: the
+                // scene refused a checked record).
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { keptDraws: $0, keepMiss: $1, keepRecords: $2, keepNone: $3,
+                    keepEpoch: $4, keepGeometry: $5, keepChain: $6, keepTexture: $7, keepUniform: $8, keepScene: $9 }); },
+                    w.avg(&FramePerf::keptDraws), w.keepMissesAvg(), w.avg(&FramePerf::keepRecords), w.keepMissesAvg(1),
+                    w.keepMissesAvg(2), w.keepMissesAvg(3), w.keepMissesAvg(4), w.keepMissesAvg(5), w.keepMissesAvg(6),
+                    w.keepMissesAvg(8));
                 // clang-format on
                 I.perfWindow.restart(now);
             }
@@ -3951,6 +4108,26 @@ namespace OmwWgpu
             && !I.dumping();
         if (recordable)
             rec = I.matchRecord(cached, draw, clipHw);
+        // OT3-1029 (round 11): the KeptDraw this draw fills for a later frame (bindResources' blocks and
+        // groups, the primitives below), left invalid when anything of it cannot be kept.
+        KeptDraw* const kr = draw.record;
+        if (kr)
+        {
+            kr->valid = false;
+            kr->sources.clear();
+            kr->textures.clear();
+            kr->blocks.clear();
+            kr->groups.clear();
+            kr->unset.clear();
+            kr->dirtyList.clear();
+        }
+        struct RecordingEnd
+        {
+            Impl& I;
+            ~RecordingEnd() { I.recording = nullptr; }
+        } recordingEnd{ I };
+        I.recording = kr && recordable ? kr : nullptr;
+        I.recordFail = false;
         Impl::ProgramMemo& pm = I.programMemo;
         if (rec)
         {
@@ -4251,6 +4428,9 @@ namespace OmwWgpu
         for (std::size_t pi = 0; pi < draw.primitives.size(); ++pi)
         {
             const PrimitiveSource& p = draw.primitives[pi];
+            KeptDraw::Prim* const kept = I.recording ? &kr->prims[pi] : nullptr; // OT3-1029 (round 11)
+            if (kept)
+                *kept = KeptDraw::Prim();
             WGPURenderPipeline pipe = nullptr;
             const Impl::IndexBuf* ib = nullptr;
             std::uint32_t instances = 0;
@@ -4292,6 +4472,15 @@ namespace OmwWgpu
                     kp->indices = ib;
                     kp->drawInstances = instances;
                 }
+            }
+            if (kept)
+            {
+                kept->skip = false;
+                kept->pipeline = pipe;
+                kept->indices = ib;
+                kept->count = p.count;
+                kept->first = p.first;
+                kept->instances = instances;
             }
             if (I.encState.pipeline(pipe))
                 I.passSetPipeline(pipe);
@@ -4342,6 +4531,32 @@ namespace OmwWgpu
             keep->usesInstance = usesInstance;
             keep->valid = true;
         }
+        if (I.recording && drew && !I.recordFail && kr->groups.size() == prog->groups.size())
+        {
+            // OT3-1029 (round 11): what Scene::drawKept checks and binds again.
+            kr->program = prog;
+            kr->geometry = &cached;
+            kr->geometryVersion = draw.geometryVersion;
+            kr->epoch = I.recordEpoch;
+            kr->bindGroupEpoch = I.bindGroupEpoch;
+            kr->texGen = I.texGen;
+            kr->setGen = prog->setGen;
+            kr->colors = I.passColor;
+            kr->colorCount = I.passColorCount;
+            kr->opaqueAlpha = I.passOpaqueAlpha;
+            kr->samples = I.passSamples;
+            kr->depth = I.passDepth;
+            kr->reversedZ = I.passConv.reversedZ;
+            kr->flipY = I.passConv.flipY;
+            kr->clip = clipHw;
+            kr->depthNear = draw.gl.depthNear;
+            kr->depthFar = draw.gl.depthFar;
+            kr->reads = reads;
+            kr->usesConstant = usesConstant;
+            kr->usesInstance = usesInstance;
+            kr->primCount = static_cast<std::uint8_t>(draw.primitives.size());
+            kr->valid = true;
+        }
         if (drew)
         {
             ++I.stats.draws;
@@ -4350,6 +4565,328 @@ namespace OmwWgpu
         if (I.passCmds.full())
             I.flushPass(); // OT3-1017: a long pass replays in pieces of ~kFlushWords
         return drew;
+    }
+
+    // OT3-1029 (round 11): a draw kept from an earlier frame (KeptDraw, wg_keep.hpp), drawn again: the bind
+    // groups, buffers, pipelines and index lists its record holds, each block's bytes from the frame's
+    // slices or the record's copy (with the members the bridge found moved written into it first), and
+    // the per-draw matrices computed as bindResources computes them. The same calls in the same order
+    // as Scene::draw makes for it, so what each draw reads is the same (OMW_WGPU_BLOCK_SUM, and
+    // OMW_WGPU_DRAW_SUM: the bytes bound, the pipelines, texture groups, buffers and draw arguments);
+    // the frame's miss counts and by-name lines too (the record's unset members, the blocks' unused
+    // names, the texture groups' notes, as the full path counts them). Everything that can refuse is
+    // checked before the first call.
+    bool Scene::drawKept(KeptDraw& k, const DrawInputs& matrices)
+    {
+        Impl& I = *mImpl;
+        if (!k.valid || !I.pass || I.dumping())
+            return false;
+        auto refuse = [&]() {
+            k.valid = false;
+            ++I.perf.keptRefused;
+            return false;
+        };
+        // A view released since may have come back at one of the kept bind groups' addresses: released
+        // first, so the epochs below say whether any bind group the record names is gone.
+        I.purgeReleasedViews();
+        const bool clipHw = I.passClip && omw::wg::hasFeature(WGPUFeatureName_ClipDistances);
+        if (k.epoch != I.recordEpoch || k.bindGroupEpoch != I.bindGroupEpoch || k.texGen != I.texGen || k.clip != clipHw
+            || k.colorCount != I.passColorCount || k.opaqueAlpha != I.passOpaqueAlpha || k.samples != I.passSamples
+            || k.depth != I.passDepth || k.reversedZ != I.passConv.reversedZ || k.flipY != I.passConv.flipY)
+            return refuse();
+        for (std::uint32_t i = 0; i < I.passColorCount; ++i)
+            if (k.colors[i] != I.passColor[i])
+                return refuse();
+        const Impl::Program& prog = *static_cast<const Impl::Program*>(k.program);
+        if (k.groups.size() != prog.groups.size())
+            return refuse();
+        Impl::VertexBuf& cached = *static_cast<Impl::VertexBuf*>(const_cast<void*>(k.geometry));
+        if (cached.version != k.geometryVersion || !(cached.buffer || cached.range.valid()))
+            return refuse();
+        for (const KeptDraw::Texture& t : k.textures)
+            if (t.src && (t.src->version != t.version || t.src->width != t.width || t.src->height != t.height))
+                return refuse();
+        if (k.setGen != prog.setGen)
+        {
+            for (const auto& [id, kind] : k.unset)
+                if (prog.wasSet(id))
+                    return refuse(); // GL reads what that draw set now
+            k.setGen = prog.setGen;
+        }
+        DrawInputs::DrawMatrices dm;
+        bool haveMatrices = false;
+        for (const KeptDraw::Block& kb : k.blocks)
+            if (kb.matrices && !haveMatrices)
+            {
+                if (!matrices.drawMatrices(dm))
+                    return refuse();
+                haveMatrices = true;
+            }
+        // The members the bridge found moved: their blocks' idents now (the bytes are written below, unless
+        // a slice of the frame already holds them). A sampler unit that moved: the full path.
+        for (const std::uint32_t i : k.dirtyList)
+            if (k.sources[i].texture)
+                return refuse();
+        for (const std::uint32_t i : k.dirtyList)
+        {
+            KeptDraw::Source& src = k.sources[i];
+            KeptDraw::Block& kb = k.blocks[src.block];
+            if (!src.unpacked)
+            {
+                src.unpacked = true;
+                kb.unpacked.push_back(i);
+            }
+            if (kb.layoutId)
+            {
+                omw::wg::perf::ValueIdent now{ src.value.source, src.value.version };
+                if (!src.value.source)
+                    now = omw::wg::perf::ValueIdent{ nullptr, src.value.token };
+                kb.identHash ^= omw::wg::perf::identShare(src.member, kb.idents[src.member])
+                    ^ omw::wg::perf::identShare(src.member, now);
+                kb.idents[src.member] = now;
+            }
+        }
+
+        const bool timed = I.drawTimes.tick(I.perf);
+        struct DrawTimer
+        {
+            double* sum;
+            const double start;
+            ~DrawTimer()
+            {
+                if (sum)
+                    *sum += emscripten_get_now() - start;
+            }
+        } timer{ timed ? &I.perf.drawMs : nullptr, timed ? emscripten_get_now() : 0.0 };
+
+        for (const auto& [id, kind] : k.unset)
+            I.noteMiss(false, static_cast<MissKind>(kind), id);
+        std::size_t nextBlock = 0;
+        for (std::uint32_t g = 0; g < prog.groups.size(); ++g)
+        {
+            const Impl::BindGroupLayoutInfo& info = prog.groups[g];
+            const KeptDraw::Group& kg = k.groups[g];
+            if (kg.textures)
+            {
+                // As a TextureBindMemo hit: its notes once per run of the same notes, the kept bind group.
+                Impl::Program::TextureGroupPlan& tp = prog.texturePlan(g);
+                if (!(tp.pendingDraws && tp.pendingNotes == kg.notes))
+                {
+                    I.flushTextureNotes(tp);
+                    tp.pendingNotes = kg.notes;
+                }
+                if (!kg.notes.empty() && tp.pendingDraws++ == 0 && !tp.queued)
+                {
+                    tp.queued = true;
+                    I.notedGroups.emplace_back(&prog, g);
+                }
+                ++I.perf.textureGroupMemo;
+                WGPUBindGroup bg = static_cast<WGPUBindGroup>(const_cast<void*>(kg.bindGroup));
+                if (I.encState.bindGroup(g, bg, nullptr, 0))
+                    I.passSetBindGroup(g, bg, 0, nullptr);
+                continue;
+            }
+            std::vector<std::uint32_t>& offsets = I.keptOffsets;
+            std::vector<std::uintptr_t>& key = I.keptKey;
+            offsets.clear();
+            key.clear();
+            key.push_back(reinterpret_cast<std::uintptr_t>(info.layout));
+            for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)
+            {
+                const ReflectedBlock& b = info.blocks[bi];
+                const std::size_t kbi = nextBlock++;
+                if (kbi >= k.blocks.size())
+                    return refuse();
+                KeptDraw::Block& kb = k.blocks[kbi];
+                Impl::BlockPlan& plan = *static_cast<Impl::BlockPlan*>(const_cast<void*>(kb.plan));
+                // The block's unused names, counted per draw as bindResources counts them.
+                if (plan.unusedGen != prog.setGen)
+                {
+                    I.flushUnused(plan);
+                    plan.unusedLive.clear();
+                    for (const std::uint32_t id : plan.unused)
+                        if (!prog.wasSet(id))
+                            plan.unusedLive.push_back(id);
+                    plan.unusedGen = prog.setGen;
+                }
+                if (!plan.unusedLive.empty() && plan.unusedDraws++ == 0)
+                    I.unusedPlans.push_back(&plan);
+                ++I.perf.uniformBlocks;
+                std::uint32_t chunk = 0;
+                std::uint64_t offset = 0;
+                if (kb.matrices)
+                {
+                    // bindResources' direct path: the three matrices into the program's mirror, a member whose
+                    // answer carries its last write's token kept, the slice reused when no byte changed.
+                    std::uint8_t* block = plan.last.data();
+                    bool changed = false;
+                    for (std::size_t q = 0; q < plan.asked.size(); ++q)
+                    {
+                        UniformValue& v = plan.answers[q];
+                        const std::uint8_t which = plan.matrix[q];
+                        v.floats = which == 0 ? dm.modelView : which == 1 ? dm.modelViewProjection : dm.normal;
+                        v.ints = nullptr;
+                        v.count = which == 2 ? 9 : 16;
+                        v.token = which == 2 ? dm.normalToken : 0;
+                        v.source = nullptr;
+                        plan.found[q] = v.floats != nullptr;
+                        Impl::BlockPlan::Member& mem = plan.members[plan.asked[q]];
+                        if (!plan.found[q])
+                            continue; // (drawMatrices answers all three)
+                        if (omw::wg::uniforms::sameToken(mem.token, v.token))
+                        {
+                            ++I.perf.uniformsSame;
+                            continue;
+                        }
+                        const ReflectedUniform& u = mem.m->reflection.uniforms[mem.ui];
+                        changed |= omw::wg::uniforms::writeAnswer(u, mem.layout, mem.token, v.floats, v.ints, v.count,
+                            v.token, block, b.size, I.blockScratch.data());
+                        prog.markSet(mem.id);
+                    }
+                    plan.batch.owner = nullptr;
+                    plan.batch.sparse = false;
+                    ++I.perf.drawBlocksDirect;
+                    if (plan.memo.reusable(I.frameSerial, !changed))
+                    {
+                        chunk = plan.memo.chunk;
+                        offset = plan.memo.offset;
+                        ++I.perf.uniformBlocksReused;
+                    }
+                    else
+                    {
+                        const std::optional<RingSlice> off = I.ringAlloc(I.uniformRing, b.size);
+                        if (!off)
+                        {
+                            plan.memo = omw::wg::perf::BlockMemo();
+                            return refuse();
+                        }
+                        chunk = off->chunk;
+                        offset = off->offset;
+                        I.perf.uniformBytes += b.size;
+                        std::memcpy(I.uniformRing.mirrors[chunk].data() + offset, block, b.size);
+                        plan.memo.remember(I.frameSerial, chunk, offset);
+                    }
+                }
+                else
+                {
+                    if (kb.bytes.size() != b.size)
+                        return refuse();
+                    const omw::wg::perf::BlockSliceCache::Slice* hit = kb.layoutId
+                        ? I.blockSlices.find(kb.layoutId, kb.identHash, kb.idents.data(), kb.idents.size(), I.frameSerial)
+                        : nullptr;
+                    if (hit)
+                    {
+                        // (the slice holds what the moved members are now; `bytes` takes them when uploaded)
+                        chunk = hit->chunk;
+                        offset = hit->offset;
+                        ++I.perf.uniformSlices;
+                    }
+                    else
+                    {
+                        for (const std::uint32_t i : kb.unpacked)
+                            {
+                                KeptDraw::Source& src = k.sources[i];
+                                src.unpacked = false;
+                                const Impl::BlockPlan::Member& mem = plan.members[src.member];
+                                const ReflectedUniform& u = mem.m->reflection.uniforms[mem.ui];
+                                std::uint64_t token = 0; // (the record's own copy: the mirror's tokens untouched)
+                                omw::wg::uniforms::writeAnswer(u, mem.layout, token, src.value.floats, src.value.ints,
+                                    src.value.count, src.value.token, kb.bytes.data(), b.size, I.blockScratch.data());
+                            }
+                        kb.unpacked.clear();
+                        const std::optional<RingSlice> off = I.ringAlloc(I.uniformRing, b.size);
+                        if (!off)
+                            return refuse();
+                        chunk = off->chunk;
+                        offset = off->offset;
+                        I.perf.uniformBytes += b.size;
+                        std::memcpy(I.uniformRing.mirrors[chunk].data() + offset, kb.bytes.data(), b.size);
+                        if (kb.layoutId)
+                            I.blockSlices.keep(kb.layoutId, kb.identHash, kb.idents.data(), kb.idents.size(), I.frameSerial,
+                                chunk, offset);
+                    }
+                }
+#ifdef OMW_WGPU_BLOCK_SUM
+                omw::wg::perf::gBlockSum = (omw::wg::perf::gBlockSum ^ (std::uint64_t(g) << 56 | std::uint64_t(bi) << 48))
+                        * 0x100000001b3ull
+                    ^ omw::wg::perf::wordHash(I.uniformRing.mirrors[chunk].data() + offset, b.size);
+                if (omw::wg::perf::gBlockSumLog)
+                    std::fprintf(omw::wg::perf::gBlockSumLog, "K %u %zu %016llx\n", g, bi,
+                        (unsigned long long)omw::wg::perf::wordHash(I.uniformRing.mirrors[chunk].data() + offset, b.size));
+#endif
+                offsets.push_back(static_cast<std::uint32_t>(offset));
+                key.push_back(reinterpret_cast<std::uintptr_t>(I.uniformRing.buffers[chunk]));
+            }
+            const WGPUBindGroup bg = I.bindGroupFor(prog, g, info, key, I.scratchEntries);
+            if (I.encState.bindGroup(g, bg, offsets.data(), offsets.size()))
+                I.passSetBindGroup(g, bg, offsets.size(), offsets.data());
+        }
+        for (const std::uint32_t i : k.dirtyList)
+            k.sources[i].dirty = false;
+        k.dirtyList.clear();
+
+        // The geometry's buffers as Scene::draw binds a cached geometry.
+        WGPUBuffer vbuf = I.vertexBufferOf(cached);
+        WGPUBuffer dbuf = vbuf, ibuf = vbuf;
+        std::uint64_t voff = 0, doff = 0, ioff = 0;
+        std::int32_t baseVertex = 0;
+        if (cached.range.valid())
+        {
+            baseVertex = omw::wg::arena::baseVertexOf(cached.range.offset, cached.stride);
+            doff = cached.range.offset + cached.perDrawAt;
+            ++I.perf.arenaDraws;
+        }
+        else
+        {
+            doff = cached.perDrawAt;
+            ioff = alignUp64(cached.perDrawAt + std::max<std::uint32_t>(cached.layout.drawStride, 4), 256);
+        }
+        if (readsVertexBuffer(k.reads, PerVertexBuffer) && I.encState.vertexBuffer(PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE))
+            I.passSetVertexBuffer(PerVertexBuffer, vbuf, voff, WGPU_WHOLE_SIZE);
+        if (readsVertexBuffer(k.reads, PerDrawBuffer) && I.encState.vertexBuffer(PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE))
+            I.passSetVertexBuffer(PerDrawBuffer, dbuf, doff, WGPU_WHOLE_SIZE);
+        if (k.usesConstant && I.encState.vertexBuffer(ConstantBuffer, I.constantAttrib, 0, 16))
+            I.passSetVertexBuffer(ConstantBuffer, I.constantAttrib, 0, 16);
+        if (k.usesInstance && I.encState.vertexBuffer(PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE))
+            I.passSetVertexBuffer(PerInstanceBuffer, ibuf, ioff, WGPU_WHOLE_SIZE);
+        float minDepth = 0.f, maxDepth = 1.f;
+        const bool depthRanged = viewportDepthRange(k.depthNear, k.depthFar, I.passConv.reversedZ, minDepth, maxDepth);
+        if (depthRanged)
+            I.passSetViewport(I.passViewport[0], I.passViewport[1], I.passViewport[2], I.passViewport[3], minDepth,
+                maxDepth);
+        bool drew = false;
+        for (std::size_t pi = 0; pi < k.primCount; ++pi)
+        {
+            const KeptDraw::Prim& p = k.prims[pi];
+            if (p.skip)
+                continue;
+            WGPURenderPipeline pipe = static_cast<WGPURenderPipeline>(const_cast<void*>(p.pipeline));
+            if (I.encState.pipeline(pipe))
+                I.passSetPipeline(pipe);
+            if (const auto* ib = static_cast<const Impl::IndexBuf*>(p.indices))
+            {
+                WGPUBuffer indices = I.indexBufferOf(*ib);
+                if (I.encState.indexBuffer(indices, static_cast<std::uint32_t>(ib->format), 0, WGPU_WHOLE_SIZE))
+                    I.passSetIndexBuffer(indices, toWgpu(ib->format), 0, WGPU_WHOLE_SIZE);
+                I.passDrawIndexed(ib->count, p.instances, ib->firstIndex, baseVertex, 0);
+            }
+            else
+                I.passDraw(p.count, p.instances, p.first + static_cast<std::uint32_t>(baseVertex), 0);
+            ++I.perf.primitives;
+            drew = true;
+        }
+        if (depthRanged)
+            I.passSetViewport(I.passViewport[0], I.passViewport[1], I.passViewport[2], I.passViewport[3], 0.f, 1.f);
+        if (drew)
+        {
+            ++I.stats.draws;
+            ++I.perf.draws;
+            ++I.perf.keptDraws;
+            ++omw::wg::perf::gKeptDraws;
+        }
+        if (I.passCmds.full())
+            I.flushPass();
+        return true;
     }
 
     bool Scene::dispatch(const ComputeSource& c)

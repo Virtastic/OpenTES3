@@ -533,6 +533,14 @@ namespace omw::wg::perf
         std::uint64_t uniformSlices = 0;
         std::uint64_t sameGraphLeaves = 0;
         std::uint64_t sameMeshLeaves = 0;
+        // OT3-1029 (round 11): draws kept from an earlier frame (Scene::drawKept: nothing applied, gathered or
+        // asked; the matrices computed), kept draws the scene refused (a pass format, a cache dropped, an
+        // upload: the leaf drew in full), the leaves whose record did not hold (gKeepMisses, per verdict of
+        // wg_keep.hpp: none, epoch, geometry, chain, texture, uniform) and the records made (gKeepRecords).
+        std::uint64_t keptDraws = 0;
+        std::uint64_t keptRefused = 0;
+        std::uint64_t keepRecords = 0;
+        std::array<std::uint64_t, 8> keepMisses{};
     };
 
     // ---- OT3-1023: which draws are timed --------------------------------------------------------------
@@ -643,6 +651,11 @@ namespace omw::wg::perf
             mSum.uniformSlices += f.uniformSlices;
             mSum.sameGraphLeaves += f.sameGraphLeaves;
             mSum.sameMeshLeaves += f.sameMeshLeaves;
+            mSum.keptDraws += f.keptDraws;
+            mSum.keptRefused += f.keptRefused;
+            mSum.keepRecords += f.keepRecords;
+            for (std::size_t i = 0; i < f.keepMisses.size(); ++i)
+                mSum.keepMisses[i] += f.keepMisses[i];
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -660,6 +673,21 @@ namespace omw::wg::perf
         double avg(std::uint64_t FramePerf::*field) const { return mFrames ? double(mSum.*field) / double(mFrames) : 0.0; }
         double avgMs(double FramePerf::*field) const { return mFrames ? mSum.*field / double(mFrames) : 0.0; }
         double maxFrameMs() const { return mMaxFrameMs; }
+        // OT3-1029 (round 11): kept-draw misses a frame, every verdict but "no record" (index 1) and the
+        // scene's refusals; `verdict` >= 0: that verdict's alone (8: the scene's refusals).
+        double keepMissesAvg(int verdict = -1) const
+        {
+            if (!mFrames)
+                return 0.0;
+            if (verdict == 8)
+                return double(mSum.keptRefused) / double(mFrames);
+            if (verdict >= 0)
+                return double(mSum.keepMisses[static_cast<std::size_t>(verdict) & 7]) / double(mFrames);
+            std::uint64_t n = mSum.keptRefused;
+            for (std::size_t i = 2; i < mSum.keepMisses.size(); ++i)
+                n += mSum.keepMisses[i];
+            return double(n) / double(mFrames);
+        }
 
         std::string line(std::uint64_t frameNumber, double nowMs) const
         {
@@ -672,7 +700,7 @@ namespace omw::wg::perf
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
                 "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f "
                 "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f leaves=%.1f texMemo=%.1f sparse=%.1f applied=%.1f direct=%.1f records=%.1f "
-                "slices=%.1f sameGraph=%.1f sameMesh=%.1f",
+                "slices=%.1f sameGraph=%.1f sameMesh=%.1f keptDraws=%.1f keepMiss=%.1f keepRecords=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -689,7 +717,7 @@ namespace omw::wg::perf
                 avg(&FramePerf::uniformsKept), avg(&FramePerf::fastLeaves), avg(&FramePerf::textureGroupMemo),
                 avg(&FramePerf::uniformBatchesSparse), avg(&FramePerf::appliedAnswers), avg(&FramePerf::drawBlocksDirect),
                 avg(&FramePerf::drawRecords), avg(&FramePerf::uniformSlices), avg(&FramePerf::sameGraphLeaves),
-                avg(&FramePerf::sameMeshLeaves));
+                avg(&FramePerf::sameMeshLeaves), avg(&FramePerf::keptDraws), keepMissesAvg(), avg(&FramePerf::keepRecords));
             return buf;
         }
 
@@ -1120,9 +1148,15 @@ namespace omw::wg::perf
     // with the previous leaf's drawable (the perf line's sameGraph= and sameMesh=, per-frame difference).
     inline std::uint64_t gSameGraphLeaves = 0;
     inline std::uint64_t gSameMeshLeaves = 0;
+    // OT3-1029 (round 11): the WebGPU leaf's kept-draw checks that did not keep, by wg_keep.hpp Verdict
+    // (index 0, Keep, unused), and the records it made (the perf line's keepMiss= and keepRecords=).
+    inline std::array<std::uint64_t, 8> gKeepMisses{};
+    inline std::uint64_t gKeepRecords = 0;
+    inline std::uint64_t gKeptDraws = 0; // the scene's kept draws since the start (osg-bench's share)
 #ifdef OMW_WGPU_BLOCK_SUM
     // osg-bench (round 9): every bound block's contents, folded in draw order (wgpu_scene.cpp bindResources).
     inline std::uint64_t gBlockSum = 0;
+    inline std::FILE* gBlockSumLog = nullptr; // osg-bench BENCH_SUMLOG: each bound block, in order
 #endif
     inline std::uint64_t newValueToken()
     {
