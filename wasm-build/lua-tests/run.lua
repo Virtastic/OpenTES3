@@ -24678,6 +24678,55 @@ do
     gl:find('homeUnlessFiledFn = function(cellKey, filed) return actors.homeUnlessFiled(cellKey, filed) end', 1, true) ~= nil)
 end
 
+print('identity.lua -- finding 063: a corpse\'s base (its abilities taken off) is never declared')
+do
+  fresh()
+  env = stubs.install({})
+  local identity = require('scripts.mp.identity')
+  local ty = package.loaded['openmw.types']
+  local dead = false
+  local prevDead = ty.Actor.isDead
+  ty.Actor.isDead = function() return dead end
+  local function attrsSent()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'PlayerAttributes' then out[#out + 1] = c.body.agility end end
+    return out
+  end
+  local function skillsSent()
+    local n = 0
+    for _, c in ipairs(env.calls.events) do if c.name == 'PlayerSkills' then n = n + 1 end end
+    return n
+  end
+  env.attrs.agility.base = 65 -- The Lover's +25 is on the base (Flag_AffectsBaseValues)
+  env.skills.longblade = { base = 30, current = 30, damage = 0, progress = 0 }
+  identity.markBaselineReady()
+  identity.tick(0) -- seeds
+  local before, skBefore = #attrsSent(), skillsSent()
+  -- the death animation ends: killDeadActors clears the active spells, the ability's 25 go
+  dead = true
+  env.attrs.agility.base = 40
+  for name in pairs(env.skills) do env.skills[name].base = env.skills[name].base - 5 end
+  identity.tick(1.5); identity.tick(3.0); identity.tick(4.5)
+  check('the corpse\'s lowered base is not declared', #attrsSent() == before, table.concat(attrsSent(), ','))
+  check('...nor its lowered skills', skillsSent() == skBefore, tostring(skillsSent() - skBefore) .. ' PlayerSkills sent')
+  -- the respawn: alive, and the frame after it the ability is not back yet
+  dead = false
+  identity.tick(6.0)
+  check('the first alive frame, before the abilities are back, is not declared either', #attrsSent() == before,
+    table.concat(attrsSent(), ','))
+  env.attrs.agility.base = 65
+  for name in pairs(env.skills) do env.skills[name].base = env.skills[name].base + 5 end
+  for i = 1, 12 do identity.tick(6.0 + i * 0.1) end
+  identity.tick(9.0)
+  check('back to the base it had: nothing to declare, no raise', #attrsSent() == before, table.concat(attrsSent(), ','))
+  -- a real change after the hold is declared as ever
+  env.attrs.agility.base = 66
+  identity.tick(10.5)
+  local s = attrsSent()
+  check('a level-up after the hold is declared', #s == before + 1 and s[#s] == 66, table.concat(s, ','))
+  ty.Actor.isDead = prevDead
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

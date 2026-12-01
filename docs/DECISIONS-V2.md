@@ -1321,3 +1321,13 @@ templates carry `scriptClasses = true` and the config check WARNs while it is of
 the sim peer as checked orders, instead of running on the peer for everyone or on one client's AI-off puppets; a
 per-script patch for each quest that sets NPCs on each other would never be finished. It has never been run as a
 whole suite, so it ships only on a passing proof run (coordinator's choice of option 1, delegated).
+
+## Finding 063 A dead body declares no attributes or skills (2026-12-01, delegated)
+
+**Decision.** The client does not declare its attributes and skills while dead, nor for a few frames after the
+respawn; the last declaration made alive stands. The declared base keeps the abilities' fortify in it, as every
+stored character already does. Characters stored lowered by a tab closed during a death wait are not repaired.
+**Why.** A death takes a birthsign ability's points off the base until the respawn (the engine clears the active
+spells of a corpse), so the corpse's base was stored as a loss and the respawn logged as an implausible raise;
+subtracting the abilities instead would change what every stored record means. A repair would need to know which
+characters were hit, which nothing records (docs/sp-with-friends/063-death-lowers-ability-attributes.md).

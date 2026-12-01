@@ -61,9 +61,11 @@ const OWN_WEAR_TYPES = new Set(['Lockpick', 'Probe', 'Repair', 'Light']);
 const MAX_STAT_ENTRIES = 64;
 const MAX_STAT_KEY = 32;
 // #369: a player's BASE attribute or skill reaches 100 by play (level-ups, training and use stop
-// there). Fortify Skill/Attribute, abilities and werewolf form are MODIFIERS (actorutil.cpp
+// there). Fortify Skill/Attribute spells, items and werewolf form are MODIFIERS (actorutil.cpp
 // setModifier) and never travel here: snapProgression sends `.base` only, so an honest Fortify
-// Acrobatics item is never measured against this. OT3-589: a base DOES pass 100 through the
+// Acrobatics item is never measured against this. An ABILITY's fortify (a birthsign's, The
+// Lover's +25 Agility) is on the BASE (spelleffects.cpp Flag_AffectsBaseValues) and does travel;
+// a death takes it off until the respawn, so the client does not declare while dead (finding 063). OT3-589: a base DOES pass 100 through the
 // content's own scripts -- Morrowind.esm rewards Player->ModMercantile +1/+2/+3 and
 // Player->ModStrength +2, and a player already at 100 keeps them -- so the bound is 100 plus
 // that headroom. The raise budget (STAT_BUCKET_*) is what paces a climb to it.

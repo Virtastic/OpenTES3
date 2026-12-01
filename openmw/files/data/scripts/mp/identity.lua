@@ -158,6 +158,20 @@ local pendingPhase2 = nil -- rejoin record awaiting the post-chargen stats pass
 -- OT3-613: the saved active effects, re-added on the tick AFTER the stats pass (see applyPhase2).
 local pendingActives = nil
 local phase2At = 0
+-- Finding 063 (OT3-1063): A DEATH TAKES THE ABILITIES OFF, AND THEIR SHARE OF THE BASE WITH THEM.
+-- An ability's Fortify Attribute / Fortify Skill is applied to the BASE (spelleffects.cpp,
+-- Flag_AffectsBaseValues): The Lover's +25 Agility, Lady's Grace, The Steed. When the death
+-- animation ends, Actors::killDeadActors clears every active spell, which takes those points back
+-- off the base, and the engine puts the abilities on again only once the body is alive
+-- (ActiveSpells::update, !isDead). So from the corpse's last frame until a few frames after the
+-- resurrect, the base read 25 lower: snapProgression declared it, the server stored the drop
+-- (a decrease is never budgeted), and the respawn's real base came back as a +25 raise
+-- (live 2026-12-01: WHEEZYOUTTAHERE agility 40 -> 65 one second after each respawn,
+-- `state.implausible_gain stat_raise`, deferred, then `attr_no_level`). A tab closed during the
+-- 60 s death wait kept the lowered base for good. The attributes and skills are therefore not
+-- declared while dead, nor for ABILITY_SETTLE_TICKS frames after: the last declaration stands.
+local ABILITY_SETTLE_TICKS = 10
+local progressionHold = 0
 -- OT3-899: a restored werewolf's health bar, put back on the update AFTER its transformation.
 -- NPC.setWerewolf is a deferred action queued behind the restore's own stat writes, and the
 -- transformation refills the bar (setHealth(float): current = the new base), so a bar written
@@ -1141,6 +1155,9 @@ function identity.tick(now)
         end
         if dead and not wasDead then deathSentAt = now end
         wasDead = dead
+        -- Finding 063: hold the base declarations while dead and for a few frames after.
+        if dead then progressionHold = ABILITY_SETTLE_TICKS
+        elseif progressionHold > 0 then progressionHold = progressionHold - 1 end
     end)
 
     step('identity.scriptLossWatch', function() identity.scriptLossWatch() end) -- OT3-622
@@ -1257,14 +1274,16 @@ function identity.tick(now)
             nextAt.progression = now + INTERVALS.progression
             talkedToTick()
             local prog = snapProgression()
+            -- Finding 063: a corpse's base is missing its abilities' share; never declared.
+            local held = progressionHold > 0 or Actor.isDead(self)
             -- Server contract (playerstate.ts parseNumberMap): the body IS the flat map.
             local fp = fingerprint(prog.attributes)
-            if fp ~= last.progression then
+            if fp ~= last.progression and not held then
                 last.progression = fp
                 mp.sendEvent('PlayerAttributes', prog.attributes)
             end
             local sfp = fingerprint(prog.skills)
-            if sfp ~= last.skills then
+            if sfp ~= last.skills and not held then
                 last.skills = sfp
                 mp.sendEvent('PlayerSkills', prog.skills)
             end
@@ -1565,6 +1584,7 @@ function identity.reset()
     activeSeen, activeSeeded, restoredIds = {}, false, {} -- OT3-834
     nextAt = { appearance = 0, equipment = 0, dynamic = 0, progression = 0, inventory = 0, acquire = 0, active = 0, activesSave = 0 }
     wasDead = false
+    progressionHold = 0 -- finding 063
     restoring = false
     recordTaken, lookHeldSince, lookHoldSaid = false, nil, false -- OT3-987: a new connection's record
     pendingPhase2 = nil
