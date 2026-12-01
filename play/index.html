@@ -3127,9 +3127,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIER = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowDist: '512',  rtt: '512',  actors: '3072', lru: 48, objShadow: false },
-           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '4096', shadowDist: '768',  rtt: '1024', actors: '7168', lru: 96, objShadow: true },
-           high: { vd: '16384', minSize: '0.005', shadowRes: '8192', shadowDist: '1024', rtt: '1024', actors: '7168', lru: 192, objShadow: true }
+           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false },
+           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true },
+           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true }
          }[__tier];
          // actors: the engine's "actors processing range" also decides which actors are DRAWN
          // (348). Player puppets are exempt in actors.cpp, but peer-moved NPCs are not, so
@@ -3258,16 +3258,24 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // ?noshadow=1 (QA) disables shadows entirely for A/B — confirms whether the hard-edged
            // "swimming" patches on flat surfaces (esp. water) are the shadow cascade boundary.
            'enable shadows = ' + (/[?&]noshadow=1\b/.test(location.search) ? 'false' : 'true') + '\n' +
-           // SWIM FIX (live-confirmed 2026-07-06): the residual shadow "swim" was CASCADE TRANSITIONS —
-           // per-cascade texel grids are world-locked (verified by telemetry), but with 3 PSSM cascades
-           // objects crossing the split boundaries get re-shadowed at a different cascade resolution as
-           // the camera moves, which reads as swimming. ONE cascade = no transitions = rock-steady
-           // shadows; a high-res single map makes up the resolution a cascade stack would have provided.
-           // 8192 (was 16384, user request 2026-07-07): a 16384 depth map is ~1GB — the single biggest
-           // memory consumer — and 8192 (~256MB) frees that headroom (e.g. for SSAA) at a still-crisp
-           // texel density over the 2048 shadow range. ?shadowres=N / ?shadowmaps=N override (QA).
+           // SWIM FIX (live-confirmed 2026-07-06): the residual shadow "swim" was CASCADE TRANSITIONS --
+           // with 3 PSSM cascades objects crossing the split boundaries got re-shadowed at a different
+           // cascade resolution as the camera moved -- so the web went to ONE cascade of 8192 over
+           // 1024 units, and shadows ended 14.6 m from the player on high (OT3-1048).
+           // OT3-1048: TWO cascades on mid and high, without the swim's two causes: the split is a fixed
+           // distance (mwshadowtechnique.cpp webCascadeSplit: the PSSM formula over [0, maximum shadow
+           // map distance], not over the near/far of whatever is on screen, which moved it every frame),
+           // and the shader blends the two over a band instead of switching in one pixel
+           // (shadows_fragment.glsl CASCADE_BLEND). With ratio 0.5 the split is a quarter of the
+           // distance: high 2 x 4096 over 0-1024 (14.6 m, the old crisp range) and 1024-4096 (58 m),
+           // 128 MB instead of 256; mid 2 x 2048 over 0-768 and 768-3072 (44 m), 32 MB instead of 64.
+           // Low keeps one 2048 map over 512 units (one cascade shades exactly as before).
+           // ?shadowres=N / ?shadowmaps=N / ?shadowdist=N override (QA; a cascade count the WebGPU
+           // corpus does not hold, 3 or more, draws its shadowed surfaces nowhere on WebGPU).
            'shadow map resolution = ' + ((/[?&]shadowres=(\d+)/.exec(location.search)||[])[1] || TIER.shadowRes) + '\n' +
-           'number of shadow maps = ' + ((/[?&]shadowmaps=(\d+)/.exec(location.search)||[])[1] || '1') + '\n' +
+           'number of shadow maps = ' + ((/[?&]shadowmaps=(\d+)/.exec(location.search)||[])[1] || TIER.shadowMaps) + '\n' +
+           'split point uniform logarithmic ratio = 0.5\n' +
+           'split point bias = 0\n' +
            'actor shadows = true\n' +
            'player shadows = true\n' +
            // object shadows: ON for mid and high since OT3-985 (TIER.objShadow), off on low. They were off
@@ -3278,21 +3286,23 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // plank-leak closes. ?objshadow=0|1 (QA) overrides the tier.
            'object shadows = ' + (/[?&]objshadow=1\b/.test(location.search) ? 'true' : /[?&]objshadow=0\b/.test(location.search) ? 'false' : (TIER.objShadow ? 'true' : 'false')) + '\n' +
            'terrain shadows = true\n' +
-           // 1024 (was 2048, was 4096): with the single cascade, a tighter shadow range concentrates the
-           // map's texels near the player — visibly crisper + steadier (user-confirmed). 2048 still left
-           // exterior shadows visibly blocky (interiors were fine: a small volume gets the whole map), so
-           // halve the range again — outdoor texel density doubles, at the cost of shadows fading out
-           // nearer the camera. ?shadowdist=N (QA) to compare.
+           // The single cascade went 4096 -> 2048 -> 1024 units for crispness (user-confirmed), at the
+           // cost of shadows ending 15 m away. With two cascades (OT3-1048) the near one keeps that
+           // 1024 (768 on mid) and the far one carries them on to 4096 (3072): the distance here is the
+           // far cascade's end; low keeps 512 on its one map. ?shadowdist=N (QA) to compare.
            'maximum shadow map distance = ' + ((/[?&]shadowdist=(\d+)/.exec(location.search)||[])[1] || TIER.shadowDist) + '\n' +
            // OT3-1042 (OT3-1032, "dark to light shadowing", the maintainer 2026-12-01): shadows end at the
            // distance above, and the engine default fade start (0.9) faded them out over its last
            // tenth -- 1.5 m at 13-14.6 m on high, 0.7 m on low, a hard line a few pixels tall on the
            // ground that walked with the player: a building's or a hill's shadow was drawn in as
-           // the player came within 14 m and cut off past it. 0.6 fades them over the last 40%
-           // (8.8 -> 14.6 m on high, 6.6 -> 11 m on mid), a gradient, not a line. The fade is by
-           // the true distance from the eye since the same ticket (shadows_fragment.glsl callers),
-           // so turning in place moves nothing. ?shadowfade=F (QA, 0..1) to compare.
-           'shadow fade start = ' + ((/[?&]shadowfade=(0?\.\d+|1(?:\.0+)?|0)(?:&|$)/.exec(location.search)||[])[1] || '0.6') + '\n' +
+           // the player came within 14 m and cut off past it. 0.6 fades them over the last 40% (4.4 ->
+           // 7.3 m on low), a gradient, not a line. With the far cascade (OT3-1048) the range ends
+           // 44-58 m out, where 40% of it is a thin band of ground near the horizon (12 px on high),
+           // so mid and high fade from 0.45: 26 -> 58 m on high, 20 -> 44 m on mid, at least 20 px of
+           // ground (shadingpop.test.ts). The fade is by the true distance from the eye since the
+           // same ticket (shadows_fragment.glsl callers), so turning in place moves nothing.
+           // ?shadowfade=F (QA, 0..1) to compare.
+           'shadow fade start = ' + ((/[?&]shadowfade=(0?\.\d+|1(?:\.0+)?|0)(?:&|$)/.exec(location.search)||[])[1] || TIER.shadowFade) + '\n' +
            '[Cells]\n' +
            'preload cell cache max = 18\n' +   // engine asked for 18 for exterior preloading
            // PRELOADING IS SYNCHRONOUS ON THIS BUILD. The WorkQueue runs inline under emscripten

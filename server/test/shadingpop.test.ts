@@ -130,13 +130,15 @@ test('OT3-1032: turning in place no longer moves a shadow: a spot keeps its fade
 // The band the shadows fade over. At 0.9 (the engine default the page left) it was the last tenth of
 // the range: on high 922 -> 1024 units, ground seen from eye height (~120 units) between 7.4 and
 // 6.7 deg below the horizon, ~5 pixels of a 633-pixel 60-degree view: a line, which moved with the
-// player. The page now writes 0.6 for every tier.
+// player. The page wrote 0.6 for every tier; since OT3-1048 (two cascades, the range 3072/4096 on
+// mid/high) 40% of the far range is a band near the horizon, so mid and high fade from 0.45.
+const FADE_START = { low: 0.6, mid: 0.45, high: 0.45 } as const;
 test('OT3-1032: every tier fades its shadows over at least a third of their range (a gradient, not a line on the ground)', page, () => {
   for (const tier of TIERS) {
     const cfg = pageSettings(`?tier=${tier}`);
     const max = Number(get(cfg, 'Shadows', 'maximum shadow map distance'));
     const f = Number(get(cfg, 'Shadows', 'shadow fade start'));
-    assert.equal(f, 0.6, `${tier}: shadow fade start`);
+    assert.equal(f, FADE_START[tier], `${tier}: shadow fade start`);
     const band = max * (1 - f);
     assert.ok(band >= max / 3, `${tier}: the fade band ${band} of ${max}`);
     // On screen: the band's height in pixels for ground seen from eye height, view 633 px / 60 deg.
@@ -153,7 +155,7 @@ test('OT3-1032: ?shadowfade=F still overrides it for an A/B, and nothing else mo
   for (const [sec, keys] of base) {
     for (const [k, v] of keys) if (!(sec === 'Shadows' && k === 'shadow fade start')) assert.equal(ab.get(sec)?.get(k), v, `[${sec}] ${k}`);
   }
-  assert.equal(get(pageSettings('?tier=high&shadowfade=abc'), 'Shadows', 'shadow fade start'), '0.6', 'a malformed value falls back');
+  assert.equal(get(pageSettings('?tier=high&shadowfade=abc'), 'Shadows', 'shadow fade start'), String(FADE_START.high), 'a malformed value falls back');
 });
 
 // ---------------------------------------------------------------------------------------------

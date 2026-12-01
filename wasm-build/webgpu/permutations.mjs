@@ -40,7 +40,8 @@ export const GLOBAL_DEFINES = {
   forcePPL: '0', clamp: '1', preLightEnv: '0', radialFog: '0', exponentialFog: '0', reverseZ: '0',
   waterRefraction: '0', classicFalloff: '1', skyBlending: '0', disableNormals: '1', useGPUShader4: '0',
   useOVR_multiview: '0', distorionRTRatio: '0', numViews: '1', particle: '0', particlePointLighting: '1', useGLES: '0',
-  // ShadowManager::getShadowDefines (shadow.cpp): enable shadows = true, number of shadow maps = 1,
+  // ShadowManager::getShadowDefines (shadow.cpp): enable shadows = true, number of shadow maps = 1
+  // (low; mid and high write 2 since OT3-1048: GLOBAL_DEFINE_SETS below expands both),
   // orthographic hint, normal offset distance 1.0, maximum shadow map distance > 0
   shadows_enabled: '1', shadow_texture_unit_list: '0', useShadowDebugOverlay: '0', perspectiveShadowMaps: '0',
   disableNormalOffsetShadows: '0', shadowNormalOffset: f(1.0), limitShadowMapDistance: '1',
@@ -534,8 +535,35 @@ export function withOsgDefines(source, defineStr) {
   return version + defineStr + src;
 }
 
-// Expands every permutation; returns { keys, sources: [{hash, stage, source, template, key, label}], failed }.
-export function expandAll(perms = permutations(), globals = GLOBAL_DEFINES, work = join(TOOLS_DIR, 'build')) {
+// OT3-1048: the page writes [Shadows] number of shadow maps = 1 on low and 2 on mid and high
+// (play/index.html TIER.shadowMaps), and ShadowManager::getShadowDefines turns that into
+// shadow_texture_unit_list "0" or "0,1": every shadowed scene shader exists twice, with one hash
+// each. The corpus holds both (a source WebGPU has no module for is a skipped draw).
+export const SHADOW_MAP_COUNTS = [1, 2];
+export const shadowUnitList = (n) => Array.from({ length: n }, (_, i) => String(i)).join(',');
+export const GLOBAL_DEFINE_SETS = SHADOW_MAP_COUNTS.map((n) => ({ ...GLOBAL_DEFINES, shadow_texture_unit_list: shadowUnitList(n) }));
+
+// Expands every permutation under each global define set (GLOBAL_DEFINE_SETS: one per shadow map
+// count the page writes; a single object is one set) and merges them by source hash; returns
+// { keys, sources: [{hash, stage, source, template, key, labels}], programs, failed, log }.
+export function expandAll(perms = permutations(), globals = GLOBAL_DEFINE_SETS, work = join(TOOLS_DIR, 'build')) {
+  const sets = Array.isArray(globals) ? globals : [globals];
+  const parts = sets.map((g, k) => expandWith(perms, g, work, k === 0));
+  if (parts.length === 1) return parts[0];
+  const keys = [...new Set(parts.flatMap((x) => x.keys))];
+  const byHash = new Map();
+  for (const x of parts) {
+    for (const e of x.sources) {
+      if (byHash.has(e.hash)) { const l = byHash.get(e.hash).labels; for (const x of e.labels) if (!l.includes(x)) l.push(x); }
+      else byHash.set(e.hash, { ...e, labels: [...e.labels] });
+    }
+  }
+  const programs = [...new Set(parts.flatMap((x) => x.programs.map(([v, f]) => `${v}:${f}`)))].map((p) => p.split(':'));
+  return { keys, sources: [...byHash.values()], programs, failed: parts.flatMap((x) => x.failed), log: parts.map((x) => x.log).join('') };
+}
+
+// One global define set (expandAll); the omwfx passes (globals-independent) only with `withFx`.
+function expandWith(perms, globals, work, withFx) {
   const bin = buildExpander();
   const spec = join(work, 'permutations.spec'), out = join(work, 'permutations.out');
   writeFileSync(spec, specText(globals, perms));
@@ -561,9 +589,9 @@ export function expandAll(perms = permutations(), globals = GLOBAL_DEFINES, work
     sources.push(e);
   }
   // omwfx passes (a technique's passes share one vertex source)
-  const flat = spawnSync(bin, ['--fx-flat'], { encoding: 'utf8' }).stdout;
+  const flat = withFx ? spawnSync(bin, ['--fx-flat'], { encoding: 'utf8' }).stdout : '';
   let fxId = -1;
-  for (const t of omwfxSources(flat)) {
+  for (const t of withFx ? omwfxSources(flat) : []) {
     for (const p of t.passes) {
       const ends1 = {};
       for (const [stage, source] of [['vert', p.vert], ['frag', p.frag]]) {

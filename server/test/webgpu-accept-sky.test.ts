@@ -463,8 +463,9 @@ test('OT3-251: s1002 turns the camera over the shadows at noon, then looks at th
   const shots = shadowShots();
   assert.equal(new Set(shots).size, shots.length);
   assert.deepEqual(shots.slice(0, 4), ['ground', 'ground-still', 'ground-turn', 'street']);
-  // The default tier's shadow map resolution, what the memory check holds the arrays to.
-  assert.match(read(join(ROOT, 'play', 'index.html')), /high: \{ vd: '16384', minSize: '0\.005', shadowRes: '8192'/);
+  // The default tier's shadow map resolution, what the memory check holds the arrays to: two
+  // 4096 cascades on high since OT3-1048 (one array of two layers, 128 MiB; was one 8192 map).
+  assert.match(read(join(ROOT, 'play', 'index.html')), /high: \{ vd: '16384', minSize: '0\.005', shadowRes: '4096', shadowMaps: '2'/);
 });
 
 test('OT3-251: the shimmer verdict holds WebGPU to WebGL2 on every turn metric, the control beside it', opts, async () => {

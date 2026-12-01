@@ -28,8 +28,15 @@
 #include <osg/Depth>
 #include <osg/ClipControl>
 
+#include <algorithm>
 #include <sstream>
 #include <vector>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+#include <components/misc/constants.hpp>
 
 #include "glextensions.hpp"
 #include "shadowsbin.hpp"
@@ -1034,6 +1041,26 @@ void MWShadowTechnique::update(osg::NodeVisitor& nv)
     _shadowedScene->osg::Group::traverse(nv);
 }
 
+#ifdef __EMSCRIPTEN__
+// OT3-1048: the web's cascade splits are FIXED distances. Upstream's PSSM split runs over
+// [reducedNear, reducedFar], the near/far the cull computed from what is on screen and from the
+// casters' light-space bounds, so the split moved every time the camera turned or a far object
+// came into view, and with it which cascade (which resolution) a spot was shadowed from: the swim
+// that put the web on one cascade in 2026-07. Here the same formula runs over the fixed range
+// [0, maximum shadow map distance] (the log term is 0 at n = 0), so with the page's ratio 0.5 and
+// two maps the split is a quarter of the distance (high: 1024 of 4096, mid: 768 of 3072) whatever
+// is on screen. Clamped into the scene's range so a short view (an interior) never gets an empty or
+// inverted cascade; there the split only moves while nothing lies past it. Mirrored by
+// wasm-build/webgpu/wg_shadows.hpp webSplitDistance (host-tested).
+static double webCascadeSplit(double maxDistance, double i, double m, double ratio, double bias, double sceneNear, double sceneFar)
+{
+    double ci = (1.0 - ratio) * maxDistance * i / m + bias;
+    if (sceneFar > sceneNear)
+        ci = std::clamp(ci, sceneNear, sceneFar);
+    return ci;
+}
+
+#endif
 void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 {
 
@@ -1216,6 +1243,9 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     previous_sdl.swap(sdl);
 
     unsigned int numShadowMapsPerLight = settings->getNumShadowMapsPerLight();
+#ifdef __EMSCRIPTEN__
+    double webFirstSplit = 0.0; // OT3-1048: where cascade 0 ends this cull (window.__omwShadowStats)
+#endif
 
     LightDataList& pll = vdd->getLightDataList();
     for(LightDataList::iterator itr = pll.begin();
@@ -1435,6 +1465,9 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     double ciLog = n * pow(f / n, i / m);
                     double ciUniform = n + (f - n) * i / m;
                     double ci = _splitPointUniformLogRatio * ciLog + (1.0 - _splitPointUniformLogRatio) * ciUniform + _splitPointDeltaBias;
+#ifdef __EMSCRIPTEN__
+                    ci = webCascadeSplit(maxZFar, i, m, _splitPointUniformLogRatio, _splitPointDeltaBias, reducedNear, reducedFar);
+#endif
                     cascaseNear = ci;
 
                     // work out where this is in light space
@@ -1451,6 +1484,11 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     double ciLog = n * pow(f / n, (i + 1) / m);
                     double ciUniform = n + (f - n) * (i + 1) / m;
                     double ci = _splitPointUniformLogRatio * ciLog + (1.0 - _splitPointUniformLogRatio) * ciUniform + _splitPointDeltaBias;
+#ifdef __EMSCRIPTEN__
+                    ci = webCascadeSplit(maxZFar, i + 1, m, _splitPointUniformLogRatio, _splitPointDeltaBias, reducedNear, reducedFar);
+                    if (sm_i == 0)
+                        webFirstSplit = ci;
+#endif
                     cascadeFar = ci;
                     
                     // work out where this is in light space
@@ -1577,6 +1615,29 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     }
 
     vdd->setNumValidShadows(numValidShadows);
+
+#ifdef __EMSCRIPTEN__
+    // OT3-1048: window.__omwShadowStats for the draw-up scenarios (drawup.mjs FRAME_STATE), the
+    // main view only, every 8th cull: the cascades drawn, where the first ends (0 with one), the
+    // scene range the split is clamped into, and the maximum distance.
+    if (cv.getCurrentCamera() && cv.getCurrentCamera()->getName() == Constants::SceneCamera
+        && cv.getTraversalNumber() % 8 == 0)
+    {
+        EM_ASM(
+            {
+                var s = {};
+                s.cascades = $0;
+                s.split = Math.round($1);
+                s.near = Math.round($2);
+                s.far = Math.round($3);
+                s.maxDistance = Math.round($4);
+                s.frame = $5;
+                globalThis.__omwShadowStats = s;
+            },
+            static_cast<double>(numValidShadows), webFirstSplit, reducedNear, reducedFar,
+            static_cast<double>(settings->getMaximumShadowMapDistance()), static_cast<double>(cv.getTraversalNumber()));
+    }
+#endif
 
     if (numValidShadows>0)
     {

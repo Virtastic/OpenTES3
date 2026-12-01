@@ -122,7 +122,10 @@ runtime and feeds all GUI geometry through VBOs + `glVertexAttribPointer`.
 ### Stable shadows
 The desktop shadow basis is derived from the view frustum and shimmers as the camera yaws. The web
 build uses a fixed world-up basis with texel snapping (`components/sceneutil/mwshadowtechnique.cpp`)
-— a small quality win that also sidesteps per-frame shadow instability.
+— a small quality win that also sidesteps per-frame shadow instability. Since OT3-1048 mid and high
+draw two cascades: the split is a fixed distance (the PSSM formula over `[0, maximum shadow map
+distance]`, `webCascadeSplit`, not over the near/far of what is on screen), and
+`shadows_fragment.glsl` blends the cascades over a band instead of switching in one pixel.
 
 ### A stable per-object light cut (OT3-1071, OT3-1049)
 Upstream cut an object's point lights to `max lights` by radius over the squared distance to its

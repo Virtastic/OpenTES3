@@ -56,8 +56,10 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
     'static std::map<const osg::Camera*, double> sStableBaseHalf;',
     'static std::map<const osg::Camera*, double> sStableCropHalf;',
     '_texture->setInternalFormat(GL_DEPTH_COMPONENT24);',
+    'double ci = (1.0 - ratio) * maxDistance * i / m + bias;', // OT3-1048 webCascadeSplit / webSplitDistance
   ];
   for (const line of both) assert.ok(src.includes(line), `mwshadowtechnique.cpp lost: ${line}`);
+  for (const line of both.slice(-1)) assert.ok(hpp.includes(line), `wg_shadows.hpp lost: ${line}`);
   assert.match(hpp, /ratio \* ciLog \+ \(1\.0 - ratio\) \* ciUniform \+ bias/);
   assert.match(hpp, /if \(std::abs\(dot\(lightDir, worldUp\)\) > 0\.99\)/);
   assert.match(hpp, /return std::pow\(2\.0, std::ceil\(std::log2\(half\)\)\);/);

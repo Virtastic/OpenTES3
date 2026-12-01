@@ -1047,7 +1047,8 @@ export function drawupSheet({ renderer, engine = '', at = '', segments, settings
 }
 
 /** The cross-renderer index (drawup.html): per segment and sequence the counts on each renderer on record. */
-export function drawupIndex(byRenderer) {
+// OT3-1071: s1281 (the lamp and shadow walk) writes the same page with its own sequences, title and sheet name.
+export function drawupIndex(byRenderer, { kinds = ['still', 'turn', 'walk'], title = 's1280 visual draw-up (OT3-1032)', sheet = 'drawup' } = {}) {
   const rs = Object.keys(byRenderer).filter((r) => byRenderer[r]);
   const keys = [];
   for (const r of rs) for (const s of byRenderer[r].segments ?? []) if (!keys.includes(s.key)) keys.push(s.key);
@@ -1059,10 +1060,10 @@ export function drawupIndex(byRenderer) {
     const c = Object.entries(q.counts ?? {});
     return `<td>${c.length ? c.map(([k, v]) => `<span class="k-${k}">${v} ${k}</span>`).join(', ') : '<span class="dim">none</span>'}</td>`;
   };
-  const head = `<tr><th>place-hour</th>${rs.map((r) => ['still', 'turn', 'walk'].map((k) => `<th>${esc(r)} ${k}</th>`).join('')).join('')}</tr>`;
-  const rows = keys.map((key) => `<tr><td>${esc(key)}</td>${rs.map((r) => ['still', 'turn', 'walk'].map((k) => cell(r, key, k)).join('')).join('')}</tr>`).join('');
-  return `<!doctype html><meta charset="utf-8"><title>s1280 draw-up</title><style>${CSS}</style><h1>s1280 visual draw-up (OT3-1032)</h1>`
-    + `<p>${rs.map((r) => `<a href="${esc(r)}-drawup.html">${esc(r)} sheet</a> (engine ${esc(byRenderer[r].engine ?? '?')}, ${esc(byRenderer[r].at ?? '')})`).join(' | ')}`
+  const head = `<tr><th>place-hour</th>${rs.map((r) => kinds.map((k) => `<th>${esc(r)} ${k}</th>`).join('')).join('')}</tr>`;
+  const rows = keys.map((key) => `<tr><td>${esc(key)}</td>${rs.map((r) => kinds.map((k) => cell(r, key, k)).join('')).join('')}</tr>`).join('');
+  return `<!doctype html><meta charset="utf-8"><title>${esc(title.split(' (')[0])}</title><style>${CSS}</style><h1>${esc(title)}</h1>`
+    + `<p>${rs.map((r) => `<a href="${esc(r)}-${esc(sheet)}.html">${esc(r)} sheet</a> (engine ${esc(byRenderer[r].engine ?? '?')}, ${esc(byRenderer[r].at ?? '')})`).join(' | ')}`
     + ' | <a href="index.html">anchor stills side by side</a> (written when both passes are on record for one engine)</p>'
     + `<table>${head}${rows}</table>`;
 }

@@ -52,7 +52,7 @@
 // tier2 peer), on an otherwise idle box (the turn's strip frames are timed):
 //   SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu-<tag> PEER_TAG=openmw-mp:tier2 \
 //     HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s1002" LOG=<file> bash ci/jenkins/run-harness.sh
-// S1002_TIER=low|mid|high picks the tier (default high: 8192 shadow maps, the 256 MiB case). It
+// S1002_TIER=low|mid|high picks the tier (default high: two 4096 cascades since OT3-1048, the 128 MiB case; one 8192 map before). It
 // SKIPS on an engine that is not a WebGPU bake (play/openmw.js preloads no /resources/shaders/wgsl).
 //
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine (snapto:, face:, rest:, mwscript:).
