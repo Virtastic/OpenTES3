@@ -209,6 +209,18 @@ function R.readState(item, itemData)
     return st
 end
 
+-- Units of `localId` in `inventory` whose gem holds a soul (finding 051: MP_SelfItemStates says
+-- "soul captured" when the peer's report raises it).
+function R.soulUnits(inventory, localId, itemData)
+    local n = 0
+    for _, item in ipairs(inventory:getAll()) do
+        if item.recordId == localId and (item.count or 1) > 0 and R.readState(item, itemData).soul then
+            n = n + (item.count or 1)
+        end
+    end
+    return n
+end
+
 -- One text per distinct state ('' = none), to count a container's units by state.
 function R.stateKey(st)
     if type(st) ~= 'table' then return '' end

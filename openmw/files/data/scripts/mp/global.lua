@@ -2011,9 +2011,19 @@ local eventHandlers = {
         local player = playerScript()
         if not player or not data or type(data.itemStates) ~= 'table' then return end
         local inventory = types.Actor.inventory(player)
+        local captured = false
         for rid, bucket in pairs(data.itemStates) do
-            pcall(applyItemStates, inventory, worldmp.toLocal(rid), bucket)
+            local localId = worldmp.toLocal(rid)
+            local okB, before = pcall(reconcile.soulUnits, inventory, localId, types.Item.itemData)
+            pcall(applyItemStates, inventory, localId, bucket)
+            local okA, after = pcall(reconcile.soulUnits, inventory, localId, types.Item.itemData)
+            if okB and okA and after > before then captured = true end
         end
+        -- OT3-1063 finding 051: a creature that died under our Soul Trap died on the peer, whose
+        -- body of us (the caster) holds the gem it filled; the engine says "sSoultrapSuccess" only
+        -- when the caster is ITS player, so we never heard it. A soul this report put in one of
+        -- our gems is that capture: vanilla's line, once per report.
+        if captured then pcall(function() notice(core.getGMST('sSoultrapSuccess')) end) end
         -- seq (OT3-278): handed to the player script, whose next inventory snapshot -- taken after
         -- this write -- echoes it as statesSeen (identity.lua), so the server can tell a claim
         -- about a stack from one that predates the peer's latest wear on it.

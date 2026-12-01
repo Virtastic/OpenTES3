@@ -16489,6 +16489,43 @@ do
   package.loaded['scripts.mp.avatars'] = nil
 end
 
+print('global.lua -- finding 051: a soul the peer trapped for us is said, as vanilla says it to the caster')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local h = g:match('MP_SelfItemStates = function%(data%)(.-)\n    end,') or ''
+  check('MP_SelfItemStates is found in global.lua', h ~= '')
+  local R = dofile('./openmw/files/data/scripts/mp/reconcile.lua')
+  local build = (loadstring or load)('local playerScript, types, worldmp, reconcile, applyItemStates, notice, core = ...\nreturn function(data)' .. h .. '\nend')
+  -- Each fake stack: { recordId, count, soul }; itemData reads the soul. applyItemStates writes
+  -- each bucket entry's soul onto the stack at its position (the shape, not the walker, is tested).
+  local function run(stacks, itemStates)
+    local said = {}
+    local inv = { getAll = function() return stacks end }
+    local player = { sendEvent = function() end }
+    local types = { Actor = { inventory = function() return inv end },
+      Item = { itemData = function(item) return { soul = item.soul } end } }
+    local function apply(_, localId, bucket)
+      local i = 0
+      for _, st in ipairs(stacks) do
+        if st.recordId == localId then i = i + 1; if bucket[i] and bucket[i].soul then st.soul = bucket[i].soul end end
+      end
+    end
+    local fn = build(function() return player end, types, { toLocal = function(x) return x end }, R, apply,
+      function(m) said[#said + 1] = m end, { getGMST = function(k) return k == 'sSoultrapSuccess' and 'Soul captured.' or k end })
+    fn({ itemStates = itemStates, seq = 1 })
+    return said
+  end
+  local said = run({ { recordId = 'misc_soulgem_common', count = 1 } }, { misc_soulgem_common = { { n = 1, soul = 'mudcrab' } } })
+  check("an empty gem the report fills: vanilla's \"Soul captured\", once", #said == 1 and said[1] == 'Soul captured.', tostring(said[1]))
+  said = run({ { recordId = 'misc_soulgem_common', count = 1, soul = 'mudcrab' } }, { misc_soulgem_common = { { n = 1, soul = 'mudcrab' } } })
+  check('a gem that already held the soul: nothing said (every report restates it)', #said == 0)
+  said = run({ { recordId = 'iron_cuirass', count = 1 } }, { iron_cuirass = { { n = 1, condition = 90 } } })
+  check('wear or charge only: nothing said', #said == 0)
+  said = run({ { recordId = 'misc_soulgem_petty', count = 1 }, { recordId = 'misc_soulgem_common', count = 1 } },
+    { misc_soulgem_petty = { { n = 1, soul = 'rat' } }, misc_soulgem_common = { { n = 1, soul = 'scamp' } } })
+  check('two gems filled in one report: said once', #said == 1)
+end
+
 print('OT3-616 the server takes back a spell it did not keep (SelfSpells remove: a bystander\'s OnDeath Corprus, s445)')
 do
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
