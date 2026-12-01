@@ -107,7 +107,10 @@ void main(void)
 {
     vec2 UV = worldPos.xy / (8192.0*5.0) * 3.0;
 
-    float shadow = unshadowedLightRatio(linearDepth);
+    // OT3-1042: the shadow fade is by the fragment's true distance from the eye, not its view depth:
+    // by depth, turning in place swept the fade line across the ground (a spot at the screen edge sits
+    // ~1.4x nearer in depth than in the centre), so shadows came and went with no one moving.
+    float shadow = unshadowedLightRatio(distance(position.xyz, (gl_ModelViewMatrixInverse * vec4(0.0, 0.0, 0.0, 1.0)).xyz));
 
     vec2 screenCoords = gl_FragCoord.xy / screenRes;
 

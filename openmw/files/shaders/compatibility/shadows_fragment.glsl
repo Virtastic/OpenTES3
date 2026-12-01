@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #define SHADOWS @shadows_enabled
 
 #if SHADOWS
@@ -13,6 +15,8 @@
     @endforeach
 #endif // SHADOWS
 
+// distance: the fragment's distance from the eye (OT3-1042: every caller passes the radial distance,
+// so the fade is a circle round the player that turning does not move).
 float unshadowedLightRatio(float distance)
 {
     float shadowing = 1.0;

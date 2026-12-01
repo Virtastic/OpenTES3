@@ -3137,6 +3137,15 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // halve the range again — outdoor texel density doubles, at the cost of shadows fading out
            // nearer the camera. ?shadowdist=N (QA) to compare.
            'maximum shadow map distance = ' + ((/[?&]shadowdist=(\d+)/.exec(location.search)||[])[1] || TIER.shadowDist) + '\n' +
+           // OT3-1042 (OT3-1032, "dark to light shadowing", the maintainer 2026-12-01): shadows end at the
+           // distance above, and the engine default fade start (0.9) faded them out over its last
+           // tenth -- 1.5 m at 13-14.6 m on high, 0.7 m on low, a hard line a few pixels tall on the
+           // ground that walked with the player: a building's or a hill's shadow was drawn in as
+           // the player came within 14 m and cut off past it. 0.6 fades them over the last 40%
+           // (8.8 -> 14.6 m on high, 6.6 -> 11 m on mid), a gradient, not a line. The fade is by
+           // the true distance from the eye since the same ticket (shadows_fragment.glsl callers),
+           // so turning in place moves nothing. ?shadowfade=F (QA, 0..1) to compare.
+           'shadow fade start = ' + ((/[?&]shadowfade=(0?\.\d+|1(?:\.0+)?|0)(?:&|$)/.exec(location.search)||[])[1] || '0.6') + '\n' +
            '[Cells]\n' +
            'preload cell cache max = 18\n' +   // engine asked for 18 for exterior preloading
            // PRELOADING IS SYNCHRONOUS ON THIS BUILD. The WorkQueue runs inline under emscripten

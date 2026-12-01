@@ -492,6 +492,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/files/shaders/compatibility/groundcover.vert`
 - `openmw/files/shaders/compatibility/objects.frag`
 - `openmw/files/shaders/compatibility/objects.vert`
+- `openmw/files/shaders/compatibility/shadows_fragment.glsl`
 - `openmw/files/shaders/compatibility/sky.frag`
 - `openmw/files/shaders/compatibility/terrain.frag`
 - `openmw/files/shaders/compatibility/terrain.vert`
