@@ -2050,6 +2050,7 @@ namespace MWMP
     namespace
     {
         SelfScriptMove sSelfScriptMove;
+        SelfScriptMove sSelfLoneTeleport; // finding 025
     }
 
     void noteSelfScriptMove(const MWWorld::Ptr& player)
@@ -2069,6 +2070,25 @@ namespace MWMP
     {
         SelfScriptMove out = sSelfScriptMove;
         sSelfScriptMove = SelfScriptMove();
+        return out;
+    }
+
+    void noteSelfLoneTeleport(const MWWorld::Ptr& player)
+    {
+        if (!isClient() || player.isEmpty() || !player.isInCell())
+            return;
+        const ESM::Position& pos = player.getRefData().getPosition();
+        sSelfLoneTeleport.mSet = true;
+        sSelfLoneTeleport.mCellKey = cellKeyOf(*player.getCell());
+        sSelfLoneTeleport.mPos[0] = pos.pos[0];
+        sSelfLoneTeleport.mPos[1] = pos.pos[1];
+        sSelfLoneTeleport.mPos[2] = pos.pos[2];
+    }
+
+    SelfScriptMove takeSelfLoneTeleport()
+    {
+        SelfScriptMove out = sSelfLoneTeleport;
+        sSelfLoneTeleport = SelfScriptMove();
         return out;
     }
 }

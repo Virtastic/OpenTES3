@@ -1291,3 +1291,11 @@ talker's (a per-character hostility is OT3-358's fork).
 **Why.** It is what the class-table path already did; friends who go in together are not split; a stranger loses a
 fight, never a quest; a per-character calm would fork whole prisons into copies for a setting.
 
+## Finding 025 Recall and the Interventions leave the followers behind (2026-12-01, delegated)
+
+**Decision.** The vanilla rule. A teleport the engine makes without followers (Recall, Almsivi and Divine
+Intervention, COC/COE, the void reset) leaves every follower and escort where it stood; doors and travel services
+carry them. **Why.** It is the single-player game's rule; an escort quest is walked, never teleported to its goal;
+the companion keeps its Follow package and is fetched as in vanilla
+(docs/sp-with-friends/025-followers-carried-by-recall.md).
+

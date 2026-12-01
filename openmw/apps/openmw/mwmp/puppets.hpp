@@ -741,6 +741,13 @@ namespace MWMP
     };
     void noteSelfScriptMove(const MWWorld::Ptr& player);
     SelfScriptMove takeSelfScriptMove();
+    /** Finding 025 (CLIENT): the engine moved the LOCAL PLAYER with an ActionTeleport that leaves
+     *  the followers behind (teleportFollowers false: Recall, Almsivi / Divine Intervention, COC,
+     *  COE, the void reset). Where it put the player is kept until taken (mp.takeSelfLoneTeleport);
+     *  player.lua marks the jump's PlayerCellChange `alone`, and the peer then does not carry the
+     *  avatar's followers (global.lua), as vanilla leaves them where they stood. mScript unused. */
+    void noteSelfLoneTeleport(const MWWorld::Ptr& player);
+    SelfScriptMove takeSelfLoneTeleport();
 }
 
 #endif

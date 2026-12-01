@@ -228,6 +228,27 @@ function shared.followersWalkTo(prevCell, cellKey, from, to)
     return dx * dx + dy * dy + dz * dz <= shared.FOLLOW_RANGE * shared.FOLLOW_RANGE
 end
 
+-- Finding 025: RECALL AND THE INTERVENTIONS LEAVE THE FOLLOWERS BEHIND, as vanilla does
+-- (ActionTeleport's teleportFollowers is false for them, true for a door and for travel). The
+-- client's engine notes such a move of the player (mp.takeSelfLoneTeleport, with `at` = when it
+-- was taken); it explains the jump it is declaring when it is recent (SCRIPT_MOVE_S), in the same
+-- cell and put the player within SNAP of where they now are. The jump's PlayerCellChange then
+-- says `alone`, and the peer does not carry the avatar's followers (shared.carriesFollowers).
+function shared.loneJump(lone, cellKey, x, y, z, now)
+    if type(lone) ~= 'table' or type(lone.at) ~= 'number' or now - lone.at > shared.SCRIPT_MOVE_S then return false end
+    if lone.cellKey ~= cellKey or type(lone.x) ~= 'number' or type(lone.y) ~= 'number' or type(lone.z) ~= 'number' then return false end
+    local dx, dy, dz = x - lone.x, y - lone.y, z - lone.z
+    return dx * dx + dy * dy + dz * dz <= 256 * 256
+end
+
+-- Does the peer carry a leader's followers along on this move? Not on a lone teleport (finding
+-- 025), not on a short open-world hop (OT3-1002); otherwise yes (a door, travel, a script's
+-- PositionCell of the leader).
+function shared.carriesFollowers(prevCell, cellKey, from, to)
+    if type(to) == 'table' and to.alone == true then return false end
+    return not shared.followersWalkTo(prevCell, cellKey, from, to)
+end
+
 -- OT3-1004: A CARRIED FOLLOWER LANDS A BODY'S WIDTH BEHIND ITS LEADER, NOT ON ITS SPOT. The
 -- follow-teleport (global.lua MP_PlayerCellChange) carries the followers through a door or on
 -- travel onto the leader's exact landing point, as vanilla's ActionTeleport does. Physics then

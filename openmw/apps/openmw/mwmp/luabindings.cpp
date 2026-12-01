@@ -1083,6 +1083,19 @@ namespace MWMP
             out["z"] = move.mPos[2];
             return out;
         };
+        // Finding 025: the latest follower-less teleport of the local player (Recall, an
+        // Intervention) since the last take, or nil: {cellKey=, x=, y=, z=}. player.lua drains it.
+        api["takeSelfLoneTeleport"] = [](sol::this_state state) -> sol::object {
+            const MWMP::SelfScriptMove move = MWMP::takeSelfLoneTeleport();
+            if (!move.mSet)
+                return sol::nil;
+            sol::table out(state, sol::create);
+            out["cellKey"] = move.mCellKey;
+            out["x"] = move.mPos[0];
+            out["y"] = move.mPos[1];
+            out["z"] = move.mPos[2];
+            return out;
+        };
         // OT3-75: true once for an object a script's PlaceItem/PlaceAt* created.
         api["takeScriptPlaced"] = [](const sol::object& obj) -> bool {
             if (!obj.is<MWLua::Object>())

@@ -2108,7 +2108,7 @@ do
   check('wired: player.lua drains mp.takeSelfScriptMove every frame and names the cause on the jump',
     pl:find('pcall(mp.takeSelfScriptMove)', 1, true) ~= nil
     and pl:find('shared.scriptJumpCause(selfScriptMove, key, pos.x, pos.y, pos.z, now)', 1, true) ~= nil
-    and pl:find('script = scriptCause })', 1, true) ~= nil)
+    and pl:find('script = scriptCause, alone = alone })', 1, true) ~= nil)
 end
 
 -- OT3-348: the peer judges an avatar by its owner's PCKnownWerewolf (AvatarState.kw, AvatarKnownWerewolf).
@@ -3616,9 +3616,38 @@ do
     end
     local cc = g:match('MP_PlayerCellChange = function%(data%)(.-)\n    end,') or ''
     check('OT3-1002: the follow-teleport carries followers only when they cannot walk',
-      cc:find('local carry = isSystem and not shared.followersWalkTo(prevCell, data.cellKey, from, data)', 1, true) ~= nil
+      cc:find('local carry = isSystem and shared.carriesFollowers(prevCell, data.cellKey, from, data)', 1, true) ~= nil
       and cc:find('local carryFollowers = carry and function()', 1, true) ~= nil
       and cc:find('tryTeleport(p.obj, dest, util.vector3(data.x, data.y, data.z), carryFollowers)', 1, true) ~= nil)
+  end
+  -- Finding 025: Recall and the Interventions leave the followers behind (vanilla's ActionTeleport
+  -- teleportFollowers false). The client marks such a jump `alone`; the peer then carries nobody.
+  do
+    package.loaded['scripts.mp.shared'] = nil
+    local sh = require('scripts.mp.shared')
+    local A0 = { x = -12412, y = -67944, z = 333 }
+    local caldera = { x = -10000, y = 17000, z = 1200 }
+    check('finding 025: a far Recall marked alone carries no follower; the same jump unmarked still does (travel)',
+      sh.carriesFollowers('-2,-9', '-2,2', A0, { x = caldera.x, y = caldera.y, z = caldera.z, alone = true }) == false
+      and sh.carriesFollowers('-2,-9', '-2,2', A0, caldera) == true)
+    check('finding 025: an Intervention into a temple (an interior) marked alone carries nobody; a door does',
+      sh.carriesFollowers('-2,-9', 'Balmora, Temple', A0, { x = 0, y = 0, z = 0, alone = true }) == false
+      and sh.carriesFollowers('-2,-9', 'Balmora, Temple', A0, { x = 0, y = 0, z = 0 }) == true)
+    check('finding 025: a short open-world hop still leaves them to walk (OT3-1002)',
+      sh.carriesFollowers('-2,-9', '-2,-9', A0, { x = A0.x + 100, y = A0.y, z = A0.z }) == false)
+    local lone = { cellKey = '-2,2', x = caldera.x, y = caldera.y, z = caldera.z, at = 10 }
+    check('finding 025: the engine\'s lone teleport explains the jump it made (same cell, within SNAP, within a second)',
+      sh.loneJump(lone, '-2,2', caldera.x + 30, caldera.y, caldera.z - 40, 10.5) == true)
+    check('finding 025: ...and nothing else: stale, another cell, far from it, none',
+      sh.loneJump(lone, '-2,2', caldera.x, caldera.y, caldera.z, 11.5) == false
+      and sh.loneJump(lone, '-2,3', caldera.x, caldera.y, caldera.z, 10.2) == false
+      and sh.loneJump(lone, '-2,2', caldera.x + 400, caldera.y, caldera.z, 10.2) == false
+      and sh.loneJump(nil, '-2,2', caldera.x, caldera.y, caldera.z, 10.2) == false)
+    local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+    check('finding 025: player.lua drains mp.takeSelfLoneTeleport and sends `alone` on the jump it explains',
+      pl:find('local okL, l = pcall(mp.takeSelfLoneTeleport)', 1, true) ~= nil
+      and pl:find('local alone = shared.loneJump(selfLoneTeleport, key, pos.x, pos.y, pos.z, now) or nil', 1, true) ~= nil
+      and pl:find('script = scriptCause, alone = alone })', 1, true) ~= nil)
   end
   -- #138: revive in place through the per-actor resurrect (#293), on the peer and on clients.
   check('revivePuppet resurrects the standing body, moves it to the pose, clears the dead latch and pushes the bars',

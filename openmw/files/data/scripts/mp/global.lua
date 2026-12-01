@@ -2809,7 +2809,8 @@ local eventHandlers = {
                 -- leaves the followers to walk, as vanilla does: carried, an escort guide ahead
                 -- of its charge was put back on the charge's spot and stood there (s340).
                 local isSystem = mp.isSystem()
-                local carry = isSystem and not shared.followersWalkTo(prevCell, data.cellKey, from, data)
+                -- Finding 025: a Recall or an Intervention (`alone`) leaves them where they stood.
+                local carry = isSystem and shared.carriesFollowers(prevCell, data.cellKey, from, data)
                 -- OT3-1004: then each steps aside, a body's width behind the leader (askCarrySpots).
                 local carryFollowers = carry and function()
                     local carried = {}
