@@ -3457,9 +3457,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIER = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false },
-           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false },
-           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true }
+           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false },
+           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true },
+           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true }
          }[__tier];
          // OT3-1157: generated normal (and gloss) maps. OFF BY DEFAULT until the maintainer's look call
          // on the s990 stills: TIER.genNormals is the level each tier gets once it is switched on
@@ -3504,6 +3504,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // (opentes3-work/perf-budget.md) and the maintainer makes the look call: then
          // VOLFOG_TIER_DEFAULTS = true turns TIER.volfog / TIER.godrays on (OT3-1065 integration).
          var VOLFOG_TIER_DEFAULTS = false;
+         var REALWATER_TIER_DEFAULTS = false; // OT3-1306/1315/1335/1356/1147: see the [Water] block
          var __volfog = (/[?&]volfog=([01])(?:&|$)/.exec(location.search) || [])[1];
          __volfog = __volfog ? __volfog === '1' : VOLFOG_TIER_DEFAULTS && TIER.volfog;
          var __godrays = (/[?&]godrays=([01])(?:&|$)/.exec(location.search) || [])[1];
@@ -3599,6 +3600,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // sharper buffer reads sharper instead of over-blurring. ?rtt=N overrides (QA).
            'rtt size = ' + ((/[?&]rtt=(\d+)/.exec(location.search)||[])[1] || TIER.rtt) + '\n' +
            'rain ripple detail = 2\n' +            // dense rain ripples (cheap)
+           // OT3-1315 / OT3-1306 / OT3-1335 / OT3-1356 / OT3-1147: the realistic water, per tier (TIER
+           // caustics / waterColour / foam; the costs are measured by s990's OT3-1306 and OT3-1335 entries).
+           // low gets only what is free: the underwater fog colour by sun and place (waterColour 1, CPU).
+           // ?caustics=0|1, ?uwcolor=0|1 (0 = the old colour, 1 = the full colour: absorption, region,
+           // the surface from below) and ?foam=0|1 override the tier for the A/B.
+           // OFF BY DEFAULT (OT3-1065 integration) until s990's OT3-1306/1335 entries show the cost inside
+           // the per-tier budget: REALWATER_TIER_DEFAULTS = true then turns the TIER table on. Until
+           // then every tier gets only the free part (waterColour 1: the CPU fog colour by sun and place).
+           'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(location.search) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
+           'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(location.search) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
+           'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(location.search) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
            'small feature culling pixel size = 30.0\n' +
            '[Fog]\n' +
            // Radial fog: intensity by TRUE eye distance instead of per-vertex planar depth.

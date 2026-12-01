@@ -101,7 +101,7 @@
 //                            against ?godrays=1 into the morning sun (hill-sun). The 'on' boots FAIL
 //                            on a shader or technique error
 // Variants that boot alike share one boot (high with no switch is the baseline of five tickets),
-// so the default selection is 55 boots, one after the other, one client at a time.
+// so the default selection is 68 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:

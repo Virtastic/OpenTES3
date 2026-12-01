@@ -79,6 +79,10 @@ export const SPOTS = {
   // of Red Mountain north-east of Ald'ruhn), the highest Ashlands cell with the lowlands west of it
   // (-2..-5,7: means 3391, 2731, 1720) to fill with haze and ash.
   ashlands: { x: -4096, y: 61440, z: 7000 },
+  // OT3-1306 / OT3-1335: a dive in Seyda Neen's harbour, the open sea of cell -2,-10 south of the
+  // spawn (clear coast water, enclosure near 0); the snap lands the body on the sea floor, so the
+  // eye is under water. If the floor there is shallower than about 2 m, move the spot south.
+  harbourdive: { x: -12288, y: -77824, z: 0 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -175,6 +179,10 @@ export const VIEWS = {
   'vivec-walls': { spot: 'vivec', yaw: -95.0, pitch: 3.0, what: 'Vivec from the north shore: the canton walls across the water (OT3-1157)' },
   // OT3-1186: from the Red Mountain slope west over the Ashlands lowlands toward Ald'ruhn.
   'ash-vista': { spot: 'ashlands', yaw: -100.0, pitch: 4.0, what: "from Red Mountain's western slope over the Ashlands lowlands (OT3-1186 haze and ash depth)" },
+  // OT3-1306 / OT3-1335: under water in the harbour, down at the floor ahead and up at the surface
+  // (Snell's window and the ring beyond it).
+  'dive-floor': { spot: 'harbourdive', yaw: 180.0, pitch: 25.0, what: "diving in Seyda Neen's harbour: the floor ahead and the underwater fog" },
+  'dive-up': { spot: 'harbourdive', yaw: 180.0, pitch: -35.0, what: "diving in Seyda Neen's harbour: the surface from below (Snell's window)" },
 };
 const VIEW_ORDER = Object.keys(VIEWS);
 
@@ -502,6 +510,40 @@ export const TICKETS = [
       { name: 'high-godrays1', tier: 'high', params: { godrays: 1 }, asserts: ['shaders'] },
     ],
   },
+  {
+    // OT3-1306 / OT3-1315 / OT3-1147 / OT3-1356 (with OT3-1335's colour): the realistic water at noon.
+    // The perf budget (opentes3-work/perf-budget.md) judges all new features together: per tier the
+    // (OT3-1065 integration: off by default, so the 'on' boots name every switch) water on against every water switch off (?caustics=0&uwcolor=0&foam=0; low: ?uwcolor=0, its
+    // only default), frame p50/p95 per view; each switch alone off against the default says which one
+    // costs. Views: the harbour from above (bay), the Bitter Coast channel (bc-pond: enclosed, so
+    // swamp-coloured), diving (dive-floor, dive-up). The look is the maintainer's call on the sheet.
+    id: 'OT3-1306', what: 'realistic water at noon: caustics, colour by depth and place, shore foam (all off against all on: off by default until REALWATER_TIER_DEFAULTS)',
+    weather: 'clear', hour: 12, views: ['bay', 'bc-pond', 'dive-floor', 'dive-up'],
+    variants: [
+      { name: 'high-wateroff', tier: 'high', params: { caustics: 0, uwcolor: 0, foam: 0 } },
+      { name: 'high-water', tier: 'high', params: { caustics: 1, uwcolor: 1, foam: 1 }, asserts: ['shaders'] },
+      { name: 'high-caustics0', tier: 'high', params: { caustics: 0, uwcolor: 1, foam: 1 }, against: 'high-water' },
+      { name: 'high-uwcolor0', tier: 'high', params: { caustics: 1, uwcolor: 0, foam: 1 }, against: 'high-water' },
+      { name: 'high-foam0', tier: 'high', params: { caustics: 1, uwcolor: 1, foam: 0 }, against: 'high-water' },
+      { name: 'mid-wateroff', tier: 'mid', params: { caustics: 0, uwcolor: 0, foam: 0 }, baseline: true },
+      { name: 'mid-water', tier: 'mid', params: { caustics: 1, uwcolor: 1, foam: 1 }, against: 'mid-wateroff', asserts: ['shaders'] },
+      { name: 'low-wateroff', tier: 'low', params: { uwcolor: 0 }, baseline: true },
+      { name: 'low-base', tier: 'low', params: {}, against: 'low-wateroff' },
+    ],
+  },
+  {
+    // OT3-1335 (U2) / OT3-1356 (U5): the night dive. At midnight the underwater fog must be at least
+    // 2x darker in luma than at noon (OT3-1306's dive shots) with the default, and the ring beyond
+    // Snell's window dark, not mirrored sky. Same switches as OT3-1306; the cost under water at night.
+    id: 'OT3-1335', what: 'the night dive: underwater colour by sun and place, the surface from below (all off against the default) at 0:00',
+    weather: 'clear', hour: 0, views: ['bay', 'dive-floor', 'dive-up'],
+    variants: [
+      { name: 'high-wateroff', tier: 'high', params: { caustics: 0, uwcolor: 0, foam: 0 } },
+      { name: 'high-water', tier: 'high', params: { caustics: 1, uwcolor: 1, foam: 1 }, asserts: ['shaders'] },
+      { name: 'mid-wateroff', tier: 'mid', params: { caustics: 0, uwcolor: 0, foam: 0 }, baseline: true },
+      { name: 'mid-water', tier: 'mid', params: { caustics: 1, uwcolor: 1, foam: 1 }, against: 'mid-wateroff' },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
@@ -556,6 +598,10 @@ export const SETTING_OF = {
   volfog: ['Fog', 'web aerial haze', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1115: the god rays in the default chain (off by default until the tier defaults are on; ?godrays=0|1).
   godrays: ['Post Processing', 'chain', (v) => (Number(v) === 1 ? 'godrays,adjustments' : 'adjustments')],
+  // OT3-1315 / OT3-1306 / OT3-1147: the realistic water (play/index.html; off by default until REALWATER_TIER_DEFAULTS).
+  caustics: ['Water', 'web caustics', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  uwcolor: ['Water', 'web water colour', (v) => (Number(v) === 1 ? '2' : '0')],
+  foam: ['Water', 'web shore foam', (v) => (Number(v) === 1 ? 'true' : 'false')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:

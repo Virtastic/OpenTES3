@@ -127,7 +127,11 @@ namespace MWRender
     {
         if (isUnderwater)
         {
-            return mUnderwaterColor * mUnderwaterWeight + mFogColor * (1.f - mUnderwaterWeight);
+            // OT3-1335 (U2): the original's 0.85/0.15 blend, then the sun's light and the region's tint.
+            const osg::Vec4f base = mUnderwaterColor * mUnderwaterWeight + mFogColor * (1.f - mUnderwaterWeight);
+            return osg::Vec4f(base.x() * mUnderwaterLight * mUnderwaterTint.x(),
+                base.y() * mUnderwaterLight * mUnderwaterTint.y(), base.z() * mUnderwaterLight * mUnderwaterTint.z(),
+                base.w());
         }
 
         return mFogColor;

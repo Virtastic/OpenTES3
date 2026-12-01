@@ -1,0 +1,181 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1306 / OT3-1335 / OT3-1315 / OT3-1147 / OT3-1356: the realistic water. The numbers
+// (waterlook.hpp: water classes, the swamp by enclosure, the underwater light, the per-tier defaults)
+// are compiled and run on the host (g++); the shader, the engine wiring, the page and the WebGPU
+// permutations are checked as text. openmw/, play/ and wasm-build/ are not in the peer image's
+// server/: those skip.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const MW = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender');
+const hpp = join(MW, 'waterlook.hpp');
+const indexPath = join(ROOT, 'play', 'index.html');
+const permPath = join(ROOT, 'wasm-build', 'webgpu', 'permutations.mjs');
+const FRAG = [join(ROOT, 'openmw', 'files', 'shaders', 'compatibility', 'water.frag'),
+  join(ROOT, 'fsroot', 'resources', 'shaders', 'compatibility', 'water.frag')];
+const CAUSTICS = [join(ROOT, 'openmw', 'files', 'shaders', 'lib', 'water', 'caustics.glsl'),
+  join(ROOT, 'fsroot', 'resources', 'shaders', 'lib', 'water', 'caustics.glsl')];
+const eng = existsSync(join(MW, 'water.cpp')) ? {} : { skip: 'openmw/ is not part of the server image' };
+const page = existsSync(indexPath) ? {} : { skip: 'play/ is not part of the server image' };
+const perm = existsSync(permPath) ? {} : { skip: 'wasm-build/ is not part of the server image' };
+
+function hasGpp(): boolean {
+  try { execFileSync('g++', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; }
+}
+const host = { skip: (eng as { skip?: string }).skip ?? (hasGpp() ? false : 'no g++') }; // no header = a failure (the old code)
+
+function runHost(body: string): string[] {
+  const dir = mkdtempSync(join(tmpdir(), 'waterlook-'));
+  const src = join(dir, 't.cpp');
+  writeFileSync(src, `#include "${hpp}"
+#include <cstdio>
+using namespace MWRender::WaterLook;
+int main() {
+${body}
+}`);
+  const exe = join(dir, 't');
+  execFileSync('g++', ['-std=c++17', src, '-o', exe]);
+  return execFileSync(exe, { encoding: 'utf8' }).trim().split('\n');
+}
+
+test('OT3-1306: the water class by region -- the Bitter Coast is clear sea except where enclosed, Sheogorad northern, Solstheim cold', host, () => {
+  const out = runHost(`
+  std::printf("%d %d %d %d %d %d\\n", classForRegion("Bitter Coast Region"), classForRegion("Sheogorad"),
+    classForRegion("West Gash Region"), classForRegion("Felsaad Coast Region"), classForRegion("Azura's Coast Region"), classForRegion(""));
+  // Seyda Neen's harbour (enclosure ~0.01), a channel near Hla Oad (0.6), a mid case (0.375)
+  std::printf("%g %g %g %g\\n", swampBlend(swampiness("Bitter Coast Region"), 0.01f), swampBlend(swampiness("bitter coast region"), 0.6f),
+    swampBlend(1.f, 0.375f), swampBlend(swampiness("Ascadian Isles Region"), 0.9f));
+  bool ring[24] = {}; for (int i = 0; i < 6; ++i) ring[i] = true;
+  std::printf("%g %d\\n", enclosureOf(ring, 24), kEnclosureRings * kEnclosureDirs);`);
+  assert.equal(out[0], `${0} ${2} ${2} ${3} ${0} ${0}`, 'Clear=0 Northern=2 Cold=3; unknown is the default clear');
+  assert.equal(out[1], '0 1 0.5 0', 'the harbour stays clear, the channel is swamp, half way at 0.375, no swamp outside the Bitter Coast');
+  assert.equal(out[2], '0.25 24');
+});
+
+test('OT3-1335: the underwater light -- noon 1, midnight at the floor (>= 2x darker), overcast dimmer, interiors untouched', host, () => {
+  const out = runHost(`
+  std::printf("%g %g %g %g %g\\n", underwaterLightScale(1.f, 1.f, false), underwaterLightScale(1.f, -0.6f, false),
+    underwaterLightScale(0.f, 1.f, false), underwaterLightScale(0.f, -1.f, true), underwaterLightScale(0.6f, 1.f, false));`);
+  const [noon, midnight, overcast, interior, hazy] = out[0]!.split(' ').map(Number);
+  assert.equal(noon, 1);
+  assert.equal(midnight, 0.3, 'the night floor');
+  assert.ok(noon! / midnight! >= 2, 'a night dive at least 2x darker than noon (the ticket\'s pass line)');
+  assert.equal(overcast, 0.3);
+  assert.equal(interior, 1);
+  assert.ok(Math.abs(hazy! - 0.6) < 1e-6);
+});
+
+test('OT3-1335 / OT3-1306: the region tint -- clear coast 1, swamp olive (G > B), each channel held in [0.35, 2]; borders ease over ~3 s', host, () => {
+  const out = runHost(`
+  Mixed c = waterAt(Clear, 0.f), s = waterAt(Clear, 1.f), n = waterAt(Cold, 0.f);
+  std::printf("%g %g %g\\n", regionTint(c, 0), regionTint(c, 1), regionTint(c, 2));
+  std::printf("%g %g %g\\n", regionTint(s, 0), regionTint(s, 1), regionTint(s, 2));
+  std::printf("%g %g %g\\n", regionTint(n, 0), regionTint(n, 1), regionTint(n, 2));
+  std::printf("%.4f %.4f %g %g\\n", approach(0.f, 1.f, 3.f), approach(0.f, 1.f, 1.f / 60.f), approach(0.3f, 1.f, 0.f), approach(0.f, 1.f, 1e6f));`);
+  assert.equal(out[0], '1 1 1');
+  const [sr, sg, sb] = out[1]!.split(' ').map(Number);
+  assert.equal(sr, 2, 'red clamped at 2 (0.07 / 0.02)');
+  assert.ok(sg! > sb!, 'the swamp\'s underwater fog is olive: G > B');
+  assert.equal(sb, 0.35, 'blue clamped at 0.35');
+  const [nr, ng, nb] = out[2]!.split(' ').map(Number);
+  assert.ok(nr === 1 && ng! < 1 && nb! < 1, 'Solstheim slate: darker green and blue');
+  assert.equal(out[3], '0.6321 0.0055 0.3 1', 'e-folding 3 s; a frame moves 0.55%; no time no change; a load jumps');
+});
+
+test('OT3-1306: Beer-Lambert as the shader does it -- red half gone in 2.3 m, green in 11 m, blue in 23 m (clear coast)', host, () => {
+  const out = runHost(`
+  const WaterClass& w = waterClass(Clear);
+  for (int i = 0; i < 3; ++i) std::printf("%.2f ", 0.69314718f / w.k[i]);
+  std::printf("\\n%g\\n", sUnitsPerMetre);`);
+  const [r, g, b] = out[0]!.trim().split(' ').map(Number);
+  assert.ok(Math.abs(r! - 2.31) < 0.01 && Math.abs(g! - 11.55) < 0.01 && Math.abs(b! - 23.1) < 0.01, out[0]);
+  // the shader: transmit = exp(-waterAbsorb * path), waterAbsorb = k / 70 (per unit)
+  const kUnit = 0.30 / Number(out[1]);
+  assert.ok(Math.abs(Math.exp(-kUnit * 2.31 * 70) - 0.5) < 0.005);
+});
+
+test('OT3-1306/1315/1147: the per-tier defaults and the compile switch -- low gets only the free colour', host, () => {
+  const out = runHost(`
+  for (const char* t : { "low", "mid", "high" }) { TierDefaults d = tierDefaults(t); std::printf("%d%d%d ", d.caustics, d.colour, d.foam); }
+  std::printf("\\n%d %d %d %d %d\\n", shaderRealism(false, 1, false), shaderRealism(false, 0, false), shaderRealism(true, 0, false),
+    shaderRealism(false, 2, false), shaderRealism(false, 0, true));`);
+  assert.equal(out[0]!.trim(), '010 121 121');
+  assert.equal(out[1], '0 0 1 1 1', 'colour level 1 (CPU fog only) leaves the shader as it was');
+});
+
+test('OT3-1306/1315/1147/1356: water.frag -- both trees the same, every addition delimited and behind @webWaterRealism', eng, () => {
+  const [a, b] = FRAG.map((p) => readFileSync(p, 'utf8'));
+  assert.equal(a!.split('\n').slice(2).join('\n'), b, 'fsroot is openmw/files without the two-line header');
+  const [ca, cb] = CAUSTICS.map((p) => readFileSync(p, 'utf8'));
+  assert.equal(ca, cb);
+  srcMatch(ca!, /float omw_caustic\(sampler2D nm, vec2 p, float t\)/);
+  const src = a!;
+  const opens = src.match(/\/\/ ---- OT3 realistic water/g)?.length ?? 0;
+  const closes = src.match(/\/\/ ---- end OT3 realistic water ----/g)?.length ?? 0;
+  assert.equal(opens, 6);
+  assert.equal(closes, 6);
+  srcMatch(src, /#if @webWaterRealism\n#include "lib\/water\/caustics.glsl"/);
+  for (const u of ['vec4 waterLook', 'vec3 waterAbsorb', 'vec3 waterDeep', 'vec3 underwaterColour']) assert.ok(src.includes(`uniform ${u};`), u);
+  // absorption in the existing refraction step, down to the floor and back
+  srcMatch(src, /vec3 transmit = exp\(-waterAbsorb \* \(waterDepthDistorted \+ omwFloorDepth\)\);\s*refraction = refraction \* transmit \+ waterColor \* \(1\.0 - transmit\);/);
+  // caustics at the floor point, projected along the sun, only from above
+  srcMatch(src, /floorXY -= sunWorldDir\.xy \/ max\(sunWorldDir\.z, 0\.2\) \* omwFloorDepth;/);
+  srcMatch(src, /cameraPos\.z >= 0\.0 && waterLook\.x > 0\.0/);
+  // Snell's ring from below shows the depths' colour
+  srcMatch(src, /if \(cameraPos\.z < 0\.0\)\s*reflection = underwaterColour;/);
+  // A4: sun scatter in the water's colour
+  srcMatch(src, /scatterBase = min\(waterDeep \* 4\.0, vec3\(1\.0\)\);/);
+  // foam from the depth already there (no new sample of the depth map)
+  srcMatch(src, /#if @waterRefraction && @webWaterRealism[\s\S]*?float foamBand = 1\.0 - smoothstep\(0\.0, FOAM_DEPTH, omwFloorDepth\);/);
+  // the old path is still there for define 0
+  srcMatch(src, /refraction = mix\(refraction, waterColor, clamp\(factor, 0\.0, 1\.0\)\);/);
+  // no new sampler: the caustics reuse the normal map
+  assert.equal(src.match(/uniform sampler2D/g)?.length, 2);
+});
+
+test('OT3-1306/1335: the engine wiring -- define, uniforms, the fog colour and the per-frame driver', eng, () => {
+  const water = readFileSync(join(MW, 'water.cpp'), 'utf8');
+  srcMatch(water, /defineMap\["webWaterRealism"\] = WaterLook::shaderRealism\(Settings::water\(\)\.mWebCaustics,/);
+  for (const u of ['waterLook', 'waterAbsorb', 'waterDeep', 'underwaterColour']) assert.ok(water.includes(`new osg::Uniform("${u}"`), u);
+  const fog = readFileSync(join(MW, 'fogmanager.cpp'), 'utf8');
+  srcMatch(fog, /base\.x\(\) \* mUnderwaterLight \* mUnderwaterTint\.x\(\)/);
+  const rm = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8');
+  const i = rm.indexOf('updateWaterLook(paused ? 0.f : dt, mCamera->getPosition());');
+  assert.ok(i > 0 && i < rm.indexOf('osg::Vec4f fogColor = mFog->getFogColor(isUnderwater);'), 'the look is set before the frame reads the fog colour');
+  srcMatch(rm, /mWaterSunVis = sunVis;/);
+  srcMatch(rm, /if \(colour >= 1\)\s*mFog->setUnderwaterLook\(WaterLook::underwaterLightScale/);
+  srcMatch(rm, /look\.mAbsorb = osg::Vec3f\(mWaterK\[0\], mWaterK\[1\], mWaterK\[2\]\) \/ WaterLook::sUnitsPerMetre;/);
+  const cfg = readFileSync(join(ROOT, 'openmw', 'files', 'settings-default.cfg'), 'utf8');
+  srcMatch(cfg, /web caustics = false\n[\s\S]*web water colour = 0\n[\s\S]*web shore foam = false\n/, 'desktop defaults: off');
+  const cat = readFileSync(join(ROOT, 'openmw', 'components', 'settings', 'categories', 'water.hpp'), 'utf8');
+  srcMatch(cat, /"web water colour", makeClampSanitizerInt\(0, 2\)/);
+});
+
+test('OT3-1306/1315/1147: the page -- TIER defaults as waterlook.hpp says, ?caustics ?uwcolor ?foam override', page, () => {
+  const html = readFileSync(indexPath, 'utf8');
+  const tier = (t: string) => new RegExp(`${t}:\\s*\\{[^}]*caustics: (true|false), waterColour: (\\d), foam: (true|false) \\}`).exec(html)!.slice(1).join(' ');
+  assert.equal(tier('low'), 'false 1 false');
+  assert.equal(tier('mid'), 'true 2 true');
+  assert.equal(tier('high'), 'true 2 true');
+  srcMatch(html, /'web caustics = ' \+ \(\/\[\?&\]caustics=\(\[01\]\)/);
+  srcMatch(html, /'web water colour = ' \+ \(\/\[\?&\]uwcolor=\(\[01\]\)\(\?:&\|\$\)\/\.test\(location\.search\) \? \(RegExp\.\$1 === '1' \? '2' : '0'\) : String\(REALWATER_TIER_DEFAULTS \? TIER\.waterColour : Math\.min\(TIER\.waterColour, 1\)\)\)/);
+  // OT3-1065 integration: the TIER table is held off until s990 measures it (only the free colour).
+  srcMatch(html, /var REALWATER_TIER_DEFAULTS = false;/);
+  srcMatch(html, /'web shore foam = ' \+ \(\/\[\?&\]foam=\(\[01\]\)/);
+});
+
+test('OT3-1306: WebGPU -- every water program carries webWaterRealism, and the realistic pair exists', perm, async () => {
+  const m = await import(permPath);
+  const water = m.permutations().filter((p: [string, Record<string, string>, string]) => p[0] === 'water.frag');
+  assert.equal(water.length, 4);
+  for (const p of water) assert.ok(p[1].webWaterRealism === '0' || p[1].webWaterRealism === '1', p[2]);
+  assert.deepEqual(water.map((p: [string, Record<string, string>]) => `${p[1].waterRefraction}${p[1].webWaterRealism}`).sort(), ['00', '01', '10', '11']);
+});

@@ -90,6 +90,21 @@ uniform vec2 screenRes;
 #include "fog.glsl"
 #include "lib/util/dither.glsl"
 
+// ---- OT3 realistic water (OT3-1306, OT3-1315, OT3-1147, OT3-1356): uniforms ----
+#if @webWaterRealism
+#include "lib/water/caustics.glsl"
+// x caustic strength (setting x the water class's share; 0 = off), y colour (1 = absorption, region
+// colour, Snell's ring), z shore foam (0 = off). Set each frame by water.cpp (RainSettingsUpdater).
+uniform vec4 waterLook;
+uniform vec3 waterAbsorb;      // Beer-Lambert k per unit, per channel (the class's k per metre / 70)
+uniform vec3 waterDeep;        // the class's deep (in-scattered) colour, linear
+uniform vec3 underwaterColour; // U2's fog colour under water (the depths seen beyond Snell's window)
+const float CAUSTIC_SCALE = 1.0 / 180.0;
+const float CAUSTIC_FADE_DEPTH = 350.0; // caustics fade by e over 5 m of water above the floor
+const float FOAM_DEPTH = 28.0;          // the foam band: vertical water depth under 0.4 m
+#endif
+// ---- end OT3 realistic water ----
+
 #if @useGLES
 // Guard: the linked-shader merge can pull this block in more than once per compiled unit.
 #ifndef OMW_SUN_UNIFORMS
@@ -186,6 +201,19 @@ void main(void)
 
     vec3 waterColor = WATER_COLOR * sunFade;
 
+    // ---- OT3 realistic water: the deep colour and the surface from below (OT3-1306, OT3-1356) ----
+#if @webWaterRealism
+    if (waterLook.y > 0.5)
+    {
+        waterColor = waterDeep * sunFade;
+        // Under water the total-internal-reflection ring beyond Snell's window (48.6 degrees) mirrors
+        // the depths, which are the underwater fog's colour; the reflection RTT holds only the sky.
+        if (cameraPos.z < 0.0)
+            reflection = underwaterColour;
+    }
+#endif
+    // ---- end OT3 realistic water ----
+
     vec4 sunSpec = sun.specular;
     // alpha component is sun visibility; we want to start fading lighting effects when visibility is low
     sunSpec.a = min(1.0, sunSpec.a / SUN_SPEC_FADING_THRESHOLD);
@@ -219,9 +247,38 @@ void main(void)
     vec3 refraction = sampleRefractionMap(screenCoords - screenCoordsOffset).rgb;
     vec3 rawRefraction = refraction;
 
+    // ---- OT3 realistic water: caustics and absorption in the refraction step (OT3-1315, OT3-1306) ----
+#if @webWaterRealism
+    // the floor's depth under the surface (the vertical estimate the wobbly shore uses)
+    float omwFloorDepth = max(realWaterDepth, 0.0) * mix(abs(viewDir.z), 1.0, 0.2);
+    if (cameraPos.z >= 0.0 && waterLook.x > 0.0)
+    {
+        // the floor point along the view, then back up along the sun to where its light entered
+        vec2 floorXY = worldPos.xy + viewDir.xy * max(realWaterDepth, 0.0);
+        floorXY -= sunWorldDir.xy / max(sunWorldDir.z, 0.2) * omwFloorDepth;
+        float sunUp = clamp(sunWorldDir.z * 2.0, 0.0, 1.0);
+        float c = omw_caustic(normalMap, floorXY * CAUSTIC_SCALE, waterTimer);
+        float strength = waterLook.x * sunUp * sunSpec.a * shadow * exp(-omwFloorDepth / CAUSTIC_FADE_DEPTH)
+                       * clamp(omwFloorDepth / 8.0, 0.0, 1.0); // none on the dry edge
+        refraction *= 1.0 + c * strength * 1.4 * sun.diffuse.rgb;
+    }
+#endif
+    // ---- end OT3 realistic water ----
+
     // brighten up the refraction underwater
     if (cameraPos.z < 0.0)
         refraction = clamp(refraction * 1.5, 0.0, 1.0);
+#if @webWaterRealism
+    else if (waterLook.y > 0.5)
+    {
+        // ---- OT3 realistic water: Beer-Lambert per colour, down to the floor and back (OT3-1306) ----
+        // red goes in the first metres, green and blue far later; what is lost is replaced by the
+        // light the water itself scatters (its deep colour, lit by the sun).
+        vec3 transmit = exp(-waterAbsorb * (waterDepthDistorted + omwFloorDepth));
+        refraction = refraction * transmit + waterColor * (1.0 - transmit);
+        // ---- end OT3 realistic water ----
+    }
+#endif
     else
     {
         float depthCorrection = sqrt(1.0 + 4.0 * DEPTH_FADE * DEPTH_FADE);
@@ -234,7 +291,14 @@ void main(void)
                           normal3 * midWaves.y * 0.2 + normal4 * smallWaves.x * 0.1 + normal5 * smallWaves.y * 0.1 + rippleAdd);
     scatterNormal = normalize(vec3(-scatterNormal.xy * bump, scatterNormal.z));
     float sunHeight = sunWorldDir.z;
-    vec3 scatterColour = mix(SCATTER_COLOUR * vec3(1.0, 0.4, 0.0), SCATTER_COLOUR, max(1.0 - exp(-sunHeight * SUN_EXT), 0.0));
+    vec3 scatterBase = SCATTER_COLOUR;
+    // ---- OT3 realistic water: sun scatter in the water's own colour (OT3-1306, A4) ----
+#if @webWaterRealism
+    if (waterLook.y > 0.5)
+        scatterBase = min(waterDeep * 4.0, vec3(1.0)); // teal, olive, slate instead of one cyan
+#endif
+    // ---- end OT3 realistic water ----
+    vec3 scatterColour = mix(scatterBase * vec3(1.0, 0.4, 0.0), scatterBase, max(1.0 - exp(-sunHeight * SUN_EXT), 0.0));
     float scatterLambert = max(dot(sunWorldDir, scatterNormal) * 0.7 + 0.3, 0.0);
     float scatterReflectAngle = max(dot(reflect(sunWorldDir, scatterNormal), viewDir) * 2.0 - 1.2, 0.0);
     float lightScatter = scatterLambert * scatterReflectAngle * SCATTER_AMOUNT * sunFade * sunSpec.a * max(1.0 - exp(-sunHeight), 0.0);
@@ -267,6 +331,20 @@ void main(void)
     shoreOffset = clamp(mix(shoreOffset, 1.0, clamp(linearDepth / WOBBLY_SHORE_FADE_DISTANCE, 0.0, 1.0)), 0.0, 1.0);
     gl_FragData[0].rgb = mix(rawRefraction, gl_FragData[0].rgb, shoreOffset);
 #endif
+
+    // ---- OT3 realistic water: shore foam from the refraction depth (OT3-1147) ----
+#if @waterRefraction && @webWaterRealism
+    if (cameraPos.z >= 0.0 && waterLook.z > 0.0)
+    {
+        // a band where the water is under FOAM_DEPTH deep, broken and moved by the wave normals
+        float foamBand = 1.0 - smoothstep(0.0, FOAM_DEPTH, omwFloorDepth);
+        float foamNoise = smoothstep(0.45, 0.8, normal2.x * 0.5 + 0.5 + normal4.y * 0.25);
+        float foam = foamBand * foamNoise * waterLook.z * (1.0 - clamp(linearDepth / 6000.0, 0.0, 1.0));
+        vec3 foamLight = sun.diffuse.rgb * max(sunWorldDir.z, 0.0) * shadow + sun.ambient.rgb;
+        gl_FragData[0].rgb = mix(gl_FragData[0].rgb, 0.85 * foamLight, clamp(foam * 0.7, 0.0, 1.0));
+    }
+#endif
+    // ---- end OT3 realistic water ----
 
 #if @radialFog
     float radialDepth = distance(position.xyz, cameraPos);

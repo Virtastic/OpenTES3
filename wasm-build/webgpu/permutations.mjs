@@ -190,9 +190,11 @@ export function terrainDefines({ normalMap = false, blendMap = false, specularMa
     writeNormals: b(writeNormals), reconstructNormalZ: b(reconstructNormalZ), ...STEREO, ...TERRAIN_TEXMAT };
 }
 
-const WATER = (refraction) => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
+// realism: OT3-1306/1315/1147's webWaterRealism ([Water] web caustics / web water colour 2 / web shore
+// foam: on for mid and high once the tier defaults are on, off on low, whose shader stays as it was).
+const WATER = (refraction, realism = false) => ({ // water.cpp:710-742, [Water] refraction = true, rain ripple detail = 2
   waterRefraction: refraction ? '1' : '0', rainRippleDetail: '2', rippleMapWorldScale: f(2.5), rippleMapSize: '1024.0',
-  sunlightScattering: '1', wobblyShores: '1', reflectionBlurEnabled: '1', reflectionBlur: '0.006', ...STEREO,
+  sunlightScattering: '1', wobblyShores: '1', webWaterRealism: realism ? '1' : '0', reflectionBlurEnabled: '1', reflectionBlur: '0.006', ...STEREO,
 });
 
 // Every permutation: [template, defines, label, programIds]. A program pairs one vertex and one
@@ -264,6 +266,8 @@ export function permutations() {
   program('sky', { ...STEREO, ...SKY_TEXMAT }, 'sky'); // sky.cpp
   program('water', WATER(true), 'water refraction'); // water.cpp:744
   program('water', WATER(false), 'water no refraction');
+  program('water', WATER(true, true), 'water refraction realistic (OT3-1306)');
+  program('water', WATER(false, true), 'water no refraction realistic (OT3-1306)');
   // shadow casting (mwshadowtechnique.cpp:937-947): one vertex shader, a fragment per alpha func
   const casting = [];
   for (let a = GL.NEVER; a <= GL.ALWAYS; ++a) {

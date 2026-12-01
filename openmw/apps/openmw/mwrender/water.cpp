@@ -46,6 +46,7 @@
 #include "ripplesimulation.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
+#include "waterlook.hpp"
 
 namespace MWRender
 {
@@ -266,11 +267,18 @@ namespace MWRender
 
         void setRainIntensity(float rainIntensity) { mRainIntensity = rainIntensity; }
 
+        // OT3-1306 / OT3-1315 / OT3-1147 / OT3-1356: the realistic water's per-frame state.
+        void setLook(const Water::Look& look) { mLook = look; }
+
     protected:
         void setDefaults(osg::StateSet* stateset) override
         {
             osg::ref_ptr<osg::Uniform> rainIntensityUniform = new osg::Uniform("rainIntensity", 0.0f);
             stateset->addUniform(rainIntensityUniform.get());
+            stateset->addUniform(new osg::Uniform("waterLook", osg::Vec4f()));
+            stateset->addUniform(new osg::Uniform("waterAbsorb", osg::Vec3f()));
+            stateset->addUniform(new osg::Uniform("waterDeep", osg::Vec3f()));
+            stateset->addUniform(new osg::Uniform("underwaterColour", osg::Vec3f()));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override
@@ -278,10 +286,19 @@ namespace MWRender
             osg::ref_ptr<osg::Uniform> rainIntensityUniform = stateset->getUniform("rainIntensity");
             if (rainIntensityUniform != nullptr)
                 rainIntensityUniform->set(mRainIntensity);
+            if (osg::Uniform* u = stateset->getUniform("waterLook"))
+                u->set(mLook.mLook);
+            if (osg::Uniform* u = stateset->getUniform("waterAbsorb"))
+                u->set(mLook.mAbsorb);
+            if (osg::Uniform* u = stateset->getUniform("waterDeep"))
+                u->set(mLook.mDeep);
+            if (osg::Uniform* u = stateset->getUniform("underwaterColour"))
+                u->set(mLook.mUnderwaterColour);
         }
 
     private:
         float mRainIntensity{ 0.f };
+        Water::Look mLook;
     };
 
     class Refraction : public SceneUtil::RTTNode
@@ -766,6 +783,12 @@ namespace MWRender
         defineMap["rippleMapSize"] = std::to_string(RipplesSurface::sRTTSize) + ".0";
         defineMap["sunlightScattering"] = Settings::water().mSunlightScattering ? "1" : "0";
         defineMap["wobblyShores"] = Settings::water().mWobblyShores ? "1" : "0";
+        // OT3-1306 / OT3-1315 / OT3-1147: the realistic water's shader half compiles only when one of its
+        // shader-side features is on (the low tier's default leaves the shader as it was: zero cost).
+        defineMap["webWaterRealism"] = WaterLook::shaderRealism(Settings::water().mWebCaustics,
+                                           Settings::water().mWebWaterColour, Settings::water().mWebShoreFoam)
+            ? "1"
+            : "0";
         // reflectionBlur: uv radius for the reflection multi-tap AA blur in water.frag. The reflection
         // RTT can't be MSAA'd on WebGL2/OSG-GLES (no multisample textures; the coverage-AA path only
         // touches alpha-test edges), so on web we average a few taps to soften the boxy reflected-edge
@@ -885,6 +908,12 @@ namespace MWRender
             mReflection->setWaterLevel(mTop);
         if (mRefraction)
             mRefraction->setWaterLevel(mTop);
+    }
+
+    void Water::setLook(const Look& look)
+    {
+        if (mRainSettingsUpdater)
+            mRainSettingsUpdater->setLook(look);
     }
 
     void Water::setRainIntensity(float rainIntensity)

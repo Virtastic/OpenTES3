@@ -573,6 +573,9 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/sdlutil/sdlinputwrapper.cpp`
 - `openmw/components/sdlutil/sdlvideowrapper.cpp`
 - `openmw/components/settings/settings.cpp`
+- `openmw/components/settings/categories/water.hpp`
+- `openmw/apps/openmw/mwrender/water.hpp`
+- `openmw/apps/openmw/mwrender/fogmanager.hpp`
 - `openmw/components/shader/shadermanager.cpp` — OT3-1104: `sceneDither` "0" in `getDefaultDefines`
 - `openmw/components/shader/shadermanager.hpp`
 - `openmw/components/shader/shadervisitor.cpp`

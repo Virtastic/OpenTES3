@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #ifndef OPENMW_MWRENDER_WATER_H
 #define OPENMW_MWRENDER_WATER_H
 
@@ -6,6 +8,7 @@
 
 #include <osg/Vec3d>
 #include <osg/Vec3f>
+#include <osg/Vec4f>
 #include <osg/ref_ptr>
 
 #include <components/settings/settings.hpp>
@@ -114,6 +117,16 @@ namespace MWRender
         void changeCell(const MWWorld::CellStore* store);
         void setHeight(const float height);
         void setRainIntensity(const float rainIntensity);
+
+        /// OT3-1306 / OT3-1315 / OT3-1147 / OT3-1356: the realistic water's uniforms for this frame.
+        struct Look
+        {
+            osg::Vec4f mLook; // x caustics, y colour on, z foam
+            osg::Vec3f mAbsorb; // per unit
+            osg::Vec3f mDeep;
+            osg::Vec3f mUnderwaterColour;
+        };
+        void setLook(const Look& look);
 
         void update(float dt, bool paused);
 

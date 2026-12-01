@@ -98,6 +98,7 @@
 #include "util.hpp"
 #include "vismask.hpp"
 #include "water.hpp"
+#include "waterlook.hpp"
 
 namespace
 {
@@ -648,6 +649,7 @@ namespace MWRender
         // need to wrap this in a StateUpdater?
         mSunLight->setDiffuse(diffuse);
         mSunLight->setSpecular(osg::Vec4f(specular.x(), specular.y(), specular.z(), specular.w() * sunVis));
+        mWaterSunVis = sunVis; // OT3-1335: the underwater light follows the weather's sun
 
         mPostProcessor->getStateUpdater()->setSunColor(diffuse);
         mPostProcessor->getStateUpdater()->setSunVis(sunVis);
@@ -883,6 +885,8 @@ namespace MWRender
 
         bool isUnderwater = mWater->isUnderwater(mCamera->getPosition());
 
+        updateWaterLook(paused ? 0.f : dt, mCamera->getPosition());
+
         float fogStart = mFog->getFogStart(isUnderwater);
         float fogEnd = mFog->getFogEnd(isUnderwater);
         osg::Vec4f fogColor = mFog->getFogColor(isUnderwater);
@@ -938,6 +942,90 @@ namespace MWRender
         const osg::Vec4f state(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, wet,
             Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f);
         mSharedUniformStateUpdater->setPbr(state, sky, horizon, ambient * 0.5f);
+    }
+
+    // OT3-1306 / OT3-1335 / OT3-1315 / OT3-1147 / OT3-1356: the water at the camera (its class from the
+    // cell's region, the swamp's share from the land around, both eased over ~3 s so a border never
+    // recolours the screen at once), the underwater fog colour by the sun and the place, and the water
+    // shader's uniforms. Settings are read each frame: a page switch or the options menu takes effect live.
+    void RenderingManager::updateWaterLook(float dt, const osg::Vec3f& cameraPos)
+    {
+        const int colour = Settings::water().mWebWaterColour;
+        const bool caustics = Settings::water().mWebCaustics;
+        const bool foam = Settings::water().mWebShoreFoam;
+
+        int classId = WaterLook::Clear;
+        float swampiness = 0.f;
+        bool interior = false;
+        const MWWorld::Ptr& player = mPlayerAnimation ? mPlayerAnimation->getPtr() : MWWorld::Ptr();
+        const MWWorld::Cell* cell = (!player.isEmpty() && player.getCell()) ? player.getCell()->getCell() : nullptr;
+        if (cell)
+        {
+            interior = !cell->isExterior() && !cell->isQuasiExterior();
+            if (interior)
+                classId = WaterLook::Interior;
+            else
+            {
+                const std::string region = cell->getRegion().toString();
+                classId = WaterLook::classForRegion(region);
+                swampiness = WaterLook::swampiness(region);
+            }
+        }
+
+        // The enclosure (share of land within 1.5 cells) only matters where the region can be swamp;
+        // 24 height reads once a second.
+        mWaterEnclosureTimer -= dt;
+        if (swampiness <= 0.f)
+            mWaterSwampTarget = 0.f;
+        else if (mWaterEnclosureTimer <= 0.f || !mWaterLookInit)
+        {
+            mWaterEnclosureTimer = 1.f;
+            const float level = static_cast<float>(mWater->getPosition().z());
+            bool land[WaterLook::kEnclosureRings * WaterLook::kEnclosureDirs];
+            int n = 0;
+            for (float radius : WaterLook::kEnclosureRadius)
+                for (int d = 0; d < WaterLook::kEnclosureDirs; ++d)
+                {
+                    const float a = float(d) * (2.f * osg::PIf / WaterLook::kEnclosureDirs);
+                    const osg::Vec3f at(cameraPos.x() + radius * std::cos(a), cameraPos.y() + radius * std::sin(a), 0.f);
+                    land[n++] = getTerrainHeightAt(at, cell->getWorldSpace()) > level;
+                }
+            mWaterSwampTarget = WaterLook::swampBlend(swampiness, WaterLook::enclosureOf(land, n));
+        }
+
+        const WaterLook::Mixed target = WaterLook::waterAt(classId, mWaterSwampTarget);
+        const float t = mWaterLookInit ? dt : 1e6f; // the first frame (and a load) takes the target at once
+        for (int i = 0; i < 3; ++i)
+        {
+            mWaterK[i] = WaterLook::approach(mWaterK[i], target.k[i], t);
+            mWaterDeep[i] = WaterLook::approach(mWaterDeep[i], target.deep[i], t);
+        }
+        mWaterCaustics = WaterLook::approach(mWaterCaustics, target.caustics, t);
+        mWaterLookInit = true;
+
+        // U2: the underwater fog colour (level 1 and up; CPU only).
+        WaterLook::Mixed now{};
+        for (int i = 0; i < 3; ++i)
+        {
+            now.k[i] = mWaterK[i];
+            now.deep[i] = mWaterDeep[i];
+        }
+        const osg::Vec4f sunPos = mSunLight->getPosition();
+        const osg::Vec3f sunDir = osg::Vec3f(sunPos.x(), sunPos.y(), sunPos.z());
+        const float sunHeight = sunDir.length() > 0.f ? sunDir.z() / sunDir.length() : 1.f;
+        if (colour >= 1)
+            mFog->setUnderwaterLook(WaterLook::underwaterLightScale(mWaterSunVis, sunHeight, interior),
+                osg::Vec3f(WaterLook::regionTint(now, 0), WaterLook::regionTint(now, 1), WaterLook::regionTint(now, 2)));
+        else
+            mFog->setUnderwaterLook(1.f, osg::Vec3f(1.f, 1.f, 1.f));
+
+        Water::Look look;
+        look.mLook = osg::Vec4f(caustics ? mWaterCaustics : 0.f, colour >= 2 ? 1.f : 0.f, foam ? 1.f : 0.f, 0.f);
+        look.mAbsorb = osg::Vec3f(mWaterK[0], mWaterK[1], mWaterK[2]) / WaterLook::sUnitsPerMetre;
+        look.mDeep = osg::Vec3f(mWaterDeep[0], mWaterDeep[1], mWaterDeep[2]);
+        const osg::Vec4f uw = mFog->getFogColor(true);
+        look.mUnderwaterColour = osg::Vec3f(uw.x(), uw.y(), uw.z());
+        mWater->setLook(look);
     }
 
     void RenderingManager::updatePlayerPtr(const MWWorld::Ptr& ptr)

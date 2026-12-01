@@ -373,6 +373,15 @@ namespace MWRender
         float mFieldOfView;
         float mFirstPersonFieldOfView;
         bool mUpdateProjectionMatrix = false;
+        // OT3-1306 / OT3-1335 / OT3-1315 / OT3-1147 / OT3-1356: the realistic water's per-frame state.
+        void updateWaterLook(float dt, const osg::Vec3f& cameraPos);
+        float mWaterSunVis = 1.f;
+        float mWaterEnclosureTimer = 0.f;
+        float mWaterSwampTarget = 0.f;
+        bool mWaterLookInit = false;
+        float mWaterK[3] = { 0.f, 0.f, 0.f };
+        float mWaterDeep[3] = { 0.f, 0.f, 0.f };
+        float mWaterCaustics = 0.f;
         bool mNight = false;
         osg::Vec2f mProjectionOffset;
         const MWWorld::GroundcoverStore& mGroundCoverStore;
