@@ -24,7 +24,13 @@
 //   7. B BUYS AN ENCHANTMENT while A stands by (the bot's enchant:): a ring and a common soul gem
 //      holding a mudcrab, one Fire Damage effect. B pays the price shown; the ring and the gem are
 //      used up and the new item is B's, registered under its name; B's view of Galbedir's purse
-//      rises by the price, A's does not move; stored gold matches.
+//      rises by the price, A's does not move; stored gold matches. The ring, the filled gem and
+//      the gold are put on B's RECORD while B is logged out (staff /restoreitem soul=, the disk
+//      path s1030 uses), so the server and the peer's avatar know the soul as B's engine does:
+//      release 6's run gave the soul with givesoul: (B's engine only; the server kept the gem
+//      empty, item_state_stale_unbelieved) and only 500 gold, and Galbedir's price for the
+//      smallest Fire Damage on a ring is about 2,600 (fEnchantmentValueMult 1000 x 2.6 points),
+//      so the window refused for gold (finding 050's note).
 //   8. No refusal (a dialogue lock held against the friend), anomaly, rubber-band or kick naming
 //      either player, through the purchases too; no Lua errors.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
@@ -33,14 +39,13 @@
 //   - the dialogue lock lets two characters talk to one NPC at once (s1240's trainer did);
 //   - Fire Bite (learnspell:) teaches Fire Damage to both windows, and a magnitude-1 effect on
 //     expensive_ring_01 fits its enchantment capacity;
-//   - the soul is givesoul:'s, so it is on B's engine only (the server never takes a soul it did
-//     not hand out, core/playerstate.ts); honest play gets it from a trapped creature. A refusal
-//     or anomaly about the gem or the new ring in leg 7 is a finding either way: say which.
-// RETAIL DATA + managed peer + TEST_HOOKS (bot: with spellmake:/enchant:, give:, givesoul:,
-// learnspell:). Unrun at commit time. Needs an engine bake with 3b69f462c (the engine step).
+//   - B's relog puts B back in the hall within reach of Galbedir (the record's position).
+// RETAIL DATA + managed peer + TEST_HOOKS (bot: with spellmake:/enchant:, give:, learnspell:) +
+// the staff API (/restoreitem). Release 6 ran legs 1-6 to PASS (proof-r6); leg 7 as it is now is
+// unrun. Needs an engine bake with 3b69f462c (the engine step) and 22ba3e2c2 (it compiles).
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL } from './_phase.mjs';
-import { STEP, GOLD } from './_journey.mjs';
+import { BOOT, RETAIL, ownerToken, staffCommand } from './_phase.mjs';
+import { STEP, GOLD, joinFresh, srv } from './_journey.mjs';
 import { bot, closeAll, countOf, goldOf, goodbye, openService, purseOf, talkTo } from './_dialogue.mjs';
 import { invCount, markAs, nameOf, noiseFor, recordUntil } from './_systems.mjs';
 
@@ -53,6 +58,9 @@ export const SPELLMAKER = 'estirdalin', ENCHANTER = 'galbedir';
 export const MA = 1338, MB = 1339;
 export const TEACHER = 'fire bite', EFFECT = 'FireDamage';
 export const RING = 'expensive_ring_01', GEM = 'misc_soulgem_common', SOUL = 'mudcrab';
+// Galbedir's price for one Fire Damage point for 10 s on a ring: ((1+1)*10+1) * 5 * 0.5 * 0.05 =
+// 2.6 enchant points x fEnchantmentValueMult 1000, then his barter offer: about 2,600-3,000.
+export const ENCHANT_GOLD = 5000;
 export const SPELL_A = 'Ember of A', SPELL_B = 'Ember of B', RING_B = 'Ring of B';
 
 const recordInfo = async (c) => JSON.parse(await c.eval('window.omw.state.netRecordInfo||"{}"'));
@@ -84,7 +92,7 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer('-3,-2')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const boot = { ...BOOT, startCell: HALL };
   const a = await ctx.launchClient('se-a', '', boot);
-  const b = await ctx.launchClient('se-b', '', boot);
+  let b = await ctx.launchClient('se-b', '', boot);
   const names = [nameOf(ctx, 'se-a'), nameOf(ctx, 'se-b')];
 
   // --- 1. in the hall, with gold.
@@ -155,13 +163,37 @@ export default async function run(ctx) {
   }
   ctx.log('ok: both bought a spell at Estirdalin at once, each paid its own price, the purses are per character');
 
-  // --- 7. B buys an enchantment.
-  await b.cmd(`give:${RING}`);
-  await b.cmd(`givesoul:${GEM}:${SOUL}`);
-  for (let i = 0; i < 5; i++) await b.cmd('give:gold_100');
-  await b.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, 'the server acknowledged B\'s ring, gem and gold');
+  // --- 7. B buys an enchantment. The ring, the filled gem and the gold go on B's record while B
+  // is logged out (a disk edit kicks an online player, and a kick is noise), then B joins again.
+  const token = await ownerToken(ctx);
+  const leftBefore = srv(ctx, 'player.leave_world').filter((e) => e.name === names[1]).length;
+  b.close();
+  for (const until = Date.now() + STEP; Date.now() < until;) {
+    if (srv(ctx, 'player.leave_world').filter((e) => e.name === names[1]).length > leftBefore) break;
+    await ctx.sleep(500);
+  }
+  await ctx.sleep(2_000); // the logout flush
+  for (const line of [`/restoreitem ${names[1]} ${RING} 1 s1335 the ring to enchant`,
+    `/restoreitem ${names[1]} ${GEM} 1 soul=${SOUL} s1335 a filled gem`,
+    `/restoreitem ${names[1]} ${GOLD} ${ENCHANT_GOLD} s1335 the enchanter's price`]) {
+    const r = await staffCommand(ctx, token, line);
+    assert.ok(r.status === 200 && r.ok !== false && /Restored /.test(String(r.message ?? '')) && !/disconnected/.test(String(r.message ?? '')),
+      `staff ${line} answered ${JSON.stringify(r)}`);
+  }
+  b = await joinFresh(ctx, 'se-b', boot);
+  // The engine's gem holds the soul the record holds (itemstates: answers "<n>x<cond>/<charge>/<soul>;...").
+  const gemSoul = async () => {
+    await b.eval("if (window.omw.state) window.omw.state.itemStates = null; 'cleared';");
+    await b.cmd(`itemstates:${GEM}`);
+    await b.waitFor("typeof window.omw.state.itemStates === 'string'", 10_000, `itemstates:${GEM} answered`);
+    return String(await b.eval('window.omw.state.itemStates')).toLowerCase();
+  };
+  let soulNow = '';
+  for (const until = Date.now() + STEP; Date.now() < until && !soulNow.includes(`/${SOUL}`);) { soulNow = await gemSoul(); await ctx.sleep(1_000); }
+  assert.ok(soulNow.includes(`/${SOUL}`), `B's engine gem after the restore and the relog: ${soulNow} (want a ${SOUL})`);
   const before = { gold: await goldOf(b), ring: await countOf(b, RING), gem: await countOf(b, GEM), purseA: await purseOf(a, ENCHANTER) };
-  assert.ok(before.ring >= 1 && before.gem >= 1, `B has no ring or gem to enchant with: ${JSON.stringify(before)}`);
+  assert.ok(before.ring >= 1 && before.gem >= 1, `B has no ring or gem to enchant with after the restore: ${JSON.stringify(before)}`);
+  assert.ok(before.gold >= ENCHANT_GOLD, `B holds ${before.gold} gold after the restore of ${ENCHANT_GOLD}`);
   const purseB0 = await purseOf(b, ENCHANTER);
   const pe = await purchase(ctx, b, ENCHANTER, 'Enchanting', `enchant:${RING}:${GEM}:${EFFECT}:1:${RING_B}`, Math.PI);
   ctx.log(`B enchanted "${RING_B}" for ${pe.price} (gold ${pe.goldDelta})`);
