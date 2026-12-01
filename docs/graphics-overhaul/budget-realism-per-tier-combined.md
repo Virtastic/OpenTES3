@@ -80,6 +80,12 @@ What it adds:
    of the draws (`atlas-retail-mip-chains.md`).
 4. Interiors are cheap for this machine (105-164 fps), so the interior realism items (MD1, I1, F4, the window
    shafts) fit its budget; exteriors do not, until the draw count falls.
+5. **Pass 32 (live log read once at 16:31 UTC, last 24 h, counted, no line copied): the slope holds.** 523
+   `[telemetry]` lines, all high tier, all in and around Seyda Neen (no low or mid tier, no Balmora or Vivec yet). The
+   206 exterior lines (-2,-9 and -2,-8) split into three draw bands give `frameMs` 18.1 at 1,009 draws, 24.9 at 2,086
+   and 34.7 at 3,349: **7.1 µs a draw**, the same line as item 1. In -2,-9, `gpuMs` p50 17.4 against `frameMs` 30.9
+   (0.56), as before. The atlas grew further as the town streamed (up to 101 meshes, 203 merged, peak 2.3 MB). Still
+   no `vd=` on the line.
 
 ## The combined cost, item by item (GPU ms at 1080p on the reference integrated GPU)
 

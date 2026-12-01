@@ -314,3 +314,49 @@ Queue for the next agent:
    creatures have no eye data to read yet); lamps on walls and platforms (Vivec's and Ebonheart's 237 streetlights);
    particle blend modes per system (SP1's exact gain); the storms note's AS5 line could point to the particles note;
    the glow note's finding 6 (enchanted glass) from the NIFs: which `enviro 01` meshes have enchanted variants.
+
+---
+
+## 2026-12-01: research pass 32 (twenty-ninth standing agent, branch ot3-fan-gfx1065ac)
+
+Queue item 0 of pass 31: nothing was stale. Run-bound items: at 16:32 UTC `~/opentes3-work/logs/` held no `s1283-r7*`
+or `wgcmp-r12*`; release 7 is held (its proof run failed three new scenarios; a fix agent and a rebake follow, then
+s1283 with `MEASURE_ON=1`). Then two run-free queue items and the live log. Scratch walker `gfxac/scan.mjs` (a copy of
+the repo's `server/tools/mesh-cost.mjs` parser that keeps each particle controller's size, rate, life and modifiers,
+and each material's colours) and `gfxac/envench.py` (the `enviro 01` NIFs against every item and worn body part) in
+the scratchpad; nothing in the repo.
+
+- **`particles-soft-fade-size-eye.md`** (queue item 7, blend modes per system): 677 of 678 particle shapes take source
+  alpha (473 `SRC_ALPHA, ONE`, 196 `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`, 8 `DST_ALPHA` destinations the loader makes
+  `ONE`), so SP1's gain is exactly +18.3%; only `magic_cast_frost`'s `ONE, ONE` stars ignore the fade (and miss the
+  additive fog path). No authored colour modifier sits under a "source ignore" vertex colour property. New SP5 (P3):
+  no per-frame back-to-front sort for the 481 additive systems.
+- **`effects-enchant-glow-lit-or-emissive.md`** (queue item 7, finding 6): corrected from the code. The glow and the
+  NIF's sphere map both use the name `envMap`; the glow's higher unit takes the sampler, but the NIF's deeper
+  `envMapColor = (1,1,1,1)` beats the glow colour, so the shine is gone and the glow is white. Counted: 29 of the 33
+  weapon records with an `enviro 01` mesh are enchanted (steel `w_shortsword00` blades such as Fireblade, the
+  `w_staff00` staves, the silver claymores, the Bound Battle Axe) plus Soscean's cuirass; the glass armour is never
+  enchanted. G1 fixes it; the test now uses Fireblade.
+- **`budget-realism-per-tier-combined.md`** (queue item 3): the live gateway log read once at 16:31 UTC (counted, no
+  line copied, the raw copy deleted): 523 `[telemetry]` lines, all high tier, all around Seyda Neen; the exterior
+  lines give 7.1 µs a draw (the 8 µs line holds); `gpuMs` 0.56 of `frameMs`; atlas up to 101 meshes, 203 merged,
+  peak 2.3 MB; no `vd=` yet.
+
+Queue for the next agent:
+
+0. A new pass that changes INDEX.md and this log sends both at its end, one per call (`verify.py` in the scratchpad).
+1. s1283 with `MEASURE_ON=1` on release 7's images (after the rebake; log `~/opentes3-work/logs/s1283-r7.out`):
+   `meshes > 0` per tier, the paired draw change, `atlasPeakMb`, seams at 2 m and 30 m; into
+   `atlas-retail-mip-chains.md` and its two INDEX rows.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`) into the parity note; s1068 on WebGPU.
+3. The live log once per pass: low and mid tiers, Balmora and Vivec, other machines for the 7-8 µs a draw figure,
+   whether `vd=` gets added; long frames at a first spell cast (the glow note's G2).
+4. AA zooms (K2, N3, FL2) when s1068 gets AA1-AA4.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber, also SP2/SP4); far-cascade shadows.
+6. Frames when the coordinator has a slot: pass 29's item 6, pass 30's Ald'ruhn burst, the glow note's two poses,
+   plus the Fireblade crop (glow hue today against G1).
+7. Run-free subjects: interior dust beyond W3; creature eyes at night (no eye data yet); lamps on walls and
+   platforms (Vivec's and Ebonheart's 237 streetlights; check `lights-exterior-lamps-day-night.md` first); the
+   storms note's AS5 line could point to the particles note; `base_anim_female.1st.nif` carries an `enviro 01`
+   effect on a `W_short sword` node (whether it reaches anything drawn in first person); the 4 particle shapes with
+   no texture (the rockslides).

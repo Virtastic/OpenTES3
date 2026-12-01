@@ -5,7 +5,7 @@ while the NIF reflections stay lit: free, restores the vanilla look and the loot
 first glow on a mesh compiles a new program mid-play; measure it, then compile those variants at load), **P3** (G3: a
 small HDR gain so the caustic crests reach the bloom on high, after OT3-1110/1107). Researched 2026-12-01 (twenty-eighth
 standing agent, pass 31): code on `OpenTES3` (`3374003f1`) and the retail ESMs and BSA (Morrowind, Tribunal, Bloodmoon),
-read with pure-Python scratch readers; no frame exists yet. Related: `materials-glass-metal-classes.md` (M3 scales the
+read with pure-Python scratch readers; no frame exists yet. Finding 6 corrected and counted in pass 32. Related: `materials-glass-metal-classes.md` (M3 scales the
 NIF's own `envMapColor`), `effects-spells-in-depth.md`, `lights-mood-negative-darkness-daylight.md`, OT3-1110 (HDR),
 OT3-1107 (bloom).
 
@@ -47,9 +47,20 @@ OT3-1107 (bloom).
    glow**, which is the one place the glow told a player "this is magic, take it". Beside a lamp (unclamped
    lighting, `clamp lighting = false`, 1.5-2 near a candle) it is 1.5-2x vanilla instead. A spell flash in a cave
    vanishes; the same flash in a lit hall blazes.
-6. **Glass gear that is also enchanted** (glass, ebony and Daedric sets with an `enviro 01` effect, and enchanted
-   copies of them) gets two textures named `envMap`; the shader binds one sampler by that name, so the glow most
-   likely replaces the reflection while it is on (to confirm in the frame of step 6 below).
+6. **Enchanted gear with Bethesda's own shine** (read in pass 32). The glow and the NIF's `enviro 01` sphere map are
+   both textures named `envMap`, on two units: the NIF's on its effect node (`nifloader.cpp` 623-626, which also puts
+   `envMapColor = (1,1,1,1)` on that node's state set), the glow's on the item root at the lowest unit the subtree
+   leaves free (`util.cpp` 218-235). `ShaderVisitor` keys the texture names by unit and adds the sampler uniforms in
+   unit order (`shadervisitor.cpp` 367, 858-863), so the higher unit, the glow's, takes the `envMap` sampler; but the
+   deeper state set's `envMapColor` (the NIF's white) wins over the root's glow colour, since neither is `OVERRIDE`.
+   So on those shapes **the reflection is gone and the glow is the caustic net in white**, not in the effect's colour.
+   Which items (the 34 `enviro 01` NIFs against every `WEAP`/`ARMO`/`CLOT` model and worn `BODY` part): **29 of the
+   33 weapon records that use an `enviro 01` mesh are enchanted** (the steel `w_shortsword00` blades such as
+   Fireblade, Spider Blade, Jinksword and the flame/shard/spark/viper sets, 16; the `w_staff00` staves, Trebonius'
+   staff among them, 9; the silver claymores, Fury among them, 6 with the plain one; the Bound Battle Axe), plus
+   Soscean's ebony cuirass. The glass armour itself (pauldrons, boots, tower shield) is not enchanted in any record.
+   Placed in the world: 6; carried by NPCs and creatures: 65 units; and every Bound Battle Axe cast. A red Fireblade
+   in an NPC's hand glows white, and loses its steel shine. To confirm on a frame (step 6 below).
 7. **A compile on first glow.** `addEnchantedGlow` and the end of a temporary glow call `recreateShaders` on the node
    (`util.cpp` 236; `GlowUpdater::apply` on `mDone`), and an `envMap=1` key is a new program for that mesh's define
    set. The first spell cast on a skinned NPC, the first enchanted sword drawn, each compiles and links a program on
@@ -72,7 +83,8 @@ reflection.
 
 The glow gets its own texture name and uniform, and the shader adds it after the lighting multiply and before the fog,
 exactly as `@preLightEnv = 0` did for it. NIF reflections keep `envMap` and stay lit (the page's setting keeps its
-purpose). Enchanted glass keeps its reflection under the glow. Vanilla intensity (gain 1.0). Cost: none on any tier
+purpose). The 30 enchanted items with a NIF shine (finding 6) keep their reflection and glow in their own
+effect colour again, not white. Vanilla intensity (gain 1.0). Cost: none on any tier
 (the fetch moves; objects without a glow are untouched).
 
 ### G2 (P2): no compile on first glow
@@ -121,12 +133,15 @@ badly in first person).
      Pass: in the tomb the dagger crop's 99th-percentile luma rises by 0.2+ over the lit-glow frame and matches a
      vanilla-blend reference (the same frame with `apply lighting to environment maps = false`) within 2%; in Balmora
      at noon the two differ by under 5% (lighting there is near 1).
-   - A test hook equipping an enchanted glass cuirass on an NPC: the reflection stays visible
-     under the glow.
+   - A test hook giving an NPC Fireblade (`w_shortsword00`, an `enviro 01` mesh, a fire enchantment) drawn, in
+     Balmora at noon: today the blade's glow pixels are near-grey (hue saturation under 0.15) and the steel shine
+     is missing; with G1 the glow is red-orange (the `MGEF` colour) and the shine shows between the crests. The same
+     crop with `apply lighting to environment maps = false` shows today's white glow too (it is the uniform order,
+     not the lighting).
    - G2: the telemetry's frame times around a first `Fire Bite` cast in the census office (s989 pose, `?glperf=1`):
      record the longest frame of the cast's second with and without the variants compiled at load.
 8. **Cost per tier:** G1 0 ms on low, mid and high (one texture fetch on glowing objects only, moved, not added;
-   one more sampler binding where glass and glow meet); no new draws, no memory, no download. G2 0 ms per frame,
+   one more sampler binding where a NIF shine and the glow meet); no new draws, no memory, no download. G2 0 ms per frame,
    a few ms of compile moved into the loading screen. G3 under 0.01 ms (one multiply), high only, rides on the
    bloom's own cost. **Needs:** an engine image (C++ and shaders are baked); the WGSL corpus rebake for WebGPU. No
    peer change (the peer is headless). **Licences:** none (code only; the glow textures are the player's retail
