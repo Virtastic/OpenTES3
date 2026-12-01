@@ -27,8 +27,9 @@ USER root
 # OT3-639: Mesa's EGL/GBM and DRI drivers (iris for the laptop's Arc A750, HARNESS_GPU=intel) are
 # named here rather than left to Chrome's dependencies, so the GPU path does not vanish if those change.
 # apt-get upgrade first: the peer image's packages can lag the mirror by a point release
-# (2026-12-01: libpython3.12t64 vs libpython3.12-stdlib 0.17/0.18 broke the Chrome install).
-RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends wget gnupg ca-certificates gdb \
+# (2026-12-01: libpython3.12t64 vs libpython3.12-stdlib 0.17/0.18 broke the Chrome install), and the
+# base image may point at a mirror caught mid-sync (APT_MIRROR in the peer build): use Ubuntu's own archive.
+RUN sed -i "s#http://mirrors.edge.kernel.org/ubuntu#http://archive.ubuntu.com/ubuntu#g" /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null; apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends wget gnupg ca-certificates gdb \
     libegl1 libegl-mesa0 libgbm1 libgl1-mesa-dri \
  && wget -qO /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
  && apt-get install -y --no-install-recommends /tmp/chrome.deb \
