@@ -1009,10 +1009,11 @@ local downedJoined = false
 -- World::vanityRotateCamera, not to the body), so it is set while the server says we are down,
 -- held there if the death animation's camera lands after us, with I.Camera's mode control off
 -- (TogglePOV / vanity cannot take it back); on the stand-up the view we had while alive comes back.
+-- OT3-1076: the same orbit over the body while a death is waited out (downedUi.death below).
 local function downedCamera(dead)
     local okC, camera = pcall(require, 'openmw.camera')
     if not okC or not camera then return end
-    local down = downedState.isDowned()
+    local down = downedState.isDowned() or (downedUi.death ~= nil and downedUi.death.isWaiting())
     local okM, mode = pcall(camera.getMode)
     if not okM then return end
     if not down and not dead and not downedUi.camOn and (mode == camera.MODE.FirstPerson or mode == camera.MODE.ThirdPerson) then
@@ -1030,6 +1031,38 @@ local function downedCamera(dead)
         pcall(camera.setMode, downedUi.camAlive or camera.MODE.ThirdPerson) -- 1st person queues past the stand-up
     end
 end
+-- OT3-1076: "You have died." The wait before the respawn (scripts/mp/deathwait.lua): the server's
+-- PlayerDeathWait starts it, MP_DoResurrect ends it. Morrowind's own message box over a dimmed
+-- screen, the body's controls held off, game windows closed; chat (the page's hold) stays.
+-- Mirrors deathWait (the state) and deathWaitDrawn (the texts on screen) for the scenarios (s1300).
+-- On downedUi, not a new top-level local (player.lua is near Lua 5.4's 200-local limit).
+downedUi.death = (function()
+    local deathwait = require('scripts.mp.deathwait')
+    local denv = nil
+    local function dengine()
+        if not denv and not mp.isSystem() then denv = deathwait.engineEnv() end
+        return denv
+    end
+    local P = types.Player
+    return deathwait.new({
+        now = function() return core.getRealTime() end,
+        text = function(code, args) return l10n.text(code, args) end,
+        render = function(v)
+            local e = dengine(); if e then e.render(v) end
+            pcall(mp.set, 'deathWaitDrawn', json.encode({ title = v.title, line = v.line, secs = v.secs }))
+        end,
+        hide = function() if denv then denv.hide() end; pcall(mp.set, 'deathWaitDrawn', '') end,
+        getSwitch = function(k)
+            local ok, v = pcall(P.getControlSwitch, self, P.CONTROL_SWITCH[k])
+            if ok then return v end
+            return nil
+        end,
+        setSwitch = function(k, on) pcall(P.setControlSwitch, self, P.CONTROL_SWITCH[k], on) end,
+        closeMode = function(mode) pcall(function() I.UI.removeMode(mode) end) end,
+        mirror = function(st) pcall(mp.set, 'deathWait', json.encode(st)) end,
+        destroy = function() if denv then denv.destroy() end end,
+    })
+end)()
 -- OT3-296: on-screen touch controls (scripts/mp/touch.lua). The page sends touch:<op>; the
 -- tick runs after playercontrols (mp.omwscripts is attached after the builtins) and before
 -- movementTick, so the input sent to the server carries it like a key press.
@@ -2213,6 +2246,19 @@ local script = {
                 })
                 if rep then mp.set('walkReport', json.encode(rep)) end
             end
+            -- OT3-1076: the death wait's notice, lock and window guard, and the orbit over the body.
+            -- Real time, not the frame's dt: the countdown runs in a menu too (the Escape menu).
+            local deathWaitAt = core.getRealTime()
+            local function deathWaitTick()
+                local t = core.getRealTime()
+                local rdt = t - deathWaitAt
+                deathWaitAt = t
+                local dw = downedUi.death
+                if not dw or not dw.isWaiting() then return end
+                local okM, mode = pcall(function() return I.UI.getMode() end)
+                pcall(dw.update, rdt, { mode = okM and mode or nil, pageHold = pageHold })
+                pcall(downedCamera, true)
+            end
             local function ownWaterTick()
                 if mp.isSystem() then return end
                 local key = cellKey()
@@ -2260,6 +2306,7 @@ local script = {
                 step('ownWaterTick', ownWaterTick) -- OT3-943: after the cell change is sent
                 step('downedTick', downedTick) -- OT3-294
                 step('standUpTick', standUpTick) -- OT3-532
+                step('deathWaitTick', deathWaitTick) -- OT3-1076
             end
         end)(),
     },
@@ -2488,6 +2535,7 @@ local script = {
             end
             downedState.onResurrect(data)
             downedState.flush()
+            pcall(downedUi.death.onResurrect) -- OT3-1076: up again: the notice closes, the controls come back
             if data and data.restoreHp then
                 local d = types.Actor.stats.dynamic
                 d.health(self).current = d.health(self).base
@@ -2503,6 +2551,8 @@ local script = {
         end,
         -- OT3-294: downed and hold-to-revive, forwarded by global.lua only with flags.downed.
         MP_PlayerDowned = function(data) downedState.onDowned(data); downedState.flush() end,
+        -- OT3-1076: the server's death wait {leftMs, totalMs} (global.lua forwards it).
+        MP_PlayerDeathWait = function(data) if not mp.isSystem() then downedUi.death.onWait(data) end end,
         -- OT3-278: we left Joined (drop, world switch). Every window whose server state is gone
         -- closes (barter, container, dialogue, services, the page's Interface hold), held
         -- controls are released, the page's trade card and prompts are cleared, and the busy
@@ -2525,6 +2575,7 @@ local script = {
             mp.set('sessionReset', tostring(core.getRealTime()))
             downedUi.marks = {}
             if plates then plates.setStatus(nameplates.mergeStatus(downedUi.status, {})) end
+            pcall(downedUi.death.reset) -- OT3-1076: the next join's PlayerDeathWait brings a running wait back
         end,
         -- OT3-278: who is in a window / away / AFK (server busy.ts), drawn on their plate.
         MP_PlayerBusyMarks = function(data)

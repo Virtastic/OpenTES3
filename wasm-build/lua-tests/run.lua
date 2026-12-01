@@ -22907,6 +22907,95 @@ do
   check('pptoggle.lua is packed into openmw.data', cm:find('scripts/mp/pptoggle.lua', 1, true) ~= nil)
 end
 
+-- ============================== OT3-1076: "You have died." -- the wait before a respawn (scripts/mp/deathwait.lua)
+print('deathwait.lua -- the notice and its countdown, the input lock, the window guard, the lifecycle')
+do
+  package.loaded['scripts.mp.deathwait'] = nil
+  local DW = require('scripts.mp.deathwait')
+  local l10n = require('scripts.mp.l10n')
+  local T = function(code, args) return l10n.text(code, args) end
+  check('a dead body keeps no game window: inventory, dialogue, barter, a container, the journal close',
+    not DW.modeAllowed('Interface', false) and not DW.modeAllowed('Dialogue') and not DW.modeAllowed('Barter')
+      and not DW.modeAllowed('Container') and not DW.modeAllowed('Journal') and not DW.modeAllowed('Rest'))
+  check('...but chat (the page\'s Interface hold), the Escape menu and its options stay', DW.modeAllowed(nil) and DW.modeAllowed('Interface', true)
+    and DW.modeAllowed('MainMenu') and DW.modeAllowed('SettingsMenu'))
+  check('whole seconds left, rounded up, never below 0', DW.secondsLeft(100, 40) == 60 and DW.secondsLeft(100, 40.2) == 60
+    and DW.secondsLeft(100, 99.01) == 1 and DW.secondsLeft(100, 100) == 0 and DW.secondsLeft(100, 130) == 0)
+  local v = DW.view(160, 100, 100, T)
+  check('the notice reads "You have died." over "Returning in 60..."', v.title == 'You have died.' and v.line == 'Returning in 60...', v.title .. '|' .. v.line)
+  check('at 0 it reads "Returning..." until the server\'s respawn lands', DW.view(160, 161, 100, T).line == 'Returning...')
+  check('the screen dims in over FADE_S, to DIM', DW.view(160, 100, 100, T).dim == 0 and DW.view(160, 100 + DW.FADE_S, 100, T).dim == DW.DIM)
+
+  -- The lifecycle on a fake engine: a clock, the switches, the UI mode, the drawn notice.
+  local t = 1000
+  local sw = { Controls = true, Fighting = true, Magic = true, Jumping = false, ViewMode = true } -- Jumping off by a quest script
+  local drawn, hides, closed, mirrors = {}, 0, {}, {}
+  local w = DW.new({
+    now = function() return t end, text = T,
+    render = function(view) drawn[#drawn + 1] = view.title .. '|' .. view.line end,
+    hide = function() hides = hides + 1 end,
+    getSwitch = function(k) return sw[k] end,
+    setSwitch = function(k, on) sw[k] = on end,
+    closeMode = function(m) closed[#closed + 1] = m end,
+    mirror = function(st) mirrors[#mirrors + 1] = st end,
+  })
+  check('nothing waits and nothing is drawn before the server says so', not w.isWaiting() and w.update(1, {}) == nil and #drawn == 0)
+  w.onWait({ leftMs = 60000, totalMs = 60000 })
+  check('PlayerDeathWait: waiting, every switch off at once (no move, attack, spell, activate, inventory)',
+    w.isWaiting() and sw.Controls == false and sw.Fighting == false and sw.Magic == false and sw.Jumping == false and sw.ViewMode == false)
+  w.update(1, { mode = 'Inventory' })
+  check('the inventory open at the death is closed', closed[1] == 'Inventory', table.concat(closed, ','))
+  check('the notice is drawn with the time left', drawn[1] == 'You have died.|Returning in 60...', drawn[1])
+  w.update(1, { mode = 'Interface', pageHold = true })
+  check('chat\'s hold is left alone', #closed == 1)
+  sw.Controls = true -- an mwscript EnablePlayerControls during the wait
+  t = t + 30
+  w.update(1, {})
+  check('a switch turned back on during the wait is off again on the next frame', sw.Controls == false)
+  check('the countdown: 30 s later it reads 30', drawn[#drawn] == 'You have died.|Returning in 30...', drawn[#drawn])
+  local before = #drawn
+  w.update(0.05, {})
+  check('no redraw faster than RATE', #drawn == before)
+  -- A relog's resume: the server's word moves the end (here 40 s left at 31 s in: its clock wins).
+  t = t + 1
+  w.onWait({ leftMs = 40000, totalMs = 60000 })
+  w.update(1, {})
+  check('a resent PlayerDeathWait takes the server\'s time left', drawn[#drawn] == 'You have died.|Returning in 40...', drawn[#drawn])
+  t = t + 41
+  w.update(1, {})
+  check('past the end and no respawn yet: "Returning..."', drawn[#drawn] == 'You have died.|Returning...', drawn[#drawn])
+  w.onResurrect()
+  check('the respawn: the notice closes, waiting ends', not w.isWaiting() and hides == 1)
+  check('...and each switch is given back as it was (Jumping stays off: the quest script\'s)',
+    sw.Controls == true and sw.Fighting == true and sw.Magic == true and sw.ViewMode == true and sw.Jumping == false)
+  w.onResurrect()
+  check('a second resurrect (a party heal racing the respawn) changes nothing', hides == 1 and sw.Controls == true)
+  check('the scenario mirror says waiting, then not', mirrors[1].waiting == true and mirrors[1].locked == true
+    and mirrors[#mirrors].waiting == false and mirrors[#mirrors].locked == false)
+  w.onWait({ leftMs = 5000 })
+  w.update(1, {})
+  w.reset()
+  check('a session reset closes it too (the next join re-tells it)', not w.isWaiting() and hides == 2 and sw.Controls == true)
+  w.onWait({})
+  check('a PlayerDeathWait without leftMs is ignored', not w.isWaiting())
+
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('player.lua: PlayerDeathWait starts it, the resurrect and a session reset end it, a frame step drives it',
+    pl:find("MP_PlayerDeathWait = function(data) if not mp.isSystem() then downedUi.death.onWait(data) end end", 1, true) ~= nil
+      and pl:find('pcall(downedUi.death.onResurrect)', 1, true) ~= nil and pl:find('pcall(downedUi.death.reset)', 1, true) ~= nil
+      and pl:find("step('deathWaitTick', deathWaitTick)", 1, true) ~= nil)
+  check('player.lua: the orbit camera holds over a waited-out death as over a down',
+    pl:find('local down = downedState.isDowned() or (downedUi.death ~= nil and downedUi.death.isWaiting())', 1, true) ~= nil)
+  check('global.lua forwards PlayerDeathWait to the player script, never on the peer',
+    gl:find("if not mp.isSystem() then toPlayer('MP_PlayerDeathWait', data) end", 1, true) ~= nil)
+  check('the notice is Morrowind\'s own box (MWUI thick border, header/normal text), no page overlay',
+    io.open('./openmw/files/data/scripts/mp/deathwait.lua'):read('*a'):find('T.boxTransparentThick', 1, true) ~= nil
+      and io.open('./play/index.html'):read('*a'):find('You have died', 1, true) == nil)
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('deathwait.lua is packed into openmw.data', cm:find('scripts/mp/deathwait.lua', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

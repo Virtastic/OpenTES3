@@ -142,6 +142,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/nameplates.lua
     scripts/mp/partyui.lua
     scripts/mp/reviveui.lua
+    scripts/mp/deathwait.lua
     scripts/mp/partymap.lua
     scripts/mp/drift.lua
     scripts/mp/net.lua

@@ -2801,6 +2801,12 @@ local eventHandlers = {
             fatigueFraction = data.fatigueFraction, protectMs = data.protectMs }) -- OT3-294: a hold revive's stand-up
     end,
 
+    -- OT3-1076: the wait before a respawn {leftMs, totalMs} (server core/deathwait.ts): the
+    -- player script shows it (scripts/mp/deathwait.lua). Never on the sim peer.
+    MP_PlayerDeathWait = function(data)
+        if not mp.isSystem() then toPlayer('MP_PlayerDeathWait', data) end
+    end,
+
     -- OT3-294: downed and hold-to-revive (PROTOCOL.md). player.lua (scripts/mp/downed.lua) owns
     -- the client state; each event is stamped with our id and the session flag, and nothing is
     -- forwarded at all without the flag ([rules] downed = false: today's behaviour), nor on the
