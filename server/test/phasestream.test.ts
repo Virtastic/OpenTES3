@@ -235,6 +235,49 @@ test('wired: phase-only actors stream to their phase only (same and neighbouring
   assert.deepEqual(kills.at(-1)!.sort(), [a.id, c.id].sort(), 'credited witnesses: the in-phase ones');
 });
 
+test('pure (OT3-1165): a tagged ref is judged in the cell that tagged it, wherever it is reported from', () => {
+  const s = new PhaseStreamState();
+  assert.equal(s.judgeCell('1,0', 'c:43:0'), '1,0', 'nothing tagged: the reporting cell');
+  s.peerState('0,0', { 'c:43:0': ['K'] });
+  assert.equal(s.tagHome('c:43:0'), '0,0');
+  assert.equal(s.judgeCell('1,0', 'c:43:0'), '0,0', 'reported from the next cell: judged at home');
+  assert.equal(s.judgeCell('1,0', 'c:44:0'), '1,0', 'an untagged ref: the reporting cell');
+  s.peerState('0,0', { 'c:44:0': ['K'] });
+  assert.equal(s.tagHome('c:43:0'), undefined, 'untagged by a later state of its home');
+  assert.equal(s.tagHome('c:44:0'), '0,0');
+  s.peerState('0,0', undefined);
+  assert.equal(s.tagHome('c:44:0'), undefined, 'the home unphased: nothing tags it');
+});
+
+test('wired (OT3-1165): an actor A\'s phase alone holds, reported from the next cell, reaches A only', async (t) => {
+  const { server, peer, join, peerResync } = await world(t);
+  const a = await join('Avis');                    // K: c:43 enabled for them only (duma gro-lag2 for A)
+  const b = await join('Brannoc');                 // base, beside A
+  const c = await join('Cleo', '1,0', 9000, 4096); // base, in the cell he wanders into
+  server.phaseFacts.set(a.charId, CELL, 'c:43:0', { t: 'enabled' });
+  await settle();
+  assert.ok(await peerResync(), 'the home cell is phased');
+  peer.sendCellChange('1,0', 9000, 4096, 0);
+  const g = await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '1,0');
+  const epoch10 = (g.value as { epoch: number }).epoch;
+  for (const x of [a, b, c]) x.c.inbox.events.length = 0;
+  // He stepped over the border: the peer reports him from 1,0 (unphased: nobody tags him there).
+  peer.sendEvent('ActorAI', { ref: R(43), cellKey: '1,0', epoch: epoch10, combat: false });
+  peer.sendEvent('ActorAI', { ref: R(1), cellKey: '1,0', epoch: epoch10, combat: false });
+  await c.c.waitEvent('ActorAI', (v) => JSON.stringify((v as { ref: unknown }).ref) === JSON.stringify(R(1)));
+  await b.c.waitEvent('ActorAI', (v) => JSON.stringify((v as { ref: unknown }).ref) === JSON.stringify(R(1)));
+  await settle();
+  const ai43 = (x: typeof a) => x.c.inbox.events.some((e) => e.name === 'ActorAI' && JSON.stringify((e.value as { ref: unknown }).ref) === JSON.stringify(R(43)));
+  assert.equal(ai43(a), true, 'A, whose world holds him, still gets him');
+  assert.equal(ai43(b), false, 'B (base) never gets A\'s actor from the next cell');
+  assert.equal(ai43(c), false, 'nor C, standing in the cell he wandered into');
+  const pl = (name: string) => server.roster.inWorld().find((p) => p.name === name)!;
+  assert.equal(server.world.refPresentFor(pl('Brannoc'), '1,0', 'c:43:0'), false);
+  assert.equal(server.world.refPresentFor(pl('Cleo'), '1,0', 'c:43:0'), false);
+  assert.equal(server.world.refPresentFor(pl('Avis'), '1,0', 'c:43:0'), true);
+  assert.equal(server.world.refPresentFor(pl('Cleo'), '1,0', 'c:1:0'), true, 'an untagged actor is everyone\'s');
+});
+
 test('wired: a key change mid-cell stops and starts the tagged stream', async (t) => {
   const { server, peer, epoch, join, peerResync } = await world(t);
   const a = await join('Avis');

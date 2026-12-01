@@ -826,6 +826,12 @@ streams the actors that differ between phases only to the viewers whose phase co
   tagged actors back. A high byte of 0 is today's batch, so an old peer is untagged. The
   server reads a high byte only when the full value names no live epoch but its low 24 bits
   do, so a real epoch ≥ 2^24 still works untagged.
+- **A tagged actor out of its tag home (OT3-1165).** A content ref is tagged by the phase view
+  of the cell that places it (its tag home); the tags stay on the body wherever it walks. The
+  peer streams such an actor in its tag home's batch (home epoch, home set id) while it stands
+  in an exterior next to the home and the peer holds both; anywhere else it is held back. It is
+  never sent untagged from a cell whose sets do not name it (an NPC that wandered over the
+  border reached every phase that way), nor before the home's sets arrive.
 - **Relay.** An untagged batch goes to everyone near the cell, exactly as before. A tagged one
   goes only to near recipients whose phase key FOR THE STREAMED CELL (a player in a
   neighbouring cell has one too) is in the set, plus near system peers; the same LOD stride
@@ -834,7 +840,9 @@ streams the actors that differ between phases only to the viewers whose phase co
   (`omwmp_actor_batch_rejected_total{reason="unknown_tag_set"}`).
 - **Discrete actor events** (`ActorStatsDynamic/Equip/AI/Disposition/CellChange/Effects/Say`,
   `ActorDeath`, `ActorRevive`, `ActorStripLoot`) are not relayed to a viewer whose phase lacks
-  the actor (judged in the actor's own cell; `ActorCellChange` to the destination too).
+  the actor (judged in the actor's own cell; `ActorCellChange` to the destination too; OT3-1165:
+  a ref some cell's `phaseRefs` tags is judged in THAT cell, with the viewer's key for it,
+  whichever cell the event names).
   `WorldKillCount` and kill credit (`onKill` witnesses) go only to in-phase humans.
 - **Refused requests** on an actor/object absent from the requester's phase, reason
   `absent_in_phase` (log `phase.refused`, `omwmp_phase_refused_total{event}`):

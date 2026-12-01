@@ -1732,7 +1732,7 @@ export class WorldState {
 
   /** OT3-274: `p` acts on (cell, ref): an actor when the holder streams it or it is a variant. */
   engageGhost(p: Player, kind: EngageKind, cellKey: string, refKey: string, opts: { vphase?: string; pulse?: boolean; linger?: number } = {}): void {
-    if (p.system === true || !this.phaseStream.phased(cellKey)) return; // unphased: every ref is in every phase
+    if (p.system === true || !this.phaseStream.phased(this.phaseStream.judgeCell(cellKey, refKey))) return; // unphased: every ref is in every phase (OT3-1165: judged by its tag home)
     const actor = opts.vphase !== undefined || this.actorRefs.get(cellKey)?.has(refKey) === true;
     this.ghosts.engage(p.id, kind, cellKey, refKey, { ...opts, actor });
   }
@@ -1836,8 +1836,12 @@ export class WorldState {
       const phases = this.cells.getCached(cellKey)?.placed[refKey]?.phases;
       if (phases && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE)) return false;
     }
-    if (!this.phaseStream.phased(cellKey)) return true;
-    return this.phaseStream.present(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
+    // OT3-1165: a tagged actor that wandered out of the cell whose phase view tagged it (its tag
+    // home) is judged there, with the viewer's key FOR THAT CELL: the cell it stands in has no tag
+    // for it, and read as untagged it reached every viewer (duma gro-lag2 in -9,5).
+    const judge = this.phaseStream.judgeCell(cellKey, refKey);
+    if (!this.phaseStream.phased(judge)) return true;
+    return this.phaseStream.present(judge, refKey, this.viewerPhaseKey(p, judge) ?? BASE_PHASE);
   }
 
   /** OT3-400: is the phase key `p` sees `cellKey` with capped right now (server.ts: PhaseBudget.isCapped)? */
@@ -1876,8 +1880,9 @@ export class WorldState {
   /** OT3-803: is `refKey` in the BASE phase of `cellKey` (an unphased cell or an untagged ref: yes)?
    *  False = the peer holds it only in some characters' phases (a quest-enabled copy). */
   refInBase(cellKey: string, refKey: string): boolean {
-    if (!this.phaseStream.phased(cellKey)) return true;
-    return this.phaseStream.present(cellKey, refKey, BASE_PHASE);
+    const judge = this.phaseStream.judgeCell(cellKey, refKey); // OT3-1165
+    if (!this.phaseStream.phased(judge)) return true;
+    return this.phaseStream.present(judge, refKey, BASE_PHASE);
   }
 
   /** A request on a ref absent from the requester's phase: refused, logged and counted. True =
@@ -1967,7 +1972,7 @@ export class WorldState {
     const vphase = variantPhaseOf(body); // OT3-268: an event about a variant reaches its phase only
     if (vphase !== undefined) { this.relayVariant(cellKey, exceptId, name, body as Record<string, JsLike>, vphase, tagCell); return; }
     // OT3-278: never to a character in creation -- it runs these actors itself (authorityEnter).
-    const phased = this.phaseStream.phased(tagCell);
+    const phased = this.phaseStream.phased(this.phaseStream.judgeCell(tagCell, refKey)); // OT3-1165: or its tag home
     const send = (b: JsLike, a: JsLike | null) => this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
       if (p.id === exceptId || !actorStreamed(p) || (phased && !this.refPresentFor(p, tagCell, refKey))) return;
       const use = alt && alt.to(p) ? a : b;

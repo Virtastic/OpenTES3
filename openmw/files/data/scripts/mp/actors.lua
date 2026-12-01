@@ -319,18 +319,42 @@ local NET_PENDING_GRACE_S = 1
 
 local cellKeyOf = shared.cellKeyOf
 
+-- OT3-1165: is this body disabled in this engine's world? (unreadable: no)
+function actors.readEnabled(o) return o.enabled end -- a field: this chunk's locals are near 5.4's limit
+function actors.isDisabled(obj)
+    local ok, en = pcall(actors.readEnabled, obj)
+    return ok and en == false
+end
+-- OT3-1165: A TAGGED ACTOR STREAMS UNDER ITS TAG HOME. The cell whose phase view tagged it
+-- (objects.phaseHomeOf) is the only one whose tag-set ids name its tags, and the server judges a
+-- viewer's phase key per cell, from that cell. An NPC that wanders over the border into an
+-- exterior next to it (duma gro-lag2: placed 37 u from -9,5) stays in its home's batches and
+-- events while we hold both cells; anywhere else broadcastCell holds it back. Never untagged.
+function actors.tagHomeFor(obj, key)
+    local home = deps.phaseHomeFn and deps.phaseHomeFn(obj) or nil
+    if home == nil or home == key or not held[home] or not held[key] then return home end
+    local hx, hy = tostring(home):match('^(%-?%d+),(%-?%d+)$')
+    local kx, ky = tostring(key):match('^(%-?%d+),(%-?%d+)$')
+    if hx and kx and math.abs(tonumber(hx) - tonumber(kx)) <= 1 and math.abs(tonumber(hy) - tonumber(ky)) <= 1 then return home, true end
+    return home
+end
 -- Live NPCs/creatures bucketed by cell key, excluding the player and any MP puppets
 -- (remote-player avatars we spawned — those are driven by player move frames, and
 -- driving/broadcasting them as actors would double-drive them). ONE scan of activeActors:
 -- the holder used to rescan every actor once per held cell per tick (#267).
 local function actorsByCell()
     local out = {}
+    local tagHomes = mp.isSystem() and deps.anyPhaseHomeFn and deps.anyPhaseHomeFn() -- OT3-1165
     for _, obj in ipairs(world.activeActors) do
         if obj:isValid()
             and not types.Player.objectIsInstance(obj)
             and not deps.isMpPuppetFn(obj)
             and not ghosts.isGhost(obj) then -- OT3-274: a ghost is ours alone: never streamed, named or re-puppeted
             local key = cellKeyOf(obj.cell)
+            if key and tagHomes then
+                local home, regroup = actors.tagHomeFor(obj, key)
+                if regroup then key = home end
+            end
             if key then
                 local list = out[key]
                 if not list then list = {}; out[key] = list end
@@ -579,6 +603,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
     -- the id, so its tagged actors are held back (never sent untagged).
     local ps = mp.refPhases and phaseSets[cellKey] or nil
     local tagged = nil -- id -> poses
+    local tagHomes = deps.phaseHomeFn and deps.anyPhaseHomeFn and deps.anyPhaseHomeFn() or false -- OT3-1165
     -- THE WORLD'S RECORD OF THIS CELL, once it is loaded here. The holder used to simulate
     -- from a vanilla load: a door the players opened stayed shut for its pathing, a smuggler
     -- they killed stood up again after every restart. The grant asks once too, but the
@@ -635,7 +660,14 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         tracked.seen = now
         tracked.netId = deps.netIdOf and deps.netIdOf(obj) or nil
 
-        if not ps then
+        -- OT3-1165: tagged by another cell's phase view (and not regrouped under it above), or
+        -- tagged here before this cell's set ids came: held back. Sent untagged it reached every
+        -- phase, and every client's copy puppeted (and teleported into view) an actor its world
+        -- holds disabled.
+        local home = tagHomes and deps.phaseHomeFn(obj) or nil
+        if home ~= nil and (home ~= cellKey or not ps) then
+            actors.heldBack = (actors.heldBack or 0) + 1
+        elseif not ps then
             batch[#batch + 1] = actorPose(obj)
         else
             local tagId = actorTagId(ps, tracked, obj, now)
@@ -1218,6 +1250,12 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
         if type(e) ~= 'table' then return end
         local obj = nil
         if ghosts.isGhostNet(e.net) then ghosts.pose(e, now) else obj = actorOf(e) end -- OT3-274: a ghost-addressed entry
+        -- OT3-1165: a body this world holds DISABLED is not puppeted: the puppet's first pose
+        -- snaps it into place with a Lua teleport, and a teleport enables a disabled ref
+        -- (objectbindings.cpp). A pose is never what decides what a character sees (the cell
+        -- state, ObjectEnabled and the phase view do), so one that reached us by mistake must
+        -- not show another character's quest actor (B saw A's duma gro-lag2 that way).
+        if obj and actors.isDisabled(obj) then return end
         if obj and not types.Player.objectIsInstance(obj) then
             local key = refKeyOf(obj)
             local row = puppetActors[key]
@@ -1275,6 +1313,7 @@ actors.handlers.MP_ActorCellChange = function(data)
     local cellArg = data.toCellKey:match('^%-?%d+,%-?%d+$') and '' or data.toCellKey
     movedTo[key] = { cellKey = data.toCellKey, frame = frameNo }
     actors.noteNpcMove(obj, 'cellchange', data) -- OT3-903 (another cell: not judged)
+    if actors.isDisabled(obj) then return end -- OT3-1165: a move never enables a body this world holds off
     retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))
 end
 
@@ -2696,7 +2735,7 @@ end
 -- Snap service for actor puppets that diverged (routed here from global.lua's mpSnapRequest).
 function actors.snapActor(actorKey, pos)
     local obj = ghosts.objOfKey(actorKey) or resolveRefKey(actorKey) -- OT3-274: 'g:<gid>' is a ghost
-    if obj and obj:isValid() then
+    if obj and obj:isValid() and not actors.isDisabled(obj) then -- OT3-1165: a snap never enables a body
         local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
         -- WITH ITS FACING. A snap that kept the old yaw left the body inside the 64 u gate,
         -- walking the new way while turned round (1% of walking NPCs on prod, 2026-10-23).

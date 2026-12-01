@@ -12476,6 +12476,80 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+-- OT3-1165: a tagged actor that wandered out of the cell whose phase view tagged it streams under
+-- that cell's tag sets (a neighbouring exterior we also hold), or is held back; never untagged.
+print('OT3-1165 actors.lua streams a wandering phase-tagged actor under its tag home, never untagged')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = true })
+  env.types.Player.objectIsInstance = function() return false end
+  env.types.NPC = env.types.NPC or {}
+  env.types.NPC.objectIsInstance = function() return true end
+  local hadUnpack = table.unpack
+  table.unpack = table.unpack or unpack
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local sent, tags, homes = {}, {}, {}
+  env.mp.sendActorMoveBatch = function(epoch, list)
+    local ids = {}
+    for _, e in ipairs(list) do ids[#ids + 1] = e.obj.id end
+    table.sort(ids)
+    sent[#sent + 1] = { epoch = epoch, ids = table.concat(ids, ',') }
+  end
+  env.mp.refPhases = function(obj) return tags[obj.id] or {} end
+  local function npc(id, gx, gy)
+    local o = { id = id, recordId = 'guard', contentFile = 'morrowind.esm', count = 1,
+      cell = { isExterior = true, gridX = gx, gridY = gy }, position = { x = 1, y = 2, z = 3 },
+      rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
+    function o:isValid() return true end
+    function o:addScript() end
+    function o:sendEvent() end
+    return o
+  end
+  -- a: untagged in -9,4. duma: A's alone (tagged by -9,4), wandered into -9,5. far: tagged by
+  -- -9,4 too, standing two cells away in -9,6. home: tagged by -9,4 and standing there.
+  local duma, far = npc('duma', -9, 5), npc('far', -9, 6)
+  package.loaded['openmw.world'].activeActors = { npc('a', -9, 4), duma, far, npc('home', -9, 4), npc('b', -9, 5) }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end,
+    playerIdOf = function() return nil end, isMpPuppetFn = function() return false end,
+    ownCellKeyFn = function() return '-9,4' end,
+    phaseHomeFn = function(o) return homes[o.id] end, anyPhaseHomeFn = function() return next(homes) ~= nil end })
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '-9,4', epoch = 5 })
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '-9,5', epoch = 6 })
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '-9,6', epoch = 7 })
+  local function frame(t)
+    sent = {}
+    local ok, err = pcall(actors.tick, t)
+    if not ok then print('  tick error: ' .. tostring(err)) end
+    table.sort(sent, function(x, y) return x.epoch < y.epoch end)
+    local out = {}
+    for _, b in ipairs(sent) do out[#out + 1] = b.epoch .. ':' .. b.ids end
+    return table.concat(out, ' ')
+  end
+  check('no tags anywhere: every actor in its own cell, untagged', frame(10) == '5:a,home 6:b,duma 7:far', frame(10.05))
+  tags.duma, tags.far, tags.home = { 'KA' }, { 'KA' }, { 'KA' }
+  homes.duma, homes.far, homes.home = '-9,4', '-9,4', '-9,4'
+  check('tagged before the home cell\'s set ids came: held back everywhere, never untagged',
+    frame(11) == '5:a 6:b', frame(11.05))
+  actors.handlers.MP_ActorPhaseSets({ cellKey = '-9,4', sets = { KA = 1 } })
+  local U = 16777216
+  check('a wanderer in the next exterior rides its home\'s tagged batch; one two cells off is held back',
+    frame(12) == ('5:a 6:b ' .. (5 + U) .. ':duma,home'), frame(12.05))
+  actors.handlers.MP_ActorAuthorityGrant({ cellKey = '-9,4', epoch = 8 }) -- a re-grant: same rule, new epoch
+  actors.handlers.MP_ActorAuthorityRevoke({ cellKey = '-9,5' })
+  check('the neighbour not held here: nothing of the wanderer streams, untagged or not',
+    frame(13) == ('8:a ' .. (8 + U) .. ':home'), frame(13.05))
+  homes.duma, homes.far, homes.home = nil, nil, nil
+  tags.duma, tags.far, tags.home = nil, nil, nil
+  actors.handlers.MP_ActorPhaseSets({ cellKey = '-9,4', sets = {} })
+  check('untagged again: back to the plain batches', frame(14):find('8:a,home', 1, true) ~= nil, frame(14.05))
+  table.unpack = hadUnpack
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('OT3-288 SimAnchors: the idle flag reaches the engine binding')
 do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
@@ -18571,15 +18645,20 @@ do
   local names = { core = { getRealTime = function() return 1 end }, batchesIn = 0, ghosts = { isGhostNet = function() return false end },
     actorOf = function(e) return e.o end, types = { Player = { objectIsInstance = function(o) return o.recordId == 'player' end } },
     refKeyOf = function(o) return 'k:' .. o.id end, puppetActors = pa, guard = freshGuard(),
-    actors = { handlers = {}, cellKeyFor = function() return '0,0' end } }
+    actors = { handlers = {}, cellKeyFor = function() return '0,0' end,
+      isDisabled = function(o) local ok, en = pcall(function() return o.enabled end) return ok and en == false end } }
   local mb = excerpt(AC, 'actors.handlers.MP_ActorMoveBatch = function(batch)\n', '\n-- The holder says an actor has LEFT', nil,
     'return actors.handlers.MP_ActorMoveBatch', names)
   check('MP_ActorMoveBatch is where this test expects it', mb ~= nil)
   if mb then
-    local logged, ok = captureLog(function() mb()({ { o = unloaded }, { o = A }, 'junk', { o = B } }) end)
+    -- OT3-1165: C is disabled in this world (another character's quest actor): never puppeted.
+    local C = actor('c'); C.enabled = false
+    local logged, ok = captureLog(function() mb()({ { o = unloaded }, { o = A }, 'junk', { o = C }, { o = B } }) end)
     check('ActorMoveBatch: an unloaded handle is isolated, a stale puppet row is re-attached, the later entries still pose',
       ok and pa['k:a'].obj == A and #attached == 2 and posed[1] == 'a' and posed[2] == 'b'
         and saidLine(logged, '[mp] entry ActorMoveBatch failed'), table.concat(attached, ','))
+    check('OT3-1165: ActorMoveBatch neither attaches a puppet to nor poses a body this world holds disabled',
+      pa['k:c'] == nil and #posed == 2, table.concat(posed, ','))
   end
   local ac = io.open(AC):read('*a')
   check('ActorAuthorityGrant applies each snapshot entry isolated and skips one missing a coordinate',

@@ -2381,6 +2381,15 @@ end
 -- back to base (untagged). No phaseRefs -- every unphased cell, and every player client --
 -- leaves nothing tagged, exactly as before.
 local phaseTagged = {} -- cellKey -> { refKey -> { obj = GameObject, keys = { ... } } }
+-- OT3-1165: obj.id -> the cell whose phase view tagged it (its TAG HOME). The tags ride the body
+-- wherever it walks (mwmp/phases.cpp keys them by RefNum), but the server names a cell's tag sets
+-- (ActorPhaseSets) and judges a viewer's phase key per cell, from the cell that tagged the ref.
+-- So actors.lua streams a tagged actor under its tag home, never untagged from a cell that does
+-- not know its tags (duma gro-lag2, A's alone, wandered from -9,4 into -9,5 and every client
+-- puppeted him there). Peer only, like the tags.
+local phaseHome = {}
+function objects.phaseHomeOf(obj) return phaseHome[obj.id] end -- a valid object: no closure at 20 Hz
+function objects.anyPhaseHome() return next(phaseHome) ~= nil end
 local function applyPhaseRefs(cellKey, phaseRefs)
     if not (mp.isSystem() and mp.setRefPhases) or type(cellKey) ~= 'string' then return end
     local was = phaseTagged[cellKey] or {}
@@ -2391,11 +2400,15 @@ local function applyPhaseRefs(cellKey, phaseRefs)
             if obj and obj:isValid() and type(keys) == 'table' then
                 pcall(mp.setRefPhases, obj, keys)
                 now[refKey] = { obj = obj, keys = keys }
+                phaseHome[obj.id] = cellKey
             end
         end
     end
     for refKey, e in pairs(was) do
-        if not now[refKey] and e.obj:isValid() then pcall(mp.setRefPhases, e.obj, {}) end
+        if not now[refKey] then
+            if e.obj:isValid() then pcall(mp.setRefPhases, e.obj, {}) end
+            if phaseHome[e.obj.id] == cellKey then phaseHome[e.obj.id] = nil end
+        end
     end
     phaseTagged[cellKey] = next(now) and now or nil
     if next(now) then print('[mp] phase refs ' .. objects.phaseDump(cellKey)) end
