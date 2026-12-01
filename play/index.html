@@ -3457,9 +3457,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIER = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0 },
-           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1 },
-           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1 }
+           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false },
+           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false },
+           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true }
          }[__tier];
          // OT3-1157: generated normal (and gloss) maps. OFF BY DEFAULT until the maintainer's look call
          // on the s990 stills: TIER.genNormals is the level each tier gets once it is switched on
@@ -3494,6 +3494,20 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            return { ambient: pick('pbrambient', base.pbrAmbient), wet: pick('wet', base.pbrWet), glass: pick('glass', base.pbrGlass),
                     painted: /[?&]painted=0(?:&|$)/.test(location.search) ? false : true };
          })();
+         // volfog / godrays (OT3-1186 / OT3-1115, perf budget ~/perf-budget: high +2 ms, mid +1 ms, low +0):
+         // the height-aware aerial haze in fog.glsl ([Fog] web aerial haze; ~12 ALU and two exp a lit
+         // fragment, est. 0.05-0.1 ms at 1080p) on mid and high, the half-resolution screen-space god
+         // rays (shaders/godrays.omwfx in the post chain; est. 0.3-0.6 ms on the Arc, 0.8-1.2 on an
+         // iGPU) on high only. Low gets neither (its budget is +0). ?volfog=0|1 and ?godrays=0|1
+         // override for one boot (the s990 A/B; s989 measures the frame cost per view).
+         // OFF BY DEFAULT until s990/s989 measure them inside the per-tier frame budget
+         // (opentes3-work/perf-budget.md) and the maintainer makes the look call: then
+         // VOLFOG_TIER_DEFAULTS = true turns TIER.volfog / TIER.godrays on (OT3-1065 integration).
+         var VOLFOG_TIER_DEFAULTS = false;
+         var __volfog = (/[?&]volfog=([01])(?:&|$)/.exec(location.search) || [])[1];
+         __volfog = __volfog ? __volfog === '1' : VOLFOG_TIER_DEFAULTS && TIER.volfog;
+         var __godrays = (/[?&]godrays=([01])(?:&|$)/.exec(location.search) || [])[1];
+         __godrays = __godrays ? __godrays === '1' : VOLFOG_TIER_DEFAULTS && TIER.godrays;
          // actors: the engine's "actors processing range" also decides which actors are DRAWN
          // (348). Player puppets are exempt in actors.cpp, but peer-moved NPCs are not, so
          // mid/high reach toward the server's lodMidRadius (server/config.default.toml) — an
@@ -3624,7 +3638,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // start pushed 0.8->0.9 so only the last sliver of the vista melts into the sky (0.8
            // washed a visible band of distant land into the sky tone).
                 'sky blending = true\n' +
-                'sky blending start = 0.9\n')) +
+                'sky blending start = 0.9\n' +
+                // OT3-1186: the height-aware aerial haze under this land fog (exteriors only; the
+                // engine turns it off indoors and underwater). TIER.volfog, ?volfog=0|1.
+                'web aerial haze = ' + (__volfog ? 'true' : 'false') + '\n')) +
            '[Shadows]\n' +
            // ?noshadow=1 (QA) disables shadows entirely for A/B — confirms whether the hard-edged
            // "swimming" patches on flat surfaces (esp. water) are the shadow cascade boundary.

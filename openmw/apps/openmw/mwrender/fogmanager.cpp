@@ -13,6 +13,8 @@
 
 #include "apps/openmw/mwworld/cell.hpp"
 
+#include "webaerial.hpp"
+
 #ifdef __EMSCRIPTEN__
 #include "webfog.hpp"
 #endif
@@ -34,6 +36,9 @@ namespace MWRender
     void FogManager::configure(float viewDistance, const MWWorld::Cell& cell)
     {
         osg::Vec4f color = SceneUtil::colourFromRGB(cell.getMood().mFogColor);
+        // OT3-1186: interiors keep their own fog (OT3-1194), never the aerial haze.
+        mExterior = false;
+        mAerialHaze = osg::Vec4f();
 
         const float fogDensity = cell.getMood().mFogDensity;
         if (Settings::fog().mUseDistantFog)
@@ -86,6 +91,26 @@ namespace MWRender
             mUnderwaterFogEnd = std::min(viewDistance, 7168.f);
         }
         mFogColor = color;
+        mDLFactor = dlFactor;
+        mDLOffset = dlOffset;
+        mExterior = true;
+    }
+
+    void FogManager::configureAerialHaze(float fogDepthRatio, float height)
+    {
+        if (!mExterior || !Settings::fog().mUseDistantFog || !Settings::fog().mWebAerialHaze)
+        {
+            mAerialHaze = osg::Vec4f();
+            return;
+        }
+        const WebAerial::Params p = WebAerial::params(
+            mDLFactor, mDLOffset, Settings::fog().mDistantLandFogEnd, fogDepthRatio, height);
+        mAerialHaze = osg::Vec4f(p.mSigma, p.mStart, p.mHeight, 0.f);
+    }
+
+    osg::Vec4f FogManager::getAerialHaze(bool isUnderwater) const
+    {
+        return isUnderwater ? osg::Vec4f(0.f, 0.f, 1800.f, 0.f) : mAerialHaze;
     }
 
     float FogManager::getFogStart(bool isUnderwater) const

@@ -151,6 +151,7 @@ namespace MWRender
 
         void configureAmbient(const MWWorld::Cell& cell);
         void configureFog(const MWWorld::Cell& cell);
+        void configureAerialHaze(float fogDepthRatio, float height); // OT3-1186
         void configureFog(
             float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& colour);
 
@@ -347,6 +348,7 @@ namespace MWRender
         Groundcover* mGroundcover;
         std::unique_ptr<SkyManager> mSky;
         std::unique_ptr<FogManager> mFog;
+        osg::ref_ptr<osg::Uniform> mAerialHazeUniform; // OT3-1186: fog.glsl aerialHaze
         std::unique_ptr<ScreenshotManager> mScreenshotManager;
         std::unique_ptr<EffectManager> mEffectManager;
         std::unique_ptr<SceneUtil::ShadowManager> mShadowManager;

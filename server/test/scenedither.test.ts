@@ -127,10 +127,10 @@ test('the two dithers fill every dark level from 3 to 30 and keep the local aver
 
 const SCENE_SHADERS: { file: string; after: RegExp }[] = [
   { file: 'compatibility/objects.frag', after: /gl_FragData\[0\] = applyFogAtPos\(gl_FragData\[0\], passViewPos, far\);/ },
-  { file: 'compatibility/terrain.frag', after: /gl_FragData\[0\] = applyFogAtDist\(gl_FragData\[0\], euclideanDepth, linearDepth, far\);/ },
+  { file: 'compatibility/terrain.frag', after: /gl_FragData\[0\] = applyFogAtDistView\(gl_FragData\[0\], euclideanDepth, linearDepth, far, passViewPos\);/ },
   { file: 'compatibility/groundcover.frag', after: /gl_FragData\[0\] = applyFogAtDist\(gl_FragData\[0\], euclideanDepth, linearDepth, far\);/ },
-  { file: 'compatibility/water.frag', after: /gl_FragData\[0\] = applyFogAtDist\(gl_FragData\[0\], radialDepth, linearDepth, far\);/ },
-  { file: 'compatibility/bs/default.frag', after: /gl_FragData\[0\] = applyFogAtDist\(gl_FragData\[0\], euclideanDepth, linearDepth, far\);/ },
+  { file: 'compatibility/water.frag', after: /gl_FragData\[0\] = applyFogAtDistZ\(gl_FragData\[0\], radialDepth, linearDepth, far, 0\.0\);/ },
+  { file: 'compatibility/bs/default.frag', after: /gl_FragData\[0\] = applyFogAtDistView\(gl_FragData\[0\], euclideanDepth, linearDepth, far, passViewPos\);/ },
 ];
 const CALL = /#if @sceneDither\n(?:\s*\/\/[^\n]*\n)*\s*gl_FragData\[0\]\.rgb \+= omw_dither\(gl_FragCoord\.xy\);\n#endif/;
 

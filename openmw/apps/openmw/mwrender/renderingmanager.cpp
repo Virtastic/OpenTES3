@@ -484,6 +484,9 @@ namespace MWRender
         // above-water geometry — the scene collapses to just water + sky + the shoreline base.
         mRootNode->getOrCreateStateSet()->addUniform(new osg::Uniform("clipPlane", osg::Vec4f(0.f, 0.f, 0.f, 0.f)));
 #endif
+        // OT3-1186: the aerial haze (fog.glsl); off (sigma 0) until an exterior weather configures it.
+        mAerialHazeUniform = new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f));
+        mRootNode->getOrCreateStateSet()->addUniform(mAerialHazeUniform);
 
         if (reverseZ)
         {
@@ -815,6 +818,16 @@ namespace MWRender
         mFog->configure(mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color);
     }
 
+    void RenderingManager::configureAerialHaze(float fogDepthRatio, float height)
+    {
+        // Quasi-exteriors (Mournhold) run the weather over an interior's flat floor: no haze there
+        // until a flat-haze branch exists (the E1 note's Q1).
+        const MWBase::World* world = MWBase::Environment::get().getWorld();
+        if (!world->isCellExterior())
+            height = 0.f;
+        mFog->configureAerialHaze(fogDepthRatio, height);
+    }
+
     SkyManager* RenderingManager::getSkyManager()
     {
         return mSky.get();
@@ -877,6 +890,14 @@ namespace MWRender
         mStateUpdater->setFogStart(fogStart);
         mStateUpdater->setFogEnd(fogEnd);
         setFogColor(fogColor);
+        {
+            // OT3-1186: set only on a change, so the uniform's modified count (and WebGPU's material
+            // block) stays put between weather updates.
+            const osg::Vec4f haze = mFog->getAerialHaze(isUnderwater);
+            osg::Vec4f cur;
+            if (!mAerialHazeUniform->get(cur) || cur != haze)
+                mAerialHazeUniform->set(haze);
+        }
 
         auto world = MWBase::Environment::get().getWorld();
         const auto& stateUpdater = mPostProcessor->getStateUpdater();

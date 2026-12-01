@@ -133,7 +133,7 @@ test('OT3-1073: terrain_layers.frag sums the group before lighting, guards an em
   }
   srcMatch(a!, /gl_FragData\[0\] = vec4\(layers \/ max\(coverage, 0\.00001\), coverage\);/);
   srcMatch(a!, /float shadowing = unshadowedLightRatio\(euclideanDepth\);/, 'the radial shadow fade (OT3-1042)');
-  srcMatch(a!, /gl_FragData\[0\] = applyFogAtDist\(gl_FragData\[0\], euclideanDepth, linearDepth, far\);/);
+  srcMatch(a!, /gl_FragData\[0\] = applyFogAtDistView\(gl_FragData\[0\], euclideanDepth, linearDepth, far, passViewPos\);/ /* OT3-1186 */);
   // lit once, after the layers are summed
   assert.ok(a!.indexOf('doLighting(') > a!.indexOf('coverage += weight;'));
   assert.equal((a!.match(/doLighting\(/g) ?? []).length, 1);

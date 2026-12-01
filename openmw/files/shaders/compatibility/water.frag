@@ -276,7 +276,7 @@ void main(void)
     float radialDepth = 0.0;
 #endif
 
-    gl_FragData[0] = applyFogAtDist(gl_FragData[0], radialDepth, linearDepth, far);
+    gl_FragData[0] = applyFogAtDistZ(gl_FragData[0], radialDepth, linearDepth, far, 0.0); // OT3-1186: the sea surface
 
 #if @sceneDither
     // OT3-1104: half an 8-bit step of screen-fixed noise before the 8-bit scene write (lib/util/dither.glsl).

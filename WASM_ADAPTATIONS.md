@@ -182,6 +182,16 @@ visibility does not depend on the tier. `apps/openmw/mwrender/fogmanager.cpp` (O
 both ends shrink so it ends at it. No tier, and no Options-slider distance, draws land unfogged to
 the far plane.
 
+### Height-aware aerial haze under the land fog (OT3-1186)
+`[Fog] web aerial haze` (default false; the page writes true on mid and high, `?volfog=0|1`) multiplies an
+exponential haze into the linear land fog in `files/shaders/compatibility/fog.glsl` (both trees):
+`1 - (1 - fog) * exp(-sigma * max(0, d - d0) * rho)`, with sigma and d0 scaled from the weather's visibility,
+rho the mean density of an exponential atmosphere (scale height per weather) between the eye and the
+surface, and the Morrowind.ini night land fog depth scaling sigma. The maths is `apps/openmw/mwrender/webaerial.hpp`
+(new, pure); `fogmanager.cpp` computes the `aerialHaze` uniform (0 in interiors, underwater, with the setting off),
+`weather.cpp` passes the night ratio and the scale height (`skyutil.hpp` WeatherResult), `renderingmanager.cpp`
+sets it at the root. The lit surfaces pass their view position (`applyFogAtDistView`) for the height.
+
 ### Terrain composite maps: their matrix uniforms set, drawn with their own VAO, and checked on WebGL2 (OT3-811)
 **Root cause of the black land, part 2 (the VAO fix below alone did not cure it: s992 on 73ca34a1
 still drew the composite chunks black):** `terrain_composite.vert` is
@@ -483,7 +493,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/camera.cpp`
 - `openmw/apps/openmw/mwrender/characterpreview.cpp`
 - `openmw/apps/openmw/mwrender/distortion.cpp` — OT3-963: under `OMW_WEBGPU` only, the distortion bin is handed to the WebGPU bridge (`MWRender::WebGpu::drawDistortionBin`), which records it into Tex_Distortion
-- `openmw/apps/openmw/mwrender/fogmanager.cpp` — OT3-917: the weather's land fog is clipped to the view distance (`webfog.hpp`, new)
+- `openmw/apps/openmw/mwrender/fogmanager.cpp` — OT3-917: the weather's land fog is clipped to the view distance (`webfog.hpp`, new); OT3-1186: the aerial haze parameters (`webaerial.hpp`, new)
 - `openmw/apps/openmw/mwrender/globalmap.cpp`
 - `openmw/apps/openmw/mwrender/localmap.cpp` — OT3-982: under `OMW_WEBGPU` only, a local map camera keeps its frames while the WebGPU device is starting (`MWRender::WebGpu::holdOneShotRtt`)
 - `openmw/apps/openmw/mwrender/npcanimation.cpp` — OT3-1185: the first-person root's `viewmodelDepth` (the arms' depth slice)

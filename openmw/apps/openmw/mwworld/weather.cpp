@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "weather.hpp"
 
 #include <components/esm/stringrefid.hpp>
@@ -20,6 +22,7 @@
 
 #include "../mwrender/renderingmanager.hpp"
 #include "../mwrender/sky.hpp"
+#include "../mwrender/webaerial.hpp"
 
 #include "cellstore.hpp"
 #include "esmstore.hpp"
@@ -911,6 +914,7 @@ namespace MWWorld
 
         mRendering.configureFog(
             mResult.mFogDepth, underwaterFog, mResult.mDLFogFactor, mResult.mDLFogOffset / 100.0f, mResult.mFogColor);
+        mRendering.configureAerialHaze(mResult.mFogDepthRatio, mResult.mAerialHeight); // OT3-1186
         mRendering.setAmbientColour(mResult.mAmbientColor);
         mRendering.setSunColour(mResult.mSunColor, mResult.mSunColor, mResult.mGlareView * glareFade);
         mRendering.setSunDirectness(mResult.mGlareView); // OT3-1187
@@ -1302,6 +1306,11 @@ namespace MWWorld
                 > mTimeSettings.mNightStart + mTimeSettings.mStarsPostSunsetStart - mTimeSettings.mStarsFadingDuration);
 
         mResult.mFogDepth = current.mLandFogDepth.getValue(gameHour, mTimeSettings, "Fog");
+        {
+            const float dayDepth = current.mLandFogDepth.getDayValue();
+            mResult.mFogDepthRatio = dayDepth > 0.f ? mResult.mFogDepth / dayDepth : 1.f;
+            mResult.mAerialHeight = MWRender::WebAerial::heightForWeather(weatherID);
+        }
         mResult.mFogColor = current.mFogColor.getValue(gameHour, mTimeSettings, "Fog");
         mResult.mAmbientColor = current.mAmbientColor.getValue(gameHour, mTimeSettings, "Ambient");
         mResult.mSunColor = current.mSunColor.getValue(gameHour, mTimeSettings, "Sun");
@@ -1374,6 +1383,8 @@ namespace MWWorld
         mResult.mSunDiscColor = lerp(current.mSunDiscColor, other.mSunDiscColor, factor);
         mResult.mFogDepth = lerp(current.mFogDepth, other.mFogDepth, factor);
         mResult.mDLFogFactor = lerp(current.mDLFogFactor, other.mDLFogFactor, factor);
+        mResult.mFogDepthRatio = lerp(current.mFogDepthRatio, other.mFogDepthRatio, factor);
+        mResult.mAerialHeight = lerp(current.mAerialHeight, other.mAerialHeight, factor);
         mResult.mDLFogOffset = lerp(current.mDLFogOffset, other.mDLFogOffset, factor);
 
         mResult.mCurrentWindSpeed = calculateWindSpeed(mCurrentWeather, mCurrentWindSpeed);
