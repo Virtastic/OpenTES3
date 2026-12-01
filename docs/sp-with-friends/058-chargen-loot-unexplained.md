@@ -47,8 +47,10 @@ as before; `refuseUnownedPuts` reads the declared pack and is unchanged.
 `server/test/itemsource.test.ts` "finding 058": the live sequence (2 bowls inside, the book 11 s past the door) is
 likely, and an uncredited gain long after the door is unexplained again. It fails on the old code. 28/0; tsc clean.
 
-## Also in this log read (no new defect)
+## Open lead from the same log (not traced yet)
 
-Tarhiel's journal (`bk_falljournal_unique`, -3,-8) and a loaf of bread (-2,-10) were unexplained too: a corpse loot
-and a pickup whose credits came with n 0 (`lastCredits ... "kind":"container" ... "n":0`) on release 6, which has
-neither the corpse-loot nor the pickup-credit work done since. Watch for them on the next release.
+Tarhiel's journal (`bk_falljournal_unique`, -3,-8, 16:29:48) and a loaf of bread (`ingred_bread_01`, -2,-10, 16:42:18)
+were unexplained too. The journal's recent credits were container credits from Tarhiel's corpse with `n: 0`
+(`extravagant_shoes_02`, `sc_icarianflight`), so his corpse loot was credited with no count. Not traced in pass 24:
+the next pass reads the corpse-take credit path (worldstate.ts container take, `itemSources.credit(..., 'container',
+...)`) for a zero count.
