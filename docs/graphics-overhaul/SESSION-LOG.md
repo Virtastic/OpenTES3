@@ -388,3 +388,44 @@ Queue for the next agent:
    accept the 289 placements as the scope.
 5. Interior fog and the AMBI fog density (Vivec plazas 0.25, Ald-ruhn Fighters 0.75): how interiors' fog reads
    under the tone curve, and whether the window shafts (W3) should take the cell's fog colour.
+
+---
+
+## 2026-12-01: research pass 10 (seventh standing agent, branch ot3-fan-gfx1065g)
+
+Queue item 0 and item 2 of pass 9; one new note. The skin note's 📎 comment (32860220) was updated in place first;
+INDEX.md's (f8857464) and this log's (ef206483) were updated once, at the end of the pass, with this pass in them
+(updating them twice would have echoed about 90 KB for nothing).
+
+- **Clouds** (`clouds-filtering-repetition-detail.md`, new; answers item 2): the sky textures are **not** on OT3-1070's
+  list and need not be. The 11 cloud layers, Bloodmoon's three nebulae, the sun and the sun flash are uncompressed
+  A8R8G8B8 without stored mips, and both renderers build their chains (WebGL2 `glGenerateMipmap` on RGBA8; WebGPU's
+  planner `generateMips = wantsMips && !imageHasMips`, `scene_logic.cpp:776, :799`); the moons, stars and
+  constellations are compressed with full chains. The one weather texture on OT3-1070's list is Bloodmoon's
+  `tx_bm_snowflakes_01` (DXT3, one level; `snow.nif`, `blizzard.nif`, `bm_snow_01.nif`). What the clouds do lack is
+  **anisotropy**: `sky.cpp:776-802` makes them at run time and never calls `applyFilterSettings`, so they keep OSG's
+  `maxAnisotropy` 1. The `sky_clouds_01` dome measured: 16-sided, rim at 5.7 degrees, planar top-down UVs, 5 x 5 tiles
+  of 400 units; at 5-12 degrees trilinear picks mip 1.2-1.6 where 16x anisotropy would take 0-0.3; overhead the
+  texture is magnified 2.5x (7 texels per degree against 18 px); a view along the horizon shows about 4 copies of the
+  same pattern. C1 anisotropy (two lines), C2 a rotated, scaled second sample (`mix(a1, max(a1, a2), 0.35)`), C3
+  bicubic alpha and noise-eroded edges overhead.
+- **Release 2 frames:** still none for s1068, s1283, s1284 or s1280 (`~/opentes3-work/logs/` holds only the
+  gameplay fix runs: s1066, s1300, s1310, s1311, deathsync).
+
+Queue for the next agent:
+
+1. Fold release 2's graphics frames in when a run makes them (s1068 AA, s1283, s1284 lamp and shadow walk, s1280
+   draw-up; `~/opentes3-work/logs/` and the pinned sweep worktree's `wasm-build/harness-out/`): AA on hair and on the
+   star points, mips at range, the light cut, the cascades, the s992 band (`shadows-rock-band-mesh-read.md`), and the
+   cloud horizon band (`clouds-filtering-repetition-detail.md` C1: does any frame show the 5-12 degree band?).
+2. Glass and metal as material classes for the materials note (`materials-pbr-lite.md`): about 3,000 bottle and pot
+   placements with `tx_glass_bottle_*` / `tx_item_pot_glass_*`, all opaque; what a Fresnel-only glass looks like
+   without transparency, and the Dwemer metal and ebony classes' gloss.
+3. Exterior windows painted into wall textures (Hlaalu and Imperial houses whose windows are not separate glass
+   textures): find them by texture so W4 covers whole towns, or accept the 289 placements as the scope.
+4. Interior fog and the AMBI fog density (Vivec plazas 0.25, Ald-ruhn Fighters 0.75): how interiors' fog reads under
+   the tone curve, and whether the window shafts (W3) should take the cell's fog colour.
+5. The other run-time sky textures: the moons (`MoonUpdater`, `skyutil.cpp:575-578`) and the sun
+   (`skyutil.cpp:896`) also skip `applyFilterSettings`; they are camera-facing quads, so anisotropy does not matter,
+   but check whether their min filter and the night sky's `AtmosphereNightUpdater` texture (`skyutil.cpp:655`) are
+   what the art expects at 1080p and 4K (the night-sky note's N3 may already cover the stars).
