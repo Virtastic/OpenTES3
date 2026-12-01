@@ -43,7 +43,7 @@ test('s494 on the retail masters: the INFOs, enoHlaaluScript and the planner agr
   const { buildPlans } = await import('../tools/quest-plans.mjs' as string) as { buildPlans: (f: string[], o: object) => { plans: { id: string; steps: { stage: number; npc?: string; cell?: string; topic?: string; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: { k: string; id?: string; rank?: number }[] }[] }[] } };
   const files = defaultContentList(MW!);
   const db = load(files);
-  const ids = [...src().matchAll(/(offer|retire|slay): '(\d+)'/g)].map((m) => [m[1], m[2]] as const);
+  const ids = [...src().matchAll(/(offer|retire|slay): '(\d+)'/g)].map((m) => [m[1] ?? '', m[2] ?? ''] as const);
   assert.equal(ids.length, 3);
   const want: Record<string, RegExp[]> = {
     offer: [/Journal MT_Grandmaster 20/i, /Choice "Allow him to retire\." 1 "Slay him\." 2/i],
