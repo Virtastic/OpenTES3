@@ -491,3 +491,55 @@ Queue for the next agent:
    (the diving note against WR5's bubbles); steam: `volcano_steam` (215 placements on Red Mountain), the Dwemer
    `ex_dwrv_steamstack00` (47) and `furn_dwrv_steam_00` (16), `steam_lavariver` (20); the ashmire bubbles
    (`terrain_ashmire_01`, 78 placements, UV-scrolled); the Ghostfence force field's look (`ex_gg_fence_*`, scrolled).
+
+---
+
+## 2026-12-01: research pass 36 (thirty-third standing agent, branch ot3-fan-gfx1065ag)
+
+Queue item 0 of pass 35: nothing stale. Run-bound items: `~/opentes3-work/logs/` held no `s1283-r7*` or
+`wgcmp-r12*` (release 7c baking; 7b's proof run failed on the `$16` test-hook bug, `0a770f4b1`). A run-free subject from
+item 7: steam (widened to every smoke and steam plume). Scratch readers in `gfxag/` (copies of `gfxaf/`'s NIF parser
+and placement reader, plus `ps.mjs` for particle fields, `st.py`/`ss.py`/`reg2.py`/`win.py` for lava, light, region,
+yaw and 3x3 density) in the scratchpad; nothing in the repo. Frames read: s1280's `seyda-street` noon, dusk and night
+from the release 2c sweep worktree (a chimney's smoke at the top edge).
+
+- **New: `smoke-steam-plumes-lit-wind-distance.md` (P1 for SM1 and SM2).** Every retail plume (215 fumaroles, 184 in
+  Molag Amur; 145 lava vents; 38 chimneys) carries a material emission of 0.65-1.0 that the shader adds after the
+  light (`AMBIENT_AND_DIFFUSE` colour mode, `clamp lighting = false`): 3.7-4.2x too bright at night (measured: the
+  Seyda Neen chimney smoke `138,148,170` beside a wall at `23,26,32`) and neutral grey at dusk. The one fixed
+  `(0.3,0.3,0.3)` particle normal, in local space (flags 0xAA), lights a plume by its yaw: the 15 `chimney_smoke02` are
+  unlit from 15:50 to nightfall, half the fumaroles at dusk. No weather wind on NIF particles; the sprites shrink as
+  they rise; paging drops every plume past the 3x3 grid; ~2,800 particles stepped in Molag Amur's worst 3x3 (8, -1).
+  Red Mountain has only 4 exterior vents; the 41 outdoor Dwemer steam stacks emit nothing. SM1-SM7 with the how-to.
+- **Comments:** the new note's 📎 comment (88e286e3) was posted and checked identical to the committed file by `verify.py`;
+  INDEX.md's (f8857464) and this log's (ef206483) were sent last, one per call.
+
+Queue for the next agent:
+
+0. A new pass that changes INDEX.md and this log sends both at its end, one per call (`verify.py` in the scratchpad).
+1. s1283 with `MEASURE_ON=1` on release 7c's images (log `~/opentes3-work/logs/s1283-r7.out`): `meshes > 0` per
+   tier, the paired draw change, `atlasPeakMb`, seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its two
+   INDEX rows.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`) into the parity note; s1068 on WebGPU. Any WebGPU
+   timestamp of the two ripple dispatches goes into the ripples note's Finding 3 (replacing the estimate).
+3. The live log once per pass: low and mid tiers, Balmora and Vivec, other machines for the 7-8 µs a draw figure,
+   whether `vd=` gets added; long frames at a first spell cast (the glow note's G2); exterior `gpuMs` in Ald'ruhn
+   against Seyda Neen on one machine (the ripple passes are a fixed cost in both); Vivec frame time facing the canals
+   against facing out to sea (the falls note's WF1 estimate); Molag Amur frame time facing the fumarole field against
+   facing away (the plumes note's SM6 estimate).
+4. AA zooms (K2, N3, FL2) when s1068 gets AA1-AA4.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber, also SP2/SP4); far-cascade shadows.
+6. Frames when the coordinator has a slot: pass 29's item 6, pass 30's Ald'ruhn burst, the glow note's two poses and
+   the Fireblade crop, the blood note's step 7, the ripples note's s1001 views, the falls note's views, plus the
+   plumes note's: a Molag Amur pose at (8, -1) facing the fumarole field at 17:00 (lit and unlit plumes side by side),
+   the same at night with a lava cone, the same under a forced Ashstorm (straight columns), and from mid/high looking
+   past the grid (no far plumes).
+7. Run-free subjects: interior dust beyond W3; creature eyes at night; lamps on walls and platforms (check
+   `lights-exterior-lamps-day-night.md` first); the storms note's AS5 line could point to the particles note;
+   `base_anim_female.1st.nif`'s `enviro 01` on a `W_short sword` node; the 4 untextured particle shapes (rockslides);
+   on-strike enchantment hit effects (BL1 moves them too); swimming and diving bodies seen from below the surface
+   (the diving note against WR5's bubbles); the ashmire bubbles (`terrain_ashmire_01`, 78 placements, UV-scrolled)
+   and the 94 interior `active_bubbles00` grotto bubbles; the Ghostfence force field's look (`ex_gg_fence_*`,
+   scrolled); the steam centurions' own steam (`steam_centurions.nif`: emission ~0, 9 blended shapes) and the
+   Sotha Sil steam jets (`act_sotha_steam00`, 600 u/s); whether the fixed particle normal (SM2) also mis-lights the
+   blood, the weather puffs and the spell particles (a census of every blended system's emission and yaw).
