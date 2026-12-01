@@ -477,7 +477,11 @@ function M.new(env)
         if not npc then return finish(p, false, 'no-npc') end
         local ok, v = pcall(function() return types.NPC.getDisposition(npc, self) end)
         if not ok then return finish(p, false, 'error:' .. tostring(v)) end
-        finish(p, true, 'ok', { npc = p.npc, disposition = v })
+        -- The purse of THIS NPC, window or not: finish() reports bot.target's, and bye/close
+        -- drop the target, so a disp: after the window closed had no purse (s1336, release 5:
+        -- "undefined !== 800"; purseOf() in _dialogue.mjs promises any window).
+        local okp, purse = pcall(function() return math.floor(types.Actor.getBarterGold(npc)) end)
+        finish(p, true, 'ok', { npc = p.npc, disposition = v, purse = okp and purse or nil })
     end
 
     function steps.close(p)

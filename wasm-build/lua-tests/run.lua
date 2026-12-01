@@ -20032,6 +20032,9 @@ do
     check('disp: the NPC\'s disposition toward us', dsp.ok == true and dsp.disposition == 55)
     local bye = w.cmd('bye')
     check('bye: closes the conversation', bye.ok == true and bye.mode == 'none' and json.decode(w.set.botDialogue).open == false)
+    local dsp2 = w.cmd('disp:fargoth')
+    check('disp: after bye still reports the NPC\'s purse (s1336: purseOf() read after the window closed came back undefined)',
+      dsp2.ok == true and dsp2.purse == 800 and dsp2.disposition == 55, w.set.bot)
     local sets = w.sets
     for _ = 1, 20 do w.frame() end
     check('nothing is mirrored while nothing changes', w.sets == sets)
