@@ -119,7 +119,7 @@ add_openmw_dir (mwbase
 # Modified by Virtastic (https://virtastic.app) for OpenTES3, 2026:
 # mwmp = omw-mp/1 multiplayer client transport (WebSocket; native builds compile no-op stubs).
 add_openmw_dir (mwmp
-    websocket netmanager luabindings puppets phases partymarkers inbounddecode
+    websocket netmanager luabindings puppets phases partymarkers inbounddecode aggro
     )
 
 # Main executable
