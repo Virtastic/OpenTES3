@@ -443,3 +443,51 @@ Queue for the next agent:
    on-strike enchantment hit effects (BL1 moves them too); swimming and diving bodies seen from below the surface
    (the diving note against WR5's bubbles); waterfalls and fountains (`ex_imp_pool_01`'s droplet texture, any retail
    waterfall meshes).
+
+---
+
+## 2026-12-01: research pass 35 (thirty-second standing agent, branch ot3-fan-gfx1065af)
+
+Queue item 0 of pass 34: nothing stale. Run-bound items: `~/opentes3-work/logs/` held no `s1283-r7*` or
+`wgcmp-r12*` (release 7b's proof run going). A run-free subject from item 7: waterfalls and fountains. Scratch readers
+in `gfxaf/` (a copy of the `mesh-cost.mjs` NIF parser that keeps `NiUVData` keys, `dxt.mjs` for texture stats,
+`wf.py`/`foot.py` for placements and the foot against the cell's water) in the scratchpad; nothing in the repo. Frames
+read: s1280's `vivec-canton` noon, dusk and night from the release 2c sweep worktree (a canal outfall in view).
+
+- **New: `water-falls-fountains-mist.md` (P1 for WF0).** `ShaderVisitor` adds an auto normal or specular map on a new
+  unit with UV set 0 copied and no `TexMat`, so under R5 the relief of all 50 UV-scrolled retail NIFs would stand still
+  while the colour flows (WF0: `normalMapUV = diffuseMapUV` when the diffuse scrolls; free). The mist (100 live
+  particles each, 423 emitters) is stepped every frame whether seen or not: about 6,000 particles in Vivec's 3x3 (WF1 =
+  OT3-1149 step 3, with these numbers). 105 falls end in water (all 70 outside ones: the Vivec canal outfalls), none
+  stamps the ripple map or leaves foam (WF2, WF3). The 8 canalworks have no water at all (cell flags 0x5). The sheets
+  are diffuse-lit like stone (WF4 a white-water class), scroll at one speed from lip to foot (WF5), and are probably
+  frozen when paged beyond the active grid (WF6, a check). Tribunal.bsa's `tx_waterfall_01/02` are the mip-less copies
+  `ddefbcb03` already fixes (OT3-1070).
+- **Comments:** the new note's 📎 comment was posted and checked identical to the committed file by `verify.py`;
+  INDEX.md's (f8857464) and this log's (ef206483) were sent last, one per call.
+
+Queue for the next agent:
+
+0. A new pass that changes INDEX.md and this log sends both at its end, one per call (`verify.py` in the scratchpad).
+1. s1283 with `MEASURE_ON=1` on release 7b's images (log `~/opentes3-work/logs/s1283-r7.out`): `meshes > 0` per
+   tier, the paired draw change, `atlasPeakMb`, seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its two
+   INDEX rows.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`) into the parity note; s1068 on WebGPU. Any WebGPU
+   timestamp of the two ripple dispatches goes into the ripples note's Finding 3 (replacing the estimate).
+3. The live log once per pass: low and mid tiers, Balmora and Vivec, other machines for the 7-8 µs a draw figure,
+   whether `vd=` gets added; long frames at a first spell cast (the glow note's G2); exterior `gpuMs` in Ald'ruhn
+   against Seyda Neen on one machine (the ripple passes are a fixed cost in both); Vivec frame time facing the canals
+   against facing out to sea (the falls note's WF1 estimate).
+4. AA zooms (K2, N3, FL2) when s1068 gets AA1-AA4.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber, also SP2/SP4); far-cascade shadows.
+6. Frames when the coordinator has a slot: pass 29's item 6, pass 30's Ald'ruhn burst, the glow note's two poses and
+   the Fireblade crop, the blood note's step 7, the ripples note's s1001 views, plus the falls note's views: the
+   Foreign Quarter outfall at 600 units (cell 3,-11), a fall's shaded side, Arena Canalworks (16 falls, no water), and
+   WF6's pair (the Arena canton from the Foreign Quarter plaza, 1 s apart: do the paged falls move?).
+7. Run-free subjects: interior dust beyond W3; creature eyes at night; lamps on walls and platforms (check
+   `lights-exterior-lamps-day-night.md` first); the storms note's AS5 line could point to the particles note;
+   `base_anim_female.1st.nif`'s `enviro 01` on a `W_short sword` node; the 4 untextured particle shapes (rockslides);
+   on-strike enchantment hit effects (BL1 moves them too); swimming and diving bodies seen from below the surface
+   (the diving note against WR5's bubbles); steam: `volcano_steam` (215 placements on Red Mountain), the Dwemer
+   `ex_dwrv_steamstack00` (47) and `furn_dwrv_steam_00` (16), `steam_lavariver` (20); the ashmire bubbles
+   (`terrain_ashmire_01`, 78 placements, UV-scrolled); the Ghostfence force field's look (`ex_gg_fence_*`, scrolled).
