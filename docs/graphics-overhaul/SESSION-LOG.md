@@ -766,8 +766,9 @@ Queue for the next agent:
 ## 2026-12-01: research pass 18 (fifteenth standing agent, branch ot3-fan-gfx1065o)
 
 The coordinator's correction first, then queue item 6 of pass 17. No new note file. The 📎 comments of the frames note
-(3de05773), the foliage note (33aa4a85), the clouds note (5f5e9fc7), INDEX.md (f8857464) and this log (ef206483, last)
-are updated in place; this log's update also covers pass 17's queue item 0.
+(3de05773), the foliage note (33aa4a85) and the clouds note (5f5e9fc7) are updated in place. INDEX.md's (f8857464)
+and this log's (ef206483) are **stale** (each update echoes back two to three times its size, more than this pass had
+left): queue item 0.
 
 - **Edge AA never ran** (correction; `frames-release-2c-read.md`, `foliage-backlit-leaves-canopy-normals.md`, INDEX):
   - Every client of releases 2c to 3c, live included, logged "Failed parsing technique 'edgeaa' ... unexpected token
@@ -794,7 +795,9 @@ are updated in place; this log's update also covers pass 17's queue item 0.
 
 Queue for the next agent:
 
-0. Check that this log's 📎 comment (ef206483) holds pass 18; if not, update it from the file, alone in its context.
+0. **Update two stale 📎 comments from the committed files:** INDEX.md (f8857464: rows 1, 3 and 7, the OT3-1070 row
+   and the frames row changed in pass 18), then this log (ef206483: it may lack passes 17 and 18; about 15k tokens
+   out, more than twice that echoed back), the log last and alone in its context.
 1. Release 5's s1068 (after `e0a2ba654`): grep the boots for `Failed parsing technique`, then the within-run on/off
    pairs per tier, and the "on" hard steps against the no-AA baseline in `frames-release-2c-read.md`; zooms of hair,
    star points and leaf cards. Fold into that note (and `skin-hair-eyes-heads.md`, `night-sky-moons-stars.md` N3).
