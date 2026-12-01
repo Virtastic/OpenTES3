@@ -74,7 +74,7 @@ verify_peer_image() {
         const v = ct[k], n = Array.isArray(v) ? v.length : v ? Object.keys(v).length : 0;
         if (!n) { console.log(\"FAIL content-table.json has no \" + k); process.exit(1); }
       }
-      // OT3-1063 (release 7): absent, an enchanted item's capacity is not judged at all.
+      // OT3-1063 (release 7): absent, the capacity of an enchanted item is not judged at all.
       if (!ct.magic || !ct.magic.enchantCaps || !Object.keys(ct.magic.enchantCaps).length) { console.log(\"FAIL content-table.json has no magic.enchantCaps\"); process.exit(1); }
       // OT3-388 / OT3-534: absent or empty, doorLinkCheck judges nothing and every interior is dry.
       const dl = JSON.parse(fs.readFileSync(d + \"door-links.json\", \"utf8\"));

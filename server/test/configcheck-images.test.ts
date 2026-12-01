@@ -22,6 +22,16 @@ test('verify-images.sh checks every table build-tables.sh builds, and the stamp'
   for (const f of ['door-links.json', 'cell-water.json', 'weather-regions.json', 'actor-homes.json']) assert.ok(built.includes(f), `build-tables.sh builds ${f}`); // actor-homes: OT3-1063 finding 048
 });
 
+// 2026-12-01: an apostrophe in a comment ("an enchanted item's capacity") inside the single-quoted
+// `node -e '...'` block ended the shell string, so every production deploy failed with
+// "sh: Syntax error" and "has no usable phase tables". The node block must hold no single quote.
+test('verify-images.sh: the single-quoted node -e block holds no single quote', { skip: !existsSync(verify) && 'deploy/ absent' }, () => {
+  const src = readFileSync(verify, 'utf8');
+  const m = /node -e '\n([\s\S]*?)\n\s*'\n/.exec(src);
+  assert.ok(m, 'found the node -e block');
+  assert.ok(!m![1]!.includes("'"), 'a single quote inside the node -e block ends the shell string');
+});
+
 test('verify-images.sh requires door-links.json and cell-water.json to hold entries', { skip: !existsSync(verify) && 'deploy/ absent' }, () => {
   const s = readFileSync(verify, 'utf8');
   assert.match(s, /door-links\.json has no links/);
