@@ -161,9 +161,12 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
     // guest drowned, came back at 26,25 and was bitten to death again (OT3-524). Those worlds get
     // Seyda Neen's spawn point on dry land, as production pins Seyda Neen (7d2d8e70) and as
     // s205/s451 already set for themselves. A scenario's own [rules] still win (last writer).
-    ['rules', opts.managedPeer
+    // respawnDelaySeconds = 0 (OT3-1076): production waits 60 s between a death and its respawn
+    // (core/deathwait.ts). Every death scenario before it (s22, s77, s204/s205, s451, s631, s724...)
+    // budgets the respawn in seconds; they keep the instant one. s1300 sets the minute itself.
+    ['rules', [...(opts.managedPeer
       ? ['respawnCellKey = "-2,-9"', 'respawnX = -12288.0', 'respawnY = -69632.0', 'respawnZ = 87.0']
-      : ['respawnCellKey = "26,25"', 'respawnX = 216831.0', 'respawnY = 204909.0', 'respawnZ = 513.0']],
+      : ['respawnCellKey = "26,25"', 'respawnX = 216831.0', 'respawnY = 204909.0', 'respawnZ = 513.0']), 'respawnDelaySeconds = 0']],
     // EVERY browser client dials from 127.0.0.1, so the shipped per-IP defaults
     // (maxConnsPerIp = 3, loginPerMinPerIp = 5) throttle the harness itself. s30 launches
     // four clients and was intermittently losing the last one to the connection cap — which
