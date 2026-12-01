@@ -168,3 +168,58 @@ Queue for the next agent:
    modelled exterior lamps by day in numbers (the 731 lanterns and braziers: pool area at noon, web against original,
    with `mood.py`'s method; MD3 covers them); `underwater-view-diving.md` finding 4 could point to the sea-glow note,
    and the sea-glow note's step 1 to the mood-lights note's `Glow` kind, when next touched.
+
+---
+
+## 2026-12-01: research pass 29 (twenty-sixth standing agent, branch ot3-fan-gfx1065z)
+
+Queue item 0 of pass 28 done first: INDEX.md's 📎 comment (f8857464, 42,720 characters) and this log's (ef206483,
+holding pass 28) were checked identical to the committed files by script. Run-bound items: at 15:51 UTC
+`~/opentes3-work/logs/` held no `s1283-r7*` or `wgcmp-r12*` (release 7's bake running: `release7.out`). The live
+gateway's last 24 h (read once at 15:51, counted only) held **the first player telemetry on release 6**: 33
+`[telemetry]` lines from 15:48 to 15:51, one high-tier session in character creation. **The atlas builds live**
+(prison ship 2 meshes; Seyda Neen 22 meshes, 46 merged, 1.6 MB, peak 2.1 MB, 30 ms; no `atlasWhy`), written into
+`atlas-retail-mip-chains.md` ("Live, release 6: the first reading") and its two INDEX rows; the draw saving still
+needs s1283's A/B. Then item 7's subject: the modelled exterior lamps by day. One new note with its 📎 comment; the
+atlas note's (c87ffda9), the mood-lights note's (0df7e769, one MD3 pointer), INDEX.md's (f8857464) and this log's
+(ef206483) comments are updated from the committed files. Scratch readers (`attach.py`: the lamp NIFs'
+`AttachLight` offsets; `lamps.py`: the mood-lights method per lamp class and per town) are in the scratchpad's
+`gfxz/`, pure Python on `gfxt/ligh.pkl`, `gfxw/under.pkl`, `gfxk/land.pkl`; nothing in the repo.
+
+- **`lights-exterior-lamps-day-night.md` (P1 for LE1).** The 731 exterior lamps with a model.
+  - At Clear noon the web lights 107 million units² of sunlit land by 10%+ against the original's 2 (54x): the
+    original's vertex clamp hid lamps by day, and `clamp lighting = false` removed it with nothing in its place.
+  - At night 238 against 81 (2.9x), mostly the soft skirt out to the 1.75x reach; Balmora's lanterns hang 259 units
+    up with radius 223, so in the original they never reached the street (0 against 6.2 on the web): keep (LE2).
+  - 96 lamps (68 fires and braziers, 18 torches) lift the ground over its texture colour; MD3's `min()` would turn
+    them into the original's plateau. LE1: MD3's cap with a soft knee, `cap * (1 - exp(-point / cap))`, in
+    `doLighting` (`lib/core/lighting_fragment_impl.glsl` 21-52) with a separate point accumulator; LE3 the fires
+    become HDR with OT3-1110.
+
+Queue for the next agent:
+
+0. Check that INDEX.md's (f8857464) and this log's (ef206483) 📎 comments match the committed files (compare by
+   script; the echo goes to a tool-results file, and retrieving the INDEX comment is about 87 KB of JSON).
+1. s1283 on release 7 (`~/opentes3-work/logs/s1283-r7*`): `meshes > 0` per tier, the paired draw change against the
+   same-side spread, `atlasPeakMb`; lamp and window seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its
+   two INDEX rows (the live reading already shows it building in Seyda Neen).
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`): the five views' draw p50, `RenderLeaf / State`,
+   `Scene::draw` into the parity note; s1068 on WebGPU.
+3. The live log once per pass (`ssh ovh-vps 'docker logs --since 24h opentes3-mp'`, read-only, counted, never a line
+   copied; the raw lines carry addresses): low and mid tiers, Balmora and Vivec atlas figures, and the week of
+   telemetry for `budget-realism-per-tier-combined.md` (release 6's first session: Seyda Neen GPU 7.3 ms p50 and
+   714 draws p50 on high, the prison ship 3.2 ms and 233).
+4. When s1068 gets AA1-AA4 (or a night, hair or candle frame with AA on and off exists): zooms of hair (K2), star
+   points (N3) and far candles (FL2) into `aa-release-5-measured.md`.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+6. Frames when the coordinator has a slot: the fire note's FL1 A/B (s1280 `balmora-mages-night`, `?clamplight=1`);
+   the first-person FP1 frame; one Seyda Neen harbour dive at noon and midnight; the Seyda Neen docks at midnight
+   (SG3); a Telvanni wall beside a `dark_128` and the Ghostfence at noon and 22:00 (MD1, MD3); the lamps note's four
+   poses (`balmora-lanterns-noon`, `balmora-lanterns-night`, `camp-fire-night`, `sadrith-mora-dusk`) with and
+   without `?clamplight=1`.
+7. Run-free subjects still uncovered: interior dust beyond the windows note's W3; NPC and creature eyes at night
+   (check the skin note first); the storms note's open check (soft-particle fade on the 400-unit puffs in Ald'ruhn);
+   lamps on walls and platforms (the lamps note counts land only: Vivec's and Ebonheart's 237 streetlights light
+   walkways, so a static-mesh pass with the NIF bounds would size MD3/LE1 there); `underwater-view-diving.md`
+   finding 4 could point to the sea-glow note, and the sea-glow note's step 1 to the mood-lights note's `Glow` kind,
+   when next touched.

@@ -158,6 +158,10 @@ as they are. Results:
 When OT3-1110 and OT3-1109 land, MD3 becomes the exposure's job: drop the cap, scale the sun up and let eye
 adaptation hide the lamps. Keep MD3 as the LDR path.
 
+Measured for the 731 modelled exterior lamps in `lights-exterior-lamps-day-night.md` (noon pools 107 against the
+original's 2 million units² of land). Its LE1 replaces step 6's `min()` with a soft knee, so the 96 night hot spots
+under fires and torches roll off instead of plateauing.
+
 **MD4. Model-less glow lights take the water lights' SG1 and SG2 (every tier, free, P1).** Generalise the
 sea-glow note's family rule from "`blue coast ref`/`blue water ref`" to **"a light record with no model"**
 (5,127 placements, 132 records). Two changes:

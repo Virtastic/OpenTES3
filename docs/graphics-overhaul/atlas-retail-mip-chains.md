@@ -28,7 +28,8 @@ texture array), `frames-release-2c-read.md`.
 
 **Not yet run:** no s1283 on the fixed code (release 5's proof ran s1068 and the journey list, not s1283), so the
 draw saving, the look and `atlasPeakMb` per tier are unmeasured. The ship rule in step 5 below was therefore not
-met: the fix went live on the unit tests. The live reading is in "Live, release 5" at the end of this note.
+met: the fix went live on the unit tests. The live readings are at the end of this note: **release 6's first player
+(15:48 UTC) shows it building** (Seyda Neen 22 meshes, 46 merged, 2.1 MB peak, 30 ms); the draw saving is still unmeasured.
 
 ## What the run says
 
@@ -206,3 +207,32 @@ The read is aggregated: count the lines per `tier=` and per answer, never copy a
 gateway's log starts there). From 15:23 to 15:33 it held no `[telemetry]` line and three `conn.open` events (the
 deploy's probes): no player yet. Release 5's log held none up to 15:02 either (passes 25 and 26). The live answer waits on players;
 s1283 on release 6's images (the coordinator's `~/opentes3-work/logs/s1283-r6*`) is the nearer source.
+
+## Live, release 6: the first reading (read 2026-12-01 15:51 UTC)
+
+**The atlas builds for a player.** The gateway's log (read once, `docker logs --since 24h opentes3-mp`, read-only;
+counted, no line copied) held 33 `[telemetry]` lines from 15:48:33 to 15:51:48 UTC: one session, a new character
+(`chargen=1` throughout), `tier=high` on every line, `atlas=1` on every line, and **no `atlasWhy=`** (it appears only
+with `atlasMeshes=0`). Two scenes, so two atlas states:
+
+| scene | lines | `atlasMeshes` | `atlasMerged` | `atlasMb` / `atlasPeakMb` | `atlasMs` | draws p50 (p90) | `progs` p50 | GPU ms p50 (p90) |
+|---|---|---|---|---|---|---|---|---|
+| Imperial prison ship (interior) | 19 | 2 | 3 | 0.3 / 0.3 | 4 | 233 (527) | 24 | 3.23 (3.95) |
+| Seyda Neen, cell -2,-9 (exterior, 13 actors) | 14 | 22 | 46 | 1.6 / 2.1 | 30 | 714 (1,303) | 144 | 7.29 (12.06) |
+
+What it settles and what it leaves open:
+
+- **A1 works on retail data, live.** Release 2c's s1283 had `meshes 0` in Seyda Neen; release 6 packs 22 mesh
+  templates there, folding 46 state sets. The scan's upper bound for Seyda Neen was 126 of 667 placements (19%, the
+  table above); 46 merged shapes is the right order for the windows, doors and platform ends it names.
+- **Memory and load are small.** A 2.1 MB peak against the 192 MB budget, so the budget does not bind at a town's
+  scale and step 5's 96 MB low budget is not needed for Seyda Neen (Balmora and Vivec are still unread). 30 ms of
+  build for the town, on the loading thread.
+- **The draw saving is still unmeasured.** There is no `atlas=0` line from the same cells to compare with, and one
+  session cannot tell 46 folded state sets from boot-to-boot spread (release 2c: 8% on draws). That stays s1283's
+  job (A3; `~/opentes3-work/logs/s1283-r7*` once the coordinator runs it). Upper bound from this reading: 46 fewer
+  state changes in a 714-draw view, about 6% if each fold saves a draw, inside the 5-12% guess in the cost table.
+- **Not the atlas:** the session's worst frame (41 s, `sfsStallMs` 38 s on one Seyda Neen line) is the first
+  exterior's data stream, not the atlas (`atlasMs` 30). The renderer is not on the line, so WebGL2 against WebGPU is
+  unknown for this session.
+- Still open: low and mid tiers (no line yet), Balmora and Vivec, and the look (mip seams at the gutters, step 6).
