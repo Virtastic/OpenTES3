@@ -199,3 +199,10 @@ players is still open. What the fields will say, and what each answer means:
 - **`atlas=0`:** the client opted out (`?atlas=0`); the page sets no tier override, so every tier runs it by default.
 
 The read is aggregated: count the lines per `tier=` and per answer, never copy a line (they carry session details).
+
+## Live, release 6 (read 2026-12-01 15:33 UTC)
+
+**Still no reading.** Release 6 went live at 15:22 UTC (engine `5db57bd2a01b`; `opentes3-mp` restarted then, so the
+gateway's log starts there). From 15:23 to 15:33 it held no `[telemetry]` line and three `conn.open` events (the
+deploy's probes): no player yet. Release 5's 69 minutes before it held none either. The live answer waits on players;
+s1283 on release 6's images (the coordinator's `~/opentes3-work/logs/s1283-r6*`) is the nearer source.
