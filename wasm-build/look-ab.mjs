@@ -362,6 +362,23 @@ export const TICKETS = [
       { name: 'high-vmdepth1', tier: 'high', params: { vmdepth: 1 } },
     ],
   },
+  {
+    // OT3-1192 (O3) / OT3-1133: screen-space ambient occlusion (shaders/ssao.omwfx), off by default
+    // until this look check. Under a hidden sun (O1: no shadow-map term) the contact shade comes from
+    // occlusion of the sky light, so the pass is judged under Overcast: the street and ground (wall
+    // bases, the shade the shadow map used to give), the Ascadian Isles from the hill (trees and
+    // fields at distance: the fade) and Balmora's street (many walls). Before = the default page,
+    // after = ?ssao=1 (the chain 'ssao,adjustments'); the after boot FAILS on a shader or technique
+    // error. Interiors (the corners the pass helps most) are s1280's: DRAWUP_PLACES=balmora-mages,
+    // arkngthand,vivec-waistworks DRAWUP_QUERY=&ssao=1 against the same without it (s990 poses
+    // exterior spots only).
+    id: 'OT3-1192', what: 'screen-space ambient occlusion under Overcast: the default page against ?ssao=1 (ssao,adjustments), no shader or technique error',
+    weather: 'overcast', views: ['ground', 'street', 'hill-isles', 'balmora-street'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-ssao', tier: 'high', params: { ssao: 1 }, asserts: ['shaders'] },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
@@ -385,6 +402,8 @@ export const SETTING_OF = {
   sunglare: ['Video', 'web sun glare', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-918: the post-processing chain, a comma list of technique names (?ppchain=; the page's default is adjustments).
   ppchain: ['Post Processing', 'chain', (v) => String(v)],
+  // OT3-1192: ?ssao=1 puts the ssao technique first in the page's default chain (mid and high; low none).
+  ssao: ['Post Processing', 'chain', (v) => (String(v) === '1' ? 'ssao,adjustments' : 'adjustments')],
   // OT3-1104: the dither on the 8-bit scene write and the gamma pass's output; ?dither=0 writes false
   // (the A/B's baseline), ?dither=1 true; anything else leaves the engine default (on).
   // OT3-1110: the RGBA16F scene target with the adjustments shoulder (off by default); ?floatscene=1 on.

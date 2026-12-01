@@ -229,6 +229,7 @@ set(BUILTIN_DATA_FILES
     shaders/bloomlinear.omwfx
     shaders/debug.omwfx
     shaders/edgeaa.omwfx
+    shaders/ssao.omwfx
     shaders/internal_distortion.omwfx
 
     mygui/core.skin

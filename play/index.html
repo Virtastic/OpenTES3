@@ -3788,7 +3788,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              ? ''
              : ('[Post Processing]\nenabled = true\nchain = ' +
                 (function(){ var m=/[?&]ppchain=([^&]*)/.exec(location.search);
-                   return m ? decodeURIComponent(m[1]) : 'adjustments'; })() + '\n' +
+                   // OT3-1192/OT3-1133: screen-space ambient occlusion (shaders/ssao.omwfx), OFF by
+                   // default until the look check. ?ssao=1 puts it first in the chain (before the
+                   // tone and colour pass, while the light is linear) on mid and high; low has none
+                   // (?ssao=force overrides, QA). ?ppchain= still names the chain outright.
+                   var ao = (/[?&]ssao=(1|force)\b/.exec(location.search) || [])[1];
+                   var withAo = ao === 'force' || (ao === '1' && __tier !== 'low');
+                   return m ? decodeURIComponent(m[1]) : (withAo ? 'ssao,adjustments' : 'adjustments'); })() + '\n' +
                 (/[?&]postaa=([01])(?:&|$)/.test(location.search) ? 'edge antialiasing = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
                 // OT3-1110 (QA only; nothing is written without the parameter, so the engine default
                 // stands: off): ?floatscene=1 renders the scene to RGBA16F for one boot (WebGL2 with

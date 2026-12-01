@@ -105,7 +105,7 @@ test('omwfxPasses: every pass each shipped technique lists is found, by name', o
   const b = await load();
   const dir = join(ROOT, 'openmw', 'files', 'data', 'shaders');
   const files = readdirSync(dir).filter((f) => f.endsWith('.omwfx')).sort();
-  assert.deepEqual(files, ['adjustments.omwfx', 'bloomlinear.omwfx', 'debug.omwfx', 'edgeaa.omwfx', 'internal_distortion.omwfx']);
+  assert.deepEqual(files, ['adjustments.omwfx', 'bloomlinear.omwfx', 'debug.omwfx', 'edgeaa.omwfx', 'internal_distortion.omwfx', 'ssao.omwfx']);
   for (const f of files) {
     const text = readFileSync(join(dir, f), 'utf8');
     const listed = /passes\s*=\s*([^;]+);/.exec(text)![1]!.split(',').map((s) => s.trim());
@@ -580,7 +580,7 @@ test('permutations: the omwfx passes re-assembled from fx/pass.cpp cover every s
   const b = await load();
   const flat = 'uniform mat4 omw_projectionMatrix;\nuniform float omw_near;\n';
   const techs = m.omwfxSources(flat);
-  assert.deepEqual(techs.map((t: Any) => t.name), ['adjustments.omwfx', 'bloomlinear.omwfx', 'debug.omwfx', 'edgeaa.omwfx', 'internal_distortion.omwfx']);
+  assert.deepEqual(techs.map((t: Any) => t.name), ['adjustments.omwfx', 'bloomlinear.omwfx', 'debug.omwfx', 'edgeaa.omwfx', 'internal_distortion.omwfx', 'ssao.omwfx']);
   const sources: Any[] = [];
   for (const t of techs) {
     for (const ps of t.passes) {

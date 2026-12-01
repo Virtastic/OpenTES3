@@ -272,6 +272,13 @@ the published algorithm, after the user chain: internal (not in `chain`, Lua's `
 HUD), kept last by `enableTechnique`, toggled live by the Options > Video > Detail checkbox
 (`setEdgeAntialiasing`). It runs before the GUI, so menus and text stay sharp; WebGPU runs the
 same pass from the WG5 WGSL bake. The page's `?postaa=0` turns it off for one boot.
+OT3-1192 (O3, with OT3-1133): `shaders/ssao.omwfx`, a depth-only half-resolution ambient occlusion
+technique (8 taps, two depth-aware 5-tap blurs, two r16f targets), OFF by default. The page's
+`?ssao=1` puts it first in the default chain (`ssao,adjustments`) on mid and high, `?ssao=force`
+on low (QA). Its strength is the base value in interiors and under a sun and rises to
+`uOvercast` times that when the sun is hidden by day (`omw.sunVis`, the weather's Glare_View), the
+contact shade the shadow map stops giving once O1 skips it. No C++ changes: the pass is a plain
+technique, baked into `openmw.data` and through the WG5 WGSL bake.
 The web scene is written to an 8-bit target and the `adjustments` pass then lifts it with the web's
 gamma (1.2), so each dark 8-bit step lands 2-3 levels apart on screen and night gradients band
 (88b3e8a1's s992 night stills had no pixel at green 1, 2, 5, 7, 9, 12, 15, 18, 22). `[Shaders] web
