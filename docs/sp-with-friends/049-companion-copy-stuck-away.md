@@ -55,7 +55,8 @@ crossing relay, which reaches the two cells' hearers only. A copy this engine mo
 
 - A row the server could not file (the per-cell map cap, `cellMapFull`, logged) or a crossing from before finding 048 not yet
   filed at a grant: a client may send such a copy home until the next crossing or grant files it. Both are rare and logged.
-- s1338 (finding 048) does not play this leg: it needs B to leave Seyda Neen while A walks out, then come back.
+- s1338 plays this leg since pass 20 (e392f0525): B goes to Balmora's Guild of Mages while A walks the companion out, then
+  comes back into the house (its copy must be sent home) and out onto the street (beside A, where A sees it).
 
 ## Proof
 
@@ -67,3 +68,19 @@ crossing relay, which reaches the two cells' hearers only. A copy this engine mo
 - `server/test/phasedcrossing.test.ts`: a variant's crossing reaches its viewer with `phased: true` and without `vphase`; a
   shared crossing's relay has no `phased`. The first fails on the old code.
 - awayhome, followerreach, snapshotleft, relocate and the escort/variant tests (319) pass; tsc clean.
+
+## Pass 20: the two leads, read from the code
+
+- **Rows dropped at the per-cell map cap.** `cellMapFull` (persist/cellstore.ts) refuses a NEW key only when the map
+  already holds `MAX_KEYS_PER_CELL` = 2,000; an existing key always updates. `awayActors` holds at most the home cell's
+  own content actors that are away at once, and `visitors` the actors standing in a cell away from their homes at once
+  (a visitor row is deleted when the actor leaves that cell, both rows when it gets home: `noteActorAway`). An honest
+  cell holds tens, never 2,000; the cap is a bound against a forged stream, and its drop is logged
+  (`world.cell_map_full`). No defect.
+- **Exterior neighbour cells.** An exterior entry is sent the state of all nine cells around it, each its own
+  `WorldCellState` (worldstate.ts: the nine-cell loop beside `sendCellState`), and `homeUnlessFiled` runs on each, so a
+  neighbour cell's rows count. The one exterior race (a state sent between a border crossing's relay and the server
+  filing its rows, which are written after an awaited cell load) can send a copy home one frame early; outdoors its home
+  cell is active, so the holder's next pose moves it back across the border at once (OT3-840 drops poses only for a copy
+  in an inactive cell). Self-healing, no defect.
+
