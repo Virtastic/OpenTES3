@@ -28,6 +28,11 @@
 //   * the Example Suite demo (`?nomw`) has no weather meshes (ashcloud, blightcloud, snow,
 //     blizzard): the engine loads its weather list at start and puts marker_error in their place,
 //     as a desktop OpenMW does with the template game; its regions never roll those weathers.
+//   * the Example Suite demo (`?nomw`) has no intro video: openmw.cfg's Morrowind fallbacks (shared
+//     by every boot) name Movies_New_Game = new_game.webm, so the demo's New Game asks for it, the
+//     engine says "Failed to open video" and the game starts without it (live 2026-12-01 12:51 and
+//     13:02 UTC on release 4, two demo sessions; no retail session said it in 30 h: the hosted
+//     Data Files carry the video). Only that one file: any other missing video keeps its level.
 // A warning about anything else -- another script, another line of these, another mesh -- keeps
 // its level.
 //
@@ -42,6 +47,7 @@ const QUIRKS: readonly RegExp[] = [
   /Warning: addAnimSource: can't find bone '[^']+' in meshes\/xbase_anim\.1st\.nif \(referenced by meshes\/xbase_anim\.1st\.kf\)/,
   /Warning: OutsideBanner(?:\[local variables\])? line 38, column \d+ \(endif\): endif without matching if\/elseif/,
   /Failed to load 'meshes\/(?:ashcloud|blightcloud|snow|blizzard)\.nif': Resource 'meshes\/(?:ashcloud|blightcloud|snow|blizzard)\.nif' not found, using marker_error instead/,
+  /Failed to open video: Resource 'video\/new_game\.webm' not found$/,
 ];
 
 // The level the engine's own log prefix gives a line ("[14:05:26.723 E] ..."), if it has one.

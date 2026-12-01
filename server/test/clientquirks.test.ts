@@ -23,6 +23,8 @@ const LIVE = [
   "[09:19:57.860 E] Failed to load 'meshes/blightcloud.nif': Resource 'meshes/blightcloud.nif' not found, using marker_error instead",
   "[09:19:57.863 E] Failed to load 'meshes/snow.nif': Resource 'meshes/snow.nif' not found, using marker_error instead",
   "[09:19:57.863 E] Failed to load 'meshes/blizzard.nif': Resource 'meshes/blizzard.nif' not found, using marker_error instead",
+  // OT3-1063 finding 034 (release 4, 2026-12-01 12:51 UTC): the ?nomw demo's New Game asks for Morrowind's intro.
+  "[13:51:54.036 E] Failed to open video: Resource 'video/new_game.webm' not found",
 ];
 
 test('OT3-1091: the known content quirks are logged at debug', () => {
@@ -42,6 +44,8 @@ test('OT3-1091: any other warning, error or line keeps its level', () => {
   assert.equal(clientLogLevel("[E] Failed to load 'meshes/ashcloud.nif': not found, using marker_error instead"), 'info');
   assert.equal(clientLogLevel('[x I] Warning: OutsideBanner line 39, column 6 (endif): endif without matching if/elseif'), 'warn', 'another line of the banner');
   assert.equal(clientLogLevel("[09:19:57.844 E] Failed to load 'meshes/r/xguard.nif': Resource 'meshes/r/xguard.nif' not found, using marker_error instead"), 'error', 'a mesh that is not the demo weather');
+  assert.equal(clientLogLevel("[13:51:54.036 E] Failed to open video: Resource 'video/mw_logo.webm' not found"), 'error', 'another video');
+  assert.equal(clientLogLevel("[13:51:54.036 E] Failed to open video: Resource 'video/new_game.webm' not found, and more"), 'error', 'the line matched whole');
 });
 
 // OT3-1063 finding 029: the engine's E and W tags are its own level. Live on release 3c every
