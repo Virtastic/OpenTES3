@@ -5,7 +5,7 @@
 | Category | crime and witnesses; dialogue; multiplayer state leaking between characters |
 | Severity | high: an innocent player is greeted as a criminal and offered only "go to jail" (a day in prison, skills lost) or "resist" (a real assault, a real bounty and a fight); it lasts until the criminal pays, so one who logs off with a bounty leaves the guard arresting everyone who talks to it |
 | Who | every party where one player commits a crime; every player who talks to a guard another player is wanted by |
-| Status | fixed, unbaked: d8385e390 (branch ot3-fan-sp1063e), engine rebake (C++ and client Lua) and peer image (holder Lua, C++, server) |
+| Status | fixed (d8385e390, on OpenTES3 as fcc77ebee). Its run s126 PASSES on the h68b76f61 images after the scenario fix 06c769e2e (on OpenTES3 as 1d2552e88), which also carries an arrest hardening (client Lua). All of it is in release 3c (7328aee8), live |
 | Ticket | OT3-1063 (the crime and witnesses hunt) |
 
 ## Where
@@ -77,3 +77,20 @@ opened on a plain greeting.
 
 - Attacked and FriendHit stay shared: vanilla sets them for any attacker, not only the player. For example, "Go away!
   Leave me alone!" after anyone hit the NPC is vanilla behaviour.
+
+## Release-3b proof run (2026-12-01, branch ot3-fan-fix3-crime)
+
+s126 first failed on release 3b's images: "A was not offered the arrest (choices [])". **Not a product regression.**
+s126 used a bounty of 6000, and at 5000 or more (iCrimeThreshold x iCrimeThresholdMultiplier) the first retail Guard
+greeting is INFO 58028831233554797, "You've earned a death warrant for your crimes, outlaw" (PCCrimeLevel >= 5000,
+StartCombat, no Alarmed filter), in single player too. The peer's alp list did hold A (witness 128965 remembers avatar 153).
+
+- 06c769e2e (on OpenTES3 as 1d2552e88): s126 now uses a bounty of 2000 (over iCrimeThreshold: the guard pursues to
+  arrest) and gives A the fine, so A must be offered Pay Gold (choice 1), which only the Alarmed line
+  ("Pay the court %PCCrimeLevel gold", 196804487824232374) offers.
+- On the h68b76f61 images, scenario only: **PASS**. A got choices [1,2,3]; B got the ordinary greeting
+  216151629987998390 (no arrest, no bounty).
+- Hardening in the same commit: PlayerArrest and the holder's 0.5 s cm beat travel apart, and a guard already beside the
+  player can reach it before any beat names A. `MP_PlayerArrest` (global.lua) now sets Alarmed on the client's copy of
+  the guard before the window opens (`actors.alarmOnArrest`; friendly hits and Attacked kept). Lua runner 3913/0.
+  Client Lua: in release 3c.

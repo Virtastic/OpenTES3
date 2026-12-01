@@ -5,7 +5,7 @@
 | Category | combat; followers and companions; crime |
 | Severity | high: a single stray blow can lose a quest companion permanently, for every party member, through a fight its leader never started. It also gives the friend a bounty (an assault) |
 | Who | every party in which one player has a follower (a companion, an escort, a hireling) and another player fights beside it |
-| Status | fixed, unbaked: 14bac4e45 (branch ot3-fan-sp1063f). Engine rebake (C++, client Lua) and peer image (peer C++ and Lua, server) |
+| Status | fixed (14bac4e45, on OpenTES3 as 9b113f50f), plus the run's fix 14451e8a0 (on OpenTES3 as 1052f30ef): s1334 PASSES with the fixed peer scripts mounted. Both are in release 3c (7328aee8), live |
 | Ticket | OT3-1063 (queue item 1 of this pass: "Attacked and FriendHit are shared; can a friend's hits on YOUR follower turn it on you?") |
 
 ## The question, and what was really there
@@ -71,3 +71,20 @@ The peer had no notion of parties. Friendly fire was defined only as "the follow
 - Attacked stays shared (vanilla sets it for any attacker). FriendHit (the dialogue filter) still reads the
   leader's counter, as in vanilla.
 - A follower of a player in no party, struck by a stranger, is an assault and a fight, as in vanilla.
+
+## Release-3b proof run (2026-12-01, branch ot3-fan-fix3-crime)
+
+s1334 first failed on release 3b's images: B's first blow forked A's companion.
+
+- The PvpPairs `pt` table reached the peer intact: a debug run on 68b76f61 showed it stored in mpStory 'parties'
+  every 2 s (raw `{2=1,3=1}`).
+- **Root cause:** companion.lua read it with `section:get`, which in this engine returns a stored table as a
+  read-only **userdata**. The `type(parties)=='table'` check in `forkrule.friendlyBy` took the parties for absent, so
+  B's blow was no friendly hit. The spell path (`combat.friendlyLeaders`) had the same bug: it called `pairs()` on
+  that userdata.
+- **Fix 14451e8a0 (on OpenTES3 as 1052f30ef):** `forkrule.partiesFrom(section)` reads a plain copy (`getCopy`,
+  falling back to `get`), used by the melee and the spell verdicts; `friendlyBy` also indexes a userdata table.
+  Lua runner 3911/0 (the new checks fail on the old code).
+- s1334 **PASS** on the h68b76f61 images with these peer scripts mounted (`HARNESS_MOUNT_SCRIPTS=1`): B's blows 1-3
+  forgiven, B's 4th forks against B, A's own blow forgiven. Peer Lua: in release 3c (the engine bake carries
+  the same files).
