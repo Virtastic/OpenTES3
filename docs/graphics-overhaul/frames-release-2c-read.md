@@ -1,0 +1,88 @@
+# Release 2c's graphics frames read against the notes, the low tier's lost skyline, and long-view poses
+
+Area: evidence for the tickets and notes below, plus one new item (LV1). Priority: **P2** (LV1), the rest is evidence.
+Read 2026-12-01 (eleventh standing agent, pass 14) from the coordinator's graphics run on release 2c (`d302fd67`,
+engine `34436641`): `~/opentes3-work/logs/gfx-d302fd67.out` and its two lane logs, and the frames in
+`.claude/worktrees/sweep-d302fd67/wasm-build/harness-out/{edge-aa,drawup,lampwalk}` (WebGL2 on the Arc A750 through
+ANGLE, 1280 x 633). The poses were checked against the land heights of the three ESMs (1,436 `LAND` records,
+ray-marched in a scratch tool). Related: OT3-1068, OT3-1071, OT3-1048, OT3-1146, OT3-1156, OT3-1069 (the atlas built nothing), OT3-1106,
+`interior-fog-distance-colour.md`, `fog-exterior-aerial-weather.md`, `fog-night-moonlit-haze-mournhold.md`,
+`foliage-backlit-leaves-canopy-normals.md`, `materials-glass-metal-classes.md`.
+
+## What ran
+
+- **s1068 edge AA** (high: 6 poses, mid and low: 2 each): every tier logs "chain load says edge antialiasing on". Only
+  the "on" frames exist: the scenario's `pp:off:edgeaa` toggle cannot reach the engine's internal pass ("Failed
+  loading shader 'edgeaa'"), a test bug another agent fixes. RESULT 0/9 for that reason only.
+- **s1280 draw-up** (high, 21 segments: noon, dusk, 23:00): 5/21 clean. The walk legs report "the frames did not
+  move" (walked 157-603 units by the log, so a detector or pose issue, being looked at as a scenario bug).
+- **s1284 lamp walk** (high, 23:00, 6 places, still/turn/walk/back with `__omwLightStats` and `__omwShadowStats`).
+- **s1283 atlas A/B** (high, WebGL2 only: no WebGPU harness image) started at about 07:25 UTC. Its first pair,
+  Seyda Neen (read at 07:35): `atlas1` logs `{"on":1,"meshes":0,"atlases":0,"tiles":0,"shapes":0,...,"buildMs":0}`,
+  **the atlas was switched on and built nothing**. So the pair's differences are noise: draws 1,862 / 1,126 / 2,167 /
+  1,546 with the atlas off against 1,772 / 1,040 / 2,268 / 1,563 "on" (street, coast, shore, grazing), and GPU time
+  42 / 20 / 37 / 38 ms against 38 / 17 / 20 / 12 ms: up to 3x between two runs of the same work, with the other lane
+  (s1284) sharing the GPU. The scenario's own verdict wants "atlas=1 on with meshes packed", so it will fail on this. For OT3-1069: find why no mesh qualified (the gate that refuses, or the switch not reaching
+  the loader) before reading any atlas numbers, and measure on one lane.
+
+## What the frames say, note by note
+
+| subject | frames / stats | reading | for |
+|---|---|---|---|
+| Edge AA | `edge-aa/*-on.png`, all tiers | Clean geometric edges, normal colour (the coordinator's verdict on `high-balmora-rooftops`). The black specks in tree canopies are whole leaf cards lit from behind, not aliasing. No A/B possible until the toggle is fixed. | OT3-1068; `foliage-backlit-leaves-canopy-normals.md` |
+| Light cut | `lights` on all 37 readings of s1284 | **overflow 0 everywhere**: at most 20 candidate lights on one node (Balmora street walk) against `max lights = 32` (every tier, `play/index.html`). The OT3-1071 cut never acts in these six places, so any "dark to light" seen there is not a light-list cut. `repicks` 613 and 450 only on the Balmora street and Seyda docks walks: second-view picks (OT3-1049's key), along water. | OT3-1071, OT3-1049, OT3-1106 |
+| Shadow reach | `shadows cascades 2 split 1024` on every exterior reading | Release 2c's tiers: high 4096 units (**58 m**, two cascades split at 1,024, fade from 0.45), mid 3072 (44 m, two), low 512 (7 m, one). In interiors the split follows the scene's depth (Mages Guild 361; the Waistworks walk back 1007 down to 122). | OT3-1048 (landed) |
+| Night shadows | `drawup/webgl2-ghostgate-night.png` | The night light's shadows are black: luma 3-4 inside the band on the rock, 16-31 on the lit rock beside it (5-10x). The 23:00 Balmora street frame shows the same hard NPC shadow. | OT3-1146, `fog-night-moonlit-haze-mournhold.md` |
+| Interior fog | `drawup/webgl2-vivec-waistworks-night.png` | The far end of the corridor (2,000+ units, the vanishing point) is `43, 31, 17`, the mid wall `42, 30, 16`: no fog at the far wall, as `interior-fog-distance-colour.md` predicts (0.41 with its F1). | that note's F1 |
+| Water | `drawup/webgl2-seyda-docks-dusk.png` | The prison ship's hull and the pier posts have no reflection: `reflection detail = 0` (sky only) on every tier (`play/index.html`, "[Water]"). | OT3-1156 |
+| Dwemer metal | `drawup/webgl2-arkngthand-night.png` | The Hall of Centrifuge's metal reads as dull dark stone (lum 21.6), torch flames bright but small pools. | `materials-glass-metal-classes.md` M1 |
+| Exterior haze | `drawup/*-noon,dusk` | Not judgeable: the ray-march shows every exterior pose's sight line ends on near land (isles-fields at 1.9-3.5 km, ghostgate 3.3-4.8 km, pitch +3 to -10 degrees). Long-view poses below. | `fog-exterior-aerial-weather.md`, NH1 |
+| Bottles | `drawup/webgl2-balmora-mages-night.png` | No shelf in view (a tapestry wall and an NPC), so no glint frame for G1 yet. | `materials-glass-metal-classes.md` G1 |
+| Low tier skyline | `edge-aa/webgl2-{high,mid,low}-balmora-rooftops-on.png` | The same pose: the upper band (y 30-200) is **41% sky on high, 62% on mid, 82% on low**. On low the hills north of Balmora are gone and the far town is grey: Clear's fog runs 6,144-8,192 there. | LV1 below |
+
+## LV1: give the low tier its skyline back (terrain to 12,288, objects culled harder)
+
+The low tier draws everything to 8,192 units (one cell), so the hills that frame Balmora, the Foyada and Vivec's
+cantons from across the bay are fog. The skyline is the cheapest part of the vista: a terrain chunk far away is one
+draw with one composite map, while the cost of the low tier is draws of objects. The engine already has the switch
+it needs: every terrain chunk manager can have its own distance (`QuadTreeWorld::ChunkManager::setViewDistance`, used
+by groundcover; `addChunkManager` turns it into a max LOD level), but object paging never checks its max LOD level.
+
+Option A (page only, no rebake): low `vd: '12288'`, `minSize: '0.03'`; the fog then clears from 9,216 to 12,288 like
+mid's. Option B (engine): low keeps objects to 8,192 by distance and draws terrain to 12,288.
+
+## How-to
+
+Files: `play/index.html` (the `TIER` table and the `[Terrain]` block), `apps/openmw/mwrender/objectpaging.cpp`
+(`getChunk`), `apps/openmw/mwrender/renderingmanager.cpp` (before `quadTreeWorld->addChunkManager(... mObjectPaging
+...)`), `components/settings/categories/terrain.hpp` (`web object distance`), `wasm-build/mp-scenarios/s1068-edge-aa.mjs`
+and `wasm-build/drawup.mjs` (poses).
+
+1. **LV1 A:** in the `TIER` table set low to `vd: '12288', minSize: '0.03'`; nothing else (fog follows `__vd` via
+   `webfog.hpp`'s clip). Run s1068's low poses and s989/s1283's draw and frame counters on low, A against today.
+   Keep A if the low tier's draws rise under 8% and frame p95 under 5%.
+2. **LV1 B,** if A costs more: add `float mWebObjectDistance = 0` to the terrain settings; in `renderingmanager.cpp`
+   call `mObjectPaging->setViewDistance(mWebObjectDistance)` when it is above 0, before `addChunkManager`; in
+   `ObjectPaging::getChunk` return `nullptr` when `lod > getMaxLodLevel()` (the same line as `groundcover.cpp:330`).
+   Page: low `vd: '12288'`, `'web object distance = 8192'`. Objects then end at 8,192 inside the fog's first
+   quarter (9,216 start) where only the largest would show, so cut them by size first: `minSize: '0.03'` as in A.
+3. **Long-view poses** for the haze notes (E1, E3, NH1), computed from the land heights, to add to `drawup.mjs`
+   `PLACES` (ground height in brackets; give the eye 128 above it):
+   - `isles-north`: Ascadian Isles, cell 3,-6, spot `{ x: 28672, y: -45056, z: 1040 }` (ground 912), yaw 0, pitch
+     -1: rows from +3 to 0 degrees end on land at 12.2-13.0 km, -1 degree at 10.3 km, -2 to -5 degrees at 4.3-5.5 km.
+   - `redmtn-north`: Red Mountain's north slope, cell 4,6, spot `{ x: 34406, y: 50790, z: 7471 }` (ground 7,343),
+     yaw 0, pitch 3: land at 9.0-9.8 km (+3 to -1 degree), 6.9-8.8 km (-2 to -6), 3.3-5.4 km (-7 to -10).
+   Run them at 12:00 and 23:00 in Clear (`drawup.mjs` forces `CLEAR` in its `REGIONS`; Red Mountain Region is
+   already one) and once in Ashstorm (a second weather constant beside `CLEAR`, the `ChangeWeather` index of
+   Ashstorm in `core.weather.records`, and an env switch for it).
+4. **A glass pose** for G1: `balmora-mages` turned to a shelf, or the Balmora alchemist; any interior shelf with
+   `misc_com_bottle_*` within 300 units (10,293 bottle placements, 99% inside).
+5. **Test (LV1):** s1068 `low-balmora-rooftops`: the upper band's sky share from 0.82 to 0.65 or less, the hills'
+   outline present (an edge in the band where high has one); `low-seyda-street` unchanged in the near half; s1283's
+   low-tier draws and frame p95 within the limits of step 1.
+
+**Cost per tier:** LV1 on low only. A: the ring from 8,192 to 12,288 is 1.25x the area of today's disc, at LOD: about
+4-8 more terrain chunks (one draw each with its composite map) plus the object paging chunks there, culled at size
+0.03 (the measurement in step 1 decides); B: the terrain chunks only. GPU: the far pixels are drawn as sky today,
+terrain with one composite map costs about the same. Download: none. Licences: none. **Needs:** A: the engine image
+(the page ships in it; no C++); B: an engine rebake. No peer rebuild.

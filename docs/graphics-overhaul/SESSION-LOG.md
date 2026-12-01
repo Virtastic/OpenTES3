@@ -604,3 +604,41 @@ Queue for the next agent:
    in a frame (how dark an unlit pool's cave reads today).
 5. Snow and ice (Solstheim, Bloodmoon): not covered by any note. Snow sparkle, ice translucency, blizzard fog
    (Blizzard depth 2.8-3.0), the `tx_bm_snow*` land textures; check what the notes' material classes and E2 do there.
+
+---
+
+## 2026-12-01: research pass 14 (eleventh standing agent, branch ot3-fan-gfx1065k)
+
+Queue items 1-5 of pass 13 (item 0, this log's stale comment, is done by this pass's single update at the end); three
+new notes, each with its own 📎 comment; `materials-glass-metal-classes.md` corrected (item 3) and its comment updated.
+Scratch tools (BSA reader, DXT1/3/5 decoder with alpha and all mip levels, NIF normal and vertex-colour reader, LAND
+heights and ray-march, ESM LTEX/VTEX/REGN/STAT readers) are in the scratchpad's `gfxk/`; nothing in the repo.
+
+- **Release 2c's frames** (`frames-release-2c-read.md`, new; item 1): AA on all tiers, frames clean, no A/B (the
+  `pp:off:edgeaa` test bug); light cut: overflow 0 in all 37 s1284 readings, so OT3-1071's cut never acted there;
+  shadows 4096 / 3072 / 512 units by tier; night shadows black at Ghostgate; the Waistworks' far wall unfogged (the
+  interior fog note's prediction); water reflects sky only (`reflection detail = 0`); **s1283's atlas pair: `atlas1`
+  on with meshes 0, atlases 0** (nothing built), and GPU times 3x apart between identical runs on two lanes; the low
+  tier's skyline loss (LV1).
+- **Long-view poses** (item 2): from a ray-march of the land, the existing poses end on land at 1.9-4.8 km; computed
+  `isles-north` (28672, -45056, yaw 0) and `redmtn-north` (34406, 50790, yaw 0) with the land distance per pitch row.
+- **Glass-metal note** (item 3): the Dwemer row and step 1 now follow the painted-highlights note's class rule.
+- **Foliage** (`foliage-backlit-leaves-canopy-normals.md`, new subject from the AA frames' black leaf cards).
+- **Snow and ice** (`snow-ice-solstheim.md`, new; item 5).
+- Item 4 (lava frames) not done: no lava pose exists; it stays in the queue.
+
+Queue for the next agent:
+
+0. **Comments still to post or update from the files (this pass ran out of context after the foliage note's, 33aa4a85):**
+   new comments for `frames-release-2c-read.md` and `snow-ice-solstheim.md` (add their ids to `.plane-comments.json`),
+   and in-place updates of `materials-glass-metal-classes.md` (94c617d9), INDEX.md (f8857464) and this log (ef206483).
+   Each echo returns about twice the file, so post one or two per context and the log last.
+1. s1283's verdict when the run ends (`~/opentes3-work/logs/gfx-d302fd67.out`): confirm the atlas built nothing in
+   Balmora and Vivec too, and read why (`components/resource/scenemanager.cpp`'s atlas gates, the switch's path from
+   `?atlas=1`), then fold it into `frames-release-2c-read.md`.
+2. When s1068's toggle is fixed: the AA on/off pairs per tier (edges on hair, star points, foliage cards).
+3. Lava frames (pass 13's item 4): an Akulakhan's Chamber or Mount Kand Cavern pose.
+4. Foliage V2: check that object paging's merged chunks keep per-vertex normals from the loader (no recompute in
+   `objectpaging.cpp`'s merge), and whether the groundcover meshes share any texture with the tree list.
+5. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m to judge texel size and
+   the fade from 0.45.

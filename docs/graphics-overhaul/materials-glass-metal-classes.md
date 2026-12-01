@@ -130,7 +130,7 @@ reflection and multiply `envMapColor` by 2.5, so Bethesda's sheen is finally vis
 | pale vessels | 0.04 | 0.10 | 0 | no | G3 on high, G1 otherwise |
 | lantern and candle glass | 0.04 | 0.20 | 0 | no | G2 matters most |
 | potion bottles `tx_bottle_*` | 0.04 | 0.20 | 0 | yes (5 of 10) | labels and corks share the shape: the class only on the bottle's texture |
-| Dwemer, Sotha Sil | 0.55 | 0.45 | 0.5 | yes | M1; the verdigris trims at roughness 0.7 |
+| Dwemer, Sotha Sil | 0.55 | 0.45 | 0.5 | no (architecture `tx_dwrv_*`: its bright specks are grit, so a grit roughness floor instead); yes (gear `tx_a_*`, `tx_w_*`) | M1; the verdigris trims at roughness 0.7 (corrected in pass 14 after `materials-painted-highlights-by-class.md`) |
 | ebony | 0.06 | 0.25 | 0 | yes | black volcanic glass, a neutral highlight |
 | daedric | 0.08 | 0.35 | 0.2 | yes | books excluded |
 | glass armour, crystal | 0.05 | 0.15 | 0 | yes | M3 on the pieces with `enviro 01` |
@@ -154,9 +154,12 @@ beside `setWindSpeed` at :774, from `mSky->getSkyColor()`, the fog colour and th
 `configureAmbient`, :551), and the WebGPU translation (`wasm-build/webgpu/`, the objects program and
 `permutations.mjs` for the new defines).
 
-1. **Offline list** (a host tool in `server/tools/` or `wasm-build/`, run on the retail BSAs once, output committed as
-   names only): decode each class texture, mark `painted: true` where more than 1% of pixels exceed luma 200. Write the
-   class globs, the exclusions and the painted list into `files/data/materials/materials.yaml` (about 25 KB).
+1. **Class defaults, not a per-texture list** (changed in pass 14 after `materials-painted-highlights-by-class.md`, which
+   showed the 1%-over-luma-200 test flags grit): `painted` is a property of the class (gear metal and gear glass yes,
+   chitin and bone x0.6, hair x0.5, Dwemer architecture and architecture metal no), plus that note's 29-name
+   `painted-except` list and its `grit` list, generated once by a host tool in `server/tools/` or `wasm-build/` and
+   committed as names only. Write the class globs, the exclusions and the two lists into
+   `files/data/materials/materials.yaml` (about 25 KB).
 2. **Loader and uniforms:** as `materials-pbr-lite.md` steps 1-2, with the extra fields `painted`, `glass` (G1/G2) and
    `seeThrough` (G3). Unmatched textures take the root defaults (`f0 0.04, roughness 0.85, metal 0`), which shade as
    today.
