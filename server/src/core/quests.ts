@@ -1428,6 +1428,20 @@ export class Quests {
     return undefined;
   }
 
+  /** OT3-292 enforce: a bystander's OnDeath write is not theirs. true = refused: their engine goes
+   *  back to their character's value (the same answer the peer-owned refusal gives).
+   *  OT3-616: also when the character never stored one: its value is then the content's
+   *  (global-defaults.json). Left alone, the bystander's engine kept the count (s223: B's
+   *  ratskilled 0 -> 4 for A's four rats, each report refused), and the next write that WAS
+   *  theirs carried it into their record: one rat of their own stored 5. */
+  private refusedKillGlobal(player: Player, name: string, lower: string): boolean {
+    if (!this.ctx.killEffects || this.ctx.killEffects.allowGlobal(player, lower)) return false;
+    const mine = this.storedGlobal(player.charId, name) ?? this.ctx.globalDefault?.(lower);
+    if (mine !== undefined) player.peer.sendEvent('GlobalVarUpdate', { name, value: mine });
+    else log('info', 'quest.kill_global_uncorrected', { name, from: player.name });
+    return true;
+  }
+
   private storedGlobal(charId: string, name: string): number | undefined {
     const g = this.ctx.players.getCached(charId)?.globals;
     if (!g) return undefined;
@@ -1461,6 +1475,12 @@ export class Quests {
       // One body's state: the writer's own doc, nobody else's, and nobody told. The peer's
       // dummy and a bot have no character to keep it for.
       if (player.system !== true && player.bot !== true) {
+        // OT3-1063 (finding 036): a CHARACTER global can be an OnDeath effect too. The clan lair
+        // vampires' scripts (Vampire_Aundae/_Berne/_Quarra) move VampKills, the clan war's count
+        // the clan leaders check, when one of them dies; with the class table off every client in
+        // the cell runs that OnDeath, and this branch stored the bystander's write before the
+        // kill-effect check below was reached: a friend's kills counted for a vampire watching.
+        if (this.refusedKillGlobal(player, name, lower)) return;
         const before = this.ctx.players.getCached(player.charId)?.globals?.[name];
         this.ctx.players.update(player.charId, (doc) => { putDocGlobal((doc.globals ??= {}), name, value); });
         // OT3-348: found out (or forgiven): the peer's NPCs judge this body by it. Join seeds it
@@ -1511,18 +1531,7 @@ export class Quests {
         return;
       }
     }
-    if (!this.isWorldGlobal(lower) && player.system !== true && this.ctx.killEffects && !this.ctx.killEffects.allowGlobal(player, lower)) {
-      // OT3-292 enforce: a bystander's OnDeath write is not theirs. Their engine goes back to
-      // their character's value (the same answer the peer-owned refusal above gives).
-      // OT3-616: also when the character never stored one: its value is then the content's
-      // (global-defaults.json). Left alone, the bystander's engine kept the count (s223: B's
-      // ratskilled 0 -> 4 for A's four rats, each report refused), and the next write that WAS
-      // theirs carried it into their record: one rat of their own stored 5.
-      const mine = this.storedGlobal(player.charId, name) ?? this.ctx.globalDefault?.(lower);
-      if (mine !== undefined) player.peer.sendEvent('GlobalVarUpdate', { name, value: mine });
-      else log('info', 'quest.kill_global_uncorrected', { name, from: player.name });
-      return;
-    }
+    if (!this.isWorldGlobal(lower) && player.system !== true && this.refusedKillGlobal(player, name, lower)) return;
     if (!this.isWorldGlobal(lower)) {
       // STORY GLOBALS ARE THE CHARACTER'S (OT3-51). Morrowind gates most quests on globals,
       // so these follow the journal: the writer's own doc, and no other human hears it --

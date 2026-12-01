@@ -30,6 +30,7 @@ const ACTOR = 'ms_bandit';
 const QUEST = 'ms_bandits';
 const GLOBAL = 'ms_bandit_dead';
 const SPELL = 'corprus'; // the spell ACTOR's OnDeath script adds to the player (a table that names it)
+const VAMP = 'gladroon'; // an Aundae lair vampire: Vampire_Aundae's OnDeath moves VampKills (finding 036)
 const OLD_TABLE_ACTOR = 'old_table_actor'; // an older table: its script adds some spell, unnamed
 
 function harness(mode: KillEffectMode, party: string[][] = []) {
@@ -52,7 +53,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
   const kills = new KillEffects({
     mode: () => mode,
     isKillStage: (a, q, i) => a === ACTOR && q === QUEST && i === 20,
-    isKillGlobal: (a, n) => a === ACTOR && n === GLOBAL,
+    isKillGlobal: (a, n) => (a === ACTOR && n === GLOBAL) || (a === VAMP && n === 'vampkills'),
     isKillSpell: (a, sp) => (a === ACTOR && sp.toLowerCase() === SPELL ? 'exact' : a === OLD_TABLE_ACTOR ? 'coarse' : false),
     playerOf: (id) => players.get(id),
     talking: (p) => talking.has(p.id),
@@ -528,4 +529,35 @@ test('scanner + content table: the spells an OnDeath script adds to the PLAYER, 
   assert.equal(ct.isKillSpell('a vampire', 'vampire blood'), false, 'the scanner listed none for the player');
   assert.equal(ct.isKillSpell('old one', 'anything'), 'coarse', 'a table built before the scanner listed them');
   assert.equal(ct.isKillSpell('a teacher', 'corprus'), false, 'not an OnDeath script');
+});
+
+// OT3-1063 (finding 036): VampKills is a CHARACTER global (one body's state, backlog #151), and
+// the clan lair vampires' OnDeath moves it. The character-global branch stored the write before
+// the kill-effect check was reached: B, a Quarra vampire on the clan war, got +1 for A's kill.
+test('enforce: a friend\'s kill of a lair vampire does not move the watching vampire\'s VampKills', () => {
+  const h = harness('enforce');
+  const a = h.add(1), b = h.add(2);
+  h.docs.get('c1')!.globals!.VampKills = 2;
+  h.docs.get('c2')!.globals!.VampKills = 1;
+  h.kills.noteKill({ recordId: VAMP, cellKey: '0,0', killerId: a.id });
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: 'VampKills', value: 3 }));
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: 'VampKills', value: 2 }));
+  assert.equal(h.docs.get('c1')?.globals?.VampKills, 3, 'the killer\'s count moves');
+  assert.equal(h.docs.get('c2')?.globals?.VampKills, 1, 'the bystander\'s does not');
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), [{ name: 'VampKills', value: 1 }], 'B\'s engine is told its own count back');
+  assert.equal(sentOf(a, 'GlobalVarUpdate').length, 0, 'the killer is never corrected');
+});
+
+test('VampKills: observe keeps the bystander\'s write; with no death it is the writer\'s, never relayed', () => {
+  const o = harness('observe');
+  const a = o.add(1), b = o.add(2);
+  o.kills.noteKill({ recordId: VAMP, cellKey: '0,0', killerId: a.id });
+  o.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: 'VampKills', value: 1 }));
+  assert.equal(o.docs.get('c2')?.globals?.VampKills, 1, 'observe: stored (counted only)');
+  const h = harness('enforce');
+  const c = h.add(3), d = h.add(4);
+  h.quests.handleEvent(c, 'GlobalVarUpdate', ev({ name: 'VampKills', value: 1 }));
+  assert.equal(h.docs.get('c3')?.globals?.VampKills, 1, 'no death in the window: the writer\'s own');
+  assert.equal(sentOf(d, 'GlobalVarUpdate').length, 0, 'a character global is relayed to nobody');
+  assert.equal(sentOf(h.peer, 'GlobalVarUpdate').length, 0, 'not even the peer');
 });
