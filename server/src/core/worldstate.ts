@@ -3367,6 +3367,11 @@ export class WorldState {
       this.relayActor(cellKey, player.id, name, payload, ref.key);
       if (toCellKey !== cellKey) this.relayActor(toCellKey, player.id, name, payload, ref.key, cellKey);
       this.handOffActor(player, ref, cellKey, toCellKey);
+      // OT3-1163: a named runtime actor's record (its `placed` row) goes with it.
+      if (ref.kind === 'net' && toCellKey !== cellKey) {
+        const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
+        await this.rehomeNet(cellKey, toCellKey, ref.key, x !== undefined && y !== undefined && z !== undefined ? { x, y, z } : undefined);
+      }
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
         await this.storeFollow(f.cellKey, ref.key);
@@ -3479,12 +3484,103 @@ export class WorldState {
       combat: foe ?? null });
   }
 
+  /**
+   * OT3-1163 (s1310 on fb7ea79e): A NAMED RUNTIME ACTOR'S RECORD LIVES IN THE CELL IT IS IN. A shore
+   * mudcrab the peer spawned in -3,-9 (world.spawn: its `placed` row in -3,-9's doc) walked into
+   * -2,-9 and died there: its death row went to -2,-9's doc, the `placed` row stayed in -3,-9's.
+   * Every cell state then disagreed with the world. -2,-9's complete placed list lacked the crab, so
+   * a client handed it (B's snap: the 3x3 burst) removed its copy there (objects.lua actorsComplete);
+   * -3,-9's list still named it, with no death beside it, so the client built it again ALIVE. B saw
+   * a crab A had killed standing for the rest of the fight and struck the corpse on the peer. A late
+   * arrival got the same live copy. The row now moves with the actor (ActorCellChange), and a death
+   * re-files a row left behind before it is written (netHomeHere), so the state of the cell the
+   * actor is in names it, its death and its corpse together, and no other cell names it at all.
+   * Its loot rows move with it. False = nothing moved (no row there, or the destination is full).
+   */
+  private async rehomeNet(fromCell: string, toCell: string, refKey: string, pos?: { x: number; y: number; z: number },
+    why: 'walked' | 'died' = 'walked'): Promise<boolean> {
+    if (fromCell === toCell) return false;
+    const from = await this.cells.get(fromCell);
+    const row = from.placed[refKey];
+    if (!row) return false;
+    const to = await this.cells.get(toCell);
+    if (to.placed[refKey] === undefined && Object.keys(to.placed).length >= MAX_PLACED_PER_CELL) {
+      log('warn', 'world.net_rehome_refused', { refKey, from: fromCell, to: toCell, why: 'cell_full' });
+      return false;
+    }
+    delete from.placed[refKey];
+    to.placed[refKey] = { ...row, cellKey: toCell, ...(pos ? { x: pos.x, y: pos.y, z: pos.z } : {}) };
+    const cont = from.containers[refKey];
+    if (cont !== undefined && to.containers[refKey] === undefined) { to.containers[refKey] = cont; delete from.containers[refKey]; }
+    const taken = from.taken?.[refKey];
+    if (taken !== undefined && to.taken?.[refKey] === undefined) { (to.taken ??= {})[refKey] = taken; delete from.taken![refKey]; }
+    const priv = this.privateSpawns.get(refKey);
+    if (priv) priv.cellKey = toCell;
+    this.cells.markDirty(fromCell);
+    this.cells.markDirty(toCell);
+    metrics.netRehomed.inc();
+    // A wandering creature crosses often (a fish along a corner: every few seconds): debug. A row
+    // re-filed by a death is one a crossing missed: said.
+    log(why === 'died' ? 'info' : 'debug', 'world.net_rehomed', { refKey, from: fromCell, to: toCell, why });
+    return true;
+  }
+
+  /** OT3-1163: where a named runtime actor's `placed` row is, when not in `cellKey`: the cells
+   *  around it (an exterior's 3x3, which is as far as one walk between two reports goes), loaded
+   *  or not. Moved into `cellKey` when found. */
+  private async netHomeHere(cellKey: string, refKey: string): Promise<void> {
+    if ((await this.cells.get(cellKey)).placed[refKey] !== undefined) return;
+    const at = parseExterior(cellKey);
+    if (!at) return;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        if (dx === 0 && dy === 0) continue;
+        const ck = `${at.x + dx},${at.y + dy}`;
+        if ((await this.cells.get(ck)).placed[refKey] !== undefined) {
+          await this.rehomeNet(ck, cellKey, refKey, undefined, 'died');
+          return;
+        }
+      }
+    }
+  }
+
+  /** OT3-1163: is this actor's shared death on record, its body dead on the holder? A death row
+   *  in the cached doc younger than the engine's own corpse respawn (72 h: before that, only the
+   *  server's revive stands the body up, and a revive deletes the row first) and no revive due.
+   *  The deathNo, or undefined. */
+  recordedDeath(cellKey: string, refKey: string): number | undefined {
+    const d = this.cells.getCached(cellKey)?.actorDeaths?.[refKey] as number | { deathNo: number; atH: number } | undefined;
+    if (d === undefined || this.reviveDue.get(cellKey)?.has(refKey)) return undefined;
+    if (typeof d === 'number') return d;
+    if (absGameHours(this.cells.worldM7().time) - d.atH >= CORPSE_RESPAWN_HOURS) return undefined;
+    return d.deathNo;
+  }
+
+  /** OT3-1163: a human struck a body the world has dead (its screen kept it standing): their
+   *  client is told the death again, as a bystander's (`mute`: OnDeath stays the fighters'),
+   *  at most once per 2 s per actor. */
+  private readonly deathRetold = new Map<string, number>();
+  retellDeath(p: Player, cellKey: string, refKey: string, deathNo: number): void {
+    const ref = parseRefKey(refKey);
+    if (!ref || p.system === true) return;
+    const k = `${p.id}|${refKey}`, now = Date.now();
+    if ((this.deathRetold.get(k) ?? 0) > now) return;
+    if (this.deathRetold.size > 512) for (const [kk, t] of this.deathRetold) if (t <= now) this.deathRetold.delete(kk);
+    this.deathRetold.set(k, now + 2_000);
+    p.peer.sendEvent('ActorDeath', { ...objRefToJs(ref), cellKey, epoch: this.authority.currentEpoch(cellKey) ?? 0, deathNo, mute: true });
+    log('info', 'world.death_retold', { to: p.name, cellKey, refKey });
+  }
+
   private async actorDeath(player: Player, cellKey: string, ref: ObjRef, body: LTable): Promise<void> {
     const deathNo = finite(body.get('deathNo'));
     if (deathNo === undefined) {
       this.invalid(player, 'ActorDeath');
       return;
     }
+    // OT3-1163: a named runtime actor that died away from the cell holding its `placed` row (a
+    // crossing the record never followed: an older row, a missed ActorCellChange) is re-filed here
+    // first, so its death and its row share one cell doc (see rehomeNet).
+    if (ref.kind === 'net') await this.netHomeHere(cellKey, ref.key);
     const doc = await this.cells.get(cellKey);
     const nowH = absGameHours(this.cells.worldM7().time);
     const deaths = this.deathsOf(doc, nowH);

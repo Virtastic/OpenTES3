@@ -368,6 +368,15 @@ local function resolveVictim(data)
     if obj and mp.isSystem() then
         local okE, on = pcall(function() return obj.enabled end)
         if okE and on == false then return nil, 'disabled' end
+        -- OT3-1163 (s1310 on fb7ea79e): NEVER A CORPSE. B's screen still showed a spawn A had
+        -- killed, so B's relayed blows named it, and the peer resolved them on the body it knew
+        -- was dead ("resolved=mudcrab hp=0 dead=true") and re-emitted the Hit all the same: the
+        -- Lua Hit chain (I.Combat.onHit -> Creature::onHit) has no dead check (only the engine's
+        -- own swing, Creature::hit, has "Can't hit dead actors"), so the corpse took the damage
+        -- and the threat table a blow. A blow or a spell on a dead body is dropped here, before
+        -- any of that runs.
+        local okD, dead = pcall(types.Actor.isDead, obj)
+        if okD and dead then return nil, 'dead' end
     end
     if obj and obj:isValid() and deps.isHolderOf(deps.cellKeyOfObj(obj)) then
         return obj
@@ -381,8 +390,9 @@ combat.handlers.MP_CombatHit = function(data)
     local victim, why = resolveVictim(data)
     if why then
         local t = data.target or {}
-        print(string.format('[mp] CombatHit on peer: net=%s ref=%s cell=%s dropped: body %s (out of the scene)',
-            tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey), why))
+        print(string.format('[mp] CombatHit on peer: net=%s ref=%s cell=%s dropped: body %s (%s)',
+            tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey), why,
+            why == 'dead' and 'a corpse takes no blow' or 'out of the scene'))
         return
     end
     if mp.isSystem() then
@@ -431,7 +441,13 @@ end
 
 combat.recordEffectsOf = sourceEffects
 combat.handlers.MP_CombatSpellHit = function(data)
-    local victim = resolveVictim(data)
+    local victim, why = resolveVictim(data)
+    if why then -- OT3-607 / OT3-1163: a disabled body or a corpse takes no spell either
+        local t = data.target or {}
+        print(string.format('[mp] CombatSpellHit on peer: spell=%s net=%s cell=%s dropped: body %s',
+            tostring(data.spellId), tostring(t.net), tostring(t.cellKey), why))
+        return
+    end
     -- The peer's side of s59 (#432), like CombatHit's: whether the cast arrived, resolved,
     -- and what the victim's bar did. Nothing else says so, and 14 casts in #105 said nothing.
     if mp.isSystem() then

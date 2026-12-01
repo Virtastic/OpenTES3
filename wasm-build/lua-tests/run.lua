@@ -23348,6 +23348,80 @@ do
   check('a player who leaves the world is forgotten', gl:find('av.observedActives[data.id] = nil -- OT3-1063', 1, true) ~= nil)
 end
 
+-- ============================== OT3-1163: a death reaches a copy not puppeted yet; the peer never hits a corpse
+-- s1310 on fb7ea79e: B's screen kept a crab A had killed standing, B's blows went to the corpse on
+-- the peer, and the peer applied them (the Lua Hit chain has no dead check).
+print('combat.lua / actors.lua -- OT3-1163: the peer drops a blow on a dead body; a death for an unpuppeted copy waits for its puppet')
+do
+  local env = stubs.install({ system = true })
+  package.loaded['scripts.mp.world'] = nil
+  package.loaded['scripts.mp.combat'] = nil
+  local combat = dofile('./openmw/files/data/scripts/mp/combat.lua')
+  combat.init({
+    playerFn = function() return nil end, ownIdFn = function() return 1 end,
+    puppetObjOf = function() return nil end, epochOf = function() return 7 end,
+    isHolderOf = function() return true end, cellKeyOfObj = function() return '-2,-9' end,
+    isPvpEnabled = function() return true end,
+  })
+  local hits, deadOnes = {}, {}
+  env.types.Actor.isDead = function(o) return deadOnes[o] == true end
+  local function crab(id)
+    return { recordId = 'mudcrab', id = id, enabled = true, cell = {}, isValid = function() return true end,
+      sendEvent = function(self, name, info) hits[#hits + 1] = { obj = self, name = name, info = info } end }
+  end
+  local corpse, live = crab('@0x6e'), crab('@0x70')
+  deadOnes[corpse] = true
+  local function said(what) for _, l in ipairs(env.calls.prints) do if l:find(what, 1, true) then return true end end return false end
+  combat.handlers.MP_CombatHit({ target = { ref = corpse, cellKey = '-2,-9', epoch = 7 }, damage = { health = 1 }, successful = true, attackerId = 3 })
+  check('the peer applies no blow to a dead body (no Hit event: no damage, no threat)', #hits == 0, tostring(#hits))
+  check('...and the CombatHit line says why', said('dropped: body dead (a corpse takes no blow)'))
+  combat.handlers.MP_CombatSpellHit({ target = { ref = corpse, cellKey = '-2,-9', epoch = 7 }, spellId = 'fire bite', attackerId = 3 })
+  check('...nor a spell', #hits == 0 and said('dropped: body dead'))
+  combat.handlers.MP_CombatHit({ target = { ref = live, cellKey = '-2,-9', epoch = 7 }, damage = { health = 1 }, successful = true, attackerId = 3 })
+  check('a blow on a live body lands as before', #hits == 1 and hits[1].obj == live and hits[1].name == 'Hit')
+
+  -- A client: the death of a copy that is not a puppet this moment (just past an ActorCellChange,
+  -- or a neighbour cell's actor with no pose yet) is kept and applied when the next pose puppets it.
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local envA = stubs.install({ system = false })
+  envA.types.Player.objectIsInstance = envA.types.Player.objectIsInstance or function() return false end
+  local deadHere = {}
+  envA.types.Actor.isDead = function(o) return deadHere[o] == true end
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+    ownCellKeyFn = function() return '-2,-9' end })
+  local events = {}
+  local spawn = { id = '@0xc7', recordId = 'mudcrab', cell = { isExterior = true, gridX = -2, gridY = -9 } }
+  function spawn:isValid() return true end
+  function spawn:teleport() end
+  function spawn:addScript() end
+  function spawn:sendEvent(name) events[#events + 1] = name end
+  local okD = pcall(actors.handlers.MP_ActorDeath, { ref = spawn, cellKey = '-2,-9', mute = true })
+  local killed = function() for _, e in ipairs(events) do if e == 'MP_Kill' then return true end end return false end
+  check('a death for a copy that is not puppeted kills nothing yet (no puppet script to take it)', okD and not killed(), table.concat(events, ','))
+  actors.handlers.MP_ActorMoveBatch({ { ref = spawn, x = 1, y = 2, z = 3, yaw = 0, pitch = 0, flags = 0 } })
+  check('...and its next pose puppets it dead (OT3-1163: it stood alive while the holder streamed its corpse)',
+    actors.isPuppetedActor(spawn) and killed(), table.concat(events, ','))
+  events = {}
+  local other = { id = '@0xc8', recordId = 'mudcrab', cell = spawn.cell }
+  function other:isValid() return true end
+  function other:addScript() end
+  function other:sendEvent(name) events[#events + 1] = name end
+  actors.handlers.MP_ActorMoveBatch({ { ref = other, x = 1, y = 2, z = 3, yaw = 0, pitch = 0, flags = 0 } })
+  check('a pose for a copy nobody killed puppets it alive', actors.isPuppetedActor(other) and not killed(), table.concat(events, ','))
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('hitnet:<net>:<dmg> strikes one named runtime actor, dead or alive here (s1320)',
+    pl:find("cmd:match('^hitnet:(%d+):([%d.]+)$')", 1, true) ~= nil
+      and gl:find("        elseif data.net then\n            -- OT3-1163 (s1320): that one body, even dead here.\n            local o = objects.objOfNet(data.net)", 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

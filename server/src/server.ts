@@ -1521,6 +1521,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     epochOf: (cellKey) => world.epochOf(cellKey),
     refPresentFor: (p, cellKey, refKey) => world.refPresentFor(p, cellKey, refKey), // OT3-267
     actorElsewhere: (cellKey, refKey) => world.actorStreamedElsewhere(cellKey, refKey), // OT3-566
+    deadTarget: (p, cellKey, refKey) => { // OT3-1163
+      const deathNo = world.recordedDeath(cellKey, refKey);
+      if (deathNo === undefined) return false;
+      world.retellDeath(p, cellKey, refKey, deathNo);
+      return true;
+    },
     cappedHides: (p, cellKey, refKey) => world.cappedHides(p, cellKey, refKey), // OT3-400
     variantRouteFor: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-268
     ghostFight: (p, cellKey, refKey, vphase) => world.engageGhost(p, 'fight', cellKey, refKey, { vphase }), // OT3-274

@@ -1181,7 +1181,15 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
                 local ok = pcall(function()
                     obj:addScript('scripts/mp/puppet.lua', { actorKey = key })
                 end)
-                if ok then puppetActors[key] = { obj = obj, cellKey = actors.cellKeyFor(key, obj) } end
+                if ok then
+                    puppetActors[key] = { obj = obj, cellKey = actors.cellKeyFor(key, obj) }
+                    -- OT3-1163: a death it missed while not puppeted (MP_ActorDeath, a cell record)
+                    -- is applied now, as the cell sweep's attach does (attachActorPuppets).
+                    if pendingDeaths[key] then
+                        pendingDeaths[key] = nil
+                        killRecorded1(obj, key)
+                    end
+                end
             end
             e.t = now
             e.actorKey = key -- re-arms a puppet detached a moment ago (puppet.lua MP_Pose)
@@ -2254,6 +2262,12 @@ actors.handlers.MP_ActorDeath = function(data)
     end
     if obj and puppetActors[refKeyOf(obj)] then
         pcall(function() obj:sendEvent('MP_Kill', {}) end)
+    elseif obj and not mp.isSystem() then
+        -- OT3-1163: A DEATH FOR A COPY NOT PUPPETED THIS MOMENT IS KEPT. A body between an
+        -- ActorCellChange (which detaches its puppet) and its next pose, or a neighbour cell's
+        -- actor that has had no pose yet, took nothing from its death and stood on, alive, while
+        -- the holder streamed its corpse. It dies when it is puppeted (here or on its next pose).
+        pendingDeaths[refKeyOf(obj)] = true
     end
     -- The one we were talking to (quests.lua closes the window, backlog 228).
     if obj and deps.actorDeathFn then pcall(deps.actorDeathFn, obj) end

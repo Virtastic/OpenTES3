@@ -3292,6 +3292,10 @@ local eventHandlers = {
         if data.playerId then
             local p = puppets[data.playerId]
             victim = p and p.obj:isValid() and p.obj or nil
+        elseif data.net then
+            -- OT3-1163 (s1320): that one body, even dead here.
+            local o = objects.objOfNet(data.net)
+            victim = o and o:isValid() and o or nil
         elseif data.record then
             -- Several bodies can share a record (two scribs in one cell): prefer the one we
             -- puppet -- the body everyone sees -- over a local-only twin, like a real swing at

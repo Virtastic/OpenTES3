@@ -1806,6 +1806,12 @@ local function dispatch(cmd)
         if hitRec then
             core.sendGlobalEvent('mpTestHit', { record = hitRec, damage = tonumber(hitNdmg) })
         end
+        -- OT3-1163 (s1320): hitnet:<netId>:<dmg> -- a blow at ONE named runtime actor, dead or
+        -- alive here: what a player whose screen kept a corpse standing sends.
+        local hitNet, hitNetDmg = cmd:match('^hitnet:(%d+):([%d.]+)$')
+        if hitNet then
+            core.sendGlobalEvent('mpTestHit', { net = tonumber(hitNet), damage = tonumber(hitNetDmg) })
+        end
         -- UNARMED variant. Morrowind's hand-to-hand damages FATIGUE, not health, and the engine
         -- fills only one of the two -- so without a way to send this shape no scenario could
         -- reproduce the server dropping every unarmed swing. Separate command rather than an

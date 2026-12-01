@@ -102,6 +102,9 @@ interface CombatCtx {
   ghostFight?(p: Player, cellKey: string, refKey: string, vphase: string): void;
   /** OT3-319: a human's harmful hit on an actor reached its holder (kill assists, killeffects.ts). */
   actorHit?(p: Player, cellKey: string, refKey: string): void;
+  /** OT3-1163: the world has this actor dead (its death row stands): true = the hit is dropped, and
+   *  the attacker, whose screen kept the body standing, is told the death again (worldstate.ts). */
+  deadTarget?(p: Player, cellKey: string, refKey: string): boolean;
 }
 
 function coord(v: LValue | undefined): number | undefined {
@@ -411,6 +414,14 @@ export class Combat {
     if (routed === undefined && !attacker.system && this.ctx.cappedHides?.(attacker, target.cellKey, target.ref.key)) {
       metrics.phaseRefused.inc({ event: name });
       this.drop(attacker, name, 'capped_viewer_hidden_ref');
+      return null;
+    }
+    // OT3-1163 (s1310 on fb7ea79e): A CORPSE TAKES NO BLOW. B's screen kept a crab A had killed
+    // standing, and B's blows went on to the peer, which applied them to the dead body (and credited
+    // B as its fighter, actorHit below). The world's death row says it is dead: dropped here, never
+    // credited, and B is told the death again. A variant (routed) is another body: not this row's.
+    if (routed === undefined && !attacker.system && this.ctx.deadTarget?.(attacker, target.cellKey, target.ref.key) === true) {
+      this.drop(attacker, name, 'target is dead');
       return null;
     }
     const holderId = this.ctx.holderOf(target.cellKey);

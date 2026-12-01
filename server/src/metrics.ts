@@ -585,6 +585,9 @@ export const metrics = {
     new Counter('opentes3_actor_batch_rejected_total', 'Inbound ActorMoveBatch frames dropped.', ['reason'])),
   // OT3-204: actors handed from one region peer to another at a border, and avatar reports
   // ignored because they came from a peer that is not the player's region peer.
+  // OT3-1163: named runtime actors whose cell record moved with them (a crossing, or a death away from it).
+  netRehomed: reg(
+    new Counter('opentes3_net_actor_rehomed_total', 'Named runtime actors whose placed row moved to the cell they walked into or died in.', [])),
   actorHandoffs: reg(
     new Counter('opentes3_actor_region_handoffs_total', 'Actors handed to another region peer on a border crossing.', [])),
   avatarHandovers: reg(
