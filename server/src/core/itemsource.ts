@@ -48,7 +48,8 @@ import { isChargenCell } from './movement';
 export type ItemSourceMode = 'observe' | 'off';
 export type CreditKind = 'pickup' | 'container' | 'trade' | 'staff' | 'reward' | 'quest' | 'script' | 'purchase'
   | 'sale' // OT3-278: a merchant purse fell (the player was paid) -- carries the gold amount
-  | 'barter' | 'grant' | 'harvest' | 'alchemy'; // OT3-314: client-reported (reportCredits)
+  | 'barter' | 'grant' | 'harvest' | 'alchemy' // OT3-314: client-reported (reportCredits)
+  | 'returned'; // finding 059: a refused drop the client put back into the pack (classification only)
 export type ItemResult = 'explained' | 'unobservable-source-likely' | 'unexplained';
 /** OT3-314: what an `explained` rests on (exact id, a wildcard, or a benign class). */
 export type ExplainBasis = 'exact' | 'wildcard' | 'class';

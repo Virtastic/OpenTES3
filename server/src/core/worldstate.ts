@@ -2402,7 +2402,7 @@ export class WorldState {
             && this.tradeBlocks(player, recordId, count)) {
           metrics.tradeLocked.inc({ action: 'drop' });
           log('info', 'trade.locked_drop', { player: player.name, recordId, count });
-          player.peer.sendEvent('ObjectSpawnRefused', { tempId: tempId ?? 0, ok: false, reason: 'trade_locked' });
+          this.refuseDrop(player, tempId ?? 0, 'trade_locked', { recordId, count });
           break;
         }
         this.enqueue(() => this.spawn(player, body), this.laneOf(body));
@@ -4249,6 +4249,24 @@ export class WorldState {
 
   // ---------------------------------------------------------------- objects
 
+  /**
+   * Finding 059: A REFUSED DROP GOES BACK INTO THE PACK, AND THE SERVER SAID SO. The client placed
+   * the item optimistically and, on ObjectSpawnRefused, moves it back into the inventory
+   * (objects.lua MP_ObjectSpawnRefused). Its declarations then show the count fall and rise
+   * again, and the rise had no credit: itemsource logged item.unexplained_increase against the
+   * honest player (live, release 6: a new account's bread, refused by probation, 2026-12-01
+   * 16:42). `drop` is a human's inventory drop; its return is credited, bounded by what the
+   * record says the player holds (a refusal cannot vouch for more than that), and as a
+   * client-side credit: classification only, never serverCredit() (itemsource THE INVARIANT).
+   */
+  private refuseDrop(player: Player, tempId: number, reason: string, drop?: { recordId: string; count: number }): void {
+    player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason });
+    if (!drop || player.system === true) return;
+    const held = this.heldCount?.(player, drop.recordId);
+    const n = held === undefined ? drop.count : Math.min(drop.count, held);
+    if (n > 0) itemSources.credit(player, 'returned', drop.recordId, n, player.cellKey, Date.now(), true);
+  }
+
   private async spawn(player: Player, body: LTable): Promise<void> {
     const tempId = finite(body.get('tempId'));
     const recordId = str(body.get('recordId'), MAX_RECORD_ID);
@@ -4350,14 +4368,14 @@ export class WorldState {
     if (!player.system) {
       if (!cellsVisible(player.cellKey, cellKey)) {
         log('warn', 'object.place_out_of_reach', { from: player.name, recordId, cellKey, at: player.cellKey ?? null });
-        player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'reach' });
+        this.refuseDrop(player, tempId, 'reach', fromInventory ? { recordId, count } : undefined);
         return;
       }
       const now = Date.now();
       const recent = (this.placesBy.get(player.id) ?? []).filter((t) => now - t < 60_000);
       if (recent.length >= WorldState.MAX_HUMAN_PLACES_PER_MIN) {
         log('warn', 'object.place_rate', { from: player.name, recordId, cellKey, inLastMinute: recent.length });
-        player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'rate' });
+        this.refuseDrop(player, tempId, 'rate', fromInventory ? { recordId, count } : undefined);
         return;
       }
       recent.push(now);
@@ -4381,8 +4399,9 @@ export class WorldState {
     // inside a one-second window -- which on a slower box (the prod runner is a shared VPS) read a
     // GRANTED drop as refused and failed every multiplayer deploy since 2026-09-02. Named `reply`
     // so the Lua suite discovers these reasons and holds the client to wording each of them.
-    const reply = (ok: boolean, reason: string) =>
-      player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok, reason });
+    const reply = (ok: boolean, reason: string) => ok
+      ? player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok, reason })
+      : this.refuseDrop(player, tempId, reason, fromInventory && !actor ? { recordId, count } : undefined);
     // OT3-503 slice 7: a drop into an overflow copy of a hub cell would never be written.
     if (fromInventory && !player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy'); return; }
     // The world peer owns nothing and drops nothing: what it places is the world's (a missed
@@ -4439,7 +4458,7 @@ export class WorldState {
     // backed it, or the item is gone from the count and never appears on the ground.
     if (Object.keys(doc.placed).length >= MAX_PLACED_PER_CELL) {
       log('warn', 'world.cell_full', { cellKey, by: player.name, cap: MAX_PLACED_PER_CELL });
-      player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'cell_full' });
+      this.refuseDrop(player, tempId, 'cell_full', fromInventory && !actor ? { recordId, count } : undefined);
       return;
     }
     // The item's own state rides along, bounded: a number is a number, a soul is a record id.

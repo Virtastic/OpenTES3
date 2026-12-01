@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 import { metrics } from '../src/metrics';
+import { itemSources, PENDING_MS } from '../src/core/itemsource';
 
 async function boot(t: test.TestContext, probationHours: number, economy: Record<string, unknown> = {}) {
   delete process.env.OMW_NO_PROBATION; // helpers.ts turns probation off for every other test
@@ -119,5 +120,33 @@ test('OT3-1102: newAccountSalesHours = 0 turns the watch off', async (t) => {
   const before = count('observed') + count('over_threshold');
   assert.equal((await sell(c, 100)).ok, true);
   assert.equal(count('observed') + count('over_threshold'), before, 'no watch with hours = 0');
+  c.close();
+});
+
+// Finding 059 (live, release 6, 2026-12-01 16:42): a refused drop goes back into the pack
+// (objects.lua MP_ObjectSpawnRefused moves it back), so the next declarations show the count fall
+// and rise again. The rise had no credit: item.unexplained_increase against the honest new player
+// for their own loaf of bread. The refusal credits the return now, up to what they held.
+test('finding 059: a drop refused by probation and put back into the pack is not an unexplained increase', async (t) => {
+  itemSources.reset();
+  const c = await boot(t, 24);
+  c.sendEvent('ObjectSpawnRequest', {
+    tempId: 7, recordId: 'iron_dagger', cellKey: '0,0', x: 1, y: 2, z: 3, rotZ: 0, count: 1, fromInventory: true });
+  const refused = await c.waitEvent('ObjectSpawnRefused', (v) => (v as { tempId?: number }).tempId === 7);
+  assert.equal((refused.value as { reason?: string }).reason, 'contained');
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }] }); // the drop, declared
+  await new Promise((r) => setTimeout(r, 300));
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 2 }] }); // and back in the pack
+  await new Promise((r) => setTimeout(r, 300));
+  itemSources.sweep(Date.now() + PENDING_MS + 1000);
+  assert.deepEqual(itemSources.worst().map((w) => [w.charId, w.unexplained]), [], 'the returned dagger read unexplained');
+  // ...and the return vouches for no more than was held: a second dagger from nowhere still shows.
+  c.sendEvent('ObjectSpawnRequest', {
+    tempId: 8, recordId: 'iron_dagger', cellKey: '0,0', x: 1, y: 2, z: 3, rotZ: 0, count: 1, fromInventory: true });
+  await c.waitEvent('ObjectSpawnRefused', (v) => (v as { tempId?: number }).tempId === 8);
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 4 }] });
+  await new Promise((r) => setTimeout(r, 300));
+  itemSources.sweep(Date.now() + PENDING_MS + 1000);
+  assert.equal(itemSources.worst().length, 1, 'a gain past the returned count was explained by the refusal');
   c.close();
 });
