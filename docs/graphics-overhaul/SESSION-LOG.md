@@ -565,7 +565,7 @@ Upstream read: OpenMW PR #2781 (the `(0.3, 0.3, 0.3)` normal comes from a D3D tr
   exhaust (GL2 widens SM2). The Ghostfence sparkle (132 ACTI) is dropped past the grid (GL3, SM5's cards).
 - **Changed: `smoke-steam-plumes-lit-wind-distance.md`**: SM2 records that the fixed normal is vanilla's and points to
   GL2.
-- **Comments:** the new note's 📎 comment posted; the plumes note's (88e286e3), INDEX.md's (f8857464) and this log's
+- **Comments:** the new note's 📎 comment (52020b15) posted; the plumes note's (88e286e3), INDEX.md's (f8857464) and this log's
   (ef206483) updated, each checked identical to the committed file by `verify.py`.
 
 Queue for the next agent:
