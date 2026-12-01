@@ -73,7 +73,8 @@ test('the creation toast: in the world before the character exists; its line nam
   assert.equal(b.due({ ready: true, joined: true }), false);
   const line = STRINGS.en['page.keys.cg_line'] as string;
   assert.match(line, /\{chat\}/); assert.match(line, /\{social\}/); assert.match(line, /Census office/);
-  assert.match(html, /pageT\('page\.keys\.cg_line', \{ chat: keyCap\('Enter'\), social: keyCap\('O'\) \}\)/);
+  // finding 035: the Social key named is the one bound (O when unchanged or not yet mirrored).
+  assert.match(html, /pageT\('page\.keys\.cg_line', \{ chat: keyCap\('Enter'\), social: keyCap\(omwKeyLabel\(omwSdlKeyCode\(\(mpState\(\) \|\| \{\}\)\.socialKey\)\) \|\| 'O'\) \}\)/);
   assert.match(html, /cgNoteTick\(ready, \(m\.state \|\| ''\) === 'Joined'\); \/\/ OT3-763/, 'the mirror poll drives it');
   assert.match(html, /<div id="omw-cgnote" role="status" aria-live="polite"><\/div>/);
   assert.match(html, /if \(act === 'locked'\)\{ showCgNote\(\); return; \}/, 'Enter or O before the unlock says why');

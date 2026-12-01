@@ -2101,6 +2101,18 @@ namespace MWMP
                 "MPExecuteAction");
             return true;
         };
+        // OT3-1063 (finding 035): the SDL scancode of the key the player has bound to an MP action
+        // in Options > Controls (0 = unbound, or bound to a mouse button). The page takes the
+        // Social key before SDL sees it (OT3-860), so it has to take the key the player chose, not
+        // a hard O: rebinding O to another action unbinds Social (ICS moves the key), and the page
+        // swallowed that action's key. Read-only; -1 for an unknown name and on the headless peer.
+        api["actionKey"] = [](std::string_view name) -> int {
+            if (std::getenv("OPENMW_HEADLESS") != nullptr)
+                return -1;
+            if (name == "social")
+                return MWBase::Environment::get().getInputManager()->getActionKeyScancode(MWInput::A_Social);
+            return -1;
+        };
         // OT3-995: a script's interactive message box (MessageBox "..." "Ok") for the touch
         // overlay. Its buttons are MyGUI widgets on the canvas, Back cannot close it
         // (InteractiveMessageBox::exit is false) and Activate presses only its default button,

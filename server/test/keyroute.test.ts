@@ -13,7 +13,7 @@ const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the serve
 const html = existsSync(indexUrl) ? readFileSync(indexUrl, 'utf8') : '';
 
 type Ev = { code?: string; key?: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; isComposing?: boolean; keyCode?: number };
-type St = { ready?: boolean; netHold?: boolean; chatOpen?: boolean; socialOpen?: boolean; engineWindow?: boolean; downed?: boolean; prompt?: boolean; engineMode?: string; whisperIn?: boolean };
+type St = { socialKey?: string; ready?: boolean; netHold?: boolean; chatOpen?: boolean; socialOpen?: boolean; engineWindow?: boolean; downed?: boolean; prompt?: boolean; engineMode?: string; whisperIn?: boolean };
 function route(): (e: Ev, s: St) => string | null {
   const m = /\/\*KEYROUTE\*\/([\s\S]*?)\/\*END KEYROUTE\*\//.exec(html);
   assert.ok(m, 'route block present');
@@ -169,4 +169,59 @@ test('OT3-763: in character creation Enter and O say they unlock later; Enter an
   assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: false, whisperIn: true, engineWindow: true }), null, 'an engine window keeps Enter');
   // the page shows the toast and lets the key reach the game
   assert.match(html, /if \(act === 'locked'\)\{ showCgNote\(\); return; \}/);
+});
+
+// OT3-1063 (finding 035): the Social key is the one bound in Options > Controls. Binding O to
+// another action unbinds Social (the binder moves the key), and a hard O on the page swallowed
+// that action. social.lua mirrors the binding's SDL scancode as state.socialKey.
+function keyBlock(): string {
+  const m = /\/\*KEYROUTE\*\/([\s\S]*?)\/\*END KEYROUTE\*\//.exec(html);
+  assert.ok(m, 'route block present');
+  return m[1] ?? '';
+}
+
+test('finding 035: the page takes the Social key the player bound, not a hard O', opts, () => {
+  const r = route();
+  const P = String(4 + 15); // SDL_SCANCODE_P
+  assert.equal(r({ code: 'KeyP', key: 'p' }, { ready: true, socialKey: P }), 'social', 'Social rebound to P: P opens it');
+  assert.equal(r({ code: 'KeyO', key: 'o' }, { ready: true, socialKey: P }), null, 'and O reaches the game (the action bound to it)');
+  assert.equal(r({ code: 'KeyO', key: 'o' }, { ready: true, socialKey: '0' }), null, 'Social unbound: O is the game\'s');
+  assert.equal(r({ code: 'KeyP', key: 'p' }, { ready: true, socialKey: '0' }), null);
+  assert.equal(r({ code: 'KeyO', key: 'o' }, { ready: true, socialKey: '18' }), 'social', 'bound to O (18): O');
+  assert.equal(r({ code: 'KeyO', key: 'o' }, { ready: true }), 'social', 'no mirror yet (an older engine): O, as before');
+  assert.equal(r({ key: 'o' }, { ready: true, socialKey: P }), null, 'no e.code: only the default O is told by its character');
+  assert.equal(r({ code: 'KeyP', key: 'p' }, { ready: false, socialKey: P }), 'locked', 'creation: the bound key shows the toast');
+  assert.equal(r({ code: 'KeyO', key: 'o' }, { ready: false, socialKey: P }), null, 'and O is the game\'s');
+  assert.equal(r({ code: 'F5', key: 'F5' }, { ready: true, socialKey: '62' }), 'social', 'a function key');
+  assert.equal(r({ code: 'KeyP', key: 'p' }, { ready: true, socialKey: P, engineWindow: true }), null, 'an engine window still keeps it');
+  assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: true, socialKey: P }), 'chat', 'chat stays on Enter');
+});
+
+test('finding 035: SDL scancodes name the physical keys the page sees (e.code)', opts, () => {
+  const f = new Function(`${keyBlock()}; return [omwSdlKeyCode, omwKeyLabel];`)() as [(n?: string | number) => string | null, (c: string | null) => string];
+  const [code, label] = f;
+  const want: Array<[number, string]> = [[4, 'KeyA'], [18, 'KeyO'], [29, 'KeyZ'], [30, 'Digit1'], [38, 'Digit9'], [39, 'Digit0'],
+    [40, 'Enter'], [44, 'Space'], [58, 'F1'], [69, 'F12'], [89, 'Numpad1'], [97, 'Numpad9'], [98, 'Numpad0'], [225, 'ShiftLeft']];
+  for (const [n, c] of want) assert.equal(code(String(n)), c, `scancode ${n}`);
+  assert.equal(code(undefined), 'KeyO', 'no mirror: O');
+  assert.equal(code('0'), null, 'unbound or a mouse button: no key');
+  assert.equal(code('300'), null, 'a key the table does not name: no key (the engine action still works)');
+  assert.equal(label('KeyP'), 'P');
+  assert.equal(label('Digit1'), '1');
+  assert.equal(label('F5'), 'F5');
+});
+
+test('finding 035: the binding reaches the page: engine getter, mp.actionKey, social.lua mirror, the route call', opts, () => {
+  assert.match(html, /socialKey: \(mpState\(\) \|\| \{\}\)\.socialKey \}\);/, 'the keydown handler hands the mirror to the route');
+  const root = new URL('../../', import.meta.url);
+  const lua = new URL('openmw/files/data/scripts/mp/social.lua', root);
+  const cpp = new URL('openmw/apps/openmw/mwmp/luabindings.cpp', root);
+  if (!existsSync(lua) || !existsSync(cpp)) return;
+  const l = readFileSync(lua, 'utf8');
+  assert.match(l, /mp\.actionKey\('social'\)/);
+  assert.match(l, /set\('socialKey', v\)/);
+  assert.match(l, /onFrame = function\(\)\s*mirrorSocialKey\(/);
+  const c = readFileSync(cpp, 'utf8');
+  assert.match(c, /api\["actionKey"\]/);
+  assert.match(c, /getActionKeyScancode\(MWInput::A_Social\)/);
 });

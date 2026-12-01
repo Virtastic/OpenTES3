@@ -887,6 +887,36 @@ do
     'the handler is still building its own message')
 end
 
+-- OT3-1063 (finding 035): the Social key the player bound reaches the page (state.socialKey).
+print('social.lua -- the Social binding is mirrored for the page')
+do
+  local f = io.open('./openmw/files/data/scripts/mp/social.lua')
+  local src = f:read('*a'):gsub('\r\n', '\n'); f:close()
+  local chunk = src:match('(local function mirrorSocialKey.-\nend\n)')
+  check('finding 035: mirrorSocialKey found', chunk ~= nil)
+  if chunk then
+    local mirror = assert((loadstring or load)(chunk .. '\nreturn mirrorSocialKey'))()
+    local sets, st, key = {}, {}, 18
+    local function set(k, v) sets[#sets + 1] = k .. '=' .. v end
+    local function read() return key end
+    mirror(st, 10, read, set)
+    check('finding 035: the binding is sent once', #sets == 1 and sets[1] == 'socialKey=18', table.concat(sets, ','))
+    mirror(st, 10.5, read, set); key = 19; mirror(st, 10.9, read, set)
+    check('finding 035: checked at most once a second', #sets == 1, table.concat(sets, ','))
+    mirror(st, 11, read, set)
+    check('finding 035: a rebind is sent', #sets == 2 and sets[2] == 'socialKey=19', table.concat(sets, ','))
+    mirror(st, 12, read, set)
+    check('finding 035: an unchanged binding is not resent', #sets == 2, table.concat(sets, ','))
+    key = 0; mirror(st, 13, read, set)
+    check('finding 035: unbound (0) is sent: the page takes no key', sets[3] == 'socialKey=0', table.concat(sets, ','))
+    mirror(st, 14, function() error('no mp.actionKey') end, set)
+    mirror(st, 15, function() return nil end, set)
+    mirror(st, 16, function() return -1 end, set)
+    check('finding 035: an engine without the getter sends nothing (the page keeps O)', #sets == 3, table.concat(sets, ','))
+  end
+  check('finding 035: onFrame runs the mirror', src:find('onFrame = function()\n            mirrorSocialKey(socialKeyState, core.getRealTime(), readSocialKey, mp.set)', 1, true) ~= nil)
+end
+
 -- OT3-928: a trade's end reason reads as words ("Trade ended: too_far" before).
 print('social.lua -- TradeEnd reasons are rendered in English')
 do

@@ -154,6 +154,11 @@ namespace MWInput
         return mBindingsManager->getActionKeyBindingName(action);
     }
 
+    int InputManager::getActionKeyScancode(int action) const
+    {
+        return static_cast<int>(mBindingsManager->getKeyBinding(action));
+    }
+
     std::string InputManager::getActionControllerBindingName(int action) const
     {
         return mBindingsManager->getActionControllerBindingName(action);

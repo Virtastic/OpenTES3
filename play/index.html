@@ -7806,7 +7806,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function keyCap(k){ return '<span class="key">' + esc(k) + '</span>'; }
   var cgNoteEl = document.getElementById('omw-cgnote'), cgNoteShown = false, cgNoteTimer = null;
   function showCgNote(){
-    cgNoteEl.innerHTML = pageT('page.keys.cg_line', { chat: keyCap('Enter'), social: keyCap('O') });
+    cgNoteEl.innerHTML = pageT('page.keys.cg_line', { chat: keyCap('Enter'), social: keyCap(omwKeyLabel(omwSdlKeyCode((mpState() || {}).socialKey)) || 'O') });
     cgNoteEl.classList.add('on');
     clearTimeout(cgNoteTimer);
     cgNoteTimer = setTimeout(function(){ cgNoteEl.classList.remove('on'); }, 9000);
@@ -8990,9 +8990,37 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   /*END TOPCLEAR*/
   /*KEYROUTE*/
+  // OT3-1063 (finding 035): the Social key is the one the player bound in Options > Controls.
+  // social.lua mirrors the binding's SDL scancode as state.socialKey; this turns it into the
+  // physical key (e.code) the page matches. undefined (no mirror yet, or an engine without it)
+  // keeps O; 0 (unbound, or bound to a mouse button) or a key this table does not name: the page
+  // takes no key, and the engine's own action still raises openSocial. A hard O swallowed the
+  // action a player had rebound to O (binding O elsewhere unbinds Social).
+  function omwSdlKeyCode(n){
+    if (n === undefined || n === null || n === '') return 'KeyO';
+    n = Number(n);
+    if (!(n > 0)) return null;
+    if (n >= 4 && n <= 29) return 'Key' + String.fromCharCode(61 + n);
+    if (n >= 30 && n <= 38) return 'Digit' + (n - 29);
+    if (n === 39) return 'Digit0';
+    if (n >= 58 && n <= 69) return 'F' + (n - 57);
+    if (n >= 89 && n <= 97) return 'Numpad' + (n - 88);
+    var T = { 40: 'Enter', 43: 'Tab', 44: 'Space', 45: 'Minus', 46: 'Equal', 47: 'BracketLeft', 48: 'BracketRight',
+      49: 'Backslash', 51: 'Semicolon', 52: 'Quote', 53: 'Backquote', 54: 'Comma', 55: 'Period', 56: 'Slash',
+      57: 'CapsLock', 73: 'Insert', 74: 'Home', 75: 'PageUp', 76: 'Delete', 77: 'End', 78: 'PageDown',
+      79: 'ArrowRight', 80: 'ArrowLeft', 81: 'ArrowDown', 82: 'ArrowUp', 84: 'NumpadDivide', 85: 'NumpadMultiply',
+      86: 'NumpadSubtract', 87: 'NumpadAdd', 88: 'NumpadEnter', 98: 'Numpad0', 99: 'NumpadDecimal',
+      224: 'ControlLeft', 225: 'ShiftLeft', 226: 'AltLeft', 228: 'ControlRight', 229: 'ShiftRight', 230: 'AltRight' };
+    return T[n] || null;
+  }
+  // The key's name for the page's notes: 'KeyP' -> 'P', 'Digit1' -> '1', 'F5', 'Numpad1'.
+  function omwKeyLabel(code){ return String(code || '').replace(/^(Key|Digit)/, ''); }
   function omwKeyRoute(e, s){
     var code = e.code || '', key = String(e.key || '').toLowerCase();
     function is(c, ch){ return code ? code === c : key === ch; }
+    // The Social key (above). Without e.code only the default O can be told by its character.
+    var socialCode = omwSdlKeyCode(s.socialKey);
+    function isSocial(){ return !!socialCode && (code ? code === socialCode : (socialCode === 'KeyO' && key === 'o')); }
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229) return null;
     if (s.downed){
       if (is('KeyG', 'g')) return 'giveup';
@@ -9006,7 +9034,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // shows the toast and lets the key through to the game).
       if (s.engineWindow || s.chatOpen || s.socialOpen) return null;
       if (code === 'Enter' || code === 'NumpadEnter' || (!code && key === 'enter')) return s.whisperIn ? 'chat' : 'locked';
-      if (is('KeyO', 'o')) return 'locked';
+      if (isSocial()) return 'locked';
       return null;
     }
     // An engine window (dialogue, Rest, a message box, a name field) owns Enter and O, unless
@@ -9024,7 +9052,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (is('KeyN', 'n')) return 'decline';
     }
     if (code === 'Enter' || code === 'NumpadEnter' || (!code && key === 'enter')) return 'chat'; // open, or back into the field if focus left it
-    if (is('KeyO', 'o')) return 'social';
+    if (isSocial()) return 'social';
     return null;
   }
   /*END KEYROUTE*/
@@ -9092,7 +9120,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var justReleased = Date.now() - (window.__omwUiReleasedAt || 0) < 5000;
     var act = omwKeyRoute(e, { ready: ready, netHold: netHold, chatOpen: chatOpen, socialOpen: socialOpen,
       downed: false, engineWindow: !!(um && um !== 'none' && !(um === 'Interface' && justReleased)),
-      prompt: !!(window.__omwPrompt && window.__omwPrompt.kind === 'trade'), engineMode: um, whisperIn: !ready && whisperIn() });
+      prompt: !!(window.__omwPrompt && window.__omwPrompt.kind === 'trade'), engineMode: um, whisperIn: !ready && whisperIn(),
+      socialKey: (mpState() || {}).socialKey });
     if (act === 'locked'){ showCgNote(); return; } // OT3-763: told, and the key still reaches the game
     if (act === 'accept' || act === 'decline'){ e.preventDefault(); e.stopPropagation(); try { window.__omwPromptAnswer(act === 'accept'); } catch (err) {} return; }
     if (act !== 'chat' && act !== 'social') return;
