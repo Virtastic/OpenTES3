@@ -141,6 +141,10 @@ export const OBJECT_MATERIALS = {
   'weather particle': { particle: true, alphaBlend: true, simpleLighting: true, soft: true },
   'weather particle additive': { particle: true, alphaBlend: true, additive: true, simpleLighting: true, soft: true },
   'weather particle alpha-tested': { particle: true, alphaBlend: true, alphaFunc: GL.GREATER, simpleLighting: true, soft: true },
+  // OT3-1029 (round 10): the ash storm's NIF effect (s1000's ash state, both renderers, 0b1ef2a7):
+  // soft (the loader's soft effect) but with no alpha blend ShaderVisitor sees (reqs.mAlphaBlend
+  // false), so no disableNormals and no colour mask on the normals target; alphaFunc ALWAYS.
+  'weather particle (unblended)': { particle: true, simpleLighting: true, soft: true },
   'simple lighting': { simpleLighting: true },
 };
 

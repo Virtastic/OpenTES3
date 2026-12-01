@@ -147,7 +147,7 @@ test('OT3-249: the weather keys are exactly permutations.mjs\'s inferred weather
   const perms = P.permutations();
   const keyOf = ([t, d]: Any) => P.permutationKey(t, d);
   const weather = perms.filter((p: Any) => /^objects weather particle/.test(p[2])).map(keyOf);
-  assert.equal(weather.length, 8, 'four weather materials, a vertex and a fragment key each');
+  assert.equal(weather.length, 10, 'five weather materials, a vertex and a fragment key each');
   for (const k of weather) assert.ok(isWeatherKey(k), k);
   for (const p of perms.filter((x: Any) => /^objects (particle|diffuse$|simple lighting)/.test(x[2]))) assert.equal(isWeatherKey(keyOf(p)), false, p[2]);
   // The 2026-11-24 capture's particles (NIF effects, no simpleLighting) are not weather keys.
@@ -155,12 +155,27 @@ test('OT3-249: the weather keys are exactly permutations.mjs\'s inferred weather
   const known = perms.map(keyOf);
   const rain = weather.find((k: string) => k.includes('softParticles=0') && k.startsWith('compatibility/objects.vert'));
   assert.ok(rain, 'the rain key (no soft effect)');
-  assert.deepEqual(weatherKeyCheck([rain, rain, 'compatibility/sky.vert|x=1'], known), { weather: [rain], missing: [], ok: true });
+  assert.deepEqual(weatherKeyCheck([rain, rain, 'compatibility/sky.vert|x=1'], known), { weather: [rain], earlier: 0, missing: [], ok: true });
   const odd = rain.replace('alphaFunc=519', 'alphaFunc=516');
   const miss = weatherKeyCheck([odd], known);
   assert.equal(miss.ok, false);
   assert.deepEqual(miss.missing, [odd]);
   assert.equal(weatherKeyCheck(['compatibility/sky.vert|x=1'], known).ok, false, 'no weather key at all: unconfirmed');
+  // OT3-1029 (round 10): the ash storm's NIF effect as the engine recorded it on 0b1ef2a7 (both
+  // renderers): soft, no alpha blend ShaderVisitor sees (no disableNormals). Now in the corpus.
+  const ash = 'compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0'
+    + '|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0'
+    + '|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0'
+    + '|simpleLighting=1|softParticles=1|specularMap=0|specularMapUV=0|useOVR_multiview=0';
+  assert.ok(known.includes(ash), 'the ash storm\'s fragment key');
+  assert.ok(known.includes(ash.replace('objects.frag', 'objects.vert')), 'the ash storm\'s vertex key');
+  assert.deepEqual(weatherKeyCheck([ash], known, { want: { softParticles: '1' } }), { weather: [ash], earlier: 0, missing: [], ok: true });
+  // A key compiled before the state (the page booted under that weather) is recorded once, then:
+  // with none of its own, the state's earlier keys count; only its own particles' keys (want).
+  const early = weatherKeyCheck(['compatibility/sky.vert|x=1'], known, { earlier: [rain, ash], want: { softParticles: '0' } });
+  assert.deepEqual(early, { weather: [rain], earlier: 1, missing: [], ok: true });
+  assert.equal(weatherKeyCheck([], known, { earlier: [rain], want: { softParticles: '1' } }).ok, false, 'the rain never stands in for the ash');
+  assert.deepEqual(weatherKeyCheck([rain], known, { earlier: [ash] }).earlier, 0, 'a state\'s own keys first');
   // The engine records keys in its define map's (sorted) order: permutationKey's order.
   assert.match(read(join(ROOT, 'openmw', 'components', 'shader', 'shadermanager.cpp')), /globalThis\.__omwShaderKeys = list;/);
 });
@@ -191,7 +206,7 @@ test('OT3-249: s1000 wires the plan: the WebGPU-bake skip, ?shaderlog=1, the key
   assert.equal(file, 's1000-webgpu-sky-weather.mjs');
   assert.match(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
   assert.match(text, /launchClient\('sky', '&shaderlog=1'/);
-  assert.match(text, /weatherKeyCheck\(fresh, known\)/);
+  assert.match(text, /weatherKeyCheck\(fresh, known, \{ earlier: all\.slice\(0, keys0\), want: st\.weatherKey \}\)/);
   assert.match(text, /readCapturedKeys\(\)\.map\(keyAtHead\)/, 'the corpus at head, as permutations.mjs expands it');
   assert.match(text, /particleVerdict\(pass\.gpuSince\(a, gmark\)\)/);
   assert.match(text, /if \(st\.particles && pass\.mode\)/, 'the particle verdict is the WebGPU pass\'s');
@@ -377,6 +392,17 @@ test('OT3-250: s1001 stands at the Seyda Neen docks knee-deep and in a flooded i
   assert.ok(Math.abs(dock.yaw - 106.65) < 0.01, `the dock view faces the ship (${dock.yaw})`);
   assert.ok(WATER_VIEWS.find((v: Any) => v.name === 'ripples').ripples);
   assert.ok(WATER_INTERIOR.at.z > WATER_INTERIOR.waterLevel && WATER_INTERIOR.at.z - WATER_INTERIOR.waterLevel < 16, 'the arrival is at the cabin\'s surface');
+  // OT3-1029 (round 10): the cabin views face the furniture (south of the arrival, under the
+  // lantern), not the hull wall east of it (yaw 92 on 0b1ef2a7: 137 colours on both renderers).
+  const { WATER_CABIN_LOOK } = await lib();
+  const cabinYaw = (Math.atan2(WATER_CABIN_LOOK.x - WATER_INTERIOR.at.x, WATER_CABIN_LOOK.y - WATER_INTERIOR.at.y) * 180) / Math.PI;
+  for (const v of WATER_VIEWS.filter((x: Any) => x.interior)) {
+    assert.ok(Math.abs(v.yaw - cabinYaw) < 0.01, `${v.name} faces the furniture (${v.yaw} vs ${cabinYaw})`);
+    assert.ok(v.yaw > 150 && v.yaw < 190, `${v.name}: south, not east (${v.yaw})`);
+    assert.ok(v.pitch > 0 && v.pitch < 40, `${v.name}: down at the water and the furniture under it`);
+  }
+  const d = Math.hypot(WATER_CABIN_LOOK.x - WATER_INTERIOR.at.x, WATER_CABIN_LOOK.y - WATER_INTERIOR.at.y);
+  assert.ok(d > 120 && d < 300, `the furniture across the cabin (${Math.round(d)} u)`);
   assert.ok(Math.hypot(WATER_SHIP.x - WATER_SPOTS.wade.x, WATER_SHIP.y - WATER_SPOTS.wade.y) < 2000);
   const esm = join(ROOT, 'play', 'mwdata', 'Morrowind.esm');
   if (!existsSync(esm)) return; // the records below are read from the retail data when it is here

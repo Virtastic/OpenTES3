@@ -222,7 +222,8 @@ export const SKY_VIEWS = {
  * hour: game hour; weather: a SKY_WEATHER name forced in SKY_REGIONS; views: SKY_VIEWS names;
  * particles: precipitation is on screen (the WebGPU pass judges the weather particle modules and
  * the vertex ring there); capture: the ?shaderlog=1 keys are read after the state (the inferred
- * weather keys, OT3-249); transition: a shot of that view TRANSITION_S after the weather was
+ * weather keys, OT3-249; weatherKey: the defines its weather particles' keys carry: the rain is
+ * built in code without a soft effect, the NIF effects have one); transition: a shot of that view TRANSITION_S after the weather was
  * forced (mid-transition, by eye only); flashes: a series of quick shots for lightning (reported).
  * dim (OT3-249): the shots are judged as dim views (webgpu-walk.mjs isScene's night rule: one
  * colour at 5 bits, not 4): dawn and the storms are dark and grey on both renderers by design
@@ -233,9 +234,9 @@ export const SKY_STATES = [
   { name: 'dawn', hour: 6, weather: 'clear', views: ['east-up', 'street'], dim: true },
   { name: 'noon', hour: 12, weather: 'clear', views: ['east-up', 'street'] },
   { name: 'night', hour: 23, weather: 'clear', views: ['east-up', 'street'], night: true },
-  { name: 'rain', hour: 12, weather: 'rain', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true },
+  { name: 'rain', hour: 12, weather: 'rain', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true, weatherKey: { softParticles: '0' } },
   { name: 'thunder', hour: 12, weather: 'thunder', views: ['street'], particles: true, flashes: 'east-up', dim: true },
-  { name: 'ash', hour: 12, weather: 'ash', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true },
+  { name: 'ash', hour: 12, weather: 'ash', views: ['street', 'east-up'], particles: true, capture: true, transition: 'street', dim: true, weatherKey: { softParticles: '1' } },
 ];
 
 /**
@@ -325,14 +326,26 @@ export function isWeatherKey(key) {
  * The inferred weather keys against a capture: `captured` the keys the engine recorded during a
  * weather state (new since it began), `known` every key the WG5 corpus expands
  * (permutations.mjs permutations() + wgsl/captured-keys.txt, at head). Returns { weather: the
- * captured weather keys, missing: those the corpus lacks, ok } — ok when at least one weather key
- * was captured and none is missing (no weather key at all: the particles never drew a material).
+ * captured weather keys, earlier, missing: those the corpus lacks, ok } — ok when at least one
+ * weather key was captured and none is missing (no weather key at all: the particles never drew a
+ * material).
+ * OT3-1029 (round 10): ShaderManager records a key once a page, when the permutation is first
+ * compiled. s1000's WebGL2 pass on 0b1ef2a7 booted under the Bitter Coast's own weather (Clear
+ * took 90 s to arrive for dawn) and compiled the rain's program then: the rain state recorded
+ * nothing new ("no weather particle permutation while it fell") with the rain's two keys in the
+ * page's list all along. So when the state recorded no weather key of its own, the weather keys
+ * the page recorded `earlier` count (earlier: how many). `want` ({ define: value }, the state's
+ * weatherKey) keeps only the keys of this state's particles (the rain's softParticles=0, the NIF
+ * effects' 1), so an earlier state's particles never stand in for this one's.
  */
-export function weatherKeyCheck(captured, known) {
+export function weatherKeyCheck(captured, known, { earlier = [], want = null } = {}) {
   const have = new Set(known ?? []);
-  const weather = [...new Set((captured ?? []).filter(isWeatherKey))];
+  const ours = (k) => isWeatherKey(k) && (!want || Object.entries(want).every(([n, v]) => keyParts(k).defines[n] === String(v)));
+  const fresh = [...new Set((captured ?? []).filter(ours))];
+  const before = fresh.length ? [] : [...new Set((earlier ?? []).filter(ours))];
+  const weather = fresh.length ? fresh : before;
   const missing = weather.filter((k) => !have.has(k));
-  return { weather, missing, ok: weather.length > 0 && missing.length === 0 };
+  return { weather, earlier: before.length, missing, ok: weather.length > 0 && missing.length === 0 };
 }
 
 // What the WebGPU console says about the sky's particles (wgpu_scene.cpp):
@@ -396,6 +409,19 @@ export const WATER_SHIP = { x: -8482, y: -73627 };
  */
 export const WATER_INTERIOR = { cell: 'Shunned Shipwreck, Cabin', at: { x: 4078, y: 4263, z: 56 }, waterLevel: 50, via: 'fargoth' };
 
+/**
+ * OT3-1029 (round 10): what the cabin views look at. The cabin's furniture, from Morrowind.esm's
+ * CELL refs: furn_de_ex_table_02 4055,4050,-5; furn_de_ex_stool_02 4099,4019,-22;
+ * com_chest_02_l_weap_01 4238,4101,-15; barrel_shoes 4141,4113,-7; misc_com_bottle_06 4015,4087,-24;
+ * the lantern (light_com_lantern_01) hangs at 4020,4181,125, between the door and them. Their
+ * middle, ~190 u SOUTH of the arrival (bearing ~170). The old views faced east (yaw 92, the
+ * door's own rotation) into the hull wall a few feet away: 137-138 colours, lum 19, on both
+ * renderers on 0b1ef2a7 (below the dim rule's 150: "not a rendered scene"); the body sinks to the
+ * cabin floor (z ~2.5 under the water at 50), the eye ~100 u above it.
+ */
+export const WATER_CABIN_LOOK = { x: 4110, y: 4074 };
+const toCabin = bearing(WATER_INTERIOR.at, WATER_CABIN_LOOK);
+
 const toShip = bearing(WATER_SPOTS.wade, WATER_SHIP);
 
 /**
@@ -410,8 +436,8 @@ export const WATER_VIEWS = [
   { name: 'shore', spot: 'spawn', yaw: 116.6, pitch: 2.1, what: 'Seyda Neen, east along the shoreline (s990): the docks and the shore across the water' },
   { name: 'dock', spot: 'wade', yaw: toShip, pitch: 10, what: 'knee-deep beside the docks, towards the prison ship: its reflection, the pilings through the water' },
   { name: 'ripples', spot: 'wade', yaw: toShip, pitch: 40, ripples: true, dim: true, what: 'down at the water round the feet right after a few steps in it: the ripples' },
-  { name: 'cabin', interior: true, yaw: 92, pitch: 10, dim: true, what: 'inside the flooded Shunned Shipwreck cabin: interior water, its reflection of the cabin' },
-  { name: 'cabin-down', interior: true, yaw: 92, pitch: 40, dim: true, what: 'down into the flooded cabin: the furniture under the water (refraction)' },
+  { name: 'cabin', interior: true, yaw: toCabin, pitch: 10, dim: true, what: 'inside the flooded Shunned Shipwreck cabin, towards its furniture under the lantern: interior water, its reflection of the cabin' },
+  { name: 'cabin-down', interior: true, yaw: toCabin, pitch: 25, dim: true, what: 'down into the flooded cabin: the table, stool, chest and barrel under the water (refraction)' },
 ];
 
 // What the WebGPU console says about the water (the engine's own printf lines):
