@@ -255,6 +255,9 @@ export interface Player {
   // OT3-1090: when this session's character creation ended (ChargenComplete's edge): the health
   // maximum settles in the seconds around it (playerstate.ts creationHealth).
   chargenDoneAt?: number;
+  // Finding 058: when this character last walked out of a chargen cell (the census office, the
+  // prison ship), where nothing it takes is reported (itemsource.ts).
+  chargenCellLeftAt?: number;
   // OT3-835: when the Wraithguard's first-equip health shock was accepted as a base drop (once per session).
   wraithShockAt?: number;
   // #369: per-key raise budget for attributes/skills/reputation (playerstate.ts raiseWithin).

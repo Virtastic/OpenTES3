@@ -449,3 +449,19 @@ test('OT3-314 harvest / alchemy: an ItemGain credits exactly; a different id sta
   assert.equal(itemSources.tally(w.charId)!.unexplainedItems, 1, '3 marshmerrow, 2 harvested');
   assert.equal(metrics.itemCreditReports.get({ kind: 'harvest', result: 'accepted' }), 1);
 });
+
+test('finding 058: loot taken in a chargen cell (reported nowhere) is likely, never unexplained -- inside, and in the declarations just past the door', () => {
+  const s = fresh();
+  // Live, release 6 (2026-12-01 16:24): SaintJiub took the census office's silverware and Firmament
+  // book after character creation; declared outside the door, both were unexplained.
+  s.observe(P('c3', { cellKey: 'Seyda Neen, Census and Excise Office' }), before(BASE), inv({ ...BASE, misc_imp_silverware_bowl: 2 }), 1000);
+  const out = P('c3', { cellKey: '-2,-9', chargenCellLeftAt: 5000 });
+  s.observe(out, before({ ...BASE, misc_imp_silverware_bowl: 2 }), inv({ ...BASE, misc_imp_silverware_bowl: 2, bk_firmament: 1 }), 5000 + 11_000);
+  s.sweep(5000 + 11_000 + PENDING_MS + 1);
+  assert.equal(got('unobservable-source-likely', 'chargen_cell'), 2);
+  assert.equal(got('unexplained', 'none'), 0);
+  // Long after the door, an uncredited gain is unexplained again.
+  s.observe(out, before(BASE), inv({ ...BASE, glass_dagger: 1 }), 5000 + CREDIT_BACK_MS + 1);
+  s.sweep(5000 + CREDIT_BACK_MS + 1 + PENDING_MS + 1);
+  assert.equal(got('unexplained', 'none'), 1);
+});

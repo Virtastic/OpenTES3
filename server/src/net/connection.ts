@@ -2168,6 +2168,7 @@ export class Connection implements Peer {
       }
     });
     player.lastDeclared = { x, y, z, at: Date.now() };
+    if (isChargenCell(oldCell) && !isChargenCell(cellKey)) player.chargenCellLeftAt = Date.now(); // finding 058
     player.teleportPose = { x, y, z, at: Date.now(), seq: player.inputSeq ?? 0, armedAt: Date.now(), // peer poses ignored until the avatar arrives (players.ts)
       rebase: oldCell !== undefined && oldCell !== cellKey };
     player.cellKey = cellKey;

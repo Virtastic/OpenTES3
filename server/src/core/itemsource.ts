@@ -43,6 +43,7 @@
 import { metrics } from '../metrics';
 import { log } from '../log';
 import type { Player } from './players';
+import { isChargenCell } from './movement';
 
 export type ItemSourceMode = 'observe' | 'off';
 export type CreditKind = 'pickup' | 'container' | 'trade' | 'staff' | 'reward' | 'quest' | 'script' | 'purchase'
@@ -230,6 +231,13 @@ export class ItemSources {
       const id = e.id.toLowerCase();
       if (baseline) { this.count(s, 'explained', 'baseline', 'class'); continue; }
       if (p.inChargen === true) { this.count(s, 'explained', 'chargen', 'class'); continue; }
+      // Finding 058: the census office and the prison ship report nothing (objects.lua chargen
+      // cells: each character's private opening), so what a character takes there -- the office's
+      // silverware, its Firmament book, the barrel's ring -- reaches the server only in the first
+      // declarations after the door, with no credit. Likely, never unexplained.
+      if (isChargenCell(p.cellKey) || (p.chargenCellLeftAt !== undefined && now - p.chargenCellLeftAt <= CREDIT_BACK_MS)) {
+        this.count(s, 'unobservable-source-likely', 'chargen_cell'); continue;
+      }
       if (isConjuredBound(id)) { this.count(s, 'explained', 'bound', 'class'); continue; } // conjured, temporary
       if (isGenerated(id)) { this.count(s, 'explained', 'crafted', 'class'); continue; } // brewed / enchanted
       if (id === 'gold_001' && p.goldHint && now - p.goldHint.at <= CREDIT_BACK_MS) { this.count(s, 'explained', `gold_${p.goldHint.source}`, 'class'); continue; }
