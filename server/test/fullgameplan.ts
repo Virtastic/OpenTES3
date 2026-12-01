@@ -100,3 +100,51 @@ export async function plannerSteps(re: RegExp): Promise<(quest: string, stage: n
   const plans = buildPlans(defaultContentList(MW!), { quests: re }).plans;
   return (quest, stage) => plans.find((p) => p.id === quest)?.steps.find((s) => s.stage === stage);
 }
+
+/** A character's state as far as firstLine judges filters: journal indexes, globals, items held,
+ *  the menu choice just made, function values (by function number: 15 PC Blunt Weapon, ...), the
+ *  speaker's locals. Names lower case. A filter of another kind fails the call: the test names it. */
+export type Said = { journal?: Record<string, number>; globals?: Record<string, number>; items?: Record<string, number>; choice?: number; fns?: Record<number, number>; locals?: Record<string, number> };
+const CMPS: ((a: number, b: number) => boolean)[] = [(a, b) => a === b, (a, b) => a !== b, (a, b) => a > b, (a, b) => a >= b, (a, b) => a < b, (a, b) => a <= b];
+
+let orderCache: Map<string, { list: string[] }> | null = null;
+/** The INFOs of `topic` in the ENGINE's order (quest-plans.mjs loadExtras, ESM::InfoOrder). */
+export async function engineOrder(topic: string): Promise<Info[]> {
+  const db = await retailDb();
+  if (!orderCache) {
+    const { loadExtras } = await import('../tools/quest-plans.mjs' as string) as { loadExtras: (f: string[]) => { order: Map<string, { list: string[] }> } };
+    const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+    orderCache = loadExtras(defaultContentList(MW!)).order;
+  }
+  const infos = db.dials.get(topic)?.infos;
+  assert.ok(infos, `no topic "${topic}"`);
+  const out: Info[] = [];
+  for (const id of orderCache.get(topic)?.list ?? []) if (infos.has(id)) out.push(infos.get(id)!);
+  for (const [id, i] of infos) if (!out.some((x) => x.id === id)) out.push(i);
+  return out;
+}
+
+/** The first line of `topic` that `actor` says to a character in state `s`, in the engine's order:
+ *  lines of another speaker are skipped, a line with no speaker must carry no speaker filter the
+ *  caller has not judged (its race/class are not loaded here: such a line fails the call unless
+ *  `anyone` lists it as one this speaker does not say). */
+export async function firstLine(topic: string, actor: string, s: Said, { anyone = [] as string[] } = {}): Promise<string | undefined> {
+  for (const i of await engineOrder(topic)) {
+    if (i.actor && i.actor !== actor) continue;
+    if (!i.actor && anyone.includes(i.id)) continue;
+    assert.ok(i.actor, `INFO ${i.id} of "${topic}" names no speaker: judge it (anyone) before relying on firstLine`);
+    assert.ok(!i.pcFaction, `INFO ${i.id} of "${topic}" filters on the PC's faction (${i.pcFaction}): firstLine does not judge it`);
+    const pass = i.conds.every((c) => {
+      const cmp = CMPS[Number(c.cmp)]!, v = Number(c.value ?? 0);
+      if (c.type === '4') return cmp(s.journal?.[c.name] ?? 0, v);
+      if (c.type === '2') return cmp(s.globals?.[c.name] ?? 0, v);
+      if (c.type === '5') return cmp(s.items?.[c.name] ?? 0, v);
+      if (c.type === '3') return cmp(s.locals?.[c.name] ?? 0, v);
+      if (c.type === '1' && Number(c.fn) === 50) return s.choice !== undefined && cmp(s.choice, v);
+      if (c.type === '1' && s.fns?.[Number(c.fn)] !== undefined) return cmp(s.fns[Number(c.fn)]!, v);
+      assert.fail(`INFO ${i.id} of "${topic}": filter ${JSON.stringify(c)} is not judged by firstLine`);
+    });
+    if (pass) return i.id;
+  }
+  return undefined;
+}

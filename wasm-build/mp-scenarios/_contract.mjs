@@ -158,7 +158,7 @@ export async function handOver(ctx, c, item, n, where) {
 
 /** Join `spec.faction` by the real dialogue; the faction: hook (rank 1) only when the answer
  *  was the refusal. Returns true when the real dialogue did it. */
-async function joinFaction(ctx, c, spec, side) {
+export async function joinFaction(ctx, c, spec, side) {
   const j = spec.join;
   await converse(ctx, c, j.npc, j.steps, { side, keepOpen: true }).catch((e) => ctx.log(`  (${c.name}: the join conversation stopped: ${e.message})`));
   for (const until = Date.now() + 10_000; Date.now() < until && !(await joined(c, spec.faction));) await ctx.sleep(500);
