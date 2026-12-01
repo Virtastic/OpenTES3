@@ -151,9 +151,10 @@ export async function storedUntil(ctx, mark, pred, ms = 20_000) {
  *  A topic the NPC does not offer is taught with topic: and the conversation reopened (logged, as
  *  converse); the reopened greeting is not checked again. Every `info` is also pinned against the
  *  ESMs by the scenario's plan test (server/test/bloodmoon-lines.test.ts, LINES). */
-export async function talkLines(ctx, c, npc, { greeting = null, steps = [], side = 0, keepOpen = false } = {}) {
+export async function talkLines(ctx, c, npc, { greeting = null, steps = [], side = 0, keepOpen = false, firstTalk = false } = {}) {
   const granted = () => c.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `${c.name} was not granted a conversation with ${npc}`);
-  let r = await talkTo(ctx, c, npc, { side });
+  // firstTalk: a conversation the NPC's own ForceGreeting opened is taken as the talk (talkTo).
+  let r = await talkTo(ctx, c, npc, { side, firstTalk });
   if (greeting !== null) {
     const got = [String(r.info), ...(Array.isArray(r.responses) ? r.responses.filter((x) => x && x.type !== 'voice').map((x) => String(x.info)) : [])];
     assert.ok(r.adopted || got.includes(String(greeting)), `${c.name}: ${npc} greeted with INFO ${r.info}, not ${greeting} (responses ${JSON.stringify(r.responses)})`);

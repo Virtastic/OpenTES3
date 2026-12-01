@@ -173,6 +173,42 @@ test('s1221: the tomb holds both paths (the wolves, the hunters, the chest with 
   assert.equal(holds, 1, `${s.CHEST} holds ${holds} ${s.TOTEM}`);
 });
 
+// ---------------------------------------------------------------- s1222: Carius, ally or rival
+interface Spot { x: number; y: number; z: number }
+interface S1222 { LINES: Line[]; RING: string; CARIUS: string; BY_CARIUS: Spot; BY_DOOR: Spot; BY_GATE: Spot; managedPeer: boolean }
+
+test('s1222: every Carius line it clicks is the line the ESMs give for the ally and the rival', { skip }, async () => {
+  const s = await load<S1222>('s1222');
+  await checkLines('s1222', s.LINES);
+  assert.equal(s.managedPeer, true);
+});
+
+test('s1222: cariushuntScript and the ring\'s geometry are what the scenario stands on', { skip }, async () => {
+  const s = await load<S1222>('s1222');
+  const files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((x) => join(MW!, x));
+  const tools = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'scan-quests.mjs')).href) as {
+    load: (files: string[]) => { placed: Map<string, { id: string; cell: string; pos?: number[] }>; attached: Map<string, string[]> };
+    scan: (files: string[]) => { scriptClasses: Record<string, { run?: string }> };
+  };
+  const esm = tools.load(files);
+  const ring = s.RING.toLowerCase();
+  const at = (id: string) => { const p = [...esm.placed.values()].filter((x) => x.cell === ring && x.id === id); assert.equal(p.length, 1, `one ${id} in the ring, not ${p.length}`); return p[0]!.pos!; };
+  const d = (p: number[], q: Spot) => Math.hypot(p[0]! - q.x, p[1]! - q.y);
+  const carius = at(s.CARIUS), gate = at('bm_mazegate_01'), marker = at('active_bm_carius');
+  assert.ok(d(carius, s.BY_CARIUS) < 512 - 64, `BY_CARIUS is ${Math.round(d(carius, s.BY_CARIUS))} u from Carius: no ForceGreeting (512)`);
+  assert.ok(d(carius, s.BY_DOOR) > 512 + 64, `BY_DOOR is ${Math.round(d(carius, s.BY_DOOR))} u from Carius: B would be greeted from the door`);
+  assert.ok(d(gate, s.BY_GATE) < 800 - 64, `BY_GATE is ${Math.round(d(gate, s.BY_GATE))} u from the first gate (the farewell wants <= 800)`);
+  assert.ok(d(marker, s.BY_GATE) < 512 - 64, `BY_GATE is ${Math.round(d(marker, s.BY_GATE))} u from active_BM_carius (Carius must be within 512 of it)`);
+  const sid = [...esm.attached].find(([, objs]) => objs.includes(s.CARIUS))?.[0];
+  assert.equal(sid, 'cariushuntscript');
+  const { db } = await dialogue();
+  const t = String(db.scripts.get(sid!) ?? '').replace(/\s+/g, ' ').toLowerCase();
+  assert.match(t, /ondeath == 1 \) journal bm_wildhunt 49/);
+  assert.match(t, /getjournalindex bm_wildhunt == 30 \) if \( player->iswerewolf == 0 \) if \( getdistance player <= 512 \).*forcegreeting/);
+  assert.match(t, /getcurrentaipackage == 3 \) if \( getdistance active_bm_carius <= 512 \) if \( player->getdistance bm_mazegate_01 <= 800 \) if \( getdistance player <= 512 \) set cariustalk to 1 .*forcegreeting/);
+  assert.equal(tools.scan(files).scriptClasses[sid!]?.run, 'client', 'cariushuntScript is not client class: his choice would not be the character\'s');
+});
+
 test('s1220..s1239: every Bloodmoon scenario in its range exports LINES and has a JOURNEY.md row', { skip: noScen }, () => {
   const journey = readFileSync(join(SCEN, 'JOURNEY.md'), 'utf8');
   const ids = readdirSync(SCEN).map((n) => /^s(12[2-3]\d)-.*\.mjs$/.exec(n)?.[1]).filter(Boolean) as string[];
