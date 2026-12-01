@@ -17,6 +17,7 @@ namespace Settings
         SettingValue<bool> mMeshFixCollision{ mIndex, "Models", "mesh fix collision" };
         SettingValue<bool> mMeshMergeNodes{ mIndex, "Models", "mesh merge nodes" };
         SettingValue<bool> mMeshRepair{ mIndex, "Models", "mesh repair" };
+        SettingValue<bool> mMeshFoliageNormals{ mIndex, "Models", "mesh foliage normals" };
         SettingValue<VFS::Path::Normalized> mXbaseanim{ mIndex, "Models", "xbaseanim" };
         SettingValue<VFS::Path::Normalized> mBaseanim{ mIndex, "Models", "baseanim" };
         SettingValue<VFS::Path::Normalized> mXbaseanim1st{ mIndex, "Models", "xbaseanim1st" };

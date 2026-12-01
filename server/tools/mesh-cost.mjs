@@ -50,6 +50,7 @@
 // node collapse, without and with the texture atlas, and the cells whose draws drop the most.
 // --broken-survey runs tools/mop-broken.mjs: broken vanilla meshes by class (slivers, inverted or bad
 // normals, hairline seams, alpha flags on opaque textures, missing textures), found and repaired.
+// --foliage-survey runs tools/mop-foliage.mjs: the flora leaf clumps the foliage normals reach.
 
 import { closeSync, openSync, readFileSync, readSync, writeFileSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
@@ -1694,7 +1695,14 @@ if (isMain) {
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
   const dataDir = opt('--data-dir');
   if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml] [--texture-fixes meshfixes.yaml] [--mop-fixes meshfixes.yaml]\n       node tools/mesh-cost.mjs --data-dir <Data Files> --repeated [--fix-list meshfixes.yaml] [--repeated-dump file]'); process.exit(2); }
-  if (args.includes('--broken-survey')) {
+  if (args.includes('--foliage-survey')) {
+    // OT3-1131 part 2: the flora leaf clumps foliage normals reach (tools/mop-foliage.mjs).
+    import('./mop-foliage.mjs').then(({ foliageSurvey }) => {
+      const res = foliageSurvey({ dataDir, recordsOf: () => recordsOf(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync)) });
+      console.log(`${res.models} placed flora models, ${res.placements} placements, ${res.shapes} leaf shapes`);
+      for (const r of res.rows.slice(0, Number(opt('--top') ?? 40))) console.log([r.count, r.shapes, r.cards, r.path].join('\t'));
+    });
+  } else if (args.includes('--broken-survey')) {
     // OT3-1131 part 2: broken vanilla meshes found and what the cleanup pass's repair fixes (tools/mop-broken.mjs).
     const top = Number(opt('--top') ?? 30);
     import('./mop-broken.mjs').then(({ brokenSurvey }) => {

@@ -311,6 +311,10 @@ export const TICKETS = [
       // Part 2 step 2: the geometry repair off (?meshrepair=0) against the default page: draws the
       // same, the picture differs where an inverted normal shaded a corner black (the ash trees).
       { name: 'high-meshrepair0', tier: 'high', params: { meshrepair: 0, glcount: 1 }, against: 'high-meshalpha1' },
+      // Part 2 step 3: foliage normals ON (?meshfoliage=1; off by default) against the default
+      // page: the same draws, the trees' leaf clumps shade as rounded canopies. The look is for the
+      // maintainer to judge before the default changes.
+      { name: 'high-meshfoliage1', tier: 'high', params: { meshfoliage: 1, glcount: 1 }, against: 'high-meshalpha1' },
     ],
   },
 ];
@@ -349,6 +353,8 @@ export const SETTING_OF = {
   meshmerge: ['Models', 'mesh merge nodes', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1131: the cleanup pass's geometry repair (inverted normals, slivers, hairline seams).
   meshrepair: ['Models', 'mesh repair', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1131: foliage normals on flora leaf clumps (off by default; ?meshfoliage=1 is the after).
+  meshfoliage: ['Models', 'mesh foliage normals', (v) => (Number(v) === 1 ? 'true' : 'false')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:

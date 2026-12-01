@@ -767,5 +767,80 @@ namespace Nif
             EXPECT_EQ(cleanupFile(mFile, off).mRepairedNormals, 0u);
             EXPECT_EQ(d.mNormals[2], osg::Vec3f(0, 0, -1));
         }
+
+        // ------------------------------------------------------------------ OT3-1131: foliage normals
+
+        struct NifFoliageTest : NifRepairTest
+        {
+            // Cards (quads in the xz plane, facing -y) whose corners start at the given x offsets.
+            NiTriShapeData& cards(std::vector<float> xs, float z = 0)
+            {
+                std::vector<osg::Vec3f> v;
+                std::vector<unsigned short> t;
+                for (float x : xs)
+                {
+                    const auto b = static_cast<unsigned short>(v.size());
+                    v.insert(v.end(), { { x, 0, z }, { x + 2, 0, z }, { x + 2, 0, z + 2 }, { x, 0, z + 2 } });
+                    t.insert(t.end(), { b, static_cast<unsigned short>(b + 1), static_cast<unsigned short>(b + 2), b,
+                                          static_cast<unsigned short>(b + 2), static_cast<unsigned short>(b + 3) });
+                }
+                return withNormals(data(v, t), { 0, -1, 0 });
+            }
+
+            NiTriShape& leafShape(NiTriShapeData& d, bool alpha = true)
+            {
+                NiTriShape& s = shape(&d);
+                if (alpha)
+                {
+                    NiAlphaProperty& a = prop<NiAlphaProperty>(RC_NiAlphaProperty);
+                    a.mFlags = 0x200;
+                    s.mProperties.emplace_back(&a);
+                }
+                return s;
+            }
+
+            CleanupOptions foliageOn() const
+            {
+                CleanupOptions o = repairOnly();
+                o.mFoliageNormals = true;
+                return o;
+            }
+        };
+
+        TEST_F(NifFoliageTest, theCardsOfOneLeafClumpShadeAsARoundedCanopy)
+        {
+            mFile.mPath = VFS::Path::Normalized("meshes/f/flora_test_tree.nif");
+            NiNode& root = node("root");
+            NiTriShapeData& clump = cards({ 0, 1, 2 }); // overlapping cards: one clump, box x 0..4, z 0..2
+            attach(root, leafShape(clump));
+            NiTriShapeData& opaque = cards({ 0, 1, 2 });
+            attach(root, leafShape(opaque, false));
+            NiTriShapeData& apart = cards({ 0, 1, 100 }); // a card far from the others: two clumps
+            attach(root, leafShape(apart));
+            NiTriShapeData& two = cards({ 0, 1 }); // fewer than three cards
+            attach(root, leafShape(two));
+            mFile.mRoots.push_back(&root);
+
+            EXPECT_EQ(cleanupFile(mFile, repairOnly()).mFoliageShapes, 0u); // off by default
+            EXPECT_EQ(clump.mNormals[0], osg::Vec3f(0, -1, 0));
+            EXPECT_EQ(cleanupFile(mFile, foliageOn()).mFoliageShapes, 1u);
+            // Vertex 0 at (0, 0, 0), the box centre (2, 0, 1): the normal points from the centre to it.
+            const osg::Vec3f want = osg::Vec3f(-2, 0, -1) / std::sqrt(5.f);
+            EXPECT_NEAR(clump.mNormals[0].x(), want.x(), 1e-6f);
+            EXPECT_NEAR(clump.mNormals[0].z(), want.z(), 1e-6f);
+            EXPECT_EQ(opaque.mNormals[0], osg::Vec3f(0, -1, 0));
+            EXPECT_EQ(apart.mNormals[0], osg::Vec3f(0, -1, 0));
+            EXPECT_EQ(two.mNormals[0], osg::Vec3f(0, -1, 0));
+        }
+
+        TEST_F(NifFoliageTest, onlyFloraModelsGetFoliageNormals)
+        {
+            mFile.mPath = VFS::Path::Normalized("meshes/x/ex_banner.nif");
+            NiNode& root = node("root");
+            NiTriShapeData& clump = cards({ 0, 1, 2 });
+            attach(root, leafShape(clump));
+            mFile.mRoots.push_back(&root);
+            EXPECT_EQ(cleanupFile(mFile, foliageOn()).mFoliageShapes, 0u);
+        }
     }
 }

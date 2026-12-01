@@ -670,6 +670,120 @@ namespace Nif
         }
     }
 
+    std::size_t foliageNormals(NIFFile& file)
+    {
+        if (file.mVersion > NIFFile::VER_MW || fileHasOutsidePointers(file))
+            return 0;
+        const std::string_view path = file.mPath.value();
+        const std::size_t slash = path.find_last_of('/');
+        if (!ciStartsWith(path.substr(slash == std::string_view::npos ? 0 : slash + 1), "flora_"))
+            return 0;
+        std::unordered_map<const NiGeometryData*, unsigned> dataUses;
+        for (const auto& rec : file.mRecords)
+            if (auto* geom = dynamic_cast<const NiGeometry*>(rec.get()); geom && !geom->mData.empty())
+                ++dataUses[geom->mData.getPtr()];
+        std::unordered_map<NiTriShape*, ShapeRole> roles;
+        std::unordered_set<const NiAVObject*> path2;
+        for (Record* root : file.mRoots)
+            if (auto* obj = dynamic_cast<NiAVObject*>(root))
+                roleWalk(*obj, false, false, roles, path2, 0);
+        std::size_t changed = 0;
+        for (const auto& rec : file.mRecords)
+        {
+            if (rec == nullptr || rec->mRecordType != RC_NiTriShape)
+                continue;
+            auto* shape = static_cast<NiTriShape*>(rec.get());
+            auto it = roles.find(shape);
+            if (it == roles.end() || !it->second.mDrawn || it->second.mInCollision || !it->second.mAlpha
+                || it->second.mTimes != 1 || !shape->mSkin.empty() || shape->mData.empty()
+                || shape->mData->mRecordType != RC_NiTriShapeData || dataUses[shape->mData.getPtr()] != 1)
+                continue;
+            auto& data = static_cast<NiTriShapeData&>(shape->mData.get());
+            const std::size_t nv = data.mVertices.size();
+            if (data.mNormals.size() != nv || nv == 0)
+                continue;
+            // Cards: the vertices joined by triangles.
+            std::vector<std::size_t> parent(nv);
+            std::iota(parent.begin(), parent.end(), 0);
+            const auto find = [&](std::size_t v) {
+                while (parent[v] != v)
+                    v = parent[v] = parent[parent[v]];
+                return v;
+            };
+            const auto& t = data.mTriangles;
+            std::vector<bool> used(nv, false);
+            for (std::size_t i = 0; i + 2 < t.size(); i += 3)
+            {
+                if (t[i] >= nv || t[i + 1] >= nv || t[i + 2] >= nv)
+                    continue;
+                const std::size_t a = find(t[i]);
+                parent[find(t[i + 1])] = a;
+                parent[find(t[i + 2])] = find(a);
+                used[t[i]] = used[t[i + 1]] = used[t[i + 2]] = true;
+            }
+            struct Card
+            {
+                D3 sum{ 0, 0, 0 }, lo{ 1e30, 1e30, 1e30 }, hi{ -1e30, -1e30, -1e30 };
+                double n = 0;
+            };
+            std::map<std::size_t, Card> cards;
+            D3 lo{ 1e30, 1e30, 1e30 }, hi{ -1e30, -1e30, -1e30 };
+            for (std::size_t v = 0; v < nv; ++v)
+            {
+                if (!used[v])
+                    continue;
+                const D3 p = d3(data.mVertices[v]);
+                Card& c = cards[find(v)];
+                c.sum = { c.sum.x + p.x, c.sum.y + p.y, c.sum.z + p.z };
+                c.n += 1;
+                c.lo = { std::min(c.lo.x, p.x), std::min(c.lo.y, p.y), std::min(c.lo.z, p.z) };
+                c.hi = { std::max(c.hi.x, p.x), std::max(c.hi.y, p.y), std::max(c.hi.z, p.z) };
+                lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) };
+                hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
+            }
+            if (cards.size() < 3)
+                continue;
+            std::vector<D3> centres;
+            std::vector<double> sizes;
+            for (const auto& [root, c] : cards)
+            {
+                centres.push_back({ c.sum.x / c.n, c.sum.y / c.n, c.sum.z / c.n });
+                sizes.push_back(std::sqrt(len2(minus(c.hi, c.lo))));
+            }
+            std::vector<double> sorted = sizes;
+            std::sort(sorted.begin(), sorted.end());
+            const double reach = 1.5 * sorted[sorted.size() / 2];
+            std::vector<std::size_t> clump(centres.size());
+            std::iota(clump.begin(), clump.end(), 0);
+            const auto findC = [&](std::size_t v) {
+                while (clump[v] != v)
+                    v = clump[v] = clump[clump[v]];
+                return v;
+            };
+            for (std::size_t i = 0; i < centres.size(); ++i)
+                for (std::size_t j = i + 1; j < centres.size(); ++j)
+                    if (std::sqrt(len2(minus(centres[i], centres[j]))) < reach)
+                        clump[findC(j)] = findC(i);
+            bool one = true;
+            for (std::size_t i = 1; i < centres.size() && one; ++i)
+                one = findC(i) == findC(0);
+            if (!one)
+                continue;
+            const D3 centre{ (lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2 };
+            for (std::size_t v = 0; v < nv; ++v)
+            {
+                const D3 r = minus(d3(data.mVertices[v]), centre);
+                const double l = std::sqrt(len2(r));
+                if (l < 1e-6)
+                    continue;
+                data.mNormals[v] = osg::Vec3f(
+                    static_cast<float>(r.x / l), static_cast<float>(r.y / l), static_cast<float>(r.z / l));
+            }
+            ++changed;
+        }
+        return changed;
+    }
+
     void repairGeometry(NIFFile& file, CleanupStats& stats)
     {
         if (file.mVersion > NIFFile::VER_MW || fileHasOutsidePointers(file))
@@ -767,6 +881,8 @@ namespace Nif
 
         if (options.mRepairGeometry)
             repairGeometry(file, stats);
+        if (options.mFoliageNormals)
+            stats.mFoliageShapes = foliageNormals(file);
         if (options.mCollapseNodes)
             stats.mCollapsedNodes = collapseStaticNodes(file);
         return stats;

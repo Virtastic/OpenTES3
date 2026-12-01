@@ -20,11 +20,12 @@ namespace Nif
         std::size_t mSliverTriangles = 0; // OT3-1131 repairGeometry
         std::size_t mRepairedNormals = 0;
         std::size_t mWeldedVertices = 0;
+        std::size_t mFoliageShapes = 0; // OT3-1131 foliageNormals
 
         std::size_t total() const
         {
             return mDegenerateTriangles + mRepeatedTriangles + mEmptyShapes + mEmptyNodes + mRedundantProperties
-                + mCollapsedNodes + mSliverTriangles + mRepairedNormals + mWeldedVertices;
+                + mCollapsedNodes + mSliverTriangles + mRepairedNormals + mWeldedVertices + mFoliageShapes;
         }
     };
 
@@ -35,6 +36,9 @@ namespace Nif
         bool mCollapseNodes = true;
         /// OT3-1131: repairGeometry ([Models] mesh repair, the page's ?meshrepair=).
         bool mRepairGeometry = true;
+        /// OT3-1131: foliageNormals ([Models] mesh foliage normals, the page's ?meshfoliage=). Off by
+        /// default: a look change for the maintainer to judge.
+        bool mFoliageNormals = false;
     };
 
     /// OT3-210: load-time mesh cleanup ("our MOP"), the automatable half of what the Morrowind
@@ -117,6 +121,17 @@ namespace Nif
     ///      near ends are welded, each group of them to the position of its lowest-indexed vertex.
     /// The tests are computed in double, the same expressions in the same order as the JS twin.
     void repairGeometry(NIFFile& file, CleanupStats& stats);
+
+    /// OT3-1131 (MOP's "custom vertex normals on most trees and flora"): in a flora model (file name
+    /// flora_*) with no controller, skin, particles or dynamic effect, each drawn leaf shape (a
+    /// NiTriShape with an alpha property in effect, blending or testing, whose data only it uses)
+    /// of at least three cards (sets of triangles joined by shared vertices) that form one clump
+    /// (every card within 1.5 median card diagonals of another, chained) gets foliage normals: each
+    /// vertex's normal points from the centre of the shape's bounding box through the vertex, so
+    /// the cards shade as one rounded canopy instead of as flat facets lit edge-on. A vertex at the
+    /// centre keeps its normal. Visual only (collision never reads normals). Returns the shapes
+    /// changed. The JS twin is foliagePlan in server/tools/mop-foliage.mjs.
+    std::size_t foliageNormals(NIFFile& file);
 
     /// OT3-1015: the repeated-triangle rule of cleanupFile on one data block, for the tests and
     /// the retail cross-check. A triangle is a repeat of an earlier one when its corners, rotated

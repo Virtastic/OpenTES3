@@ -196,15 +196,30 @@ and data shared by several shapes are left alone. Measure: s1350's fourth boot, 
 against the default page at its views plus `ash-trees` (an Ashlands stand of the repaired ash
 trees): same draws, the picture differs where a corner shaded black.
 
+### 5. Foliage normals on trees and flora (built, off until a look check)
+
+MOP gives most trees and flora custom vertex normals, so the alpha leaf cards shade as one rounded
+canopy instead of as flat facets, each lit by its own plane (cards edge-on to the sun go dark, cards
+facing it flare). The generic rule, `Nif::foliageNormals` (`components/nif/cleanup.cpp`; JS twin
+`server/tools/mop-foliage.mjs`, `mesh-cost.mjs --foliage-survey`): in a flora model (`flora_*`) with
+no controller, skin, particles or light, each drawn leaf shape (alpha blending or testing in
+effect, its data its own) of three cards or more that form one clump (single linkage at 1.5 median
+card diagonals) gets, at each vertex, the normal from the centre of the shape's bounding box through
+the vertex. Visual only.
+
+Whether the rule holds was measured before building it: on the retail trees every leaf shape is one
+clump, and where a tree splits its canopy into many shapes (the Solstheim pines `flora_tree_bm_*`:
+28-43 shapes of 4 cards; `flora_bm_holly_06`: 55) their centres coincide to within a few units, so
+each shape's centre is the canopy's. It reaches 44 placed flora models, 4955 placements, 758 leaf
+shapes: the Solstheim pines (snow and plain), the shrubs and grasses with one leaf shape, the
+Bitter Coast trees `flora_bc_tree_01/02`, the plants. Off by default (`[Models] mesh foliage
+normals = false`): it is a look change the maintainer judges. `?meshfoliage=1` shows it; s1350's
+fifth boot is that page against the default.
+
 ## Not done (candidates)
 
-- **Custom foliage normals** (MOP's tree normals): a load-time option that bends each leaf card's
-  normals toward "away from the canopy centre" so the cards shade like a volume. Visual only; needs
-  a look check per tree. Would be a fourth fix kind or a cleanup rule behind its own switch, off by
-  default.
-- **Tree RootCollisionNode accuracy:** vanilla trees mostly have a collision node, sometimes crude
-  (boxes into the canopy). An automated check would compare each collision subtree's bounds with the
-  opaque trunk's and list the outliers for hand entries; not measured yet.
+- **Foliage normals on by default:** after the maintainer's look at s1350's `?meshfoliage=1` boot.
+- **Tree RootCollisionNode accuracy:** not measured yet.
 - **MOP's named meshes:** read the live readme by hand and file the ones we can reproduce as hand
   entries. Our own detector (section 4) covers the generic classes.
 - **Seams and slivers in shapes the collision reads** (the rest of the 7143 seam vertices and 345
@@ -229,6 +244,8 @@ trees): same draws, the picture differs where a corner shaded black.
   sources at `deps/src/osg`, which `run.sh` compiles with a GLES2 type stub; `OSGSRC=` overrides).
 - `server/test/mopbroken.test.ts`: the repair rules on the gtest's own cases (`NifRepairTest`), the
   DXT1 transparency check, and the retail counts of the table in section 4.
+- `server/test/mopfoliage.test.ts` and gtest `NifFoliageTest`: the foliage rule on the same cases,
+  and on the retail data its reach.
 - s1350 (harness, MEASURE_ON=1): the before/after on s990's flora views, with the NIF error assert.
 
 ## Rebake
@@ -236,3 +253,7 @@ trees): same draws, the picture differs where a corner shaded black.
 The alpha block and the engine's `collision: none` support live in `openmw.data` and the engine
 binary: an **engine rebake** is needed before s1350 means anything, and a **peer rebuild** for the
 peer to honour `[engine] meshCollisionFixes` (the server code and the peer's engine both changed).
+Part 2 (node collapse, geometry repair, foliage normals) is engine C++ in the cleanup pass: an
+**engine rebake** (the browsers) and a **peer rebuild** (the peer runs the same cleanup; its
+collision is bit-identical by construction, so the navmesh template stays valid). No server code
+changed in part 2.

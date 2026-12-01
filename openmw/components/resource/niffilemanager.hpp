@@ -71,12 +71,18 @@ namespace Resource
         static void setMeshRepair(bool enabled) { sMeshRepair = enabled; }
         static bool getMeshRepair() { return sMeshRepair; }
 
+        /// OT3-1131: foliage normals on the leaf clumps of flora models (Nif::foliageNormals), from
+        /// [Models] mesh foliage normals (the page's ?meshfoliage=). Visual only. Default off.
+        static void setMeshFoliageNormals(bool enabled) { sMeshFoliageNormals = enabled; }
+        static bool getMeshFoliageNormals() { return sMeshFoliageNormals; }
+
     private:
         static std::atomic_bool sMeshCleanup;
         static std::atomic_bool sMeshFixAlpha;
         static std::atomic_bool sMeshFixCollision;
         static std::atomic_bool sMeshMergeNodes;
         static std::atomic_bool sMeshRepair;
+        static std::atomic_bool sMeshFoliageNormals;
         std::once_flag mMeshFixesOnce;
         Nif::MeshFixList mMeshFixes;
     };

@@ -46,6 +46,7 @@ assert.deepEqual(engineOpts('?meshmerge=1&meshcollision=0'), [['Models', 'mesh f
 assert.deepEqual(engineOpts('?meshmerge=2'), []);
 assert.deepEqual(engineOpts('?meshrepair=0&meshmerge=1'), [['Models', 'mesh merge nodes', 'true'], ['Models', 'mesh repair', 'false']]);
 assert.deepEqual(engineOpts('?meshrepair=x'), []);
+assert.deepEqual(engineOpts('?meshfoliage=1'), [['Models', 'mesh foliage normals', 'true']]);
 
 // OT3-1070: mip chains for the compressed world textures stored without them (visual only).
 assert.deepEqual(engineOpts('?mipgen=0'), [['General', 'build missing mipmaps', 'false']]);

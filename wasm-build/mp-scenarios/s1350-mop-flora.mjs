@@ -4,7 +4,7 @@
 // only (wasm-build/look-ab.mjs TICKETS, docs/mop-rebuild.md). A measurement, not a gate: like s990
 // it SKIPS unless MEASURE_ON=1. Retail, the managed sim peer, WebGL2 clients on the images as baked.
 //
-// Four boots, one after the other, on high with ?glcount=1 (the GL call counter):
+// Five boots, one after the other, on high with ?glcount=1 (the GL call counter):
 //   before  ?meshalpha=0   every alpha entry of the mesh fix list off at load (OT3-964's 40 meshes
 //                          and OT3-1131's 135: the flora as the retail files draw it, sorted blending)
 //   after   the default    every alpha entry on; this boot FAILS on any NIF load error, mesh fix
@@ -16,6 +16,9 @@
 //   repair0 ?meshrepair=0  (part 2) the cleanup pass's geometry repair off ([Models] mesh repair:
 //                          inverted normals, slivers, hairline seams): against the default page,
 //                          same draws, the SSIM shows where a corner shaded black
+//   foliage1 ?meshfoliage=1 (part 2) foliage normals ON ([Models] mesh foliage normals, off by
+//                          default): against the default page, the same draws; the trees' leaf
+//                          clumps shade as rounded canopies: a look for the maintainer to judge
 // at the views hill-isles, isles-trees, bc-ferns, bc-pond, gash-chokeweed, rr-colony (Raven Rock's
 // colony, where the collapse saves most) and ash-trees (repaired normals; docs/mop-rebuild.md),
 // each posed, settled

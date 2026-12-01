@@ -82,6 +82,15 @@ Models Settings
    hairline seams. Collision is the same either way. Has no effect unless mesh cleanup is on.
 
 .. omw-setting::
+   :title: mesh foliage normals
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Gives the leaf clumps of flora models foliage normals pointing out from each clump's centre, so
+   the alpha cards shade as one rounded canopy. Visual only. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
    :title: xbaseanim
    :type: string
    :default: meshes/xbase_anim.nif
