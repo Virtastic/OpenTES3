@@ -225,3 +225,32 @@ test('OT3-569: a player\'s live active spells stop growing at the cap; an existi
   assert.equal(me.actives!.size, MAX_LIVE_ACTIVES);
   assert.equal(me.actives!.has('new1'), false);
 });
+
+// OT3-1063 (docs/sp-with-friends/007): THE LAST SCROLL STILL HITS. Reading a scroll uses it up and
+// the use is declared at once; the bolt lands a second later, when the doc no longer holds the
+// scroll, and the hit was dropped as 'spell not known to the caster'. An item that left the pack
+// moments ago (or one credited and not yet declared) still sources its hits; one never held does not.
+test('OT3-1063: the hit of the last scroll, read and declared used up, still reaches the NPC', async (t) => {
+  const { server, join } = await rig(t);
+  const carol = await join('Carol', '0,0');
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const e1 = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { epoch: number }).epoch;
+  const pose = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 };
+  peer.sendActorMoveBatch(e1, [{ ref: { index: 43, contentFile: 0 }, pose }]);
+  await settle();
+  carol.c.sendEvent('PlayerInventory', { items: [{ id: 'sc_firebite', n: 1 }] });
+  await settle();
+  carol.c.sendEvent('PlayerInventory', { items: [] }); // read: the last one is gone, declared at once
+  await settle();
+  const hit = (spellId: string) => carol.c.sendEvent('CombatSpellHit', { target: { ref: { __refnum: { index: 43, contentFile: 0 } }, cellKey: '0,0' },
+    spellId, casterId: carol.id, effects: [{ id: 'fire_damage', magnitude: 10, duration: 1 }] });
+  hit('sc_firebite');
+  const got = await peer.waitEvent('CombatSpellHit', undefined, 3000);
+  assert.equal((got.value as { spellId: string }).spellId, 'sc_firebite');
+  peer.inbox.events.length = 0;
+  hit('sc_never_held'); // a scroll this character never had: still dropped
+  await settle(400);
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'CombatSpellHit').length, 0);
+});

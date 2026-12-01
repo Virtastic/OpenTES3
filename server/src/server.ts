@@ -174,6 +174,9 @@ import { detectGameData, findPeerBinary, gameDataDir, buildPeerCfg, buildPeerSet
 // [rules] timeSkip="owner": the one world has no owning player, so moving the shared clock is a
 // staff power (OT3-53). 2 = admin.
 const TIME_SKIP_RANK = 2;
+// OT3-1063 (sp-with-friends 007): how long an item that left the pack (a scroll read, the last of
+// its kind) still sources the spell hits it cast: a bolt's flight plus a slow declaration.
+const RECENT_USE_SOURCE_MS = 10_000;
 
 // The version is in ./version (shared with the multiplayer server); re-exported so
 // existing importers keep working.
@@ -1507,7 +1510,16 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // Case-blind: engine record ids are, and a spell the client names "Fireball" is the doc's "fireball".
       const want = id.toLowerCase();
       if (doc?.spells?.some((s) => s.toLowerCase() === want)) return 'spell';
-      return doc?.inventory?.some((i) => i.id.toLowerCase() === want) === true ? 'item' : false;
+      if (doc?.inventory?.some((i) => i.id.toLowerCase() === want) === true) return 'item';
+      // OT3-1063 (sp-with-friends 007): ...or an item that has just left the pack or not reached
+      // the doc yet. Reading the LAST scroll used it up, and the use is declared at once
+      // (identity.lua usedNow): the bolt's hit a second later found no scroll and was dropped
+      // ('spell not known to the caster') -- the enemy took nothing. A scroll looted and read
+      // before the next declaration was never in the doc at all (pendingAcquired).
+      const now = Date.now();
+      for (const [id, at] of caster.recentlyUsed ?? []) if (now - at <= RECENT_USE_SOURCE_MS && id.toLowerCase() === want) return 'item';
+      for (const [id, n] of caster.pendingAcquired ?? []) if (n > 0 && id.toLowerCase() === want) return 'item';
+      return false;
     },
   });
 
