@@ -40,3 +40,15 @@ meshes at E (known quirk once cb7dfc804 is in).
 ## Not yet explained
 
 Nothing new. The closes of finding 028/032 will carry `conn.close` lines once b35ea7186 is live.
+
+## Pass 13 re-read (2026-12-01 13:16 UTC)
+
+- Read the same container: still release 4, engine c856c5954f86, up since 12:48:53. The log now has 781 lines
+  (copy in ~/opentes3-work/sp1063m/mp.log).
+- Nothing new since 13:05. The quiet world added `econ.pass` and telemetry lines only.
+- Two info-level peer lines from the boot are now classified as harmless:
+
+| Line | Count | Why |
+|---|---|---|
+| `script enable note: misc_soulgem_petty id=@0x9a ... cell=0,0 -> ObjectEnabled`, then `OUTBOUND DROPPED: ObjectEnabled why=unaddressable misc_soulgem_petty` | 1 per peer boot (also in the release 3c and older logs) | The peer's boot disables two of its own runtime-made objects (an `@` id has no network address). `objects.lua` drops the outbound echo, as designed |
+| `script enable note: (not loaded) ... script=BMStartUpScript` / `chargencollision - extra ... CharGenDisable` | about 40 per peer boot | The start scripts' Enable/Disable on cells the peer has not loaded, relayed as `ObjectEnabled` facts: the normal boot path |
