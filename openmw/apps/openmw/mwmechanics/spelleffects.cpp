@@ -740,11 +740,21 @@ namespace MWMechanics
                     // a hash lookup against an empty set.
                     if (MWMP::isPuppet(target.getCellRef().getRefNum()))
                     {
-                        MWMP::recordMagicHit({ target.getCellRef().getRefNum(),
-                            caster.isEmpty() ? ESM::RefNum{} : caster.getCellRef().getRefNum(),
-                            effect.mEffectId.serializeText(),
-                            spellParams.getSourceSpellId().serializeText(), effect.mMagnitude,
-                            targetStat == Stats::Health ? 0 : (targetStat == Stats::Magicka ? 1 : 2) });
+                        // THE WEARER'S OWN CONSTANT-EFFECT GEAR IS NOT A HIT, PER TICK EITHER. This
+                        // branch is "unreachable for puppets" only when the effect was first applied
+                        // after the actor became one. An NPC's gear is applied natively on the frame
+                        // it loads, before scripts/mp marks it a puppet; that stamps Flag_Remove, the
+                        // whole-seam test in applyMagicEffect then steps aside for good, and a
+                        // constant Damage effect lands here every frame. Patch for Purists makes the
+                        // slave bracer exactly that (Damage Magicka 3, constant): seven slaves sent
+                        // 350 CombatSpellHit a second and the player was disconnected for flooding
+                        // (live 2026-11-19). Nobody cast it; the owner's copy wears it too.
+                        if (!spellParams.hasFlag(ESM::ActiveSpells::Flag_Equipment))
+                            MWMP::recordMagicHit({ target.getCellRef().getRefNum(),
+                                caster.isEmpty() ? ESM::RefNum{} : caster.getCellRef().getRefNum(),
+                                effect.mEffectId.serializeText(),
+                                spellParams.getSourceSpellId().serializeText(), effect.mMagnitude,
+                                targetStat == Stats::Health ? 0 : (targetStat == Stats::Magicka ? 1 : 2) });
                     }
                     else
 #endif
@@ -808,7 +818,9 @@ namespace MWMechanics
                         effect.mEffectId.serializeText(), spellParams.getSourceSpellId().serializeText(),
                         effect.mMagnitude, targetStat == Stats::Health ? 0 : (targetStat == Stats::Magicka ? 1 : 2) };
                     hit.mBeneficial = true;
-                    MWMP::recordMagicHit(hit);
+                    // The wearer's own constant Restore gear, per tick: not a hit (see Damage above).
+                    if (!spellParams.hasFlag(ESM::ActiveSpells::Flag_Equipment))
+                        MWMP::recordMagicHit(hit);
                 }
                 else
 #endif
@@ -1360,6 +1372,13 @@ namespace MWMechanics
                         && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::Client)
                         target.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
                 }
+                // THE WEARER'S OWN CONSTANT-EFFECT GEAR IS NOT A HIT. Nobody cast it: the owner's
+                // copy wears the same item and applies it natively. Forwarded, every instance
+                // became a CombatSpellHit the server refused ("spell not known to the caster",
+                // spellId = the item's id). The per-tick Damage and Restore branches in
+                // applyActorMagicEffect carry the same test: that is where seven slaves in slave
+                // bracers got the player a terminal RATE disconnect (live 2026-11-19).
+                const bool ownGear = spellParams.hasFlag(ESM::ActiveSpells::Flag_Equipment);
                 MWMP::MagicHit hit{ target.getCellRef().getRefNum(),
                     caster.isEmpty() ? ESM::RefNum{} : caster.getCellRef().getRefNum(),
                     effect.mEffectId.serializeText(), spellParams.getSourceSpellId().serializeText(),
@@ -1371,7 +1390,8 @@ namespace MWMechanics
                 // bounced copy Ignore_Reflect; the owner must not bounce it back).
                 hit.mEffectIndex = effect.mEffectIndex;
                 hit.mReflected = (effect.mFlags & ESM::ActiveEffect::Flag_Ignore_Reflect) != 0;
-                MWMP::recordMagicHit(hit);
+                if (!ownGear)
+                    MWMP::recordMagicHit(hit);
                 effect.mFlags |= ESM::ActiveEffect::Flag_Applied;
                 // MP #255: the seam returns before the desktop path's playEffects, so the puppet
                 // never showed the hit VFX/sound on the caster's screen. Play them once here.
