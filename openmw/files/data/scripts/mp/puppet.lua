@@ -565,6 +565,7 @@ local CATCHUP_S = 0.15
 -- for puppets only (character.cpp).
 local PUPPET_MAX_SPEED = 1.25
 local YAW_DEADBAND = 0.02 -- rad, ~1.1 degrees: below it a puppet is facing, not turning
+local gaitScale = {} -- OT3-1082: [run] -> mp.gaitSpeedScale, once the body's animations answer
 
 local function onUpdate(dt)
     -- OT3-278: the helpers beside the motion run isolated: one that throws every frame is said
@@ -815,6 +816,21 @@ local function onUpdate(dt)
     if types.Actor.getMaxSpeed and types.Creature and types.Creature.objectIsInstance(self) then speedOf = types.Actor.getMaxSpeed end
     local okT, top = pcall(speedOf, self)
     if not okT or type(top) ~= 'number' or top <= 0 then top = 150 end
+    -- OT3-1082: ...AND ITS GAIT'S. A creature's run covers its formula speed x the run animation's
+    -- velocity over the walk's (9.7 for the kwama forager, whose run is a leap), and the engine now
+    -- moves a creature copy at exactly that average (mwmp/puppetgait.hpp). Steered against the
+    -- formula alone, the copy was asked for 9.7 times what was meant, and capped at 1.25 x a crawl.
+    -- Kept once known (a body's animations do not change; 1 is asked again: no animation yet).
+    if types.Creature and types.Creature.objectIsInstance(self) and mp.gaitSpeedScale then
+        local run = self.controls.run and true or false
+        local g = gaitScale[run]
+        if not g then
+            local okG, v = pcall(mp.gaitSpeedScale, self, run)
+            g = (okG and type(v) == 'number' and v > 0) and v or 1
+            if g ~= 1 then gaitScale[run] = g end
+        end
+        top = top * g
+    end
     local cx, cy = vx, vy
     if steering then cx, cy = vx + dx / math.max(CATCHUP_S, dt or 0), vy + dy / math.max(CATCHUP_S, dt or 0) end
     local fwd, side = Interp.bodyControls(cx, cy, curYaw, top, PUPPET_MAX_SPEED)

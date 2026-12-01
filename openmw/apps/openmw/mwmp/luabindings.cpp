@@ -4,6 +4,7 @@
 #include "partymarkers.hpp"
 #include "phases.hpp"
 #include "puppets.hpp"
+#include "puppetgait.hpp" // OT3-1082
 
 #include <algorithm>
 #include <cmath>
@@ -65,6 +66,7 @@
 #include "../mwscript/globalscripts.hpp"
 #include "../mwgui/mode.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwrender/animation.hpp" // OT3-1082: mp.gaitSpeedScale
 #include "../mwworld/worldmodel.hpp"
 
 #include "../mwlua/context.hpp"
@@ -676,6 +678,23 @@ namespace MWMP
             if (!obj.is<MWLua::Object>())
                 return;
             setPuppet(obj.as<MWLua::Object>().id(), on);
+        };
+        // OT3-1082: how much faster than its formula speed a creature's gait carries it (run: the run
+        // animation's velocity over the walk's, for a non-flier; mwmp/puppetgait.hpp). puppet.lua
+        // steers a creature copy against formula speed x this, the speed character.cpp now moves it
+        // at. 1 for an NPC, a flier, or a body with no animation yet.
+        api["gaitSpeedScale"] = [](const sol::object& obj, bool run) -> float {
+            if (!obj.is<MWLua::Object>())
+                return 1.f;
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptr();
+            if (ptr.isEmpty() || ptr.getType() != ESM::Creature::sRecordId)
+                return 1.f;
+            const MWRender::Animation* anim = MWBase::Environment::get().getWorld()->getAnimation(ptr);
+            if (!anim)
+                return 1.f;
+            const bool flies = (ptr.get<ESM::Creature>()->mBase->mFlags & ESM::Creature::Flies) != 0;
+            return creatureGaitScale(
+                flies, anim->getVelocity("walkforward"), anim->getVelocity(run ? "runforward" : "walkforward"));
         };
         // Which of them are PLAYERS (backlog 342): puppet.lua knows its playerId.
         api["setPlayerPuppet"] = [](const sol::object& obj, bool on) {
