@@ -595,3 +595,31 @@ Queue for the next agent:
    (`ex_gg_fence_*`, scrolled; GL3 covers only the sparkle); the Sotha Sil steam jets (`act_sotha_steam00`, 600 u/s);
    `in_akulakhan00`'s 18 `Tx_Dagoth_Cloud` systems (additive E0, left lit in GL1: check whether they are glow or
    steam, and their live count: rate x life gives an implausible ~19,750, so read the emit start/stop times).
+
+---
+
+## 2026-12-01: second conversion into tickets (coordinator's conversion agent, branch ot3-fan-conv1065)
+
+On the maintainer's request, every note written since the first conversion (passes 26-37, 46 notes) became Plane
+tickets, one per actionable item (small siblings of one change grouped), children of OT3-1065 in Backlog, priority
+from the note, module "22 Built-in performance" (OT3-1189, WebGPU-only, in module 25), "LOOK CALL:" in the name
+where the maintainer must judge the look.
+
+- **163 new tickets, OT3-1169 to OT3-1359** (not contiguous). Items that were the same change as an existing ticket
+  were folded as comments on it instead (K1/K2 into OT3-1150; S6, SM6, WF1 into OT3-1149; S8 into OT3-1158; AA5 into
+  OT3-1138; A1 into OT3-1147; E4 into OT3-1110; S2/S4 into OT3-1141; N1 into OT3-1142; the generator rules G1-G5 into
+  OT3-1157; the atlas readings into OT3-1069; the rock-band runs into OT3-1106; the licence table into OT3-1155;
+  WP1/WP4 into OT3-1029; the budget rules into OT3-1074, OT3-1134, OT3-1127).
+- Measurement-only notes (`aa-release-5-measured.md`, `frames-release-2c-read.md`, `budget-realism-per-tier-combined.md`,
+  `renderer-parity-measured-overhaul.md`, `atlas-retail-mip-chains.md`, `licences-realism-ports.md`,
+  `shadows-rock-band-mesh-read.md`) had their numbers folded into the related tickets; only their concrete items
+  became tickets. `order-of-work-top10-realism.md`'s bake order A-G is now in INDEX.md.
+- The 46 notes moved to `archive/`; their 46 📎 comments on OT3-1065 were deleted (the STANDING-INSTRUCTIONS,
+  INDEX, SESSION-LOG and SESSION-LOG-ARCHIVE comments stay); `.plane-comments.json` reset to those four.
+- INDEX.md rewritten: the top 10 and realism track point at tickets, the bake order, the second-batch table
+  (note -> item -> ticket), the first-batch table, and an empty list for new notes.
+- Not touched: `terrain-texture-transitions-height-blend.md`, a note the standing agent wrote on its own branch
+  in parallel (its 📎 comment 42b909eb stays on OT3-1065); the coordinator merges it as a new note.
+
+Queue for the next agent: the pass-37 queue above still stands, with note names now under `archive/` and the
+tickets as the place for new evidence (comment on the ticket, or a new note when the finding is new).
