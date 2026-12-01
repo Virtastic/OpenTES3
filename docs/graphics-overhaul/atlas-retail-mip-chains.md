@@ -9,6 +9,27 @@ and a scan of every retail DDS and NIF in Morrowind.bsa, Tribunal.bsa and Bloodm
 the repo). Related: OT3-1069, OT3-1070 (mipmaps), OT3-1074 (telemetry), OT3-1125 (instancing), OT3-1073 (terrain
 texture array), `frames-release-2c-read.md`.
 
+## Status: release 5 (live 2026-12-01 14:13 UTC, engine `5a5baf2fad2c`)
+
+`0c9b9989c` (OT3-1069, in release 5's head `1094ea849`) did A1, A2 and most of A3 below:
+
+- **A1.** The gate now asks for the stored levels down to 8 texels, or `sAtlasMaxExactLevels` (3, what a 16-texel
+  gutter copies), whichever is fewer. `buildDxtAtlas` copies `min(gutter levels, the shortest input chain)` levels
+  block for block and rebuilds every level below to 1 x 1. No-mip textures are still refused.
+- **A2.** `AtlasStats` counts the first reason each shape group was left alone (`units`, `controllers`, `texMat`,
+  `rigMorph`, `uvRange`, `notDxt`, `mipsShort`, `single`, `stateDiffers`) and publishes on the first load, on every
+  load that packed something and at most once a second otherwise. The telemetry line adds `atlasWhy=` (the three
+  largest) while `atlasMeshes=0`.
+- **A3.** s1283 boots B A A B (`MEASURE_ATLAS_ROUNDS` 2), samples 20 s a view, fails at once when the first atlas
+  boot packed nothing (with the engine's reasons), and calls a change inside the same-side spread "no change" (a
+  Student-t 95% interval per renderer and tier). The clock and the weather are still not pinned.
+- Tests: 16 `testtextureatlas.cpp` cases on retail-shaped chains (the old gate fails 4), `atlasab.test.ts`,
+  `glperf.test.ts`.
+
+**Not yet run:** no s1283 on the fixed code (release 5's proof ran s1068 and the journey list, not s1283), so the
+draw saving, the look and `atlasPeakMb` per tier are unmeasured. The ship rule in step 5 below was therefore not
+met: the fix went live on the unit tests. The live reading is in "Live, release 5" at the end of this note.
+
 ## What the run says
 
 s1283 booted each town twice on high, WebGL2 (`?atlas=0`, then `?atlas=1`). All three `atlas1` boots report
