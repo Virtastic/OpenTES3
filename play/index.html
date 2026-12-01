@@ -419,6 +419,136 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      return os(src, imports);
    };
  })();
+ /*GLPERF*/
+ // OT3-1074: WHAT A WEBGL2 FRAME COSTS, on every player's machine. The WebGPU recorder already
+ // publishes its per-frame draws over a 5 s window (wgpu_scene.cpp: globalThis.__omwWgpuPerf,
+ // "[gpu] perf ... per frame draws="); WebGL2 counted nothing, so a CPU-bound frame could only be
+ // inferred from frameMs. Now the game's WebGL2 context counts, per engine frame:
+ //   draws  drawElements/drawArrays/drawRangeElements and the instanced forms;
+ //   progs  useProgram (program switches);
+ //   texb   bindTexture (texture binds);
+ // and, where the browser has EXT_disjoint_timer_query_webgl2, times the whole engine frame on the
+ // GPU (one TIME_ELAPSED query around Module._omw_pump_frame; results read frames later, never
+ // waited on; a disjoint frame is dropped). No timer: gpuMs is '-' and the counts still stand.
+ // Published as window.__omwGlPerf (a 5 s window like __omwWgpuPerf: per-frame means) and sent in
+ // the [telemetry] line as draws= progs= texb= gpuMs= (omwGlPerfTelemetry). ?glperf=0 turns it all
+ // off (the counters' own cost is one JS call per counted GL call).
+ var OMW_GL_COUNTED = {
+   draws: ['drawElements', 'drawArrays', 'drawRangeElements', 'drawElementsInstanced', 'drawArraysInstanced'],
+   progs: ['useProgram'],
+   texb: ['bindTexture']
+ };
+ // Wraps the counted methods of ONE WebGL context so each call bumps C[kind]. Once per context.
+ function omwGlPerfInstall(ctx, C){
+   if (!ctx || ctx.__omwPerfCounted) return false;
+   ctx.__omwPerfCounted = true;
+   Object.keys(OMW_GL_COUNTED).forEach(function(kind){
+     OMW_GL_COUNTED[kind].forEach(function(name){
+       var fn = ctx[name];
+       if (typeof fn !== 'function') return;
+       ctx[name] = function(){ C[kind]++; return fn.apply(this, arguments); };
+     });
+   });
+   return true;
+ }
+ // The GPU timer: null without EXT_disjoint_timer_query_webgl2. begin()/end() bracket one engine
+ // frame; poll() reads the finished queries, oldest first, without waiting. At most `max` queries in
+ // flight (a frame that would need more is not timed). Never starts a query while another
+ // TIME_ELAPSED query is active (the engine's own, if it ever has one).
+ function omwGlTimer(ctx, max){
+   var ext = null;
+   try { ext = ctx && ctx.getExtension ? ctx.getExtension('EXT_disjoint_timer_query_webgl2') : null; } catch (e) {}
+   if (!ext || typeof ctx.createQuery !== 'function') return null;
+   max = max || 6;
+   var free = [], pending = [], active = null;
+   var T = { frames: 0, ns: 0, maxNs: 0, disjoint: 0, skipped: 0 };
+   T.begin = function(){
+     if (active) return false;
+     if (pending.length >= max) { T.skipped++; return false; }
+     if (ctx.getQuery(ext.TIME_ELAPSED_EXT, ctx.CURRENT_QUERY)) { T.skipped++; return false; }
+     var q = free.pop() || ctx.createQuery();
+     if (!q) return false;
+     ctx.beginQuery(ext.TIME_ELAPSED_EXT, q);
+     active = q;
+     return true;
+   };
+   T.end = function(){
+     if (!active) return;
+     ctx.endQuery(ext.TIME_ELAPSED_EXT);
+     pending.push(active);
+     active = null;
+   };
+   T.poll = function(){
+     if (ctx.isContextLost && ctx.isContextLost()) { pending.length = 0; free.length = 0; active = null; return; }
+     while (pending.length) {
+       var q = pending[0];
+       if (!ctx.getQueryParameter(q, ctx.QUERY_RESULT_AVAILABLE)) break;
+       var disjoint = ctx.getParameter(ext.GPU_DISJOINT_EXT);
+       var ns = Number(ctx.getQueryParameter(q, ctx.QUERY_RESULT)) || 0;
+       pending.shift(); free.push(q);
+       if (disjoint) { T.disjoint++; continue; }
+       T.frames++; T.ns += ns; if (ns > T.maxNs) T.maxNs = ns;
+     }
+   };
+   T.inFlight = function(){ return pending.length + (active ? 1 : 0); };
+   return T;
+ }
+ // The per-frame means of a window: counters `a` -> `b` (monotonic totals, timer sums included).
+ function omwGlPerfWindow(a, b, timer){
+   var n = b.frames - a.frames;
+   var per = function(k){ return n > 0 ? (b[k] - a[k]) / n : 0; };
+   var gf = b.gpuFrames - a.gpuFrames;
+   return { frames: n, draws: per('draws'), progs: per('progs'), texb: per('texb'),
+     gpuMs: gf > 0 ? (b.gpuNs - a.gpuNs) / gf / 1e6 : null, gpuMaxMs: gf > 0 ? b.gpuMaxNs / 1e6 : null, gpuFrames: gf,
+     disjoint: b.disjoint - a.disjoint, timer: timer ? 'ext' : 'none' };
+ }
+ // The [telemetry] fields: the same names on both renderers (WebGPU from its recorder's 5 s window;
+ // it has no program or texture-bind counts and no GPU timer here). '' when nothing was published.
+ function omwGlPerfTelemetry(gl, wgpu, chosen){
+   var r = function(v, d){ return typeof v === 'number' && isFinite(v) ? v.toFixed(d) : '-'; };
+   if (chosen === 'webgpu') return wgpu ? ' draws=' + r(wgpu.draws, 0) + ' gpuMs=-' : '';
+   if (!gl || !gl.frames) return '';
+   return ' draws=' + r(gl.draws, 0) + ' progs=' + r(gl.progs, 0) + ' texb=' + r(gl.texb, 0)
+     + ' gpuMs=' + (gl.gpuMs === null ? '-' : r(gl.gpuMs, 2)) + (gl.gpuMs === null ? '' : ' gpuMaxMs=' + r(gl.gpuMaxMs, 1));
+ }
+ // The page's one counter: install() on the game's WebGL2 context, frameBegin()/frameEnd() around
+ // each engine frame (the pump), a window published every periodMs as window.__omwGlPerf.
+ function omwGlPerf(periodMs, now){
+   var C = { frames: 0, draws: 0, progs: 0, texb: 0, gpuFrames: 0, gpuNs: 0, gpuMaxNs: 0, disjoint: 0 };
+   var P = { counters: C, timer: null, ctx: null, published: null, frame: 0 };
+   var start = null, at = null;
+   P.install = function(ctx){
+     if (P.ctx || !omwGlPerfInstall(ctx, C)) return false;
+     P.ctx = ctx;
+     P.timer = omwGlTimer(ctx);
+     return true;
+   };
+   P.frameBegin = function(timed){
+     var T = P.timer;
+     if (!T) return;
+     try { T.poll(); if (timed) T.begin(); } catch (e) { P.timer = null; }
+   };
+   P.frameEnd = function(t){
+     var T = P.timer;
+     if (T) {
+       try { T.end(); } catch (e) { P.timer = null; }
+       C.gpuFrames = T.frames; C.gpuNs = T.ns; C.disjoint = T.disjoint; C.gpuMaxNs = T.maxNs;
+     }
+     C.frames++; P.frame++;
+     if (start === null) { start = JSON.parse(JSON.stringify(C)); at = t; return; }
+     if (t - at < periodMs) return;
+     var w = omwGlPerfWindow(start, C, P.timer);
+     w.frame = P.frame; w.at = Math.round(t);
+     P.published = w;
+     if (P.timer) P.timer.maxNs = 0;
+     C.gpuMaxNs = 0;
+     start = JSON.parse(JSON.stringify(C)); at = t;
+     return w;
+   };
+   return P;
+ }
+ /*END GLPERF*/
+ window.__omwGlCount = /[?&]glperf=0\b/.test(location.search) ? null : omwGlPerf(5000);
  // Wrap getContext (installed BEFORE openmw.js loads) to fix the WebGL2 context attributes:
  //  - alpha:false (CORRECTNESS): the default transparent canvas composites the PAGE BACKGROUND
  //    through any fragment with dst-alpha<1 (halos on particles/weather/GUI edges) and treats
@@ -471,6 +601,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          if (window.__omwLog) window.__omwLog('[gl] renderer: ' + gpu
            + ' (powerPreference: ' + ((ctx.getContextAttributes()||{}).powerPreference || '?') + ')');
        } catch (e) {}
+       // OT3-1074: count the GAME's context only (#canvas; the preflight's throwaway canvas and a
+       // WebGPU boot's hidden GL canvas are not it).
+       try { if (window.__omwGlCount && this.id === 'canvas') window.__omwGlCount.install(ctx); } catch (e) {}
        try { ctx.getExtension('EXT_texture_filter_anisotropic'); } catch (e) {}
        // EXT_color_buffer_float: makes RGBA16F/RGBA32F color-renderable so post-processing float
        // render targets (e.g. bloom) are FBO-complete instead of rendering black.
@@ -1032,6 +1165,8 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
        + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
+       // OT3-1074: draws, program switches, texture binds and GPU ms per frame (5 s window).
+       + omwGlPerfTelemetry(window.__omwGlPerf, globalThis.__omwWgpuPerf, window.__omwRenderer && window.__omwRenderer.chosen)
        + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
        + ' div p50=' + q(0.5) + ' p95=' + q(0.95) + ' max=' + q(0.999) + ' n=' + div.length
        + ' snaps=' + snaps + ' actorBatches/s=' + rate('a') + ' moves/s=' + rate('m')
@@ -5082,6 +5217,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          if (e.data !== gen) return; // a superseded chain's tick (see `gen`)
          scheduled = false;
          var a = performance.now();
+         // OT3-1074: the GPU timer brackets the engine frame (WebGL2 only: a WebGPU boot's GL
+         // context draws nothing the player sees).
+         var glp = window.__omwGlCount, glTimed = glp && !(window.__omwRenderer && window.__omwRenderer.chosen === 'webgpu');
+         if (glp) glp.frameBegin(glTimed);
          try { if (Module._omw_pump_frame) Module._omw_pump_frame(); }
          catch(e){
            // NEVER SILENT. A C++ exception is caught inside omw_pump_frame and logged there; what
@@ -5110,6 +5249,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            window.__omwResizePending = false; window.dispatchEvent(new Event('resize'));
          }
          var b = performance.now();
+         if (glp) { var glw = glp.frameEnd(b); if (glw) window.__omwGlPerf = glw; }
          __frames++; __accum += (b - a);
          // ?glcount: exact GL calls THIS frame (cumulative delta bracketed by the pump).
          if (window.__glCalls){ var gc = window.__glCalls; window.__glPerFrame = { total: gc.total - (window.__glLast||0), draw: gc.draw - (window.__glLastDraw||0) }; window.__glLast = gc.total; window.__glLastDraw = gc.draw; }

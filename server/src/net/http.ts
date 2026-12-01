@@ -484,6 +484,25 @@ export function observeClientMemory(text: string): string | undefined {
   return 'heap';
 }
 
+// OT3-1074: the page's telemetry line carries ` draws=<n>` (draw calls per frame, both renderers)
+// and on WebGL2 ` gpuMs=<ms>` where the browser has the timer query ('-' otherwise); filed by
+// renderer (` renderer=webgpu` on a WebGPU boot, WebGL2 otherwise) and tier. Clamped like the rest.
+const DRAWS_RE = /\bdraws=(\d+)\b/;
+const GPU_MS_RE = /\bgpuMs=(\d+(?:\.\d+)?)\b/;
+const TIER_RE = /\btier=(\S+)/;
+export function observeClientDraws(text: string): boolean {
+  if (!text.startsWith('[telemetry]')) return false;
+  const d = DRAWS_RE.exec(text);
+  if (!d) return false;
+  const t = TIER_RE.exec(text)?.[1] ?? '';
+  const tier = MEM_TIERS.has(t) ? t : 'unknown';
+  const renderer = /\brenderer=webgpu\b/.test(text) ? 'webgpu' : 'webgl2';
+  metrics.clientDraws.observe({ renderer, tier }, Math.min(Number(d[1]), 100_000));
+  const g = GPU_MS_RE.exec(text);
+  if (g) metrics.clientGpuMs.observe({ tier }, Math.min(Number(g[1]), 10_000));
+  return true;
+}
+
 // OT3-278: the page's telemetry line carries ` puppetDrift p50=.. p95=.. max=.. n=.. delayMs=..
 // late=.. resets=..` (drift.lua, one 10 s window); filed into histograms. Values are clamped:
 // the endpoint is unauthenticated, so one client may skew the histograms but never break them.
@@ -547,6 +566,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         if (level === 'error') metrics.clientErrors.inc();
         observePuppetDrift(text); // OT3-278
         observeClientMemory(text); // OT3-642
+        observeClientDraws(text); // OT3-1074
         if (!clientLogBytesAllowed(ip, text.length + session.length + 64)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
         log(level, 'client.log', { ip, session, text });
       }
