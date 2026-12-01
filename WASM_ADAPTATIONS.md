@@ -107,6 +107,11 @@ sized/explicit:
   `components/resource/imagemanager.cpp` (otherwise menus render black).
 - **`glGenerateMipmap` on compressed (DXT/S3TC) textures raises `GL_INVALID_OPERATION`** → guarded on
   every path, including FBO attachments (`deps/src/osg/.../Texture.cpp`, `FrameBufferObject.cpp`).
+  A compressed world texture that ships without stored mips (31 retail files, the Bloodmoon bear
+  armour among them) is decoded to RGB(A)8 at load instead, so it gets a chain like any
+  uncompressed image (OT3-1070: `components/resource/s3tcdecode.cpp`, called from
+  `imagemanager.cpp`; `[General] build missing mipmaps`, the page's `?mipgen=`). GUI textures are
+  left compressed.
 - **No `GL_QUADS`** → water is emitted as triangles (`components/sceneutil/waterutil.cpp`).
 
 ### MyGUI without client-side arrays

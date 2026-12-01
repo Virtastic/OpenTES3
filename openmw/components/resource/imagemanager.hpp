@@ -5,6 +5,8 @@
 #include <osg/Texture2D>
 #include <osg/ref_ptr>
 
+#include <atomic>
+
 #include <components/vfs/pathutil.hpp>
 
 #include "resourcemanager.hpp"
@@ -41,7 +43,16 @@ namespace Resource
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
 
+        /// OT3-1070: [General] build missing mipmaps (the page's ?mipgen=). On the web, a world
+        /// texture stored block-compressed without mips (Resource::buildsMissingMips) is decoded
+        /// to RGB(A)8 at load, so the renderer gives it a mip chain instead of sampling one level.
+        /// Visual only. Off: such textures stay one level, as before (the before/after).
+        static void setBuildMissingMips(bool enabled) { sBuildMissingMips = enabled; }
+        static bool getBuildMissingMips() { return sBuildMissingMips; }
+
     private:
+        static std::atomic_bool sBuildMissingMips;
+
         osg::ref_ptr<osg::Image> mWarningImage;
         osg::ref_ptr<osgDB::Options> mOptions;
 

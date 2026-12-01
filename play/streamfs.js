@@ -1048,6 +1048,8 @@
     //                     default since OT3-1069, so ?atlas=0 is the before of s1283's A/B)
     //   ?meshalpha=0|1    [Models] mesh fix alpha (OT3-964: the fix list's alpha entries, blend ->
     //                     alpha test; visual only, so the URL decides it even in MP; the before/after)
+    //   ?mipgen=0|1       [General] build missing mipmaps (OT3-1070: mip chains for the compressed
+    //                     world textures stored without them; visual only; the before/after)
     //   ?physthreads=0|1|2  [Physics] async num threads (OT3-213 experiment; absent = the engine
     //                     default, 1. 2 only takes effect on a Bullet built with OMW_BULLET_MT=1)
     engineOpts(search) {
@@ -1059,6 +1061,8 @@
       if (a) out.push(['Models', 'texture atlas', a[1] === '1' ? 'true' : 'false']);
       const ma = /[?&]meshalpha=([01])\b/.exec(q);
       if (ma) out.push(['Models', 'mesh fix alpha', ma[1] === '1' ? 'true' : 'false']);
+      const mg = /[?&]mipgen=([01])\b/.exec(q);
+      if (mg) out.push(['General', 'build missing mipmaps', mg[1] === '1' ? 'true' : 'false']);
       const p = /[?&]physthreads=([012])\b/.exec(q);
       if (p) out.push(['Physics', 'async num threads', p[1]]);
       return out;

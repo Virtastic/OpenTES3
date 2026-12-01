@@ -4,7 +4,8 @@
 #
 # OT3-964: run the mesh fix list's gtest (openmw/apps/components_tests/nif/testmeshfixes.cpp)
 # and, since OT3-1015, the load-time cleanup pass's (testcleanup.cpp: cleanup.cpp)
-# natively with g++, without a native OpenMW build. It compiles meshfixes.cpp and the test file
+# natively with g++, without a native OpenMW build. OT3-1070 adds the S3TC decoder's
+# (tests3tcdecode.cpp: components/resource/s3tcdecode.cpp). It compiles meshfixes.cpp and the test file
 # against the OSG headers of deps/wasm64 (header-only use: Vec2f/Vec3f), yaml-cpp and googletest
 # at the exact archives openmw/extern/CMakeLists.txt pins (fetched once into $CACHE, checked by
 # SHA-512), and stubs.cpp for the NIF record vtables.
@@ -58,6 +59,9 @@ $CXX -c "${INC[@]}" -DOPENMW_MESHFIXES_YAML="\"$O/files/data/meshfixes/meshfixes
 $CXX -Wall -Wextra -c "${INC[@]}" "$O/components/nif/cleanup.cpp" -o "$OBJ/cleanup.o"
 $CXX -c "${INC[@]}" "$O/apps/components_tests/nif/testcleanup.cpp" -o "$OBJ/testcleanup.o"
 $CXX -c "${INC[@]}" "$ROOT/wasm-build/nif-hosttest/stubs.cpp" -o "$OBJ/stubs.o"
+# OT3-1070: the S3TC decoder ImageManager uses to give mip-less compressed textures a chain.
+$CXX -Wall -Wextra -c "${INC[@]}" "$O/components/resource/s3tcdecode.cpp" -o "$OBJ/s3tcdecode.o"
+$CXX -c "${INC[@]}" "$O/apps/components_tests/resource/tests3tcdecode.cpp" -o "$OBJ/tests3tcdecode.o"
 ${CXX%% *} -o "$OBJ/meshfixes-test" "$OBJ/meshfixes.o" "$OBJ/testmeshfixes.o" "$OBJ/cleanup.o" "$OBJ/testcleanup.o" \
-  "$OBJ/stubs.o" "$OBJ"/libs/*.o -lpthread
+  "$OBJ/s3tcdecode.o" "$OBJ/tests3tcdecode.o" "$OBJ/stubs.o" "$OBJ"/libs/*.o -lpthread
 "$OBJ/meshfixes-test" "$@"

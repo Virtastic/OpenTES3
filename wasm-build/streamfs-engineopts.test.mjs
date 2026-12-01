@@ -37,6 +37,12 @@ assert.deepEqual(engineOpts('?tier=high&meshalpha=1'), [['Models', 'mesh fix alp
 assert.deepEqual(engineOpts('?meshalpha=2'), []);
 assert.deepEqual(engineOpts('?meshalpha=0&atlas=1'), [['Models', 'texture atlas', 'true'], ['Models', 'mesh fix alpha', 'false']]);
 
+// OT3-1070: mip chains for the compressed world textures stored without them (visual only).
+assert.deepEqual(engineOpts('?mipgen=0'), [['General', 'build missing mipmaps', 'false']]);
+assert.deepEqual(engineOpts('?tier=high&mipgen=1'), [['General', 'build missing mipmaps', 'true']]);
+assert.deepEqual(engineOpts('?mipgen=2'), []);
+assert.deepEqual(engineOpts('?mipgen=0&meshalpha=0'), [['Models', 'mesh fix alpha', 'false'], ['General', 'build missing mipmaps', 'false']]);
+
 // applySetting: replace inside the right section, never duplicate (OpenMW refuses duplicates).
 const base = '[Video]\nwindow mode = 2\n[Models]\nmesh cleanup = true\n[Game]\nfoo = 1\n';
 let out = applySetting(base, 'Models', 'mesh cleanup', 'false');

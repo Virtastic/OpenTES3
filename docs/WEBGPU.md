@@ -631,7 +631,7 @@ OSG fork. This is the bulk of the 27-42 week estimate.
 | source (as osg::Image reports it) | with `texture-compression-bc` | without (or base not a multiple of 4) |
 |---|---|---|
 | DXT1 RGBA / DXT3 / DXT5, with a DDS chain | `bc1/2/3-rgba-unorm(-srgb)`, every stored level written as is | CPU decode of each stored level to `rgba8unorm` |
-| the same without stored mips | native, **one level** (no GPU mip generation on compressed data; the WebGL2 path's OSG patch drops these to LINEAR, which one level matches; counted by `__omwTexStats.compressedNoMips`); log `[gpu] bc without stored mips: one level` | CPU decode + CPU box-filter chain |
+| the same without stored mips | native, **one level** (no GPU mip generation on compressed data; the WebGL2 path's OSG patch drops these to LINEAR, which one level matches; counted by `__omwTexStats.compressedNoMips`); log `[gpu] bc without stored mips: one level`. Since OT3-1070 the 31 retail WORLD textures of this kind reach the bridge already decoded to RGB(A)8 by imagemanager (the RGB/RGBA row below: CPU box-filter chain); what still lands here is GUI | CPU decode + CPU box-filter chain |
 | DXT1 **RGB** (OSG: every DXT1 DDS without `DDPF_ALPHAPIXELS`, most of Morrowind's) | native when `bc1PunchThroughPixels` finds no texel of any level selecting the 3-colour index 3; otherwise CPU decode (GL reads that index opaque black, `bc1-rgba-unorm` transparent) | CPU decode, index 3 opaque black |
 | RGBA / BGRA bytes | `rgba8unorm` / `bgra8unorm` (no CPU swizzle; the web imagemanager already swaps BGRA bytes) | same |
 | RGB internal format fed 4 bytes (DDS X8R8G8B8) | CPU copy with alpha forced to 255 (was: alpha from the X byte) | same |

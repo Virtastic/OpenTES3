@@ -42,6 +42,7 @@
 
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/resource/imagemanager.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/stats.hpp>
 
@@ -1007,6 +1008,9 @@ void OMW::Engine::prepareEngine()
     mResourceSystem->getSceneManager()->setFilterSettings(Settings::general().mTextureMagFilter,
         Settings::general().mTextureMinFilter, Settings::general().mTextureMipmap,
         static_cast<float>(Settings::general().mAnisotropy));
+    // OT3-1070: before the first texture loads; pointless when nothing samples mips.
+    Resource::ImageManager::setBuildMissingMips(
+        Settings::general().mBuildMissingMipmaps && Settings::general().mTextureMipmap.get() != "none");
     // OT3-210: before anything parses a NIF, so rendering and collision see the same tree.
     Resource::NifFileManager::setMeshCleanup(Settings::models().mMeshCleanup);
     // OT3-964: the fix list's alpha entries (visual only; the fix list runs under the cleanup switch).
