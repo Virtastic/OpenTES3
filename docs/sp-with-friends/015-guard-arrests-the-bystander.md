@@ -69,7 +69,9 @@ opened on a plain greeting.
 - `server/test/worldstate.test.ts` (OT3-505 case): `alp` is relayed and bounded.
 - The C++ was not compiled in this lane (no docker). The coordinator's bake is its first full compile.
 - **To prove in a run:** s126 with a second, innocent client beside the guard. B's greeting must not be an arrest,
-  A's must be.
+  A's must be. Written in 28dd573f7 (branch ot3-fan-sp1063f), not run yet: the coordinator runs it after the next
+  bake. A is offered the arrest (choices 2 and 3). B greets the same guard while A's arrest window is still open, and
+  must get none of the 13 retail Greeting 0 Guard INFOs filtered on Alarmed, no jail-or-resist choice and no bounty.
 
 ## Not changed
 

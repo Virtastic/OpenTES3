@@ -7,7 +7,7 @@ Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 
 Hashes up to 5f3ccd565 are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01; later ones up to
 cf0b4af8a on ot3-fan-sp1063d (built on it; cherry-picked into OpenTES3 by d302fd67a); from ffa9d5179 on, on
-ot3-fan-sp1063e (built on OpenTES3 d302fd67a).
+ot3-fan-sp1063e (built on OpenTES3 d302fd67a); from 28dd573f7 on, on ot3-fan-sp1063f (built on it).
 
 **2026-12-01: converted to tickets** (the maintainer's "convert now"). Every finding up to 010 is
 its own Plane ticket, a child of OT3-1063, with the finding file's full content in its
@@ -54,5 +54,6 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | 012 | A friend's spell lands unseen on a third player's screen: no hit burst, explosion or shield glow | multiplayer visuals, magic | medium | fixed, unbaked (f5728f3ca: bolt contact, engine; 450b60157: relayed bursts and glows, engine + peer) | [012](012-friends-spells-land-unseen.md) |
 | 013 | A friend who cast in another cell walks into view without it: solid, unlit, falling, unshielded | multiplayer visuals, magic, movement | medium | fixed, unbaked (cf0b4af8a: engine + peer) | [013](013-friend-cast-out-of-view-shows-nothing.md) |
 | 014 | A follower just through a door is "streamed in another cell": talking to it or hitting it is refused | anti-cheat false positive, followers | low-medium | fixed, unbaked (ffa9d5179: peer) | [014](014-follower-through-door-refused.md) |
-| 015 | A guard chasing one player arrests their friend: "You violated the law", then jail or resist | crime and witnesses, dialogue | high | fixed, unbaked (d8385e390: engine + peer) | [015](015-guard-arrests-the-bystander.md) |
+| 015 | A guard chasing one player arrests their friend: "You violated the law", then jail or resist | crime and witnesses, dialogue | high | fixed, unbaked (d8385e390: engine + peer); its run is s126 (28dd573f7) | [015](015-guard-arrests-the-bystander.md) |
 | 016 | Every Propylon trip is counted as a door-link miss | anti-cheat false positive, travel | low (high if enforced) | fixed, unbaked (146c77acc: peer) | [016](016-propylon-counted-as-door-miss.md) |
+| 017 | In s1300's frames a blurred wall covers the right third of the third-person view at the Seyda Neen spawn | camera, harness spawn, content collision | low (harness frames; vanilla behaviour) | investigated: the stone base of the house over Arrille's, beside the harness's ?start and respawn point, not a tree and not multiplayer; diagnostic c8160ad99 (engine rebake: the pose mirror gives the camera's position); proposal for s1300's owner | [017](017-camera-beside-the-stone-base.md) |
