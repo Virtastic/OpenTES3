@@ -17,6 +17,7 @@
 #include <components/misc/constants.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/sceneutil/clusteredlighting.hpp>
+#include <components/sceneutil/lightcut.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 
 namespace SceneUtil
@@ -368,6 +369,14 @@ namespace SceneUtil
         size_t mLastFrameNumber;
         LightManager::LightList mLightList;
         std::set<SceneUtil::LightSource*> mIgnoredLightSources;
+        // OT3-1049: the view mLightList was picked for (another view in the same frame re-picks it).
+        osg::Matrix mLastView;
+        bool mHasView = false;
+        // OT3-1071: the ids of the lights the first view used last frame, ascending (the cut holds
+        // them against near-equal newcomers), and scratch for the cut.
+        std::vector<int> mHeldIds;
+        std::vector<LightCut::Light> mCutLights;
+        std::vector<std::size_t> mCutWinners;
     };
 
     void configureStateSetSunOverride(const osg::Light* light, osg::StateSet* stateset,

@@ -124,6 +124,16 @@ The desktop shadow basis is derived from the view frustum and shimmers as the ca
 build uses a fixed world-up basis with texel snapping (`components/sceneutil/mwshadowtechnique.cpp`)
 — a small quality win that also sidesteps per-frame shadow instability.
 
+### A stable per-object light cut (OT3-1071, OT3-1049)
+Upstream cut an object's point lights to `max lights` by radius over the squared distance to its
+bound's centre; a terrain or object-paging chunk is one object and changes size as the player
+walks, so the winners flipped (a lamp pool that comes and goes). The web cuts by the gap between
+the light and the nearest point of the bound, ties by reach then id, holds last frame's lamps
+against near-equal newcomers (`components/sceneutil/lightcut.hpp`, host-tested in
+`wasm-build/lightcut-hosttest`), and keys the light-list StateSet cache by the culling camera's
+view matrix as well as the ids, re-picking a node's list for a second view in the same frame
+(`components/sceneutil/lightmanager.cpp`).
+
 ### Distant land fog clipped to the view distance
 The page writes one `[Fog] distant land fog start/end` reference for every quality tier
 (18432/24576 since OT3-958, against upstream's 40960 end), and each weather scales it (Foggy, Ashstorm, Blizzard, ...), so a weather's
@@ -465,7 +475,9 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/resource/imagemanager.cpp`
 - `openmw/components/sceneutil/color.cpp`
 - `openmw/components/sceneutil/depth.cpp`
+- `openmw/components/sceneutil/lightcut.hpp` — OT3-1071: new, the stable light cut
 - `openmw/components/sceneutil/lightmanager.cpp`
+- `openmw/components/sceneutil/lightmanager.hpp` — OT3-1071/1049: the held light ids and the view a list was picked for
 - `openmw/components/sceneutil/morphgeometry.cpp`
 - `openmw/components/sceneutil/mwshadowtechnique.cpp`
 - `openmw/components/sceneutil/mwshadowtechnique.hpp`

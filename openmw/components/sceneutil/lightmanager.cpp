@@ -1,6 +1,7 @@
 // Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "lightmanager.hpp"
+#include "lightcut.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -15,6 +16,10 @@
 #include <components/shader/shadermanager.hpp>
 
 #include "memorybarrier.hpp"
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 namespace
 {
@@ -54,6 +59,45 @@ namespace
         mat(2, 3) = q;
         mat(3, 3) = r;
     }
+}
+
+namespace
+{
+    // OT3-1049: the light-list StateSet cache key: the view matrix's 16 values as raw bits, then the
+    // light-source ids in list order.
+    std::vector<int> lightListStateSetKey(const osg::Matrix& view, const SceneUtil::LightManager::LightList& list)
+    {
+        constexpr std::size_t viewInts = 16 * sizeof(osg::Matrix::value_type) / sizeof(int);
+        std::vector<int> key(viewInts);
+        std::memcpy(key.data(), view.ptr(), viewInts * sizeof(int));
+        key.reserve(viewInts + list.size());
+        for (const auto* bound : list)
+            key.push_back(bound->mLightSource->getId());
+        return key;
+    }
+
+    bool sameView(const osg::Matrix& a, const osg::Matrix& b)
+    {
+        return std::memcmp(a.ptr(), b.ptr(), 16 * sizeof(osg::Matrix::value_type)) == 0;
+    }
+
+#ifdef __EMSCRIPTEN__
+    // OT3-1071: window.__omwLightStats, read per frame by the draw-up scenarios (drawup.mjs
+    // FRAME_STATE). Running totals since boot, published every 4th frame from update():
+    //   lists     light lists picked (one per lit node per frame and view);
+    //   overflow  of those, the ones with more candidates than max lights (a cut was made);
+    //   changed   overflowing picks of the main view whose winners differ from the node's last
+    //             frame: a lamp switched on or off on that object (the pop the cut must not make
+    //             while nothing in the world moved);
+    //   repicks   picks for a second view in the same frame (OT3-1049: the water reflection, the map);
+    //   maxCand   the most candidates one node had since the last publish.
+    struct WebLightStats
+    {
+        double mLists = 0, mOverflow = 0, mChanged = 0, mRepicks = 0;
+        unsigned mMaxCandidates = 0;
+    };
+    WebLightStats sWebLightStats;
+#endif
 }
 
 namespace SceneUtil
@@ -514,6 +558,27 @@ namespace SceneUtil
 
         mLights.clear();
         mLightsInViewSpace.clear();
+#ifdef __EMSCRIPTEN__
+        if (frameNum % 4 == 0)
+        {
+            EM_ASM(
+                {
+                    var s = {};
+                    s.lists = $0;
+                    s.overflow = $1;
+                    s.changed = $2;
+                    s.repicks = $3;
+                    s.maxCand = $4;
+                    s.maxLights = $5;
+                    s.frame = $6;
+                    globalThis.__omwLightStats = s;
+                },
+                sWebLightStats.mLists, sWebLightStats.mOverflow, sWebLightStats.mChanged, sWebLightStats.mRepicks,
+                static_cast<double>(sWebLightStats.mMaxCandidates), static_cast<double>(getMaxLights()),
+                static_cast<double>(frameNum));
+            sWebLightStats.mMaxCandidates = 0;
+        }
+#endif
         // The cached StateSets hold this frame's light positions/colours in view space, so they
         // are only valid for the frame that built them.
         mLightListStateSetCache.clear();
@@ -547,10 +612,11 @@ namespace SceneUtil
         // same lamps get the same StateSet object -- which also means osg::State sees the SAME
         // uniform pointer twice in a row and can skip the re-upload. Cleared each frame in
         // update(), so the per-frame values below stay correct.
-        std::vector<int> key;
-        key.reserve(lightList.size());
-        for (const auto* bound : lightList)
-            key.push_back(bound->mLightSource->getId());
+        // OT3-1049: the uniform holds each light's position times THIS camera's view matrix, so the
+        // key starts with the view (as raw bits). Keyed by the ids alone, a camera with another view
+        // (the interior water reflection, the local map) got the main view's positions; refraction
+        // shares the main view's matrix and still shares its StateSets.
+        std::vector<int> key = lightListStateSetKey(*viewMatrix, lightList);
 
         auto cached = mLightListStateSetCache.find(key);
         if (cached != mLightListStateSetCache.end())
@@ -722,11 +788,16 @@ namespace SceneUtil
         // Don't use Camera::getViewMatrix, that one might be relative to another camera!
         const osg::RefMatrix* viewMatrix = cv->getCurrentRenderStage()->getInitialViewMatrix();
 
-        // Update light list if necessary
-        // This makes sure we don't update it more than once per frame when rendering with multiple cameras
-        if (mLastFrameNumber != cv->getTraversalNumber())
+        // Update the light list once per frame and view. Upstream computed it once per frame, from the
+        // first camera that culled the node, and every later camera reused it (OT3-1049): a camera
+        // with another view (the interior water reflection, the local map) then picked lights by
+        // the main view's bounds. Refraction shares the main view and still reuses the list.
+        const bool newFrame = mLastFrameNumber != cv->getTraversalNumber();
+        if (newFrame || !mHasView || !sameView(mLastView, *viewMatrix))
         {
             mLastFrameNumber = cv->getTraversalNumber();
+            mLastView = *viewMatrix;
+            mHasView = true;
 
             // Get the node bounds in view space
             // NB: do not node->getBound() * modelView, that would apply the node's transformation twice
@@ -745,31 +816,62 @@ namespace SceneUtil
             const std::vector<LightManager::LightSourceViewBound>& lights
                 = mLightManager->getLightsInViewSpace(cv, viewMatrix, mLastFrameNumber);
 
-            mLightList.clear();
+            LightManager::LightList candidates;
             for (const LightManager::LightSourceViewBound& light : lights)
             {
                 if (mIgnoredLightSources.contains(light.mLightSource))
                     continue;
 
                 if (light.mViewBound.intersects(nodeBound))
-                    mLightList.push_back(&light);
+                    candidates.push_back(&light);
             }
 
+            // OT3-1071: the stable cut (lightcut.hpp). Keyed by the gap to the nearest point of the
+            // bound, not the distance to its centre (a terrain or paging chunk's centre jumps when
+            // the quadtree splits it, and the winners flipped: the lamp pool that comes and goes),
+            // with last frame's lights held against near-equal newcomers. Ordered by id, so one set
+            // of lights is one cached StateSet.
             const size_t maxLights = mLightManager->getMaxLights();
-
-            if (mLightList.size() > maxLights)
+            mCutLights.clear();
+            mCutLights.reserve(candidates.size());
+            for (const auto* light : candidates)
             {
-                // Sort by proximity to object: prefer closer lights with larger radius
-                std::sort(mLightList.begin(), mLightList.end(),
-                    [&](const SceneUtil::LightManager::LightSourceViewBound* left,
-                        const SceneUtil::LightManager::LightSourceViewBound* right) {
-                        const float leftDist = (nodeBound.center() - left->mViewBound.center()).length2();
-                        const float rightDist = (nodeBound.center() - right->mViewBound.center()).length2();
-                        // A tricky way to compare normalized distance. This avoids division by near zero
-                        return left->mViewBound.radius() * rightDist > right->mViewBound.radius() * leftDist;
-                    });
+                const osg::Vec3f& c = light->mViewBound.center();
+                mCutLights.push_back(
+                    { c.x(), c.y(), c.z(), light->mViewBound.radius(), light->mLightSource->getId() });
+            }
+            const LightCut::Bound bound{ nodeBound.center().x(), nodeBound.center().y(), nodeBound.center().z(),
+                nodeBound.radius() };
+            LightCut::select(bound, mCutLights, maxLights, mHeldIds, mCutWinners);
 
-                mLightList.resize(maxLights);
+            mLightList.clear();
+            for (std::size_t index : mCutWinners)
+                mLightList.push_back(candidates[index]);
+
+#ifdef __EMSCRIPTEN__
+            sWebLightStats.mLists += 1;
+            sWebLightStats.mMaxCandidates
+                = std::max(sWebLightStats.mMaxCandidates, static_cast<unsigned>(candidates.size()));
+            if (!newFrame)
+                sWebLightStats.mRepicks += 1;
+            if (candidates.size() > maxLights)
+            {
+                sWebLightStats.mOverflow += 1;
+                bool same = newFrame && mHeldIds.size() == mCutWinners.size();
+                for (std::size_t i = 0; same && i < mCutWinners.size(); ++i)
+                    same = mHeldIds[i] == mCutLights[mCutWinners[i]].id;
+                if (newFrame && !mHeldIds.empty() && !same)
+                    sWebLightStats.mChanged += 1;
+            }
+#endif
+
+            // Hold the main (first) view's lights for the next frame; another view in the same frame
+            // picks its own list against them but does not replace them.
+            if (newFrame)
+            {
+                mHeldIds.clear();
+                for (std::size_t index : mCutWinners)
+                    mHeldIds.push_back(mCutLights[index].id); // ascending: select() orders by id
             }
         }
 
