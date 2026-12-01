@@ -10,6 +10,8 @@ local async = require('openmw.async')
 local input = require('openmw.input')
 local types = require('openmw.types')
 local mp = require('openmw.mp')
+local pagevis = require('scripts.mp.pagevis') -- OT3-1063 finding 028
+local visState = pagevis.new()
 local I = require('openmw.interfaces')
 local self = require('openmw.self')
 local nearby = require('openmw.nearby')
@@ -728,6 +730,8 @@ local function deadGuardTick()
 end
 
 local function movementTick()
+    -- OT3-1063 finding 028: a session (re)joined in a background tab is told so.
+    if pagevis.tick(visState, mp.status().state == 'Joined') then mp.sendEvent('ClientVisibility', { hidden = true }) end
     if mp.status().state ~= 'Joined' then
         lastCellKey = nil -- rejoin resends PlayerCellChange (required to become visible)
         simAcc = 0 -- time spent unjoined is not movement the avatar owes
@@ -1297,8 +1301,13 @@ local function dispatch(cmd)
         local lang = cmd:match('^lang:(%a+)$')
         if lang then l10n.setLang(lang); mp.set('lang', l10n.lang) end
 
+        -- OT3-1063 finding 028: kept, and sent only to a Joined session (pagevis.lua); each new
+        -- session is told a hidden tab in movementTick.
         local vis = cmd:match('^vis:(%a+)$')
-        if vis then mp.sendEvent('ClientVisibility', { hidden = vis == 'hidden' }) end
+        if vis then
+            local tell = pagevis.said(visState, vis == 'hidden', mp.status().state == 'Joined')
+            if tell ~= nil then mp.sendEvent('ClientVisibility', { hidden = tell }) end
+        end
 
         local uiWhich = cmd:match('^openui:(%a+)$')
         if uiWhich then core.sendGlobalEvent('mpOpenUi', { which = uiWhich }) end

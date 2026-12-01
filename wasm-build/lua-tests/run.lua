@@ -22557,6 +22557,39 @@ do
   check('placeheal.lua is installed with the other mp scripts', cm:find('scripts/mp/placeheal.lua', 1, true) ~= nil)
 end
 
+print('OT3-1063 finding 028 pagevis.lua: every session is told a hidden tab, not only the edge')
+do
+  local pv = require('scripts.mp.pagevis')
+  -- Live 2026-12-01 11:18-11:22: hidden while Joined (told), then the session dropped and rejoined
+  -- twice in the background tab; the old player.lua sent only on the page's edges.
+  local s = pv.new()
+  check('hidden while Joined is sent at once', pv.said(s, true, true) == true)
+  check('...and not again on the next frames', pv.tick(s, true) == nil and pv.tick(s, true) == nil)
+  check('the session drops: nothing to send while down', pv.tick(s, false) == nil)
+  check('the redial joins with the tab still hidden: the new session is told once (old code: never)',
+    pv.tick(s, true) == true and pv.tick(s, true) == nil)
+  local b = pv.new()
+  check('hidden while connecting (the server would drop it) is kept, not sent', pv.said(b, true, false) == nil)
+  check('...and told on the join', pv.tick(b, true) == true)
+  local c = pv.new()
+  check('shown while connecting: a new session starts visible, nothing to say', pv.said(c, false, false) == nil and pv.tick(c, true) == nil)
+  check('back to the front while Joined is sent', pv.said(c, true, true) == true and pv.said(c, false, true) == false)
+  check('no word from the page (the peer, a test): never sends', pv.tick(pv.new(), true) == nil)
+  check('nonsense from the page is ignored', pv.said(pv.new(), 'x', true) == nil)
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local reqAt = pl:find("local pagevis = require('scripts.mp.pagevis')", 1, true)
+  local tickAt = pl:find("if pagevis.tick(visState, mp.status().state == 'Joined') then mp.sendEvent('ClientVisibility', { hidden = true }) end", 1, true)
+  local mtAt = pl:find('local function movementTick()', 1, true)
+  check('player.lua requires it before movementTick, which asks it every frame before the Joined gate',
+    reqAt ~= nil and mtAt ~= nil and tickAt ~= nil and reqAt < mtAt and tickAt > mtAt
+    and tickAt < pl:find("if mp.status().state ~= 'Joined' then", mtAt, true))
+  check('the page command goes through pagevis.said (no bare send on the edge)',
+    pl:find("local tell = pagevis.said(visState, vis == 'hidden', mp.status().state == 'Joined')", 1, true) ~= nil
+    and pl:find("if vis then mp.sendEvent('ClientVisibility', { hidden = vis == 'hidden' }) end", 1, true) == nil)
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('pagevis.lua is installed with the other mp scripts', cm:find('scripts/mp/pagevis.lua', 1, true) ~= nil)
+end
+
 print('OT3-903 puppet.lua: an NPC copy under its holder\'s floor is snapped back (the far gap is 3D)')
 do
   local It = require('scripts.mp.interp')

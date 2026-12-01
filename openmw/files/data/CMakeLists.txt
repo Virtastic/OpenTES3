@@ -169,6 +169,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/walkreport.lua
     scripts/mp/pptoggle.lua
     scripts/mp/placeheal.lua
+    scripts/mp/pagevis.lua
     scripts/mp/guard.lua
     scripts/mp/outbox.lua
     scripts/mp/social.lua
