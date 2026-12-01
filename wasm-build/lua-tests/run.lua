@@ -22519,6 +22519,24 @@ do
   check('an NPC that keeps falling is put back MAX_HEALS times in the window', heals == ph.MAX_HEALS, table.concat(verdicts, ' '))
   check('...then said once and left where it is', gaveups == 1, table.concat(verdicts, ' '))
   check('...and put back again once the window has passed', ph.judge('k3', 100 + ph.HEAL_WINDOW + 10, sea, placed, true, 0) == 'heal')
+  -- OT3-1063 finding 027: A BODY STILL FALLING IS NOT JUDGED. Live, release 3c, 2026-12-01 11:17:37:
+  -- Tarhiel ("agronian guy", placed at (-16747,-58568,3132) on the platform fallingScript takes
+  -- away) was read 400+ u under his spot while he fell and at 668 (the terrain: his landing) at the
+  -- next: he was put back on the platform and fell a second time in front of the player.
+  local sky = { x = -16747, y = -58568, z = 3132 }
+  check('a falling body is a fall at each reading (the old rule healed on the second)',
+    (ph.fallen({ x = -16747, y = -58568, z = 2600 }, sky, false, 0)) and (ph.fallen({ x = -16747, y = -58568, z = 668 }, sky, false, 0)))
+  check('Tarhiel 532 u under his platform, falling: not judged yet',
+    ph.judge('tarhiel', 35, { x = -16747, y = -58568, z = 2600 }, sky, false, 0) == nil)
+  check('...and 1932 u further down two seconds later, just landed: not put back (live: put back)',
+    ph.judge('tarhiel', 37, { x = -16747, y = -58568, z = 668 }, sky, false, 0) == nil)
+  check('...dead at the foot of it: nothing judged, nothing put back', ph.judge('tarhiel', 39, nil) == nil and ph.heals('tarhiel') == 0)
+  check('a body that fell and lies still (through a floor) is still put back on the second still reading',
+    ph.judge('floor', 10, { x = 0, y = 0, z = 1000 }, { x = 0, y = 0, z = 2000 }, false, nil) == nil
+    and ph.judge('floor', 12, { x = 0, y = 0, z = 500 }, { x = 0, y = 0, z = 2000 }, false, nil) == nil
+    and ph.judge('floor', 14, { x = 0, y = 0, z = 500 }, { x = 0, y = 0, z = 2000 }, false, nil) == 'heal')
+  check('a swimmer bobbing a few units between checks is at rest', ph.judge('bob', 10, sea, placed, true, 0) == nil
+    and ph.judge('bob', 12, { x = sea.x, y = sea.y, z = sea.z + ph.REST - 4 }, placed, true, 0) == 'heal')
   -- Rows only for NPCs that fell: the table does not grow with every NPC checked.
   local before = ph.size()
   for i = 1, 50 do ph.judge('ok' .. i, 10, { x = 0, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }, false, 0) end

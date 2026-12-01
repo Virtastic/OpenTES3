@@ -791,8 +791,12 @@ local function onUpdate(dt)
     if farOff then -- NPC/creature puppets only: a friend on a slow link legitimately trails farther, and a pop there is worse than the lag (s172 #180: 5 snaps)
         farSince = farSince or now
         if now - farSince > FAR_SNAP_S then
-            print(string.format('[mp] puppet far-gap snap: %.0f u off (flat %.0f, dz %.0f%s) for %.1f s (%s)', farGapD, dist2d, dz,
-                floorGap and ': off its holder\'s floor' or '', now - farSince, tostring(actorKey or playerId)))
+            -- OT3-1063 finding 027: and WHAT and where. A runtime spawn's key (o:@0x331, live 2026-12-01
+            -- 11:17, dz 199 three times) names nothing a later reader can find in the peer log.
+            local okR, rec = pcall(function() return self.object.recordId end)
+            print(string.format('[mp] puppet far-gap snap: %.0f u off (flat %.0f, dz %.0f%s) for %.1f s (%s) %s copy z %.0f holder z %.0f',
+                farGapD, dist2d, dz, floorGap and ': off its holder\'s floor' or '', now - farSince, tostring(actorKey or playerId),
+                okR and tostring(rec) or '?', pos.z, target.z))
             requestSnap(target, 'far')
             farSince = nil
         end
