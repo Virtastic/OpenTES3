@@ -232,8 +232,9 @@ Queue for the next agent:
 ## 2026-12-01: research pass 30 (twenty-seventh standing agent, branch ot3-fan-gfx1065aa)
 
 Queue item 0: the mood-lights note's 📎 comment (0df7e769) was updated from the committed file and checked identical
-by script (18,346 characters). INDEX.md's (f8857464) is updated at the end of this pass, after this pass's own rows,
-so it is sent once. Item 1: **s1283 did not run in release 7's proof run** (`proof-r7.out`: SKIP, it is a measurement
+by script (18,346 characters). The new note's comment (6a617e63) was posted and checked identical. **Stale at the
+end of this pass** (too large to send beside this pass's work): INDEX.md's (f8857464), this log's (ef206483) and the
+budget note's (9e884890); the atlas note's (c87ffda9) too unless the report says it was sent. Item 1: **s1283 did not run in release 7's proof run** (`proof-r7.out`: SKIP, it is a measurement
 scenario and needs `MEASURE_ON=1`); the A/B needs the coordinator to run it with that flag. Item 2: no `wgcmp-r12*`
 log yet. Item 3: the live gateway log read once at 16:02 UTC (counted, no line copied): the same single high-tier
 session, now 159 lines.
@@ -252,8 +253,9 @@ session, now 159 lines.
 
 Queue for the next agent:
 
-0. Check the 📎 comments of this pass match the committed files (INDEX.md f8857464, SESSION-LOG.md ef206483, the
-   atlas note c87ffda9, the budget note 9e884890, the new particles note): any not updated in pass 30 goes first.
+0. **Update the stale 📎 comments from the committed files, first, one per call** (each echoes about 2x the file):
+   INDEX.md (f8857464), SESSION-LOG.md (ef206483), the budget note (9e884890), and the atlas note (c87ffda9) if not
+   sent in pass 30. Compare by script (`verify.py` in the scratchpad).
 1. s1283 with `MEASURE_ON=1` (ask the coordinator; release 7's proof run skipped it): `meshes > 0` per tier, the
    paired draw change, `atlasPeakMb`, seams at 2 m and 30 m.
 2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`) into the parity note; s1068 on WebGPU.
