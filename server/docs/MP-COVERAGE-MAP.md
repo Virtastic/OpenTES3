@@ -279,6 +279,7 @@ detect them.
 |---|---|---|
 | Forged peer-only events (AvatarStats/ItemStates/Effects, PlayerArrest/Crime) | world-peer-only gates, tested | OK |
 | Non-holder actor claims (follow/escort/travel/combat/disposition) | bounded to self / lock holder; follower cap 8 | OK |
+| A party member's stray blows on your companion (OT3-1063, finding 018) | friendly hits counted per attacker: a friend's first three are forgiven, the friend's 4th turns the companion on the friend, never on its leader | FIXED 12-01 (14bac4e45). Unit: friendlyfire.test.ts; scenario s1334 (unrun) |
 | A companion across the player's RELOG | the claim named a session id and the peer dropped the follow when it left; claims carry the character and are rebound on the returning session's first cell change | FIXED 09-15. Unit: actor.test.ts |
 | The dead stay dead across a PEER restart | the client replayed deaths by the wire key against a table keyed by object id (matched nothing) and the holder never got the cell record; both fixed, the holder kills recorded corpses for real | FIXED 09-15. Live: s157 |
 | The holder HEARS its far cells (doors, locks, placed objects) | relays were gated on the peer's avatar neighbourhood; a holder hears every relay for a cell it holds and asks for the record at grant | FIXED 09-15. Unit: holderhears.test.ts |
