@@ -230,6 +230,7 @@ set(BUILTIN_DATA_FILES
     shaders/debug.omwfx
     shaders/edgeaa.omwfx
     shaders/ssao.omwfx
+    shaders/godrays.omwfx
     shaders/internal_distortion.omwfx
 
     mygui/core.skin

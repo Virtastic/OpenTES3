@@ -94,8 +94,14 @@
 //                            p50/p95 pairs are the per-tier budget's record (perf-budget.md)
 //   OT3-1216 wetness         high and mid in RAIN at balmora-street: base, ?pbr=1&wet=1, and on high
 //                            ?pbr=1&wet=0 (wetness alone off)
+//   OT3-1186 / OT3-1115     the volumetric look (aerial haze, god rays; OFF by default until the
+//   volumetric look          look call): ?volfog=0&godrays=0 against ?volfog=1&godrays=1, an
+//                            Ashlands ash storm at ash-vista (high and mid), Balmora at dusk
+//                            (19:00), the Bitter Coast at dawn (07:00, Foggy); OT3-1115 ?godrays=0
+//                            against ?godrays=1 into the morning sun (hill-sun). The 'on' boots FAIL
+//                            on a shader or technique error
 // Variants that boot alike share one boot (high with no switch is the baseline of five tickets),
-// so the default selection is 45 boots, one after the other, one client at a time.
+// so the default selection is 55 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:

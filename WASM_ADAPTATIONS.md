@@ -289,6 +289,11 @@ on low (QA). Its strength is the base value in interiors and under a sun and ris
 `uOvercast` times that when the sun is hidden by day (`omw.sunVis`, the weather's Glare_View), the
 contact shade the shadow map stops giving once O1 skips it. No C++ changes: the pass is a plain
 technique, baked into `openmw.data` and through the WG5 WGSL bake.
+OT3-1115 (R3c): `shaders/godrays.omwfx`, half-resolution screen-space god rays (a radial blur of the
+bright sky near the sun's screen position outdoors, of the window panes along the interior light's
+direction indoors; by day, not underwater; two rgba16f half-resolution targets, 24 taps). The page puts it
+in the default chain before `adjustments` on the high tier only (`godrays,adjustments`); `?godrays=0|1`
+for one boot. No C++ changes: a plain technique, baked into `openmw.data` and through the WG5 WGSL bake.
 The web scene is written to an 8-bit target and the `adjustments` pass then lifts it with the web's
 gamma (1.2), so each dark 8-bit step lands 2-3 levels apart on screen and night gradients band
 (88b3e8a1's s992 night stills had no pixel at green 1, 2, 5, 7, 9, 12, 15, 18, 22). `[Shaders] web

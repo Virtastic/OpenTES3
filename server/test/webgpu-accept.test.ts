@@ -59,7 +59,10 @@ test('OT3-252: s1010 toggles every shipped technique live at fixed views and boo
   assert.equal(POST_PLAN.msaa.samples, 4);
   const page = read('play/index.html');
   assert.ok(page.includes("(/[?&]aa=(\\d+)/.test(location.search) ? 'antialiasing = ' + RegExp.$1 + '\\n' : '')"), 'the page writes ?aa= as [Video] antialiasing');
-  assert.ok(page.includes("return m ? decodeURIComponent(m[1]) : 'adjustments';"), "the page's default chain is adjustments (the live boot's start)");
+  // OT3-1115: the default chain ends in adjustments, with the god rays before it on high; the live boot
+  // turns them off (?godrays=0) so it starts from adjustments alone.
+  assert.ok(page.includes("if (__godrays) chain.push('godrays');\n                   chain.push('adjustments');"), "the page's default chain ends in adjustments");
+  assert.match(POST_PLAN.live.query, /[?&]godrays=0\b/, "the live boot's start is adjustments alone");
 });
 
 test('OT3-252: chainCommands takes any chain to any other with the HUD\'s two calls', opts, async () => {

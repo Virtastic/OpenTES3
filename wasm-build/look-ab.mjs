@@ -23,8 +23,9 @@
 export const WEATHER = { clear: 0, cloudy: 1, foggy: 2, overcast: 3, rain: 4, thunder: 5, ash: 6, blight: 7, snow: 8, blizzard: 9 };
 
 /** The regions a run's weather is forced in (the spawn is Bitter Coast; the hill may be either;
- *  OT3-964's chokeweed field is in the West Gash). REGIONS[0] is the spawn's. */
-export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region', 'West Gash Region'];
+ *  OT3-964's chokeweed field is in the West Gash; OT3-1186's ash vista in the Ashlands). REGIONS[0]
+ *  is the spawn's. */
+export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region', 'West Gash Region', 'Ashlands Region'];
 
 /**
  * Where the views stand: absolute world positions, the same on every boot. snapto: runs with
@@ -74,6 +75,10 @@ export const SPOTS = {
   // spawn's ref fargoth is near, for the mwscript: hook); s990 lays the pieces of VIEWS
   // glass-closeup's `place` on the ground in front of the body (PlaceItem) once the pose is read back.
   glassyard: { x: -11988, y: -69632, z: 120 },
+  // OT3-1186: the centre of cell -1,7 (Ashlands Region; LAND mean height 5612, on the western slope
+  // of Red Mountain north-east of Ald'ruhn), the highest Ashlands cell with the lowlands west of it
+  // (-2..-5,7: means 3391, 2731, 1720) to fill with haze and ash.
+  ashlands: { x: -4096, y: 61440, z: 7000 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -108,6 +113,10 @@ export function sunGlareFade(hour, t = SUN_TIMES) {
 export const SUN_HOUR = 8;
 // OT3-1104: the night hour of the dither A/B (the s992 night stills' 23:00).
 export const NIGHT_HOUR = 23;
+// OT3-1186 / OT3-1115: dusk in Balmora (the sun low in the west, an hour before it sets at 20) and
+// dawn on the Bitter Coast (an hour after sunrise).
+export const DUSK_HOUR = 19;
+export const DAWN_HOUR = 7;
 // The sun sits this far above the frame centre (the glare's cone is 30 deg,
 // Weather_Sun_Glare_Fader_Angle_Max; the first person vertical field of view is 60, so 30 each way).
 export const SUN_ABOVE_DEG = 7;
@@ -164,6 +173,8 @@ export const VIEWS = {
   // OT3-1157: the generated normal maps' surfaces. Vivec's canton walls (drawup.mjs vivec-canton's
   // pose); its lamp-lit interiors are s1280's (DRAWUP_PLACES=balmora-mages,arkngthand).
   'vivec-walls': { spot: 'vivec', yaw: -95.0, pitch: 3.0, what: 'Vivec from the north shore: the canton walls across the water (OT3-1157)' },
+  // OT3-1186: from the Red Mountain slope west over the Ashlands lowlands toward Ald'ruhn.
+  'ash-vista': { spot: 'ashlands', yaw: -100.0, pitch: 4.0, what: "from Red Mountain's western slope over the Ashlands lowlands (OT3-1186 haze and ash depth)" },
 };
 const VIEW_ORDER = Object.keys(VIEWS);
 
@@ -448,6 +459,49 @@ export const TICKETS = [
       { name: 'mid-pbr1-wet1', tier: 'mid', params: { pbr: 1, wet: 1 }, asserts: ['shaders'] },
     ],
   },
+  // OT3-1186 / OT3-1115 (the volumetric look: the height-aware aerial haze in fog.glsl and the
+  // half-resolution god rays, maintainer 2026-12-01: "they have to pass the performance tests, don't
+  // bog people down"). Each pair is ALL the new features off (?volfog=0&godrays=0) against them on
+  // (?volfog=1&godrays=1: off by default since the OT3-1065 integration), so the frame p50/p95 difference per view is the cost the budget (perf-budget: high +2.0 ms
+  // p50 / +3.0 p95, mid +1.0 / +1.5, low +0) is judged on. Every 'on' boot FAILS on a shader or
+  // technique error. The Mages Guild window (an interior: s990 poses exterior spots only) is s1280's:
+  // DRAWUP_PLACES=balmora-mages with DRAWUP_QUERY=&volfog=0&godrays=0 against the same without it.
+  {
+    id: 'OT3-1186', what: 'aerial haze + god rays in an Ashlands ash storm, high and mid: all off (?volfog=0&godrays=0) against ?volfog=1&godrays=1 (off by default)',
+    weather: 'ash', views: ['ash-vista'],
+    variants: [
+      { name: 'high-off', tier: 'high', params: { volfog: 0, godrays: 0 } },
+      { name: 'high-on', tier: 'high', params: { volfog: 1, godrays: 1 }, asserts: ['shaders'] },
+      { name: 'mid-off', tier: 'mid', params: { volfog: 0 }, baseline: true },
+      { name: 'mid-on', tier: 'mid', params: { volfog: 1 }, against: 'mid-off', asserts: ['shaders'] },
+    ],
+  },
+  {
+    id: 'OT3-1186-dusk', what: 'aerial haze + god rays in Balmora at dusk (19:00, Clear): all off against ?volfog=1&godrays=1 (off by default)',
+    weather: 'clear', hour: DUSK_HOUR, views: ['balmora-street'],
+    variants: [
+      { name: 'high-off', tier: 'high', params: { volfog: 0, godrays: 0 } },
+      { name: 'high-on', tier: 'high', params: { volfog: 1, godrays: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    id: 'OT3-1186-dawn', what: 'aerial haze + god rays over the Bitter Coast at dawn (07:00, Foggy: the swamp mist): all off against ?volfog=1&godrays=1 (off by default)',
+    weather: 'foggy', hour: DAWN_HOUR, views: ['coast', 'hill-coast'],
+    variants: [
+      { name: 'high-off', tier: 'high', params: { volfog: 0, godrays: 0 } },
+      { name: 'high-on', tier: 'high', params: { volfog: 1, godrays: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    // Into the morning sun from the hill (OT3-925's pose and boot: its default page is this one's).
+    // Rays through a canopy are s1280's (DRAWUP_PLACES with a Bitter Coast or Ascadian tree line).
+    id: 'OT3-1115', what: 'god rays alone: into the morning sun from the hill (08:00, Clear), ?godrays=0 against ?godrays=1 (off by default)',
+    weather: 'clear', hour: SUN_HOUR, views: ['hill-sun'],
+    variants: [
+      { name: 'high-godrays0', tier: 'high', params: { godrays: 0 } },
+      { name: 'high-godrays1', tier: 'high', params: { godrays: 1 }, asserts: ['shaders'] },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
@@ -498,6 +552,10 @@ export const SETTING_OF = {
   pbr: ['Shaders', 'pbr lite', (v) => (Number(v) === 1 ? 'true' : '(absent)')],
   pbrambient: ['Shaders', 'pbr ambient specular', (v) => (Number(v) === 1 ? 'true' : 'false')],
   wet: ['Shaders', 'pbr wetness', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1186: the aerial haze (off by default until the tier defaults are on; ?volfog=0|1 for the A/B).
+  volfog: ['Fog', 'web aerial haze', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1115: the god rays in the default chain (off by default until the tier defaults are on; ?godrays=0|1).
+  godrays: ['Post Processing', 'chain', (v) => (Number(v) === 1 ? 'godrays,adjustments' : 'adjustments')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:

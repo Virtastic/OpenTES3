@@ -3846,13 +3846,21 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              ? ''
              : ('[Post Processing]\nenabled = true\nchain = ' +
                 (function(){ var m=/[?&]ppchain=([^&]*)/.exec(location.search);
+                   if (m) return decodeURIComponent(m[1]);
+                   // The default chain, in order: ambient occlusion, then the god rays, then the tone
+                   // and colour pass last. Every pass before adjustments works on the linear picture.
                    // OT3-1192/OT3-1133: screen-space ambient occlusion (shaders/ssao.omwfx), OFF by
-                   // default until the look check. ?ssao=1 puts it first in the chain (before the
-                   // tone and colour pass, while the light is linear) on mid and high; low has none
-                   // (?ssao=force overrides, QA). ?ppchain= still names the chain outright.
+                   // default until the look check. ?ssao=1 puts it first in the chain on mid and high;
+                   // low has none (?ssao=force overrides, QA). ?ppchain= still names the chain outright.
+                   // OT3-1115: the god rays (__godrays: TIER.godrays once the tier defaults are on;
+                   // ?godrays=0|1).
                    var ao = (/[?&]ssao=(1|force)\b/.exec(location.search) || [])[1];
                    var withAo = ao === 'force' || (ao === '1' && __tier !== 'low');
-                   return m ? decodeURIComponent(m[1]) : (withAo ? 'ssao,adjustments' : 'adjustments'); })() + '\n' +
+                   var chain = [];
+                   if (withAo) chain.push('ssao');
+                   if (__godrays) chain.push('godrays');
+                   chain.push('adjustments');
+                   return chain.join(','); })() + '\n' +
                 (/[?&]postaa=([01])(?:&|$)/.test(location.search) ? 'edge antialiasing = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
                 // OT3-1110 (QA only; nothing is written without the parameter, so the engine default
                 // stands: off): ?floatscene=1 renders the scene to RGBA16F for one boot (WebGL2 with
