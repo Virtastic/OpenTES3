@@ -27,10 +27,15 @@
 //      names B (range or left) within 30 s; the crab never names B again and stays on A (no reset).
 //   5. A LEAVES TOO (relog): the table empties: "aggro drop" names A (disconnect) and "aggro reset"
 //      says the crab forgave and healed (healed=1: it had lost health).
-//   6. A PET'S THREAT IS ITS PLAYER'S: B, back 250 u from the crab, summons a scamp (a real cast,
-//      s115's way), strikes the crab once and then stops: every "aggro hit:" line after that is the
-//      scamp's blow, and each must be credited to B (pid=B). A crab that loses health with no such
-//      line is a FINDING: the pet's damage was not credited.
+//   6. A PET'S THREAT IS ITS PLAYER'S: B, back 250 u from the crab (A 5,000 u off, past the leash),
+//      summons a scamp (a real cast, s115's way) and never strikes: the crab (Fight 83) engages B on
+//      sight and the scamp fights for B, so every "aggro hit:" line from the summon on is the
+//      scamp's blow (the peer's "hit on peer: mudcrab by scamp_summon" says so), and each must be
+//      credited to B (pid=B); the crab names no one else. A crab that loses health with no such
+//      line is a FINDING: the pet's damage was not credited. (Proof d302fd67: the crab had named B
+//      on sight BEFORE the summon, so the step's old "B strikes, then a target line names B" never
+//      came -- B already was the target -- and B's strike landed on the crab the scamp had left at
+//      1.6 hp and killed it. The scamp's own blow was credited to B: "+13.351 ... pid=3".)
 //   7. GUARDS AND CRIME ARE VANILLA: A assaults a Seyda Neen imperial guard (A wanted), B strikes the
 //      same guard harder; the peer never prints an "aggro target:" line for a guard.
 // RETAIL DATA + the managed sim peer required. Unrun at commit time (needs an engine + peer bake).
@@ -123,7 +128,7 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   let [a, b] = await seydaPair(ctx, LABELS);
   const pidOf = async (c) => Number(await c.eval('window.omw.state.playerId||0'));
-  const [pa, pb] = [await pidOf(a), await pidOf(b)];
+  let [pa, pb] = [await pidOf(a), await pidOf(b)];
   assert.ok(pa > 0 && pb > 0 && pa !== pb, `player ids A=${pa} B=${pb}`);
   const who = (pid) => (pid === pa ? 'A' : pid === pb ? 'B' : `pid ${pid}`);
   const step = (n, what) => ctx.log(`step ${n} (${what}): the crab's target on the peer = ${currentTarget(ctx) === null ? 'none' : who(currentTarget(ctx))}`);
@@ -196,10 +201,13 @@ export default async function run(ctx) {
   const hpBefore = (await crabRow(a))?.hp;
   const m5 = aggroOf(ctx).length;
   a = await relog(ctx, a, LABELS[0]);
+  const paOld = pa;
+  pa = await pidOf(a); // a relog is a new session: a new player id (proof d302fd67: pid 2 -> 4)
+  ctx.log(`  A relogged: pid ${paOld} -> ${pa}`);
   const reset = await waitAggro(ctx, m5, (e) => e.kind === 'reset', 120_000, 'step 5: A relogged (B gone) and the crab never reset');
   const after5 = aggroOf(ctx).slice(m5);
   ctx.log(`  crab hp before ${hpBefore}; ${said(after5)}`);
-  assert.ok(after5.some((e) => e.kind === 'drop' && subjectPid(e) === pa), `step 5: no drop of A before the reset:\n    ${said(after5)}`);
+  assert.ok(after5.some((e) => e.kind === 'drop' && subjectPid(e) === paOld), `step 5: no drop of A's old session (pid ${paOld}) before the reset:\n    ${said(after5)}`);
   if (typeof hpBefore === 'number' && hpBefore < 15) assert.match(reset.rest, /healed=1/, `step 5: the crab (hp ${hpBefore}) did not heal on its reset ([aggro] resetHeal)`);
   step(5, 'everyone left: forgiven and healed');
 
@@ -209,6 +217,8 @@ export default async function run(ctx) {
   const near = besideInCell({ ...here, cell: `${Math.floor(here.x / 8192)},${Math.floor(here.y / 8192)}` }, 250);
   await snap(b, near);
   await b.waitFor(`String(window.omw.state.cell||"").toLowerCase() === "${Math.floor(here.x / 8192)},${Math.floor(here.y / 8192)}".toLowerCase()`, 60_000, 'B is back in the crab\'s cell');
+  const m6 = aggroOf(ctx).length, p6 = peerLines(ctx).length;
+  const hp6 = (await crabRow(b))?.hp;
   await prepareCast(b, ctx, SUMMON_SCAMP, 'conjuration');
   let actives = '';
   for (let i = 0; i < 4 && !actives.split(',').includes(SUMMON_SCAMP); i++) {
@@ -221,24 +231,28 @@ export default async function run(ctx) {
   }
   assert.ok(actives.split(',').includes(SUMMON_SCAMP), `step 6: B's ${SUMMON_SCAMP} never took (actives: ${actives})`);
   await b.waitFor('Object.values(JSON.parse(window.omw.state.netObjects||"{}")).some(function(r){return /scamp/i.test(String(r));})', 60_000, 'B sees its scamp');
-  const m6a = aggroOf(ctx).length;
-  await b.cmd(`hitn:${CRAB}:1`);
-  await waitAggro(ctx, m6a, (e) => e.kind === 'target' && targetPid(e) === pb, TURN_MS, 'step 6: B struck the crab and it never named B');
-  await ctx.sleep(2_000); // B's own blow is logged before this mark
-  const m6 = aggroOf(ctx).length;
-  const hp6 = (await crabRow(b))?.hp;
-  await ctx.sleep(30_000); // B does not strike: the scamp fights for it
-  const after6 = aggroOf(ctx).slice(m6);
-  const petHits = after6.filter((e) => e.kind === 'hit');
-  const hpNow = (await crabRow(b))?.hp;
-  ctx.log(`  the scamp's 30 s: crab hp ${hp6} -> ${hpNow}; ${petHits.length} credited blow(s):\n    ${said(petHits)}`);
-  assert.ok(petHits.every((e) => subjectPid(e) === pb), `step 6: a pet's blow credited to someone else than B:\n    ${said(petHits)}`);
-  assert.ok(!after6.some((e) => e.kind === 'target' && targetPid(e) !== pb), `step 6: the crab named another target than B while B's scamp fought it:\n    ${said(after6)}`);
-  if (typeof hp6 === 'number' && typeof hpNow === 'number' && hpNow < hp6) {
-    assert.ok(petHits.length > 0, `FINDING step 6: the crab lost health (${hp6} -> ${hpNow}) to B's scamp and no blow was credited to B`);
-  } else {
-    assert.ok(petHits.length > 0, `step 6: B's scamp never struck the crab in 30 s (crab hp ${hp6} -> ${hpNow}): the owner credit is unproven`);
+  // From here on, every blow on the crab is the scamp's: B never strikes (the crab, Fight 83, fights
+  // B on sight, and the scamp defends its leader). Lines since the mark B was in the cell.
+  const SCAMP_HIT_RE = new RegExp(`\\[mp\\] hit on peer: ${CRAB} by scamp_summon ok=true`);
+  const scampBlows = () => peerLines(ctx).slice(p6).filter((l) => SCAMP_HIT_RE.test(l)).length;
+  let petHits = [];
+  for (const until = Date.now() + 30_000; Date.now() < until; await ctx.sleep(1_000)) {
+    petHits = aggroOf(ctx).slice(m6).filter((e) => e.kind === 'hit');
+    if (petHits.length > 0 && (await crabRow(b))?.dead !== false) break; // struck, and dead or out of sight
+    if (petHits.length >= 2) break;
   }
+  await ctx.sleep(1_000);
+  const after6 = aggroOf(ctx).slice(m6);
+  petHits = after6.filter((e) => e.kind === 'hit');
+  const blows = scampBlows();
+  const hpNow = (await crabRow(b))?.hp;
+  ctx.log(`  the scamp's fight: crab hp ${hp6} -> ${hpNow ?? 'dead/gone'}; the scamp landed ${blows} blow(s) on the peer; ${petHits.length} credited:\n    ${said(petHits)}`);
+  ctx.log(`  the crab's target on the peer: ${currentTarget(ctx) === null ? 'none' : who(currentTarget(ctx))}`);
+  assert.ok(petHits.every((e) => subjectPid(e) === pb), `step 6: a pet's blow credited to someone else than B (pid ${pb}):\n    ${said(petHits)}`);
+  assert.ok(!after6.some((e) => e.kind === 'target' && targetPid(e) !== pb), `step 6: the crab named another target than B while B's scamp fought it:\n    ${said(after6)}`);
+  if (blows > 0) assert.ok(petHits.length > 0, `FINDING step 6: the scamp struck the crab ${blows} time(s) on the peer and no blow was credited to B`);
+  assert.ok(petHits.length > 0, `step 6: B's scamp never struck the crab in 30 s (crab hp ${hp6} -> ${hpNow}): the owner credit is unproven`);
+  assert.ok(blows > 0, 'step 6: aggro hits were credited, but the peer never said the scamp struck (B does not strike in this step)');
   step(6, 'B\'s scamp fought, credited to B');
 
   // 7. GUARDS ARE VANILLA.
