@@ -128,11 +128,11 @@ systems of size 100 and over (72 systems: interior mist, steam, Akulakhan, Red M
 `mFalloffDepth = size`, so walking through a steam vent fades it instead of filling the screen. Smaller systems
 keep `mFalloff = false` (a torch's smoke should stay visible up close).
 
-
 **SP5. No sort for additive systems (every tier, CPU, P3).** At load, a particle system whose blend destination is
 `ONE` (after the `DST_ALPHA` rewrite) is order-independent: set `NO_SORT` on it. 481 of 678 systems; per visible
 system it saves one depth pass and one `std::sort` a frame (tens to hundreds of particles; up to 5,000). Small, but
 free, and it is CPU time in WebAssembly on the main thread, where the budget note says this game is bound.
+
 ## How-to
 
 1. **SP1.** `files/shaders/lib/particle/soft.glsl`: `const float shift = 1.0;`. One line. Regenerate the WebGPU
