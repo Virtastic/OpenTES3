@@ -496,3 +496,35 @@ test('finding 066: a follower helping kill an actor only the anchor\'s world has
   server.world.onDeathCredit?.(CELL, { __refnum: { index: 11, contentFile: 0 } } as never, [A.me.id, B.me.id], { ...kill, refKey: 'c:11:0' });
   assert.equal(notOwn.length, 0, 'a shared actor: both keep it');
 });
+
+// OT3-1063 finding 067: the Note to Amaya stands only in the anchor's world (A's dialogue enabled
+// it); a party member who reads it beside them runs AmayaJournal on their own engine, which writes
+// `Journal A2_4_MiloGone 10` with no other check. That stage is not the follower's.
+test('finding 067: a follower using an object only the anchor\'s world has does not take its journal stage', async (t) => {
+  const { server, join } = await world(t);
+  const A = await join('Avis');
+  const B = await join('Brannoc');
+  const R = (index: number) => ({ __refnum: { index, contentFile: 0 } });
+  const stage = (charId: string) => server.playerStore.getCached(charId)?.journal?.['A2_4_MiloGone'];
+  const regress = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'JournalEntry'
+    && (e.value as { regress?: boolean }).regress === true).map((e) => (e.value as { index: number }).index);
+  assert.equal(server.phaseFacts.set(A.charId, CELL, X, { t: 'enabled' }), true, "A's dialogue enabled the note");
+  await settle();
+  assert.equal(server.social.partyInvite(A.me, B.me.accountKey), 'ok');
+  assert.equal(server.social.partyAccept(B.me, A.me.accountKey), 'ok');
+  await B.c.waitEvent('PhaseShift');
+  // B reads the note in A's world: the stage its script writes is refused, B's engine put back.
+  B.c.sendEvent('ObjectActivated', { ref: R(10), cellKey: CELL, rid: 'bk_notetoamaya' });
+  B.c.sendEvent('JournalEntry', { questId: 'A2_4_MiloGone', index: 10 });
+  await B.c.waitUntil(() => regress(B.c).length > 0, 'B told to go back');
+  assert.deepEqual(regress(B.c), [0], 'B never had the quest');
+  assert.equal(stage(B.charId), undefined, "the note's stage is not in B's journal");
+  // A, whose world it is, reads it: theirs.
+  A.c.sendEvent('ObjectActivated', { ref: R(10), cellKey: CELL, rid: 'bk_notetoamaya' });
+  A.c.sendEvent('JournalEntry', { questId: 'A2_4_MiloGone', index: 10 });
+  await A.c.waitUntil(() => stage(A.charId) === 10, "A's stage");
+  // B uses an object both worlds share: B's script's stage is B's.
+  B.c.sendEvent('ObjectActivated', { ref: R(11), cellKey: CELL, rid: 'shared_book' });
+  B.c.sendEvent('JournalEntry', { questId: 'A2_4_MiloGone', index: 10 });
+  await B.c.waitUntil(() => stage(B.charId) === 10, "B's own use");
+});

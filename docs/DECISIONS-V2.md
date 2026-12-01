@@ -1371,3 +1371,12 @@ tally and party sharing are unchanged. **Why.** Hircine's aspect exists only in 
 helped kill it ran aspect1Script and got BM_WildHunt 92 in their own journal
 (docs/sp-with-friends/066-friend-kills-hunters-aspect-gets-the-stage.md).
 
+
+## Finding 067 An object only the anchor's world has writes no journal stage for a follower (2026-12-01, delegated)
+
+**Decision.** A party follower (or stronghold guest) may use, read and open everything in the anchor's world, but a
+journal stage their engine reports within 3 s of using an object their own world does not have (the anchor's facts
+enabled it, or took it away) is refused and their engine put back to their character's stage; a stage written in a
+conversation is never refused this way. **Why.** The Note to Amaya exists only after the anchor's Caius dialogue;
+a friend reading it beside them ran AmayaJournal and got A2_4_MiloGone 10 in their own journal
+(docs/sp-with-friends/067-friend-reads-anchors-note-gets-the-stage.md). Same rule as finding 066's OnDeath, for a use.

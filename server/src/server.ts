@@ -1706,6 +1706,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     holderOf: (cellKey) => world.holderOf(cellKey),
     npcBusyFor: (refKey, p) => world.npcBusyFor(refKey, p), // OT3-278
     refClaim: (p, name, cellKey, ref, mode) => world.refClaim(p, name, cellKey, ref, mode), // OT3-566
+    ownWorldAgrees: (p, cellKey, refKey) => world.ownWorldAgrees(p, cellKey, refKey), // OT3-1063 finding 067
     dialogueParkMs: () => config.sharing.dialogueParkSeconds * 1000, // OT3-278
     inQueue: (fn) => world.inQueue(fn),
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind), // #366

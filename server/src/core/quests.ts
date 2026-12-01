@@ -206,6 +206,10 @@ export interface QuestCtx {
   /** OT3-566: does what the world knows contradict this human's claim that `ref` is in `cellKey`
    *  (worldstate.ts refClaim, which logs and counts a refusal)? undefined = no contradiction. */
   refClaim?(player: Player, name: string, cellKey: string, ref: ObjRef, mode: 'touch' | 'see'): 'elsewhere' | 'far' | undefined;
+  /** OT3-1063 finding 067: is `refKey` in `p`'s OWN world (worldstate.ts ownWorldAgrees)? False
+   *  only for a party follower (or stronghold guest) looking at an object the anchor's facts put
+   *  there or took away. */
+  ownWorldAgrees?(p: Player, cellKey: string, refKey: string): boolean;
   // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
   busyOf?(player: Player): boolean;
   // OT3-90: party accounts for an account, itself included (social.ts partyMembers).
@@ -547,6 +551,7 @@ export class Quests {
     if (player.system === true) return;
     if (!cellsVisible(player.cellKey, cellKey)) { this.drop(player, 'ObjectActivated', 'activation from afar'); return; }
     player.questTriggerAt = Date.now();
+    this.noteBorrowedUse(player, cellKey, ref, 'ObjectActivated'); // OT3-1063 finding 067
     this.noteMemberTouch(player, cellKey, ref.key); // OT3-319
     // OT3-945: a shrine's (altar's, standing stone's) script casts its blessing on this client next:
     // the spells THIS content ref casts may land as the player's own active spells (blessings.ts).
@@ -574,6 +579,7 @@ export class Quests {
     const miss = this.ctx.refClaim?.(player, 'ScriptActivate', cellKey, ref, 'touch');
     if (miss !== undefined) { this.drop(player, 'ScriptActivate', miss === 'far' ? 'object out of reach' : 'object is not in the named cell'); return; }
     player.questTriggerAt = Date.now();
+    this.noteBorrowedUse(player, cellKey, ref, 'ScriptActivate'); // OT3-1063 finding 067
     const holderId = this.ctx.holderOf?.(cellKey);
     const holder = holderId === undefined ? undefined : this.ctx.roster.get(holderId);
     if (!holder || holder.system !== true) {
@@ -584,6 +590,35 @@ export class Quests {
       return;
     }
     holder.peer.sendEvent('ScriptActivate', { ...objRefToJs(ref), cellKey, by: player.id });
+  }
+
+  // OT3-1063 FINDING 067: AN OBJECT FROM THE ANCHOR'S WORLD WRITES NOTHING INTO A FOLLOWER'S
+  // STORY. A party member co-present with the anchor sees the anchor's world (OT3-273), so they
+  // can read the Note to Amaya the anchor's dialogue enabled, and its OnActivate (AmayaJournal:
+  // `Journal A2_4_MiloGone 10`, no other check) runs on their own engine and writes the anchor's
+  // story beat into their journal. Finding 066 kept such an actor's OnDeath from them; this is
+  // the same rule for a use: a journal stage the follower's engine reports within
+  // BORROWED_USE_MS of using an object their own world does not have is refused and their engine
+  // put back to their character's stage (as for a bystander's kill stage, OT3-877). The use
+  // itself (reading, opening, the default action) is untouched.
+  static readonly BORROWED_USE_MS = 3000;
+  private readonly borrowedUse = new WeakMap<Player, { cellKey: string; refKey: string; at: number }>();
+
+  private noteBorrowedUse(player: Player, cellKey: string, ref: ObjRef, name: string): void {
+    if (ref.kind !== 'ref' || !this.ctx.ownWorldAgrees || this.ctx.ownWorldAgrees(player, cellKey, ref.key)) {
+      this.borrowedUse.delete(player);
+      return;
+    }
+    this.borrowedUse.set(player, { cellKey, refKey: ref.key, at: Date.now() });
+    log('info', 'quest.use_not_own_world', { from: player.name, event: name, cellKey, refKey: ref.key });
+  }
+
+  /** The borrowed object `player` used within the window, if any. */
+  private borrowedUseOf(player: Player, now = Date.now()): { cellKey: string; refKey: string } | undefined {
+    const u = this.borrowedUse.get(player);
+    if (u === undefined) return undefined;
+    if (now - u.at > Quests.BORROWED_USE_MS) { this.borrowedUse.delete(player); return undefined; }
+    return u;
   }
 
   // OT3-290: A WORLD SCRIPT'S DEFAULT ACTION IS THE ACTIVATING PLAYER'S. The peer ran the
@@ -1120,6 +1155,15 @@ export class Quests {
       log('info', 'quest.kill_journal_corrected', { questId, refused: idx, to: mine ?? 0, from: player.name });
       return;
     }
+    // OT3-1063 finding 067: a stage written by an object only the anchor's world has.
+    // A conversation's stage (the follower talking, in their own story) is never one.
+    const borrowed = player.system === true || !questId || idx === undefined || this.holdsDialogue(player.id) ? undefined : this.borrowedUseOf(player);
+    if (borrowed !== undefined) {
+      const mine = this.storedStage(player.charId, questId!);
+      if (mine !== idx) player.peer.sendEvent('JournalEntry', { questId, index: mine ?? 0, regress: true });
+      log('info', 'quest.use_journal_corrected', { questId, refused: idx, to: mine ?? 0, from: player.name, cellKey: borrowed.cellKey, refKey: borrowed.refKey });
+      return;
+    }
     hintGold(player, 'quest'); // OT3-189: a reward lands in the next declaration
     cureCheck.noteCause(player, 'quest'); // OT3-322: a quest/dialogue script ran (it may cure)
     // OT3-278: player->AddItem is never reported -- by an older client. OT3-314: a client that
@@ -1170,6 +1214,13 @@ export class Quests {
       // Max: the one peer runs every character's scripts, so its lower stage is another
       // character's state, not this one's restart.
       for (const h of credited) {
+        // OT3-1063 finding 067: a world-class OnActivate the follower forwarded (ScriptActivate)
+        // for an object only the anchor's world has names the follower as its causer.
+        const borrowed = body.get('charId') !== undefined ? this.borrowedUseOf(h) : undefined;
+        if (borrowed !== undefined) {
+          log('info', 'quest.use_journal_corrected', { questId, refused: idx, to: this.storedStage(h.charId, questId) ?? 0, from: h.name, cellKey: borrowed.cellKey, refKey: borrowed.refKey, peer: true });
+          continue;
+        }
         this.ctx.players.update(h.charId, (doc) => {
           const log = (doc.journal ??= {});
           log[questId] = Math.max(log[questId] ?? -1, idx);
