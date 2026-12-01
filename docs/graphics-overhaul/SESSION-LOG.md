@@ -808,3 +808,48 @@ Queue for the next agent:
 4. s1281 (OT3-1070's armoured Skaal, `?mipgen=0` against 1) when it runs: the shimmer numbers into the INDEX row.
 5. Lava frames: an Akulakhan's Chamber or Mount Kand Cavern pose (pass 13's item 4).
 6. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m.
+
+---
+
+## 2026-12-01: research pass 19 (sixteenth standing agent, branch ot3-fan-gfx1065p)
+
+The queue items that wait on runs (release 5's AA, the atlas fix, WebGPU round 11) had produced no frames, so this pass
+took the three run-free subjects the coordinator named. Three new notes, each with its 📎 comment: the budget note
+(9e884890), the preset note (685dbf2b), the order note (f7016d9a). INDEX.md lists them; its 📎 comment (f8857464) is
+updated from the committed file in this pass. **This log's 📎 comment (ef206483) is still stale** (it may lack passes
+17, 18 and 19): queue item 0.
+
+- **`budget-realism-per-tier-combined.md` (P1).** Every cost line of the 25 current notes and the archived realism
+  notes summed per tier on the reference iGPU at 1080p (low 0.6-1.0 ms, half of it the AA pass; mid 3.4-5.7; high
+  6.7-12.5), scaled per GPU class (UHD 630 x3, Vega 8 x1.3, M1 x0.7, GTX 980 x0.3, current discrete and M4/M5 x0.1;
+  x1.95 at the 4 MP cap). New: **live telemetry** (OT3-1074's fields, read-only from the production logs since the
+  11:05 UTC container start, aggregated, no addresses kept): four sessions, all `tier=high`; an M1-class Mac is
+  GPU-bound in Balmora's interiors (engine 9-13 ms, 50-53 fps, where Arrille's Tradehouse ran 60 with more draws: per
+  pixel, probably the 32-lamp loop at 4 MP) and CPU-bound outdoors (26 ms, 37 fps); `gpuMs` on Apple exceeds the
+  frame interval (tile overlap), so it is relative only; live `atlasMeshes=0`. Rules R-1 to R-5 (nothing GPU-heavy
+  before OT3-1134 + OT3-1127; GPU budgets 2/5/10 ms; CPU-neutral bakes; memory with OT3-1048's cascades; interiors on
+  lamp-dense halls). How-to: the GPU token and `bound=` in telemetry, the tier and dynamic resolution, a budget column
+  in every realism A/B, an s989 `maxlights` A/B in the Guild of Mages.
+- **`options-quality-preset-vanilla.md` (P2).** A Quality box at the top of Options > Video > Detail Level in vanilla
+  widgets with the game's own GMST words (`sQuality`, `sLow`, `sMedium`, `sHigh`); Auto shows the detected tier, Custom
+  is derived; live keys apply at once, the boot keys after `ChangeRequiresRestart`; no HUD, no forced reload; stored as
+  `[Video] web quality preset` and mirrored to localStorage (the page builds the defaults before IDBFS mounts); Auto
+  resets the keys. Also: three option labels and the render-scale names are hard-coded English (Q2).
+- **`order-of-work-top10-realism.md` (P1).** The top 10 by Plane state (OT3-1048, 1070, 1071/1049, 1072, 1074 Shipped;
+  1068 Shipped but never ran until `e0a2ba654`, which is not on `OpenTES3` yet; 1069 In Progress with the fix on
+  `ot3-fan-atlasfix` `135a77ea1`) and seven bakes: A release 5, B measure first, C CPU back, D the tone base, E free
+  realism, F mid, G high.
+
+Queue for the next agent:
+
+0. **Update this log's 📎 comment (ef206483) from the committed file**, alone in its context (about 17k tokens out,
+   twice that echoed back). INDEX's (f8857464) was updated in pass 19.
+1. Release 5's s1068 (after `e0a2ba654`): `Failed parsing technique` absent, on/off pairs per tier, hard steps against
+   the no-AA baseline in `frames-release-2c-read.md`; zooms of hair, stars, leaf cards.
+2. When the atlas fix lands, s1283 under A3, folded into `atlas-retail-mip-chains.md`; and the live `atlasMeshes`
+   after release 5.
+3. After WebGPU round 11: the five views' draw p50, `RenderLeaf / State`, `Scene::draw` into the parity note.
+4. Once a week of live telemetry has accumulated (and step 1 of the budget note has joined the GPU name): re-read the
+   `bound=` split per GPU class into `budget-realism-per-tier-combined.md`; until then, more sessions from the same
+   logs (read-only, aggregated, never addresses) would firm up the M1 reading.
+5. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
