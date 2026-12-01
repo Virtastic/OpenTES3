@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
+#include <map>
 #include <numeric>
 #include <string_view>
 #include <unordered_map>
@@ -446,6 +448,291 @@ namespace Nif
             }
             return collapsed;
         }
+
+        // ---------------------------------------------------------------- OT3-1131: geometry repair
+
+        constexpr double sSliverRel = 1e-6;
+        constexpr double sSeamEps = 0.01;
+
+        struct D3
+        {
+            double x, y, z;
+        };
+        D3 d3(const osg::Vec3f& v)
+        {
+            return { v.x(), v.y(), v.z() };
+        }
+        D3 minus(const D3& a, const D3& b)
+        {
+            return { a.x - b.x, a.y - b.y, a.z - b.z };
+        }
+        D3 crossD(const D3& a, const D3& b)
+        {
+            return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+        }
+        double len2(const D3& a)
+        {
+            return a.x * a.x + a.y * a.y + a.z * a.z;
+        }
+
+        struct ShapeRole
+        {
+            bool mDrawn = false; // reached outside any RootCollisionNode
+            bool mInCollision = false;
+            bool mAlpha = false; // an alpha property with blending or testing on is in effect
+            unsigned mTimes = 0;
+        };
+
+        void roleWalk(NiAVObject& obj, bool inCollision, bool alpha, std::unordered_map<NiTriShape*, ShapeRole>& roles,
+            std::unordered_set<const NiAVObject*>& path, unsigned depth)
+        {
+            for (const auto& p : obj.mProperties)
+                if (!p.empty() && p->mRecordType == RC_NiAlphaProperty)
+                    alpha = (static_cast<const NiAlphaProperty&>(p.get()).mFlags & 0x201) != 0;
+            if (obj.mRecordType == RC_NiTriShape)
+            {
+                ShapeRole& r = roles[static_cast<NiTriShape*>(&obj)];
+                ++r.mTimes;
+                (inCollision ? r.mInCollision : r.mDrawn) = true;
+                r.mAlpha = r.mAlpha || alpha;
+                return;
+            }
+            auto* node = dynamic_cast<NiNode*>(&obj);
+            if (node == nullptr || depth > 64 || !path.insert(&obj).second)
+                return;
+            inCollision = inCollision || obj.mRecordType == RC_RootCollisionNode;
+            for (auto& child : node->mChildren)
+                if (!child.empty())
+                    roleWalk(child.get(), inCollision, alpha, roles, path, depth + 1);
+            path.erase(&obj);
+        }
+
+        struct Tri
+        {
+            unsigned short a, b, c;
+            std::size_t index;
+        };
+
+        // The triangles the rules judge: in range, three distinct indices at three distinct positions.
+        std::vector<Tri> validTriangles(const NiTriShapeData& data)
+        {
+            std::vector<Tri> out;
+            const auto& t = data.mTriangles;
+            const std::size_t nv = data.mVertices.size();
+            for (std::size_t i = 0; i + 2 < t.size(); i += 3)
+            {
+                const unsigned short a = t[i], b = t[i + 1], c = t[i + 2];
+                if (a >= nv || b >= nv || c >= nv || a == b || b == c || a == c)
+                    continue;
+                const auto& V = data.mVertices;
+                if (V[a] == V[b] || V[b] == V[c] || V[a] == V[c])
+                    continue;
+                out.push_back({ a, b, c, i / 3 });
+            }
+            return out;
+        }
+
+        bool isSliver(const NiTriShapeData& data, const Tri& t)
+        {
+            const D3 a = d3(data.mVertices[t.a]), b = d3(data.mVertices[t.b]), c = d3(data.mVertices[t.c]);
+            const D3 e1 = minus(b, a), e2 = minus(c, a), e3 = minus(c, b);
+            const double longest = std::max({ len2(e1), len2(e2), len2(e3) });
+            return std::sqrt(len2(crossD(e1, e2))) <= sSliverRel * longest;
+        }
+
+        std::size_t repairNormals(NiTriShapeData& data, const std::vector<Tri>& tris)
+        {
+            const std::size_t nv = data.mVertices.size();
+            if (data.mNormals.size() != nv)
+                return 0;
+            std::vector<D3> sum(nv, D3{ 0, 0, 0 });
+            std::vector<bool> used(nv, false);
+            for (const Tri& t : tris)
+            {
+                const D3 a = d3(data.mVertices[t.a]), b = d3(data.mVertices[t.b]), c = d3(data.mVertices[t.c]);
+                const D3 n = crossD(minus(b, a), minus(c, a));
+                const double l = std::sqrt(len2(n));
+                for (unsigned short v : { t.a, t.b, t.c })
+                {
+                    sum[v].x += n.x / l;
+                    sum[v].y += n.y / l;
+                    sum[v].z += n.z / l;
+                    used[v] = true;
+                }
+            }
+            std::size_t fixed = 0;
+            for (std::size_t i = 0; i < nv; ++i)
+            {
+                if (!used[i])
+                    continue;
+                const D3 n = d3(data.mNormals[i]);
+                if (!std::isfinite(n.x) || !std::isfinite(n.y) || !std::isfinite(n.z))
+                    continue;
+                const double l = std::sqrt(len2(n));
+                if (l < 0.01)
+                    continue;
+                const D3& f = sum[i];
+                const double fl = std::sqrt(len2(f));
+                if (fl > 0.5 && (n.x * f.x + n.y * f.y + n.z * f.z) / (l * fl) < -0.5)
+                {
+                    data.mNormals[i] = osg::Vec3f(
+                        static_cast<float>(f.x / fl), static_cast<float>(f.y / fl), static_cast<float>(f.z / fl));
+                    ++fixed;
+                }
+            }
+            return fixed;
+        }
+
+        std::size_t weldSeams(NiTriShapeData& data, const std::vector<Tri>& tris)
+        {
+            const auto& V = data.mVertices;
+            std::map<std::pair<unsigned short, unsigned short>, unsigned> uses;
+            for (const Tri& t : tris)
+                for (auto [x, y] : { std::pair{ t.a, t.b }, std::pair{ t.b, t.c }, std::pair{ t.c, t.a } })
+                    ++uses[{ std::min(x, y), std::max(x, y) }];
+            std::vector<std::pair<unsigned short, unsigned short>> boundary;
+            for (const auto& [edge, n] : uses)
+                if (n == 1)
+                    boundary.push_back(edge);
+            if (boundary.size() < 2)
+                return 0;
+            const auto dist = [&](unsigned short u, unsigned short w) { return std::sqrt(len2(minus(d3(V[u]), d3(V[w])))); };
+            // Union-find over the ends that meet.
+            std::vector<unsigned short> parent(V.size());
+            std::iota(parent.begin(), parent.end(), 0);
+            const auto find = [&](unsigned short v) {
+                while (parent[v] != v)
+                    v = parent[v] = parent[parent[v]];
+                return v;
+            };
+            const auto unite = [&](unsigned short u, unsigned short w) {
+                u = find(u);
+                w = find(w);
+                if (u != w)
+                    parent[std::max(u, w)] = std::min(u, w);
+            };
+            // Bucket the edges by the grid cell of their first end; a near end is in a neighbouring cell.
+            const auto cellOf = [](float x) { return static_cast<long long>(std::floor(static_cast<double>(x) / sSeamEps)); };
+            std::map<std::array<long long, 3>, std::vector<std::size_t>> grid;
+            for (std::size_t i = 0; i < boundary.size(); ++i)
+            {
+                const auto& p = V[boundary[i].first];
+                grid[{ cellOf(p.x()), cellOf(p.y()), cellOf(p.z()) }].push_back(i);
+            }
+            bool any = false;
+            for (std::size_t i = 0; i < boundary.size(); ++i)
+            {
+                const auto [a, b] = boundary[i];
+                for (unsigned short end : { a, b })
+                {
+                    const auto& p = V[end];
+                    const std::array<long long, 3> c{ cellOf(p.x()), cellOf(p.y()), cellOf(p.z()) };
+                    for (long long dx = -1; dx <= 1; ++dx)
+                        for (long long dy = -1; dy <= 1; ++dy)
+                            for (long long dz = -1; dz <= 1; ++dz)
+                            {
+                                auto it = grid.find({ c[0] + dx, c[1] + dy, c[2] + dz });
+                                if (it == grid.end())
+                                    continue;
+                                for (std::size_t j : it->second)
+                                {
+                                    if (j == i)
+                                        continue;
+                                    const auto [u, w] = boundary[j];
+                                    for (auto [x, y] : { std::pair{ u, w }, std::pair{ w, u } })
+                                    {
+                                        const double d1 = dist(a, x), d2 = dist(b, y);
+                                        if (d1 < sSeamEps && d2 < sSeamEps && (d1 > 0 || d2 > 0))
+                                        {
+                                            unite(a, x);
+                                            unite(b, y);
+                                            any = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                }
+            }
+            if (!any)
+                return 0;
+            std::size_t moved = 0;
+            for (std::size_t v = 0; v < V.size(); ++v)
+            {
+                const unsigned short r = find(static_cast<unsigned short>(v));
+                if (r != v && !(data.mVertices[v] == data.mVertices[r]))
+                {
+                    data.mVertices[v] = data.mVertices[r];
+                    ++moved;
+                }
+            }
+            return moved;
+        }
+    }
+
+    void repairGeometry(NIFFile& file, CleanupStats& stats)
+    {
+        if (file.mVersion > NIFFile::VER_MW || fileHasOutsidePointers(file))
+            return;
+        std::unordered_map<const NiGeometryData*, unsigned> dataUses;
+        for (const auto& rec : file.mRecords)
+            if (auto* geom = dynamic_cast<const NiGeometry*>(rec.get()); geom && !geom->mData.empty())
+                ++dataUses[geom->mData.getPtr()];
+        // The collision builder reads the render geometry unless the root holds a RootCollisionNode
+        // with something in it (NifBullet: findRootCollisionNode, an empty one means camera collision).
+        bool renderOnly = false;
+        for (Record* root : file.mRoots)
+            if (auto* node = dynamic_cast<NiNode*>(root))
+                for (const auto& child : node->mChildren)
+                    if (!child.empty() && child->mRecordType == RC_RootCollisionNode
+                        && !static_cast<const NiNode&>(child.get()).mChildren.empty())
+                        renderOnly = true;
+        std::unordered_map<NiTriShape*, ShapeRole> roles;
+        std::unordered_set<const NiAVObject*> path;
+        for (Record* root : file.mRoots)
+            if (auto* obj = dynamic_cast<NiAVObject*>(root))
+                roleWalk(*obj, false, false, roles, path, 0);
+        // In record order, so the result never depends on hashing.
+        for (const auto& rec : file.mRecords)
+        {
+            if (rec == nullptr || rec->mRecordType != RC_NiTriShape)
+                continue;
+            auto* shape = static_cast<NiTriShape*>(rec.get());
+            auto it = roles.find(shape);
+            if (it == roles.end() || !it->second.mDrawn || it->second.mTimes != 1 || !shape->mSkin.empty()
+                || shape->mData.empty() || shape->mData->mRecordType != RC_NiTriShapeData
+                || dataUses[shape->mData.getPtr()] != 1)
+                continue;
+            auto& data = static_cast<NiTriShapeData&>(shape->mData.get());
+            std::vector<Tri> tris = validTriangles(data);
+            const bool positions = renderOnly && !it->second.mInCollision;
+            std::vector<Tri> solid;
+            std::vector<std::size_t> slivers;
+            for (const Tri& t : tris)
+                (isSliver(data, t) ? slivers.push_back(t.index) : solid.push_back(t));
+            if (!it->second.mAlpha)
+                stats.mRepairedNormals += repairNormals(data, solid);
+            if (!positions)
+                continue;
+            if (!slivers.empty())
+            {
+                std::vector<unsigned short> kept;
+                std::size_t s = 0;
+                for (std::size_t t = 0; t * 3 + 2 < data.mTriangles.size(); ++t)
+                {
+                    if (s < slivers.size() && slivers[s] == t)
+                    {
+                        ++s;
+                        continue;
+                    }
+                    kept.insert(kept.end(), data.mTriangles.begin() + 3 * t, data.mTriangles.begin() + 3 * t + 3);
+                }
+                data.mTriangles = std::move(kept);
+                data.mNumTriangles = static_cast<uint16_t>(data.mTriangles.size() / 3);
+                stats.mSliverTriangles += slivers.size();
+            }
+            stats.mWeldedVertices += weldSeams(data, solid);
+        }
     }
 
     std::size_t collapseStaticNodes(NIFFile& file)
@@ -478,6 +765,8 @@ namespace Nif
             if (auto* obj = dynamic_cast<NiAVObject*>(root))
                 walk(*obj, Effective(), mayRemoveNodes, stats);
 
+        if (options.mRepairGeometry)
+            repairGeometry(file, stats);
         if (options.mCollapseNodes)
             stats.mCollapsedNodes = collapseStaticNodes(file);
         return stats;

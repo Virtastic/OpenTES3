@@ -660,5 +660,112 @@ namespace Nif
             EXPECT_EQ(cleanupFile(mFile).mCollapsedNodes, 0u);
             EXPECT_EQ(shared.mParents.size(), 2u);
         }
+
+        // ------------------------------------------------------------------ OT3-1131: geometry repair
+
+        struct NifRepairTest : NifCollapseTest
+        {
+            // root -> [RootCollisionNode -> a box shape, render shape]: the render shape feeds no collision.
+            NiNode& renderOnlyRoot()
+            {
+                NiNode& root = node("root");
+                NiNode& rcn = add<NiNode>(RC_RootCollisionNode);
+                initAV(rcn);
+                attach(rcn, leaf());
+                attach(root, rcn);
+                mFile.mRoots.push_back(&root);
+                return root;
+            }
+
+            NiTriShapeData& withNormals(NiTriShapeData& d, osg::Vec3f n)
+            {
+                d.mNormals.assign(d.mVertices.size(), n);
+                return d;
+            }
+
+            CleanupOptions repairOnly() const
+            {
+                CleanupOptions o;
+                o.mCollapseNodes = false;
+                return o;
+            }
+        };
+
+        TEST_F(NifRepairTest, anInvertedNormalBecomesTheMeanOfItsFacesButNotOnAlphaShapes)
+        {
+            NiNode& root = node("root");
+            NiTriShapeData& d = withNormals(data(quad(), { 0, 1, 2, 0, 2, 3 }), { 0, 0, 1 });
+            d.mNormals[2] = { 0.f, 0.6f, -0.8f }; // away from both faces (+z)
+            attach(root, shape(&d));
+            NiTriShapeData& leafData = withNormals(data(quad(), { 0, 1, 2, 0, 2, 3 }), { 0, 0, 1 });
+            leafData.mNormals[2] = { 0.f, 0.f, -1.f };
+            NiTriShape& card = shape(&leafData);
+            NiAlphaProperty& alpha = prop<NiAlphaProperty>(RC_NiAlphaProperty);
+            alpha.mFlags = 0x200; // tested: a foliage card's normals may point away on purpose
+            card.mProperties.emplace_back(&alpha);
+            attach(root, card);
+            mFile.mRoots.push_back(&root);
+
+            EXPECT_EQ(cleanupFile(mFile, repairOnly()).mRepairedNormals, 1u);
+            EXPECT_EQ(d.mNormals[2], osg::Vec3f(0, 0, 1));
+            EXPECT_EQ(d.mNormals[0], osg::Vec3f(0, 0, 1));
+            EXPECT_EQ(leafData.mNormals[2], osg::Vec3f(0, 0, -1));
+        }
+
+        TEST_F(NifRepairTest, aSliverGoesOnlyFromAShapeTheCollisionDoesNotRead)
+        {
+            // Triangle 1 has three distinct corners on one line.
+            const std::vector<osg::Vec3f> v{ { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 2, 0, 0 } };
+            {
+                NiNode& root = renderOnlyRoot();
+                NiTriShapeData& d = data(v, { 0, 1, 2, 0, 1, 3 });
+                attach(root, shape(&d));
+                EXPECT_EQ(cleanupFile(mFile, repairOnly()).mSliverTriangles, 1u);
+                EXPECT_EQ(d.mTriangles, (std::vector<unsigned short>{ 0, 1, 2 }));
+                EXPECT_EQ(d.mNumTriangles, 1);
+            }
+            {
+                NIFFile file{ path };
+                std::swap(mFile.mRecords, file.mRecords);
+                mFile.mRoots.clear();
+                NiNode& root = node("root"); // no collision node: this shape is the collision
+                NiTriShapeData& d = data(v, { 0, 1, 2, 0, 1, 3 });
+                attach(root, shape(&d));
+                mFile.mRoots.push_back(&root);
+                EXPECT_EQ(cleanupFile(mFile, repairOnly()).mSliverTriangles, 0u);
+                EXPECT_EQ(d.mTriangles.size(), 6u);
+            }
+        }
+
+        TEST_F(NifRepairTest, aHairlineSeamIsWeldedOntoTheLowerVertexAndOnlyThat)
+        {
+            NiNode& root = renderOnlyRoot();
+            // Two quads side by side, modelled apart: the right one's left edge (4, 7) sits 0.004 u
+            // off the left one's right edge (1, 2). A third quad's edge (8, 11) is 0.02 u off: apart.
+            const std::vector<osg::Vec3f> v{ { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 }, //
+                { 1.004f, 0, 0 }, { 2, 0, 0 }, { 2, 1, 0 }, { 1.004f, 1, 0 }, //
+                { 2.02f, 0, 0 }, { 3, 0, 0 }, { 3, 1, 0 }, { 2.02f, 1, 0 } };
+            NiTriShapeData& d = data(v, { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11 });
+            attach(root, shape(&d));
+
+            EXPECT_EQ(cleanupFile(mFile, repairOnly()).mWeldedVertices, 2u);
+            EXPECT_EQ(d.mVertices[4], d.mVertices[1]);
+            EXPECT_EQ(d.mVertices[7], d.mVertices[2]);
+            EXPECT_EQ(d.mVertices[1], osg::Vec3f(1, 0, 0));
+            EXPECT_EQ(d.mVertices[8], osg::Vec3f(2.02f, 0, 0));
+            EXPECT_EQ(d.mVertices[5], osg::Vec3f(2, 0, 0));
+        }
+
+        TEST_F(NifRepairTest, nothingIsRepairedUnderTheSwitchOff)
+        {
+            NiNode& root = renderOnlyRoot();
+            NiTriShapeData& d = withNormals(data(quad(), { 0, 1, 2, 0, 2, 3 }), { 0, 0, 1 });
+            d.mNormals[2] = { 0, 0, -1 };
+            attach(root, shape(&d));
+            CleanupOptions off;
+            off.mRepairGeometry = false;
+            EXPECT_EQ(cleanupFile(mFile, off).mRepairedNormals, 0u);
+            EXPECT_EQ(d.mNormals[2], osg::Vec3f(0, 0, -1));
+        }
     }
 }

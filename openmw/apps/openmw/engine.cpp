@@ -1019,6 +1019,8 @@ void OMW::Engine::prepareEngine()
     Resource::NifFileManager::setMeshFixCollision(Settings::models().mMeshFixCollision);
     // OT3-1131: shapes under separate parents merge (collision bit-identical either way).
     Resource::NifFileManager::setMeshMergeNodes(Settings::models().mMeshMergeNodes);
+    // OT3-1131: broken geometry repaired (collision the same either way).
+    Resource::NifFileManager::setMeshRepair(Settings::models().mMeshRepair);
     // OT3-211: shares the cleanup switch (it runs after it); visual only.
     mResourceSystem->getSceneManager()->setTextureAtlas(
         Settings::models().mMeshCleanup && Settings::models().mTextureAtlas);

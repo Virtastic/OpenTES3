@@ -168,6 +168,34 @@ compared as bits).
 diffs it against the default page at its views plus `rr-colony` (Raven Rock, north up the colony):
 `glDrawsDelta` > 0 there is what the collapse saves.
 
+### 4. Broken vanilla meshes, found by our own tool (on)
+
+MOP's named list could not be fetched, so `server/tools/mop-broken.mjs` (`node tools/mesh-cost.mjs
+--data-dir <Data Files> --broken-survey`) looks for the defect classes over every NIF of the three
+BSAs (7319), and `Nif::repairGeometry` (`components/nif/cleanup.cpp`, run in `cleanupFile` behind
+`[Models] mesh repair`, on; the page's `?meshrepair=0`) repairs them generically at load. The JS
+twin (`repairPlan`) uses the same rules, expressions and order, in double.
+
+| class | found (meshes / items) | placed meshes (placements) | repaired at load (meshes / items, placements) |
+|---|---:|---:|---|
+| inverted vertex normal (points > 120 deg away from the faces that use it) | 797 / 4587 | 536 (25855) | 530 / 2436 (19362): every static NiTriShape with no alpha property in effect; the normal becomes the mean of its faces' unit normals. Collision never reads normals. Most placed: `contain_com_sack_02`, the ash trees (`flora_ashtree_04..07`, 9-67 a copy), the Bitter Coast lilypads, `furn_bone_rib_01` |
+| hairline seam (an edge modelled twice, ends under 0.01 u apart, not together) | 544 / 7143 vertices | 288 (8349) | 180 / 2111 (2722): welded onto the lowest vertex of each group, on shapes the collision does not read. Most placed: `contain_chest10`, `in_dwrv_corr2_00`, `in_strong_vaultdoor00`, `in_moldcave_doorway00`, `contain_corpse20`. 0.02-1 u seams on flat faces were OT3-214's hand fixes already |
+| sliver triangle (three distinct corners on one line) | 33 / 345 | 5 (67) | 1 / 1 (`ex_mh_building_03`): the rest are in skinned creatures and armour or in shapes the collision reads, left alone |
+| NaN / zero / non-unit normal | 0 | 0 | - |
+| blending or an alpha test on a texture with no transparent texel (DXT1 without a punch-through block, or no alpha channel) | 0 | 0 | - |
+| blend mode out of range | 0 | 0 | - |
+| missing texture | 58 / 85 names | 0 | OT3-1075's remap block covers every one |
+
+Why only some: a repair that moves a vertex or drops a triangle is applied only where the collision
+builder does not read the shape (the root has a non-empty RootCollisionNode and the shape is not in
+it), so the sim peer's collision and the navmesh template stay exactly as they were. Normals are
+collision-free, so they are repaired on every static opaque shape; an alpha-blended or alpha-tested
+shape keeps its normals (a foliage card's normals may point away from its face on purpose: the
+custom-normal technique below). Files with controllers, skins, particles or lights, skinned shapes
+and data shared by several shapes are left alone. Measure: s1350's fourth boot, `?meshrepair=0`
+against the default page at its views plus `ash-trees` (an Ashlands stand of the repaired ash
+trees): same draws, the picture differs where a corner shaded black.
+
 ## Not done (candidates)
 
 - **Custom foliage normals** (MOP's tree normals): a load-time option that bends each leaf card's
@@ -178,7 +206,10 @@ diffs it against the default page at its views plus `rr-colony` (Raven Rock, nor
   (boxes into the canopy). An automated check would compare each collision subtree's bounds with the
   opaque trunk's and list the outliers for hand entries; not measured yet.
 - **MOP's named meshes:** read the live readme by hand and file the ones we can reproduce as hand
-  entries.
+  entries. Our own detector (section 4) covers the generic classes.
+- **Seams and slivers in shapes the collision reads** (the rest of the 7143 seam vertices and 345
+  slivers found; most slivers are in skinned creatures and armour): repairing
+  them changes collision, so it needs a navmesh template rebuild in the same release; not done.
 
 ## Tests
 
@@ -196,6 +227,8 @@ diffs it against the default page at its views plus `rr-colony` (Raven Rock, nor
   the C++), and on the retail data the survey's totals and bit-identical collision on every changed
   model. `testcleanup.cpp` `NifCollapseTest.*`: the C++ pass (the bit-identical test needs OSG's
   sources at `deps/src/osg`, which `run.sh` compiles with a GLES2 type stub; `OSGSRC=` overrides).
+- `server/test/mopbroken.test.ts`: the repair rules on the gtest's own cases (`NifRepairTest`), the
+  DXT1 transparency check, and the retail counts of the table in section 4.
 - s1350 (harness, MEASURE_ON=1): the before/after on s990's flora views, with the NIF error assert.
 
 ## Rebake

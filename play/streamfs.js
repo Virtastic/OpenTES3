@@ -1054,6 +1054,8 @@
     //   ?meshmerge=0|1    [Models] mesh merge nodes (OT3-1131: the cleanup pass collapses the static
     //                     nodes of shapes so shapes under separate parents merge; collision is
     //                     bit-identical either way, so the URL decides it even in MP; the before/after)
+    //   ?meshrepair=0|1   [Models] mesh repair (OT3-1131: inverted normals, slivers and hairline seams
+    //                     of broken vanilla meshes; collision the same either way; the before/after)
     //   ?mipgen=0|1       [General] build missing mipmaps (OT3-1070: mip chains for the compressed
     //                     world textures stored without them; visual only; the before/after)
     //   ?physthreads=0|1|2  [Physics] async num threads (OT3-213 experiment; absent = the engine
@@ -1071,6 +1073,8 @@
       if (mc) out.push(['Models', 'mesh fix collision', mc[1] === '1' ? 'true' : 'false']);
       const mm = /[?&]meshmerge=([01])\b/.exec(q);
       if (mm) out.push(['Models', 'mesh merge nodes', mm[1] === '1' ? 'true' : 'false']);
+      const mr = /[?&]meshrepair=([01])\b/.exec(q);
+      if (mr) out.push(['Models', 'mesh repair', mr[1] === '1' ? 'true' : 'false']);
       const mg = /[?&]mipgen=([01])\b/.exec(q);
       if (mg) out.push(['General', 'build missing mipmaps', mg[1] === '1' ? 'true' : 'false']);
       const p = /[?&]physthreads=([012])\b/.exec(q);

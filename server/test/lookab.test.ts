@@ -581,10 +581,12 @@ test('OT3-1131: ?meshalpha=0 against the default page, both counting GL calls, o
   const m = await lib();
   const p = m.buildPlan({ tickets: ['1131'] });
   assert.deepEqual(p.tickets, ['OT3-1131']);
-  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.asserts]), [['&tier=high&glcount=1&meshalpha=0', []], ['&tier=high&glcount=1', ['nif']], ['&tier=high&glcount=1&meshmerge=0', []]]);
-  assert.deepEqual([...new Set(p.pairs.map((d: Any) => d.view))], ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed', 'rr-colony']);
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.asserts]), [['&tier=high&glcount=1&meshalpha=0', []], ['&tier=high&glcount=1', ['nif']], ['&tier=high&glcount=1&meshmerge=0', []], ['&tier=high&glcount=1&meshrepair=0', []]]);
+  assert.deepEqual([...new Set(p.pairs.map((d: Any) => d.view))], ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed', 'rr-colony', 'ash-trees']);
   // Part 2: the node collapse's before (?meshmerge=0) is diffed against the default page (after).
-  assert.deepEqual([...new Set(p.pairs.map((d: Any) => `${d.base}>${d.variant}`))], ['high-meshalpha0>high-meshalpha1', 'high-meshalpha1>high-meshmerge0']);
+  assert.deepEqual([...new Set(p.pairs.map((d: Any) => `${d.base}>${d.variant}`))], ['high-meshalpha0>high-meshalpha1', 'high-meshalpha1>high-meshmerge0', 'high-meshalpha1>high-meshrepair0']);
+  assert.deepEqual(m.expectedSettings({ meshrepair: 0 }), [{ section: 'Models', key: 'mesh repair', value: 'false' }]);
+  assert.deepEqual(m.poseOf('ash-trees'), { spot: 'ashtrees', x: 123835, y: -1066, z: 3000, yaw: 0, pitch: 4 });
   assert.deepEqual(m.expectedSettings({ meshmerge: 0, glcount: 1 }), [{ section: 'Models', key: 'mesh merge nodes', value: 'false' }]);
   assert.deepEqual(m.poseOf('rr-colony'), { spot: 'ravenrock', x: -193943, y: 157900, z: 2500, yaw: 0, pitch: 3 });
   assert.ok(m.ASSERTS.includes('nif'));

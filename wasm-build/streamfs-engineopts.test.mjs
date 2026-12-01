@@ -44,6 +44,8 @@ assert.deepEqual(engineOpts('?meshcollision=2'), []);
 assert.deepEqual(engineOpts('?meshmerge=0'), [['Models', 'mesh merge nodes', 'false']]);
 assert.deepEqual(engineOpts('?meshmerge=1&meshcollision=0'), [['Models', 'mesh fix collision', 'false'], ['Models', 'mesh merge nodes', 'true']]);
 assert.deepEqual(engineOpts('?meshmerge=2'), []);
+assert.deepEqual(engineOpts('?meshrepair=0&meshmerge=1'), [['Models', 'mesh merge nodes', 'true'], ['Models', 'mesh repair', 'false']]);
+assert.deepEqual(engineOpts('?meshrepair=x'), []);
 
 // OT3-1070: mip chains for the compressed world textures stored without them (visual only).
 assert.deepEqual(engineOpts('?mipgen=0'), [['General', 'build missing mipmaps', 'false']]);

@@ -72,6 +72,16 @@ Models Settings
    draw call. Collision is bit-identical either way. Has no effect unless mesh cleanup is on.
 
 .. omw-setting::
+   :title: mesh repair
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Lets the mesh cleanup pass repair broken geometry: vertex normals that point away from their
+   faces (not on alpha shapes), and on shapes the collision does not read, zero-area triangles and
+   hairline seams. Collision is the same either way. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
    :title: xbaseanim
    :type: string
    :default: meshes/xbase_anim.nif

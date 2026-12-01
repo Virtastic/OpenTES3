@@ -48,6 +48,8 @@
 // OT3-1131: --merge-survey prints the faithful optimizer model (tools/mop-merge.mjs: per osg group,
 // as SceneUtil::Optimizer merges) of every placed world model, before and after the cleanup pass's
 // node collapse, without and with the texture atlas, and the cells whose draws drop the most.
+// --broken-survey runs tools/mop-broken.mjs: broken vanilla meshes by class (slivers, inverted or bad
+// normals, hairline seams, alpha flags on opaque textures, missing textures), found and repaired.
 
 import { closeSync, openSync, readFileSync, readSync, writeFileSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
@@ -1692,7 +1694,19 @@ if (isMain) {
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
   const dataDir = opt('--data-dir');
   if (!dataDir) { console.error('usage: node tools/mesh-cost.mjs --data-dir <Data Files> [--out file.md] [--json file] [--top 100] [--alpha-fixes meshfixes.yaml] [--hand-fixes meshfixes.yaml] [--texture-fixes meshfixes.yaml] [--mop-fixes meshfixes.yaml]\n       node tools/mesh-cost.mjs --data-dir <Data Files> --repeated [--fix-list meshfixes.yaml] [--repeated-dump file]'); process.exit(2); }
-  if (args.includes('--merge-survey')) {
+  if (args.includes('--broken-survey')) {
+    // OT3-1131 part 2: broken vanilla meshes found and what the cleanup pass's repair fixes (tools/mop-broken.mjs).
+    const top = Number(opt('--top') ?? 30);
+    import('./mop-broken.mjs').then(({ brokenSurvey }) => {
+      const res = brokenSurvey({ dataDir, recordsOf: () => recordsOf(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync)) });
+      console.log('class\tmeshes\tfound\tplaced meshes\tplacements\tfixed meshes\tfixed\tfixed placements');
+      for (const [k, v] of Object.entries(res.totals)) console.log([k, v.meshes, v.items, v.placedMeshes, v.placements, v.fixedMeshes ?? '-', v.fixedItems ?? '-', v.fixedPlacements ?? '-'].join('\t'));
+      for (const k of ['normalInverted', 'seamVertex', 'sliver']) {
+        console.log(`\n${k}: most placed meshes fixed`);
+        for (const m of res.meshes.filter((x) => x.f.fixed[k]).sort((a, b) => b.count - a.count || a.path.localeCompare(b.path)).slice(0, top)) console.log([m.count, m.f.fixed[k], m.path].join('\t'));
+      }
+    });
+  } else if (args.includes('--merge-survey')) {
     // OT3-1131 part 2: the faithful optimizer model before and after the node collapse
     // (tools/mop-merge.mjs, which imports this file: loaded once this module has finished).
     const top = Number(opt('--top') ?? 40);

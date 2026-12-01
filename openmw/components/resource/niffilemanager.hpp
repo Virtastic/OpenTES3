@@ -65,11 +65,18 @@ namespace Resource
         static void setMeshMergeNodes(bool enabled) { sMeshMergeNodes = enabled; }
         static bool getMeshMergeNodes() { return sMeshMergeNodes; }
 
+        /// OT3-1131: whether the cleanup pass repairs broken geometry (Nif::repairGeometry: inverted
+        /// normals; slivers and hairline seams on shapes the collision does not read), from [Models]
+        /// mesh repair (the page's ?meshrepair=). Collision is the same either way. Default on.
+        static void setMeshRepair(bool enabled) { sMeshRepair = enabled; }
+        static bool getMeshRepair() { return sMeshRepair; }
+
     private:
         static std::atomic_bool sMeshCleanup;
         static std::atomic_bool sMeshFixAlpha;
         static std::atomic_bool sMeshFixCollision;
         static std::atomic_bool sMeshMergeNodes;
+        static std::atomic_bool sMeshRepair;
         std::once_flag mMeshFixesOnce;
         Nif::MeshFixList mMeshFixes;
     };

@@ -57,6 +57,10 @@ export const SPOTS = {
   // 40% fewer). The densest cluster of their retail CELL refs is centred at -193943,159169 (59
   // refs within 1500 u); this stands 1270 u south of it, on the road, looking north up the colony.
   ravenrock: { x: -193943, y: 157900, z: 2500 },
+  // OT3-1131 (part 2, geometry repair): the densest cluster of the ash trees whose inverted vertex
+  // normals the repair recomputes (flora_ashtree_05/06/07: 39-67 a copy; 12 refs within 1500 u
+  // of 123835,134 in cell 15,0, the Molag Amur edge); this stands 1200 u south, looking north.
+  ashtrees: { x: 123835, y: -1066, z: 3000 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -126,6 +130,7 @@ export const VIEWS = {
   'gash-chokeweed': { spot: 'gash', yaw: 53.0, pitch: 8.0, what: 'a West Gash chokeweed field (flora_chokeweed_01: 23 draws a copy, 2 alpha-tested)' },
   // OT3-1131: the Raven Rock colony houses, whose shapes sit under separate textured nodes.
   'rr-colony': { spot: 'ravenrock', yaw: 0.0, pitch: 3.0, what: 'north up the Raven Rock colony: ex_colony_* houses (OT3-1131 node collapse)' },
+  'ash-trees': { spot: 'ashtrees', yaw: 0.0, pitch: 4.0, what: 'north over an Ashlands ash-tree stand: flora_ashtree_05/06/07 (OT3-1131 normal repair)' },
   'hill-sun': { spot: 'hill', yaw: Math.round(SUN_AT.yaw * 10) / 10, pitch: Math.round(-(SUN_AT.elev - SUN_ABOVE_DEG) * 10) / 10, sky: true,
     what: `from the hill into the morning sun (hour ${SUN_HOUR}): the sun flash and the full-screen glare` },
   // OT3-1108: down Balmora's street, the NPCs of a town frame (drawup.mjs balmora-street's pose).
@@ -298,11 +303,14 @@ export const TICKETS = [
     // what the collapse saves (> 0: the page without it draws more), at the flora views (the
     // Ascadian trees, marshmerrow) and at rr-colony (Raven Rock, the largest saving).
     id: 'OT3-1131', what: 'our MOP rebuild: the alpha test on every placed world mesh on binary blending (before ?meshalpha=0 / after), no NIF errors; the node collapse (?meshmerge=0 against the default)',
-    weather: 'clear', views: ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed', 'rr-colony'],
+    weather: 'clear', views: ['hill-isles', 'isles-trees', 'bc-ferns', 'bc-pond', 'gash-chokeweed', 'rr-colony', 'ash-trees'],
     variants: [
       { name: 'high-meshalpha0', tier: 'high', params: { meshalpha: 0, glcount: 1 } },
       { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 }, asserts: ['nif'] },
       { name: 'high-meshmerge0', tier: 'high', params: { meshmerge: 0, glcount: 1 }, against: 'high-meshalpha1' },
+      // Part 2 step 2: the geometry repair off (?meshrepair=0) against the default page: draws the
+      // same, the picture differs where an inverted normal shaded a corner black (the ash trees).
+      { name: 'high-meshrepair0', tier: 'high', params: { meshrepair: 0, glcount: 1 }, against: 'high-meshalpha1' },
     ],
   },
 ];
@@ -339,6 +347,8 @@ export const SETTING_OF = {
   noshadow: ['Shadows', 'enable shadows', (v) => (Number(v) === 1 ? 'false' : 'true')],
   // OT3-1131: the cleanup pass's node collapse (play/streamfs.js engineOpts; the engine default is on).
   meshmerge: ['Models', 'mesh merge nodes', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1131: the cleanup pass's geometry repair (inverted normals, slivers, hairline seams).
+  meshrepair: ['Models', 'mesh repair', (v) => (Number(v) === 1 ? 'true' : 'false')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:

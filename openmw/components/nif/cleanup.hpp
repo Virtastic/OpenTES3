@@ -17,11 +17,14 @@ namespace Nif
         std::size_t mEmptyNodes = 0;
         std::size_t mRedundantProperties = 0;
         std::size_t mCollapsedNodes = 0; // OT3-1131
+        std::size_t mSliverTriangles = 0; // OT3-1131 repairGeometry
+        std::size_t mRepairedNormals = 0;
+        std::size_t mWeldedVertices = 0;
 
         std::size_t total() const
         {
             return mDegenerateTriangles + mRepeatedTriangles + mEmptyShapes + mEmptyNodes + mRedundantProperties
-                + mCollapsedNodes;
+                + mCollapsedNodes + mSliverTriangles + mRepairedNormals + mWeldedVertices;
         }
     };
 
@@ -30,6 +33,8 @@ namespace Nif
     {
         /// OT3-1131: collapseStaticNodes ([Models] mesh merge nodes, the page's ?meshmerge=).
         bool mCollapseNodes = true;
+        /// OT3-1131: repairGeometry ([Models] mesh repair, the page's ?meshrepair=).
+        bool mRepairGeometry = true;
     };
 
     /// OT3-210: load-time mesh cleanup ("our MOP"), the automatable half of what the Morrowind
@@ -92,6 +97,26 @@ namespace Nif
     /// collapses one level at a time in that same order. The renderer sees the same state per shape.
     /// Returns the number of nodes removed. The JS twin is collapseNif in server/tools/mop-merge.mjs.
     std::size_t collapseStaticNodes(NIFFile& file);
+
+    /// OT3-1131 (our rebuild of MOP's fixes of broken vanilla meshes, found by
+    /// server/tools/mop-broken.mjs over the retail BSAs; its JS twin is repairPlan there). In a file
+    /// with no controller, skin, particles or dynamic effect, on each drawn NiTriShape whose data
+    /// only it uses:
+    ///  - inverted normals (every shape with no alpha property in effect, blending or testing: a
+    ///    foliage card's normals may point away from its face on purpose): a vertex normal that
+    ///    points away from the faces that use it (against the sum of their unit normals, at more
+    ///    than 120 degrees, the sum at least 0.5 long) becomes that sum, normalised. The face
+    ///    shaded black at that corner shades as its neighbours do. Collision never reads normals;
+    ///  - only on a shape the collision builder does not read (the file's root has a non-empty
+    ///    RootCollisionNode child, and the shape is not inside a RootCollisionNode), so collision
+    ///    and the navmesh template stay as they were:
+    ///    - sliver triangles: three distinct corners on one line (the cross product of two edges at
+    ///      most 1e-6 times the longest edge squared): zero area, dropped;
+    ///    - unwelded seams: two edges each used by one triangle whose ends lie within 0.01 u of each
+    ///      other but not all exactly together (the same edge modelled twice, a hairline crack): the
+    ///      near ends are welded, each group of them to the position of its lowest-indexed vertex.
+    /// The tests are computed in double, the same expressions in the same order as the JS twin.
+    void repairGeometry(NIFFile& file, CleanupStats& stats);
 
     /// OT3-1015: the repeated-triangle rule of cleanupFile on one data block, for the tests and
     /// the retail cross-check. A triangle is a repeat of an earlier one when its corners, rotated

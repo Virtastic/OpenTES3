@@ -4,7 +4,7 @@
 // only (wasm-build/look-ab.mjs TICKETS, docs/mop-rebuild.md). A measurement, not a gate: like s990
 // it SKIPS unless MEASURE_ON=1. Retail, the managed sim peer, WebGL2 clients on the images as baked.
 //
-// Three boots, one after the other, on high with ?glcount=1 (the GL call counter):
+// Four boots, one after the other, on high with ?glcount=1 (the GL call counter):
 //   before  ?meshalpha=0   every alpha entry of the mesh fix list off at load (OT3-964's 40 meshes
 //                          and OT3-1131's 135: the flora as the retail files draw it, sorted blending)
 //   after   the default    every alpha entry on; this boot FAILS on any NIF load error, mesh fix
@@ -13,8 +13,12 @@
 //   merge0  ?meshmerge=0   (part 2) the cleanup pass's node collapse off ([Models] mesh merge
 //                          nodes): diffed against the default page (after), so its glDrawsDelta > 0
 //                          is the draws the collapse saves
-// at the views hill-isles, isles-trees, bc-ferns, bc-pond, gash-chokeweed and rr-colony (Raven
-// Rock's colony, where the collapse saves most: docs/mop-rebuild.md), each posed, settled
+//   repair0 ?meshrepair=0  (part 2) the cleanup pass's geometry repair off ([Models] mesh repair:
+//                          inverted normals, slivers, hairline seams): against the default page,
+//                          same draws, the SSIM shows where a corner shaded black
+// at the views hill-isles, isles-trees, bc-ferns, bc-pond, gash-chokeweed, rr-colony (Raven Rock's
+// colony, where the collapse saves most) and ash-trees (repaired normals; docs/mop-rebuild.md),
+// each posed, settled
 // and shot the same way on both boots (s990's machinery). Per shot it records glDraws (the median
 // of 12 per-frame readings) and glDrawsDelta against the before, the frame times (rAF and the
 // engine's 1 s means), and the picture with its diff and SSIM against the before.
