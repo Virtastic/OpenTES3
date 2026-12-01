@@ -164,6 +164,15 @@ is running per standing ticket. (2026-12-01: a graphics agent finished while the
 was triaging a proof run, and the ticket sat unstaffed for about 20 minutes. The maintainer
 noticed.)
 
+## Ship what is ready: never hold work back (maintainer, 2026-12-01)
+
+Ready, proven work ships on its own, on top of what is live. It never waits for unrelated work
+or for the next bundle. A release is held ONLY for a real regression against what is live, or a
+bug that would hurt players or their data. A new scenario that fails on its first run is a
+ticket, not a reason to hold. When the maintainer changes a gate (for example WebGPU's speed bar,
+replaced by visual parity at 19:20 on 2026-12-01), act on the new gate at once. On 2026-12-01
+WebGPU sat about 12 hours behind a bundling habit; that must not happen again.
+
 ## Process
 
 All v2 work commits to `OpenTES3` (one commit per ticket, `CL (OT3-nnn): …`), and each commit is
