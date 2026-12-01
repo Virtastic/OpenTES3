@@ -15791,6 +15791,8 @@ do
   for _, m in ipairs({ 'objects', 'actors', 'world', 'quests' }) do -- heavy deps, unused by the tick
     saved[m] = package.loaded['scripts.mp.' .. m]; package.loaded['scripts.mp.' .. m] = {}
   end
+  -- The doc's spells go through world.toLocal (finding 050); content ids map to themselves.
+  package.loaded['scripts.mp.world'] = { toLocal = function(x) return x end, toNet = function(x) return x end }
   local okA, av = pcall(require, 'scripts.mp.avatars')
   for m, v in pairs(saved) do package.loaded['scripts.mp.' .. m] = v end
   for _, m in ipairs({ 'objects', 'actors', 'world', 'quests' }) do if saved[m] == nil then package.loaded['scripts.mp.' .. m] = nil end end
@@ -15860,12 +15862,12 @@ end
 
 -- ====================================== OT3-278: a later doc never undoes the peer's newer state
 -- Shared loader: avatars.lua under the stubs with an identity record map and a stub pack.
-local function loadAvatarsForDocTests()
+local function loadAvatarsForDocTests(worldFake)
   stubs.install({ system = true })
   package.loaded['scripts.mp.avatars'] = nil
   local saved = {}
   local fake = { objects = {}, actors = {}, quests = {},
-    world = { toLocal = function(x) return x end, toNet = function(x) return x end } }
+    world = worldFake or { toLocal = function(x) return x end, toNet = function(x) return x end } }
   for m, v in pairs(fake) do saved[m] = package.loaded['scripts.mp.' .. m]; package.loaded['scripts.mp.' .. m] = v end
   local ok, av = pcall(require, 'scripts.mp.avatars')
   for m in pairs(fake) do package.loaded['scripts.mp.' .. m] = saved[m] end
@@ -16436,6 +16438,56 @@ do
   package.loaded['scripts.mp.avatars'] = nil
 end
 
+
+print('avatars.lua -- finding 050: a spell made at a spellmaker reaches the body by the engine\'s own id for its record')
+do
+  -- The server's record mp_spell_1 is registered on this engine as a generated id (world.lua
+  -- applyRecord); content records map to themselves.
+  local net2local = { mp_spell_1 = 'generated:0x10' }
+  local ok, av, T = loadAvatarsForDocTests({ toLocal = function(x) return net2local[x] or x end, toNet = function(x) return x end })
+  check('avatars.lua loads under the stubs', ok, tostring(av))
+  if ok then
+    local C = package.loaded['openmw.core']
+    local now = 100
+    C.getRealTime = function() return now end
+    -- The engine's book knows only real records: an add of an id no record has does nothing.
+    local records = { ['generated:0x10'] = true, fireball = true }
+    local book, adds, removes = {}, {}, {}
+    T.Actor.spells = function()
+      local t = {}
+      for sid in pairs(book) do t[#t + 1] = { id = sid } end
+      return setmetatable(t, { __index = {
+        add = function(_, sid) adds[sid] = (adds[sid] or 0) + 1; if records[sid] then book[sid] = true end end,
+        remove = function(_, sid) removes[sid] = true; book[sid] = nil end } })
+    end
+    T.Actor.inventory = function() return { getAll = function() return {} end, countOf = function() return 0 end } end
+    local said = {}
+    local savedPrint = print
+    print = function(...) local t = {}; for i = 1, select('#', ...) do t[#t + 1] = tostring((select(i, ...))) end; said[#said + 1] = table.concat(t, ' ') end
+    local body = { id = 'sp50', isValid = function() return true end, sendEvent = function() end }
+    av.init({ puppets = { [50] = { obj = body } }, remoteIdentity = {}, pushEquipmentToPuppet = function() end,
+      kit = { idKey = tostring }, applyItemStates = function() end })
+    av.avatarDocs[50] = { spells = { 'fireball', 'mp_spell_1' } }
+    av.applyAvatarDoc(50)
+    for _ = 1, 12 do now = now + 1; av.avatarDocTick() end
+    print = savedPrint
+    local noTake = false
+    for _, l in ipairs(said) do if l:find('did not take', 1, true) then noTake = true end end
+    check('the made spell is on the body under its engine id, added once', book['generated:0x10'] == true and adds['generated:0x10'] == 1,
+      tostring(adds['generated:0x10']) .. ' ' .. tostring(adds.mp_spell_1))
+    check('...never by the wire id, and never "did not take"', adds.mp_spell_1 == nil and not noTake)
+    check('...nothing is left pending', next(av.spellAddPending) == nil)
+    -- The next doc lists the same spells: the made one is the doc's, not shed.
+    av.avatarDocs[50] = { spells = { 'fireball', 'mp_spell_1' } }
+    av.applyAvatarDoc(50)
+    check('a later doc that still lists it does not take it off', book['generated:0x10'] == true and not removes['generated:0x10'])
+    -- A doc that no longer lists it (the spell was deleted from the book) takes it off.
+    av.avatarDocs[50] = { spells = { 'fireball' } }
+    av.applyAvatarDoc(50)
+    check('a doc that drops it sheds it by its engine id', removes['generated:0x10'] == true and book['generated:0x10'] == nil)
+  end
+  package.loaded['scripts.mp.avatars'] = nil
+end
 
 print('OT3-616 the server takes back a spell it did not keep (SelfSpells remove: a bystander\'s OnDeath Corprus, s445)')
 do

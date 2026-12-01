@@ -210,9 +210,13 @@ local function applyAvatarDoc(id)
     -- what is new to the doc (reconcile.spellsToShed is the other half).
     local prevG = avatarDocGranted[id]
     local prevGrant = (prevG and prevG.obj == obj.id) and prevG.spells or nil
+    -- OT3-1063 finding 050: by the engine's id for the record (worldmp.toLocal). A spell the
+    -- player made at a spellmaker is a server record (`mp_spell_N`) this engine registered under
+    -- its own generated id; adding the wire id added nothing, five times, and the body never
+    -- carried a made spell ("did not take after 5 adds" for every crafted spell, every join).
     for _, sid in ipairs(doc.spells or {}) do
         if prevGrant == nil or not prevGrant[sid] then
-            pcall(function() types.Actor.spells(obj):add(sid) end)
+            pcall(function() types.Actor.spells(obj):add(worldmp.toLocal(sid)) end)
             M.noteSpellAdd(id, obj, sid)
         end
     end
@@ -289,8 +293,10 @@ local function applyAvatarDoc(id)
     end)
     if doc.spells ~= nil then
     pcall(function()
+        -- The doc names records by wire id, the body by this engine's (finding 050): a made
+        -- spell is kept under both, or the next doc took it off as one no doc listed.
         local keep = {}
-        for _, sid in ipairs(doc.spells) do keep[sid] = true end
+        for _, sid in ipairs(doc.spells) do keep[sid] = true; keep[worldmp.toLocal(sid)] = true end
         local spells = types.Actor.spells(obj)
         local present = {}
         for _, sp in pairs(spells) do
@@ -374,7 +380,7 @@ function M.applyRestore(id, data)
         for _, net in ipairs(data.cure) do
             local sid = worldmp.toLocal(net)
             pcall(function() types.Actor.spells(obj):remove(sid) end)
-            if granted and granted.obj == obj.id and granted.spells then granted.spells[net] = nil end
+            if granted and granted.obj == obj.id and granted.spells then granted.spells[net] = nil; granted.spells[sid] = nil end
             M.forgetSpellAdd(id, net)
             -- Reportable again if the world gives it back later (avatarEffectsTick).
             local rep = M.avatarSpellsReported and M.avatarSpellsReported[id]
@@ -456,7 +462,7 @@ local function spellAddRetryTick(now)
                         print(string.format('[mp] avatar #%s: spell %s did not take after %d adds; left off this body', tostring(id), tostring(sid), st.tries))
                         e.spells[sid] = nil
                     else
-                        pcall(function() types.Actor.spells(obj):add(sid) end)
+                        pcall(function() types.Actor.spells(obj):add(worldmp.toLocal(sid)) end)
                         st.tries, st.at = st.tries + 1, now + SPELL_ADD_CHECK_S * st.tries
                         left = true
                     end
