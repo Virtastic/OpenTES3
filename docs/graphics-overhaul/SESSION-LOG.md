@@ -232,3 +232,51 @@ after the reset).
 
 Next: the generated normal/gloss maps' quality (OT3-1157), skin, water, sky, vegetation; S5's open
 question (does a viewer ever see a friend's hit burst) in the effects scenario.
+
+---
+
+## 2026-12-01: research pass 7 (fourth standing agent, branch ot3-fan-gfx1065d)
+
+Five new notes, one updated; each new note has its own 📎 comment, and the updated ones had theirs updated in place.
+
+- **Generated normal maps, measured** (`normals-generated-quality.md`, OT3-1157): all 4783 retail DDS read. Only 33%
+  tile both ways (29% along U only: trims; 30% neither: heads, creatures), so an always-wrapping Sobel puts ridges on
+  two thirds of the seams; 577 are alpha-masked (cutout rims); every DXT1 carries a 4-px grid (+9.6% gradient on block
+  edges, +2-3% after a 0.6-0.9 px blur); painted low-frequency shading is 13% of the variance on stone but 56% on skin.
+  A prototype relit brick, wood, dirt and marble credibly; Dwemer trim gave almost nothing; faces embossed. Generator
+  rules G1-G5 (per-axis wrap, cleaned height, auto-gain to a class target, fading mips with Toksvig, gloss from the
+  class) and a generated VFS archive that makes `_n.dds` exist for both lookups (a real file still wins). RGTC (BC5)
+  on WebGL2: Windows 99.95%, Linux 92%, macOS 89%.
+- **Water** (`water-absorption-caustics-regions.md`): `water.frag` fades every channel at one rate to one grey
+  everywhere. Every LAND record walked: 44% of the land is under water; 27% of that is under 7 m (41% in the Ascadian
+  Isles). Beer-Lambert per channel, a colour per region (clear coast, Bitter Coast swamp, northern sea, Solstheim,
+  cave pools), caustics on the floor inside the water shader (no new pass), region-tinted scattering and underwater
+  fog.
+- **Sky** (`sky-scattering-from-weather-colours.md`): the atmosphere is a cylinder blended linearly from the fog
+  colour (the frame's clear colour) to the sky colour, the same all round; a per-pixel horizon curve, a
+  Henyey-Greenstein sun-side glow in the weather's own sunrise/sunset fog colour, silver linings; ash, blight and
+  overcast keep their palettes by construction.
+- **Vegetation** (`vegetation-wind-sway.md`): 46,600 plant placements (18,167 kelp) are still statics, merged by
+  object paging even in the active grid, so the sway weight must be baked into the vertices at load (a `sway:` kind
+  in `meshfixes.yaml`); the same displacement in the shadow pass.
+- **S5 settled by code read** (`effects-spells-in-depth.md`): observers never see a mirrored spell's burst
+  (`Flag_Lua` skips `playEffects`, `spelleffects.cpp:1504`), the relayed effects' loops only after a cell reload, and
+  the shields and damage effects are not relayed at all; a `vfx` option on `activeSpells:add` plus a VFX-only relay of
+  the shield loops.
+- **Release 2 frames:** not there yet. At the end of this pass the 4a8bd581 engine bake had finished (05:19) and the
+  peer bake was still running; no s1068, s1283, s1284 or s1280 frames under `~/opentes3-work/logs`.
+
+Queue for the next agent:
+
+1. Fold release 2's frames into the notes once they exist (s1068 AA, s1283, s1284 lamp and shadow walk, s1280
+   draw-up): check the AA edges, the mips at range, the light cut and the two cascades against what the archived
+   notes predicted, and whether the s992 band changed (`shadows-rock-band-mesh-read.md`).
+2. Skin and hair (OT3-1150) in depth: the head and body meshes' vertex counts and normals, which textures are heads
+   vs bodies vs hair (533 skin/body textures; heads 256 px, hair 128 px), how the wrap term interacts with the
+   materials note's Fresnel, and the eyes (a separate texture? a specular glint would read as life).
+3. Measure the generator's real cost: a host-runnable C++ prototype of G1-G5 timed on the retail textures (a scratch
+   build, not in the repo), replacing the 1-3 ms estimate in `normals-generated-quality.md`.
+4. Interiors' realism beyond lights: dust and haze in light shafts (window light in Mournhold, Vivec cantons),
+   cobwebs and decals; and night skies (the moons' light colour, star brightness under HDR).
+5. Check the Bitter Coast / Ascadian Isles region border on the map for where A2's water blend happens (cells that
+   share a coastline with two regions).
