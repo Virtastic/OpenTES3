@@ -69,15 +69,15 @@ not by size. Nothing here needs assets or a licence.
 Direction: keep the original's smoke, sparks and storm density; keep the soft intersections; stop the pops.
 
 **SP1. No blanket alpha loss (every tier, free, P2).** Set `shift` to 1.0 so a particle away from surfaces is drawn
-at the original's opacity. If the 0.845 was meant to compensate for the soft edge reading denser, that compensation
-belongs only inside the fade band: `mix(1.0, 0.845, edge)` is not needed, the curve already starts at 0.
+at the original's opacity. The fade curve already starts at 0 at a surface, so the soft edge needs no extra
+thinning.
 
 **SP2. Fade distance by size with bounds (every tier, free, P2).** `falloff = clamp(0.33 * size, 4.0, 120.0)`.
 Sparks and flames get a 4-unit soft edge where they touch a brazier (today none); the 51 large systems keep a fade
 no wider than 120 units (1.7 m), so Akulakhan's steam and the blight columns read at their full density above the
 first metre and a half. Weather puffs go from 132 to 120: no visible change at the ground.
 
-**SP3. Near-eye fade for the weather systems (every tier, free, P1).** After `recreateShaders(mParticleNode)` in
+**SP3. Near-eye fade for the weather systems (every tier, free, P1).** Before `recreateShaders(mParticleNode)` in
 `sky.cpp`, call `setupSoftEffect` on each weather `ParticleSystem` with `mFalloff = true`, `mFalloffDepth = 450`
 (a puff's radius plus the near band), so a puff fades out over its last 450 units instead of popping at the near
 plane. The same for `blizzard.nif` (500-unit puffs) and snow. This is the storms note's AS3 rule ("no smears on
