@@ -40,6 +40,15 @@ export function pongRtt(st: SocketRtt, data: Buffer, now: number): number | unde
   return now - data.readDoubleLE(0);
 }
 const rttState = new WeakMap<WebSocket, SocketRtt>();
+// OT3-1063 (finding 032): the sockets the keepalive gave up on. terminate() closes with 1006,
+// the same code a socket cut under both ends gets, so the connection's close line asks here
+// which of the two it was.
+const pongDropped = new WeakMap<WebSocket, number>();
+
+/** How long the socket had not ponged when the keepalive dropped it, or undefined. */
+export function pongTimeoutSilenceMs(ws: WebSocket): number | undefined {
+  return pongDropped.get(ws);
+}
 
 // Last measured round-trip for a socket, undefined until the first pong.
 export function socketRttMs(ws: WebSocket): number | undefined {
@@ -79,7 +88,8 @@ export function attachWss(
     for (const ws of wss.clients) {
       const st = rttState.get(ws);
       if (st && now - st.lastPongAt > PONG_DEADLINE_MS) {
-        log('info', 'ws.pong_timeout_drop', {});
+        pongDropped.set(ws, now - st.lastPongAt);
+        log('info', 'ws.pong_timeout_drop', { silentMs: now - st.lastPongAt });
         metrics.pongTimeouts.inc();
         ws.terminate();
         continue;

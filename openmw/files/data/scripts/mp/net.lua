@@ -52,6 +52,7 @@ local lastSendTime = 0 -- real time; onUpdate dt pauses with the world, pings mu
 -- onClose then reconnects because state == Joined. 75 s = 2 missed 30 s pings + slack.
 local RECV_TIMEOUT_SECONDS = 75
 local lastRecvAt = 0
+local socketOpened = false -- OT3-1063 finding 032: this dial's socket opened (lastRecvAt is its)
 -- OT3-278 LIVENESS. 75 s of a half-open socket swallowed every one-shot sent meanwhile. A
 -- SessionPing goes out every PING_EVERY_SECONDS while Joined (any server answers it) and the
 -- session is presumed dead after LIVENESS_SECONDS of SILENCE: each tick adds its real-time step,
@@ -159,6 +160,7 @@ local function dial()
     if not mp.connect(targetUrl()) then return false end
     dialedAt = core.getRealTime()
     helloLateBy = nil
+    socketOpened = false
     return true
 end
 
@@ -381,6 +383,7 @@ end
 
 function net.onOpen()
     lastRecvAt = core.getRealTime()
+    socketOpened = true
     silence = 0
     -- OT3-619: how long after the dial this hello leaves (see HELLO_LATE_SECONDS).
     local late = dialedAt and (core.getRealTime() - dialedAt) or 0
@@ -413,7 +416,21 @@ function net.onOpen()
     setState('HelloSent')
 end
 
+-- OT3-1063 finding 032: EVERY CLOSE SAYS ITS CODE. The client said "Reconnecting" with no word of
+-- why: a browser freezing a background tab, the edge ending an idle socket and the server's own
+-- hang-up all read the same in the client log. The engine keeps the close's code and reason
+-- (mp.status(), netmanager.cpp: an error's placeholder 0 is replaced by the close behind it).
+function net.closeLine(st, state, silence)
+    local code = type(st) == 'table' and tonumber(st.closeCode) or nil
+    local reason = type(st) == 'table' and type(st.closeReason) == 'string' and st.closeReason or ''
+    reason = reason:sub(1, 123):gsub('%c', ' ')
+    return string.format('[mp] socket closed: code %s%s in %s, %s',
+        code and tostring(math.floor(code)) or '?', reason ~= '' and (' (' .. reason .. ')') or '',
+        tostring(state), silence and string.format('last frame %.1f s before', math.max(0, silence)) or 'nothing received yet')
+end
+
 function net.onClose()
+    print(net.closeLine(mp.status(), net.state, socketOpened and (core.getRealTime() - lastRecvAt) or nil))
     -- OT3-503: the page is rebooting us into the layer we were redirected to; no redial here.
     if redirectDeadline then return end
     -- Our own hang-up, one line above in dialNow. Say nothing and schedule nothing: net.start()

@@ -132,7 +132,11 @@ namespace MWMP
         mSocket.setCallbacks({
             [this] { mOpenPending = true; },
             [this](const uint8_t* data, size_t size, bool isText) { onMessage(data, size, isText); },
-            [this] { onClose(0, "websocket error"); },
+            [this] {
+                const fresh = !mSocketDead;
+                onClose(0, "websocket error");
+                mCloseFromError = fresh; // the close callback that follows carries the real code
+            },
             [this](uint16_t code, std::string reason, bool) { onClose(code, std::move(reason)); },
         });
         // PROTOCOL.md names the subprotocol "omw-mp/2", but '/' is not a valid RFC 6455
@@ -148,6 +152,7 @@ namespace MWMP
         mPongArrivals.clear(); // OT3-764: an old socket's pongs time nothing on this one
         mCloseCode = 0;
         mCloseReason.clear();
+        mCloseFromError = false;
         return true;
     }
 
@@ -371,7 +376,19 @@ namespace MWMP
         // ONE CLOSE PER SOCKET: an error callback is followed by the close callback, and a
         // self-initiated disconnect reports itself before any transport callback (above).
         if (mSocketDead)
+        {
+            // OT3-1063 finding 032: the error callback reported this socket's close as code 0;
+            // the close callback right behind it (same task in the browser, same poll natively,
+            // so before Lua reads it) knows the code. Only the code and reason change: the close
+            // was already reported once.
+            if (mCloseFromError)
+            {
+                mCloseFromError = false;
+                mCloseCode = code;
+                mCloseReason = std::move(reason);
+            }
             return;
+        }
         mSocketDead = true;
         mClosePending = true;
         mCloseCode = code;

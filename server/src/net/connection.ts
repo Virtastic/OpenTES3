@@ -30,7 +30,8 @@ import type { PvpConsent } from '../core/pvp-consent';
 import type { BusyFlags } from '../core/busy';
 import type { Moderation } from '../core/moderation';
 import { TokenBucket, SustainedBucket, IpRateLimiter } from './ratelimit';
-import { socketRttMs } from './ws';
+import { socketRttMs, pongTimeoutSilenceMs } from './ws';
+import { closeFields } from './closeinfo';
 import { netDelayFromEnv } from './netdelay';
 import { MSG_EVENT, MSG_PLAYER_MOVE, MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH, ProtoError, unpackEnvelope, unpackEvent, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { MSG_PLAYER_INPUT, MSG_AVATAR_MOVE_BATCH, MSG_PLAYER_STATE_BATCH, INPUT_PAYLOAD_BYTES, POSE_OBSERVER_BIT, packInputForward, unpackAvatarMoveBatch, packPlayerStateBatch, type AvatarMoveEntry } from '../proto/input';
@@ -502,6 +503,11 @@ export class Connection implements Peer {
   private chatWarned = false; // told once per flood, not once per dropped line
   private readonly openedAt = Date.now(); // join-latency origin (== the conn.open log line)
   private closeCounted = false; // exactly one omwmp_disconnects_total sample per session
+  // OT3-1063 (finding 032): what the conn.close line says. The code this server closed with
+  // (disconnect()), the state before the teardown, and when the far end last sent anything.
+  private serverCloseCode?: string;
+  private stateAtClose?: SessionState;
+  private lastInAt = Date.now();
   // Harness link shaping (netdelay.ts, OMWMP_NET_DELAY_MS / OMWMP_NET_STALL); undefined in
   // production, so the hot paths cost one branch.
   static netDelay = netDelayFromEnv();
@@ -546,6 +552,7 @@ export class Connection implements Peer {
       if (this.state === 'CONNECTED') this.disconnect('BAD_PROTO', 'SessionHello not received in time');
     }, ctx.config.limits.helloTimeoutMs);
     ws.on('message', (data: Buffer, isBinary: boolean) => {
+      this.lastInAt = Date.now();
       metrics.bytesIn.inc({}, data.length);
       if (this.inQ) this.inQ.push(() => this.onMessage(data, isBinary));
       else this.onMessage(data, isBinary);
@@ -559,7 +566,16 @@ export class Connection implements Peer {
       this.rttSamples.push(rtt);
       if (this.rttSamples.length >= 60) this.flushRtt();
     });
-    ws.on('close', () => this.cleanup());
+    ws.on('close', (code: number, reason: Buffer) => {
+      // OT3-1063 (finding 032): every close is logged with its code, not only ours.
+      const now = Date.now();
+      log('info', 'conn.close', closeFields({
+        code, reason, serverCode: this.serverCloseCode, pongSilentMs: pongTimeoutSilenceMs(ws),
+        state: this.stateAtClose ?? this.state, player: this.player?.name, ip: this.ip,
+        hidden: this.hidden, leaving: this.leftDeliberately, now, openedAt: this.openedAt, lastInAt: this.lastInAt,
+      }));
+      this.cleanup();
+    });
   }
 
   // ---------------------------------------------------------------- sending
@@ -797,6 +813,7 @@ export class Connection implements Peer {
   disconnect(code: DisconnectCode, detail: string, extra?: { recovering?: boolean }): void {
     if (this.state === 'CLOSED') return;
     log('info', 'conn.disconnect', { ip: this.ip, code, detail, player: this.player?.name });
+    this.serverCloseCode = code;
     this.closeCounted = true;
     metrics.disconnects.inc({ code });
     this.sendText(disconnectMsg(code, code === 'BANNED' ? banDetail(detail, this.ctx.config.moderation.appealContact) : detail, extra));
@@ -819,6 +836,7 @@ export class Connection implements Peer {
 
   private cleanup(): void {
     if (this.state === 'CLOSED') return;
+    this.stateAtClose = this.state;
     this.state = 'CLOSED';
     this.flushRtt();
     clearTimeout(this.heldTimer);

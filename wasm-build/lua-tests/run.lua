@@ -134,6 +134,43 @@ do
     f:find("if msg.recovering == true and not everJoined then\n            switchDeadline = core.getRealTime() + 60", 1, true) ~= nil)
 end
 
+-- ============================================================ net.lua: OT3-1063 finding 032, the close's code
+-- Every close prints its code and reason, the state and how long the socket had been silent: the
+-- client log said "Reconnecting" with no word of why (7 of 10 live leaves had no reason anywhere).
+print('net.lua — every close says its code')
+do
+  fresh()
+  local env = stubs.install({ password = 'pw' })
+  local net = require('scripts.mp.net')
+  local json = require('scripts.mp.json')
+  env.mp.status = function() return { closeCode = 1006, closeReason = 'abnormal\nclosure' } end
+  net.start()
+  env.advance(1)
+  net.onClose()
+  local line
+  for _, l in ipairs(env.calls.prints) do if l:find('[mp] socket closed:', 1, true) then line = l end end
+  check('a close before the socket opened says its code and that nothing came',
+    line == '[mp] socket closed: code 1006 (abnormal closure) in Connecting, nothing received yet', tostring(line))
+  fresh()
+  env = stubs.install({ password = 'pw' })
+  net = require('scripts.mp.net')
+  env.mp.status = function() return { closeCode = 1001, closeReason = '' } end
+  net.start(); net.onOpen()
+  net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
+  net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = 'tok', motd = '', characters = {} }))
+  env.advance(42.3)
+  env.calls.prints = {}
+  net.onClose()
+  line = nil
+  for _, l in ipairs(env.calls.prints) do if l:find('[mp] socket closed:', 1, true) then line = l end end
+  check('a drop in the world says the code, the state it was in and the silence before it',
+    line == '[mp] socket closed: code 1001 in Joined, last frame 42.3 s before', tostring(line))
+  check('an engine with no code to give says ?', net.closeLine(nil, 'Joined', nil) == '[mp] socket closed: code ? in Joined, nothing received yet')
+  local cpp = io.open('./openmw/apps/openmw/mwmp/netmanager.cpp'):read('*a')
+  check('netmanager: the close behind an error replaces its placeholder code',
+    cpp:find('mCloseFromError = fresh;', 1, true) ~= nil and cpp:find('if (mCloseFromError)', 1, true) ~= nil)
+end
+
 -- ============================================================ net.lua: OT3-503 layer redirect
 -- A layer is another copy of the world: the page reboots into the named /w/<layer> with a fresh
 -- ticket. The REDIRECT close that follows is the move, not a failure, and nothing redials here.
