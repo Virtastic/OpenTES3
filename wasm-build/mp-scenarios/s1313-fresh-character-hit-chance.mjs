@@ -10,6 +10,20 @@
 // levelled roll in -2,-7), a COMMONER (a peaceful townsperson: the blow forks it, OT3-269) and an
 // IMPERIAL GUARD (a crime: last).
 //
+// THE CHARACTER IS BUILT AS CHARGEN BUILDS ONE. The harness boots with ?start= (chargen bypassed),
+// so the body is Morrowind.esm's raw "player" NPC record: every attribute 30, every skill 5 and
+// HAND-TO-HAND 100 (Bethesda's placeholder; the record's NPDT). The d302fd67 run measured exactly
+// that ("handtohand 100", 22 fist blows of 22 at chance 115-131): a seam in all but name. Chargen's
+// own rebuild (MechanicsManager::buildPlayer with a race and a class selected: skills from 5 + the
+// race's bonuses + the class's +25/+10 + its specialization's +5, attributes from the race + the
+// class's favoured +10) is what every live character went through; the scenario asks for it with
+// the record's own race and class (applyrace:dark elf, setclass:acrobat: Hand-to-hand 20, Short
+// Blade 20, Agility 50, Luck 40 on the hd302fd67 images) and refuses to measure a Hand-to-hand of
+// 100. The dagger then rolled at 35% (vanilla's at full fatigue) against the mudcrab.
+// The starter dagger goes FIRST at each mark (it is what the live players swung): on d302fd67 the
+// fists left the crab and the commoner down before the dagger and the guard arrested it, so the
+// weapon was never rolled at all.
+//
 // For every blow the peer logs what it rolled from (npc.cpp, OT3-1085: the attacker's skill,
 // Agility, Luck and fatigue term, the victim's Agility, Luck and fatigue term, the two terms and
 // whether the victim's evasion counted) and then the outcome ('avatar blow: ... success=0|1').
@@ -25,8 +39,9 @@
 // so "my blows do nothing" can be read against Morrowind's own first hour. A miss is never a
 // failure here.
 //
-// SEAMS: the health pool only (+200, raisePool: health is not in the formula; a guard would kill
-// a fresh character before a sample is taken), and the snaps beside each mark.
+// SEAMS: the health pool only (+200 in the server's legal 60-point steps, raisePool: health is not
+// in the formula; a guard would kill a fresh character before a sample is taken), and the snaps
+// beside each mark.
 // RETAIL DATA + the managed sim peer + an engine and a peer with OT3-1085 (the hit roll's inputs,
 // the unequip: hook). Unrun at commit time.
 import assert from 'node:assert/strict';
@@ -44,9 +59,12 @@ const SWINGS = Number(process.env.OMW_S1313_SWINGS || 12); // connecting blows w
 const SEGMENT_MS = Number(process.env.OMW_S1313_SEGMENT_MS || 150_000);
 const DAGGER = 'chargen dagger'; // Morrowind.esm WEAP, script CharGenDagger: the starter weapon
 const KITS = [
+  { name: DAGGER, weapon: DAGGER, skill: 'shortblade' }, // first: the weapon live players swung
   { name: 'fists', weapon: null, skill: 'handtohand' },
-  { name: DAGGER, weapon: DAGGER, skill: 'shortblade' },
 ];
+// Morrowind.esm's "player" record, built as chargen builds it (see the header).
+const CHARGEN = { race: 'dark elf', head: 'b_n_dark elf_m_head_01', hair: 'b_n_dark elf_m_hair_01', cls: 'acrobat' };
+const RAW_HANDTOHAND = 100; // the record's placeholder: a body chargen never rebuilt
 const CRAB = 'mudcrab';
 const CRAB_AT = { x: -15218, y: -67712, z: 200 }; // Morrowind.esm, cell -2,-9 (s401, s1311)
 const RAT_SPOT = { x: -12500, y: -53100, z: 512 }; // -2,-7: the peer rolls rats, scribs, foragers there (s171)
@@ -60,19 +78,39 @@ export default async function run(ctx) {
   const c = await ctx.launchClient('fresh', '', BOOT);
   await c.waitFor('window.omw.state.state === "Joined"', 60_000, 'joined');
   await heldByPeer(c, 'Seyda Neen', 300_000);
-  await raisePool(c, 200);
-  await focus(c);
-
-  // THE CHARACTER'S OWN NUMBERS, as the client holds them (no seam).
   const skillOf = async (id) => { await c.cmd(`skillof:${id}`); await ctx.sleep(300); return Number(await c.eval('String(window.omw.state.skillOf||"-1")')); };
   const attrOf = async (id) => {
     await c.cmd(`attrof:${id}`); await ctx.sleep(300);
     const [base, dmg, mod] = String(await c.eval('String(window.omw.state.attrOf||"")')).split('/').map(Number);
     return base - dmg + mod;
   };
+
+  // CHARGEN'S REBUILD (see the header): race first (buildPlayer resets the skills to 5 + its bonuses
+  // only once a race is selected), then the class.
+  const raw = { handtohand: await skillOf('handtohand'), shortblade: await skillOf('shortblade') };
+  const bars0 = await barsOf(c);
+  await c.cmd(`applyrace:${CHARGEN.race}:${CHARGEN.head}:${CHARGEN.hair}`);
+  await ctx.sleep(1_500);
+  await c.cmd(`setclass:${CHARGEN.cls}`);
+  await ctx.sleep(2_500);
+  const built = { handtohand: await skillOf('handtohand'), shortblade: await skillOf('shortblade') };
+  ctx.log(`chargen rebuild (${CHARGEN.race}, ${CHARGEN.cls}): handtohand ${raw.handtohand} -> ${built.handtohand}, shortblade ${raw.shortblade} -> ${built.shortblade}`);
+  assert.ok(built.handtohand >= 0 && built.handtohand < RAW_HANDTOHAND,
+    `the character is still Morrowind.esm's raw "player" record (Hand-to-hand ${built.handtohand}): chargen's rebuild did not take, and measuring it would measure a placeholder`);
+  // The rebuilt health maximum is a base change: the server takes one per 10 s, so the pool's
+  // first step waits until the peer holds the new one and the window has passed.
+  if (bars0) {
+    await c.waitFor(`Number(String(window.omw.state.selfStats||"0/0").split("/")[1]) !== ${bars0.b}`, STEP, 'the peer holds the rebuilt health maximum')
+      .catch(() => ctx.log(`  (the rebuilt health maximum is still ${bars0.b} on the peer: the same as the raw record's)`));
+  }
+  await ctx.sleep(11_000);
+  await raisePool(c, 200);
+  await focus(c);
+
+  // THE CHARACTER'S OWN NUMBERS, as the client holds them (no seam beyond chargen's own rebuild).
   const own = { agility: await attrOf('agility'), luck: await attrOf('luck'), skills: {} };
   for (const k of KITS) own.skills[k.skill] = await skillOf(k.skill);
-  ctx.log(`THE CHARACTER (no seam): agility ${own.agility}, luck ${own.luck}, ${KITS.map((k) => `${k.skill} ${own.skills[k.skill]}`).join(', ')}`);
+  ctx.log(`THE CHARACTER (as chargen built it; no seam): agility ${own.agility}, luck ${own.luck}, ${KITS.map((k) => `${k.skill} ${own.skills[k.skill]}`).join(', ')}`);
 
   const arm = async (kit) => {
     if (kit.weapon) {
