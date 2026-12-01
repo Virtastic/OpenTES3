@@ -131,9 +131,8 @@ GPL-2.0, only the idea is used).
 
 1. Give the player a second `NpcAnimation` in `VM_Normal` while in first person (`RenderingManager::renderPlayer`
    keeps one today), attached under `mPlayerNode` with a new mask `Mask_PlayerShadowProxy`, in the outdoor and indoor
-   shadow cast masks and in the water reflection mask, never in the main camera's cull mask. Hide its head and
-   helmet (`setHeadVisible(false)`-style, as the first-person arms already lack a head), so the shadow at noon has
-   no head bobbing in front of the camera's own position.
+   shadow cast masks and in the water reflection mask, never in the main camera's cull mask. It keeps its head:
+   the main camera never draws it, so the head shows only in the shadow and in the water, where it belongs.
 2. Drive it from the same `CharacterController` state: the simplest form copies the base animation group and
    time each frame from the real animation (`Animation::getInfo` / `play` mirrored for the movement and idle
    groups only; attacks are seen through the shadow as a walking body, accepted).
