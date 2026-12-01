@@ -3,6 +3,9 @@
 Date: 2026-11-30. Head: OpenTES3 `73ca34a1`, plus the two commits that close the gaps below.
 Ticket: OT3-438. Module: "Full-game audit 2026-11-12: Morrowind as an MMO".
 
+The whole game (every faction's whole line, both expansions, the side quests and the systems) is
+mapped in docs/FULLGAME-COVERAGE.md (OT3-1030).
+
 The audit's Phase 1 exit asks that **the main-quest kill gates (OT3-438) and the first contract of
 each faction pass for two players**. This map names, for every main-quest stage group and every
 joinable faction, the scenario(s) that prove it with two players, and the last result of each.

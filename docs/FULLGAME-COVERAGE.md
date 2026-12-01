@@ -1,0 +1,281 @@
+# Full-game coverage: what proves each quest line and system for two players
+
+Date: 2026-12-01. Head: OpenTES3 `e0621fc6`, plus this branch's commits (the `fullgame` preset and
+s494 to s496). Ticket: OT3-1030. Module: "Full-game audit 2026-11-12: Morrowind as an MMO".
+
+`docs/AUDIT-PHASE1-COVERAGE.md` covers the audit's Phase 1: the main quest and each faction's
+first contract. This map covers the whole game. For every main-quest stage group, every faction's
+whole line, both expansions, the main side quests and every system, it names what proves it for two
+players and that proof's last result. Where nothing proves it, it names the gap and the domain that
+owns it.
+
+## Headline
+
+| Area | rows | proven for two players by a hand-written scenario | the quest matrix's pair run only | not covered |
+|---|---|---|---|---|
+| Main quest stage groups | 12 | 10 | 2 | 0 |
+| Factions, whole lines | 14 | 0 | 1 (the Fighters Guild) | 13 |
+| Tribunal beats | 15 | 10 | 0 | 5 |
+| Bloodmoon beats | 12 | 8 | 0 | 4 |
+| Main side quests | 11 | 6 | 0 | 5 |
+| Systems | 17 | 14 | 0 | 3 |
+| **All** | **81** | **48** | **3** | **30** |
+
+How the rows are counted:
+- A **whole faction line** counts as covered only when its first step, its middle and its end are
+  each proven for two players. No faction line meets that yet:
+  - All 14 first steps are proven.
+  - Line ends:
+    - 5 are written on this branch and have never run: Morag Tong, Fighters, Thieves, Legion and
+      Mages.
+    - 3 are covered by their own beats: the Blades (the main quest), the Ashlanders (s490's
+      naming) and the Skaal (s722, s723, s729).
+    - 6 have nothing: the Imperial Cult, the East Empire Company, the Temple, Hlaalu, Redoran and
+      Telvanni.
+  - The middles exist only as matrix plans. Only the Fighters Guild's middle has run in pair, so
+    the Fighters Guild is the one line counted as matrix-only.
+- **The quest matrix only** means the s710 pair run played the dialogue path with B, the second
+  character, one stage behind A. Each step had seams (hooks for items, kills and travel) and had
+  "leaks 0": no step of one character moved the other's journal or gold.
+
+The last results are:
+- **Sweep 88b3e8a1** (in progress, 329 of 367 scenarios run): 1 FAIL, s1030 (OT3-1022, the item
+  duplication; fix `bc7019a8` held). 3 FLAKY: s198 (OT3-1026, fixed by `42355eb8`), s492
+  (OT3-1027) and s724 (OT3-1028). Every other scenario cited below passed in it, or in 0ed264dd
+  where 88b3e8a1 has not reached it yet.
+- **Sweep 0ed264dd** (complete, 344 passed): s994 FAIL (a visual check, not gameplay). 6 FLAKY:
+  s171, s340, s434, s59, s991 and s992.
+- **Matrix pair f8a771dc** (2026-11-23, 129 plans, the last pair run): A blocked 2, B blocked 15,
+  leaks 0. Every block had a runner cause (OT3-933 to OT3-936), and each was fixed afterwards. No
+  pair run has measured those fixes, and the matrix has never run Tribunal, Bloodmoon, or any
+  faction past its first contract except the Fighters Guild.
+- **Never run**: s494, s495 and s496 (this branch). s996 (the main-quest party playtest).
+
+Sources:
+- `~/opentes3-work/logs/sweep-88b3e8a1.out` (in progress) and `sweep-0ed264dd.out`.
+- `qm-pair-f8a771dc.out` (the last full pair run), and `qm-solo-8fcd3763.out` and
+  `qm-solo-64a381c7.out` (the last solo runs, partial: 63 and 68 rows, all seams, 1 orphan).
+- The scenario headers, `wasm-build/mp-scenarios/JOURNEY.md` and `QUESTBOT.md`.
+- The plans from `server/tools/quest-plans.mjs` on the retail masters (772).
+
+In the tables:
+- **PASS**, **FLAKY** and **FAIL** are from 88b3e8a1, or from 0ed264dd when marked `(0ed2)`.
+- **never** means the scenario has not run.
+- **matrix: n plans** is how many generated plans hold the line. Only the main slice and the
+  Fighters Guild line have run in pair.
+- Every hand-written scenario uses some seams: the walk between towns, items handed over with
+  `give:`, some kills with `hitn:`, and earlier stages with `quest:`, each one logged. The
+  dialogue clicks, the result scripts, the server's records and the relogs are real. A
+  **FINDING** is a product answer that a scenario collects and fails on at the end.
+
+## Main quest
+
+| Stage group | Two-player proof | Last result | Matrix (pair f8a771dc, A / B) |
+|---|---|---|---|
+| Arrival, chargen, the census office | s590 (two new players on the game's scripts), s405 (two chargens at once), s821, s183 | PASS, PASS, PASS, PASS | not in the matrix |
+| Caius: the package, the Blades | s444 (real clicks, two stages); s996 (party playtest) | PASS; never | a1_1 seams / seams |
+| Caius's first errand (A1_2) | s493 (A1_2 to 20 by real dialogue, each apart) | PASS (first run) | seams / seams |
+| Caius's later errands A1_3 to A1_11, A1_V | **matrix only** | n/a | 9 rows seams / seams; a1_6 B blocked@5 (OT3-934, fixed since) |
+| The Sleepers, A1_Dreams, A1_SleepersAwake | **matrix only** | n/a | 17 rows A seams; a1_sleepers_neldris B blocked@1 (OT3-933, fixed since) |
+| Dagoth Gares (A2_2) | s594, s445, s835 | PASS, PASS, PASS | seams / seams |
+| The prophecies (A2_1, A2_3, A2_4, A2_6) | s492 | FLAKY (OT3-1027) | 18 rows A seams; B blocked 2 (OT3-933, OT3-935, fixed since) |
+| Hortator and Nerevarine (B1 to B8) | s490; s437 and s406 (party gaps) | PASS, PASS, PASS | 48 rows; b6_omanihort A blocked@50 (OT3-909), b3_zainabbride B blocked@20 (OT3-933) |
+| Wraithguard, front path (B8_MeetVivec) | s491 | PASS | seams / seams |
+| Wraithguard, back path (CX_BackPath) | s660, s933 | PASS, PASS | not in the f8a771dc filter (phase1 holds it) |
+| Sixth House citadels (C2_Sunder, Vemyn, ash vampires) | s849, s964 | PASS, PASS | not in the f8a771dc filter |
+| Red Mountain and EndGame (C3) | s446, s963, s860, s965, s429 | PASS, PASS (0ed2), PASS, PASS (0ed2), PASS | c3 seams / seams |
+
+The main quest is proven to the end for two players. Two groups are matrix-only, by choice. They
+are dialogue-and-item errands of the same shape as s493 (AUDIT-PHASE1-COVERAGE). Owner of any new
+main-quest scenario: **main quest (s1100-1119)**.
+
+## Factions, whole lines
+
+Each faction has three columns: the first contract (Phase 1), the middle of the line (the matrix
+plans), and the line's end (the top rank or the head's quest).
+
+| Faction | First step | Middle (matrix) | Line end | Gap → owner |
+|---|---|---|---|---|
+| Fighters Guild | s489, s436 (PASS, PASS); s770 stash, s841 chat (PASS, PASS) | fg_: 32 plans, **pair run** f8a771dc: 21 seams/seams, 10 B blocked (OT3-933/936, fixed since), 1 orphan (fg_sanit, cut content) | **s495** FG_KillHardHeart (never) | the middle's re-run after OT3-933 to 936 → Mages, Fighters, Thieves (s1120-1139) |
+| Mages Guild | s480 (PASS); s996 (never) | mg_: 34 plans, never run | **s496** MG_Guildmaster, the Trebonius arena duel (never) | middle; the guild's own quests (escorts, the necromancer kills, MG_VampireCure) → s1120-1139 |
+| Thieves Guild | s481, s460, s810 (PASS x3) | tg_: 31 plans, never run | **s495** TG_KillHardHeart (never) | middle; the Bal Molagmer TG_SS_* side line (s460/s810 cover GreedySlaver only) → s1120-1139 |
+| Imperial Legion | s482 (PASS) | il_: 22 plans, never run | **s496** IL_Grandmaster, the Varus arena duel (never) | middle (the rescues, IL_KnightShield, IL_Courtesy) → Legion, Cult, EEC, Blades (s1140-1159) |
+| Imperial Cult | s483, s977 (PASS, PASS (0ed2)) | ic*_: 96 plans (alms, tokens, the oracle line), never run | **none** (IC29_Crusher, the top of the line) | middle and end → s1140-1159 |
+| East Empire Company (Morrowind, eb_) | none | eb_: 12 plans, never run | none | the whole line (Canctunian Ponius's errands) → s1140-1159 |
+| East Empire Company (Bloodmoon, co_) | s987 CO_1 (PASS (0ed2)) | co_: 22 plans, never run; s462 Raven Rock ColonyState per character (PASS) | **none** (CO_13 / CO_Estate, the Factor's end) | middle and end → s1140-1159 |
+| Blades | s444 join, s493 A1_2 (PASS, PASS) | blades_: 14 trainer plans, never run | the Blades line is the main quest's (above) | the 14 trainer quests → s1140-1159 |
+| Tribunal Temple | s484 (PASS) | tt_: 31 plans (the pilgrimages, the shrines), never run | **none** (Patriarch: TT_Hassour and the Temple's top) | middle (the pilgrimage shrines are activator scripts) and end → Temple, Morag Tong, Ashlanders (s1160-1179) |
+| Morag Tong | s485, s430 writ kill with a bystander (PASS, PASS) | mt_: 49 plans (writs, Sanguine items), never run | **s494** MT_Grandmaster, both branches (never) | middle (the writs, the Sanguine items, the Dark Brotherhood contacts) → s1160-1179 |
+| Ashlanders (Urshilaku, Ahemmusa, Zainab, Erabenimsun) | s492, s490 (FLAKY, PASS) | b1-b4 lines in the main slice, pair run (b3_zainabbride B blocked@20, fixed since); b2a/b2b/b2c never in the pair filter | the Nerevarine naming (s490) | the Ahemmusa/Zainab/Erabenimsun side lines for two players → s1160-1179 |
+| House Hlaalu | s457, s488, s635 strongholds per character (PASS x3) | hh_: 31 plans, never run | **none** (HH_WinCamonna / Grandmaster; HH_BeroSupport's Garding arena duel shares s496's machinery) | middle and end → Hlaalu, Redoran, Telvanni (s1180-1199) |
+| House Redoran | s486 (PASS); s490 Hortator (PASS) | hr_: 39 plans, never run | **none** (HR_Archmaster, the Bolvyn Venim arena duel: s496's machinery) | middle and end → s1180-1199 |
+| House Telvanni | s487 (PASS); s490 (PASS) | ht_: 32 plans, never run | **none** (HT_Archmagister: Gothren's death, Aryon's lines) | middle and end → s1180-1199 |
+| Skaal (Bloodmoon) | s721, s722 (PASS, PASS) | bm_ Skaal plans in the bloodmoon slice, never run | s723 siege, s729 the six stones (PASS, PASS (0ed2)) | see Bloodmoon |
+| Rank-ups (7) and readmissions (7) | none | 14 plans in the guilds slice, never run | n/a | → s1120-1139 for the guilds, s1160-1199 for the Temple, Tong and Telvanni |
+
+### The line ends written on this branch (domain owners, please note)
+
+| id | lines | owner domain | what only a run can tell |
+|---|---|---|---|
+| s494-morag-tong-grandmaster | Morag Tong end (MT_Grandmaster: A lets Eno Hlaalu retire, B slays him) | Temple, Morag Tong, Ashlanders (s1160-1179) | whether enoHlaaluScript's Disable is A's alone; whether Eno's OnDeath PCRaiseRank reaches B |
+| s495-hard-heart-two-guilds | Fighters and Thieves ends on one target (FG_ and TG_KillHardHeart) | Mages, Fighters, Thieves (s1120-1139) | whether A's kill of Sjoring stays out of B's world and Stacey does not pay B for it |
+| s496-arena-duels-two-lines | Legion end (Varus) and Mages end (Trebonius) in one Arena Pit | Legion (s1140-1159) and Mages (s1120-1139); the arena machinery also serves Redoran's and Hlaalu's ends (s1180-1199) and B5_VenimHort | whether vivecArenaScript brings each character's opponent and the DuelActive global is per character |
+
+Each has a plan test (`server/test/s49{4,5,6}plan.test.ts`) that pins its INFO ids, scripts,
+door refs and the planner's matching steps on the retail masters.
+
+## Tribunal
+
+| Beat | Two-player proof | Last result | Gap → owner |
+|---|---|---|---|
+| The trip to Mournhold (Asciene Rane) | s455 | PASS | |
+| Dark Brotherhood attack on sleep (TR_DBAttack) | s458, s453 | PASS, PASS | |
+| The DB hideout and Dandras (TR_DBHunt) | s712 | PASS | |
+| Mournhold's rules per player (no levitation, Sotha Sil) | s700 | PASS | |
+| The goblin warchiefs (TR_KillGoblins) | s713 | PASS | |
+| Helseth's champion, Karrod (TR_Champion) | s714, s760 (a bystander at 70) | PASS, PASS (0ed2) | |
+| The Shrine of the Dead escort (TR_ShrineDead) | s715 | PASS | |
+| The Mazed Band (TR_MazedBand) | s716 | PASS | |
+| The weather machine (TR_ShowPower) | s717 | PASS | |
+| Sotha Sil and Almalexia (TR_SothaSil) | s718, s719 (the ash storm after) | PASS, PASS | |
+| Bamz-Amschend (TR_Bamz) | none (s714 sets it with quest:) | | → Tribunal (s1200-1219) |
+| Helseth's plot, Barenziah (TR_Assassins) | none: 10 dialogue stages in the Royal Palace, the night ambush (barAssScript, helsAssScript) | | → s1200-1219 |
+| The Plaza Brindisi Dorom attack (TR_MHAttack) | none | | → s1200-1219 |
+| Trueflame (TR_Blade) | none (the plan is unplayable: Almalexia and a Dwemer ghost speak as creatures) | | → s1200-1219 |
+| Mournhold side quests (ms_* of Tribunal: Crimson Plague, the museum, the Battlebots, Black Dart; TR05 to TR09; Calvus) | s661 (MS_Adulterer's ref gate, classes on); s943, s916 (Old Mournhold water) | PASS, PASS (0ed2), PASS | the 59-plan tribunal slice has never run → s1200-1219 |
+
+## Bloodmoon
+
+| Beat | Two-player proof | Last result | Gap → owner |
+|---|---|---|---|
+| The boat to Solstheim, alone and as a party | s456, s465 | PASS, PASS | |
+| Fort Frostmoth's attack (BM_Smugglers 93 to 100, BM_CariusGone) | s720 | PASS | the smugglers line before 93 (BM_Smugglers 13 plans steps, the Ingmar / Rumors openers) → Bloodmoon (s1220-1239) |
+| The Skaal's trust and the stones (BM_Stones, BM_Water, the six rituals) | s721, s729 | PASS, PASS (0ed2) | |
+| The Test of Wisdom (BM_Trial) | s722 | PASS | |
+| The werewolf siege of the village (BM_SkaalAttack) | s723 | PASS | |
+| Lycanthropy, stay or be cured (BM_LycanthropyCure) | s724 | FLAKY (OT3-1028) | |
+| Hircine's Hunt: the abduction and the aspect (BM_WildHunt) | s725, s726 | PASS, PASS (0ed2) | |
+| Raven Rock, the colony stages (CO_*, ColonyState) | s987, s462 | PASS (0ed2), PASS | the co_ line past CO_1 → Legion, Cult, EEC, Blades (s1140-1159) |
+| The fort's morale (BM_Morale) and Carius's people | none | | → s1220-1239 |
+| Karstaag, the frost giant (BM_FrostGiant1/2) | none | | → s1220-1239 |
+| The draugr, the Falmer, the Bloodskal blade, Brodir Grove, Tymvaul | none | | → s1220-1239 |
+| Skaal side quests (the bear hunt, the wolf-giver, the mead hall, the ceremony) | none | | → s1220-1239 |
+
+The 67 plans of the `bloodmoon` slice have never run in the matrix (the coordinator's run below).
+
+## Main side quests
+
+| Quest | Two-player proof | Last result | Gap → owner |
+|---|---|---|---|
+| Fargoth's ring (MS_FargothRing) | s440, s441, s433, s202 (three at once) | PASS x4 | |
+| Fargoth's hiding place (MS_Lookout) | s406 (party gaps), s184 | PASS, PASS | |
+| Vodunius Nuccius (MS_Nuccius), a per-character disable | s242, s428 | PASS, PASS | |
+| The greedy slaver (TG_SS_GreedySlaver) | s460, s810 | PASS, PASS | |
+| Imperial Cult's silver staff (IC18), a personal day counter | s977 | PASS (0ed2) | |
+| The Dwemer puzzle box, the Sixth House notes | s493 (A1_2) | PASS | |
+| The Daedric shrines (DA_Azura ... DA_Sheogorath, 7) | none | | **unassigned** (no domain holds side quests; the misc slice has the plans) |
+| Ahnassi's romance, Umbra, the Arenim tomb | none | | unassigned |
+| The vampire clans' quests (VA_*, 13) | none; the planner marks 12 unplayable | | systems (s1240-1259), with the vampirism they need |
+| Travelling encounters (MV_*, 30: escorts, pilgrims, traders) | s123, s340 (an escort's follow, generic) | PASS, PASS | unassigned (the misc slice) |
+| Town and house quests (town_*, the 16 settlement lines) | none | | unassigned |
+
+The 105 plans of the `misc` slice, which hold every quest above, have never run in the matrix.
+
+## Systems
+
+| System | Two-player proof | Last result | Gap → owner |
+|---|---|---|---|
+| Vampirism: infection, incubation, sun, clan lair, the cure | s728 | PASS | |
+| Lycanthropy: the change seen by a friend, kills kept, attacked on sight, the cure | s459, s621, s636, s724, s723 | PASS, PASS, PASS, FLAKY (OT3-1028), PASS | |
+| Crime: theft, witnesses, bounty, pursuit, arrest, jail, a fine paid after a relog | s125, s525, s528, s560, s653, s78, s126, s182, s652, s654, s474 | all PASS (s78 0ed2) | |
+| Travel: silt strider, alone and as a party | s181, s435, s407 | PASS x3 | |
+| Travel: boat (Solstheim; Seyda Neen's boat is measured by s905) | s456, s465 | PASS, PASS | |
+| Travel: Mages Guild guide | **none** | | → systems (s1240-1259) |
+| Travel: Mark/Recall, Divine and Almsivi Intervention | s452, s464, s718 (Almsivi held in the Dome), s122 | PASS x4 | |
+| Travel: Propylon chambers, the Vivec gondolas | **none** | | → s1240-1259 |
+| Rest and time: a personal clock, no rest mid-fight, sleep heals, spawns on sleep, the next day | s135, s137, s150, s345, s427, s453, s782 | PASS x7 | |
+| Trade and merchants: barter, one stock, fixed stock, rent, 1,000 trades, item states | s108, s442, s443, s161, s401, s831, s472, s461, s463, s466, s1030 | PASS (s831 0ed2); **s1030 FAIL** (OT3-1022) | |
+| Containers and loot: own copy, fresh containers in held cells, levelled lists, stashes, quest items | s31, s320, s913, s201, s591, s690, s770, s429, s127 | PASS (s913 0ed2) | |
+| Death and respawn: drowning, a friend sees it, downed and revived, a weakened second death | s22, s77, s131, s451, s204, s205, s221, s312, s631 | PASS (s77 0ed2) | |
+| Party credit: kill credit, stage gaps, level blows, a bystander | s198, s406, s437, s936, s430, s223, s475 | FLAKY (OT3-1026, fixed by `42355eb8`), PASS, PASS, PASS (0ed2), PASS, PASS, PASS | |
+| Phases: per-viewer disables, a phase's voice, forks, gated enables, world flags | s206, s638, s761, s835, s700, s462, s660 | PASS x7 | |
+| Relog and restart persistence | s203, s242, s428, s153, s780, s620, s175, s178, s119, s157, s840, s425, s426, s427 | PASS (s840 0ed2) | |
+| Services the bot opens but does not drive (training, spells, spellmaking, enchanting, repair) | s431 (five trainings in a row, honest-player checks) | PASS | spellmaking, enchanting, repair for two players → s1240-1259 |
+| Script classes on (Phase 3) | s210 to s215, s225, s860 to s865, s965 | PASS (s861, s863, s965 0ed2) | the faction lines and the matrix with classes on → each domain, with HARNESS_SCRIPT_CLASSES=1 |
+
+## The whole game in the quest matrix (`fullgame`)
+
+`fullgame` (`_qmrun.mjs PRESET_GROUPS`, OT3-1030) selects every plan the generator produces: 772
+on the retail masters (Morrowind, Tribunal and Bloodmoon; quests, rank-ups and readmissions), in
+the seven slices. The estimate uses the f8a771dc fit (`soloSeconds`; pair is `PAIR_FACTOR`, 2.04
+times solo):
+
+| preset | plans | with steps | steps | solo (est.) | pair (est.) | pair-run before |
+|---|---|---|---|---|---|---|
+| `main` | 104 | 104 | 273 | 1.3 h | 2.7 h | 97 plans (f8a771dc) |
+| `guilds` | 160 | 156 | 416 | 2.0 h | 4.1 h | the 32 fg_ plans |
+| `houses` | 133 | 130 | 450 | 2.0 h | 4.1 h | never |
+| `imperial` | 144 | 139 | 294 | 1.5 h | 3.1 h | never |
+| `tribunal` | 59 | 57 | 264 | 1.1 h | 2.2 h | never |
+| `bloodmoon` | 67 | 67 | 395 | 1.6 h | 3.2 h | never |
+| `misc` | 105 | 102 | 381 | 1.7 h | 3.4 h | never |
+| **total** | 772 | 755 | 2473 | 11.2 h | 22.8 h | 129 |
+
+The fit comes from main-quest and Fighters Guild plans. Tribunal and Bloodmoon plans have more
+script and kill steps, so they may run slower.
+
+### Commands for the coordinator
+
+Run these from the pinned sweep worktree of a TEST_HOOKS bake, on a quiet machine (CLAUDE.md
+"Sweeps"). Each slice is one `run-harness.sh` call with one lane and no retry. A stopped run
+resumes: a slice whose JSON exists is skipped. Output goes to `quest-matrix/full-<head>[-classes]/`.
+
+```
+cd <pinned sweep worktree>
+# the time it will take (plans generated from MWDATA_DIR or play/mwdata; nothing runs)
+bash ci/jenkins/run-quest-matrix.sh --presets fullgame --estimate
+# the dry run: the 14 harness calls (7 slices solo, then pair)
+bash ci/jenkins/run-quest-matrix.sh --presets fullgame --dry-run
+# the whole game, script classes off, then on (about 34 h each, solo + pair)
+for CLS in 0 1; do
+  HARNESS_SCRIPT_CLASSES=$CLS ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
+    bash ci/jenkins/run-quest-matrix.sh --presets fullgame
+done
+cat quest-matrix/full-<head>/summary.txt quest-matrix/full-<head>-classes/summary.txt
+```
+
+- **Pair only, the never-run slices first** (the two-player answer for the faction middles and
+  the expansions, about 16 h):
+  ```
+  ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 bash ci/jenkins/run-quest-matrix.sh \
+    --modes pair --presets "guilds houses imperial tribunal bloodmoon misc"
+  ```
+- **One slice in one s710 run**:
+  ```
+  QUEST_MATRIX=1 QUEST_MODE=pair QUEST_PRESET=tribunal SCENARIOS=s710 HARNESS_LANES=1 HARNESS_RETRY=0 ...
+  bash ci/jenkins/run-harness.sh
+  ```
+  `QUEST_PRESET=fullgame` in one s710 run selects every plan, but a pair run of it is about 23 h,
+  over the 720-minute `QUEST_BUDGET_MIN`. Use the script instead.
+- **The new line-end scenarios** (no rebake: scenarios only):
+  `SCENARIOS="s494 s495 s496"` on the images already built.
+- `summary.txt` holds one `MATRIX <mode> 772 plans: {...} B {...}; leaks n` line per mode, for
+  GATE-EVIDENCE-V2. Every `blocked` row and every leak becomes a ticket (OT3-1030's method).
+
+## Gaps by owner domain
+
+| Domain (scenario ids) | Gaps |
+|---|---|
+| Main quest (s1100-1119) | none uncovered. Optional hand-written scenarios for the Sleepers and A1_3 to A1_11 (matrix-only). |
+| Mages, Fighters, Thieves (s1120-1139) | the Mages and Thieves middles; the Fighters middle's re-run; the rank-ups and readmissions. s495 and s496 (the Mages half) are written, never run. |
+| Legion, Cult, EEC, Blades (s1140-1159) | the Legion middle; the Imperial Cult's middle and end (IC29_Crusher); Morrowind's EEC line (eb_); Bloodmoon's EEC past CO_1 to CO_13 and CO_Estate; the 14 Blades trainer quests. s496 (the Legion half) is written, never run. |
+| Temple, Morag Tong, Ashlanders (s1160-1179) | the Temple's middle (the pilgrimages) and end; the Morag Tong's middle (writs, Sanguine items, Dark Brotherhood contacts); the Ahemmusa, Zainab and Erabenimsun side lines. s494 is written, never run. |
+| Hlaalu, Redoran, Telvanni (s1180-1199) | each House's middle and end: HH Grandmaster (and HH_BeroSupport's Garding duel); HR_Archmaster (Bolvyn's arena duel: s496's machinery); HT_Archmagister (Gothren). |
+| Tribunal (s1200-1219) | TR_Bamz, TR_Assassins (Helseth's plot and the night ambush), TR_MHAttack, TR_Blade (Trueflame); the Mournhold side quests. |
+| Bloodmoon (s1220-1239) | BM_Smugglers before 93, BM_Morale, Karstaag (BM_FrostGiant), the draugr, Falmer, Bloodskal and Tymvaul lines; the Skaal side quests. |
+| Systems (s1240-1259) | Mages Guild guide travel; Propylon chambers and the Vivec gondolas; the vampire clans' quests (VA_*); spellmaking, enchanting and repair for two players. Covered but FLAKY: s724 (OT3-1028). |
+| Unassigned (no domain listed) | the Daedric shrine quests (DA_*), Ahnassi, Umbra and other misc side quests, the travelling encounters (MV_*), the town quests (town_*). The misc slice holds all their plans: run it in pair. |
+
+Acceptance (OT3-1030): the map has no uncovered line or system, and the last release head's
+matrix pair run and sweep have no FAIL on them. Today, 30 rows are uncovered, the matrix's pair
+run covers 129 of 772 plans, and s1030 fails on 88b3e8a1 (OT3-1022).
