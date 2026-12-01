@@ -299,6 +299,21 @@ test('#363 a non-holder\'s position claims are bounded to 5 a minute', async (t)
   assert.deepEqual(got, [1, 2, 3, 4, 5], 'the first five relay, the sixth is dropped');
 });
 
+// OT3-1063 (docs/sp-with-friends/005): TELEKINESIS. A loose object (dropped, spawned, moved) taken
+// from past the hand's 512 u, within what Telekinesis reaches (~2400 u for a 100 ft spell), was
+// refused as unreachable and noted for moderation. It is taken, counted, and nobody is flagged.
+test('a loose object taken from Telekinesis range (1500 u) is taken, not refused or flagged', async (t) => {
+  const { server } = await boot(t);
+  const { c } = await join(t, server, 'Lifter', '5,6');
+  await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '5,6');
+  c.sendEvent('ObjectSpawnRequest', { tempId: 1, recordId: 'gold_001', cellKey: '5,6', x: 1500, y: 0, z: 0, rotZ: 0, count: 1 });
+  const id = ((await c.waitEvent('ObjectSpawnAck')).value as { netId: number }).netId;
+  c.sendEvent('ObjectTakeRequest', { opId: 1, net: id, cellKey: '5,6' });
+  const r = (await c.waitEvent('ObjectTakeResult', (v) => (v as { opId: number }).opId === 1)).value as { ok: boolean; reason?: string };
+  assert.equal(r.ok, true, `refused: ${r.reason}`);
+  assert.equal((await anomaliesOf(server.port, TOKEN, 'lifter')).object_reach ?? 0, 0, 'an honest Telekinesis take was flagged');
+});
+
 test('#364 a loose object must be within reach; a streamed actor is not an object', async (t) => {
   const { server } = await boot(t);
   // The peer anchors 5,5; the (still-in-chargen) human stands in the neighbour 5,6, which the

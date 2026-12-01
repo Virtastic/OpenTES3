@@ -131,6 +131,11 @@ const MAX_FIRST_OPEN_STACK = 100;
 // (spawned or moved refs; content refs have no server-side pose). A little past activation
 // distance plus the pose stream's lag.
 const OBJECT_REACH = 512;
+// OT3-1063 (sp-with-friends 005): what Telekinesis lets an honest hand take or open. OpenMW adds the
+// effect's magnitude in feet (22.1 units each) to iMaxActivateDist (192): a 100 ft custom spell
+// reaches ~2400 units. A loose object's TAKE or LOCK (an Open spell cast at it) up to this far is
+// let through and counted (metric reach/observed), never noted for moderation; past it, refused.
+const LOOSE_TELEKINESIS_REACH = 2500;
 // OT3-278 (wire F3): the content-position reach (see docAndRef). Not ObjectEnabled: scripts toggle
 // far refs as a matter of course. Not BarterDone: its ref is the merchant, an actor.
 const REACH_CHECKED = new Set(['ObjectTakeRequest', 'ObjectDelete', 'ObjectMove', 'ObjectLock', 'DoorState', 'ContainerOpen', 'ContainerOpRequest']);
@@ -4196,7 +4201,15 @@ export class WorldState {
       const pose = player.pose;
       if (at && pose && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
         const dx = at.x - pose.x, dy = at.y - pose.y, dz = at.z - pose.z;
-        if (dx * dx + dy * dy + dz * dz > OBJECT_REACH * OBJECT_REACH) {
+        const d2 = dx * dx + dy * dy + dz * dz;
+        // OT3-1063 (005): a take or an unlock past the hand's reach is Telekinesis's, up to its
+        // reach: a dropped or spawned item lifted with it was refused and the player flagged.
+        const telekinetic = (name === 'ObjectTakeRequest' || name === 'ObjectLock')
+          && d2 > OBJECT_REACH * OBJECT_REACH && d2 <= LOOSE_TELEKINESIS_REACH * LOOSE_TELEKINESIS_REACH;
+        if (telekinetic) {
+          metrics.wireChecks.inc({ check: 'reach', result: 'observed' });
+          log('info', 'object.telekinetic_reach', { from: player.name, name, cellKey, key: ref.key, dist: Math.round(Math.sqrt(d2)) });
+        } else if (d2 > OBJECT_REACH * OBJECT_REACH) {
           log('warn', 'object.out_of_reach', { from: player.name, name, cellKey, key: ref.key, dist: Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) });
           this.moderationNote?.(player.accountKey, 'object_reach');
           return undefined;
