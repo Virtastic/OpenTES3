@@ -14704,6 +14704,109 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-1027 (s492 on 88b3e8a1): two network applies of opposite values before the first one's
+-- note is claimed. MoonAndStar Enabled the ghost (A's fact); takeref:'s hop had a stale frame of
+-- the cavern ("ghost disabled") on the way, and OT3-993's re-send of A's own enable fact followed
+-- it 10 ms later. The frame's disable landed, the re-send's apply moved the watch to `on`, and the
+-- landed disable's note was claimed against it: sent as A's own script-less 'disable' (captured
+-- over A's fact), kept as a "script's value", and the re-send's enable undone as stale.
+print('objects.lua -- every queued network apply\'s note is its echo, not only the last one\'s (OT3-1027)')
+for _, sameUpdate in ipairs({ false, true }) do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  local env = stubs.install({ system = false })
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Player.objectIsInstance = function() return false end
+  ty.Actor.objectIsInstance = function() return true end
+  local C = package.loaded['openmw.core']
+  local W = package.loaded['openmw.world']
+  local queued, notes = {}, {}
+  local ghost = { id = 'g1', recordId = 'ghost_npc_peakstar', contentFile = 'morrowind.esm', _en = false }
+  setmetatable(ghost, {
+    __index = function(t, k) if k == 'enabled' then return rawget(t, '_en') end end,
+    __newindex = function(t, k, v)
+      if k == 'enabled' then queued[#queued + 1] = function() rawset(t, '_en', v) end else rawset(t, k, v) end
+    end,
+  })
+  function ghost:isValid() return true end
+  function ghost:sendEvent() end
+  -- The engine: deferred actions land in order, and one that CHANGES the ref leaves a note.
+  local function land()
+    local q = queued; queued = {}
+    for _, f in ipairs(q) do
+      local before = ghost._en
+      f()
+      if ghost._en ~= before then notes[#notes + 1] = { kind = 'enable', ref = ghost, cellKey = 'cavern of the incarnate', on = ghost._en } end
+    end
+  end
+  local hadList, hadForm, hadGet = C.contentFiles, C.getFormId, W.getObjectByFormId
+  C.contentFiles = { list = { 'morrowind.esm' } }
+  C.getFormId = function(_, i) return i end
+  W.getObjectByFormId = function(i) return i == 251173 and ghost or nil end
+  local cell = { isExterior = false, name = 'cavern of the incarnate', getAll = function() return { ghost } end }
+  W.getExteriorCell = function() return nil end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return { cell = cell, isValid = function() return true end } end,
+    ownCellKeyFn = function() return 'cavern of the incarnate' end, noticeFn = function() end, ownIdFn = function() return 7 end })
+  local function enabledSent()
+    local n = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ObjectEnabled' then n[#n + 1] = tostring(e.body.enabled) .. ':' .. tostring(e.body.script) end end
+    return n
+  end
+  -- One Lua update as global.lua runs it: the event pass (inbound), then the script notes
+  -- (claimed as taken, sent at once), then objects.tick; the deferred actions land after it.
+  local function update(now, inbound)
+    if inbound then inbound() end
+    local ns = notes; notes = {}
+    for _, n in ipairs(ns) do objects.onScriptNote(n) end
+    objects.tick(now)
+    land()
+  end
+  local frame = function() objects.handlers.MP_WorldCellState({ cellKey = 'cavern of the incarnate', disabled = { 'c:251173:0' } }) end
+  local resend = function() objects.handlers.MP_ObjectEnabled({ ref = ghost, cellKey = 'cavern of the incarnate', byId = 0, enabled = true }) end
+  update(1) -- first sighting: the ghost is off (Startup), baseline
+  -- MoonAndStar Enables the ghost (World::enable, before the Lua update): A's fact.
+  rawset(ghost, '_en', true)
+  notes[#notes + 1] = { kind = 'enable', ref = ghost, cellKey = 'cavern of the incarnate', on = true, script = 'MoonAndStar' }
+  update(1.2)
+  if sameUpdate then
+    update(1.4, function() frame(); resend() end) -- both in one event pass
+  else
+    update(1.4, frame) -- the stale frame; its disable lands after this update
+    update(1.6, resend) -- the re-send's apply, then the landed disable's note is claimed
+  end
+  for i = 1, 6 do update(2 + i * 0.6) end
+  local sent = enabledSent()
+  local tag = sameUpdate and ' (frame and re-send in one event pass)' or ' (frame, then the re-send an update later)'
+  check('the script\'s Enable is reported once and neither network apply is reported back' .. tag,
+    #sent == 1 and sent[1] == 'true:MoonAndStar', table.concat(sent, ','))
+  check('...and the ghost stands on this screen at the end' .. tag, ghost._en == true)
+  -- A later genuine Disable by a script is still reported (no leftover echo mutes it).
+  rawset(ghost, '_en', false)
+  notes[#notes + 1] = { kind = 'enable', ref = ghost, cellKey = 'cavern of the incarnate', on = false, script = 'x' }
+  update(8); update(9.5)
+  sent = enabledSent()
+  check('a later script Disable is still reported' .. tag, #sent == 2 and sent[2] == 'false:x' and ghost._en == false, table.concat(sent, ','))
+  -- An apply that never leaves a note (a no-op) does not mute a script toggle later on.
+  objects.handlers.MP_ObjectEnabled({ ref = ghost, cellKey = 'cavern of the incarnate', byId = 0, enabled = false })
+  update(10)
+  rawset(ghost, '_en', true)
+  notes[#notes + 1] = { kind = 'enable', ref = ghost, cellKey = 'cavern of the incarnate', on = true, script = 'y' }
+  update(10.2)
+  -- Past OT3-855's KEEP_FRAMES (its keep is its own matter), inside ECHO_FRAMES of the no-op.
+  for i = 1, 4 do update(10.2 + i * 0.1) end
+  rawset(ghost, '_en', false)
+  notes[#notes + 1] = { kind = 'enable', ref = ghost, cellKey = 'cavern of the incarnate', on = false, script = 'z' }
+  update(10.8); update(12)
+  sent = enabledSent()
+  check('a no-op network apply queues no echo: a script\'s Enable then Disable both go out' .. tag,
+    #sent == 4 and sent[3] == 'true:y' and sent[4] == 'false:z', table.concat(sent, ','))
+  C.contentFiles, C.getFormId, W.getObjectByFormId = hadList, hadForm, hadGet
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 -- OT3-278: the headless sim peer builds no UI (its LuaUi elements outlived the Lua state at exit).
 print('nameplates.lua -- no engine UI on the sim peer (OT3-278)')
 do

@@ -113,8 +113,48 @@ local enableWatch = {}
 -- character disable) came back as 'enable' then 'disable' phase.captures (s428, sweep 4).
 local enablePending = {}
 local ENABLE_PENDING_POLLS = 3 -- a pending apply that never lands is forgotten after this many polls
+-- OT3-1027 (s492 on 88b3e8a1): EVERY NETWORK APPLY'S NOTE IS AN ECHO, NOT ONLY THE LAST ONE'S.
+-- enableWatch holds one value per ref, so two applies of opposite values before the first one's
+-- note was claimed broke the mute: takeref:'s hop resent the cavern's frame ("ghosts disabled",
+-- built before MoonAndStar's Enable) and, 10 ms later, OT3-993's re-send of A's own six enable
+-- facts. The frame's disable landed and left its notes; the re-send's applyEnabled(true) set the
+-- watch to `on` before they were claimed; the six `off` notes read as A's own script-less
+-- 'disable' (sent, captured over A's enable facts), keepScriptValue took them for a script's
+-- value, and the re-send's enable landing was undone as "stale" (A never saw Peakstar). Each
+-- apply that will change the ref is queued here in order (deferred actions land in order, and
+-- World::enable leaves a note only on a change); a note matching a queued apply is its echo and
+-- consumes it and every earlier one. An apply never landed (a ref out of any cell) is dropped
+-- after ECHO_FRAMES frames, so it cannot mute a later script toggle.
+local enableEchoes = {} -- obj.id -> { { want =, frame = }, ... } oldest first
+local ECHO_FRAMES = 10
+local ECHO_MAX = 8
+local function noteEcho(obj, want)
+    local q = enableEchoes[obj.id]
+    local last = q and q[#q]
+    local state
+    if last then state = last.want else
+        local ok, en = pcall(function() return obj.enabled end)
+        if ok and type(en) == 'boolean' then state = en end
+    end
+    if state == want then return end -- lands as a no-op: World::enable leaves no note
+    if not q then q = {}; enableEchoes[obj.id] = q end
+    q[#q + 1] = { want = want, frame = frameNo }
+    if #q > ECHO_MAX then table.remove(q, 1) end
+end
+-- true when `on` is a queued network apply's note: it and the applies before it are consumed.
+local function takeEcho(obj, on)
+    local q = enableEchoes[obj.id]
+    if not q then return false end
+    while q[1] and frameNo - q[1].frame > ECHO_FRAMES do table.remove(q, 1) end
+    local hit = nil
+    for i, e in ipairs(q) do if e.want == on then hit = i; break end end
+    if hit then for _ = 1, hit do table.remove(q, 1) end end
+    if #q == 0 then enableEchoes[obj.id] = nil end
+    return hit ~= nil
+end
 -- Every network enable/disable goes through here: the mute first, then the (deferred) apply.
 local function applyEnabled(obj, want)
+    noteEcho(obj, want) -- OT3-1027: before the watch moves (it reads the last queued value)
     enableWatch[obj.id] = want
     enablePending[obj.id] = { want = want, polls = 0 }
     pcall(function() obj.enabled = want end)
@@ -2638,12 +2678,15 @@ function objects.claimEnableNote(n)
     local on = n.on == true
     -- OT3-855: a stale network apply landing over the script toggle that overtook it. Decided
     -- here, as the note is taken (OT3-869), so a note the meter holds cannot outlive the window.
-    if staleApplyLanded(obj, on) then n._claimed = false; return false end
+    if staleApplyLanded(obj, on) then takeEcho(obj, on); n._claimed = false; return false end
     -- enableWatch is the echo mute: a network apply (MP_ObjectEnabled) writes the value
     -- before touching the object, so its own World::enable note reads as already known.
+    -- OT3-1027: and so is the note of any apply still queued (a later apply of the other value
+    -- has already moved the watch). Taken first, so the queue is consumed either way.
     -- OT3-278 diagnostic: a script's Enable/Disable on this engine, forwarded or muted, and
     -- why (sendAddressed logs its own OUTBOUND DROPPED). Rare: one line per toggle.
-    local muted = enableWatch[obj.id] == on
+    local echoed = takeEcho(obj, on)
+    local muted = echoed or enableWatch[obj.id] == on
     -- OT3-723: the phase view's own apply in a far cell: muted, and not a log line each.
     if muted and viewMuting[obj.id] then
         viewMuting[obj.id] = nil
@@ -3291,6 +3334,7 @@ function objects.reset()
     trapWatch = {} -- OT3-366
     enableWatch = {}
     enablePending = {} -- OT3-612
+    enableEchoes = {} -- OT3-1027
     doorStateWatch = {}
     nextEnablePoll = 0
     containerWatch = {}
