@@ -25,13 +25,15 @@ export const SKILLS = ['Block', 'Armorer', 'Medium Armor', 'Heavy Armor', 'Blunt
 export interface Npc { id: string; cls: string; services: number; skills: number[] | null; travel: { cell: string; pos: number[] }[] }
 export interface Ref { cell: string; id: string; pos: number[] }
 export interface Info { topic: string; id: string; cls: string; actor: string; text: string; result: string }
-export interface Facts { npcs: Map<string, Npc>; refs: Ref[]; infos: Info[]; spells: Map<string, number[]> }
+export interface Facts { npcs: Map<string, Npc>; refs: Ref[]; infos: Info[]; spells: Map<string, number[]>; activators: Map<string, string>; scripts: Map<string, string> }
 
 /** One pass over `file`: every NPC, every placed reference (with its cell's name, "x,y" outdoors),
- *  every INFO and every spell's effect ids. */
+ *  every INFO, every spell's effect ids, every activator's script and every script's text (by
+ *  lower-cased id). */
 export async function factsOf(file: string): Promise<Facts> {
   const { readRecords, sub, zstr } = await reader();
   const npcs = new Map<string, Npc>(), refs: Ref[] = [], infos: Info[] = [], spells = new Map<string, number[]>();
+  const activators = new Map<string, string>(), scripts = new Map<string, string>();
   let topic = '';
   for (const r of readRecords(file)) {
     if (r.type === 'NPC_') {
@@ -62,9 +64,14 @@ export async function factsOf(file: string): Promise<Facts> {
         text: zstr(sub(r, 'NAME')), result: zstr(sub(r, 'BNAM')) });
     } else if (r.type === 'SPEL') {
       spells.set(zstr(sub(r, 'NAME')).toLowerCase(), r.subs.filter(([k]) => k === 'ENAM').map(([, v]) => v.readInt16LE(0)));
+    } else if (r.type === 'ACTI') {
+      activators.set(zstr(sub(r, 'NAME')).toLowerCase(), zstr(sub(r, 'SCRI')).toLowerCase());
+    } else if (r.type === 'SCPT') {
+      const head = sub(r, 'SCHD');
+      if (head) scripts.set(zstr(head.subarray(0, 32)).toLowerCase(), zstr(sub(r, 'SCTX')));
     }
   }
-  return { npcs, refs, infos, spells };
+  return { npcs, refs, infos, spells, activators, scripts };
 }
 
 let cache: Promise<Facts> | undefined;
