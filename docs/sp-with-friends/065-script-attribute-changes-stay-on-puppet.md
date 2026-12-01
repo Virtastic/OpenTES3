@@ -5,7 +5,7 @@
 | Category | sim peer, quests (Tribunal, Bloodmoon, vampire clans), script orders |
 | Severity | medium once the script-class table is on (finding 061's decision): a bribe paid to weaken Karrod only half works, Raven Rock's Falco keeps his full Agility against Baslod |
 | Who | every character on TR_Champion who bribed Ra'tesh (karrodBribe), every character on CO_12a (Carnius's side), VA_VampCurse (Mastrius), and the vampire clans' members (ModRestoration 75) |
-| Status | fixed, unbaked (FIX_COMMIT: engine + peer, C++ and client Lua; server TS) |
+| Status | fixed, unbaked (2e6a322ae: engine + peer, C++ and client Lua; server TS) |
 | Ticket | OT3-1063 (pass 28, queue item 3: the Karrod and throne-room fights) |
 
 ## Where

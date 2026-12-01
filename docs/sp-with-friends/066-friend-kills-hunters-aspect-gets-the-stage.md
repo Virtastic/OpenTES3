@@ -5,7 +5,7 @@
 | Category | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects |
 | Severity | medium once the script-class table is on: the friend's own Wild Hunt jumps to "the aspect is dead" without the hunt, and their later hunt (82, the choice, the prize) cannot run as written |
 | Who | a party member who fights beside the hunter in the Huntsman's Hall (and, generally, any party follower credited with the death of an actor that stands only in the anchor's world) |
-| Status | fixed, unbaked (FIX_COMMIT: peer, server TS) |
+| Status | fixed, unbaked (aa2b7b532: peer, server TS) |
 | Ticket | OT3-1063 (pass 28, queue item 3: Hircine's hunt with two players) |
 
 ## Where
@@ -72,3 +72,11 @@ run) plays it in the hall.
 - Hircine's hall: hircine2Script's Say / MessageBox / Disable/EnablePlayerControls run on the hunter's client; the
   aspect's `Enable` is the hunter's fact (s726); mazegate3Script's iceberg and Falx Carius toggles are the hunter's
   facts. The `PlaceItem BM_wereeffect3` only for a holder of key_hircine3.
+
+## Pass 28's live log read (release 6, `docker logs --since 6h opentes3-mp`, read-only)
+
+No new kind of defect. `item.unexplained_increase` (census-office loot, bread, Tarhiel's journal) and
+`world.confiscated_refused not_stolen` are findings 058-060 and 062, fixed, unbaked. 117 `contain.put_refused` lines
+are one burst (SaintJiub, 16:27:13, 14 items in 30 ms): the same census-office loot put into a container; the server
+holds no record of those items (058's unexplained increase), so the put is refused. 058's fix (60ec12da7) records the
+chargen cells' loot and with it the put. Watch for `contain.put_refused` after the next release.
