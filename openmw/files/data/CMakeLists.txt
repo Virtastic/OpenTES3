@@ -322,6 +322,7 @@ set(BUILTIN_DATA_FILES
     mygui/OpenMWResourcePlugin.xml
     mygui/skins.xml
     meshfixes/meshfixes.yaml
+    materials/materials.yaml
 )
 
 foreach (f ${BUILTIN_DATA_FILES})

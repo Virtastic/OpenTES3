@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -74,6 +75,8 @@ namespace Resource::NormalGen
         int mMaxSize = 256;
         /// G5: also build the specular/gloss map.
         bool mGloss = false;
+        /// OT3-1181: the material table's roughness for G5, when a rule of materials.yaml matched.
+        std::optional<float> mRoughness;
     };
 
     struct Level

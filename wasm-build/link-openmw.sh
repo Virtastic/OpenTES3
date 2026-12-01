@@ -149,6 +149,9 @@ done
 # OT3-214: the mesh hand-fix list, read by the engine from the VFS at meshfixes/meshfixes.yaml.
 mkdir -p "$ROOT/fsroot/resources/vfs/meshfixes"
 cp "$ROOT/openmw/files/data/meshfixes/meshfixes.yaml" "$ROOT/fsroot/resources/vfs/meshfixes/meshfixes.yaml"
+# OT3-1181: the material classes (PBR-lite, wetness, the generated normal maps), at materials/materials.yaml.
+mkdir -p "$ROOT/fsroot/resources/vfs/materials"
+cp "$ROOT/openmw/files/data/materials/materials.yaml" "$ROOT/fsroot/resources/vfs/materials/materials.yaml"
 
 # fsroot/defaults.bin is the engine's built-in default settings: the base64 of
 # openmw/files/settings-default.cfg, exactly what CMake's pack_resource_file writes for a native

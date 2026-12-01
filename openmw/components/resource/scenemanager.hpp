@@ -122,6 +122,11 @@ namespace Resource
 
         void setSpecularMapPattern(const std::string& pattern);
 
+        /// OT3-1181: PBR-lite's material uniforms (ShaderVisitor::setPbrLite). With it on, a texture
+        /// whose class has a highlight (metal, glass, gear) stays out of the texture atlas, whose
+        /// file name would lose the class.
+        void setPbrLite(bool on, bool painted);
+
         void setSupportsClusteredLighting(bool supported);
         bool isClusteredLightingSupported() const;
 
@@ -234,6 +239,7 @@ namespace Resource
         osg::ref_ptr<osg::Node> cloneErrorMarker();
         /// OT3-1069: a namesake normal, normal-height or specular map the shader visitor would use.
         bool hasNamesakeMaps(const std::string& fileName) const;
+        bool hasPbrHighlight(const std::string& fileName) const; ///< OT3-1181: keeps it out of the atlas
         /// OT3-1069: publishes the atlas counters (globalThis.__omwAtlas) after a template load:
         /// always when the load packed something (`changed`) and on the first load, else at most
         /// once a second, so a world where nothing qualifies still shows why. Logs the peak live
@@ -269,6 +275,8 @@ namespace Resource
         bool mSupportsClusteredLighting = false;
         bool mAutoUseNormalMaps = false;
         bool mAutoUseSpecularMaps = false;
+        bool mPbrLite = false;
+        bool mPbrPainted = true;
         bool mConvertAlphaTestToAlphaToCoverage = false;
         bool mAdjustCoverageForAlphaTest = false;
         bool mSupportsNormalsRT = false;

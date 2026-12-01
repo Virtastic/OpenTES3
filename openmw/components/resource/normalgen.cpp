@@ -454,7 +454,9 @@ namespace Resource::NormalGen
             return false; // flat: nothing to show
         out.mGain = std::min(std::tan(target * kPi / 180.f) / median, 64.f);
 
-        const ClassSpecular spec = classSpecular(options.mClass);
+        ClassSpecular spec = classSpecular(options.mClass);
+        if (options.mRoughness)
+            spec.mRoughness = *options.mRoughness;
         const float crevice = options.mGloss ? percentile(height.mV, 0.2f) : 0.f;
 
         // G4: each level from the downsampled height; the slope in level-0 texels, x0.8 per level.

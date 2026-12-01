@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #include "generatedmaps.hpp"
 
+#include "materials.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -149,6 +151,12 @@ namespace Resource
         return diffuse;
     }
 
+    NormalGen::MaterialClass GeneratedMaps::normalClassOf(std::string_view diffusePath) const
+    {
+        // OT3-1181: materials.yaml's `normal:` field where a rule names one, else the name heuristic.
+        return sharedMaterials(mVFS).lookup(diffusePath).mNormal.value_or(NormalGen::classify(diffusePath));
+    }
+
     GeneratedMaps::State GeneratedMaps::request(VFS::Path::NormalizedView mapPath)
     {
         std::string diffuse = diffuseOf(mapPath.value(), mConfig.mNormalPattern);
@@ -161,7 +169,7 @@ namespace Resource
             if (diffuse.empty())
                 return State::None;
         }
-        if (NormalGen::classify(diffuse) == NormalGen::MaterialClass::Off)
+        if (normalClassOf(diffuse) == NormalGen::MaterialClass::Off)
             return State::None;
 
         std::lock_guard<std::mutex> lock(mMutex);
@@ -181,7 +189,7 @@ namespace Resource
 
     bool GeneratedMaps::mayGenerate(std::string_view diffusePath) const
     {
-        return NormalGen::classify(diffusePath) != NormalGen::MaterialClass::Off;
+        return normalClassOf(diffusePath) != NormalGen::MaterialClass::Off;
     }
 
     osg::ref_ptr<osg::Image> GeneratedMaps::find(VFS::Path::NormalizedView mapPath)
@@ -236,7 +244,12 @@ namespace Resource
         std::vector<std::uint8_t> rgba;
         NormalGen::Result result;
         NormalGen::Options options;
-        options.mClass = NormalGen::classify(diffuse);
+        // OT3-1181: the class and the gloss map's roughness come from the shared material table
+        // (materials.yaml), so the generated maps and PBR-lite agree on every texture.
+        const Material material = sharedMaterials(mVFS).lookup(diffuse);
+        options.mClass = material.mNormal.value_or(NormalGen::classify(diffuse));
+        if (material.mMatched)
+            options.mRoughness = material.mRoughness;
         options.mDownscale = mConfig.mLevel >= 2 ? 1 : 2;
         options.mMaxSize = mConfig.mLevel >= 2 ? 256 : 128;
         options.mGloss = mConfig.mLevel >= 2;

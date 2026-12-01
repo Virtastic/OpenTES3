@@ -1,4 +1,5 @@
 #include "scenemanager.hpp"
+#include "materials.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -489,6 +490,15 @@ namespace Resource
 #endif
     }
 
+    bool SceneManager::hasPbrHighlight(const std::string& fileName) const
+    {
+        // OT3-1181: a class whose look is its highlight (metal, glass, gear, anything smoother than
+        // the default's 0.85) keeps its own texture; matte classes may share the atlas (it reads as
+        // the default material, which they nearly are).
+        const Material m = sharedMaterials(mImageManager->getVFS()).lookup(fileName);
+        return m.mMetal > 0.f || m.mGlass || m.mF0[0] > 0.04f || m.mRoughness < 0.6f;
+    }
+
     bool SceneManager::hasNamesakeMaps(const std::string& fileName) const
     {
         const VFS::Manager* vfs = mImageManager->getVFS();
@@ -607,6 +617,12 @@ namespace Resource
     void SceneManager::setAutoUseSpecularMaps(bool use)
     {
         mAutoUseSpecularMaps = use;
+    }
+
+    void SceneManager::setPbrLite(bool on, bool painted)
+    {
+        mPbrLite = on;
+        mPbrPainted = painted;
     }
 
     void SceneManager::setSpecularMapPattern(const std::string& pattern)
@@ -1102,8 +1118,11 @@ namespace Resource
                 // OT3-1069: a texture the shader visitor will pair with a namesake normal or specular
                 // map (found by its file name, which an atlas does not have) stays as it is.
                 std::function<bool(const osg::Image&)> keep;
-                if (mAutoUseNormalMaps || mAutoUseSpecularMaps)
-                    keep = [this](const osg::Image& image) { return hasNamesakeMaps(image.getFileName()); };
+                if (mAutoUseNormalMaps || mAutoUseSpecularMaps || mPbrLite)
+                    keep = [this](const osg::Image& image) {
+                        return hasNamesakeMaps(image.getFileName())
+                            || (mPbrLite && hasPbrHighlight(image.getFileName()));
+                    };
                 const unsigned atlased = SceneUtil::atlasTextures(*loaded, 2048, keep);
                 if (atlased != 0)
                     Log(Debug::Verbose) << "Texture atlas " << path << ": " << atlased << " shapes";
@@ -1349,6 +1368,7 @@ namespace Resource
         shaderVisitor->setNormalHeightMapPattern(mNormalHeightMapPattern);
         shaderVisitor->setAutoUseSpecularMaps(mAutoUseSpecularMaps);
         shaderVisitor->setSpecularMapPattern(mSpecularMapPattern);
+        shaderVisitor->setPbrLite(mPbrLite, mPbrPainted);
         shaderVisitor->setConvertAlphaTestToAlphaToCoverage(mConvertAlphaTestToAlphaToCoverage);
         shaderVisitor->setAdjustCoverageForAlphaTest(mAdjustCoverageForAlphaTest);
         shaderVisitor->setSupportsNormalsRT(mSupportsNormalsRT);

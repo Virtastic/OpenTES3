@@ -16,6 +16,8 @@
 
 #include <components/vfs/pathutil.hpp>
 
+#include "normalgen.hpp"
+
 namespace VFS
 {
     class Manager;
@@ -87,6 +89,7 @@ namespace Resource
         static std::string diffuseOf(std::string_view mapPath, std::string_view pattern);
 
     private:
+        NormalGen::MaterialClass normalClassOf(std::string_view diffusePath) const;
         struct Entry
         {
             osg::ref_ptr<osg::Image> mNormal;

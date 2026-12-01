@@ -27,8 +27,10 @@
 #include <components/misc/osguservalues.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/resource/imagemanager.hpp>
+#include <components/resource/materials.hpp>
 #include <components/sceneutil/glextensions.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
+#include <components/sceneutil/pbrlite.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/riggeometryosgaextension.hpp>
 #include <components/sceneutil/texturetype.hpp>
@@ -391,6 +393,26 @@ namespace Shader
                         else
                             Log(Debug::Error) << "ShaderVisitor encountered unknown texture " << texture;
                     }
+                }
+            }
+
+            // OT3-1181: the diffuse texture's material class (materials.yaml) as two uniforms; the
+            // root state set carries the default (SceneUtil::addPbrLiteDefaults), so a texture of the
+            // default class costs nothing. matF0 = (f0 rgb, glass), matParams = (roughness with the
+            // grit floor and M2's painted bump, metal, painted scale, wet).
+            if (mPbrLite && diffuseMap != nullptr && diffuseMap->getImage(0))
+            {
+                const Resource::Material m
+                    = Resource::sharedMaterials(mImageManager.getVFS()).lookup(diffuseMap->getImage(0)->getFileName());
+                const osg::Vec4f f0(m.mF0[0], m.mF0[1], m.mF0[2], m.mGlass ? 1.f : 0.f);
+                const osg::Vec4f params(Resource::effectiveRoughness(m, mPbrPainted), m.mMetal,
+                    Resource::effectivePainted(m, mPbrPainted), m.mWet ? 1.f : 0.f);
+                if (f0 != SceneUtil::kPbrDefaultF0 || params != SceneUtil::kPbrDefaultParams)
+                {
+                    if (!writableStateSet)
+                        writableStateSet = getWritableStateSet(node);
+                    writableStateSet->addUniform(new osg::Uniform("matF0", f0));
+                    writableStateSet->addUniform(new osg::Uniform("matParams", params));
                 }
             }
 

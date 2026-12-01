@@ -60,7 +60,7 @@ test('OT3-1157: the auto-use lookups take a generated map only where no real one
   assert.match(st, /if \(generatedPending\)\s*return info;\s*mLayerInfoMap\.emplace_hint\(it, texture, info\);/);
   // The atlas keeps a generatable diffuse out (the visitor finds its map by the file name).
   assert.match(read(...RES, 'scenemanager.cpp'), /\|\| \(mAutoUseNormalMaps && generated != nullptr && generated->mayGenerate\(fileName\)\)/);
-  assert.match(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen generatedmaps\n/);
+  assert.match(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen generatedmaps( materials materialsvfs)?\n/);
 });
 
 test('OT3-1157: the store generates one map a frame at most, on frames under the target, within a memory cap', engine, () => {
@@ -74,7 +74,8 @@ test('OT3-1157: the store generates one map a frame at most, on frames under the
   assert.match(g, /if \(mBytes \+ bytes > mConfig\.mBudgetBytes\)\s*evictTo\(/);
   assert.match(g, /e\.mNormal->referenceCount\(\) <= 1/, 'only maps no texture holds are dropped');
   assert.match(g, /makeImage\(result\.mNormal, GL_RG8, GL_RG,/, 'RG8: the visitor sets reconstructNormalZ');
-  assert.match(g, /if \(NormalGen::classify\(diffuse\) == NormalGen::MaterialClass::Off\)\s*return State::None;/);
+  // OT3-1181: the class comes from materials.yaml's normal: field, else the name heuristic.
+  assert.match(g, /if \(normalClassOf\(diffuse\) == NormalGen::MaterialClass::Off\)\s*return State::None;/);
 });
 
 test('OT3-1157: created on the web build only, with the setting on and auto-use on; pumped every frame; terrain gets it', engine, () => {
