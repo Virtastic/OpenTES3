@@ -132,8 +132,9 @@ test('OT3-1048: the WebGPU corpus expands every shadow map count the page writes
   for (const n of counts) assert.ok(lists.has(m.shadowUnitList(n)), `shadow_texture_unit_list for ${n} maps (${[...lists].join(' | ')})`);
   assert.deepEqual([...lists], ['0', '0,1']);
   for (const g of m.GLOBAL_DEFINE_SETS) {
-    const { shadow_texture_unit_list: _a, ...rest } = g;
-    const { shadow_texture_unit_list: _b, ...base } = m.GLOBAL_DEFINES;
-    assert.deepEqual(rest, base, 'the sets differ only in the shadow maps');
+    // OT3-1199: and in PBR-lite (off and on for every shadow map count).
+    const { shadow_texture_unit_list: _a, pbrLite: _c, ...rest } = g;
+    const { shadow_texture_unit_list: _b, pbrLite: _d, ...base } = m.GLOBAL_DEFINES;
+    assert.deepEqual(rest, base, 'the sets differ only in the shadow maps and PBR-lite');
   }
 });

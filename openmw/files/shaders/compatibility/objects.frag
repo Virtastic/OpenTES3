@@ -93,6 +93,13 @@ varying float passClipDist; // water reflection/refraction clip (see objects.ver
 #endif
 
 #include "lib/core/fragment.h.glsl"
+
+// OT3-1199: PBR-lite is per-pixel only (the web forces per-pixel lighting).
+#define PBR_LITE (@pbrLite && PER_PIXEL_LIGHTING)
+#if PBR_LITE
+#include "lib/light/pbrlite.glsl"
+varying vec3 passPbrUp; // world up in view space (objects.vert)
+#endif
 #include "lib/material/parallax.glsl"
 #include "lib/material/alpha.glsl"
 #include "lib/util/distortion.glsl"
@@ -229,6 +236,33 @@ vec2 screenCoords = gl_FragCoord.xy / screenRes;
 #if !PER_PIXEL_LIGHTING
     lighting = mix(shadedLighting, passLighting, shadowing);
     specular = mix(shadedSpecular, passSpecular, shadowing);
+#elif PBR_LITE
+    // ---- OT3-1199 PBR-lite (begin): lib/light/pbrlite.glsl, doLightingPbr ------------------------
+    float pbrRough = matParams.x;
+#if @specularMap
+    // A _spec map (real, or OT3-1157's generated gloss map) gives the roughness: alpha is shininess / 255.
+    pbrRough = pow(2.0 / (texture2D(specularMap, specularMapUV).a * 255.0 + 2.0), 0.25);
+#endif
+    // OT3-1216: wet, up-facing surfaces darken and smooth.
+    float pbrWet = pbrWetness(viewNormal, passPbrUp);
+    gl_FragData[0].xyz *= 1.0 - PBR_WET_DARKEN * pbrWet;
+    pbrRough = mix(pbrRough, PBR_WET_ROUGHNESS, pbrWet);
+    float pbrA = pbrAlpha(pbrRough, viewNormal);
+    vec3 pbrF0v = pbrF0(gl_FragData[0].xyz);
+    vec3 diffuseLight, ambientLight, specularLight, glassLight;
+    doLightingPbr(gl_FragCoord.xy, passViewPos, viewNormal, pbrF0v, pbrA, matParams.z, matF0.w * pbrState.z, shadowing,
+        diffuseLight, ambientLight, specularLight, glassLight);
+    // OT3-1261 M1: a metal keeps 1 - 0.5 * metal of its direct diffuse. OT3-1243 G2: light through glass.
+    lighting = diffuseColor.xyz * (diffuseLight * (1.0 - 0.5 * matParams.y) + glassLight * PBR_GLASS_TRANSMIT)
+        + getAmbientColor().xyz * ambientLight + getEmissionColor().xyz * emissiveMult;
+    specular = specularLight * specStrength;
+#if !@envMap
+    // OT3-1208: the sky/horizon/ground reflection (high tier). A NIF sphere map keeps its own (M3).
+    if (pbrState.x > 0.0)
+        specular += pbrAmbientSpecular(viewVec, viewNormal, passPbrUp, pbrF0v, pbrRough) * matParams.z;
+#endif
+    clampLighting(lighting);
+    // ---- OT3-1199 PBR-lite (end) ----------------------------------------------------------------
 #else
 #if @specularMap
     vec4 specTex = texture2D(specularMap, specularMapUV);

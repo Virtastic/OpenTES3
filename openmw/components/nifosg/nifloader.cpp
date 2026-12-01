@@ -278,6 +278,18 @@ namespace NifOsg
         return sSoftEffectEnabled;
     }
 
+    float Loader::sEnvMapScale = 1.f;
+
+    void Loader::setEnvMapScale(float scale)
+    {
+        sEnvMapScale = scale;
+    }
+
+    float Loader::getEnvMapScale()
+    {
+        return sEnvMapScale;
+    }
+
     class LoaderImpl
     {
     public:
@@ -623,7 +635,9 @@ namespace NifOsg
             attachNiSourceTexture("envMap", textureEffect->mTexture.getPtr(), textureEffect->wrapS(),
                 textureEffect->wrapT(), uvSet, stateset, boundTextures);
 
-            stateset->addUniform(new osg::Uniform("envMapColor", osg::Vec4f(1, 1, 1, 1)));
+            // OT3-1313 (M3): PBR-lite scales the authored sphere map (Loader::setEnvMapScale).
+            const float envScale = Loader::getEnvMapScale();
+            stateset->addUniform(new osg::Uniform("envMapColor", osg::Vec4f(envScale, envScale, envScale, 1)));
             return true;
         }
 

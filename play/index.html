@@ -3457,9 +3457,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIER = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, genNormals: 0, genBudget: 16, genFrameMs: 25 },
-           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20 },
-           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18 }
+           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0 },
+           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1 },
+           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1 }
          }[__tier];
          // OT3-1157: generated normal (and gloss) maps. OFF BY DEFAULT until the maintainer's look call
          // on the s990 stills: TIER.genNormals is the level each tier gets once it is switched on
@@ -3473,6 +3473,26 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            m = /[?&]genmaps=([01])(?:&|$)/.exec(location.search);
            if (m) return m[1] === '1' ? Math.max(1, TIER.genNormals) : 0;
            return 0;
+         })();
+         // OT3-1199 and siblings: PBR-lite materials ([Shaders] pbr lite and its parts). Per tier
+         // (TIER.pbr*): low none (it is not free); mid the cheap subset -- GGX + Schlick highlights
+         // from the material class, specular AA, half metal, glass light-through, wetness -- without
+         // the hemisphere reflection; high everything (+ ambient specular, OT3-1208). OFF BY DEFAULT
+         // until s990's OT3-1199 entries show it inside the per-tier frame budget
+         // (opentes3-work/perf-budget.md: high +2.0/+3.0 ms p50/p95, mid +1.0/+1.5) and the maintainer
+         // makes the look call: then PBR_TIER_DEFAULTS = true turns the table on. ?pbr=0|1 forces it
+         // (1 on low takes mid's subset); ?wet=0|1, ?pbrambient=0|1, ?glass=0|1 and ?painted=0 switch
+         // the parts for the A/B. Nothing is written when off (engine default: off).
+         var PBR_TIER_DEFAULTS = false;
+         var __pbr = (function () {
+           var q = function (k) { var m = new RegExp('[?&]' + k + '=([01])(?:&|$)').exec(location.search); return m ? m[1] === '1' : null; };
+           var on = q('pbr');
+           if (on === null) on = PBR_TIER_DEFAULTS && TIER.pbr === 1;
+           if (!on) return null;
+           var base = TIER.pbr === 1 ? TIER : { pbrAmbient: 0, pbrWet: 1, pbrGlass: 1 };
+           var pick = function (k, v) { var o = q(k); return o === null ? v === 1 : o; };
+           return { ambient: pick('pbrambient', base.pbrAmbient), wet: pick('wet', base.pbrWet), glass: pick('glass', base.pbrGlass),
+                    painted: /[?&]painted=0(?:&|$)/.test(location.search) ? false : true };
          })();
          // actors: the engine's "actors processing range" also decides which actors are DRAWN
          // (348). Player puppets are exempt in actors.cpp, but peer-moved NPCs are not, so
@@ -3775,6 +3795,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            (__genNormals > 0 ? 'web generated normal maps = ' + __genNormals + '\n' +
               'web generated maps budget = ' + TIER.genBudget + '\n' +
               'web generated maps frame ms = ' + TIER.genFrameMs + '\n' : '') +
+           // OT3-1199: PBR-lite (see __pbr above).
+           (__pbr ? 'pbr lite = true\n' + 'pbr ambient specular = ' + __pbr.ambient + '\n' + 'pbr wetness = ' + __pbr.wet + '\n' +
+              'pbr glass = ' + __pbr.glass + '\n' + 'pbr painted = ' + __pbr.painted + '\n' : '') +
            // Soft particles: fade smoke/fire/mist where they intersect solid geometry instead of
            // a hard clipping seam. Per-pixel opaque-depth sample in the particle shader (the
            // opaque depth texture already exists on the web pipeline). ?nosoft=1 disables (QA).

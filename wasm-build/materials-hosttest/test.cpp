@@ -1,0 +1,214 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-1181/1199/1208/1216/1227/1261/1290/1299: host test of the material table (materials.cpp on the
+// shipped materials.yaml) and the PBR-lite maths (pbrmath.hpp, the C++ twin of lib/light/pbrlite*.glsl).
+// Built and run by server/test/pbrlite.test.ts: test <materials.yaml>. Prints "ok   <name>" or
+// "FAIL <name>: <why>" per check, then "<n> failure(s)".
+#include <components/resource/materials.hpp>
+#include <components/sceneutil/pbrmath.hpp>
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+namespace
+{
+    int failures = 0;
+
+    void check(bool ok, const std::string& name, const std::string& why = "")
+    {
+        if (ok)
+            std::printf("ok   %s\n", name.c_str());
+        else
+        {
+            ++failures;
+            std::printf("FAIL %s: %s\n", name.c_str(), why.c_str());
+        }
+    }
+
+    bool near(float a, float b, float eps = 1e-3f)
+    {
+        return std::fabs(a - b) <= eps;
+    }
+
+    std::string str(float v)
+    {
+        std::ostringstream o;
+        o << v;
+        return o.str();
+    }
+}
+
+int main(int argc, char** argv)
+{
+    using namespace Resource;
+    namespace P = SceneUtil::Pbr;
+    if (argc < 2)
+    {
+        std::printf("usage: test <materials.yaml>\n");
+        return 2;
+    }
+    std::ifstream in(argv[1]);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    MaterialTable t;
+    try
+    {
+        t = MaterialTable::parse(text);
+        check(true, "the shipped materials.yaml parses");
+    }
+    catch (const std::exception& e)
+    {
+        check(false, "the shipped materials.yaml parses", e.what());
+        std::printf("%d failure(s)\n", failures);
+        return 1;
+    }
+    check(t.classCount() >= 20 && t.ruleCount() >= 15, "the table has its classes and rules",
+        std::to_string(t.classCount()) + " classes, " + std::to_string(t.ruleCount()) + " rules");
+
+    // Globs and names.
+    check(MaterialTable::globMatch("tx_dwrv_*", "tx_dwrv_wall60") && !MaterialTable::globMatch("tx_dwrv_*", "tx_dwe_x")
+            && MaterialTable::globMatch("*glass*", "glass") && MaterialTable::globMatch("a*b*c", "axxbyyc")
+            && !MaterialTable::globMatch("a*b*c", "axxbyy"),
+        "globs: * matches any run");
+    check(MaterialTable::baseName("Textures\\Tx_Dwrv_Wall60.DDS") == "tx_dwrv_wall60", "names: folder, case and extension dropped");
+
+    // Classes (the glass-metal note's table; OT3-1290 painted scale; OT3-1299 grit).
+    const Material silver = t.lookup("textures/tx_a_silver_cuirass.dds");
+    check(silver.mClass == "silver" && near(silver.mPainted, 0.35f) && near(silver.mMetal, 0.5f),
+        "tx_a_silver_cuirass is silver gear, painted 0.35", silver.mClass + " " + str(silver.mPainted));
+    const Material wall = t.lookup("textures/tx_dwrv_wall60.dds");
+    check(wall.mClass == "dwemer" && near(wall.mPainted, 1.f) && wall.mGrit, "tx_dwrv_wall60: Dwemer, not painted, grit",
+        wall.mClass + " " + str(wall.mPainted));
+    check(near(effectiveRoughness(wall, true), 0.55f), "grit floors the roughness at 0.55", str(effectiveRoughness(wall, true)));
+    check(near(effectiveRoughness(silver, true), 0.35f + 0.15f) && near(effectiveRoughness(silver, false), 0.35f)
+            && near(effectivePainted(silver, false), 1.f),
+        "M2: painted 0.35 adds 0.15 roughness; ?painted=0 drops both", str(effectiveRoughness(silver, true)));
+    const Material hair = t.lookup("textures/tx_b_n_nord_f_hair01.dds");
+    check(hair.mClass == "none" && !hair.mWet, "hair and bodies are none, and stay dry", hair.mClass);
+    check(t.lookup("textures/tx_book_daedric_01.dds").mClass == "paper", "a daedric book is paper, not daedric metal");
+    check(t.lookup("textures/tx_a_glass_cuirass.dds").mClass == "glass-armour", "glass armour is its own class");
+    check(t.lookup("textures/tx_glass_bottle_green.dds").mGlass, "a bottle is glass (G2)");
+    check(t.lookup("textures/tx_item_pot_glass_peach_01.dds").mClass == "glass-pale", "pale vessels before the dark bottles");
+    check(t.lookup("textures/tx_glass_amber_02.dds").mClass == "default", "window glass is excluded");
+    check(t.lookup("textures/tx_w_arrow01.dds").mPainted == 1.f, "painted-except: an arrow's shine is not painted");
+    check(!t.lookup("textures/tx_a_silver_cuirass.dds").mGrit, "grit only where listed");
+    // Fallback to the generated normal maps' name heuristic (OT3-1157): one source of truth.
+    const Material brick = t.lookup("textures/tx_wall_brick_imp_01.dds");
+    check(brick.mClass == "stone" && brick.mWet && brick.mNormal == NormalGen::MaterialClass::Stone,
+        "an unlisted stone name falls back to the heuristic's class", brick.mClass);
+    const Material unknown = t.lookup("textures/tx_zzz_unknown.dds");
+    check(unknown.mClass == "default" && near(unknown.mRoughness, 0.85f) && near(unknown.mF0[0], 0.04f) && unknown.mWet,
+        "an unknown name is the default: f0 0.04, roughness 0.85, wets", unknown.mClass);
+    check(t.lookup("textures/tx_dwrv_wall60.dds").mNormal == NormalGen::MaterialClass::Dwemer,
+        "the table's normal: field names the generated map's class");
+
+    bool threw = false;
+    try
+    {
+        MaterialTable::parse("version: 1\nclasses:\n  a: {roughness: 2}\n");
+    }
+    catch (const std::exception&)
+    {
+        threw = true;
+    }
+    check(threw, "a roughness outside 0..1 is refused");
+    threw = false;
+    try
+    {
+        MaterialTable::parse("version: 1\nrules:\n  - {class: nope, match: [x]}\n");
+    }
+    catch (const std::exception&)
+    {
+        threw = true;
+    }
+    check(threw, "a rule naming an unknown class is refused");
+    check(MaterialTable::parse("").lookup("textures/anything.dds").mClass == "default", "no file: everything is the default");
+
+    // PBR-lite maths (OT3-1199): GGX is normalised -- the projected lobe integrates to 1.
+    for (float rough : { 0.2f, 0.5f, 0.85f })
+    {
+        const float a = rough * rough;
+        double sum = 0.0;
+        const int n = 4000;
+        for (int i = 0; i < n; ++i)
+        {
+            const double theta = (i + 0.5) * (P::kPi / 2.0) / n;
+            sum += P::ggxD(static_cast<float>(std::cos(theta)), a) * std::cos(theta) * std::sin(theta) * 2.0 * P::kPi
+                * (P::kPi / 2.0) / n;
+        }
+        check(std::fabs(sum - 1.0) < 0.02, "GGX D is normalised at roughness " + str(rough), str(static_cast<float>(sum)));
+    }
+    // Energy: a white dielectric never reflects more than comes in (directional albedo <= 1).
+    for (float rough : { 0.1f, 0.5f, 1.f })
+    {
+        const float a = rough * rough;
+        for (float NdotV : { 1.f, 0.5f, 0.1f })
+        {
+            // Integrate the BRDF * cos over the hemisphere for a view at NdotV (2D slice in the plane,
+            // the full sphere by phi sampling).
+            const float vx = std::sqrt(1.f - NdotV * NdotV), vz = NdotV;
+            double e = 0.0;
+            const int nt = 200, np = 200;
+            for (int i = 0; i < nt; ++i)
+                for (int j = 0; j < np; ++j)
+                {
+                    const double th = (i + 0.5) * (P::kPi / 2.0) / nt, ph = (j + 0.5) * 2.0 * P::kPi / np;
+                    const float lx = static_cast<float>(std::sin(th) * std::cos(ph)),
+                                ly = static_cast<float>(std::sin(th) * std::sin(ph)), lz = static_cast<float>(std::cos(th));
+                    float hx = lx + vx, hy = ly, hz = lz + vz;
+                    const float hl = std::sqrt(hx * hx + hy * hy + hz * hz);
+                    hx /= hl, hy /= hl, hz /= hl;
+                    const float VdotH = vx * hx + vz * hz;
+                    // specular() is pi * BRDF * NdotL; the light integral of BRDF * NdotL dw is the albedo.
+                    e += P::specular(hz, lz, NdotV, VdotH, a, 1.f) / P::kPi * std::sin(th) * (P::kPi / 2.0 / nt)
+                        * (2.0 * P::kPi / np);
+                }
+            check(e <= 1.02, "energy: f0 1, roughness " + str(rough) + ", NdotV " + str(NdotV) + " reflects at most 1",
+                str(static_cast<float>(e)));
+        }
+    }
+    check(near(P::schlick(0.04f, 1.f), 0.04f) && near(P::schlick(0.04f, 0.f), 1.f), "Schlick: f0 head-on, 1 at grazing");
+    // The default material is today's look: its highlight under a head-on lamp is under 3% of the light.
+    check(P::specular(1.f, 1.f, 1.f, 1.f, 0.85f * 0.85f, 0.04f) < 0.03f, "the default class (0.04, 0.85) adds almost nothing",
+        str(P::specular(1.f, 1.f, 1.f, 1.f, 0.85f * 0.85f, 0.04f)));
+    // A polished metal catches the lamp: far brighter at the peak than the default.
+    check(P::specular(1.f, 1.f, 1.f, 1.f, 0.35f * 0.35f, 0.9f) > 5.f, "silver shows a highlight");
+    // G1: the sphere light widens a needle near a lamp; specular AA widens a lobe under a fast-turning normal.
+    check(P::sphereAlpha(0.01f, 40.f) > 0.1f && near(P::sphereAlpha(0.5f, 1e6f), 0.5f), "sphere lights widen near, not far");
+    check(near(P::specAAAlpha(0.2f, 0.f), 0.2f) && P::specAAAlpha(0.01f, 10.f) > 0.4f
+            && P::specAAAlpha(0.01f, 10.f) <= std::sqrt(0.0001f + P::kSpecAAMax) + 1e-4f,
+        "specular AA widens by at most 0.18 in alpha^2");
+    // OT3-1208: the env BRDF stays in 0..1 and is f0 head-on for a mirror.
+    check(P::envBRDF(1.f, 0.f, 1.f) <= 1.01f && P::envBRDF(0.04f, 0.f, 1.f) < 0.06f && P::envBRDF(0.04f, 0.f, 0.05f) > 0.3f,
+        "env BRDF: f0 head-on, Fresnel at grazing");
+    check(near(P::hemisphere(1.f, 3.f, 2.f, 1.f), 3.f) && near(P::hemisphere(0.f, 3.f, 2.f, 1.f), 2.f)
+            && near(P::hemisphere(-1.f, 3.f, 2.f, 1.f), 1.f),
+        "hemisphere: sky above, horizon level, ground below");
+    // OT3-1216: soaks in 30 s, dries in 3 minutes, follows a half rain.
+    float w = 0.f;
+    for (int i = 0; i < 300; ++i)
+        w = P::wetnessStep(w, 1.f, 0.1f);
+    check(near(w, 1.f), "30 s of rain soaks", str(w));
+    float w2 = 0.f;
+    for (int i = 0; i < 150; ++i)
+        w2 = P::wetnessStep(w2, 1.f, 0.1f);
+    check(near(w2, 0.5f, 0.01f), "15 s of rain is half wet", str(w2));
+    for (int i = 0; i < 900; ++i)
+        w = P::wetnessStep(w, 0.f, 0.1f);
+    check(near(w, 0.5f, 0.01f), "90 s after the rain it is half dry", str(w));
+    for (int i = 0; i < 900; ++i)
+        w = P::wetnessStep(w, 0.f, 0.1f);
+    check(near(w, 0.f), "3 minutes after the rain it is dry", str(w));
+    check(near(P::wetnessStep(0.9f, 0.5f, 1.f), 0.9f - 1.f / 180.f), "a lighter rain dries slowly towards its level");
+    check(P::surfaceWet(1.f, false, 1.f, 1.f) == 0.f, "covered (no sky): dry");
+    check(P::surfaceWet(1.f, true, 1.f, 0.f) == 0.f && near(P::surfaceWet(1.f, true, 1.f, 1.f), 1.f)
+            && P::surfaceWet(1.f, true, 0.f, 1.f) == 0.f,
+        "walls and dry classes stay dry, floors soak");
+
+    std::printf("%d failure(s)\n", failures);
+    return failures == 0 ? 0 : 1;
+}

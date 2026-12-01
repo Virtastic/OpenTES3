@@ -71,6 +71,10 @@ namespace SceneUtil
 
         // OT3-1175: the share of the sun that is a direct beam (lib/light/skylight.glsl); 1 = all of it
         void setSunDirectness(float directness);
+        /// OT3-1199/1208/1216/1243: PBR-lite's frame state. `state` = (ambient specular on 0/1,
+        /// wetness 0..1, glass light-through on 0/1, unused); the hemisphere colours of the
+        /// ambient specular (sky, horizon, ground; indoors all from the ambient).
+        void setPbr(const osg::Vec4f& state, const osg::Vec3f& sky, const osg::Vec3f& horizon, const osg::Vec3f& ground);
 
     private:
         float mSunDirectness = 1.f;
@@ -80,6 +84,8 @@ namespace SceneUtil
         float mSkyBlendingStartCoef = 0.f;
         osg::Vec3f mPlayerPos;
         osg::Vec2f mScreenRes;
+        osg::Vec4f mPbrState;
+        osg::Vec3f mPbrSky, mPbrHorizon, mPbrGround;
     };
 
     class StateUpdater : public StateSetUpdater

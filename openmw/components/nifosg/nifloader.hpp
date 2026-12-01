@@ -58,11 +58,18 @@ namespace NifOsg
         static void setSoftEffectEnabled(bool enabled);
         static bool getSoftEffectEnabled();
 
+        /// OT3-1313 (glass-metal M3): the NIF sphere map's envMapColor (enviro 01 on glass armour,
+        /// ebony, the Telvanni crystals, the propylons). 1 = as authored; PBR-lite sets 2.5 so the
+        /// artists' dark sheen shows. Only the NIF's uniform: the enchantment glow sets its own.
+        static void setEnvMapScale(float scale);
+        static float getEnvMapScale();
+
     private:
         static unsigned int sHiddenNodeMask;
         static unsigned int sIntersectionDisabledNodeMask;
         static bool sShowMarkers;
         static bool sSoftEffectEnabled;
+        static float sEnvMapScale;
     };
 
 }

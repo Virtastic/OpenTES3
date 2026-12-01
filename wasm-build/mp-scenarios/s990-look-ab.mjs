@@ -87,8 +87,15 @@
 //                            interiors are s1280's (DRAWUP_PLACES=balmora-mages,arkngthand
 //                            DRAWUP_QUERY=&gennormals=2). The 'on' boots FAIL on a shader error;
 //                            the look is the maintainer's call
+//   OT3-1199 PBR-lite        high and mid: base against ?pbr=1 (the tier's parts; high also without
+//                            the hemisphere, ?pbrambient=0) at balmora-street, glass-closeup (glass
+//                            armour laid on the Seyda Neen street with PlaceItem through the
+//                            mwscript: hook, VIEWS place), noon, clear (Arkngthand is s1280's). The frame
+//                            p50/p95 pairs are the per-tier budget's record (perf-budget.md)
+//   OT3-1216 wetness         high and mid in RAIN at balmora-street: base, ?pbr=1&wet=1, and on high
+//                            ?pbr=1&wet=0 (wetness alone off)
 // Variants that boot alike share one boot (high with no switch is the baseline of five tickets),
-// so the default selection is 28 boots, one after the other, one client at a time.
+// so the default selection is 45 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:
@@ -154,7 +161,7 @@ import { compareImages, decodePng, diffImage, encodePng, levelGaps, sceneStats }
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
 import { ACTOR_SAMPLE, GL_SAMPLE, NIF_ERROR_RE, nifErrors, POSE_TOL, actorDrawsOf, actorShare, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
-  hourSpreadOf, holdCommands, STANCE_MIRROR, LEVELS_FROM, LEVELS_TO, levelsVerdict, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
+  placements, hourSpreadOf, holdCommands, STANCE_MIRROR, LEVELS_FROM, LEVELS_TO, levelsVerdict, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const OUT = join(ROOT, 'wasm-build', 'harness-out', 'look-ab');
@@ -404,6 +411,18 @@ async function shootRun(ctx, run, plan) {
         for (const s of uses) out.shots[s.file] = { error: `pose: ${errMsg(e)}` };
         if (firstAtSpot) spot = null; // the next view of this spot snaps again
         continue;
+      }
+      // OT3-1199: a close-up's pieces (VIEWS place), laid in front of the read-back pose once a run.
+      if (VIEWS[view].place && !out[`placed_${view}`]) {
+        const at = await poseNow(c);
+        const lines = placements(view, at);
+        try {
+          for (const [rec, x, y, z, rot] of lines) await runLine(ctx, c, 'fargoth', `PlaceItem "${rec}" ${x} ${y} ${z} ${rot}`);
+          out[`placed_${view}`] = lines;
+          ctx.log(`  ${run.name} ${view}: placed ${lines.map((l) => l[0]).join(', ')}`);
+        } catch (e) {
+          out.problems.push(`${view}: could not place ${lines.map((l) => l[0]).join(', ')}: ${errMsg(e)}`);
+        }
       }
       const st = await settle(ctx, c, firstAtSpot ? SPOT_MIN_S : MIN_S);
       // The settle may take a while: the pose is read again right before the shot.

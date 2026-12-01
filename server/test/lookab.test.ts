@@ -60,19 +60,19 @@ function pageSettings(search: string): Cfg {
 test('look-ab plan: thirteen tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1175', 'OT3-1110', 'OT3-1131', 'OT3-1185', 'OT3-1192', 'OT3-1157']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1175', 'OT3-1110', 'OT3-1131', 'OT3-1185', 'OT3-1192', 'OT3-1157', 'OT3-1199', 'OT3-1216']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 37); // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1; + OT3-1175: Overcast x2 and Clear ?wxlight=0 (the Clear default is the noon base boot); + OT3-1185's two; + OT3-1192's ?ssao=1 (its Overcast base is OT3-1175's Overcast default boot); + OT3-1157's two
+  assert.equal(p.runs.length, 45); // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1; + OT3-1175: Overcast x2 and Clear ?wxlight=0 (the Clear default is the noon base boot); + OT3-1185's two; + OT3-1192's ?ssao=1 (its Overcast base is OT3-1175's Overcast default boot); + OT3-1157's two; + OT3-1199's three (its bases shared) and OT3-1216's five rain boots
   // The default page on high at the scenario's hour is the baseline of five tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
-  assert.deepEqual(base.uses.map((u: Any) => u.ticket), ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-918', 'OT3-1175', 'OT3-1110', 'OT3-1157']);
-  assert.deepEqual(base.views, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles', 'balmora-street', 'vivec-walls'], 'spawn views first, the hill, then Balmora and Vivec (OT3-1157)');
+  assert.deepEqual(base.uses.map((u: Any) => u.ticket), ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-918', 'OT3-1175', 'OT3-1110', 'OT3-1157', 'OT3-1199']);
+  assert.deepEqual(base.views, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles', 'balmora-street', 'glass-closeup', 'vivec-walls'], 'spawn views first, the hill, then Balmora, the glass (OT3-1199) and Vivec (OT3-1157)');
   assert.deepEqual(base.still, ['ground']);
-  assert.deepEqual(base.path, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles', 'balmora-street', 'vivec-walls'],
-    'the baseline poses at the same views as before OT3-918 (inland was passed unshot; it is shot now; OT3-1157 adds Balmora and Vivec at the end)');
+  assert.deepEqual(base.path, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles', 'balmora-street', 'glass-closeup', 'vivec-walls'],
+    'the baseline poses at the same views as before OT3-918 (inland was passed unshot; it is shot now; OT3-1157 and OT3-1199 add Balmora, the glass and Vivec at the end)');
   for (const r of p.runs) {
     const spots = r.path.map((v: Any) => m.VIEWS[v].spot);
     const visits = spots.filter((x: string, i: number) => i === 0 || spots[i - 1] !== x);
@@ -101,10 +101,14 @@ test('look-ab plan: thirteen tickets, every variant x view shot once, alike boot
       assert.ok(p.runs.find((r: Any) => r.key === s.run).views.includes(view));
     }
   }
-  // 958 is the only weather question; the rest are forced clear for comparability.
+  // 958 (fog) and 1216 (wetness in rain) are the weather questions; the rest are forced clear for comparability.
   // OT3-1175 names its weather per variant (Overcast and Clear), so its Overcast boots are the exception;
-  // OT3-1192 is judged under Overcast.
-  for (const r of p.runs) assert.equal(r.weather, r.uses.every((u: Any) => u.ticket === 'OT3-958') ? 'foggy' : r.uses.every((u: Any) => u.variant.includes('overcast') || u.ticket === 'OT3-1192') ? 'overcast' : 'clear', r.name);
+  // OT3-1216's wetness is judged in rain; OT3-1192 is judged under Overcast.
+  for (const r of p.runs) {
+    const only = (t: string) => r.uses.every((u: Any) => u.ticket === t);
+    const overcast = r.uses.every((u: Any) => u.variant.includes('overcast') || u.ticket === 'OT3-1192');
+    assert.equal(r.weather, only('OT3-958') ? 'foggy' : only('OT3-1216') ? 'rain' : overcast ? 'overcast' : 'clear', r.name);
+  }
   // Diffs: each non-baseline variant against its baseline, per view, both shot.
   for (const d of p.pairs) assert.ok(files.includes(d.a) && files.includes(d.b) && d.a !== d.b, JSON.stringify(d));
   const pair = (t: string, v: string) => p.pairs.filter((d: Any) => d.ticket === t && d.variant === v).map((d: Any) => d.base);
@@ -129,8 +133,8 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   const q = m.buildPlan({ variants: ['ot3-956:mid-objshadow'] });
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
-  for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : r.uses[0].ticket === 'OT3-1175' ? r.uses[0].variant.includes('overcast') ? 'overcast' : 'clear' : r.uses[0].ticket === 'OT3-1192' ? 'overcast' : null);
-  assert.equal(asIs.runs.length, 38, 'OT3-1175 names its weather per variant, so its Clear default is not the as-is base boot');
+  for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : r.uses[0].ticket === 'OT3-1175' ? r.uses[0].variant.includes('overcast') ? 'overcast' : 'clear' : r.uses[0].ticket === 'OT3-1192' ? 'overcast' : r.uses[0].ticket === 'OT3-1216' ? 'rain' : null);
+  assert.equal(asIs.runs.length, 46, 'OT3-1175 names its weather per variant, so its Clear default is not the as-is base boot');
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
@@ -226,7 +230,9 @@ test('look-ab variants through the page: each switch writes its engine key, and 
   const p = m.buildPlan();
   // A switch that moves a second key on purpose: ?fogend=N writes the start as 0.75 N too.
   // OT3-1157: ?gennormals=N writes the tier's memory cap and frame target with the level.
-  const ALSO: Record<string, string[]> = { fogend: ['Fog/distant land fog start'], gennormals: ['Shaders/web generated maps budget', 'Shaders/web generated maps frame ms'] };
+  const ALSO: Record<string, string[]> = { fogend: ['Fog/distant land fog start'], gennormals: ['Shaders/web generated maps budget', 'Shaders/web generated maps frame ms'],
+    // OT3-1199: ?pbr=1 writes PBR-lite with all its parts (the tier's, or the switches').
+    pbr: ['Shaders/pbr ambient specular', 'Shaders/pbr glass', 'Shaders/pbr painted', 'Shaders/pbr wetness'] };
   for (const r of p.runs) {
     const cfg = pageSettings(`?stream${r.query}`);
     for (const e of m.expectedSettings(r.params)) assert.equal(cfg.get(`${e.section}/${e.key}`), e.value, `${r.name} ${r.query}: [${e.section}] ${e.key}`);

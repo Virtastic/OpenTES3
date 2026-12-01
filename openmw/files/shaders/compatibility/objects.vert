@@ -94,6 +94,13 @@ uniform vec2 screenRes;
 // on the first-person root with a standard depth buffer (window depth [0, 0.01]) or (0.99, 0.99)
 // with reverse-Z (window depth [0.99, 1]): z' = z + y * w - x * z.
 uniform vec2 viewmodelDepth;
+// OT3-1199: PBR-lite needs world up in view space (wetness, the hemisphere reflection).
+#if @pbrLite && PER_PIXEL_LIGHTING
+varying vec3 passPbrUp;
+#if !@useGLES && !@particleOcclusion
+uniform mat4 osg_ViewMatrixInverse;
+#endif
+#endif
 
 void main(void)
 {
@@ -109,6 +116,9 @@ void main(void)
     passClipDist = dot((osg_ViewMatrixInverse * viewPos).xyz, clipPlane.xyz) + clipPlane.w;
 #else
     gl_ClipVertex = viewPos;
+#endif
+#if @pbrLite && PER_PIXEL_LIGHTING
+    passPbrUp = vec3(osg_ViewMatrixInverse[0][2], osg_ViewMatrixInverse[1][2], osg_ViewMatrixInverse[2][2]);
 #endif
     passColor = gl_Color;
     passViewPos = viewPos.xyz;

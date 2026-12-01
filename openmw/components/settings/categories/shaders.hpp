@@ -60,6 +60,13 @@ namespace Settings
             makeClampSanitizerInt(0, 1024) };
         SettingValue<float> mWebGeneratedMapsFrameMs{ mIndex, "Shaders", "web generated maps frame ms",
             makeClampSanitizerFloat(0, 1000) };
+        // OT3-1199 and siblings: PBR-lite materials (GGX + Schlick from the material class of
+        // materials.yaml). "pbr lite" is a shader define (read at startup); the rest are uniforms.
+        SettingValue<bool> mPbrLite{ mIndex, "Shaders", "pbr lite" };
+        SettingValue<bool> mPbrAmbientSpecular{ mIndex, "Shaders", "pbr ambient specular" };
+        SettingValue<bool> mPbrWetness{ mIndex, "Shaders", "pbr wetness" };
+        SettingValue<bool> mPbrGlass{ mIndex, "Shaders", "pbr glass" };
+        SettingValue<bool> mPbrPainted{ mIndex, "Shaders", "pbr painted" };
     };
 }
 

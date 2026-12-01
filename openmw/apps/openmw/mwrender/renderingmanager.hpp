@@ -307,6 +307,8 @@ namespace MWRender
 
         void reportStats() const;
 
+        void updatePbrLite(float dt, const osg::Vec4f& fogColor);
+
         void updateNavMesh();
 
         void updateRecastMesh();
@@ -359,6 +361,7 @@ namespace MWRender
         osg::ref_ptr<SceneUtil::PerViewUniformStateUpdater> mPerViewUniformStateUpdater;
 
         osg::Vec4f mAmbientColor;
+        float mPbrWetness = 0.f; ///< OT3-1216: the world's wetness ramp (0 dry .. 1 soaked)
         float mNightEyeFactor;
 
         float mNearClip;

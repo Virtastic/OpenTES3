@@ -25,4 +25,9 @@ void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess
 
 vec3 doSpecularLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal);
 
+#if @pbrLite
+// OT3-1199: PBR-lite lighting (lib/core/lighting_fragment_impl.glsl).
+void doLightingPbr(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, vec3 f0, float alpha, float painted, float glass, float shadowing, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight, out vec3 glassLight);
+#endif
+
 #endif  // OPENMW_FRAGMENT_H_GLSL

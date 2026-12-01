@@ -34,6 +34,7 @@
 #include <components/resource/resourcesystem.hpp>
 
 #include <components/shader/removedalphafunc.hpp>
+#include <components/nifosg/nifloader.hpp>
 #include <components/shader/shadermanager.hpp>
 
 #include <components/settings/values.hpp>
@@ -47,6 +48,7 @@
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/shadow.hpp>
+#include <components/sceneutil/pbrmath.hpp>
 #include <components/sceneutil/stateupdater.hpp>
 #include <components/sceneutil/visitor.hpp>
 #include <components/sceneutil/workqueue.hpp>
@@ -199,6 +201,10 @@ namespace MWRender
         resourceSystem->getSceneManager()->setAutoUseSpecularMaps(Settings::shaders().mAutoUseObjectSpecularMaps);
         resourceSystem->getSceneManager()->setSpecularMapPattern(Settings::shaders().mSpecularMapPattern);
         resourceSystem->getSceneManager()->setConvertAlphaTestToAlphaToCoverage(shouldConvertAlphaTestToAlphaToCoverage());
+        // OT3-1181/1199/1313: PBR-lite. The material uniforms per texture class, the define below, and
+        // the NIF sphere maps x2.5 (M3), all read at startup.
+        resourceSystem->getSceneManager()->setPbrLite(Settings::shaders().mPbrLite, Settings::shaders().mPbrPainted);
+        NifOsg::Loader::setEnvMapScale(Settings::shaders().mPbrLite ? SceneUtil::Pbr::kEnvMapScale : 1.f);
 #ifdef __EMSCRIPTEN__
         // OT3-1157: normal (and gloss) maps generated in idle time from the player's own diffuse
         // textures, through the auto-use lookups above. Web only (the sim peer is native and draws
@@ -291,6 +297,8 @@ namespace MWRender
         globalDefines["groundcoverStompIntensity"] = std::to_string(Settings::groundcover().mStompIntensity);
 
         globalDefines["reverseZ"] = reverseZ ? "1" : "0";
+        // OT3-1199: PBR-lite shading (lib/light/pbrlite.glsl); its parts are uniforms (updatePbrLite).
+        globalDefines["pbrLite"] = Settings::shaders().mPbrLite ? "1" : "0";
 
 #ifdef __EMSCRIPTEN__
         globalDefines["useGLES"] = "1";
@@ -884,6 +892,31 @@ namespace MWRender
         stateUpdater->setWindSpeed(world->getWindSpeed());
         stateUpdater->setSkyColor(mSky->getSkyColor());
         mPostProcessor->setUnderwaterFlag(isUnderwater);
+
+        updatePbrLite(paused ? 0.f : dt, fogColor);
+    }
+
+    void RenderingManager::updatePbrLite(float dt, const osg::Vec4f& fogColor)
+    {
+        if (!Settings::shaders().mPbrLite)
+            return;
+        // OT3-1216: the world's wetness follows the weather's rain (its transition factor included),
+        // soaking over 30 s and drying over 3 minutes (pbrmath.hpp). Indoors the sky is off: the
+        // ramp keeps the last rain it saw, and what the shader gets is 0 (covered interiors stay dry).
+        const bool exposed = mSky->isEnabled();
+        const float rain = exposed && mSky->hasRain() ? mSky->getPrecipitationAlpha() : 0.f;
+        if (exposed)
+            mPbrWetness = SceneUtil::Pbr::wetnessStep(mPbrWetness, rain, dt);
+        const float wet = Settings::shaders().mPbrWetness && exposed ? mPbrWetness : 0.f;
+
+        // OT3-1208: the hemisphere the ambient specular reflects. Outdoors: the weather's sky colour,
+        // the fog colour at the horizon, the ambient at half below; indoors all three from the ambient.
+        const osg::Vec3f ambient(mAmbientColor.r(), mAmbientColor.g(), mAmbientColor.b());
+        const osg::Vec3f sky = exposed ? osg::Vec3f(mSky->getSkyColor().r(), mSky->getSkyColor().g(), mSky->getSkyColor().b()) : ambient;
+        const osg::Vec3f horizon = exposed ? osg::Vec3f(fogColor.r(), fogColor.g(), fogColor.b()) : ambient;
+        const osg::Vec4f state(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, wet,
+            Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f);
+        mSharedUniformStateUpdater->setPbr(state, sky, horizon, ambient * 0.5f);
     }
 
     void RenderingManager::updatePlayerPtr(const MWWorld::Ptr& ptr)

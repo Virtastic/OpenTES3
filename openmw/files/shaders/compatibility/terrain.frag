@@ -42,6 +42,14 @@ uniform float far;
 
 #include "lib/core/fragment.h.glsl"
 
+// OT3-1199/1216: PBR-lite on the ground (per-pixel only): the root's default material, so it is
+// matte when dry and wet in rain.
+#define PBR_LITE (@pbrLite && PER_PIXEL_LIGHTING)
+#if PBR_LITE
+#include "lib/light/pbrlite.glsl"
+varying vec3 passPbrUp; // world up in view space (terrain.vert)
+#endif
+
 #include "vertexcolors.glsl"
 #include "shadows_fragment.glsl"
 
@@ -95,6 +103,22 @@ void main()
 #if !PER_PIXEL_LIGHTING
     lighting = mix(shadedLighting, passLighting, shadowing);
     specular = mix(shadedSpecular, passSpecular, shadowing);
+#elif PBR_LITE
+    // ---- OT3-1199 PBR-lite (begin): lib/light/pbrlite.glsl, doLightingPbr ------------------------
+    float pbrWet = pbrWetness(viewNormal, passPbrUp);
+    gl_FragData[0].xyz *= 1.0 - PBR_WET_DARKEN * pbrWet;
+    float pbrRough = mix(matParams.x, PBR_WET_ROUGHNESS, pbrWet);
+    float pbrA = pbrAlpha(pbrRough, viewNormal);
+    vec3 pbrF0v = matF0.xyz;
+    vec3 diffuseLight, ambientLight, specularLight, glassLight;
+    doLightingPbr(gl_FragCoord.xy, passViewPos, viewNormal, pbrF0v, pbrA, 1.0, 0.0, shadowing,
+        diffuseLight, ambientLight, specularLight, glassLight);
+    lighting = diffuseColor.xyz * diffuseLight + getAmbientColor().xyz * ambientLight + getEmissionColor().xyz;
+    specular = specularLight;
+    if (pbrState.x > 0.0)
+        specular += pbrAmbientSpecular(normalize(passViewPos), viewNormal, passPbrUp, pbrF0v, pbrRough);
+    clampLighting(lighting);
+    // ---- OT3-1199 PBR-lite (end) ----------------------------------------------------------------
 #else
 #if @specularMap
     float shininess = 128.0; // TODO: make configurable

@@ -66,6 +66,67 @@ void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess
     }
 }
 
+#if @pbrLite
+// ---- OT3-1199 PBR-lite (begin) ----------------------------------------------------------------
+// doLighting's loop with lib/light/pbrlite_brdf.glsl's GGX highlight in place of Blinn-Phong: the
+// highlight is f0-coloured and scaled by `painted` (M2), widened per point light as a sphere (G1),
+// and `glassLight` gathers the light coming through glass toward the eye (G2, OT3-1243; only when
+// `glass` > 0, a per-draw uniform branch).
+#include "lib/light/pbrlite_brdf.glsl"
+
+void doLightingPbr(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, vec3 f0, float alpha, float painted, float glass, float shadowing, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight, out vec3 glassLight) {
+    vec3 viewDir = normalize(viewPos);
+
+    diffuseLight = vec3(0.0);
+    ambientLight = vec3(0.0);
+    specularLight = vec3(0.0);
+    glassLight = vec3(0.0);
+
+    vec3 sunDir = normalize(sun.position.xyz);
+    ambientLight += sun.ambient.xyz;
+    diffuseLight += sun.diffuse.xyz * lambert(viewNormal, sunDir, viewDir) * shadowing;
+    specularLight += sun.specular.xyz * pbrSpecular(f0, alpha, viewNormal, viewDir, sunDir) * shadowing;
+
+#if @lightingMethodClustered
+    LightGrid grid = lightGrid[getClusterTileIndex(screenRes, gridSize, near, screenCoord, viewPos.z)];
+    for (uint i = 0u; i < grid.count; ++i) {
+        PointLight light = pointLight[lightIndexList[grid.offset + i]];
+#else
+    for (int i = 0; i < PointLightCount; ++i) {
+        PointLight light = PointLight(
+            vec4(lcalcPosition(i), 1.0),
+            vec4(lcalcDiffuse(i), 0.0),
+            vec4(lcalcAmbient(i), 0.0),
+            lcalcSpecular(i),
+            lcalcConstantAttenuation(i),
+            lcalcLinearAttenuation(i),
+            lcalcQuadraticAttenuation(i),
+            lcalcRadius(i)
+        );
+#endif
+        vec3 lightPos = light.position.xyz - viewPos;
+        float lightDistance = length(lightPos);
+#if !@classicFalloff
+        if (lightDistance > light.radius)
+            continue;
+#endif
+        vec3 lightDir = lightPos / lightDistance;
+        float attenuation = calcAttenuation(light, lightDistance) * clusterFade(viewPos, light.radius);
+        diffuseLight += light.diffuse.xyz * lambert(viewNormal, lightDir, viewDir) * attenuation;
+        ambientLight += light.ambient.xyz * attenuation;
+        specularLight += light.specular.xyz * pbrSpecular(f0, pbrSphereAlpha(alpha, lightDistance), viewNormal, viewDir, lightDir) * attenuation;
+        if (glass > 0.0)
+        {
+            float through = max(dot(viewDir, lightDir), 0.0);
+            through *= through;
+            glassLight += light.diffuse.xyz * (through * through) * attenuation;
+        }
+    }
+    specularLight *= painted;
+}
+// ---- OT3-1199 PBR-lite (end) ------------------------------------------------------------------
+#endif
+
 #if @lightingMethodClustered
 vec3 doSpecularLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal) {
     vec3 specular = vec3(0.0);

@@ -70,6 +70,10 @@ export const SPOTS = {
   // OT3-1157: Vivec from the north shore (drawup.mjs PLACES vivec-canton, cell 5,-10, s989): the
   // canton walls across the water.
   vivec: { x: 45070, y: -77827, z: 400 },
+  // OT3-1199: a glass-armour close-up. Seyda Neen, 300 u east of the spawn on the street (the
+  // spawn's ref fargoth is near, for the mwscript: hook); s990 lays the pieces of VIEWS
+  // glass-closeup's `place` on the ground in front of the body (PlaceItem) once the pose is read back.
+  glassyard: { x: -11988, y: -69632, z: 120 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -152,6 +156,11 @@ export const VIEWS = {
   'fp-wall-longsword': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { item: 'iron longsword', stance: 'weapon' }, what: 'first person at a house wall, an iron longsword drawn (OT3-1185)' },
   'fp-wall-hands': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { stance: 'spell' }, what: 'first person at a house wall, bare hands raised to cast (OT3-1185)' },
   'fp-back-claymore': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron claymore', stance: 'weapon' }, what: 'the claymore pose 200 units back from the wall: the control, alike before and after (OT3-1185)' },
+  // OT3-1199: glass armour up close at noon (the class glass-armour, the NIF sphere map x2.5 of
+  // OT3-1313), laid on the street 90-110 u ahead and looked down onto. `place`: [record, ahead (u),
+  // side (u, + = right), z rotation (deg)] relative to the read-back pose.
+  'glass-closeup': { spot: 'glassyard', yaw: 90.0, pitch: 38.0, place: [['glass_cuirass', 95, 0, 0], ['glass_helm', 110, -40, 30], ['glass_boots', 90, 45, 60]],
+    what: 'glass armour on the Seyda Neen street at noon, looked down onto from 1 m (OT3-1199/1313)' },
   // OT3-1157: the generated normal maps' surfaces. Vivec's canton walls (drawup.mjs vivec-canton's
   // pose); its lamp-lit interiors are s1280's (DRAWUP_PLACES=balmora-mages,arkngthand).
   'vivec-walls': { spot: 'vivec', yaw: -95.0, pitch: 3.0, what: 'Vivec from the north shore: the canton walls across the water (OT3-1157)' },
@@ -406,6 +415,39 @@ export const TICKETS = [
       { name: 'high-gennormals1', tier: 'high', params: { gennormals: 1 }, asserts: ['shaders'] },
     ],
   },
+  {
+    // OT3-1199 and siblings (OT3-1227, 1243, 1261, 1290, 1299, 1313): PBR-lite materials, the
+    // performance record the per-tier budget asks for (opentes3-work/perf-budget.md: frame p50/p95
+    // per view, off against on, same bake). Base = the default page (PBR-lite off by default);
+    // on = ?pbr=1 at the tier's defaults (high: everything incl. the ambient specular of OT3-1208;
+    // mid: the cheap subset), and high without the hemisphere (?pbrambient=0) for its own cost.
+    // Views at noon, clear: Balmora's street and glass armour up close (a Dwemer ruin, Arkngthand:
+    // half metal, grit floor, is s1280's: DRAWUP_PLACES=arkngthand DRAWUP_QUERY=&pbr=1, since s990
+    // poses exterior spots only on this line). The 'on' boots fail on a shader error; the look is the maintainer's call.
+    id: 'OT3-1199', what: 'PBR-lite materials (?pbr=1) against the default page: frame time and the look at noon',
+    weather: 'clear', views: ['balmora-street', 'glass-closeup'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-pbr1', tier: 'high', params: { pbr: 1 }, asserts: ['shaders'] },
+      { name: 'high-pbr1-noambient', tier: 'high', params: { pbr: 1, pbrambient: 0 }, asserts: ['shaders'] },
+      { name: 'mid-base', tier: 'mid', params: {} },
+      { name: 'mid-pbr1', tier: 'mid', params: { pbr: 1 }, asserts: ['shaders'] },
+    ],
+  },
+  {
+    // OT3-1216: wetness. Balmora's street in rain, against PBR-lite on and wetness off (?wet=0), and
+    // the default page in rain for the total cost. The rain is forced in the spawn's region and the
+    // West Gash (REGIONS); s990's weather wait (MEASURE_LOOK_WEATHER_S, 90 s) is past the 30 s soak.
+    id: 'OT3-1216', what: 'wet surfaces in rain (?pbr=1, ?wet=0|1) against the default page: frame time and the look',
+    weather: 'rain', views: ['balmora-street'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-pbr1-wet1', tier: 'high', params: { pbr: 1, wet: 1 }, asserts: ['shaders'] },
+      { name: 'high-pbr1-wet0', tier: 'high', params: { pbr: 1, wet: 0 }, asserts: ['shaders'] },
+      { name: 'mid-base', tier: 'mid', params: {} },
+      { name: 'mid-pbr1-wet1', tier: 'mid', params: { pbr: 1, wet: 1 }, asserts: ['shaders'] },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
@@ -452,6 +494,10 @@ export const SETTING_OF = {
   vmdepth: ['Camera', 'web viewmodel depth', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1157: generated normal maps (off by default, nothing written); ?gennormals=1|2 writes the level.
   gennormals: ['Shaders', 'web generated normal maps', (v) => (['1', '2'].includes(String(v)) ? String(v) : '(absent)')],
+  // OT3-1199: PBR-lite (off by default, nothing written); ?pbr=1 writes it and its parts.
+  pbr: ['Shaders', 'pbr lite', (v) => (Number(v) === 1 ? 'true' : '(absent)')],
+  pbrambient: ['Shaders', 'pbr ambient specular', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  wet: ['Shaders', 'pbr wetness', (v) => (Number(v) === 1 ? 'true' : 'false')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:
@@ -751,6 +797,18 @@ export function holdCommands(held, hold) {
   return { cmds, next: want };
 }
 
+
+/** OT3-1199: where a view's `place` pieces go: [record, x, y, z, zrot] from the read-back pose
+ *  (ahead along the yaw, side to the right of it, on the body's z). */
+export function placements(view, at) {
+  const v = VIEWS[view];
+  if (!v?.place || !at) return [];
+  const ry = v.yaw * RAD;
+  return v.place.map(([rec, ahead, side, rot]) => [rec,
+    Math.round(at.x + ahead * Math.sin(ry) + side * Math.cos(ry)),
+    Math.round(at.y + ahead * Math.cos(ry) - side * Math.sin(ry)),
+    Math.round(at.z), rot]);
+}
 
 /** The snapto: command that puts the body at a pose's spot. */
 export const snapCommand = (pose) => `snapto:${Math.round(pose.x)},${Math.round(pose.y)},${Math.round(pose.z)}`;

@@ -27,6 +27,14 @@ uniform vec4 clipPlane;
 uniform mat4 osg_ViewMatrixInverse;
 #endif
 
+// OT3-1199: PBR-lite needs world up in view space (wetness, the hemisphere reflection).
+#if @pbrLite && PER_PIXEL_LIGHTING
+varying vec3 passPbrUp;
+#if !@useGLES
+uniform mat4 osg_ViewMatrixInverse;
+#endif
+#endif
+
 #include "vertexcolors.glsl"
 #include "shadows_vertex.glsl"
 #include "compatibility/normals.glsl"
@@ -42,6 +50,9 @@ void main(void)
     passClipDist = dot((osg_ViewMatrixInverse * viewPos).xyz, clipPlane.xyz) + clipPlane.w;
 #else
     gl_ClipVertex = viewPos;
+#endif
+#if @pbrLite && PER_PIXEL_LIGHTING
+    passPbrUp = vec3(osg_ViewMatrixInverse[0][2], osg_ViewMatrixInverse[1][2], osg_ViewMatrixInverse[2][2]);
 #endif
     euclideanDepth = length(viewPos.xyz);
     linearDepth = getLinearDepth(gl_Position.z, viewPos.z);

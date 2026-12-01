@@ -71,6 +71,9 @@ Object.assign(GLOBAL_DEFINES, {
   // OT3-1175 (O1): [Shaders] weather light = true (settings-default.cfg; ?wxlight=0 sets the uniform to 1 instead,
   // the WebGPU modules keep the define: lib/light/skylight.glsl, lighting_fragment_impl.glsl).
   weatherLight: '1',
+  // OT3-1199: [Shaders] pbr lite = false (settings-default.cfg; renderingmanager.cpp defines pbrLite).
+  // The page turns it on per tier (play/index.html TIER.pbr): GLOBAL_DEFINE_SETS expands both.
+  pbrLite: '0',
 });
 
 const STEREO = { useOVR_multiview: '0', numViews: '1' }; // Stereo::shaderStereoDefines, no multiview on the web
@@ -572,7 +575,10 @@ export function withOsgDefines(source, defineStr) {
 // each. The corpus holds both (a source WebGPU has no module for is a skipped draw).
 export const SHADOW_MAP_COUNTS = [1, 2];
 export const shadowUnitList = (n) => Array.from({ length: n }, (_, i) => String(i)).join(',');
-export const GLOBAL_DEFINE_SETS = SHADOW_MAP_COUNTS.map((n) => ({ ...GLOBAL_DEFINES, shadow_texture_unit_list: shadowUnitList(n) }));
+// OT3-1199: [Shaders] pbr lite is a define too, and a player may opt in or out on any tier (?pbr=),
+// so every shadow map count is expanded with PBR-lite off and on.
+export const PBR_LITE_VALUES = ['0', '1'];
+export const GLOBAL_DEFINE_SETS = SHADOW_MAP_COUNTS.flatMap((n) => PBR_LITE_VALUES.map((pbr) => ({ ...GLOBAL_DEFINES, shadow_texture_unit_list: shadowUnitList(n), pbrLite: pbr })));
 
 // Expands every permutation under each global define set (GLOBAL_DEFINE_SETS: one per shadow map
 // count the page writes; a single object is one set) and merges them by source hash; returns
