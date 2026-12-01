@@ -133,7 +133,7 @@ namespace MWMP
             [this] { mOpenPending = true; },
             [this](const uint8_t* data, size_t size, bool isText) { onMessage(data, size, isText); },
             [this] {
-                const fresh = !mSocketDead;
+                const bool fresh = !mSocketDead;
                 onClose(0, "websocket error");
                 mCloseFromError = fresh; // the close callback that follows carries the real code
             },

@@ -43,7 +43,7 @@ namespace MWGui
         bool testSelectSoul(const MWWorld::Ptr& gem);
         void testSetName(const std::string& name);
         int testPrice() const { return mEnchanting.getEnchantPrice(); }
-        void testBuy() { onBuyButtonClicked(mBuyButton); }
+        void testBuy();
 #endif
 
     protected:

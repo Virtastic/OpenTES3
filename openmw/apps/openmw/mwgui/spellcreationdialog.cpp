@@ -1164,4 +1164,13 @@ namespace MWGui
 
         return true;
     }
+
+#ifdef OMW_TEST_HOOKS
+    // OT3-1063 finding 033: defined here, where MyGUI::Button is a complete type (the header only
+    // forward-declares it, so Button* -> Widget* did not convert there).
+    void SpellCreationDialog::testBuy()
+    {
+        onBuyButtonClicked(mBuyButton);
+    }
+#endif
 }

@@ -187,7 +187,7 @@ namespace MWGui
         /// shows, and the Buy button's own click handler.
         void testSetName(const std::string& name);
         int testPrice() const;
-        void testBuy() { onBuyButtonClicked(mBuyButton); }
+        void testBuy();
 #endif
 
     protected:
