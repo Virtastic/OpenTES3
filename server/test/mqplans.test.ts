@@ -172,6 +172,38 @@ const SCENARIOS: Record<string, Scenario> = {
     plans: [['a2_6_incarnate', 1, 'lost'], ['a2_6_incarnate', 5, 'judgement', 'judgementDone'], ['a2_6_incarnate', 10, 'trial', 'trialAccepted'], ['a2_6_incarnate', 15, 'tokens', 'tokensDone'],
       ['a2_6_incarnate', 20, 'needle'], ['a2_6_incarnate', 22, 'teeth'], ['a2_6_incarnate', 24, 'pearl'], ['a2_6_incarnate', 26, 'star'], ['a2_6_incarnate', 28, 'dream'], ['a2_6_incarnate', 29, 'cave']],
   },
+  s1106: {
+    file: 's1106-hortator-nerevarine-named-temple.mjs',
+    planQuests: /^b8_(all_hortator|all_nerevarine|nibani_2_vivec|meetvivec)$/,
+    lines: {
+      allHortator: { topic: 'telvanni hortator', actor: 'nibani maesa', writes: ['B8_All_Hortator', 50], cond: all(has('b5_redoranhort', GE, 50), has('b6_hlaaluhort', GE, 50), has('b7_telvannihort', GE, 50)), why: 'B8_All_Hortator 50' },
+      allNerevarine: { topic: 'erabenimsun nerevarine', actor: 'nibani maesa', writes: ['B8_All_Nerevarine', 50], cond: all(has('b1_unifyurshilaku', GE, 50), has('b2_ahemmusasafe', GE, 50), has('b3_zainabbride', GE, 50), has('b4_killwarlovers', GE, 50)), why: 'B8_All_Nerevarine 50' },
+      seventhTrial: { topic: 'seventh trial', actor: 'nibani maesa', writes: ['B8_Nibani_2_Vivec', 1], cond: all(has('b8_all_hortator', GE, 50), has('b8_all_nerevarine', GE, 50)), why: 'B8_Nibani_2_Vivec 1' },
+      telvanniNotYet: { topic: 'telvanni hortator', actor: 'nibani maesa', result: [/^\s*$/], cond: has('a2_6_incarnate', GE, 50), why: 'a line that writes nothing' },
+      erabenimsunNotYet: { topic: 'erabenimsun nerevarine', actor: 'nibani maesa', result: [/^\s*$/], cond: (c) => c.length === 0, why: 'the unfiltered line that writes nothing' },
+      archcanon: { topic: 'meet the archcanon', actor: 'danso indules', writes: ['B8_MeetVivec', 5], result: [/"ordinator_high fane"->setFight 30/i], cond: all(has('b8_all_hortator', GE, 50), has('b8_all_nerevarine', GE, 50)), why: 'B8_MeetVivec 5' },
+      yourPlan: { topic: 'your plan', actor: 'ordinator_high fane', writes: ['B8_MeetVivec', 20], cond: has('b8_meetvivec', GE, 5), why: 'B8_MeetVivec 20' },
+      doctrine: { topic: "temple's doctrine", actor: 'tholer saryoni', result: [/Choice\s+"Continue"\s+3/i], cond: all(has('b8_all_hortator', GE, 50), has('b8_all_nerevarine', GE, 50)), why: 'Continue 3' },
+      doctrineMeet: { topic: "temple's doctrine", actor: 'tholer saryoni', result: [/Choice\s+"Yes, I will meet with Vivec"\s+4/i], why: 'Yes 4 / No 5' },
+      doctrineYes: { topic: "temple's doctrine", actor: 'tholer saryoni', writes: ['B8_MeetVivec', 30], result: [/player->additem\s+"key_Archcanon_private"\s+1/i, /player->additem\s+"Key_Vivec_secret"\s+1/i], why: 'B8_MeetVivec 30 and the keys' },
+    },
+    plans: [['b8_all_hortator', 50, 'allHortator'], ['b8_all_nerevarine', 50, 'allNerevarine'], ['b8_nibani_2_vivec', 1, 'seventhTrial'],
+      ['b8_meetvivec', 5, 'archcanon'], ['b8_meetvivec', 20, 'yourPlan'], ['b8_meetvivec', 30, 'doctrine', 'doctrineYes']],
+    extra: (d, mod) => {
+      // B (B1-B3, B5, B6 at 50; no B4, no B7; not Telvanni) meets the not-yet lines: every line of
+      // Nibani's before them in the engine's order needs a stage or a faction B lacks.
+      const info = mod.INFO as Record<string, string>;
+      const before = (topic: string, id: string) => {
+        const out: Info[] = [];
+        for (const i of d.dials.get(topic)!.infos.values()) { if (i.id === id) return out; if (i.actor === 'nibani maesa' || i.actor === undefined) out.push(i); }
+        throw new Error(`${id} is not in "${topic}"`);
+      };
+      const lacks = (i: Info & { pcFaction?: string }) => i.pcFaction === 'telvanni' || i.conds.some((c) => ['b7_telvannihort', 'b4_killwarlovers', 'b8_failed_nerevarine'].includes(c.name) && c.cmp === GE && (c.value ?? 0) >= 1);
+      for (const [topic, id] of [['telvanni hortator', info.telvanniNotYet!], ['erabenimsun nerevarine', info.erabenimsunNotYet!]] as const) {
+        for (const i of before(topic, id)) assert.ok(lacks(i), `"${topic}": Nibani's ${i.id} comes before ${id} and B may meet its filter: ${JSON.stringify(i.conds)}`);
+      }
+    },
+  },
 };
 
 type Db = { dials: Map<string, { infos: Map<string, Info> }> };
