@@ -29,7 +29,10 @@
 //   3. a real in-range swing lowers the creature's health on the peer, and the client
 //      receives the new bars within 250 ms;
 //   4. no rejected 'combat claim' / 'travel claim' in the server log (a puppet's relayed fight
-//      echoed back as the player's own claim).
+//      echoed back as the player's own claim);
+//   5. OT3-1081: a swing released in reach on the client is not refused by the peer for reach,
+//      behind or angleXY (at most 1, or 10%): the lag slack (mwmp/meleelag.hpp) forgives the
+//      stream delay the player aimed through. Needs an engine and a peer with it.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -393,6 +396,20 @@ export default async function run(ctx) {
   } else if (inRange >= 3 && hpDrops.length === 0) fails.push(`${inRange} real in-range swings, the peer's ${victim} never lost health`);
   // Not a silent pass: swings begun in reach that never once let go with the mark there tested no blow.
   if (!realStats && swings.length >= 3 && inRange === 0 && hpDrops.length === 0) fails.push(`${swings.length} swings begun in reach, none released with the ${victim} in reach (release distances ${swings.map((w) => f0(w.dRel)).join(',')}): no blow was tested`);
+  // OT3-1081: A SWING THE CLIENT LET GO IN REACH IS NOT REFUSED BY THE PEER FOR THE LAG. The peer
+  // judges the swing from the avatar's pose against where it has the mark; the client aimed at the
+  // copy a stream delay old. With the lag slack (mwmp/meleelag.hpp, up to 64 u past the reach and
+  // the arc) such a swing must not come back 'found nothing' with the mark ruled out for reach,
+  // behind or angleXY. Each refusal counted is one whose swing was released in reach on the client
+  // (dRel <= REACH), inside its 3 s window. The slack's own lines are counted, as evidence.
+  const peerTexts = srv.map((l) => { try { const j = JSON.parse(l); return { ts: Date.parse(j.ts), text: String(j.text || '') }; } catch { return null; } })
+    .filter((x) => x && x.ts >= t0 - 1000);
+  const rx = new RegExp(`avatar swing found nothing:.*"${victim.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"@(-?\\d+):(reach|behind|angleXY)`, 'i');
+  const lagRefused = swings.filter(landed).map((sw) => peerTexts.find((x) => x.ts >= sw.t && x.ts <= sw.t + 3000 && rx.test(x.text)))
+    .filter(Boolean);
+  const slackUsed = peerTexts.filter((x) => /avatar swing met .* within the lag slack/.test(x.text)).length;
+  ctx.log(`OT3-1081: in-reach releases refused by the peer for reach/behind/angleXY ${lagRefused.length} of ${inRange}; swings met within the lag slack ${slackUsed}${lagRefused.length ? '; e.g. ' + lagRefused[0].text.slice(0, 240) : ''}`);
+  if (lagRefused.length > Math.max(1, Math.floor(inRange * 0.1))) fails.push(`${lagRefused.length} of ${inRange} swings released in reach on the client were refused by the peer for reach/behind/angleXY (the lag slack, OT3-1081): ${lagRefused[0].text.slice(0, 200)}`);
   if (lat.some((x) => x > 250)) fails.push(`the bars reached the browser ${lat.filter((x) => x > 250).map(f0).join(',')} ms after the peer's hit (> 250)`);
   if (claims.length) fails.push(`${claims.length} rejected combat/travel claims in the server log`);
   if (fwd1 !== fwd0) fails.push(`a real swing went out on the relay (hitFwdCount ${fwd0} -> ${fwd1})`);

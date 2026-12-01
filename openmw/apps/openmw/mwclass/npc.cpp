@@ -674,7 +674,9 @@ namespace MWClass
             return;
         }
 
-        if (!MWMechanics::isInMeleeReach(ptr, victim, MWMechanics::getMeleeWeaponReach(ptr, weapon)))
+        // OT3-1081: with the same lag slack the avatar's contact was found with (0 for anyone else).
+        if (!MWMechanics::isInMeleeReach(ptr, victim,
+                MWMechanics::getMeleeWeaponReach(ptr, weapon) + MWMechanics::avatarMeleeSlack(ptr, victim)))
         {
             say("out of reach");
             return;

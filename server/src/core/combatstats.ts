@@ -23,6 +23,8 @@
 //   connects    a blow that reached a living body ('-> applied')
 //   hits        a connect whose roll succeeded; rollFails = connects - hits
 //   rolls, meanChance  the hit rolls made and their mean chance (the vanilla formula's output)
+//   lagSlack    OT3-1081: swings that met their body only within the lag slack (combat.cpp
+//               getHitContact: '[mp] avatar swing met <rec> within the lag slack: ...')
 
 export interface CombatTally {
   swings: number;
@@ -34,6 +36,7 @@ export interface CombatTally {
   rolls: number;
   chanceSum: number;
   whiffs: Record<string, number>;
+  lagSlack: number;
 }
 
 export interface CombatSummary {
@@ -49,16 +52,18 @@ export interface CombatSummary {
   whiffs: Record<string, number>;
   rolls: number;
   meanChance: number | null;
+  lagSlack: number;
 }
 
 const BY = / by=#(\d+)\s*$/;
 const ROLL = /\[mp\] avatar hit roll: chance=(-?[\d.e+-]+)/;
 const BLOW = /\[mp\] avatar blow: .* -> (applied|out of reach|victim dead|no victim)/;
 const NOTHING = /\[mp\] avatar swing found nothing: (.*)$/;
+const SLACK = /\[mp\] avatar swing met .* within the lag slack:/;
 // One rejected body in a 'found nothing' line: "rec"@<dist>:<why>
 const REJECT = /@(-?\d+):(\w+)/g;
 
-const empty = (): CombatTally => ({ swings: 0, noVictim: 0, outOfReach: 0, victimDead: 0, connects: 0, hits: 0, rolls: 0, chanceSum: 0, whiffs: {} });
+const empty = (): CombatTally => ({ swings: 0, noVictim: 0, outOfReach: 0, victimDead: 0, connects: 0, hits: 0, rolls: 0, chanceSum: 0, whiffs: {}, lagSlack: 0 });
 
 /** The nearest rejected body's reason in a 'found nothing' line's tail, or 'none'. */
 export function whiffReason(tail: string): string {
@@ -107,6 +112,7 @@ export class CombatStats {
       }
       return true;
     }
+    if (SLACK.test(unescaped)) { t().lagSlack++; return true; }
     m = NOTHING.exec(unescaped.replace(BY, ''));
     if (m) {
       const x = t();
@@ -128,6 +134,7 @@ export class CombatStats {
         swings: x.swings, connects: x.connects, hits: x.hits, rollFails: x.connects - x.hits,
         outOfReach: x.outOfReach, victimDead: x.victimDead, noVictim: x.noVictim, whiffs: x.whiffs,
         rolls: x.rolls, meanChance: x.rolls ? Math.round((x.chanceSum / x.rolls) * 10) / 10 : null,
+        lagSlack: x.lagSlack,
       });
     }
     this.tallies.clear();

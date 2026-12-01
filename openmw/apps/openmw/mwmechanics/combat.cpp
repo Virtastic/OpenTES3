@@ -30,6 +30,7 @@
 
 #include "../mwmp/phases.hpp"
 #include "../mwmp/friendlyfire.hpp"
+#include "../mwmp/meleelag.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "actorutil.hpp"
@@ -732,6 +733,15 @@ namespace MWMechanics
         return fCombatDistance;
     }
 
+    float avatarMeleeSlack(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)
+    {
+        // OT3-1081 (mwmp/meleelag.hpp): a player's avatar on the sim peer, never an NPC or the dummy.
+        if (attacker.isEmpty() || target.isEmpty() || attacker == getPlayer()
+            || !MWMP::isAvatar(attacker.getCellRef().getRefNum()))
+            return 0.f;
+        return MWMP::meleeLagSlack(target.getClass().getCurrentSpeed(target));
+    }
+
     bool isInMeleeReach(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, const float reach)
     {
         const float heightDiff = actor.getRefData().getPosition().pos[2] - target.getRefData().getPosition().pos[2];
@@ -791,6 +801,8 @@ namespace MWMechanics
         // there (#159 s66: '"player"@-55' beside the victim's avatar; 20 swings, no damage).
         static const bool sHeadlessPeer = std::getenv("OPENMW_HEADLESS") != nullptr;
         const MWWorld::Ptr peerDummy = sHeadlessPeer ? getPlayer() : MWWorld::Ptr();
+        bool lagged = false; // OT3-1081: the chosen body was in only within the lag slack
+        float laggedSlack = 0.f;
         for (MWWorld::Ptr& target : targets)
         {
             if (actor == target || target.getClass().getCreatureStats(target).isDead())
@@ -813,8 +825,11 @@ namespace MWMechanics
                 continue;
             }
 
+            // OT3-1081: an avatar's swing forgives the lag the player aimed through (bounded, 0 for
+            // anyone else: vanilla).
+            const float slack = whyNot ? avatarMeleeSlack(actor, target) : 0.f;
             const float dist = getDistanceToBounds(actor, target);
-            if (dist >= minDist || !isInMeleeReach(actor, target, reach))
+            if (dist >= minDist || !isInMeleeReach(actor, target, reach + slack))
             {
                 reject(target, dist >= minDist ? "farther" : "reach", dist);
                 continue;
@@ -824,20 +839,22 @@ namespace MWMechanics
 
             // Horizontal angle checks.
             osg::Vec2f actorToTargetXY{ targetPos.x() - actorPos.x(), targetPos.y() - actorPos.y() };
+            const osg::Vec2f actorToTargetRaw = actorToTargetXY;
             actorToTargetXY.normalize();
 
             // Use dot product to check if the target is behind first...
-            if (actorToTargetXY.x() * actorDirXY.x() + actorToTargetXY.y() * actorDirXY.y() <= 0.f)
-            {
-                reject(target, "behind", dist);
-                continue;
-            }
-
+            const bool behind = actorToTargetXY.x() * actorDirXY.x() + actorToTargetXY.y() * actorDirXY.y() <= 0.f;
             // And then perp dot product to calculate the hit angle sine.
             // This gives us a horizontal hit range of [-asin(fCombatAngleXY / 90); asin(fCombatAngleXY / 90)]
-            if (std::abs(actorToTargetXY.x() * actorDirXY.y() - actorToTargetXY.y() * actorDirXY.x()) > fCombatAngleXY)
+            const bool wide = !behind
+                && std::abs(actorToTargetXY.x() * actorDirXY.y() - actorToTargetXY.y() * actorDirXY.x()) > fCombatAngleXY;
+            // OT3-1081: within `slack` of the arc counts for an avatar (mwmp/meleelag.hpp inMeleeArc).
+            if ((behind || wide)
+                && !(slack > 0.f
+                    && MWMP::inMeleeArc(actorToTargetRaw.x(), actorToTargetRaw.y(), actorDirXY.x(), actorDirXY.y(),
+                        fCombatAngleXY, slack)))
             {
-                reject(target, "angleXY", dist);
+                reject(target, behind ? "behind" : "angleXY", dist);
                 continue;
             }
 
@@ -869,7 +886,15 @@ namespace MWMechanics
 
             minDist = dist;
             result = target;
+            // OT3-1081: say when only the lag slack let it in (a live read of how much it is used).
+            lagged = slack > 0.f && (behind || wide || !isInMeleeReach(actor, target, reach));
+            laggedSlack = slack;
         }
+        if (whyNot && lagged && !result.isEmpty())
+            Log(Debug::Info) << "[mp] avatar swing met " << result.getCellRef().getRefId().toDebugString()
+                             << " within the lag slack: dist=" << static_cast<int>(minDist) << " reach="
+                             << static_cast<int>(reach) << " slack=" << static_cast<int>(laggedSlack)
+                             << " by=#" << MWMP::avatarPlayer(actor.getCellRef().getRefNum());
 
         if (whyNot && result.isEmpty())
             Log(Debug::Info) << "[mp] avatar swing found nothing: " << targets.size() << " in range,"

@@ -80,6 +80,10 @@ namespace MWMechanics
 
     float getMeleeWeaponReach(const MWWorld::Ptr& actor, const MWWorld::Ptr& weapon);
 
+    /// OT3-1081: how far past vanilla's reach and arc a player's AVATAR may meet `target` on the sim
+    /// peer (the lag the player aimed through, mwmp/meleelag.hpp); 0 for any other attacker.
+    float avatarMeleeSlack(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target);
+
     bool isInMeleeReach(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, const float reach);
 
     // Similarly cursed hit target selection

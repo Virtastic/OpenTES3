@@ -37,13 +37,33 @@ test('OT3-1086: blows, connects, hits, roll failures, reach and whiffs, per play
   const out = s.drain((id) => (id === 7 ? 'Control' : undefined));
   assert.deepEqual(out.find((x) => x.player === 7), {
     player: 7, name: 'Control', swings: 5, connects: 2, hits: 1, rollFails: 1, outOfReach: 1, victimDead: 1, noVictim: 1,
-    whiffs: { angleXY: 1 }, rolls: 2, meanChance: 25,
+    whiffs: { angleXY: 1 }, rolls: 2, meanChance: 25, lagSlack: 0,
   });
   assert.deepEqual(out.find((x) => x.player === 9), {
     player: 9, swings: 1, connects: 1, hits: 0, rollFails: 1, outOfReach: 0, victimDead: 0, noVictim: 0,
-    whiffs: {}, rolls: 1, meanChance: 6,
+    whiffs: {}, rolls: 1, meanChance: 6, lagSlack: 0,
   });
   assert.deepEqual(s.drain(), [], 'drained: the next minute starts empty');
+});
+
+test('OT3-1081: a swing that met its body only within the lag slack is counted for its player', () => {
+  const s = new CombatStats();
+  assert.equal(s.note('[mp] avatar swing met \\"imperial guard\\" within the lag slack: dist=150 reach=128 slack=64 by=#5'), true);
+  assert.equal(s.note('[mp] avatar blow: strength=0.2 success=0 victim=\\"imperial guard\\" -> applied by=#5'), true);
+  const out = s.drain();
+  assert.equal(out.length, 1);
+  assert.equal(out[0]!.lagSlack, 1);
+  assert.deepEqual(out[0]!.whiffs, {}, 'the slack line is no whiff');
+  assert.equal(out[0]!.connects, 1);
+});
+
+test('OT3-1081: the slack line is said where getHitContact picks a body, with its player', { skip: skipCpp }, () => {
+  const combat = readFileSync(COMBAT, 'utf8');
+  const at = combat.indexOf(' within the lag slack: dist=');
+  assert.ok(at > 0, 'combat.cpp says the slack line');
+  const line = combat.slice(combat.lastIndexOf('Log(Debug::Info)', at), combat.indexOf(';', at));
+  assert.match(line, /"\[mp\] avatar swing met "/);
+  assert.match(line, /" by=#" << MWMP::avatarPlayer\(actor\.getCellRef\(\)\.getRefNum\(\)\)/);
 });
 
 test('OT3-1086: a whiff is the nearest rejected body\'s reason', () => {
