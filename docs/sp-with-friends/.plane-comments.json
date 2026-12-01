@@ -17,5 +17,10 @@
   "023-new-account-sale-refused-unexplained.md": "d8d3018c-e6d9-4127-b7a4-d1e72c060da7",
   "024-custom-class-tamper-on-relog.md": "3e3d0833-9065-4b75-8414-d3004bad6f43",
   "025-followers-carried-by-recall.md": "f2d2310b-22aa-4f9b-a013-71f45c4d2cd2",
-  "026-edge-aa-never-runs.md": "07c7225e-b4f3-47c5-87a2-dd13fc4b9bf1"
+  "026-edge-aa-never-runs.md": "07c7225e-b4f3-47c5-87a2-dd13fc4b9bf1",
+  "027-tarhiel-put-back-in-the-sky.md": "b1767859-5370-482d-a076-f1233d104a20",
+  "028-hidden-tab-unknown-after-redial.md": "2bf3e5ba-fa63-4251-bde8-14516a38e1b9",
+  "029-engine-errors-logged-at-info.md": "9db601bc-4942-4cfc-a42a-f85081f800c3",
+  "030-refused-sale-leaves-a-coin.md": "26ecc3bd-2f01-4069-8361-c00edc5a3dc0",
+  "031-live-log-read-release-3c.md": "19715533-29c0-41b3-b8c1-4714afe8e665"
 }

@@ -8,7 +8,7 @@ Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 Hashes up to 5f3ccd565 are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01; later ones up to
 cf0b4af8a on ot3-fan-sp1063d (built on it; cherry-picked into OpenTES3 by d302fd67a); from ffa9d5179 on, on
 ot3-fan-sp1063e (built on OpenTES3 d302fd67a); from 28dd573f7 on, on ot3-fan-sp1063f (built on it); from ece2369a6 on, on
-ot3-fan-sp1063g (built on it); from b07924353 on, on ot3-fan-sp1063h (built on OpenTES3 542e57063); from a9a287e53 on, on ot3-fan-sp1063i (built on OpenTES3 0b1ef2a77); from e0a2ba654 on, on ot3-fan-sp1063j (built on it).
+ot3-fan-sp1063g (built on it); from b07924353 on, on ot3-fan-sp1063h (built on OpenTES3 542e57063); from a9a287e53 on, on ot3-fan-sp1063i (built on OpenTES3 0b1ef2a77); from e0a2ba654 on, on ot3-fan-sp1063j (built on it); from 5bf6bb279 on, on ot3-fan-sp1063k (built on it).
 
 **2026-12-01: converted to tickets** (the maintainer's "convert now"). Every finding up to 010 is
 its own Plane ticket, a child of OT3-1063, with the finding file's full content in its
@@ -67,3 +67,8 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | 024 | Every relog of a custom-class character is logged as an appearance tamper (live, each join) | anti-cheat false positive, persistence | low | fixed, unbaked (78c2aeb7d: peer) | [024](024-custom-class-tamper-on-relog.md) |
 | 025 | Recall and Intervention carry your followers and escorts with you (vanilla leaves them): an escort can be teleported to its goal | followers, magic, vanilla rules | low-medium | OPEN, DECISION (proposed fix in the file) | [025](025-followers-carried-by-recall.md) |
 | 026 | Edge anti-aliasing never runs: every live client fails to parse edgeaa.omwfx at line 1 ("unexpected token </>": the fx lexer knew no comment outside a shader body) | graphics, live log | medium | fixed, unbaked (e0a2ba654: engine) | [026](026-edge-aa-never-runs.md) |
+| 027 | Tarhiel ("agronian guy") is put back on his platform in the sky after his scripted fall, and falls a second time (place-heal judged a body still falling or just landed) | sim peer, vanilla scripted events, live log | medium | fixed, unbaked (5bf6bb279: engine) | [027](027-tarhiel-put-back-in-the-sky.md) |
+| 028 | A tab in the background is shown running on the spot after a reconnect: the new session never hears it is hidden | sessions, multiplayer visuals, browser, live log | low-medium | fixed, unbaked (83346416c: engine) | [028](028-hidden-tab-unknown-after-redial.md) |
+| 029 | A client's engine errors were logged at info: the broken anti-aliasing (026) reached no warn/error scan | observability, live log | medium (operations) | fixed, unbaked (cb7dfc804: peer) | [029](029-engine-errors-logged-at-info.md) |
+| 030 | A sale refused whole leaves a coin and a -1 purse op, refused and noted as a merchant_gold_refused anomaly against the honest player | economy, anti-cheat false positive, new accounts | low-medium | fixed, unbaked (6d9126dd7: engine); s1336 plays it | [030](030-refused-sale-leaves-a-coin.md) |
+| 031 | Every recurring line of the release 3c live log, classified: findings, fixes (4d9bba675: the peer's per-second equip-push line) and documented harmless lines | live log read | n/a | done (pass 11) | [031](031-live-log-read-release-3c.md) |
