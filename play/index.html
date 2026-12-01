@@ -3457,10 +3457,23 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIER = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false },
-           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true },
-           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true }
+           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, genNormals: 0, genBudget: 16, genFrameMs: 25 },
+           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20 },
+           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18 }
          }[__tier];
+         // OT3-1157: generated normal (and gloss) maps. OFF BY DEFAULT until the maintainer's look call
+         // on the s990 stills: TIER.genNormals is the level each tier gets once it is switched on
+         // (low 0: phones and integrated GPUs; mid 1: half size, at most 128 px; high 2: at most
+         // 256 px + gloss), genBudget the memory cap in MB, genFrameMs the frame time under which a
+         // map is made (idle time). ?gennormals=0|1|2 forces a level; ?genmaps=1 takes the tier's
+         // level (at least 1), ?genmaps=0 is off. Nothing is written when off (engine default 0).
+         var __genNormals = (function () {
+           var m = /[?&]gennormals=([012])(?:&|$)/.exec(location.search);
+           if (m) return Number(m[1]);
+           m = /[?&]genmaps=([01])(?:&|$)/.exec(location.search);
+           if (m) return m[1] === '1' ? Math.max(1, TIER.genNormals) : 0;
+           return 0;
+         })();
          // actors: the engine's "actors processing range" also decides which actors are DRAWN
          // (348). Player puppets are exempt in actors.cpp, but peer-moved NPCs are not, so
          // mid/high reach toward the server's lodMidRadius (server/config.default.toml) — an
@@ -3757,6 +3770,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
               'auto use object specular maps = true\n' +
               'auto use terrain normal maps = true\n' +
               'auto use terrain specular maps = true\n')) +
+           // OT3-1157: generated normal/gloss maps (see __genNormals above; they ride on the auto-use
+           // lookups, so ?nomaps=1 also turns them off).
+           (__genNormals > 0 ? 'web generated normal maps = ' + __genNormals + '\n' +
+              'web generated maps budget = ' + TIER.genBudget + '\n' +
+              'web generated maps frame ms = ' + TIER.genFrameMs + '\n' : '') +
            // Soft particles: fade smoke/fire/mist where they intersect solid geometry instead of
            // a hard clipping seam. Per-pixel opaque-depth sample in the particle shader (the
            // opaque depth texture already exists on the web pipeline). ?nosoft=1 disables (QA).

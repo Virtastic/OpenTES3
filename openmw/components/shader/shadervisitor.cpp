@@ -412,7 +412,8 @@ namespace Shader
                 {
                     Misc::StringUtils::replaceLast(normalMapFileName, ".", mNormalMapPattern + ".");
                     const VFS::Path::Normalized normalMapPath(normalMapFileName);
-                    if (mImageManager.getVFS()->exists(normalMapPath))
+                    // OT3-1157: or a map generated from this diffuse (ImageManager::namesakeMapExists).
+                    if (mImageManager.namesakeMapExists(normalMapPath))
                     {
                         image = mImageManager.getImage(normalMapPath);
                     }
@@ -465,7 +466,8 @@ namespace Shader
                 std::string specularMapFileName = diffuseMap->getImage(0)->getFileName();
                 Misc::StringUtils::replaceLast(specularMapFileName, ".", mSpecularMapPattern + ".");
                 const VFS::Path::Normalized specularMapPath(specularMapFileName);
-                if (mImageManager.getVFS()->exists(specularMapPath))
+                // OT3-1157: or a gloss map generated from this diffuse (level 2).
+                if (mImageManager.namesakeMapExists(specularMapPath))
                 {
                     osg::ref_ptr<osg::Image> image(mImageManager.getImage(specularMapPath));
                     osg::ref_ptr<osg::Texture2D> specularMapTex(new osg::Texture2D(image));

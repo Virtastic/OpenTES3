@@ -67,6 +67,9 @@ export const SPOTS = {
   // further back (the control: nothing in reach).
   wallfp: { x: -15259, y: -12690, z: 541 },
   wallback: { x: -15259, y: -12890, z: 541 },
+  // OT3-1157: Vivec from the north shore (drawup.mjs PLACES vivec-canton, cell 5,-10, s989): the
+  // canton walls across the water.
+  vivec: { x: 45070, y: -77827, z: 400 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -149,6 +152,9 @@ export const VIEWS = {
   'fp-wall-longsword': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { item: 'iron longsword', stance: 'weapon' }, what: 'first person at a house wall, an iron longsword drawn (OT3-1185)' },
   'fp-wall-hands': { spot: 'wallfp', yaw: 0, pitch: 5, hold: { stance: 'spell' }, what: 'first person at a house wall, bare hands raised to cast (OT3-1185)' },
   'fp-back-claymore': { spot: 'wallback', yaw: 0, pitch: 5, hold: { item: 'iron claymore', stance: 'weapon' }, what: 'the claymore pose 200 units back from the wall: the control, alike before and after (OT3-1185)' },
+  // OT3-1157: the generated normal maps' surfaces. Vivec's canton walls (drawup.mjs vivec-canton's
+  // pose); its lamp-lit interiors are s1280's (DRAWUP_PLACES=balmora-mages,arkngthand).
+  'vivec-walls': { spot: 'vivec', yaw: -95.0, pitch: 3.0, what: 'Vivec from the north shore: the canton walls across the water (OT3-1157)' },
 };
 const VIEW_ORDER = Object.keys(VIEWS);
 
@@ -379,6 +385,27 @@ export const TICKETS = [
       { name: 'high-ssao', tier: 'high', params: { ssao: 1 }, asserts: ['shaders'] },
     ],
   },
+  {
+    // OT3-1157: normal maps (and on high a gloss map) generated in the browser from the player's own
+    // diffuse textures ([Shaders] web generated normal maps, OFF by default until this look call).
+    // Base = the default page; on = ?gennormals=2 (high: full size up to 256 px, plus gloss) and
+    // ?gennormals=1 (mid's level: half size). Maps are made in idle time and used on the NEXT load
+    // of a cell, so the 'on' boots must stand a while first: s990's spot minimum and the walk from
+    // the spawn give the queue its time; the boot's window.__omwGenMaps says how many were made.
+    // Views: Balmora's stone street and Vivec's walls (noon, the scenario's hour). s990 poses
+    // exterior spots only on this line, so the lamp-lit interiors (the Mages Guild's plaster and
+    // wood, Arkngthand's Dwemer metal) are s1280's: DRAWUP_PLACES=balmora-mages,arkngthand
+    // DRAWUP_QUERY=&gennormals=2 against the same without it. The 'on' variants
+    // fail on a shader error. Which picture is better (subtle relief, no plastic shine) is the
+    // maintainer's call.
+    id: 'OT3-1157', what: 'generated normal and gloss maps (?gennormals=1|2) against the default page: stone and wood at noon',
+    weather: 'clear', views: ['balmora-street', 'vivec-walls'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-gennormals2', tier: 'high', params: { gennormals: 2 }, asserts: ['shaders'] },
+      { name: 'high-gennormals1', tier: 'high', params: { gennormals: 1 }, asserts: ['shaders'] },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
@@ -423,6 +450,8 @@ export const SETTING_OF = {
   meshfoliage: ['Models', 'mesh foliage normals', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1185: ?vmdepth=0 draws the first-person arms in the world's depth (the old look), 1 writes the default.
   vmdepth: ['Camera', 'web viewmodel depth', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1157: generated normal maps (off by default, nothing written); ?gennormals=1|2 writes the level.
+  gennormals: ['Shaders', 'web generated normal maps', (v) => (['1', '2'].includes(String(v)) ? String(v) : '(absent)')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:

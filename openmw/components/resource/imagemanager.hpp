@@ -6,6 +6,7 @@
 #include <osg/ref_ptr>
 
 #include <atomic>
+#include <memory>
 
 #include <components/vfs/pathutil.hpp>
 
@@ -18,6 +19,7 @@ namespace osgDB
 
 namespace Resource
 {
+    class GeneratedMaps;
 
     /// Loads that failed on a file that IS there -- a read cut off mid-stream (a streamed archive on a
     /// busy self-host), not a missing file. Their warning image is never cached, and anything built
@@ -50,8 +52,19 @@ namespace Resource
         static void setBuildMissingMips(bool enabled) { sBuildMissingMips = enabled; }
         static bool getBuildMissingMips() { return sBuildMissingMips; }
 
+        /// OT3-1157: the store of generated normal/gloss maps (web build, renderer only; null
+        /// otherwise). getImage answers a held map's path from it, before the VFS.
+        void setGeneratedMaps(std::shared_ptr<GeneratedMaps> maps) { mGeneratedMaps = std::move(maps); }
+        GeneratedMaps* getGeneratedMaps() const { return mGeneratedMaps.get(); }
+
+        /// OT3-1157: whether a namesake map (an auto-use _n/_nh/_spec path) can be loaded: in the VFS,
+        /// or generated and held. A generatable one not made yet is queued and reads false, so the
+        /// object renders as it does today until its next load.
+        bool namesakeMapExists(VFS::Path::NormalizedView path) const;
+
     private:
         static std::atomic_bool sBuildMissingMips;
+        std::shared_ptr<GeneratedMaps> mGeneratedMaps;
 
         osg::ref_ptr<osg::Image> mWarningImage;
         osg::ref_ptr<osgDB::Options> mOptions;

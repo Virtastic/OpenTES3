@@ -52,6 +52,14 @@ namespace Settings
         // OT3-1175 (O1): split the sun's light by the weather's Glare_View into a shadowed direct part and an
         // unshadowed sky part (lib/light/skylight.glsl), so overcast weather has no hard sun shadows.
         SettingValue<bool> mWeatherLight{ mIndex, "Shaders", "weather light" };
+        // OT3-1157 (web build): normal (and gloss) maps generated in idle time from the diffuse textures.
+        // 0 off; 1 normals at half size (at most 128 px); 2 normals at full size (at most 256 px) + gloss.
+        SettingValue<int> mWebGeneratedNormalMaps{ mIndex, "Shaders", "web generated normal maps",
+            makeClampSanitizerInt(0, 2) };
+        SettingValue<int> mWebGeneratedMapsBudget{ mIndex, "Shaders", "web generated maps budget",
+            makeClampSanitizerInt(0, 1024) };
+        SettingValue<float> mWebGeneratedMapsFrameMs{ mIndex, "Shaders", "web generated maps frame ms",
+            makeClampSanitizerFloat(0, 1000) };
     };
 }
 

@@ -64,6 +64,7 @@
 
 #include "bgsmfilemanager.hpp"
 #include "errormarker.hpp"
+#include "generatedmaps.hpp"
 #include "imagemanager.hpp"
 #include "niffilemanager.hpp"
 #include "objectcache.hpp"
@@ -498,8 +499,12 @@ namespace Resource
             Misc::StringUtils::replaceLast(name, ".", pattern + ".");
             return vfs->exists(VFS::Path::Normalized(name));
         };
+        // OT3-1157: a diffuse a map can be generated from stays out of the atlas too (the visitor
+        // finds the generated map by the diffuse's file name).
+        const GeneratedMaps* generated = mImageManager->getGeneratedMaps();
         return exists(mAutoUseNormalMaps, mNormalMapPattern) || exists(mAutoUseNormalMaps, mNormalHeightMapPattern)
-            || exists(mAutoUseSpecularMaps, mSpecularMapPattern);
+            || exists(mAutoUseSpecularMaps, mSpecularMapPattern)
+            || (mAutoUseNormalMaps && generated != nullptr && generated->mayGenerate(fileName));
     }
 
     void SceneManager::publishAtlasStats(bool changed)

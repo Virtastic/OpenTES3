@@ -2,6 +2,8 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "imagemanager.hpp"
 
+#include "generatedmaps.hpp"
+
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -137,6 +139,13 @@ namespace Resource
 
     ImageManager::~ImageManager() {}
 
+    bool ImageManager::namesakeMapExists(VFS::Path::NormalizedView path) const
+    {
+        if (mVFS->exists(path))
+            return true;
+        return mGeneratedMaps && mGeneratedMaps->request(path) == GeneratedMaps::State::Ready;
+    }
+
     osg::ref_ptr<osg::Image> ImageManager::getImage(VFS::Path::NormalizedView path, bool disableFlip)
     {
         // HEADLESS: the sim peer renders nothing anyone will ever see, so decoding textures
@@ -149,6 +158,11 @@ namespace Resource
         static const bool sHeadless = std::getenv("OPENMW_HEADLESS") != nullptr;
         if (sHeadless)
             return mWarningImage;
+
+        // OT3-1157: a generated map (never in the VFS, never in the object cache: the store owns it).
+        if (mGeneratedMaps)
+            if (osg::ref_ptr<osg::Image> generated = mGeneratedMaps->find(path))
+                return generated;
 
         osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(path);
         if (obj)

@@ -79,6 +79,9 @@ void main()
 #if @reconstructNormalZ
     normal.z = sqrt(1.0 - dot(normal.xy, normal.xy));
 #endif
+    // OT3-1157 (CM3): the relief fades out before the composite LOD border (chunks of a cell and
+    // more, from 8192 units, draw no normal map), so it does not end on a line.
+    normal = normalize(vec3(normal.xy * (1.0 - smoothstep(6000.0, 8192.0, euclideanDepth)), normal.z));
     vec3 viewNormal = normalToView(normal);
 #else
     vec3 viewNormal = normalize(gl_NormalMatrix * passNormal);

@@ -125,6 +125,10 @@ export const OBJECT_MATERIALS = {
   'diffuse+normal+specular': { maps: { diffuseMap: 0, normalMap: 0, specularMap: 0 } },
   'diffuse+normal(parallax)': { maps: { diffuseMap: 0, normalMap: 0 }, parallax: true },
   'diffuse+normal(rg)': { maps: { diffuseMap: 0, normalMap: 0 }, reconstructNormalZ: true },
+  // OT3-1157: the generated maps are RG8 (reconstructNormalZ); level 2 adds an RGBA8 gloss map, and
+  // an alpha-tested diffuse of a generatable class (a grate, a fence) gets one too.
+  'diffuse+normal(rg)+specular': { maps: { diffuseMap: 0, normalMap: 0, specularMap: 0 }, reconstructNormalZ: true },
+  'alpha-tested+normal(rg)': { maps: { diffuseMap: 0, normalMap: 0 }, alphaFunc: GL.GEQUAL, reconstructNormalZ: true },
   'diffuse+specular': { maps: { diffuseMap: 0, specularMap: 0 } },
   'diffuse+dark': { maps: { diffuseMap: 0, darkMap: 1 } },
   'diffuse+detail': { maps: { diffuseMap: 0, detailMap: 1 } },
@@ -238,6 +242,9 @@ export function permutations() {
     'normal+specular+blend': { normalMap: true, specularMap: true, blendMap: true },
     'normal(parallax)+blend': { normalMap: true, parallax: true, blendMap: true },
     'normal(rg)+blend': { normalMap: true, reconstructNormalZ: true, blendMap: true },
+    // OT3-1157: a generated terrain normal map (RG8) on a one-layer chunk and on the base layer.
+    'normal(rg)': { normalMap: true, reconstructNormalZ: true },
+    'base layer normal(rg)': { normalMap: true, reconstructNormalZ: true, writeNormals: false },
     'base layer normal': { normalMap: true, writeNormals: false }, 'base layer specular': { normalMap: true, specularMap: true, writeNormals: false },
   })) program('terrain', terrainDefines(t), `terrain ${label}`);
   // OT3-1073: the grouped layer passes (material.cpp createGroupedPasses): terrain.vert as the

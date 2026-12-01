@@ -28,6 +28,7 @@
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
 
+#include <components/resource/generatedmaps.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/keyframemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -198,6 +199,28 @@ namespace MWRender
         resourceSystem->getSceneManager()->setAutoUseSpecularMaps(Settings::shaders().mAutoUseObjectSpecularMaps);
         resourceSystem->getSceneManager()->setSpecularMapPattern(Settings::shaders().mSpecularMapPattern);
         resourceSystem->getSceneManager()->setConvertAlphaTestToAlphaToCoverage(shouldConvertAlphaTestToAlphaToCoverage());
+#ifdef __EMSCRIPTEN__
+        // OT3-1157: normal (and gloss) maps generated in idle time from the player's own diffuse
+        // textures, through the auto-use lookups above. Web only (the sim peer is native and draws
+        // nothing) and only where auto-use is on; off by default (the page's ?gennormals=).
+        if (Settings::shaders().mWebGeneratedNormalMaps > 0
+            && (Settings::shaders().mAutoUseObjectNormalMaps || Settings::shaders().mAutoUseTerrainNormalMaps))
+        {
+            Resource::GeneratedMaps::Config config;
+            config.mLevel = Settings::shaders().mWebGeneratedNormalMaps;
+            config.mBudgetBytes = static_cast<std::size_t>(Settings::shaders().mWebGeneratedMapsBudget) << 20;
+            config.mFrameMsTarget = Settings::shaders().mWebGeneratedMapsFrameMs;
+            config.mNormalPattern = Settings::shaders().mNormalMapPattern;
+            config.mSpecularPattern = Settings::shaders().mSpecularMapPattern;
+            Resource::ImageManager* imageManager = resourceSystem->getImageManager();
+            auto maps = std::make_shared<Resource::GeneratedMaps>(resourceSystem->getVFS(), std::move(config),
+                [imageManager](VFS::Path::NormalizedView path) { return imageManager->getImage(path); });
+            mGeneratedMaps = maps.get();
+            imageManager->setGeneratedMaps(std::move(maps));
+            Log(Debug::Info) << "Generated normal maps: level " << mGeneratedMaps->level() << ", budget "
+                             << Settings::shaders().mWebGeneratedMapsBudget << " MB";
+        }
+#endif
         resourceSystem->getSceneManager()->setAdjustCoverageForAlphaTest(
             Settings::shaders().mAdjustCoverageForAlphaTest);
 
@@ -329,6 +352,8 @@ namespace MWRender
 
         mTerrainStorage = std::make_unique<TerrainStorage>(mResourceSystem, normalMapPattern, heightMapPattern,
             useTerrainNormalMaps, specularMapPattern, useTerrainSpecularMaps);
+        if (useTerrainNormalMaps)
+            mTerrainStorage->setGeneratedMaps(mGeneratedMaps); // OT3-1157 (null unless generated maps are on)
 
         WorldspaceChunkMgr& chunkMgr = getWorldspaceChunkMgr(ESM::Cell::sDefaultWorldspaceId);
         mTerrain = chunkMgr.mTerrain.get();
@@ -795,6 +820,19 @@ namespace MWRender
 #endif
 
         mResourceSystem->getSceneManager()->getShaderManager().update(*mViewer);
+
+        // OT3-1157: one generated map at most, on a frame under the tier's target (idle time).
+        if (mGeneratedMaps != nullptr)
+        {
+            mGeneratedMaps->update(dt * 1000.0);
+#ifdef __EMSCRIPTEN__
+            if (mViewer->getFrameStamp()->getFrameNumber() % 120 == 0)
+                MAIN_THREAD_ASYNC_EM_ASM(
+                    { globalThis.__omwGenMaps = ({ level : $0, maps : $1, bytes : $2, queued : $3 }); }, // () keeps the commas out of the macro
+                    mGeneratedMaps->level(), static_cast<int>(mGeneratedMaps->mapsHeld()),
+                    static_cast<double>(mGeneratedMaps->bytesHeld()), static_cast<int>(mGeneratedMaps->queued()));
+#endif
+        }
 
         mWater->setRainIntensity(mSky->getRainRipplesEnabled() ? mSky->getPrecipitationAlpha() : 0.f);
 

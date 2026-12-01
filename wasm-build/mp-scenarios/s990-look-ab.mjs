@@ -82,6 +82,11 @@
 //                            (equip:<id>:16) and drawn (stance:) before the pose, read back from
 //                            the mirror (equippedIds, stance); views without one are posed with
 //                            nothing drawn
+//   OT3-1157 generated maps  high: base against ?gennormals=2 (full size + gloss) and ?gennormals=1
+//                            (half size); views balmora-street and vivec-walls (noon); the lamp-lit
+//                            interiors are s1280's (DRAWUP_PLACES=balmora-mages,arkngthand
+//                            DRAWUP_QUERY=&gennormals=2). The 'on' boots FAIL on a shader error;
+//                            the look is the maintainer's call
 // Variants that boot alike share one boot (high with no switch is the baseline of five tickets),
 // so the default selection is 28 boots, one after the other, one client at a time.
 //

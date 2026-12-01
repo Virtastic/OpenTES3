@@ -35,6 +35,7 @@ namespace osgUtil
 namespace Resource
 {
     class ResourceSystem;
+    class GeneratedMaps;
 }
 
 namespace osgViewer
@@ -337,6 +338,9 @@ namespace MWRender
         std::unordered_map<ESM::RefId, WorldspaceChunkMgr> mWorldspaceChunks;
         Terrain::World* mTerrain;
         std::unique_ptr<TerrainStorage> mTerrainStorage;
+        /// OT3-1157: generated normal/gloss maps (web build, [Shaders] web generated normal maps > 0), owned by
+        /// the ImageManager; null otherwise (and always on the peer).
+        Resource::GeneratedMaps* mGeneratedMaps = nullptr;
         ObjectPaging* mObjectPaging;
         Groundcover* mGroundcover;
         std::unique_ptr<SkyManager> mSky;

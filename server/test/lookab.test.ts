@@ -60,19 +60,19 @@ function pageSettings(search: string): Cfg {
 test('look-ab plan: thirteen tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1175', 'OT3-1110', 'OT3-1131', 'OT3-1185', 'OT3-1192']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126', 'OT3-1175', 'OT3-1110', 'OT3-1131', 'OT3-1185', 'OT3-1192', 'OT3-1157']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 35); // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1; + OT3-1175: Overcast x2 and Clear ?wxlight=0 (the Clear default is the noon base boot); + OT3-1185's two; + OT3-1192's ?ssao=1 (its Overcast base is OT3-1175's Overcast default boot)
+  assert.equal(p.runs.length, 37); // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1; + OT3-1175: Overcast x2 and Clear ?wxlight=0 (the Clear default is the noon base boot); + OT3-1185's two; + OT3-1192's ?ssao=1 (its Overcast base is OT3-1175's Overcast default boot); + OT3-1157's two
   // The default page on high at the scenario's hour is the baseline of five tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
-  assert.deepEqual(base.uses.map((u: Any) => u.ticket), ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-918', 'OT3-1175', 'OT3-1110']);
-  assert.deepEqual(base.views, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles'], 'spawn views first, the hill last');
+  assert.deepEqual(base.uses.map((u: Any) => u.ticket), ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-918', 'OT3-1175', 'OT3-1110', 'OT3-1157']);
+  assert.deepEqual(base.views, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles', 'balmora-street', 'vivec-walls'], 'spawn views first, the hill, then Balmora and Vivec (OT3-1157)');
   assert.deepEqual(base.still, ['ground']);
-  assert.deepEqual(base.path, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles'],
-    'the baseline poses at the same views as before OT3-918 (inland was passed unshot; it is shot now)');
+  assert.deepEqual(base.path, ['inland', 'grazing', 'coast', 'bay', 'shore', 'ground', 'street', 'hill-coast', 'hill-isles', 'balmora-street', 'vivec-walls'],
+    'the baseline poses at the same views as before OT3-918 (inland was passed unshot; it is shot now; OT3-1157 adds Balmora and Vivec at the end)');
   for (const r of p.runs) {
     const spots = r.path.map((v: Any) => m.VIEWS[v].spot);
     const visits = spots.filter((x: string, i: number) => i === 0 || spots[i - 1] !== x);
@@ -130,7 +130,7 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : r.uses[0].ticket === 'OT3-1175' ? r.uses[0].variant.includes('overcast') ? 'overcast' : 'clear' : r.uses[0].ticket === 'OT3-1192' ? 'overcast' : null);
-  assert.equal(asIs.runs.length, 36, 'OT3-1175 names its weather per variant, so its Clear default is not the as-is base boot');
+  assert.equal(asIs.runs.length, 38, 'OT3-1175 names its weather per variant, so its Clear default is not the as-is base boot');
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
@@ -225,7 +225,8 @@ test('look-ab variants through the page: each switch writes its engine key, and 
   const m = await lib();
   const p = m.buildPlan();
   // A switch that moves a second key on purpose: ?fogend=N writes the start as 0.75 N too.
-  const ALSO: Record<string, string[]> = { fogend: ['Fog/distant land fog start'] };
+  // OT3-1157: ?gennormals=N writes the tier's memory cap and frame target with the level.
+  const ALSO: Record<string, string[]> = { fogend: ['Fog/distant land fog start'], gennormals: ['Shaders/web generated maps budget', 'Shaders/web generated maps frame ms'] };
   for (const r of p.runs) {
     const cfg = pageSettings(`?stream${r.query}`);
     for (const e of m.expectedSettings(r.params)) assert.equal(cfg.get(`${e.section}/${e.key}`), e.value, `${r.name} ${r.query}: [${e.section}] ${e.key}`);
@@ -855,4 +856,26 @@ test('OT3-1192: s990 has the Overcast ssao pair, ?ssao=1 writes the chain on hig
   assert.equal(chain('&tier=high&ssao=1&ppchain=bloomlinear,adjustments'), 'bloomlinear,adjustments');
   const a1 = join(ROOT, 'openmw', 'files', 'data', 'shaders', 'ssao.omwfx'), a2 = join(ROOT, 'fsroot', 'resources', 'vfs', 'shaders', 'ssao.omwfx');
   if (existsSync(a1)) assert.equal(readFileSync(a2, 'utf8'), readFileSync(a1, 'utf8'), 'the technique is the same file in both places');
+});
+
+test('OT3-1157: generated normal maps, ?gennormals=2 and ?gennormals=1 against the default page, at noon (interiors are s1280\'s)', opts, async () => {
+  const m = await lib();
+  const p = m.buildPlan({ tickets: ['1157'] });
+  assert.deepEqual(p.tickets, ['OT3-1157']);
+  const views = ['balmora-street', 'vivec-walls'];
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.hour, r.weather, r.views, r.asserts]), [
+    ['&tier=high', null, 'clear', views, []],
+    ['&tier=high&gennormals=2', null, 'clear', views, ['shaders']],
+    ['&tier=high&gennormals=1', null, 'clear', views, ['shaders']],
+  ]);
+  assert.deepEqual(p.pairs.map((d: Any) => [d.view, d.base, d.variant]),
+    ['high-gennormals2', 'high-gennormals1'].flatMap((v) => views.map((view) => [view, 'high-base', v])));
+  assert.deepEqual(m.expectedSettings({ gennormals: 2 }), [{ section: 'Shaders', key: 'web generated normal maps', value: '2' }]);
+  assert.deepEqual(m.expectedSettings({ gennormals: 1 }), [{ section: 'Shaders', key: 'web generated normal maps', value: '1' }]);
+  // In the full plan the base is the shared noon boot; only the two 'on' boots are new.
+  const all = m.buildPlan();
+  assert.equal(all.runs.filter((r: Any) => r.uses.some((u: Any) => u.ticket === 'OT3-1157')).length, 3);
+  // Off by default: the plain page writes no generated-maps level.
+  assert.equal(pageSettings('?tier=high').get('Shaders/web generated normal maps'), undefined);
+  assert.equal(pageSettings('?tier=high&gennormals=2').get('Shaders/web generated normal maps'), '2');
 });
