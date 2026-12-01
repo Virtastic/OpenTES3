@@ -324,13 +324,25 @@ end
 
 -- ------------------------------------------------------------------ fades (actors.tick)
 
+-- OT3-1078: THE PAGE MIRROR of what this viewer is shown (window.omw.state.ghostDump: the dump
+-- below, e.g. 'g3=obj/60 p7=on/60'), said on change only. s639 proved the server's gauges and
+-- said itself that nothing proved the ghost on the bystander's SCREEN; a scenario now reads this
+-- (a ghost body exists, faded to Chameleon 60) beside its screenshot.
+local lastDumpSaid = nil
+local function sayDump()
+    local d = ghosts.dump()
+    if d == lastDumpSaid then return end
+    lastDumpSaid = d
+    pcall(mp.set, 'ghostDump', d)
+end
+
 function ghosts.tick(now)
     local dt = lastTick and math.max(0, math.min(0.25, now - lastTick)) or 0
     lastTick = now
     for id, obj in pairs(retired) do -- OT3-531: forgotten once retry.lua has removed it
         if not alive(obj) or not retry.pendingRemove(obj) then retired[id] = nil; byObj[id] = nil end
     end
-    if next(players) == nil and next(actorsG) == nil then return end
+    if next(players) == nil and next(actorsG) == nil then sayDump() return end
     for id, p in pairs(players) do
         local obj = deps.playerObjOf and deps.playerObjOf(id)
         if obj ~= p.obj then p.obj, p.applied = obj, 0 end -- a new body: its alpha starts solid
@@ -347,6 +359,7 @@ function ghosts.tick(now)
             if g.ending and (g.applied == 0 or not valid(g.obj)) then removeGhost(g) end
         end
     end
+    sayDump()
 end
 
 -- ------------------------------------------------------------------ tests

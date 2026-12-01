@@ -95,7 +95,23 @@ export default async function run(ctx) {
   // Kit (s164): the sword, the skill to land it, the stance. The avatar gets all three.
   await a.cmd(`equip:${WEAPON}:16`);
   await a.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(WEAPON)}) >= 0`, 15_000, 'the sword is in hand');
-  await a.cmd('setskill:longblade:100');
+  // OT3-1078 (s1312): REAL_STATS keeps the character's own chargen Long Blade, Agility and Luck --
+  // the live report (125 of 127 connecting blows missed) came from fresh characters, which every
+  // other fight scenario hides behind this seam. Read what THIS engine holds, for the verdict below.
+  const realStats = process.env.S171_REAL_STATS === '1';
+  const own = {};
+  if (realStats) {
+    await a.cmd('skillof:longblade');
+    own.skill = Number(await a.eval('String(window.omw.state.skillOf||"-1")'));
+    for (const at of ['agility', 'luck']) {
+      await a.cmd(`attrof:${at}`);
+      const [base, dmg, mod] = String(await a.eval('String(window.omw.state.attrOf||"")')).split('/').map(Number);
+      own[at] = base - dmg + mod;
+    }
+    ctx.log(`REAL STATS (no skill seam): long blade ${own.skill}, agility ${own.agility}, luck ${own.luck}; vanilla attack term at full fatigue = (skill + agi/5 + luck/10) x 1.25 = ${((own.skill + own.agility / 5 + own.luck / 10) * 1.25).toFixed(1)}, minus the victim's evasion`);
+  } else {
+    await a.cmd('setskill:longblade:100');
+  }
   await ctx.sleep(2_000);
   await a.cmd('stance:weapon');
   await a.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the sword is drawn');
@@ -333,7 +349,19 @@ export default async function run(ctx) {
   // you and its 8 hp die to the first blow that connects, so 'it never attacked' is not a finding (#179).
   if ((havePeer ? runs.length : rises.length) === 0 && !bitten && victim !== 'scrib') fails.push(`the ${victim} never attacked in ${Math.round(FIGHT_MS / 1000)} s -- nothing for the client to show`);
   const inRange = perSwing.length;
-  if (inRange >= 3 && hpDrops.length === 0) fails.push(`${inRange} real in-range swings, the peer's ${victim} never lost health`);
+  // OT3-1078 (s1312): with real stats a miss is vanilla dice, not a fault. What must hold is that
+  // the peer rolled with THIS character's skill (the avatar's doc), and the rolls are logged
+  // (simpeer.ts samples them at info even without triage diagnostics, as on live).
+  if (realStats) {
+    const rolls = srv.map((l) => { try { return String(JSON.parse(l).text || ''); } catch { return ''; } })
+      .map((t) => /avatar hit roll: chance=(-?[\d.]+) skill=\\?"?LongBlade\\?"?=(-?[\d.]+) fatigue=([\d.]+)\/([\d.]+)/.exec(t)).filter(Boolean)
+      .map((m) => ({ chance: +m[1], skill: +m[2], ft: +m[3], fb: +m[4] }));
+    const docs = srv.filter((l) => l.includes('avatar doc stats:')).map((l) => { try { return JSON.parse(l).text; } catch { return l; } });
+    ctx.log(`REAL STATS: ${rolls.length} peer hit rolls ${JSON.stringify(rolls.slice(0, 12))}; doc stats lines: ${docs.slice(-3).join(' | ') || 'none'}; landed ${hpDrops.length} of ${inRange} in-range swings`);
+    if (rolls.length === 0 && inRange > 0) fails.push(`${inRange} in-range swings and no '[mp] avatar hit roll' line reached the server log (the sampled info line, OT3-1078)`);
+    const wrong = rolls.filter((r) => r.skill !== own.skill);
+    if (wrong.length) fails.push(`the peer rolled at Long Blade ${wrong[0].skill}, the character holds ${own.skill}: the avatar is not this character (${wrong.length} of ${rolls.length} rolls)`);
+  } else if (inRange >= 3 && hpDrops.length === 0) fails.push(`${inRange} real in-range swings, the peer's ${victim} never lost health`);
   if (lat.some((x) => x > 250)) fails.push(`the bars reached the browser ${lat.filter((x) => x > 250).map(f0).join(',')} ms after the peer's hit (> 250)`);
   if (claims.length) fails.push(`${claims.length} rejected combat/travel claims in the server log`);
   if (fwd1 !== fwd0) fails.push(`a real swing went out on the relay (hitFwdCount ${fwd0} -> ${fwd1})`);

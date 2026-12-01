@@ -14431,6 +14431,9 @@ do
   check('an unsubscribed ghost id builds nothing', #created == 1)
   run(1)
   check('the ghost fades in', cham[g.id] == 60, tostring(cham[g.id]))
+  -- OT3-1078: the page mirror says what this viewer is shown (a scenario reads it beside a screenshot)
+  check('OT3-1078: window.omw.state.ghostDump names the ghost body, faded to 60',
+    env.calls.testSet.ghostDump == 'g3=obj/60', tostring(env.calls.testSet.ghostDump))
   ghosts.handlers.MP_GhostActor({ gid = gid, of = 7, cellKey = '3,4', ref = orig, dead = true })
   check('dead: the copy is killed locally', sent[#sent].name == 'MP_Kill' and sent[#sent].id == g.id)
   ghosts.handlers.MP_GhostActorEnd({ gid = gid })
@@ -14438,6 +14441,8 @@ do
   run(1)
   check('faded out, removed, untagged; our player untagged when no ghost is left',
     removed[g.id] and tags[g.id] == nil and tags.me == nil and ghosts.dump() == '', ghosts.dump())
+  run(0.2)
+  check('OT3-1078: the mirror empties when the ghost is gone', env.calls.testSet.ghostDump == '', tostring(env.calls.testSet.ghostDump))
   -- a corpse ghost with no pose stream: stood up beside the looter, killed
   ghosts.handlers.MP_GhostActor({ gid = gid + 1, of = 7, cellKey = '3,4', ref = orig, dead = true })
   local c = created[2]
