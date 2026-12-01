@@ -1492,10 +1492,26 @@ do
   -- ones server/src/core/combat.ts cast() validates.
   local cb = io.open('./openmw/files/data/scripts/mp/combat.lua'):read('*a')
   check('player.lua raises mpCombatCast on the use edge in the spell stance',
-    pl:find("core.sendGlobalEvent('mpCombatCast', { spellId = spell.id })", 1, true) ~= nil)
+    pl:find("if cast then core.sendGlobalEvent('mpCombatCast', cast) end", 1, true) ~= nil
+    and pl:find('function() return types.Actor.getSelectedEnchantedItem(self) end)', 1, true) ~= nil)
   check('combat.lua sends CombatCast with spellId, casterId and kind',
-    cb:find("mp.sendEvent('CombatCast', { spellId = worldmp.toNet(data.spellId), casterId = id, kind = 'spell' })", 1, true) ~= nil
+    cb:find("mp.sendEvent('CombatCast', { spellId = worldmp.toNet(data.spellId), casterId = id, kind = kind })", 1, true) ~= nil
+    and cb:find("local kind = data.kind == 'enchant' and 'enchant' or 'spell'", 1, true) ~= nil
     and g:find('eventHandlers.mpCombatCast = combat.onCast', 1, true) ~= nil)
+  -- OT3-1063 (sp-with-friends 004): an enchanted item or scroll cast with the same press is said
+  -- too, by its record id, so a Recall ring's same-cell landing has its cast trace.
+  do
+    package.loaded['scripts.mp.shared'] = nil
+    local sh = require('scripts.mp.shared')
+    local c1 = sh.pressedCast(function() return { id = 'recall' } end, function() return { recordId = 'ring_x' } end)
+    check('a selected spell is cast as a spell', c1 and c1.spellId == 'recall' and c1.kind == 'spell')
+    local c2 = sh.pressedCast(function() return nil end, function() return { recordId = 'sc_divineintervention' } end)
+    check('no spell, a selected scroll or enchanted item: cast as enchant by its record id',
+      c2 and c2.spellId == 'sc_divineintervention' and c2.kind == 'enchant')
+    check('nothing selected: no cast', sh.pressedCast(function() return nil end, function() return nil end) == nil)
+    check('a getter that throws (an older engine): no cast, no throw',
+      sh.pressedCast(function() error('x') end, function() error('y') end) == nil)
+  end
   -- Backlog 197-202, 205, 211: movement feel on a real link.
   check('player.lua reconciles against where it stood at lastInputSeq, not where it is now (197)',
     pl:find('posRing[inputSeq % POS_RING_N] = { seq = inputSeq, x = p.x, y = p.y, z = p.z,', 1, true) ~= nil

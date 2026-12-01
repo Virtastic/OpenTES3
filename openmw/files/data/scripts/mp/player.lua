@@ -829,8 +829,12 @@ local function movementTick()
     -- server relays CombatCast to the cell and every observer's puppet plays MP_CastFx.
     local useCtl = (self.controls.use or 0) ~= 0
     if useCtl and not prevUseCtl and types.Actor.getStance(self) == types.Actor.STANCE.Spell then
-        local spell = types.Actor.getSelectedSpell(self)
-        if spell then core.sendGlobalEvent('mpCombatCast', { spellId = spell.id }) end
+        -- OT3-1063 (sp-with-friends 004): ...and the selected ENCHANTED ITEM or scroll, when no
+        -- spell is selected. Only a spell was said, so a Recall ring or a scroll of Divine
+        -- Intervention left no cast trace and its same-cell teleport was refused as a cheat.
+        local cast = shared.pressedCast(function() return types.Actor.getSelectedSpell(self) end,
+            function() return types.Actor.getSelectedEnchantedItem(self) end)
+        if cast then core.sendGlobalEvent('mpCombatCast', cast) end
     end
     prevUseCtl = useCtl
 

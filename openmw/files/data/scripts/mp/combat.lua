@@ -308,7 +308,8 @@ function combat.onCast(data)
     if not id or not data.spellId then return end
     -- NET id, like the hit's: the server pairs every spell hit with its cast (OT3-8), and a
     -- spellmaker spell has a different local id on every engine.
-    mp.sendEvent('CombatCast', { spellId = worldmp.toNet(data.spellId), casterId = id, kind = 'spell' })
+    local kind = data.kind == 'enchant' and 'enchant' or 'spell'
+    mp.sendEvent('CombatCast', { spellId = worldmp.toNet(data.spellId), casterId = id, kind = kind })
 end
 
 -- --------------------------------------------------------------- inbound

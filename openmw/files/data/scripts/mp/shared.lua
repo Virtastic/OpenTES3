@@ -341,4 +341,19 @@ function shared.wolfRestoreBase(b, wolfRecord, alreadyWolf, mult)
     return b / mult
 end
 
+-- OT3-1063 (sp-with-friends 004): WHAT A USE PRESS IN THE SPELL STANCE CASTS. The selected spell,
+-- else the selected enchanted item (a ring, a scroll: cast with the same press). Only spells were
+-- said, so an item's cast left the server no trace (connection.ts lastCastAt): a Recall ring or a
+-- scroll of Intervention landing in the same cell was refused as an unexplained teleport, the
+-- player put back and flagged (cell_jump). An item is named by its record id, as its hits are
+-- (combat.ts knowsSource 'item'). Nil: nothing selected. The getters may throw (an old engine).
+function shared.pressedCast(getSpell, getItem)
+    local okS, spell = pcall(getSpell)
+    if okS and spell and spell.id then return { spellId = spell.id, kind = 'spell' } end
+    local okI, item = pcall(getItem)
+    local okR, rid = pcall(function() return item and item.recordId end)
+    if okI and okR and type(rid) == 'string' and rid ~= '' then return { spellId = rid, kind = 'enchant' } end
+    return nil
+end
+
 return shared
