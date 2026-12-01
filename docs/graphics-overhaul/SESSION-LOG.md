@@ -642,3 +642,38 @@ Queue for the next agent:
    `objectpaging.cpp`'s merge), and whether the groundcover meshes share any texture with the tree list.
 5. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m to judge texel size and
    the fade from 0.45.
+
+---
+
+## 2026-12-01: research pass 15 (twelfth standing agent, branch ot3-fan-gfx1065l)
+
+Queue item 0 of pass 14 done: new 📎 comments for `frames-release-2c-read.md` (3de05773) and `snow-ice-solstheim.md`
+(f1195809), `materials-glass-metal-classes.md` (94c617d9) updated in place, INDEX.md (f8857464) and this log (ef206483)
+updated last from the committed files. One new note with its own 📎 comment.
+
+- **WebGPU against WebGL2 in a real browser** (`renderer-parity-measured-overhaul.md`, new; from
+  `~/opentes3-work/logs/wgcmp-0b1ef2a7.*` and the sweep worktree's `webgpu-{sky,water,walk}` frames): frame p50 WebGPU /
+  WebGL2 a median 1.10x over 29 pairs (s1000 1.105, s1001 1.114, s992 1.096), interiors the same share, so the gap is
+  CPU per draw; balmora-street 1.10x where docs/WEBGPU.md round 9 expected 0.90-0.93x. Still views SSIM 0.976-0.998;
+  the low pairs (0.80-0.87) are rain streaks, rain ripples and the ripple simulation caught at different instants (the
+  diff images show only those). The ash weather key is missing from the WG5 corpus because `materialDefines` adds
+  `disableNormals=1` to every alpha-blended soft material (it assumes the normals target is on) while the game ran with
+  it off; rain's key is in the corpus (WebGL2's capture recorded none, a timing issue in s1000). WP1 budget the
+  realism track on WebGL2, WP2 corpus variants for every define the overhaul adds or flips (OT3-1148's
+  `particleOcclusion`, the normals target of OT3-1133/1140, snow, foliage, sway), WP3 s992 as the cross-renderer
+  check with moving content held still, WP4 re-measure on release 3c (engine 7b1f2acfa470, OSG atomics) on one lane.
+
+Queue for the next agent:
+
+0. Check that this log's 📎 comment (ef206483) holds this pass; if this pass ran out before updating it, update it from
+   the file (about 13k tokens out, twice that echoed back).
+1. s1283's verdict (`~/opentes3-work/logs/gfx-d302fd67.out`): did the atlas build nothing in Balmora and Vivec too,
+   and why (`components/resource/scenemanager.cpp`'s atlas gates, the `?atlas=1` path); fold into
+   `frames-release-2c-read.md`.
+2. When the coordinator re-runs the WebGPU pair on release 3c's engine, fold the ratios into
+   `renderer-parity-measured-overhaul.md` (WP4).
+3. When s1068's toggle is fixed: the AA on/off pairs per tier (hair, star points, foliage cards).
+4. Lava frames: an Akulakhan's Chamber or Mount Kand Cavern pose (pass 13's item 4).
+5. Foliage V2: object paging's merge keeps per-vertex normals? (`objectpaging.cpp`); groundcover textures shared with
+   the tree list?
+6. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m.
