@@ -60,9 +60,10 @@ local frameNo = 0 -- actors.tick count
 -- streamed from here even if those poses carry it back into a cell we hold, until that peer's
 -- ActorCellChange hands it back. One simulator per actor.
 local handedOff = {}
--- OT3-1063 (finding 048): refKey -> true for an actor this ENGINE moved out of where the content
--- files load it (a crossing this holder saw, a relayed ActorCellChange, an away move below). Engine
--- life, not session: a reconnect keeps the world as it stands, so it is never reset.
+-- OT3-1063 (finding 048): refKey -> the object, for an actor this ENGINE moved out of where the
+-- content files load it (a crossing this holder saw, a relayed ActorCellChange, an away move below).
+-- Engine life, not session: a reconnect keeps the world as it stands, so it is never reset; a move
+-- home (finding 049, actors.sendHome) clears it.
 local leftHome = {}
 
 -- --------------------------------------------------------------- ref helpers
@@ -859,7 +860,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                         x = pos.x, y = pos.y, z = pos.z,
                     }, obj)
                     if body then mp.sendEvent('ActorCellChange', body) end
-                    leftHome[refKeyOf(obj)] = true -- OT3-1063 (finding 048)
+                    leftHome[refKeyOf(obj)] = obj -- OT3-1063 (finding 048)
                 end
             else
                 -- Gone entirely (unloaded or destroyed). Drop the row so a recycled key
@@ -1197,7 +1198,7 @@ end
 -- the source in the line. The move is this engine's from now on (leftHome).
 function actors.carryAway(obj, cellKey, m, why)
     local key = refKeyOf(obj)
-    leftHome[key] = true
+    leftHome[key] = obj
     local cellArg = tostring(cellKey):match('^%-?%d+,%-?%d+$') and '' or cellKey
     local to = util.vector3(m.x, m.y, m.z)
     actors.noteNpcMove(obj, why, to, cellArg)
@@ -1224,7 +1225,7 @@ function actors.awayEntry(a, cellKey)
     end
     return true
 end
-actors._leftHome = function(key) return leftHome[key] == true end -- test handle
+actors._leftHome = function(key) return leftHome[key] ~= nil end -- test handle
 
 -- OT3-501 CLUSTER HANDOVER, the peer's two small parts (server.ts runClusterActions).
 -- SimPrepare {cells}: this peer is about to be granted these cells (they arrive in its anchors
@@ -1378,7 +1379,10 @@ actors.handlers.MP_ActorCellChange = function(data)
     -- so every NPC that walked outdoors kept standing indoors on every other screen.
     local cellArg = data.toCellKey:match('^%-?%d+,%-?%d+$') and '' or data.toCellKey
     movedTo[key] = { cellKey = data.toCellKey, frame = frameNo }
-    leftHome[key] = true -- OT3-1063 (finding 048)
+    leftHome[key] = obj -- OT3-1063 (finding 048)
+    -- OT3-1063 (finding 049): a phase's own move (an escort's walk: worldstate.ts variant relay) is
+    -- a fact of that phase, never a shared away row, so no cell state's silence may send it home.
+    actors.phaseMoved[key] = data.phased == true or nil
     actors.noteNpcMove(obj, 'cellchange', data) -- OT3-903 (another cell: not judged)
     if actors.isDisabled(obj) then return end -- OT3-1165: a move never enables a body this world holds off
     retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))
@@ -2092,6 +2096,64 @@ local followersOf = {}
 
 function actors.followersOf(playerId)
     return followersOf[playerId] or {}
+end
+
+-- OT3-1063 (finding 049): A COPY THIS ENGINE MOVED AWAY, WHICH THE WORLD SAYS IS NOT AWAY ANY MORE.
+-- The server files a content actor away from home under both cells (finding 048: `away` in its home
+-- cell's state, `visitors` in the state of the cell it stands in) and clears both when it walks back
+-- home. A client hears that walk back only while it is near one of the two cells: one that saw the
+-- companion leave (or carried its copy out on an `away` row) and was elsewhere when it came back kept
+-- its copy in the house for the rest of the session. Back on the street, the companion the holder
+-- streams there was missing (its poses went to the inactive copy indoors and were dropped, OT3-840);
+-- in the house, a frozen copy stood where nobody was. So the state of either cell, naming no row for
+-- a copy this engine has away from home, sends that copy home, to the spot the content files give
+-- it; the holder's poses take it from there. `filed` = object ids the state names (visitors, away)
+-- or that a quest relocated for this character (objects.lua `relocated`). Not on a holder (it saw
+-- every crossing of the cells it holds and its own reports race the rows), never a phase's move
+-- (phaseMoved), never this player's own follower (its engine walks it through doors itself, ahead
+-- of the holder's report).
+actors.phaseMoved = {} -- refKey -> true (a field, not a local: this chunk is near the local limit)
+function actors.homeUnlessFiled(cellKey, filed)
+    if type(cellKey) ~= 'string' or next(held) ~= nil then return 0 end
+    filed = type(filed) == 'table' and filed or {}
+    local here = string.lower(cellKey)
+    local own = deps and deps.ownIdFn and deps.ownIdFn() or nil
+    local mine = own ~= nil and followersOf[own] or {}
+    local n = 0
+    for key, obj in pairs(leftHome) do
+        if obj ~= true and not actors.phaseMoved[key] and not mine[key] then
+            local okV, valid = pcall(function() return obj:isValid() and obj.count > 0 end)
+            if not (okV and valid) then
+                leftHome[key] = nil
+            elseif not filed[obj.id] and obj.contentFile and not retry.pendingTeleport(obj) then
+                local ok, cur, home = pcall(function() return shared.cellKeyOf(obj.cell), shared.cellKeyOf(obj.startingCell) end)
+                if ok and cur and home and string.lower(cur) ~= string.lower(home)
+                    and (string.lower(cur) == here or string.lower(home) == here) then
+                    if actors.sendHome(obj, 'not filed away') then n = n + 1 end
+                end
+            end
+        end
+    end
+    return n
+end
+-- Puts `obj` back where the content files load it (its starting cell, spot and facing).
+function actors.sendHome(obj, why)
+    local key = refKeyOf(obj)
+    local ok, sc, sp, sr = pcall(function() return obj.startingCell, obj.startingPosition, obj.startingRotation end)
+    if not (ok and sc and sp) then return false end
+    local homeKey = shared.cellKeyOf(sc)
+    if type(homeKey) ~= 'string' then return false end
+    local p = puppetActors[key]
+    if p then
+        pcall(function() p.obj:sendEvent('MP_Detach', {}) end)
+        puppetActors[key] = nil
+    end
+    leftHome[key] = nil
+    movedTo[key] = nil
+    local cellArg = homeKey:match('^%-?%d+,%-?%d+$') and '' or homeKey
+    print(string.format('[mp] actor %s (%s) is not away from its home any more: sent home to %s from %s (%s)',
+        tostring(obj.recordId), key, homeKey, tostring(shared.cellKeyOf(obj.cell)), tostring(why)))
+    return retry.teleport(obj, cellArg, sp, nil, sr and { rotation = sr } or nil)
 end
 
 -- KILL CREDIT FOR WHAT THE SERVER NEVER SEES. Melee, arrows and summons resolve here on the

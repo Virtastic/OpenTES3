@@ -379,6 +379,21 @@ end
 function objects.applyAway(refKey, homeCellKey, m)
     return carryIfHome(refKey, homeCellKey, type(m) == 'table' and m.cell or nil, m, 'away')
 end
+-- OT3-1063 (finding 049): a cell state names every shared actor away from home that touches this
+-- cell (`visitors`, `away`); a copy this engine has away that it does not name, nor relocated for this
+-- character, is home again (actors.homeUnlessFiled). Returns how many were sent home.
+function objects.homeUnlessFiled(data)
+    if type(data) ~= 'table' or type(data.cellKey) ~= 'string' or not deps.homeUnlessFiledFn then return 0 end
+    local filed = {}
+    local function note(refKey)
+        local obj = type(refKey) == 'string' and resolveRefKey(refKey) or nil
+        if obj then pcall(function() filed[obj.id] = true end) end
+    end
+    for refKey in pairs(type(data.visitors) == 'table' and data.visitors or {}) do note(refKey) end
+    for refKey in pairs(type(data.away) == 'table' and data.away or {}) do note(refKey) end
+    for refKey in pairs(relocated) do note(refKey) end
+    return deps.homeUnlessFiledFn(data.cellKey, filed)
+end
 
 local function cellKeyOfObj(obj)
     local cell = obj.cell
@@ -2567,6 +2582,7 @@ handlers.MP_WorldCellState = function(data)
     for refKey, m in pairs(sectionOf(data.away)) do
         guard.entry('WorldCellState.away', objects.applyAway, refKey, data.cellKey, m)
     end
+    guard.entry('WorldCellState.home', objects.homeUnlessFiled, data) -- OT3-1063 (finding 049)
     for _, refKey in ipairs(sectionOf(data.disabled)) do
         guard.entry('WorldCellState.disabled', function()
             local obj = resolveRefKey(refKey)

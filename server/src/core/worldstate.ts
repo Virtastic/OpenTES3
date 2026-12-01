@@ -2095,8 +2095,11 @@ export class WorldState {
         if (!to || x === undefined || y === undefined || z === undefined) { this.invalid(player, name); return true; }
         // Relayed BEFORE the re-home: both relays judge the phase by the cell it left, where the
         // escorting viewers still hold K; their client carries its one object across.
-        this.relayActor(cellKey, player.id, name, out, ref.key);
-        if (to !== cellKey) this.relayActor(to, player.id, name, out, ref.key, cellKey);
+        // OT3-1063 (finding 049): `phased` tells that client the move is its phase's, filed as a
+        // fact and never as a shared away/visitor row: no cell state's silence sends it home.
+        const moved = { ...out, phased: true };
+        this.relayActor(cellKey, player.id, name, moved, ref.key);
+        if (to !== cellKey) this.relayActor(to, player.id, name, moved, ref.key, cellKey);
         // OT3-1063 (finding 020): the reach checks find the copy in the room it entered at once, as
         // finding 014 made them find a follower; the original keeps its entry where it stands.
         this.actorRefMoved(cellKey, to, ref.key, true);
