@@ -103,6 +103,7 @@ const mergeMagic = (into, m) => { for (const k of ['cast', 'remove']) for (const
 // ENAM (SPEL/ALCH/ENCH): effect i16, skill i8, attr i8, range i32, area i32, duration i32, magMin i32, magMax i32.
 const enamEffects = (rec) => rec.subs.filter(([s, d]) => s === 'ENAM' && d.length >= 24).map(([, d]) => [d.readInt16LE(0), d.readInt8(3)]);
 const races = {};
+const birthsigns = {}; // OT3-1090
 const classes = {};
 const factions = {};
 
@@ -198,7 +199,7 @@ function scan(path) {
       n++;
       continue;
     }
-    if (!(ITEM_TYPES.has(type) || SCRIPTED.has(type) || type === 'SPEL' || type === 'RACE' || type === 'CLAS' || type === 'FACT')) continue;
+    if (!(ITEM_TYPES.has(type) || SCRIPTED.has(type) || type === 'SPEL' || type === 'RACE' || type === 'CLAS' || type === 'FACT' || type === 'BSGN')) continue;
     const id = zstr(sub(rec, 'NAME')).toLowerCase();
     if (!id) continue;
     n++;
@@ -235,8 +236,13 @@ function scan(path) {
         const skills = {}, male = {}, female = {};
         for (let i = 0; i < 7; i++) { const s = SKILLS[d.readInt32LE(i * 8)]; if (s) skills[s] = d.readInt32LE(i * 8 + 4); }
         ATTRS.forEach((a, i) => { male[a] = d.readInt32LE(56 + i * 8); female[a] = d.readInt32LE(60 + i * 8); });
-        races[id] = { male, female, skills };
+        // OT3-1090: the race's spells (NPCS): its abilities' Fortify Attribute is base at creation.
+        const spellIds = rec.subs.filter(([s]) => s === 'NPCS').map(([, b]) => zstr(b).toLowerCase()).filter(Boolean);
+        races[id] = spellIds.length ? { male, female, skills, spells: spellIds } : { male, female, skills };
       }
+    } else if (type === 'BSGN') {
+      // OT3-1090: a birthsign's spells (NPCS); The Steed's ability is Fortify Speed 25, base in OpenMW.
+      birthsigns[id] = rec.subs.filter(([s]) => s === 'NPCS').map(([, b]) => zstr(b).toLowerCase()).filter(Boolean);
     } else {
       // CLDT: 2 attrs i32, specialization i32, 5 x (minor i32, major i32), playable, services.
       const d = sub(rec, 'CLDT');
@@ -297,7 +303,7 @@ for (const n of Object.values(npcName)) { const k = n.toLowerCase(); nameCount.s
 const npcNames = [...nameCount].filter(([, c]) => c === 1).map(([k]) => k).sort();
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
-Object.assign(doc, { items: [...items].sort(), spells, races, classes, factions, effects, objectEffects, dialogueEffects, constantCures, itemMax, itemValues, ownKinds,
+Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, effects, objectEffects, dialogueEffects, constantCures, itemMax, itemValues, ownKinds,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
   rewardArtifacts: quest.rewardArtifacts, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');

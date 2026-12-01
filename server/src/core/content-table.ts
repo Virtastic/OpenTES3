@@ -86,7 +86,9 @@ interface ContentTableDoc {
   // attributes per sex and skill bonuses; class favoured attributes, specialization (0 combat,
   // 1 magic, 2 stealth) and skills. Keys are OpenMW Lua ids. Absent = unchecked, as items.
   spells?: Record<string, { mag: number; dur: number; t?: number }>; // t: SPDT type (OT3-322; absent in older tables)
-  races?: Record<string, { male: Record<string, number>; female: Record<string, number>; skills: Record<string, number> }>;
+  races?: Record<string, { male: Record<string, number>; female: Record<string, number>; skills: Record<string, number>; spells?: string[] }>;
+  /** OT3-1090: birthsign id -> its spell ids (BSGN NPCS). */
+  birthsigns?: Record<string, string[]>;
   classes?: Record<string, { attributes: string[]; specialization: number; major: string[]; minor: string[] }>;
   // OT3-322 (same tool; absent in older tables): magic effects as [effect index, attribute index
   // or -1] pairs. `effects`: spell, potion, ingredient, enchantment or enchanted-item id, in record
@@ -142,7 +144,22 @@ export interface ChargenPick {
   isMale: boolean;
   class: string;
   classSpec?: { specialization: string; attributes: string[]; majorSkills: string[]; minorSkills: string[] };
+  /** OT3-1090: the birthsign record id (The Steed is `charioteer`). */
+  birthsign?: string;
 }
+
+// OT3-1090: THE BIRTHSIGN'S ABILITIES RAISE BASE ATTRIBUTES. OpenMW applies an ability's effects
+// to base values (mwmechanics/activespells.cpp Flag_AffectsBaseValues), so The Steed's Fortify
+// Speed 25 is +25 BASE Speed when creation ends. The ceiling left it out ("birthsigns change no
+// base stat") and every honest Steed, Lady or Lover was flagged chargen_over (live 2026-12-01:
+// speed 85 > 60, 75 > 50). Read from the tables' `birthsigns` (spell lists) and the abilities'
+// Fortify Attribute (79) effects; for a table built before those, the retail masters' values.
+const ATTR_NAMES = ['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck'];
+const FORTIFY_ATTRIBUTE = 79;
+const SPELL_ABILITY = 1;
+export const DEFAULT_BIRTHSIGN_ATTRS: Record<string, Record<string, number>> = {
+  charioteer: { speed: 25 }, "lady's favor": { personality: 25, endurance: 25 }, mooncalf: { agility: 25 },
+};
 
 // Vanilla defaults. Deliberately small and high-confidence: these are the records the
 // community's own TES3MP fix scripts had to special-case, plus the artifact set whose
@@ -963,7 +980,7 @@ export class ContentTable {
   // The highest base attributes and skills chargen can produce for this race/sex/class:
   // race base +10 per favoured attribute; skill 5 misc, 15 minor, 30 major, +5 in the class's
   // specialization, plus the race bonus. undefined = race or class unknown (no check).
-  // ponytail: birthsigns change no BASE stat in vanilla (theirs are abilities), so none counted.
+  // OT3-1090: plus the race's and birthsign's abilities' Fortify Attribute (OpenMW makes them base).
   chargenCeiling(pick: ChargenPick): { attributes: Record<string, number>; skills: Record<string, number> } | undefined {
     const race = this.doc.races?.[pick.race.toLowerCase()];
     const cls = pick.classSpec
@@ -973,12 +990,36 @@ export class ContentTable {
     if (!race || !cls) return undefined;
     const attributes = { ...(pick.isMale ? race.male : race.female) };
     for (const a of cls.attributes) if (attributes[a] !== undefined) attributes[a] = attributes[a]! + 10;
+    for (const [a, n] of Object.entries(this.abilityAttributes(race.spells, pick.birthsign))) {
+      if (attributes[a] !== undefined) attributes[a] = attributes[a]! + n;
+    }
     const skills: Record<string, number> = {};
     SKILLS.forEach((s, i) => {
       const base = cls.major.includes(s) ? 30 : cls.minor.includes(s) ? 15 : 5;
       skills[s] = base + (Math.floor(i / 9) === cls.specialization ? 5 : 0) + (race.skills[s] ?? 0);
     });
     return { attributes, skills };
+  }
+
+  /** OT3-1090: what the race's and the birthsign's abilities add to base attributes. */
+  abilityAttributes(raceSpells: string[] | undefined, birthsign: string | undefined): Record<string, number> {
+    const out: Record<string, number> = {};
+    const sign = birthsign?.toLowerCase();
+    const add = (ids: readonly string[]) => {
+      for (const raw of ids) {
+        const id = raw.toLowerCase();
+        const sp = this.doc.spells?.[id] as { mag?: number; t?: number } | undefined;
+        if (!sp || sp.t !== SPELL_ABILITY) continue;
+        for (const [eff, attr] of (this.doc.effects?.[id] ?? []) as [number, number][]) {
+          const name = ATTR_NAMES[attr];
+          if (eff === FORTIFY_ATTRIBUTE && name) out[name] = (out[name] ?? 0) + (sp.mag ?? 0);
+        }
+      }
+    };
+    if (raceSpells) add(raceSpells);
+    if (sign && this.doc.birthsigns) add(this.doc.birthsigns[sign] ?? []);
+    else if (sign) for (const [a, n] of Object.entries(DEFAULT_BIRTHSIGN_ATTRS[sign] ?? {})) out[a] = (out[a] ?? 0) + n;
+    return out;
   }
 
   /** OT3-278: the quest items an actor record carries (questCarriers), lowercased; [] = none. */

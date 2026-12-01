@@ -180,3 +180,28 @@ test('a finished character whose first declaration was the template is classed l
   sameMap((await stored(charId)).stats?.skills, warrior.skills, 'skills once the buckets refilled');
   assert.equal(me.statPending?.skills, undefined, 'nothing is still owed');
 });
+
+// OT3-1090 (live 2026-12-01: speed 85 > 60 and 75 > 50 flagged chargen_over): OpenMW makes an
+// ability's Fortify Attribute BASE (activespells.cpp Flag_AffectsBaseValues), so The Steed's +25
+// Speed is in the creation ceiling; with a table that names the birthsigns' spells, and with an
+// older one (the retail values).
+test('OT3-1090: the birthsign\'s ability (The Steed +25 Speed) is inside the chargen ceiling', async () => {
+  const older = tmpDataDir();
+  writeFileSync(join(older, 'content-table.json'), JSON.stringify(TABLE));
+  const a = await ContentTable.load(older);
+  const pick = { ...LOOK, class: 'acrobat' };
+  const base = a.chargenCeiling(pick)!.attributes;
+  assert.equal(a.chargenCeiling({ ...pick, birthsign: 'Charioteer' })!.attributes.speed, base.speed! + 25);
+  assert.equal(a.chargenCeiling({ ...pick, birthsign: "Lady's Favor" })!.attributes.personality, base.personality! + 25);
+  assert.equal(a.chargenCeiling({ ...pick, birthsign: 'warwyrd' })!.attributes.speed, base.speed, 'a sign with no attribute ability');
+  const newer = tmpDataDir();
+  writeFileSync(join(newer, 'content-table.json'), JSON.stringify({ ...TABLE,
+    races: { 'dark elf': { ...TABLE.races['dark elf'], spells: ['ancestor guardian', 'fleet_mod'] } },
+    birthsigns: { charioteer: ['charioteer ability'], 'the_mod_sign': ['mod_strong'] },
+    spells: { 'charioteer ability': { mag: 25, dur: 15, t: 1 }, 'fleet_mod': { mag: 5, dur: 0, t: 1 },
+      'ancestor guardian': { mag: 0, dur: 0, t: 5 }, 'mod_strong': { mag: 10, dur: 0, t: 1 } },
+    effects: { 'charioteer ability': [[79, 4]], 'fleet_mod': [[79, 4]], 'ancestor guardian': [[3, -1]], 'mod_strong': [[79, 0]] } }));
+  const b = await ContentTable.load(newer);
+  assert.equal(b.chargenCeiling({ ...pick, birthsign: 'Charioteer' })!.attributes.speed, base.speed! + 25 + 5, 'the sign and a race ability');
+  assert.equal(b.chargenCeiling({ ...pick, birthsign: 'the_mod_sign' })!.attributes.strength, base.strength! + 10, 'a mod sign from the table');
+});

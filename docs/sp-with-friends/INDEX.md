@@ -39,5 +39,5 @@ These are tracked on their own Plane tickets; the detail lives there.
 | OT3-1087 | Clients echo ObjectEnabled for peer spawns (object.not_owner noise) | world state | low | open |
 | OT3-1088 | "Failed to replace escape character ... no implicit reference" x6 at login | dialogue, logs | low | open |
 | OT3-1089 | Arrival stalls of 2-5 s in Seyda Neen | performance, chargen | high | open |
-| OT3-1090 | chargen_over Speed false positive in anti-cheat | anti-cheat on honest players | medium | open |
+| OT3-1090 | chargen_over Speed false positive in anti-cheat: the ceiling left out the birthsign's abilities (The Steed +25 Speed; OpenMW makes abilities base) | anti-cheat on honest players | medium | fixed (unbaked, peer; the hp 35->40 base_step half is open) |
 | OT3-1091 | fallingScript and lookoutScript parse warnings; a missing bone in first-person animation | scripts, animation | low | open |
