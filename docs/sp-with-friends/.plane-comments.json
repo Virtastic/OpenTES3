@@ -35,5 +35,8 @@
   "041-crafter-record-quota-never-frees.md": "fce8aaa5-0ac1-41e0-aa8c-75214fcd84a7",
   "042-door-bouncing-trips-cell-load-cap.md": "7df76a71-ac33-4186-b23c-38724f2e0662",
   "043-reputation-surplus-refused-the-level.md": "747b226f-d656-4703-9548-de475c327768",
-  "044-follower-inventory-row-stays-behind.md": "4d3c560e-8e48-4efe-8e46-416f76701b57"
+  "044-follower-inventory-row-stays-behind.md": "4d3c560e-8e48-4efe-8e46-416f76701b57",
+  "045-follower-pulled-back-by-old-snapshot.md": "438953ba-5d75-40f5-a26d-c5ae7b66f485",
+  "046-follower-script-locals-stay-behind.md": "f4934ab1-ab9e-438b-9b5b-b71e7d402903",
+  "047-npc-hidden-indoors-reenabled.md": "4296fdab-99bf-48dd-80e5-9fbb63e098fa"
 }
