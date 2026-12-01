@@ -239,8 +239,10 @@ rows, `ContentTable.storyGlobals`). Then:
 With script classes off (or no table) the peer still runs quest scripts, so all of the above is
 as before: one shared campaign seed, last writer wins, and the journal fallback credit.
 
-**`[sharing] scriptClasses` is OFF by default.** Turning it on moves about 886 scripts off the
-peer and about 199 off the clients, and the follow-up tickets that make that safe are not done.
+**`[sharing] scriptClasses` is OFF by default in the code.** Turning it on moves about 886 scripts
+off the peer and about 199 off the clients. Production turns it on (DECISIONS-V2 2026-12-01,
+delegated, finding 061) once a proof run with it on passes on the images being shipped (the run
+and its scenario list: docs/sp-with-friends/061); the config check WARNs while it is off.
 With it off, or with no table in the image, every engine runs every script as before. The three
 mechanisms above are built either way. OnDeath grants are sent only when it is on.
 

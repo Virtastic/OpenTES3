@@ -121,8 +121,10 @@ test('decided (OT3-1011, 2026-11-30): open sign-up with no invite, hosted files 
   assert.equal(cfg.content.serveToAll, true, 'every signed-in account gets the hosted files, no upload');
 });
 
-test('decided: script classes off', { skip }, () => {
-  assert.equal(load(filled()).sharing.scriptClasses, false);
+// Finding 061 (DECISIONS-V2 2026-12-01, delegated): the class table is on in production, once its
+// proof run passed (docs/sp-with-friends/061); the template carries the decided value.
+test('decided: script classes on (finding 061)', { skip }, () => {
+  assert.equal(load(filled()).sharing.scriptClasses, true);
 });
 
 test('decided: open PvP off, duels on, no party friendly fire', { skip }, () => {

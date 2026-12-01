@@ -372,10 +372,11 @@ regressAllowlist = []
 worldGlobals = []
 # OT3-282: send the script-class table (phase-tables/script-classes.json, written from the game
 # data at image build) to every engine at join, so a world-class MWScript runs only on the sim
-# peer and a client-class one only on the player's client. OFF for now: switching it on moves
-# ~886 scripts off the peer and ~199 off the clients, and the follow-up tickets that make that
-# safe are not done. With it off, or with no table in the image, every engine runs every script
-# as before.
+# peer and a client-class one only on the player's client. Switching it on moves
+# ~886 scripts off the peer and ~199 off the clients. With it off, or with no table in the image,
+# every engine runs every script as before. Off in the code; PRODUCTION TURNS IT ON (DECISIONS-V2
+# 2026-12-01, delegated, finding 061) once a proof run with it on passed on the images being
+# shipped (docs/sp-with-friends/061); the config check WARNs while it is off.
 scriptClasses = false
 # OT3-287: a client's quest effect on a ref some quest can change (it becomes that character's
 # fact, OT3-265) is checked against the stage tables the image build writes

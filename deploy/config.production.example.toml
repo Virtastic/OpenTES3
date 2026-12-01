@@ -126,6 +126,10 @@ redeclareCheck = "observe"
 
 [sharing]
 killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outside the party loses the stage
+# Finding 061 (DECISIONS-V2 2026-12-01, delegated): the script-class table is ON in production, set
+# on the live config only once the proof run in docs/sp-with-friends/061 passed on the images being
+# shipped (off is a WARN: client-class quest scripts run on the peer for everyone or on puppets).
+scriptClasses = true
 
 # [limits] coalesceWrites = true  [C1] one socket write per loop iteration (OT3-525); open, ships on.
 
@@ -140,7 +144,7 @@ killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outsi
 # [limits] cureCheck, pickpocketCheck, factionCheck, castCheck, progressCheck, spellCheck,
 #          reachCheck, doorLinkCheck, peerRecordIdCheck, peerPoisonCheck, itemSourceCheck, chargenCeilingCheck = "observe"
 # [rules]  fineGuardCheck = "observe"
-# [sharing] questEffectCheck = "observe", scriptClasses = false, peerStoryIsolation = true
+# [sharing] questEffectCheck = "observe", peerStoryIsolation = true
 # Enforced because they refuse only what cannot be honest:
 # [economy] merchantGoldCheck = "enforce", refuseUnownedPuts = true, containTrade = true
 # Product (decided):

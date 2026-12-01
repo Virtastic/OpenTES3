@@ -279,6 +279,9 @@ export default async function run(ctx) {
       '[auth.discord]', 'enabled = true', 'clientId = "s241-client"', 'clientSecret = "s241-secret"',
       `redirectUri = "${PLAY}/auth/discord/callback"`, `issuer = "http://127.0.0.1:${IDP_PORT}"`, '',
       '[locker]', `esmHashes = [${ESM_NAMES.map((n) => `"${n}:${esmSha(n)}"`).join(', ')}]`, `publicBase = "${PLAY}"`, '',
+      // Finding 061: the scriptClasses proof run (HARNESS_SCRIPT_CLASSES=1) reaches this hand-written
+      // config too, as production's would carry it (the wizard writes config.dashboard.toml only).
+      ...(/^(1|true|on|yes)$/i.test(process.env.HARNESS_SCRIPT_CLASSES ?? '') ? ['[sharing]', 'scriptClasses = true', ''] : []),
     ].join('\n'));
     let gw = bootGateway(ctx, dataDir);
     assert.ok(await waitHttp(`${gwBase}/healthz`, 60_000), 'the gateway must come up');

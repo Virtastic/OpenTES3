@@ -223,6 +223,10 @@ serveToAll = true
 # for later); "enforce" = a co-fighter outside the killer's party loses the stage until relog.
 killEffectCheck = "observe"
 # [limits] cureCheck and positionClaimCheck are set above, in [limits].
+# Finding 061 (DECISIONS-V2 2026-12-01, delegated): the script-class table is ON in production, set
+# on the live config only once the proof run in docs/sp-with-friends/061 passed on the images being
+# shipped (off is a WARN: client-class quest scripts run on the peer for everyone or on puppets).
+scriptClasses = true
 
 [social]
 # OT3-450 / OT3-535 B5. Inspect: off | party | friends | all (ships "party"; "all" is a WARN).
@@ -245,7 +249,6 @@ maxBusyMin = 10
 # [login]  allowHarnessAuth = false      fixed public password: never on a reachable server
 # [limits] harness = false               relaxes combat/skill checks, admits test builds
 # [engine] refuseTestBuilds = true       refuses TEST_HOOKS=1 clients (net/connection.ts:1733)
-# [sharing] scriptClasses = false        not validated for a public playtest
 # Checks (OT3-389; the full observe/enforce table is docs/PLAYTEST-OPS.md "Checks"):
 # [sharing] questEffectCheck = "observe" "enforce" has known false positives
 # [sharing] peerStoryIsolation = true    peer writes never outrank a character's own

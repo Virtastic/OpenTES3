@@ -57,6 +57,8 @@ admitHeldCellsPerPeer = 72
 admitMinSimReal = 0.9
 [content]
 serveToAll = true
+[sharing]
+scriptClasses = true
 `;
 
 /** Overlay `extra` onto CLEAN: a later [section] header re-opening a table is a TOML error, so
@@ -154,8 +156,14 @@ test('probationHours > 0 is INFO for a playtest and says what testers experience
   assert.match(f.reason, /may drop and sell \(OT3-1102\)/); // probation no longer contains
 });
 
-test('scriptClasses on, questEffectCheck enforce, killEffectCheck enforce: WARN', () => {
-  assert.deepEqual(sev(run({ sharing: { scriptClasses: 'true' } }).findings, 'sharing.script_classes'), ['WARN']);
+test('finding 061: scriptClasses off is a WARN (the decided production setting is on), on is OK', () => {
+  assert.deepEqual(sev(run({ sharing: { scriptClasses: 'true' } }).findings, 'sharing.script_classes'), ['OK']);
+  const off = run({ sharing: { scriptClasses: 'false' } }).findings.find((x) => x.rule === 'sharing.script_classes')!;
+  assert.equal(off.severity, 'WARN');
+  assert.match(off.reason, /061/);
+});
+
+test('questEffectCheck enforce, killEffectCheck enforce: WARN', () => {
   assert.deepEqual(sev(run({ sharing: { questEffectCheck: '"enforce"' } }).findings, 'sharing.quest_effect'), ['WARN']);
   assert.deepEqual(sev(run({ sharing: { killEffectCheck: '"enforce"' } }).findings, 'sharing.kill_effect'), ['WARN']);
 });
@@ -379,14 +387,14 @@ test('check-config reads the served engine from --served-engine or OPENTES3_SERV
 });
 
 test('a peerClientScripts override that drops the OT3-900/901 scripts is a WARN', () => {
-  const ok = run();
+  const ok = run({ sharing: { scriptClasses: 'false' } }); // the check is for the table off
   assert.deepEqual(sev(ok.findings, 'sharing.peer_client_scripts'), [], 'the default has them');
-  const old = run({ sharing: { peerClientScripts: '["strong*"]' } });
+  const old = run({ sharing: { scriptClasses: 'false', peerClientScripts: '["strong*"]' } });
   assert.deepEqual(sev(old.findings, 'sharing.peer_client_scripts'), ['WARN']);
   assert.match(old.findings.find((f) => f.rule === 'sharing.peer_client_scripts')!.reason, /dagothdoordetector, endgame, ashvampire/);
-  assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["Strong*", "DagothDoorDetector", "EndGame", "AshVampire", "DreamerWorkerScript", "mine"]' } }).findings, 'sharing.peer_client_scripts'), []);
+  assert.deepEqual(sev(run({ sharing: { scriptClasses: 'false', peerClientScripts: '["Strong*", "DagothDoorDetector", "EndGame", "AshVampire", "DreamerWorkerScript", "mine"]' } }).findings, 'sharing.peer_client_scripts'), []);
   // finding 037: a list written before dreamerworkerscript joined the default is told so.
-  const four = run({ sharing: { peerClientScripts: '["strong*", "dagothdoordetector", "endgame", "ashvampire"]' } });
+  const four = run({ sharing: { scriptClasses: 'false', peerClientScripts: '["strong*", "dagothdoordetector", "endgame", "ashvampire"]' } });
   assert.deepEqual(sev(four.findings, 'sharing.peer_client_scripts'), ['WARN']);
   assert.match(four.findings.find((f) => f.rule === 'sharing.peer_client_scripts')!.reason, /lacks dreamerworkerscript /);
   assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["strong*"]', scriptClasses: 'true' } }).findings, 'sharing.peer_client_scripts'), [], 'ignored with scriptClasses on');

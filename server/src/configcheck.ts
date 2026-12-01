@@ -266,9 +266,14 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     'off: no record of where inventory increases came from (core/itemsource.ts); observe costs nothing visible', 'itemSourceCheck = "observe"');
 
   // ---- sharing (per-character world) ----------------------------------------------------------
-  if (cfg.sharing.scriptClasses) add('sharing.script_classes', '[sharing] scriptClasses', 'WARN',
-    'on: the script-class split is not validated for a public playtest (server.ts:914); the audit says OFF', 'scriptClasses = false');
-  else add('sharing.script_classes', '[sharing] scriptClasses', 'OK', 'off');
+  // Finding 061 (DECISIONS-V2 2026-12-01, delegated): production runs the class table ON, once its proof
+  // run (docs/sp-with-friends/061) passed on the images being shipped. Off, a client-class quest script
+  // runs on the sim peer for everyone or on one client's AI-off puppets.
+  if (cfg.sharing.scriptClasses) add('sharing.script_classes', '[sharing] scriptClasses', 'OK',
+    'on: the decided production setting (DECISIONS-V2 2026-12-01); ship it on images whose scriptClasses proof run passed (docs/sp-with-friends/061)');
+  else add('sharing.script_classes', '[sharing] scriptClasses', 'WARN',
+    'off: a client-class quest script runs on the sim peer for everyone or on one client\'s puppets (findings 053, 055, 056; 061: Raven Rock\'s attack on Falco never happens)',
+    'scriptClasses = true once the proof run of docs/sp-with-friends/061 passed on these images');
   if (cfg.sharing.questEffectCheck === 'enforce') add('sharing.quest_effect', '[sharing] questEffectCheck', 'WARN',
     'enforce: known false positives refuse honest quest effects (phase/effectcheck.ts)', 'questEffectCheck = "observe"');
   else if (cfg.sharing.questEffectCheck === 'off') add('sharing.quest_effect', '[sharing] questEffectCheck', 'WARN', 'off: nothing is counted', 'questEffectCheck = "observe"');

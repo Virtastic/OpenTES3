@@ -281,7 +281,9 @@ from it. Browsers draw the result and send intents. What a client still owns:
   (`[limits] maxHitDamage`, quest monotonicity, quest-effect checks in `observe` mode by
   default: logged, not refused; see docs/WORLD-MODEL.md).
 - **Scripts of the client classes**, only if `[sharing] scriptClasses` is turned on (off by
-  default).
+  default in the code; production turns it on once its proof run passed: DECISIONS-V2
+  2026-12-01, docs/sp-with-friends/061). Their orders on peer-held NPCs go through the server's
+  checks (`core/scriptorders.ts`).
 
 So a modified client cannot invent NPC deaths or loot that the peer did not produce, but it
 can cheat on movement within the speed envelope and on its own stats and inventory within the

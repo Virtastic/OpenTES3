@@ -1309,3 +1309,15 @@ the copy back out of the pack. **Why.** Turning the click into an activation tha
 every loot-gathering click by a round trip and change books (an activation reads a book; the click picks it up); a
 lost race is rare, and it is settled the way the book's Take already settles it
 (docs/sp-with-friends/060-window-pickup-never-asked.md).
+
+## Finding 061 The script-class table goes on in production, after a proof run (2026-12-01, delegated)
+
+**Decision.** `[sharing] scriptClasses` is turned ON on play.opentes3.com once a proof run with it on (the list and
+the command in docs/sp-with-friends/061-raven-rock-falco-attack-never-runs.md) passes on the images being shipped.
+The code's default stays off (every server test and the off-mode scenarios are written against it); the deploy
+templates carry `scriptClasses = true` and the config check WARNs while it is off. The table-off fallback of finding
+061 (ordering ColonyAssassin's lines as 055/056 do) is not built. **Why.** The table is the root fix for findings
+053, 055, 056 and 061 alike: a client-class quest script runs only on its character's client and its NPC lines reach
+the sim peer as checked orders, instead of running on the peer for everyone or on one client's AI-off puppets; a
+per-script patch for each quest that sets NPCs on each other would never be finished. It has never been run as a
+whole suite, so it ships only on a passing proof run (coordinator's choice of option 1, delegated).
