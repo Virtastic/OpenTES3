@@ -23,6 +23,7 @@ namespace Nif
     void NiGeometry::read(NIFStream*) { throw std::logic_error("stub"); }
     void NiGeometry::post(Reader&) { throw std::logic_error("stub"); }
     std::unique_ptr<btCollisionShape> NiTriShape::getCollisionShape() const { throw std::logic_error("stub"); }
+    std::unique_ptr<btCollisionShape> NiTriStrips::getCollisionShape() const { throw std::logic_error("stub"); } // OT3-1131
     void NiGeometryData::read(NIFStream*) { throw std::logic_error("stub"); }
     void NiTriBasedGeomData::read(NIFStream*) { throw std::logic_error("stub"); }
     void NiTriShapeData::read(NIFStream*) { throw std::logic_error("stub"); }

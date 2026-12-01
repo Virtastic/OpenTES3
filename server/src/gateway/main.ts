@@ -257,6 +257,7 @@ const directory = await startDirectory({
     modDoc: () => presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)),
     allowStockSwap: () => config.content.allowStockSwap,
     meshCleanup: () => config.engine.meshCleanup,
+    meshCollisionFixes: () => config.engine.meshCollisionFixes,
     dataOrigin: () => config.content.dataOrigin,
     mayServe: frontDoor.mwdataGate,
   }),

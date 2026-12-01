@@ -52,9 +52,16 @@ namespace Resource
         static void setMeshFixAlpha(bool enabled) { sMeshFixAlpha = enabled; }
         static bool getMeshFixAlpha() { return sMeshFixAlpha; }
 
+        /// OT3-1131: whether the list's collision entries apply, from [Models] mesh fix collision.
+        /// Changes what collides, so it is the server's to decide (browsers and peer alike). Default
+        /// off; set once at startup like the cleanup switch.
+        static void setMeshFixCollision(bool enabled) { sMeshFixCollision = enabled; }
+        static bool getMeshFixCollision() { return sMeshFixCollision; }
+
     private:
         static std::atomic_bool sMeshCleanup;
         static std::atomic_bool sMeshFixAlpha;
+        static std::atomic_bool sMeshFixCollision;
         std::once_flag mMeshFixesOnce;
         Nif::MeshFixList mMeshFixes;
     };

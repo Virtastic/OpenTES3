@@ -85,6 +85,9 @@ interface MwDataDeps {
   /** OT3-210 `[engine] meshCleanup`, sent to the page as `engine.meshCleanup`. Absent = not sent
    *  (the page keeps the engine default, which is the server default too). */
   meshCleanup?(): boolean;
+  /** OT3-1131 `[engine] meshCollisionFixes`, sent as `engine.meshCollisionFixes` beside
+   *  meshCleanup. Absent = not sent (the page keeps the engine default, off, the server default). */
+  meshCollisionFixes?(): boolean;
   /** OT3-44 `[content] dataOrigin`: sent on the manifest as X-Mwdata-Origin so the page reads the
    *  bulk bytes from there. Read per request. Absent or '' = not sent (same-origin). */
   dataOrigin?(): string;
@@ -164,8 +167,10 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       // OT3-210: the world's engine options ride here too, for the same reason `disabled` does.
       // A non-default value is an answer on its own, so it is served even with no mods.
       const meshCleanup = deps.meshCleanup?.();
-      const engine = meshCleanup === undefined ? undefined : { meshCleanup };
-      if (meshCleanup === false && (!doc || (doc.mods.length === 0 && disabled.length === 0))) {
+      const meshCollisionFixes = deps.meshCollisionFixes?.();
+      const engine = meshCleanup === undefined && meshCollisionFixes === undefined ? undefined
+        : { ...(meshCleanup === undefined ? {} : { meshCleanup }), ...(meshCollisionFixes === undefined ? {} : { meshCollisionFixes }) };
+      if ((meshCleanup === false || meshCollisionFixes === true) && (!doc || (doc.mods.length === 0 && disabled.length === 0))) {
         const body = JSON.stringify({ v: 2, mods: [], content: [], groundcover: [], archives: [], disabled, swaps: [], engine });
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': noCache });
         res.end(req.method === 'HEAD' ? undefined : body);
@@ -178,7 +183,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       let modsAt = '';
       try { modsAt = String((await stat(join(deps.gameDataDir, MODS_SUBDIR))).mtimeMs); } catch { /* none */ }
       const allowSwap = deps.allowStockSwap?.() === true;
-      const key = `${allowSwap ? 1 : 0}|${meshCleanup === undefined ? '-' : meshCleanup ? 1 : 0}|${modsAt}|${disabled.join(',')}|${doc.mods.map((m) => (m.replaces ?? []).join('+')).join(',')}|${doc.mods.map((m) => `${m.slug}:${m.enabled ? 1 : 0}`
+      const key = `${allowSwap ? 1 : 0}|${meshCleanup === undefined ? '-' : meshCleanup ? 1 : 0}|${meshCollisionFixes === undefined ? '-' : meshCollisionFixes ? 1 : 0}|${modsAt}|${disabled.join(',')}|${doc.mods.map((m) => (m.replaces ?? []).join('+')).join(',')}|${doc.mods.map((m) => `${m.slug}:${m.enabled ? 1 : 0}`
         + `:${m.plugins.filter((p) => p.enabled).map((p) => p.file + (p.groundcover === true ? '+g' : p.groundcover === false ? '-g' : '')).join(',')}`).join('|')}`;
       if (modCache && modCache.at === key) {
         res.writeHead(200, { 'content-type': 'application/json', 'cache-control': noCache });

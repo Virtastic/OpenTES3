@@ -2635,6 +2635,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       modDoc: () => presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)),
       allowStockSwap: () => config.content.allowStockSwap,
       meshCleanup: () => config.engine.meshCleanup,
+      meshCollisionFixes: () => config.engine.meshCollisionFixes,
       dataOrigin: () => config.content.dataOrigin,
       mayServe: esmOwnerGate(locker, lockerSessions, hostedGrant),
     }),
@@ -2822,7 +2823,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         // OT3-278 (tables): a non-default code page is the engine's encoding= too (win1252 is its default).
         + (config.content.encoding !== 'win1252' ? `encoding=${config.content.encoding}\n` : ''));
     // Pace the peer. Headless means nothing else will.
-    writeFileSync(join(cfgDir, 'settings.cfg'), buildPeerSettings({ meshCleanup: config.engine.meshCleanup }));
+    writeFileSync(join(cfgDir, 'settings.cfg'), buildPeerSettings({ meshCleanup: config.engine.meshCleanup, meshCollisionFixes: config.engine.meshCollisionFixes }));
     config.simPeer.configDir = cfgDir;
     config.simPeer.userDataDir = udDir;
     log('info', 'simpeer.cfg_written', { configDir: cfgDir, resources });

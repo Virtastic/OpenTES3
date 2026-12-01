@@ -47,6 +47,13 @@ namespace Nif
         /// Render only: collision never reads a texture, so the sim peer is unaffected.
         std::optional<std::string> mTextureFrom;
         std::string mTextureTo;
+        /// OT3-1131 (`collision: none`, with `shape`): every NiGeometry of that name (case-insensitive)
+        /// is left out of the collision shape (NiGeometry::mNoCollision); it still draws. For the leaf
+        /// cards of a flora mesh with no RootCollisionNode, whose whole render geometry otherwise
+        /// collides: the fronds of a fern stop the player (and an NPC's path) a hand's width before
+        /// anything visible. Applied only when the caller passes collisionFixes (the server's
+        /// [engine] meshCollisionFixes, the same value on the browsers and the sim peer).
+        bool mNoCollision = false;
     };
 
     struct MeshFixEntry
@@ -90,7 +97,11 @@ namespace Nif
     /// vertex and triangle indices are the file's own. `alphaFixes` false ([Models] mesh fix
     /// alpha off, the page's ?meshalpha=0) leaves every alpha fix out -- neither applied nor
     /// counted -- so the leaves draw as the file has them (the OT3-964 before/after).
-    MeshFixStats applyMeshFixes(NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes = true);
+    /// OT3-1131: `collisionFixes` false (the default, [Models] mesh fix collision off) leaves every
+    /// `collision: none` fix out, neither applied nor counted. It changes what collides, so it must
+    /// be the same on every process of one world: the server decides it.
+    MeshFixStats applyMeshFixes(
+        NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes = true, bool collisionFixes = false);
 }
 
 #endif

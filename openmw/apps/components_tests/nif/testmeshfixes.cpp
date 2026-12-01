@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -139,6 +140,58 @@ meshes:
 
         // OT3-1075: the texture remap kind. A texture name the file gives but no archive holds
         // (the loader draws its checker texture) is renamed at load to a vanilla texture.
+        // OT3-1131: collision: none takes the named shapes out of the collision, only under the switch.
+        TEST(NifMeshFixList, parsesAndRejectsCollisionFixes)
+        {
+            const MeshFixList list = MeshFixList::parse(
+                "version: 1\nmeshes:\n  - mesh: a.nif\n    fixes:\n      - {collision: none, shape: Tri Leaf}\n");
+            const auto* entries = list.find("a.nif");
+            ASSERT_NE(entries, nullptr);
+            ASSERT_EQ(entries->front().mFixes.size(), 1u);
+            EXPECT_TRUE(entries->front().mFixes[0].mNoCollision);
+            EXPECT_EQ(entries->front().mFixes[0].mShape, "Tri Leaf");
+            const char* bad[] = {
+                "      - {collision: none}\n", // a whole mesh never: name the shapes
+                "      - {collision: some, shape: s}\n",
+                "      - {collision: none, shape: s, vertex: 1}\n",
+                "      - {collision: none, shape: s, alpha: test}\n",
+            };
+            for (const char* fix : bad)
+                EXPECT_THROW(MeshFixList::parse(std::string("version: 1\nmeshes:\n  - mesh: a.nif\n    fixes:\n") + fix),
+                    std::runtime_error)
+                    << fix;
+        }
+
+        TEST_F(NifMeshFixesTest, collisionFixesApplyOnlyUnderTheirSwitch)
+        {
+            auto strips = std::make_unique<NiTriStrips>();
+            Testing::init(*strips);
+            strips->mRecordType = RC_NiTriStrips;
+            strips->mName = "tri wall 01"; // every geometry of the name, case-insensitive
+            NiTriStrips* const second = strips.get();
+            mFile.mRecords.push_back(std::move(strips));
+            auto* shape = static_cast<NiTriShape*>(mFile.mRecords[1].get());
+            const MeshFixList list = MeshFixList::parse(R"(version: 1
+meshes:
+  - mesh: meshes/x/ex_test.nif
+    fixes:
+      - {collision: none, shape: Tri Wall 01}
+      - {collision: none, shape: Tri Not There}
+)");
+            // Off (the default): neither applied nor counted, nothing changes.
+            MeshFixStats stats = applyMeshFixes(mFile, *list.find("meshes/x/ex_test.nif"));
+            EXPECT_EQ(stats.mApplied + stats.mSkipped, 0u);
+            EXPECT_FALSE(shape->mNoCollision);
+            EXPECT_FALSE(second->mNoCollision);
+            // On: both shapes of the name leave the collision; their geometry is untouched.
+            stats = applyMeshFixes(mFile, *list.find("meshes/x/ex_test.nif"), true, true);
+            EXPECT_EQ(stats.mApplied, 1u);
+            EXPECT_EQ(stats.mSkipped, 1u);
+            EXPECT_TRUE(shape->mNoCollision);
+            EXPECT_TRUE(second->mNoCollision);
+            EXPECT_EQ(mData->mTriangles.size(), 9u);
+        }
+
         TEST(NifMeshFixList, parsesTextureRemaps)
         {
             const MeshFixList list = MeshFixList::parse(R"(version: 1
@@ -562,6 +615,22 @@ meshes:
                             alpha = alpha || fix.mAlphaTest.has_value();
                     EXPECT_TRUE(alpha) << path;
                 }
+                // ... and the flora collision block: wickwheat's leaf cards leave the collision.
+                const auto* wickwheat = all.find("meshes/o/flora_wickwheat_04.nif");
+                ASSERT_NE(wickwheat, nullptr);
+                std::size_t noCollision = 0;
+                for (const MeshFixEntry& entry : *wickwheat)
+                    for (const MeshFix& fix : entry.mFixes)
+                        noCollision += fix.mNoCollision ? 1 : 0;
+                EXPECT_GE(noCollision, 1u);
+                EXPECT_EQ(all.find("meshes/f/flora_bc_lilypad_01.nif") == nullptr
+                        || std::none_of(all.find("meshes/f/flora_bc_lilypad_01.nif")->begin(),
+                            all.find("meshes/f/flora_bc_lilypad_01.nif")->end(),
+                            [](const MeshFixEntry& e) {
+                                return std::any_of(e.mFixes.begin(), e.mFixes.end(),
+                                    [](const MeshFix& f) { return f.mNoCollision; });
+                            }),
+                    true); // collision-exclude
             }
             // OT3-1075: the texture-remap block (58 meshes, 85 names) and the Bonewalker UV entries.
             const MeshFixList shipped = MeshFixList::parse(text);

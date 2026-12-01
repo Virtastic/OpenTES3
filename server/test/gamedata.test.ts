@@ -263,6 +263,15 @@ test('the peer settings keep physics on the main thread, so a stamped pose inclu
 });
 
 // OT3-210: the peer loads meshes with the world's cleanup switch; the atlas is visual, so off.
+test('OT3-1131: the peer settings carry [engine] meshCollisionFixes, off unless asked', () => {
+  assert.match(buildPeerSettings(), /^mesh fix collision = false$/m);
+  assert.match(buildPeerSettings({ meshCollisionFixes: false }), /^mesh fix collision = false$/m);
+  assert.match(buildPeerSettings({ meshCollisionFixes: true }), /^mesh fix collision = true$/m);
+  // Under [Models], beside mesh cleanup.
+  const s = buildPeerSettings({ meshCollisionFixes: true });
+  assert.ok(s.indexOf('[Models]') < s.indexOf('mesh fix collision') && s.indexOf('[Models]') < s.indexOf('mesh cleanup'));
+});
+
 test('the peer settings carry [engine] meshCleanup and skip the texture atlas', () => {
   assert.match(buildPeerSettings(), /^\[Models\]\nmesh cleanup = true\ntexture atlas = false$/m);
   assert.match(buildPeerSettings({ meshCleanup: false }), /^mesh cleanup = false$/m);

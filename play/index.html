@@ -5062,6 +5062,15 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
                    append('[cfg] Models mesh cleanup = ' + eo.meshCleanup + ' (server)');
                  } catch(e){ append('[cfg] mesh cleanup not applied: '+e, 'err'); }
                }
+               // OT3-1131: the same for the fix list's collision entries (our MOP rebuild): they change
+               // what collides, so the peer's value is every browser's, whatever ?meshcollision= said.
+               if (eo && typeof eo.meshCollisionFixes === 'boolean') {
+                 try {
+                   FS.writeFile('/settings.cfg', StreamFS.applySetting(FS.readFile('/settings.cfg', {encoding:'utf8'}),
+                     'Models', 'mesh fix collision', eo.meshCollisionFixes ? 'true' : 'false'));
+                   append('[cfg] Models mesh fix collision = ' + eo.meshCollisionFixes + ' (server)');
+                 } catch(e){ append('[cfg] mesh fix collision not applied: '+e, 'err'); }
+               }
                append('[mw] READY -> Morrowind GOTY (base+Tribunal+Bloodmoon, audio+voice+video)');
                // THE CONTENT FILES BEFORE THE ENGINE, WHERE IT CAN BE SHOWN. The engine reads every
                // byte of Morrowind.esm, Tribunal.esm, Bloodmoon.esm and any plugin inside its one

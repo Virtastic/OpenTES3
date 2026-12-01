@@ -52,6 +52,23 @@ namespace Nif
             return nullptr;
         }
 
+        // OT3-1131: every NiTriShape / NiTriStrips of that name leaves the collision shape.
+        bool removeCollision(NIFFile& file, std::string_view name)
+        {
+            bool hit = false;
+            for (const auto& rec : file.mRecords)
+                if (rec && (rec->mRecordType == RC_NiTriShape || rec->mRecordType == RC_NiTriStrips))
+                {
+                    auto& geometry = static_cast<NiGeometry&>(*rec);
+                    if (Misc::StringUtils::ciEqual(geometry.mName, name))
+                    {
+                        geometry.mNoCollision = true;
+                        hit = true;
+                    }
+                }
+            return hit;
+        }
+
         // OT3-964: a drawn shape and the NiAlphaProperty the loader gives it -- the last one on
         // the way from the root to the shape (collectDrawableProperties: root first, later wins),
         // then the shape's own mAlphaProperty (newer formats).
@@ -290,6 +307,20 @@ namespace Nif
                     entry.mFixes.push_back(std::move(fix));
                     continue;
                 }
+                if (f["collision"])
+                {
+                    // OT3-1131: collision: none, shape: <name>
+                    if (f["vertex"] || f["drop_triangle"] || f["alpha"] || f["threshold"])
+                        throw std::runtime_error(fwhere + ": collision is a fix of its own (no vertex, drop_triangle or alpha)");
+                    if (f["collision"].as<std::string>() != "none")
+                        throw std::runtime_error(fwhere + ": collision: the only kind is none");
+                    if (!f["shape"] || f["shape"].as<std::string>().empty())
+                        throw std::runtime_error(fwhere + ": collision: none needs a shape");
+                    fix.mNoCollision = true;
+                    fix.mShape = f["shape"].as<std::string>();
+                    entry.mFixes.push_back(std::move(fix));
+                    continue;
+                }
                 if (f["alpha"])
                 {
                     if (f["vertex"] || f["drop_triangle"])
@@ -345,7 +376,8 @@ namespace Nif
         return it == mEntries.end() ? nullptr : &it->second;
     }
 
-    MeshFixStats applyMeshFixes(NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes)
+    MeshFixStats applyMeshFixes(
+        NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes, bool collisionFixes)
     {
         MeshFixStats stats;
         std::string hex;
@@ -390,10 +422,14 @@ namespace Nif
             for (const MeshFix& fix : entry.mFixes)
                 if (fix.mTextureFrom)
                     ++(remapTexture(file, fix) ? stats.mApplied : stats.mSkipped);
+            // OT3-1131: shapes out of the collision shape, only under the server's switch.
+            for (const MeshFix& fix : entry.mFixes)
+                if (fix.mNoCollision && collisionFixes)
+                    ++(removeCollision(file, fix.mShape) ? stats.mApplied : stats.mSkipped);
             // Drops are applied highest index first, so one drop does not move the next.
             std::vector<const MeshFix*> order;
             for (const MeshFix& fix : entry.mFixes)
-                if (!fix.mAlphaTest && !fix.mTextureFrom)
+                if (!fix.mAlphaTest && !fix.mTextureFrom && !fix.mNoCollision)
                     order.push_back(&fix);
             std::stable_sort(order.begin(), order.end(), [](const MeshFix* a, const MeshFix* b) {
                 return a->mDropTriangle.value_or(0) > b->mDropTriangle.value_or(0);

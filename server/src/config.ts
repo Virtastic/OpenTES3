@@ -476,6 +476,9 @@ export interface Config {
     pin: string;
     /** OT3-210: [Models] mesh cleanup for the peer AND every browser (mwdata-mods.json). */
     meshCleanup: boolean;
+    /** OT3-1131: [Models] mesh fix collision (our MOP rebuild's flora collision) for the peer AND
+     *  every browser (mwdata-mods.json). It changes what collides, so one value per world. */
+    meshCollisionFixes: boolean;
     /** OT3-302: refuse a client whose hello says testHooks, unless this is a harness world
      *  ([login] allowHarnessAuth or [limits] harness). Default true. */
     refuseTestBuilds: boolean;
@@ -1372,6 +1375,7 @@ function validate(t: Tree): Config {
       // OMW_ENGINE_PIN (the live compose sets that one), blank falling through both.
       pin: (envValue('ENGINE_PIN') ?? '').trim() || optStr(t, 'engine', 'pin', ''),
       meshCleanup: optBool(t, 'engine', 'meshCleanup', true),
+      meshCollisionFixes: optBool(t, 'engine', 'meshCollisionFixes', false),
       refuseTestBuilds: optBool(t, 'engine', 'refuseTestBuilds', true),
     },
     aggro: aggroConfig(t),

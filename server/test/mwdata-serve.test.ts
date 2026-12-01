@@ -26,9 +26,10 @@ function fixture(): string {
 /** Boot the route on a real server, the way the rest of the suite does. */
 async function serve(
   dir: string, model: string, modDoc?: () => import('../src/core/mods').ModDoc, meshCleanup?: () => boolean,
+  meshCollisionFixes?: () => boolean,
 ): Promise<{ base: string; stop(): Promise<void> }> {
   const route = mwDataRoutes({ gameDataDir: dir, mayServe: () => model === 'serve', ...(modDoc ? { modDoc } : {}),
-    ...(meshCleanup ? { meshCleanup } : {}) });
+    ...(meshCleanup ? { meshCleanup } : {}), ...(meshCollisionFixes ? { meshCollisionFixes } : {}) });
   const srv: Server = createServer((req, res) => {
     void (async () => {
       if (!(await route(req, res, new URL(req.url ?? '/', 'http://x')))) { res.writeHead(404); res.end(); }
@@ -225,6 +226,37 @@ test('OT3-210: mwdata-mods.json carries engine.meshCleanup from the server', asy
   const bare = await serve(dir, 'serve', withMod);
   try { assert.equal((await (await fetch(`${bare.base}/mwdata-mods.json`)).json() as { engine?: unknown }).engine, undefined); }
   finally { await bare.stop(); }
+});
+
+// OT3-1131: [engine] meshCollisionFixes changes what collides, so it rides beside meshCleanup and
+// every browser loads the collision the peer does. On is an answer on its own (served with no mods:
+// a page that got the 404 would keep the engine default, off, and disagree with the peer).
+test('OT3-1131: mwdata-mods.json carries engine.meshCollisionFixes from the server', async () => {
+  const dir = fixture();
+  const none = () => ({ version: 2 as const, entries: [{ file: 'Morrowind.esm', enabled: true }], mods: [] });
+  const on = await serve(dir, 'serve', none, () => true, () => true);
+  try {
+    const r = await fetch(`${on.base}/mwdata-mods.json`);
+    assert.equal(r.status, 200);
+    assert.deepEqual((await r.json() as { engine: unknown }).engine, { meshCleanup: true, meshCollisionFixes: true });
+  } finally { await on.stop(); }
+  // Off and cleanup on: the defaults, nothing to say, the 404 older pages expect.
+  const off = await serve(dir, 'serve', none, () => true, () => false);
+  try { assert.equal((await fetch(`${off.base}/mwdata-mods.json`)).status, 404); } finally { await off.stop(); }
+  // With a mod: read per request, and part of the cache key.
+  mkdirSync(join(dir, 'mods', 'a-mod'), { recursive: true });
+  writeFileSync(join(dir, 'mods', 'a-mod', 'A.esp'), 'plugin');
+  const withMod = () => ({ version: 2 as const, entries: [], mods: [{
+    slug: 'a-mod', name: 'A', archive: '', source: '', installedAt: '', enabled: true,
+    plugins: [{ file: 'A.esp', enabled: true }], archives: [], files: 1, bytes: 6 }] });
+  let flag = false;
+  const live = await serve(dir, 'serve', withMod, () => true, () => flag);
+  try {
+    const get = async () => (await (await fetch(`${live.base}/mwdata-mods.json`)).json() as { engine: unknown }).engine;
+    assert.deepEqual(await get(), { meshCleanup: true, meshCollisionFixes: false });
+    flag = true;
+    assert.deepEqual(await get(), { meshCleanup: true, meshCollisionFixes: true });
+  } finally { await live.stop(); }
 });
 
 // Backlog 178: re-installing a mod keeps the slug URL and changes the bytes. Under "immutable"

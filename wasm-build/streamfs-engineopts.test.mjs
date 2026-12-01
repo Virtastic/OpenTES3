@@ -36,6 +36,10 @@ assert.deepEqual(engineOpts('?meshalpha=0'), [['Models', 'mesh fix alpha', 'fals
 assert.deepEqual(engineOpts('?tier=high&meshalpha=1'), [['Models', 'mesh fix alpha', 'true']]);
 assert.deepEqual(engineOpts('?meshalpha=2'), []);
 assert.deepEqual(engineOpts('?meshalpha=0&atlas=1'), [['Models', 'texture atlas', 'true'], ['Models', 'mesh fix alpha', 'false']]);
+// OT3-1131: ?meshcollision= (the fix list's collision entries; in MP the server's value replaces it).
+assert.deepEqual(engineOpts('?meshcollision=1'), [['Models', 'mesh fix collision', 'true']]);
+assert.deepEqual(engineOpts('?meshcollision=0&meshalpha=1'), [['Models', 'mesh fix alpha', 'true'], ['Models', 'mesh fix collision', 'false']]);
+assert.deepEqual(engineOpts('?meshcollision=2'), []);
 
 // OT3-1070: mip chains for the compressed world textures stored without them (visual only).
 assert.deepEqual(engineOpts('?mipgen=0'), [['General', 'build missing mipmaps', 'false']]);

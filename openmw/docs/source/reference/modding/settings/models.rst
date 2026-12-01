@@ -51,6 +51,17 @@ Models Settings
    calls. Visual only. Has no effect unless mesh cleanup is on.
 
 .. omw-setting::
+   :title: mesh fix collision
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Applies the collision entries of the mesh fix list: the named shapes (the leaf cards of flora
+   meshes that have no collision mesh of their own) still draw but no longer collide. This changes
+   collision, so every process that shares a world must use the same value; in OpenTES3
+   multiplayer the server decides it. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
    :title: xbaseanim
    :type: string
    :default: meshes/xbase_anim.nif

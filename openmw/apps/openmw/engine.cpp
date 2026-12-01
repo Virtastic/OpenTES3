@@ -1015,6 +1015,8 @@ void OMW::Engine::prepareEngine()
     Resource::NifFileManager::setMeshCleanup(Settings::models().mMeshCleanup);
     // OT3-964: the fix list's alpha entries (visual only; the fix list runs under the cleanup switch).
     Resource::NifFileManager::setMeshFixAlpha(Settings::models().mMeshFixAlpha);
+    // OT3-1131: the fix list's collision entries (changes collision: the server decides it).
+    Resource::NifFileManager::setMeshFixCollision(Settings::models().mMeshFixCollision);
     // OT3-211: shares the cleanup switch (it runs after it); visual only.
     mResourceSystem->getSceneManager()->setTextureAtlas(
         Settings::models().mMeshCleanup && Settings::models().mTextureAtlas);

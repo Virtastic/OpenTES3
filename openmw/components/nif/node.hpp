@@ -148,6 +148,12 @@ namespace Nif
         BSShaderPropertyPtr mShaderProperty;
         NiAlphaPropertyPtr mAlphaProperty;
 
+        /// OT3-1131 (our MOP rebuild): set at load by a mesh fix list `collision: none` entry, never
+        /// read from the file. The collision builder (NifBullet) skips such a shape; rendering is
+        /// unchanged. Only ever set when [Models] mesh fix collision is on, which the server decides
+        /// for the browsers and the sim peer alike.
+        bool mNoCollision = false;
+
         void read(NIFStream* nif) override;
         void post(Reader& nif) override;
 

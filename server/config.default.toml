@@ -115,6 +115,15 @@ pin = ""
 # changes what collides (it only drops geometry nothing can touch), so a client that could not
 # read the value still agrees with the peer on collision.
 meshCleanup = true
+# OT3-1131 (our rebuild of the Morrowind Optimization Patch, docs/mop-rebuild.md): the mesh fix
+# list's collision entries ([Models] mesh fix collision). The leaf cards of flora meshes with no
+# collision mesh of their own (ferns, wickwheat, saltrice, kanet, ...) stop colliding: the player
+# and the peer's NPCs no longer stop a hand's width short of a fern in mid-air. It CHANGES what
+# collides, so the peer is started with this value and every browser is told it in
+# mwdata-mods.json (the server's value wins). Needs mesh cleanup on. Off until a sweep proves it;
+# after turning it on, rebuild the navmesh template (wasm-build/make-navmesh-template.sh) or accept
+# the tiles near changed flora being rebuilt on first use.
+meshCollisionFixes = false
 # OT3-302: refuse (TEST_BUILD) a client whose SessionHello says testHooks: a TEST_HOOKS=1 bake that
 # can give items, set levels/skills/quest stages and run MWScript lines from the page. Ignored in
 # a harness world ([login] allowHarnessAuth or [limits] harness), which is where those builds
