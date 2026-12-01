@@ -43,6 +43,12 @@ server/LICENSE:
 Third-party components keep their own licences: see THIRD-PARTY-LICENSES.md, and the
 licence files next to the vendored web assets and fonts in server/web/.
 
+Mesh fixes: the load-time mesh fixes and optimizations (docs/mop-rebuild.md,
+docs/MESH-FIXES.md) follow the fix list of the Morrowind Optimization Patch by
+Remiros and Greatness7, with contributions from Melchior Dahrk, Hemaris and
+others (https://www.nexusmods.com/morrowind/mods/45384). They are our own code,
+applied to the player's own game files; no file of that patch is included.
+
 GPLv3 section 13 and AGPLv3 section 13 allow a GPLv3 work and an AGPLv3 work to be
 linked or combined into a single work. Each part stays under its own licence; the
 AGPLv3's network-use requirement applies to the AGPL part of the combination.

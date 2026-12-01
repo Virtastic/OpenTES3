@@ -179,6 +179,12 @@ Measure and cross-check: `node server/tools/mesh-cost.mjs --data-dir <Data Files
 C++ rule keeps exactly the triangles the tool keeps on every retail shape and prints the time. The
 dump holds retail vertex data: write it outside the repo and delete it after.
 
+## Our MOP rebuild (OT3-1131)
+
+`docs/mop-rebuild.md` maps each Morrowind Optimization Patch fix class to this pipeline and adds two
+generated blocks: the alpha test for every placed world mesh on binary blending (135 more meshes) and
+the flora collision pass (`collision: none`, server-decided, off by default).
+
 ## Not covered
 
 - Seams, broken UV islands and vertex-normal discontinuities that are not NaN or zero: need
