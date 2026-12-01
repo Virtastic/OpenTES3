@@ -391,10 +391,15 @@ export function doorExplains(at: number | undefined, cellKey: string, x: number,
  *  SCRIPT_JUMPS_PER_MIN a minute per session (`recent` = this session's accepted ones, pruned
  *  here). A dialogue result is explained by the conversation already. Counted either way. */
 export const SCRIPT_JUMPS_PER_MIN = 6;
+/** A script name the content tables list as moving refs (any name with no table). */
+export function scriptMoveListed(script: LValue | undefined, listed: ReadonlySet<string> | undefined): boolean {
+  if (typeof script !== 'string' || script.length === 0 || script.length > 64) return false;
+  return listed === undefined || listed.has(script.toLowerCase());
+}
 export function scriptJumpExplains(script: LValue | undefined, listed: ReadonlySet<string> | undefined, recent: number[], now: number): boolean {
   if (typeof script !== 'string' || script.length === 0 || script.length > 64) return false;
   while (recent.length > 0 && now - recent[0]! > 60_000) recent.shift();
-  const known = listed === undefined || listed.has(script.toLowerCase());
+  const known = scriptMoveListed(script, listed);
   const ok = known && recent.length < SCRIPT_JUMPS_PER_MIN;
   metrics.refused.inc({ check: ok ? 'same_cell_jump_script' : known ? 'same_cell_jump_script_rate' : 'same_cell_jump_script_unlisted' });
   if (ok) recent.push(now);
@@ -1934,7 +1939,7 @@ export class Connection implements Peer {
    *  door to (door-links.json), with nothing behind it that moves a player legitimately, is counted
    *  (omwmp_refused_total{check="door_link"}) and let through. Cells the table does not know (mods)
    *  and walking between visible exteriors are never judged. */
-  private observeDoorLink(player: Player, from: string, to: string): void {
+  private observeDoorLink(player: Player, from: string, to: string, script?: LValue): void {
     if (this.ctx.config.limits.doorLinkCheck !== 'observe' || this.ctx.config.limits.harness) return;
     if (parseExterior(from) !== null && parseExterior(to) !== null && cellsVisible(from, to)) return;
     const links = this.ctx.doorLinks?.();
@@ -1943,7 +1948,10 @@ export class Connection implements Peer {
     const recent = (t: number | undefined, ms = 10_000) => t !== undefined && now - t <= ms;
     const explained = recent(player.lastCastAt) || recent(player.lastDialogueAt, 60_000) || this.ctx.quests.holdsDialogue(player.id)
       || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000)
-      || (player.inChargen === true) || (player.serverMove !== undefined && now - player.serverMove.at <= 10_000);
+      || (player.inChargen === true) || (player.serverMove !== undefined && now - player.serverMove.at <= 10_000)
+      // OT3-1063 (finding 016): a script moved the player (PlayerCellChange.script, the engine's own
+      // note, OT3-349): a Propylon index's warp_* PositionCell, between chambers no door joins.
+      || scriptMoveListed(script, this.ctx.world.moveScripts?.());
     if (explained) return;
     refusals.refuse(player, 'door_link', 'observed', { client: false, detail: { from, to } });
   }
@@ -2041,7 +2049,7 @@ export class Connection implements Peer {
     // cannot be checked against doors (the server ships no door data), so this is the bound.
     if (!this.isSystem && !this.ctx.config.limits.harness && oldCell !== undefined && oldCell !== cellKey
         && this.cellLoadRefused(player, oldCell, cellKey)) return;
-    if (oldCell !== undefined && oldCell !== cellKey && !this.isSystem) this.observeDoorLink(player, oldCell, cellKey);
+    if (oldCell !== undefined && oldCell !== cellKey && !this.isSystem) this.observeDoorLink(player, oldCell, cellKey, body instanceof Map ? body.get('script') : undefined);
     if (oldCell !== undefined && oldCell !== cellKey) { player.prevCellKey = oldCell; player.cellChangedAt = Date.now(); }
     // OT3-501: before the first question about who owns the new cell (simReady, just below).
     if (!this.isSystem && oldCell !== cellKey) this.ctx.noteCellEntry?.(player, oldCell, cellKey);

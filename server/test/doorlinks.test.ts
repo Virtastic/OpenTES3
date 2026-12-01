@@ -103,3 +103,23 @@ test('doorLinkCheck = off judges nothing', async (t) => {
   c.sendCellChange('Inn B', 0, 0, 0); await pause(100);
   assert.equal(refusals.recent(me.accountKey).filter((r) => r.check === 'door_link').length, 0);
 });
+
+// OT3-1063 finding 016: a Propylon index (warp_andra & co: Player->PositionCell) moves the player
+// between chambers no door joins. The engine names the script on the move (OT3-349); it explains
+// the change as a conversation or a cast does, so an honest trip is not counted against the check.
+test('a cell change a script made (PlayerCellChange.script) is not a door-link miss; the same change without one is', async (t) => {
+  const server = await boot(t);
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Warper');
+  await c.waitEvent('PlayerList');
+  const me = server.roster.inWorld().find((p) => p.name === 'Warper')!;
+  me.joinedWorldAt = Date.now() - 60_000;
+  const seen = () => refusals.recent(me.accountKey).filter((r) => r.check === 'door_link').length;
+  c.sendCellChange('Inn A', 0, 0, 0); await pause(60);
+  c.sendEvent('PlayerCellChange', { cellKey: 'Inn B', x: 100, y: 0, z: 0, script: 'warp_andra' }); await pause(100);
+  assert.equal(seen(), 0, 'a scripted warp between unlinked cells is explained');
+  assert.equal(server.api.cellOfPlayer?.(me.id), 'Inn B');
+  c.sendEvent('PlayerCellChange', { cellKey: 'Inn A', x: 0, y: 0, z: 0, script: '' }); await pause(100);
+  assert.equal(seen(), 1, 'an empty script name explains nothing');
+});
