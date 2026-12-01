@@ -26,7 +26,11 @@ import { barsOf, poseOf, dist, flankInCell, toughen } from './_journey.mjs';
 import { besideInCell, placedPose, spawnsNear } from './_realfight.mjs';
 
 export const managedPeer = true;
-export const serverRules = '\n[rules]\nrespawnCellKey = ""\n';
+// OT3-1077: the threat TABLE ([aggro], on by default) now picks the target, by threat, not
+// threat-lite's distance bonus. B is engaged on sight in melee (first + near = 10); A's 1 hp blow
+// from 400 u is worth pull + damage, so a health point is made worth 10 threat here (as s1310
+// does: the crab has 15 hp) and A's first blow (5 + 1 + 10 = 16) beats B's 10 x 1.3 at range.
+export const serverRules = '\n[rules]\nrespawnCellKey = ""\n\n[aggro]\ndamage = 10.0\n';
 export const timeoutMs = 12 * 60_000;
 const CRAB = 'mudcrab';
 const DMG = 1; // a scratch
