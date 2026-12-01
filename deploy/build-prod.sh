@@ -91,7 +91,7 @@ build_peer() {
   local bid
   bid="$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)$(git -C "$REPO" diff --quiet 2>/dev/null || echo -dirty)"
   run env DOCKER_BUILDKIT=1 docker build --network=host --build-arg CCACHE=1 \
-    --build-arg BUILD_JOBS=2 --build-arg "TABLES_BUILD_ID=$bid" "${ctx[@]}" -f "$REPO/server/Dockerfile.simpeer" --target tier2 \
+    --build-arg BUILD_JOBS=2 ${APT_MIRROR:+--build-arg APT_MIRROR=$APT_MIRROR} --build-arg "TABLES_BUILD_ID=$bid" "${ctx[@]}" -f "$REPO/server/Dockerfile.simpeer" --target tier2 \
     -t "$PEER_TAG" "$REPO"
 }
 
