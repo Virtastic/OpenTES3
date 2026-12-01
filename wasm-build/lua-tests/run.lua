@@ -23582,6 +23582,17 @@ do
   actors.applyCombatMemory(guardObj, { fh = 0, att = false, al = true }, 9)
   check('an older holder (no alp) keeps the shared flag', written[4] and written[4].al == true)
   check('the client passes its own id', ac:find('actors.applyCombatMemory(obj, data.cm, deps.ownIdFn and deps.ownIdFn())', 1, true) ~= nil)
+  -- s126: the guard that reached us is alarmed about us before the arrest window opens (the cm
+  -- beat travels apart from PlayerArrest; a guard beside us reaches us in the pursuit's first frame).
+  written = {}
+  env.mp.combatMemory = function() return { fh = 2, att = true, al = false } end
+  check('an arrest alarms our copy of the guard, keeping its friendly hits and Attacked',
+    actors.alarmOnArrest(guardObj) == true and written[1] and written[1].al == true and written[1].fh == 2 and written[1].att == true)
+  local glA = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local pa0 = glA:find('MP_PlayerArrest = function(data)', 1, true)
+  local pa1 = pa0 and glA:find("toPlayer('MP_OpenDialogue', { target = guard })", pa0, true)
+  check('...before global.lua opens the arrest dialogue', pa0 ~= nil and pa1 ~= nil
+    and (glA:find('actors.alarmOnArrest(guard)', pa0, true) or math.huge) < pa1)
   local cpp = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
   check('the engine lists the characters whose unpaid crimes the witness remembers, as player ids',
     cpp:find('for (const std::string& character : witnessCrimeCharacters(ptr.getCellRef().getRefNum()))', 1, true) ~= nil

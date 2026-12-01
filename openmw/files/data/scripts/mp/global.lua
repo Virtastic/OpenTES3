@@ -2152,6 +2152,7 @@ local eventHandlers = {
         if not (okv and valid) then return end
         local player = playerScript()
         if not player then return end
+        actors.alarmOnArrest(guard) -- OT3-1063 (015): the arrest greeting, not "turned yourself in"
         toPlayer('MP_OpenDialogue', { target = guard })
     end,
 

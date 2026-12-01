@@ -20,6 +20,18 @@
 //     greeting: none of the retail greetings filtered on Alarmed, and no jail-or-resist choice.
 // B talks while A's arrest window is still open, so the guard is alarmed about A at that moment
 // (the old code fails here: B's greeting is one of ALARMED_GREETINGS).
+//
+// THE BOUNTY IS AN ARREST'S, NOT A DEATH WARRANT'S. At iCrimeThreshold x iCrimeThresholdMultiplier
+// (5000) and over, retail's first Greeting 0 Guard line is INFO 58028831233554797, "You've earned a
+// death warrant for your crimes, outlaw" (PCCrimeLevel >= 5000, StartCombat, no Alarmed filter), so a
+// 6000 bounty is never offered jail or resist, in single player either; the guard also attacks on
+// sight instead of pursuing. 2000 is over iCrimeThreshold (1000): the guard pursues to arrest.
+// And A's line must be an Alarmed greeting: an UNalarmed copy also offers jail or resist ("Since
+// you turned yourself in voluntarily...", 3832139402051823602), so jail-or-resist alone does not
+// prove the guard is alarmed about A on A's client. A carries the fine (PCHasCrimeGold = 1), so the
+// Alarmed line is "Pay the court %PCCrimeLevel gold..." (196804487824232374), the only one that
+// adds "Pay Gold." (1); the unalarmed one never offers it. (The bot's report of a window opened
+// without a bot click carries no INFO id, so the choice is what tells them apart.)
 import assert from 'node:assert/strict';
 import { bot } from './_dialogue.mjs';
 import { snapBeside } from './_realfight.mjs';
@@ -30,7 +42,7 @@ enforce = "off"
 `;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const STEP = 30_000;
-const BOUNTY = 6_000;
+const BOUNTY = 2_000; // >= iCrimeThreshold (pursuit), < 5000 (the death warrant)
 // Every retail Greeting 0 INFO of class Guard filtered on Alarmed = 1 (SCVR function 49), read
 // from Morrowind.esm, Tribunal.esm and Bloodmoon.esm: the arrests ("You violated the law"), the
 // prison's "You can't be in here", the chargen theft line, and the vampire and werewolf arrests.
@@ -43,6 +55,7 @@ const ALARMED_GREETINGS = new Set([
   '12105171323147159', // You've committed a crime, vampire
   '7685828493065609', '4268234201271522767', '21776189282283124423', // the werewolf arrests (Bloodmoon)
 ]);
+const PAY = 1; // "Pay Gold.": only the Alarmed arrest line, when A carries the fine
 const JAIL = 2; // "Go to Jail." in every retail arrest greeting's Choice
 const RESIST = 3; // "Resist Arrest."
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
@@ -69,6 +82,7 @@ export default async function run(ctx) {
   await ctx.sleep(4_000);
   ctx.log(`standing beside ${rid}; uiMode=${await a.eval('window.omw.state.uiMode')}`);
   assert.equal(String(await b.eval('window.omw.state.bounty||"0"')), '0', 'B starts wanted for nothing');
+  await a.cmd(`mwscript:${rid}:Player->AddItem gold_001 ${BOUNTY + 500}`); // the fine in A's purse
   await a.cmd(`bounty:${BOUNTY}`);
 
   await a.waitFor('String(window.omw.state.uiMode||"") === "Dialogue"', 180_000,
@@ -79,7 +93,9 @@ export default async function run(ctx) {
   // the guard is still alarmed about A while B talks to it.
   const ra = await bot(a, 'topics', { what: 'the arrest window' });
   ctx.log(`A's window: inChoice=${ra.inChoice} choices=${JSON.stringify(ra.choices)}`);
-  assert.ok(isArrest(ra), `A, wanted for ${BOUNTY}, was not offered the arrest (choices ${JSON.stringify(ra.choices)}): the guard's copy on A's client is not Alarmed about A`);
+  assert.ok(isArrest(ra), `A, wanted for ${BOUNTY}, was not offered the arrest (choices ${JSON.stringify(ra.choices)})`);
+  assert.ok(ra.choices.includes(PAY),
+    `A, carrying the fine, was not offered "Pay Gold." (choices ${JSON.stringify(ra.choices)}): the greeting is the unalarmed "turned yourself in" line, so the guard's copy on A's client is not Alarmed about A`);
 
   // B: beside the guard that caught A (A's nearest row of the record: it stands at A), on the
   // far side from A, then the hand's Activate. B's own nearest row must be the same body.

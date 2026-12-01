@@ -180,6 +180,22 @@ function actors.applyCombatMemory(obj, cm, me)
         al = actors.alarmedFor(cm, me) }
     return (pcall(mp.setCombatMemory, obj, t))
 end
+-- OT3-1063 (finding 015's run, s126): A GUARD THAT REACHED US TO ARREST US IS ALARMED ABOUT US.
+-- Vanilla sets Alarmed when the pursuit starts (Actors::updateCrimePursuit), so the arrest
+-- greeting ("You violated the law, %PCName. Pay the court...", Pay / Jail / Resist) is the one
+-- the reach opens. Here the peer's PlayerArrest and the holder's cm beat (alp, on the 0.5 s
+-- disposition beat) travel apart, and a guard already beside the player reaches it in the
+-- pursuit's first frame: the dialogue opened on a copy not yet alarmed about us and greeted with
+-- "Since you turned yourself in voluntarily..." The arrest itself says who the guard is alarmed
+-- about, so our copy takes it before the window opens; friendly hits and Attacked stay as the
+-- last beat left them. The holder's next beat carries us in alp (the engine's crime book).
+function actors.alarmOnArrest(guard)
+    if not (mp.combatMemory and mp.setCombatMemory) then return false end
+    local ok, m = pcall(mp.combatMemory, guard)
+    if not ok or type(m) ~= 'table' then return false end
+    return (pcall(mp.setCombatMemory, guard, {
+        fh = math.max(0, math.min(4, math.floor(tonumber(m.fh) or 0))), att = m.att == true, al = true }))
+end
 
 -- OT3-356: WHAT THE HOLDER'S COPY IS DOING (GetCurrentAIPackage / GetTarget). A client's escort
 -- or follow script polls them on its puppet, which runs no AI: the package read -1 and the target
