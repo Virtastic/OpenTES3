@@ -935,6 +935,16 @@ namespace
         std::uint64_t token = 0; // OT3-1025: its computation's value token
     };
     omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionMemo; // GL projection + convention
+    // OT3-1029 (round 11): in front of it, the last GL projection by its values and convention (every draw of a
+    // camera has the same one: the kept draws ask it each draw, without a batch): what the memo answers for
+    // those values (the same remap, the same token), without hashing 17 doubles.
+    struct ProjectionFront
+    {
+        bool valid = false;
+        double convention = 0;
+        double gl[16] = {};
+        RemappedProjection remapped;
+    } gProjectionFront;
     omw::wg::perf::ValueMemo<17, RemappedProjection> gProjectionUniformMemo; // OpenMW's projectionMatrix
     // OT3-1029 (round 8): in front of it, the last projectionMatrix by its float values (as the
     // uniform holds them) and convention: the ask every draw of every program makes (a volatile one)
@@ -1243,7 +1253,19 @@ namespace
         {
             if (!(mHave & kHaveProjection))
             {
-                remapped(gProjectionMemo, mProjectionGl.ptr(), mProjection);
+                ProjectionFront& front = gProjectionFront;
+                const double convention = conventionKey();
+                if (front.valid && front.convention == convention
+                    && std::memcmp(front.gl, mProjectionGl.ptr(), sizeof front.gl) == 0)
+                    mProjection = front.remapped;
+                else
+                {
+                    remapped(gProjectionMemo, mProjectionGl.ptr(), mProjection);
+                    front.remapped = mProjection;
+                    std::memcpy(front.gl, mProjectionGl.ptr(), sizeof front.gl);
+                    front.convention = convention;
+                    front.valid = true;
+                }
                 mHave |= kHaveProjection;
             }
             return mProjection;
@@ -2144,12 +2166,10 @@ namespace
     // keepDraw) and, when it holds, the scene draws it again with only the matrices computed.
     struct KeepSlot
     {
-        // The key: the camera, the leaf chain's structure (wg_keep.hpp Chain::structure) and the order of
-        // the drawable's leaves with that key in the frame (`seen`: the keep frame it was taken in). Not the
-        // StateGraph: a StateGraph is another one whenever a StateSet of the chain is (a light list).
+        // Its key's chain structure (RecorderCallback::keepSlot: with the camera and the order of the
+        // drawable's leaves with that key in the frame). Not the StateGraph: a StateGraph is another one
+        // whenever a StateSet of the chain is (a light list).
         std::uint64_t structure = 0;
-        const osg::Camera* camera = nullptr;
-        std::uint64_t seen = ~0ull;
         // Every object the record compares by address, held (wg_keep.hpp check): per level its StateSet,
         // attributes, texture attributes and uniforms, and the geometry's arrays and primitive sets.
         std::array<std::vector<osg::ref_ptr<const osg::Referenced>>, omw::wg::keep::kMaxDepth> pins;
@@ -2158,7 +2178,6 @@ namespace
         OmwWgpu::KeptDraw scene;
         omw::wg::keep::Backoff backoff;
         bool zeroToOne = false; // the GL clip control the draw's projection was remapped with
-        std::uint64_t used = 0; // the keep frame it was last looked up in
     };
     // The record the leaf being drawn in full wants made (recordGeometry), for its drawable.
     struct KeepAsk
@@ -3724,8 +3743,8 @@ namespace
         }
         ~RecorderCallback() override
         {
-            for (const auto& k : mKeep) // OT3-1029 (round 11): never replayed once the drawable goes
-                dropKeepReplay(k->record);
+            for (std::size_t i = 0; i < mKeepCount; ++i) // OT3-1029 (round 11): never replayed once the drawable goes
+                dropKeepReplay(mKeep[i]->record);
         }
 
         void drawImplementation(osg::RenderInfo& info, const osg::Drawable* drawable) const override
@@ -3773,46 +3792,67 @@ namespace
         // OT3-1029 (round 11): the kept-draw record of this drawable's next leaf with this chain structure in
         // `camera`'s pass this frame (a drawable drawn under several states, by several cameras, or several
         // times under one state has one each, up to kSlots; a new one takes the least recently used slot not
-        // taken this frame). Null: none (or none free).
+        // taken this frame). Null: none (or none free). The keys sit together, apart from the records.
         static constexpr std::size_t kSlots = 8;
         KeepSlot* keepSlot(std::uint64_t structure, const osg::Camera* camera, bool create) const
         {
-            for (const auto& k : mKeep)
-                if (k->structure == structure && k->camera == camera && k->seen != gKeepFrame)
+            for (std::size_t i = 0; i < mKeepCount; ++i)
+            {
+                SlotKey& k = mKeys[i];
+                if (k.structure == structure && k.camera == camera && k.seen != gKeepFrame)
                 {
-                    k->seen = gKeepFrame;
-                    k->used = gKeepFrame;
-                    return k.get();
+                    k.seen = gKeepFrame;
+                    return mKeep[i].get();
                 }
+            }
             if (!create)
                 return nullptr;
-            KeepSlot* slot = nullptr;
-            if (mKeep.size() < kSlots)
-                slot = mKeep.emplace_back(std::make_unique<KeepSlot>()).get();
+            std::size_t pick = mKeepCount;
+            if (mKeepCount < kSlots)
+                mKeep[mKeepCount++] = std::make_unique<KeepSlot>();
             else
             {
-                for (const auto& k : mKeep)
-                    if (k->seen != gKeepFrame && (!slot || k->used < slot->used))
-                        slot = k.get();
-                if (!slot)
+                for (std::size_t i = 0; i < kSlots; ++i)
+                    if (mKeys[i].seen != gKeepFrame && (pick == kSlots || mKeys[i].seen < mKeys[pick].seen))
+                        pick = i;
+                if (pick == kSlots)
                     return nullptr;
             }
+            KeepSlot* slot = mKeep[pick].get();
             flushKeepReplay(slot->record);
+            mKeys[pick] = SlotKey{ structure, camera, gKeepFrame };
             slot->structure = structure;
-            slot->camera = camera;
             slot->record.valid = false;
             slot->scene.valid = false;
             slot->backoff = omw::wg::keep::Backoff();
-            slot->seen = gKeepFrame;
-            slot->used = gKeepFrame;
             return slot;
+        }
+
+        // OT3-1029 (round 11): the drawable's geometry stamp, once a pass (its leaves in the pass share it).
+        std::uint64_t keepStamp(const osg::Geometry& g) const
+        {
+            if (mStampSerial != gKeepSerial)
+            {
+                mStamp = geometryStamp(g);
+                mStampSerial = gKeepSerial;
+            }
+            return mStamp;
         }
 
     private:
         osg::ref_ptr<osg::Drawable::DrawCallback> mOriginal;
         const bool mReadback;
         osg::ref_ptr<const osg::StateSet> mLeaf;
-        mutable std::vector<std::unique_ptr<KeepSlot>> mKeep;
+        struct SlotKey
+        {
+            std::uint64_t structure = 0;
+            const osg::Camera* camera = nullptr;
+            std::uint64_t seen = ~0ull; // the keep frame it was taken in (then the least recently used)
+        };
+        mutable std::array<SlotKey, kSlots> mKeys{};
+        mutable std::array<std::unique_ptr<KeepSlot>, kSlots> mKeep{};
+        mutable std::size_t mKeepCount = 0;
+        mutable std::uint64_t mStampSerial = ~0ull, mStamp = 0;
     };
 
     // OT3-983: the drawable's callback as the recorder's, or null. Called twice per culled drawable
@@ -4106,7 +4146,7 @@ namespace
         KeepOps ops;
         std::uint64_t refound = 0;
         const omw::wg::keep::Verdict v = omw::wg::keep::check(slot->record, chain,
-            geometryStamp(static_cast<const osg::Geometry&>(*drawable)), gLinkCounter.links(), ops, gKeepChanged, refound);
+            cb->keepStamp(static_cast<const osg::Geometry&>(*drawable)), gLinkCounter.links(), ops, gKeepChanged, refound);
         if (v != omw::wg::keep::Verdict::Keep)
             return miss(v);
         // the levels whose StateSet or uniforms are others now: those held instead

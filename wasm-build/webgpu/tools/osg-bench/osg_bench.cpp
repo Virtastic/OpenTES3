@@ -28,7 +28,8 @@
 // BENCH_UNIFORM_EVERY=n every n-th material's diffuse uniform set every frame (a controller), BENCH_TEXSWAP=n
 // a material's texture swapped every n frames, BENCH_STATE_EVERY=n a material's blending toggled every n
 // frames, BENCH_MOVE=n every n-th object moved every frame, BENCH_HIDE=n every n-th object hidden every other
-// frame (culled, then visible again).
+// frame (culled, then visible again), BENCH_FRAME_UNIFORM=1 the root's sun position set every frame (the
+// game's frame uniforms: the sun, the shadow matrices as the camera moves).
 //
 // It prints the scene's own "[gpu] perf" lines (drawMs, frameMs, gatherMs, bindMs, replayMs as the
 // browser's), its own timing of SceneView::draw + the swap a frame, and the writeBuffer checksum of
@@ -434,6 +435,7 @@ int main(int argc, char** argv)
     const int stateEvery = bench_env_int("BENCH_STATE_EVERY", 0);
     const int move = bench_env_int("BENCH_MOVE", 0);
     const int hide = bench_env_int("BENCH_HIDE", 0);
+    const int frameUniform = bench_env_int("BENCH_FRAME_UNIFORM", 0);
     const unsigned lightCount = static_cast<unsigned>(std::max(1, bench_env_int("BENCH_LIGHTS", 16)));
     std::vector<osg::Matrix> placed;
     for (const auto& t : objects)
@@ -485,6 +487,8 @@ int main(int argc, char** argv)
         if (move)
             for (std::size_t d = 0; d < objects.size(); d += static_cast<std::size_t>(move))
                 objects[d]->setMatrix(placed[d] * osg::Matrix::translate(0.f, 0.f, 0.05f * float(f % 40)));
+        if (frameUniform)
+            rs->getUniform("sun_position")->set(osg::Vec4f(std::cos(0.003f * f), std::sin(0.003f * f), 0.5f, 0.f));
         if (hide)
             for (std::size_t d = 0; d < objects.size(); d += static_cast<std::size_t>(hide))
                 objects[d]->setNodeMask(f % 2 ? 0u : ~0u);
