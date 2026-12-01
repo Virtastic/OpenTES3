@@ -150,7 +150,8 @@ test('publicBase / returnUrl / redirectUri not https: ERROR for production, WARN
 test('probationHours > 0 is INFO for a playtest and says what testers experience', () => {
   const f = run({ limits: { probationHours: '24' } }).findings.find((x) => x.rule === 'limits.probation')!;
   assert.equal(f.severity, 'INFO');
-  assert.match(f.reason, /cannot hand each other items/);
+  assert.match(f.reason, /no global chat/);
+  assert.match(f.reason, /may drop and sell \(OT3-1102\)/); // probation no longer contains
 });
 
 test('scriptClasses on, questEffectCheck enforce, killEffectCheck enforce: WARN', () => {

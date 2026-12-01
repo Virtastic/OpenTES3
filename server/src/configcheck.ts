@@ -259,8 +259,8 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
 
   // ---- limits ---------------------------------------------------------------------------------
   if (cfg.limits.probationHours > 0) add('limits.probation', '[limits] probationHours', pt ? 'INFO' : 'OK',
-    `${cfg.limits.probationHours} h: a new account cannot drop items or put them in shared containers and chats one line per 5 s, no global chat (net/connection.ts:1086, :2281)${pt ? '. For a one-day playtest every tester is on probation the whole session: they cannot hand each other items' : ''}`,
-    pt ? 'probationHours = 0 for the playtest if trading between testers is part of the plan' : undefined);
+    `${cfg.limits.probationHours} h: a new account chats one line per 5 s and has no global chat (net/connection.ts, core/chat.ts); it may drop and sell (OT3-1102)${pt ? '. For a one-day playtest every tester is on probation the whole session: no global chat' : ''}`,
+    pt ? 'probationHours = 0 for the playtest if global chat between testers is part of the plan' : undefined);
   else add('limits.probation', '[limits] probationHours', pt ? 'OK' : 'WARN', 'no probation', pt ? undefined : 'probationHours = 24 on an open server');
   if (cfg.limits.itemSourceCheck === 'off') add('limits.item_source', '[limits] itemSourceCheck', 'WARN',
     'off: no record of where inventory increases came from (core/itemsource.ts); observe costs nothing visible', 'itemSourceCheck = "observe"');

@@ -329,8 +329,15 @@ export interface Config {
     fixedStockRestockHours: number;
     /** Refuse a put into a shared row (merchant stock) of an item the sender does not hold. */
     refuseUnownedPuts: boolean;
-    /** A contained (quarantined or probation) account may not trade (as for drops and puts). */
+    /** A contained (quarantined) account may not trade (as for drops and puts). Probation no
+     *  longer contains (OT3-1102). */
     containTrade: boolean;
+    /** OT3-1102: a new account's merchant sales are logged (observe only) for its first this many
+     *  hours of account age. 0 = no watch. */
+    newAccountSalesHours: number;
+    /** OT3-1102: a new account whose sales in that window pass this much gold is noted as an
+     *  anomaly (moderation ledger, metric, warn line); nothing is refused. 0 = never noted. */
+    newAccountSalesNoteGold: number;
     /** OT3-513 (core/departures.ts): a declared gain of an item that left the pack by a trade
      *  give, drop or put. observe (default) = lands and is counted; enforce = refused and flagged
      *  (a maintainer decision, DECISIONS OT3-421); off = not recorded. */
@@ -1282,6 +1289,8 @@ function validate(t: Tree): Config {
       fixedStockRestockHours: optNonNeg(t, 'economy', 'fixedStockRestockHours', 72),
       refuseUnownedPuts: optBool(t, 'economy', 'refuseUnownedPuts', true),
       containTrade: optBool(t, 'economy', 'containTrade', true),
+      newAccountSalesHours: optNonNeg(t, 'economy', 'newAccountSalesHours', 24),
+      newAccountSalesNoteGold: optNonNeg(t, 'economy', 'newAccountSalesNoteGold', 50000),
       redeclareCheck: optEnum(t, 'economy', 'redeclareCheck', ['enforce', 'observe', 'off'] as const, 'observe'),
     },
     persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60) },

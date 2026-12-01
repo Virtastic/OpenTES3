@@ -1,34 +1,31 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s1336: TWO NEW ACCOUNTS ON PROBATION, AS ON THE LIVE SERVER: ONE PAYS THE MAGES GUILD GUIDE, THE
-// OTHER TRIES TO SELL (OT3-1063: the live log of release 3c, findings 023 and 030). Every harness
-// scenario runs with probationHours = 0 (mp-harness.mjs: fresh accounts would otherwise be
-// contained), so no scenario had ever played a new account's first day, the state every live
-// player starts in: on 2026-12-01 a new player could not sell a single item (26 puts refused, the
-// purse op left by the refused sale refused in its turn and noted as an anomaly, finding 030).
-// Here [limits] probationHours = 24 is set back (last writer wins), so both characters are what a
-// real first-day player is.
+// OTHER SELLS (OT3-1063: the live log of release 3c, findings 009, 023 and 030; OT3-1102). Every
+// harness scenario runs with probationHours = 0 (mp-harness.mjs), so no scenario had ever played a
+// new account's first day, the state every live player starts in: on 2026-12-01 a new player could
+// not sell a single item (26 puts refused, finding 030). OT3-1102 (DECISIONS-V2, delegated
+// 2026-12-01) lifted that blanket block: a new account sells and drops from its first minute, and
+// its sales are watched instead (world.new_account_sale, observe only). Here [limits]
+// probationHours = 24 is set back (last writer wins), so both characters are what a real first-day
+// player is.
 //
-//   1. A and B in Balmora, Guild of Mages with 300 gold each; both on probation (contained).
-//   2. A (new account) takes Masalinie Merian's Travel row to "Caldera, Guild of Mages": a service
-//      fee is not containment's business (the purse rises, nothing reaches anybody); A lands there
+//   1. A and B in Balmora, Guild of Mages with 300 gold each; both on probation (chat only now).
+//   2. A (new account) takes Masalinie Merian's Travel row to "Caldera, Guild of Mages": A lands there
 //      and pays exactly the row's price; no merchant_gold_refused, contain.* or anomaly names A.
 //   3. B (new account) sells three ingredients to Ajira through the REAL Barter window (the bot's
-//      barter:sell + Offer). Every put is refused (contain.put_refused: the rule of OT3-1102, the
-//      maintainer's), so the trade is undone WHOLE: the three ingredients are back in B's pack and
-//      B's gold is what it was TO THE COIN (finding 030: the per-item rounding left a coin and a
-//      purse op of -1), Ajira's purse as B sees it is what it was, and no merchant_gold_refused
-//      (the anomaly the residue left on an honest player's account) names B.
+//      barter:sell + Offer). The sale LANDS: no contain.put_refused, the three ingredients leave B's
+//      pack, B is paid exactly what the Offer settled, Ajira's purse as B sees it fell by as much,
+//      no merchant_gold_refused names B, and the server logged world.new_account_sale for B (the
+//      OT3-1102 watch) with no world.new_account_sales_high (far under the threshold).
 //   4. B's pack and gold are the same in the stored record; A's gold too.
-//   5. No refusal other than B's contained puts, no anomaly, no Lua errors.
+//   5. No refusal, no anomaly, no contain.*, no Lua errors.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - serverRules' probationHours = 24 reaches the direct testhost (mp-harness.mjs: "a scenario
 //     that tests probation sets it back in its own [limits]");
-//   - Ajira buys the ingredients given here (her AIDT: Ingredients) at a price above 0 each;
-//   - the bot's Offer report lands before the refusals (the settle runs once every put is answered).
+//   - Ajira buys the ingredients given here (her AIDT: Ingredients) at a price above 0 each.
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, give:, countof:). Unrun at commit time.
-// Scenario only: no client Lua or engine change, no rebake (the fixes it checks: 5bf6bb279's
-// branch, ed4ba8f96 and 6d9126dd7, engine rebake).
+// Needs the peer (server) built with OT3-1102; no client Lua change.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { STEP, GOLD, cellOf, srvMatching, waitInCell } from './_journey.mjs';
@@ -52,11 +49,6 @@ const PURSE_MS = 5_000; // the server's purse for this character (ContainerState
 export function fareOf(destinations, name) {
   const row = (destinations ?? []).find((d) => String(d.name).toLowerCase() === String(name).toLowerCase());
   return row ? Number(row.price) : NaN;
-}
-
-/** What the server logged against these names, minus B's contained puts (the rule under test). */
-export function unexpected(events, refusedPutOf) {
-  return events.filter((e) => !(e.event === 'contain.put_refused' && e.player === refusedPutOf));
 }
 
 export default async function run(ctx) {
@@ -95,7 +87,7 @@ export default async function run(ctx) {
   assert.deepEqual(aNoise.map((e) => e.event), [], `a new account's guide fare was objected to: ${JSON.stringify(aNoise).slice(0, 600)}`);
   ctx.log(`ok: A, on probation, rode to ${DEST} for ${fare}`);
 
-  // --- 3. B, a new account, tries to sell: refused whole, undone to the coin.
+  // --- 3. B, a new account, sells: the sale lands (OT3-1102) and is watched.
   const before = {};
   for (const w of WARES) before[w] = await countOf(b, w);
   await talkTo(ctx, b, BUYER);
@@ -105,42 +97,43 @@ export default async function run(ctx) {
   assert.ok(Number.isFinite(purse0) && purse0 > 0, `Ajira's purse as B sees it is ${purse0}`);
   for (const w of WARES) await sell(b, w, 1);
   const r = await offer(b);
+  const paid = Number(r.goldDelta);
   ctx.log(`  (B's offer: goldDelta ${r.goldDelta})`);
-  await goodbye(b).catch(() => {});
-  await closeAll(b);
+  assert.ok(paid > 0, `B was offered nothing for three ingredients (${r.goldDelta})`);
   await ctx.sleep(SETTLE_MS);
   const refused = srvMatching(ctx, /^contain\.put_refused$/).filter((e) => e.player === names[1]);
-  assert.ok(refused.length >= WARES.length, `B's puts were not refused (${refused.length}): is B on probation?`);
-  assert.equal(await goldOf(b), g0.b, `B's gold after the refused sale is ${await goldOf(b)}, was ${g0.b} (finding 030: undone to the coin)`);
-  for (const w of WARES) assert.equal(await countOf(b, w), before[w], `${w} did not come back to B's pack`);
-  // The purse is read with Ajira's window open again: bot:disp: reports the purse of the NPC
-  // the bot is talking to (questbot finish(): bot.target), and goodbye/close drop that target,
-  // so a read after closeAll() came back undefined (release 5: "undefined !== 800"). Opened
-  // again, the figure is also the server's for B (ContainerState, merchantPurse = "character"),
-  // not just the engine's: a purse op left by the refused sale would show there.
-  await talkTo(ctx, b, BUYER);
+  assert.deepEqual(refused, [], `B's sale was contained (OT3-1102 lifted that): ${JSON.stringify(refused).slice(0, 400)}`);
+  assert.equal(await goldOf(b), g0.b + paid, `B's gold after the sale is ${await goldOf(b)}, expected ${g0.b} + ${paid}`);
+  for (const w of WARES) assert.equal(await countOf(b, w), before[w] - 1, `${w} is still in B's pack`);
+  // The purse is read from Ajira's window, still open on the same conversation (bot:disp: reports
+  // the purse of the NPC the bot is talking to); the figure is the server's for B (ContainerState,
+  // merchantPurse = "character").
   await openService(b, 'Barter');
   await ctx.sleep(PURSE_MS);
   const purse1 = await purseOf(b, BUYER);
   ctx.log(`  (Ajira's purse on B: ${purse0} before, ${purse1} after)`);
   await goodbye(b).catch(() => {});
   await closeAll(b);
-  assert.equal(purse1, purse0, 'Ajira\'s purse moved for a sale that never happened');
+  assert.equal(purse1, purse0 - paid, 'Ajira\'s purse as B sees it did not fall by what B was paid');
   const gold = srvMatching(ctx, /^world\.merchant_gold_refused$/).filter((e) => e.by === names[1]);
-  assert.deepEqual(gold, [], `the refused sale left a purse op the server refused and noted against B: ${JSON.stringify(gold)}`);
-  ctx.log('ok: B\'s sale was refused whole and undone to the coin, with no purse op left over');
+  assert.deepEqual(gold, [], `the sale's purse op was refused against B: ${JSON.stringify(gold)}`);
+  const watched = srvMatching(ctx, /^world\.new_account_sale$/).filter((e) => e.by === names[1]);
+  assert.ok(watched.length >= 1, 'the OT3-1102 watch logged no world.new_account_sale for B');
+  const high = srvMatching(ctx, /^world\.new_account_sales_high$/).filter((e) => e.by === names[1]);
+  assert.deepEqual(high, [], 'three ingredients were noted as a high first-day sales total');
+  ctx.log(`ok: B, on probation, sold to Ajira for ${paid} (watched: total ${watched.at(-1)?.total})`);
 
   // --- 4. the records.
   const da = await recordUntil(ctx, MA, (x) => invCount(x, GOLD) === g0.a - fare);
   assert.equal(invCount(da, GOLD), g0.a - fare, 'A\'s stored gold');
-  const db = await recordUntil(ctx, MB, (x) => invCount(x, GOLD) === g0.b && WARES.every((w) => invCount(x, w) === before[w]));
-  assert.equal(invCount(db, GOLD), g0.b, 'B\'s stored gold');
-  for (const w of WARES) assert.equal(invCount(db, w), before[w], `B's stored ${w}`);
+  const db = await recordUntil(ctx, MB, (x) => invCount(x, GOLD) === g0.b + paid && WARES.every((w) => invCount(x, w) === before[w] - 1));
+  assert.equal(invCount(db, GOLD), g0.b + paid, 'B\'s stored gold');
+  for (const w of WARES) assert.equal(invCount(db, w), before[w] - 1, `B's stored ${w}`);
 
   // --- 5. quiet.
-  const noise = unexpected(noiseFor(ctx, names, /refus|rubber|kick|anomal|implausible|^contain\./i), names[1]);
+  const noise = noiseFor(ctx, names, /refus|rubber|kick|anomal|implausible|^contain\.|sales_high/i);
   assert.deepEqual(noise.map((e) => e.event), [], `the server objected: ${JSON.stringify(noise).slice(0, 800)}`);
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
-  ctx.log(`PASS: on probation, A paid the guide (${fare}) and B's refused sale was undone to the coin (cell A "${await cellOf(a)}")`);
+  ctx.log(`PASS: on probation, A paid the guide (${fare}) and B sold to Ajira for ${paid} (cell A "${await cellOf(a)}")`);
 }

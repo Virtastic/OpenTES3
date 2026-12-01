@@ -1129,3 +1129,36 @@ without them the town floats. s990 (OT3-956) found no measurable frame cost on e
 budget do not change). `?objshadow=0|1` overrides it (QA). This reverses the "swim-free wins" call:
 the texel-snapped single cascade holds steady with every object casting. s993's bases now pass
 `objshadow=0` explicitly so it keeps measuring off against on.
+
+## OT3-1102 A new account sells and drops from its first minute; its sales are watched (2026-12-01, delegated)
+
+**Decided.** The blanket H2 probation block (OT3-535 B) on a new account's drops, container puts
+into shared rows (every sale to a merchant) and player trades is lifted. Probation keeps only its
+chat limits (no global chat, one line per 5 s, `[limits] probationHours`). In place of the block,
+a new account's merchant sales are **watched, observe only**: for the first
+`[economy] newAccountSalesHours` (default 24) of account age, every sale logs
+`world.new_account_sale` with the account's running total and counts on
+`opentes3_new_account_sales_total{result}` (and `_gold_total`); a total past
+`[economy] newAccountSalesNoteGold` (default 50,000 gold, generous on purpose) is noted once on the
+moderation ledger (`new_account_sales`) with a `world.new_account_sales_high` warn line. Nothing is
+refused. 0 turns either off.
+
+**Why.** Honest new players hit the block on day one: selling loot to buy gear is how Morrowind
+starts, and dropping a heavy item is vanilla's answer to being overencumbered (OT3-1063 finding
+009; findings 030/033 and s1336 on the live log of release 3c: 26 puts refused for one new
+player). The mule path the block guarded is already bounded where it matters: merchants' real
+purses are enforced (`merchantGoldCheck = enforce`), so selling cannot mint more gold than the
+merchants hold, and `refuseUnownedPuts` still refuses a put of an item the server never saw arrive.
+Quarantine (impossible declarations) still contains an account exactly as before. The watch keeps
+first-day farming visible to the operator without refusing anyone.
+
+**What changed.** `server/src/core/worldstate.ts` (`contained()` is quarantine only;
+`noteNewAccountSale` in `merchantGold`), `Player.accountCreatedAt` (set at login with
+`probationUntil`), `[economy] newAccountSalesHours`/`newAccountSalesNoteGold` (config.ts,
+config.default.toml), the metrics, the configcheck and dashboard wording, the deploy examples'
+comments, and the `srv.contain.probation*` strings (now unused, removed from the l10n tables).
+Tests: `server/test/probation.test.ts` (a probation account drops, sells into a merchant, its
+sales are observed then noted past the threshold, never refused; hours = 0 turns the watch off),
+`trade-put.test.ts` (a probation account trades), `configcheck.test.ts`. s1336 (renamed
+`s1336-new-account-guide-and-sale.mjs`) now asserts the sale lands and is watched. The totals are
+kept in memory: a restart starts them again, which can only make a note later.

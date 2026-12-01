@@ -149,7 +149,7 @@ test('refuseUnownedPuts = false only counts the merchant mint', async (t) => {
   assert.equal((await result(a, put(a, SHOP, 'daedric_cuirass'))).ok, true);
 });
 
-test('economy fix 5: an account on probation cannot hand items over in a trade (containTrade)', async (t) => {
+test('OT3-1102: an account on probation is not contained: it can hand items over in a trade', async (t) => {
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { limits: { maxConnsPerIp: 16, probationHours: 24 } } });
   t.after(() => server.close());
@@ -167,7 +167,8 @@ test('economy fix 5: an account on probation cannot hand items over in a trade (
   await new Promise((r) => setTimeout(r, 150));
   await open(a, b);
   offer(a, [{ id: 'silver_sword', n: 1 }]);
-  assert.equal((await ended(a)).why, 'contained');
+  // Economy fix 5 used to end this trade as 'contained' (probation contained the account).
+  await a.waitEvent('TradeState', (v) => (v as { mine: unknown[] }).mine.length === 1);
 });
 
 test('containTrade = false lets a contained account trade', async (t) => {

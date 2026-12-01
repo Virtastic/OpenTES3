@@ -1100,8 +1100,11 @@ export class WorldState {
   }
 
   // Shared world only: `noDrop` is already "this world enforces public-economy rules".
-  // H2: a brand-new account is contained too, until its probation ends -- a throwaway account
-  // made to mule items to another is exactly what probation exists to slow down.
+  // OT3-1102 (DECISIONS-V2, delegated 2026-12-01): a brand-new account is NOT contained any more.
+  // H2 probation used to refuse every drop and every sale to a merchant for its first day, and
+  // honest new players hit it (OT3-1063 finding 009/033, s1336). Merchants' real purses are
+  // enforced (merchantGold), which bounds what selling can mint; a new account's sales are
+  // watched instead (noteNewAccountSale). Probation still slows chat (net/connection.ts, chat.ts).
   /** Economy fix 5: the same rule, for trade (server.ts). */
   isContained(player: Player): boolean { return this.contained(player); }
 
@@ -1113,19 +1116,42 @@ export class WorldState {
         tell: msg('srv.contain.review') });
       return true;
     }
-    return this.onProbation(player);
+    return false;
   }
 
-  private onProbation(player: Player): boolean {
-    const until = player.probationUntil ?? 0;
+  // OT3-1102: the new-account sales watch. OBSERVE ONLY: every sale (a merchant purse fall paid to
+  // the player) by an account younger than `hours` is logged with its running total, and a total
+  // past `noteGold` is noted once (moderation ledger, metric, warn line). Nothing is refused. The
+  // totals are in memory: a restart starts them again, which only makes the note later.
+  private newSales = { hours: 24, noteGold: 50000 };
+  private newSalesTotals = new Map<string, { gold: number; sales: number; noted: boolean }>();
+  setNewAccountSalesWatch(hours: number, noteGold: number): void { this.newSales = { hours, noteGold }; }
+
+  private noteNewAccountSale(player: Player, gold: number, cellKey: string): void {
+    const created = player.accountCreatedAt;
+    if (player.system || created === undefined || this.newSales.hours <= 0 || gold <= 0) return;
     const now = Date.now();
-    if (until <= now) return false;
-    // OT3-278 (F11): every refusal is counted; the player is told once, with WHEN it ends.
-    const hours = Math.max(1, Math.ceil((until - now) / 3_600_000));
-    refusals.refuse(player, 'probation', 'new_account', { client: false,
-      tell: msg(hours === 1 ? 'srv.contain.probation_one' : 'srv.contain.probation',
-        { hours, until: new Date(until).toISOString().slice(0, 16).replace('T', ' ') }) });
-    return true;
+    const until = created + this.newSales.hours * 3_600_000;
+    if (now >= until) { this.newSalesTotals.delete(player.accountKey); return; }
+    let t = this.newSalesTotals.get(player.accountKey);
+    if (!t) {
+      // The map only holds accounts still inside their window: drop the ones past it.
+      if (this.newSalesTotals.size > 4096) this.newSalesTotals.clear();
+      t = { gold: 0, sales: 0, noted: false };
+      this.newSalesTotals.set(player.accountKey, t);
+    }
+    t.gold += gold; t.sales += 1;
+    const over = this.newSales.noteGold > 0 && t.gold > this.newSales.noteGold;
+    metrics.newAccountSales.inc({ result: over ? 'over_threshold' : 'observed' });
+    metrics.newAccountSalesGold.inc({}, gold);
+    log('info', 'world.new_account_sale', { by: player.name, account: player.accountKey, gold, total: t.gold,
+      sales: t.sales, ageHours: Math.round((now - created) / 360_000) / 10, cellKey });
+    if (over && !t.noted) {
+      t.noted = true;
+      this.moderationNote?.(player.accountKey, 'new_account_sales');
+      log('warn', 'world.new_account_sales_high', { by: player.name, account: player.accountKey, total: t.gold,
+        sales: t.sales, threshold: this.newSales.noteGold, hours: this.newSales.hours });
+    }
   }
 
   /** Set by the server: a cell gained an authority holder. See the grant callback below. */
@@ -5899,6 +5925,7 @@ export class WorldState {
     const fetch = sale?.worth === undefined ? Infinity : Math.ceil(SALE_HAGGLE_MAX * sale.worth);
     const explained = Math.min(-goldDelta, before, fetch);
     if (goldDelta < 0 && explained > 0) itemSources.credit(player, 'sale', GOLD, explained, cellKey);
+    if (goldDelta < 0 && !player.system) this.noteNewAccountSale(player, Math.min(-goldDelta, before), cellKey); // OT3-1102
     if (goldDelta < 0 && -goldDelta > fetch && !player.system) {
       metrics.wireChecks.inc({ check: 'barter_value', result: 'observed' });
       this.moderationNote?.(player.accountKey, 'barter_over_value');
@@ -6208,7 +6235,7 @@ export class WorldState {
       reply(false, 'members', cont.stateSeq);
       return;
     }
-    // OT3-460: containment (quarantine, probation) stops a suspect account reaching SOMEONE ELSE. A put
+    // OT3-460: containment (quarantine; probation no longer, OT3-1102) stops a suspect account reaching SOMEONE ELSE. A put
     // into this character's own per-character copy of a chest or corpse reaches nobody (containerView:
     // only a purse, the peer and a character-less account share the row), so a new account may store its
     // things; only a SHARED row (merchant, system) stays contained.

@@ -588,8 +588,8 @@ acceptKnownEditions = true
 [economy]
 # Public-realm rule: unique/named NPCs respawn there (the world is stateless), so their
 # corpses must drop nothing or every reset mints artifacts. ON by default (E2, OT3-38): v2 is
-# one shared world. It also turns on account containment (quarantined and probation accounts
-# cannot drop). Set false only for a private campaign that keeps vanilla loot.
+# one shared world. It also turns on account containment (quarantined accounts cannot drop;
+# new accounts on probation can, OT3-1102). Set false only for a private campaign that keeps vanilla loot.
 # Classification comes from content-table.json.
 noDrop = true
 # Refuse a drop of an item the sender does not hold, rather than only counting it as an
@@ -640,9 +640,18 @@ fixedStockRestockHours = 72
 # record defines. Private chests only count it, except right after a trade (a put of a traded-
 # away item is the trade dupe). false = count and log only.
 refuseUnownedPuts = true
-# A contained account (quarantined for impossible declarations, or on probation) cannot trade,
-# for the same reason it cannot drop or put: trade is how an item reaches someone else.
+# A contained account (quarantined for impossible declarations) cannot trade, for the same reason
+# it cannot drop or put: trade is how an item reaches someone else. A new account on probation is
+# not contained (OT3-1102).
 containTrade = true
+# OT3-1102 (DECISIONS-V2): a new account may sell and drop from its first minute; its sales are
+# WATCHED instead. For its first newAccountSalesHours of account age every merchant sale logs
+# world.new_account_sale with the running total (opentes3_new_account_sales_total), and a total
+# past newAccountSalesNoteGold is noted once as an anomaly (moderation ledger
+# 'new_account_sales', world.new_account_sales_high). Observe only: nothing is refused. Merchants'
+# real purses (merchantGoldCheck) already bound what selling can mint. 0 = no watch / never noted.
+newAccountSalesHours = 24
+newAccountSalesNoteGold = 50000
 # OT3-513: THE REDECLARE DUPE. A trade give, a drop and a put take the item off the server's copy
 # of the pack; a modified client could then declare its old pack and keep both. The server
 # remembers what left each pack that way for an hour, net of what came back a server-seen way
@@ -777,8 +786,9 @@ maxMsgBytes = 262144              # ws maxPayload; larger frames drop the socket
 # just doesn't punish players with big load orders or slow connections.
 helloTimeoutMs = 45000
 loginPerMinPerIp = 5              # auth attempts (Register+Login) per IP per minute
-# H2: a new account's first hours. It cannot hand items to anyone (no drops, no container
-# puts into a shared row such as a merchant; its own per-character chest copy is allowed, OT3-460) and chats at most one line per 5 s. 0 = no probation.
+# H2: a new account's first hours: no global chat and at most one chat line per 5 s. 0 = no
+# probation. It no longer stops drops, sales or container puts (OT3-1102: honest new players hit
+# it; [economy] newAccountSalesHours watches a new account's sales instead).
 probationHours = 24
 # Where did that item come from? (OT3-278, src/core/itemsource.ts.) Every count increase a
 # client's inventory declaration shows is matched against what the server saw shortly before or

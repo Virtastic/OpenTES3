@@ -53,6 +53,8 @@ export interface Player {
   ip: string; // M8: needed by /ipban; never leaves the server except into ban/log lines
   // H2: ms epoch; until then the account is new: no handing items to others, slower chat.
   probationUntil?: number;
+  /** OT3-1102: when a rank-0 account was made (ms), for the new-account sales watch. */
+  accountCreatedAt?: number;
   probationTold?: boolean; // the drop/put refusal was explained once this session
   inWorld: boolean;
   // When this session entered the world (ms): a presence row another world wrote LATER means

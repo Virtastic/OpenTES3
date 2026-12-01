@@ -29,7 +29,7 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | 006 | Traps do nothing: a sprung trap's spell never reaches the body that fights | OT3-1099 | high | Awaiting Bake/Sweep (18db0853, peer) |
 | 007 | The last scroll's bolt does no damage | OT3-1100 | medium | Awaiting Bake/Sweep (166c7293, peer) |
 | 008 | The journal's Topics tab keeps only the last 2,000 responses across a relog | OT3-1101 | low | Backlog |
-| 009 | A new account cannot sell to merchants or drop anything for its first 24 hours | OT3-1102 | high | Backlog, DECISION |
+| 009 | A new account cannot sell to merchants or drop anything for its first 24 hours | OT3-1102 | high | decided and fixed, unbaked (OT3-1102: the block lifted, sales watched in observe; s1336) |
 | 010 | Named NPCs' corpses drop nothing: Hopesfire and Muatra are lost | OT3-1103 | medium | Backlog, DECISION |
 
 ## The coordinator's live-log tickets of 2026-12-01 (children of OT3-1063)
@@ -70,7 +70,7 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | 027 | Tarhiel ("agronian guy") is put back on his platform in the sky after his scripted fall, and falls a second time (place-heal judged a body still falling or just landed) | sim peer, vanilla scripted events, live log | medium | fixed, unbaked (5bf6bb279: engine) | [027](027-tarhiel-put-back-in-the-sky.md) |
 | 028 | A tab in the background is shown running on the spot after a reconnect: the new session never hears it is hidden | sessions, multiplayer visuals, browser, live log | low-medium | fixed, unbaked (83346416c: engine) | [028](028-hidden-tab-unknown-after-redial.md) |
 | 029 | A client's engine errors were logged at info: the broken anti-aliasing (026) reached no warn/error scan | observability, live log | medium (operations) | fixed, unbaked (cb7dfc804: peer) | [029](029-engine-errors-logged-at-info.md) |
-| 030 | A sale refused whole leaves a coin and a -1 purse op, refused and noted as a merchant_gold_refused anomaly against the honest player | economy, anti-cheat false positive, new accounts | low-medium | fixed, unbaked (6d9126dd7: engine); s1336 plays it | [030](030-refused-sale-leaves-a-coin.md) |
+| 030 | A sale refused whole leaves a coin and a -1 purse op, refused and noted as a merchant_gold_refused anomaly against the honest player | economy, anti-cheat false positive, new accounts | low-medium | fixed, unbaked (6d9126dd7: engine); s1336 played it until OT3-1102 lifted probation's sale block (s1336 now plays the landed sale) | [030](030-refused-sale-leaves-a-coin.md) |
 | 031 | Every recurring line of the release 3c live log, classified: findings, fixes (4d9bba675: the peer's per-second equip-push line) and documented harmless lines | live log read | n/a | done (pass 11) | [031](031-live-log-read-release-3c.md) |
 | 032 | A dropped session left no reason: the server logged only its own closes (7 of 10 live leaves unexplained), and the client lost the close code behind the error callback | observability, sessions, live log | medium (operations) | fixed, unbaked (b35ea7186: peer + engine) | [032](032-every-close-says-how.md) |
 | 033 | A spellmaking or enchanting purchase with a friend was never played: no bot verb filled and bought those windows | harness gap, services, economy | low (coverage) | closed, unbaked (3b69f462c: engine TEST_HOOKS; 3f75bc4df: s1335's purchase legs, unrun) | [033](033-spellmaking-enchanting-purchase-unplayed.md) |

@@ -27,8 +27,9 @@
 # Without it every player is the edge container's address (net/http.ts clientIp). DANGEROUS when wrong.
 trustedProxies = ["<DOCKER_SUBNET_CIDR>"]
 # cdnClientIpHeader / cdnRanges: only with the "alternative" chain in deploy/edge/README.md; both or neither.
-# DECIDE (probation, OT3-535 B). 24 h (default) on an open server: a new account cannot drop items,
-# put them in shared containers or post global chat for a day. 0 only for invited testers.
+# Probation (OT3-535 B, narrowed by OT3-1102). 24 h (default) on an open server: a new account
+# cannot post global chat for a day and chats one line per 5 s. It CAN drop and sell (OT3-1102);
+# its sales are watched ([economy] newAccountSalesHours / newAccountSalesNoteGold, observe only).
 probationHours = 24
 # DECIDE (OT3-421 / OT3-535 B "observe until a playtest shows zero false refusals"). No human
 # playtest has run yet, so the two checks that ship "enforce" for movement observe for the release:

@@ -604,8 +604,6 @@ return {
         ["srv.chat.whisper_nobody"] = "Nobody called {name} is online here.",
         ["srv.chat.whisper_pick"] = "Pick someone to whisper.",
         ["srv.chat.wide_wait"] = "Everyone hears this channel: wait {s} s before the next line.",
-        ["srv.contain.probation"] = "New accounts cannot drop items or put them in containers for their first day. This ends in about {hours} hours ({until} UTC).",
-        ["srv.contain.probation_one"] = "New accounts cannot drop items or put them in containers for their first day. This ends in about {hours} hour ({until} UTC).",
         ["srv.contain.review"] = "Your account cannot drop items or put them in containers while a moderator reviews it. Ask a moderator if you think this is a mistake.",
         ["srv.downed.other_down"] = "{name} is down. Hold revive on them within {s} s to stand them up.",
         ["srv.downed.revived"] = "{by} revived {name}.",

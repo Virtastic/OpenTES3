@@ -55,8 +55,8 @@ export interface TradeDeps {
   /** Economy fix 2: fold this player's per-event acquisitions (pendingAcquired, newer than the
    *  doc) into the doc, so the check and the swap see the pack as it is now. */
   foldPending?(p: Player): void;
-  /** Economy fix 5 ([economy] containTrade): a quarantined or probation account cannot trade,
-   *  as it cannot drop or put. */
+  /** Economy fix 5 ([economy] containTrade): a quarantined account cannot trade, as it cannot
+   *  drop or put (probation no longer contains, OT3-1102). */
   contained?(p: Player): boolean;
   /** Economy fix 3: per-stack item states (doc.itemStates) move with the items. Absent = none. */
   statesOf?(charId: string): States | undefined;

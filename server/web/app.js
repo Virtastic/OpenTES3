@@ -2441,7 +2441,7 @@ async function pageSignups() {
   view().innerHTML = html`
     <div class="row"><div class="col-12">
       <p class="small text-secondary">${s.total} new accounts in the last 7 days, ${onProb} still on probation
-        (${s.probationHours} h: no drops or container puts, no global chat).
+        (${s.probationHours} h: no global chat and slower chat; drops and sales are allowed and a new account's sales are watched, OT3-1102).
         Sign-ups refused since ${fmtTs(s.processSince)}: ${raw(refused)}</p>
     </div><div class="col-lg-6">
       ${raw(table('New accounts, last 7 days', 'bi-person-plus', ['Created', 'Account', 'Status', 'Last address'], acctRows, 'No new accounts.', 4))}

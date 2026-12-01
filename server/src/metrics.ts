@@ -739,6 +739,11 @@ export const metrics = {
   // refused_<why> | cancelled_<why>.
   stuck: reg(new Counter('opentes3_stuck_total', 'Player /stuck requests, by how they ended (core/stuck.ts).', ['result'])),
   ownWater: reg(new Counter('opentes3_own_water_total', 'A client\'s own interior water level (CellWater, OT3-943), by what became of it (core/ownwater.ts).', ['result'])),
+  // OT3-1102: the new-account sales watch (observe only; core/worldstate.ts noteNewAccountSale).
+  newAccountSales: reg(new Counter('opentes3_new_account_sales_total',
+    'Merchant sales by accounts in their first [economy] newAccountSalesHours, by whether the account\'s total is past newAccountSalesNoteGold.', ['result'])),
+  newAccountSalesGold: reg(new Counter('opentes3_new_account_sales_gold_total',
+    'Gold merchants paid accounts in their first [economy] newAccountSalesHours (observe only).', [])),
   containedActions: reg(
     new Counter('opentes3_contained_actions_total',
       'Actions refused in the shared world because the account is quarantined.', ['action']),

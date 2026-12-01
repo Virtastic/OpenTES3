@@ -38,10 +38,9 @@ trustedProxies = ["<DOCKER_SUBNET_CIDR>"]
 # header without ranges). Default chain: leave both empty.
 # cdnClientIpHeader = "cf-connecting-ip"
 # cdnRanges = ["<CDN_RANGE_CIDR>", ...]
-# DECIDE (probation). 24 h (default) = for the whole playtest no tester can drop items, put them
-# in shared containers or post global chat, and chat is one line per 5 s (net/connection.ts).
-# 0 = testers hand items to each other freely; a stranger who signs up does too, so close
-# sign-up (below) once the invitees are in. Recommended for invited testers: 0.
+# Probation. 24 h (default) = for the whole playtest no tester can post global chat, and chat is
+# one line per 5 s (net/connection.ts). Drops and sales are allowed either way (OT3-1102).
+# Recommended for invited testers: 0.
 probationHours = 0
 # OT3-278 (movement/false-positives audit, observe/enforce table). An honest tester refused,
 # snapped back or kicked costs more this weekend than a cheat getting through.

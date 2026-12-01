@@ -1,16 +1,18 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// H2: a new account's first [limits] probationHours: it hands nothing to anyone in the shared
-// world (no drops, no container puts) and chats at one line per 5 s.
+// H2: a new account's first [limits] probationHours: no global chat, and one line per 5 s.
+// OT3-1102 (DECISIONS-V2, delegated 2026-12-01): it no longer stops drops or sales to merchants;
+// a new account's merchant sales are watched instead (observe only, [economy] newAccountSales*).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { metrics } from '../src/metrics';
 
-async function boot(t: test.TestContext, probationHours: number) {
+async function boot(t: test.TestContext, probationHours: number, economy: Record<string, unknown> = {}) {
   delete process.env.OMW_NO_PROBATION; // helpers.ts turns probation off for every other test
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { economy: { noDrop: true }, limits: { probationHours } } });
+    configOverride: { time: { scale: 0 }, economy: { noDrop: true, merchantPurse: 'shared', ...economy }, limits: { probationHours } } });
   process.env.OMW_NO_PROBATION = '1';
   t.after(() => server.close());
   const c = await TestClient.connect(server.port);
@@ -33,12 +35,9 @@ const told = (c: TestClient, re: RegExp) => c.waitEvent('ChatMessage', (v) => {
   return m.channel === 'server' && re.test(m.text ?? '');
 }, 3000);
 
-test('H2: a new account cannot drop into the shared world and is told why', async (t) => {
+test('OT3-1102: a new account on probation drops into the shared world like anyone else', async (t) => {
   const c = await boot(t, 24);
-  // OT3-278 (false-positives F11): ...and when it ends.
-  const toldDrop = told(c, /first day\. This ends in about 2[34] hours/);
-  assert.equal(await drop(c, 1), null, 'a probation account dropped into the shared world');
-  await toldDrop;
+  assert.ok(await drop(c, 1), 'a probation account could not drop (the blanket block is lifted)');
   c.close();
 });
 
@@ -64,9 +63,8 @@ test('H2: probationHours = 0 turns probation off', async (t) => {
   c.close();
 });
 
-// OT3-460: probation guards the SHARED world. A put into the character's own per-character copy
-// of a chest reaches nobody, so a new tester may store their things; a merchant's purse row is one
-// shared shop and stays contained.
+// OT3-460 / OT3-1102: a new account stores things in its own chest copy AND sells into a merchant's
+// shared stock (the sale used to be refused as 'contained' for the first day).
 const REF = { __refnum: { index: 4343, contentFile: 0 } };
 const MERCHANT = { __refnum: { index: 4344, contentFile: 0 } };
 const put = async (c: TestClient, ref: typeof REF, opId: number) => {
@@ -74,7 +72,7 @@ const put = async (c: TestClient, ref: typeof REF, opId: number) => {
   return (await c.waitEvent('ContainerOpResult', (v) => (v as { opId?: number }).opId === opId)).value as { ok: boolean; reason?: string };
 };
 
-test('OT3-460: a probation account can put into its own chest view but not into a merchant', async (t) => {
+test('OT3-1102: a probation account can put into its own chest view and into a merchant', async (t) => {
   const c = await boot(t, 24);
   c.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', contents: [] });
   await c.waitEvent('ContainerState');
@@ -82,7 +80,44 @@ test('OT3-460: a probation account can put into its own chest view but not into 
   c.sendEvent('ContainerOpen', { ref: MERCHANT, cellKey: '0,0', contents: [], gold: 500 });
   await c.waitEvent('ContainerState', (v) => (v as { gold?: number }).gold === 500).catch(() => undefined);
   const r = await put(c, MERCHANT, 2);
-  assert.equal(r.ok, false);
-  assert.equal(r.reason, 'contained');
+  assert.deepEqual([r.ok, r.reason], [true, undefined], 'a new account\'s sale to a merchant was refused');
+  c.close();
+});
+
+// OT3-1102: the sales watch. A sale (the merchant's purse falls, paid to the player) by an account in
+// its first newAccountSalesHours is counted 'observed'; once the account's total passes
+// newAccountSalesNoteGold it is counted 'over_threshold' (and noted once). Nothing is refused.
+let opSeq = 100;
+const sell = async (c: TestClient, gold: number) => {
+  c.sendEvent('BarterDone', { ref: MERCHANT, cellKey: '0,0', got: [], gave: [{ id: 'iron_dagger', n: 1 }], gold });
+  const opId = ++opSeq;
+  c.sendEvent('ContainerOpRequest', { ref: MERCHANT, cellKey: '0,0', opId, op: 'gold', goldDelta: -gold });
+  return (await c.waitEvent('ContainerOpResult', (v) => (v as { opId?: number }).opId === opId)).value as { ok: boolean; reason?: string };
+};
+const count = (result: string) => metrics.newAccountSales.get({ result }) ?? 0;
+
+test('OT3-1102: a new account\'s sales land and are watched; past the threshold they are noted, never refused', async (t) => {
+  const c = await boot(t, 0, { newAccountSalesNoteGold: 150 });
+  c.sendEvent('ContainerOpen', { ref: MERCHANT, cellKey: '0,0', contents: [{ id: 'iron_dagger', n: 1 }], gold: 500 });
+  await c.waitEvent('ContainerState', (v) => (v as { gold?: number }).gold === 500);
+  c.sendEvent('DialogueLock', { ref: MERCHANT, cellKey: '0,0', want: true });
+  await c.waitEvent('DialogueLockResult');
+  const obs0 = count('observed'), over0 = count('over_threshold');
+  assert.equal((await sell(c, 100)).ok, true, 'the first sale landed');
+  assert.deepEqual([count('observed') - obs0, count('over_threshold') - over0], [1, 0], 'under the threshold: observed');
+  assert.equal((await sell(c, 100)).ok, true, 'a sale past the threshold still lands (observe only)');
+  assert.deepEqual([count('observed') - obs0, count('over_threshold') - over0], [1, 1], 'past the threshold: noted');
+  c.close();
+});
+
+test('OT3-1102: newAccountSalesHours = 0 turns the watch off', async (t) => {
+  const c = await boot(t, 0, { newAccountSalesHours: 0 });
+  c.sendEvent('ContainerOpen', { ref: MERCHANT, cellKey: '0,0', contents: [{ id: 'iron_dagger', n: 1 }], gold: 500 });
+  await c.waitEvent('ContainerState', (v) => (v as { gold?: number }).gold === 500);
+  c.sendEvent('DialogueLock', { ref: MERCHANT, cellKey: '0,0', want: true });
+  await c.waitEvent('DialogueLockResult');
+  const before = count('observed') + count('over_threshold');
+  assert.equal((await sell(c, 100)).ok, true);
+  assert.equal(count('observed') + count('over_threshold'), before, 'no watch with hours = 0');
   c.close();
 });

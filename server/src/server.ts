@@ -1050,6 +1050,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.locksShared = config.economy.handUnlocksShared; // OT3-381
   world.setMerchantRules({ goldCheck: config.economy.merchantGoldCheck, purse: config.economy.merchantPurse,
     fixedStockHours: config.economy.fixedStockRestockHours }); // OT3-640
+  world.setNewAccountSalesWatch(config.economy.newAccountSalesHours, config.economy.newAccountSalesNoteGold); // OT3-1102
   world.respawnRules = config.respawn; // OT3-641
   world.personalOffsetHours = (p) => playerStore.getCached(p.charId)?.timeOffsetHours ?? 0;
 

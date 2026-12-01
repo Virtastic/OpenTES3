@@ -2970,6 +2970,7 @@ export class Connection implements Peer {
     const created = Date.parse(account.createdAt);
     if (!this.isSystem && account.rank === 0 && Number.isFinite(created)) {
       this.player.probationUntil = created + this.ctx.config.limits.probationHours * 3_600_000;
+      this.player.accountCreatedAt = created;
     }
     // Character slots: every persistence path keys on charId from here on. System peers
     // keep the accountKey default (no character; marked ephemeral below).
