@@ -224,9 +224,35 @@ const SCENARIOS: Record<string, Scenario> = {
       assert.ok(ids.indexOf(spent.id) > ids.indexOf((mod.INFO as Record<string, string>).awake!), 'the spent line comes after the TalkedToPC 0 line');
     },
   },
+  s1108: {
+    file: 's1108-azura-ending-per-character.mjs',
+    planQuests: /^c3_destroydagoth$/,
+    lines: {},
+    plans: [],
+    extra: (d, mod) => {
+      // No click: AzuraEnd writes the ending. Its gates and writes, and where s1108 stands.
+      const az = mod.AZURA as { script: string; activator: string; cell: string; spirit: { x: number; y: number; z: number }; ring: string };
+      const text = d.scripts.get(az.script) ?? '';
+      for (const re of [/GetJournalIndex\s+C3_DestroyDagoth\s*==\s*20/i, /GetDistance,?\s*Player\s*<\s*250/i, /PlayBink\s+"mw_end\.bik"/i,
+        /"ring of azura"->Enable/i, /journal\s+C3_DestroyDagoth\s+50/i, /journal\s+A1_SleepersAwake\s+50/i]) assert.match(text, re, `AzuraEnd lacks ${re}`);
+      assert.ok([...(d.attached.get(az.script) ?? [])].includes(az.activator), `${az.script} is not on ${az.activator}`);
+      const at = (id: string) => [...d.placed.values()].filter((r) => r.id === id);
+      const spirit = at(az.activator), ring = at(az.ring);
+      assert.equal(spirit.length, 1, `one ${az.activator} placed`);
+      assert.equal(ring.length, 1, `one ${az.ring} placed`);
+      assert.equal(spirit[0]!.cell, az.cell.toLowerCase());
+      const [x, y, z] = spirit[0]!.pos!;
+      assert.ok(Math.hypot(x - az.spirit.x, y - az.spirit.y, z - az.spirit.z) < 2, `the spirit stands at ${spirit[0]!.pos}, s1108 says ${JSON.stringify(az.spirit)}`);
+    },
+  },
 };
 
-type Db = { dials: Map<string, { infos: Map<string, Info> }> };
+type Db = {
+  dials: Map<string, { infos: Map<string, Info> }>;
+  scripts: Map<string, string>;
+  attached: Map<string, string[] | Set<string>>;
+  placed: Map<string, { id: string; cell: string; pos?: [number, number, number] }>;
+};
 let dbCache: Db | null = null;
 async function db(): Promise<Db> {
   if (dbCache) return dbCache;
