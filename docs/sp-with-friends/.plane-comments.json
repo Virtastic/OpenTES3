@@ -55,5 +55,7 @@
   "061-raven-rock-falco-attack-never-runs.md": "41711d5c-9ba8-4797-8d71-ee590736f219",
   "062-arrest-in-chargen-flagged.md": "7dfa4f0d-ee8d-4ef1-a32c-7ad6dbc0134a",
   "063-death-lowers-ability-attributes.md": "d9de5c1b-1257-41df-b3db-87bbe1401180",
-  "064-ordered-stopcombat-left-npc-fights.md": "fee4a7f9-d197-457f-9986-814f184faa65"
+  "064-ordered-stopcombat-left-npc-fights.md": "fee4a7f9-d197-457f-9986-814f184faa65",
+  "065-script-attribute-changes-stay-on-puppet.md": "bdf27474-f560-409d-b589-905b6425f0bd",
+  "066-friend-kills-hunters-aspect-gets-the-stage.md": "d1e58dd4-f663-4c93-a069-cda67f26ad05"
 }
