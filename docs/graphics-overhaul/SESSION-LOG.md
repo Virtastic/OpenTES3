@@ -463,7 +463,7 @@ read: s1280's `vivec-canton` noon, dusk and night from the release 2c sweep work
   are diffuse-lit like stone (WF4 a white-water class), scroll at one speed from lip to foot (WF5), and are probably
   frozen when paged beyond the active grid (WF6, a check). Tribunal.bsa's `tx_waterfall_01/02` are the mip-less copies
   `ddefbcb03` already fixes (OT3-1070).
-- **Comments:** the new note's 📎 comment was posted and checked identical to the committed file by `verify.py`;
+- **Comments:** the new note's 📎 comment (158639d2) was posted and checked identical to the committed file by `verify.py`;
   INDEX.md's (f8857464) and this log's (ef206483) were sent last, one per call.
 
 Queue for the next agent:
