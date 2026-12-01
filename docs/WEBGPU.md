@@ -51,6 +51,7 @@ The rules this work keeps:
 | OT3-1162 | OSG reference counts: wasm atomics, not a pthread mutex (both renderers) | **written, needs a deps rebuild (2026-12-01)**: OpenThreads' atomics test only failed to *run* (emsdk's node 22 refuses emscripten 6.0.1's output), so OpenThreads fell back to `_OPENTHREADS_ATOMIC_USE_MUTEX` and every `ref()/unref()` took a mutex; `build-osg.sh` now passes the GCC builtins' result and refuses a staged Config that says MUTEX. osg-bench with OSG built that way: cull -48%, OSG's own leaf traversal -0.67 us a draw (WebGL2's share), WebGPU frame -0.8 us a draw; same checksums (section "OT3-1029", round 8) | `wasm-build/build-osg.sh`, `build-deps.sh`; test `server/test/osg-atomics.test.ts`; deps rebuild + both engine images |
 | OT3-1029 | round 8: apply records, the matrix block without a batch, draw records | **written, unbaked (2026-12-01)**: a kept batch answers the locations the WebGPU leaf applied from the leaf's record of the apply (`LocationGenerations::appliedAt`, applied=), the per-draw matrix block comes from `DrawInputs::drawMatrices` (direct=), each geometry keeps its draw record (modules, program, buffers read, pipelines, index lists; `VertexBuf::DrawRecord`, records=), the projectionMatrix remap has a float-keyed front memo; osg-bench gives each reflection its own GLSL. Byte-identical on all three reflection sets. osg-bench: 7.11 -> 5.83 us a draw median with OT3-1162 (-18%); expected balmora-street p50 ~26-26.6 ms: **~0.87-0.89x today's WebGL2 (29.9), ~0.95-0.97x WebGL2 once it has OT3-1162 too (~27.4): parity, not yet 0.9x** (section "OT3-1029", round 8) | `wg_leaf.hpp` (`Applied`, `appliedAt`), the bridge's `uniformsId`, `valuesOf`, `drawMatrices`, `ProjectionUniformFront`; `wgpu_scene.hpp` (`DrawMatrices`), `wgpu_scene.cpp` (`DrawRecord`, `matchRecord`, `recordSlot`, `recordEpoch`), `scene_logic.hpp` (`sameGlState`); tests `wg_leaf_test`, `scene_logic_test`, `wg_perf_test`, `webgpu-perf` |
 | OT3-1029 | round 9: block slices by content, deferred miss counts, projectionMatrix kept | **written, unbaked (2026-12-01)**: a uniform block binds a slice of the frame whose members were written from the same sources (`BlockSliceCache`, `UniformValue::source/version`: the material blocks of a material drawn again, the light list shared by every program of a run; slices=, uniformKiB 2551 -> 490 a frame), a block's unused names and a kept texture group's notes counted per draw and added per name, OpenMW's projectionMatrix kept in a batch of the same clip convention; perf line sameGraph=/sameMesh= (instancing's share, for s992). Same block contents on all three reflection sets (`-DOMW_WGPU_BLOCK_SUM`). osg-bench: 5.50 / 5.81 -> 4.90 / 5.25 us a draw (min / median, -11% / -10%); expected balmora-street p50 ~24.8-25.5 ms: **~0.90-0.93x WebGL2 with OT3-1162 (~27.4)**, at the 0.9x target on the min, short of it on the median (section "OT3-1029", round 9) | `wg_perf.hpp` (`ValueIdent`, `identShare`, `BlockSliceCache`), `wgpu_scene.hpp` (`UniformValue::source`, `UniformBatchMemo::convention`), `wgpu_scene.cpp` (`noteIdent`, `flushUnused`, `flushTextureNotes`), the bridge's `lookup`, `uniformsId`, `askedEveryDraw`, `WgRenderLeaf::render`; tests `wg_perf_test`, `scene_logic_test`, `webgpu-perf` |
+| OT3-1029 | round 10: the browser's frame measured, the A/B failures | **measured (2026-12-01)**: `wasm-build/frame-profile.mjs` (`HARNESS_WG_PROFILE`): the engine's frame is the page's main thread flat out on both renderers (no GPU or present wait); unprofiled, street / east-up: cull 7.4-9, rest 10-12.5 on both, draw WebGL2 12.3 / 14.4 vs WebGPU frameMs 14.7 / 18.7 (8.3 vs 7.0 us a draw): 1.06-1.12x. 0.9x needs WebGPU's draw <= 9.3 / 10.9 ms (-37-42%): a retained draw per unchanged leaf, not more trimming (section "OT3-1029", round 10). Fixed: no disableNormals on web particle keys (the ash storm's; needs the bake's wgsl/out), the rain key check (keys compiled before the state), s1001's cabin poses, chargen-deck's rule | `wasm-build/frame-profile.mjs`, `_webgpuab.mjs`, `mp-harness.mjs` (`browserCdp`), `run-harness.sh`; `permutations.mjs`, `webgpu-accept-sky.mjs`; tests `frame-profile`, `webgpu-accept-sky` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -1758,6 +1759,99 @@ by size (head, node us a draw): the kept texture group ~0.3 (its unit asks and s
 texture binds), the direct matrix block ~0.3 (the MVP product, the normal memo, three member writes), Scene::draw's own
 ~0.6 (record match, the vertex-buffer map, the pipeline and buffer sets), the gathering ~0.65; OSG's traversal (~1.2)
 is shared with WebGL2. Instancing waits for s992's `sameMesh=`; render bundles still need a run-validity signal.
+
+**Round 10: where the browser's frame goes (OT3-1029, 2026-12-01, measured on 0b1ef2a7's images).**
+The bake of round 9 (`morrowind:webgpu-h0b1ef2a7`, OT3-1162's atomics in the deps) measured s1000 at a median
+WebGPU/WebGL2 frame p50 of **1.105** (worst 1.234, dawn-street) and s1001 at 1.114, the pictures the same (SSIM
+0.98-0.99), where round 9's osg-bench model said ~0.90-0.93. So this round measured the browser itself.
+
+**The tool: `wasm-build/frame-profile.mjs`** (`HARNESS_WG_PROFILE=<views|all>` on s1000/s1001, any `_webgpuab.mjs`
+shot; `HARNESS_WG_PROFILE_S` seconds, default 4). After a shot's ordinary frame sample (its p50 is never profiled), on
+the same view: first the engine's own cull and draw times every frame, unprofiled (`?perfstats=1`, `__omwPhase`, read
+on each rAF, a new object per engine frame), and the WebGPU perf window; then V8's sampling profile of the page's main
+thread (`Profiler.*`, 500 us), a Chrome trace of every process (`Tracing.*` on the browser target: the GPU process's
+threads, the compositor) and each Chrome thread's CPU from /proc. `profileSplit` splits the main thread by phase
+(`SceneView::cull`, `SceneView::draw`, the rest of `OMW::Engine::frame`, outside the engine) and kind (wasm, named from
+the image's `openmw.js.symbols`, which run-harness.sh now copies; the browser's native WebGL / WebGPU calls; the
+wasm<->JS crossings; the JS glue; GC; the browser's own native work; idle). Files `<renderer>-<view>.cpuprofile /
+.trace.json / .profile.json` beside the PNG; offline `node wasm-build/frame-profile.mjs <prefix>`. Logs:
+`~/opentes3-work/logs/wg10-{1,2}.out` (s1000 noon, both renderers, the Arc A750, an idle machine).
+
+**What it found.**
+- **The engine's frame is the main thread, flat out, on both renderers.** The engine runs in index.html's
+  `pumpFrame` (a MessageChannel task, one a frame): 3.9-4.0 s of every 4.2 s traced; the GPU process is never the
+  bound (CrGpuMain ~8.8 ms a frame on WebGPU: Dawn's `Queue::Submit` 4.0 and the command buffer 3.7; ~17.4 on
+  WebGL2), the compositor ~0.2. No wait on the GPU, the present or the GPU process shows up: the frame is CPU work in the page.
+- **The split, unprofiled (engine timers, ms a frame, mean over ~4 s):**
+
+| view (draws) | renderer | cull | draw (`SceneView::draw`) | rest of the frame | frame mean / p50 |
+|---|---|---|---|---|---|
+| noon-street (1762) | WebGL2 | 7.95 | 12.26 | 9.86 | 30.07 / 29.59 |
+| noon-street | WebGPU | 7.37 | 13.89 (frameMs 14.68) | 10.55 | 31.81 / 30.98 |
+| noon-east-up (2296) | WebGL2 | 8.81 | 14.36 | 11.60 | 34.77 / 34.22 |
+| noon-east-up | WebGPU | 8.95 | 17.65 (frameMs 18.70) | 12.46 | 39.06 / 38.02 |
+
+  The rest (update, physics, mechanics, Lua, sound, GUI; ~10-12 ms) and the cull (~7.4-9 ms) are the same work on
+  both: **~60% of WebGL2's frame is not the renderer's**. WebGPU's extra is the draw (+1.6 / +3.3 ms) and ~0.7-0.9 ms
+  of its frame outside `SceneView::draw` (Scene::endFrame at the swap: the submit, the ring uploads). WebGPU's cull is
+  0.6 ms cheaper on the street (the recording cull visitor's leaves).
+- **WebGPU's draw, ms a frame** (perf window, unprofiled, street / east-up): frameMs 14.68 / 18.70 = the recording
+  (`Scene::draw`) 7.37 / 9.62, of which bindResources 4.23 / 5.45; the gathering 2.41 / 3.07; the batched replay 0.76 /
+  0.97; the submit 0.48 / 0.77; OSG's own traversal (the WebGPU leaf, `FastState::applyFast`) the remaining ~3.7 /
+  ~4.8. **8.3 / 8.1 us a draw, against WebGL2's whole draw at 7.0 / 6.3 us a draw.** The profile's shares agree
+  (street, the WebGPU leaf 12.9 of 14.4 profiled ms: applyFast 3.1, recordGeometry 7.0 = Scene::draw 5.5 +
+  fillGeometry 1.2 + the rest, the transparent depth copy and its replay 1.0; WebGPU API calls 0.8, wasm->JS crossings
+  0.3; the rest is wasm).
+- **WebGL2's draw is cheap in the browser, not expensive**: of its profiled 12.9 ms on the street, wasm 8.4 (OSG's
+  State::apply with the uniform map searches 5.9, `PerContextProgram::apply` 4.5), the WebGL calls themselves 2.5, the
+  crossings 1.1, the GL glue 0.7. Chrome's command buffer makes a WebGL2 call ~0.1-0.2 us: there is no large GL
+  overhead for WebGPU to win back, so WebGPU has to beat OSG's own GL traversal in wasm.
+- **Why round 9's model missed:** its per-draw cost was right within ~17% (node 5.25 us x1.35 = 7.1, the browser
+  8.3), but the game draws ~1760-2300 objects on these views, not the bench's 1477, and the frame outside frameMs is
+  17.9-21.4 ms, not 15. With those, the model gives today's 1.06-1.12.
+- Not the renderer, both pay it (OT3-1166, not this ticket): OpenAL's `alListenerfv` walks every source
+  (`AL.updateSourceSpace`, ~0.7 ms a frame profiled, in `OpenALOutput::updateListener`); `__pthread_mutex_lock` still
+  ~0.5-0.7 ms a frame (not OSG's reference counts any more: OT3-1162 is in; called inline from applyUniformsFast,
+  CullVisitor::reset, pushModelViewMatrix, createOrReuseRenderLeaf: not attributed yet).
+
+**What 0.9x needs, in these numbers.** WebGPU's frame <= 0.9 x WebGL2's, with the cull and the rest shared:
+draw_webgpu <= 0.9 x draw_webgl2 - 0.1 x (cull + rest). Street: <= 0.9 x 12.26 - 0.1 x 17.81 = **9.25 ms** (5.2 us a
+draw; today 14.68 with the swap's 0.8); east-up: <= 0.9 x 14.36 - 0.1 x 20.41 = **10.9 ms** (4.7 us a draw; today
+18.70). **A cut of 37-42% of WebGPU's whole draw**, ~3.1-3.4 us a draw. The per-draw trimming of rounds 6-9 took ~0.5 us
+a draw a round; the pieces left are bindResources 2.4 us, the gathering 1.4, OSG's traversal 2.1, Scene::draw's own 1.8,
+the replay and submit 0.7. 0.9x is not reachable by trimming them again; it needs most draws not to be gathered,
+applied and bound at all every frame:
+1. **A retained draw per leaf** (the largest): a WgRenderLeaf whose StateGraph chain, drawable and program are the
+   previous frame's, with every input's version unchanged (the StateSets' and uniforms' modified counts, the textures',
+   the geometry's arrays: the change signals the block slices and the draw records of rounds 8-9 already read),
+   re-emits last frame's resolved draw (pipeline, bind groups, buffers, index range) with only the per-draw matrix
+   block written: no applyFast, no gathering, no asks. What it saves: the gathering 1.4 + most of bindResources (~2.0) +
+   most of applyFast (~1.5) = ~4.9 us of 8.3 a draw where it holds, **street frameMs ~14.7 -> ~7.8 ms with 80% of the
+   leaves kept, frame ~24.9 ms: ~0.83x WebGL2** (0.9x needs ~65% of the leaves kept). Its risk is correctness: every input that can change without
+   a version (OSG's mode and attribute stacks pushed by parents, the light list's runs, a callback editing a uniform in
+   place) must invalidate it, so it needs the bench's checksums of rounds 8-9 (block contents, writeBuffer) identical
+   with it on, and a counter of kept draws on the perf line.
+2. **Render bundles per StateGraph run** on top of it (the replay 0.43 us a draw and the per-draw encoder calls), once
+   the per-draw block reads its matrices by instance or a dynamic offset only.
+3. The swap's ~0.8 ms: the ring uploads coalesced (one writeBuffer per ring a frame).
+
+**Done this round** (harness-side, no rebake for these): the profile pass above; and the WebGPU A/B scenarios' own
+failures on 0b1ef2a7: the ash storm's key was missing from the WG5 corpus because `materialDefines` gave every
+alpha-blended soft particle `disableNormals=1`, which ShaderVisitor sets only with the normals target, and the web
+never has one (`webSupportsNormalsRT`: postprocessor.cpp nulls `glDisablei` under __EMSCRIPTEN__; no key of either
+renderer's capture carries it, the additive particles included). The rule now asks `webSupportsNormalsRT()`, so
+'weather particle' and the 'particle*' materials expand to the keys the page asks for (58 of the capture's 60 keys in
+the corpus; the other two are multiview_resolve, not on the web); **needs the next OMW_WEBGPU=1 bake's wgsl/out**. The
+rain's keys judged
+with the ones the page compiled before the state (ShaderManager records a key once a page: the WebGL2 pass booted under
+the region's own rain, `boot sky {"next":4}` on wg10-1, and compiled it then; `weatherKeyCheck` `earlier` / `want`,
+SKY_STATES `weatherKey`); s1001's cabin views turned from the hull wall (yaw 92: 137 colours) to the cabin's furniture
+under the lantern (yaw 170.4, from the ESM's CELL refs; wg10-3 on the same images: 206/203 colours on WebGL2, 219/245 on
+WebGPU, s1001 PASS on both, ratio median 1.09); chargen-deck judged by the dim rule (a two-thirds sky view,
+200-249 colours over three runs).
+
+**Expected ratio at the next bake: unchanged, ~1.06-1.12** (nothing in this round changes the engine's frame). 0.9x
+needs step 1 above, an engine change and its bake.
 
 **The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
 run once per renderer pass, so the same walk is shot on both:
