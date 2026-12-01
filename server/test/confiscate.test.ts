@@ -123,3 +123,44 @@ test('Confiscated into the Census and Excise Office evidence chest is filed (OT3
   const cont = (await new CellStore(dataDir).get(CENSUS)).containers['c:414037:0'];
   assert.deepEqual(cont?.views?.[charId]?.items, [{ id: 'misc_dwrv_goblet00', n: 3 }], 'the goods are in the Census office chest');
 });
+
+// OT3-1063 (finding 019): the goods filed are the thief's to break in for, as in vanilla. Vanilla locks
+// the chest again at every confiscation (lock 50), so a character's earlier pick no longer holds; the
+// thief who picks it again is served their view (the goods), a friend who picks it sees the shared,
+// empty chest and cannot take them.
+test('a new confiscation locks the evidence chest again for the thief; the thief, not a friend, gets the goods back (finding 019)', async (t) => {
+  const { dataDir, server, a, charId } = await setup(t, true);
+  const CENSUS = 'Seyda Neen, Census and Excise Office'; // as the engine names it
+  const EV = { __refnum: { index: 414037, contentFile: 0 } };
+  server.world.evidenceChest = (c, k) => c.toLowerCase() === CENSUS.toLowerCase() && k === 'c:414037:0';
+  server.world.contentLock = (c, k) => (c.toLowerCase() === CENSUS.toLowerCase() && k === 'c:414037:0' ? { level: 50 } : undefined);
+  a.sendCellChange(CENSUS, 0, 0, 0);
+  await a.waitEvent('WorldCellState');
+  // An earlier visit: A picked the chest (their own unlock, OT3-381).
+  a.sendEvent('ObjectLock', { ref: EV, cellKey: CENSUS, hand: true });
+  a.sendEvent('Confiscated', { ref: EV, cellKey: CENSUS, itemId: 'misc_dwrv_goblet00', n: 3 });
+  await wait(150);
+  await server.flush();
+  const doc = await new CellStore(dataDir).get(CENSUS);
+  assert.ok(!(doc.unlocked?.['c:414037:0'] ?? []).includes(charId), 'the confiscation locked the chest again for the thief');
+  // Locked for A: an open is served nothing.
+  a.inbox.events.length = 0;
+  a.sendEvent('ContainerOpen', { ref: EV, cellKey: CENSUS, contents: [] });
+  await assert.rejects(a.waitEvent('ContainerState', () => true, 400), 'a locked evidence chest is not served');
+  // A picks it again: their view, the goods.
+  a.sendEvent('ObjectLock', { ref: EV, cellKey: CENSUS, hand: true });
+  a.sendEvent('ContainerOpen', { ref: EV, cellKey: CENSUS, contents: [] });
+  const st = (await a.waitEvent('ContainerState', () => true, 2000)).value as { items: { id: string; n: number }[] };
+  assert.deepEqual(st.items.map((i) => [i.id, i.n]), [['misc_dwrv_goblet00', 3]], 'the thief is served the goods');
+  // A friend picks the same chest: the shared row, empty.
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Friend');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange(CENSUS, 0, 0, 0);
+  await b.waitEvent('WorldCellState');
+  b.sendEvent('ObjectLock', { ref: EV, cellKey: CENSUS, hand: true });
+  b.sendEvent('ContainerOpen', { ref: EV, cellKey: CENSUS, contents: [] });
+  const sb = (await b.waitEvent('ContainerState', () => true, 2000)).value as { items: object };
+  assert.equal(Object.keys(sb.items).length, 0, 'the friend sees an empty chest');
+});

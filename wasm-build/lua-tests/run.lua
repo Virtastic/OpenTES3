@@ -6617,6 +6617,33 @@ do
   check('a confiscation into the Census office evidence chest is sent, not dropped as chargen play', inCensus == 1, inCensus .. ' sent')
   check('only Confiscated may leave a chargen cell', objects.CHARGEN_OK ~= nil and objects.CHARGEN_OK.Confiscated == true
     and (function() local n = 0; for _ in pairs(objects.CHARGEN_OK) do n = n + 1 end; return n end)() == 1)
+  -- OT3-1063 (finding 019): and the thief can break in for them. The evidence chest's hand unlock,
+  -- open and takes leave the Census office; nothing else there does.
+  local censusCell = { name = 'Seyda Neen, Census and Excise Office', isExterior = false }
+  local evc = { id = 'ev3', recordId = 'stolen_goods', contentFile = 'morrowind.esm', cell = censusCell, isValid = function() return true end }
+  local desk = { id = 'desk1', recordId = 'com_chest_02_census', contentFile = 'morrowind.esm', cell = censusCell, isValid = function() return true end }
+  check('the evidence chest is known by its record', objects.isEvidenceChest(evc) and not objects.isEvidenceChest(desk)
+    and objects.isEvidenceChest({ recordId = 'Stolen_Goods' }) and not objects.isEvidenceChest({}))
+  check('its open, take and hand unlock may leave a chargen cell',
+    objects.chargenMayLeave('ContainerOpen', evc, {}) and objects.chargenMayLeave('ContainerOpRequest', evc)
+    and objects.chargenMayLeave('ObjectLock', evc, { hand = true }))
+  check('...not a script lock on it, nor anything about another chest there',
+    not objects.chargenMayLeave('ObjectLock', evc, { lockLevel = 50 }) and not objects.chargenMayLeave('ObjectLock', evc, {})
+    and not objects.chargenMayLeave('ContainerOpen', desk, {}) and not objects.chargenMayLeave('ContainerOpRequest', desk)
+    and not objects.chargenMayLeave('ObjectLock', desk, { hand = true }) and not objects.chargenMayLeave('DoorState', evc, {}))
+  local function count(name, key)
+    local n = 0
+    for _, c in ipairs(env.calls.events) do if c.name == name and (key == nil or c.body.cellKey == key) then n = n + 1 end end
+    return n
+  end
+  local opsBefore = count('ContainerOpRequest')
+  local evOp = objects.sendContainerOp(evc, 'take', 'misc_com_bottle_14', 1)
+  check('a take from the Census office evidence chest is reported', evOp ~= nil and count('ContainerOpRequest') == opsBefore + 1)
+  local deskOp = objects.sendContainerOp(desk, 'take', 'misc_com_bottle_14', 1)
+  check('a take from any other Census office chest stays local', deskOp == nil and count('ContainerOpRequest') == opsBefore + 1)
+  local o779 = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local sa = o779:match('local function sendAddressed%(eventName, obj, extra%)(.-)\nend') or ''
+  check('wired: sendAddressed asks chargenMayLeave', sa:find('not objects.chargenMayLeave(eventName, obj, extra)', 1, true) ~= nil)
   local cpp = io.open('./openmw/apps/openmw/mwmechanics/mechanicsmanagerimp.cpp'):read('*a')
   check('the engine notes each moved stack on a multiplayer client',
     cpp:find('MWMP::effectNote("confiscate", targetContainer)', 1, true) ~= nil and cpp:find('note.mCount = toMove;', 1, true) ~= nil)

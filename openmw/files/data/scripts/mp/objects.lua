@@ -378,6 +378,28 @@ local isChargenCell = shared.isChargenCell
 local CHARGEN_OK = { Confiscated = true }
 objects.CHARGEN_OK = CHARGEN_OK
 
+-- OT3-1063 (finding 019): AND GETTING THE GOODS BACK. Filed (OT3-779), the goods sat in the thief's
+-- own view of that chest on the server, but breaking in could never reach them: the hand unlock,
+-- the open and the take were all dropped as chargen play, so the server never served the view and
+-- never heard the take. Within the session the engine's own copy still held them (an unreported
+-- take, the view kept them too); from the next session on the chest opened empty, forever. Seyda
+-- Neen is where most first arrests happen. The evidence chest (record stolen_goods, the one the
+-- engine files into, World::confiscateStolenItems) takes its open, its takes and puts and its hand
+-- unlock; nothing else in a chargen cell is reported, and a script's lock change on it stays local.
+local function isEvidenceChest(obj)
+    local ok, rid = pcall(function() return obj.recordId end)
+    return ok and type(rid) == 'string' and rid:lower() == 'stolen_goods'
+end
+objects.isEvidenceChest = isEvidenceChest
+
+-- May this event about `obj` leave a chargen cell? (pure: event name, object, body)
+function objects.chargenMayLeave(eventName, obj, extra)
+    if CHARGEN_OK[eventName] then return true end
+    if not isEvidenceChest(obj) then return false end
+    if eventName == 'ContainerOpen' or eventName == 'ContainerOpRequest' then return true end
+    return eventName == 'ObjectLock' and type(extra) == 'table' and extra.hand == true and extra.lockLevel == nil
+end
+
 local function sendAddressed(eventName, obj, extra)
     local addr = addrOf(obj)
     if not addr then
@@ -387,7 +409,7 @@ local function sendAddressed(eventName, obj, extra)
     extra = extra or {}
     for k, v in pairs(addr) do extra[k] = v end
     extra.cellKey = extra.cellKey or cellKeyOfObj(obj)
-    if isChargenCell(extra.cellKey) and not CHARGEN_OK[eventName] then
+    if isChargenCell(extra.cellKey) and not objects.chargenMayLeave(eventName, obj, extra) then
         dropOut(eventName, 'chargen-cell', tostring(extra.cellKey))
         return false
     end
@@ -3192,9 +3214,9 @@ end
 function objects.sendContainerOp(obj, op, itemId, n, watch, script, stacks)
     -- SAID, so a lost loot can be followed on prod (clientlog ships '[mp] loot:' lines).
     print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', guard.rid(obj)))
-    if isChargenCell(cellKeyOfObj(obj)) then
+    if isChargenCell(cellKeyOfObj(obj)) and not objects.chargenMayLeave('ContainerOpRequest', obj) then
         dropOut('ContainerOpRequest', 'chargen-cell', guard.rid(obj))
-        return nil -- tutorial cells are local-only, by design
+        return nil -- tutorial cells are local-only, by design (the evidence chest aside: finding 019)
     end
     opCounter = opCounter + 1
     local addr = addrOf(obj)

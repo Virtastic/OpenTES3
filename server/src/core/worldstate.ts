@@ -4823,6 +4823,15 @@ export class WorldState {
     const have = view.items.find((i) => i.id === itemId);
     if (have) have.n += take; else view.items.push({ id: itemId, n: take });
     view.stateSeq++;
+    // OT3-1063 (finding 019): THE CHEST IS LOCKED AGAIN, as vanilla locks it at every confiscation
+    // (MechanicsManager::confiscateStolenItems: lock(50)). A character who once picked it kept it
+    // open for good (their hand unlock, OT3-381), so the next arrest's goods were back in reach
+    // without a pick. Only their own unlock: the shared row and anyone else's are not theirs.
+    const pickers = doc.unlocked?.[ref.key];
+    if (pickers?.includes(player.charId)) {
+      const left = pickers.filter((c) => c !== player.charId);
+      if (left.length) doc.unlocked![ref.key] = left; else delete doc.unlocked![ref.key];
+    }
     this.cells.markDirty(cellKey);
     const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: -take }); // off the pack, both docs journalled
     if (debited && debited.length) { const at = view.items.find((i) => i.id === itemId); if (at) addStates(at, debited); } // OT3-969
