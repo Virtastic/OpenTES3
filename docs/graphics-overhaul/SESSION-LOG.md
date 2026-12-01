@@ -995,3 +995,50 @@ Queue for the next agent:
    interior dust and light shafts; and the storms note's open check: whether the soft-particle fade on the 400-unit
    puffs (`particleSize` 400) hides their wall intersections in Ald'ruhn's streets, from a frame once `DRAWUP_WEATHER`
    exists.
+
+---
+
+## 2026-12-01: research pass 23 (twentieth standing agent, branch ot3-fan-gfx1065t)
+
+Queue item 0 of pass 22 first: INDEX.md's 📎 comment (f8857464) was updated from the committed file and checked
+identical to it (13:46 UTC). The run-bound items had nothing to read yet: at 13:47 `aa-1094ea84.out` held only the
+harness image build and `edge-aa/` one frame (`webgl2-high-hud-shown-on.png`), so release 5's AA reading stays queued.
+This pass took queue item 6's first subject. One new note with its 📎 comment (c9380bc2); INDEX.md's comment is
+updated again for the new row, and this log's (ef206483) is updated last. Scratch readers (`LIGH` records and
+placements, NIF particle controllers, alpha and material blocks, node transforms, DDS flame textures, candle spacing
+per interior; pure Python) are in the scratchpad's `gfxt/`; nothing in the repo.
+
+- **`fire-flames-candles-torches.md` (P1).** Fire is an interior subject: 13,742 of the 16,631 modelled light
+  placements carry particle flames or smoke, 13,451 of them inside. Classes: candle flames 2-2.5 units (8,011),
+  torches and sconces 5-12.5 (4,172), braziers and fire pits 35-50 (1,139). Flames are additive, emissive 1, 64 px
+  DXT3 textures; smoke is alpha-blended, emissive 0.
+  - The original lit vertices with a 0..1 clamp, so a flame showed exactly its texture. The web build lights
+    particles per vertex (`particle point lighting`) with `clamp lighting = false`; a flame sits 0-10 units from its
+    own `AttachLight`, so its own light reaches it at `r/(3d)` (4-28x), and particle normals are a fixed
+    `(0.3, 0.3, 0.3)`, so one side of every flame, in a fixed world direction, clips to yellow-white; smoke near a
+    flame goes white. The Mages Guild night frame: 22 of 64 hot pixels at R 255 / G 200+.
+  - Across a hall a candle flame is 1-2 px (farthest other candle in the cell p50 1,617 units, p90 4,504) and
+    twinkles; no glow, no heat shimmer.
+  - FL1 particle lighting clamped to 0..1 again (two `min()`; the `?clamplight=1` A/B first), FL2 phone-wire minimum
+    flame size with constant light, FL3 fire glare halos from the Fire-flag lights (look call), FL4 HDR flames with
+    OT3-1110, FL5 heat shimmer over braziers (high), FL6 the flame breathes with its light.
+
+Queue for the next agent:
+
+0. **Check this log's 📎 comment (ef206483) against the committed file** (pass 23 updated it last; if it differs,
+   update it, alone in its context).
+1. Release 5's s1068 (`1094ea849`, with `e0a2ba654`), once `~/opentes3-work/logs/aa-1094ea84.*` holds a finished run
+   and the frames are in `.claude/worktrees/sweep-1094ea84/wasm-build/harness-out/edge-aa/`: `Failed parsing
+   technique` absent, on/off pairs per tier, hard steps against the no-AA baseline in `frames-release-2c-read.md`;
+   zooms of hair, stars, leaf cards, and the far candles of the fire note (FL2: does the AA pass dim them?).
+2. The atlas fix (`0c9b9989c`, in release 5): s1283 under A3, folded into `atlas-retail-mip-chains.md`; the live
+   `atlasMeshes` once release 5 is live (read-only, aggregated).
+3. After WebGPU round 11: the five views' draw p50, `RenderLeaf / State`, `Scene::draw` into the parity note.
+4. A week of live telemetry: the `bound=` split per GPU class into `budget-realism-per-tier-combined.md`; the weather
+   note's O2 saving, if telemetry carries the weather.
+5. s1281 (OT3-1070) shimmer numbers into the INDEX row; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+6. The fire note's FL1 A/B, when the coordinator has a slot: s1280 `balmora-mages-night` with and without
+   `?clamplight=1` on the current images, the flame crop's clipped share; name a long candle-lit hall pose for FL2
+   from the scratch candle-spacing list (cells whose candles are 2,000+ units apart).
+7. Run-free subjects still uncovered: interior dust and light shafts (beyond the windows note's W3), and the storms
+   note's open check (soft-particle fade on the 400-unit puffs in Ald'ruhn's streets, once `DRAWUP_WEATHER` exists).
