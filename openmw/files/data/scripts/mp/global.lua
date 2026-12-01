@@ -4144,6 +4144,7 @@ local eventHandlers = {
             end
         end
         pcall(function() (item.count > 1 and item:split(1) or item):moveInto(to) end)
+        if data.share then return end -- OT3-1063: the companion share moves no purse
         pcall(function()
             local gold = types.Actor.getBarterGold(m)
             types.Actor.setBarterGold(m, math.max(0, gold + (data.sell and -value or value)))

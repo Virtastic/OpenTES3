@@ -3555,12 +3555,18 @@ do
     and idn:find("if dead and wasDead and now - (deathSentAt or 0) >= 5 then\n            mp.sendEvent('PlayerDeath', { n = deathN })", 1, true) ~= nil)
   -- #34: svc:open:<Mode>[:<recordId>] / svc:close:<Mode>; barter:open/close stay as aliases.
   check('player.lua opens any service window through svc:open and keeps barter:open as its alias',
-    p:find('local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true }', 1, true) ~= nil
+    p:find('local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true, Companion = true }', 1, true) ~= nil
     and p:find("if cmd == 'barter:open' then svcMode = 'Barter'", 1, true) ~= nil
     and p:find("svcMode, wantMerchant = cmd:match('^svc:open:(%a+):?(.*)$')", 1, true) ~= nil
     and p:find('I.UI.addMode(svcMode, { target = best })', 1, true) ~= nil
     and p:find("local closeMode = cmd == 'barter:close' and 'Barter' or cmd:match('^svc:close:(%a+)$')", 1, true) ~= nil
     and p:find('I.UI.removeMode(closeMode)', 1, true) ~= nil)
+  -- OT3-1063: share:give:/share:take: move one item through an open Companion window, no purse.
+  check('player.lua hands items through the companion share (share:give:/share:take:) and mpTestBarter moves no purse for it',
+    p:find("shareDir, shareId = cmd:match('^share:(give):(.+)$')", 1, true) ~= nil
+    and p:find("shareDir, shareId = cmd:match('^share:(take):(.+)$')", 1, true) ~= nil
+    and p:find("share = shareDir ~= nil", 1, true) ~= nil
+    and io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a'):find("if data.share then return end -- OT3-1063: the companion share moves no purse", 1, true) ~= nil)
   -- #76: threat.lua was dead code (the relayed CombatHit shape never matched); gone with its
   -- call sites and its CMake entry.
   local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')

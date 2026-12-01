@@ -201,7 +201,9 @@ local GOLD_SERVICE_MODES = {
 
 local barterTarget = nil -- harness 'barter:open' / 'svc:open': the NPC whose purse is mirrored
 -- The service windows the harness may open on an NPC (svc:open:<Mode>); the UI mode names.
-local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true }
+-- OT3-1063: Companion too (svc:open:Companion:<recordId>): the companion share a scenario hands
+-- items through (share:give:/share:take: below).
+local SERVICE_MODES = { Barter = true, Training = true, Travel = true, SpellCreation = true, Enchanting = true, Companion = true }
 local walkCmd = nil -- harness 'walk:<dx>,<dy>,<ms>' injection
 local jumpFrames = 0 -- harness 'jump': frames left holding the jump control (an edge the input sender cannot miss)
 -- harness 'use:<ms>' -- wait, that name is taken by the inventory hook; this is 'press:<ms>':
@@ -1454,9 +1456,15 @@ local function dispatch(cmd)
         local tradeDir, tradeId = cmd:match('^barter:(sell):(.+)$')
         if not tradeDir then tradeDir, tradeId = cmd:match('^barter:(buy):(.+)$') end
         if not tradeDir then tradeDir, tradeId = cmd:match('^barter:(buypaid):(.+)$') end
+        -- OT3-1063: share:give:<recordId> / share:take:<recordId>: one item between the pack and the
+        -- companion of an open Companion window (svc:open:Companion:<recordId>); no purse moves.
+        local shareDir, shareId = cmd:match('^share:(give):(.+)$')
+        if not shareDir then shareDir, shareId = cmd:match('^share:(take):(.+)$') end
+        if shareDir then tradeDir, tradeId = (shareDir == 'give') and 'sell' or 'buy', shareId end
         if tradeDir then
             if barterTarget and barterTarget:isValid() then
-                core.sendGlobalEvent('mpTestBarter', { merchant = barterTarget, id = tradeId, sell = tradeDir == 'sell', pay = tradeDir == 'buypaid' })
+                core.sendGlobalEvent('mpTestBarter', { merchant = barterTarget, id = tradeId, sell = tradeDir == 'sell', pay = tradeDir == 'buypaid',
+                    share = shareDir ~= nil })
             else
                 print('[mp] barter:' .. tradeDir .. ': no barter window open (barter:open first)')
             end
