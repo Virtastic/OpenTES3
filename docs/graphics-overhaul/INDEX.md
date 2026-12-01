@@ -13,7 +13,7 @@ Effort: S = hours to 2 days, M = 3-10 days, L = 2+ weeks.
 
 | # | what | note | pri | effort | rebake |
 |---|---|---|---|---|---|
-| 1 | **An SMAA (MIT) or FXAA-style pass in the post chain.** The live game has no anti-aliasing at all: post-processing is on by default and forces the scene single-sample, SSAA is off, the Options AA setting does nothing. | `post-antialiasing.md` | P0 | S-M | engine + WG5 |
+| 1 | **An SMAA (MIT) or FXAA-style pass in the post chain.** The default game has no anti-aliasing at all: post-processing is on by default and forces the scene single-sample, and the only web AA is SSAA through the Options dropdown (off by default, 2.25-4x fragment cost). | `post-antialiasing.md` | P0 | S-M | engine + WG5 |
 | 2 | **Measure, then default on, the load-time texture atlas** (OT3-211, built and off "until measured"). `MESH-HANDFIX.md` puts it at -59% of the top-100 meshes' draws on top of the alpha fixes; the frame is CPU-bound on draws. | `meshes-alpha-atlas-drawcalls.md` | P0 | S | none to measure |
 | 3 | **Mipmaps for the ~137 world textures that ship without them** (armour, clothes, weapons; counted from the retail BSAs): built in the browser, so they stop shimmering on NPCs at range. | `textures-missing-mipmaps.md` | P1 | S | engine |
 | 4 | **A stable light cut** (distance to the bound, not its centre; hysteresis) and OT3-1049 in the same function, so lamp pools stop popping wherever more than 32 lights reach a chunk. Run s1280 at night first. | `lighting-light-limits.md` | P1 | S | engine |
@@ -24,7 +24,7 @@ Effort: S = hours to 2 days, M = 3-10 days, L = 2+ weeks.
 | 9 | **Count draws and time the GPU on WebGL2** (a JS counter in the context wrapper, timer queries where available) in the telemetry line, so every later change is measured on real players' machines. | `perf-cpu-draw-calls.md` | P1 | S | page; engine for timers |
 | 10 | **Night and interior readability without more gamma:** a night-ambient multiplier and a shoulder tone curve, A/B'd at night (a look call). | `lighting-ambient-interiors-night.md`, `post-tonemap-bloom-grading.md` | P2 | S-M | engine |
 
-Next in line: weather particle occlusion on (`sky-weather-sunglare-particles.md`, P2, S), depth-only
+Next in line: single-pass terrain splatting (`terrain-single-pass-triplanar.md`, P1, L: every near terrain chunk is drawn and lit once per texture layer, 2.4-3.7 times on average), weather particle occlusion on (`sky-weather-sunglare-particles.md`, P2, S), depth-only
 SSAO and CAS sharpening (`post-ssao-sharpen.md`, P2, M/S), soft shadow PCF (P2, S), clustered
 lighting on WebGPU (P2, L), MOP as a served mod after a permission and collision plan
 (`upstream-openmw-community.md`, P1 to investigate).
@@ -43,6 +43,7 @@ lighting on WebGPU (P2, L), MOP as a served mod after a permission and collision
 | `upstream-openmw-community.md` | Upstream 0.49-0.52, MGE XE, community shaders, MOP/PfP/Atlas, texture packs, licences | upstream | P1 / P2 / P3 | varies |
 | `meshes-fixes-smoothing.md` | Vanilla mesh defects, the fix list, load-time smoothing | meshes | P1 / P2 / P3 | S / M / M |
 | `meshes-alpha-atlas-drawcalls.md` | Alpha test, the texture atlas, instanced statics | meshes/perf | P0 / P1 / P2 | S / S / L |
+| `terrain-single-pass-triplanar.md` | Terrain: one draw per texture layer (2.4-5.6 per chunk, counted), single-pass splatting, triplanar slopes, detail texture | terrain/perf | P1 / P2 / P3 | L / S / S |
 | `meshes-distant-land-objects.md` | Distant land (OT3-811), object paging, LOD, groundcover | meshes/terrain | P1 / P2 / P3 | S / L / M |
 | `water-reflection-shore.md` | Water reflections, refraction, shore, SSR | water | P1 / P2 / P3 | S / S / L |
 | `post-antialiasing.md` | Anti-aliasing: SMAA/FXAA, MSAA under post, SSAA | post | P0 / P1 / P2 | S / L / S |
@@ -62,4 +63,5 @@ lighting on WebGPU (P2, L), MOP as a served mod after a permission and collision
   retail BSAs (6307 textures).
 - Web research: web3dsurvey.com (WebGL2/WebGPU capability shares), OpenMW docs and CHANGELOG, GitHub/
   GitLab repos of the community shaders, Nexus permission lines (from search snippets; re-check).
+- A read-only count of the land texture layers per cell and chunk from the masters' LAND `VTEX` records, and of the `LTEX` textures' sizes.
 - Not yet available: s1280 (the draw-up) has never run; no s905/s850 result is stored.

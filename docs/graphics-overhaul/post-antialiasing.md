@@ -13,11 +13,17 @@ trunks, water edges; the fix is a shader file).
   `__EMSCRIPTEN__` block) sets `effectiveSamples = 1`: WebGL2 cannot resolve a multisampled *depth*
   buffer into a texture, and post needs a sampleable depth. The comment says AA under post "is
   provided by SSAA (?ss=N)".
-- **SSAA is off by default** (`play/index.html` ~2060-2090: `?ss=N` or `localStorage
-  opentes3_ss`, capped at 2x and at 5.5 Mpx total). Nothing in the game's own UI turns it on.
-- **The Options menu's antialiasing setting therefore does nothing** while post is on (the default),
-  and `antialias alpha test = true` is a no-op (it needs MSAA).
-- So **no anti-aliasing at all** in the default game, on either renderer. The s989 stills
+- **SSAA is the web's only AA, and it is off by default.** The in-game Options "Antialiasing"
+  dropdown (stored 0/2/4) drives supersampling instead of MSAA on the web:
+  `RenderingManager::processChangedSettings` (`renderingmanager.cpp:1478-1488`) maps Off/2/4 to a
+  factor 1.0/1.5/2.0 and calls the page's `window.__omwSetSSAA` (`play/index.html` ~2140-2170), which
+  resizes the drawing buffer (capped at 2x and a 5.5 Mpx ceiling; persisted in `localStorage
+  opentes3_ss`; `?ss=N` for QA). The comment says "measured free at 60fps (CPU-bound, GPU absorbs
+  the 4x fragments)" on the dev machine; on an integrated GPU at 1080p, 2x is 4x the fragment work.
+- `antialias alpha test = true` is a no-op on the web (it needs MSAA; OT3-964 notes the engine keeps
+  the plain alpha test).
+- So **no anti-aliasing at all in the default game**, on either renderer, unless a player finds the
+  Options dropdown (and pays for SSAA). The s989 stills
   (`~/opentes3-work/logs/wg-1d7e11cf-evidence/s989/seyda-neen/webgl2-street.png`, Balmora
   `webgl2-rooftops.png`) show stair-stepped fence posts, roof edges and trunk silhouettes at
   1280x720. Alpha-tested foliage (now more of it since OT3-964 turned blended leaves into alpha
@@ -80,11 +86,13 @@ s1013/s1012 on both renderers). Frame time: MSAA 4x on an iGPU at 1080p costs 2-
 bin (the black-square smoke bug), the water RTTs (`shouldAddMSAAIntermediateTarget`), and memory on 8
 GB laptops. **Needs:** engine rebake.
 
-## Improvement 3 (P2): expose SSAA as a real option
+## Improvement 3 (P2): SSAA 1.5x by default where the GPU has room
 
-`?ss=2` already works and is the best quality, at 4x fragment cost. Put it in the Settings tab
-(Renderer row's neighbour) as "Supersampling" for strong GPUs, not as a default. Effort: hours (page
-only, no rebake).
+The Options dropdown already offers SSAA (1.5x/2x). Since the frame is CPU-bound on most clients,
+SSAA 1.5x (2.25x fragments) may cost nothing on a discrete GPU. With the GPU timer
+(`perf-cpu-draw-calls.md` Improvement 2), the page could default to 1.5x on the high tier when the
+measured GPU time leaves room, and stay at the post AA pass otherwise. Effort: S after the timer
+(page only). Do it after Improvement 1, not instead of it.
 
 ## Order
 
