@@ -68,7 +68,12 @@ applied only by the peer, only when the home store was loaded, and only within t
   (44e03bfb6) may name an actor that left; such an actor is carried there once, then its next crossing corrects the
   rows. The same staleness already drove the old grant.
 - The scenario: s1337 (finding 044-046) relogs with the companion indoors on a live peer, not across a peer restart.
-  A restart leg (the harness restarting the world mid-scenario) would prove it in the engine; not written.
+  Pass 19 wrote s1338 (92c3f9285, not run): the harness already restarts the peer mid-scenario (s119: a managed peer is
+  killed with `pgrep -x openmw | xargs kill -9`, and the server restarts it and re-anchors the occupied cells), so no new
+  hook was needed. A takes the companion indoors, the peer is killed; the fresh peer must log carrying it into the house
+  (grant away) and A still has it; B joins after the restart on the street, where its engine must carry its copy into the
+  house; B through the same door sees it where A does; A walks back out and it follows.
+- The mirror case (the companion walks home while a friend who had its copy away is elsewhere) is finding 049.
 
 ## Proof
 
