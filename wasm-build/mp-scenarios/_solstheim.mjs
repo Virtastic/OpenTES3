@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOT, RETAIL, ROOT, factsOf, realTables } from './_phase.mjs';
 import { STEP, docByGlobal, hasExpr, pick } from './_journey.mjs';
-import { bot, stageExpr, stageOf } from './_dialogue.mjs';
+import { bot, choose, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { MARK, scriptMove, seam } from './_contract.mjs';
 
 export { MARK, seam };
@@ -141,6 +141,51 @@ export async function storedUntil(ctx, mark, pred, ms = 20_000) {
     if (d && pred(d)) return d;
   }
   return d;
+}
+
+// ---------------------------------------------------------------- one conversation, every line named
+/** OT3-1030 (s1220-s1222): converse() with the GREETING checked too. Opens one conversation with
+ *  `npc`; when `greeting` is given, the INFO that greeted must be it (a greeting whose result says
+ *  Goodbye closes the window: then `steps` must be empty). Then `steps` in the same conversation:
+ *  `{ topic, info }` asks a topic and wants INFO `info`; `{ choice, info }` answers the open menu.
+ *  A topic the NPC does not offer is taught with topic: and the conversation reopened (logged, as
+ *  converse); the reopened greeting is not checked again. Every `info` is also pinned against the
+ *  ESMs by the scenario's plan test (server/test/bloodmoon-lines.test.ts, LINES). */
+export async function talkLines(ctx, c, npc, { greeting = null, steps = [], side = 0, keepOpen = false } = {}) {
+  const granted = () => c.waitFor('JSON.parse(window.omw.state.dialogueLock||"{}").granted === true', STEP, `${c.name} was not granted a conversation with ${npc}`);
+  let r = await talkTo(ctx, c, npc, { side });
+  if (greeting !== null) {
+    const got = [String(r.info), ...(Array.isArray(r.responses) ? r.responses.filter((x) => x && x.type !== 'voice').map((x) => String(x.info)) : [])];
+    assert.ok(r.adopted || got.includes(String(greeting)), `${c.name}: ${npc} greeted with INFO ${r.info}, not ${greeting} (responses ${JSON.stringify(r.responses)})`);
+    if (r.adopted) ctx.log(`  (${c.name}: ${npc}'s conversation was already open (a ForceGreeting): its greeting INFO is not in the report)`);
+  }
+  if (steps.length === 0) { if (!keepOpen) await goodbye(c).catch(() => {}); return r; }
+  await granted();
+  for (const s of steps) {
+    if (s.topic) {
+      if (!(r.topics ?? []).includes(s.topic)) {
+        ctx.log(`  (${c.name}: ${npc} does not offer "${s.topic}" (offered ${JSON.stringify(r.topics)}): taught with topic: and the conversation reopened)`);
+        await goodbye(c).catch(() => {});
+        await teachTopic(c, s.topic);
+        r = await talkTo(ctx, c, npc, { side });
+        await granted();
+      }
+      r = await pickTopic(c, s.topic, { expectInfo: s.info ?? null });
+    } else if (s.choice !== undefined) {
+      assert.ok(r.inChoice || (r.choices ?? []).length > 0, `${c.name}: ${npc} opened no choice menu before choice ${s.choice} (info ${r.info}, responses ${JSON.stringify(r.responses)})`);
+      r = await choose(c, s.choice, { expectInfo: s.info ?? null });
+    }
+  }
+  if (!keepOpen) await goodbye(c).catch(() => {});
+  return r;
+}
+/** The engine's value of story global `name` (0 when the mirror has none: the content default). */
+export async function gOf(c, name) { return Number((await globalsOf(c, [name]))[name.toLowerCase()] ?? 0); }
+/** Waits for the engine's global `name` to read `v`; the failure says what it reads. */
+export async function globalIs(c, name, v, what, ms = STEP) {
+  const expr = `(function(){var g=JSON.parse(window.omw.state.globalVars||"{}");for(var k in g){if(k.toLowerCase()===${JSON.stringify(name.toLowerCase())})return Number(g[k])===${Number(v)};}return ${Number(v)}===0;})()`;
+  try { await c.waitFor(expr, ms, what); }
+  catch (e) { throw new Error(`${c.name}: ${what}: ${name} reads ${await gOf(c, name)}, not ${v} (${e.message.split('\n')[0]})`); }
 }
 
 export function noLuaErrors(...clients) {
