@@ -367,3 +367,11 @@ test('boot survives a cut download and an early resize, and preloads the most-mi
   assert.ok(index.includes("window.__omwResizePending = false; window.dispatchEvent(new Event('resize'))"), 'the held resize is replayed');
   assert.ok(index.includes('drcreak_opn|') && index.includes('menu_background\\.bik$/i'), 'the most-missed files are preloaded');
 });
+
+test('OT3-1058: a Discord invite help link reads "Need an invite code? Join our Discord", any other link "Get an invite code here."', () => {
+  const i = play.indexOf('const helpLink');
+  const block = play.slice(i, play.indexOf("const help = ", i));
+  assert.match(block, /discord\\.gg\|\(www\\.\)\?discord\(app\)\?\\.com/, 'Discord links are recognised');
+  assert.match(block, /Need an invite code\? <a href="\$\{esc\(auth\.inviteHelpUrl\)\}" rel="noopener">Join our Discord<\/a>/);
+  assert.match(block, /Get an invite code here\./, 'other https links keep the generic wording');
+});

@@ -173,7 +173,10 @@
   // WHERE TO GET A CODE: shown on the invite form AND on a refused sign-in (the refusal note
   // replaces the form's note, so it must carry the link too: v1 prod 2026-10-19).
   const helpLink = typeof auth.inviteHelpUrl === 'string' && /^https:\/\//.test(auth.inviteHelpUrl)
-    ? ` <a href="${esc(auth.inviteHelpUrl)}" rel="noopener">Get an invite code here.</a>` : '';
+    ? (/^https:\/\/(discord\.gg|(www\.)?discord(app)?\.com)\//i.test(auth.inviteHelpUrl)
+      // OT3-1058: the maintainer's wording when the code comes from the project's Discord.
+      ? ` Need an invite code? <a href="${esc(auth.inviteHelpUrl)}" rel="noopener">Join our Discord</a> and ask there.`
+      : ` <a href="${esc(auth.inviteHelpUrl)}" rel="noopener">Get an invite code here.</a>`) : '';
   const help = helpLink || ' Ask whoever runs it for the invite code.';
   if (auth.allowRegistration === false) {
     note('This server is not taking new players: sign-in works for existing accounts, but new '
