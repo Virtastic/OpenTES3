@@ -261,6 +261,9 @@ export interface Player {
   // still owes (settled as it refills), and the last map the client declared (playerstate.ts).
   statBucket?: Record<string, { tokens: number; at: number }>;
   statPending?: { attributes?: Record<string, number>; skills?: Record<string, number> };
+  /** OT3-1063 (finding 043): a declared reputation above what the window allowed, paid out as it
+   *  refills (playerstate.ts settleHeldReputation). */
+  repHeld?: number;
   statDeclared?: { attributes?: Record<string, number>; skills?: Record<string, number> };
   // #359: Σ(magnitude) of PlayerActiveSpells adds in the current window (playerstate.ts).
   activeMagWindowAt?: number;

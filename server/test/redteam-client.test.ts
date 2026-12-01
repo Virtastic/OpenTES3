@@ -664,9 +664,11 @@ test('#369/OT3-278 a stat rises from a per-key bucket: clamped, never refused wh
   let refused = c.waitEvent('StateRefused');
   c.sendEvent('PlayerLevel', { level: 5, reputation: 5 }); // +2
   assert.equal(((await refused).value as { kind: string }).kind, 'PlayerLevel');
-  refused = c.waitEvent('StateRefused');
-  c.sendEvent('PlayerLevel', { level: 3, reputation: 16 }); // +11
-  assert.equal(((await refused).value as { kind: string }).kind, 'PlayerLevel');
+  // +11: OT3-1063 (finding 043) holds back the reputation alone (the window's 10 land, the
+  // rest waits for the refill); the message is no longer refused.
+  c.sendEvent('PlayerLevel', { level: 3, reputation: 16 });
+  await settle();
+  assert.equal(server.playerStore.getCached(charId)?.stats?.reputation, 15, 'reputation +10 per window');
   c.sendEvent('PlayerLevel', { level: 4, reputation: 15 });
   await settle();
   assert.equal(c.inbox.events.filter((e) => e.name === 'StateRefused' && (e.value as { kind: string }).kind !== 'PlayerLevel').length, 0,

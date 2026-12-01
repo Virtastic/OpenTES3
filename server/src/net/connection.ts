@@ -160,7 +160,7 @@ export function mergeLossy(older: Buffer, newer: Buffer, tally?: { superseded: n
   if (edges) for (const [at, carry] of edges) out[at + MOVE_FLAGS_AT] = out[at + MOVE_FLAGS_AT]! | carry;
   return out;
 }
-import { handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory } from '../core/playerstate';
+import { handleAvatarEffectsBatch, handleAvatarItemStatesBatch, handleAvatarSkillUse, handleAvatarStatsBatch, handleStateEvent, syncStateOnJoin, sendLooks, type StateCtx, clampToChargenCeiling, settlePendingStats, settleHeldInventory, settleHeldReputation } from '../core/playerstate';
 import type { WorldState } from '../core/worldstate';
 import type { Combat } from '../core/combat';
 import type { Downed } from '../core/downed';
@@ -863,6 +863,7 @@ export class Connection implements Peer {
         // before the doc is written (a held-back honest burst; playerstate.ts).
         settlePendingStats(this.ctx.stateCtx, this.player);
         settleHeldInventory(this.ctx.stateCtx, this.player); // OT3-278: what the inventory budget refilled
+        settleHeldReputation(this.ctx.stateCtx, this.player); // OT3-1063 (finding 043)
         const credit = this.player.pendingAcquired;
         this.ctx.players.update(charId, (doc) => {
           if (cellKey && pose) doc.position = { cellKey, x: pose.x, y: pose.y, z: pose.z };

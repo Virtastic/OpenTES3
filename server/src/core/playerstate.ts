@@ -852,6 +852,29 @@ function parseNumberMap(body: LTable, player: Player, name: string, clampOver = 
 // #369: a key may rise by at most `limit` per LEVEL_STEP_MS window, ACCUMULATED across
 // declarations (two +1 skill gains in ten seconds are ordinary play; +5 per tick is not). A
 // lower value never counts. Returns false when this raise would exceed the budget.
+/** What raiseWithin would still take for `key` in the current window. */
+function raiseRoom(player: Player, key: string, limit: number): number {
+  const cur = player.raiseBudget?.[key];
+  const sum = cur && Date.now() - cur.at < LEVEL_STEP_MS ? cur.sum : 0;
+  return Math.max(0, limit - sum);
+}
+
+/** OT3-1063 (finding 043): pay out the reputation handleLevel held back, as the window refills.
+ *  The client declares it again only when something else in PlayerLevel changes, so the server
+ *  converges on its own: on every later state event of this player and at the logout flush. */
+export function settleHeldReputation(ctx: StateCtx, player: Player): boolean {
+  const want = player.repHeld;
+  if (want === undefined) return false;
+  const stored = ctx.store.getCached(player.charId)?.stats?.reputation;
+  if (stored === undefined || want <= stored) { delete player.repHeld; return false; }
+  const grant = Math.min(want - stored, raiseRoom(player, 'reputation', REP_RAISE_PER_WINDOW));
+  if (grant <= 0) return false;
+  raiseWithin(player, 'reputation', grant, REP_RAISE_PER_WINDOW);
+  if (stored + grant >= want) delete player.repHeld;
+  ctx.store.update(player.charId, (doc) => (doc.stats = { ...doc.stats, reputation: stored + grant }));
+  return true;
+}
+
 function raiseWithin(player: Player, key: string, delta: number, limit: number): boolean {
   if (delta <= 0) return true;
   const nowMs = Date.now();
@@ -1265,12 +1288,6 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   // a declaration — same absurd-only bar as the movement envelope, same non-rejecting answer.
   const hadStats = ctx.store.getCached(player.charId)?.stats;
   const had = hadStats?.level;
-  // #369: reputation rides the same window budget as a stat.
-  if (reputation !== undefined && hadStats?.reputation !== undefined && !ctx.harness
-    && !raiseWithin(player, 'reputation', reputation - hadStats.reputation, REP_RAISE_PER_WINDOW)) {
-    noteGain(ctx, player, 'reputation_raise', { from: hadStats.reputation, to: reputation });
-    return no('raise_rate');
-  }
   // ...and by one per window. +1 was the legitimate step, and sixty of them a second reached
   // 255 in four seconds; a level-up takes minutes of play.
   const nowMs = Date.now();
@@ -1296,6 +1313,28 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     noteGain(ctx, player, 'level_jump', { from: had, to: level });
     return no('level_jump');
   }
+  // #369: reputation rides the same window budget as a stat (judged after the level, so a refused
+  // step spends none of it).
+  // OT3-1063 (finding 043): A SURPLUS HOLDS BACK THE REPUTATION ALONE. A raise past the window
+  // refused the whole declaration: the level, the count of skill increases and each skill's
+  // progress went with it. Two quest rewards in one conversation (the game is paused, so the
+  // client declares their sum once) or the Heart's +10 beside another reward is a rise of more
+  // than 10 in one message, and since the stored reputation never moved every later PlayerLevel
+  // carried the same surplus and was refused too: no level-up, no skill-increase count saved
+  // until relog, which then reset all of it (and the +5s, saved apart, stayed: finding 039's
+  // ruin). Now what the window allows lands, the rest waits in repHeld and is paid out as the
+  // window refills (settleHeldReputation), and the rest of the message is judged on its own.
+  let repStored = reputation;
+  if (reputation !== undefined && hadStats?.reputation !== undefined && !ctx.harness) {
+    const rise = reputation - hadStats.reputation;
+    if (!raiseWithin(player, 'reputation', rise, REP_RAISE_PER_WINDOW)) {
+      noteGain(ctx, player, 'reputation_raise', { from: hadStats.reputation, to: reputation });
+      const grant = raiseRoom(player, 'reputation', REP_RAISE_PER_WINDOW);
+      raiseWithin(player, 'reputation', grant, REP_RAISE_PER_WINDOW);
+      repStored = hadStats.reputation + grant;
+      player.repHeld = reputation;
+    } else delete player.repHeld;
+  }
   // LEVEL PROGRESS rides along (the same way reputation does): NpcStats-only in the engine, so
   // nothing carried it, and every relog reset the count of skill increases toward the next
   // level to 0 while the raised skills stayed. A player who plays in short sessions could
@@ -1307,10 +1346,10 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (levelProgress && hadStats?.levelProgress && had === level) progressCheck.noteProgress(player, levelProgress.progress - hadStats.levelProgress.progress);
   // Level-up is a specced flush point. A declaration that only moved the progress counter is
   // not: it happens on every skill gain, and the sweep (or the disconnect) persists it.
-  const progressOnly = had === level && (reputation === undefined || reputation === hadStats?.reputation);
+  const progressOnly = had === level && (repStored === undefined || repStored === hadStats?.reputation);
   ctx.store.update(player.charId, (doc) => (doc.stats = {
     ...doc.stats, level,
-    ...(reputation !== undefined ? { reputation } : {}),
+    ...(repStored !== undefined ? { reputation: repStored } : {}),
     ...(levelProgress ? { levelProgress } : {}),
     ...(skillProgress ? { skillProgress } : {}),
   }), progressOnly ? 'sweep' : 'now');
@@ -3220,6 +3259,7 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   // held back is paid out as each refills; one AvatarState covers both.
   const statsSettled = !!player.statPending && settlePendingStats(ctx, player);
   const invSettled = !!player.invHeld && name !== 'PlayerInventory' && settleHeldInventory(ctx, player);
+  if (player.repHeld !== undefined && name !== 'PlayerLevel') settleHeldReputation(ctx, player); // OT3-1063 (finding 043)
   if (statsSettled || invSettled) sendAvatarRefresh(ctx, player);
   if (name === 'PlayerDeath') {
     { // OT3-707: the death's number (a resend repeats it); core/downed.ts tells a new death by it.
