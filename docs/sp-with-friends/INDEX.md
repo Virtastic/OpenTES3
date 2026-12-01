@@ -8,7 +8,7 @@ Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 Hashes up to 5f3ccd565 are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01; later ones up to
 cf0b4af8a on ot3-fan-sp1063d (built on it; cherry-picked into OpenTES3 by d302fd67a); from ffa9d5179 on, on
 ot3-fan-sp1063e (built on OpenTES3 d302fd67a); from 28dd573f7 on, on ot3-fan-sp1063f (built on it); from ece2369a6 on, on
-ot3-fan-sp1063g (built on it); from b07924353 on, on ot3-fan-sp1063h (built on OpenTES3 542e57063); from a9a287e53 on, on ot3-fan-sp1063i (built on OpenTES3 0b1ef2a77); from e0a2ba654 on, on ot3-fan-sp1063j (built on it); from 5bf6bb279 on, on ot3-fan-sp1063k (built on it); from b35ea7186 on, on ot3-fan-sp1063l (built on it); from 3a38cfe12 on, on ot3-fan-sp1063m (built on it).
+ot3-fan-sp1063g (built on it); from b07924353 on, on ot3-fan-sp1063h (built on OpenTES3 542e57063); from a9a287e53 on, on ot3-fan-sp1063i (built on OpenTES3 0b1ef2a77); from e0a2ba654 on, on ot3-fan-sp1063j (built on it); from 5bf6bb279 on, on ot3-fan-sp1063k (built on it); from b35ea7186 on, on ot3-fan-sp1063l (built on it); from 3a38cfe12 on, on ot3-fan-sp1063m (built on it); from 4722b4181 on, on ot3-fan-sp1063n (built on it).
 
 **2026-12-01: converted to tickets** (the maintainer's "convert now"). Every finding up to 010 is
 its own Plane ticket, a child of OT3-1063, with the finding file's full content in its
@@ -80,4 +80,5 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 | 037 | One character's Heart (or anyone's Dagoth Ur kill) killed Akulakhan's dreamer workers for everyone (the peer ran dreamerWorkerScript) | sim peer, endgame | low | fixed, unbaked (f28b1f69f: peer; a live config that lists peerClientScripts needs the new name) | [037](037-dreamer-workers-die-for-everyone.md) |
 | 038 | A party member following the leader's strider paid for the leader's companions too | economy, parties, travel | medium | fixed, unbaked (6dd7ae4b5: engine) | [038](038-party-travel-fare-counts-leaders-followers.md) |
 | 039 | A second level-up seconds after the first was refused (level_rate), and a third quarantined the account (level_jump) | progression, anti-cheat false positive | high | fixed, unbaked (d02b98770: peer) | [039](039-quick-second-levelup-refused.md) |
-| 040 | Closing the tab mid-barter or just after paying a trainer leaves the trade half-recorded | persistence, economy, browser | low-medium | fees fixed, unbaked (e89eaa52f: engine); barter OPEN (proposal in the file) | [040](040-tab-closed-mid-barter-or-after-training.md) |
+| 040 | Closing the tab just after a barter offer or after paying a trainer leaves the trade half-recorded | persistence, economy, browser | low-medium | fixed, unbaked (fees e89eaa52f: engine; barter 4722b4181: peer) | [040](040-tab-closed-mid-barter-or-after-training.md) |
+| 041 | A long-time crafter's new potion, enchantment or spell was refused at the per-account record quota (dead records counted) and lost at relog | anti-cheat false positive, crafting, persistence | medium | fixed, unbaked (c50e49da0: peer) | [041](041-crafter-record-quota-never-frees.md) |
