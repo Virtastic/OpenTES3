@@ -20,9 +20,17 @@
 //      or "(visitor)"), so the street no longer shows the companion on its spot.
 //   4. B walks through the same door: B sees the companion in the house, where A sees it.
 //   5. A walks back out: the companion follows A onto the street (the restarted peer simulates it).
+//      FINDING 049: B is far away when that happens (PositionCell to Balmora's Guild of Mages), so
+//      the crossing's relay (to the hearers of the house and the street) never reaches B, whose
+//      engine still has its copy in the house.
+//   6. B comes back into the house (PositionCell to where it stood): the house's cell state names
+//      no away/visitor row for the companion any more, so B's engine sends its copy home ("is not
+//      away from its home any more: sent home") and B's house is empty of it. B walks out through
+//      the door: on the street B sees the companion where A sees it, beside A (not frozen indoors,
+//      not missing outside).
 //
-// Needs the engine bake (client Lua, TEST_HOOKS: dlg, follow, snapto, door:enter) and the peer
-// with ceca56834. Written, not yet run.
+// Needs the engine bake (client Lua, TEST_HOOKS: dlg, follow, snapto, door:enter, mwscript:) and
+// the peer with ceca56834 (finding 048) and 97457de56 (finding 049). Written, not yet run.
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
 import { goToCompanion } from './_companion.mjs';
@@ -150,7 +158,15 @@ export default async function run(ctx) {
   assert.ok(rb.dead !== true, `"${rec}" is dead on B's screen`);
   assert.ok(flat(ra, rb) < 400, `A and B see "${rec}" ${Math.round(flat(ra, rb))} u apart in the house: B's copy is not the one the peer streams`);
 
-  // 5. A walks back out: the restarted peer simulates the companion, and it follows.
+  // 5. B goes far away first (finding 049): the walk home is relayed only to the two cells' hearers.
+  const bInHouse = await poseOf(b);
+  const FAR = { cell: 'Balmora, Guild of Mages', x: -254, y: 8, z: 40 }; // s1335's hall
+  await b.cmd(`mwscript:${rec}:Player->PositionCell ${FAR.x} ${FAR.y} ${FAR.z} 0 ${JSON.stringify(FAR.cell)}`);
+  await b.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(lc(FAR.cell))}`, 60_000, `B went far away, to "${FAR.cell}"`);
+  await ctx.sleep(5_000);
+  const bHomeBefore = b.logTail(4000).split(NL).filter((l) => /is not away from its home any more: sent home/.test(l) && lc(l).includes(`[mp] actor ${lc(rec)} (`)).length;
+
+  // A walks back out: the restarted peer simulates the companion, and it follows.
   await a.cmd('door:enter');
   await a.waitFor(`String(window.omw.state.cell||"") !== ${JSON.stringify(inside)}`, STEP, 'A went back out');
   await a.waitFor(hasActor(rec), 90_000, `"${rec}" followed A back out onto the street`);
@@ -158,5 +174,30 @@ export default async function run(ctx) {
   const me = await poseOf(a);
   ctx.log(`"${rec}" outside at (${Math.round(out.x)},${Math.round(out.y)}), ${Math.round(flat(out, me))} u from A`);
   assert.ok(flat(out, me) < 600, `"${rec}" came out ${Math.round(flat(out, me))} u from A: it was not the companion that followed, but the copy on its spot`);
+  await ctx.sleep(10_000); // the street's and the house's rows are cleared (noteActorAway), and A's walk settles
+
+  // 6. B comes back into the house (finding 049): its copy is sent home, and B finds the companion
+  // on the street beside A.
+  await b.cmd(`mwscript:estirdalin:Player->PositionCell ${Math.round(bInHouse.x)} ${Math.round(bInHouse.y)} ${Math.round(bInHouse.z + 20)} 0 ${JSON.stringify(inside)}`);
+  await b.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(inside)}`, 60_000, `B came back into "${inside}"`);
+  let sentHome = [];
+  for (const until = Date.now() + 30_000; Date.now() < until;) {
+    sentHome = b.logTail(4000).split(NL).filter((l) => /is not away from its home any more: sent home/.test(l) && lc(l).includes(`[mp] actor ${lc(rec)} (`)).slice(bHomeBefore);
+    if (sentHome.length > 0) break;
+    await ctx.sleep(1_000);
+  }
+  const stillIn = (await probeOf(b))[rec];
+  ctx.log(`B back in the house: "${rec}" ${stillIn ? `still stands at (${Math.round(stillIn.x)},${Math.round(stillIn.y)})` : 'is not here'}; B's send-home lines: ${sentHome.map((l) => l.trim()).join(' || ') || 'none'}`);
+  assert.ok(!stillIn, `B's house still has "${rec}" frozen where it stood (finding 049: a copy away from home that no cell state files stays there)`);
+  assert.ok(sentHome.length > 0, `B's engine never sent its copy of "${rec}" home (no "is not away from its home any more" line)`);
+  await ctx.sleep(3_000);
+  await b.cmd('door:enter'); // B stands where it arrived through that door: the nearest load door is the way out
+  await b.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(lc(street))}`, STEP, `B walked out onto "${street}"`);
+  await b.waitFor(hasActor(rec), 60_000, `B sees "${rec}" on the street`);
+  await ctx.sleep(5_000); // a few of the holder's poses
+  const [sa, sb] = await Promise.all([probeOf(a).then((p) => p[rec]), probeOf(b).then((p) => p[rec])]);
+  assert.ok(sa && sb, `both see "${rec}" on the street (A ${!!sa}, B ${!!sb})`);
+  assert.ok(flat(sa, sb) < 400, `A and B see "${rec}" ${Math.round(flat(sa, sb))} u apart on the street: B's copy is not the one the peer streams`);
+  ctx.log(`ok 6 (finding 049): B, away when "${rec}" walked home, found the house empty of it and the companion beside A on the street`);
   ctx.log(`ok: "${rec}" stayed in "${inside}" across the peer restart, a friend who came later found it there, and it followed A back out`);
 }
