@@ -5,7 +5,7 @@
 | Category | crime and witnesses; followers; parties |
 | Severity | medium: in single player your companion never reports you. With friends, your party member's companion (a hired guard, a quest escort that follows, a recruited NPC) stood beside you as an ordinary townsperson: an assault or a murder in front of it was seen and reported (a bounty), and it was among the witnesses that respond to the crime (with a high Fight or Alarm, a fight with you). The party then has to fight its own companion, and on a unique quest companion that can end the quest for its leader |
 | Who | every party where one member has a follower and another commits an assault or a murder near it (peer-side crimes) |
-| Status | peer side fixed, unbaked: b07924353 (branch ot3-fan-sp1063h). The client-side theft and pickpocket witness is OPEN (see "Not fixed yet") |
+| Status | fixed. Peer side b07924353 (on OpenTES3 as 0937d2ea3, live in release 3c). Client side (theft and pickpocket) 1cada8bc1 (branch ot3-fan-sp1063i), unbaked: engine rebake (C++, client Lua) |
 | Ticket | OT3-1063 (queue item: deeper "friendly" rules with friends, after finding 018) |
 
 ## Where
@@ -54,12 +54,29 @@ test still knew only the criminal's own followers.
   companion; expect no reported assault from the companion (the victim's own report stands), and the companion
   not in combat with A.
 
-## Not fixed yet: the client-side theft witness
+## The client half: theft and pickpocket (1cada8bc1)
 
 Theft and pickpocket are judged on the thief's own client (`commitCrime` with `getPlayer()`). There B's
-companion is a copy that follows B's puppet (`actors.lua` resolves the follow target locally), so it is a
-witness to A's theft too. The client has no party table in the engine (`mp.setPlayerParties` is called on the
-peer only, from PvpPairs `pt`) and no puppet-to-player map in `addPartyFollowers`'s terms. Proposed: send the party
-table to clients too (PvpPairs goes to the sim peers only, server.ts `allPeersImpl`, and its client handler is
-`if mp.isSystem()` only; the client's own PartyState lists only its own party, which is enough), map player puppets to their player id (`MWMP::isPlayerPuppet` has the registry), and
-let `addPartyFollowers` read the criminal as `getPlayer()` with the client's own id.
+companion is a copy that follows B's puppet (`actors.lua` MP_ActorAI resolves the follow target locally), so it
+was a witness to A's theft: a bounty for A, and the companion among the witnesses. The client had no party table
+in the engine (PvpPairs `pt` goes to the sim peers only) and no puppet-to-player map.
+
+- **Party table on the client:** `global.lua` MP_PartyState hands the engine the client's own party
+  (`forkrule.partyTableOf`: the online members' player ids, keyed as PvpPairs `pt` is) through
+  `mp.setPlayerParties`. Only on a client; the peer keeps PvpPairs `pt`.
+- **Our own id:** `mp.setLocalPlayer(net.playerId)` on Joined and on every PartyState (`MWMP::localPlayer`).
+  A session reset forgets both.
+- **Whose puppet:** `puppet.lua` passes its `playerId` to `mp.setPlayerPuppet` (`MWMP::playerOfPuppet`).
+- **Engine:** `addPartyFollowers` resolves each body with `playerOfBody`: `getPlayer()` gives `localPlayer`, an
+  avatar gives `avatarPlayer`, and a player puppet gives `playerOfPuppet`. On the peer nothing changes
+  (`localPlayer` stays 0, as the dummy's id was).
+
+### Proof
+
+- `server/test/friendlyfire.test.ts` 5/0: the new case (resolver, registry, bindings) fails on the old code.
+- Lua runner 3920/0: `partyTableOf`, the PartyState handler on a client (its party and id) and on the peer
+  (nothing), the reset and join wiring, and puppet.lua's id. They fail on the old code.
+- C++ not compiled here: the coordinator's bake is the first full compile. Engine rebake (C++, client Lua).
+- A harness run would be: A and B in a party, B's companion following B; A steals an owned item in front of the
+  companion only (no other witness). Expect no bounty for A and the companion not in combat with A. The same
+  with a stranger's NPC beside it: a bounty, as in vanilla.
