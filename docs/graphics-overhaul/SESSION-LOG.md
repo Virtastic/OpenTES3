@@ -268,6 +268,9 @@ Five new notes, one updated; each new note has its own 📎 comment, and the upd
 
 Queue for the next agent:
 
+0. **Two 📎 comments are stale:** `effects-spells-in-depth.md` (comment 0d56c11b, missing pass 7's S5 code read and
+   the `vfx` / VFX-only relay how-to) and `SESSION-LOG.md` (comment ef206483, missing this pass). Update both in place
+   from the files first (the four new notes and INDEX.md were posted and updated in this pass).
 1. Fold release 2's frames into the notes once they exist (s1068 AA, s1283, s1284 lamp and shadow walk, s1280
    draw-up): check the AA edges, the mips at range, the light cut and the two cascades against what the archived
    notes predicted, and whether the s992 band changed (`shadows-rock-band-mesh-read.md`).
