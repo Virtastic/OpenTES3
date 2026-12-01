@@ -164,3 +164,22 @@ test('a new confiscation locks the evidence chest again for the thief; the thief
   const sb = (await b.waitEvent('ContainerState', () => true, 2000)).value as { items: object };
   assert.equal(Object.keys(sb.items).length, 0, 'the friend sees an empty chest');
 });
+
+// Finding 062 (live, release 6): a theft in the Census and Excise Office during creation, an arrest
+// there, and every confiscated item was refused as `not_stolen` WITH a moderation note: the client
+// reports no stolen marks (and no pack) until creation ends. In creation it is noted at info, no
+// anomaly; after creation the refusal and the note stand.
+test('finding 062: an arrest during character creation files nothing and notes no anomaly', async (t) => {
+  const { server, a } = await setup(t, true);
+  const notes: string[] = [];
+  server.world.setModerationNote((_acct, kind) => notes.push(kind));
+  const player = server.roster.humansInWorld()[0]!;
+  player.inChargen = true;
+  a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'ingred_bread_01', n: 4 });
+  await wait(150);
+  assert.deepEqual(notes, [], 'an arrest in creation made a moderation note');
+  player.inChargen = false;
+  a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, itemId: 'ingred_bread_01', n: 4 });
+  await wait(150);
+  assert.deepEqual(notes, ['confiscated_not_stolen'], 'after creation an unstolen confiscation is still an anomaly');
+});

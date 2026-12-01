@@ -5096,6 +5096,14 @@ export class WorldState {
       return;
     }
     if (this.wasStolen?.(player, itemId) !== true) {
+      // Finding 062: an arrest DURING character creation (a theft in the Census and Excise Office
+      // before its back door) confiscates goods the server never heard of: the client sends neither
+      // its stolen marks nor its pack until creation ends (identity.lua baselineReady). Nothing can
+      // be filed (no registry, no pack to debit), and it is no anomaly: noted at info, once per item.
+      if (player.inChargen === true) {
+        log('info', 'world.confiscated_in_chargen', { player: player.name, cellKey, key: ref.key, itemId, n });
+        return;
+      }
       log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, itemId, n, reason: 'not_stolen' });
       this.moderationNote?.(player.accountKey, 'confiscated_not_stolen');
       return;
