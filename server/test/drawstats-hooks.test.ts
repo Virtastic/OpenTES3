@@ -9,7 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -114,4 +114,25 @@ test('OT3-1105: the release check refuses an openmw.js that still names the coun
     assert.equal(run('var ASM_CONSTS = { 1: ($0) => { var s = {}; s.lists = $0; globalThis.__omwLightStats = s; } };'), true);
     assert.equal(run('var ASM_CONSTS = { 2: ($0) => { var s = {}; globalThis.__omwShadowStats = s; } };'), true);
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// 2026-12-01: an EM_ASM block that read $16 and $17 compiled fine and threw "ReferenceError: $16 is
+// not defined" on every frame of every TEST engine (release 7b's whole proof run failed to join):
+// emscripten's EM_ASM passes at most 16 arguments, $0..$15. No engine source may read past $15.
+test('no EM_ASM block in the engine reads an argument past $15', engine, () => {
+  const bad: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(cpp|hpp|h)$/.test(e.name)) {
+        for (const m of read(p).matchAll(/EM_ASM[A-Z_]*\s*\(([\s\S]*?)\);/g)) {
+          const code = m[1]!.replace(/\/\/[^\n]*/g, '');
+          for (const a of code.matchAll(/\$(\d+)/g)) if (Number(a[1]) > 15) bad.push(`${p.slice(ROOT.length + 1)}: $${a[1]}`);
+        }
+      }
+    }
+  };
+  for (const d of ['apps', 'components']) walk(join(ROOT, 'openmw', d));
+  assert.deepEqual(bad, []);
 });

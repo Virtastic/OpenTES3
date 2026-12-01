@@ -1657,6 +1657,8 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     //   light     a light cast this cull (false: no shadow light, the fields below are 0);
     //   dx/dy/dz  the shadow light's direction (world, from the light into the scene, 3 decimals;
     //             separate fields: a comma in an EM_ASM block splits the macro);
+    //             EM_ASM takes at most 16 arguments ($0..$15): the light and night flags share $6
+    //             (bit 0 light, bit 1 night) and fadeEnd is maxDistance ($4), not a 17th/18th argument;
     //   elev      its elevation above the horizon in degrees (90 = overhead; near 0 the light lies
     //             flat and every bump throws a long band: the night light at 20:00 and 06:00);
     //   width     the base shadow frustum's width in units (2 x the latched half, computeShadowCameraSettings);
@@ -1682,7 +1684,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                 s.far = Math.round($3);
                 s.maxDistance = Math.round($4);
                 s.frame = $5;
-                s.light = !!$6;
+                s.light = ($6 & 1) !== 0;
                 s.dx = Math.round($7 * 1000) / 1000;
                 s.dy = Math.round($8 * 1000) / 1000;
                 s.dz = Math.round($9 * 1000) / 1000;
@@ -1692,15 +1694,14 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                 s.width0 = Math.round($13);
                 s.texel0 = Math.round($14 * 100) / 100;
                 s.fadeStart = Math.round($15);
-                s.fadeEnd = Math.round($16);
-                s.night = !!$17;
+                s.fadeEnd = Math.round($4); // the shadow is gone at the maximum distance
+                s.night = ($6 & 2) !== 0;
                 globalThis.__omwShadowStats = s;
             },
             static_cast<double>(numValidShadows), webFirstSplit, reducedNear, reducedFar,
             static_cast<double>(settings->getMaximumShadowMapDistance()), static_cast<double>(cv.getTraversalNumber()),
-            webHaveLight ? 1 : 0, webLightDir.x(), webLightDir.y(), webLightDir.z(), elev, width, width / mapRes,
-            width0, width0 / mapRes, static_cast<double>(_shadowFadeStart),
-            static_cast<double>(settings->getMaximumShadowMapDistance()), sWebShadowNight ? 1 : 0);
+            (webHaveLight ? 1 : 0) | (sWebShadowNight ? 2 : 0), webLightDir.x(), webLightDir.y(), webLightDir.z(), elev, width, width / mapRes,
+            width0, width0 / mapRes, static_cast<double>(_shadowFadeStart));
     }
 #endif
 
