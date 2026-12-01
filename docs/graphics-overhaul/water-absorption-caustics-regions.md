@@ -54,7 +54,7 @@ Every exterior CELL's region (1559 cells, grid x -29..23, y -19..28) against its
 water point: the share of land within 1.5 cells (12,288 units, about 175 m) of it, from the WNAM grid (9x9 heights per
 cell, which the engine loads for every LAND record at startup):
 
-- **The Bitter Coast region is mostly open sea.** three quarters of its water samples have enclosure under 0.12 (median 0.01);
+- **The Bitter Coast region is mostly open sea.** Three quarters of its water samples have enclosure under 0.12 (median 0.01);
   only 13% are above 0.3 and 7% above 0.45. The swamp channels people mean by "Bitter Coast water" (between Hla Oad,
   Gnaar Mok and the coast north of Seyda Neen) are that 7-13%. The rest is the open Inner Sea: the region reaches from
   the coast out to the grid's western edge.

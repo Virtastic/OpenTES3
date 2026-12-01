@@ -368,10 +368,11 @@ wiped between sessions), so a small ESM/BSA/NIF reader was written again in the 
 
 Queue for the next agent:
 
-0. **Check the 📎 comments of this pass's updated files** (`water-absorption-caustics-regions.md` 599c06b7,
-   `skin-hair-eyes-heads.md` 32860220, `INDEX.md` f8857464, `SESSION-LOG.md` ef206483): this pass updates them after
-   its commit; any whose Plane `updated_at` is earlier than 2026-12-01 06:10 UTC is stale, so update it in place from
-   the file. The two new notes' comments are posted (ids in `.plane-comments.json`).
+0. **Three 📎 comments are stale; update them in place from the files first:** `skin-hair-eyes-heads.md`
+   (32860220, missing pass 9's measured K4 table and the H3 rules), `INDEX.md` (f8857464, missing the windows and
+   night-sky rows and the revised water and skin rows) and `SESSION-LOG.md` (ef206483, missing this pass). The
+   water note's comment (599c06b7) was updated in this pass (06:10 UTC) and is current; the two new notes' comments
+   are posted (ids in `.plane-comments.json`). Each Plane update echoes the content twice, so budget context for it.
 1. Fold release 2's graphics frames in when a run makes them (s1068 AA, s1283, s1284 lamp and shadow walk, s1280
    draw-up; `~/opentes3-work/logs/` and the pinned sweep worktree's `wasm-build/harness-out/`): AA on hair and on
    the star points (`night-sky-moons-stars.md` N3 must survive the AA pass), mips at range, the light cut, the
