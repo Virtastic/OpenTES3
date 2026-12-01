@@ -22557,6 +22557,15 @@ do
   check('placeheal.lua is installed with the other mp scripts', cm:find('scripts/mp/placeheal.lua', 1, true) ~= nil)
 end
 
+print('OT3-1063 avatar.lua: the equipment push is said when it changes, not on every doc')
+do
+  local a = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  check('the line is printed only when the sorted slot list differs from the last one',
+    a:find("if pushed ~= lastPushSaid then print('[mp] avatar equip push: ' .. pushed) end", 1, true) ~= nil
+    and a:find("print('[mp] avatar equip push: ' .. lastPushSaid)", 1, true) == nil
+    and a:find('table.sort(said)', 1, true) ~= nil)
+end
+
 print('OT3-1063 finding 028 pagevis.lua: every session is told a hidden tab, not only the edge')
 do
   local pv = require('scripts.mp.pagevis')
