@@ -5,7 +5,7 @@
 | Category | persistence, progression, anti-cheat false positive (observe), deaths |
 | Severity | medium: every death of a character whose birthsign (or another ability) fortifies an attribute or skill stores that stat lowered for the 60 s death wait, and logs the respawn as an implausible raise; a tab closed during the wait keeps it lowered for good |
 | Who | every character with an attribute- or skill-fortifying ability: The Lover (+25 Agility), The Lady (Lady's Grace, +25 Endurance and Personality), The Steed (+25 Speed) and any other `ST_Ability` with Fortify Attribute or Fortify Skill |
-| Status | fixed, unbaked (see the INDEX row: engine + peer, client Lua) |
+| Status | fixed, unbaked (dc64aefc4: engine + peer, client Lua) |
 | Ticket | OT3-1063 (pass 27, the open lead of finding 062) |
 
 ## Where

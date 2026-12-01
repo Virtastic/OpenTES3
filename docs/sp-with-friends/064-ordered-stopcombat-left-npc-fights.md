@@ -5,7 +5,7 @@
 | Category | sim peer, quests (Bloodmoon, Raven Rock), script orders |
 | Severity | medium once the script-class table is on (finding 061's decision): Raven Rock's attack on Falco cannot end as written |
 | Who | every character on CO_12 / CO_12a (Raven Rock's factor), and any client-class script that stops an NPC-on-NPC fight it started |
-| Status | fixed, unbaked (see the INDEX row: engine + peer, client Lua) |
+| Status | fixed, unbaked (eed930dfe: engine + peer, client Lua) |
 | Ticket | OT3-1063 (pass 27, the second s1341 risk noted in finding 061) |
 
 ## Where
@@ -78,3 +78,19 @@ Lua runner: "StopCombat ends the fight with THAT player ... and the NPC fights (
 on; other packages stay; an order without `npcs` ends only the reporter's fight). The first two fail on the old code.
 Runner 4063 passed, 0 failed. Needs an engine rebake (client Lua) and the peer (it runs scriptorders.lua and
 companion.lua).
+
+## Pass 27's other reads (queue item 3: Tribunal and Bloodmoon with two players; no defect)
+
+- **The Mournhold arrival.** `MHTransportScript` (Tribunal.esm, started by the "transport to Mournhold" lines) is a
+  dialogue-started global of class `client`: `Player->PositionCell ... "Mournhold, Royal Palace: Reception Area"`,
+  then `StopScript`. It moves the talker only; a friend takes the same line for themselves. Nothing shared.
+- **The Royal Palace.** `HelsethScript` (client class) sets Karrod on the player and writes `kinghit`: with the table
+  on its StartCombat player reaches the peer as an order on the reporter's avatar (OT3-291), and `kinghit` is a story
+  global, kept per character. Teleporting in Mournhold is OT3-651's (the player's own rule).
+- **The Dark Brotherhood attacks** (`dbAttackScript`, client class): per character, live-confirmed in this log
+  (`world.actor_spawn_private_forwarded db_assassin1b by WHEEZYOUTTAHERE`, the helper's party credit for TR_DBAttack).
+- **The Skaal village and Raven Rock.** Every Skaal and colony NPC script read here is client class (`skaalguardscript`,
+  `skaalwere1..3script`, `colony*`); what they do to NPCs is ordered, which is where finding 064 was.
+- **The boat trips** (Khuul and Ebonheart to Fort Frostmoth, the Raven Rock and Skaal boats) are travel services:
+  each player pays and goes alone; a party member following a leader is finding 038's. No new case.
+

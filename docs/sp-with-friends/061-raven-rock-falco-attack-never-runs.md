@@ -63,7 +63,9 @@ reads the holder's target (OT3-356), so CO_12a 30 comes when the peer's Falco ta
 story actor (the default `storyActors` list), so `storyMayHurt` lets the order through. Two things only a run can
 show, which s1341 logs: Baslod's Enable is the character's fact, so the order reaches the reporter's copy of Baslod
 (OT3-271 `vphase`); and a StopCombat order ends only the fight with the reporter's avatar (`scriptorders.lua`), so
-Falco may go on fighting Baslod after 30 (the script does not need him to stop: the guards kill Baslod).
+Falco may go on fighting Baslod after 30 (the script does not need him to stop: the guards kill Baslod). Pass 27: the second
+is fixed (finding 064: an ordered StopCombat now ends the NPC fights too); the first read correct in the code
+(the order reaches the one Baslod, tagged with the reporter's phase), s1341 still logs both.
 
 ## What changes on live when it is turned on
 

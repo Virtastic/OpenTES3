@@ -52,9 +52,10 @@ after creation still notes `confiscated_not_stolen`. It fails on the old code. c
 
 - `item.unexplained_increase` for a torch and shoes of a character created at 17:13:08 (declared at -2,-9 within 15 s
   of the office door): finding 058's case, fixed unbaked by 60ec12da7.
-- Open lead, not traced: WHEEZYOUTTAHERE's agility 40 -> 65 one second after a death wait ended (17:03:11, again at
-  17:09:24; `state.implausible_gain stat_raise`, `state.progress_implausible attr_no_level` observe). A damaged or drained
-  attribute restored by the respawn and read as a base raise is the first suspect. Next pass.
+- WHEEZYOUTTAHERE's agility 40 -> 65 one second after a death wait ended (17:03:11, again at 17:09:24;
+  `state.implausible_gain stat_raise`, `state.progress_implausible attr_no_level` observe): traced in pass 27. Not a
+  damaged attribute: The Lover's +25 is on the base, a corpse has it taken off, and the corpse's base was declared and
+  stored. Finding 063 (dc64aefc4).
 - "tried to add local script twice" on the peer (nevrasa dralor, maurrie aurmine) and a client (ring_keley): engine
   warnings, no player effect seen.
 - `phase.fork_capped` on Fargoth (not_admitted): a withheld blow, as designed.
