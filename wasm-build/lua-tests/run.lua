@@ -23253,6 +23253,7 @@ do
       and io.open('./play/index.html'):read('*a'):find('You have died', 1, true) == nil)
   local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
   check('deathwait.lua is packed into openmw.data', cm:find('scripts/mp/deathwait.lua', 1, true) ~= nil)
+end
 print('OT3-1063 finding 012: a friend\'s magic shows on a copy -- the burst of what is applied, the glow of what never is (effectfx.lua)')
 do
   package.loaded['scripts.mp.effectfx'] = nil
