@@ -79,3 +79,17 @@ tests), contentreach, ownwater, tablesstamp, stashchests, confiscate and refsoul
 - **The Imperial Cult's first contracts** (Synnolian Tunifus's Gathering Marshmerrow, Iulus Truptor's alms
   collections) are journal-gated per donor (`IC10_<donor>`, `IC8_<donor>`): each character collects from every donor
   once, as alone. No shared per-NPC local decides it. No defect.
+- **A friend goes down (or you do) while you are in a merchant's Barter window.** A friend's down does not touch your
+  window. Your own down closes it: `player.lua` `deadGuardTick` removes every item window while the player cannot
+  handle items (dead or downed), before an offer; an offer is one exchange (finding 040 covers a tab closed just after
+  one). The world does not pause in a menu, by decision (`busy.ts`, OT3-580: a menu never shields from NPCs). No defect.
+- **Levitation or water walking that runs out mid-air, in a party.** Your engine drops you and you claim your own
+  fall damage (`avatars.lua`: a placed avatar's falls are its owner's to claim); your friends' copies of you carry
+  Levitate, Slowfall and Water Walking (`VISIBLE_EFFECT`) and drop them on your removal report, an expiry included; the
+  movement envelope's vertical bound (25,000 u/s, `connection.ts`) is far above any fall. No defect (read, not played).
+- **Taking from a friend's bed or chest in their stronghold.** Containers and placed items are per character (OT3-82,
+  OT3-165); a party member who has not built that stronghold is shown the owner's copy read-only while the owner is
+  online (`strongholds.ts` guest view: every take and put refused `guest`), and the closets are rank-2 faction stashes
+  (OT3-716). A friend cannot empty your chest; resting in a bed is local. Bloodmoon's Factor's Estate in Raven Rock is
+  not one of the three strongholds, so a visiting friend sees their own copy of it (no guest view, no theft either).
+  No defect.
