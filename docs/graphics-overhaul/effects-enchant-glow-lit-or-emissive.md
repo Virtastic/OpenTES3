@@ -60,7 +60,7 @@ OT3-1107 (bloom).
    staff among them, 9; the silver claymores, Fury among them, 6 with the plain one; the Bound Battle Axe), plus
    Soscean's ebony cuirass. The glass armour itself (pauldrons, boots, tower shield) is not enchanted in any record.
    Placed in the world: 6; carried by NPCs and creatures: 65 units; and every Bound Battle Axe cast. A red Fireblade
-   in an NPC's hand glows white, and loses its steel shine. To confirm on a frame (step 6 below).
+   in an NPC's hand glows white, and loses its steel shine. To confirm on a frame (step 7 below).
 7. **A compile on first glow.** `addEnchantedGlow` and the end of a temporary glow call `recreateShaders` on the node
    (`util.cpp` 236; `GlowUpdater::apply` on `mDone`), and an `envMap=1` key is a new program for that mesh's define
    set. The first spell cast on a skinned NPC, the first enchanted sword drawn, each compiles and links a program on
