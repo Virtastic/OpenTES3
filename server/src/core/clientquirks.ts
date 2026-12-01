@@ -20,14 +20,32 @@
 //     (Bip01 Spine, the thighs, the fingers, a misspelt "Bio01 Hand L"): addAnimSource skips each.
 //     All 468 such lines on 2026-12-01 came from three demo sessions; no retail session said one
 //     (Morrowind.bsa's xbase_anim.1st.kf names no "Bio01").
+//   * Bloodmoon.esm OutsideBanner (every waving banner outside, Bloodmoon's rewrite of
+//     Morrowind.esm's) ends with a stray `endif` (line 38) after its last block closed, the same
+//     quirk as fallingScript's: Bloodmoon added the snow branch and one endif too many. OpenMW
+//     skips it and the banner animates as in Morrowind (live 2026-12-01 11:29, each Bloodmoon boot
+//     that loads a cell with a banner; OT3-1063 pass 11).
+//   * the Example Suite demo (`?nomw`) has no weather meshes (ashcloud, blightcloud, snow,
+//     blizzard): the engine loads its weather list at start and puts marker_error in their place,
+//     as a desktop OpenMW does with the template game; its regions never roll those weathers.
 // A warning about anything else -- another script, another line of these, another mesh -- keeps
 // its level.
+//
+// OT3-1063 finding 029: THE ENGINE'S OWN LEVEL COUNTS. A line the engine tagged E ("[hh:mm:ss.mmm
+// E] ...") is an error and one it tagged W a warning, whatever its words: "Failed parsing technique
+// 'edgeaa' Line 1 Col 0. unexpected token </>" (finding 026) has no "error" in it, so every live
+// client's broken anti-aliasing was logged at info and no warn/error scan saw it for a release.
 
 const QUIRKS: readonly RegExp[] = [
   /Warning: fallingScript(?:\[local variables\])? line 46, column \d+ \(endif\): endif without matching if\/elseif/,
   /Warning: lookoutScript(?:\[local variables\])? line 41, column \d+ \(=\): invalid operator =, treating it as ==/,
   /Warning: addAnimSource: can't find bone '[^']+' in meshes\/xbase_anim\.1st\.nif \(referenced by meshes\/xbase_anim\.1st\.kf\)/,
+  /Warning: OutsideBanner(?:\[local variables\])? line 38, column \d+ \(endif\): endif without matching if\/elseif/,
+  /Failed to load 'meshes\/(?:ashcloud|blightcloud|snow|blizzard)\.nif': Resource 'meshes\/(?:ashcloud|blightcloud|snow|blizzard)\.nif' not found, using marker_error instead/,
 ];
+
+// The level the engine's own log prefix gives a line ("[14:05:26.723 E] ..."), if it has one.
+const ENGINE_LEVEL = /^\[\d{2}:\d{2}:\d{2}\.\d{3} ([EW])\]/;
 
 /** A known, harmless content quirk (see above). */
 export function knownClientQuirk(text: string): boolean {
@@ -37,6 +55,9 @@ export function knownClientQuirk(text: string): boolean {
 /** The level a /clientlog line is logged at: inferred from the text, a known quirk at debug. */
 export function clientLogLevel(text: string): 'error' | 'warn' | 'info' | 'debug' {
   if (knownClientQuirk(text)) return 'debug';
+  const tag = ENGINE_LEVEL.exec(text)?.[1];
+  if (tag === 'E') return 'error';
+  if (tag === 'W') return 'warn';
   return /\berror\b|\bABORT\b|\bfatal\b/i.test(text) ? 'error'
     : /\bwarn/i.test(text) ? 'warn' : 'info';
 }

@@ -17,6 +17,12 @@ const LIVE = [
   '[22:35:09.530 I] Warning: fallingScript line 46, column 6 (endif): endif without matching if/elseif',
   "[20:54:03.182 W] Warning: addAnimSource: can't find bone 'bio01 hand l' in meshes/xbase_anim.1st.nif (referenced by meshes/xbase_anim.1st.kf)",
   "[22:34:09.568 W] Warning: addAnimSource: can't find bone 'bip01 spine1' in meshes/xbase_anim.1st.nif (referenced by meshes/xbase_anim.1st.kf)",
+  // OT3-1063 pass 11 (release 3c, 2026-12-01): Bloodmoon's banner script, and the ?nomw demo's weather.
+  '[14:29:37.428 I] Warning: OutsideBanner line 38, column 6 (endif): endif without matching if/elseif',
+  "[09:19:57.844 E] Failed to load 'meshes/ashcloud.nif': Resource 'meshes/ashcloud.nif' not found, using marker_error instead",
+  "[09:19:57.860 E] Failed to load 'meshes/blightcloud.nif': Resource 'meshes/blightcloud.nif' not found, using marker_error instead",
+  "[09:19:57.863 E] Failed to load 'meshes/snow.nif': Resource 'meshes/snow.nif' not found, using marker_error instead",
+  "[09:19:57.863 E] Failed to load 'meshes/blizzard.nif': Resource 'meshes/blizzard.nif' not found, using marker_error instead",
 ];
 
 test('OT3-1091: the known content quirks are logged at debug', () => {
@@ -34,6 +40,18 @@ test('OT3-1091: any other warning, error or line keeps its level', () => {
   assert.equal(clientLogLevel('ABORT: OOM'), 'error');
   assert.equal(clientLogLevel('an ordinary line'), 'info');
   assert.equal(clientLogLevel("[E] Failed to load 'meshes/ashcloud.nif': not found, using marker_error instead"), 'info');
+  assert.equal(clientLogLevel('[x I] Warning: OutsideBanner line 39, column 6 (endif): endif without matching if/elseif'), 'warn', 'another line of the banner');
+  assert.equal(clientLogLevel("[09:19:57.844 E] Failed to load 'meshes/r/xguard.nif': Resource 'meshes/r/xguard.nif' not found, using marker_error instead"), 'error', 'a mesh that is not the demo weather');
+});
+
+// OT3-1063 finding 029: the engine's E and W tags are its own level. Live on release 3c every
+// client logged finding 026's broken technique at info (no "error" in its words).
+test('OT3-1063: a line the engine tagged E is an error, W a warning, whatever its words', () => {
+  assert.equal(clientLogLevel("[14:05:26.723 E] Failed parsing technique 'edgeaa' Line 1 Col 0. unexpected token </>"), 'error');
+  assert.equal(clientLogLevel('[14:05:26.723 W] Shader compile took long'), 'warn');
+  assert.equal(clientLogLevel('[14:05:18.879 I] Adding data directory ./resources/vfs'), 'info', 'an I line stays info');
+  assert.equal(clientLogLevel('[14:05:18.879 D] Loading a cell'), 'info', 'a D line stays as its words say');
+  assert.equal(clientLogLevel('Failed parsing technique without a tag'), 'info', 'no tag: the words decide, as before');
 });
 
 test('OT3-1091: /clientlog takes its level from clientLogLevel', () => {
