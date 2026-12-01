@@ -121,4 +121,10 @@ the demo split (OT3-1072).
 
 ## New notes since the conversion
 
-(none yet)
+| note | pri | what | related tickets |
+|---|---|---|---|
+| `shadows-rock-band-mesh-read.md` | P1 | the s992 band: `terrain_rock_bc_18` has no vertex colours and the land's darkest is 19%, so the band is a shadow, most likely from `flora_bc_tree_04`'s canopy or moss; settled by runs A/B/C (`&noshadow=1`, `&objshadow=0`) | OT3-1106, OT3-1146, OT3-1104 |
+| `effects-spells-in-depth.md` | P2 | effects are keyframed billboards (cure_hit: 44 shapes, 44 controllers: no merge possible), 149 of 166 blends additive, 32-128 px textures; hits light nothing, bolts a 66-unit light; quads not soft; a friend's bolt vanishes with no burst. S2 hit flash, S3 soft billboards, S5 the remote hit, S4 HDR emissive, S6 batched billboards, S7 heat haze, S8 upscaled VFX | OT3-1149, OT3-1110, OT3-1107, OT3-1158, OT3-1070 |
+| `lighting-interior-quality.md` | P2 | lamps fall off linearly (`r/3d`, burning out near sconces) and end at a window disc; no lamp occlusion (leaks through walls); interior actor shadows along a fixed diagonal. I1 inverse-square through the fallback lines (no rebake), I2 load-time light-leak rays, I3 interior shadow direction or contact shadows, I4 SSIL (wareya, Apache-2.0) | OT3-1117, OT3-1110, OT3-1071, OT3-1133, OT3-1157, OT3-1140 |
+| `loading-first-look.md` | P2 | what is on screen from click to first steps (live boots: 8-11 s returning, 34-43 s cold); the engine loads a random 3 MB splash nobody sees (328-388 ms blocking reads logged); the reveal is a 0.6 s fade into full daylight. F1 skip the hidden splash, F2 an "eyes opening" exposure reveal, F3 the player's own splash art as backdrop (look call), F4 film the first seconds | OT3-1072, OT3-1109, OT3-1110, OT3-1106 |
+| `licences-realism-ports.md` | P2 | live licence check: wareya Apache-2.0 (ship with notice), zesterer openmw-shaders GPL-3.0 by README, zesterer clouds and ssao unlicensed (ask), MGE XE GPL-2.0-only (ideas only), vtastek/glassmancody repos moved (find), Nexus rows need a human | OT3-1155, OT3-1133, OT3-1131, OT3-1129 |

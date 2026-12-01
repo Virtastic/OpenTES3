@@ -201,3 +201,30 @@ only. No tickets were filed. There are 5 new notes, and 6 notes were updated.
 8. Stable light cut
 9. Cascades
 10. CPU/GPU telemetry, then a GPU-aware tier
+
+---
+
+## 2026-12-01: research pass 6 (third standing agent, branch ot3-fan-gfx1065c)
+
+Five new notes after the conversion, each with its own 📎 comment; this log got its 📎 comment too (it had none
+after the reset).
+
+- **The s992 band** (`shadows-rock-band-mesh-read.md`): `terrain_rock_bc_18` has no vertex colours (material white,
+  normals clean) and the cell's land is never below 19% luminance, so neither vertex colour nor painted land makes the
+  band. It is a shadow; the likely occluder is `flora_bc_tree_04` (scale 2, canopy +-1000 units) on the light's side
+  at 23:00. Runs A/B/C at the pose settle it (`&noshadow=1`, `&objshadow=0`).
+- **Spell effects** (`effects-spells-in-depth.md`): the 55 effect NIFs hold 319 keyframe controllers and 166 billboard
+  nodes; `cure_hit` is 44 animated billboards, so OT3-1149's "merge" cannot work through the optimizer (S6: a batched
+  billboard drawable instead). Additive blending (149 of 166), 32-128 px textures, one without mipmaps. Hits and
+  explosions light nothing; a bolt's light reaches about 1 m. Another player's bolt vanishes on contact with no burst.
+- **Interior light** (`lighting-interior-quality.md`): linear `r/(3d)` falloff unclamped (burn-out near sconces), the
+  radius window makes disc-edged pools, no occlusion (leaks), interior actor shadows along Morrowind's fixed
+  "interior sun" diagonal. Inverse-square with a bulb term is reachable through the existing fallback lines, page only.
+- **First load** (`loading-first-look.md`): the screen-by-screen sequence and live boot times; the hidden engine splash
+  is still loaded synchronously (slow reads logged on a cold boot); the reveal jumps from dark to full daylight.
+- **Licences** (`licences-realism-ports.md`): checked on GitHub: wareya Apache-2.0 (no file headers, no NOTICE),
+  zesterer openmw-shaders GPL-3.0 by README only, zesterer clouds and SSAO unlicensed, MGE XE GPL-2.0 without "or
+  later", the vtastek/glassmancody repositories not at the archived names. Nexus rows need a human.
+
+Next: PBR materials and the generated normal/gloss maps in depth (OT3-1157), skin, water, sky, vegetation; S5's open
+question (does a viewer ever see a friend's hit burst) in the effects scenario.
