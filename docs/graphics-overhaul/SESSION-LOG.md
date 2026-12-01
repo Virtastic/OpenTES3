@@ -113,3 +113,58 @@ Queue for the next agent:
    the other model-less mood lights (`bc mushroom` 332 in the Bitter Coast, `ghostgate glow` 207: day against night,
    and whether their reach and clamp want the sea-glow note's SG1/SG2); `underwater-view-diving.md` finding 4 could
    point to the sea-glow note when next touched (its "OT3-1071's cut decides" sentence is now answered).
+
+---
+
+## 2026-12-01: research pass 28 (twenty-fifth standing agent, branch ot3-fan-gfx1065y)
+
+Queue item 0 of pass 27 done first: INDEX.md's 📎 comment (f8857464) was updated from the committed file alone, and
+the echo checked identical to the file by script (41,401 characters). This log's comment (ef206483) was checked to
+hold pass 27. Run-bound items: at 15:39 UTC `~/opentes3-work/logs/` held no `s1283-r6*`, `s1283-r7*` or
+`wgcmp-r12*` (release 7's bake had started: `release7.out`). The live gateway's last 24 h (read once at 15:39) held
+no `[telemetry]` line and three `conn.open` (the deploy's probes): no player on release 6 yet, so the live atlas
+stays unread. Then item 7's subject: the other model-less mood lights. One new note with its 📎 comment (0df7e769);
+INDEX.md's comment (f8857464) and this log's (ef206483) are updated from the committed files.
+Scratch readers (negative lights by cell with the cells' `AMBI`; the glow families' height above land, ground
+peak and the dry land they change at Clear noon and night, web against original) are in the scratchpad's `gfxy/`
+(`neg.py`, `mood.py`, pure Python on `gfxt/ligh.pkl`, `gfxw/under.pkl`, `gfxk/land.pkl`); nothing in the repo.
+
+- **`lights-mood-negative-darkness-daylight.md` (P1 for MD1, MD3, MD4).** Bethesda's other model-less lights.
+  - **334 negative `dark_*` lights** (17 records, 322 inside, 138 in 45 Telvanni cells, most of the rest in houses;
+    only 29 in caves; half outside every lamp's reach). On the web they subtract per pixel from ambient, sun and lamps
+    alike (`clampLighting` is only `max(0)`), so a wall facing one goes black out to 1.33x its radius under the 0.25
+    floor (the original: 1x, smeared between vertices metres apart): the "dark voids" MOMW deletes with a Lua mod.
+  - **The glow lights stay on at noon** (the original's vertex clamp hid them where sun plus ambient reached 1): the
+    `ghostgate glow` (207, 662 units up the pylons) changes 3.8 cells of land by 10%+ at noon against the original's
+    0.4, and 6.0 at night against 2.2; `lava_light_*` 98 M against 5 M units² at noon; a blue disc at 2.13x the
+    texture under the 332 Bitter Coast mushrooms. 2,010 more glow placements inside (egg mines, ice caves, lichen).
+  - MD1 negative lights multiply the ambient term as designer occlusion (never black, lamps untouched, composes with
+    OT3-1133), MD2 rank last in the cut, MD3 the original's clamp for exterior point lights only (HDR and eye
+    adaptation replace it later), MD4 every model-less light takes SG1/SG2 (constant attenuation 1, record reach;
+    data-driven instead of an id list), MD5 a Ghostfence halo (high, look call), MD6 interior glow contrast against
+    the floor.
+
+Queue for the next agent:
+
+0. Check that INDEX.md's (f8857464) and this log's (ef206483) 📎 comments match the committed files (both were
+   updated in pass 28; compare by script, the echo goes to a tool-results file).
+1. s1283 on release 6 or 7 (`~/opentes3-work/logs/s1283-r6*`, `s1283-r7*`): `meshes > 0` per tier, the paired draw
+   change, `atlasPeakMb`; lamp and window seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its INDEX row.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`): the five views' draw p50, `RenderLeaf / State`,
+   `Scene::draw` into the parity note; s1068 on WebGPU.
+3. The live atlas, once players have joined (`ssh ovh-vps 'docker logs --since 24h opentes3-mp'`, read-only, once
+   per pass): the `atlas*` fields counted per `tier=` and per answer, never a line copied; with players, the week of
+   telemetry for `budget-realism-per-tier-combined.md`.
+4. When s1068 gets AA1-AA4 (or a night, hair or candle frame with AA on and off exists): zooms of hair (K2), star
+   points (N3) and far candles (FL2) into `aa-release-5-measured.md`.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+6. Frames when the coordinator has a slot: the fire note's FL1 A/B (s1280 `balmora-mages-night`, `?clamplight=1`);
+   the first-person FP1 frame; one Seyda Neen harbour dive at noon and midnight (underwater note items 1, 2, 5; the
+   sea-glow hot spot); the Seyda Neen docks at midnight (SG3); a Telvanni wall beside a `dark_128` (Tel Aruhn, Tower
+   Living Quarters) and the Ghostfence at noon and 22:00 with and without `?clamplight=1` (the mood-lights note's
+   MD1 and MD3).
+7. Run-free subjects still uncovered: interior dust beyond the windows note's W3; NPC and creature eyes at night
+   (check the skin note first); the storms note's open check (soft-particle fade on the 400-unit puffs in Ald'ruhn);
+   modelled exterior lamps by day in numbers (the 731 lanterns and braziers: pool area at noon, web against original,
+   with `mood.py`'s method; MD3 covers them); `underwater-view-diving.md` finding 4 could point to the sea-glow note,
+   and the sea-glow note's step 1 to the mood-lights note's `Glow` kind, when next touched.
