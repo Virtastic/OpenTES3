@@ -22,6 +22,8 @@
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/settings/values.hpp>
+
+#include "webscene.hpp"
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
@@ -534,6 +536,10 @@ namespace MWRender
                     // OT3-1104: the pass's own 8-bit output gets half a step of noise too, so the
                     // gamma lift fills the dark levels it would otherwise skip ([Shaders] web scene dither).
                     setUniform(technique, "uDither", Settings::shaders().mWebSceneDither.get() ? 1.0f : 0.0f);
+                    // OT3-1110: the shoulder's white point (1 = identity, always on an 8-bit scene).
+                    setUniform(technique, "uWhite",
+                        WebScene::whitePoint(
+                            Settings::postProcessing().mWebWhitePoint.get(), WebScene::floatSceneActive()));
                     break;
                 }
             }
@@ -631,6 +637,15 @@ namespace MWRender
         // image-less RTT is initially allocated via glTexImage2D with the unsized format. Force
         // SIZED GL_RGBA8 (color-renderable) on every color target so frame 1's FBO is complete.
         textures[Tex_Scene]->setInternalFormat(GL_RGBA8);
+        // OT3-1110: RGBA16F where [Post Processing] web float scene asks for it and the context can
+        // render to it (webscene.hpp). WebGL2 rejects RGBA16F with UNSIGNED_BYTE: the source type
+        // must be a float type (ripples.cpp hit exactly that). The multisample buffer, when there is
+        // one, copies this format (createFrameBufferAttachmentFromTemplate).
+        if (WebScene::floatSceneActive())
+        {
+            textures[Tex_Scene]->setInternalFormat(GL_RGBA16F_ARB);
+            textures[Tex_Scene]->setSourceType(GL_HALF_FLOAT);
+        }
 
         textures[Tex_Normal]->setSourceFormat(GL_RGBA);
         textures[Tex_Normal]->setInternalFormat(GL_RGBA8);

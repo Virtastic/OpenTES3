@@ -264,6 +264,20 @@ export const TICKETS = [
       { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 } },
     ],
   },
+  {
+    // OT3-1110: the scene rendered to RGBA16F ([Post Processing] web float scene, OFF by default)
+    // with the adjustments pass's highlight shoulder (white point 2.0: luminance 0.6..2 rolled into
+    // 0.6..1; below 0.6 unchanged) against the default 8-bit scene, at noon in the sun. The variant
+    // must boot without a shader or technique error ('shaders'); the boot's "[pp] scene target"
+    // line says whether the float target was really used (WebGL2 with EXT_color_buffer_float).
+    // Which picture is better is the maintainer's call.
+    id: 'OT3-1110', what: 'HDR scene: RGBA16F target and the highlight shoulder (?floatscene=1) against the 8-bit scene',
+    weather: 'clear', views: ['inland', 'street', 'hill-coast'],
+    variants: [
+      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-floatscene', tier: 'high', params: { floatscene: 1 }, asserts: ['shaders'] },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
@@ -289,6 +303,8 @@ export const SETTING_OF = {
   ppchain: ['Post Processing', 'chain', (v) => String(v)],
   // OT3-1104: the dither on the 8-bit scene write and the gamma pass's output; ?dither=0 writes false
   // (the A/B's baseline), ?dither=1 true; anything else leaves the engine default (on).
+  // OT3-1110: the RGBA16F scene target with the adjustments shoulder (off by default); ?floatscene=1 on.
+  floatscene: ['Post Processing', 'web float scene', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   dither: ['Shaders', 'web scene dither', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-964: the mesh fix list's alpha entries (play/streamfs.js engineOpts; the engine default is on).
   meshalpha: ['Models', 'mesh fix alpha', (v) => (Number(v) === 1 ? 'true' : 'false')],

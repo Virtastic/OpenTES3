@@ -57,8 +57,13 @@
 //                            bctree-near (spot bctree, ~5 m under its crown, looking up): the
 //                            trees' soft-alpha cards tested at 64; glDrawsDelta and the look
 //                            (holes, dark halos) are recorded, not judged
-// Variants that boot alike share one boot (high with no switch is the baseline of four tickets),
-// so the default selection is 25 boots, one after the other, one client at a time.
+//   OT3-1110 HDR scene       high: base (the 8-bit scene, the noon base boot) against
+//                            ?floatscene=1 (RGBA16F and the highlight shoulder, white point 2);
+//                            views inland, street, hill-coast. FAILS on any shader compile/link or
+//                            technique error in the float boot's console (shaderErrors); its
+//                            "[pp] scene target" line says whether the float target was used
+// Variants that boot alike share one boot (high with no switch is the baseline of five tickets),
+// so the default selection is 26 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:

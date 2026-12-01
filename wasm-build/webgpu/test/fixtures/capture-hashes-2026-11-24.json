@@ -1,7 +1,7 @@
 {
  "format": "omw-capture-hashes/1",
  "origin": "?nomw&skipintro=1&start=Village&renderer=webgpu&shaderlog=1 on morrowind:webgpu (06d58973), Chrome on the Arc A750, 2026-11-24",
- "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too; OT3-1045 raised the web's max lights from 16 to 32 (the maxLights global define every lit source expands): those entries are recomputed host expansions; OT3-1048 blends the shadow cascades in shadows_fragment.glsl (every shadowed source): those entries are recomputed host expansions (one shadow map, as captured); OT3-1104 dithers the scene shaders' final colour (objects, terrain, sky, ...) and the adjustments pass's output: those entries are recomputed host expansions too",
+ "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too; OT3-1045 raised the web's max lights from 16 to 32 (the maxLights global define every lit source expands): those entries are recomputed host expansions; OT3-1048 blends the shadow cascades in shadows_fragment.glsl (every shadowed source): those entries are recomputed host expansions (one shadow map, as captured); OT3-1104 dithers the scene shaders' final colour (objects, terrain, sky, ...) and the adjustments pass's output: those entries are recomputed host expansions too; OT3-1110 adds the highlight shoulder to the adjustments pass: its entries are recomputed host expansions",
  "entries": [
   {
    "key": "compatibility/gui.vert",
@@ -118,13 +118,13 @@
   },
   {
    "omwfx": "omwfx/adjustments.omwfx:main.vert",
-   "hash": "47dab14bcce3176b",
-   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 3ceada40164bd01e); hash from permutations.mjs"
+   "hash": "1e8c294f02308e63",
+   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 3ceada40164bd01e); hash from permutations.mjs; OT3-1110: adjustments gains the highlight shoulder (uWhite, uShoulder) (was 47dab14bcce3176b); hash from permutations.mjs"
   },
   {
    "omwfx": "omwfx/adjustments.omwfx:main.frag",
-   "hash": "2d4064ed1a02b6c2",
-   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was eb2099ab2281c033); hash from permutations.mjs"
+   "hash": "9def990ace44cd8a",
+   "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was eb2099ab2281c033); hash from permutations.mjs; OT3-1110: adjustments gains the highlight shoulder (uWhite, uShoulder) (was 2d4064ed1a02b6c2); hash from permutations.mjs"
   },
   {
    "omwfx": "omwfx/internal_distortion.omwfx:main.vert",

@@ -177,7 +177,8 @@ test('[Shaders] web scene dither: declared, on by default, the sceneDither defin
   assert.match(read('openmw', 'components', 'shader', 'shadermanager.cpp'), /\{ "sceneDither", "0" \}/, 'getDefaultDefines: off');
   const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
   const web = rm.slice(rm.indexOf('globalDefines["useGLES"] = "1";'), rm.indexOf('globalDefines["useGLES"] = "0";'));
-  assert.match(web, /globalDefines\["sceneDither"\] = Settings::shaders\(\)\.mWebSceneDither \? "1" : "0";/);
+  // OT3-1110: through webscene.hpp, which turns it off under the float scene target (off by default).
+  assert.match(web, /globalDefines\["sceneDither"\]\s*= WebScene::sceneDither\(Settings::shaders\(\)\.mWebSceneDither, WebScene::floatSceneActive\(\)\) \? "1" : "0";/);
   assert.match(rm, /globalDefines\["useGLES"\] = "0";\s*globalDefines\["sceneDither"\] = "0";/, 'desktop: off');
 });
 

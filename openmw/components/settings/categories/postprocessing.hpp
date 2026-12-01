@@ -25,6 +25,10 @@ namespace Settings
         SettingValue<bool> mTransparentPostpass{ mIndex, "Post Processing", "transparent postpass" };
         // OT3-1068: shaders/edgeaa.omwfx appended after the chain (PostProcessor::loadChain).
         SettingValue<bool> mEdgeAntialiasing{ mIndex, "Post Processing", "edge antialiasing" };
+        // OT3-1110 (web build): an RGBA16F scene target, and the white point of adjustments' shoulder.
+        SettingValue<bool> mWebFloatScene{ mIndex, "Post Processing", "web float scene" };
+        SettingValue<float> mWebWhitePoint{ mIndex, "Post Processing", "web white point",
+            makeClampSanitizerFloat(1, 16) };
     };
 }
 

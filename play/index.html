@@ -3492,7 +3492,13 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
              : ('[Post Processing]\nenabled = true\nchain = ' +
                 (function(){ var m=/[?&]ppchain=([^&]*)/.exec(location.search);
                    return m ? decodeURIComponent(m[1]) : 'adjustments'; })() + '\n' +
-                (/[?&]postaa=([01])(?:&|$)/.test(location.search) ? 'edge antialiasing = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '')));
+                (/[?&]postaa=([01])(?:&|$)/.test(location.search) ? 'edge antialiasing = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
+                // OT3-1110 (QA only; nothing is written without the parameter, so the engine default
+                // stands: off): ?floatscene=1 renders the scene to RGBA16F for one boot (WebGL2 with
+                // EXT_color_buffer_float only; the engine logs "[pp] scene target ..."), ?floatscene=0
+                // writes the default; ?white=F (1-16) the shoulder curve's white point under it.
+                (/[?&]floatscene=([01])(?:&|$)/.test(location.search) ? 'web float scene = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
+                (/[?&]white=((?:1[0-6]|[1-9])(?:\.\d+)?)(?:&|$)/.test(location.search) ? 'web white point = ' + RegExp.$1 + '\n' : '')));
          // Baseline DEFAULTS layer only. The engine reads this ('/' is an earlier active
          // config dir) as additional defaults and layers the PERSISTENT user settings from
          // /userdata/config/openmw/settings.cfg (IDBFS) on top — so Options-menu changes,

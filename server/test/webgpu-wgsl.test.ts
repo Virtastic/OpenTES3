@@ -134,7 +134,7 @@ test('coverage: names every scene template the walk never requested and every om
   assert.deepEqual(full.missingTemplates, []);
   assert.deepEqual(full.missingPasses, []);
 
-  const gaps = b.coverage(corpus(want.filter((t) => t !== 'compatibility/water.frag'), fx.filter((s) => !/omw_GetLastShader\(omw_TexCoord\);\n\s*color\.rgb = \(color\.rgb - vec3\(0\.5\)\)/.test(s))));
+  const gaps = b.coverage(corpus(want.filter((t) => t !== 'compatibility/water.frag'), fx.filter((s) => !/color\.rgb = \(color\.rgb - vec3\(0\.5\)\) \* uContrast \+ 0\.5;/.test(s))));
   assert.deepEqual(gaps.missingTemplates, ['compatibility/water.frag']);
   assert.deepEqual(gaps.missingPasses, ['adjustments.omwfx:main']);
 });

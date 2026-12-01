@@ -20,6 +20,30 @@ uniform_float uDither {
     description = "Half an 8-bit step of noise on the output, so the gamma lift leaves no empty dark levels.";
 }
 
+// OT3-1110 (web): the shoulder curve's white point, the scene luminance drawn as full white. 1.0
+// is the identity (an 8-bit scene, and the default); PostProcessor::update sets [Post Processing]
+// web white point while the scene renders to RGBA16F ([Post Processing] web float scene).
+uniform_float uWhite {
+    default = 1.0;
+    static = false;
+    step = 0.1;
+    min = 1.0;
+    max = 16.0;
+    display_name = "White point";
+    description = "Scene luminance drawn as full white by the highlight shoulder (1 = off).";
+}
+
+// OT3-1110: where the shoulder starts (luminance); below it nothing changes.
+uniform_float uShoulder {
+    default = 0.6;
+    static = false;
+    step = 0.05;
+    min = 0.0;
+    max = 0.95;
+    display_name = "Shoulder start";
+    description = "Luminance above which highlights roll off towards the white point.";
+}
+
 uniform_float uContrast {
     default = 1.0;
     step = 0.01;
@@ -40,9 +64,26 @@ fragment main {
         return fract(52.9829189 * fract(dot(fragCoord + vec2(47.0, 17.0), vec2(0.06711056, 0.00583715))));
     }
 
+    // OT3-1110: a shoulder on luminance. Below uShoulder (s) the value is untouched; above it the
+    // excess x = L - s is rolled off as x / (1 + k x), with k chosen so the white point W = uWhite
+    // lands on 1.0: k = 1 / (1 - s) - 1 / (W - s). Slope 1 at s (no kink), monotonic, and the
+    // identity when W = 1 (k = 0). The colour is scaled by the new luminance over the old, so hue
+    // and saturation stay.
+    vec3 adjShoulder(vec3 rgb)
+    {
+        float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+        if (uWhite <= 1.0 || lum <= uShoulder)
+            return rgb;
+        float x = lum - uShoulder;
+        float k = 1.0 / (1.0 - uShoulder) - 1.0 / (uWhite - uShoulder);
+        float mapped = uShoulder + x / (1.0 + k * x);
+        return rgb * (mapped / lum);
+    }
+
     void main()
     {
         vec4 color = omw_GetLastShader(omw_TexCoord);
+        color.rgb = adjShoulder(color.rgb);
         color.rgb = (color.rgb - vec3(0.5)) * uContrast + 0.5;
         color.rgb = pow(color.rgb, vec3(1.0 / uGamma));
         // The scene's dither (lib/util/dither.glsl) keeps the local average right, but this pass reads
