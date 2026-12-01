@@ -40,6 +40,24 @@ P2, S); depth-only SSAO and CAS sharpening (`post-ssao-sharpen.md`, P2); soft sh
 lighting on WebGPU (P2, L); MOP as a served mod, a maintainer decision (`meshes-mop-served-mod.md`: the OT3-278 mod
 route already serves one mod set to the browsers and the peer; no plugin, so no table change).
 
+## Realism track (ranked; maintainer's direction 2026-12-01)
+
+The maintainer wants the game to look more realistic as well as cleaner and faster, with Morrowind's
+architecture, palette and mood kept. Full note with per-tier budgets, ports and licences: `realism-track.md`.
+Its dependencies come first: the AA pass (#1), the night posterization fix (#4) and the mipmaps (#7).
+
+| # | item | low | mid | high | effort |
+|---|---|---|---|---|---|
+| R1 | HDR scene + filmic tone map, later eye adaptation | RGBA8 + dither, shoulder curve | RGBA16F filmic | + eye adaptation | M |
+| R2 | GTAO/SSAO + contact shadows + soft PCF | off | half-res SSAO | GTAO + contact + PCF | M |
+| R3 | Aerial perspective, height fog, god rays | aerial tint | + height fog | + sun shafts | S-M |
+| R4 | Water: depth colour, shore foam, reflections/SSR | foam + depth colour | same | + reflections or SSR | S-M |
+| R5 | Normal and gloss maps generated in the browser from the player's own textures | off | on | on | M-L |
+| R6 | Higher-resolution textures (server upscale for verified owners, or in-browser upscale) | vanilla | 2x terrain/architecture | 2x | L + legal |
+| R7 | Skin wrap lighting, hair anisotropic highlight | vanilla | skin | skin + hair | S-M |
+| R8 | Sky scattering tint, cloud parallax | vanilla | tint | + parallax | M |
+| R9 | Grass/groundcover (licensed mod or procedural) | none | sparse | dense | M + assets |
+
 ## All notes
 
 | file | title | area | pri | effort |
@@ -67,6 +85,8 @@ route already serves one mod set to the browsers and the peer; no plugin, so no 
 | `actors-npc-draws-skinning.md` | NPC draws (22-25 each), CPU skinning, body-part merge, GPU skinning, faces | characters/perf | P1 / P2 / P3 | S / M-L / L |
 | `perf-low-tier-laptops.md` | Tier by memory only, iGPUs on high, no dynamic resolution, telemetry fields | performance | P1 / P2 / P3 | S / M |
 | `meshes-mop-served-mod.md` | MOP permissions re-checked, AIO normal maps not hostable, serving MOP to browsers and peer | meshes/upstream | P1 (decision) | S |
+| `effects-spell-vfx.md` | Spell/hit effects: shapes and particle systems per effect (first look; `cure_hit` is 44 shapes) | effects | P2 | - |
+| `realism-track.md` | The realism track: HDR/filmic, AO, aerial fog and god rays, water, generated normal maps, upscaling routes, skin/hair, sky, grass; per-tier budgets and licences | realism | P1 / P2 | S-L |
 | `loading-boot-and-streaming.md` | The demo inside `openmw.data`, release re-downloads, hitches | loading | P1 / P2 | S-M |
 | `renderer-webgpu-webgl2.md` | What each item means for both renderers; WebGPU-only wins | renderers | P1 / P2 | - |
 
@@ -96,3 +116,5 @@ route already serves one mod set to the browsers and the peer; no plugin, so no 
 - Engine code: the night sun orbit (`weather.cpp`), `setSunDirection`, CPU skinning (`riggeometry.cpp`), the
   terrain LOD callback, the navmesh tile key; the mod route (`mwdata-routes.ts`).
 - Permission pages through search quotations (Nexus still 403s automated reads).
+- Every note is also on OT3-1065 as one comment per file (maintainer's rule); `.plane-comments.json` maps each
+  file to its comment id, and a changed file updates that same comment.
