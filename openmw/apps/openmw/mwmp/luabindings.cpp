@@ -1291,7 +1291,8 @@ namespace MWMP
         // Only for a client-class script: a world or both-class script runs on the peer, where
         // the avatar's real blow already sets both, and running it here too would fire twice.
         api["notePcHit"] = [luaManager = context.mLuaManager](
-                               const sol::object& obj, sol::optional<std::string_view> hitObject, bool successful) {
+                               const sol::object& obj, sol::optional<std::string_view> hitObject, bool successful,
+                               sol::optional<bool> landedOnly) {
             if (!isClient() || !obj.is<MWLua::Object>())
                 return;
             MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
@@ -1303,9 +1304,12 @@ namespace MWMP
                 return;
             const ESM::RefId object
                 = hitObject && !hitObject->empty() ? ESM::RefId::deserializeText(*hitObject) : ESM::RefId();
+            // OT3-1167: landedOnly = the peer's verdict on a blow whose OnPCHitMe was set at the swing.
+            const bool setPcHit = !landedOnly.value_or(false);
             luaManager->addAction(
-                [ptr, script, object, successful] {
-                    ptr.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
+                [ptr, script, object, successful, setPcHit] {
+                    if (setPcHit)
+                        ptr.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
                     if (successful && !object.empty())
                         ptr.getClass().getCreatureStats(ptr).setLastHitObject(object);
                 },

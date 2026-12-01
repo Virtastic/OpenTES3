@@ -101,9 +101,13 @@ function combat.onSelfBlow(data, now)
     local obj = contact.obj
     if not obj or now - contact.at > combat.CONTACT_S then contact.obj = nil; return end
     contact.obj = nil -- one verdict answers one contact
-    if data.ok ~= false then return end
     local okV, isValid = pcall(function() return obj:isValid() end)
     if not (okV and isValid) then return end
+    if data.ok ~= false then -- OT3-1167: the peer's hit is the one HitOnMe follows
+        pcall(function() obj:sendEvent('mpBlowLanded', {}) end)
+        contact.hits = (contact.hits or 0) + 1
+        return
+    end
     pcall(function() obj:sendEvent('mpBlowMissed', {}) end)
     contact.misses = contact.misses + 1
     pcall(function() mp.set('selfMiss', tostring(contact.misses)) end)

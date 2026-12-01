@@ -1265,7 +1265,9 @@ do
   -- OT3-339: the player's blow on an NPC puppet reaches its client-class script (OnPCHitMe,
   -- HitOnMe <weapon>): the ammo first, else the weapon, as the engine's own onHit does.
   check('puppet.lua notes the player\'s blow for a client-class script (OT3-339)',
-    pp:find("pcall(mp.notePcHit, self.object, attack.ammo or (weapon and weapon.recordId) or nil, attack.successful == true)", 1, true) ~= nil
+    pp:find("pcall(mp.notePcHit, self.object, swungObject, false)", 1, true) ~= nil
+    and pp:find("pcall(mp.notePcHit, self.object, id, true, true)", 1, true) ~= nil
+    and pp:find("attack.successful == true)", 1, true) == nil
     and pp:find('if not playerId and byMe then', 1, true) ~= nil
     and pp:find('attack.attacker ~= nil and types.Player.objectIsInstance(attack.attacker)', 1, true) ~= nil)
   -- OT3-339: the player's harmful SPELL on such a puppet sets OnPCHitMe too, inside the puppet
@@ -12519,7 +12521,9 @@ do
     Player = { objectIsInstance = function(o) return o == player end } }
   package.loaded['openmw.interfaces'] = { Combat = { addOnHitHandler = function(f) onHit = f end,
     spawnBloodEffect = function(p) bloods[#bloods + 1] = p end } }
+  local notes = {} -- OT3-1167: mp.notePcHit calls (obj, id, successful, landedOnly)
   package.loaded['openmw.mp'] = mpStub({ set = function(k, v) mirrors[k] = v end,
+    notePcHit = function(o, id, ok, landedOnly) notes[#notes + 1] = { id = id, ok = ok, landedOnly = landedOnly } end,
     refPhases = function(o) return tags[o] or {} end })
   package.loaded['openmw.animation'] = { PRIORITY = { Hit = 3 }, hasGroup = function() return true end,
     playBlended = function(_, g) flinches[#flinches + 1] = g end }
@@ -12615,11 +12619,32 @@ do
   check('OT3-1093: ...and the peer\'s landed punch (the fatigue drop) plays the punch sound once',
     count(sounds, 'Hand To Hand Hit') + count(sounds, 'Hand To Hand Hit 2') == 1 and #flinches == 1,
     table.concat(sounds, ','))
+  -- OT3-1167: HitOnMe follows the peer's roll. The swing sets OnPCHitMe only (successful=false even
+  -- though the local roll succeeded); the peer's hit (mpBlowLanded) sets the last-hit object.
+  notes = {}; now = now + 5
+  swing(player)
+  check('OT3-1167: a swing whose local roll succeeded notes OnPCHitMe but no landed hit',
+    #notes == 1 and notes[1].ok == false and notes[1].id == 'iron dagger', #notes > 0 and tostring(notes[1].ok) or 'none')
+  pup.eventHandlers.mpBlowLanded({})
+  check('OT3-1167: the peer\'s hit lands HitOnMe with the swing\'s weapon, without OnPCHitMe again',
+    #notes == 2 and notes[2].ok == true and notes[2].landedOnly == true and notes[2].id == 'iron dagger')
+  pup.eventHandlers.mpBlowLanded({})
+  check('OT3-1167: one verdict lands one hit', #notes == 2)
+  notes = {}; now = now + 5
+  onHit({ attacker = player, successful = false, damage = { health = 10 }, sourceType = 'melee', weapon = { recordId = 'iron dagger' } })
+  check('OT3-1167: a local miss the peer rolled as a hit still lands it', (pup.eventHandlers.mpBlowLanded({}) or true) and #notes == 2 and notes[2].ok == true)
+  notes = {}; now = now + 5
+  swing(player); now = now + 4
+  pup.eventHandlers.mpBlowLanded({})
+  check('OT3-1167: a verdict long after the swing lands nothing', #notes == 1)
+  notes = {}
+  pup.eventHandlers.mpBlowMissed({})
+  check('OT3-1167: a peer miss lands no HitOnMe', #notes == 0)
   -- The peer's miss, routed here by combat.lua: vanilla's miss cue on this body.
   reset()
   pup.eventHandlers.mpBlowMissed({})
   check('OT3-1093: the peer\'s miss plays vanilla\'s miss cue on the body we struck', count(sounds, 'miss') == 1 and #flinches == 0
-    and mirrors.blowMissed == '1')
+    and mirrors.blowMissed == '2')
   flag = true
   -- A remote PLAYER's puppet (PvP) is out of scope: untouched.
   local fr = load({ playerId = 7 })
@@ -12657,11 +12682,12 @@ do
     table.concat(sent, ','))
   combat.onSelfBlow({ ok = false }, 10.4)
   check('...once: a second verdict has no contact left to answer', #sent == 1)
-  -- A hit: nothing (the bar drop plays it), and it uses up the contact.
+  -- A hit: no cue here (the bar drop plays it), HitOnMe is told (OT3-1167), and it uses up the contact.
   combat.noteContact({ victim = rat, byMe = true }, 20)
   combat.onSelfBlow({ ok = true }, 20.2)
   combat.onSelfBlow({ ok = false }, 20.3)
-  check('a landed blow plays nothing here and answers its contact', #sent == 1)
+  check('a landed blow tells the body (OT3-1167) and answers its contact', #sent == 2 and sent[2] == 'rat:mpBlowLanded',
+    table.concat(sent, ','))
   -- Too late, or a swing that met nothing on our screen, or someone else's blow: nothing.
   combat.noteContact({ victim = rat, byMe = true }, 30)
   combat.onSelfBlow({ ok = false }, 30 + combat.CONTACT_S + 0.1)
@@ -12669,7 +12695,7 @@ do
   combat.onSelfBlow({ ok = false }, 40.1)
   combat.noteContact({ victim = rat, byMe = true, mpTest = true }, 50) -- a test hook, not a swing
   combat.onSelfBlow({ ok = false }, 50.1)
-  check('a stale contact, an NPC\'s blow or a test hook gets no miss cue', #sent == 1, table.concat(sent, ','))
+  check('a stale contact, an NPC\'s blow or a test hook gets no miss cue', #sent == 2, table.concat(sent, ','))
   -- The wiring: the server's SelfBlow lands in global.lua, the peer's blow goes out as AvatarBlow.
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('global.lua hands SelfBlow to combat.lua', gl:find('MP_SelfBlow = function(data)\n        combat.onSelfBlow(data)', 1, true) ~= nil)

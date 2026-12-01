@@ -447,6 +447,10 @@ local function predictHit(attack)
     end)
 end
 
+-- OT3-1167: what our own last swing at this body was made with (ammo, else weapon), kept until
+-- the peer's verdict on that blow arrives (mpBlowLanded).
+local swungObject, swungAt = nil, 0
+local BLOW_VERDICT_S = 3
 local function onHitIntercept(attack)
     if attack.mpTest then
         print(string.format('[mp] puppet intercept: %s key=%s pid=%s', tostring(self.object.recordId),
@@ -462,7 +466,11 @@ local function onHitIntercept(attack)
     local okMe, byMe = pcall(function() return attack.attacker ~= nil and types.Player.objectIsInstance(attack.attacker) end)
     byMe = okMe and byMe == true
     if not playerId and byMe then
-        pcall(mp.notePcHit, self.object, attack.ammo or (weapon and weapon.recordId) or nil, attack.successful == true)
+        -- OT3-1167: OnPCHitMe only. HitOnMe follows the PEER's roll (SelfBlow ok -> mpBlowLanded
+        -- below), not this engine's: the two rolls are independent and only the peer's lands.
+        swungObject = attack.ammo or (weapon and weapon.recordId) or nil
+        swungAt = core.getRealTime()
+        pcall(mp.notePcHit, self.object, swungObject, false)
     end
     core.sendGlobalEvent('mpCombatHit', {
         victim = self.object,
@@ -993,6 +1001,15 @@ return guard.script({
         -- combat.lua to the body our swing met). Vanilla's miss cue, as omw/combat/local.lua plays it
         -- on the victim of a player's failed attack -- the cue onHitIntercept cancelled with the
         -- local chain. A landed blow needs nothing: its bar drop plays the hit (MP_Stats).
+        -- OT3-1167: THE PEER ROLLED OUR BLOW ON THIS BODY AS A HIT (SelfBlow ok=true, routed here by
+        -- combat.lua). A client-class script on this puppet now sees HitOnMe <weapon>, the peer's
+        -- verdict instead of this engine's own roll (landedOnly: OnPCHitMe was set at the swing).
+        mpBlowLanded = function()
+            if not swungObject or core.getRealTime() - swungAt > BLOW_VERDICT_S then return end
+            local id = swungObject
+            swungObject = nil
+            pcall(mp.notePcHit, self.object, id, true, true)
+        end,
         mpBlowMissed = function()
             pcall(function() core.sound.playSound3d('miss', self) end)
             blowMissedCount = blowMissedCount + 1
