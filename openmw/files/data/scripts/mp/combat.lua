@@ -856,8 +856,9 @@ function combat.friendlyLeaders(victim, attackerId)
     if a == nil or not (okA and actorsMod and actorsMod.followersOf) then return nil end
     local okV, vid = pcall(function() return victim.id end)
     if not (okV and vid) then return nil end
-    local okP, parties = pcall(function() return require('openmw.storage').globalSection('mpStory'):get('parties') end)
-    parties = okP and parties or {}
+    -- getCopy, not get: a read-only storage table is userdata here, and pairs() below needs a table.
+    local okP, parties = pcall(function() return forkrule.partiesFrom(require('openmw.storage').globalSection('mpStory')) end)
+    parties = okP and type(parties) == 'table' and parties or {}
     local candidates = { a }
     local mine = parties[string.format('%.0f', a)]
     if mine ~= nil then

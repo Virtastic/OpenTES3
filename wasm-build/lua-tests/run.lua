@@ -11884,12 +11884,28 @@ do
   check('finding 018: nobody leads it, or no attacker: nil', fr.friendlyBy({}, 5, pts) == nil and fr.friendlyBy({ 3 }, nil, pts) == nil
     and fr.friendlyBy(nil, 5, pts) == nil)
   check('finding 018: player ids as strings or numbers', fr.friendlyBy({ '3' }, '5', pts) == 'party')
+  -- s1334 on 68b76f61: section:get hands the party table back as a read-only USERDATA (the peer's
+  -- debug line: parties=userdata), and friendlyBy took it for absent: B's first blow forked A's
+  -- companion. partiesFrom reads a plain copy; friendlyBy also indexes a userdata.
+  do
+    local ud = io.stdout -- a userdata, as the engine's read-only storage table is
+    local sec = { get = function(_, k) return k == 'parties' and ud or nil end,
+      getCopy = function(_, k) return k == 'parties' and { ['3'] = 7, ['5'] = 7 } or nil end }
+    local got = fr.partiesFrom(sec)
+    check('finding 018 (s1334): the party table is read as a plain copy (get is a userdata on the engine)',
+      type(got) == 'table' and got['5'] == 7 and fr.friendlyBy({ 3 }, 5, got) == 'party')
+    check('finding 018 (s1334): ...an older section without getCopy, or none, still answers',
+      fr.partiesFrom({ get = function() return { ['3'] = 7 } end })['3'] == 7 and next(fr.partiesFrom(nil)) == nil
+      and next(fr.partiesFrom({ get = function() return ud end })) == nil)
+    check('finding 018 (s1334): friendlyBy does not take a userdata party table for absent',
+      fr.friendlyBy({ 3 }, 5, setmetatable({}, { __index = function(_, k) return ({ ['3'] = 7, ['5'] = 7 })[k] end })) == 'party')
+  end
   local cpf = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   check('OT3-551: companion.lua counts its leader\'s blows into the verdict',
     cpf:find('if followsActor(attack.attacker)\n', 1, true) ~= nil and cpf:find('info.follower, info.friendlyHits = true, friendlyHits[aid]', 1, true) ~= nil
     and cpf:find('local function followsActor(actor)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
   check('finding 018: companion.lua counts a blow of its leader\'s party as a friendly hit, per attacker',
-    cpf:find("or fr.friendlyBy(leaderPids(avatars), avatars[aid], section:get('parties')) ~= nil then", 1, true) ~= nil
+    cpf:find("or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section)) ~= nil then", 1, true) ~= nil
     and cpf:find('local function leaderPids(avatars)', 1, true) ~= nil
     and cpf:find('local function leaderPids(avatars)', 1, true) < cpf:find('I.Combat.addOnHitHandler(guardedHit(', 1, true))
   do
@@ -11936,8 +11952,10 @@ do
   do
     local savedStorage, savedActors = package.loaded['openmw.storage'], package.loaded['scripts.mp.actors']
     local values = { parties = { ['3'] = 7, ['5'] = 7 } }
+    -- As the engine: get is a read-only userdata (s1334), getCopy the table.
     package.loaded['openmw.storage'] = { globalSection = function()
-      return { set = function(_, k, v) values[k] = v end, get = function(_, k) return values[k] end } end }
+      return { set = function(_, k, v) values[k] = v end, get = function(_, k) return k == 'parties' and io.stdout or values[k] end,
+        getCopy = function(_, k) return values[k] end } end }
     local guar = { id = 'gu', recordId = 'guar_pack', contentFile = 'morrowind.esm', isValid = function() return true end }
     package.loaded['scripts.mp.actors'] = { followersOf = function(pid) return tonumber(pid) == 5 and { k = { obj = guar } } or {} end }
     check('finding 018: B\'s spell on A\'s companion (one party) is a friendly hit, not a fork (casts 1-3)',

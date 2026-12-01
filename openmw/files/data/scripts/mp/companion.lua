@@ -371,7 +371,7 @@ return guard.script({
                         -- OT3-1063 (finding 018): and a blow of a member of our leader's party is
                         -- one too, counted per attacker (the engine's friendlyHit does the same).
                         if followsActor(attack.attacker)
-                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], section:get('parties')) ~= nil then
+                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section)) ~= nil then
                             friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
                             info.follower, info.friendlyHits = true, friendlyHits[aid]
                         end

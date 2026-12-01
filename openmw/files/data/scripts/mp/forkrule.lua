@@ -59,13 +59,27 @@ function forkrule.friendlyBy(leaders, attacker, parties)
     for _, l in pairs(leaders) do
         if tonumber(l) == a then return 'leader' end
     end
-    -- Keyed as avatars.lua keys them: a wire id with '%.0f'.
-    local party = type(parties) == 'table' and parties[string.format('%.0f', a)] or nil
+    -- Keyed as avatars.lua keys them: a wire id with '%.0f'. A storage read (section:get) is a
+    -- read-only USERDATA in this engine, not a table (s1334 on 68b76f61): indexable all the same.
+    local indexable = type(parties) == 'table' or type(parties) == 'userdata'
+    local party = indexable and parties[string.format('%.0f', a)] or nil
     if party == nil then return nil end
     for _, l in pairs(leaders) do
         if tonumber(l) ~= nil and parties[string.format('%.0f', tonumber(l))] == party then return 'party' end
     end
     return nil
+end
+
+-- OT3-1063 (finding 018's run, s1334): THE PARTY TABLE AS A PLAIN TABLE. avatars.lua keeps
+-- PvpPairs pt in the mpStory section; section:get hands a table back as a read-only USERDATA here
+-- (type() is 'userdata', pairs() is not promised), so friendlyBy's type check took the parties for
+-- absent and a friend's first blow on a party member's companion forked it. getCopy is a table.
+function forkrule.partiesFrom(section)
+    if section == nil then return {} end
+    local ok, t = pcall(function() return section:getCopy('parties') end)
+    if ok and type(t) == 'table' then return t end
+    ok, t = pcall(function() return section:get('parties') end)
+    return (ok and type(t) == 'table') and t or {}
 end
 
 -- OT3-553: does an actor siding with a forked victim (its follower or escort, or the NPC it
