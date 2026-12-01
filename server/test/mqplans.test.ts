@@ -1,0 +1,122 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-1030: the main-quest scenarios s1100-s1119 (wasm-build/mp-scenarios, _mq.mjs) click INFO
+// ids read from Morrowind.esm. A wrong id, a line of another speaker, or a line that writes
+// another stage makes a harness run fail after an hour of baking. This pins, without a browser
+// (s493plan.test.ts's pattern, one table per scenario):
+//   - the shape: one scenario per id, a JOURNEY.md row, its exported INFO table is exactly the
+//     lines this file describes;
+//   - on the retail masters (skipped without play/mwdata): every INFO exists in its topic, with
+//     the speaker, the stage its result writes and the filter the scenario's comment names;
+//   - the matrix planner (quest-plans.mjs, the engine's INFO order: the FIRST line whose filters
+//     pass answers) answers each stage the scenario reaches with the same line, so the click
+//     meets that line and not an earlier one.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
+const skip = existsSync(join(DIR, '_mq.mjs')) ? false : 'wasm-build/ is not in this build context';
+const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
+const noData = skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata');
+
+type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
+type Info = { id: string; actor?: string; result: string; conds: Cond[]; cell?: string };
+type Line = { topic: string; actor: string; writes?: [string, number]; result?: RegExp[]; cond?: (c: Cond[]) => boolean; why: string };
+type Step = { stage: number; expectInfo?: string; topic?: string | null; npc?: string; choices?: { n: number; expectInfo: string }[] };
+type Plan = { id: string; steps: Step[] };
+/** [quest, stage, INFO name, choice INFO name?]: the planner's step for that stage is that line. */
+type PlanCheck = [string, number, string, string?];
+type Scenario = { file: string; lines: Record<string, Line>; plans: PlanCheck[]; planQuests: RegExp };
+
+/** A journal write `Journal "<quest>" <n>` in any of the retail spellings. */
+const journal = (q: string, n: number) => new RegExp(`Journal,?\\s*"?${q}"?\\s*,?\\s*${n}\\b`, 'i');
+const has = (name: string, cmp?: string, value?: number) => (c: Cond[]) => c.some((x) => x.name === name && (cmp === undefined || x.cmp === cmp) && (value === undefined || x.value === value));
+const all = (...fs: ((c: Cond[]) => boolean)[]) => (c: Cond[]) => fs.every((f) => f(c));
+// The comparison byte of an INFO filter: '0' =, '1' !=, '2' >, '3' >=, '4' <, '5' <=.
+const GE = '3', EQ = '0', LT = '4';
+
+const BLADES: Record<string, Line> = {
+  takePackage: { topic: 'report to caius cosades', actor: 'caius cosades', result: [/RemoveItem,?\s*"bk_A1_1_CaiusPackage"/i, /Choice,?\s*"Yes",\s*3/i], why: 'takes the package, offers Yes 3' },
+  joinBlades: { topic: 'report to caius cosades', actor: 'caius cosades', writes: ['A1_1_FindSpymaster', 14], result: [/PCJoinFaction\s+"Blades"/i], why: 'A1_1 14 and the Blades' },
+};
+
+const SCENARIOS: Record<string, Scenario> = {
+  s1100: {
+    file: 's1100-blades-muzgob-errand.mjs',
+    planQuests: /^a1_4_/,
+    lines: {
+      ...BLADES,
+      orders: { topic: 'orders', actor: 'caius cosades', writes: ['A1_4_MuzgobInformant', 1], cond: has('a1_2_antabolisinformant', GE, 20), why: 'A1_4 1 at A1_2 >= 20' },
+      errand: { topic: 'errand', actor: 'sharn gra-muzgob', writes: ['A1_4_MuzgobInformant', 10], cond: has('a1_4_muzgobinformant', GE, 1), why: 'A1_4 10' },
+      tomb: { topic: 'andrano ancestral tomb', actor: 'sharn gra-muzgob', writes: ['A1_4_MuzgobInformant', 12], result: [/additem\s+"fireblade"\s+1/i, /additem\s+sc_taldamsscorcher\s+2/i, /additem\s+sc_vitality\s+2/i], why: 'A1_4 12 and the gifts' },
+      skull: { topic: 'errand', actor: 'sharn gra-muzgob', writes: ['A1_4_MuzgobInformant', 15], result: [/RemoveItem,?\s*"misc_skull_llevule"/i], cond: has('misc_skull_llevule', GE, 1), why: 'takes the skull, A1_4 15' },
+      cult: { topic: 'nerevarine cult', actor: 'sharn gra-muzgob', writes: ['A1_4_MuzgobInformant', 20], result: [/AddItem,?\s*"bk_A1_4_SharnsNotes"/i], cond: has('a1_4_muzgobinformant', GE, 15), why: 'the notes, A1_4 20' },
+      hand: { topic: 'orders', actor: 'caius cosades', writes: ['A1_4_MuzgobInformant', 25], result: [/RemoveItem,?\s*"bk_A1_4_SharnsNotes"/i, /PCRaiseRank/i], cond: all(has('bk_a1_4_sharnsnotes', GE, 1), has('a1_4_muzgobinformant', GE, 20)), why: 'takes the notes, A1_4 25, PCRaiseRank' },
+    },
+    plans: [['a1_4_muzgobinformant', 1, 'orders'], ['a1_4_muzgobinformant', 10, 'errand'], ['a1_4_muzgobinformant', 12, 'tomb'], ['a1_4_muzgobinformant', 15, 'skull'], ['a1_4_muzgobinformant', 20, 'cult'], ['a1_4_muzgobinformant', 25, 'hand']],
+  },
+};
+
+type Db = { dials: Map<string, { infos: Map<string, Info> }> };
+let dbCache: Db | null = null;
+async function db(): Promise<Db> {
+  if (dbCache) return dbCache;
+  const { load } = await import('../tools/scan-quests.mjs' as string) as { load: (files: string[]) => Db };
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+  return (dbCache = load(defaultContentList(MW!)));
+}
+async function plansFor(re: RegExp): Promise<Plan[]> {
+  const { buildPlans } = await import('../tools/quest-plans.mjs' as string) as { buildPlans: (f: string[], o: object) => { plans: Plan[] } };
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+  return buildPlans(defaultContentList(MW!), { quests: re }).plans;
+}
+const scenarioInfo = async (file: string) => (await import(pathToFileURL(join(DIR, file)).href) as { INFO: Record<string, string> }).INFO;
+
+for (const [id, sc] of Object.entries(SCENARIOS)) {
+  test(`${id}: one scenario of that id, documented in JOURNEY.md, its INFO table is the one pinned here`, { skip }, async () => {
+    const files = readdirSync(DIR).filter((f) => f.startsWith(`${id}-`));
+    assert.deepEqual(files, [sc.file], `the id ${id} is used by exactly one scenario`);
+    const src = readFileSync(join(DIR, sc.file), 'utf8');
+    assert.match(src, /export const managedPeer = true/, 'the quest NPCs are the sim peer\'s');
+    assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), new RegExp(`^\\| ${id} \\| ${sc.file.replace(/\./g, '\\.')} \\|`, 'm'), `JOURNEY.md has the ${id} row`);
+    const info = await scenarioInfo(sc.file);
+    assert.deepEqual(Object.keys(info).sort(), Object.keys(sc.lines).sort(), 'the scenario clicks exactly the pinned lines');
+    // Every id the source names in an expectInfo is one of the table's (no stray literal).
+    for (const m of src.matchAll(/expectInfo: '(\d+)'/g)) assert.ok(Object.values(info).includes(m[1]!), `expectInfo ${m[1]} is not in INFO`);
+  });
+
+  test(`${id} on the retail masters: every INFO it clicks is the line its comment names`, { skip: noData }, async () => {
+    const d = await db();
+    const info = await scenarioInfo(sc.file);
+    for (const [name, want] of Object.entries(sc.lines)) {
+      const iid = info[name]!;
+      const got = d.dials.get(want.topic)?.infos.get(iid);
+      assert.ok(got, `${name}: INFO ${iid} (${want.why}) is not in the topic "${want.topic}"`);
+      assert.equal(got.actor, want.actor, `${name}: INFO ${iid} is said by ${got.actor}, not ${want.actor}`);
+      if (want.writes) assert.match(got.result, journal(want.writes[0], want.writes[1]), `${name}: INFO ${iid} (${want.why}) does not write ${want.writes.join(' ')}: ${JSON.stringify(got.result)}`);
+      for (const re of want.result ?? []) assert.match(got.result, re, `${name}: INFO ${iid} (${want.why}): result ${JSON.stringify(got.result)}`);
+      if (want.cond) assert.ok(want.cond(got.conds), `${name}: INFO ${iid} (${want.why}) lacks its filter: ${JSON.stringify(got.conds)}`);
+    }
+  });
+
+  if (sc.plans.length) {
+    test(`${id} on the retail masters: the planner answers each stage with the line ${id} clicks`, { skip: noData }, async () => {
+      const plans = await plansFor(sc.planQuests);
+      const info = await scenarioInfo(sc.file);
+      for (const [quest, stage, name, choice] of sc.plans) {
+        const step = plans.find((p) => p.id === quest)?.steps.find((s) => s.stage === stage);
+        assert.ok(step, `the planner has no step for ${quest} ${stage}`);
+        if (choice) {
+          assert.equal(step.expectInfo, info[name], `${quest} ${stage} opens with ${name} (${info[name]}) in the engine's INFO order, not ${step.expectInfo}`);
+          assert.ok(step.choices?.some((c) => c.expectInfo === info[choice]), `${quest} ${stage}: the planner's choices ${JSON.stringify(step.choices)} do not reach ${choice} (${info[choice]})`);
+        } else {
+          assert.equal(step.expectInfo, info[name], `${quest} ${stage} is answered by ${name} (${info[name]}) in the engine's INFO order, not ${step.expectInfo}`);
+        }
+      }
+    });
+  }
+}

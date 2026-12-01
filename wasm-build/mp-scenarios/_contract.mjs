@@ -15,6 +15,9 @@
 //     dress?: async (ctx, c) => ...      -- after the join and after the relog: what a member
 //                                           must wear to be spoken to (the Legion's uniform)
 //     peerless?: true                    -- no sim peer needed
+//     beforeTake?: async (ctx, c) => ... -- OT3-1030: after the join, before the contract is
+//                                           taken (each player once): the earlier stages of a
+//                                           main-quest errand the join cannot write (s1100-s1119)
 //     afterA?, afterRelog?, afterB?: async (ctx, { a, b }) => ...   (OT3-851) extra checks after
 //                                           step 3 (A handed in), step 5 (fresh logins) and step 6
 //                                           (B handed in): a contract whose hand-in moves a story
@@ -183,6 +186,7 @@ export async function run(ctx, spec) {
   const real = await Promise.all([joinFaction(ctx, a, spec, 0), joinFaction(ctx, b, spec, Math.PI)]);
   ctx.log(`ok: both joined ${spec.faction} (${real.map((x) => (x ? 'real dialogue' : 'faction: hook')).join(', ')})`);
   if (spec.dress) for (const c of [a, b]) await spec.dress(ctx, c);
+  if (spec.beforeTake) for (const c of [a, b]) await spec.beforeTake(ctx, c);
 
   // --- 2. both take the contract.
   await takeContract(ctx, a, spec, 0);
