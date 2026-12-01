@@ -23,7 +23,10 @@ GPU timer on WebGL2), **P2** (culling and instancing).
 - **WebGPU** is still 1.1-2x slower than WebGL2 on the same frames: s989 at wg-1d7e11cf had WebGPU
   p50 37-60 ms against WebGL2 19-34; OT3-1029's bench expects ~1.1-1.15x after round 6 (unbaked).
   The gap is wasm CPU in the recorder plus OSG's traversal; see `renderer-webgpu-webgl2.md`.
-- **What the repo cannot measure yet:** draw calls and state changes on WebGL2 (no counter), GPU time
+- **What the repo cannot measure yet:** draw calls and state changes on WebGL2 in live play (corrected
+  2026-12-01: a QA counter exists, `?glcount=1`, `play/index.html:508-525` -> `window.__glPerFrame`, and
+  s990 records it as `glDraws`; `?perfstats=1` gives Cull/Draw ms in `window.__omwPhase`; neither is in
+  the telemetry line), GPU time
   per pass (no timer query; `EXT_disjoint_timer_query_webgl2` is on ~79% of Chrome and ~94% of Edge
   per web3dsurvey, and WebGPU's `timestamp-query` is quantised to 100 us in Chrome).
 
@@ -66,3 +69,86 @@ the ICO; `OPENMW_WORKQUEUE_THREADED=1` opts back in), so cell preloads and NIF p
 stalls. (`WASM_ADAPTATIONS.md` section 3 still says the WorkQueue runs worker threads: stale.) Real worker threads for NIF parse/collision build (CPU-only, already
 thread-safe upstream) are the largest structural win; `WASM_ADAPTATIONS.md` section 3 has the
 constraints. Weeks; separate from graphics but it decides the hitches.
+
+## How-to
+
+### H1 (P0) Cut draws where the cost is
+
+Do these in order, each from its own note's how-to:
+1. The atlas: `meshes-alpha-atlas-drawcalls.md` H1. Measuring needs no rebake, and shipping it can
+   be page-only.
+2. The soft-alpha rows: same note, H2.
+3. The torch particles: `sky-weather-sunglare-particles.md`, Improvement 3.
+4. Instanced statics: the mesh note, H3.
+
+Measure each one the same way:
+- s990 `glDraws` at the same views (`?glcount=1`);
+- s989 frame p50/p95 per tier without the counter;
+- after the atlas, the live `draws=` from H2 below.
+
+### H2 (P1) Draws and GPU time in live telemetry (page only)
+
+1. **Sampled draw counter.**
+   - In `play/index.html`, the GL wrapper (`:508-525`) wraps 30 methods for the whole session, but
+     only under `?glcount=1`. Add a sampler that, once every 5 s, swaps in counting versions of the
+     five `DRAWS` functions and `useProgram` for **one** pumped frame and then restores the
+     originals. The frame pump already brackets each frame (`:5109`, where `__glPerFrame` is set).
+     Every other frame costs nothing.
+   - Append `' draws=' + n + ' progs=' + m` to the `[telemetry]` line (`:1032`).
+2. **GPU frame time (WebGL2).**
+   - Where `EXT_disjoint_timer_query_webgl2` exists, wrap one pumped frame in
+     `beginQuery(TIME_ELAPSED_EXT)`/`endQuery`. Read the result 2-3 frames later, and drop it when
+     `GPU_DISJOINT_EXT` is set.
+   - Add `' gpuMs=' + ms` to the telemetry line.
+   - This times the whole frame. A per-pass split (shadow, water, post) needs the engine: first
+     check whether osg::Stats "GPU draw time taken" fills under `?perfstats=1`; if not, it is an
+     OSG-patch job and an engine rebake.
+3. **Server.**
+   - In `server/src/net/http.ts`, beside `observeClientMemory` (`:475`), add `observeClientDraws`:
+     a regex on `draws=`/`gpuMs=` with clamped values, into a histogram labelled by tier in
+     `server/src/metrics.ts`.
+   - Test it in `server/test/clientmemory.test.ts` (the same shape) with
+     `ci/capped.sh 4 -- npx tsx --test test/clientmemory.test.ts`.
+   - In `deploy/mp-health.py` (`:178`, `:281`), add draws p50 and gpuMs p50 by renderer and adapter.
+4. **Harness check.**
+   - Run s989 `MEASURE_RENDERERS=webgl2 MEASURE_AB_QUERY="&glcount=1"`. At each view, the telemetry
+     `draws=` must be within 10% of `__glPerFrame.draw`.
+   - `gpuMs` appears on the Arc only if Chrome on Linux exposes the extension. If it does not, the
+     run prints `gpuMs=-`, and the live Windows clients are the source.
+5. **Cost.** Under 0.1 ms on one frame every 5 s, on every tier, and no download. It is a page
+   change, so the engine image is rebuilt with no wasm relink. The server needs a rebuild of the
+   peer image, because the gateway lives there.
+
+### H3 (P2) Culling
+
+- **Small-feature culling per tier.**
+  - Add `sfc` to the `TIER` table (`play/index.html:2983-2985`): `low: '5.0'`, `mid: '3.0'`,
+    `high: '3.0'`.
+  - Line `:3027` writes `'small feature culling pixel size = ' + ((/[?&]sfc=([0-9.]+)/.exec(location.search)||[])[1] || TIER.sfc) + '\n'`.
+  - Add `SETTING_OF.sfc = ['Camera', 'small feature culling pixel size', ...]` in `look-ab.mjs`; the
+    page test (`lookab.test.ts:220`) proves it.
+  - Test:
+    - s989 `MEASURE_TIER=low`, base against `MEASURE_AB_QUERY="&sfc=3"`, for frame and draws;
+    - s1280 `DRAWUP_TIER=low` (with `DRAWUP_QUERY` from the s1280 note): no new `pop` findings on
+      the walk, where small things pop in at the culling size.
+  - Pass: draws down by 5% or more on low, and no new pops.
+  - Cost: none. Page only.
+- **Occlusion and portals.** Research. First count draws behind walls: the H2 counter plus
+  `?glcount=1` in Vivec (s989 `canton`) with the camera against a canton wall. Only build occlusion
+  if over 30% of draws there are hidden.
+- **Render bundles (WebGPU).** Revisit after OT3-1029 round 6 is baked (`renderer-webgpu-webgl2.md`).
+
+### H4 (P2) Workers
+
+- Add a QA knob `?wq=1` -> `ENV.OPENMW_WORKQUEUE_THREADED='1'` in the `ENV` block
+  (`play/index.html:2526-2565`). The engine side already exists (`components/sceneutil/workqueue.cpp:54-104`).
+- Run s850 and s905 with it (they need the `MEASURE_QUERY` knob from the mesh note, H1 step 4), on
+  an idle box.
+- Pass:
+  - no frozen tab (s850 fails on a stalled pump);
+  - warm-pass frames over 250 ms down;
+  - doors under 3 s.
+- A freeze reproduces the reason it is off (a main-thread futex wait). Then the fix is the
+  object-cache and ICO locking in `WASM_ADAPTATIONS.md` section 3 (and that section's stale
+  sentence gets fixed).
+- Cost: an engine rebake only if code changes; the knob is page-only. No peer rebuild.

@@ -77,3 +77,96 @@ shader off. Only if the telemetry shows sessions on iGPUs below 30 fps after Imp
 | dither for the night posterization | free |
 | float scene target | +8 MB and bandwidth; keep RGBA8 + dither on iGPUs |
 | GPU skinning | moves work to the GPU; a net win on CPU-bound frames, neutral on iGPUs |
+
+## How-to
+
+Correction (2026-12-01, found writing this): the engine already has a scene-only render scale,
+`[Video] internal render scale` (0.2-1.0; the post-processor renders the scene FBO chain at that
+fraction and upscales, the canvas and the MyGUI HUD stay native: `engine.cpp:719-735`,
+`renderingmanager.cpp:1405-1411`), set at boot by `?rs=F` (`play/index.html` ~3018), by the Options
+resolution list, and live by the release export `omw_set_render_scale(s)` (`engine.cpp:1357`, not
+a test hook). "Nothing scales resolution" means only that nothing lowers it on its own. The HUD
+worry in Improvement 3 does not apply.
+
+All four are page changes (`play/index.html`): no engine rebake, no peer rebuild.
+
+### 1. Telemetry that says CPU or GPU (P1)
+
+1. A `/*GPUCLASS*/ ... /*END GPUCLASS*/` block with `omwGpuClass(renderer)` mapping the renderer
+   string to a closed token set: `intel-uhd` (`/UHD|HD Graphics/`), `intel-iris` (`/Iris/`),
+   `intel-arc` (`/Arc/`), `apple-m` (`/Apple M\d/`), `nv`, `amd-apu` (`/Radeon\(TM\) Graphics|Vega \d+ Graphics/`),
+   `amd`, `mali`, `adreno`, `sw` (the `omwGlCheck` software regex), `masked` (Brave's generic
+   string), `other`. Input: the renderer `omwGlCheck` already read on a throwaway canvas
+   (`omwGl.renderer`, ~1503), or WebGPU's `adapterInfo` when that renderer runs.
+2. Telemetry line (~1032, after `tier=`): `gpu=<token> px=<__renderW>x<__renderH>
+   rs=<internal render scale> ss=<SSAA factor>`, and OT3-1074's `draws=` / `gpuMs=` where they exist
+   (`gpuMs` only with `EXT_disjoint_timer_query_webgl2`, often absent). Keep the raw renderer
+   string out of telemetry (fingerprinting); `[gl] renderer:` stays the one debug line.
+3. Server side: the telemetry parser (`server/src/net/http.ts:469`, OT3-642, reads `tier=` and
+   `heapMb=`) labels by `gpu=` too if the metrics want it; extend its test.
+4. s470 launches with no page query (`launchClient('lowend', '', BOOT)`, :53): add a
+   `MEASURE_QUERY` knob (as s989's `MEASURE_AB_QUERY`) so the steps below can force switches.
+5. Tests: `server/test/gputier.test.ts` (new) lifts the block the way `renderer-select.test.ts`
+   lifts `/*RENDERER*/` and checks the live strings: "Intel(R) UHD Graphics 630" -> `intel-uhd`,
+   "ANGLE (Intel, Mesa Intel(R) Arc(tm) A750 Graphics (DG2), OpenGL ES 3.2)" -> `intel-arc`,
+   "Apple M4" -> `apple-m`, RTX 4080 Laptop / 3060 Ti / GTX 980 -> `nv`, SwiftShader -> `sw`.
+   `ci/capped.sh 4 -- npx tsx --test test/gputier.test.ts test/chattiers.test.ts`.
+6. Harness: any run's client log (s470, `MEASURE_ON=1 MEASURE_THROTTLE=4 SCENARIOS="s470"`):
+   the telemetry line carries `gpu=intel-arc px=` on the laptop.
+- **Pass:** after the next deploy, one day of live logs answers, per token, fps against
+  `1000/frameMs`. **Cost:** none (a regex at boot, ~40 bytes a line).
+
+### 2. A GPU-aware tier (P2)
+
+1. In the tier choice (~2974-2975): after `__tier` is picked, if `!/[?&]tier=/.test(location.search)`
+   and `omwGpuClass(omwGl.renderer)` is `intel-uhd`, `intel-iris`, `amd-apu`, `mali` or `adreno`,
+   take `shadowRes` and `rtt` from `mid` (keep `vd`, `minSize`, `lru`, `actors` from the memory
+   tier: the CPU decides those) and start the render scale at 0.75 (below). Log it on the `[tier]`
+   line (`gpuCap=intel-uhd`) and add `gpucap=1` to telemetry.
+2. `?gpucap=0` (QA) turns the cap off for A/B.
+3. Tests: `webgfxsettings.test.ts` runs the settings block per tier; add a case with a faked
+   `omwGl.renderer` of each iGPU token: `shadow map resolution = 4096`, `rtt size = 1024`, view
+   distance unchanged; `?tier=high` and `?gpucap=0` restore 8192.
+4. Harness: the box's Arc is not an iGPU, so add `?gpucap=1` (QA) that forces the cap on any GPU.
+   s989 `MEASURE_AB_QUERY=gpucap=1` against a plain run (GPU memory column ~190 MB lower: 256 ->
+   64 MB shadow map; frame p50); s470 `MEASURE_THROTTLE=4 MEASURE_QUERY=gpucap=1` (fps on a
+   throttled CPU); s993 with a `high-gpucap` variant (the 4096 map does not swim more).
+- **Cost:** iGPU on high: -192 MB shared memory, shadows half as sharp (still mid's). Others: none.
+
+### 3. Dynamic resolution (P2)
+
+1. A `/*DYNRES*/` block: `omwDynResStep(state, sample) -> scale` (pure): sample every 1 s =
+   displayed frame interval p50 (rAF deltas, as the telemetry's `fps`) and the engine's
+   `__frameMs`. GPU-bound when interval > 22 ms and interval > 1.4 x frameMs for 3 samples in a
+   row: scale -= 0.1 (floor 0.6). Headroom when interval < 18 ms for 10 samples: scale += 0.05
+   (ceiling 1.0). Never step within 5 s of the last step; the view-distance controller
+   (`viewdistctl.lua`, CPU side) is left alone: when frameMs ~ interval the frame is CPU-bound and
+   only it acts.
+2. Apply with `Module._omw_set_render_scale(scale)` (it calls `PostProcessor::resize`, rebuilding
+   the scene FBO chain: a one-frame hitch). First version applies only at a safe point: the
+   loading screen / a cell change (the page's existing loading hooks) or while the menu is open.
+3. Respect the player: if the Options resolution list was used (a saved `internal render scale`
+   < 1 in the user settings), the controller stays off. `?dynres=0` (QA) off, `?dynres=1` on; ship
+   on for the iGPU tokens of Improvement 2 only, until the telemetry shows it helps.
+4. Telemetry: `rs=` (Improvement 1) plus `rsSteps=` per window.
+5. Tests: `server/test/dynres.test.ts` (new) lifts `/*DYNRES*/`: a GPU-bound trace steps down to
+   0.6 and no lower; a CPU-bound trace (interval ~ frameMs) never steps; flapping traces respect
+   the 5 s hold; recovery climbs to 1.0.
+6. Harness: s989 `MEASURE_AB_QUERY=rs=0.75` (WebGL2 and WebGPU: the scale must reach the WebGPU
+   post targets too, OT3-252; parity is judged against itself at 0.75, frame p50 and GPU busy
+   against 1.0); s470 `MEASURE_THROTTLE=4 MEASURE_QUERY=dynres=1` (the controller's steps in the log, fps up);
+   s1280 `DRAWUP_PLACES=balmora-street` with `dynres=1` (no resize mid-sequence: a `jump`
+   finding on a whole frame means it applied outside a safe point).
+- **Cost:** iGPU at 4 MP: fill cost x0.56 at 0.75 (the biggest single lever for a fill-bound
+  laptop); text stays sharp; a 30-100 ms hitch per step at safe points. No memory or download cost
+  (smaller targets). Page only; WebGPU must be checked (s989) before it is on there.
+
+### 4. A "very low" tier (P3)
+
+Only if the telemetry shows iGPU sessions under 30 fps after 2-3: `TIER.verylow = { vd: '6144',
+minSize: '0.03', shadowRes: '1024', shadowDist: '512', rtt: '256', actors: '3072', lru: 48,
+objShadow: false }` plus, written only for verylow, `enable shadows = false`, `force per pixel
+lighting = false`, `[Water] shader = false`, render scale 0.6. `?tier=verylow`; extend the tier
+regexes in the page, s742 and s1280. Test: `webgfxsettings.test.ts`, s470
+`MEASURE_QUERY=tier=verylow`, s742 `MEASURE_TIER=verylow`.
+Cost: looks clearly worse; page only.

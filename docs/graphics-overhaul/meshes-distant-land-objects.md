@@ -53,3 +53,71 @@ cost (instanced, but many instances). It also changes the look away from vanilla
 needs every client to agree on a data set (it is visual only: groundcover has no collision and the
 peer can ignore it). Only with the author's written permission and the maintainer's look call; see
 `upstream-openmw-community.md` for the licences.
+
+## How-to
+
+### 1. Black land and missing textures checked on every draw-up run (P1)
+
+1. `wasm-build/mp-scenarios/s1280-visual-drawup.mjs`: import `blackLand` and `warningMagenta`
+   from `../image-diff.mjs` (:235 and the function after it; both look at the top 78% of the
+   frame, above the HUD). After each anchor still (`pass.shot`, ~:273), decode the PNG and record
+   `rec.blackLand` / `rec.magenta`; an anchor with `blackLand(...).black` (exact black > 0.5%: no
+   rendered scene of record, night included, passes 0.2%) or any magenta pixels FAILS the run
+   with the place, hour and share, as s989 does (`renderer-ab.mjs:253-259`).
+2. Interiors stay checked too (the Arkngthand anchor is dim, not exact black; if a dungeon anchor
+   trips, give `blackLand` a per-place `maxShare` in `drawup.mjs` `PLACES` rather than skipping).
+3. Optional, for a black finding: re-run that place with `?terraindiag=1` (the composite readback
+   log, ~3062 in `play/index.html`), via the `DRAWUP_QUERY` knob proposed in
+   `lighting-dark-to-light-s1280.md`.
+4. Test: `server/test/drawup.test.ts` gets a case that a black-land anchor fails and a clean one
+   passes (synthetic images, as `server/test/blackland.test.ts` builds them);
+   `ci/capped.sh 4 -- npx tsx --test test/drawup.test.ts`.
+5. Run: the next s1280 on any bake (`MEASURE_ON=1 SCENARIOS="s1280"`, all six exteriors, three
+   hours). **Pass:** every anchor under 0.5% exact black and 0 magenta.
+- **Cost:** none for players; harness only (no rebake: the scenario runs from the sweep worktree).
+
+### 2. Generated LOD meshes for paged objects (P2)
+
+1. Vendor meshoptimizer (MIT; only `src/meshoptimizer.h`, `src/simplifier.cpp`,
+   `src/allocator.cpp`) under `openmw/extern/meshoptimizer/` with its LICENSE, a target in
+   `openmw/extern/CMakeLists.txt` (next to `add_subdirectory(smhasher)`, :189) linked into
+   `components`. No `deps/wasm64` rebuild.
+2. New `openmw/components/sceneutil/lodsimplify.{hpp,cpp}`: given a template node, copy it and run
+   `meshopt_simplify` on every `osg::Geometry` with > 64 triangles to a target ratio (0.5 at lod 1,
+   0.25 at lod 2+), error bound ~1% of the bound radius, `meshopt_SimplifyLockBorder` so seams of
+   split meshes hold; skip geometry with alpha test/blend (leaf cards: keep them whole) and anything
+   carrying a RigGeometry or an update callback.
+3. Hook: `openmw/apps/openmw/mwrender/objectpaging.cpp`, the `!activeGrid` branch that resolves a
+   LOD name (:766-780, `Misc::ResourceHelpers::getLODMeshName`, which tries `_dist_<lod>` then
+   `_dist` for Morrowind ESMs, `components/misc/resourcehelpers.cpp:301`): when no `_dist` mesh
+   exists and the setting is on, take `getSimplifiedTemplate(model, lod)` instead of
+   `mSceneManager->getTemplate(model)` (:782), cached in a map beside `mLODNameCache` (same mutex).
+   A modder's real `_dist` mesh still wins.
+4. Setting `[Terrain] web generated lod = false` (`settings-default.cfg` +
+   `categories/terrain.hpp`); page `?genlod=0|1` beside `?merge=` (~3036).
+5. Tests: a host test of `lodsimplify` on a fixture (triangle count down, bound unchanged within
+   1%, alpha geometry untouched), compiled like `server/test/webgpu-logic.test.ts` does;
+   `webgfxsettings.test.ts`.
+6. Harness: s990 with `genlod` in `SETTING_OF`, views `inland`, `hill-coast`, `hill-isles`
+   (`high-base` vs `high-genlod {genlod:1}`, both with `?glcount=1` for the draw count);
+   s989 `MEASURE_AB_QUERY=genlod=1` (frame p50 at Balmora rooftops and Vivec, both renderers);
+   s850 (`route` segment: the chunk build hitch, frames over 100 ms must not rise); s742
+   `MEASURE_TIER=high` (memory: chunk VBOs smaller, the simplified-template cache bigger);
+   s1280 `DRAWUP_PLACES=isles-fields,ghostgate` walk (no `far-jump` from LOD pops).
+- **Pass:** s990 vista indistinguishable past 0.5 of the view distance (maintainer's look call),
+  GPU busy or frame p50 down on high, s850 p95 not worse.
+- **Cost:** high tier gains most (min size 0.005 pages the most objects): GPU vertex work at range
+  down ~40-60%; CPU +simplification at first use of each mesh (~1-5 ms for a 2k-triangle mesh in
+  wasm: measure with s850), then cached; memory +the simplified templates (a few MB), minus smaller
+  chunk VBOs; download none. Low/mid: same, smaller. Engine rebake; no WG5 change.
+
+### 3. Groundcover from a licensed mod (P3)
+
+No engine work: the served-mod stack already emits `groundcover=` lines
+(`play/index.html` ~3774-3876, `mwdata-mods.json` `groundcover`, Backlog 301). Steps: written
+permission from the mod author (`upstream-openmw-community.md`), the maintainer's look call, the
+mod served per `meshes-mop-served-mod.md`, then the page writes `[Groundcover] enabled = true`,
+`density` 0.3/0.6/1.0 and `rendering distance` 2048/4096/6144 by tier (new `TIER` fields). Test:
+`webgfxsettings.test.ts`, s990 views `isles-paddy`/`isles-trees` (look; frame cost per tier), s742 (memory), s992
+(WebGPU groundcover instancing). **Cost:** GPU-heavy on iGPUs (+2-6 ms at full density), download
++the mod's meshes and textures (tens of MB). Page + served data; no rebake.

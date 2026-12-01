@@ -68,3 +68,116 @@ groundcover (`groundcover.vert`, per-instance attributes) but not instanced stat
 has the groundcover divisor arrays (OT3-248). **Cost:** 1-2 weeks (engine). **Risk:** picking,
 activation and phases: these are STAT, not activators, so no gameplay hook; keep CONT/ACTI out.
 **Needs:** engine rebake.
+
+## How-to
+
+### H1 (P0) Measure the atlas, then turn it on
+
+The atlas is already in the engine: `SceneUtil::atlasTextures` (`components/sceneutil/textureatlas.cpp`),
+called from `Resource::SceneManager` (`scenemanager.cpp:984-987`) when `mesh cleanup` and
+`texture atlas` are both on (`apps/openmw/engine.cpp:1016`). The switch is also there:
+`?atlas=0|1` -> `[Models] texture atlas` (`play/streamfs.js:1057`). Measuring needs no rebake.
+
+1. **The plan (scenario only).**
+   - In `wasm-build/look-ab.mjs`, add
+     `SETTING_OF.atlas = ['Models', 'texture atlas', (v) => (Number(v) === 1 ? 'true' : 'false')]`.
+   - Add a `TICKETS` entry: `{ id: 'OT3-211', weather: 'clear', views: ['street', 'shore', 'grazing', 'hill-coast', 'isles-trees', 'bc-ferns'], ... }`.
+   - Its variants are `high-atlas0` (`{ atlas: 0, glcount: 1 }`) and `high-atlas1` (`{ atlas: 1, glcount: 1 }`),
+     then `mid-atlas0`/`mid-atlas1` and `low-atlas0`/`low-atlas1`, each with `baseline: true` /
+     `against:` like OT3-956's.
+   - In `server/test/lookab.test.ts`, the `look-ab plan` test (`:58`) gets one more ticket, and
+     "variants through the page" (`:220`) proves `?atlas` reaches `settings.cfg`.
+2. **Look and draws.** Run s990 with `MEASURE_LOOK_TICKETS=211` on the current TEST bake (6 boots,
+   about 1 h). Read `harness-out/look-ab/index.json` `glDraws` and `glDrawsDelta` per shot, and the
+   contact sheet:
+   - check grazing-angle bleeding on `grazing` and `isles-trees`;
+   - check far shimmer on `hill-coast` (the shortened mip chain);
+   - tiled textures are not atlased (their UVs leave [0,1]), so they must look identical.
+3. **Frame time and memory.** Run s989 per tier, once as base and once with
+   `MEASURE_AB_QUERY="&atlas=1"`, using `MEASURE_RENDERERS=webgl2,webgpu MEASURE_TIER=low|mid|high`.
+   Copy `measure-renderer-ab-<tier>.json` away between the two runs (same name).
+   - Compare frame p50/p95 (displayed and engine), the GPU memory (DRM fdinfo on the Arc) and the
+     cpu table.
+   - Do not add `&glcount=1` here: the counter perturbs frame time.
+4. **Load cost.**
+   - s905 (boat to Seyda Neen, cold) and s850 (hitches) have no query knob. Add `MEASURE_QUERY`,
+     appended to their `launchClient` lines the way s989 appends `MEASURE_AB_QUERY`. That is a
+     scenario change.
+   - Then run `MEASURE_ON=1 MEASURE_TIER=low SCENARIOS="s905"` with and without `MEASURE_QUERY=&atlas=1`
+     (`docs/MEASUREMENTS.md` OT3-762).
+5. **Pass:**
+   - `glDraws` at `street`, `shore` and `isles-trees` down by 15% or more on every tier;
+   - frame p50 not worse at any view, and p95 not worse by more than 5%;
+   - GPU memory within +-5%;
+   - s905 hatch-to-frame seconds within +5%;
+   - no bleeding or stretching on the sheet;
+   - WebGPU parity still holds (s989 ssim >= 0.80): the atlas only changes textures and UVs, so no
+     WGSL bake is needed.
+6. **Ship.**
+   - Page-only (preferred): in `play/index.html`, before the `StreamFS.engineOpts(location.search)`
+     loop (`~:3288`), add `settingsCfg = StreamFS.applySetting(settingsCfg, 'Models', 'texture atlas', 'true');`.
+     `?atlas=0` still wins because engineOpts applies after. This needs no wasm relink and no
+     `openmw.data` change (the page ships in the engine image), and leaves the peer's settings alone.
+     If low regresses, write it per tier from `TIER` (`:2983`).
+   - Or `openmw/files/settings-default.cfg:1122` `texture atlas = true`, which needs an engine rebake
+     (`defaults.bin`).
+7. **Cost per tier.**
+   - CPU: draw submission is roughly -1 to -2 ms in towns, assuming 15-30% fewer draws on a draw
+     phase of 5-7 ms. The most is on low (CPU-bound laptops).
+   - GPU memory: about 0, since the blocks are only rearranged; partly filled atlas pages are what
+     the run measures.
+   - Download: 0.
+   - Load: one block memcpy per atlased mesh (s905 measures it).
+   - Peer: no rebuild.
+
+### H2 (P1) The soft-alpha rows
+
+1. **List them.** Run `cd server && node tools/mesh-cost.mjs --data-dir ../play/mwdata --out <tmp>.md`.
+   The rows to judge are the "alpha test only after a visual check" ones (`mesh-cost.mjs:568`), with
+   their soft share.
+2. **Entries.**
+   - Put them in `openmw/files/data/meshfixes/meshfixes.yaml`, **outside** the generated block
+     (`mesh-cost.mjs` `ALPHA_BEGIN`, `:612`), keyed by retail hash like the generated entries.
+   - Each entry is `- alpha: test` with `threshold: 64`. The field already exists
+     (`components/nif/meshfixes.cpp` `makeAlphaTested`, `:204-211`; the format is in the yaml header,
+     `:32-34`).
+   - Name only the shapes with soft fringes, and add one mesh at a time.
+   - Skip the 1-texel alpha dilation unless threshold 64 fails the look check. Dilation is a texture
+     transform in `imagemanager.cpp`, not a NIF fix, and is a bigger change.
+3. **Unit test.** Add a threshold-64 case to
+   `openmw/apps/components_tests/nif/testmeshfixes.cpp` and run it with
+   `ci/capped.sh 4 -- bash wasm-build/nif-hosttest/run.sh`, natively with no OpenMW build.
+   `server/test/meshcost.test.ts` must stay green.
+4. **Look.**
+   - Add a look-ab view at the Bitter Coast trees (`flora_bc_tree_01/02`). Find a spot near `SPOTS.bc`
+     from the CELL refs (`server/tools/scan-meshes.py`) and aim at them.
+   - Run s990 with `MEASURE_LOOK_TICKETS=964` (before `?meshalpha=0`, after default) on the bake
+     that carries the new entries.
+   - Pass:
+     - `glDrawsDelta` is negative at the bc views;
+     - by eye, no holes or dark halos at 1 m and 30 m;
+     - ssim against before is >= 0.9 at range.
+5. **Cost.** Draws go down, with no memory or download cost. It needs an engine rebake even for a
+   list-only change: the yaml rides in `openmw.data` (`wasm-build/link-openmw.sh:148-150`). No WG5
+   bake (no shader change) and no peer rebuild.
+
+### H3 (P2) Instanced statics
+
+- **Template.** Groundcover already instances: `apps/openmw/mwrender/groundcover.cpp`
+  `InstancingVisitor` (`:193`) puts per-instance transforms in vertex attributes 6/7 (`:251-252`)
+  with `VertexAttribDivisor(6/7, 1)` (`:361-362`) and `createChunk` (`:432`).
+- **Where.** In `apps/openmw/mwrender/objectpaging.cpp` `ObjectPaging::createChunk` (`:660`), route
+  the refs of a listed set of STAT models (kelp, `ex_t_menhir_l_01`, cave plants: a new
+  `instanced:` list in `meshfixes.yaml`, with no scripts and no ACTI/CONT) into one instanced node
+  per model per chunk, in the near field too.
+- **Shader.** Statics need full lighting and shadows, so add an `@instancing` define to
+  `compatibility/objects.vert` that reads the attributes the way `groundcover.vert` does. Then add
+  the permutation to `wasm-build/webgpu/permutations.mjs` and run the WG5 bake. The WebGPU bridge
+  already has the divisor arrays (OT3-248).
+- **Test.**
+  - s989 Vivec `water` and Seyda `shore` with `&glcount=1`: draws down by the kelp count.
+  - s1280 `seyda-docks` turn: no new `pop`.
+  - s990 look parity.
+- **Cost.** Weeks of engine work; about 28 B per instance; draws down by the number of copies near
+  the player. It needs an engine rebake and a WG5 bake, and no peer rebuild (STAT only, collision
+  untouched).

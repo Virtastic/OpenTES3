@@ -9,6 +9,10 @@ Priorities: **P0** do next (high value, small effort, no product risk); **P1** w
 **P2** worth doing after the P0/P1 set or behind a look decision; **P3** listed, not recommended now.
 Effort: S = hours to 2 days, M = 3-10 days, L = 2+ weeks.
 
+Ticket rules and history live in two files here: `STANDING-INSTRUCTIONS.md` (the maintainer's dated rules: notes
+only, no tickets until he says so, every comment on OT3-1065 is a "📎 <file>" comment updated in place, the
+realism track, a how-to at the end of every note) and `SESSION-LOG.md` (every research pass's summary).
+
 ## Ranked top 10
 
 Backlog tickets filed from these notes (2026-12-01): OT3-1068 (AA pass), OT3-1069 (atlas measure), OT3-1070

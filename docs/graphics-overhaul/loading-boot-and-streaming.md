@@ -79,3 +79,84 @@ Not graphics, but they are what players see as "it stutters": voice-line archive
 (`docs/PERF-PROFILING.md` open leads), real worker threads for NIF parse, and the existing prefetch
 work. Measure with s850 (warm pass) and s905 (boat load) only for a before/after of a change; the
 standing numbers come from the live `[boot]` and `[telemetry]` lines (above).
+
+## How-to
+
+### H1 (Improvement 1, P1): `demo.data`, a package loaded only on `?nomw`
+
+**Packaging:**
+1. `wasm-build/link-openmw.sh`:
+   - Keep `--preload-file "$ROOT/fsroot@/"` on the link line (`:341`) and add
+     `--exclude-file "$ROOT/fsroot/gamedata"` (emcc's flag) after it.
+   - Before the link, run emscripten's `tools/file_packager` (from `$EMSDK_BIN`):
+     `file_packager demo.data --preload "$ROOT/fsroot/gamedata@/gamedata" --js-output=demo.js`,
+     written into `$BUILD_DIR` next to `openmw.data`.
+   - `fsroot/openmw.cfg` keeps `data=/gamedata` (line 3). The retail paths already strip that line
+     (`play/index.html:4682`, `:4804`).
+2. `wasm-build/make_br.sh:16-25`: brotli `demo.data` and `demo.js` at the engine quality
+   (`ENGINE_Q`).
+3. `wasm-build/version-engine.sh`: add `demo.js`, `demo.data` and their `.br` siblings to both the
+   hash input (`VER=` line) and the move list. Without that, a demo-only change republishes over an
+   immutable `e/<hash>/` path, the bug the script's own comment describes.
+4. `Dockerfile:110-112`: COPY `demo.js(.br)` and `demo.data(.br)` from the builder. The `:74`
+   guard stays: an empty demo must still fail the build.
+5. Serving: `deploy/Caddyfile:50` (`@data path *.data *.data.br`) already covers `demo.data`
+   (content type, Range).
+
+**The page (`play/index.html`):**
+- In the engine loader block (`:5213-5230`), on `?nomw` only (the same test as `:2529`): append
+  `__ENGINE_DIR + 'demo.js'` first, then `openmw.js` from its `onload`.
+- The packager's loader adds its own run dependency on the global `Module`, which the page has
+  already defined, so `main()` waits for `/gamedata`.
+- Update the comment at `:4714`. The demo is no longer in "the preloaded /gamedata package".
+- The SP chooser's "Try the free demo" (`play/launcher.html:296`) boots `?nomw` and needs no change.
+
+**Tests:**
+- `server/test/webgpu-build.test.ts:32` ("the default openmw.data preloads fsroot/ only") becomes
+  "fsroot/ minus gamedata, plus a demo package".
+- `server/test/webgpu-wgsl.test.ts:481` matches the preload flag by regex and still passes.
+- New page test: `demo.js` is requested only with `?nomw`, and before `openmw.js`.
+
+**Harness:**
+- s300-single-player-demo: the demo in single player.
+- Any `?nomw` multiplayer scenario, e.g. s98/s99 (the harness's demo worlds, `mp-harness.mjs:144`).
+- s170 and s241 through `ci/jenkins/run-fresh-install.sh`: the retail first run never requests
+  `demo.*` (read the play server's access log).
+- s989 boot marks (`runtimeInit`, `firstFrame`) before and after, on the same machine.
+
+**Pass:** `ls -l play/e/*/openmw.data.br` drops by the demo's brotli share. Retail boots fetch no
+`demo.*`. The `?nomw` scenarios pass unchanged. After a deploy, the live `[boot]` `engineStart` p75
+falls; today it is 18.4 s on cold caches.
+
+**Cost:** no runtime cost on any tier. Every online player saves most of the 33.7 MB brotli on
+their first visit and again after each release. Demo players download the same total as today.
+**Needs:** an engine rebake (packaging only, no C++). No peer rebuild, no server data.
+
+### H2 (Improvement 2, P2): content-addressed packages that rarely change
+
+1. Package ICU (`fsroot/icu/icudt68l.dat`, staged by `link-openmw.sh:176-192`, 28 MB raw) as its own
+   `icu.data` with the same packager. Later, do the same for `demo.data`.
+2. Serve them from `play/r/<sha12>/`, outside `e/<hash>/`.
+3. `version-engine.sh` hashes each package on its own and stamps an `__ICU_VER` beside
+   `__ENGINE_VER`. `deploy/Caddyfile` gives `/r/*` the same immutable header as `/e/*`.
+4. Test: two bakes that differ only in a Lua file move `e/<hash>`, and `r/<sha>` stays put (a
+   script-level test on `version-engine.sh`).
+
+**Cost:** none at runtime. Returning players stop re-downloading ICU's brotli share (measure it at
+`make_br.sh`) on every release. **Needs:** an engine rebake (packaging only).
+
+### H3 (Improvement 3, P2): hitches, not graphics
+
+The causes are the inline WorkQueue (`components/sceneutil/workqueue.cpp`), the `[Cells]` preload
+block (`play/index.html:3149`, "REVERSE THIS once the WorkQueue has real workers"), and voice-archive
+packing (`docs/PERF-PROFILING.md`).
+
+Measure a specific change only:
+- s850: `MEASURE_ON=1 SCENARIOS="s850" MEASURE_NET_KBPS=20000 MEASURE_NET_RTT_MS=60`, cold and warm
+  passes.
+- s905: `MEASURE_ON=1 MEASURE_PASSES=area,noarea SCENARIOS="s905"`.
+- Run both against the same bake without the change.
+
+**Pass:** on the `doors` and `route` segments, the p95 frame time and the count of frames over
+250 ms both drop, while the frames with the loading overlay up stay the same. After a deploy, the
+live `[telemetry] worstFrameMs` p95 falls below today's ~1000 ms.

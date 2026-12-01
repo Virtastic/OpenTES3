@@ -1,0 +1,203 @@
+# OT3-1065 session log
+
+The research-pass summaries that were posted as plain comments on OT3-1065, moved here word for
+word under the md-only rule (STANDING-INSTRUCTIONS.md), oldest first. Times are UTC. New passes
+add a section here; the 📎 SESSION-LOG.md comment is updated in place.
+
+Note: pass 2-3 below records Backlog tickets OT3-1068 to OT3-1075 filed from the notes. That was
+before the "no tickets from notes" instruction; from then on no tickets are filed until the
+maintainer says so.
+
+---
+
+## 2026-12-01 03:56: research pass 1 (first standing agent)
+
+**Research pass 1, commit b568ff36** on branch `ot3-fan-gfx1065`. Notes only: no code, shader,
+setting or asset changes. The notes are in `docs/graphics-overhaul/`, one file per topic, with
+`INDEX.md` holding the ranked top 10 and one line per note.
+
+### Top 10
+
+1. **P0: anti-aliasing.** The live game has none. Post-processing is on by default and forces
+   the scene to render single-sample (postprocessor.cpp, effectiveSamples=1). Supersampling is
+   off, and the Options anti-aliasing setting does nothing. Proposal: an SMAA pass (MIT licence),
+   an FXAA-style pass, or wareya's FollowerAA (Apache-2.0), added to the omwfx post chain.
+2. **P0: measure the texture atlas (OT3-211), then turn it on by default.** It is already built
+   but off until someone measures it. MESH-HANDFIX estimates 59% fewer draws across the top 100
+   meshes, and the frame is CPU-bound on draw calls.
+3. **P1: mipmaps for world textures that ship without them.** A read-only scan of the retail
+   BSAs found 6307 DDS files. 291 compressed textures have no mipmaps: 154 are GUI, and about
+   137 are worn or carried items (armour, clothes, weapons), which shimmer at range. Proposal:
+   generate the mipmaps in the browser.
+4. **P1: stop lamp pools popping where a chunk is reached by more than 32 lights.** Choose
+   lights by distance to the chunk's bound rather than its centre, and add hysteresis. Fix
+   OT3-1049 in the same function.
+5. **P1: two shadow cascades with a blend band (OT3-1048).** On high, shadows would reach about
+   58 m instead of 15 m, using half the shadow memory (128 MB instead of 256 MB).
+6. **P1: move the free demo's 139 MB out of openmw.data.** Today every online player downloads
+   33.7 MB (brotli) on every first visit and after every release.
+7. **P1: add a texture-remap entry kind to the mesh fix list,** to fix the 58 meshes whose
+   texture is in no BSA.
+8. **P1: re-run the water-reflection comparison on a bake with OT3-1016.** OT3-957 judged a
+   reflection that was clipped in the wrong frame.
+9. **P1: report draw counts and GPU time in the WebGL2 telemetry line.**
+10. **P2: make nights and interiors readable without raising gamma.** Options are a
+    night-ambient multiplier and a shoulder tone curve. This is the maintainer's look decision.
+
+### Evidence used
+
+- Screenshots from s989 (wg-1d7e11cf) and the s992 night walk (88b3e8a1).
+- measure-renderer-ab-high.json. On the Arc, WebGL2 frame p50 is 19–34 ms and WebGPU 37–60 ms.
+  The engine's own frame time tracks the displayed frame time, so the frame is CPU-bound.
+- 24 h of live telemetry, read only from the VPS. Five visible sessions, all on the high tier.
+  Sessions hold 60 fps. In three of them the 95th-percentile worst frame is about 1 s, from
+  loading stalls, not rendering.
+- web3dsurvey capability shares. S3TC is supported on 99.96% of Windows browsers and 88.9% of
+  Macs.
+- Upstream docs, community repositories and Nexus permission lines. The Nexus lines come from
+  search snippets and must be re-checked on the live pages.
+
+### Findings
+
+- Upstream's clustered lighting uses compute shaders and SSBOs. It cannot run on WebGL2 but can
+  run on WebGPU.
+- The only re-hostable assets found are MOP and "Morrowind AIO normalmaps for OpenMW", both with
+  credit. No texture pack (MET, Intelligent Textures, Normal Maps for Morrowind) allows
+  re-hosting.
+- WASM_ADAPTATIONS.md section 3 is stale. It says the WorkQueue runs worker threads, but it runs
+  inline by default.
+
+### Not yet run
+
+- s1280 (the visual draw-up) has never run.
+- No s905 or s850 loading results are stored.
+
+---
+
+## 2026-12-01 04:00: research passes 2 and 3 (first standing agent)
+
+**Research passes 2 and 3: commits 8ae43e09 and 24bfcaf4** (branch `ot3-fan-gfx1065`). Notes
+only.
+
+**New note: `terrain-single-pass-triplanar.md`.** The terrain draws and lights each near chunk
+once per texture layer (`material.cpp createPasses`). Each pass runs the full shader: up to 32
+lights, shadows and fog. I counted the layers per chunk from the masters' LAND VTEX records
+(read only):
+
+- quarter cell: mean 2.4, p95 4;
+- half cell: mean 3.7, p95 7;
+- whole cell: mean 5.6, p95 11.
+
+132 of the 134 LTEX textures are 256x256 DXT1, so one texture array of about 5.8 MB could hold
+them all. That allows single-pass splatting, after which triplanar mapping becomes cheap for the
+stretched slopes visible in the WebGL2 hill-slope shot.
+
+**Correction to pass 1.** The Options anti-aliasing dropdown does work: on the web it drives
+SSAA (`renderingmanager.cpp` → `window.__omwSetSSAA`, 1.5x or 2x). It is off by default, so the
+default game still has no anti-aliasing. The AA note now proposes defaulting to 1.5x SSAA where
+the GPU timer shows headroom, after the post-process AA pass.
+
+**Backlog tickets filed**, each linking back here:
+
+- OT3-1068: post-process AA pass (high)
+- OT3-1069: measure and default the texture atlas (high)
+- OT3-1070: mipmaps for about 137 world textures (medium)
+- OT3-1071: stable light cut, together with OT3-1049 (medium)
+- OT3-1072: demo data out of openmw.data (medium)
+- OT3-1073: single-pass terrain (medium)
+- OT3-1074: WebGL2 draw and GPU telemetry (medium)
+- OT3-1075: texture-remap fix kind for the 58 meshes (medium)
+
+Shadow cascades already have OT3-1048.
+
+---
+
+## 2026-12-01 04:15: research pass 4 (second standing agent)
+
+**Research pass 4 (second standing agent): commit 16a09adb** on branch `ot3-fan-gfx1065b`. Notes
+only. No tickets were filed. There are 5 new notes, and 6 notes were updated.
+
+### "Dark to light": what s1280 must capture (`lighting-dark-to-light-s1280.md`)
+
+- s1280 has never run.
+- The bake of 7cc68555 (2026-12-01 04:06) carries both fixes, 87c2a84a and 9058ab79, so s1280
+  can run on it now.
+- Four gaps would leave the complaint unsettled:
+  - The detectors use absolute levels (popMin 12), but night frames average 17-20, so a 4 → 11
+    change is missed.
+  - No engine defines `__omwLightStats` or `__omwShadowStats`.
+  - There are no attribution runs. Proposed: a DRAWUP_QUERY variable to repeat the run with
+    `&noshadow=1`, `&maxlights=8` and `&gamma=1`.
+  - The s992 rock pose is not on the route.
+
+### Night shadows (`shadows-night-light-and-band.md`)
+
+- The night light is the sun's own light on a second east-west orbit. The moons play no part.
+- The web sets `match sunlight to sun = true`, so this light is horizontal at 20:00 and 06:00.
+- Nothing fades the shadows at night. A night shadow keeps about 23% of the lit value, against
+  about 36% by day.
+- The black band on the rock in s992 is `terrain_rock_bc_18`. It has shadow-texel stair-steps,
+  and it looks the same on both renderers.
+- The band is scene level 1/255, which is 3 to 5 times darker than a plain shadow should be.
+  Runs A and B of s1280 at that pose would settle it.
+
+### Night posterization (new P1, `post-tonemap-bloom-grading.md`)
+
+- Output levels 1, 2, 5, 7, 9, 12, 15 and 18 never occur in the night stills.
+- Cause: the scene is RGBA8, and gamma 1.2 is applied after it.
+- Fix: a ±0.5 LSB dither at the scene write, or an RGBA16F scene target.
+
+### Loading
+
+- s850 and s905 have never run. OT3-648 was closed so that these numbers come from real players
+  instead.
+- In the live boot lines, 2 of 8 boots took 18-25 s before the engine started (a cold
+  download). This strengthens the case for moving the demo out of openmw.data.
+
+### Terrain
+
+- A model of the quadtree against the masters puts terrain at about 95-127 draws, which is 7-9%
+  of a town frame.
+- Single-pass splatting therefore helps the GPU and integrated GPUs more than it reduces draw
+  calls.
+
+### Characters (`actors-npc-draws-skinning.md`)
+
+- An NPC is about 22-25 draws. A Dark Elf male's body uses 12 textures.
+- Each NPC is drawn again into the shadow map.
+- Skinning runs on the CPU, with a full vertex-buffer re-upload every frame.
+- The towns' telemetry shows 11-13 actors plus 36-39 NPCs moved by the peer.
+- Proposal: count the actor draws, merge each NPC's body parts by texture and atlas them, then
+  move skinning to the GPU.
+
+### Laptops (`perf-low-tier-laptops.md`)
+
+- The tier is chosen by memory only. Two live sessions on an Intel UHD 630 ran on the high tier,
+  with a 256 MB shadow map.
+- Nothing lowers the render resolution.
+- The telemetry line cannot tell a CPU-bound frame from a GPU-bound one.
+
+### Assets (`meshes-mop-served-mod.md`)
+
+- The MOP permissions were re-quoted: upload, modification and asset use are allowed with
+  credit.
+- Correction: "Morrowind AIO normalmaps for OpenMW" is built from Intelligent Textures, which
+  does not allow uploads, so it is not hostable.
+- MOP can be served through the existing OT3-278 mod route. That route builds one mod set for
+  the browsers and the peer, so both get the same collision.
+- MOP has no plugin, so the phase tables do not change.
+- Changed navmesh tiles are rebuilt automatically, because tiles are keyed by their collision
+  input.
+
+### Top 10
+
+1. AA pass
+2. s1280 settling runs
+3. Atlas
+4. Night posterization
+5. Demo split
+6. Actor draws
+7. Mipmaps
+8. Stable light cut
+9. Cascades
+10. CPU/GPU telemetry, then a GPU-aware tier

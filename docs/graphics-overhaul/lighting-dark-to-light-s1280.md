@@ -92,3 +92,111 @@ shows a near-black stair-stepped band across `terrain_rock_bc_18`
 **Cost:** scenario changes (gap 1, 3, 4): about a day, no rebake, testable in
 `server/test/drawup.test.ts`. Hooks (gap 2): half a day of engine work, next bake. Each run: about
 an hour per renderer for four places and two hours.
+
+## How-to
+
+Order: H1-H3 are one scenario commit (no rebake) and then one set of runs; H4 rides the next
+engine bake. Paths were checked against the tree on 2026-12-01.
+
+### H1 (P0) Attribution runs: `DRAWUP_QUERY` (gap 3)
+
+1. `wasm-build/mp-scenarios/s1280-visual-drawup.mjs`: beside the env reads (`:84-96`) add
+   `const QUERY = process.env.DRAWUP_QUERY ?? ''`, refused unless it matches
+   `^(&[a-z0-9]+=[A-Za-z0-9.,_-]*)*$` (it goes on the URL unescaped, as look-ab's `SWITCH_FORM`).
+   Refuse it as a failure; never drop it silently.
+2. The launch line (`:312`) becomes `` ctx.launchClient('drawup', `&tier=${TIER}${QUERY}`, ...) ``.
+   Record the query in `manifest.checks.query`, in the `pass ...` log line (`:157`) and in
+   `drawupSheet({ notes })` (`drawup.mjs:1003`), so every sheet says which run it is.
+3. Test: in `server/test/drawup.test.ts`, extend `s1280 exists ...` (`:325`) to check that the source
+   passes `DRAWUP_QUERY` to `launchClient` and refuses `&x=<`. Run it from `server/`:
+   `ci/capped.sh 4 -- npx tsx --test test/drawup.test.ts`.
+
+### H2 (P0) The Bitter Coast pose and the flat-light hours (gap 4)
+
+1. `wasm-build/drawup.mjs` `PLACES` (`:98`): add
+   `{ name: 'bitter-rock', region: 'Bitter Coast Region', spot: { x: -12551, y: -56900, z: 900 }, yaw: 180, pitch: 2.7, walkYaw: 180, what: 's992 region-south: terrain_rock_bc_17/18, the night band (cell -2,-7)' }`.
+   The pose is `webgpu-walk.mjs` `SPOTS.regionWalker` with the `region-south` stop's yaw and pitch.
+2. `HOURS` and `HOUR_ORDER` (`:66-67`): add `nightfall: 20` (the night light lies flat) and `late: 1`
+   (the light is overhead) after `night`. `drawupPlan` (`:128`) already refuses unknown names.
+3. Test: the existing `the places` test (`drawup.test.ts:220`) covers the new place's fields. Extend
+   `the plan` (`:194`) with `hours: ['nightfall','late']` and `places: ['bitter-rock']`.
+
+### H3 (P0) Detectors that see night changes (gap 1)
+
+1. `drawup.mjs` `pairTiles` (`:413-490`): beside `md`, sum the previous frame's luminance
+   (`P.l[po + x]`) and store the cell mean in a new `out.cellBase` (Float32Array).
+2. `DETECT` (`:255`): add `popLog2: 0.6`, `popDarkMax: 48` and `logFloor: 2`.
+3. `analyzePairs` pops (`:663` and the ring test at `:683`): replace `t.cellDelta[j] * sign < o.popMin`
+   with a helper `popHit(o, base, delta, sign)`. It passes when either:
+   - the absolute test holds (`delta * sign >= popMin`), or
+   - both means are under `popDarkMax` and `sign * log2((base + delta + floor) / (base + floor)) >= popLog2`.
+
+   The ring excess is computed in the same space.
+4. Pumping (`:722-733`): add `globalBase` to each `perPair` record. A frame whose mean is under 48
+   swings when `|log2 ratio| >= 0.25`.
+5. Tests in `drawup.test.ts`, using the panorama builder (`:48`) with a night base of luminance 4-20:
+   - one 64x64 region that goes from 4 to 11 during the turn gives exactly one `pop` at that frame;
+   - +-1 noise per pixel on every frame plus a +1 global step gives no finding;
+   - the existing day tests stay green (they pin the absolute path).
+6. Re-scoring old runs offline needs every frame, so run the night runs with `DRAWUP_KEEP=all`.
+
+### Runs (after H1-H3, on bake-ha3dfd33, no rebake)
+
+Make a sweep worktree at 7cc68555 and cherry-pick the scenario commit onto it. Only `wasm-build/`
+and `server/test` change, so the harness's mp-script check still passes.
+
+```
+MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=webgl2 SCENARIOS="s1280" \
+DRAWUP_PLACES=bitter-rock,balmora-street,vivec-canton,seyda-street,isles-fields \
+DRAWUP_HOURS=nightfall,night,late DRAWUP_KEEP=all DRAWUP_QUERY='<run>' \
+SRC=<wt> HOST_SRC=<wt> ENGINE_TAG=<engine> PEER_TAG=<peer> LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
+| run | `DRAWUP_QUERY` | places to keep (to save hours) |
+|---|---|---|
+| A | (empty) | all five |
+| B | `&noshadow=1` | all five |
+| C | `&maxlights=8` | `balmora-street,vivec-canton` |
+| D | `&gamma=1` | all, `DRAWUP_HOURS=night` |
+
+- Each run overwrites `wasm-build/harness-out/drawup/`. Copy it to `~/opentes3-work/logs/drawup-<run>-<sha>/`
+  after every run.
+- Run A again with `HARNESS_RENDERER=webgpu HARNESS_GPU=intel`, but only on an `OMW_WEBGPU=1` bake.
+- Each run takes about 1-1.5 h. Read `webgl2-drawup.html` and `webgl2-findings.json` with the
+  decision table in "Reading the result".
+- At bitter-rock:
+  - the band is in A and gone in B: it is a shadow (go to `shadows-night-light-and-band.md` H2/H3);
+  - the band moves between `nightfall` and `late`: also a shadow;
+  - the band is the same in A and B at every hour: it is geometry or vertex colour (add a mesh
+    fix-list entry).
+- There is no pass or fail: the result is that each finding is attributed. Do not use `DRAWUP_GATE`
+  until the findings have been read.
+
+### H4 (P1) The attribution hooks (gap 2): engine, next bake
+
+- **`__omwLightStats`**:
+  - In `openmw/components/sceneutil/lightmanager.cpp` `LightListCallback::pushLightState`
+    (`:703-784`), count these in static per-frame counters:
+    - lit drawables (non-empty list);
+    - cut lists (`mLightList.size() > maxLights` at `:760`);
+    - the largest candidate count;
+    - cut lists whose membership changed since the last frame. Keep a member hash of the light ids
+      in each callback, the same key as `getLightListStateSet` (`:543`).
+  - Publish them in `LightManager::update` (`:510`), before `mLightListStateSetCache.clear()`. The
+    cache size is the number of distinct light-list StateSets.
+  - Publish under `#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)` with
+    `EM_ASM({ globalThis.__omwLightStats = {...} })`, the pattern of `objectpaging.cpp:855-863`.
+  - `OMW_TEST_HOOKS` reaches components through `configure-openmw.sh:80` (CMAKE_CXX_FLAGS).
+- **`__omwShadowStats`**:
+  - In `components/sceneutil/mwshadowtechnique.cpp`, take the values that the `OMW_SHADOW_DEBUG`
+    lines already compute: `half` and `texel` at `:2041-2048` (BASE) and `:2799-2805` (CROP).
+  - Add the light direction from `positionedLight.lightDir`, its elevation, the fade start and
+    `mNight`.
+  - Publish them the same way, once a frame.
+- `drawup.mjs` `FRAME_STATE` (`:184`) already reads both objects. `frames.json` gets them with no
+  scenario change.
+- Test: extend `drawup.test.ts` `the frame state` (`:244`) with a raw read that carries both objects,
+  and check them in `stateDelta`. The release check (`deploy/lib/verify-images.sh`) must still find
+  no test hooks in a `TEST_HOOKS=0` build.
+- Cost: TEST builds only, so nothing for players. Two EM_ASM calls per frame are under 0.05 ms.
+  It needs an engine rebake; the peer is untouched.

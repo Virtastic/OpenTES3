@@ -103,3 +103,111 @@ per-object uniform upload shows up in a WebGL2 profile. Effort: 2-3 weeks. Rebak
 s1280 on a bake that has 9058ab79, `DRAWUP_HOURS=night DRAWUP_PLACES=balmora-street,vivec-canton`,
 reading the `pop`/`flip` findings with `window.__omwLightStats` beside them. If nothing pops at 32,
 Improvement 1 drops to P2.
+
+## How-to
+
+Correction (2026-12-01, how-to pass): Improvement 2 says compute stages are new to the WG5 path; the WebGPU bridge already
+records compute (`Scene::dispatch`, `wasm-build/webgpu/wgpu_scene.cpp:3677`) for WG8's hand-written ripple shaders
+(`wasm-build/webgpu/wgsl/templates/core/ripples_*.comp.wgsl`), so only the two lighting templates and the storage-buffer
+scene permutation are new.
+
+Order: H0 (measure, no rebake) -> H1 (one engine change, one rebake) -> H2 (WebGPU only, after WebGPU matches WebGL2's
+frame time) -> H3 (only if H0/H1 leave pops at 32 with mods).
+
+### H0: measure before touching the engine (no rebake)
+
+On the bake of 7cc68555 (carries 9058ab79, the 32 cap), in a sweep worktree pinned to it, idle box:
+
+```
+MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS="s1280" DRAWUP_HOURS=night \
+  DRAWUP_PLACES=balmora-street,vivec-canton,vivec-waistworks,balmora-mages DRAWUP_INTERIORS=all \
+  SRC=<wt> HOST_SRC=<wt> ENGINE_TAG=<engine> PEER_TAG=<peer> LOG=<file> bash ci/jenkins/run-harness.sh
+```
+
+Read `wasm-build/harness-out/drawup/webgl2-findings.json`: rows of kind `pop` or `flip` in the `turn` and `walk`
+sequences of those places whose magnitude is above the same place's `still` control. None: H1 drops to P2 (do it with
+OT3-1049 anyway, it is the same function). The night-blind detector thresholds are fixed first
+(`lighting-dark-to-light-s1280.md` how-to); without that the night rows undercount.
+
+### H1 (P1): a stable light cut, hysteresis, OT3-1049 (one change)
+
+Files: `openmw/components/sceneutil/lightmanager.cpp` `LightListCallback::pushLightState` (:703-783; the sort is
+:758-773), `LightManager::getLightListStateSet` (:543, the cache key :549-552), `LightManager::update` (:509-520, clears
+the per-frame vectors), `lightmanager.hpp` `LightListCallback` members (:366-370); new
+`openmw/components/sceneutil/lightcut.hpp`.
+
+1. **A pure cut function** in `lightcut.hpp` (header-only, `osg::BoundingSphere` only, so it builds on the host):
+   `struct LightCandidate { int id; float radius; float gap; };` with
+   `gap = max(0, |c_light - c_node| - r_node) / r_light` (0 for every light that touches or is inside the bound: the
+   value no longer moves when a terrain or paging chunk splits). `std::vector<int> cutLights(candidates, prevIds,
+   maxLights, margin)`: order by `gap` ascending, then `radius` descending, then `id` ascending (deterministic);
+   take the first `maxLights`; then **hysteresis**: a light in `prevIds` that just fell out stays and evicts the
+   weakest newcomer unless that newcomer's gap is smaller by more than `margin` (relative). Return the kept ids
+   sorted by id (an order-free list, so two objects lit by the same set share one cached StateSet).
+2. **Call it** in `pushLightState` in place of the `std::sort` + `resize` (only when `mLightList.size() > maxLights`,
+   as today); rebuild `mLightList` from the kept ids.
+3. **Keep last frame's ids, not pointers:** add `std::vector<int> mPrevLightIds` to `LightListCallback` (not copied
+   by the copy constructor). The `LightSourceViewBound*` in `mLightList` point into `mLightsInViewSpace`, which
+   `LightManager::update` clears every frame: they must never be read a frame later.
+4. **OT3-1049 in the same change:** make the `mLightListStateSetCache` key `(viewMatrix, ids)` (a
+   `std::pair<const osg::RefMatrix*, std::vector<int>>`): today an RTT camera (water reflection) gets the main view's
+   StateSet back from the cache, with positions in the wrong view space. The cache is cleared per frame, so a pointer
+   is a safe identity.
+5. **Setting and A/B knob:** `SettingValue<float> mWebLightHysteresis{ mIndex, "Shaders", "web light hysteresis" }` in
+   `components/settings/categories/shaders.hpp` (beside `mMaxLights`, :41) and `web light hysteresis = 0.2` in
+   `files/settings-default.cfg` (beside `max lights`, :513); read once in the `LightManager` constructor. Page
+   (`play/index.html` beside `max lights`, :3186): `'web light hysteresis = ' + ((/[?&]lighthyst=([0-9.]+)/.exec(
+   location.search)||[])[1] || '0.2') + '\n'`. `?lighthyst=0` = stable sort without hysteresis.
+6. **Stats for s1280:** under `#ifdef __EMSCRIPTEN__`, once a second from `LightManager::update`, publish
+   `globalThis.__omwLightStats = {objects, overCap, maxCandidates, changes, lists}` with `EM_ASM` exactly as
+   `objectpaging.cpp:855-868` publishes `__omwPagingStats` (`changes` = drawables whose kept ids differ from
+   `mPrevLightIds`; `lists` = cache size). `wasm-build/drawup.mjs:184` already records it per frame.
+
+Tests:
+- Host gtest: `wasm-build/light-hosttest/run.sh`, a copy of `wasm-build/nif-hosttest/run.sh` (g++, the OSG headers of
+  `deps/wasm64`, the pinned googletest), test file `openmw/apps/components_tests/sceneutil/testlightcut.cpp`: (a) a
+  node sphere and its two halves with 40 lights at cap 32: a light reaching a half is kept in the half whenever it
+  is kept in the whole; (b) two lights 1% apart alternating every frame: 0 swaps at margin 0.2, a swap every frame at
+  0; (c) the result does not depend on the input order. `ci/capped.sh 4 -- bash wasm-build/light-hosttest/run.sh`.
+- `server/test/shadingpop.test.ts`: pin that the page writes `web light hysteresis` and that `lightmanager.cpp` calls
+  `cutLights` (its existing source-pin style). `ci/capped.sh 4 -- npx tsx --test test/shadingpop.test.ts`.
+- Harness on the rebake: H0's command. Pass: no `pop`/`flip` finding at the four places above the still control, and
+  `lights.changes` 0 in every `still` sequence's `frames.json`. Stress: s989 with `MEASURE_AB_QUERY="&maxlights=8"`
+  (`MEASURE_SCENES="Balmora;Vivec"`), old bake against new: findings and visible pops drop. s64 (real input) must stay
+  green (F46's unexplained break). On an `OMW_WEBGPU=1` bake, s1280 with `HARNESS_RENDERER=both` once.
+
+WebGPU: no GLSL change, so no WG5 regeneration; the WebGPU bake compiles the same C++.
+Cost, all tiers alike: CPU at most today's sort (only objects over the cap), 32 ints per lit drawable, often fewer
+distinct StateSets (fewer 2 KB uniform uploads); GPU 0; download 0. Needs: engine rebake. Peer: no rebuild needed
+(it renders nothing).
+
+### H2 (P2): clustered lighting on the WebGPU renderer
+
+Files: `lightmanager.cpp:373-399` (`mSupportsClustered = supportsSSBO`), its clustered cull path (the `DispatchCompute`
+nodes for `core/lighting/cluster.comp` and `cull.comp`, around :150-300), `fsroot/resources/shaders/lib/light/
+bindings.glsl` (SSBO bindings 1-5); WebGPU: `wasm-build/webgpu/wgsl-bake.mjs:86-87` (`NOT_ON_WEB` entries of the two
+`.comp`), new `wasm-build/webgpu/wgsl/templates/core/lighting/{cluster,cull}.comp.wgsl` (hand-written like the WG8
+ripple templates), `wasm-build/webgpu/permutations.mjs:53` (`lightingMethodClustered: '0'`), `wgpu_scene.cpp`
+`Scene::dispatch` and the storage-buffer bindings.
+
+1. `[Shaders] clustered lighting` already exists (`shaders.hpp:33`, default false). The page writes it `true` only on
+   the WebGPU renderer (`?clustered=0` turns it off for the A/B); WebGL2 never gets it.
+2. `#ifdef OMW_WEBGPU` in the `LightManager` constructor: `mSupportsClustered` true when the WebGPU device is up.
+3. Hand-write the two compute templates in WGSL (storage buffers for lights, clusters, indices), drop them from
+   `NOT_ON_WEB`, add the `lightingMethodClustered=1` scene permutations to `permutations.mjs`, regenerate:
+   `bash wasm-build/webgpu/fetch-shader-tools.sh && node wasm-build/webgpu/permutations.mjs && node
+   wasm-build/webgpu/wgsl-bake.mjs`. The bridge binds the cluster buffers once per pass (group 0), not per draw.
+4. Tests: `server/test/webgpu-wgsl.test.ts` (host corpus end to end, ~35 s, with the clustered keys),
+   `server/test/omwfxreserved.test.ts` (reserved words; `.comp` is not scanned). Harness: s989
+   `HARNESS_RENDERER=both MEASURE_SCENES="Balmora;Vivec"` (parity ssim >= 0.80, WebGPU frame p50 in Balmora no worse
+   than before), s1280 `HARNESS_RENDERER=both DRAWUP_HOURS=night`: zero `pop` findings on WebGPU.
+
+Cost: WebGPU only (mid/high in practice); GPU ~0.1-0.3 ms for the two compute passes, a few MB of buffers; CPU lower in
+towns (no per-object light uniforms). Needs: an `OMW_WEBGPU=1` engine bake and a `wgsl/out` regeneration. 2-3 weeks.
+
+### H3 (P3): clustered lighting on WebGL2 through textures
+
+Only if H1 leaves pops in a modded town at 32: lights in an `RGBA32F` texture, cluster lists in an `RG32UI` texture,
+`texelFetch` in `fsroot/resources/shaders/lib/core/lighting_fragment_impl.glsl` behind a new `@lightingMethodTexture`
+define, both uploaded per frame with `texSubImage2D`; WG5 regeneration as in H2. Test as H2 on WebGL2. Cost: ~0.3-0.5
+ms CPU upload per frame, GPU similar to today. Engine rebake. 2-3 weeks.

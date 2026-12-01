@@ -94,3 +94,103 @@ below); still there = geometry or vertex colour (then a mesh fix-list entry). Al
 
 **Risk:** browser none beyond any shader change; multiplayer none (render only, the peer draws
 nothing; every client derives the light from its own character's clock).
+
+## How-to
+
+### H1 (P1) Settle the band first (no engine change)
+
+Use `lighting-dark-to-light-s1280.md`, How-to H1-H2: the `bitter-rock` place, the `nightfall`/`late`
+hours, and runs A (default) and B (`&noshadow=1`). The fixes below are worth building only if the
+band is a shadow. Either way, the A-run frames at `nightfall` show the flat-light stair-steps that
+H3 targets.
+
+### H2 (P2) Night shadow floor
+
+1. **Shader, in one place.** Edit `openmw/files/shaders/compatibility/shadows_fragment.glsl`:
+   - inside `#if SHADOWS`, declare `uniform float shadowFloor;`;
+   - in `unshadowedLightRatio`, before the `@limitShadowMapDistance` fade mix, add
+     `shadowing = max(shadowing, shadowFloor);`.
+
+   Every caller then gets the floor: `objects.frag:226`, `terrain.frag:89`, `groundcover.frag:82`,
+   `bs/default.frag` and `water.frag`. Copy the file to `fsroot/resources/shaders/compatibility/`
+   with no header. `webgpu-wgsl.test.ts` "OT3-248 ... match openmw/files" fails on any other
+   difference.
+2. **The uniform.**
+   - Add `shadowFloor` (0) next to `maximumShadowMapDistance` and `shadowFadeStart` in
+     `components/sceneutil/mwshadowtechnique.cpp:1685-1686`, with a setter
+     `MWShadowTechnique::setShadowFloor(float)`.
+   - Forward it through `SceneUtil::ShadowManager::setShadowFloor` in `components/sceneutil/shadow.cpp`.
+   - Add a 0 default in `ShadowManager::disableShadowsForStateSet` (`shadow.cpp:124-129`, beside the
+     fake fade uniforms).
+3. **The driver.**
+   - In `apps/openmw/mwworld/weather.cpp`, after the sun block (`:892-893`), call
+     `mRendering.setShadowFloor(mResult.mNightFade * Settings::shadows().mNightShadowFloor)`.
+     `mNightFade` is 0 by day, 1 at night and ramps with the stars, so there is no step at 20:00.
+   - Add `RenderingManager::setShadowFloor`, which forwards to `mShadowManager`. Force it to 0 in
+     interiors, in the `enableIndoorMode` branch at `renderingmanager.cpp:685-687`.
+4. **The setting.**
+   - In `components/settings/categories/shadows.hpp`, add
+     `SettingValue<float> mNightShadowFloor{ mIndex, "Shadows", "night shadow floor", makeClampSanitizerFloat(0, 1) }`.
+   - In `openmw/files/settings-default.cfg` `[Shadows]`, add `night shadow floor = 0.0`, which keeps
+     the upstream look.
+   - In `play/index.html` `[Shadows]` (`:3110-3113`), write
+     `'night shadow floor = ' + ((/[?&]nightfloor=([0-9.]+)/.exec(location.search)||[])[1] || '0.3') + '\n'`.
+     `?nightfloor=0` gives the A/B baseline.
+5. **WebGPU mirror.**
+   - Run `bash wasm-build/webgpu/fetch-shader-tools.sh && node wasm-build/webgpu/permutations.mjs && node wasm-build/webgpu/wgsl-bake.mjs`,
+     which regenerates `wasm-build/webgpu/wgsl/out`. The `.reflect` sidecars must list `shadowFloor`.
+   - The bridge resolves uniforms by name from the OSG state (`wgpu_scene.cpp` `inputs.uniform`), so
+     no bridge code changes.
+   - Then run `ci/capped.sh 4 -- npx tsx --test test/webgpu-wgsl.test.ts test/omwfxreserved.test.ts`.
+6. **Tests.**
+   - In `wasm-build/look-ab.mjs`, add `SETTING_OF.nightfloor = ['Shadows', 'night shadow floor', String]`.
+     `lookab.test.ts` "variants through the page" (`:220`) then proves the key reaches `settings.cfg`.
+   - Add a `TICKETS` entry, `hour: 23`, views `street` and `ground`, with variants `high-nightfloor0`
+     (`{ nightfloor: 0 }`) and `high-base`, and the same pair on mid. The ticket count in the
+     `look-ab plan` test (`:58`) goes up by one.
+   - Run s990 with `MEASURE_LOOK_TICKETS=<id>`, then s1280 at `bitter-rock` and `seyda-street`,
+     `DRAWUP_HOURS=nightfall,night`, with `DRAWUP_QUERY=&nightfloor=0` against the default.
+   - Pass:
+     - at 23:00 the shadowed ground in `ground` reads about output level 10-14, against 6-10 with
+       the floor at 0;
+     - the lit side is unchanged (diffShare outside the shadow under 1%);
+     - a noon control (`MEASURE_LOOK_HOUR=12`) has ssim >= 0.99 against base, because the floor is
+       0 by day. Any difference by day is a bug.
+     - no new `pop` or `flip` findings in s1280.
+7. **Cost.**
+   - One `max()` per fragment on every tier: no measurable frame time, no memory, no download.
+   - Engine rebake (shader, C++ and `defaults.bin`) and a WG5 bake.
+   - No peer rebuild needed: the peer draws nothing, and it picks the change up at its next build.
+
+### H3 (P2) Keep the night light off the horizon
+
+1. In `apps/openmw/mwrender/renderingmanager.cpp` `setSunDirection` (`:603-620`), build `sunlightPos`
+   from `position` as today. When `mNight && minElev > 0`, raise `sunlightPos.z()` to at least
+   `tan(minElev) * hypot(x, y)`. Leave `mSky->setSunDirection` and `setSunPos` (the post sun) alone.
+   The disc is hidden at night (`weather.cpp:857`), so the light no longer matching it is not visible.
+2. In `weather.cpp:892-893`, call `mRendering.setNight(isNight)` **before** `setSunDirection`.
+   Today `setSunDirection` reads the previous frame's `mNight`, so it is one frame stale at 20:00 and 06:00.
+3. Add the setting `[Shadows] night light min elevation = 0` (degrees, where 0 is upstream) to
+   `shadows.hpp` and `settings-default.cfg`. The page writes 22, with `?nightelev=N` (QA) next to
+   `nightfloor`, and look-ab gets the matching `SETTING_OF.nightelev`.
+4. Test:
+   - s990 at `hour: 20` (nightfall) on `ground` and `street`, `nightelev: 0` against the default.
+     Shadows should be visibly shorter, with fewer stair-steps.
+   - s993 with a `high-nightelev0` variant in `shadow-swim.mjs` at `MEASURE_SWIM_HOUR=20`. Pass: the
+     turn-step changed share in the ground mask is no higher than with `nightelev: 0`.
+   - s1280 `DRAWUP_HOURS=nightfall`. Pass: fewer `seam` and `pop` findings on the turns than with
+     `&nightelev=0`.
+5. Cost: zero per frame on every tier. It needs an engine rebake and no WG5 bake, because no shader
+   changes.
+
+### H4 (P3) Moonlit nights
+
+`weather.cpp:909-910` already computes each moon's `MoonState` (`calculateState`, `:410`: phase and
+`mMoonAlpha`). Where the night sun colour is set (`setSunColour`), scale it by
+`mix(0.6, 1.0, max over the moons of alpha x phase fullness)` behind a setting
+`[Weather] moonlit nights = false`. Check it with s990 `hour: 23` on two dates (via the `rest:` hook)
+at new and full moon. It costs nothing per frame, needs an engine rebake, and is a look call (not vanilla).
+
+### H5 Soft edges
+
+See `shadows-reach-softness.md`, Improvement 2. It goes with H2 and H3 in the same bake.

@@ -98,3 +98,119 @@ measured GPU time leaves room, and stay at the post AA pass otherwise. Effort: S
 
 FXAA/SMAA first (P0), measured with s990 on the Arc for its GPU cost and judged by eye on the
 s989 views. Then decide whether MSAA is still needed.
+
+## How-to
+
+Correction (how-to pass): `?aa=N` already exists as the QA switch for `[Video] antialiasing`
+(`play/index.html:3013-3015`), so the `?aa=fxaa|0` toggle proposed above would collide with it.
+Use `?ppchain=` (already an s990 switch) for the A/B and `?ppaa=` for a per-boot override.
+
+### H1 (Improvement 1, P0): a post AA pass, SMAA 1x on mid/high and an FXAA-style pass on low
+
+**Files:**
+- `smaa.omwfx`, in both `openmw/files/data/shaders/` (with the Virtastic header) and
+  `fsroot/resources/vfs/shaders/` (the copy `link-openmw.sh` packs).
+  - `webgpu-wgsl.test.ts:478` fails if the two differ by more than the header.
+  - Also list it in `openmw/files/data/CMakeLists.txt:225-228`.
+  - Three passes: edges into `render_target RT_Edges` (RGBA8), weights into `RT_Blend` (RGBA8),
+    then the neighbourhood blend into the chain. Shape the render targets like
+    `bloomlinear.omwfx:98-222`.
+  - Port from iryoku/smaa `SMAA.hlsl` (MIT; keep the notice in the file header) with
+    `SMAA_PRESET_HIGH`, luma edges, written as GLSL ES 3.00 (`texture`, not `texture2D`).
+- The two LUTs as `fsroot/resources/vfs/textures/smaa_area.dds` (160x560) and `smaa_search.dds`
+  (64x16), converted from SMAA's `AreaTex.h`/`SearchTex.h`. The technique binds them as
+  `sampler_2d { source = "textures/..."; }` (parsed in `components/fx/technique.cpp:437-516`).
+- `fxaa.omwfx`, in both trees: one pass, written from the published algorithm and not copied from
+  NVIDIA's header. Alternatively port wareya's `FollowerAA` (Apache-2.0; keep its notice).
+
+**The page (`play/index.html`):**
+- Add `aa: 'fxaa' | 'smaa' | 'smaa'` to the `TIER` table (`:2982`).
+- The default chain (`:3278-3280`) becomes `'adjustments,' + TIER.aa` unless `?ppaa=0|fxaa|smaa`
+  overrides it. `?ppchain=` still wins over both.
+
+**Tests:**
+- `server/test/omwfxreserved.test.ts` picks up the new files by itself.
+- `server/test/webgpu-wgsl.test.ts:430` lists the technique names: add `fxaa.omwfx` and
+  `smaa.omwfx` there. Its coverage test must show `missingPasses = []`.
+- `server/test/webgfxsettings.test.ts`: each tier's chain, `?ppaa=0` writes `adjustments`, and
+  `?ppchain=` still wins.
+
+**WebGPU:**
+- `bash wasm-build/webgpu/fetch-shader-tools.sh && node wasm-build/webgpu/permutations.mjs && node wasm-build/webgpu/wgsl-bake.mjs`.
+  `omwfxSources` (`permutations.mjs:461`) reads every `.omwfx`, so no permutation entry is needed.
+  Then run an `OMW_WEBGPU=1` bake.
+- SMAA's LUTs are the first file-backed `sampler_2d` in a shipped technique; adjustments and
+  bloomlinear use only `render_target`. Add a case to `wasm-build/webgpu/test/wg_post_test.cpp` and
+  check that the WG10 recording binds the sampler.
+
+**Harness:**
+- s990: add a TICKETS entry to `look-ab.mjs` with views `street`, `hill-isles`, `isles-trees` and
+  `shore`. Its variants, all set through `ppchain` so the baseline does not move when the default
+  does:
+  - high-noaa (`adjustments`), high-smaa (`adjustments,smaa`) and high-fxaa;
+  - low-noaa and low-fxaa;
+  - `asserts: ['shaders']`.
+  Bump the count in `lookab.test.ts:58`.
+- s989 `HARNESS_RENDERER=webgpu` on the `OMW_WEBGPU=1` bake with
+  `MEASURE_AB_QUERY=ppchain=adjustments,smaa`: parity pairs.
+- s1280 `DRAWUP_PLACES=balmora-street,isles-fields`: the turn sequence, where alpha-tested foliage
+  crawls.
+
+**Pass:**
+- No shader compile errors on either renderer and no `[gpu] wgsl miss`.
+- Frame p50 on the Arc at 1280x720: +1.5 ms or less for SMAA on high, +0.6 ms or less for FXAA on
+  low.
+- Parity SSIM of 0.8 or more.
+- By eye, the s989 Seyda Neen `street` and Balmora `rooftops` fence posts, roof edges and trunks lose
+  their stair steps; the HUD is unchanged (it is drawn after post).
+- s1280 turn findings on the foliage drop.
+
+**Cost per tier:**
+
+| tier | pass | frame time (iGPU 1080p) | memory | download |
+|---|---|---|---|---|
+| low | FXAA-style | +0.3-0.6 ms | 0 | a few KB |
+| mid, high | SMAA | +1-1.5 ms | about 8 MB at 1080p | about 180 KB LUTs, less as brotli |
+
+**Needs:** an engine rebake (the omwfx files and the LUTs ride in `openmw.data`) plus a WG5 regen
+for the WebGPU bake. No peer, no server data.
+
+### H2 (Improvement 2, P1): MSAA under post on WebGL2
+
+**Files:**
+- `postprocessor.cpp:587-601` (`effectiveSamples = 1`): allow `mSamples` on the web when
+  `[Video] web msaa under post` (new key in `components/settings/categories/video.hpp`, beside
+  `mWebSunGlare:38`, and in `files/settings-default.cfg`) is true. The scene then renders into
+  `FBO_Multisample`, and only the colour is resolved into `FBO_Primary`/`Tex_Scene`.
+- `transparentpass.cpp:140-164` blits depth from `msaaFbo`. On the web, take depth from the new
+  linear-depth attachment instead.
+- The scene shaders (`objects`, `terrain`, `groundcover`, both trees) write linear depth to
+  `gl_FragData[1]` (R32F) under a new define. Resolve that attachment with a NEAREST
+  `glBlitFramebuffer`, and rebuild `omw_SamplerDepth` from it.
+- The `glDisablei = nullptr` block (`postprocessor.cpp:199-238`) must then emit `ColorMaski(1, ...)`
+  only when attachment 1 exists. The "black square smoke" bug lives there.
+- The water RTTs: `shouldAddMSAAIntermediateTarget` (`components/sceneutil/util.cpp`).
+- The Options dropdown handler (`renderingmanager.cpp:1475-1492`) keeps driving SSAA unless the new
+  key is on.
+
+**WebGPU:** WebGPU already has MSAA under post (WG10). Add the new define to `permutations.mjs` so
+its permutation is in the corpus.
+
+**Tests:**
+- A source-reading test like `server/test/webgl2-water-shore.test.ts`: the web path never blits
+  depth from a multisampled FBO, and the MRT mask is emitted only with the attachment.
+- Harness on both renderers: s1013 (soft particles), s1012 (depth), s1020 (the distortion bin, on
+  the demo), s1001 (water RTTs), and s989 memory and frame time with `MEASURE_AB_QUERY=aa=4`.
+
+**Pass:** no black-square smoke, the soft-particle fade intact, the water unchanged, and GPU memory
+within the tier's budget (`perf-memory-gpu-budget.md`).
+
+**Cost:** off on low. Mid at 2x: +1-2 ms iGPU and about 32 MB at 1080p. High at 4x: +2-4 ms and
+about 64 MB. **Needs:** an engine rebake and a WG5 regen.
+
+### H3 (Improvement 3, P2): SSAA 1.5x by default on high, after the GPU timer
+
+`window.__omwSetSSAA` (`play/index.html:2147`) already applies it (persisted as `opentes3_ss`, QA
+switch `?ss=N`). Once `perf-cpu-draw-calls.md` Improvement 2 measures GPU time, default `ss` to 1.5
+on high only when the measured GPU time leaves at least 30% headroom. Measure first with s989
+`MEASURE_AB_QUERY=ss=1.5` on high: frame p95 must not rise. **Needs:** the page layer only.

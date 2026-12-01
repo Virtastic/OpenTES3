@@ -105,3 +105,71 @@ textures, so the IP picture is the upscales' one, not "newly authored data" as t
 normal map per diffuse texture, ~1x the texture data again), GPU memory x2 for textures, and the
 per-pixel normal mapping cost. Look: changes vanilla visibly (bumpy stone); a maintainer call.
 Priority P3.
+
+## How-to
+
+Order: U1 (MOP as a served mod: a maintainer decision, then `meshes-mop-served-mod.md`'s how-to) -> U2 (port a
+permissive post shader, the recipe every omwfx how-to uses) -> U3 (pick upstream 0.52.0 fixes) -> U4/U5 (P3, nothing to
+build). No texture pack is hosted at any step.
+
+### U1 (P1, decision first): MOP through the OT3-278 mod route
+
+The steps, peer/collision plan and tests are in `meshes-mop-served-mod.md`'s how-to (it supersedes the first pass
+above). Order: re-read the MOP permission page live (Nexus refuses automated reads), the maintainer's yes, credit on
+the credits page and in `THIRD-PARTY-LICENSES.md`, then serve it. Our fix list keeps working: its hash-keyed entries
+stop matching MOP's files (harmless).
+
+### U2 (P2): porting a permissively licensed omwfx technique (recipe)
+
+For an Apache-2.0, MIT or GPL-compatible technique only (wareya's, per the table; vtastek/glassmancody/zesterer need
+the author's written yes first, recorded on the ticket).
+
+1. **Files.** The technique goes in both trees: `openmw/files/data/shaders/<name>.omwfx` (the source tree) and
+   `fsroot/resources/vfs/shaders/<name>.omwfx` (the copy the engine reads; `wasm-build/link-openmw.sh` preloads
+   `fsroot@/` into `openmw.data`). Keep them equal but for the header lines (the WG5 tests keep the scene shader trees
+   equal that way; `docs/WEBGPU.md` WG5).
+2. **Licence.** Keep the author's copyright and licence header in the file, add the "Modified by Virtastic" lines and
+   an SPDX line; add an entry under "Bundled / linked dependencies" in `THIRD-PARTY-LICENSES.md`; for Apache-2.0, carry
+   the upstream NOTICE text (if any) into `NOTICE` and state the changes (Apache-2.0 section 4).
+3. **GLSL ES 3.00.** Rename identifiers that are reserved words (`sample`, `filter`, `input`, `output`, ...):
+   `server/test/omwfxreserved.test.ts` scans both trees (OT3-918's `bloomlinear` fix is the example). Use the omwfx
+   helpers that exist in the fork (`components/fx/pass.cpp`: `omw_GetDepth`, `omw_GetLinearDepth`,
+   `omw_GetWorldPosFromUV`, `omw_GetEyeAdaptation`, `omw_EstimateFogCoverageFromUV`, ...); a technique that sets
+   `normals` needs pass normals, which are off on the web (`postprocessor.cpp:208-240`): rewrite it depth-only or drop it.
+4. **Chain.** The page's default chain is `adjustments` (`play/index.html:3278-3280`); add the technique there (per
+   tier, see `realism-track.md`'s settings table) and keep `?ppchain=` as the A/B.
+5. **WebGPU.** `wgsl-bake.mjs` re-assembles every omwfx pass and fails on one it never compiled (coverage): `bash
+   wasm-build/webgpu/fetch-shader-tools.sh && node wasm-build/webgpu/permutations.mjs && node
+   wasm-build/webgpu/wgsl-bake.mjs`; `server/test/webgpu-wgsl.test.ts`.
+6. **Test.** A look-ab ticket like OT3-918 (`wasm-build/look-ab.mjs`): variants `high-base` and
+   `high-<name>` (`ppchain`) with `asserts: ['shaders']` (no compile/link/reserved-word/technique error), views
+   inland/coast; s989 `HARNESS_RENDERER=both` for parity and frame cost.
+
+Cost: per technique (its passes at its resolution); an engine rebake (`openmw.data`) and a WG5 regeneration.
+
+### U3 (P2): picking upstream 0.52.0 fixes into the fork
+
+The fork is vendored at the upstream commit in `.openmw-base-commit.txt` (`bc1d9c97`, 0.52 RC era). For each fix wanted
+(rendering: `components/sceneutil/`, `components/fx/`, `apps/openmw/mwrender/`, `files/shaders/`):
+
+1. Diff the base commit against the upstream tag in a separate clone; take one upstream MR at a time.
+2. Apply by hand under `openmw/` (our `#ifdef __EMSCRIPTEN__` blocks win conflicts); copy every shader change to the
+   `fsroot/resources/shaders` mirror (the engine reads fsroot, not `openmw/files`).
+3. Regenerate WG5 if a shader changed; `server/test/webgpu-wgsl.test.ts`, `server/test/shadingpop.test.ts`.
+4. The peer image builds the same components: rebuild it and run its suite (`server/Dockerfile.simpeer --target tier2`).
+5. Harness: s989 both renderers, s990 views touched by the fix, s1280 if it touches lighting or shadows.
+
+One ticket and one commit per upstream MR. Cost: as the fix. Needs: engine rebake, peer rebuild.
+
+### U4 (P3): BC6H/BC7 textures
+
+`deps/wasm64/include/osg` has no BPTC enum (grep, 2026-12-01), so the fork's OSG cannot load them, and no retail texture
+uses them. Only for mods that ship BC7: patch OSG's DDS reader and `components/resource/imagemanager.cpp`
+(`checkSupported`, :67) for `EXT_texture_compression_bptc`, with a decompress fallback. Not proposed now.
+
+### U5 (P3): texture packs and normal-map packs
+
+Nothing hostable. The licence-clean routes are `realism-track.md` R5 (normal and gloss maps generated in the browser
+from the player's own textures) and R6 (upscales for verified owners, after a `docs/LEGAL.md` decision). A
+player-supplied local pack would use the existing auto-use of `_n`/`_nh`/`_spec` maps (`play/index.html`, `?nomaps=1`
+off) with no code change beyond a local data dir; a product decision.

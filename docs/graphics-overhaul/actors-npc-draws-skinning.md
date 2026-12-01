@@ -98,3 +98,114 @@ Heads are 256 px. Options without hosting assets: a mild sharpening filter appli
 and hair textures at load (CAS-like, from the player's own data), or nothing. Hosting upscaled
 heads runs into the texture-pack licences (`upstream-openmw-community.md`): none found is hostable.
 The cheapest visible win for characters is anti-aliasing for hair edges (`post-antialiasing.md`).
+
+## How-to
+
+Order: 1 (count) decides whether 2 is worth two weeks; 3 can follow 2 or go alone. Each engine
+change is web-only (`#ifdef __EMSCRIPTEN__`), behind a setting that defaults off until its A/B
+passes, and gets a line in `WASM_ADAPTATIONS.md`. A new setting goes into
+`openmw/files/settings-default.cfg` and its `openmw/components/settings/categories/*.hpp`, or
+`server/test/webgfxsettings.test.ts` ("every key the page writes is a real engine setting") fails.
+Shader edits go into **both** trees: `openmw/files/shaders/...` and the copy the engine loads,
+`fsroot/resources/shaders/...` (`server/test/shadingpop.test.ts` and `omwfxreserved.test.ts` scan both).
+
+### 1. Count the actors' draws (P1)
+
+1. `openmw/apps/openmw/engine.cpp`, inside the `#ifdef OMW_TEST_HOOKS` block (~1377-1505): a new
+   `extern "C" EMSCRIPTEN_KEEPALIVE void omw_debug_hide_actors(int hide)` that clears (or restores)
+   `MWRender::Mask_Actor | MWRender::Mask_Player` (`mwrender/vismask.hpp:29-30`) in the window
+   manager's cull mask, the same way `RenderingManager::toggleRenderMode(Render_Scene)` does
+   (`renderingmanager.cpp:712-723`: `wm->getCullMask()` / `wm->setCullMask()`). Leave the shadow
+   pass's traversal mask (`renderingmanager.cpp:223`) alone: the second variant below isolates it.
+2. `play/index.html`: a QA switch `?noactors=1` that calls `Module._omw_debug_hide_actors(1)` once
+   the game runs (guard `typeof Module._omw_debug_hide_actors === 'function'`: release bakes have
+   no hooks). Writes no setting.
+3. `wasm-build/look-ab.mjs`: `PAGE_ONLY.noactors = [1]`; a new `TICKETS` entry `OT3-1074 actors`,
+   weather clear, views `street`, `ground` plus a new `balmora` spot in `SPOTS` and a
+   `balmora-street` view in `VIEWS` (pose from `drawup.mjs` `PLACES`: x -15263, y -12790,
+   yaw -116.57, pitch 2.56; West Gash is already a forced-weather region); variants
+   `high-glcount {glcount:1}`, `high-noactors {glcount:1, noactors:1}`,
+   `high-noactors-noshadow {glcount:1, noactors:1}` plus `&noshadow=1` (add `noshadow` to
+   `SETTING_OF`: `['Shadows','enable shadows', v => v==1?'false':'true']`).
+4. Test: extend `server/test/lookab.test.ts` (the plan, the query, the switch reaching the page);
+   `ci/capped.sh 4 -- npx tsx --test test/lookab.test.ts test/webgfxsettings.test.ts` in `server/`.
+5. Run (TEST bake, idle box): `MEASURE_ON=1 MEASURE_LOOK_TICKETS=OT3-1074 SCENARIOS="s990" ...
+   run-harness.sh`. Read `glDraws` per view: actors' share = high-glcount minus high-noactors; the
+   shadow share = the difference of the two noactors variants against base. For a crowd, s850's crowd
+   segment (`MEASURE_CROWD_BOTS=30`) gives the frame time to beat in step 2.
+- **Pass/decide:** the counter armed on every boot (s990 fails otherwise). If actors are >= 25% of
+  `glDraws` at balmora-street, do 2; under 10%, drop 2 and go to `perf-cpu-draw-calls.md`.
+- **Cost:** players none (TEST_HOOKS only, never in a release bake). Needs a TEST engine rebake.
+
+### 2. One draw per texture for an NPC's rigid parts (P1/P2)
+
+1. New `openmw/apps/openmw/mwrender/actorbatch.{hpp,cpp}` (web-only), called at the end of
+   `NpcAnimation::updateParts()` (`npcanimation.cpp:592`) and after every
+   `addOrReplaceIndividualPart` (:787) that changes a part:
+   - walk the part nodes `insertBoundedPart` (:715) attached; skip any part holding a
+     `SceneUtil::RigGeometry` (already skinned), any part with an enchanted glow (`mGlowUpdater`,
+     `SceneUtil::addEnchantedGlow` attaches to that node), lights, and first person
+     (`mViewMode == VM_FirstPerson`);
+   - group the rest by StateSet (texture + material + alpha); for each group build one
+     `SceneUtil::RigGeometry` whose `InfluenceData` (`riggeometry.hpp:97-100`: `mBones`,
+     `mInfluences`) has one `BoneInfo` per source bone and one weight-1 influence per vertex: a
+     one-bone skin per part;
+   - set the source part nodes' mask to 0 (keep them: hit flashes, glow and `getNode` lookups still
+     find them), attach the merged geometry under the skeleton.
+2. Atlas step (after 1 passes): run the merged body's textures through
+   `SceneUtil::buildDxtAtlas` + `remapTexCoords` (`components/sceneutil/textureatlas.hpp:42-48`,
+   the OT3-211 block copy, no re-encode); only for parts whose UVs pass `texCoordsInUnitRange`.
+3. Setting `[Models] web actor batching = false` (default off) in `settings-default.cfg` +
+   `categories/models.hpp`; page `?actorbatch=0|1` writes it (pattern of `?objshadow=`).
+4. Tests: a host unit test of the grouping (parts in, groups and bone lists out) if the grouping is
+   kept free of OSG state (a pure function in `actorbatch.cpp`), compiled the way
+   `server/test/webgpu-logic.test.ts` compiles `wasm-build/webgpu/test/*.cpp`; `webgfxsettings`.
+5. Harness: s990 with `actorbatch` in `SETTING_OF` and variants `high-glcount` /
+   `high-actorbatch {glcount:1, actorbatch:1}` (the drop in `glDraws`); s989 with
+   `MEASURE_AB_QUERY=actorbatch=1` (both renderers, parity must still pass: a missing or misplaced
+   limb shows); s850 crowd segment with and without (`p95`, frames over 100 ms); s1280
+   `DRAWUP_PLACES=seyda-street,balmora-street` (no `pop` findings on NPCs).
+- **Pass:** glDraws at balmora-street fall by >= 40% of the actors' share from 1; s989 parity
+  holds; s850 crowd p95 not worse; equip/unequip in s992's walk leaves no stale part.
+- **Cost:** low tier gains most (CPU-bound); mid/high -1-3 ms CPU on a 30-NPC frame if the share
+  is as estimated; memory +the merged vertex copies (tens of KB per NPC, < 2 MB for 40); download
+  none. Engine rebake; WebGPU sees the same drawables (no WG5 change).
+
+### 3. Skinning on the GPU (P2)
+
+1. `openmw/components/sceneutil/riggeometry.cpp` `RigGeometry::cull` (:138-242): when the GPU
+   path is on and the mesh has <= 64 bones, skip the CPU transform and the `dirty()` of the
+   position/normal/tangent arrays (:232-236); instead write the bone palette (3 `vec4` rows per
+   bone, `mat3x4`) into a per-RigGeometry `osg::Uniform` array `boneRows[192]`. Build once, at
+   `setInfluenceData`, two `osg::Vec4Array` vertex attributes (4 bone indices, 4 weights; the top 4
+   influences, renormalised) from `mData->mInfluences`.
+2. `openmw/components/shader/shadervisitor.cpp` `ShaderVisitor::apply(osg::Drawable&)` (:949, the
+   RigGeometry branch at :969): set `defineMap["gpuSkinning"] = "1"` and bind the two attributes at
+   free locations; add `{ "gpuSkinning", "0" }` to `getDefaultDefines` (`shadermanager.cpp:1208`).
+3. Shaders, both trees: `compatibility/objects.vert` and `compatibility/shadowcasting.vert`: an
+   `#if @gpuSkinning` block that skins `gl_Vertex`, the normal and the tangent before
+   `modelToClip`; the water reflection and first-person passes use the same programs.
+4. Setting `[Shaders] web gpu skinning = false` + page `?gpuskin=0|1`.
+5. WebGPU: add skinned permutations (objects with and without normal maps, shadowcasting) to
+   `wasm-build/webgpu/permutations.mjs`; `bash wasm-build/webgpu/fetch-shader-tools.sh` (once),
+   `node wasm-build/webgpu/permutations.mjs && node wasm-build/webgpu/wgsl-bake.mjs` (regenerates
+   `wgsl/out`, gitignored, packed by `link-openmw.sh` on `OMW_WEBGPU=1`); the `boneRows` vec4 array
+   needs no widening. `ci/capped.sh 4 -- npx tsx --test test/webgpu-wgsl.test.ts
+   test/omwfxreserved.test.ts test/webgfxsettings.test.ts`.
+6. Harness: s989 `MEASURE_AB_QUERY=gpuskin=1` at all three scenes (parity against WebGL2 and
+   against a `gpuskin=0` run of the same bake: walking NPCs, the player's shadow); s992 (a puppet
+   watched walking, night and interior); s850 crowd p95; s1280 `DRAWUP_PLACES=balmora-street`
+   (no `jump`/`pop` on NPCs).
+- **Pass:** parity holds, no `[gpu] wgsl miss`, crowd p95 better than CPU skinning.
+- **Cost:** CPU: removes the per-vertex transform and the per-frame buffer upload of every skinned
+  mesh on every tier (the WebGPU recorder's per-frame rewrite too); GPU +~40 ALU per skinned vertex
+  (negligible, a few thousand vertices per NPC); memory +32 bytes per skinned vertex; download
+  none. Engine rebake + WG5 bake.
+
+### 4. Faces (P3)
+
+Do `post-antialiasing.md` first (hair edges). If faces still read soft, reuse the load-time hook
+of `textures-missing-mipmaps.md` (`ImageManager::getImage`, decode to RGBA8) with a path filter on
+the head/hair textures (`textures/tx_b_n_*head*`, `*hair*`) and a mild unsharp pass before the mip
+chain; A/B with s990 on a dialogue-distance view. Cost: memory ~0.35 MB per resident 256 px head as
+RGBA8 + mips; engine rebake.
