@@ -54,3 +54,21 @@ their date; old ones are never rewritten.
 4. Only after the content is safely in a file and posted is the converted non-md comment deleted.
 5. From now on, never post a non-md comment on OT3-1063. Updates go into the files, and their 📎
    comments get updated.
+
+## 2026-12-01: convert now (maintainer, via the coordinator)
+
+The trigger in the first rule above. Done the same day:
+1. Every finding in docs/sp-with-friends/ (001-010) became its own Plane ticket: parent OT3-1063,
+   the right module, its priority, the finding's title as the name, the finding file's full
+   content as the description (the repo is private). Fixed-unbaked findings went to Awaiting
+   Bake/Sweep with their commit hashes; open ones to Backlog; decision ones to Backlog with
+   "DECISION:" at the start of the name. Findings that already had a ticket (OT3-1031, OT3-1090,
+   OT3-1082 to 1091) were not duplicated: those tickets got OT3-1063 as their parent.
+2. The finding files moved to docs/sp-with-friends/archive/; INDEX.md is a table of finding to
+   ticket id.
+3. Every comment on OT3-1063 was deleted, the maintainer's instructions included (they stay in
+   this file).
+4. Then posted fresh: one 📎 STANDING-INSTRUCTIONS.md and one 📎 INDEX.md, and from now on one 📎
+   comment per new finding file. .plane-comments.json was reset.
+5. Then the agents go on hunting and fixing as before: new findings are notes (files plus their 📎
+   comments) until the maintainer says to convert again.

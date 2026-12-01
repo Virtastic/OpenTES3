@@ -1,16 +1,3 @@
 {
-  "_note": "filename -> the OT3-1063 comment id that carries the file's full content (update that comment in place when the file changes). OT3-1063 carries only these md-file comments (STANDING-INSTRUCTIONS.md, 2026-12-01).",
-  "INDEX.md": "3f69aaaa-3991-4a2a-a31c-e430e31b88d5",
-  "001-werewolf-hunger-wait-kills.md": "560d1011-cb12-494e-ab4c-72f76c6e4935",
-  "002-come-back-tomorrow-ignores-rest.md": "e3b661ec-9cca-4c9e-adbe-b918571b0138",
-  "003-wait-cannot-bring-night.md": "fe1813b7-976b-45f6-885c-c2fa82e3d76e",
-  "004-item-recall-refused-as-teleport.md": "46b4aee8-d1f5-4554-ae5b-a26bc5a0ae87",
-  "005-telekinesis-loose-object-refused.md": "c304fec6-de04-41b3-9829-f50a4a6c9086",
-  "006-traps-do-nothing.md": "918051b8-fb4b-4986-a098-f8b27e2b0cb4",
-  "007-last-scroll-hit-dropped.md": "da2a2fe4-5ccd-4d2e-b0f8-15e930dcdcd7",
-  "008-topic-log-cap.md": "db74af2f-bb41-4071-8918-ed1b3680f972",
-  "009-probation-blocks-selling.md": "fd21ce5d-c4a0-4675-bb7d-33e13d2d4762",
-  "010-unique-corpses-stripped.md": "7d02f915-196e-4622-a893-1050f0b95a6a",
-  "STANDING-INSTRUCTIONS.md": "68f4d488-98bb-44ed-8327-d05402a25c86",
-  "SESSION-LOG.md": "b497c109-2bbd-4737-aabc-ed6793ae325f"
+  "_note": "filename -> the OT3-1063 comment id that carries the file's full content (update that comment in place when the file changes). Reset at the 2026-12-01 conversion; OT3-1063 carries only these md-file comments."
 }
