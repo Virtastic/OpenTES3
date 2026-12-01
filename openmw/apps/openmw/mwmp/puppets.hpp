@@ -613,6 +613,26 @@ namespace MWMP
     void markScriptPlaced(ESM::RefNum ref);
     bool takeScriptPlaced(ESM::RefNum ref);
     std::vector<ScriptNote> takeScriptNotes();
+
+    /** Finding 060: A WORLD ITEM PICKED UP WITH A WINDOW OPEN. With the inventory or a container
+     *  window open, a click on a loose item in the world (HUD::onWorldClicked) runs
+     *  InventoryWindow::pickUpObject directly: no activation at all, so objects.lua's pickup
+     *  request (an I.Activation handler) never ran. The
+     *  server never heard of the take: a content item stayed in the world for that character (it
+     *  came back on the next load), a dropped one stayed for everybody (both could take it), and
+     *  the gain read as an unexplained increase. HUD records each such take here (only when it
+     *  happened: the object left the world), objects.lua drains it (mp.takeWindowPickups) and asks
+     *  the server afterwards, as it does for a book window's Take (OT3-600). Singleplayer records
+     *  nothing. Bounded. */
+    struct WindowPickup
+    {
+        ESM::RefNum mRef;
+        std::string mRecordId; // the world object's record (Lua's object.recordId form)
+        int mCount = 1; // the world stack's count
+        std::string mCellKey; // the wire key of the cell it lay in
+    };
+    void recordWindowPickup(WindowPickup pickup);
+    std::vector<WindowPickup> takeWindowPickups();
     /** OT3-95: WHERE EACH MWSCRIPT RUNS (script classes). Every engine used to run every local and
      *  global script, so a world script (a door's lock, a lookout's state) ran once per client and
      *  once more on the peer. The table (scripts/mp/scriptclasses.lua, module 03) names a class

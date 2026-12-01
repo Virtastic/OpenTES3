@@ -17544,6 +17544,100 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- Finding 060: a click on a world item with the inventory or a container window open is the
+-- engine's own pickup (InventoryWindow::pickUpObject): no activation, so nothing was asked and the
+-- take was never recorded (live: Tarhiel's journal beside his open corpse). The engine notes it
+-- (mp.takeWindowPickups); the tick asks the server afterwards, as for a book window's Take.
+print('objects.lua -- a world item picked up with a window open is asked for afterwards (finding 060)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Item.isCarriable = function() return true end
+  ty.Book = { objectIsInstance = function(o) return o.book == true end }
+  ty.Miscellaneous = { objectIsInstance = function(o) return o.book ~= true end }
+  local pack = {}
+  local removed = {}
+  ty.Actor.inventory = function()
+    return {
+      getAll = function() return pack end,
+      find = function(_, rec)
+        for _, it in ipairs(pack) do
+          if it.recordId == rec then
+            return { count = it.count, remove = function(_, n) removed[#removed + 1] = rec .. 'x' .. n; it.count = it.count - n end }
+          end
+        end
+      end,
+    }
+  end
+  local handlers = {}
+  package.loaded['openmw.interfaces'].Activation = { addHandlerForType = function(t, fn) handlers[#handlers + 1] = fn end }
+  local picks = {}
+  package.loaded['openmw.mp'].takeWindowPickups = function() local out = picks; picks = {}; return out end
+  local objects = require('scripts.mp.objects')
+  local me = { id = 'me' }
+  local joined = 1
+  objects.init({ playerFn = function() return me end, ownIdFn = function() return joined end,
+    ownCellKeyFn = function() return '-3,-8' end, noticeFn = function() end })
+  local function takes()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ObjectTakeRequest' then out[#out + 1] = e.body end end
+    return out
+  end
+  local journal = { id = 'j1', recordId = 'bk_falljournal_unique', count = 0, book = true, isValid = function() return true end }
+
+  objects.pollWindowPickups(1)
+  check('nothing picked up: nothing asked', #takes() == 0)
+  -- read first (the book watch is armed), then picked up from the world with the corpse's window open
+  check('reading the journal runs natively', handlers[1](journal, me) == nil)
+  picks = { { ref = journal, content = true, recordId = 'bk_falljournal_unique', count = 1, cellKey = '-3,-8' } }
+  pack = { { recordId = 'bk_falljournal_unique', count = 1 } }
+  objects.pollWindowPickups(2)
+  local t = takes()
+  check('the window pickup is asked for, by its ref', #t == 1 and t[1].ref == journal and t[1].itemId == 'bk_falljournal_unique'
+    and t[1].n == 1 and t[1].cellKey == '-3,-8', tostring(#t))
+  objects.pollBookReads(3)
+  check('...once: the book watch does not ask for it again', #takes() == 1)
+  objects.handlers.MP_ObjectTakeResult({ opId = t[1].opId, ok = true })
+  check('granted: the copy stays in the pack', #removed == 0)
+
+  -- refused (another character's take raced it, a phase): the copy leaves the pack again
+  local bread = { id = 'b9', recordId = 'ingred_bread_01', count = 0, isValid = function() return true end }
+  picks = { { ref = bread, content = true, recordId = 'ingred_bread_01', count = 2, cellKey = '-2,-10' } }
+  pack = { { recordId = 'ingred_bread_01', count = 2 } }
+  objects.pollWindowPickups(4)
+  local t2 = takes()[2]
+  check('the stack is asked for whole', t2 ~= nil and t2.ref == bread and t2.n == 2)
+  objects.handlers.MP_ObjectTakeResult({ opId = t2 and t2.opId, ok = false, reason = 'gone' })
+  check('refused: the copy is removed from the pack', removed[1] == 'ingred_bread_01x2', tostring(removed[1]))
+  -- an object nothing on the wire names (not a content ref, no net id): nothing to ask
+  picks = { { ref = { id = 'x1' }, content = false, recordId = 'misc_com_bucket_01', count = 1, cellKey = '-2,-10' } }
+  objects.pollWindowPickups(4.5)
+  check('an unaddressable object is not asked for', #takes() == 2)
+
+  -- the census office and the prison ship are each character's own: nothing to ask
+  picks = { { ref = { id = 'c1' }, content = true, recordId = 'misc_imp_silverware_bowl', count = 1, cellKey = 'seyda neen, census and excise office' } }
+  local before = #takes()
+  objects.pollWindowPickups(5)
+  check('a chargen cell pickup is not asked for', #takes() == before)
+  -- not joined: singleplayer rules, nothing asked
+  joined = nil
+  picks = { { ref = { id = 'c2' }, content = true, recordId = 'misc_com_bucket_01', count = 1, cellKey = '-3,-8' } }
+  objects.pollWindowPickups(6)
+  check('not joined: nothing asked', #takes() == before)
+
+  local src = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  check('the tick drains the window pickups before the book reads',
+    (src:find("objects.pollWindowPickups(now)", 1, true) or 1e9) < (src:find("objects.pollBookReads(now) end)", 1, true) or 0))
+  local hud = io.open('./openmw/apps/openmw/mwgui/hud.cpp'):read('*a')
+  check('hud.cpp notes the window pickup after it happened',
+    hud:find('pickUpObject%(object%);%s*if %(note%.mRef%.isSet%(%) %&%& object%.getCellRef%(%)%.getCount%(%) == 0%)%s*MWMP::recordWindowPickup') ~= nil)
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 -- OT3-314: a completed barter is reported once, at the close, with the player's side whole.
 print('objects.lua -- BarterDone at the close of a Barter window (OT3-314)')
 do

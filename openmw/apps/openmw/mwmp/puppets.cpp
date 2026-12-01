@@ -1575,6 +1575,35 @@ namespace MWMP
 
     namespace
     {
+        std::vector<WindowPickup>& windowPickups()
+        {
+            static std::vector<WindowPickup> v;
+            return v;
+        }
+    }
+
+    void recordWindowPickup(WindowPickup pickup)
+    {
+        // Finding 060. A player picks up a few items per window at most; 64 undrained is a
+        // session that never joined, and the oldest is the one that no longer matters.
+        static const bool mp = std::getenv("OPENMW_MP_URL") != nullptr;
+        if (!mp)
+            return;
+        auto& v = windowPickups();
+        if (v.size() >= 64)
+            v.erase(v.begin());
+        v.push_back(std::move(pickup));
+    }
+
+    std::vector<WindowPickup> takeWindowPickups()
+    {
+        std::vector<WindowPickup> out;
+        out.swap(windowPickups());
+        return out;
+    }
+
+    namespace
+    {
         std::unordered_map<std::string, ScriptClass>& scriptClasses()
         {
             static std::unordered_map<std::string, ScriptClass> v;

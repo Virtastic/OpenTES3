@@ -920,6 +920,39 @@ function objects.pollBookReads(now)
     end
 end
 
+-- Finding 060: A WORLD ITEM PICKED UP WITH A WINDOW OPEN. A click on a loose item in the world
+-- with the inventory or a container window open is the engine's own pickup
+-- (InventoryWindow::pickUpObject): no activation at all reaches onItemActivate, so nothing asked
+-- the server, and the take was never recorded -- the item came back for this
+-- character on the next load, a dropped one stayed for everybody, and the gain read unexplained
+-- (live: Tarhiel's journal, picked up beside his corpse with its loot window open). The engine
+-- notes each such take (mp.takeWindowPickups, puppets.hpp WindowPickup); it is asked for here,
+-- after the fact, exactly as a book window's Take is (pollBookReads): a refusal takes the copy
+-- back out of the pack (an item still on the cursor too: DragAndDrop::onFrame ends a drag whose
+-- item count fell to 0). Nil-guarded: an engine baked before the hook has no takeWindowPickups.
+function objects.pollWindowPickups(now)
+    if not mp.takeWindowPickups or not deps.ownIdFn() then return end
+    local okT, picks = pcall(mp.takeWindowPickups)
+    if not okT or type(picks) ~= 'table' then return end
+    for _, pk in ipairs(picks) do
+        local obj = pk.ref
+        if obj and type(pk.recordId) == 'string' and pk.recordId ~= '' and not isChargenCell(pk.cellKey) then
+            bookReads[obj.id] = nil -- a book read earlier and picked up now: asked for once, here
+            local netId = objIdToNet[obj.id]
+            local addr = netId and { net = netId } or (pk.content and { ref = obj }) or nil
+            if addr then
+                local n = math.max(1, math.floor(tonumber(pk.count) or 1))
+                opCounter = opCounter + 1
+                pendingTakes[opCounter] = { obj = obj, at = now, taken = { rec = pk.recordId, n = n } }
+                local body = { opId = opCounter, cellKey = pk.cellKey }
+                for k, v in pairs(addr) do body[k] = v end
+                body.itemId = worldmp.toNet(pk.recordId)
+                body.n = n
+                mp.sendEvent('ObjectTakeRequest', body)
+            end
+        end
+    end
+end
 
 -- GLOBAL onActivate: pickups, doors, locks, containers all start here.
 function objects.onActivate(object, actor)
@@ -1918,7 +1951,7 @@ handlers.MP_ObjectTakeResult = function(data)
                 local item = types.Actor.inventory(player):find(op.taken.rec)
                 if item then item:remove(math.min(op.taken.n, item.count)) end
             end)
-            print(string.format('[mp] book take refused (%s): %s x %s %s', tostring(data.reason), tostring(op.taken.rec),
+            print(string.format('[mp] native take refused (%s): %s x %s %s', tostring(data.reason), tostring(op.taken.rec),
                 guard.int(op.taken.n), okR and 'removed from the pack' or ('NOT removed: ' .. tostring(err))))
         end
         return -- the relayed ObjectDelete tidies the view if somebody else took it
@@ -3245,6 +3278,7 @@ function objects.tick(now)
     for opId, op in pairs(pendingTakes) do
         if now - op.at > 10 then pendingTakes[opId] = nil end -- an unanswered take is a native no-op
     end
+    guard.step('objects.windowPickups', function() objects.pollWindowPickups(now) end) -- finding 060, before the book reads
     guard.step('objects.bookReads', function() objects.pollBookReads(now) end) -- OT3-600
     -- OT3-278: a spawn whose answer never came and whose object is gone: the ack and the refusal
     -- both do nothing for an invalid object, and the row was kept for the life of the session.

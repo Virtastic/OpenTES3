@@ -24,6 +24,8 @@
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/npcstats.hpp"
+#include "../mwmp/puppets.hpp"
+#include "../mwworld/cellstore.hpp"
 
 #include "draganddrop.hpp"
 #include "inventorywindow.hpp"
@@ -209,7 +211,23 @@ namespace MWGui
             {
                 // pick up object
                 if (!object.isEmpty())
+                {
+                    // Finding 060: native, with no activation for scripts/mp to veto or report:
+                    // note the take once it happened (the object left the world), so the server
+                    // is asked afterwards (puppets.hpp WindowPickup).
+                    MWMP::WindowPickup note;
+                    const int count = object.getCellRef().getCount();
+                    if (count > 0 && object.isInCell())
+                    {
+                        note.mRef = object.getCellRef().getRefNum();
+                        note.mRecordId = object.getCellRef().getRefId().serializeText();
+                        note.mCount = count;
+                        note.mCellKey = MWMP::cellKeyOf(*object.getCell());
+                    }
                     winMgr->getInventoryWindow()->pickUpObject(object);
+                    if (note.mRef.isSet() && object.getCellRef().getCount() == 0)
+                        MWMP::recordWindowPickup(std::move(note));
+                }
             }
         }
     }

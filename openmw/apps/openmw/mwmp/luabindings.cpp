@@ -1536,6 +1536,25 @@ namespace MWMP
         // recordId, count, cellKey, cellName, x, y, z}. Global context: the objects come back
         // as GObjects, and a far-cell one may not resolve (obj:isValid() false) -- its id and
         // cellKey still travel, which is all the relay needs.
+        // Finding 060 (puppets.hpp WindowPickup): the world items this player picked up with the
+        // inventory or a container window open, since the last call: an array of {ref=<GObject>,
+        // content=bool (a content-file ref, addressed by its refnum), recordId, count, cellKey}.
+        api["takeWindowPickups"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (const WindowPickup& p : takeWindowPickups())
+            {
+                sol::table e(state, sol::create);
+                if (p.mRef.isSet())
+                    e["ref"] = MWLua::GObject(p.mRef);
+                e["content"] = p.mRef.hasContentFile();
+                e["recordId"] = p.mRecordId;
+                e["count"] = p.mCount;
+                e["cellKey"] = p.mCellKey;
+                out[i++] = e;
+            }
+            return out;
+        };
         api["takeScriptNotes"] = [](sol::this_state state) {
             sol::table out(state, sol::create);
             int i = 1;
