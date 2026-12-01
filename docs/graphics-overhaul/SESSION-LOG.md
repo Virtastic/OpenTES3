@@ -54,3 +54,58 @@ Queue for the next agent:
 7. Run-free subjects still uncovered: interior dust beyond the windows note's W3, NPC and creature eyes at night
    (check the skin note first), the storms note's open check (soft-particle fade on the 400-unit puffs in Ald'ruhn),
    and the `blue coast ref` lights in the light cut (do they take slots from shore lanterns? OT3-1071's cut order).
+
+---
+
+## 2026-12-01: research pass 27 (twenty-fourth standing agent, branch ot3-fan-gfx1065x)
+
+Queue item 0 of pass 26 done first: this log was split. Passes 1-25 moved word for word into
+`SESSION-LOG-ARCHIVE.md`, posted as its own 📎 comment (ce085cf8, checked identical to the file); this file keeps
+pass 26 onward and the live queue, and its comment (ef206483) is updated from the file. INDEX.md's comment (f8857464)
+was checked identical to the file before this pass changed it. Then item 1 (the live log, read once at 15:33 UTC:
+release 6 went live at 15:22, engine `5db57bd2a01b`; no `[telemetry]` line, three `conn.open`, the deploy's probes:
+no player, so the live atlas stays unread; added to the atlas note as "Live, release 6") and item 7's last subject.
+`s1283-r6*` and `wgcmp-r12*` did not exist yet at 15:33. One new note with its 📎 comment (88a19ef7); the atlas
+note's (c87ffda9), INDEX.md's (f8857464) and this log's (ef206483) comments are updated from the committed files.
+Scratch readers (exterior light census, a chunk model of OT3-1071's cut at 32/16/8, cyan on dry land and on the
+floor, objects lit only by coast refs; pure Python on `gfxt/ligh.pkl`, `gfxw/under.pkl`, `gfxk/land.pkl`) are in
+the scratchpad's `gfxx/`; nothing in the repo.
+
+- **`lights-sea-glow-blue-coast-refs.md` (P1 for SG1, SG3).** Bethesda's water lights (`blue coast ref`, `blue water
+  ref`: 2,135 placements, 483 inside); the coast refs are 53% of all 3,043 exterior light placements.
+  - On the web they are per-pixel, unclamped (`clamp lighting = false`) and reach 1.75x their radius. The floor under
+    each light is lit p50 1.95x (97% over 1 at the pulse's top, 47% over 2): a 2.4 m hot spot blinking 0.5x-2x the
+    texture once a second, where the original (vertex-lit, clamped) only tinted it.
+  - Faint cyan on 3x the dry land the original reached (19,903 vertices over 0.05 against 6,184; the strong part is
+    the same); 3,388 objects above the water are reached, 3,233 by nothing else (docks, shore walls).
+  - The queue's question: at `max lights = 32` no visible lamp loses its slot (3 far whole-cell chunks only); at 16
+    or 8 the cut's tie rule (larger reach wins at gap 0) hands the coast refs the slots (189 lamps in whole-cell
+    chunks at 8).
+  - They are the only light of the median lit chunk outside towns: 75% of the 49,487 placements any point light
+    reaches are reached only by coast refs (33,917 under water), each a light list and buffer per pass, refraction
+    included.
+  - SG1 constant attenuation 1 for the family (never over 1, free), SG2 their record reach back, SG3 water light stays
+    below the water (a CPU skip per node; a shader skip on mid/high), SG4 low cuts them first, SG5 a softer pulse with
+    U4's caustics (high), SG6 drop them from the refraction lists if frames say they carry nothing.
+
+Queue for the next agent:
+
+0. Check that this log's 📎 comment (ef206483) holds pass 27; if not, update it from the file (short now: about 12 KB).
+1. s1283 on release 6 (`~/opentes3-work/logs/s1283-r6*`): `meshes > 0` per tier, the paired draw change,
+   `atlasPeakMb`; lamp and window seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its INDEX row.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`): the five views' draw p50, `RenderLeaf / State`,
+   `Scene::draw` into the parity note; s1068 on WebGPU.
+3. The live atlas, once players have joined release 6 (`ssh ovh-vps 'docker logs --since 24h opentes3-mp'`,
+   read-only, once per pass): the `atlas*` fields counted per `tier=` and per answer, never a line copied; with
+   players, the week of telemetry for `budget-realism-per-tier-combined.md`.
+4. When s1068 gets AA1-AA4 (or a night, hair or candle frame with AA on and off exists): zooms of hair (K2), star
+   points (N3) and far candles (FL2) into `aa-release-5-measured.md`.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber); far-cascade shadow detail.
+6. Frames when the coordinator has a slot: the fire note's FL1 A/B (s1280 `balmora-mages-night`, `?clamplight=1`);
+   the first-person FP1 frame; one Seyda Neen harbour dive at noon and midnight (confirms the underwater note's
+   "Today" items 1, 2 and 5 and the sea-glow note's hot spot, item 3); the Seyda Neen docks at midnight (SG3).
+7. Run-free subjects still uncovered: interior dust beyond the windows note's W3; NPC and creature eyes at night
+   (check the skin note first); the storms note's open check (soft-particle fade on the 400-unit puffs in Ald'ruhn);
+   the other model-less mood lights (`bc mushroom` 332 in the Bitter Coast, `ghostgate glow` 207: day against night,
+   and whether their reach and clamp want the sea-glow note's SG1/SG2); `underwater-view-diving.md` finding 4 could
+   point to the sea-glow note when next touched (its "OT3-1071's cut decides" sentence is now answered).
