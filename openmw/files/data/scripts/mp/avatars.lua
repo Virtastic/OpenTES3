@@ -19,6 +19,7 @@ local quests = require('scripts.mp.quests')
 local reconcile = require('scripts.mp.reconcile')
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
+local EffectFx = require('scripts.mp.effectfx') -- OT3-1063 finding 012
 
 local M = {}
 -- From global.lua: puppets / remoteIdentity (shared tables), applyItemStates,
@@ -961,6 +962,17 @@ local function visibleEffectIndexes(localId, indexes)
     end
     return out
 end
+-- OT3-1063 (finding 012): WHAT AN OWNER'S RECORD SHOWS on an observer's puppet (scripts/mp/
+-- effectfx.lua): `burst`, the VISIBLE effects the add applies (vanilla's playEffects, which the
+-- engine skips for a Lua-added spell); `glow`, the shields' and other ContinuousVfx effects that are
+-- never applied to a copy but sheathe the body on the owner's screen; `ttl`, how long that glow may
+-- last if its remove never comes. nil for a record this client does not know.
+local function effectFxOf(localId, indexes)
+    local rec = magicRecordOf(localId)
+    if not rec then return nil end
+    local applied, glow = EffectFx.split(rec, indexes, VISIBLE_EFFECT)
+    return { burst = applied, glow = glow, ttl = EffectFx.ttlOf(rec, EffectFx.glowIndexes(rec, indexes)) }
+end
 -- The effects whose RESULT already travels on the bar channel: the engine that cast them
 -- applied them to its body once, and the bars carry the outcome (a raise claim to the avatar,
 -- the peer's bar report to the owner; magicka in both directions -- playerstate.ts spend).
@@ -1685,6 +1697,7 @@ M.avatarItemStatesSentAt = avatarItemStatesSentAt
 M.avatarItemStatesTick = avatarItemStatesTick
 M.ownerActive = ownerActive
 M.visibleEffectIndexes = visibleEffectIndexes
+M.effectFxOf = effectFxOf
 M.withoutBarCarried = withoutBarCarried
 M.rolledMagnitudes = rolledMagnitudes
 M.avatarSpellsReported = avatarSpellsReported

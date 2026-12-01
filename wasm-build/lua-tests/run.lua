@@ -23253,6 +23253,75 @@ do
       and io.open('./play/index.html'):read('*a'):find('You have died', 1, true) == nil)
   local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
   check('deathwait.lua is packed into openmw.data', cm:find('scripts/mp/deathwait.lua', 1, true) ~= nil)
+print('OT3-1063 finding 012: a friend\'s magic shows on a copy -- the burst of what is applied, the glow of what never is (effectfx.lua)')
+do
+  package.loaded['scripts.mp.effectfx'] = nil
+  local Fx = dofile('./openmw/files/data/scripts/mp/effectfx.lua')
+  -- A Fire Shield spell with a Light rider and a restore: indexes 0, 1, 2.
+  local rec = { effects = { { id = 'fireshield', duration = 60 }, { id = 'light', duration = 30 }, { id = 'restorehealth', duration = 5 } } }
+  local applied, glow = Fx.split(rec, { 0, 1, 2 }, { light = true, invisibility = true })
+  check('split: Light is applied (and bursts), Fire Shield only glows, a restore does neither',
+    #applied == 1 and applied[1] == 'light' and #glow == 1 and glow[1] == 'fireshield', table.concat(applied, ',') .. '|' .. table.concat(glow, ','))
+  check('every vanilla ContinuousVfx effect but Levitate is glow-only (loadmgef.cpp 3-6, 14-16, 18, 23, 27, 58)', (function()
+    for _, id in ipairs({ 'shield', 'fireshield', 'lightningshield', 'frostshield', 'firedamage', 'shockdamage', 'frostdamage',
+      'drainhealth', 'damagehealth', 'poison', 'soultrap' }) do if not Fx.GLOW_ONLY[id] then return false end end
+    return Fx.GLOW_ONLY.levitate == nil and Fx.GLOW_ONLY.light == nil
+  end)())
+  check('glowIndexes names the indexes a holder sends as glow', (function()
+    local g = Fx.glowIndexes(rec, { 0, 1, 2 }); return #g == 1 and g[1] == 0 end)())
+  check('idsAt: each id once, an index the record does not have is skipped', (function()
+    local ids = Fx.idsAt(rec, { 1, 1, 7 }); return #ids == 1 and ids[1] == 'light' end)())
+  check('ttl: the longest duration of the glowing effects plus the margin, capped; unknown -> the cap',
+    Fx.ttlOf(rec, { 0 }) == 60 + Fx.TTL_MARGIN and Fx.ttlOf({ effects = { { id = 'shield' } } }, { 0 }) == Fx.TTL_MAX
+    and Fx.ttlOf({ effects = { { id = 'shield', duration = 99999 } } }, { 0 }) == Fx.TTL_MAX)
+  -- The book: two Fire Shields are two instances; the first remove leaves the second's glow on.
+  local book = Fx.newBook()
+  Fx.bookAdd(book, 'fs_a', { 'fireshield' }, 100)
+  Fx.bookAdd(book, 'fs_a', { 'fireshield' }, 200)
+  Fx.bookAdd(book, 'sh', { 'shield' }, 50)
+  local shown = {}
+  local add, remove = Fx.diff(shown, Fx.bookWanted(book, 10))
+  check('both glows start', #add == 2 and add[1] == 'fireshield' and add[2] == 'shield' and #remove == 0, table.concat(add, ','))
+  for _, id in ipairs(add) do shown[id] = true end
+  Fx.bookRemove(book, 'fs_a')
+  add, remove = Fx.diff(shown, Fx.bookWanted(book, 10))
+  check('one of two Fire Shields removed: the glow stays', #add == 0 and #remove == 0)
+  add, remove = Fx.diff(shown, Fx.bookWanted(book, 60))
+  check('a glow whose remove never came goes at its expiry', #remove == 1 and remove[1] == 'shield', table.concat(remove, ','))
+  shown.shield = nil
+  check('the book forgets an expired instance', #book.list == 1 and book.list[1].exp == 200)
+  check('bookRemove of a key it does not hold is a no-op', Fx.bookRemove(book, 'nothing') == false and #book.list == 1)
+  Fx.bookAdd(book, 'x', {}, 10); Fx.bookAdd(book, 7, { 'shield' }, 10)
+  check('an empty or malformed instance is not kept', #book.list == 1)
+
+  -- Wiring.
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+  local h = gl:sub(gl:find('MP_AvatarActiveSpells = function(data)', 1, true) or 1, (gl:find('MP_AvatarRestore = function(data)', 1, true) or 2) - 1)
+  check('an observer sends the puppet what the owner\'s add shows: no burst on a resync, the glow always',
+    h:find("local fx = av.effectFxOf(localId, sp.effects or {})", 1, true) ~= nil
+    and h:find("burst = (not data.resync and #effects > 0) and fx.burst or nil,", 1, true) ~= nil
+    and h:find("glow = #fx.glow > 0 and { key = localId, ids = fx.glow, ttl = fx.ttl, sound = not data.resync } or nil,", 1, true) ~= nil
+    and h:find("p.obj:sendEvent('MP_EffectFx', { unglow = localId })", 1, true) ~= nil)
+  check('avatars.lua splits an owner\'s record by the VISIBLE set it applies',
+    av:find('local applied, glow = EffectFx.split(rec, indexes, VISIBLE_EFFECT)', 1, true) ~= nil and av:find('M.effectFxOf = effectFxOf', 1, true) ~= nil)
+  check('the NPC holder sends glow and self beside the applied effects (an older client adds what it always did)',
+    ac:find('elseif e.index ~= nil and actors.effectfx.GLOW_ONLY[e.id] then glow[#glow + 1] = e.index end', 1, true) ~= nil
+    and ac:find('glow = #v.glow > 0 and v.glow or nil, self = v.self or nil }', 1, true) ~= nil)
+  check('an NPC copy bursts only for a self-cast spell, glows for any, and drops the glow on the remove',
+    ac:find("local burst = rec and sp.self == true and type(sp.effects) == 'table' and Fx.idsAt(rec, sp.effects) or {}", 1, true) ~= nil
+    and ac:find("obj:sendEvent('MP_EffectFx', { unglow = localId })", 1, true) ~= nil)
+  check('puppet.lua plays a burst as vanilla playEffects (sound, static, a ContinuousVfx one looping under the effect id)',
+    pp:find("{ loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle }", 1, true) ~= nil
+    and pp:find('MP_EffectFx = function(data)', 1, true) ~= nil)
+  check('puppet.lua glows under its own vfx id (updateContinuousVfx drops a loop named after an effect the body is not under)',
+    pp:find("vfxId = EffectFx.GLOW_PREFIX .. id", 1, true) ~= nil and Fx.GLOW_PREFIX == 'mpglow:'
+    and pp:find("guard.step('puppet.glowTick', glowTick, now)", 1, true) ~= nil)
+  check('a corpse stops glowing', pp:find('glowBook = EffectFx.newBook()\n            pcall(refreshGlow, core.getRealTime())', 1, true) ~= nil)
+  local cm = io.open('./openmw/files/data/CMakeLists.txt'):read('*a')
+  check('effectfx.lua is packed and installed', cm:find('scripts/mp/effectfx.lua', 1, true) ~= nil)
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

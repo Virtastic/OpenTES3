@@ -145,6 +145,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/deathwait.lua
     scripts/mp/partymap.lua
     scripts/mp/drift.lua
+    scripts/mp/effectfx.lua
     scripts/mp/net.lua
     scripts/mp/objects.lua
     scripts/mp/player.lua

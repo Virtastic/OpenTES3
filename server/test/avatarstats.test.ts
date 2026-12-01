@@ -527,6 +527,8 @@ test("a player's active effects reach the other clients, and a late joiner is ca
   a.sendEvent('PlayerActiveSpells', { add: [{ key: '7', id: 'invisibility', effects: [0] }], remove: [] });
   const seen = await b.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
   assert.equal((seen.value as { add: { id: string }[] }).add[0]!.id, 'invisibility', 'the observer gets the op');
+  // OT3-1063 (finding 012): a live op plays the landing burst on the observer's puppet...
+  assert.equal((seen.value as { resync?: boolean }).resync, undefined, 'a live op is not a resync');
   await peer.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
 
   const c = await TestClient.connect(server.port);
@@ -535,6 +537,8 @@ test("a player's active effects reach the other clients, and a late joiner is ca
   const catchUp = await c.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number })?.id === a.playerId);
   assert.deepEqual((catchUp.value as { add: { key: string; id: string }[] }).add.map((s) => s.id), ['invisibility'],
     'a late joiner is told what A is under');
+  // ...a join's catch-up does not (it was cast before the joiner looked): only the glows show.
+  assert.equal((catchUp.value as { resync?: boolean }).resync, true, 'the catch-up is marked a resync');
 
   // Gone means gone: after the removal a newer joiner hears nothing about it.
   a.sendEvent('PlayerActiveSpells', { add: [], remove: [{ key: '7', id: 'invisibility' }] });

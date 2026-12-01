@@ -86,16 +86,27 @@ end
 -- levitating one is not snapped to the floor. Keys are effect ids (core.magic.EFFECT_TYPE).
 local ACTOR_VISIBLE_EFFECT = { invisibility = true, chameleon = true, light = true, levitate = true,
     slowfall = true, waterwalking = true, paralyze = true, sanctuary = true }
+-- OT3-1063 (finding 012): what relayed magic SHOWS on a copy (scripts/mp/effectfx.lua). A module
+-- field, not a local: this chunk's local count is near the 5.4 compiler's limit (see placeheal).
+actors.effectfx = require('scripts.mp.effectfx')
 local function visibleActives(obj)
-    local out = {} -- activeSpellId -> { id = record, effects = { zero-based indexes } }
+    -- activeSpellId -> { id = record, effects = { zero-based indexes applied on a copy },
+    -- glow = { indexes only SHOWN there: a shield, a burning body (effectfx.GLOW_ONLY) },
+    -- self = cast by the actor on itself (its landing burst is not shown by any hit) }
+    local out = {}
     pcall(function()
         for _, sp in pairs(types.Actor.activeSpells(obj)) do
             if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil then
-                local idx = {}
+                local idx, glow = {}, {}
                 for _, e in ipairs(sp.effects or {}) do
-                    if e.index ~= nil and ACTOR_VISIBLE_EFFECT[e.id] then idx[#idx + 1] = e.index end
+                    if e.index ~= nil and ACTOR_VISIBLE_EFFECT[e.id] then idx[#idx + 1] = e.index
+                    elseif e.index ~= nil and actors.effectfx.GLOW_ONLY[e.id] then glow[#glow + 1] = e.index end
                 end
-                if #idx > 0 then out[sp.activeSpellId] = { id = sp.id, effects = idx } end
+                if #idx > 0 or #glow > 0 then
+                    local own = false
+                    pcall(function() own = sp.caster ~= nil and sp.caster.id == obj.id end)
+                    out[sp.activeSpellId] = { id = sp.id, effects = idx, glow = glow, self = own }
+                end
             end
         end
     end)
@@ -681,7 +692,12 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             local present = visibleActives(obj)
             local add, remove = {}, {}
             for aid, v in pairs(present) do
-                if not (tracked.fx and tracked.fx[aid]) then add[#add + 1] = { id = deps.toNet(v.id), effects = v.effects } end
+                if not (tracked.fx and tracked.fx[aid]) then
+                    -- OT3-1063: `glow` and `self` ride beside `effects`, which stays the applied list
+                    -- (a client that predates them adds exactly what it always did).
+                    add[#add + 1] = { id = deps.toNet(v.id), effects = v.effects,
+                        glow = #v.glow > 0 and v.glow or nil, self = v.self or nil }
+                end
             end
             for aid, v in pairs(tracked.fx or {}) do
                 if not present[aid] then remove[#remove + 1] = { id = deps.toNet(v.id) } end
@@ -1248,6 +1264,7 @@ actors.handlers.MP_ActorEffects = function(data)
     local obj = actorOf(data)
     if not obj or not puppetActors[refKeyOf(obj)] then return end
     local spells = types.Actor.activeSpells(obj)
+    local Fx = actors.effectfx
     for _, sp in ipairs(data.add or {}) do
         local localId = sp.id and deps.toLocal(sp.id)
         if localId and type(sp.effects) == 'table' and #sp.effects > 0 then
@@ -1256,9 +1273,24 @@ actors.handlers.MP_ActorEffects = function(data)
                     ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true, quiet = true })
             end)
         end
+        -- OT3-1063 (finding 012): what it SHOWS on the copy. The burst only for a spell the actor
+        -- cast on itself: a player's spell on it already burst where it struck (the caster's seam,
+        -- an observer's cosmetic bolt). The glow of a shield or a burning body, never applied here.
+        if localId then
+            local rec = Fx.recordOf(core, types, localId)
+            local glow = rec and type(sp.glow) == 'table' and Fx.idsAt(rec, sp.glow) or {}
+            local burst = rec and sp.self == true and type(sp.effects) == 'table' and Fx.idsAt(rec, sp.effects) or {}
+            if #glow > 0 or #burst > 0 then
+                pcall(function()
+                    obj:sendEvent('MP_EffectFx', { burst = #burst > 0 and burst or nil,
+                        glow = #glow > 0 and { key = localId, ids = glow, ttl = Fx.ttlOf(rec, sp.glow), sound = sp.self == true } or nil })
+                end)
+            end
+        end
     end
     for _, sp in ipairs(data.remove or {}) do
         local localId = sp.id and deps.toLocal(sp.id)
+        if localId then pcall(function() obj:sendEvent('MP_EffectFx', { unglow = localId }) end) end
         if localId then
             pcall(function()
                 for _, active in pairs(spells) do

@@ -2188,12 +2188,28 @@ local eventHandlers = {
                 end)
                 if not ok then print('[mp] avatar active effect add failed: ' .. tostring(err)) end
             end
+            -- OT3-1063 (finding 012): and what it SHOWS on this observer's puppet: the burst of
+            -- what was applied (not on a join's resync: those were cast before we looked), and
+            -- the glow of a shield or a burning body, which is never applied to a copy.
+            if observer and localId then
+                local fx = av.effectFxOf(localId, sp.effects or {})
+                if fx and (#fx.glow > 0 or (#fx.burst > 0 and #effects > 0 and not data.resync)) then
+                    pcall(function()
+                        p.obj:sendEvent('MP_EffectFx', {
+                            burst = (not data.resync and #effects > 0) and fx.burst or nil,
+                            glow = #fx.glow > 0 and { key = localId, ids = fx.glow, ttl = fx.ttl, sound = not data.resync } or nil,
+                        })
+                    end)
+                end
+            end
         end
         -- remove() takes the INSTANCE id (activeSpellId), not the record id, and the peer's
         -- instance is its own: find it by record. Every instance of that record goes, which
         -- is the same caveat as stacking above and costs nothing real.
         for _, sp in ipairs(data.remove or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
+            -- OT3-1063 (finding 012): one instance's glow off (the puppet ignores a key it has no glow for).
+            if observer and localId then pcall(function() p.obj:sendEvent('MP_EffectFx', { unglow = localId }) end) end
             if localId and av.ownerActive[data.id][localId] then
                 av.ownerActive[data.id][localId] = av.ownerActive[data.id][localId] - 1
                 if av.ownerActive[data.id][localId] <= 0 then av.ownerActive[data.id][localId] = nil end

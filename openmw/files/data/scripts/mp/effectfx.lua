@@ -1,0 +1,147 @@
+-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+-- OT3-1063 (finding 012): WHAT ANOTHER BODY'S MAGIC SHOWS ON THIS SCREEN.
+--
+-- Vanilla shows an effect landing with playEffects (mwmechanics/spellcasting.cpp): the effect's hit
+-- sound (or its school's), and its hit static -- once, or for the whole duration when the effect is
+-- a ContinuousVfx one (the shields' sheath, a burning body's flames, levitation's shimmer). On a copy
+-- (a friend's puppet, an NPC's) neither ever played:
+--   * the relayed effects (invisibility, light, levitate... global.lua MP_AvatarActiveSpells,
+--     actors.lua MP_ActorEffects) are added with activeSpells:add, and the engine skips playEffects
+--     for every Lua-added spell (Flag_Lua, spelleffects.cpp): no burst, and no loop until the
+--     body's animation happened to be rebuilt;
+--   * the ContinuousVfx effects that are never relayed, because applying them to a copy changes
+--     the copy (a Shield's armour, an elemental shield's damage back on whoever strikes it, a
+--     damage effect that the puppet seam would forward to the owner a second time), showed
+--     nothing at all: a friend under Fire Shield did not burn on anyone else's screen.
+-- So the relays now also tell the copy (puppet.lua MP_EffectFx) what to SHOW: a burst for the
+-- applied effects of a fresh add (sound and static, the static looping under the effect's own id,
+-- which the engine's updateContinuousVfx removes when the applied effect ends), and a glow for the
+-- GLOW_ONLY effects (their looping static under its own id, nothing applied), dropped by the
+-- relay's remove or, if that never comes, when the record's longest duration has run out.
+--
+-- Pure: records are handed in, so the runner tests this without an engine.
+local M = {}
+
+-- The ContinuousVfx effects of vanilla's hardcoded table (components/esm3/loadmgef.cpp: indexes 3-6,
+-- 14-16, 18, 23, 27, 58) that a copy must never be given. Levitate (10) is the other one, and it is
+-- applied (the streamed pose has to be read as a flier's).
+M.GLOW_ONLY = {
+    shield = true, fireshield = true, lightningshield = true, frostshield = true,
+    firedamage = true, shockdamage = true, frostdamage = true,
+    drainhealth = true, damagehealth = true, poison = true, soultrap = true,
+}
+-- The vfx id a glow is shown under: not an effect id, so updateContinuousVfx (which drops a looping
+-- effect whose id names an effect the body is not under) leaves it to us.
+M.GLOW_PREFIX = 'mpglow:'
+-- A glow's lifetime past the record's longest duration (the add was relayed a moment after the
+-- cast), and the cap for a record with no duration known.
+M.TTL_MARGIN = 2
+M.TTL_MAX = 600
+
+-- The record of a spell, enchantment or potion id (nil when none has effects).
+function M.recordOf(core, types, localId)
+    local rec
+    pcall(function()
+        rec = core.magic.spells.records[localId]
+            or core.magic.enchantments.records[localId]
+            or (types.Potion.record and types.Potion.record(localId))
+    end)
+    return rec and rec.effects and rec or nil
+end
+
+local function effectAt(rec, i)
+    return type(i) == 'number' and rec and rec.effects and rec.effects[i + 1] or nil
+end
+
+-- The record's effects at the zero-based `indexes`, by kind: `applied` (effect ids in the set
+-- `appliedSet`, which the relay adds to the copy) and `glow` (GLOW_ONLY ids). Each id once.
+function M.split(rec, indexes, appliedSet)
+    local applied, glow, seen = {}, {}, {}
+    for _, i in ipairs(indexes or {}) do
+        local e = effectAt(rec, i)
+        local id = e and e.id
+        if id and not seen[id] then
+            seen[id] = true
+            if appliedSet and appliedSet[id] then
+                applied[#applied + 1] = id
+            elseif M.GLOW_ONLY[id] then
+                glow[#glow + 1] = id
+            end
+        end
+    end
+    return applied, glow
+end
+
+-- The zero-based indexes of the GLOW_ONLY effects among `indexes` (what a holder sends as `glow`).
+function M.glowIndexes(rec, indexes)
+    local out = {}
+    for _, i in ipairs(indexes or {}) do
+        local e = effectAt(rec, i)
+        if e and e.id and M.GLOW_ONLY[e.id] then out[#out + 1] = i end
+    end
+    return out
+end
+
+-- The effect ids at `indexes` (each once).
+function M.idsAt(rec, indexes)
+    local out, seen = {}, {}
+    for _, i in ipairs(indexes or {}) do
+        local e = effectAt(rec, i)
+        if e and e.id and not seen[e.id] then seen[e.id] = true; out[#out + 1] = e.id end
+    end
+    return out
+end
+
+-- How long a glow of the effects at `indexes` may show: the longest duration plus the margin,
+-- capped; TTL_MAX when no duration is known.
+function M.ttlOf(rec, indexes)
+    local d = nil
+    for _, i in ipairs(indexes or {}) do
+        local e = effectAt(rec, i)
+        if e and type(e.duration) == 'number' and e.duration > 0 then d = math.max(d or 0, e.duration) end
+    end
+    if not d then return M.TTL_MAX end
+    return math.min(M.TTL_MAX, d + M.TTL_MARGIN)
+end
+
+-- THE GLOW BOOK a copy keeps: one entry per relayed instance { key = record id, ids, exp }. Two
+-- Fire Shields are two entries; the first one's remove leaves the second's glow on.
+function M.newBook() return { list = {} } end
+
+function M.bookAdd(book, key, ids, exp)
+    if type(key) ~= 'string' or type(ids) ~= 'table' or #ids == 0 then return end
+    book.list[#book.list + 1] = { key = key, ids = ids, exp = exp }
+end
+
+-- One instance of `key` (the oldest), as the relays remove one instance per expiry.
+function M.bookRemove(book, key)
+    for k, e in ipairs(book.list) do
+        if e.key == key then table.remove(book.list, k); return true end
+    end
+    return false
+end
+
+-- The ids that should glow at `now` (expired entries are dropped).
+function M.bookWanted(book, now)
+    local want, keep = {}, {}
+    for _, e in ipairs(book.list) do
+        if not e.exp or e.exp > now then
+            keep[#keep + 1] = e
+            for _, id in ipairs(e.ids) do want[id] = true end
+        end
+    end
+    book.list = keep
+    return want
+end
+
+-- What to start and stop to go from the `shown` set to the `wanted` one (sorted: a stable order).
+function M.diff(shown, wanted)
+    local add, remove = {}, {}
+    for id in pairs(wanted) do if not shown[id] then add[#add + 1] = id end end
+    for id in pairs(shown) do if not wanted[id] then remove[#remove + 1] = id end end
+    table.sort(add); table.sort(remove)
+    return add, remove
+end
+
+return M

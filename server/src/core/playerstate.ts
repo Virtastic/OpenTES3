@@ -3278,7 +3278,9 @@ export function syncStateOnJoin(ctx: StateCtx, joiner: Player): void {
     // What the others are under right now (a joining PEER gets these from each owner's
     // resyncActive on SimReady instead, with their real instance keys).
     if (joiner.system !== true && other.actives && other.actives.size > 0) { // OT3-569: at most MAX_LIVE_ACTIVES each
-      joiner.peer.sendEvent('AvatarActiveSpells', { id: other.id, add: [...other.actives.values()], remove: [] });
+      // OT3-1063 (finding 012): `resync`, so the joiner's puppet shows the glows without replaying
+      // each effect's landing burst and sound (global.lua MP_AvatarActiveSpells).
+      joiner.peer.sendEvent('AvatarActiveSpells', { id: other.id, add: [...other.actives.values()], remove: [], resync: true });
     }
     // Phase 2b: a JOINING PEER gets the whole character of everyone already here.
     if (joiner.system === true && !other.system && doc) {

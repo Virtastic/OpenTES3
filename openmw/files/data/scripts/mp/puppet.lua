@@ -20,6 +20,7 @@ local Drift = require('scripts.mp.drift') -- OT3-278: player puppets' drift tele
 local drift = nil -- created on the first player pose
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
+local EffectFx = require('scripts.mp.effectfx') -- OT3-1063 finding 012: what relayed magic shows here
 
 -- G2 render LOD. tier arrives stamped on each MP_Pose by global.lua (which knows where the
 -- local player is); 0 = near, 1 = mid, 2 = far.
@@ -567,6 +568,68 @@ local PUPPET_MAX_SPEED = 1.25
 local YAW_DEADBAND = 0.02 -- rad, ~1.1 degrees: below it a puppet is facing, not turning
 local gaitScale = {} -- OT3-1082: [run] -> mp.gaitSpeedScale, once the body's animations answer
 
+-- OT3-1063 (finding 012): WHAT ANOTHER ENGINE'S MAGIC SHOWS ON THIS BODY (scripts/mp/effectfx.lua).
+-- A burst is vanilla's playEffects for an effect the relay applied here: the hit sound and the hit
+-- static, looping under the effect's own id for a ContinuousVfx one (the engine stops that loop when
+-- the applied effect ends). A glow is the looping static of an effect that is never applied to a
+-- copy (a shield, a burning body), kept in the glow book until the relay's remove or its expiry.
+local glowBook = EffectFx.newBook()
+local glowShown = {} -- effect id -> true: its glow is on this body
+local glowCheckAt = 0
+local function effectRecord(id)
+    local rec
+    pcall(function() rec = core.magic.effects.records[id] end)
+    return rec
+end
+local function hitModel(eff)
+    local static = types.Static.record((eff.hitStatic and eff.hitStatic ~= '') and eff.hitStatic or 'VFX_DefaultHit')
+    return static and static.model
+end
+local function playHitSound(eff)
+    local snd = eff.hitSound
+    if not snd or snd == '' then
+        local skill = core.stats.Skill.records[eff.school]
+        snd = skill and skill.school and skill.school.hitSound
+    end
+    if snd and snd ~= '' then core.sound.playSound3d(snd, self) end
+end
+local function playBurst(id)
+    local eff = effectRecord(id)
+    if not eff then return end
+    pcall(playHitSound, eff)
+    pcall(function()
+        local model = hitModel(eff)
+        if model then
+            require('openmw.animation').addVfx(self, model,
+                { loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle })
+        end
+    end)
+end
+local function refreshGlow(now)
+    local add, remove = EffectFx.diff(glowShown, EffectFx.bookWanted(glowBook, now))
+    if #add == 0 and #remove == 0 then return end
+    local anim = require('openmw.animation')
+    for _, id in ipairs(remove) do
+        pcall(anim.removeVfx, self, EffectFx.GLOW_PREFIX .. id)
+        glowShown[id] = nil
+    end
+    for _, id in ipairs(add) do
+        local eff = effectRecord(id)
+        pcall(function()
+            local model = eff and hitModel(eff)
+            if model then
+                anim.addVfx(self, model, { loop = true, vfxId = EffectFx.GLOW_PREFIX .. id, particleTextureOverride = eff.particle })
+            end
+        end)
+        glowShown[id] = true
+    end
+end
+local function glowTick(now)
+    if now < glowCheckAt or (glowBook.list[1] == nil and next(glowShown) == nil) then return end
+    glowCheckAt = now + 1
+    refreshGlow(now)
+end
+
 local function onUpdate(dt)
     -- OT3-278: the helpers beside the motion run isolated: one that throws every frame is said
     -- (rate-limited) and the body still follows its poses.
@@ -601,6 +664,7 @@ local function onUpdate(dt)
         end)
     end
     while swingProbes[1] and now >= swingProbes[1].at do guard.step('puppet.probeSwing', probeSwing, table.remove(swingProbes, 1).label) end
+    guard.step('puppet.glowTick', glowTick, now) -- OT3-1063 finding 012: a glow whose remove never came expires
     guard.step('puppet.equipTick', equipTick, now)
     -- IDLE MEANS "NOTHING NEW TO CHASE", NOT "STOP WHERE YOU STAND".
     --
@@ -898,6 +962,7 @@ return guard.script({
         -- OT3-840: see activeSince.
         onActive = function()
             activeSince = core.getRealTime()
+            glowShown, glowCheckAt = {}, 0 -- OT3-1063: a body coming back into view shows its glows again
             interp:clear()
             placed = false
         end,
@@ -1055,6 +1120,9 @@ return guard.script({
         MP_Kill = function()
             dead = true
             zeroControls()
+            -- A corpse does not glow (vanilla's updateContinuousVfx drops a dead body's loops).
+            glowBook = EffectFx.newBook()
+            pcall(refreshGlow, core.getRealTime())
             pcall(function() types.Actor.stats.dynamic.health(self).current = 0 end)
         end,
         MP_Revive = function()
@@ -1081,6 +1149,33 @@ return guard.script({
                     anim.addVfx(self, static.model, { vfxId = eff.id, particleTextureOverride = eff.particle })
                 end
             end)
+        end,
+        -- OT3-1063 (finding 012): what the owner's or the holder's magic shows on this body.
+        -- { burst = { effect ids applied by the relay just now }, glow = { key = record id,
+        -- ids = { GLOW_ONLY effect ids }, ttl = seconds, sound = bool }, unglow = record id }.
+        MP_EffectFx = function(data)
+            if type(data) ~= 'table' or dead then return end
+            for _, id in ipairs(type(data.burst) == 'table' and data.burst or {}) do
+                if type(id) == 'string' then playBurst(id) end
+            end
+            local now = core.getRealTime()
+            local g = data.glow
+            if type(g) == 'table' and type(g.key) == 'string' and type(g.ids) == 'table' then
+                local ids = {}
+                for _, id in ipairs(g.ids) do
+                    if type(id) == 'string' and EffectFx.GLOW_ONLY[id] then ids[#ids + 1] = id end
+                end
+                local ttl = math.min(EffectFx.TTL_MAX, math.max(0, tonumber(g.ttl) or EffectFx.TTL_MAX))
+                EffectFx.bookAdd(glowBook, g.key, ids, now + ttl)
+                if g.sound then
+                    for _, id in ipairs(ids) do
+                        local eff = effectRecord(id)
+                        if eff then pcall(playHitSound, eff) end
+                    end
+                end
+            end
+            if type(data.unglow) == 'string' then EffectFx.bookRemove(glowBook, data.unglow) end
+            refreshGlow(now)
         end,
         -- The holder stopped driving this actor: it left the cell, changed cell, or (with
         -- data.degraded) the peer is gone and nobody simulates it. Re-enable AI (the
