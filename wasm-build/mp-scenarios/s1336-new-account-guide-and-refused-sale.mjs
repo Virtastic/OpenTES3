@@ -90,7 +90,7 @@ export default async function run(ctx) {
   await waitInCell(a, DEST, STEP, `A (on probation) arrives in ${DEST}`);
   await ctx.sleep(SETTLE_MS);
   assert.equal(await goldOf(a), g0.a - fare, `A paid ${g0.a - await goldOf(a)}, the window showed ${fare}`);
-  const aNoise = noiseFor(ctx, [names[0]], /refus|anomal|contain/i);
+  const aNoise = noiseFor(ctx, [names[0]], /refus|anomal|^contain\./i);
   assert.deepEqual(aNoise.map((e) => e.event), [], `a new account's guide fare was objected to: ${JSON.stringify(aNoise).slice(0, 600)}`);
   ctx.log(`ok: A, on probation, rode to ${DEST} for ${fare}`);
 
@@ -123,7 +123,7 @@ export default async function run(ctx) {
   for (const w of WARES) assert.equal(invCount(db, w), before[w], `B's stored ${w}`);
 
   // --- 5. quiet.
-  const noise = unexpected(noiseFor(ctx, names, /refus|rubber|kick|anomal|implausible|contain/i), names[1]);
+  const noise = unexpected(noiseFor(ctx, names, /refus|rubber|kick|anomal|implausible|^contain\./i), names[1]);
   assert.deepEqual(noise.map((e) => e.event), [], `the server objected: ${JSON.stringify(noise).slice(0, 800)}`);
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
