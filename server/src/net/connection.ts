@@ -1426,7 +1426,10 @@ export class Connection implements Peer {
       // OT3-9: closed server-side -- the stats creation left must be ones creation can make.
       // Only on the edge out of creation: a finished character re-reports this every login
       // and has levelled past the ceiling legitimately.
-      if (this.player?.inChargen === true) clampToChargenCeiling(this.ctx.stateCtx, this.player);
+      if (this.player?.inChargen === true) {
+        this.player.chargenDoneAt = Date.now(); // OT3-1090: the health maximum settles around it
+        clampToChargenCeiling(this.ctx.stateCtx, this.player);
+      }
       // Creation finished, so the character exists from here on. Until this point no slot was
       // written at all — nothing to reap if the player had quit instead.
       if (this.provisionalCharId !== undefined && this.player) {

@@ -547,6 +547,17 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
           return v.b;
         }
       }
+      // OT3-1090 (live 2026-12-01 03:40:14, zackns: "base_step hp 35 -> 40" half a second after
+      // ChargenComplete): CREATION SETS THE HEALTH MAXIMUM SEVERAL TIMES IN A FEW SECONDS -- the
+      // race, the class, the sign and its abilities each change Strength or Endurance, and the
+      // engine derives the maximum from them -- so the second change fell inside the step window
+      // and an honest new character was flagged (refused under enforce). While creation runs and
+      // for CHARGEN_SETTLE_MS after its edge, a maximum up to what creation can make (half of the
+      // ceiling's Strength plus Endurance, OpenMW's level-1 health) is the character's.
+      if (k === 'hp' && creationHealth(ctx, player, nowMs, v.b)) {
+        steps[k] = nowMs;
+        return v.b;
+      }
       if (v.b < 1 || v.b > MAX_BASE || Math.abs(v.b - have.b) > MAX_BASE_STEP
         || (steps[k] !== undefined && nowMs - steps[k] < BASE_STEP_WINDOW_MS)) {
         noteGain(ctx, player, 'base_step', { stat: k, from: have.b, to: v.b });
@@ -1102,6 +1113,22 @@ export function clampToChargenCeiling(ctx: StateCtx, player: Player,
     d.stats = { ...d.stats, ...(attributes ? { attributes } : {}), ...(skills ? { skills } : {}) };
   });
   return cut;
+}
+
+/** OT3-1090: how long after creation's edge the health maximum may still settle. */
+export const CHARGEN_SETTLE_MS = 30_000;
+/** OT3-1090: a health maximum creation itself can make, while it runs or just after: at least 1,
+ *  at most half the chargen ceiling's Strength plus Endurance (OpenMW sets a level-1 character's
+ *  health to (Strength + Endurance) / 2). No ceiling known (no content table): not creation's. */
+export function creationHealth(ctx: StateCtx, player: Player, nowMs: number, hp: number): boolean {
+  const settling = player.inChargen === true
+    || (player.chargenDoneAt !== undefined && nowMs - player.chargenDoneAt <= CHARGEN_SETTLE_MS);
+  if (!settling || !(hp >= 1)) return false;
+  const doc = ctx.store.getCached(player.charId);
+  const ceil = doc?.appearance ? ctx.chargenCeiling?.(doc.appearance) : undefined;
+  const str = ceil?.attributes?.strength, end = ceil?.attributes?.endurance;
+  if (typeof str !== 'number' || typeof end !== 'number') return false;
+  return hp <= Math.ceil((str + end) / 2);
 }
 
 // The Mark spot (backlog 155): a cell id and three finite numbers, nothing else stored.

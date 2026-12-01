@@ -245,6 +245,9 @@ export interface Player {
   levelStepAt?: number;
   // When each bar's MAXIMUM last stepped (a level-up); one step per window per stat.
   baseStepAt?: Partial<Record<'hp' | 'mp' | 'ft', number>>;
+  // OT3-1090: when this session's character creation ended (ChargenComplete's edge): the health
+  // maximum settles in the seconds around it (playerstate.ts creationHealth).
+  chargenDoneAt?: number;
   // OT3-835: when the Wraithguard's first-equip health shock was accepted as a base drop (once per session).
   wraithShockAt?: number;
   // #369: per-key raise budget for attributes/skills/reputation (playerstate.ts raiseWithin).
