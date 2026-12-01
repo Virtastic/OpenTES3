@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s1281 (OT3-1071, OT3-1049, OT3-1048): THE LAMP AND SHADOW WALK. The engine half of the "dark to
+// s1284 (OT3-1071, OT3-1049, OT3-1048): THE LAMP AND SHADOW WALK. The engine half of the "dark to
 // light" shading (OT3-1032): the stable light cut (lamp pools must not come and go as terrain and
 // paging chunks split under a walking player) and the two blended shadow cascades (shadows must
 // reach ~58 m on high and never switch resolution in a line). A moving camera walks s1280's routes
@@ -49,7 +49,7 @@
 // shadows drawn out to ~58 m on high (~44 m mid), fading out from ~26 m (20 m), with no line or
 // change of sharpness where the near cascade ends (~14.6 m high, 11 m mid) while walking or turning.
 //
-//   MEASURE_ON=1 SCENARIOS="s1281" [LAMPWALK_PLACES=balmora-street] [LAMPWALK_HOURS=night] \
+//   MEASURE_ON=1 SCENARIOS="s1284" [LAMPWALK_PLACES=balmora-street] [LAMPWALK_HOURS=night] \
 //     [HARNESS_RENDERER=both HARNESS_GPU=intel] ENGINE_TAG=... PEER_TAG=... bash ci/jenkins/run-harness.sh
 //
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine (snapto:, face:, walk:, rest:, mwscript:, door:enter, vdpin:).
@@ -131,7 +131,7 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   assert.ok(PLAN, `the plan: ${PLAN_ERROR}`);
-  const pass = openPass(ctx, { dir: 'lampwalk', title: 's1281 lamp and shadow walk: the anchor stills', ticket: 'OT3-1071', sampleS: 2,
+  const pass = openPass(ctx, { dir: 'lampwalk', title: 's1284 lamp and shadow walk: the anchor stills', ticket: 'OT3-1071', sampleS: 2,
     intro: 'OT3-1071 / OT3-1048: each place and hour\'s settled still before its walk, the same camera on both renderers. The sequences and their findings are on lampwalk.html.' });
   const { failures, manifest } = pass;
   const OUT = pass.out, R = pass.renderer;
@@ -323,13 +323,13 @@ export default async function run(ctx) {
     writeFileSync(join(OUT, `${R}-findings.json`), JSON.stringify({ renderer: R, engine: manifest.engine, at: manifest.at, tickets: ['OT3-1071', 'OT3-1049', 'OT3-1048'], window: windowSize,
       tier: TIER, cadenceMs: CADENCE, walkMs: WALK_MS, settings, shadowCfg, plan: PLAN, segments: lean, findings: rows }, null, 1) + '\n');
     writeFileSync(join(OUT, `${R}-lampwalk.html`), drawupSheet({ renderer: R, engine: manifest.engine, at: manifest.at, segments: lean, settings, hud: manifest.checks.hud ?? null,
-      notes: [`s1281 lamp and shadow walk: tier ${TIER}, window ${windowSize}, frame every ${CADENCE} ms, walk ${WALK_MS} ms out and back`] }));
+      notes: [`s1284 lamp and shadow walk: tier ${TIER}, window ${windowSize}, frame every ${CADENCE} ms, walk ${WALK_MS} ms out and back`] }));
     const byR = {};
     for (const r of ['webgl2', 'webgpu']) {
       const f = join(OUT, `${r}-findings.json`);
       try { if (existsSync(f)) byR[r] = JSON.parse(readFileSync(f, 'utf8')); } catch { /* left out */ }
     }
-    writeFileSync(join(OUT, 'lampwalk.html'), drawupIndex(byR, { kinds: ['still', 'turn', 'walk', 'back'], title: 's1281 lamp and shadow walk (OT3-1071, OT3-1048)', sheet: 'lampwalk' }));
+    writeFileSync(join(OUT, 'lampwalk.html'), drawupIndex(byR, { kinds: ['still', 'turn', 'walk', 'back'], title: 's1284 lamp and shadow walk (OT3-1071, OT3-1048)', sheet: 'lampwalk' }));
     pass.finish(anchors);
     ctx.log(`findings [${R}]: ${rows.length} -> ${join(OUT, `${R}-lampwalk.html`)}`);
     for (const f of rankFindings(rows.filter((x) => x.sequence !== 'still')).slice(0, 15)) ctx.log(`  ${f.key}/${f.sequence} ${f.kind} #${f.frame} ${f.sign ?? ''} ${f.magnitude}`);

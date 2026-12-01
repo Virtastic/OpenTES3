@@ -1047,7 +1047,7 @@ export function drawupSheet({ renderer, engine = '', at = '', segments, settings
 }
 
 /** The cross-renderer index (drawup.html): per segment and sequence the counts on each renderer on record. */
-// OT3-1071: s1281 (the lamp and shadow walk) writes the same page with its own sequences, title and sheet name.
+// OT3-1071: s1284 (the lamp and shadow walk) writes the same page with its own sequences, title and sheet name.
 export function drawupIndex(byRenderer, { kinds = ['still', 'turn', 'walk'], title = 's1280 visual draw-up (OT3-1032)', sheet = 'drawup' } = {}) {
   const rs = Object.keys(byRenderer).filter((r) => byRenderer[r]);
   const keys = [];

@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// OT3-1071 / OT3-1048: s1281's plan and its verdicts on the engine counters (wasm-build/lampwalk.mjs)
+// OT3-1071 / OT3-1048: s1284's plan and its verdicts on the engine counters (wasm-build/lampwalk.mjs)
 // without a browser: which of s1280's routes it walks at which hour, and when a frame sequence's
 // window.__omwLightStats / __omwShadowStats readings fail the run (a stale bake, a light cut that
 // changes with nothing moving, a cascade split that moves).
@@ -17,7 +17,7 @@ const opts = existsSync(join(WB, 'lampwalk.mjs')) ? {} : { skip: 'wasm-build/ is
 type Any = any;
 const lib = async (): Promise<Any> => import(join(WB, 'lampwalk.mjs'));
 
-test('s1281 plan: night for the lamps (Balmora street first), a low afternoon sun for the shadows, interiors last in their block', opts, async () => {
+test('s1284 plan: night for the lamps (Balmora street first), a low afternoon sun for the shadows, interiors last in their block', opts, async () => {
   const m = await lib();
   const p = m.lampwalkPlan();
   assert.deepEqual(p.blocks, ['night', 'afternoon']);
@@ -40,7 +40,7 @@ test('s1281 plan: night for the lamps (Balmora street first), a low afternoon su
 
 const L = (lists: number, overflow: number, changed: number, maxCand = 20) => ({ lights: { lists, overflow, changed, repicks: 0, maxCand, maxLights: 32 } });
 
-test('s1281 lights: no counters is a stale bake; standing still, any cut change fails; moving, it is reported', opts, async () => {
+test('s1284 lights: no counters is a stale bake; standing still, any cut change fails; moving, it is reported', opts, async () => {
   const m = await lib();
   assert.equal(m.lightDelta([{ lights: null }, {}]), null);
   assert.match(m.lightVerdict('walk', null).problems[0], /before OT3-1071/);
@@ -57,7 +57,7 @@ test('s1281 lights: no counters is a stale bake; standing still, any cut change 
 
 const S = (cascades: number, split: number, far = 4000) => ({ shadows: { cascades, split, near: 5, far, maxDistance: 4096 } });
 
-test('s1281 shadows: the page\'s cascade count, a split that never moves, the expected quarter of the distance', opts, async () => {
+test('s1284 shadows: the page\'s cascade count, a split that never moves, the expected quarter of the distance', opts, async () => {
   const m = await lib();
   assert.equal(m.expectedSplit(4096, 2), 1024);
   assert.equal(m.expectedSplit(3072, 2), 768);
@@ -75,14 +75,14 @@ test('s1281 shadows: the page\'s cascade count, a split that never moves, the ex
   assert.deepEqual(m.shadowVerdict([S(1, 0)], { maps: 1, split: 0 }).problems, []);
 });
 
-test('s1281 exists, is a measurement on the drawup and lampwalk modules, and has its JOURNEY and MEASUREMENTS rows', opts, () => {
-  const scen = readFileSync(join(WB, 'mp-scenarios', 's1281-lamp-shadow-walk.mjs'), 'utf8');
+test('s1284 exists, is a measurement on the drawup and lampwalk modules, and has its JOURNEY and MEASUREMENTS rows', opts, () => {
+  const scen = readFileSync(join(WB, 'mp-scenarios', 's1284-lamp-shadow-walk.mjs'), 'utf8');
   assert.match(scen, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
   assert.match(scen, /from '\.\.\/drawup\.mjs'/);
   assert.match(scen, /from '\.\.\/lampwalk\.mjs'/);
   assert.match(scen, /for \(const p of \[\.\.\.q\.lightVerdict\.problems, \.\.\.q\.shadowVerdict\.problems\]\) fail\(/);
   assert.match(scen, /export const managedPeer = true/);
-  assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s1281 \| s1281-lamp-shadow-walk\.mjs \|/m);
+  assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s1284 \| s1284-lamp-shadow-walk\.mjs \|/m);
   const meas = join(ROOT, 'docs', 'MEASUREMENTS.md');
-  if (existsSync(meas)) assert.match(readFileSync(meas, 'utf8'), /SCENARIOS="s1281"/);
+  if (existsSync(meas)) assert.match(readFileSync(meas, 'utf8'), /SCENARIOS="s1284"/);
 });

@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// OT3-1071 / OT3-1048: the pure part of s1281 (the lamp and shadow walk), without a browser:
+// OT3-1071 / OT3-1048: the pure part of s1284 (the lamp and shadow walk), without a browser:
 // the plan (which of s1280's places, at which hours, through which sequences), and the verdicts on
 // the engine's own counters read each frame (window.__omwLightStats from lightmanager.cpp,
 // window.__omwShadowStats from mwshadowtechnique.cpp, both in drawup.mjs FRAME_STATE).
