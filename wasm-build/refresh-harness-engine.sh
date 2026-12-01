@@ -57,4 +57,15 @@ for f in openmw.data openmw.js openmw.wasm streamfs.js; do
   mv "$PLAY/$f.new" "$PLAY/$f"
   echo "  $f"
 done
+# OT3-1072: the free ?nomw demo's own package, from its own content-hashed dir (demo/<hash>/).
+DEMO_SRC="$(docker exec "$CONTAINER" sh -c 'dirname "$(find /srv/demo -name openmw-demo.data 2>/dev/null | head -1)"' 2>/dev/null || true)"
+if [ -n "$DEMO_SRC" ] && [ "$DEMO_SRC" != . ]; then
+  for f in openmw-demo.data openmw-demo.js; do
+    docker cp "$CONTAINER:$DEMO_SRC/$f" "$PLAY/$f.new"
+    mv "$PLAY/$f.new" "$PLAY/$f"
+    echo "  $f"
+  done
+else
+  echo "  (no demo package in $CONTAINER: ?nomw scenarios will not boot)" >&2
+fi
 echo "==> done. Verify with: $0 --verify <an identifier your change added>"

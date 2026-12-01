@@ -10,7 +10,9 @@
 #                             no scripts/mp/buildflags.lua "testHooks = true" (link-openmw.sh) while
 #                             still carrying player.lua's require of it (proves the grep looked at
 #                             the baked Lua at all), and none of the @testhook-region handlers
-#                             (mpSetItemState, OT3-439: strip-testhooks.awk ran).
+#                             (mpSetItemState, OT3-439: strip-testhooks.awk ran). OT3-1072: no
+#                             /gamedata in openmw.data's manifest, and /srv/demo/<hash>/ holds the
+#                             demo package.
 #   verify_peer_image TAG MODE  MODE image: /app/phase-tables holds every table
 #                             tools/build-tables.sh writes, non-empty: the phase tables,
 #                             content-table.json with every section the server reads,
@@ -36,7 +38,11 @@ verify_engine_image() {
     if grep -q "testHooks = true" "$d/openmw.data"; then echo "FAIL openmw.data has buildflags.lua testHooks = true"; exit 1; fi
     # OT3-439: the @testhook regions were blanked too (strip-testhooks.awk): mpSetItemState lives only inside them.
     if grep -q "mpSetItemState" "$d/openmw.data"; then echo "FAIL openmw.data carries the mpSetItemState test hook (@testhook regions not stripped)"; exit 1; fi
-    echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua ($d)"'
+    # OT3-1072: the free demo is its own package; openmw.data (every online player downloads it)
+    # must not carry it again, and the demo package must be there for ?nomw.
+    if grep -q "/gamedata" "$d/openmw.js"; then echo "FAIL openmw.data carries the ?nomw demo (/gamedata in the preload manifest)"; exit 1; fi
+    ls /srv/demo/*/openmw-demo.data /srv/demo/*/openmw-demo.js >/dev/null 2>&1 || { echo "FAIL no demo package (/srv/demo/<hash>/openmw-demo.{js,data})"; exit 1; }
+    echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua, the demo in its own package ($d)"'
 }
 
 verify_peer_image() {

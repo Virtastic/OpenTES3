@@ -93,6 +93,16 @@ def probe(base):
         if code != 200: sp.append(f'{d}{name} answered {code}')
         elif ct not in h.get('content-type', ''): sp.append(f'{d}{name} content-type {h.get("content-type")!r}')
         elif h.get('content-encoding') != 'br': notes.append(f'{d}{name} not brotli-encoded')
+    # OT3-1072: the free demo is its own package (demo/<hash>/openmw-demo.{js,data}), no longer
+    # inside openmw.data: ?nomw boots only if the page names it and it is served.
+    m = re.search(r'var __DEMO_VER = "([^"]*)"', idx)
+    if not m: sp.append('index.html names no demo package (__DEMO_VER): ?nomw cannot boot')
+    else:
+        dd = '' if m[1].startswith('_') else f'demo/{m[1]}/'
+        for name, ct in (('openmw-demo.js', 'javascript'), ('openmw-demo.data', 'application/octet-stream')):
+            code, h, _ = req('/' + dd + name, method='HEAD', headers={'Accept-Encoding': 'br'})
+            if code != 200: sp.append(f'{dd}{name} answered {code}')
+            elif ct not in h.get('content-type', ''): sp.append(f'{dd}{name} content-type {h.get("content-type")!r}')
     code, _, _ = req('/index.html?nomw', method='HEAD')
     if code != 200: sp.append(f'/index.html?nomw answered {code}')
     for path in ('/mwdata-manifest.json', '/mwdata/Morrowind.esm'):

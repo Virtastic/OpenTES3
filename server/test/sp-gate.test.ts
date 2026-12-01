@@ -21,22 +21,31 @@ const have = (bin: string) => spawnSync('sh', ['-c', `command -v ${bin}`]).statu
 const skip = !existsSync(SP_GATE) ? 'ci/ is not in this image' : !have('bash') || !have('curl') ? 'needs bash and curl' : false;
 
 const HASH = 'abc123def456';
+const DEMO = '0fedcba98765';
 const CHOOSER = '<!doctype html><main id="chooser"><li id="li-sp"><button id="card-sp">Morrowind</button></li>'
   + '<button id="card-online">Morrowind Online</button></main>';
 const SIGNIN = '<!doctype html><div id="options">Sign in</div>';
 
-interface Opts { immutableScripts?: boolean; gateway?: 'up' | 'down' | 'sp-off'; wasmType?: string; mwdata?: boolean; noBr?: boolean; root?: string; nomwRedirect?: boolean }
+interface Opts { noDemo?: boolean; noDemoVer?: boolean; immutableScripts?: boolean; gateway?: 'up' | 'down' | 'sp-off'; wasmType?: string; mwdata?: boolean; noBr?: boolean; root?: string; nomwRedirect?: boolean }
 
 function site(o: Opts): string {
   const dir = join(tmpDir('sp-gate-'), 'play');
   mkdirSync(join(dir, 'e', HASH), { recursive: true });
-  writeFileSync(join(dir, 'index.html'), `<!doctype html><script>var __ENGINE_VER = "${HASH}";</script>game`);
+  writeFileSync(join(dir, 'index.html'), `<!doctype html><script>var __ENGINE_VER = "${HASH}";${o.noDemoVer ? '' : ` var __DEMO_VER = "${DEMO}";`}</script>game`);
   writeFileSync(join(dir, 'launcher.html'), o.root ?? CHOOSER);
   for (const f of ['streamfs.js', 'storagealias.js', 'l10n.js', 'waitoverlay.js', 'spsaves.js', 'spmods.js', 'modlib.mjs']) writeFileSync(join(dir, f), `// ${f}`);
   writeFileSync(join(dir, 'mods.html'), '<!doctype html>mods');
   for (const f of ['openmw.js', 'openmw.wasm', 'openmw.data']) {
     writeFileSync(join(dir, 'e', HASH, f), `raw ${f}`);
     if (!o.noBr) writeFileSync(join(dir, 'e', HASH, `${f}.br`), `br ${f}`);
+  }
+  // OT3-1072: the free demo's own package, at demo/<hash>/.
+  if (!o.noDemo) {
+    mkdirSync(join(dir, 'demo', DEMO), { recursive: true });
+    for (const f of ['openmw-demo.js', 'openmw-demo.data']) {
+      writeFileSync(join(dir, 'demo', DEMO, f), `raw ${f}`);
+      if (!o.noBr) writeFileSync(join(dir, 'demo', DEMO, `${f}.br`), `br ${f}`);
+    }
   }
   return dir;
 }
@@ -99,6 +108,10 @@ const cases: [string, Opts, Record<string, string>, 0 | 1, RegExp][] = [
   ['...and pass where it is not', { gateway: 'up', noBr: true }, { SP_REQUIRE_BR: '0' }, 0, /single-player gate passed/],
   ['a year-long cache on a root page script fails', { gateway: 'up', immutableScripts: true }, {}, 1, /FAIL spsaves\.js Cache-Control/],
   ['?nomw redirected to sign-in fails', { gateway: 'up', nomwRedirect: true }, {}, 1, /FAIL \/index\.html\?nomw/],
+  // OT3-1072: openmw.data no longer carries the demo, so its own package is part of the gate.
+  ['the demo package is checked where the page names it', { gateway: 'up' }, {}, 0, /ok   demo\/0fedcba98765\/openmw-demo\.js 200[\s\S]*ok   demo\/0fedcba98765\/openmw-demo\.data brotli \(application\/octet-stream\)[\s\S]*single-player gate passed/],
+  ['a missing demo package fails', { gateway: 'up', noDemo: true }, {}, 1, /FAIL demo\/0fedcba98765\/openmw-demo\.js -> status 404/],
+  ['a page that names no demo package fails', { gateway: 'up', noDemoVer: true }, {}, 1, /FAIL demo version/],
 ];
 for (const [label, o, env, want, re] of cases) {
   test(`sp-gate.sh: ${label}`, { skip }, async () => {

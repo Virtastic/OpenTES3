@@ -61,8 +61,16 @@ if [ "${HARNESS_PREPARED:-0}" != 1 ]; then
   for f in openmw.wasm openmw.data openmw.js openmw.wasm.br openmw.data.br openmw.js.br; do
     docker cp "$cid:/srv/e/$hash/$f" "play/$f.new" && mv "play/$f.new" "play/$f"
   done
+  # OT3-1072: the free ?nomw demo is its own package (/srv/demo/<its hash>/), no longer inside
+  # openmw.data. play/index.html is unstamped here, so it loads both from play/ (flat), like the
+  # engine. Every ?nomw scenario (s300-s304, s781, ...) needs it.
+  dhash=$(docker run --rm --entrypoint sh "$ENGINE" -c 'ls /srv/demo 2>/dev/null | head -1')
+  [ -n "$dhash" ] || { docker rm "$cid" >/dev/null; echo "FATAL: no /srv/demo/<hash> (the demo package) in $ENGINE"; exit 1; }
+  for f in openmw-demo.js openmw-demo.data openmw-demo.js.br openmw-demo.data.br; do
+    docker cp "$cid:/srv/demo/$dhash/$f" "play/$f.new" && mv "play/$f.new" "play/$f"
+  done
   docker rm "$cid" >/dev/null
-  ls -la play/openmw.wasm play/openmw.data
+  ls -la play/openmw.wasm play/openmw.data play/openmw-demo.data
 
   if [ "${HARNESS_BUILD_IMAGE:-1}" = 0 ]; then
     echo "==> harness image $HARNESS_IMAGE as it is (HARNESS_BUILD_IMAGE=0)"

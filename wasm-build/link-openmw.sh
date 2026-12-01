@@ -10,8 +10,9 @@
 #
 # Usage:
 #   ROOT=/path/to/CS-Web ./wasm-build/link-openmw.sh
-# Produces build-wasm64/openmw.{js,wasm,data}; deploy with:
-#   cp build-wasm64/openmw.js build-wasm64/openmw.wasm build-wasm64/openmw.data play/
+# Produces build-wasm64/openmw.{js,wasm,data} (the engine) and openmw-demo.{js,data} (the free
+# ?nomw demo, OT3-1072: package-demo.sh); deploy with:
+#   cp build-wasm64/openmw.{js,wasm,data} build-wasm64/openmw-demo.{js,data} play/
 #
 # GOTCHAS (learned the hard way):
 # - main.cpp.o is passed directly on the link line and is NOT rebuilt by
@@ -338,7 +339,23 @@ fi
   -sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory'] \
   -sEXPORTED_FUNCTIONS=['_main','_malloc','_free'] \
   ${WEBGPU_LINK[@]+"${WEBGPU_LINK[@]}"} \
-  --preload-file "$ROOT/fsroot@/"
+  `# OT3-1072: openmw.data is the ENGINE's files only (resources, client Lua, shaders, fonts,` \
+  `# ICU, openmw.cfg). The free ?nomw demo (fsroot/gamedata, 144 MB) is its own package,` \
+  `# openmw-demo.{data,js} (package-demo.sh below), which only index.html?nomw loads: online` \
+  `# play and retail single player never read /gamedata. The glob also keeps any` \
+  `# fsroot/gamedata.<something> copy (gamedata.old-retail-DONOTSHIP) out of the public file.` \
+  --preload-file "$ROOT/fsroot@/" --exclude-file "$ROOT/fsroot/gamedata*"
+
+# The split, checked on what was built: openmw.js carries the preload manifest, so a /gamedata
+# entry in it means the demo went back into openmw.data. And the demo package's loader calls
+# these four on Module; emscripten exports them because openmw.data is preloaded the same way.
+if grep -q '/gamedata' openmw.js; then
+  echo "FATAL: openmw.js names /gamedata: the ?nomw demo is inside openmw.data again (OT3-1072)" >&2; exit 1
+fi
+for fn in FS_createPath FS_createDataFile addRunDependency removeRunDependency; do
+  grep -qE "Module\[[\"']$fn[\"']\] ?=" openmw.js || { echo "FATAL: openmw.js does not export Module[\"$fn\"]; openmw-demo.js cannot load" >&2; exit 1; }
+done
+OUT="$BUILD" ROOT="$ROOT" EMSDK_BIN="$EMSDK_BIN" bash "$ROOT/wasm-build/package-demo.sh"
 
 echo "Linked: $(ls -la openmw.js openmw.wasm openmw.data | awk '{print $9, $5}')"
-echo "Deploy: cp $BUILD_DIR/openmw.{js,wasm,data} play/"
+echo "Deploy: cp $BUILD_DIR/openmw.{js,wasm,data} $BUILD_DIR/openmw-demo.{js,data} play/"

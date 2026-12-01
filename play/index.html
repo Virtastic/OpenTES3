@@ -2586,6 +2586,15 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
  // "null function" crash). Unstamped (local dev / a raw git checkout) → falls back to flat root paths.
  var __ENGINE_VER = "__ENGINE_VERSION__";
  var __ENGINE_DIR = (__ENGINE_VER.charAt(0) === "_") ? "" : ("e/" + __ENGINE_VER + "/");
+ // OT3-1072: THE FREE DEMO IS ITS OWN PACKAGE. openmw.data used to carry the ?nomw demo
+ // (fsroot/gamedata, 144 MB; 18.5 MB of its 33.5 MB brotli), so every online player downloaded
+ // it on the first visit and after every release, and never read it. It is openmw-demo.{js,data}
+ // now (wasm-build/package-demo.sh), at demo/<its own hash>/ (version-engine.sh stamps
+ // __DEMO_VERSION__), and ONLY a ?nomw boot loads it (the engine loader below). Unstamped (local
+ // dev, the harness) -> the flat root, like the engine.
+ var __DEMO_VER = "__DEMO_VERSION__";
+ var __DEMO_DIR = (__DEMO_VER.charAt(0) === "_") ? "" : ("demo/" + __DEMO_VER + "/");
+ window.__omwDemoBoot = /[?&]nomw\b/.test(location.search);
  // Boot params live in the FRAGMENT, with the query kept as a fallback. A fragment is
  // never logged by a proxy, never cached, and never sent as a Referer — and it does not
  // sit in the address bar inviting a player to retype the world address. This is tidiness
@@ -2605,7 +2614,8 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
  window.__omwBootParam = bootParam;
  var Module = {
    // openmw.wasm AND openmw.data both resolve through locateFile → load them from the versioned dir.
-   locateFile: function(path){ return __ENGINE_DIR + path; },
+   // The demo package's loader asks for openmw-demo.data the same way: that one is in demo/<hash>/.
+   locateFile: function(path){ return (/^openmw-demo\./.test(path) ? __DEMO_DIR : __ENGINE_DIR) + path; },
    canvas: document.getElementById('canvas'),
    __omwSkipIntro: /[?&]skipintro=1/.test(location.search),
    // ?start=<cell> deep-links straight into a cell as a fresh default character. Dev/QA aid — only
@@ -4877,8 +4887,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // example-suite instead — lets a light load verify the render path (S3TC/SIMD/resize).
          if (/[?&]nomw\b/.test(location.search)){
            // The example-suite demo (village of NPCs, guards, monsters, hi-def CC0 textures
-           // + curated MW dressing) is BAKED into the preloaded /gamedata package + openmw.cfg
-           // by content/suite-enhance/*, so nothing extra is fetched at runtime.
+           // + curated MW dressing) is BAKED into the demo's own preload package (/gamedata,
+           // openmw-demo.data, OT3-1072: loaded before the engine, above) + openmw.cfg by
+           // content/suite-enhance/*, so nothing else is fetched at runtime.
            append('[mw] SKIPPED (nomw) — booting example-suite demo');
            throw {__skip:1};
          }
@@ -5334,10 +5345,12 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    showLogOnce();
    // The engine's file package failed to arrive: emscripten's loadPackage rejects with
    // "Network Error: .../openmw.data" or "<status>: <url>" and nothing else ever fires --
-   // the boot screen simply sat there (backlog 409).
-   if (/openmw\.data/.test(String(e.reason && e.reason.message || e.reason))) {
+   // the boot screen simply sat there (backlog 409). The free demo's own package
+   // (openmw-demo.data, OT3-1072) fails the same way and is named for what it is.
+   if (/openmw(-demo)?\.data/.test(String(e.reason && e.reason.message || e.reason))) {
+     var __pkgDemo = /openmw-demo\.data/.test(String(e.reason && e.reason.message || e.reason));
      fatalOverlay('Could not download the game',
-       'The game data (openmw.data) failed to download (' + (e.reason && e.reason.message || e.reason) + '). '
+       (__pkgDemo ? 'The free demo (openmw-demo.data)' : 'The game data (openmw.data)') + ' failed to download (' + (e.reason && e.reason.message || e.reason) + '). '
        + 'Check your connection and reload.');
    }
    // A GAME ARCHIVE THAT WILL NOT ARRIVE AT BOOT. streamfs has already retried (4 tries, 12 s
@@ -5390,15 +5403,35 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
     s.onerror = function(){ if (typeof fatalOverlay === 'function') fatalOverlay('Engine failed to load',
       __ENGINE_DIR === ''
         ? 'The game engine is not installed on this server, so the game cannot start. If you run this server: '
-          + 'put the engine build (openmw.js, openmw.wasm, openmw.data) into its "play" folder, then reload. '
+          + 'put the engine build (openmw.js, openmw.wasm, openmw.data, and openmw-demo.js/.data for the free demo) into its "play" folder, then reload. '
           + 'Otherwise, let whoever runs it know.'
         : 'Could not load the game engine (' + __ENGINE_DIR + 'openmw.js). Reload to try again.'); };
+    // OT3-1072: the ?nomw demo's package (openmw-demo.js, which fetches openmw-demo.data), ONLY on
+    // a demo boot; online and retail boots never request it. It runs BEFORE openmw.js: its loader
+    // then queues its /gamedata files on Module.preRun, where emscripten holds the engine's start
+    // until they are in MEMFS, exactly as openmw.data's own loader does. Appended first, so the
+    // demo data starts downloading at once beside the engine; openmw.js waits for it to have RUN
+    // (a few KB), never for the data. If it cannot load, the engine is never started: a demo boot
+    // without /gamedata would die inside the engine with nothing to say why.
+    var demo = null;
+    if (window.__omwDemoBoot) demo = new Promise(function(ran){
+      var d = document.createElement('script');
+      d.src = __DEMO_DIR + 'openmw-demo.js';
+      d.onload = function(){ ran(); };
+      d.onerror = function(){ if (typeof fatalOverlay === 'function') fatalOverlay('The free demo failed to load',
+        __DEMO_DIR === ''
+          ? 'The free demo is not installed on this server (openmw-demo.js and openmw-demo.data are missing), so it cannot start. '
+            + 'Morrowind itself is not affected. If you run this server: put the demo package from the engine build into its "play" folder, then reload.'
+          : 'Could not load the free demo (' + __DEMO_DIR + 'openmw-demo.js). Reload to try again.'); };
+      document.body.appendChild(d);
+    });
+    function load(){ if (demo) demo.then(function(){ document.body.appendChild(s); }); else document.body.appendChild(s); }
     // OT3-255: the renderer is chosen first. A WebGL2 boot (the default) gets its answer back
     // at once and loads exactly as before; only an opted-in WebGPU boot waits for the adapter probe.
     var sel = null;
     try { sel = window.omwSelectRenderer ? window.omwSelectRenderer() : null; } catch (e) { sel = null; }
-    if (sel && typeof sel.then === 'function') sel.then(function(){ document.body.appendChild(s); }, function(){ document.body.appendChild(s); });
-    else document.body.appendChild(s);
+    if (sel && typeof sel.then === 'function') sel.then(load, load);
+    else load();
   })();
 </script>
 <!-- ============================ MULTIPLAYER HTML OVERLAYS ============================

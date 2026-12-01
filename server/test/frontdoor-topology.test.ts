@@ -168,9 +168,10 @@ test('engine container Caddy: "/" is the chooser, served statically; the gateway
   }
   assert.ok(!gw.includes('/'), '"/" is NOT proxied: it must work with the gateway down');
   for (const p of ['/join', '/index.html', '/launcher.html']) assert.ok(!gw.includes(p), `${p} is static`);
-  // Only the content-hashed engine dir (and data archives) are immutable; root scripts revalidate.
-  assert.match(c, /@immutable \{\n\s*path \/e\/\* \*\.bsa \*\.esm \*\.tar\n/);
-  assert.match(c, /@html \{\n\s*path \/ \/join \*\.html \*\.js \*\.mjs \/ui\/\*\n\s*not path \/e\/\* \/admin\/\* \/mwdata\/\*/, 'pages, stable-named scripts and the shared theme (/ui/*, OT3-689) revalidate');
+  // Only the content-hashed engine dir, the demo package's dir (OT3-1072) and the data archives
+  // are immutable; root scripts revalidate.
+  assert.match(c, /@immutable \{\n\s*path \/e\/\* \/demo\/\* \*\.bsa \*\.esm \*\.tar\n/);
+  assert.match(c, /@html \{\n\s*path \/ \/join \*\.html \*\.js \*\.mjs \/ui\/\*\n\s*not path \/e\/\* \/demo\/\* \/admin\/\* \/mwdata\/\*/, 'pages, stable-named scripts and the shared theme (/ui/*, OT3-689) revalidate');
 });
 
 const serverPy = join(repo, 'play', 'server.py');

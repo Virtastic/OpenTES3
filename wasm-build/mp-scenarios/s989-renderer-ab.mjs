@@ -319,7 +319,10 @@ function parityOf(sc, runs) {
   return out;
 }
 
-const engineFiles = () => Object.fromEntries(['openmw.wasm', 'openmw.wasm.br', 'openmw.js', 'openmw.js.br', 'openmw.data', 'openmw.data.br']
+// OT3-1072: openmw-demo.* is the free ?nomw demo's own package (out of openmw.data): an online
+// boot downloads the openmw.* set only.
+const engineFiles = () => Object.fromEntries(['openmw.wasm', 'openmw.wasm.br', 'openmw.js', 'openmw.js.br', 'openmw.data', 'openmw.data.br',
+  'openmw-demo.js', 'openmw-demo.js.br', 'openmw-demo.data', 'openmw-demo.data.br']
   .map((f) => { try { return [f, statSync(join(ROOT, 'play', f)).size]; } catch { return [f, null]; } }));
 
 export default async function run(ctx) {

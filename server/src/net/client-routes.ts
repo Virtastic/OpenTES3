@@ -34,7 +34,7 @@ import { envValue } from '../envnames';
 export const defaultClientDir = (): string => envValue('CLIENT') || '/client';
 
 interface ClientDeps {
-  /** The folder holding index.html, launcher.html and e/<hash>/. */
+  /** The folder holding index.html, launcher.html, e/<hash>/ and demo/<hash>/. */
   clientDir: string;
   /** OT3-293 `[setup] singlePlayer`, read per request. Absent = on. */
   singlePlayer?: () => boolean;
@@ -110,6 +110,9 @@ export function clientRoutes(deps: ClientDeps): HttpRoute {
   };
 }
 
+/** The top-level folders whose names change with their content (wasm-build/version-engine.sh). */
+const CONTENT_ADDRESSED = new Set(['e', 'demo']);
+
 async function serveFile(req: IncomingMessage, res: ServerResponse, root: string, segs: string[]): Promise<boolean> {
   if (denied(segs)) return false;
   const path = resolve(root, ...segs);
@@ -139,9 +142,10 @@ async function serveFile(req: IncomingMessage, res: ServerResponse, root: string
     'x-content-type-options': 'nosniff',
     'accept-ranges': 'bytes',
     vary: 'accept-encoding',
-    // Engine files live under e/<content hash>/: a new engine is a new URL. Everything else
-    // (the pages, an unstamped dev layout) revalidates; the ETag makes that a 304.
-    'cache-control': !isPage && segs[0] === 'e' ? 'public, max-age=31536000, immutable' : 'no-cache',
+    // Engine files live under e/<content hash>/: a new engine is a new URL; so does the free
+    // demo's package under demo/<its hash>/ (OT3-1072). Everything else (the pages, an
+    // unstamped dev layout) revalidates; the ETag makes that a 304.
+    'cache-control': !isPage && CONTENT_ADDRESSED.has(segs[0] ?? '') ? 'public, max-age=31536000, immutable' : 'no-cache',
     etag,
   };
   if (encoding) head['content-encoding'] = encoding;

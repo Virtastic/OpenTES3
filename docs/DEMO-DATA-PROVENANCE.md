@@ -1,8 +1,10 @@
 # Demo data provenance
 
-**Date:** 2026-07-13 · **Scope:** the demo game data baked into `openmw.data`
-(the `?nomw` / "example world" experience), i.e. the contents of
-`fsroot/gamedata/` at build time.
+**Date:** 2026-07-13 · **Scope:** the demo game data baked into the demo's own
+preload package, `openmw-demo.data` (the `?nomw` / "example world" experience), i.e.
+the contents of `fsroot/gamedata/` at build time. Until OT3-1072 (2026-12-01) it was
+inside `openmw.data`, which every online player downloads; it is now built by
+`wasm-build/package-demo.sh`, served from `demo/<hash>/` and loaded only by `?nomw`.
 
 ## Composition
 

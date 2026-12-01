@@ -46,6 +46,35 @@ test('content-hashed engine files keep the year-long cache', { skip: !existsSync
     assert.equal(stampedImmutable(text, p), true, `${p} should stay immutable`);
 });
 
+/** The `path` globs of the @html (no-cache) matcher, and its `not path` exclusions. */
+function htmlMatcher(text: string): { paths: string[]; nots: string[] } {
+  const m = /@html\s*\{([\s\S]*?)\n\s*\}/.exec(text);
+  assert.ok(m, '@html matcher present');
+  const paths: string[] = []; const nots: string[] = [];
+  for (const raw of (m[1] ?? '').split('\n')) {
+    const line = raw.replace(/#.*/, '').trim();
+    if (line.startsWith('not path ')) nots.push(...line.slice(9).trim().split(/\s+/));
+    else if (line.startsWith('path ')) paths.push(...line.slice(5).trim().split(/\s+/));
+  }
+  return { paths, nots };
+}
+const glob = (g: string, p: string) => new RegExp('^' + g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$').test(p);
+
+// OT3-1072: the free ?nomw demo is its own package, openmw-demo.{js,data}, at /demo/<its own
+// hash>/ (wasm-build/version-engine.sh). It must cache like the engine, and its loader script
+// must not fall into @html's *.js no-cache rule, which would make a demo player revalidate it
+// on every boot (and, as the later header, override the immutable one).
+test('OT3-1072: the demo package under /demo/<hash>/ keeps the year-long cache, its .js too', { skip: !existsSync(caddyfile) && 'deploy/ not in this tree' }, () => {
+  const text = readFileSync(caddyfile, 'utf8');
+  for (const p of ['/demo/0123abcd4567/openmw-demo.data', '/demo/0123abcd4567/openmw-demo.js', '/demo/0123abcd4567/openmw-demo.data.br']) {
+    assert.equal(stampedImmutable(text, p), true, `${p} should be immutable`);
+    const h = htmlMatcher(text);
+    assert.equal(h.paths.some((g) => glob(g, p)) && !h.nots.some((g) => glob(g, p)), false, `${p} must not get @html's no-cache`);
+  }
+  // .data answers keep their content type (the single-player gate checks it).
+  assert.match(text, /@data path \*\.data \*\.data\.br\n\s*header @data Content-Type application\/octet-stream/);
+});
+
 test('the check catches the pre-2026-11-12 rule (path *.wasm *.data *.js ...)', () => {
   const old = '@immutable {\n\t\tpath *.wasm *.data *.js *.br *.bsa *.esm *.tar\n\t\tnot path /admin/*\n\t\tnot path /mwdata/*\n\t}';
   assert.equal(stampedImmutable(old, '/missing.js'), true);

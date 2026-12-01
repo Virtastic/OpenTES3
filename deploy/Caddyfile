@@ -87,8 +87,10 @@
 	# their names across releases, and "immutable" let browsers run a year-old script against new
 	# HTML (OT3-293; the same failure the gateway's play.js had). Matched by pattern, not by a
 	# file list, so a new root script is covered without editing this file.
+	# OT3-1072: /demo/<hash>/ is the free ?nomw demo's package (openmw-demo.{js,data}), content-
+	# addressed on its own hash by version-engine.sh: immutable for the same reason as /e/*.
 	@immutable {
-		path /e/* *.bsa *.esm *.tar
+		path /e/* /demo/* *.bsa *.esm *.tar
 		not path /admin/*
 		# Hosted game data caches itself (mwdata-routes.ts: retail immutable, mods not). Stamped
 		# here it also made the gateway's 404 -- "not serving" -- immutable in caches.
@@ -109,7 +111,7 @@
 	# like the pages that link it; a theme change must not wait out a browser cache.
 	@html {
 		path / /join *.html *.js *.mjs /ui/*
-		not path /e/* /admin/* /mwdata/*
+		not path /e/* /demo/* /admin/* /mwdata/*
 	}
 	header @html Cache-Control "no-cache"
 

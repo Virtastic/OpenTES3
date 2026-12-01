@@ -39,7 +39,8 @@ COPY configure-openmw.sh /build/configure-openmw.sh
 # NOTE: the static play/*.html + streamfs.js are copied in the RUNTIME stage (from context), NOT here
 # — editing them must not invalidate this compile layer and trigger a full ~13-min recompile.
 
-# configure → FULL clean compile → out-of-band link (emits openmw.{js,wasm,data}, preloads fsroot@/)
+# configure → FULL clean compile → out-of-band link (emits openmw.{js,wasm,data}, preloads fsroot@/
+# minus gamedata/, plus the demo package openmw-demo.{js,data} from fsroot/gamedata, OT3-1072)
 # → brotli siblings. Mirrors the local build (configure-openmw.sh + wasm-build/{link-openmw.sh,make_br.sh}).
 # NOTE: NO build-wasm cache mount — deliberately. Docker COPY preserves source mtimes, so a cache mount
 # holding objects from a prior run made ninja report "no work to do" and LINK STALE OBJECTS into a
@@ -76,9 +77,12 @@ RUN --mount=type=cache,target=/ccache,id=omw-wasm64-ccache \
  && BUILD_DIR=build-wasm64 \
  && ninja -C "$BUILD_DIR" -j "${BUILD_JOBS:-8}" components openmw-lib \
  && { [ "$CCACHE" != 1 ] || ccache -s; } \
- && OMW_TEST_HOOKS="$TEST_HOOKS" bash wasm-build/link-openmw.sh \
+ && OMW_TEST_HOOKS="$TEST_HOOKS" OMW_DEMO_REQUIRED=1 bash wasm-build/link-openmw.sh \
  && mkdir -p play \
  && cp "$BUILD_DIR"/openmw.js "$BUILD_DIR"/openmw.wasm "$BUILD_DIR"/openmw.data "$BUILD_DIR"/openmw.js.symbols play/ \
+    # OT3-1072: the free ?nomw demo is its own package now (link-openmw.sh -> package-demo.sh),
+    # out of openmw.data, which every online player downloads.
+ && cp "$BUILD_DIR"/openmw-demo.js "$BUILD_DIR"/openmw-demo.data play/ \
  && bash wasm-build/make_br.sh
 
 # ---- modlib (OT3-293) -----------------------------------------------------------------------
@@ -110,12 +114,15 @@ COPY --from=modlib /m/modlib.mjs /srv/
 COPY --from=builder /build/play/openmw.js      /build/play/openmw.js.br      /srv/
 COPY --from=builder /build/play/openmw.wasm    /build/play/openmw.wasm.br    /srv/
 COPY --from=builder /build/play/openmw.data    /build/play/openmw.data.br    /srv/
+# OT3-1072: the free ?nomw demo's package; version-engine.sh moves it to /srv/demo/<its hash>/.
+COPY --from=builder /build/play/openmw-demo.js /build/play/openmw-demo.js.br /build/play/openmw-demo.data /build/play/openmw-demo.data.br /srv/
 # Beside the engine it names, so e/<hash>/openmw.js.symbols resolves that build's crash stacks.
 COPY --from=builder /build/play/openmw.js.symbols /srv/
 
 # Content-version the engine: move openmw.{js,wasm,data}(+.br) into /srv/e/<hash>/ and stamp that hash
 # into /srv/index.html, so no cache can ever serve a mismatched mix of two builds (the null-function
-# crash). Alpine busybox has sh/sed/sha256sum. index.html stays no-cache and points at the current dir.
+# crash). The demo package goes to /srv/demo/<its own hash>/ (OT3-1072). Alpine busybox has
+# sh/sed/sha256sum. index.html stays no-cache and points at the current dirs.
 COPY wasm-build/version-engine.sh /tmp/version-engine.sh
 RUN PLAY=/srv sh /tmp/version-engine.sh && rm /tmp/version-engine.sh \
  && mv /srv/openmw.js.symbols "/srv/e/$(cat /srv/engine-version.txt)/"

@@ -29,6 +29,8 @@ build-wasm64/
 *.cab
 *.bak
 play/openmw.js
+# OT3-1072: the free demo's package loader (built by wasm-build/package-demo.sh)
+play/openmw-demo.js
 *.br
 
 # === Credentials — never commit, regardless of location ===
