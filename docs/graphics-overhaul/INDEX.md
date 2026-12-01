@@ -11,20 +11,24 @@ Effort: S = hours to 2 days, M = 3-10 days, L = 2+ weeks.
 
 ## Ranked top 10
 
+Backlog tickets filed from these notes (2026-12-01): OT3-1068 (AA pass), OT3-1069 (atlas measure), OT3-1070
+(mipmaps), OT3-1071 (stable light cut), OT3-1072 (demo out of openmw.data), OT3-1073 (single-pass terrain),
+OT3-1074 (WebGL2 draw/GPU telemetry), OT3-1075 (texture-remap fix kind). Existing: OT3-1048 (cascades), OT3-1049.
+
 | # | what | note | pri | effort | rebake |
 |---|---|---|---|---|---|
-| 1 | **An SMAA (MIT) or FXAA-style pass in the post chain.** The default game has no anti-aliasing at all: post-processing is on by default and forces the scene single-sample, and the only web AA is SSAA through the Options dropdown (off by default, 2.25-4x fragment cost). | `post-antialiasing.md` | P0 | S-M | engine + WG5 |
-| 2 | **Measure, then default on, the load-time texture atlas** (OT3-211, built and off "until measured"). `MESH-HANDFIX.md` puts it at -59% of the top-100 meshes' draws on top of the alpha fixes; the frame is CPU-bound on draws. | `meshes-alpha-atlas-drawcalls.md` | P0 | S | none to measure |
-| 3 | **Mipmaps for the ~137 world textures that ship without them** (armour, clothes, weapons; counted from the retail BSAs): built in the browser, so they stop shimmering on NPCs at range. | `textures-missing-mipmaps.md` | P1 | S | engine |
-| 4 | **A stable light cut** (distance to the bound, not its centre; hysteresis) and OT3-1049 in the same function, so lamp pools stop popping wherever more than 32 lights reach a chunk. Run s1280 at night first. | `lighting-light-limits.md` | P1 | S | engine |
-| 5 | **Two shadow cascades with a blend band** (OT3-1048): shadows to ~58 m instead of 15 m on high, and half the shadow memory (2 x 4096 instead of 8192). | `shadows-reach-softness.md` | P1 | M | engine + WG5 |
-| 6 | **Take the free demo's 139 MB out of `openmw.data`**: every online player downloads it (33.7 MB brotli) on every first visit and every release. | `loading-boot-and-streaming.md` | P1 | S-M | engine |
-| 7 | **The texture-remap fix kind** and the 58 meshes whose texture is in no BSA (the checker texture today). | `meshes-fixes-smoothing.md` | P1 | S | engine |
+| 1 | **An SMAA (MIT) or FXAA-style pass in the post chain.** The default game has no anti-aliasing at all: post-processing is on by default and forces the scene single-sample, and the only web AA is SSAA through the Options dropdown (off by default, 2.25-4x fragment cost). | `post-antialiasing.md` (OT3-1068) | P0 | S-M | engine + WG5 |
+| 2 | **Measure, then default on, the load-time texture atlas** (OT3-211, built and off "until measured"). `MESH-HANDFIX.md` puts it at -59% of the top-100 meshes' draws on top of the alpha fixes; the frame is CPU-bound on draws. | `meshes-alpha-atlas-drawcalls.md` (OT3-1069) | P0 | S | none to measure |
+| 3 | **Mipmaps for the ~137 world textures that ship without them** (armour, clothes, weapons; counted from the retail BSAs): built in the browser, so they stop shimmering on NPCs at range. | `textures-missing-mipmaps.md` (OT3-1070) | P1 | S | engine |
+| 4 | **A stable light cut** (distance to the bound, not its centre; hysteresis) and OT3-1049 in the same function, so lamp pools stop popping wherever more than 32 lights reach a chunk. Run s1280 at night first. | `lighting-light-limits.md` (OT3-1071) | P1 | S | engine |
+| 5 | **Two shadow cascades with a blend band** (OT3-1048): shadows to ~58 m instead of 15 m on high, and half the shadow memory (2 x 4096 instead of 8192). | `shadows-reach-softness.md` (OT3-1048) | P1 | M | engine + WG5 |
+| 6 | **Take the free demo's 139 MB out of `openmw.data`**: every online player downloads it (33.7 MB brotli) on every first visit and every release. | `loading-boot-and-streaming.md` (OT3-1072) | P1 | S-M | engine |
+| 7 | **The texture-remap fix kind** and the 58 meshes whose texture is in no BSA (the checker texture today). | `meshes-fixes-smoothing.md` (OT3-1075) | P1 | S | engine |
 | 8 | **Re-judge water reflections** on a bake with OT3-1016: the 2026-11-28 A/B that kept sky-only judged a reflection clipped in the wrong frame. Then terrain+statics on high with a short reflection distance. | `water-reflection-shore.md` | P1 | S (A/B) | none for the A/B |
-| 9 | **Count draws and time the GPU on WebGL2** (a JS counter in the context wrapper, timer queries where available) in the telemetry line, so every later change is measured on real players' machines. | `perf-cpu-draw-calls.md` | P1 | S | page; engine for timers |
+| 9 | **Count draws and time the GPU on WebGL2** (a JS counter in the context wrapper, timer queries where available) in the telemetry line, so every later change is measured on real players' machines. | `perf-cpu-draw-calls.md` (OT3-1074) | P1 | S | page; engine for timers |
 | 10 | **Night and interior readability without more gamma:** a night-ambient multiplier and a shoulder tone curve, A/B'd at night (a look call). | `lighting-ambient-interiors-night.md`, `post-tonemap-bloom-grading.md` | P2 | S-M | engine |
 
-Next in line: single-pass terrain splatting (`terrain-single-pass-triplanar.md`, P1, L: every near terrain chunk is drawn and lit once per texture layer, 2.4-3.7 times on average), weather particle occlusion on (`sky-weather-sunglare-particles.md`, P2, S), depth-only
+Next in line: single-pass terrain splatting (`terrain-single-pass-triplanar.md`, OT3-1073, P1, L: every near terrain chunk is drawn and lit once per texture layer, 2.4-3.7 times on average), weather particle occlusion on (`sky-weather-sunglare-particles.md`, P2, S), depth-only
 SSAO and CAS sharpening (`post-ssao-sharpen.md`, P2, M/S), soft shadow PCF (P2, S), clustered
 lighting on WebGPU (P2, L), MOP as a served mod after a permission and collision plan
 (`upstream-openmw-community.md`, P1 to investigate).
