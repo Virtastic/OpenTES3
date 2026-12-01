@@ -53,7 +53,7 @@ request (OT3-600), but missed the third native take path: the window click, whic
 
 DECIDED (2026-12-01, delegated): the window pickup stays native and instant (vanilla's feel: the item lands on the
 cursor at once), and the server is asked afterwards, as for a book's Take; it is not turned into an activation that
-waits for the server's answer. A lost race takes the copy back (the player is told "Someone else got there first.").
+waits for the server's answer. A lost race takes the copy back (the player is told "Someone got there first.").
 Recorded in DECISIONS-V2.
 
 ## Proof
