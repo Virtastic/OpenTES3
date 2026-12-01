@@ -114,8 +114,13 @@ the one-square border of `getBlendmapSize`) decides whether a height blend can s
   everywhere. The full fix is OT3-1073's texture-array and index-map follow-up (the archived terrain note), where a
   pixel reads its up to four textures by index and needs no groups at all.
 
-Leave the composite maps (one cell and more, about 117 m away and beyond) linear. A 3.6 m crossfade covers 2-4 px
-there at 1080p, so the change in look at the LOD border is below what a player can see. Revisit if the
+Leave the composite maps (one cell and more, about 117 m away and beyond) linear for now, but not because the change
+is invisible. On flat ground the crossfade covers 2-4 px there at 1080p. **Correction (pass 40):** on a slope that
+faces the player the composite's 256-unit crossfade is 256 / 8.8 = **about 29 px** wide at 8,192 units
+(`terrain-composite-map-lod-border.md`), so on Red Mountain's flanks, the Ashlands ridges and the West Gash valleys a
+crisp near side (HB1/HB2) next to a soft composite would show as a line at the LOD border. Ship HB1/HB2 together with
+that note's CM1 (`composite map level = 1`, which moves the composite out of view on low and mid and to the edge of
+view on high), or with CM2 (HB1/HB2 rendered into the composite) where composites stay in view. Revisit too if the
 very-high tier (OT3-1116) moves the composite border out.
 
 ## Risks

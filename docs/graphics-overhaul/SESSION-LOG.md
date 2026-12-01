@@ -623,3 +623,42 @@ where the maintainer must judge the look.
 
 Queue for the next agent: the pass-37 queue above still stands, with note names now under `archive/` and the
 tickets as the place for new evidence (comment on the ticket, or a new note when the finding is new).
+
+---
+
+## 2026-12-01: research passes 38-40 (branches ot3-fan-gfx1065ai, ot3-fan-gfx1065aj, ot3-fan-gfx1065ak), wired in by pass 41
+
+Passes 38 to 40 ran while the second conversion was in progress, so they left INDEX.md, this log and the comment map
+to the coordinator. Their seven notes were carried onto the converted folder (`947b11b3f`), and pass 41
+(branch ot3-fan-gfx1065al) wired them in: seven rows in INDEX.md's "New notes since the second conversion", their
+seven comment ids in `.plane-comments.json`, and this entry. All run-free, from the retail masters and BSAs
+(read-only) and the engine code, with scratch readers that are not in the repo.
+
+- **Pass 38 (`eeb06badd`): `terrain-texture-transitions-height-blend.md` (P2 HB1, HB2; P3 HB3, HB4).** All 1,415
+  `VTEX` grids: 39% of neighbouring 7.3 m squares change texture, so the linear 256-unit crossfade covers 30.5% of the
+  land with two textures at half strength, and the borders are a 512-unit staircase (64% same-class variants, 36%
+  material edges; the 78 land textures are DXT1 without alpha). HB1 height-weighted blending by normalised luminance in
+  `terrain_layers.frag`, HB2 a world-space warp of the blendmap lookup, HB3 soft within a class, HB4 layer grouping.
+  Comment 42b909eb.
+- **Pass 39 (`d70106cc0`): three notes.**
+  - `effects-forcefields-ghostfence-akulakhan-crater.md` (P2 FF1, FF2, AK1; P3 AK2, RC1): 66 Ghostfence sheets lit
+    like walls at 70% cover and frozen past the active grid (paging strips the UV callback); Akulakhan's 18 smoke
+    systems are about 250 particles at idle plus 13 Death1-only bursts peaking near 1,200, about 18 screens of
+    additive overdraw (smoke, not glow); the crater cloud sits below the rim. Comment a8876b79.
+  - `terrain-composite-map-lod-border.md` (P2 CM1; P3 CM2, CM3): composites are 8 times coarser than the layers and
+    1.8 times magnified on facing slopes at 8,192 units; the terrain is drawn to vd / cos(30); `?complevel=1` removes
+    every composite on low and mid. Comment 7fb1b9bd.
+  - `water-ashmire-mud-pools-bubbles.md` (P3 MP1-MP4): 78 mud pools that flow one way, bubbles emitted under opaque
+    mud, the grotto bubbles' untextured magenta `Box01`. Comment 8b39a43d.
+- **Pass 40 (`414c40efa`): three notes.**
+  - `paging-lamps-banners-beyond-active-grid.md` (P2 PL1, PL2; P3 PL3, PL4): `LIGH` is not a paged type, so all 731
+    outdoor lamp meshes vanish past the 3x3 active grid and towns go dark at the horizon at night; 246 banners and 9
+    animated silt striders freeze and swap pose at the grid line. Comment dfd00637.
+  - `effects-rockslide-sotha-sil-steam-jets.md` (P3 RS1-RS3, SJ1-SJ3, MB1): the rockslide dust is textured (a case
+    mismatch hid it) but its 18 emission-0.94 puffs glow in the crypt; the Dome of Serlyn jets fly 14 m at constant
+    speed with no drag or end fade, beside a visible untextured blue `Box01`. Comment ae46c8fd.
+  - `creatures-eyes-eyeshine-night.md` (P3 EY1-EY3): 80 of 89 creature models paint the eyes into the body texture;
+    only durzogs glow. Comment c7a86266.
+- **Correction (pass 40, applied by pass 41):** the height-blend note said the composite's crossfade is 2-4 px at the
+  LOD border; that holds on flat ground only. On a slope facing the player it is about 29 px at 8,192 units, so HB1/HB2
+  ship with the composite note's CM1 or CM2. The note's text and its 📎 comment (42b909eb) are updated.
