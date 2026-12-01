@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { infoOrder, type Ask } from './infoorder';
 
 const ROOT = join(process.cwd(), '..');
 const DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
@@ -43,50 +44,13 @@ test('s1123: one scenario of that id, three guilds and a readmission, the seams 
   assert.match(journey, /^\| s1123 \| s1123-guild-rank-ups-readmission\.mjs \|/m, 'JOURNEY.md has the s1123 row');
 });
 
-type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
-type Info = { id: string; actor?: string; faction?: string; rank: number; result: string; pcFaction?: string; conds: Cond[] };
-type State = { npc: string; npcFaction: string; npcRank: number; cell: string; member: string[]; rankIndex: number; rr: number; expelled: number; choice: number; globals: Record<string, number>; items: Record<string, number> };
-
 test('s1123 on the retail masters: the engine\'s INFO order answers each step with the line the scenario expects', { skip: skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata') }, async () => {
-  const { load } = await import('../tools/scan-quests.mjs' as string) as { load: (files: string[]) => {
-    dials: Map<string, { infos: Map<string, Info> }>; refsById: Map<string, { refKey: string; cell: string }[]>; placed: Map<string, { id: string; cell: string; pos: number[] }> } };
-  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
-  const qp = await import('../tools/quest-plans.mjs' as string) as {
-    decodeCond: (c: Cond) => { kind: string; fn?: number; name: string; cmp: string; value: number }; compare: (l: number, cmp: string, v: number) => boolean;
-    loadExtras: (f: string[]) => { infos: Map<string, { pcRank: number }>; npcs: Map<string, { faction?: string; rank?: number }>; factions: Map<string, { skills: number[] }> };
-    buildPlans: (f: string[], o: object) => { plans: { id: string; kind: string; steps: { expectInfo?: string }[] }[] }; SKILLS: string[] };
-  const files = defaultContentList(MW!);
-  const db = load(files);
-  const ex = qp.loadExtras(files);
+  const { db, ex, qp, files, first: firstOf } = await infoOrder(MW!);
   const { GUILDS, AMENDS } = await scenario();
-
-  /** Does INFO `i` answer in state `st`? The filters these topics use: the speaker, its faction and
-   *  rank, the cell, the PC faction and rank (the character is in all three guilds at one rank),
-   *  RankRequirement (2), SameFaction (46), PCExpelled (39), Choice (50), journals (none started),
-   *  globals, items, Dead (none) and NotId; any other filter: no. */
-  const holds = (i: Info & { cell?: string }, st: State) => {
-    if (i.actor && i.actor !== st.npc) return false;
-    if (i.faction && (i.faction !== st.npcFaction || st.npcRank < i.rank)) return false;
-    if (i.cell && !st.cell.startsWith(i.cell)) return false;
-    if (i.pcFaction && !st.member.includes(i.pcFaction)) return false;
-    if ((ex.infos.get(i.id)?.pcRank ?? -1) > st.rankIndex) return false;
-    for (const c of i.conds.map(qp.decodeCond)) {
-      let v: number | undefined;
-      if (c.kind === 'func') v = ({ 2: st.rr, 46: 1, 39: st.expelled, 50: st.choice } as Record<number, number>)[c.fn!];
-      else if (c.kind === 'journal') v = 0;
-      else if (c.kind === 'global') v = st.globals[c.name] ?? 0;
-      else if (c.kind === 'item') v = st.items[c.name] ?? 0;
-      else if (c.kind === 'dead') v = 0;
-      else if (c.kind === 'notId') v = c.name === st.npc ? 0 : 1;
-      if (v === undefined || !qp.compare(v, c.cmp, c.value)) return false;
-    }
-    return true;
-  };
-  const first = (topic: string, st: State) => [...db.dials.get(topic)!.infos.values()].find((i) => holds(i, st));
-  const base = (g: Guild): State => {
-    const n = ex.npcs.get(g.npc)!;
-    return { npc: g.npc, npcFaction: n.faction!, npcRank: n.rank!, cell: g.hall.name.toLowerCase(), member: Object.values(GUILDS).map((x) => x.faction), rankIndex: 0, rr: 3, expelled: 0, choice: -1, globals: {}, items: { gold_001: 0 } };
-  };
+  type State = Ask & { rankIndex: number };
+  // The character is in all three guilds at one rank index; journals unstarted, nothing dead.
+  const first = (topic: string, st: State) => firstOf(topic, { ...st, member: Object.fromEntries(Object.values(GUILDS).map((x) => [x.faction, st.rankIndex])) });
+  const base = (g: Guild): State => ({ npc: g.npc, cell: g.hall.name.toLowerCase(), member: {}, rankIndex: 0, rr: 3, expelled: 0, choice: -1, globals: {}, items: { gold_001: 0 } });
 
   for (const g of Object.values(GUILDS)) {
     // The officer belongs to the guild at the rank the lines want of their speaker.
