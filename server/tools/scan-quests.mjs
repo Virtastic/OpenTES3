@@ -425,6 +425,7 @@ export function load(files) {
   const organic = new Set();      // OT3-585: CONT ids flagged Organic or Respawns
   const emptyConts = new Set();   // OT3-179: CONT ids whose record holds no items (no NPCO)
   const guardNpcs = new Set();    // OT3-780: NPC_ ids of class Guard
+  const actorIds = new Set();     // OT3-1063 (finding 048): NPC_ and CREA record ids
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -530,6 +531,7 @@ export function load(files) {
         const s = sub(rec, 'SCRI');
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
         if (id && INTERACTABLE.has(t)) kinds.set(id, t);
+        if (id && (t === 'NPC_' || t === 'CREA')) actorIds.add(id); // OT3-1063 (finding 048)
         // OT3-585: a container that refills (CONT FLAG: 1 Organic, 2 Respawns), so the server never
         // has to take a client's word for it. A later record replaces an earlier one's flags.
         // OT3-780: an NPC of class Guard (CNAM), the last record's class winning.
@@ -556,7 +558,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -576,6 +578,17 @@ export function refPositions(placed, kinds, organic = new Set()) {
     // OT3-585: [x, y, z, 1] = an organic / respawning container (ContentTable.refOrganic).
     (out[p.cell] ??= {})[refKey] = organic.has(p.id) ? [...at, 1] : at;
   }
+  return out;
+}
+
+/** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1 for every placed NPC or
+ *  creature (NPC_, CREA), the cell the content files load it in. ref-positions.json leaves actors
+ *  out on purpose (their content pose would refuse an honest barter), so it cannot say where an
+ *  actor's home is: the server files a companion away from home (awayActors / visitors) and names
+ *  the home in a grant only for an actor this table knows (ContentTable.actorHome). */
+export function actorHomes(placed, actorIds) {
+  const out = {};
+  for (const [refKey, p] of placed) if (p.cell && actorIds?.has(p.id)) (out[p.cell] ??= {})[refKey] = 1;
   return out;
 }
 
@@ -1131,6 +1144,8 @@ export function scan(files, opts = {}) {
     allLocked: [...db.placed.values()].filter(contentLocked).length };
   const positions = refPositions(db.placed, db.kinds, db.organic);
   report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
+  const actors = actorHomes(db.placed, db.actorIds); // OT3-1063 (finding 048)
+  report.actorHomes = Object.values(actors).reduce((n, c) => n + Object.keys(c).length, 0);
   const evidence = evidenceChests(db.placed); // OT3-574
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
   const guards = guardRefs(db.placed, db.guardNpcs); // OT3-780
@@ -1153,7 +1168,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, evidence, guards, blessings, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, actors, evidence, guards, blessings, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -1445,6 +1460,8 @@ export function writeTables(outDir, t) {
   if (t.locks) w('phase-locks.json', t.locks);
   // OT3-278 (wire F3): compact (one line), it is the largest table and only read by the server.
   if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
+  // OT3-1063 (finding 048): compact too (one line per set; ~10k actors in the retail data).
+  if (t.actors) writeFileSync(join(outDir, 'actor-homes.json'), JSON.stringify(t.actors) + '\n');
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
   if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)

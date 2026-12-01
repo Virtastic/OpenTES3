@@ -853,6 +853,9 @@ export class WorldState {
   /** OT3-566: where the content files place a ref, whatever cell a claim names
    *  (ContentTable.refCell: the lower-cased cell key). Unset/undefined = unknown. */
   contentRefCell?: (refKey: string) => string | undefined;
+  /** OT3-1063 (finding 048): the cell the content files load a placed ACTOR in (ContentTable.actorHome,
+   *  actor-homes.json). contentRefCell cannot say: ref-positions.json holds interactables only. */
+  contentActorCell?: (refKey: string) => string | undefined;
   /**
    * OT3-566: DOES WHAT THE WORLD KNOWS CONTRADICT A HUMAN'S CLAIM ABOUT WHERE A REF IS? Quest
    * events (ScriptActivate, MemberVarUpdate, DialogueLock) reach-checked only the cell the client
@@ -1600,7 +1603,7 @@ export class WorldState {
     this.roster.interest.onRegroup = (p, gone) => { if (gone && p) this.ghosts.forget(p.id); else this.ghosts.touch(); };
     this.authority = new Authority({
       grant: (playerId, cellKey, epoch, snapshot) => {
-        const withHomes = snapshotWithHomes(snapshot, cellKey, this.contentRefCell); // OT3-1063 (finding 048)
+        const withHomes = snapshotWithHomes(snapshot, cellKey, this.contentActorCell); // OT3-1063 (finding 048)
         this.roster.get(playerId)?.peer.sendEvent('ActorAuthorityGrant', { cellKey, epoch, snapshot: withHomes });
         if (withHomes !== snapshot) this.enqueue(() => this.fileAwayFromGrant(cellKey, withHomes), cellKey);
         this.replayFollows(playerId, cellKey); // a new holder (a restarted peer) learns who follows whom
@@ -3636,7 +3639,7 @@ export class WorldState {
    */
   private async noteActorAway(fromCell: string, toCell: string, refKey: string,
     pose: { x: number; y: number; z: number; rotZ: number }): Promise<void> {
-    const home = this.contentRefCell?.(refKey)?.toLowerCase();
+    const home = this.contentActorCell?.(refKey)?.toLowerCase(); // never contentRefCell: it knows no actor
     if (home === undefined) return;
     const from = fromCell.toLowerCase(), to = toCell.toLowerCase();
     if (from !== home) {

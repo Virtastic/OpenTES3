@@ -444,6 +444,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.moveScripts = () => contentTable.moveScripts; // OT3-278 (wire F2)
   world.contentRefPos = (cellKey, refKey) => contentTable.refPosition(cellKey, refKey); // OT3-278 (wire F3)
   world.contentRefCell = (refKey) => contentTable.refCell(refKey); // OT3-566
+  world.contentActorCell = (refKey) => contentTable.actorHome(refKey); // OT3-1063 (finding 048)
   world.evidenceChest = (cellKey, refKey) => contentTable.isEvidenceChest(cellKey, refKey); // OT3-574
   world.wasStolen = (player, itemId) => { // OT3-574: the registry (OT3-505), or a mark just dropped
     const lc = itemId.toLowerCase();

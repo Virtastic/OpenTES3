@@ -40,7 +40,7 @@ test('finding 048: a companion away from home is filed under both cells, reaches
   const cfg = { requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, time: { scale: 0 }, limits: { harness: true } } };
   let server = await startServer(cfg);
-  server.world.contentRefCell = (k) => HOMES[k];
+  server.world.contentActorCell = (k) => HOMES[k];
   t.after(() => server.close());
   let peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
   const grantOf = async (p: TestClient, ck: string) =>
@@ -72,7 +72,7 @@ test('finding 048: a companion away from home is filed under both cells, reaches
   await peer.closed;
   await server.close();
   server = await startServer(cfg);
-  server.world.contentRefCell = (k) => HOMES[k];
+  server.world.contentActorCell = (k) => HOMES[k];
   peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer2');
   t.after(() => peer.close());
   peer.sendCellChange(HOUSE, 0, 0, 0);
@@ -117,7 +117,7 @@ test('finding 048: a companion away from home from before the rows existed is fi
   await old.close();
   const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, time: { scale: 0 }, limits: { harness: true } } });
-  server.world.contentRefCell = (k) => HOMES[k];
+  server.world.contentActorCell = (k) => HOMES[k];
   t.after(() => server.close());
   const peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
   t.after(() => peer.close());
@@ -128,4 +128,58 @@ test('finding 048: a companion away from home from before the rows existed is fi
   const cells = (server.world as unknown as { cells: CellStore }).cells;
   assert.deepEqual((await cells.get(HOUSE)).visitors?.['c:77:0'], { from: '0,0', x: 7, y: 8, z: 9, rotZ: 0.5 });
   assert.deepEqual((await cells.get('0,0')).awayActors?.['c:77:0'], { cell: HOUSE, x: 7, y: 8, z: 9, rotZ: 0.5 });
+});
+
+// OT3-1063 (finding 048, release 7's proof run): the server above was handed a home for an NPC
+// through contentRefCell, which in production is ref-positions.json: interactables only, actors left
+// out on purpose (scan-quests.mjs INTERACTABLE). So no companion was ever filed away, no grant named
+// a home, and s1337/s1338 failed on the real images. The home now comes from actor-homes.json, read by
+// the real loader as the image ships it.
+test('finding 048: the home of a placed NPC comes from actor-homes.json through the real loader, not ref-positions.json', async (t) => {
+  const tables = tmpDataDir();
+  const { writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  // The scanner keys Morrowind.esm as file 0; the world (builtin.omwscripts first) as file 1.
+  writeFileSync(join(tables, 'actor-homes.json'), JSON.stringify({ '0,0': { 'c:77:0': 1 } }));
+  writeFileSync(join(tables, 'ref-positions.json'), JSON.stringify({ '0,0': { 'c:5:0': [1, 2, 3] } }));
+  const prev = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = tables;
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try {
+    server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+      configOverride: { server: { password: PEER_PASS }, time: { scale: 0 }, limits: { harness: true } } });
+  } finally {
+    if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
+  }
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
+  t.after(() => peer.close());
+  const companion = { __refnum: { index: 77, contentFile: 1 } };
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const street = (await peer.waitEvent('ActorAuthorityGrant', (v) => (v as Grant).cellKey === '0,0')).value as Grant;
+  peer.sendEvent('ActorCellChange', { cellKey: '0,0', epoch: street.epoch, ref: companion, toCellKey: HOUSE, x: 10, y: 20, z: 30 });
+  await new Promise((r) => setTimeout(r, 300));
+  const cells = (server.world as unknown as { cells: CellStore }).cells;
+  assert.deepEqual((await cells.get(HOUSE)).visitors?.['c:77:1'], { from: '0,0', x: 10, y: 20, z: 30, rotZ: 0 },
+    'the house names the companion its visitor');
+  assert.deepEqual((await cells.get('0,0')).awayActors?.['c:77:1'], { cell: HOUSE, x: 10, y: 20, z: 30, rotZ: 0 },
+    'the street names it away, in the house');
+  assert.equal(server.world.contentActorCell?.('c:77:1'), '0,0');
+  assert.equal(server.world.contentRefCell?.('c:77:1'), undefined, 'ref-positions.json still knows no actor (the reach check is unchanged)');
+});
+
+test('finding 048 scan: actor-homes.json lists every placed NPC and creature by the cell the content files load it in', async () => {
+  const { actorHomes } = await import('../tools/scan-quests.mjs' as string) as {
+    actorHomes: (placed: Map<string, { id: string; cell?: string }>, actorIds: Set<string>) => Record<string, Record<string, number>>;
+  };
+  const placed = new Map([
+    ['c:270748:0', { id: 'darvame hleran', cell: '-2,-9' }],
+    ['c:9:0', { id: 'mudcrab', cell: '-3,-9' }],
+    ['c:10:0', { id: 'chest_small_01', cell: '-2,-9' }],
+    ['c:11:0', { id: 'fargoth', cell: undefined }],
+  ]);
+  assert.deepEqual(actorHomes(placed, new Set(['darvame hleran', 'mudcrab', 'fargoth'])), {
+    '-2,-9': { 'c:270748:0': 1 },
+    '-3,-9': { 'c:9:0': 1 },
+  });
 });

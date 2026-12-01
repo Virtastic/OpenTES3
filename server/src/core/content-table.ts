@@ -656,6 +656,25 @@ export class ContentTable {
   }
   get evidenceChestCount(): number { return this.evidenceChests?.size ?? 0; }
 
+  /** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1 for every placed NPC or
+   *  creature (tools/scan-quests.mjs actorHomes), in the world's key space. ref-positions.json
+   *  (refCell) leaves actors out on purpose, so it never knew an actor's home: the away rows and a
+   *  grant's `home` read this. Unset = no table: no actor is filed away from home. */
+  private rawActorHomes: Record<string, Record<string, unknown>> | undefined = undefined;
+  private actorHomes = new Map<string, string>();
+  setActorHomes(table: Record<string, Record<string, unknown>>): void {
+    this.rawActorHomes = table;
+    const out = new Map<string, string>();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const r of Object.keys(refs)) out.set(r, cell.toLowerCase());
+    }
+    this.actorHomes = out;
+  }
+  /** The cell (lower-cased key) the content files load a placed actor in; undefined = not one. */
+  actorHome(refKey: string): string | undefined { return this.actorHomes.get(refKey); }
+  get actorHomeCount(): number { return this.actorHomes.size; }
+
   /** OT3-780: guard-refs.json -- cellKey -> refKey -> 1 for every placed NPC of class Guard
    *  (tools/scan-quests.mjs guardRefs), in the world's key space. Unset = no table. */
   private rawGuardRefs: Record<string, Record<string, unknown>> | undefined = undefined;
@@ -815,6 +834,7 @@ export class ContentTable {
     this.setRefPositions(this.rawRefPositions);
     if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
+    if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
@@ -1129,6 +1149,13 @@ export class ContentTable {
         log('info', 'content_table.evidence_chests', { refs: table.evidenceChestCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_evidence_chests', { error: String(err) });
+      }
+      // OT3-1063 (finding 048): every placed actor's home cell. Missing = none: no actor is filed away.
+      try {
+        table.setActorHomes(JSON.parse(await readFile(join(phaseDir, 'actor-homes.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.actor_homes', { refs: table.actorHomeCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_actor_homes', { error: String(err) });
       }
       // OT3-780: every placed guard. Missing = none: only arresting guards count, as before.
       try {
