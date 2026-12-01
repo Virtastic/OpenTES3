@@ -543,3 +543,55 @@ Queue for the next agent:
    scrolled); the steam centurions' own steam (`steam_centurions.nif`: emission ~0, 9 blended shapes) and the
    Sotha Sil steam jets (`act_sotha_steam00`, 600 u/s); whether the fixed particle normal (SM2) also mis-lights the
    blood, the weather puffs and the spell particles (a census of every blended system's emission and yaw).
+
+---
+
+## 2026-12-01: research pass 37 (thirty-fourth standing agent, branch ot3-fan-gfx1065ah)
+
+Queue item 0 of pass 36: nothing stale. Run-bound items: `~/opentes3-work/logs/` held no `s1283-r7*` or `wgcmp-r12*`
+(release 7c's proof run in progress). A run-free subject from item 7: the census of every particle system's lighting
+(emission, blend, vertex-colour mode, space), the open question of whether SM2's fixed normal also mis-lights blood,
+weather puffs and spell particles. Scratch readers in `gfxah/` in the scratchpad (`census.mjs` on `gfxag/`'s NIF
+parser, `place.py` for placements and cell `AMBI`, `dxt2.mjs` for texture colour and clipping); nothing in the repo.
+Upstream read: OpenMW PR #2781 (the `(0.3, 0.3, 0.3)` normal comes from a D3D trace of vanilla) and issue #4954.
+
+- **New: `particles-lighting-classes-glow-census.md` (P1 for GL1).** All 678 systems by class. 65 self-lit effect
+  systems in 20 NIFs (atronachs, ancestor ghosts, bonelords, Sleepers, specters, Dagoth Ur, the Heart, Propylons,
+  Karstaag's fire, the Ghostfence) are additive with emission 0 and, being part of a creature or activator model, get
+  no white-ambient override: in their tombs (ambient luma 10-28) they draw at 4-22% of their texture and pulse with
+  the animation (GL1: emissive-only at load, free). 138 spell systems are drawn at 1.5-3x their texture without the
+  clamp; school colours bleach (saturation 0.25-0.55 down to 0.07-0.30): FL1's evidence, no new proposal. The fixed
+  normal is vanilla's; it also mis-lights blood, weather puffs (turned with the storm), cave-pool steam and centurion
+  exhaust (GL2 widens SM2). The Ghostfence sparkle (132 ACTI) is dropped past the grid (GL3, SM5's cards).
+- **Changed: `smoke-steam-plumes-lit-wind-distance.md`**: SM2 records that the fixed normal is vanilla's and points to
+  GL2.
+- **Comments:** the new note's 📎 comment posted; the plumes note's (88e286e3), INDEX.md's (f8857464) and this log's
+  (ef206483) updated, each checked identical to the committed file by `verify.py`.
+
+Queue for the next agent:
+
+0. A new pass that changes INDEX.md and this log sends both at its end, one per call (`verify.py` in the scratchpad).
+1. s1283 with `MEASURE_ON=1` on release 7c's images (log `~/opentes3-work/logs/s1283-r7.out`): `meshes > 0` per
+   tier, the paired draw change, `atlasPeakMb`, seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its two
+   INDEX rows.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`) into the parity note; s1068 on WebGPU. Any WebGPU
+   timestamp of the two ripple dispatches goes into the ripples note's Finding 3 (replacing the estimate).
+3. The live log once per pass: low and mid tiers, Balmora and Vivec, other machines for the 7-8 µs a draw figure,
+   whether `vd=` gets added; long frames at a first spell cast (the glow note's G2); exterior `gpuMs` in Ald'ruhn
+   against Seyda Neen on one machine; Vivec facing the canals against facing out to sea (WF1); Molag Amur facing the
+   fumarole field against facing away (SM6).
+4. AA zooms (K2, N3, FL2) when s1068 gets AA1-AA4.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber, also SP2/SP4); far-cascade shadows.
+6. Frames when the coordinator has a slot: pass 29's item 6, pass 30's Ald'ruhn burst, the glow note's two poses and
+   the Fireblade crop, the blood note's step 7, the ripples note's s1001 views, the falls note's views, the plumes
+   note's Molag Amur poses, plus the census note's step 4: an ancestor ghost in `Andrano Ancestral Tomb`, a walking
+   fire atronach in `Kogoruhn, Bleeding Heart` (8 frames over 2 s), a Propylon chamber, the Ghostfence at 600 and
+   6,000 units at 23:00, and a summon and an illusion cast at noon outdoors and indoors (saturation of the crop).
+7. Run-free subjects: interior dust beyond W3; creature eyes at night; lamps on walls and platforms (check
+   `lights-exterior-lamps-day-night.md` first); `base_anim_female.1st.nif`'s `enviro 01` on a `W_short sword` node;
+   the 4 untextured particle shapes (rockslides, `act_rockslide01`: emission 0.94, alpha-blended, no texture);
+   on-strike enchantment hit effects; swimming bodies seen from below the surface; the ashmire bubbles
+   (`terrain_ashmire_01`, 78 placements) and the 94 interior `active_bubbles00`; the Ghostfence pylons' own look
+   (`ex_gg_fence_*`, scrolled; GL3 covers only the sparkle); the Sotha Sil steam jets (`act_sotha_steam00`, 600 u/s);
+   `in_akulakhan00`'s 18 `Tx_Dagoth_Cloud` systems (additive E0, left lit in GL1: check whether they are glow or
+   steam, and their live count: rate x life gives an implausible ~19,750, so read the emit start/stop times).

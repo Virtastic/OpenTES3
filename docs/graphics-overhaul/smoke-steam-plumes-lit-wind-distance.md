@@ -154,7 +154,9 @@ In the same class path, replace the Lambert term of the sun with a view-dependen
 `sunScatter = sunDiffuse * min(1.6, 0.35 + 0.65 * hg(c, 0.55) / hg(0.0, 0.55))` with
 `c = dot(normalize(passViewPos), normalize(sun.position.xyz))` (1 when looking toward the sun) and
 `hg(c, g) = (1 - g*g) / pow(1 + g*g - 2*g*c, 1.5)` (Henyey-Greenstein, the textbook phase function used for clouds
-and fog). Side-lit: 1.0 of the sun; a plume between you and the sun: 1.6 (a bright rim); the sun behind you: 0.61. No dependency on yaw, so the fumarole fields light uniformly. Also apply it to the falls' mist and the
+and fog). Side-lit: 1.0 of the sun; a plume between you and the sun: 1.6 (a bright rim); the sun behind you: 0.61. No dependency on yaw, so the fumarole fields light uniformly. The fixed normal itself is vanilla's (OpenMW PR #2781 took `(0.3, 0.3, 0.3)` in model space from a
+Direct3D trace of the original), so SM2 is a deliberate departure; `particles-lighting-classes-glow-census.md` GL2
+widens it to every lit alpha particle. Also apply it to the falls' mist and the
 weather puffs later (same define).
 
 ### SM3 (P2, CPU, every tier): the wind bends the plumes
