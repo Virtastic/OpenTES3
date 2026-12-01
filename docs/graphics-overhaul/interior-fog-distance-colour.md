@@ -39,13 +39,14 @@ radius (a typical look across the room), "far wall" twice the 95th.
 | fog colour brighter than the ambient (a haze) | original 658; **after the floor 55** |
 | fog colour luma p10 / p50 / p90 (sRGB) | 11 / 36 / 52; 117 cells under 10 (black fog) |
 
-The places the harness films (s1280's interior anchors):
+The places the harness films (s1280's interior anchors, marked *) and a few others:
 
 | cell | ambient | fog colour | density | far wall | fog there: web | original |
 |---|---|---|---|---|---|---|
+| Vivec, Foreign Quarter Upper Waistworks * | (29, 23, 20) | (60, 41, 30) | 0.75 | 4018 | 0 | **0.41** |
 | Vivec, Hlaalu Waistworks | (55, 50, 45) | (45, 34, 23) | 0.75 | 4977 | 0.07 | **0.59** |
-| Balmora, Guild of Mages | (56, 67, 73) | (32, 46, 57) | 0.75 | 2208 | 0 | 0.08 |
-| Arkngthand, Hall of Centrifuge | (10, 10, 15) | (21, 26, 24) | 1.0 | 5988 | 0.37 | **0.84** |
+| Balmora, Guild of Mages * | (56, 67, 73) | (32, 46, 57) | 0.75 | 2208 | 0 | 0.08 |
+| Arkngthand, Hall of Centrifuge * | (10, 10, 15) | (21, 26, 24) | 1.0 | 5988 | 0.37 | **0.84** |
 | Ald-ruhn, Guild of Fighters | (65, 60, 60) | (57, 15, 15) | 0.75 | 2875 | 0 | 0.20 |
 | Vivec, Foreign Quarter Plaza | (74, 57, 40) | (66, 50, 34) | 0.25 | 3161 | 0 | 0 |
 
@@ -53,7 +54,8 @@ Readings:
 
 1. **The caves, tombs and ruins lost their depth.** In the original, a tenth of the interiors fog their far end
    completely (Abernanit, Ashinabi, Arkngthand's Deep Ore Passage, Akulakhan's Chamber in its red); on the web the same
-   ends sit at 45-79%. The Waistworks' far hall is 7% fogged instead of 59%.
+   ends sit at 45-79%. s1280's Upper Waistworks shows no fog at its far wall instead of 41%, the Hlaalu Waistworks 7%
+   instead of 59%.
 2. **The floor broke the fog's relation to the room.** The artists made half the interiors hazy (fog brighter than
    the ambient: dust, smoke, a lit mist); the floor lifted the walls to 0.25 and left the fog at its median luma of
    0.14, so in all but 55 cells the fog now *darkens* what it covers. Bringing the original distances back alone would
@@ -71,7 +73,9 @@ default view distance, for every density, on every tier. Two settings lines, no 
 (`k = minimumAmbientLuminance / relativeLuminance`, 1 when nothing was raised) and multiply the interior fog colour by
 `min(k, 3)` in `FogManager::configure(viewDistance, cell)`. The 658 hazy rooms stay hazy, the 117 black-fog caves
 stay black (0 times anything), and the ratio the artists set between the room and its air comes back. When OT3-1117
-lowers the floor under the tone curve, F2 follows automatically.
+lowers the floor under the tone curve, F2 follows automatically. The Upper Waistworks is the example: a haze
+(fog (60, 41, 30) over an ambient of (29, 23, 20)), the floor raises the ambient 2.7x, and F2 raises the fog with it,
+so its far hall turns a warm dusty amber rather than a darker brown.
 
 **F3. Window shafts take the cell's air** (for `windows-daylight-night-glow.md` W3). The shaft's colour is the
 daylight through the pane times the fog colour's chroma, `daylight * fog / max(max(fog.r, fog.g), max(fog.b, 0.02))`,
@@ -112,7 +116,7 @@ judge whether its start line shows before anyone changes the curve.
    page `true` on high, `?fogscatter=0` for the A/B.
 6. **Test:** s1280's interior anchors (`vivec-waistworks`, `balmora-mages`, `arkngthand`; `DRAWUP_INTERIORS=all` for
    every hour block) with `?intfog=0` against the default, the turn sequence for the fog start line. **Pass:** the
-   Waistworks' far hall visibly fogged (mean luma of the far quarter of the still moves toward the fog colour by
+   Upper Waistworks' far hall visibly fogged toward amber (mean luma of the far quarter of the still moves toward the fog colour by
    at least 30% of the gap), the Mages' Guild nearly unchanged, Arkngthand's far end fogged to its grey-green; and with
    F2, a hazy room's far wall lighter than its near wall, not darker. F4 on the high tier only: halos round the
    lanterns in Arkngthand, none in the plazas.

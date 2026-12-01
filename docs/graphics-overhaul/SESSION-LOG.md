@@ -453,8 +453,8 @@ and a DXT1/3/5 decoder) in the scratchpad; nothing in the repo.
 - **Interior fog** (`interior-fog-distance-colour.md`, new; answers item 4): the page's distant fog leaves the interior
   fog at `0..16384`, so with density d the fog runs `16384 (1 - d)..16384`, 2.3x the classic `7168 (1 - d)..7168`.
   On 1,316 interiors (density 1.0 in 580, 0.75 in most of the rest; far wall p50 2406 units): the far wall's fog is
-  p50 0.05 / p75 0.29 on the web against 0.21 / 0.68 originally (Waistworks 0.07 vs 0.59, Arkngthand's Hall of
-  Centrifuge 0.37 vs 0.84). The 0.25 interior floor raised 1,091 ambients and no fog colour: rooms with fog brighter
+  p50 0.05 / p75 0.29 on the web against 0.21 / 0.68 originally (s1280's Upper Waistworks 0 vs 0.41, Arkngthand's
+  Hall of Centrifuge 0.37 vs 0.84). The 0.25 interior floor raised 1,091 ambients and no fog colour: rooms with fog brighter
   than ambient (a haze) went from 658 to 55. F1 two settings lines (`distant interior fog end = 7168`), F2 the fog
   colour times the floor's factor (max 3x), F3 the window shafts (W3) take the fog's chroma and a strength from the
   density, F4 analytic point-light in-scattering on high in dense interiors.
@@ -466,7 +466,8 @@ Queue for the next agent:
 1. Fold release 2c's graphics frames in when a run makes them (s1068 AA, s1283, s1284, s1280 draw-up;
    `~/opentes3-work/logs/` and the pinned sweep worktree's `wasm-build/harness-out/`): AA on hair and star points, mips
    at range, the light cut, the cascades, the s992 band, the cloud horizon band, and now the interior fog (s1280's
-   `vivec-waistworks` far hall: `interior-fog-distance-colour.md` F1 predicts 0.07 fog today) and the bottles on
+   `vivec-waistworks`, the Foreign Quarter Upper Waistworks: `interior-fog-distance-colour.md` predicts no fog at its
+   far wall today, 0.41 with F1) and the bottles on
    `balmora-mages`' shelves (a frame to set G1's glint against).
 2. Exterior windows painted into wall textures (Hlaalu and Imperial facades): find them by texture so W4 covers whole
    towns, or accept the 289 placements as the scope.
