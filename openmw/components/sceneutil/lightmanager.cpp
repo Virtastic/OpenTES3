@@ -81,19 +81,24 @@ namespace
         return std::memcmp(a.ptr(), b.ptr(), 16 * sizeof(osg::Matrix::value_type)) == 0;
     }
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
     // OT3-1071: window.__omwLightStats, read per frame by the draw-up scenarios (drawup.mjs
-    // FRAME_STATE). Running totals since boot, published every 4th frame from update():
+    // FRAME_STATE). OT3-1105: TEST builds only (OMW_TEST_HOOKS, configure-openmw.sh); a release
+    // engine carries no counters and no EM_ASM (deploy/lib/verify-images.sh checks openmw.js).
+    // Running totals since boot, published every 4th frame from update():
     //   lists     light lists picked (one per lit node per frame and view);
+    //   lit       of those, the ones that got at least one light (the drawables lit);
     //   overflow  of those, the ones with more candidates than max lights (a cut was made);
     //   changed   overflowing picks of the main view whose winners differ from the node's last
     //             frame: a lamp switched on or off on that object (the pop the cut must not make
     //             while nothing in the world moved);
     //   repicks   picks for a second view in the same frame (OT3-1049: the water reflection, the map);
-    //   maxCand   the most candidates one node had since the last publish.
+    //   maxCand   the most candidates one node had since the last publish;
+    //   stateSets (not a total) the distinct light-list StateSets the frame before the publish
+    //             built (getLightListStateSet's cache: one per distinct set of lamps and view).
     struct WebLightStats
     {
-        double mLists = 0, mOverflow = 0, mChanged = 0, mRepicks = 0;
+        double mLists = 0, mLit = 0, mOverflow = 0, mChanged = 0, mRepicks = 0;
         unsigned mMaxCandidates = 0;
     };
     WebLightStats sWebLightStats;
@@ -558,23 +563,27 @@ namespace SceneUtil
 
         mLights.clear();
         mLightsInViewSpace.clear();
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
         if (frameNum % 4 == 0)
         {
+            // Before the cache is cleared below: its size is the last frame's distinct StateSets.
             EM_ASM(
                 {
                     var s = {};
                     s.lists = $0;
-                    s.overflow = $1;
-                    s.changed = $2;
-                    s.repicks = $3;
-                    s.maxCand = $4;
-                    s.maxLights = $5;
-                    s.frame = $6;
+                    s.lit = $1;
+                    s.overflow = $2;
+                    s.changed = $3;
+                    s.repicks = $4;
+                    s.maxCand = $5;
+                    s.maxLights = $6;
+                    s.stateSets = $7;
+                    s.frame = $8;
                     globalThis.__omwLightStats = s;
                 },
-                sWebLightStats.mLists, sWebLightStats.mOverflow, sWebLightStats.mChanged, sWebLightStats.mRepicks,
-                static_cast<double>(sWebLightStats.mMaxCandidates), static_cast<double>(getMaxLights()),
+                sWebLightStats.mLists, sWebLightStats.mLit, sWebLightStats.mOverflow, sWebLightStats.mChanged,
+                sWebLightStats.mRepicks, static_cast<double>(sWebLightStats.mMaxCandidates),
+                static_cast<double>(getMaxLights()), static_cast<double>(mLightListStateSetCache.size()),
                 static_cast<double>(frameNum));
             sWebLightStats.mMaxCandidates = 0;
         }
@@ -848,8 +857,10 @@ namespace SceneUtil
             for (std::size_t index : mCutWinners)
                 mLightList.push_back(candidates[index]);
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
             sWebLightStats.mLists += 1;
+            if (!mLightList.empty())
+                sWebLightStats.mLit += 1;
             sWebLightStats.mMaxCandidates
                 = std::max(sWebLightStats.mMaxCandidates, static_cast<unsigned>(candidates.size()));
             if (!newFrame)

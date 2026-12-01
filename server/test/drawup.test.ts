@@ -263,6 +263,33 @@ test('the frame state: parsed from the page read, and what changed between two f
   assert.doesNotThrow(() => new Function(`return ${m.FRAME_STATE}`));
 });
 
+test('OT3-1105: a raw read with the engine light and shadow counters; what changed is their growth, not the frame', opts, async () => {
+  const m = await lib();
+  const lights = { lists: 1000, lit: 900, overflow: 40, changed: 3, repicks: 10, maxCand: 12, maxLights: 16, stateSets: 120, frame: 400 };
+  const shadows = { cascades: 3, split: 1600, near: 1, far: 7000, maxDistance: 7168, frame: 400, light: true, dx: -0.6, dy: 0.11, dz: -0.79,
+    elev: 52.4, width: 8192, texel: 4, width0: 2048, texel0: 1, fadeStart: 6451, fadeEnd: 7168, night: false };
+  const raw = JSON.stringify({ t: 5, pose: null, vd: '8192', vdWhy: '', sky: null, hour: 20, cell: '-2,-7', region: 'Bitter Coast Region',
+    frameMs: 16, paging: [1, 2], misses: 0, lights, shadows });
+  const s = m.frameStateOf(raw);
+  assert.equal(s.lights.stateSets, 120);
+  assert.equal(s.lights.lit, 900);
+  assert.equal(s.shadows.texel0, 1);
+  assert.equal(s.shadows.night, false);
+  // Counters that only ran on (no cut change) and a sun a hair lower: nothing to attribute.
+  const quiet = { ...s, lights: { ...lights, lists: 1400, lit: 1260, overflow: 52, frame: 404, stateSets: 118 }, shadows: { ...shadows, frame: 408, elev: 52.2 } };
+  assert.deepEqual(m.stateDelta(s, quiet), [], 'running totals and the frame number are not a change');
+  // A cut list changed its lamps, the StateSets halved, the night light took over and the map grew.
+  const loud = { ...s, lights: { ...lights, lists: 1400, changed: 7, stateSets: 60, frame: 404 },
+    shadows: { ...shadows, night: true, elev: 4.1, width: 16384, texel: 8, frame: 408 } };
+  const d = m.stateDelta(s, loud);
+  assert.deepEqual(d.map((x: Any) => x.what), ['light cut changes', 'light StateSets', 'shadow width', 'night light', 'shadow light elevation']);
+  assert.deepEqual(d[0], { what: 'light cut changes', from: 0, to: 4 });
+  // An engine without them (release, or a bake before the hooks) reads null and the summary says so.
+  const none = { ...s, lights: null, shadows: null };
+  assert.deepEqual(m.stateDelta(none, none), []);
+  assert.match(m.stateSummary([none]), /light stats not exposed by this engine; shadow stats not exposed/);
+});
+
 test('settings.cfg sections and the field of view', opts, async () => {
   const m = await lib();
   const s = m.settingsSections('[Shadows]\nenable shadows = true\nnumber of shadow maps = 3\n[Shaders]\nlighting method = shaders compatibility\nmax lights = 8\n[Camera]\nfield of view = 55\n[Other]\nx = 1\n[Shaders]\nmax lights = 16\n');

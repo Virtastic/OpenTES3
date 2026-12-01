@@ -137,6 +137,15 @@ against near-equal newcomers (`components/sceneutil/lightcut.hpp`, host-tested i
 view matrix as well as the ids, re-picking a node's list for a second view in the same frame
 (`components/sceneutil/lightmanager.cpp`).
 
+### The draw-up's light and shadow counters (OT3-1105, TEST builds only)
+`window.__omwLightStats` (`lightmanager.cpp`: light lists picked, lit, cut at `max lights`, cut
+lists whose lamps changed, the most candidates, the distinct light-list StateSets) and
+`window.__omwShadowStats` (`mwshadowtechnique.cpp`: cascades and split, the shadow light's
+direction and elevation, the base and cascade-0 map width and texel size, the fade, whether the
+night light casts, set from `RenderingManager::setNight`) explain what the draw-up scenarios
+(`wasm-build/drawup.mjs` FRAME_STATE) see. They compile only with `OMW_TEST_HOOKS`; the release
+check (`deploy/lib/verify-images.sh`) refuses an `openmw.js` that names them.
+
 ### Terrain layers four to a pass (OT3-1073)
 Upstream draws a terrain chunk once per texture layer, each pass lit, fogged and blended by its
 blendmap. The web binds up to four layers and their blendmaps in one pass
@@ -492,8 +501,8 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/components/sceneutil/lightmanager.cpp`
 - `openmw/components/sceneutil/lightmanager.hpp` — OT3-1071/1049: the held light ids and the view a list was picked for
 - `openmw/components/sceneutil/morphgeometry.cpp`
-- `openmw/components/sceneutil/mwshadowtechnique.cpp`
-- `openmw/components/sceneutil/mwshadowtechnique.hpp`
+- `openmw/components/sceneutil/mwshadowtechnique.cpp` — OT3-1105: `__omwShadowStats` (TEST builds)
+- `openmw/components/sceneutil/mwshadowtechnique.hpp` — OT3-1105: `setWebShadowNight`, the recorded map extents
 - `openmw/components/sceneutil/rtt.cpp` — OT3-1014: RTT depth attachments sample NEAREST on the web (the water's refraction depth)
 - `openmw/components/sceneutil/screencapture.cpp`
 - `openmw/components/sceneutil/shadow.cpp`

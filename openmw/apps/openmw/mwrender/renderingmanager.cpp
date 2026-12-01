@@ -40,6 +40,7 @@
 #include <components/sceneutil/cullsafeboundsvisitor.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/mwshadowtechnique.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/shadow.hpp>
@@ -618,6 +619,14 @@ namespace MWRender
 
         mPostProcessor->getStateUpdater()->setSunPos(osg::Vec4f(position, 0.f), mNight);
         mPostProcessor->getStateUpdater()->setSunVec(osg::Vec4f(-sunlightPos, 0.f));
+    }
+
+    void RenderingManager::setNight(bool isNight)
+    {
+        mNight = isNight;
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+        SceneUtil::setWebShadowNight(isNight); // OT3-1105: window.__omwShadowStats.night
+#endif
     }
 
     void RenderingManager::addCell(const MWWorld::CellStore* store)

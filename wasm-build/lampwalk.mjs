@@ -93,7 +93,7 @@ export function lightDelta(states) {
  * finding beside them is the pop to read).
  */
 export function lightVerdict(kind, delta) {
-  if (!delta) return { problems: ['the engine exposes no window.__omwLightStats: a bake before OT3-1071 (rebake the engine)'], notes: [] };
+  if (!delta) return { problems: ['the engine exposes no window.__omwLightStats: a bake before OT3-1071, or a release (TEST_HOOKS=0) engine'], notes: [] };
   const problems = [], notes = [];
   if (kind === 'still' && delta.changed > 0) problems.push(`standing still, ${delta.changed} object light lists changed their lamps (the cut must hold with nothing moving)`);
   else if (delta.changed > 0) notes.push(`${delta.changed} light-list cut changes of ${delta.overflow} overflowing picks`);
@@ -111,7 +111,7 @@ export function shadowVerdict(states, { maps, split, interior = false } = {}) {
   const s = (states ?? []).map((x) => x?.shadows).filter((v) => v && typeof v === 'object' && Number.isFinite(v.cascades));
   const out = { readings: s.length, cascades: [...new Set(s.map((v) => v.cascades))], splits: [...new Set(s.map((v) => v.split))], problems: [] };
   if (interior) return out;
-  if (!s.length) { out.problems.push('the engine exposes no window.__omwShadowStats: a bake before OT3-1048 (rebake the engine)'); return out; }
+  if (!s.length) { out.problems.push('the engine exposes no window.__omwShadowStats: a bake before OT3-1048, or a release (TEST_HOOKS=0) engine'); return out; }
   if (Number.isFinite(maps) && s.some((v) => v.cascades !== maps)) out.problems.push(`cascades ${out.cascades.join('/')}, the page asked for ${maps}`);
   if (maps >= 2) {
     const sp = s.map((v) => v.split).filter(Number.isFinite);

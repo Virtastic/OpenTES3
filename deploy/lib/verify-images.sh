@@ -34,6 +34,8 @@ verify_engine_image() {
     d=/srv/e/$(cat /srv/engine-version.txt)
     [ -s "$d/openmw.js" ] && [ -s "$d/openmw.data" ] || { echo "FAIL no engine in $d"; exit 1; }
     if grep -q omw_debug_ "$d/openmw.js"; then echo "FAIL openmw.js exports omw_debug_* (TEST_HOOKS=1 build)"; exit 1; fi
+    # OT3-1105: the draw-up counters (lightmanager.cpp, mwshadowtechnique.cpp EM_ASM) are TEST builds only.
+    if grep -q "__omwLightStats\|__omwShadowStats" "$d/openmw.js"; then echo "FAIL openmw.js publishes __omwLightStats/__omwShadowStats (TEST_HOOKS=1 build)"; exit 1; fi
     grep -q "scripts.mp.buildflags" "$d/openmw.data" || { echo "FAIL player.lua not found in openmw.data; the check cannot see the baked Lua"; exit 1; }
     if grep -q "testHooks = true" "$d/openmw.data"; then echo "FAIL openmw.data has buildflags.lua testHooks = true"; exit 1; fi
     # OT3-439: the @testhook regions were blanked too (strip-testhooks.awk): mpSetItemState lives only inside them.

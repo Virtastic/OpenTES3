@@ -171,10 +171,15 @@ export function turnTarget(startYaw, elapsedMs, turn = TURN) {
 /**
  * One page read per frame (c.eval, JSON): the pose mirror, the dynamic view distance and why, the
  * sky the engine draws, the game hour, the cell and region, the engine's 1 s frame mean, the
- * object paging chunk counters, the streamed reads, and -- when an engine exposes them --
- * window.__omwLightStats (the per-object light lists: the lights an object got against the
- * limit) and window.__omwShadowStats (the cascades, the active split): no engine has them yet
- * (OT3-1032's engine half may add them), so they are null on today's bakes and recorded as such.
+ * object paging chunk counters, the streamed reads, and the engine's attribution counters (TEST
+ * builds only, OMW_TEST_HOOKS; null on a release engine or a bake before them):
+ *   window.__omwLightStats (lightmanager.cpp, OT3-1071/OT3-1105), running totals: lists picked,
+ *     lit (got a light), overflow (cut at max lights), changed (a cut list's lamps changed since
+ *     the node's last frame: the pop signal), repicks; and per publish maxCand, maxLights,
+ *     stateSets (distinct light-list StateSets the last frame built);
+ *   window.__omwShadowStats (mwshadowtechnique.cpp, OT3-1048/OT3-1105): cascades, split, near,
+ *     far, maxDistance; light, dx/dy/dz (the light's direction), elev (degrees above the horizon),
+ *     width/texel (base map, units), width0/texel0 (cascade 0), fadeStart/fadeEnd, night.
  */
 export const FRAME_STATE = 'JSON.stringify((function(){var s=(window.omw&&window.omw.state)||{},p=window.__omwPagingStats||null,F=window.StreamFS,st=(F&&F.stats)?F.stats():{};'
   + 'var g=null;try{g=JSON.parse(s.gameTime||"null")}catch(e){}'
@@ -220,9 +225,45 @@ export function stateDelta(a, b) {
   if (a.paging && b.paging && (a.paging[0] !== b.paging[0] || a.paging[1] !== b.paging[1])) push('paging chunks', a.paging.join('/'), b.paging.join('/'));
   if (Number.isFinite(a.misses) && Number.isFinite(b.misses) && a.misses !== b.misses) push('streamed reads', a.misses, b.misses);
   if (a.frameMs > 0 && b.frameMs > 0 && Math.max(a.frameMs, b.frameMs) / Math.min(a.frameMs, b.frameMs) > 1.5) push('frame ms', a.frameMs, b.frameMs);
-  if (JSON.stringify(a.lights) !== JSON.stringify(b.lights)) push('lights', a.lights, b.lights);
-  if (JSON.stringify(a.shadows) !== JSON.stringify(b.shadows)) push('shadows', a.shadows, b.shadows);
+  lightDelta(a.lights, b.lights, push);
+  shadowDelta(a.shadows, b.shadows, push);
   return out;
+}
+
+const num = (x) => Number.isFinite(x);
+/**
+ * OT3-1105: the light counters are running totals and carry a frame number, so two readings always
+ * differ; what attributes a finding is their growth. 'light cut changes' (a cut list's lamps
+ * changed between the frames: the pop the cut makes), 'max lights' and 'light StateSets' (the
+ * distinct lamp sets, when they differ by more than a quarter).
+ * Readings of another shape (an older engine) fall back to the whole object.
+ */
+function lightDelta(a, b, push) {
+  if (a && b && num(a.lists) && num(b.lists)) {
+    if (num(a.changed) && num(b.changed) && b.changed > a.changed) push('light cut changes', 0, b.changed - a.changed);
+    if (num(a.maxLights) && num(b.maxLights) && a.maxLights !== b.maxLights) push('max lights', a.maxLights, b.maxLights);
+    if (num(a.stateSets) && num(b.stateSets) && Math.max(a.stateSets, b.stateSets) > 0
+      && Math.abs(a.stateSets - b.stateSets) / Math.max(a.stateSets, b.stateSets) > 0.25) push('light StateSets', a.stateSets, b.stateSets);
+    return;
+  }
+  if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) push('lights', a ?? null, b ?? null);
+}
+
+/**
+ * OT3-1105: the shadow fields that explain a finding, not the frame number: the cascades and the
+ * split, the shadow map's width (and cascade 0's), the night light taking over, the fade, and the
+ * light's elevation by more than half a degree (the sun moves a little every frame).
+ */
+function shadowDelta(a, b, push) {
+  if (a && b && num(a.cascades) && num(b.cascades)) {
+    for (const [k, what] of [['cascades', 'shadow cascades'], ['split', 'shadow split'], ['width', 'shadow width'], ['width0', 'shadow cascade 0 width'],
+      ['fadeStart', 'shadow fade start'], ['fadeEnd', 'shadow fade end'], ['night', 'night light'], ['light', 'shadow light']]) {
+      if (a[k] !== undefined && b[k] !== undefined && a[k] !== b[k]) push(what, a[k], b[k]);
+    }
+    if (num(a.elev) && num(b.elev) && Math.abs(a.elev - b.elev) > 0.5) push('shadow light elevation', a.elev, b.elev);
+    return;
+  }
+  if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) push('shadows', a ?? null, b ?? null);
 }
 
 /** The settings of a settings.cfg text, by section: { Section: { key: value } } for the sections asked (later lines win). */

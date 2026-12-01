@@ -318,6 +318,11 @@ namespace SceneUtil {
         // worst with water reflection on). Not used on the desktop path.
         const osg::Camera*                      _emsLatchViewCamera = nullptr;
 
+        // OT3-1105 (written in TEST builds only, OMW_TEST_HOOKS): the last base ortho half-width
+        // (units) and the last cascade crop half (base clip space), for window.__omwShadowStats.
+        double                                  _webBaseHalf = 0.0;
+        double                                  _webCropHalf = 0.0;
+
         class DebugHUD final : public osg::Referenced
         {
         public:
@@ -347,6 +352,12 @@ namespace SceneUtil {
         osg::ref_ptr<osgUtil::RenderBin> _shadowsBin;
         osg::ref_ptr<osg::StateSet> _shadowsBinStateSet;
     };
+
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+    // OT3-1105: tell window.__omwShadowStats whether the light casting is the night light
+    // (RenderingManager::setNight, from WeatherManager's isNight). TEST builds only.
+    void setWebShadowNight(bool night);
+#endif
 
 }
 
