@@ -80,6 +80,16 @@ async function checkLines(id: string, lines: Line[]) {
   }
 }
 
+// ---------------------------------------------------------------- s1341: the attack on Falco (finding 061)
+interface S1341 { LINES: Line[]; serverRules: string; RUG: { x: number; y: number; z: number } }
+test('s1341: the CO_12a / CO_12 lines it clicks are the lines the ESMs give for that state', { skip }, async () => {
+  const s = await load<S1341>('s1341');
+  await checkLines('s1341', s.LINES);
+  assert.match(s.serverRules, /scriptClasses\s*=\s*true/, 's1341 is the class table ON proof (finding 061)');
+  const rugRef = { x: -201762, y: 160794 }; // Bloodmoon.esm ac_furn_rug_colony2 (ref 29434) in -25,19
+  assert.ok(Math.hypot(s.RUG.x - rugRef.x, s.RUG.y - rugRef.y) < 40, 's1341 stands A on the tower rug ColonyAssassin reads');
+});
+
 // ---------------------------------------------------------------- s1220: Raven Rock's two choices
 interface S1220 { LINES: Line[]; BUILDINGS: Record<string, string[]>; COLONY: string; SHRINE: string; layoutAfter: (s: number[]) => Record<string, boolean>; PATH: { a: number[]; b: number[] }; managedPeer: boolean; serverRules: string }
 
