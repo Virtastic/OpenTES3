@@ -236,3 +236,33 @@ What it settles and what it leaves open:
   exterior's data stream, not the atlas (`atlasMs` 30). The renderer is not on the line, so WebGL2 against WebGPU is
   unknown for this session.
 - Still open: low and mid tiers (no line yet), Balmora and Vivec, and the look (mip seams at the gutters, step 6).
+
+## Live, release 6: the same session, 15 minutes on (read 2026-12-01 16:02 UTC, pass 30)
+
+The gateway's log, read once more (counted, no line copied), holds 159 `[telemetry]` lines, still the one high-tier
+session in character creation. **The atlas grows as the town streams in**, and refuses only on waste:
+
+| time (UTC) | scene | `atlasMeshes` | `atlasMerged` | `atlasMb` / `atlasPeakMb` | `atlasMs` | `atlasRefused` fit/waste/budget |
+|---|---|---|---|---|---|---|
+| 15:50:46 | Seyda Neen (-2,-9), first look | 22 | 46 | 1.6 / 2.1 | 30 | none |
+| 15:52:16-15:52:39 | same cell, neighbours loading | 31, 33, 41, 45 | 67, 77, 89, 96 | 1.9 / 2.1-2.3 | 42-57 | 0/1-3/0 |
+| 15:54:16 | same cell, settled | 49 | 100 | 1.9 / 2.3 | 61 | 0/3/0 |
+| 15:59:40 | Census and Excise Office | 61 | 124 | 2.0-2.3 / 2.3 | 77 | 0/5/0 |
+
+- **A1 keeps working as cells stream:** 22 meshes became 49 in the same cell over 3.5 minutes, each step on a cell
+  load. The cumulative build time is 77 ms for 124 merged state sets; the peak stays at **2.3 MB**, 1.2% of the
+  192 MB budget, so `refusedBudget` is 0 everywhere and the low tier's 96 MB would not bind either.
+- **The long frames are not the atlas.** Every frame over 1 s on these lines (13 of them, 1.6-41 s) carries an
+  `sfsStallMs` of the same size or is a cell change: the data stream, as at 15:50. The atlas's own step is 4-16 ms
+  per growth.
+- **`refusedWaste` 3 to 5**: a handful of meshes whose UVs would waste most of a tile; none refused for fit.
+- **The draw saving is still not measurable from the field, and the field says it matters less than hoped:** the
+  same cell went from 714 to about 3,350 draws as the neighbours loaded (p50 of 61 settled lines), with 100 merged
+  state sets. 100 folds in 3,350 draws is at most **3%**, below the 5-12% guess in the cost table. On this session
+  each draw costs about 8 µs of engine CPU (`budget-realism-per-tier-combined.md`, "Field, release 6"), so the atlas
+  saves at most 0.8 ms of a 35 ms frame here. The atlas stays worth having (free, 2.3 MB), but the Seyda Neen draw
+  count needs the other draw levers (terrain in one pass, OT3-1073; one draw per NPC body, OT3-1108 and OT3-1114;
+  the archived `perf-cpu-draw-calls.md`), not texture sharing alone.
+- **s1283 did not run in release 7's proof run**: it is a measurement scenario and skips without `MEASURE_ON=1`
+  (`proof-r7.out`: "SKIP ... set MEASURE_ON=1"). The A/B needs the coordinator to run it with that flag.
+- Still open: low and mid tiers, Balmora and Vivec, the A/B (s1283 with `MEASURE_ON=1`), and the look (step 6).

@@ -48,6 +48,39 @@ What it means:
 4. The live atlas fields read `atlasMeshes=0` on every line: the atlas builds nothing live either
    (`atlas-retail-mip-chains.md`).
 
+## Field, release 6 (live, 2026-12-01 15:48-16:02 UTC, pass 30)
+
+The first player on release 6: one high-tier WebGL2 session in character creation, 159 lines (read once, counted,
+no line copied). The page runs uncapped on this machine (164 fps in the prison ship: a high-refresh display), so
+`fps` is the engine's own limit here. Medians of the settled 5 s windows (frames over 1 s, all data-stream stalls,
+left out):
+
+| scene | lines | fps | `frameMs` | `gpuMs` | draws | programs | `texb` |
+|---|---|---|---|---|---|---|---|
+| Imperial prison ship | 18 | 164 | 4.5 | 3.2 | 255 | 24 | 158 |
+| Seyda Neen (-2,-9), first look | 8 | 76 | 12.7 | 7.2 | 714 | 144 | 750 |
+| same cell, neighbours loading | 7 | 48 | 21.5 | 12.1 | 2,095 | 159 | 1,298 |
+| same cell | 7 | 42 | 24.1 | 14.1 | 2,510 | 178 | 1,383 |
+| same cell, settled | 61 | **29** | **34.7** | 20.7 | **3,351** | 294 | 1,913 |
+| Census and Excise Office | 31 | 105 | 9.3 | 5.3 | 506 | 47 | 304 |
+
+What it adds:
+
+1. **Engine CPU scales with draws: about 8 µs a draw** on this machine (12.7 ms at 714 draws, 34.7 at 3,351; the four
+   Seyda Neen rows lie on one line within 1 ms). `gpuMs` stays at 0.6 of `frameMs` throughout, so this player is
+   **CPU-bound by draw count** in the first town, at 29 fps on a high tier, with a GPU that would give about 48.
+2. **Seyda Neen's settled view is 3,351 draws**, 1.5x session B's 2,306 earlier today and 4.7x the first look.
+   The view grows as the neighbouring cells stream in, with the same 13 actors. Session A (11:05) never reached it.
+   The line does not say the view distance, so whether the controller (`viewdistctl.lua`, target 20 ms, steps down
+   over 22 ms) stepped down and found it futile, or held, is unknown: add `vd=` and `vdWhy=` (its `s.vd`, `s.why`)
+   to the `[telemetry]` line beside `draws=` (page only, free), as step 1 below already adds the GPU.
+3. **So every realism item that adds draws or a scene pass costs this player directly** (R-3 below): a second shadow cascade's caster draws, planar water reflection's second scene, more groundcover. A
+   1,000-draw addition is about 8 ms here, 23% more frame time. The draw levers (OT3-1073 terrain in one pass,
+   OT3-1114 one draw per NPC body, OT3-1069 the atlas) come first; the atlas folds 100 state sets here, at most 3%
+   of the draws (`atlas-retail-mip-chains.md`).
+4. Interiors are cheap for this machine (105-164 fps), so the interior realism items (MD1, I1, F4, the window
+   shafts) fit its budget; exteriors do not, until the draw count falls.
+
 ## The combined cost, item by item (GPU ms at 1080p on the reference integrated GPU)
 
 The reference GPU is the one the notes quote ("an iGPU": Iris Xe or Vega 8 class, about 2 TFLOPS, about 40-50 GB/s

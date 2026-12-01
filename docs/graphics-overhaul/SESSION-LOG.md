@@ -226,3 +226,43 @@ Queue for the next agent:
    walkways, so a static-mesh pass with the NIF bounds would size MD3/LE1 there); `underwater-view-diving.md`
    finding 4 could point to the sea-glow note, and the sea-glow note's step 1 to the mood-lights note's `Glow` kind,
    when next touched.
+
+---
+
+## 2026-12-01: research pass 30 (twenty-seventh standing agent, branch ot3-fan-gfx1065aa)
+
+Queue item 0: the mood-lights note's 📎 comment (0df7e769) was updated from the committed file and checked identical
+by script (18,346 characters). INDEX.md's (f8857464) is updated at the end of this pass, after this pass's own rows,
+so it is sent once. Item 1: **s1283 did not run in release 7's proof run** (`proof-r7.out`: SKIP, it is a measurement
+scenario and needs `MEASURE_ON=1`); the A/B needs the coordinator to run it with that flag. Item 2: no `wgcmp-r12*`
+log yet. Item 3: the live gateway log read once at 16:02 UTC (counted, no line copied): the same single high-tier
+session, now 159 lines.
+
+- **`atlas-retail-mip-chains.md`** ("Live, release 6: the same session, 15 minutes on"): the atlas grows as the town
+  streams in (22 to 49 meshes in Seyda Neen, 100 merged; 61 and 124 with the Census office), peak 2.3 MB, 77 ms in
+  all, `atlasRefused` waste 3-5 only; the long frames are data-stream stalls. The settled town is 3,351 draws, so the
+  atlas saves at most 3%.
+- **`budget-realism-per-tier-combined.md`** ("Field, release 6"): engine CPU about 8 µs a draw on this player (714
+  draws 12.7 ms, 3,351 draws 34.7 ms and 29 fps, `gpuMs` 0.6 of it); interiors 105-164 fps. Draw levers come
+  before any draw-adding realism item; add `vd=`/`vdWhy=` to the telemetry line.
+- **New: `particles-soft-fade-size-eye.md`** (item 7's storms check, widened): all 679 retail particle systems lose
+  15.5% alpha to `soft.glsl`'s 0.845 shift; size/3 fade is nothing for embers and up to 578 units for Akulakhan's
+  steam; the weather puffs pop at the near plane. SP1-SP4, all free. Scratch reader `gfxaa/psize.py` (sizes from the
+  controllers) in the scratchpad; nothing in the repo.
+
+Queue for the next agent:
+
+0. Check the 📎 comments of this pass match the committed files (INDEX.md f8857464, SESSION-LOG.md ef206483, the
+   atlas note c87ffda9, the budget note 9e884890, the new particles note): any not updated in pass 30 goes first.
+1. s1283 with `MEASURE_ON=1` (ask the coordinator; release 7's proof run skipped it): `meshes > 0` per tier, the
+   paired draw change, `atlasPeakMb`, seams at 2 m and 30 m.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`) into the parity note; s1068 on WebGPU.
+3. The live log once per pass: low and mid tiers, Balmora and Vivec atlas figures, more sessions for the 8 µs a
+   draw figure (one machine so far), and whether `vd=` gets added.
+4. AA zooms (K2, N3, FL2) when s1068 gets AA1-AA4.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber, now also for SP2/SP4); far-cascade shadows.
+6. Frames when the coordinator has a slot: as pass 29's item 6, plus an Ald'ruhn ashstorm burst for SP3 (frames
+   whose luma jumps against both neighbours).
+7. Run-free subjects: interior dust beyond W3; NPC and creature eyes at night; lamps on walls and platforms (Vivec's
+   and Ebonheart's 237 streetlights); particle blend modes per system (which of the 679 use source alpha, so SP1's
+   gain is exact); the storms note's AS5 line could point to the particles note when next touched.
