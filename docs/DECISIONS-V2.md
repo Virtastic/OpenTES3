@@ -1196,3 +1196,67 @@ still recommended.
 server files added since that branch was cut moved to AGPL as well (none ports OpenMW code),
 `NOTICE` section 4 and the README's "Game data and trademarks", "License and use" and hosted-copy
 bullet reworded. Licence text and comments only: no behaviour change.
+## OT3-1096 Resting moves the character's own clock (2026-12-01, delegated)
+
+**Problem.** In the shared world a Wait or a Rest could not bring the night or the next hour
+(OT3-1063 finding 003). OT3-108 made a rest personal (the character's `timeOffsetHours`, never
+the world's clock), and OT3-278 (`[rules] restSky = "shared"`) let only whole days of it reach
+the rester's engine clock, so the clock slewed back to the shared hour. Every quest step gated on
+the hour therefore needed a real-time wait of up to 40 minutes: Fargoth's lookout
+(`lookoutScript`, 22:00 to 4:00), the Sleepers (`sleeperScript`, 18:00 to 6:00), Taren Andoren,
+the Raven Rock conspirators (20:00 to 22:00), the lycanthrope's change, Barenziah's assassin and
+any dialogue filter on the `GameHour` global.
+
+**Decision.** A rest or a wait moves the resting character's **own clock** in full, for
+everything that character's scripts and dialogue see: `GameHour`, `Day`, `Month`, `Year` and
+`DaysPassed` on their engine, and the engine's own TimeStamp (powers, disease, restocks on that
+client). The clock keeps running from there. The **drawn sky** (sun, moons, sky colours, the
+night/day lighting, torches outdoors, the sun percentage) stays on the world's hour, which is what
+the friend beside you sees and what the sim peer burns a vampire by. Other players' clocks never
+move.
+
+**How.**
+- Server (`m7.ts offsetBody`): `TimeOffset` is `{hours, sky, clock, split}`. `sky` is as before
+  (whole days under `restSky = "shared"`). `clock` = all of `hours` under the new
+  `[rules] restClock = "character"` (default; configcheck ships `character`), `sky` under
+  `"sky"` (the OT3-278 behaviour, kept as an operator fallback without a rebake). `split: true`
+  when the two differ.
+- Client (`world.lua MP_TimeOffset`): the engine clock is kept at the world's clock plus `clock`
+  (the slew no longer pulls it back), and the engine is told to draw its sky `clock - sky` hours
+  behind it (`mp.setSkyLagHours`). After the first split answer, a later rest holds the sky back
+  at once (before the round trip); a refused rest drops the hold. Leaving the world resets it.
+- Engine (`DateTimeManager::getSkyTimeStamp`, the lag): `World::updateWeather`, `useTorches`,
+  `getSunPercentage` and the post-processing game hour read the sky stamp; scripts, dialogue and
+  everything else read the clock. Lag 0 (single player, the sim peer, `restSky = "personal"`) is
+  the old behaviour exactly.
+
+**Persistence and drift.** The offset is the character's `timeOffsetHours` in players.db: it only
+grows (OT3-278 made it unbounded and monotonic), so the character's clock is never behind the
+world's and never goes back. On relog the join's `TimeOffset` hands the whole clock back before
+the world's clock is adopted: the character comes back at their own hour under the shared sky.
+
+**Party.** A member's rest moves **only that member's clock** (the offset is per character, not
+per party; the party anchor's view of weather overrides, OT3-273, does not touch the clock). No
+surprises for friends: nobody is fast-forwarded by someone else's nap. Two friends who want the
+same night each wait for it.
+
+**Limits (accepted).**
+- The sky does not show the rester's hour: a character can be at 22:00 for their quests under a
+  noon sky. That is the point of the split (one sun for everyone).
+- A character who has never rested learns that the sky is split only from the first answer, so
+  their first rest's sky may show the rested hour for one round trip before it settles back.
+- What a time-gated script does to the **shared** world still happens for everyone, as with
+  `restSky = "personal"`: Fargoth's lookout walk (a client-class script; the holder walks him) is
+  seen by all, at the hour of the character who triggered it.
+- World-class scripts on the sim peer read the world's clock: `HolamayanCover` (the shrine's
+  dawn/dusk doors) and the werewolf on-death scripts. They make shared, visible world effects, so
+  they stay on the shared clock. The scanner shows every other `GameHour` reader in Morrowind,
+  Tribunal and Bloodmoon is client class (runs on the character's own engine).
+- The lycanthrope's change (`werechangeScript`, client class) follows the character's own night;
+  the vampire's sun damage follows the shared sky (the peer's), as the sky the vampire sees.
+
+**Proof.** Lua runner (OT3-1096 block, 10 checks that fail on the old code), server tests
+(`worldtime.test.ts`: the split, the relog, `restClock = "sky"`), and s1096 (written, not run):
+A waits 13 h to 22:00 and Dralas Gilu's sleeper greeting writes A's A1_SleepersAwake 1 while B,
+beside her at the world's 09:00, is not greeted; both skies read 09:00; A's relog keeps 22:00.
+Needs an engine bake (C++ and client Lua) and a peer build (server TS).

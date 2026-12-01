@@ -1,5 +1,6 @@
 #include "datetimemanager.hpp"
 
+#include <cmath>
 #include <cstdlib>
 
 #include <components/l10n/manager.hpp>
@@ -110,6 +111,27 @@ namespace MWWorld
     TimeStamp DateTimeManager::getTimeStamp() const
     {
         return TimeStamp(mGameHour, mDaysPassed);
+    }
+
+    // OT3-1096: the clock less the lag, carried across midnight; never before day 0.
+    TimeStamp DateTimeManager::getSkyTimeStamp() const
+    {
+        if (mSkyLagHours <= 0.0)
+            return getTimeStamp();
+        double total = static_cast<double>(mDaysPassed) * 24.0 + mGameHour - mSkyLagHours;
+        if (total < 0.0)
+            total = 0.0;
+        const double day = std::floor(total / 24.0);
+        float hour = static_cast<float>(total - day * 24.0);
+        if (hour >= 24.f) // float rounding of a value just under a whole day
+            hour = 0.f;
+        return TimeStamp(hour, static_cast<int>(day));
+    }
+
+    void DateTimeManager::setSkyLagHours(double hours)
+    {
+        // A lag of a year or more is a bad value, not a rest: keep the sky on the clock.
+        mSkyLagHours = (std::isfinite(hours) && hours > 0.0 && hours < 24.0 * 365.0) ? hours : 0.0;
     }
 
     void DateTimeManager::setGameTimeScale(float scale)

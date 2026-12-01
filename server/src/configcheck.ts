@@ -512,6 +512,7 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
   return [
     { key: '[rules] thiefShout', value: r.thiefShout ?? true, ships: true, why: 'a reported theft makes the witness shout "Thief!" for everyone near (OT3-510)' },
     { key: '[rules] restSky', value: r.restSky, ships: 'shared', why: 'one sun for everyone; "personal" lets each character\'s rest move its own clock' },
+    { key: '[rules] restClock', value: r.restClock ?? 'character', ships: 'character', why: 'a rest moves the resting character\'s own clock in full for their scripts and dialogue ("come back tomorrow", night-only quest steps) while the sky stays shared (OT3-1096); "sky" = the clock follows the sky' },
     { key: '[rules] duels', value: r.duels, ships: true, why: 'a duel both accepted is the only player damage' },
     { key: '[rules] playerCollision', value: r.playerCollision ?? 'off', ships: 'off', why: 'strangers do not block doorways' },
     { key: '[rules] partyCredit', value: r.partyCredit ?? 'adjacent', ships: 'adjacent', why: 'party quest credit only for a member one stage behind (OT3-409)' },

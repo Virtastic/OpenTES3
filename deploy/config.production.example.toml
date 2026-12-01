@@ -147,6 +147,7 @@ killEffectCheck = "observe"      # ships "observe"; enforce = a co-fighter outsi
 # [rules]  pvp = false, duels = true      a duel both accepted is the only player damage
 # [rules]  thiefShout = true              a reported theft's witness shouts "Thief!" (OT3-510)
 # [rules]  restSky = "shared"             one sun for everyone
+# [rules]  restClock = "character"        a rest moves the rester's own script clock in full (OT3-1096)
 # [rules]  playerCollision = "off"        strangers do not block doorways
 # [rules]  partyCredit = "adjacent"       party quest credit only one stage behind (OT3-409)
 # [economy] merchantPurse = "character"   each character its own merchant purse

@@ -5,7 +5,7 @@
 | Category | rest and time; quests |
 | Severity | high for the single-player bar. Several quest steps happen only at certain hours, and the player cannot Wait for them; they must stand around for up to 40 real minutes |
 | Who | everyone on the multiplayer server, solo or with friends |
-| Status | **decision** (product call: `[rules] restSky`; the code exists) |
+| Status | **decided 2026-12-01 (OT3-1096, delegated) and fixed in the code**: a rest moves the character's own clock in full for their scripts and dialogue, the drawn sky stays shared (`[rules] restClock = "character"`, DECISIONS-V2 "OT3-1096"). Proof: s1096 (written), the Lua runner and worldtime.test.ts. Needs the engine bake and the peer |
 | Ticket | OT3-1063 |
 
 ## Where

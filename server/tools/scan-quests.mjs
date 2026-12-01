@@ -228,8 +228,9 @@ export function isAmbient(a, onActor) {
  *  clock is per character), so on the peer's shared clock a personal rest never advances it.
  *  The class stays `world` (why gets `day-counter`); [sharing] personalDayCounters moves these
  *  to the character's client at load (content-table.ts). GameHour readers (HolamayanCover, the
- *  werewolf scripts) are not counters: they make shared, visible world effects, and with
- *  [rules] restSky = shared a rest offset is whole days, so the rester's hour is the world's. */
+ *  werewolf scripts) are not counters: they make shared, visible world effects on the peer's
+ *  (the world's) clock. OT3-1096: the client-class GameHour readers (lookoutScript, sleeperScript,
+ *  the colony scripts) see the character's own clock, a rest included in full ([rules] restClock). */
 const CALENDAR_GLOBALS = new Set(['day', 'month', 'year', 'dayspassed']);
 export function isDayCounter(a) {
   return a.globalsRead.length > 0 && a.globalsRead.every((g) => CALENDAR_GLOBALS.has(g)) && a.otherRef !== true

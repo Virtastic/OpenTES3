@@ -62,6 +62,8 @@
 
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwworld/datetimemanager.hpp" // OT3-1096
+#include "../mwworld/timestamp.hpp"
 #include "../mwworld/groundcoverstore.hpp"
 #include "../mwworld/scene.hpp"
 
@@ -802,7 +804,7 @@ namespace MWRender
         stateUpdater->setNearFar(mNearClip, mViewDistance);
         stateUpdater->setIsUnderwater(isUnderwater);
         stateUpdater->setFogColor(fogColor);
-        stateUpdater->setGameHour(world->getTimeStamp().getHour());
+        stateUpdater->setGameHour(world->getTimeManager()->getSkyTimeStamp().getHour()); // OT3-1096: the sky's hour
         stateUpdater->setWeatherId(world->getCurrentWeatherScriptId());
         stateUpdater->setNextWeatherId(world->getNextWeatherScriptId());
         stateUpdater->setWeatherTransition(world->getWeatherTransition());

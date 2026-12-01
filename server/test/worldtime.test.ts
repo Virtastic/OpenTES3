@@ -342,9 +342,9 @@ test('a personal rest moves the rester\'s calendar by whole days only, never the
   const { c: a } = await join(server, 'Vampire');
   await a.waitEvent('WorldTime');
   a.sendEvent('WorldTimeRequest', { advanceHours: 10, reason: 'rest' });
-  assert.deepEqual((await a.waitEvent('TimeOffset')).value, { hours: 10, sky: 0 });
+  assert.deepEqual((await a.waitEvent('TimeOffset')).value, { hours: 10, sky: 0, clock: 10, split: true });
   a.sendEvent('WorldTimeRequest', { advanceHours: 20, reason: 'rest' });
-  assert.deepEqual((await a.waitEvent('TimeOffset', (v) => (v as { hours: number }).hours === 30)).value, { hours: 30, sky: 24 });
+  assert.deepEqual((await a.waitEvent('TimeOffset', (v) => (v as { hours: number }).hours === 30)).value, { hours: 30, sky: 24, clock: 30, split: true });
   a.close();
   await a.closed;
 });
@@ -361,21 +361,21 @@ test('a rest measured a hair under its whole hours still counts as those hours (
   };
   const { c: a } = await join(server, 'DayWaiter');
   await a.waitEvent('WorldTime');
-  assert.deepEqual(await offset(a, 23.999989253282546, 'rest', 24), { hours: 24, sky: 24 }, 'the value s175 measured for its 24 h rest');
+  assert.deepEqual(await offset(a, 23.999989253282546, 'rest', 24), { hours: 24, sky: 24, clock: 24, split: true }, 'the value s175 measured for its 24 h rest');
   // Three nights' sleep as the sweeps measured them (s150, s453): a day, not 23.97 h.
   const { c: b } = await join(server, 'NightSleeper');
   await b.waitEvent('WorldTime');
-  assert.deepEqual(await offset(b, 7.980071433043729, 'rest', 8), { hours: 8, sky: 0 });
-  assert.deepEqual(await offset(b, 7.991838754341006, 'rest', 16), { hours: 16, sky: 0 });
-  assert.deepEqual(await offset(b, 7.997379607986659, 'wait', 24), { hours: 24, sky: 24 });
+  assert.deepEqual(await offset(b, 7.980071433043729, 'rest', 8), { hours: 8, sky: 0, clock: 8, split: true });
+  assert.deepEqual(await offset(b, 7.991838754341006, 'rest', 16), { hours: 16, sky: 0, clock: 16, split: true });
+  assert.deepEqual(await offset(b, 7.997379607986659, 'wait', 24), { hours: 24, sky: 24, clock: 24, split: true });
   // A hair over is the same whole hour; a jump that is not near one (a script set the clock,
   // s184's 13.38 h) is taken as measured, and so is anything under the first hour.
   const { c: f } = await join(server, 'ClockSetter');
   await f.waitEvent('WorldTime');
-  assert.deepEqual(await offset(f, 1.00002, 'wait', 1), { hours: 1, sky: 0 });
-  assert.deepEqual(await offset(f, 13.381485143179695, 'rest', 14.381485143179695), { hours: 14.381485143179695, sky: 0 });
-  assert.deepEqual(await offset(f, 0.4, 'wait', 14.781485143179695), { hours: 14.781485143179695, sky: 0 });
-  assert.deepEqual(await offset(f, 8.06, 'wait', 22.841485143179695), { hours: 14.781485143179695 + 8.06, sky: 0 });
+  assert.deepEqual(await offset(f, 1.00002, 'wait', 1), { hours: 1, sky: 0, clock: 1, split: true });
+  assert.deepEqual(await offset(f, 13.381485143179695, 'rest', 14.381485143179695), { hours: 14.381485143179695, sky: 0, clock: 14.381485143179695, split: true });
+  assert.deepEqual(await offset(f, 0.4, 'wait', 14.781485143179695), { hours: 14.781485143179695, sky: 0, clock: 14.781485143179695, split: true });
+  assert.deepEqual(await offset(f, 8.06, 'wait', 22.841485143179695), { hours: 14.781485143179695 + 8.06, sky: 0, clock: 14.781485143179695 + 8.06, split: true });
   for (const c of [a, b, f]) { c.close(); await c.closed; }
 });
 
@@ -384,7 +384,63 @@ test('restSky = personal keeps the OT3-108 sky', async (t) => {
   const { c: a } = await join(server, 'Sleeper');
   await a.waitEvent('WorldTime');
   a.sendEvent('WorldTimeRequest', { advanceHours: 10, reason: 'rest' });
-  assert.deepEqual((await a.waitEvent('TimeOffset')).value, { hours: 10, sky: 10 });
+  assert.deepEqual((await a.waitEvent('TimeOffset')).value, { hours: 10, sky: 10, clock: 10 });
+  a.close();
+  await a.closed;
+});
+
+// OT3-1096: RESTING MOVES THE CHARACTER'S OWN CLOCK. Under the shipped rules (restSky shared,
+// restClock character) the rester's CLOCK -- what their scripts and dialogue read -- takes the
+// whole rest, and only the drawn sky keeps whole days: a 10 h rest at noon is 22:00 for the
+// rester's quests (Fargoth's lookout, the Sleepers, "meet me at night"), noon in the sky.
+test('a rest moves the rester\'s own script clock in full while the sky stays shared (OT3-1096)', async (t) => {
+  const { server } = await boot(t, { rules: { timeSkip: 'owner' } });
+  const { c: a } = await join(server, 'NightOwl');
+  const { c: b } = await join(server, 'Bystander');
+  await a.waitEvent('WorldTime');
+  await b.waitEvent('WorldTime');
+  const before = server.api.world.time();
+  a.sendEvent('WorldTimeRequest', { advanceHours: 10, reason: 'wait' });
+  const off = (await a.waitEvent('TimeOffset')).value as { hours: number; sky: number; clock: number; split?: boolean };
+  assert.equal(off.clock, 10, 'the rester\'s clock moves by the whole rest');
+  assert.equal(off.sky, 0, 'their sky stays on the shared hour');
+  assert.equal(off.split, true, 'the client is told to keep the sky behind its clock');
+  a.sendEvent('WorldTimeRequest', { advanceHours: 24, reason: 'rest' });
+  const day = (await a.waitEvent('TimeOffset', (v) => (v as { hours: number }).hours === 34)).value as { clock: number; sky: number };
+  assert.deepEqual([day.clock, day.sky], [34, 24], 'the next day too, and the sky\'s calendar by whole days');
+  await fence(a, b);
+  assert.deepEqual(server.api.world.time(), before, 'the shared clock never moved');
+  assert.equal(b.inbox.events.filter((e) => e.name === 'TimeOffset').length, 0, 'the friend\'s clock never moved');
+  a.close();
+  b.close();
+  await a.closed;
+  await b.closed;
+});
+
+test('the character\'s clock persists across a relog and never goes back (OT3-1096)', async (t) => {
+  const { server } = await boot(t, { rules: { timeSkip: 'owner' } });
+  const { c: a } = await join(server, 'Relogger');
+  await a.waitEvent('WorldTime');
+  a.sendEvent('WorldTimeRequest', { advanceHours: 10, reason: 'rest' });
+  await a.waitEvent('TimeOffset');
+  a.close();
+  await a.closed;
+  const again = await TestClient.connect(server.port);
+  t.after(() => again.close());
+  await again.joinExisting('Relogger');
+  const back = (await again.waitEvent('TimeOffset')).value as { hours: number; clock: number; sky: number; split?: boolean };
+  assert.deepEqual(back, { hours: 10, sky: 0, clock: 10, split: true }, 'the join hands back the whole clock, ahead of the world by the rest');
+  again.sendEvent('WorldTimeRequest', { advanceHours: 3, reason: 'wait' });
+  const more = (await again.waitEvent('TimeOffset')).value as { clock: number };
+  assert.equal(more.clock, 13, 'and keeps running from there');
+});
+
+test('restClock = sky keeps the OT3-278 clock (whole days only)', async (t) => {
+  const { server } = await boot(t, { rules: { timeSkip: 'owner', restClock: 'sky' } });
+  const { c: a } = await join(server, 'DayOnly');
+  await a.waitEvent('WorldTime');
+  a.sendEvent('WorldTimeRequest', { advanceHours: 10, reason: 'rest' });
+  assert.deepEqual((await a.waitEvent('TimeOffset')).value, { hours: 10, sky: 0, clock: 0 });
   a.close();
   await a.closed;
 });

@@ -70,6 +70,8 @@
 #include "../mwscript/globalscripts.hpp"
 #include "../mwgui/mode.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwworld/datetimemanager.hpp" // OT3-1096
+#include "../mwworld/timestamp.hpp"
 #include "../mwrender/animation.hpp" // OT3-1082: mp.gaitSpeedScale
 #include "../mwworld/worldmodel.hpp"
 
@@ -1592,6 +1594,16 @@ namespace MWMP
         // nothing starts a script. Persisted on the campaign so a relog keeps them running.
         // OT3-83: apply a relayed ModRegion (endgame blight) WITHOUT noting it again -- the
         // opcode notes, this does not, so a relay never echoes back to the server.
+        // OT3-1096: the drawn sky runs this many hours behind the character's clock (the world's
+        // hour while the character's own rests have moved their clock on). See
+        // DateTimeManager::getSkyTimeStamp. skyHour is what the sky shows (scenario evidence).
+        api["setSkyLagHours"] = [](double hours) {
+            MWBase::Environment::get().getWorld()->getTimeManager()->setSkyLagHours(hours);
+        };
+        api["skyLagHours"] = []() { return MWBase::Environment::get().getWorld()->getTimeManager()->getSkyLagHours(); };
+        api["skyHour"] = []() {
+            return static_cast<double>(MWBase::Environment::get().getWorld()->getTimeManager()->getSkyTimeStamp().getHour());
+        };
         api["modRegion"] = [](std::string_view region, sol::table chances) {
             std::vector<uint8_t> v;
             for (std::size_t i = 1; i <= chances.size() && i <= 10; ++i)

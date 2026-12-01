@@ -185,6 +185,9 @@ interface M7Ctx {
   /** OT3-278: [rules] restSky: 'shared' (absent: only whole days of a rest offset reach the
    *  client's clock) or 'personal' (the OT3-108 rule: the whole offset). */
   restSky?(): 'shared' | 'personal';
+  /** OT3-1096: [rules] restClock: 'character' (absent: the rester's clock takes the whole offset,
+   *  its sky only restSky's part) or 'sky' (the clock is the sky, OT3-278). */
+  restClock?(): 'character' | 'sky';
   /** OT3-278: [sharing] weatherOverrides (absent = 'shared'). */
   weatherMode?(): 'character' | 'shared';
   /** OT3-582: the content's weather regions (weather-regions.json); absent = judged by the bounds only. */
@@ -403,10 +406,18 @@ export class WorldM7 {
   /** OT3-278: `sky` = the part of the offset the client's clock shows. Under the shared sky
    *  (default) only whole days: the sun the vampire sees is the sun the peer burns them by
    *  (spelleffects.cpp SunDamage on the peer's clock), and a rest never turns noon into night on
-   *  one screen. The calendar (days) still runs ahead, so day-counting quest timers move. */
-  private offsetBody(hours: number): { hours: number; sky: number } {
-    const sky = this.ctx.restSky?.() === 'personal' ? hours : Math.floor(hours / 24) * 24;
-    return { hours, sky };
+   *  one screen. The calendar (days) still runs ahead, so day-counting quest timers move.
+   *  OT3-1096: `clock` = the part the client's CLOCK applies, what its scripts and dialogue read
+   *  (GameHour, Day, Month, Year, DaysPassed): all of it under [rules] restClock = 'character'
+   *  (default), so a rest brings the night or the next day for the rester's quests as in single
+   *  player; the engine draws its sky clock - sky hours behind (DateTimeManager::getSkyTimeStamp),
+   *  on the shared sun. `split` = the two differ by rule (the client holds its sky back from its
+   *  own next rest on, before this answer). Under 'sky' the clock is the sky (OT3-278). */
+  private offsetBody(hours: number): { hours: number; sky: number; clock: number; split?: true } {
+    const personalSky = this.ctx.restSky?.() === 'personal';
+    const sky = personalSky ? hours : Math.floor(hours / 24) * 24;
+    const split = !personalSky && (this.ctx.restClock?.() ?? 'character') === 'character';
+    return split ? { hours, sky, clock: hours, split: true } : { hours, sky, clock: sky };
   }
 
   /** OT3-108: a rest/wait moves this character's clock offset, never the world's. */

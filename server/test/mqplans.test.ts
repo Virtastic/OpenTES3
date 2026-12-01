@@ -204,6 +204,16 @@ const SCENARIOS: Record<string, Scenario> = {
       }
     },
   },
+  // OT3-1096: the same first sleeper greeting, reached on A's own night by a Wait under the
+  // shipped rules (restSky shared, restClock character).
+  s1096: {
+    file: 's1096-rest-brings-own-night.mjs',
+    planQuests: /^a1_sleepersawake$/,
+    lines: {
+      awake: { topic: 'greeting 1', actor: 'dralas gilu', writes: ['A1_SleepersAwake', 1], cond: all(has('a1_2_antabolisinformant', GE, 10), local('sleeperon', EQ, 1), (c) => c.some((x) => x.type === '1' && x.fn === '63' && x.cmp === EQ && x.value === 0)), why: 'the first sleeper greeting at night, A1_SleepersAwake 1' },
+    },
+    plans: [['a1_sleepersawake', 1, 'awake']],
+  },
   s1107: {
     file: 's1107-sleepers-awake-own-night.mjs',
     planQuests: /^a1_sleepersawake$/,

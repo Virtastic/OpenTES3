@@ -194,6 +194,13 @@ timeSkip = "owner"
 # of it (the sky can differ from the shared one by up to 23 hours; a vampire can burn under a
 # night sky).
 restSky = "shared"
+# OT3-1096: what a rest moves on the resting character's own engine. "character" (default): their
+# clock, by the whole rest -- GameHour, Day, Month, Year and DaysPassed as their quest scripts and
+# dialogue read them -- so "come back tomorrow", "meet me at night" and the other time-of-day steps
+# work by resting, as in single player. The drawn sky (sun, moons, torches) keeps restSky's part,
+# the shared sky, and other players never see the rest. "sky": the clock follows the sky (under
+# restSky = "shared", whole days only: a night-only step needs a real-time wait).
+restClock = "character"
 # Difficulty is surfaced in SessionWelcome.flags and applied CLIENT-side, in the victim's
 # own combat pipeline (the server never computes damage). Morrowind scale: -100..100.
 difficulty = 0

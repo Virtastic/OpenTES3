@@ -264,6 +264,7 @@ maxBusyMin = 10
 # [rules]  pvp = false, duels = true     no open PvP; a duel both accepted is the only player
 #                                        damage, party members included (plugins/builtin/pvp.ts)
 # [rules]  restSky = "shared"            one sun for everyone
+# [rules]  restClock = "character"       a rest moves the rester's own script clock in full (OT3-1096)
 # [rules]  playerCollision = "off"       strangers do not block doorways
 # [rules]  partyCredit = "adjacent"      party quest credit only for a member one stage behind
 # [economy] merchantPurse = "character"  each character sees its own merchant gold

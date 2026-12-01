@@ -11230,6 +11230,84 @@ do
   local w = io.open('./openmw/files/data/scripts/mp/world.lua'):read('*a')
   local h = w:match('handlers%.MP_TimeOffset = function%(data%)(.-)\nend') or ''
   check('MP_TimeOffset prefers sky over hours', h:find('tonumber(data.sky) or tonumber(data.hours)', 1, true) ~= nil)
+  -- OT3-1096: ...for the SKY; the clock takes `clock` (a server before OT3-1096: the sky).
+  check('MP_TimeOffset takes the clock from `clock`, else the sky', h:find('local hours = tonumber(data.clock) or sky', 1, true) ~= nil)
+end
+-- OT3-1096: RESTING MOVES THE CHARACTER'S OWN CLOCK. The server answers a rest with TimeOffset
+-- {hours, sky, clock, split}: the engine clock (what scripts and dialogue read) keeps the whole
+-- rest and is not slewed back to the shared hour, while the engine is told to draw its sky
+-- clock - sky hours behind (mp.setSkyLagHours). The old client applied only `sky` and slewed its
+-- clock back to noon, so a night-only quest step never saw the night.
+print('world.lua -- a rest moves the character\'s clock; the sky stays on the world\'s hour (OT3-1096)')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local g = { gamehour = 12, day = 16, month = 7, year = 427, dayspassed = 1 }
+  local env = stubs.install({ globals = g })
+  local lags = {}
+  env.mp.setSkyLagHours = function(h) lags[#lags + 1] = h end
+  local ok, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (rest clock)', ok, tostring(worldmp))
+  if ok then
+    worldmp.init({ playerFn = function() return nil end, ownIdFn = function() return 1 end })
+    local now = 100
+    local function tick(n) for _ = 1, (n or 1) do now = now + 0.3; worldmp.tick(now) end end
+    local function lag() return lags[#lags] or 0 end
+    local function rests()
+      local n = 0
+      for _, c in ipairs(env.calls.events) do if c.name == 'WorldTimeRequest' then n = n + 1 end end
+      return n
+    end
+    -- The shared clock: noon, 16 Last Seed, frozen (scale 0).
+    worldmp.handlers.MP_WorldTime({ gameHour = 12, day = 16, month = 8, year = 427, timeScale = 0 })
+    tick(2)
+    check('the shared noon is adopted', math.abs(g.gamehour - 12) < 0.01, tostring(g.gamehour))
+    -- A 10 h Wait on this engine (the engine moves its clock; the detector asks the server).
+    g.gamehour = 22
+    tick()
+    check('the wait goes to the server as a rest request', rests() == 1, tostring(rests()))
+    worldmp.handlers.MP_TimeOffset({ hours = 10, sky = 0, clock = 10, split = true })
+    tick(20)
+    check('the character\'s clock stays at 22:00 after the server\'s answer (not slewed back to noon)',
+      math.abs(g.gamehour - 22) < 0.05, tostring(g.gamehour))
+    check('the sky is drawn 10 h behind it: the shared noon', lag() == 10, tostring(lag()))
+    -- Once the server has said the sky is kept apart, our next rest holds the sky back at once.
+    g.gamehour = 23.5
+    tick()
+    check('a second rest holds the sky back before the server answers', math.abs(lag() - 11.5) < 0.01, tostring(lag()))
+    worldmp.handlers.MP_TimeOffset({ hours = 11.5, sky = 0, clock = 11.5, split = true })
+    check('and the answer keeps it there', math.abs(lag() - 11.5) < 0.01, tostring(lag()))
+    -- A whole day: the sky's calendar moves too (sky = 24), the lag is the hours past it.
+    worldmp.handlers.MP_TimeOffset({ hours = 35.5, sky = 24, clock = 35.5, split = true })
+    check('whole days reach the sky, the hours stay behind', math.abs(lag() - 11.5) < 0.01, tostring(lag()))
+    -- A refused rest hands its hours back: the sky is not held behind a clock that went back.
+    g.gamehour = g.gamehour + 2
+    tick()
+    check('a rest in flight holds the sky back', math.abs(lag() - 13.5) < 0.01, tostring(lag()))
+    worldmp.timeRefused()
+    check('a refusal drops the hold', math.abs(lag() - 11.5) < 0.01, tostring(lag()))
+    -- [rules] restClock = "sky" (or a server before OT3-1096): the clock is the sky, no lag.
+    worldmp.handlers.MP_TimeOffset({ hours = 10, sky = 0, clock = 0 })
+    check('restClock = sky: the clock is the sky, nothing lags', lag() == 0, tostring(lag()))
+    worldmp.handlers.MP_TimeOffset({ hours = 10, sky = 0 })
+    check('an older server (no clock field): the sky\'s part only, nothing lags', lag() == 0, tostring(lag()))
+    -- restSky = personal: the sky is the clock.
+    worldmp.handlers.MP_TimeOffset({ hours = 10, sky = 10, clock = 10 })
+    check('restSky = personal: no lag', lag() == 0, tostring(lag()))
+    worldmp.handlers.MP_TimeOffset({ hours = 10, sky = 0, clock = 10, split = true })
+    worldmp.reset()
+    check('leaving the world puts the sky back on the clock', lag() == 0, tostring(lag()))
+  end
+  package.loaded['scripts.mp.world'] = nil
+  local cpp = io.open('./openmw/apps/openmw/mwworld/worldimp.cpp')
+  if cpp then
+    local w = cpp:read('*a'); cpp:close()
+    check('the weather and sky are updated at the sky\'s hour (DateTimeManager::getSkyTimeStamp)',
+      w:find('const TimeStamp time = mTimeManager->getSkyTimeStamp();\n        mWeatherManager->update(duration, paused, time, isExterior);', 1, true) ~= nil)
+    check('the torches and the sun percentage read the sky\'s hour too',
+      w:find('mWeatherManager->useTorches(hour)', 1, true) ~= nil
+      and w:find('float hour = mTimeManager->getSkyTimeStamp().getHour();', 1, true) ~= nil
+      and w:find('getSunPercentage(mTimeManager->getSkyTimeStamp().getHour())', 1, true) ~= nil)
+  end
 end
 -- OT3-95: script classes. The engine consults the table; world scripts run on the holder only.
 print('scriptclasses.lua / engine -- each script class runs only where it should (OT3-95)')

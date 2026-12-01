@@ -72,8 +72,22 @@ local timeRequests = 0 -- WorldTimeRequests WE originated (mechanism evidence)
 -- it went, because the server's clock is the truth from then on.
 local pendingJump = 0
 -- OT3-108: hours THIS character has rested past the shared clock (the server's TimeOffset).
--- Our sky runs this far ahead of the world's; the world's clock never moves for a rest.
+-- Our clock runs this far ahead of the world's; the world's clock never moves for a rest.
+-- OT3-1096: this is the CHARACTER's clock -- GameHour, Day, Month, Year and DaysPassed as every
+-- script and dialogue filter on this engine reads them -- and the drawn sky can stay behind it:
 local personalOffset = 0
+-- OT3-1096: the part of personalOffset the sky shows (TimeOffset `sky`: whole days under the
+-- server's shared sky), so the engine draws the sun, moons and torches personalOffset - skyOffset
+-- hours behind the clock (mp.setSkyLagHours, DateTimeManager::getSkyTimeStamp): the world's
+-- hour, which the friend beside us sees and the sim peer burns a vampire by.
+local skyOffset = 0
+-- The server keeps our sky behind our clock (TimeOffset `split`); until it says so, a rest of
+-- ours moves the sky with the clock, as before.
+local splitSky = false
+-- The hours of our own rest that the sky is held back for before the server has answered it
+-- (the jump detector's; TimeOffset replaces them with the filed offset, a refusal drops them).
+local pendingSky = 0
+local skyLagApplied = 0
 local timeRefused = 0 -- refusals received (mechanism evidence)
 local timeApplied = 0 -- WorldTime bodies applied
 
@@ -272,6 +286,20 @@ end
 
 -- ================================================================== clock
 
+-- OT3-1096: tell the engine how far its sky runs behind its clock.
+local function applySkyLag()
+    local lag = personalOffset - skyOffset + pendingSky
+    if lag ~= lag or lag < 0 then lag = 0 end -- NaN or a sky ahead of the clock: no lag
+    if lag == skyLagApplied then return end
+    if not mp.setSkyLagHours then return end -- an engine baked before the binding
+    local ok, err = pcall(mp.setSkyLagHours, lag)
+    if not ok then
+        print('[mp] setSkyLagHours failed: ' .. tostring(err))
+        return
+    end
+    skyLagApplied = lag
+end
+
 local function tickClock(now)
     local localT = readLocalTime()
     if not localT then return end
@@ -290,6 +318,12 @@ local function tickClock(now)
             -- must not then treat our own rest as a gap to close twice.
             if targetAbs then targetAbs = targetAbs + jump end
             pendingJump = pendingJump + jump
+            -- OT3-1096: our rest moves our clock, not the world's sky: hold the sky back now,
+            -- not a round trip later (the sun flashed to the rested hour and back).
+            if splitSky then
+                pendingSky = pendingSky + jump
+                applySkyLag()
+            end
         end
     end
 
@@ -897,16 +931,26 @@ worldmp.handlers = handlers
 -- OT3-278: `sky` is the part of the offset our clock shows (whole days under the server's shared
 -- sky rule): the sun here is the peer's sun, which is what burns a vampire. An older server sends
 -- only `hours`.
+-- OT3-1096: `clock` is the part our CLOCK applies (what scripts and dialogue read), `sky` the part
+-- the drawn sky shows, `split` that the server keeps them apart ([rules] restClock = "character"
+-- under the shared sky). A server before OT3-1096 sends no `clock`: the clock is the sky, as before.
 handlers.MP_TimeOffset = function(data)
-    local hours = tonumber(data.sky) or tonumber(data.hours) or 0
+    local sky = tonumber(data.sky) or tonumber(data.hours) or 0
+    local hours = tonumber(data.clock) or sky
     if targetAbs then targetAbs = targetAbs - pendingJump + (hours - personalOffset) end
     pendingJump = 0
     personalOffset = hours
+    skyOffset = math.min(sky, hours)
+    splitSky = data.split == true
+    pendingSky = 0
+    applySkyLag()
 end
 
 function worldmp.timeRefused()
     if targetAbs and pendingJump > 0 then targetAbs = targetAbs - pendingJump end
     pendingJump = 0
+    pendingSky = 0 -- OT3-1096: the clock goes back, so the sky is not held behind it
+    applySkyLag()
     timeRefused = timeRefused + 1
 end
 
@@ -955,6 +999,10 @@ local function mirror()
             abs = math.floor(absHours(localT) * 100 + 0.5) / 100,
         }))
     end
+    -- OT3-1096: the hour the sky is drawn at, and how far it is behind the clock above.
+    local okh, skyHour = pcall(function() return mp.skyHour and mp.skyHour() end)
+    mp.set('skyHour', (okh and type(skyHour) == 'number') and string.format('%.2f', skyHour) or '')
+    mp.set('skyLag', string.format('%.2f', skyLagApplied))
     mp.set('timeScale', timeScale and string.format('%.2f', timeScale) or '')
     mp.set('clockWritable', clockWritable == nil and '' or tostring(clockWritable))
     mp.set('timeApplied', string.format('%.0f', timeApplied))
@@ -1050,6 +1098,10 @@ function worldmp.reset()
     timeRefused = 0
     pendingJump = 0
     personalOffset = 0
+    skyOffset = 0 -- OT3-1096: the next world's TimeOffset says again
+    splitSky = false
+    pendingSky = 0
+    applySkyLag()
     timeApplied = 0
     ownRegion = nil
     regionHolder = {}

@@ -434,6 +434,11 @@ export interface Config {
     /** OT3-278: how much of a personal rest offset the resting client's clock (its sky) shows:
      *  'shared' (default) whole days only, so everyone sees one sun; 'personal' all of it. */
     restSky: 'shared' | 'personal';
+    /** OT3-1096: what a personal rest moves on the resting client. 'character' (default): the
+     *  character's own clock, all of the rest (GameHour, Day, Month, Year, DaysPassed as scripts and
+     *  dialogue read them), while the drawn sky keeps restSky's part; 'sky': the clock is the sky
+     *  (the OT3-278 behaviour: under restSky = shared only whole days reach the clock). */
+    restClock?: 'character' | 'sky';
     // affected because the rule keys on co-present members beyond the first.
     difficulty: number;
     // OT3-289: the attacker's client plays an NPC hit's sound/blood/flinch at swing time
@@ -1335,6 +1340,7 @@ function validate(t: Tree): Config {
       sayScope: reqEnum(t, 'rules', 'sayScope', ENUM_OPTIONS['rules.sayScope']),
       timeSkip: reqEnum(t, 'rules', 'timeSkip', ENUM_OPTIONS['rules.timeSkip']),
       restSky: optEnum(t, 'rules', 'restSky', ['shared', 'personal'] as const, 'shared'),
+      restClock: optEnum(t, 'rules', 'restClock', ['character', 'sky'] as const, 'character'), // OT3-1096
       difficulty: reqSignedNum(t, 'rules', 'difficulty'),
       hitPrediction: optBool(t, 'rules', 'hitPrediction', true),
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),

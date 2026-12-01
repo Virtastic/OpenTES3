@@ -658,6 +658,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     regionTable: () => contentTable.weatherRegions, // OT3-582
     regionWeatherCheck: () => config.limits.regionWeatherCheck ?? 'observe', // OT3-582
     restSky: () => config.rules.restSky, // OT3-278
+    restClock: () => config.rules.restClock ?? 'character', // OT3-1096
     viewCharOf: (p) => (p.cellKey ? partyPhaseRef?.partyWorldOf(p, p.cellKey) : undefined), // OT3-278
     // Phase 3.7: a reset hands the restored cell truth straight to whoever is standing
     // there, so it never needs the TES3MP kick-everyone workaround.

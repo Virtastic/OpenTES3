@@ -143,6 +143,13 @@ async function vampireCheck(ctx, c) {
 }
 const rowExpr = (idA) => `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(String(idA))}]||{})`;
 const hourOf = async (c) => JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"'))).gameHour;
+// OT3-1096: the hour A's SKY is drawn at. A's hour-by-hour sleeps move A's own clock (what its
+// scripts read) in full, and the sky stays on the shared sun the peer burns by (world.lua skyHour;
+// an engine before OT3-1096 has no skyHour and its clock is its sky).
+const skyHourOf = async (c) => {
+  const sky = Number(await c.eval('String(window.omw.state.skyHour||"")') || NaN);
+  return Number.isFinite(sky) ? sky : hourOf(c);
+};
 /** One real night (sleep: = the engine's rest per hour plus the clock), then frames to see it. */
 async function sleepFor(ctx, c, hours) {
   await c.eval("window.omw.state.slept = ''; 1");
@@ -369,7 +376,7 @@ export default async function run(ctx) {
   ctx.log('ok: the relog kept the vampire');
 
   // --- 6. the sun.
-  const hour = await hourOf(a);
+  const hour = await skyHourOf(a);
   assert.ok(hour >= 8 && hour <= 18, `A's sky reads ${hour} h: not daylight, the sun step cannot mean anything ([time] scale 0 should hold the new world's 09:00)`);
   await snapTo(ctx, a, { x: -220, y: 40, z: 140 }, { within: 250, what: 'the street door of the tradehouse' }); // its nearest load door is the street's
   await refill(ctx, a);
@@ -383,7 +390,7 @@ export default async function run(ctx) {
   const out0 = await barsOf(a);
   let out1 = out0;
   for (const until = Date.now() + 40_000; Date.now() < until && !hurtSince(out0, out1);) { await ctx.sleep(2_000); out1 = await barsOf(a); }
-  ctx.log(`outdoors at ${await hourOf(a)} h (weather ${await a.eval('String(window.omw.state.weatherApplied||"")')}): ${JSON.stringify(out0)} -> ${JSON.stringify(out1)}`);
+  ctx.log(`outdoors at ${await skyHourOf(a)} h of the sky (weather ${await a.eval('String(window.omw.state.weatherApplied||"")')}): ${JSON.stringify(out0)} -> ${JSON.stringify(out1)}`);
   assert.ok(hurtSince(out0, out1), `the sun did not burn the vampire A outdoors in daylight within 40 s (${JSON.stringify(out0)} -> ${JSON.stringify(out1)})`);
   await throughDoor(ctx, a, SHOP_RE, 'back into the tradehouse');
   await refill(ctx, a);

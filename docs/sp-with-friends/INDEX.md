@@ -23,7 +23,7 @@ and one "📎 <filename>" comment on OT3-1063, until the maintainer says to conv
 |---|---|---|---|---|
 | 001 | A werewolf who waits several hours dies from its hunger | OT3-1031 (already a ticket) | high | Awaiting Bake/Sweep (2d0ee0fe, engine) |
 | 002 | "Come back tomorrow" ignores a character's rest (personalDayCounters was off) | OT3-1095 | high | Awaiting Bake/Sweep (bc7d4850, peer) |
-| 003 | Waiting or resting cannot bring the night: time-of-day quest steps need real-time waits | OT3-1096 | high | Backlog, DECISION |
+| 003 | Waiting or resting cannot bring the night: time-of-day quest steps need real-time waits | OT3-1096 | high | decided and fixed in the code (a rest moves the character's own clock, the sky stays shared; DECISIONS-V2 OT3-1096); proof s1096, needs the engine bake and the peer |
 | 004 | A Recall ring or a scroll of Intervention that lands in the same cell is refused as a cheat | OT3-1097 | medium | Awaiting Bake/Sweep (03980e14, engine) |
 | 005 | Telekinesis on a dropped or spawned item is refused as unreachable, and the player is flagged | OT3-1098 | medium | Awaiting Bake/Sweep (1d32c16c, peer) |
 | 006 | Traps do nothing: a sprung trap's spell never reaches the body that fights | OT3-1099 | high | Awaiting Bake/Sweep (18db0853, peer) |
