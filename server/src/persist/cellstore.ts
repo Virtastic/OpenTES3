@@ -308,6 +308,9 @@ export interface CellDoc {
   // OT3-381: content refs a CHARACTER opened by hand (lockpick, key), refKey -> charIds. Open for
   // them only; `locks` stays the shared state (the content default, or a script's / the peer's).
   unlocked?: Record<string, string[]>;
+  // OT3-1063 (finding 021): content traps a CHARACTER disarmed or sprung, refKey -> charIds. Gone
+  // for them only, as a hand unlock is open for them only; `traps` stays the shared removal.
+  disarmed?: Record<string, string[]>;
   // OT3-503 slice 7 (hub overflow, off by default): the cell lease epoch this world's own row of
   // a HUB cell was written under (core/hubcells.ts load: an own row stamped at or after the shared
   // doc's epoch is newer than it -- its publish failed).
@@ -427,7 +430,7 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   };
   rekey(doc.moved); rekey(doc.locks); rekey(doc.traps); rekey(doc.doors); rekey(doc.containers);
   rekey(doc.actorDeaths); rekey(doc.memberVars); rekey(doc.enabled); rekey(doc.follows);
-  rekey(doc.taken); rekey(doc.unlocked);
+  rekey(doc.taken); rekey(doc.unlocked); rekey(doc.disarmed);
   const deleted: string[] = [];
   for (const k of doc.deleted) {
     const nk = rk(k);
@@ -1056,6 +1059,12 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
     n += ids.length - keep.length;
     if (keep.length === 0) delete doc.unlocked![key];
     else if (keep.length !== ids.length) doc.unlocked![key] = keep;
+  }
+  for (const [key, ids] of Object.entries(doc.disarmed ?? {})) {
+    const keep = ids.filter((id) => !gone(id));
+    n += ids.length - keep.length;
+    if (keep.length === 0) delete doc.disarmed![key];
+    else if (keep.length !== ids.length) doc.disarmed![key] = keep;
   }
   for (const c of Object.values(doc.containers)) {
     if (!c.views) continue;

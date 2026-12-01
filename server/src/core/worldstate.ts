@@ -444,6 +444,14 @@ function unlockedBy(doc: CellDoc, charId: string | undefined): string[] {
   return Object.keys(doc.unlocked).filter((k) => doc.unlocked![k]!.includes(charId));
 }
 
+/** OT3-1063 (finding 021): the traps gone for THIS character: the shared removals and their own
+ *  disarms and springs. `{}` when there are none (the body then carries no `traps`). */
+function trapsFor(doc: CellDoc, charId: string | undefined): { traps?: Record<string, true> } {
+  const out: Record<string, true> = { ...(doc.traps ?? {}) };
+  if (charId && doc.disarmed) for (const [k, ids] of Object.entries(doc.disarmed)) if (ids.includes(charId)) out[k] = true;
+  return Object.keys(out).length ? { traps: out } : {};
+}
+
 /** OT3-381: the lock of a ref as THIS character sees it: null (open) when they opened it by
  *  hand, else the shared row. */
 export function docLockFor(doc: CellDoc, refKey: string, charId: string | undefined): number | null | undefined {
@@ -496,6 +504,7 @@ export function viewerFree(doc: CellDoc, charId: string | undefined, ownMemberVa
   if (charId === undefined) return true;
   for (const who of Object.values(doc.taken ?? {})) if (who.includes(charId)) return false;
   for (const who of Object.values(doc.unlocked ?? {})) if (who.includes(charId)) return false;
+  for (const who of Object.values(doc.disarmed ?? {})) if (who.includes(charId)) return false; // finding 021
   for (const c of Object.values(doc.containers)) if (c.views?.[charId] !== undefined) return false;
   return true;
 }
@@ -512,8 +521,9 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
     deleted: [...doc.deleted, ...takenBy(doc, charId)],
     moved: { ...doc.moved },
     locks,
-    // OT3-366: refKey -> true for a trap disarmed or sprung (only when the cell has one).
-    ...(doc.traps && Object.keys(doc.traps).length ? { traps: { ...doc.traps } } : {}),
+    // OT3-366: refKey -> true for a trap disarmed or sprung (only when the cell has one): the shared
+    // removals plus this character's own (finding 021).
+    ...trapsFor(doc, charId),
     doors: { ...doc.doors },
     containers: Object.fromEntries(
       Object.entries(doc.containers)
@@ -4259,6 +4269,7 @@ export class WorldState {
       delete doc.locks[key];
       delete doc.unlocked?.[key];
       delete doc.traps?.[key];
+      delete doc.disarmed?.[key];
       delete doc.doors[key];
       delete doc.containers[key];
       this.relayCell(cellKey, 'ObjectDelete', { net: p.netId, cellKey, byId: 0 });
@@ -4421,6 +4432,7 @@ export class WorldState {
     delete doc.locks[ref.key];
     delete doc.unlocked?.[ref.key];
     delete doc.traps?.[ref.key];
+    delete doc.disarmed?.[ref.key];
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
     if (!doc.deleted.includes(ref.key)) this.tombstone(doc, ref.key, cellKey, player.name);
@@ -4521,6 +4533,7 @@ export class WorldState {
     delete doc.locks[ref.key];
     delete doc.unlocked?.[ref.key];
     delete doc.traps?.[ref.key];
+    delete doc.disarmed?.[ref.key];
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
     this.cells.markDirty(cellKey);
@@ -4753,12 +4766,31 @@ export class WorldState {
   // in play re-arms a trap, and a cell reset forgets the row (the content's trap is back).
   // No reach gate: the client's cell poll reports it up to a second later, telekinesis springs
   // one from afar, and a removal only ever costs the world a trap.
+  // OT3-1063 (finding 021): A HUMAN'S DISARM OR SPRING IS THEIR OWN. OT3-366 shared it "like a
+  // hand unlock", and OT3-381 (decision OT3-420) then made a hand unlock the character's own, but the
+  // trap stayed shared: A's probe disarmed the trapped chest for everyone, for good, while the lock
+  // A picked stayed locked for B, and the first character through a dungeon took every trap out of
+  // it for every later one. Now it is kept per character (doc.disarmed, the way `unlocked` is), told
+  // to them on every entry (cellStateBody) and relayed to nobody. [economy] handUnlocksShared keeps
+  // the old shared rule for both. Nothing re-arms a trap in play; a cell reset forgets both rows.
   private async trap(player: Player, body: LTable): Promise<void> {
     const got = await this.docAndRef(player, body, 'ObjectTrap');
     if (!got) return;
     const { doc, ref, cellKey } = got;
+    if (doc.traps?.[ref.key]) return; // already gone for everyone
+    if (!player.system && player.charId && !this.locksShared) {
+      const mine = ((doc.disarmed ??= {})[ref.key] ??= []);
+      if (mine.includes(player.charId)) return; // the poll and the echo report the same removal
+      if (Object.values(doc.disarmed).reduce((n, ids) => n + (ids.includes(player.charId) ? 1 : 0), 0) >= MAX_UNLOCKED_PER_CHAR_PER_CELL) {
+        if (mine.length === 0) delete doc.disarmed[ref.key];
+        log('warn', 'world.disarms_full', { cellKey, by: player.name });
+        return;
+      }
+      mine.push(player.charId);
+      this.cells.markDirty(cellKey);
+      return;
+    }
     doc.traps ??= {};
-    if (doc.traps[ref.key]) return; // N clients report the same removal
     if (cellMapFull(doc.traps, ref.key, cellKey, 'traps', player.name)) return;
     doc.traps[ref.key] = true;
     this.cells.markDirty(cellKey);
