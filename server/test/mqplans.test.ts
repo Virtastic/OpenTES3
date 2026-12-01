@@ -204,6 +204,26 @@ const SCENARIOS: Record<string, Scenario> = {
       }
     },
   },
+  s1107: {
+    file: 's1107-sleepers-awake-own-night.mjs',
+    planQuests: /^a1_sleepersawake$/,
+    lines: {
+      awake: { topic: 'greeting 1', actor: 'dralas gilu', writes: ['A1_SleepersAwake', 1], cond: all(has('a1_2_antabolisinformant', GE, 10), local('sleeperon', EQ, 1), (c) => c.some((x) => x.type === '1' && x.fn === '63' && x.cmp === EQ && x.value === 0)), why: 'the first sleeper greeting at night, A1_SleepersAwake 1' },
+      attacked: { topic: 'attacked while sleeping', actor: 'caius cosades', writes: ['A1_SleepersAwake', 5], why: 'A1_SleepersAwake 5' },
+    },
+    plans: [['a1_sleepersawake', 1, 'awake'], ['a1_sleepersawake', 5, 'attacked']],
+    extra: (d, mod) => {
+      const g = d.dials.get('greeting 1')!;
+      for (const id of mod.SLEEPER_GREETINGS as string[]) {
+        const i = g.infos.get(id);
+        assert.ok(i && i.actor === 'dralas gilu' && local('sleeperon', EQ, 1)(i.conds), `SLEEPER_GREETINGS ${id} is not a Dralas greeting filtered on sleeperOn 1: ${JSON.stringify(i?.conds)}`);
+      }
+      const spent = g.infos.get(mod.SPENT as string)!;
+      assert.ok(!/journal/i.test(spent.result), `SPENT ${spent.id} writes a journal: ${spent.result}`);
+      const ids = [...g.infos.keys()];
+      assert.ok(ids.indexOf(spent.id) > ids.indexOf((mod.INFO as Record<string, string>).awake!), 'the spent line comes after the TalkedToPC 0 line');
+    },
+  },
 };
 
 type Db = { dials: Map<string, { infos: Map<string, Info> }> };
