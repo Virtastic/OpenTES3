@@ -14,6 +14,9 @@
 //     hand:  { npc, steps, stage, takes?: [[item, n]], gets?: [[item, n]] }
 //     dress?: async (ctx, c) => ...      -- after the join and after the relog: what a member
 //                                           must wear to be spoken to (the Legion's uniform)
+//     promote?: async (ctx, c) => ...    -- (OT3-1030) after the join and dress, before the take:
+//                                           the rank and earlier stages a mid-line contract needs
+//                                           (logged seams: faction:, quest:), once per character
 //     peerless?: true                    -- no sim peer needed
 //     beforeTake?: async (ctx, c) => ... -- OT3-1030: after the join, before the contract is
 //                                           taken (each player once): the earlier stages of a
@@ -46,12 +49,45 @@ export const MARK = 'FreedSlavesCounter'; // a story global no faction contract 
 export const joined = async (c, faction) => { const f = await factionOf(c, faction); return f !== undefined && f !== null && String(f) !== ''; };
 export const seam = (ctx, c, what) => ctx.log(`SEAM (${c.name}): ${what}`);
 
+/** A character's faction standing as its engine reports it (quests.lua factionFingerprint
+ *  "rank|reputation|expelled", rank 1-based, 0 = not a member), or null. OT3-1030. */
+export async function standingOf(c, faction) {
+  const f = await factionOf(c, faction);
+  if (f === undefined || f === null || String(f) === '') return null;
+  const [rank, reputation, expelled] = String(f).split('|');
+  return { rank: Number(rank), reputation: Number(reputation ?? 0), expelled: expelled === 'true' };
+}
+/** The server's record of a character's standing in `faction` ({ rank, reputation? }), found by
+ *  the MARK story global the run set on it; null when it holds none. OT3-1030. */
+export async function storedStanding(ctx, mark, faction) {
+  const d = await docByGlobal(ctx, MARK, mark);
+  assert.ok(d, `the server's record of the character marked ${MARK} = ${mark} was not found`);
+  return pick(d.factions ?? {}, faction) ?? null;
+}
+
+/** Set a skill's or an attribute's base (setskill:/setattr: hooks) and read it back (skillof:/
+ *  attrof:), logged as a seam: what training or levelling would have given. OT3-1030. */
+export async function setStat(ctx, c, kind, id, value, why) {
+  seam(ctx, c, `${kind} ${id} set to ${value} (${why})`);
+  const [set, read, key] = kind === 'skill' ? ['setskill', 'skillof', 'skillOf'] : ['setattr', 'attrof', 'attrOf'];
+  await c.cmd(`${set}:${id}:${value}`);
+  for (const until = Date.now() + STEP; ; await ctx.sleep(500)) {
+    await c.eval(`window.omw.state[${JSON.stringify(key)}] = ''; 'cleared'`);
+    await c.cmd(`${read}:${id}`);
+    await c.waitFor(`String(window.omw.state[${JSON.stringify(key)}]||"") !== ""`, 10_000, `${c.name}: ${read}:${id} answered`);
+    const v = parseFloat(String(await c.eval(`window.omw.state[${JSON.stringify(key)}]`)));
+    if (v === Number(value)) return;
+    assert.ok(Date.now() < until, `${c.name}: ${kind} ${id} reads ${v} after ${set}:${id}:${value}`);
+  }
+}
+
 /** A conversation with `npc`, then `steps` in order. `{ topic }` asks about a topic; when the
  *  NPC does not offer it (no earlier line taught the keyword: a ?start= character has heard
  *  nothing), the conversation is closed, the topic is taught to the ENGINE with the topic: hook
  *  (teachTopic: learntopic: only feeds the topic sync and never reached the window, s457) and
  *  the conversation reopened, since the window reads its topic list when it opens; that is
- *  logged. `{ choice }` answers the open menu by value. Leaves the conversation open when
+ *  logged. `{ choice }` answers the open menu by value. `{ greets }` (an INFO id or a list,
+ *  OT3-1030) checks the greeting the conversation opened with. Leaves the conversation open when
  *  keepOpen; returns the last report. */
 export async function converse(ctx, c, npc, steps, { side = 0, keepOpen = false } = {}) {
   const open = async () => {
@@ -75,6 +111,11 @@ export async function converse(ctx, c, npc, steps, { side = 0, keepOpen = false 
         r = await open();
       }
       r = await pickTopic(c, s.topic, { expectInfo: s.expectInfo ?? null });
+    } else if (s.greets !== undefined) {
+      // As _dialogue.mjs checkInfo: a nearby NPC's voice line may come last in the responses.
+      const want = [s.greets].flat().map(String);
+      const said = [String(r.info), ...(r.responses ?? []).filter((x) => x && x.type !== 'voice').map((x) => String(x.info))];
+      assert.ok(said.some((i) => want.includes(i)), `${c.name}: ${npc} greeted with INFO ${r.info}, expected ${want.join(' or ')} (responses ${JSON.stringify(r.responses)})`);
     } else if (s.choice !== undefined) {
       assert.ok(r.inChoice || (r.choices ?? []).length > 0, `${c.name}: ${npc} opened no choice menu before choice ${s.choice} (info ${r.info}, responses ${JSON.stringify(r.responses)})`);
       r = await choose(c, s.choice, { expectInfo: s.expectInfo ?? null });
@@ -187,6 +228,7 @@ export async function run(ctx, spec) {
   ctx.log(`ok: both joined ${spec.faction} (${real.map((x) => (x ? 'real dialogue' : 'faction: hook')).join(', ')})`);
   if (spec.dress) for (const c of [a, b]) await spec.dress(ctx, c);
   if (spec.beforeTake) for (const c of [a, b]) await spec.beforeTake(ctx, c);
+  if (spec.promote) for (const c of [a, b]) await spec.promote(ctx, c);
 
   // --- 2. both take the contract.
   await takeContract(ctx, a, spec, 0);
