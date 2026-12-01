@@ -6961,11 +6961,13 @@ do
   local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
   local a = id:find('local scriptLoss = { hp = 0, ft = 0 }', 1, true)
   local b = a and select(2, id:find('\nfunction identity.dropScriptLoss()', a, true))
-  b = b and select(2, id:find('\n', b + 1, true))
+  b = b and select(2, id:find('\nend\n', b + 1, true))
   local owed = { [0] = {}, [2] = {} }
+  local shown = { [0] = {}, [2] = {} }
   local bars = { health = { current = 40, base = 100 }, fatigue = { current = 10, base = 100 } }
   local env = setmetatable({ identity = {}, self = {},
-    mp = { takeSelfScriptLoss = function(i) return table.remove(owed[i] or {}, 1) or 0 end },
+    mp = { takeSelfScriptLoss = function(i) return table.remove(owed[i] or {}, 1) or 0 end,
+      takeSelfScriptLossShown = function(i) return table.remove(shown[i] or {}, 1) or 0 end },
     Actor = { stats = { dynamic = { health = function() return bars.health end, fatigue = function() return bars.fatigue end } } } },
     { __index = SANDBOX_G })
   local chunk = a and b and loadstring(id:sub(a, b) .. '\nreturn identity')
@@ -6995,18 +6997,56 @@ do
     check('applied locally when the peer\'s word is gone (health floored at 0)', bars.health.current == 0, tostring(bars.health.current))
     check('fatigue may go below 0 (a knockdown)', bars.fatigue.current == -5, tostring(bars.fatigue.current))
     check('and nothing is owed after', I._scriptLoss.hp == 0 and I._scriptLoss.ft == 0)
+    -- OT3-1031: werehungerScript in the Wait dialog. The engine shows a non-lethal loss on the
+    -- local bar as well; the claim carries it whole, and the peer's stale reports cannot put the
+    -- shown part back while it is in flight. Ten hourly drains of 23% leave 7% (vanilla), not death.
+    I.dropScriptLoss()
+    local hp, peerHp, t = 100, 100, 1000
+    for hour = 1, 10 do
+      local loss = hp * 0.23 -- the script reads the LOCAL bar: what the engine showed so far
+      hp = hp - loss
+      owed[0] = { loss }; shown[0] = { loss }
+      I.scriptLossWatch()
+      if hour % 3 == 0 then I.claimScriptLoss({}, function() return peerHp end, { hp = { c = hp, b = 100 }, ft = { c = 10, b = 100 } }, t) end
+      -- a report the avatar sent before any claim reached it: still 100
+      hp = I.heldBar('hp', peerHp, hp, t)
+      t = t + 1 / 60
+    end
+    I.claimScriptLoss({}, function() return peerHp end, { hp = { c = hp, b = 100 }, ft = { c = 10, b = 100 } }, t)
+    check('ten hours of the wolf\'s hunger leave vanilla\'s 7% (the stale reports did not undo the drains)', math.abs(hp - 100 * 0.77 ^ 10) < 0.5, tostring(hp))
+    local inflight = 0
+    for _, e in ipairs(I._scriptInflight.hp) do inflight = inflight + e.n end
+    check('every shown drain is in flight to the avatar', math.abs(inflight - (100 - 100 * 0.77 ^ 10)) < 0.5, tostring(inflight))
+    check('a report that already carries the claims is taken as is', math.abs(I.heldBar('hp', 7.2, 7.2, t) - 7.2) < 1e-6)
+    check('a report lower than the bar (a blow on the peer) is taken', I.heldBar('hp', 5, 7.2, t) == 5)
+    check('a raise past the in-flight loss (a revive) still shows', math.abs(I.heldBar('hp', 100 + 50, 7.2, t) - 57.2) < 0.5, tostring(I.heldBar('hp', 150, 7.2, t)))
+    check('after the hold a report rules again (a claim the server refused; a tenth not yet claimed stays held)', I.heldBar('hp', 100, 7.2, t + 3) > 99.9, tostring(I.heldBar('hp', 100, 7.2, t + 3)))
+    -- Our own bars rule again: the shown part is not applied twice.
+    I.dropScriptLoss()
+    bars.health.current = 70
+    owed[0] = { 30 }; shown[0] = { 20 }
+    I.scriptLossWatch()
+    I.applyScriptLossLocally()
+    check('our own bars rule: only the part not shown is applied', bars.health.current == 60, tostring(bars.health.current))
+    check('nothing shown or owed after', I._scriptLoss.hp == 0 and I._scriptShown.hp == 0)
     env.mp.takeSelfScriptLoss = nil
+    env.mp.takeSelfScriptLossShown = nil
     I.scriptLossWatch()
     check('an engine without the binding owes nothing and does not throw', I._scriptLoss.hp == 0)
   end
   check('identity.tick takes script losses every frame', id:find("step('identity.scriptLossWatch', function() identity.scriptLossWatch() end) -- OT3-622", 1, true) ~= nil)
-  check('the peer-ruled claim carries them', id:find("if identity.claimScriptLoss(claim, function(k) return tracked[k].peer end, dyn) then any = true end", 1, true) ~= nil)
+  check('the peer-ruled claim carries them', id:find("if identity.claimScriptLoss(claim, function(k) return tracked[k].peer end, dyn, now) then any = true end", 1, true) ~= nil)
   check('our own bars rule: applied locally, dropped when dead', id:find("if wasDead then identity.dropScriptLoss() else identity.applyScriptLossLocally() end", 1, true) ~= nil)
   local se = io.open('./openmw/apps/openmw/mwscript/statsextensions.cpp'):read('*a')
   check('ModCurrent* withholds a loss on the peer-ruled player', se:find('if (withholdSelfLoss(ptr, mIndex, current, current + diff)) // OT3-622', 1, true) ~= nil)
   check('withholdSelfLoss records it for Lua', se:find('MWMP::recordSelfScriptLoss(index, loss);', 1, true) ~= nil)
+  check('OT3-1031: a non-lethal health loss is shown locally too', se:find('if (index == 0 && after > 0.f)', 1, true) ~= nil
+    and se:find('MWMP::recordSelfScriptLossShown(index, loss);', 1, true) ~= nil)
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  check('OT3-1031: MP_SelfStats writes the held health bar', pl:find("or identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())", 1, true) ~= nil)
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
   check('mp.takeSelfScriptLoss is bound', lb:find('api["takeSelfScriptLoss"]', 1, true) ~= nil)
+  check('mp.takeSelfScriptLossShown is bound (OT3-1031)', lb:find('api["takeSelfScriptLossShown"]', 1, true) ~= nil)
 end
 
 -- ====================================== NPC gait and the face-the-talker turn
@@ -13896,7 +13936,7 @@ do
   check('wired: MP_SelfStats resurrects on standUp.report (with the downed flag), before the bar write',
     h ~= nil and h:find('standUp.report(okd and isDead == true, data.hp.c, downedState.isDowned(), core.getRealTime())', 1, true) ~= nil
     and h:find('mp.resurrect()', 1, true) ~= nil
-    and h:find('mp.resurrect()', 1, true) < h:find('d.health(self).current = data.hp.c', 1, true), tostring(h ~= nil))
+    and h:find('mp.resurrect()', 1, true) < h:find('d.health(self).current = (okd and isDead == true) and data.hp.c', 1, true), tostring(h ~= nil))
   check('wired: standUpTick runs every frame and rebases the bar tracker',
     pl:find("step('standUpTick', standUpTick)", 1, true) ~= nil and pl:find('identity.rebaseBars()', 1, true) ~= nil)
   local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')

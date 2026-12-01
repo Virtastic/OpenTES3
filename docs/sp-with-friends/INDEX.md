@@ -1,0 +1,17 @@
+# Single player with friends: defect index (OT3-1063)
+
+The living log of every defect found by the OT3-1063 standing agents: problems that multiplayer
+or the browser cause in a game that Morrowind made for one player on a desktop. Each finding has
+its own file with the full detail: where, what, how to reproduce, who is affected, severity, root
+cause, the fix or the proposed fix, and how it was or will be proven. A short summary of each is
+also on OT3-1063.
+
+Status values:
+- **fixed (unbaked)**: committed; needs the rebake named in the file and a run.
+- **fixed (proven)**: a run showed the fix working.
+- **open**: not fixed.
+- **decision**: needs a product call.
+
+| # | Finding | Category | Severity | Status | File |
+|---|---|---|---|---|---|
+| 001 | A werewolf who waits several hours dies from its hunger: each hourly drain read a stale bar (OT3-1031) | gameplay: lycanthropy, rest | high | fixed (unbaked, engine) | [001](001-werewolf-hunger-wait-kills.md) |

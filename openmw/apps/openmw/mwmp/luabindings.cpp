@@ -962,6 +962,8 @@ namespace MWMP
         // OT3-622: what client scripts took off the local player's health (0) / fatigue (2) and
         // the engine withheld while the peer rules the body (statsextensions.cpp). Taken once.
         api["takeSelfScriptLoss"] = [](int index) -> float { return MWMP::takeSelfScriptLoss(index); };
+        // OT3-1031: the part of it the engine also applied to the local bar (non-lethal health).
+        api["takeSelfScriptLossShown"] = [](int index) -> float { return MWMP::takeSelfScriptLossShown(index); };
         // OT3-349: the latest script move of the local player since the last take (puppets.hpp
         // SelfScriptMove), or nil: {script=, cellKey=, x=, y=, z=}. player.lua drains it every frame.
         api["takeSelfScriptMove"] = [](sol::this_state state) -> sol::object {

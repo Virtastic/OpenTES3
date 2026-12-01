@@ -343,16 +343,45 @@ local scriptLoss = { hp = 0, ft = 0 }
 identity._scriptLoss = scriptLoss -- test handle
 local SCRIPT_LOSS_INDEX = { hp = 0, ft = 2 }
 local SCRIPT_LOSS_STAT = { hp = 'health', ft = 'fatigue' }
+-- OT3-1031: THE PART THE ENGINE ALSO SHOWED. A non-lethal health loss is applied to the local bar
+-- as well (statsextensions.cpp), so the script's next GetHealth reads it: werehungerScript drains
+-- 23% of the bar each game hour, and in the Wait dialog (an hour a frame) every drain read the bar
+-- from before the last one, ten of them killing a wolf vanilla leaves at 7%. `shown` is that part
+-- of `scriptLoss`; `inflight` the shown amounts already claimed, each held HOLD_S: a peer report
+-- taken before the avatar got the claim must not put them back (heldBar).
+local scriptShown = { hp = 0, ft = 0 }
+local scriptInflight = { hp = {}, ft = {} }
+identity._scriptShown, identity._scriptInflight = scriptShown, scriptInflight -- test handles
+local SCRIPT_LOSS_HOLD_S = 2 -- a claim's round trip (0.25 s claim step + server + the peer's 4 Hz report) with room
 function identity.scriptLossWatch()
     for k, i in pairs(SCRIPT_LOSS_INDEX) do
         local ok, v = pcall(function() return mp.takeSelfScriptLoss(i) or 0 end)
         if ok and type(v) == 'number' and v > 0 and v < math.huge then scriptLoss[k] = scriptLoss[k] + v end
+        local okS, sv = pcall(function() return mp.takeSelfScriptLossShown(i) or 0 end)
+        if okS and type(sv) == 'number' and sv > 0 and sv < math.huge then scriptShown[k] = math.min(scriptLoss[k], scriptShown[k] + sv) end
     end
+end
+-- What to write for bar `k` from a peer report: the report, less what of the shown losses it may
+-- not carry yet (shown and not claimed yet, or claimed within HOLD_S). A report that already
+-- carries them is taken as is; one that does not (taken before the avatar got the claim) cannot
+-- lift the bar back over them, and never lower than the report less them, so a real raise on the
+-- peer (a revive) still shows. `localNow` is the bar now. The engine's newest shown loss is taken
+-- first: a report handled before this frame's identity.tick must count it too.
+function identity.heldBar(k, report, localNow, now)
+    local list = scriptInflight[k]
+    if type(report) ~= 'number' or not list then return report end
+    identity.scriptLossWatch()
+    local held = scriptShown[k]
+    for i = #list, 1, -1 do
+        if now - list[i].at > SCRIPT_LOSS_HOLD_S then table.remove(list, i) else held = held + list[i].n end
+    end
+    if held <= 0 or type(localNow) ~= 'number' then return report end
+    return math.min(report, math.max(localNow, report - held))
 end
 -- The peer rules our bars: put what is owed on `claim` (a bar not claimed yet gets the peer's
 -- last word as `c` and `d = 0`, so the server reads no gain from it). Tenths are sent; the rest
 -- stays owed for the next claim (a per-frame drain is small). True = something was added.
-function identity.claimScriptLoss(claim, peerOf, dyn)
+function identity.claimScriptLoss(claim, peerOf, dyn, now)
     local any = false
     for k in pairs(SCRIPT_LOSS_INDEX) do
         local send = math.floor(scriptLoss[k] * 10) / 10
@@ -360,6 +389,11 @@ function identity.claimScriptLoss(claim, peerOf, dyn)
             claim[k] = claim[k] or { c = math.floor((peerOf(k) or dyn[k].c) + 0.5), b = dyn[k].b, d = 0 }
             claim[k].script = send
             scriptLoss[k] = scriptLoss[k] - send
+            local shownPart = math.min(send, scriptShown[k]) -- OT3-1031: now in flight, held a while
+            if shownPart > 0 then
+                scriptShown[k] = scriptShown[k] - shownPart
+                if type(now) == 'number' then table.insert(scriptInflight[k], { n = shownPart, at = now }) end
+            end
             any = true
         end
     end
@@ -368,8 +402,9 @@ end
 -- No fresh peer word (our own bars rule again): the loss is ours to apply, here.
 function identity.applyScriptLossLocally()
     for k, statName in pairs(SCRIPT_LOSS_STAT) do
-        local owed = scriptLoss[k]
+        local owed = scriptLoss[k] - scriptShown[k] -- OT3-1031: the shown part is on the bar already
         scriptLoss[k] = 0
+        scriptShown[k] = 0
         if owed > 0 then
             pcall(function()
                 local st = Actor.stats.dynamic[statName](self)
@@ -378,7 +413,11 @@ function identity.applyScriptLossLocally()
         end
     end
 end
-function identity.dropScriptLoss() scriptLoss.hp, scriptLoss.ft = 0, 0 end
+function identity.dropScriptLoss()
+    scriptLoss.hp, scriptLoss.ft = 0, 0
+    scriptShown.hp, scriptShown.ft = 0, 0
+    scriptInflight.hp, scriptInflight.ft = {}, {}
+end
 local PEER_RULES_S = 5 -- server/src/core/players.ts INPUT_DRIVING_MS, the same predicate
 local BASE_RECLAIM_S, BASE_RECLAIM_MAX = 11, 3 -- past playerstate.ts BASE_STEP_WINDOW_MS (10 s)
 local trackLocalChange -- defined below; the report handler needs it first
@@ -1176,7 +1215,7 @@ function identity.tick(now)
                 end
                 fall.owed = 0
                 fall.kd = false
-                if identity.claimScriptLoss(claim, function(k) return tracked[k].peer end, dyn) then any = true end -- OT3-622
+                if identity.claimScriptLoss(claim, function(k) return tracked[k].peer end, dyn, now) then any = true end -- OT3-622
                 if any then
                     mp.sendEvent('PlayerStatsDynamic', claim)
                     if claim.hp then mp.set('hpClaim', guard.int(claim.hp.c) .. '+' .. tostring(claim.hp.d)) end

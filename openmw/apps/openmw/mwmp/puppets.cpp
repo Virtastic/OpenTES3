@@ -1011,6 +1011,26 @@ namespace MWMP
 
     namespace
     {
+        float sSelfScriptLossShown[3] = { 0.f, 0.f, 0.f }; // OT3-1031: applied locally as well
+    }
+
+    void recordSelfScriptLossShown(int index, float shown)
+    {
+        if (index >= 0 && index < 3 && shown > 0.f && std::isfinite(shown))
+            sSelfScriptLossShown[index] += shown;
+    }
+
+    float takeSelfScriptLossShown(int index)
+    {
+        if (index < 0 || index >= 3)
+            return 0.f;
+        const float shown = sSelfScriptLossShown[index];
+        sSelfScriptLossShown[index] = 0.f;
+        return shown;
+    }
+
+    namespace
+    {
         std::vector<ProjectileLaunch> sProjectileLaunches;
     }
 

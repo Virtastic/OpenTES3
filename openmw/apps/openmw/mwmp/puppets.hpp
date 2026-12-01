@@ -354,6 +354,12 @@ namespace MWMP
      *  loss only). Magicka is not withheld: a script's drain is a local spend and rides `d`. */
     void recordSelfScriptLoss(int index, float loss);
     float takeSelfScriptLoss(int index);
+    /** OT3-1031: the part of a withheld loss this engine ALSO applied to the local bar (a
+     *  non-lethal health loss, so the script's next GetHealth reads it). identity.lua takes it
+     *  with the loss: it is not applied again when our own bars rule, and the peer's reports are
+     *  held from undoing it while the claim is in flight. */
+    void recordSelfScriptLossShown(int index, float shown);
+    float takeSelfScriptLossShown(int index);
 
     /** OT3-517, CLIENT ONLY: the local player's projectile launches (arrow, bolt, thrown weapon,
      *  spell bolt) since the last take, for the other players' screens. projectilemanager.cpp

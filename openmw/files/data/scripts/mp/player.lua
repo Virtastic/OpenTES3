@@ -2395,7 +2395,12 @@ local script = {
                     mp.resurrect()
                     print(string.format('[mp] stood up on the peer\'s word: hp=%.1f/%.1f', data.hp.c, tonumber(data.hp.b) or 0))
                 end
-                d.health(self).current = data.hp.c
+                -- OT3-1031: a script loss this engine showed and claimed is not put back by a
+                -- report the avatar sent before it got the claim (identity.heldBar). Never while
+                -- the engine holds us dead: the stand-up above needs the peer's bar as it is.
+                local hpNow = d.health(self).current
+                d.health(self).current = (okd and isDead == true) and data.hp.c
+                    or identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())
                 if mpB then d.magicka(self).current = mpB.c end
                 if ftB then d.fatigue(self).current = ftB.c end
             end)
