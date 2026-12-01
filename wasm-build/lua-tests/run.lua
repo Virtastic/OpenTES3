@@ -14021,6 +14021,26 @@ do
       keeps({ type = 'Combat', target = baslod }, reporter, false, isPlayer) == true)
   end
   check('companion.lua: an ordered health change never goes below 1', h:find("local floor = a.stat == 'health' and 1", 1, true) ~= nil)
+  do -- finding 065: an ordered Set/Mod<Attribute> or <Skill> reaches the holder's actor
+    local bso = require('scripts.mp.shared').baseStatOrder
+    local g, v = bso('strength', 'mod', -40, 90)
+    check('finding 065: Karrod\'s ModStrength -40 lowers the base', g == 'attributes' and v == 50)
+    g, v = bso('shortblade', 'mod', 20, 40)
+    check('finding 065: a skill (ModShortBlade 20) is the skills table', g == 'skills' and v == 60)
+    g, v = bso('agility', 'set', 5, 70)
+    check('finding 065: Falco\'s SetAgility 5 sets it', g == 'attributes' and v == 5)
+    g, v = bso('strength', 'mod', -100, 60)
+    check('finding 065: a base never goes below 0', v == 0)
+    check('finding 065: dynamic stats stay on their own path', bso('health', 'mod', -10, 100) == nil)
+    check('finding 065: unknown ids and bad values are nothing', bso('flying', 'set', 5, 0) == nil
+      and bso('speed', 'modcurrent', 5, 0) == nil and bso('speed', 'set', 0/0, 0) == nil and bso('speed', 'set', 5000, 0) == nil)
+    check('finding 065: companion.lua applies base-stat orders before the dynamic branch',
+      h:find("data.kind == 'stat' and require('scripts.mp.shared').baseStatOrder(a.stat, a.op, a.value, 0)", 1, true) ~= nil)
+    local cpp = io.open('./openmw/apps/openmw/mwscript/statsextensions.cpp'):read('*a')
+    local n = 0
+    for _ in cpp:gmatch('orderBaseStat%(ptr, "[a-z]+", m[IdIndex]+, value%);') do n = n + 1 end
+    check('finding 065: the four attribute and skill opcodes order a puppet\'s change (statsextensions.cpp)', n == 4)
+  end
 end
 
 

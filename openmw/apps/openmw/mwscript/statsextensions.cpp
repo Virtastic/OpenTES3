@@ -94,6 +94,23 @@ namespace
         return true;
     }
 
+    // OT3-1063 finding 065: a client-class script's Set/Mod<Attribute> and Set/Mod<Skill> on a
+    // puppet NPC (karrodScript's Ra'tesh bribe: Strength -40, Speed -30, Short Blade -20 ...;
+    // ColonyAssassin's Falco Agility 5; mastriusScript's curse) changed only this engine's puppet:
+    // the sim peer's actor, the one that fights, kept its full stats. Still applied here (the
+    // script's own Get<Stat> reads it back) and ORDERED to the holder as a `stat` order whose
+    // recordId is "set:<id>" | "mod:<id>" with the Lua stat id (strength, shortblade ...).
+    void orderBaseStat(const MWWorld::Ptr& ptr, const char* op, const ESM::RefId& id, float value)
+    {
+        if (!MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+            return;
+        MWMP::ScriptNote note = MWMP::effectNote("stat", ptr);
+        note.mOrder = true;
+        note.mRecordId = std::string(op) + ":" + id.serializeText();
+        note.mValue = value;
+        MWMP::recordScriptNote(std::move(note));
+    }
+
     // OT3-622: A CLIENT SCRIPT HURTING ITS OWN PLAYER (Player->ModCurrentHealth -X: Keening /
     // Sunder wielded without Wraithguard, a scripted trap, a curse). While the peer rules the body
     // (mwmp/puppets.hpp peerRulesBody, the fall's and drowning's gate) a local drop was erased by
@@ -256,6 +273,7 @@ namespace MWScript
                 MWMechanics::AttributeValue attribute = ptr.getClass().getCreatureStats(ptr).getAttribute(mIndex);
                 attribute.setBase(value, true);
                 ptr.getClass().getCreatureStats(ptr).setAttribute(mIndex, attribute);
+                orderBaseStat(ptr, "set", mIndex, value);
             }
         };
 
@@ -283,6 +301,7 @@ namespace MWScript
                 MWMechanics::AttributeValue attribute = ptr.getClass().getCreatureStats(ptr).getAttribute(mIndex);
                 modStat(attribute, value);
                 ptr.getClass().getCreatureStats(ptr).setAttribute(mIndex, attribute);
+                orderBaseStat(ptr, "mod", mIndex, value);
             }
         };
 
@@ -539,6 +558,7 @@ namespace MWScript
                 MWMechanics::NpcStats& stats = ptr.getClass().getNpcStats(ptr);
 
                 stats.getSkill(mId).setBase(value, true);
+                orderBaseStat(ptr, "set", mId, value);
             }
         };
 
@@ -565,6 +585,7 @@ namespace MWScript
 
                 MWMechanics::SkillValue& skill = ptr.getClass().getNpcStats(ptr).getSkill(mId);
                 modStat(skill, value);
+                orderBaseStat(ptr, "mod", mId, value);
             }
         };
 

@@ -404,4 +404,30 @@ function shared.stopCombatKeeps(pkg, target, npcs, isPlayerFn)
     return true
 end
 
+-- Finding 065: A CLIENT-CLASS SCRIPT'S Set/Mod<Attribute> OR Set/Mod<Skill> ON A SHARED NPC, carried
+-- out by the holder (companion.lua MP_ScriptOrderSelf, kind 'stat'): karrodScript's Ra'tesh bribe
+-- (Strength -40, Speed -30, Short Blade, Block, Medium Armor -20), ColonyAssassin's Falco (Agility 5,
+-- Willpower 40), mastriusScript's curse. Returns the stats table ('attributes' | 'skills') and the
+-- new base, or nil for anything else (a dynamic stat, an unknown id, a bad value). A base never
+-- goes below 0, as the opcodes' modStat.
+shared.BASE_ATTRIBUTES = { strength = true, intelligence = true, willpower = true, agility = true, speed = true,
+    endurance = true, personality = true, luck = true }
+shared.BASE_SKILLS = { block = true, armorer = true, mediumarmor = true, heavyarmor = true, bluntweapon = true,
+    longblade = true, axe = true, spear = true, athletics = true, enchant = true, destruction = true, alteration = true,
+    illusion = true, conjuration = true, mysticism = true, restoration = true, alchemy = true, unarmored = true,
+    security = true, sneak = true, acrobatics = true, lightarmor = true, shortblade = true, marksman = true,
+    mercantile = true, speechcraft = true, handtohand = true }
+function shared.baseStatOrder(stat, op, value, base)
+    local s = string.lower(tostring(stat or ''))
+    local group = shared.BASE_ATTRIBUTES[s] and 'attributes' or (shared.BASE_SKILLS[s] and 'skills') or nil
+    if not group then return nil end
+    local v = tonumber(value)
+    if not v or v ~= v or math.abs(v) > 1000 then return nil end
+    local nb
+    if op == 'set' then nb = v
+    elseif op == 'mod' then nb = (tonumber(base) or 0) + v
+    else return nil end
+    return group, math.max(0, nb)
+end
+
 return shared

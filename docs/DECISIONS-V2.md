@@ -1355,3 +1355,10 @@ reporting player and every fight it has with an NPC or a creature; a fight with 
 rule, kept for players). **Why.** Raven Rock's ColonyAssassin stops Falco, the guards and Baslod after the fight it
 started; ending only the reporter's fight left them fighting each other and Baslod never fled. A fight between NPCs
 is no other player's story (docs/sp-with-friends/064-ordered-stopcombat-left-npc-fights.md).
+
+## Finding 065 A quest script's attribute and skill writes reach the shared actor (2026-12-01, delegated)
+
+**Decision.** A client-class script's Set/Mod<Attribute> or Set/Mod<Skill> on a shared NPC is ordered to the sim peer
+like its health, spells and AI settings (OT3-291), within OT3-902's story-conflict rule. **Why.** karrodScript's
+bribe, ColonyAssassin's Falco and mastriusScript's curse changed only the player's puppet once the class table is on;
+the actor that fights kept its stats (docs/sp-with-friends/065-script-attribute-changes-stay-on-puppet.md).

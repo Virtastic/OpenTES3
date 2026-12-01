@@ -137,7 +137,14 @@ test('ScriptOrders: argument bounds -- no lethal SetHealth, casts at the player 
   assert.equal(orderArgsOk('stat', { op: 'set', stat: 'health', value: 0 }), false, 'SetHealth 0 is a kill, never an order');
   assert.equal(orderArgsOk('stat', { op: 'set', stat: 'health', value: 50 }), true);
   assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'health', value: -20000 }), false);
-  assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'strength', value: 5 }), false);
+  // Finding 065: attributes and skills are base-stat orders (set | mod, integers within 1000).
+  assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'strength', value: -40 }), true, 'karrodScript ModStrength -40');
+  assert.equal(orderArgsOk('stat', { op: 'set', stat: 'agility', value: 5 }), true, "ColonyAssassin's Falco SetAgility 5");
+  assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'shortblade', value: -20 }), true);
+  assert.equal(orderArgsOk('stat', { op: 'modcurrent', stat: 'strength', value: 5 }), false, 'no current for a base stat');
+  assert.equal(orderArgsOk('stat', { op: 'set', stat: 'strength', value: -1 }), false);
+  assert.equal(orderArgsOk('stat', { op: 'mod', stat: 'strength', value: 2000 }), false);
+  assert.equal(orderArgsOk('stat', { op: 'set', stat: 'flying', value: 5 }), false);
   assert.equal(orderArgsOk('aisetting', { op: 'set', setting: 'fight', value: 100 }), true);
   assert.equal(orderArgsOk('aisetting', { op: 'set', setting: 'fight', value: 101 }), false);
   assert.equal(orderArgsOk('aisetting', { op: 'mod', setting: 'disposition', value: 1 }), false);

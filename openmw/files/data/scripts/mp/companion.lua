@@ -629,6 +629,16 @@ return guard.script({
                     local v = a.op == 'mod' and stat.base + (a.value or 0) or (a.value or 0)
                     stat.base = math.max(0, math.min(100, v))
                 end)
+            elseif data.kind == 'stat' and require('scripts.mp.shared').baseStatOrder(a.stat, a.op, a.value, 0) then
+                -- Finding 065: Set/Mod<Attribute> or <Skill> (karrodScript, ColonyAssassin, mastriusScript).
+                pcall(function()
+                    local baseStatOrder = require('scripts.mp.shared').baseStatOrder
+                    local isAttr = require('scripts.mp.shared').BASE_ATTRIBUTES[string.lower(a.stat)]
+                    local st = isAttr and types.Actor.stats.attributes[string.lower(a.stat)](self)
+                        or types.NPC.stats.skills[string.lower(a.stat)](self)
+                    local _, nb = baseStatOrder(a.stat, a.op, a.value, st.base)
+                    if nb then st.base = nb end
+                end)
             elseif data.kind == 'stat' then
                 -- SetHealth / ModMagicka / ModCurrentFatigue as the opcodes do, except that an
                 -- order never takes health below 1: a lethal change is the kill path's, not this.

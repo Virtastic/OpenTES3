@@ -83,6 +83,13 @@ export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrec
 const AI_SETTINGS = new Set(['fight', 'flee', 'alarm', 'hello']);
 const DYNAMIC_STATS = new Set(['health', 'magicka', 'fatigue']);
 const MAX_STAT = 10_000;
+// Finding 065: a client-class script's Set/Mod<Attribute> and Set/Mod<Skill> on a shared NPC
+// (karrodScript, ColonyAssassin's Falco, mastriusScript), by the Lua stat id. Base values only.
+export const BASE_STATS = new Set(['strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck',
+  'block', 'armorer', 'mediumarmor', 'heavyarmor', 'bluntweapon', 'longblade', 'axe', 'spear', 'athletics',
+  'enchant', 'destruction', 'alteration', 'illusion', 'conjuration', 'mysticism', 'restoration', 'alchemy', 'unarmored',
+  'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft', 'handtohand']);
+const MAX_BASE_STAT = 1_000;
 
 /** Argument shape of the order-only kinds (objects.lua effectArgs); ai / combat are checked by
  *  worldstate.ts scriptEffectArgsOk. Strict on types and bounds. */
@@ -99,6 +106,10 @@ export function orderArgsOk(kind: string, a: Record<string, JsLike>): boolean {
     case 'spell':
       return id(a.spell) && (a.added === undefined || typeof a.added === 'boolean');
     case 'stat':
+      if (typeof a.stat === 'string' && BASE_STATS.has(a.stat)) {
+        return (a.op === 'set' || a.op === 'mod') && fin(a.value) && Number.isInteger(a.value)
+          && (a.op === 'set' ? a.value >= 0 && a.value <= MAX_BASE_STAT : Math.abs(a.value) <= MAX_BASE_STAT);
+      }
       // SetHealth 0 is a kill (the engine never orders it); an order keeps the actor standing.
       return (a.op === 'set' || a.op === 'mod' || a.op === 'modcurrent') && typeof a.stat === 'string'
         && DYNAMIC_STATS.has(a.stat) && fin(a.value) && Math.abs(a.value) <= MAX_STAT
