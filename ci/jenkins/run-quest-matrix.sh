@@ -6,8 +6,12 @@
 # pair, B's. QUESTBOT.md "The full matrix" has the table and the timings.
 #
 #   ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 [HARNESS_SCRIPT_CLASSES=1] \
-#     bash ci/jenkins/run-quest-matrix.sh [--presets "main guilds"] [--modes "solo pair"] \
-#       [--out <dir inside the checkout>] [--force] [--merge-only] [--dry-run]
+#     bash ci/jenkins/run-quest-matrix.sh [--presets "main guilds" | --presets fullgame] [--modes "solo pair"] \
+#       [--out <dir inside the checkout>] [--force] [--merge-only] [--dry-run] [--estimate]
+#
+# --presets takes slice names or a group (_qmrun.mjs PRESET_GROUPS: `fullgame` = every slice, the
+# whole game, OT3-1030; the default). --estimate generates the plans from play/mwdata and prints
+# each selected slice's plans, steps and solo/pair hours, then exits (docs/FULLGAME-COVERAGE.md).
 #
 # Run it from the pinned sweep worktree of the baked head (CLAUDE.md "Sweeps"), on a quiet machine:
 # SRC/HOST_SRC default to the checkout this script lives in, as run-harness.sh's do. Every QUEST_*
@@ -37,6 +41,7 @@ OUT=""
 FORCE=""
 MERGE_ONLY=""
 DRY=""
+ESTIMATE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --presets) PRESETS="$2"; shift 2 ;;
@@ -45,13 +50,26 @@ while [ $# -gt 0 ]; do
     --force) FORCE=1; shift ;;
     --merge-only) MERGE_ONLY=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    --estimate) ESTIMATE=1; shift ;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) echo "run-quest-matrix.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
+# OT3-1030: a group name (fullgame) expands to its slices; an unknown name stops here.
+PRESETS="$(QM_PRESETS="$PRESETS" node --input-type=module -e "import('./wasm-build/mp-scenarios/_qmrun.mjs').then((m) => console.log(m.expandPresets(process.env.QM_PRESETS).join(' '))).catch((e) => { console.error('run-quest-matrix.sh: ' + e.message); process.exit(2); })")" \
+  || exit 2
 for p in $PRESETS; do
   case " $ALL_PRESETS " in *" $p "*) ;; *) echo "run-quest-matrix.sh: no preset \"$p\" (presets: $ALL_PRESETS)" >&2; exit 2 ;; esac
 done
+[ -n "$PRESETS" ] || { echo "run-quest-matrix.sh: no preset selected" >&2; exit 2; }
+if [ -n "$ESTIMATE" ]; then
+  PLANS_DIR="$(mktemp -d)"
+  node server/tools/quest-plans.mjs --out-dir "$PLANS_DIR" --data-dir "${MWDATA_DIR:-play/mwdata}" >/dev/null
+  echo "==> quest matrix estimate: presets [$PRESETS] (the f8a771dc fit; _qmrun.mjs soloSeconds, PAIR_FACTOR)"
+  node wasm-build/mp-scenarios/_qmestimate.mjs --plans "$PLANS_DIR" --presets "$PRESETS"
+  rm -rf "$PLANS_DIR"
+  exit 0
+fi
 for m in $MODES; do
   case "$m" in solo|pair) ;; *) echo "run-quest-matrix.sh: mode \"$m\" is not solo or pair" >&2; exit 2 ;; esac
 done

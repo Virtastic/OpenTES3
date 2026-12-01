@@ -22,7 +22,9 @@
 //     [QUEST_FRESH=0] (default: a fresh character per plan; 0 = one character plays every plan) \
 //     [QUEST_KEEPALIVE=0] (default: sethp: refills keep the character alive, a KEPT ALIVE seam; OT3-892) \
 //     (QUEST_PRESET: main, guilds, houses, imperial, tribunal, bloodmoon, misc -- _qmrun.mjs PRESETS,
-//     every plan in exactly one; ci/jenkins/run-quest-matrix.sh plays them all and merges, OT3-645) \
+//     every plan in exactly one; ci/jenkins/run-quest-matrix.sh plays them all and merges, OT3-645;
+//     the group `fullgame` is every slice, the whole game, OT3-1030: one s710 run of it overruns the
+//     budget in pair, so run-quest-matrix.sh --presets fullgame plays it slice by slice) \
 //     ... bash ci/jenkins/run-harness.sh      (the full command: CLAUDE.md "Build and sweep commands")
 // The plans are generated at the start from play/mwdata into a temp dir (nothing from retail
 // data goes into git); the matrix is written as JSON to QUEST_OUT, by default

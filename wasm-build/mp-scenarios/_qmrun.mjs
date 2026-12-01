@@ -765,14 +765,65 @@ export const soloSeconds = (plan) => { const n = plan?.steps?.length ?? 0; retur
  *  masters). */
 export const presetsOf = (plan) => PRESET_NAMES.filter((n) => PRESETS[n].test(plan));
 
-/** The plan selection QUEST_PRESET names (null: every plan; 'all' too). Throws on a name it does
- *  not know, so a typo cannot run an empty slice for hours. */
+/** OT3-1030 (the full game for two players): named GROUPS of slices. `fullgame` is every plan the
+ *  generator produces, Morrowind, Tribunal and Bloodmoon, quests, rank-ups and readmissions, solo
+ *  and pair: all seven slices. One s710 run of it (QUEST_PRESET=fullgame) selects all 772 retail
+ *  plans, which overruns a 720-minute budget in pair (about 23 h); run-quest-matrix.sh --presets
+ *  fullgame plays it slice by slice and merges (docs/FULLGAME-COVERAGE.md has the commands). */
+export const PRESET_GROUPS = Object.freeze({ fullgame: Object.freeze([...PRESET_NAMES]) });
+
+/** Slice names for a list of preset or group names (`fullgame` and `all` expand to every slice),
+ *  each once, in PRESETS order. Throws on a name that is neither, as presetFilter does. */
+export function expandPresets(names) {
+  const want = new Set();
+  for (const raw of [].concat(names ?? []).flatMap((n) => String(n).split(/[\s,]+/))) {
+    const n = raw.trim().toLowerCase();
+    if (!n) continue;
+    if (n === 'all' || PRESET_GROUPS[n]) { for (const s of PRESET_GROUPS[n] ?? PRESET_NAMES) want.add(s); continue; }
+    if (!PRESETS[n]) throw new Error(`preset "${n}" is none of ${PRESET_NAMES.join(', ')} (or ${['all', ...Object.keys(PRESET_GROUPS)].join(', ')})`);
+    want.add(n);
+  }
+  return PRESET_NAMES.filter((n) => want.has(n));
+}
+
+/** The plan selection QUEST_PRESET names (null: every plan; 'all' too). A group (`fullgame`)
+ *  selects the plans of its slices. Throws on a name it does not know, so a typo cannot run an
+ *  empty slice for hours. */
 export function presetFilter(env) {
   const name = String(env?.QUEST_PRESET ?? '').trim().toLowerCase();
   if (!name || name === 'all') return null;
+  const group = PRESET_GROUPS[name];
+  if (group) return (plan) => group.some((n) => PRESETS[n].test(plan));
   const p = PRESETS[name];
-  if (!p) throw new Error(`QUEST_PRESET "${name}" is none of ${PRESET_NAMES.join(', ')} (or all)`);
+  if (!p) throw new Error(`QUEST_PRESET "${name}" is none of ${PRESET_NAMES.join(', ')} (or all, ${Object.keys(PRESET_GROUPS).join(', ')})`);
   return p.test;
+}
+
+/** Pair over solo on the same plans: f8a771dc, 129 plans, pair 12517 s against solo 6129 s. */
+export const PAIR_FACTOR = 12517 / 6129;
+
+/** The time a set of plans takes, per slice and in all (OT3-1030): plans, plans with a step, steps,
+ *  and the solo and pair hours by the soloSeconds fit (pair = PAIR_FACTOR x solo). `names` is a
+ *  list of preset or group names (expandPresets); a plan counts in the first slice that holds it. */
+export function estimatePresets(plans, names = ['fullgame']) {
+  const slices = expandPresets(names);
+  const rows = slices.map((preset) => {
+    const mine = (plans ?? []).filter((p) => presetsOf(p)[0] === preset);
+    const solo = mine.reduce((a, p) => a + soloSeconds(p), 0);
+    return {
+      preset, plans: mine.length, withSteps: mine.filter((p) => (p.steps?.length ?? 0) > 0).length,
+      steps: mine.reduce((a, p) => a + (p.steps?.length ?? 0), 0),
+      soloH: solo / 3600, pairH: (solo * PAIR_FACTOR) / 3600,
+    };
+  });
+  const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+  return { slices: rows, total: { preset: 'total', plans: sum('plans'), withSteps: sum('withSteps'), steps: sum('steps'), soloH: sum('soloH'), pairH: sum('pairH') } };
+}
+
+/** The estimate as the table QUESTBOT.md and docs/FULLGAME-COVERAGE.md print. */
+export function estimateTable(est) {
+  const line = (r) => `| ${r.preset === 'total' ? '**total**' : `\`${r.preset}\``} | ${r.plans} | ${r.withSteps} | ${r.steps} | ${r.soloH.toFixed(1)} h | ${r.pairH.toFixed(1)} h |`;
+  return ['| preset | plans | with steps | steps | solo (est.) | pair (est.) |', '|---|---|---|---|---|---|', ...est.slices.map(line), line(est.total)].join('\n');
 }
 
 /** OT3-438 (audit Phase 1): named QUEST_FILTER values, so a chain names the set instead of copying

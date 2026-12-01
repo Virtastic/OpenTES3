@@ -578,6 +578,26 @@ b2c_yenammu (`b[1-8]_` wants the underscore after the digit) and every first con
 Fighters Guild's, and whose `ee_` matched nothing. Any other QUEST_FILTER value is a regex on the plan id, as before.
 The coverage map is docs/AUDIT-PHASE1-COVERAGE.md.
 
+**The whole game (OT3-1030)**: `fullgame` (`_qmrun.mjs PRESET_GROUPS`) names every slice: all 772
+plans the generator produces, Morrowind, Tribunal and Bloodmoon, quests, rank-ups and readmissions.
+`ci/jenkins/run-quest-matrix.sh --presets fullgame` (also its default) plays them slice by slice,
+solo then pair, and merges. `QUEST_PRESET=fullgame` in one s710 run selects the same plans, but a
+pair run of it overruns the 720-minute budget (about 23 h). `--estimate` prints the table below from
+the data before a run (`_qmestimate.mjs`; pair = `PAIR_FACTOR` x solo, the f8a771dc ratio 2.04):
+
+| preset | plans | with steps | steps | solo (est.) | pair (est.) |
+|---|---|---|---|---|---|
+| `main` | 104 | 104 | 273 | 1.3 h | 2.7 h |
+| `guilds` | 160 | 156 | 416 | 2.0 h | 4.1 h |
+| `houses` | 133 | 130 | 450 | 2.0 h | 4.1 h |
+| `imperial` | 144 | 139 | 294 | 1.5 h | 3.1 h |
+| `tribunal` | 59 | 57 | 264 | 1.1 h | 2.2 h |
+| `bloodmoon` | 67 | 67 | 395 | 1.6 h | 3.2 h |
+| `misc` | 105 | 102 | 381 | 1.7 h | 3.4 h |
+| **total** | 772 | 755 | 2473 | 11.2 h | 22.8 h |
+
+The full-game coverage map, with the commands for the coordinator, is docs/FULLGAME-COVERAGE.md.
+
 The estimates use `_qmrun.mjs soloSeconds`: 15 s per plan (the fresh character's join) plus 11.7 s
 per step, fitted to the f8a771dc solo run (128 plans with 356 steps in 6129 s). Pair took twice as
 long (12517 s). The fit comes from main-quest and Fighters Guild plans, so other lines may run

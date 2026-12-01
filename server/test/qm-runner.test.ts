@@ -91,7 +91,13 @@ interface Lib {
   questFilter?: (env: Record<string, string | undefined>) => RegExp | null;
   mergeMatrices?: (mode: string, parts: { preset: string; file: string; json: MatrixJson | null }[]) => Merged;
   mergedLine?: (m: Merged) => string;
+  PRESET_GROUPS?: Record<string, readonly string[]>;
+  expandPresets?: (names: string | string[]) => string[];
+  PAIR_FACTOR?: number;
+  estimatePresets?: (plans: Plan[], names?: string[]) => { slices: Est[]; total: Est };
+  estimateTable?: (e: { slices: Est[]; total: Est }) => string;
 }
+type Est = { preset: string; plans: number; withSteps: number; steps: number; soloH: number; pairH: number };
 type Plan = { id: string; kind: string; exp: string; steps?: unknown[] };
 type Row = { id: string; verdict: string; b?: { verdict: string } };
 type MatrixJson = { scriptClasses?: string; rows: Row[]; leaks?: string[] };
@@ -1079,4 +1085,71 @@ test('OT3-438: on the retail masters phase1 is the main slice, the Fighters Guil
   const alts = NAMED_FILTERS!.phase1!.replace(/^\^\(|\)$/g, '').split('|');
   for (const a of alts) assert.ok(quests.some((p) => new RegExp(`^(${a})`, 'i').test(p.id)), `phase1's "${a}" selects no plan`);
   assert.ok(!quests.some((p) => /^ee_/i.test(p.id)), 'no retail plan id starts ee_ (the old filter\'s East Empire guess; the Company is co_*)');
+});
+
+test('OT3-1030: QUEST_PRESET=fullgame is every slice (every plan, every kind); names expand to slices; the estimate sums them', { skip }, async () => {
+  const { PRESET_GROUPS, PRESET_NAMES, expandPresets, presetFilter, estimatePresets, estimateTable, PAIR_FACTOR } = await load();
+  assert.equal(typeof expandPresets, 'function', '_qmrun.mjs exports expandPresets');
+  assert.deepEqual([...PRESET_GROUPS!.fullgame!], PRESET_NAMES, 'fullgame is every slice, in run order');
+  assert.deepEqual(expandPresets!('fullgame'), PRESET_NAMES);
+  assert.deepEqual(expandPresets!(' FullGame '), PRESET_NAMES);
+  assert.deepEqual(expandPresets!('all'), PRESET_NAMES);
+  assert.deepEqual(expandPresets!('misc main main'), ['main', 'misc'], 'each once, in PRESETS order');
+  assert.deepEqual(expandPresets!(['tribunal', 'bloodmoon']), ['tribunal', 'bloodmoon']);
+  assert.throws(() => expandPresets!('main factions'), /preset "factions" is none of main, guilds.*fullgame/);
+  const f = presetFilter!({ QUEST_PRESET: 'fullgame' })!;
+  assert.equal(typeof f, 'function');
+  const q = (id: string, exp = 'morrowind', kind = 'quest') => ({ id, kind, exp });
+  for (const p of [q('a1_dreams'), q('mg_guildmaster'), q('ht_archmagister'), q('ic29_crusher'), q('tr_assassins', 'tribunal'), q('bm_wildhunt', 'bloodmoon'), q('ms_fargothring'),
+    q('rank:temple', 'any', 'rank'), q('readmit:morag tong', 'any', 'readmit'), q('a_new_mod_quest', 'mymod')])
+    assert.equal(f(p), true, `fullgame selects ${p.id} (${p.kind} ${p.exp})`);
+  assert.throws(() => presetFilter!({ QUEST_PRESET: 'fullgam' }), /QUEST_PRESET "fullgam" is none of .*fullgame/);
+  assert.ok(PAIR_FACTOR! > 2 && PAIR_FACTOR! < 2.1, 'pair is about twice solo (f8a771dc: 12517 s / 6129 s)');
+  const plans = [{ ...q('a1_dreams'), steps: [1, 2] }, { ...q('fg_sanit'), steps: [] }, { ...q('bm_trial', 'bloodmoon'), steps: [1, 2, 3] }];
+  const e = estimatePresets!(plans, ['fullgame']);
+  assert.deepEqual(e.slices.map((r) => r.preset), PRESET_NAMES);
+  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [3, 2, 5]);
+  assert.equal(Math.round(e.total.soloH * 3600), Math.round(15 + 2 * 11.7 + 15 + 3 * 11.7));
+  assert.ok(Math.abs(e.total.pairH - e.total.soloH * PAIR_FACTOR!) < 1e-9);
+  const t = estimateTable!(e).split('\n');
+  assert.equal(t.length, 2 + PRESET_NAMES!.length + 1, 'header, rule, one row per slice, the total');
+  assert.match(t.at(-1)!, /^\| \*\*total\*\* \| 3 \| 2 \| 5 \| /);
+});
+
+test('OT3-1030: run-quest-matrix.sh --presets fullgame plays every slice solo then pair; a group or slice typo stops it', { skip }, async () => {
+  const sh = join(DIR, '..', '..', 'ci', 'jenkins', 'run-quest-matrix.sh');
+  const out = tmpDir('qm1030-');
+  const env = { ...process.env, SRC: join(DIR, '..', '..'), HOST_SRC: join(DIR, '..', '..'), HARNESS_SCRIPT_CLASSES: '' };
+  const runs = (r: { stdout: string }) => r.stdout.split('\n').filter((l) => l.startsWith('RUN ')).map((l) => /QUEST_MODE=(\w+) QUEST_PRESET=(\w+)/.exec(l)!.slice(1).join(' '));
+  const order = ['main', 'guilds', 'houses', 'imperial', 'tribunal', 'bloodmoon', 'misc'];
+  const full = spawnSync('bash', [sh, '--dry-run', '--out', out, '--presets', 'fullgame'], { env, encoding: 'utf8' });
+  assert.equal(full.status, 0, full.stderr);
+  assert.deepEqual(runs(full), [...order.map((p) => `solo ${p}`), ...order.map((p) => `pair ${p}`)]);
+  const def = spawnSync('bash', [sh, '--dry-run', '--out', out], { env, encoding: 'utf8' });
+  assert.deepEqual(runs(def), runs(full), 'the default is the whole game');
+  const mixed = spawnSync('bash', [sh, '--dry-run', '--out', out, '--modes', 'pair', '--presets', 'bloodmoon tribunal'], { env, encoding: 'utf8' });
+  assert.deepEqual(runs(mixed), ['pair tribunal', 'pair bloodmoon'], 'slices run in PRESETS order');
+  const typo = spawnSync('bash', [sh, '--dry-run', '--out', out, '--presets', 'fullgam'], { env, encoding: 'utf8' });
+  assert.equal(typo.status, 2, 'an unknown name stops before anything runs');
+  assert.match(typo.stderr, /preset "fullgam" is none of/);
+  assert.match(readFileSync(sh, 'utf8'), /--estimate\) ESTIMATE=1/, 'the script prints the estimate on --estimate');
+});
+
+const MW1030 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
+test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estimate is 2473 steps, about 11 h solo and 23 h pair', { skip: skip || (MW1030 ? false : 'no play/mwdata') }, async () => {
+  const { presetFilter, estimatePresets, PRESET_NAMES } = await load();
+  // @ts-expect-error plain ESM tool, no types
+  const { buildPlans } = await import('../tools/quest-plans.mjs');
+  // @ts-expect-error plain ESM tool, no types
+  const { defaultContentList } = await import('../tools/content-args.mjs');
+  const plans: Plan[] = buildPlans(defaultContentList(MW1030!)).plans;
+  const f = presetFilter!({ QUEST_PRESET: 'fullgame' })!;
+  assert.equal(plans.filter((p) => f(p)).length, plans.length, 'fullgame leaves no plan out');
+  assert.equal(plans.length, 772);
+  const e = estimatePresets!(plans, ['fullgame']);
+  assert.deepEqual(e.slices.map((r) => [r.preset, r.plans]), PRESET_NAMES!.map((n) => [n, { main: 104, guilds: 160, houses: 133, imperial: 144, tribunal: 59, bloodmoon: 67, misc: 105 }[n]]));
+  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [772, 755, 2473]);
+  assert.ok(e.total.soloH > 10.5 && e.total.soloH < 12, `solo ${e.total.soloH.toFixed(2)} h`);
+  assert.ok(e.total.pairH > 21 && e.total.pairH < 24, `pair ${e.total.pairH.toFixed(2)} h`);
+  for (const r of e.slices) assert.ok(r.pairH < 12, `${r.preset}: ${r.pairH.toFixed(2)} h pair fits one 720-minute s710 budget`);
 });
