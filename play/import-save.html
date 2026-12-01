@@ -1,0 +1,205 @@
+<!doctype html><html lang="en"><head><!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app | SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 --><meta charset="utf-8">
+<title>Import your saves</title>
+<script src="storagealias.js"></script><!-- OT3-713: before any script that reads or writes storage -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<!-- The shared Morrowind-style page theme (play/ui, OT3-689). -->
+<link rel="stylesheet" href="/ui/omw-theme.css">
+<style>
+ /* OT3-1063: /import-save (deploy/Caddyfile @importsave). The other half of the old site's
+    /export-save page: a player moving from morrowind.virtastic.app downloaded each single-player
+    save as "<character> - <file>.omwsave" there; this page puts those files into single
+    player's save store in THIS browser, through play/spsaves.js (OmwSpSaves.importSave: the
+    game chosen from the save's own content list, never over an existing file, refused while
+    that game runs in another tab). Nothing is uploaded. */
+ [hidden]{display:none !important}
+ *{box-sizing:border-box}
+ body.mw{padding:var(--mw-page-top) 16px 48px}
+ .im{width:min(720px,100%); margin:0 auto}
+ .im p{margin:6px 0}
+ .im-sec + .im-sec{border-top:1px solid var(--mw-frame-lo); box-shadow:inset 0 1px 0 rgba(163,138,92,.18); margin-top:16px; padding-top:12px}
+ .mw .im-sec h2{font-size:20px; margin:0 0 8px}
+ .im ol{margin:6px 0; padding-left:22px}
+ .im ol li{margin:4px 0}
+ .im code{font-size:.92em; color:var(--mw-text-over); overflow-wrap:anywhere}
+ .drop{display:flex; flex-direction:column; align-items:center; gap:10px; margin:10px 0 0; padding:22px 14px;
+   text-align:center; background:var(--mw-fill-sunken); border:1px dashed var(--mw-frame); color:var(--mw-text-dim)}
+ .drop.over{border-style:solid; border-color:var(--mw-text-over); color:var(--mw-text-over); background:rgba(70,55,34,.35)}
+ .note{margin:8px 0 0; font-size:15px; min-height:18px; color:var(--mw-text-dim)}
+ .note.err{color:var(--mw-bad)} .note.ok{color:var(--mw-good)}
+ .res{list-style:none; margin:10px 0 0; padding:0; background:var(--mw-fill-sunken); border:1px solid var(--mw-frame-lo)}
+ .res:empty{display:none}
+ .res li{padding:8px 10px; border-bottom:1px solid rgba(46,36,22,.8); overflow-wrap:anywhere}
+ .res li:last-child{border-bottom:0}
+ .res .fn{color:var(--mw-text-over); font-size:16px}
+ .res .st{display:block; font-size:15px}
+ .res .st.ok{color:var(--mw-good)} .res .st.err{color:var(--mw-bad)} .res .st.wait{color:var(--mw-text-dim)}
+ .res .meta{display:block; color:var(--mw-text-dim); font-size:14px}
+ .acts{display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:14px}
+ @media (max-width:520px){ body.mw{padding:16px 10px 32px} .drop{padding:18px 10px} }
+</style>
+</head>
+<body class="mw">
+<header class="mw-masthead" aria-hidden="true">
+  <div class="mw-masthead-glyph">opentes</div>
+  <div class="mw-masthead-name">OpenTES3</div>
+  <div class="mw-masthead-tag">Morrowind</div>
+</header>
+<main class="im mw-window" aria-labelledby="im-title">
+  <h1 class="mw-window-title" id="im-title">Import your saves</h1>
+
+  <section class="im-sec" aria-labelledby="im-from">
+    <h2 id="im-from">Coming from morrowind.virtastic.app?</h2>
+    <p>Your single-player saves from the old site carry on here. This is for <b>single player only</b>:
+       the saves go to Morrowind single player in this browser, not to Morrowind Online.</p>
+    <ol>
+      <li>On the old site, open <code>morrowind.virtastic.app/export-save</code> in the browser you played in,
+          and download your saves. Each one is a file named <code>&lt;character&gt; - &lt;file&gt;.omwsave</code>.</li>
+      <li>Here, pick those files or drop them below. Use the browser you will play in: saves are kept in
+          this browser only, and nothing is uploaded.</li>
+      <li>Close any tab where Morrowind single player is already running first. A running game keeps its
+          own copy of your saves and would erase an imported one.</li>
+    </ol>
+  </section>
+
+  <section class="im-sec" aria-labelledby="im-pick">
+    <h2 id="im-pick">Your .omwsave files</h2>
+    <div class="drop" id="im-drop">
+      <span>Drop your <code>.omwsave</code> files here, or</span>
+      <label class="mw-button mw-button-primary" for="im-file">Choose files</label>
+      <input id="im-file" type="file" accept=".omwsave" multiple hidden>
+    </div>
+    <p class="note" id="im-note" role="status" aria-live="polite"></p>
+    <ul class="res" id="im-res" aria-label="Imported files"></ul>
+    <div class="acts" id="im-next" hidden>
+      <a class="mw-button mw-button-primary" id="im-play" href="/?play=sp">Play now</a>
+      <span class="note">Then choose your game files and Load.</span>
+    </div>
+  </section>
+
+  <section class="im-sec" aria-labelledby="im-files">
+    <h2 id="im-files">Which game files you need</h2>
+    <p>A save remembers the game files it was made with: its content list. Start single player with the
+       same ones, then Load:</p>
+    <ul>
+      <li><b>Morrowind</b> (<code>Morrowind.esm</code>), plus <b>Tribunal</b> and <b>Bloodmoon</b> if the save used them:
+          your own Data Files folder, or your game on this server once you have confirmed you own it.</li>
+      <li>A save made in <b>the free demo</b> goes to the free demo and needs no game files.</li>
+      <li>A save made with mods needs those mods too: add them under Mods on the single-player screen.</li>
+    </ul>
+    <p>The list for each file you import is shown above.</p>
+  </section>
+</main>
+<script src="spsaves.js"></script>
+<script>
+ // IMPORT-SAVE PAGE (OT3-1063). Reads the picked or dropped files in this tab and writes them
+ // with OmwSpSaves.importSave (play/spsaves.js): the IndexedDB layout, the game routing, the
+ // no-overwrite naming and the running-game lock all live there. Nothing is sent anywhere.
+ (function(){
+   'use strict';
+   var $ = function(id){ return document.getElementById(id); };
+   var S = window.OmwSpSaves;
+   var note = $('im-note'), list = $('im-res'), drop = $('im-drop'), input = $('im-file');
+   function say(t, cls){ note.textContent = t; note.className = 'note' + (cls ? ' ' + cls : ''); }
+   if (!S || !window.indexedDB) {
+     say('This browser cannot keep saves for this site (a private window, or storage is blocked). Use a normal window of a current Chrome, Edge or Firefox.', 'err');
+     input.disabled = true;
+     return;
+   }
+   // "<character> - <file>.omwsave" (the old site's export name) -> "<file>.omwsave": the save
+   // already goes into the character's own folder, so the prefix would only repeat the name.
+   function cleanName(name, player){
+     var n = String(name || ''), p = String(player || '').trim();
+     // The old site's folder is the character's name, perhaps with a number after it.
+     if (!p || n.toLowerCase().indexOf(p.toLowerCase()) !== 0) return n;
+     var m = /^[\s\d_]*? - (.+)$/.exec(n.slice(p.length));
+     return m && /\S/.test(m[1].replace(/\.omwsave$/i, '')) ? m[1] : n;
+   }
+   // The content list a save names: its masters (the .esm/.esp/.omwaddon files it was made with).
+   function contentOf(info){
+     var seen = {}, out = [];
+     (info.masters || []).concat(info.depends || []).forEach(function(f){
+       var k = String(f).toLowerCase();
+       if (!k || seen[k]) return;
+       seen[k] = 1; out.push(String(f));
+     });
+     return out;
+   }
+   var BASE = { 'morrowind.esm': 'Morrowind', 'tribunal.esm': 'Tribunal', 'bloodmoon.esm': 'Bloodmoon' };
+   function needs(info, source){
+     if (source === 'demo') return 'Needs: the free demo.';
+     var files = contentOf(info), games = [], mods = [];
+     files.forEach(function(f){ var g = BASE[f.toLowerCase()]; if (g) games.push(g); else mods.push(f); });
+     return 'Needs: ' + (games.length ? games.join(', ') : 'Morrowind')
+       + (mods.length ? '; and the mods ' + mods.join(', ') : '') + '.';
+   }
+   function row(name){
+     var li = document.createElement('li');
+     var fn = document.createElement('span'); fn.className = 'fn'; fn.textContent = name;
+     var st = document.createElement('span'); st.className = 'st wait'; st.textContent = 'Importing…';
+     var meta = document.createElement('span'); meta.className = 'meta';
+     li.appendChild(fn); li.appendChild(st); li.appendChild(meta);
+     list.appendChild(li);
+     return { st: st, meta: meta };
+   }
+   var busy = false, queue = [];
+   async function importFiles(files){
+     queue = queue.concat(files);
+     if (busy) return;
+     busy = true;
+     var ok = 0, bad = 0;
+     say('');
+     while (queue.length) {
+       var f = queue.shift(), r = row(f.name), res, info = null, bytes = null;
+       try {
+         bytes = await f.arrayBuffer();
+         info = S.parseSave(new Uint8Array(bytes));
+         res = info.ok ? await S.importSave(bytes, cleanName(f.name, info.player)) : { ok: false, why: info.why };
+       } catch (err) { res = { ok: false, why: String(err && err.message || err) }; }
+       if (res && res.ok) {
+         ok++;
+         var file = res.key.slice(res.key.lastIndexOf('/') + 1).replace(/\.omwsave$/i, '');
+         r.st.className = 'st ok';
+         r.st.textContent = 'Imported as ' + (res.player || 'your character') + ' into '
+           + (res.source === 'demo' ? 'the free demo' : 'Morrowind') + ' (save "' + file + '").';
+         r.meta.textContent = needs(info, res.source)
+           + (info.level ? ' Level ' + info.level + '.' : '') + (info.cell ? ' ' + info.cell + '.' : '');
+       } else {
+         bad++;
+         r.st.className = 'st err';
+         r.st.textContent = 'Not imported: ' + ((res && res.why) || 'unknown error') + (/\.$/.test((res && res.why) || '') ? '' : '.');
+       }
+     }
+     busy = false;
+     if (ok) {
+       $('im-next').hidden = false;
+       var msg = ok + ' save' + (ok === 1 ? '' : 's') + ' imported.' + (bad ? ' ' + bad + ' not imported (see above).' : '');
+       try {
+         var p = await S.askPersist();
+         if (p.persisted === true) msg += ' This browser will keep your saves.';
+         else if (p.persisted === false) msg += ' This browser may clear its storage when space runs low: keep your .omwsave files.';
+       } catch (e) {}
+       say(msg, 'ok');
+     } else if (bad) say('Nothing was imported (see above).', 'err');
+   }
+   input.addEventListener('change', function(e){
+     var files = Array.from(e.target.files || []);
+     e.target.value = '';
+     if (files.length) importFiles(files);
+   });
+   // Drag and drop: onto the box, or anywhere on the page (a stray drop must not open the file
+   // in the tab and leave this page).
+   function hasFiles(e){ return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
+   window.addEventListener('dragover', function(e){ if (hasFiles(e)) { e.preventDefault(); drop.classList.add('over'); } });
+   window.addEventListener('dragleave', function(e){ if (!e.relatedTarget) drop.classList.remove('over'); });
+   window.addEventListener('drop', function(e){
+     if (!hasFiles(e)) return;
+     e.preventDefault();
+     drop.classList.remove('over');
+     var files = Array.from(e.dataTransfer.files || []);
+     if (files.length) importFiles(files);
+   });
+ })();
+</script>
+</body>
+</html>

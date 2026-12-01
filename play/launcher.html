@@ -208,6 +208,7 @@
  .mw .sv-list .btn{min-height:28px; padding:2px 10px; font-size:15px}
  .sv-badge{display:inline-block; margin-left:6px; padding:0 5px; border:1px solid var(--mw-bad); color:var(--mw-bad); font-size:13px}
  .sv-acts{display:flex; gap:8px; flex-wrap:wrap; margin-top:14px}
+ .sv-from{margin:8px 0 0; font-size:15px}
  .sv-usage{margin-top:10px}
  #ch-separate{margin:clamp(22px,6vh,56px) auto 0; max-width:46ch; font-size:14px; line-height:1.4}
 
@@ -355,6 +356,8 @@
       <label class="btn btn-ghost" for="sv-file">Import a save</label>
       <input id="sv-file" type="file" accept=".omwsave" multiple hidden>
     </div>
+    <!-- OT3-1063: players moving from the old site (its /export-save page) import here. -->
+    <p class="sv-from"><a id="sv-from" href="/import-save">Coming from morrowind.virtastic.app?</a></p>
     <p class="note" id="sv-note" role="status" aria-live="polite"></p>
     <p class="note muted sv-usage" id="sv-usage"></p>
   </div>

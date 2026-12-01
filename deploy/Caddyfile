@@ -75,6 +75,11 @@
 	# which hands the ticket on to /join (see play/launcher.html <head>).
 	@root path /
 	rewrite @root /launcher.html
+	# /import-save (OT3-1063): the single-player save import page for players moving from
+	# morrowind.virtastic.app (its /export-save page hands them .omwsave files). Static, like the
+	# chooser: it reads files in the browser and writes this origin's IndexedDB, no gateway.
+	@importsave path /import-save
+	rewrite @importsave /import-save.html
 
 	# Caching: the engine binaries are content-built and effectively immutable; the HTML is the only
 	# thing that should re-fetch.
@@ -110,7 +115,7 @@
 	# /ui/* is the shared page theme (omw-theme.css and its fonts): stable names, so it revalidates
 	# like the pages that link it; a theme change must not wait out a browser cache.
 	@html {
-		path / /join *.html *.js *.mjs /ui/*
+		path / /join /import-save *.html *.js *.mjs /ui/*
 		not path /e/* /demo/* /admin/* /mwdata/*
 	}
 	header @html Cache-Control "no-cache"

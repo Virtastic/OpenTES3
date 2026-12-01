@@ -31,6 +31,8 @@ cdn_purge_urls() {
     echo "https://$PUBLIC_HOST/$f"
   done
   echo "https://$PUBLIC_HOST/play"; echo "https://$PUBLIC_HOST/play.js"
+  # The stable page paths Caddy rewrites to a file above (deploy/Caddyfile @door, @importsave).
+  echo "https://$PUBLIC_HOST/join"; echo "https://$PUBLIC_HOST/import-save"
 }
 
 cdn_purge() {

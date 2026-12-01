@@ -61,10 +61,10 @@ test('the purge names stable page files only and carries no secret', { skip }, (
 test('no token: warns, lists the URLs to purge by hand, and the deploy goes on', { skip }, () => {
   const r = purge({ DRY: '0' });
   assert.equal(r.code, 0);
-  assert.match(r.out, /7b\/8 CDN purge of 6 stable-named page URLs on play\.example\.test/);
+  assert.match(r.out, /7b\/8 CDN purge of 8 stable-named page URLs on play\.example\.test/);
   assert.match(r.err, /WARN: no CDN purge token \(CF_API_TOKEN \/ CLOUDFLARE_API_TOKEN/);
   assert.match(r.err, /must purge these by hand/);
-  for (const u of ['/', '/index.html', '/launcher.html', '/ui/menu.css', '/play', '/play.js'])
+  for (const u of ['/', '/index.html', '/launcher.html', '/ui/menu.css', '/play', '/play.js', '/join', '/import-save'])
     assert.ok(r.err.includes(`https://play.example.test${u}\n`), `lists ${u}`);
 });
 
@@ -79,15 +79,16 @@ test('dry run with CLOUDFLARE_API_TOKEN and a zone id: prints the exact request,
   assert.equal(r.code, 0, r.err);
   assert.equal(r.err, '');
   const lines = r.out.split('\n').filter((l) => l.includes('+ POST'));
-  assert.equal(lines.length, 1, 'one batch of 6 URLs');
+  assert.equal(lines.length, 1, 'one batch of 8 URLs');
   const post = lines[0] ?? '';
   assert.ok(post.includes('https://api.cloudflare.com/client/v4/zones/zone123/purge_cache'));
   assert.ok(post.includes('Authorization: Bearer <token>'));
   const body = JSON.parse(post.slice(post.indexOf('{')));
   assert.deepEqual(body.files, ['https://play.example.test/', 'https://play.example.test/index.html',
     'https://play.example.test/launcher.html', 'https://play.example.test/ui/menu.css',
-    'https://play.example.test/play', 'https://play.example.test/play.js']);
-  assert.match(r.out, /dry run: would purge 6 URLs/);
+    'https://play.example.test/play', 'https://play.example.test/play.js',
+    'https://play.example.test/join', 'https://play.example.test/import-save']);
+  assert.match(r.out, /dry run: would purge 8 URLs/);
   assert.ok(!r.out.includes(token) && !r.err.includes(token), 'the token is never printed');
   assert.doesNotMatch(r.out, /GET/, 'a given zone id needs no lookup');
 });
