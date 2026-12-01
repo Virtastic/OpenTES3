@@ -9495,7 +9495,10 @@ do
   package.loaded['openmw.core'] = { getRealTime = function() return 0 end }
   package.loaded['openmw.types'] = {}
   package.loaded['openmw.nearby'] = {}
+  local savedSelf = package.loaded['openmw.self']
+  package.loaded['openmw.self'] = { cell = { isInSameSpace = function() return true end } } -- OT3-1066: liveOf
   local okE, eenv = pcall(np.engineEnv)
+  package.loaded['openmw.self'] = savedSelf
   check('engineEnv builds with the engine modules', okE, tostring(eenv))
   if okE then
     local objs = {}
@@ -9552,6 +9555,7 @@ do
   package.loaded['openmw.core'] = { getRealTime = function() return 0 end }
   package.loaded['openmw.types'] = {}
   package.loaded['openmw.nearby'] = {}
+  package.loaded['openmw.self'] = { cell = { isInSameSpace = function() return true end } }
   local okE, eenv = pcall(np.engineEnv)
   check('engineEnv builds', okE, tostring(eenv))
   if okE then
@@ -9570,6 +9574,68 @@ do
     texts = table.concat(pe.shownTexts(), '|')
     check('turned round: the plate follows the view (Behind drawn, Ahead gone)', texts:find('Behind', 1, true) ~= nil
       and texts:find('Ahead', 1, true) == nil, texts)
+  end
+  for _, k in ipairs(MODS) do package.loaded[k] = saved[k] end
+  package.loaded['scripts.mp.nameplates'] = nil
+end
+-- OT3-1066: a plate only over a LIVE body in the viewer's own space. The engine env read
+-- obj.position of whatever it was handed: a removed body (count 0, still valid, at its last
+-- spot), one disabled by a refused remove, or a body in another cell -- whose coordinates,
+-- an interior's local ones, landed anywhere in the viewer's cell.
+print('nameplates.lua -- no plate over a removed, disabled or other-cell body (OT3-1066)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  local saved = {}
+  local MODS = { 'openmw.mp', 'openmw.ui', 'openmw.util', 'openmw.camera', 'openmw.core', 'openmw.types', 'openmw.nearby', 'openmw.self' }
+  for _, k in ipairs(MODS) do saved[k] = package.loaded[k] end
+  package.loaded['openmw.mp'] = { isSystem = function() return false end }
+  package.loaded['openmw.util'] = { vector2 = function(a, b) return { x = a, y = b } end,
+    vector3 = function(a, b, c) return { x = a, y = b, z = c } end, color = { rgb = function(r, g, b) return { r, g, b } end } }
+  package.loaded['openmw.ui'] = {
+    screenSize = function() return { x = 1600, y = 900 } end,
+    layers = setmetatable({ indexOf = function() return 1 end },
+      { __index = function(_, i) if i == 1 then return { name = 'HUD', size = { x = 1600, y = 900 } } end end }),
+    TYPE = { Text = 'Text' },
+    create = function(l) return { layout = l, update = function() end, destroy = function() end } end,
+  }
+  package.loaded['openmw.camera'] = {
+    getPosition = function() return { x = 0, y = 0, z = 0 } end,
+    viewportToWorldVector = function() return { x = 0, y = 1, z = 0 } end,
+    worldToViewportVector = function(v)
+      return { x = 800 + 800 * v.x / v.y, y = 450 - 450 * v.z / v.y, z = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
+    end }
+  package.loaded['openmw.core'] = { getRealTime = function() return 0 end }
+  package.loaded['openmw.types'] = {}
+  package.loaded['openmw.nearby'] = {}
+  -- The viewer stands in "here"; Cell:isInSameSpace answers as cellbindings.cpp does.
+  local here = { isInSameSpace = function(_, obj) return obj.space == 'here' end }
+  package.loaded['openmw.self'] = { cell = here }
+  local okE, eenv = pcall(np.engineEnv)
+  check('engineEnv builds', okE, tostring(eenv))
+  if okE then
+    local function body(x, extra)
+      local o = { position = { x = x, y = 1500, z = 0 }, count = 1, enabled = true, space = 'here', isValid = function() return true end }
+      for k, v in pairs(extra or {}) do o[k] = v end
+      return o
+    end
+    local pe = np.new(eenv)
+    pe.setPlates({
+      { id = 1, name = 'Live', obj = body(-300) },
+      { id = 2, name = 'Removed', obj = body(-100, { count = 0 }) },
+      { id = 3, name = 'Disabled', obj = body(100, { enabled = false }) },
+      { id = 4, name = 'Elsewhere', obj = body(300, { space = 'another interior' }) },
+    })
+    pe.update(0.2)
+    local texts = table.concat(pe.shownTexts(), '|')
+    check('a live body in our space has its plate', texts:find('Live', 1, true) ~= nil, texts)
+    check('a removed body (count 0) has none (old: drawn at its last spot)', texts:find('Removed', 1, true) == nil, texts)
+    check('a disabled body has none', texts:find('Disabled', 1, true) == nil, texts)
+    check('a body in another cell has none (old: its coordinates drawn in ours)', texts:find('Elsewhere', 1, true) == nil, texts)
+    -- The viewer walks through a door: the same body is now in another space, its plate goes.
+    here.isInSameSpace = function() return false end
+    for _ = 1, 3 do pe.update(0.05) end
+    check('after the viewer changes cell, the plate left behind goes', #pe.shownTexts() == 0, table.concat(pe.shownTexts(), '|'))
   end
   for _, k in ipairs(MODS) do package.loaded[k] = saved[k] end
   package.loaded['scripts.mp.nameplates'] = nil
@@ -17291,6 +17357,79 @@ do
     spawnPuppet(2, pose)
     check('...a live entry is still left alone', puppets[2].obj == before)
   end
+end
+
+-- OT3-1066: THE PLATE LIST FOLLOWS THE LIVE BODY. pushNameplates signed the list with ids and
+-- titles only, so a body replaced inside one push period (a rebuild, a leave-view and re-entry,
+-- the stale-handle drop in MP_MoveBatch) kept its plate on the OLD object -- removed (count 0,
+-- still valid, at its last spot) or disabled -- a name where the player no longer stood.
+do
+  local GL = './openmw/files/data/scripts/mp/global.lua'
+  local vf = excerpt(GL, 'local function parseExteriorKey(key)\n', 'local function rosterName(id)', nil,
+    'return visibleFrom', { mp = { isSystem = function() return false end } })
+  local visibleFrom = vf and vf()
+  local puppets, remoteCell, sent = {}, {}, {}
+  local plateState = { titles = {}, sig = nil, dirty = false }
+  local names = {
+    puppets = puppets, remoteCell = remoteCell, plateState = plateState, lastFlags = {},
+    ownCellKeyCache = 'balmora, guild of mages', visibleFrom = visibleFrom,
+    isChargenCell = require('scripts.mp.shared').isChargenCell,
+    mp = { isSystem = function() return false end }, playerScript = function() return {} end,
+    rankTitle = function() return nil end,
+    toPlayer = function(name, data) if name == 'MP_Nameplates' then sent[#sent + 1] = data.plates end end,
+  }
+  local fn, err = excerpt(GL, 'local function pushNameplates()\n', 'local function puppetTick()', nil, 'return pushNameplates', names)
+  check('pushNameplates is where this test expects it', fn ~= nil and visibleFrom ~= nil, tostring(err))
+  if fn then
+    local push = fn()
+    local function body(id, extra)
+      local o = { id = id, enabled = true, isValid = function() return true end }
+      for k, v in pairs(extra or {}) do o[k] = v end
+      return o
+    end
+    local function ids(list)
+      local out = {}
+      for _, p in ipairs(list or {}) do out[#out + 1] = tostring(p.id) .. '@' .. tostring(p.obj and p.obj.id) end
+      table.sort(out)
+      return table.concat(out, ',')
+    end
+    remoteCell[1] = 'balmora, guild of mages'
+    puppets[1] = { obj = body('b1'), name = 'Ann' }
+    push()
+    check('a live body in our cell: one plate', #sent == 1 and ids(sent[1]) == '1@b1', ids(sent[#sent]))
+    -- Despawned and respawned inside one push period: a new body, same id, same name.
+    puppets[1] = { obj = body('b2'), name = 'Ann' }
+    push()
+    check('a body replaced within one push period: the plate moves to the NEW body (old: kept on the removed one)',
+      #sent == 2 and ids(sent[2]) == '1@b2', #sent .. ' pushes, ' .. ids(sent[#sent]))
+    puppets[1].obj.enabled = false
+    push()
+    check('a disabled body (a refused remove) has no plate', #sent == 3 and ids(sent[3]) == '', ids(sent[#sent]))
+    puppets[1].obj.enabled = true
+    puppets[1].obj.isValid = function() return false end
+    push()
+    check('an invalid body has no plate', ids(sent[#sent]) == '', ids(sent[#sent]))
+    puppets[1] = { obj = body('b3'), name = 'Ann' }
+    remoteCell[1] = 'caldera, ghorak manor'
+    push()
+    check('a player whose cell is not visible from ours has no plate (an interior elsewhere)', ids(sent[#sent]) == '', ids(sent[#sent]))
+    remoteCell[1] = 'imperial prison ship'
+    names.ownCellKeyCache = 'imperial prison ship'
+    push()
+    check('a player in the chargen sanctuary has no plate', ids(sent[#sent]) == '', ids(sent[#sent]))
+    names.ownCellKeyCache = '-3,-2'
+    remoteCell[1] = '-2,-2'
+    push()
+    check('...and one in a neighbouring exterior cell has one', ids(sent[#sent]) == '1@b3', ids(sent[#sent]))
+    check('pushNameplates clears the dirty mark', plateState.dirty == false)
+  end
+  local gl = io.open(GL):read('*a')
+  local despawn = gl:match('local function despawnPuppet%(id%)(.-)\nend\n') or ''
+  local spawn = gl:match('local function spawnPuppet%(id, pose%)(.-)\nend\n') or ''
+  local tick = gl:match('local function puppetTick%(%)(.-)\nend\n') or ''
+  check('a spawn and a despawn mark the plate list dirty, and the tick pushes a dirty list at once (old: up to 0.5 s later)',
+    despawn:find('plateState.dirty = true', 1, true) ~= nil and spawn:find('plateState.dirty = true', 1, true) ~= nil
+      and tick:find('elseif plateState.dirty then', 1, true) ~= nil)
 end
 
 -- Finding 12: one bad entry (or section) of MP_WorldCellState aborted the whole apply.

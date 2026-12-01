@@ -319,6 +319,9 @@ local isChargenCell = shared.isChargenCell -- the sanctuary objects.lua and the 
 local PUPPET_TEMPLATE_ID = 'villager_00' -- demo NPC record (race "Imperial"), neutral kit
 
 local puppets = {} -- id -> {obj=GameObject, name=string}
+-- OT3-99 nameplates (pushNameplates below). OT3-1066: `dirty` = a body was spawned or removed:
+-- the list goes out on the next tick, not up to 0.5 s later (a removed body kept its plate).
+local plateState = { titles = {}, sig = nil, dirty = false }
 -- body object id -> player id: "is this actor a puppet?" is asked for every active actor
 -- several times a second (actors.lua actorsByCell), and a scan of every puppet per actor was
 -- ~1000 binding calls a pass with a crowd of 20 (#159 s177).
@@ -696,6 +699,7 @@ local function despawnPuppet(id)
     local p = puppets[id]
     if not p then return end
     puppets[id] = nil
+    plateState.dirty = true -- OT3-1066: its plate goes now, not at the next 0.5 s push
     pcall(combat.noteAvatarBody, p.obj, false) -- OT3-164
     if mp.isSystem() and mp.setAvatarPlayer then pcall(mp.setAvatarPlayer, p.obj, 0) end -- OT3-283
     if mp.isSystem() and mp.setRefPhases then pcall(mp.setRefPhases, p.obj, {}) end -- OT3-207: drop the body's tag
@@ -809,6 +813,7 @@ local function spawnPuppet(id, pose)
     end
     puppets[id] = { obj = obj, name = name }
     puppetBodies[obj.id] = id
+    plateState.dirty = true -- OT3-1066: the plate follows the NEW body (pushNameplates signs it)
     -- OT3-283: the engine maps this body to its player, so a kill or hit it lands hands that
     -- player to the victim's OnDeath / OnPCHitMe run (mwmp/puppets.hpp CauseTrigger).
     if mp.isSystem() and mp.setAvatarPlayer then pcall(mp.setAvatarPlayer, obj, id) end
@@ -1415,7 +1420,6 @@ end
 -- here; the rank NAME comes from our own game data, never from the wire. The player script
 -- (nameplates.lua) projects the bodies we hand it. Re-sent only when the set of bodies or a
 -- title changed (a GameObject cannot be hashed, so the signature is ids + titles).
-local plateState = { titles = {}, sig = nil }
 local function rankTitle(t)
     if not t or t.faction == nil then return nil end
     local ok, name = pcall(function() return core.factions.records[t.faction].ranks[t.rank].name end)
@@ -1428,15 +1432,30 @@ local function pushNameplates()
     if mp.isSystem() then return end
     local player = playerScript()
     if not player then return end
+    plateState.dirty = false
     local list, parts = {}, {}
     for id, p in pairs(puppets) do
-        local title = rankTitle(plateState.titles[id])
-        -- OT3-278: sneaking (the pose's posture bit 1) hides a non-party plate beyond a few steps.
-        local sneak = math.floor((lastFlags[id] or 0) / 2) % 2 == 1
-        local tr = plateState.titles[id] or {}
-        list[#list + 1] = { id = id, name = p.name, title = title, obj = p.obj, sneak = sneak or nil, level = tr.level, friend = tr.friend }
-        parts[#parts + 1] = tostring(id) .. '=' .. tostring(title) .. ':' .. tostring(p.name) .. (sneak and ':s' or '')
-            .. ':' .. tostring(tr.level) .. (tr.friend and ':f' or '')
+        -- OT3-1066: ONLY A LIVE BODY OF A PLAYER WE CAN SEE. The signature used to be ids and
+        -- titles alone, so a body replaced inside one push period (a look-change rebuild, a
+        -- leave-view and re-entry, the stale-handle drop in MP_MoveBatch) left the plate on the
+        -- OLD object: removed (count 0, still valid, still at its last spot) or disabled by a
+        -- refused remove -- a name standing where the player no longer was, until a title or a
+        -- sneak changed. The body's object id is now part of the signature. And no plate for a
+        -- player whose cell is not visible from ours or is the chargen sanctuary.
+        local key = remoteCell[id]
+        local okB, oid = pcall(function()
+            if not p.obj:isValid() or p.obj.enabled == false then return nil end
+            return tostring(p.obj.id)
+        end)
+        if okB and oid and not isChargenCell(key) and (key == nil or visibleFrom(ownCellKeyCache, key)) then
+            local title = rankTitle(plateState.titles[id])
+            -- OT3-278: sneaking (the pose's posture bit 1) hides a non-party plate beyond a few steps.
+            local sneak = math.floor((lastFlags[id] or 0) / 2) % 2 == 1
+            local tr = plateState.titles[id] or {}
+            list[#list + 1] = { id = id, name = p.name, title = title, obj = p.obj, sneak = sneak or nil, level = tr.level, friend = tr.friend }
+            parts[#parts + 1] = tostring(id) .. '=' .. tostring(title) .. ':' .. tostring(p.name) .. (sneak and ':s' or '')
+                .. ':' .. tostring(tr.level) .. (tr.friend and ':f' or '') .. '@' .. oid
+        end
     end
     table.sort(parts)
     local sig = table.concat(parts, ',')
@@ -1452,6 +1471,7 @@ local function puppetTick()
         local key = shared.cellKeyOf(player.cell)
         if key ~= ownCellKeyCache then
             ownCellKeyCache = key
+            plateState.dirty = true -- OT3-1066: who may have a plate is judged from our cell
             pcall(function() mp.set('cell', tostring(key)) end) -- scenario mirror
             -- OT3-278: each isolated: the new cell is already remembered above, so one that
             -- threw lost the cell change for the ones after it (no retry).
@@ -1468,6 +1488,8 @@ local function puppetTick()
         guard.step('puppetTick.pushNameplates', pushNameplates)
         -- OT3-278: ghosts and (flags.playerCollision off) strangers do not block us.
         pcall(require('scripts.mp.ghosts').syncBodies, puppets)
+    elseif plateState.dirty then -- OT3-1066: a body came or went: its plate follows on this tick
+        guard.step('puppetTick.pushNameplates', pushNameplates)
     end
 end
 
@@ -2567,6 +2589,7 @@ local eventHandlers = {
                     if not pcall(function() p.obj:sendEvent('MP_Pose', e) end) then
                         pcall(function() puppetBodies[p.obj.id] = nil end)
                         puppets[e.id] = nil
+                        plateState.dirty = true -- OT3-1066: no plate left on the stale handle
                     end
                 end
             end

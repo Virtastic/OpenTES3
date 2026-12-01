@@ -323,6 +323,7 @@ end
 
 -- env = { cameraPos() -> {x,y,z}, project(x,y,z) -> sx, sy | nil (behind the camera),
 --         create() -> element{show(text,x,y,style,alpha), hide(), destroy()}, posOf(obj) -> {x,y,z} | nil,
+--         optional: liveOf(obj) -> bool (OT3-1066: an enabled body in the viewer's own space),
 --         optional: stealthOf(obj) -> {invis, cham} | nil, occluded(cam, pos) -> bool | nil, now() }
 -- Plates in the list may carry `sneak = true` (global.lua, from the pose flag).
 function M.new(env)
@@ -393,6 +394,10 @@ function M.new(env)
         for _, p in ipairs(self.list) do
             -- OT3-278: a plate with no id (seen[nil] threw) blanked EVERY plate, every refresh.
             local pos = (type(p) == 'table' and p.id ~= nil) and env.posOf(p.obj) or nil
+            -- OT3-1066: a body that is not a live one in the viewer's own space gets no plate:
+            -- disabled (a refused remove leaves the old body disabled), or in another cell or
+            -- worldspace (its coordinates mean nothing here: an interior's are local).
+            if pos and env.liveOf and not env.liveOf(p.obj) then pos = nil end
             local mk = self.markers[p.id]
             if pos and (self.enabled or mk) then
                 seen[p.id] = true
@@ -654,7 +659,17 @@ function M.engineEnv()
     end
     viewFrame()
     -- obj.position behind a pcall without a new closure per call (posOf runs per plate per frame).
-    local function positionOf(obj) if obj:isValid() then return obj.position end end
+    -- OT3-1066: count 0 = removed (a despawned body: valid, still with its last position) or a
+    -- teleport in flight (the position is the old spot): no plate either way.
+    local function positionOf(obj) if obj:isValid() and obj.count ~= 0 then return obj.position end end
+    -- OT3-1066: the slow half's (RATE Hz) check that a body is one to plate: enabled, and in the
+    -- viewer's own space (the same interior, or the same exterior worldspace: Cell:isInSameSpace).
+    local okSelf, me = pcall(require, 'openmw.self')
+    local function liveCheck(obj)
+        if not obj:isValid() or obj.enabled == false then return false end
+        local c = me.cell
+        return c ~= nil and c:isInSameSpace(obj) == true
+    end
     local COLORS = {
         plate = util.color.rgb(0.95, 0.88, 0.7), down = util.color.rgb(0.96, 0.93, 0.85),
         held = util.color.rgb(0.91, 0.78, 0.42), help = util.color.rgb(0.91, 0.78, 0.42),
@@ -688,6 +703,10 @@ function M.engineEnv()
             local ok, p = pcall(positionOf, obj)
             return ok and p or nil
         end,
+        liveOf = okSelf and me and function(obj)
+            local ok, live = pcall(liveCheck, obj)
+            return ok and live == true
+        end or nil,
         -- The effects mirrored onto the puppet (avatars.lua VISIBLE_EFFECT): what the body shows.
         stealthOf = okT and function(obj)
             local ok, fx = pcall(function() return types.Actor.activeEffects(obj) end)
