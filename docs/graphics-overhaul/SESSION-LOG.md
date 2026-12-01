@@ -418,7 +418,7 @@ frame read: s1001's `webgl2-ripples.png` from `wg-b7c67860-evidence`.
   at 29 fps rings spread at 38 units/s instead of 79 and halve in 1.17 s instead of 0.57. Every actor and arrow
   stamps the same 12-unit ring; `blendClose` hides the player's own rings within 51 units; magic bolts cross the
   water with no mark; a jump into water only plays a sound. WR1-WR7 with the how-to.
-- **Comments:** the new note's 📎 comment was posted and checked identical to the committed file by `verify.py`;
+- **Comments:** the new note's 📎 comment (e1d6c034) was posted and checked identical to the committed file by `verify.py`;
   INDEX.md's (f8857464) and this log's (ef206483) were sent last, one per call.
 
 Queue for the next agent:
