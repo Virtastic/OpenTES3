@@ -146,6 +146,15 @@ night light casts, set from `RenderingManager::setNight`) explain what the draw-
 (`wasm-build/drawup.mjs` FRAME_STATE) see. They compile only with `OMW_TEST_HOOKS`; the release
 check (`deploy/lib/verify-images.sh`) refuses an `openmw.js` that names them.
 
+### The actors' draws (OT3-1108)
+Every actor's base node (NPCs and creatures in `mwrender/objects.cpp`, the player's in
+`RenderingManager::setupPlayer`) carries a cull callback that reads the CullVisitor's render-leaf
+number before and after the actor's subgraph: the difference is that actor's draws in the main
+view, the shadow maps or another pass. `window.__omwActorDraws` (running totals, every 4th frame)
+feeds the page's `[telemetry] actorDraws= actorShadowDraws= actorsDrawn=` and s990's OT3-1108 A/B.
+Web builds; two integer reads per actor and pass. The TEST_HOOKS export `omw_debug_hide_actors`
+(`engine.cpp`, page `?noactors=1`) clears `Mask_Actor | Mask_Player` from the main cull mask.
+
 ### Terrain layers four to a pass (OT3-1073)
 Upstream draws a terrain chunk once per texture layer, each pass lit, fogged and blended by its
 blendmap. The web binds up to four layers and their blendmaps in one pass
@@ -445,12 +454,14 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/globalmap.cpp`
 - `openmw/apps/openmw/mwrender/localmap.cpp` — OT3-982: under `OMW_WEBGPU` only, a local map camera keeps its frames while the WebGPU device is starting (`MWRender::WebGpu::holdOneShotRtt`)
 - `openmw/apps/openmw/mwrender/npcanimation.cpp`
-- `openmw/apps/openmw/mwrender/objects.cpp`
+- `openmw/apps/openmw/mwrender/objects.cpp` — OT3-1108: the actors' draw counter (`window.__omwActorDraws`)
+- `openmw/apps/openmw/mwrender/objects.hpp` — OT3-1108: `publishWebActorDraws`, `countWebActorDraws`
 - `openmw/apps/openmw/mwrender/pingpongcanvas.cpp`
 - `openmw/apps/openmw/mwrender/postprocessor.cpp` — OT3-1068: the edge anti-aliasing pass (`shaders/edgeaa.omwfx`, new) appended after the chain
 - `openmw/apps/openmw/mwrender/precipitationocclusion.cpp` — OT3-1014: `orthoDepthMap` samples NEAREST on the web (a LINEAR depth texture is incomplete on WebGL2)
 - `openmw/apps/openmw/mwrender/postprocessor.hpp`
 - `openmw/apps/openmw/mwrender/renderingmanager.cpp`
+- `openmw/apps/openmw/mwrender/renderingmanager.hpp` — OT3-1105: `setNight` defined in the .cpp (it tells the shadow counters)
 - `openmw/apps/openmw/mwrender/ripples.cpp`
 - `openmw/apps/openmw/mwrender/screenshotmanager.cpp`
 - `openmw/apps/openmw/mwrender/sky.cpp`

@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918, OT3-964): THE LOOK A/B OF THE OT3-917
+// s990 (OT3-955, OT3-956, OT3-957, OT3-958, OT3-925, OT3-918, OT3-964, OT3-1108): THE LOOK A/B OF THE OT3-917
 // AUDIT'S FOUR GRAPHICS CALLS, and of the WebGL2 sun glare and the bloomlinear technique, side by
 // side, for a person to choose from. A measurement, not a gate: it SKIPS unless
 // MEASURE_ON=1 (docs/MEASUREMENTS.md), like s989. Retail, the managed sim peer, WebGL2 clients on
@@ -35,8 +35,18 @@
 //                            (window.__glPerFrame, the median of 12 readings: glDraws, and
 //                            glDrawsDelta against the before): the draw-call drop the fix buys.
 //                            FAILS only when the counter did not arm; the drop itself is recorded
+//   OT3-1108 actors' draws   high, all with ?glcount=1: the default page against ?noactors=1 (every
+//                            actor and the player hidden in the main view, the TEST_HOOKS export
+//                            omw_debug_hide_actors) and ?noactors=1&noshadow=1; views ground,
+//                            street (Seyda Neen), balmora-street. Per shot also the engine's own
+//                            actor count (window.__omwActorDraws: actorDraws { main, shadow,
+//                            actors } per frame). The actors' share (actorShare: glDraws with less
+//                            without, over with) is logged per view. FAILS when a ?noactors=1 boot
+//                            still draws actors (the engine count's main > 0: a release engine or
+//                            the hook missing) or the counter did not arm; the share is recorded
+//                            (>= 25% at balmora-street: OT3-1114; under 10%: drop it)
 // Variants that boot alike share one boot (high with no switch is the baseline of four tickets),
-// so the default selection is 21 boots, one after the other, one client at a time.
+// so the default selection is 23 boots, one after the other, one client at a time.
 //
 // Per boot: the tier and switches on the URL; the settings the page wrote (/settings.cfg) are read
 // back and each switch's engine key checked (a switch that did not reach the engine fails the run:
@@ -101,7 +111,7 @@ import { runLine } from './_trib.mjs';
 import { compareImages, decodePng, diffImage, encodePng, sceneStats } from '../image-diff.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
 import { frameSummary } from '../renderer-ab.mjs';
-import { GL_SAMPLE, POSE_TOL, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
+import { ACTOR_SAMPLE, GL_SAMPLE, POSE_TOL, actorDrawsOf, actorShare, REGIONS, SETTLE_SAMPLE, SHADER_ERROR_RE, STILL_SUFFIX, VIEWS, WEATHER, buildPlan, channelMeans, contactSheet, counterDelta, engineStopped, faceCommand, glSummary, glareVerdict,
   hourSpreadOf, pickSettings, planMinutes, poseCheck, poseOf, poseSpread, restHoursTo, settingsMismatch, settleVerdict, shaderErrors, snapCommand, SERVER_RULES, hourCheck } from '../look-ab.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -378,10 +388,17 @@ async function shootRun(ctx, run, plan) {
         glDraws = glSummary(reads);
         if (!glDraws) out.problems.push(`${view}: no GL call count (?glcount=1 did not arm: window.__glPerFrame never had a draw)`);
       }
+      // OT3-1108: the actors' own draws per frame over a second (the engine counter, every boot).
+      const ad0 = JSON.parse(String(await c.eval(ACTOR_SAMPLE).catch(() => 'null')) || 'null');
+      await ctx.sleep(1000);
+      const actorDraws = actorDrawsOf(ad0, JSON.parse(String(await c.eval(ACTOR_SAMPLE).catch(() => 'null')) || 'null'));
+      if (run.params.noactors && !(actorDraws && actorDraws.main === 0)) {
+        out.problems.push(`${view}: ?noactors=1 did not hide the actors (engine actor draws ${JSON.stringify(actorDraws)}: a release engine, or the hook is missing)`);
+      }
       for (const s of uses) {
         alias(first, join(OUT, s.file));
         if (still && s.still) alias(still, join(OUT, s.still));
-        out.shots[s.file] = { view, scene: stats, means, frame: perf.frame, engine: perf.engine, glDraws, still: s.still, pose: chk.measured, poseTries: reached.tries ?? 1, ...settleRec };
+        out.shots[s.file] = { view, scene: stats, means, frame: perf.frame, engine: perf.engine, glDraws, actorDraws, still: s.still, pose: chk.measured, poseTries: reached.tries ?? 1, ...settleRec };
       }
       if (!stats.scene) out.problems.push(`${view}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
       const k = st.last ?? {};
@@ -454,7 +471,7 @@ export default async function run(ctx) {
     const shot = r.shots[s.file];
     const row = { ticket: s.ticket, variant: s.variant, view: s.view, file: s.file, boot: r.name, tier: r.tier, query: r.query, weather: r.weather };
     if (!shot || shot.error) return { ...row, error: shot?.error ?? (r.problems.find((p) => p.startsWith('ERROR')) || 'not shot') };
-    Object.assign(row, { means: shot.means ?? null, frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, glDraws: shot.glDraws ?? null, colours: shot.scene.colours, meanLum: shot.scene.meanLum,
+    Object.assign(row, { means: shot.means ?? null, frameP50: shot.frame.p50, frameP95: shot.frame.p95, frameP99: shot.frame.p99, engineP50: shot.engine.p50, glDraws: shot.glDraws ?? null, actorDraws: shot.actorDraws ?? null, colours: shot.scene.colours, meanLum: shot.scene.meanLum,
       pose: shot.pose, poseTries: shot.poseTries, settleS: shot.settleS, settled: shot.settled, settleReason: shot.settleReason, sinceSpotS: shot.sinceSpotS, sinceBootS: shot.sinceBootS,
       streamfs: shot.counters ? { misses: shot.counters.misses, stallMs: shot.counters.stallMs, bytes: shot.counters.bytes, hits: shot.counters.hits, evictions: shot.counters.evictions } : null,
       paging: shot.counters ? { groups: shot.counters.pagingGroups, instances: shot.counters.pagingInstances } : null,
@@ -472,6 +489,12 @@ export default async function run(ctx) {
     Object.assign(row, { against: p.base, ssim: cmp.ssim ?? null, diffShare: cmp.diffShare ?? null, diff: cmp.error ? null : diff, diffError: cmp.error });
     const baseRow = rows.find((x) => x.ticket === p.ticket && x.variant === p.base && x.view === p.view);
     if (row.glDraws && baseRow?.glDraws) row.glDrawsDelta = row.glDraws.draw - baseRow.glDraws.draw;
+    // OT3-1108: the share of the base's draws the hidden actors (and, with noshadow, their and
+    // everything's shadows) were.
+    if (p.ticket === 'OT3-1108') {
+      row.actorShare = actorShare(baseRow?.glDraws, row.glDraws);
+      ctx.log(`OT3-1108 ${p.view}: ${p.variant}: ${row.actorShare === null ? 'no share (a count missing)' : `${Math.round(row.actorShare * 1000) / 10}% of the draws`}; engine actor draws with them ${JSON.stringify(baseRow?.actorDraws ?? null)}`);
+    }
     ctx.log(`${p.ticket} ${p.view}: ${p.variant} vs ${p.base}: ${cmp.error ?? `ssim ${cmp.ssim}, ${Math.round(cmp.diffShare * 1000) / 10}% differ`}; frame p50 ${row.frameP50} vs ${baseRow?.frameP50} ms`
       + (Number.isFinite(row.glDrawsDelta) ? `; GL draws/frame ${row.glDraws.draw} vs ${baseRow.glDraws.draw} (${row.glDrawsDelta >= 0 ? '+' : ''}${row.glDrawsDelta})` : ''));
     if (p.asserts.includes('glare')) {

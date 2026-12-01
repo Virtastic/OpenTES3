@@ -511,6 +511,26 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    return ' draws=' + r(gl.draws, 0) + ' progs=' + r(gl.progs, 0) + ' texb=' + r(gl.texb, 0)
      + ' gpuMs=' + (gl.gpuMs === null ? '-' : r(gl.gpuMs, 2)) + (gl.gpuMs === null ? '' : ' gpuMaxMs=' + r(gl.gpuMaxMs, 1));
  }
+ // OT3-1108: the actors' share of the draws. The engine (mwrender/objects.cpp) publishes
+ // globalThis.__omwActorDraws every 4th frame: running totals of the render leaves (one draw each)
+ // the actors' subgraphs added to the main view (main) and the shadow maps (shadow), the actors
+ // culled in (actors), and the frame number. The [telemetry] fields are the per-frame means between
+ // two readings (the telemetry window): actorDraws= actorShadowDraws= actorsDrawn=. '' when the
+ // engine has no counter or no frame passed.
+ function omwActorDrawsTelemetry(a, b){
+   if (!a || !b || !(b.frame > a.frame)) return '';
+   var n = b.frame - a.frame;
+   var per = function(k){ var d = (b[k] || 0) - (a[k] || 0); return d >= 0 ? Math.round(d / n) : '-'; };
+   return ' actorDraws=' + per('main') + ' actorShadowDraws=' + per('shadow') + ' actorsDrawn=' + per('actors');
+ }
+ // ?noactors=1 (QA, OT3-1108): hide every actor and the player in the main view, each frame (a menu
+ // restores the cull mask it saved). Needs a TEST_HOOKS engine; a release one has no such export.
+ function omwNoActors(search, M){
+   if (!/[?&]noactors=1(?:&|$)/.test(search)) return false;
+   if (!M || typeof M._omw_debug_hide_actors !== 'function') return false;
+   M._omw_debug_hide_actors(1);
+   return true;
+ }
  // The page's one counter: install() on the game's WebGL2 context, frameBegin()/frameEnd() around
  // each engine frame (the pump), a window published every periodMs as window.__omwGlPerf.
  function omwGlPerf(periodMs, now){
@@ -1035,6 +1055,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(function(k){ window.WebSocket[k] = NativeWS[k]; });
    }
    var div = [], snaps = 0, lastSnap = '', prev = null, lastSent = Date.now();
+   var lastActorDraws = null; // OT3-1108: the previous window's globalThis.__omwActorDraws
    function st(){ return (window.omw && window.omw.state) || {}; }
    // NPC AGREEMENT, live: each alive actor this screen draws (the probe mirror, its own copy)
    // against its own newest pose from the server in the last second. The live half of the 64 u
@@ -1188,6 +1209,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
        // OT3-1074: draws, program switches, texture binds and GPU ms per frame (5 s window).
        + omwGlPerfTelemetry(window.__omwGlPerf, globalThis.__omwWgpuPerf, window.__omwRenderer && window.__omwRenderer.chosen)
        + omwAtlasTelemetry(globalThis.__omwAtlas) // OT3-1069: the texture atlas, on or off, and its memory
+       + omwActorDrawsTelemetry(lastActorDraws, (lastActorDraws = globalThis.__omwActorDraws || null)) // OT3-1108
        + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
        + ' div p50=' + q(0.5) + ' p95=' + q(0.95) + ' max=' + q(0.999) + ' n=' + div.length
        + ' snaps=' + snaps + ' actorBatches/s=' + rate('a') + ' moves/s=' + rate('m')
@@ -5292,6 +5314,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // the 500ms status poller so it is exact to one frame. __omwRunning is set by the engine's
          // own loop, so this fires once the player can genuinely see something.
          if (Module.__omwRunning !== undefined && window.__omwMark) window.__omwMark('firstFrame');
+         // OT3-1108 ?noactors=1: the actors hidden for the draw A/B (re-applied every frame).
+         if (Module.__omwRunning !== undefined && window.__omwNoActors !== false) {
+           try { window.__omwNoActors = omwNoActors(location.search, Module); } catch(e){ window.__omwNoActors = false; }
+         }
          // A resize during the loading screen was held back (the resize handler); apply it now.
          if (window.__omwResizePending && Module.__omwRunning !== undefined){
            window.__omwResizePending = false; window.dispatchEvent(new Event('resize'));

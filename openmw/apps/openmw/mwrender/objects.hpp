@@ -1,3 +1,5 @@
+// Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
+// See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #ifndef GAME_RENDER_OBJECTS_H
 #define GAME_RENDER_OBJECTS_H
 
@@ -12,6 +14,7 @@
 namespace osg
 {
     class Group;
+    class Node;
 }
 
 namespace Resource
@@ -93,5 +96,14 @@ namespace MWRender
         void operator=(const Objects&);
         Objects(const Objects&);
     };
+
+#ifdef __EMSCRIPTEN__
+    /// OT3-1108: publish window.__omwActorDraws (running totals of the render leaves -- the draws --
+    /// the actors' subgraphs added to the main view and to the shadow maps, the actors culled in,
+    /// and the frames) every 4th frame. Called from RenderingManager::update.
+    void publishWebActorDraws(unsigned int frameNumber);
+    /// OT3-1108: count the draws of the actor whose base node this is (NPCs, creatures, the player).
+    void countWebActorDraws(osg::Node* base);
+#endif
 }
 #endif

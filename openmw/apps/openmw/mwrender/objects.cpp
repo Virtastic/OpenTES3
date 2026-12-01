@@ -5,6 +5,14 @@
 #include <osg/Group>
 #include <osg/UserDataContainer>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <osgUtil/CullVisitor>
+
+#include <components/misc/constants.hpp>
+#include <components/sceneutil/nodecallback.hpp>
+#endif
+
 #include <components/debug/debuglog.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/strings/algorithm.hpp>
@@ -22,6 +30,79 @@
 
 namespace MWRender
 {
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        // OT3-1108: how many draws the actors cost. Every drawable a cull visit keeps becomes one
+        // render leaf, and CullVisitor numbers each new leaf (_traversalOrderNumber, protected; read
+        // through a pointer to member named in a derived class, which the language allows). A cull
+        // callback on each actor's base node takes the number before and after its subgraph is
+        // visited: the difference is that actor's draws in the view being culled -- the main view
+        // (Constants::SceneCamera), a shadow map ("ShadowCamera", mwshadowtechnique.cpp) or another
+        // pass (water reflection, local map). Both renderers draw from these leaves. Running totals,
+        // published by publishWebActorDraws for the page's [telemetry] actorDraws= (play/index.html)
+        // and s990's actor A/B (look-ab.mjs). Web builds only; two integer reads per actor and pass.
+        struct LeafNumber : osgUtil::CullVisitor
+        {
+            static unsigned int of(const osgUtil::CullVisitor& cv) { return cv.*(&LeafNumber::_traversalOrderNumber); }
+        };
+
+        struct WebActorDraws
+        {
+            double mMain = 0, mShadow = 0, mOther = 0, mActors = 0;
+        };
+        WebActorDraws sWebActorDraws;
+
+        class ActorDrawCounter : public SceneUtil::NodeCallback<ActorDrawCounter, osg::Node*, osgUtil::CullVisitor*>
+        {
+        public:
+            void operator()(osg::Node* node, osgUtil::CullVisitor* cv)
+            {
+                const unsigned int before = LeafNumber::of(*cv);
+                traverse(node, cv);
+                const unsigned int added = LeafNumber::of(*cv) - before;
+                const osg::Camera* camera = cv->getCurrentCamera();
+                const std::string& name = camera ? camera->getName() : std::string();
+                if (name == Constants::SceneCamera)
+                {
+                    sWebActorDraws.mMain += added;
+                    if (added > 0)
+                        sWebActorDraws.mActors += 1;
+                }
+                else if (name == "ShadowCamera")
+                    sWebActorDraws.mShadow += added;
+                else
+                    sWebActorDraws.mOther += added;
+            }
+        };
+
+    }
+
+    void countWebActorDraws(osg::Node* base)
+    {
+        static const osg::ref_ptr<ActorDrawCounter> sCounter = new ActorDrawCounter;
+        if (base != nullptr)
+            base->addCullCallback(sCounter);
+    }
+
+    void publishWebActorDraws(unsigned int frameNumber)
+    {
+        if (frameNumber % 4 != 0)
+            return;
+        EM_ASM(
+            {
+                var s = {};
+                s.main = $0;
+                s.shadow = $1;
+                s.other = $2;
+                s.actors = $3;
+                s.frame = $4;
+                globalThis.__omwActorDraws = s;
+            },
+            sWebActorDraws.mMain, sWebActorDraws.mShadow, sWebActorDraws.mOther, sWebActorDraws.mActors,
+            static_cast<double>(frameNumber));
+    }
+#endif
 
     Objects::Objects(Resource::ResourceSystem* resourceSystem, const osg::ref_ptr<osg::Group>& rootNode,
         SceneUtil::UnrefQueue& unrefQueue)
@@ -98,6 +179,9 @@ namespace MWRender
     {
         insertBegin(ptr);
         ptr.getRefData().getBaseNode()->setNodeMask(Mask_Actor);
+#ifdef __EMSCRIPTEN__
+        countWebActorDraws(ptr.getRefData().getBaseNode()); // OT3-1108
+#endif
 
         bool animated = true;
         std::string animationMesh
@@ -121,6 +205,9 @@ namespace MWRender
     {
         insertBegin(ptr);
         ptr.getRefData().getBaseNode()->setNodeMask(Mask_Actor);
+#ifdef __EMSCRIPTEN__
+        countWebActorDraws(ptr.getRefData().getBaseNode()); // OT3-1108
+#endif
 
         if (ptr.getType() == ESM::REC_NPC_4)
         {

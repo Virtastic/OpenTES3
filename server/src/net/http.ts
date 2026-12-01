@@ -504,6 +504,21 @@ export function observeClientDraws(text: string): boolean {
   return true;
 }
 
+// OT3-1108: the page's telemetry line carries ` actorDraws=<n> actorShadowDraws=<n>` (the render
+// leaves the actors' subgraphs added per frame to the main view and to the shadow maps,
+// mwrender/objects.cpp), filed by pass and tier: the count that decides OT3-1114.
+const ACTOR_DRAWS_RE = /\bactorDraws=(\d+) actorShadowDraws=(\d+)\b/;
+export function observeClientActorDraws(text: string): boolean {
+  if (!text.startsWith('[telemetry]')) return false;
+  const m = ACTOR_DRAWS_RE.exec(text);
+  if (!m) return false;
+  const t = TIER_RE.exec(text)?.[1] ?? '';
+  const tier = MEM_TIERS.has(t) ? t : 'unknown';
+  metrics.clientActorDraws.observe({ pass: 'main', tier }, Math.min(Number(m[1]), 100_000));
+  metrics.clientActorDraws.observe({ pass: 'shadow', tier }, Math.min(Number(m[2]), 100_000));
+  return true;
+}
+
 // OT3-278: the page's telemetry line carries ` puppetDrift p50=.. p95=.. max=.. n=.. delayMs=..
 // late=.. resets=..` (drift.lua, one 10 s window); filed into histograms. Values are clamped:
 // the endpoint is unauthenticated, so one client may skew the histograms but never break them.
@@ -568,6 +583,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         observePuppetDrift(text); // OT3-278
         observeClientMemory(text); // OT3-642
         observeClientDraws(text); // OT3-1074
+        observeClientActorDraws(text); // OT3-1108
         if (!clientLogBytesAllowed(ip, text.length + session.length + 64)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
         log(level, 'client.log', { ip, session, text });
       }

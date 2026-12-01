@@ -767,6 +767,9 @@ namespace MWRender
     void RenderingManager::update(float dt, bool paused)
     {
         reportStats();
+#ifdef __EMSCRIPTEN__
+        publishWebActorDraws(mViewer->getFrameStamp()->getFrameNumber()); // OT3-1108: window.__omwActorDraws
+#endif
 
         mResourceSystem->getSceneManager()->getShaderManager().update(*mViewer);
 
@@ -1180,6 +1183,9 @@ namespace MWRender
             mPlayerNode->setNodeMask(Mask_Player);
             mPlayerNode->setName("Player Root");
             mSceneRoot->addChild(mPlayerNode);
+#ifdef __EMSCRIPTEN__
+            countWebActorDraws(mPlayerNode); // OT3-1108: the player's body is an actor's draws too
+#endif
         }
 
         mPlayerNode->setUserDataContainer(new osg::DefaultUserDataContainer);

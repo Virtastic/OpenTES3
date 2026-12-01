@@ -46,6 +46,9 @@ export const SPOTS = {
   isles: { x: 12950, y: -57450, z: 1200 },
   bc: { x: -52650, y: -43050, z: 1200 },
   gash: { x: -32300, y: 32100, z: 3000 },
+  // OT3-1108: Balmora outside Caius Cosades' door (drawup.mjs PLACES balmora-street, s992), the
+  // town frame with the most NPCs on the draw-up's route (West Gash Region, in REGIONS).
+  balmora: { x: -15263, y: -12790, z: 541 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -109,6 +112,8 @@ export const VIEWS = {
   'gash-chokeweed': { spot: 'gash', yaw: 53.0, pitch: 8.0, what: 'a West Gash chokeweed field (flora_chokeweed_01: 23 draws a copy, 2 alpha-tested)' },
   'hill-sun': { spot: 'hill', yaw: Math.round(SUN_AT.yaw * 10) / 10, pitch: Math.round(-(SUN_AT.elev - SUN_ABOVE_DEG) * 10) / 10, sky: true,
     what: `from the hill into the morning sun (hour ${SUN_HOUR}): the sun flash and the full-screen glare` },
+  // OT3-1108: down Balmora's street, the NPCs of a town frame (drawup.mjs balmora-street's pose).
+  'balmora-street': { spot: 'balmora', yaw: -116.57, pitch: 2.56, what: "Balmora down the street from Caius Cosades' door: a town frame's NPCs (OT3-1108)" },
 };
 const VIEW_ORDER = Object.keys(VIEWS);
 
@@ -205,6 +210,22 @@ export const TICKETS = [
       { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 } },
     ],
   },
+  {
+    // OT3-1108 (the count that decides OT3-1114): the actors' share of a frame's draws. The same
+    // views with every actor and the player hidden in the main view (?noactors=1, the TEST_HOOKS
+    // export omw_debug_hide_actors); the GL draws/frame difference is the actors' main-view share,
+    // and the noshadow variant against the noactors one takes the shadow maps out as well. Every
+    // shot also records the engine's own count (window.__omwActorDraws: main and shadow draws per
+    // frame of the actors' subgraphs, actorDraws in look-ab's index). Decision (the note): >= 25% of
+    // glDraws at balmora-street -> OT3-1114 (one draw per NPC body); under 10% -> drop it.
+    id: 'OT3-1108', what: "the actors' draws: the same views with the actors hidden (?noactors=1), with and without shadows",
+    weather: 'clear', views: ['ground', 'street', 'balmora-street'],
+    variants: [
+      { name: 'high-glcount', tier: 'high', params: { glcount: 1 } },
+      { name: 'high-noactors', tier: 'high', params: { glcount: 1, noactors: 1 } },
+      { name: 'high-noactors-noshadow', tier: 'high', params: { glcount: 1, noactors: 1, noshadow: 1 } },
+    ],
+  },
 ];
 
 /** The checks a variant may ask s990 to fail on (TICKETS `asserts`). */
@@ -230,11 +251,14 @@ export const SETTING_OF = {
   ppchain: ['Post Processing', 'chain', (v) => String(v)],
   // OT3-964: the mesh fix list's alpha entries (play/streamfs.js engineOpts; the engine default is on).
   meshalpha: ['Models', 'mesh fix alpha', (v) => (Number(v) === 1 ? 'true' : 'false')],
+  // OT3-1108: ?noshadow=1 turns shadows off (the page's QA switch); anything else leaves them on.
+  noshadow: ['Shadows', 'enable shadows', (v) => (Number(v) === 1 ? 'false' : 'true')],
 };
 
 /** Page switches that write no engine setting, with the values a plan may give them:
- *  ?glcount=1 wraps the GL context's draw and state calls with counters (window.__glPerFrame). */
-export const PAGE_ONLY = { glcount: [1] };
+ *  ?glcount=1 wraps the GL context's draw and state calls with counters (window.__glPerFrame);
+ *  ?noactors=1 (OT3-1108) hides the actors in the main view every frame (a TEST_HOOKS engine). */
+export const PAGE_ONLY = { glcount: [1], noactors: [1] };
 
 /** The switches whose value is not an integer, and the shape it must have (it goes on a URL unescaped). */
 const SWITCH_FORM = { ppchain: [/^[a-z0-9_]+(,[a-z0-9_]+)*$/, 'a technique list'] };
@@ -612,6 +636,31 @@ export function glSummary(readings) {
   if (!xs.length) return null;
   const med = (a) => { const v = [...a].sort((x, y) => x - y); return v[Math.floor(v.length / 2)]; };
   return { draw: med(xs.map((r) => r.draw)), total: med(xs.map((r) => r.total)), frames: xs.length };
+}
+
+/** OT3-1108: one reading of the engine's actor draw counter (mwrender/objects.cpp). */
+export const ACTOR_SAMPLE = 'JSON.stringify(globalThis.__omwActorDraws||null)';
+/**
+ * The actors' draws per frame between two ACTOR_SAMPLE readings: { main, shadow, other, actors,
+ * frames } (means over the frames between them), or null when the engine has no counter or no
+ * frame passed. main: the render leaves (one draw each) the actors added to the main view;
+ * shadow: to the shadow maps; actors: the actors that drew in the main view.
+ */
+export function actorDrawsOf(a, b) {
+  if (!a || !b || !Number.isFinite(a.frame) || !Number.isFinite(b.frame) || !(b.frame > a.frame)) return null;
+  const n = b.frame - a.frame;
+  const per = (k) => (Number.isFinite(a[k]) && Number.isFinite(b[k]) && b[k] >= a[k] ? Math.round(((b[k] - a[k]) / n) * 10) / 10 : null);
+  return { main: per('main'), shadow: per('shadow'), other: per('other'), actors: per('actors'), frames: n };
+}
+
+/**
+ * The actors' share of a view's draws: the main-view draws with the actors (glDraws of the
+ * variant that shows them) less the draws with them hidden, over the first. null without both.
+ */
+export function actorShare(withActors, without) {
+  const a = withActors?.draw, b = without?.draw;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0) return null;
+  return Math.round(((a - b) / a) * 1000) / 1000;
 }
 
 /** b - a for the counters of two SETTLE_SAMPLE readings (null where either lacks it). */

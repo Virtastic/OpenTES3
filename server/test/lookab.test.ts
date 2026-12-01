@@ -55,14 +55,14 @@ function pageSettings(search: string): Cfg {
   return out;
 }
 
-test('look-ab plan: seven tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
+test('look-ab plan: eight tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 21);
+  assert.equal(p.runs.length, 23);
   // The default page on high at the scenario's hour is the baseline of four tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
@@ -126,7 +126,7 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : null);
-  assert.equal(asIs.runs.length, 21);
+  assert.equal(asIs.runs.length, 23);
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
@@ -605,4 +605,73 @@ test('OT3-918: shaderErrors reads OSG\'s compile/link failures, the compilers\' 
   // The page writes the chain from ?ppchain= (decoded) unless ?pp=0.
   const html = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : '';
   if (html) assert.ok(html.includes("var m=/[?&]ppchain=([^&]*)/.exec(location.search);") && html.includes('decodeURIComponent(m[1])'), 'the page\'s ?ppchain= switch');
+});
+
+test('OT3-1108: the actors A/B -- the default page, ?noactors=1 and ?noactors=1&noshadow=1, all counting GL calls, at the town views', opts, async () => {
+  const m = await lib();
+  const p = m.buildPlan({ tickets: ['1108'] });
+  assert.deepEqual(p.tickets, ['OT3-1108']);
+  assert.deepEqual(p.runs.map((r: Any) => r.query), ['&tier=high&glcount=1', '&tier=high&glcount=1&noactors=1', '&tier=high&glcount=1&noactors=1&noshadow=1']);
+  for (const r of p.runs) {
+    assert.deepEqual(r.views, ['ground', 'street', 'balmora-street']);
+    assert.equal(r.path[r.path.length - 1], 'balmora-street', 'Balmora after the spawn views, never back');
+    assert.equal(r.weather, 'clear');
+  }
+  assert.deepEqual(p.pairs.filter((d: Any) => d.variant === 'high-noactors').map((d: Any) => d.base), ['high-glcount', 'high-glcount', 'high-glcount']);
+  // The default page with ?glcount=1 is one boot for OT3-964's after and OT3-1108's base.
+  const all = m.buildPlan();
+  const shared = all.runs.find((r: Any) => r.query === '&tier=high&glcount=1');
+  assert.deepEqual(shared.uses.map((u: Any) => u.ticket), ['OT3-964', 'OT3-1108']);
+  // The pose is drawup.mjs's balmora-street, in a region the weather is forced in.
+  const d = await import(join(WB, 'drawup.mjs'));
+  const place = d.PLACES.find((x: Any) => x.name === 'balmora-street');
+  assert.deepEqual([m.SPOTS.balmora.x, m.SPOTS.balmora.y], [place.spot.x, place.spot.y]);
+  assert.deepEqual([m.VIEWS['balmora-street'].yaw, m.VIEWS['balmora-street'].pitch], [place.yaw, place.pitch]);
+  assert.ok(m.REGIONS.includes(place.region));
+  // ?noactors=1 is a page switch (no engine key, only 1); ?noshadow writes [Shadows] enable shadows.
+  assert.equal(m.queryOf('high', { noactors: 1, glcount: 1 }), '&tier=high&glcount=1&noactors=1');
+  assert.throws(() => m.queryOf('high', { noactors: 2 }), /page switch noactors=2/);
+  assert.deepEqual(m.expectedSettings({ noactors: 1, noshadow: 1 }), [{ section: 'Shadows', key: 'enable shadows', value: 'false' }]);
+});
+
+test('OT3-1108: the engine actor counter read per frame, and the share of the draws', opts, async () => {
+  const m = await lib();
+  assert.doesNotThrow(() => new Function(`return ${m.ACTOR_SAMPLE}`));
+  const a = { main: 1000, shadow: 400, other: 0, actors: 100, frame: 400 };
+  const b = { main: 1600, shadow: 640, other: 0, actors: 160, frame: 460 };
+  assert.deepEqual(m.actorDrawsOf(a, b), { main: 10, shadow: 4, other: 0, actors: 1, frames: 60 });
+  assert.equal(m.actorDrawsOf(null, b), null, 'no counter: an engine before OT3-1108');
+  assert.equal(m.actorDrawsOf(b, b), null, 'no frame passed');
+  assert.equal(m.actorDrawsOf({ ...a, main: 0 }, { ...a, main: 0, frame: 404 }).main, 0, 'hidden actors draw nothing');
+  assert.equal(m.actorShare({ draw: 1500 }, { draw: 1100 }), 0.267);
+  assert.equal(m.actorShare(null, { draw: 1100 }), null);
+  assert.equal(m.actorShare({ draw: 0 }, { draw: 0 }), null);
+});
+
+test('OT3-1108: s990 reads the counter on every shot and fails a ?noactors=1 boot whose actors still draw', opts, () => {
+  const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
+  assert.match(s, /actorDrawsOf\(ad0, JSON\.parse\(String\(await c\.eval\(ACTOR_SAMPLE\)/);
+  assert.match(s, /if \(run\.params\.noactors && !\(actorDraws && actorDraws\.main === 0\)\)/);
+  assert.match(s, /row\.actorShare = actorShare\(baseRow\?\.glDraws, row\.glDraws\)/);
+});
+
+test('OT3-1108: the page -- ?noactors=1 calls the engine hook every frame when it exists, and the telemetry carries actorDraws=', page, () => {
+  const html = readFileSync(indexPath, 'utf8');
+  const block = /\/\*GLPERF\*\/([\s\S]*?)\/\*END GLPERF\*\//.exec(html)![1]!;
+  const L = new Function(`${block}; return { omwActorDrawsTelemetry, omwNoActors };`)();
+  const calls: number[] = [];
+  const M = { _omw_debug_hide_actors: (h: number) => { calls.push(h); return 0; } };
+  assert.equal(L.omwNoActors('?stream&tier=high&noactors=1', M), true);
+  assert.deepEqual(calls, [1]);
+  assert.equal(L.omwNoActors('?stream&tier=high&noactors=10', M), false, 'only =1');
+  assert.equal(L.omwNoActors('?stream&tier=high', M), false);
+  assert.equal(L.omwNoActors('?noactors=1', {}), false, 'a release engine has no hook: nothing happens');
+  assert.deepEqual(calls, [1]);
+  assert.equal(L.omwActorDrawsTelemetry({ main: 100, shadow: 50, actors: 10, frame: 100 }, { main: 400, shadow: 150, actors: 40, frame: 110 }),
+    ' actorDraws=30 actorShadowDraws=10 actorsDrawn=3');
+  assert.equal(L.omwActorDrawsTelemetry(null, { main: 1, frame: 4 }), '');
+  assert.equal(L.omwActorDrawsTelemetry({ main: 1, frame: 4 }, { main: 1, frame: 4 }), '');
+  // Wired: the pump re-applies it each frame, the telemetry line takes the window's growth.
+  assert.match(html, /window\.__omwNoActors = omwNoActors\(location\.search, Module\)/);
+  assert.match(html, /\+ omwActorDrawsTelemetry\(lastActorDraws, \(lastActorDraws = globalThis\.__omwActorDraws \|\| null\)\)/);
 });

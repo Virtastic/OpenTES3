@@ -847,6 +847,8 @@ export const metrics = {
   // OT3-1074: the page's draw counter and GPU timer (play/index.html GLPERF): per-frame means over
   // the 5 s telemetry window, so a graphics change is measured on players' machines.
   clientDraws: reg(new Histogram('opentes3_client_draws_per_frame', 'Per-client 5 s telemetry window: draw calls per frame, by renderer and quality tier.', ['renderer', 'tier'], [250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 4000])),
+  // OT3-1108: the actors' share of those draws (telemetry actorDraws= / actorShadowDraws=, the engine's own count).
+  clientActorDraws: reg(new Histogram('opentes3_client_actor_draws_per_frame', 'Per-client 5 s telemetry window: the draws per frame of the actors (NPCs, creatures, players), by pass (main view or shadow maps) and quality tier.', ['pass', 'tier'], [0, 25, 50, 100, 200, 300, 400, 600, 800, 1000, 1500])),
   clientGpuMs: reg(new Histogram('opentes3_client_gpu_frame_ms', 'Per-client 5 s telemetry window: GPU ms per frame (WebGL2, where the browser has the timer query), by quality tier.', ['tier'], [1, 2, 4, 6, 8, 12, 16, 20, 25, 33, 50, 100])),
   clientMemoryEvents: reg(new Counter('opentes3_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.

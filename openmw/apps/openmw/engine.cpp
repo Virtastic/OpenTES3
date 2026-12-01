@@ -1441,6 +1441,26 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_debug_sethour(float hour)
     MWBase::Environment::get().getWorld()->setGlobalFloat(MWWorld::Globals::sGameHour, hour);
 }
 
+// OT3-1108: hide (1) or show (0) every actor and the player in the main view, for the A/B that
+// measures the actors' share of a frame's draws (s990, look-ab.mjs "OT3-1108 actors": the same
+// view with and without them; play/index.html ?noactors=1 calls it every frame, since a menu
+// restores the cull mask it saved). It clears Mask_Actor | Mask_Player in the window manager's
+// cull mask, as RenderingManager::toggleRenderMode(Render_Scene) does for the world; the shadow
+// casting traversal mask is left alone, so the actors still cast (?noshadow=1 isolates that).
+// Returns the cull mask now in force.
+extern "C" EMSCRIPTEN_KEEPALIVE unsigned int omw_debug_hide_actors(int hide)
+{
+    MWBase::WindowManager* wm = MWBase::Environment::get().getWindowManager();
+    if (wm == nullptr)
+        return 0;
+    const unsigned int actors = MWRender::Mask_Actor | MWRender::Mask_Player;
+    unsigned int mask = wm->getCullMask();
+    const unsigned int want = hide ? (mask & ~actors) : (mask | actors);
+    if (want != mask)
+        wm->setCullMask(want);
+    return want;
+}
+
 // Debug: teleport the player to an exterior cell (like the console "COE x y"). Triggers a full
 // exterior worldspace load — used to repro/validate the navmesh cell-load path from JS.
 extern "C" EMSCRIPTEN_KEEPALIVE void omw_debug_coe(int x, int y)
