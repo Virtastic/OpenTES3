@@ -463,6 +463,9 @@ and a DXT1/3/5 decoder) in the scratchpad; nothing in the repo.
 
 Queue for the next agent:
 
+0. **This log's 📎 comment (ef206483) is stale: update it in place from the file first** (it lacks this pass; the
+   echo of a 34 KB file did not fit in this pass's context). The two new notes' comments and INDEX.md's (f8857464)
+   are current (posted and updated 06:32-06:35 UTC).
 1. Fold release 2c's graphics frames in when a run makes them (s1068 AA, s1283, s1284, s1280 draw-up;
    `~/opentes3-work/logs/` and the pinned sweep worktree's `wasm-build/harness-out/`): AA on hair and star points, mips
    at range, the light cut, the cascades, the s992 band, the cloud horizon band, and now the interior fog (s1280's
