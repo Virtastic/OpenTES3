@@ -49,6 +49,9 @@ export const SPOTS = {
   // OT3-1108: Balmora outside Caius Cosades' door (drawup.mjs PLACES balmora-street, s992), the
   // town frame with the most NPCs on the draw-up's route (West Gash Region, in REGIONS).
   balmora: { x: -15263, y: -12790, z: 541 },
+  // OT3-1126: under a Bitter Coast tree (flora_bc_tree_01 at -54494,-43853, z 808, cell -7,-6: the
+  // nearest copy to the bc spot, from the retail CELL refs), 350 u south-east of its trunk.
+  bctree: { x: -54244, y: -44103, z: 1200 },
 };
 
 // OT3-925: where the sun stands at a game hour, as the engine puts it. WeatherManager::update
@@ -111,6 +114,10 @@ export const VIEWS = {
   'isles-trees': { spot: 'isles', yaw: 15.0, pitch: -12.0, what: 'up the hillside north of the paddy: flora_tree_01/03/ai_06, emperor parasols' },
   'bc-pond': { spot: 'bc', yaw: 117.9, pitch: 15.0, what: 'a Bitter Coast swamp pond: lilypads (flora_bc_lilypad_01)' },
   'bc-ferns': { spot: 'bc', yaw: 43.0, pitch: 10.0, what: 'the Bitter Coast ferns on the bank (flora_bc_fern_02/03)' },
+  // OT3-1126: the same tree (flora_bc_tree_01 at -54494,-43853) from the bc spot (~2000 u, 28 m), and
+  // from under its canopy (spot bctree, ~350 u, looking up into the leaves).
+  'bc-tree': { spot: 'bc', yaw: -113.5, pitch: -6.0, what: 'a Bitter Coast tree at ~28 m (flora_bc_tree_01, OT3-1126 alpha entries)' },
+  'bctree-near': { spot: 'bctree', yaw: -45.0, pitch: -30.0, what: 'up into a Bitter Coast tree\'s leaves from ~5 m (flora_bc_tree_01, OT3-1126)' },
   'gash-chokeweed': { spot: 'gash', yaw: 53.0, pitch: 8.0, what: 'a West Gash chokeweed field (flora_chokeweed_01: 23 draws a copy, 2 alpha-tested)' },
   'hill-sun': { spot: 'hill', yaw: Math.round(SUN_AT.yaw * 10) / 10, pitch: Math.round(-(SUN_AT.elev - SUN_ABOVE_DEG) * 10) / 10, sky: true,
     what: `from the hill into the morning sun (hour ${SUN_HOUR}): the sun flash and the full-screen glare` },
@@ -241,6 +248,20 @@ export const TICKETS = [
     variants: [
       { name: 'high-nodither', tier: 'high', params: { dither: 0 } },
       { name: 'high-base', tier: 'high', params: {}, asserts: ['levels'] },
+    ],
+  },
+  {
+    // OT3-1126: the Bitter Coast trees (flora_bc_tree_01/02: 58 sorted blended leaf and moss cards each,
+    // texture alpha 26% soft, 60 draws a copy) get alpha-test entries at threshold 64 in the mesh fix
+    // list, so the cards merge. Before = ?meshalpha=0 (every alpha entry off: for these views the
+    // bc trees are the ones that change), after = the default page; both count GL calls (glDrawsDelta
+    // must be negative) and the look is judged at range (bc-tree, ~28 m) and near (bctree-near, ~5 m
+    // under the canopy): no holes, no dark halos at the cut edges. Shares its boots with OT3-964.
+    id: 'OT3-1126', what: 'Bitter Coast trees: soft-alpha leaves alpha-tested at threshold 64 (before ?meshalpha=0 / after)',
+    weather: 'clear', views: ['bc-tree', 'bctree-near'],
+    variants: [
+      { name: 'high-meshalpha0', tier: 'high', params: { meshalpha: 0, glcount: 1 } },
+      { name: 'high-meshalpha1', tier: 'high', params: { glcount: 1 } },
     ],
   },
 ];

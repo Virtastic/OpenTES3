@@ -479,6 +479,26 @@ meshes:
             EXPECT_EQ(effective("Trunk"), nullptr);
         }
 
+        // OT3-1126: the soft-alpha rows (the Bitter Coast trees) are whole-mesh entries tested at 64:
+        // every sorted blended shape gets the lower reference, NoSorter blending stays as it is.
+        TEST_F(NifMeshFixAlphaTest, aWholeMeshEntryAtThreshold64TestsEverySortedBlendedShapeAt64)
+        {
+            const std::size_t records = mFile.mRecords.size();
+            const MeshFixStats stats = apply("      - {alpha: test, threshold: 64}\n");
+            EXPECT_EQ(stats.mApplied, 1u);
+            EXPECT_EQ(stats.mSkipped, 0u);
+            EXPECT_EQ(mFile.mRecords.size(), records);
+            for (const NiAlphaProperty* property : { mShared, mInherited })
+            {
+                EXPECT_FALSE(property->useAlphaBlending());
+                EXPECT_TRUE(property->useAlphaTesting());
+                EXPECT_EQ(property->alphaTestMode(), 4); // GL_GREATER
+                EXPECT_EQ(property->mThreshold, 64);
+            }
+            EXPECT_EQ(mNoSort->mFlags, 0xED | NiAlphaProperty::Flag_NoSorter);
+            EXPECT_EQ(effective("Trunk"), nullptr);
+        }
+
         TEST_F(NifMeshFixAlphaTest, namedShapesGetACopyOfAPropertyAnotherShapeKeeps)
         {
             const std::size_t records = mFile.mRecords.size();
@@ -642,6 +662,19 @@ meshes:
             EXPECT_EQ(remaps, 3u);
             ASSERT_NE(shipped.find("meshes/r/greatbonewalker.nif"), nullptr);
             EXPECT_TRUE(shipped.find("meshes/r/greatbonewalker.nif")->front().mFixes.front().mUV);
+            // OT3-1126: the Bitter Coast trees, one whole-mesh alpha fix at 64, keyed by the retail hash.
+            for (const char* tree : { "meshes/f/flora_bc_tree_01.nif", "meshes/f/flora_bc_tree_02.nif" })
+            {
+                const auto* entries = shipped.find(tree);
+                ASSERT_NE(entries, nullptr) << tree;
+                ASSERT_EQ(entries->size(), 1u) << tree;
+                const MeshFixEntry& entry = entries->front();
+                EXPECT_EQ(entry.mHash.size(), 32u) << tree;
+                ASSERT_EQ(entry.mFixes.size(), 1u) << tree;
+                ASSERT_TRUE(entry.mFixes.front().mAlphaTest.has_value()) << tree;
+                EXPECT_EQ(*entry.mFixes.front().mAlphaTest, 64) << tree;
+                EXPECT_TRUE(entry.mFixes.front().mShape.empty()) << tree;
+            }
         }
     }
 }

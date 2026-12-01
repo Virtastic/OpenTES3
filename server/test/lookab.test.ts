@@ -55,10 +55,10 @@ function pageSettings(search: string): Cfg {
   return out;
 }
 
-test('look-ab plan: nine tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
+test('look-ab plan: ten tickets, every variant x view shot once, alike boots shared, diffs against each baseline', opts, async () => {
   const m = await lib();
   const p = m.buildPlan();
-  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104']);
+  assert.deepEqual(p.tickets, ['OT3-955', 'OT3-956', 'OT3-957', 'OT3-958', 'OT3-925', 'OT3-918', 'OT3-964', 'OT3-1108', 'OT3-1104', 'OT3-1126']);
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
@@ -618,10 +618,10 @@ test('OT3-1108: the actors A/B -- the default page, ?noactors=1 and ?noactors=1&
     assert.equal(r.weather, 'clear');
   }
   assert.deepEqual(p.pairs.filter((d: Any) => d.variant === 'high-noactors').map((d: Any) => d.base), ['high-glcount', 'high-glcount', 'high-glcount']);
-  // The default page with ?glcount=1 is one boot for OT3-964's after and OT3-1108's base.
+  // The default page with ?glcount=1 is one boot for OT3-964's after, OT3-1108's base and OT3-1126's after.
   const all = m.buildPlan();
   const shared = all.runs.find((r: Any) => r.query === '&tier=high&glcount=1');
-  assert.deepEqual(shared.uses.map((u: Any) => u.ticket), ['OT3-964', 'OT3-1108']);
+  assert.deepEqual(shared.uses.map((u: Any) => u.ticket), ['OT3-964', 'OT3-1108', 'OT3-1126']);
   // The pose is drawup.mjs's balmora-street, in a region the weather is forced in.
   const d = await import(join(WB, 'drawup.mjs'));
   const place = d.PLACES.find((x: Any) => x.name === 'balmora-street');
@@ -700,4 +700,36 @@ test('OT3-1104: two night boots (?dither=0 and the default), the default asserte
   const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
   assert.match(s, /if \(p\.asserts\.includes\('levels'\)\) \{[\s\S]*?levelsVerdict\(gb\)/);
   assert.match(s, /rows\.filter\(\(r\) => r\.levels && !r\.levels\.ok\)/);
+});
+
+test('OT3-1126: the Bitter Coast tree views ride the OT3-964 boots (?meshalpha=0 before, the default after), aimed at the tree', opts, async () => {
+  const m = await lib();
+  const p = m.buildPlan({ tickets: ['1126'] });
+  assert.deepEqual(p.tickets, ['OT3-1126']);
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.hour, r.weather, r.views]), [
+    ['&tier=high&glcount=1&meshalpha=0', null, 'clear', ['bc-tree', 'bctree-near']],
+    ['&tier=high&glcount=1', null, 'clear', ['bc-tree', 'bctree-near']],
+  ]);
+  // At the bc spot the run passes the 964 views first (the same steps on every boot), then walks under the tree.
+  for (const r of p.runs) assert.deepEqual(r.path, ['bc-pond', 'bc-ferns', 'bc-tree', 'bctree-near']);
+  assert.deepEqual(p.pairs.map((d: Any) => [d.view, d.base, d.variant]), [['bc-tree', 'high-meshalpha0', 'high-meshalpha1'], ['bctree-near', 'high-meshalpha0', 'high-meshalpha1']]);
+  // In the full plan the two tickets share their two boots: no new boot (the after is also OT3-1108's base).
+  const all = m.buildPlan();
+  const flora = all.runs.filter((r: Any) => r.uses.some((u: Any) => u.ticket === 'OT3-1126'));
+  assert.equal(flora.length, 2);
+  assert.deepEqual(flora.map((r: Any) => r.query), ['&tier=high&glcount=1&meshalpha=0', '&tier=high&glcount=1']);
+  assert.deepEqual(flora.map((r: Any) => r.uses.map((u: Any) => u.ticket)), [['OT3-964', 'OT3-1126'], ['OT3-964', 'OT3-1108', 'OT3-1126']]);
+  for (const r of flora) {
+    assert.ok(r.views.includes('bc-tree') && r.views.includes('gash-chokeweed'));
+  }
+  // Both views face the flora_bc_tree_01 copy at -54494,-43853 (the retail CELL ref) within 2 degrees.
+  const tree = { x: -54494, y: -43853 };
+  for (const v of ['bc-tree', 'bctree-near']) {
+    const at = m.SPOTS[m.VIEWS[v].spot];
+    const yaw = (Math.atan2(tree.x - at.x, tree.y - at.y) * 180) / Math.PI;
+    assert.ok(Math.abs(m.angleDiff(yaw, m.VIEWS[v].yaw)) < 2, `${v}: yaw ${m.VIEWS[v].yaw} vs the tree at ${yaw.toFixed(1)}`);
+    assert.ok(m.VIEWS[v].pitch < 0, `${v}: looks up into the crown`);
+  }
+  const near = Math.hypot(tree.x - m.SPOTS.bctree.x, tree.y - m.SPOTS.bctree.y), far = Math.hypot(tree.x - m.SPOTS.bc.x, tree.y - m.SPOTS.bc.y);
+  assert.ok(near < 500 && far > 1500 && far < 2500, `near ${near.toFixed(0)} u, far ${far.toFixed(0)} u`);
 });

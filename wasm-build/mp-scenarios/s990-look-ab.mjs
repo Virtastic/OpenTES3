@@ -52,6 +52,11 @@
 //                            an empty green level from 3 to 30 above the HUD (levelGaps,
 //                            levelsVerdict: the posterized night levels); the baseline's empty
 //                            levels are recorded beside it
+//   OT3-1126 bc trees        rides OT3-964's two boots (?meshalpha=0 / the default, ?glcount=1):
+//                            views bc-tree (a flora_bc_tree_01 at ~28 m from the bc spot) and
+//                            bctree-near (spot bctree, ~5 m under its crown, looking up): the
+//                            trees' soft-alpha cards tested at 64; glDrawsDelta and the look
+//                            (holes, dark halos) are recorded, not judged
 // Variants that boot alike share one boot (high with no switch is the baseline of four tickets),
 // so the default selection is 25 boots, one after the other, one client at a time.
 //

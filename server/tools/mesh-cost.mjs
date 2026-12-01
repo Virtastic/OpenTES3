@@ -381,6 +381,68 @@ export function partialAlpha(buf, info) {
   return partial / (bw * bh * 16);
 }
 
+/** The top mip's alpha of a DXT3/DXT5 texture, one byte a texel (row-major, w x h), or undefined. */
+export function alphaMap(buf, info) {
+  if (!info || (info.format !== 'DXT3' && info.format !== 'DXT5')) return undefined;
+  const bw = Math.max(1, Math.ceil(info.w / 4)), bh = Math.max(1, Math.ceil(info.h / 4));
+  if (buf.length < 128 + bw * bh * 16) return undefined;
+  const A = new Uint8Array(info.w * info.h);
+  const lv = new Array(8), vals = new Array(16);
+  for (let by = 0; by < bh; by++) {
+    for (let bx = 0; bx < bw; bx++) {
+      const o = 128 + 16 * (by * bw + bx);
+      if (info.format === 'DXT3') {
+        for (let i = 0; i < 8; i++) { const v = buf[o + i]; vals[2 * i] = (v & 15) * 17; vals[2 * i + 1] = (v >> 4) * 17; }
+      } else {
+        const a0 = buf[o], a1 = buf[o + 1];
+        lv[0] = a0; lv[1] = a1;
+        if (a0 > a1) for (let i = 1; i < 7; i++) lv[i + 1] = ((7 - i) * a0 + i * a1) / 7;
+        else { for (let i = 1; i < 5; i++) lv[i + 1] = ((5 - i) * a0 + i * a1) / 5; lv[6] = 0; lv[7] = 255; }
+        let bits = 0n; for (let i = 0; i < 6; i++) bits |= BigInt(buf[o + 2 + i]) << BigInt(8 * i);
+        for (let t = 0; t < 16; t++) vals[t] = Math.round(lv[Number((bits >> BigInt(3 * t)) & 7n)]);
+      }
+      for (let t = 0; t < 16; t++) {
+        const x = bx * 4 + (t & 3), y = by * 4 + (t >> 2);
+        if (x < info.w && y < info.h) A[y * info.w + x] = vals[t];
+      }
+    }
+  }
+  return A;
+}
+
+/**
+ * OT3-1126: where a soft-alpha texture's soft texels are. `soft`: the share of the top mip's texels
+ * whose alpha is partial (partialAlpha's rule: above 25 and under 230); `fringe`: the share of
+ * those with a clear (<= 25) or solid (>= 230) texel among their eight neighbours (the texture
+ * wraps), i.e. the soft one-texel rim of a card rather than a translucent area; `aboveTest`: the
+ * share of the soft ones an alpha test at `threshold` keeps. A row whose soft texels are mostly
+ * fringe can be alpha-tested at a low threshold without holes (the look check decides).
+ * Returns { soft, fringe, aboveTest } or undefined (not DXT3/5, data short).
+ */
+export function alphaFringe(buf, info, threshold = 64) {
+  const A = alphaMap(buf, info);
+  if (!A) return undefined;
+  const { w, h } = info;
+  let soft = 0, fringe = 0, kept = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const a = A[y * w + x];
+      if (a <= 25 || a >= 230) continue;
+      soft++;
+      if (a > threshold) kept++;
+      let edge = false;
+      for (let dy = -1; dy <= 1 && !edge; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const b = A[((y + dy + h) % h) * w + ((x + dx + w) % w)];
+          if (b <= 25 || b >= 230) { edge = true; break; }
+        }
+      }
+      if (edge) fringe++;
+    }
+  }
+  return { soft: soft / (w * h), fringe: soft ? fringe / soft : 0, aboveTest: soft ? kept / soft : 0 };
+}
+
 /** Under this share of partial-alpha texels (about a one-texel soft fringe on foliage) an alpha test at 50%
  * draws nearly the same pixels as blending; with alpha-to-coverage the fringe stays soft. A visual check decides. */
 export const BINARY_ALPHA = 0.1;

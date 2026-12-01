@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { writeBsa } from '../src/core/bsa-pack';
 import {
   ALPHA_BEGIN, ALPHA_END, HAND_BEGIN, HAND_END, alphaExcludes, alphaFixPlan, applyHandFixes, f32str, handExcludes, handFixPlan, handFixYaml, parseHandBlock, replaceHandBlock, alphaFixYaml, analyseNif, canOptimize, countPlacements, isFlora, murmur3x64,
-  nifHashHex, openArchives, parseBsaDirectory, parseNif, partialAlpha, replaceAlphaBlock, resolveTexture, run,
+  nifHashHex, openArchives, parseBsaDirectory, parseNif, partialAlpha, replaceAlphaBlock, resolveTexture, run, alphaFringe, alphaMap,
   scoreMesh, textureInfo, repeatedTrianglePlan, repeatedSurvey,
 // @ts-expect-error plain ESM tool, no types
 } from '../tools/mesh-cost.mjs';
@@ -555,4 +555,115 @@ test('retail: the repeated triangles the cleanup pass drops, and none of them is
     assert.equal(stats.handChanged, 0);
     for (const m of meshes) if (m.handFixed) assert.equal(m.dropped, m.before, m.path);
   }
+});
+
+// ----------------------------------------------------------------- OT3-1126 soft-alpha rows
+
+/** A DXT3 texture of w x h (multiples of 4) whose alpha is alphaAt(x, y) (0-15 per texel). */
+function dxt3(w: number, h: number, alphaAt: (x: number, y: number) => number): Buffer {
+  const blocks: Buffer[] = [];
+  for (let by = 0; by < h / 4; by++) {
+    for (let bx = 0; bx < w / 4; bx++) {
+      const a = Buffer.alloc(8);
+      for (let t = 0; t < 16; t++) { const v = alphaAt(bx * 4 + (t & 3), by * 4 + (t >> 2)) & 15; a[t >> 1] = a[t >> 1]! | (t & 1 ? v << 4 : v); }
+      blocks.push(a, Buffer.alloc(8));
+    }
+  }
+  return Buffer.concat([dds('DXT3', w, h), ...blocks]);
+}
+
+test('alphaMap and alphaFringe: a card\'s soft rim is fringe, a translucent patch is not; the test threshold keeps the near-solid ones', () => {
+  // 16x16: solid square 4..11 with a one-texel soft rim (alpha 12 -> 204) around it, the rest clear.
+  const rim = dxt3(16, 16, (x, y) => {
+    const inside = x >= 4 && x <= 11 && y >= 4 && y <= 11;
+    const ring = x >= 3 && x <= 12 && y >= 3 && y <= 12;
+    return inside ? 15 : ring ? 12 : 0;
+  });
+  const info = { w: 16, h: 16, format: 'DXT3' };
+  const A = alphaMap(rim, info);
+  assert.equal(A.length, 256);
+  assert.deepEqual([A[0], A[3 * 16 + 3], A[5 * 16 + 5]], [0, 204, 255]);
+  const r = alphaFringe(rim, info);
+  assert.equal(r.soft, 36 / 256);
+  assert.equal(r.fringe, 1, 'every soft texel touches a clear or solid one');
+  assert.equal(r.aboveTest, 1, 'alpha 204 passes a test at 64');
+  assert.equal(partialAlpha(rim, info), r.soft, 'the same soft rule as partialAlpha');
+  // A translucent 8x8 patch (alpha 102) in the middle of clear: only its border touches clear.
+  const patch = dxt3(16, 16, (x, y) => (x >= 4 && x <= 11 && y >= 4 && y <= 11 ? 6 : 0));
+  const q = alphaFringe(patch, info);
+  assert.equal(q.soft, 64 / 256);
+  assert.equal(q.fringe, 28 / 64, 'the 6x6 inside of the patch is not fringe');
+  assert.equal(alphaFringe(patch, info, 128).aboveTest, 0, 'alpha 102 is cut at 128');
+  assert.equal(alphaFringe(patch, info, 64).aboveTest, 1);
+  assert.equal(alphaFringe(rim, { w: 16, h: 16, format: 'DXT1' }), undefined);
+  assert.equal(alphaFringe(rim.subarray(0, 140), info), undefined);
+});
+
+/** The hand alpha entries after the generated alpha block: [{ mesh, hash, fixes: [line] }]. */
+function handAlphaEntries(yaml: string): { mesh: string; hash: string; fixes: string[] }[] {
+  const from = yaml.indexOf(ALPHA_END) + ALPHA_END.length;
+  const to = yaml.indexOf('  # BEGIN ', from);
+  const out: { mesh: string; hash: string; fixes: string[] }[] = [];
+  for (const line of yaml.slice(from, to < 0 ? undefined : to).split('\n')) {
+    let m;
+    if ((m = /^  - mesh: (\S+)$/.exec(line))) out.push({ mesh: m[1]!, hash: '', fixes: [] });
+    else if ((m = /^    hash: ([0-9a-f]+)$/.exec(line))) out[out.length - 1]!.hash = m[1]!;
+    else if ((m = /^      - (.+)$/.exec(line))) out[out.length - 1]!.fixes.push(m[1]!);
+  }
+  return out;
+}
+
+test('OT3-1126: the Bitter Coast trees are hand alpha entries at threshold 64, rows the doc marks for a visual check',
+  { skip: !(existsSync(MESHFIXES) && existsSync(HANDFIX)) && 'no openmw/ or docs/ beside server/' }, () => {
+  const yaml = readFileSync(MESHFIXES, 'utf8');
+  const hand = handAlphaEntries(yaml);
+  assert.deepEqual(hand.map((e) => e.mesh), ['meshes/f/flora_bc_tree_01.nif', 'meshes/f/flora_bc_tree_02.nif']);
+  const doc = readFileSync(HANDFIX, 'utf8').split('\n');
+  for (const e of hand) {
+    assert.match(e.hash, /^[0-9a-f]{32}$/, `${e.mesh}: keyed by its retail hash`);
+    assert.deepEqual(e.fixes, ['{alpha: test, threshold: 64}'], `${e.mesh}: every sorted blended shape, tested at 64`);
+    const rows = doc.filter((l) => l.includes(`\`${e.mesh.replace(/\//g, '\\')}\``));
+    assert.ok(rows.length && rows.every((r) => r.includes('alpha test only after a visual check')), `${e.mesh}: a visual-check row`);
+    // Not also in the generated block (the tool would write it there only for binary alpha).
+    const block = yaml.slice(yaml.indexOf(ALPHA_BEGIN), yaml.indexOf(ALPHA_END));
+    assert.ok(!block.includes(`- mesh: ${e.mesh}`), `${e.mesh}: once`);
+  }
+});
+
+test('retail (OT3-1126): the Bitter Coast trees\' hashes, their soft texels are the cards\' fringe, and the test merges them',
+  { skip: !(existsSync(join(MWDATA, 'Morrowind.bsa')) && existsSync(MESHFIXES)) && 'no retail data (play/mwdata)' }, () => {
+  const hand = handAlphaEntries(readFileSync(MESHFIXES, 'utf8'));
+  const vfs = openArchives(['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa'].map((n) => join(MWDATA, n)).filter(existsSync));
+  try {
+    for (const e of hand) {
+      const buf = vfs.read(e.mesh.replace(/\//g, '\\'));
+      assert.ok(buf, e.mesh);
+      assert.equal(nifHashHex(buf), e.hash, `${e.mesh}: the retail hash`);
+      const soft: { path: string; f: Any }[] = [];
+      const tex = (file: string, binary = false) => {
+        const p = resolveTexture(file, (n: string) => vfs.files.has(n)); if (!p) return null;
+        const info = textureInfo(vfs.read(p, 128), p);
+        if (info.format === 'DXT3' || info.format === 'DXT5') {
+          const data = vfs.read(p);
+          info.partial = binary ? 0 : partialAlpha(data, info);
+          if (!binary && !soft.some((s) => s.path === p)) soft.push({ path: p, f: alphaFringe(data, info, 64) });
+        }
+        return { path: p, info };
+      };
+      const m = analyseNif(parseNif(buf), (f: string) => tex(f), e.mesh);
+      assert.equal(m.testable, 0, `${e.mesh}: soft alpha (the generated block leaves it out)`);
+      assert.ok(m.softBlend >= 50, `${e.mesh}: ${m.softBlend} sorted blended shapes`);
+      assert.ok(soft.length >= 2, `${e.mesh}: its leaf and moss textures`);
+      for (const s of soft) {
+        assert.ok(s.f.soft > 0.1 && s.f.soft < 0.3, `${s.path}: ${s.f.soft} soft`);
+        assert.ok(s.f.fringe >= 0.8, `${s.path}: ${Math.round(s.f.fringe * 100)}% of its soft texels are fringe`);
+        // 2026-12-01: leaves 73% (51% at 128), moss 94-95% (75-78% at 128).
+        assert.ok(s.f.aboveTest >= 0.7, `${s.path}: ${Math.round(s.f.aboveTest * 100)}% of them pass a test at 64`);
+        assert.ok(s.f.aboveTest > alphaFringe(vfs.read(s.path), textureInfo(vfs.read(s.path, 128), s.path), 128).aboveTest + 0.15, `${s.path}: 64 keeps clearly more of the fringe than 128`);
+      }
+      // Tested, every blended card merges: 60 draws a copy -> about 6.
+      const tested = analyseNif(parseNif(buf), (f: string) => tex(f, true), e.mesh);
+      assert.ok(m.draws >= 55 && tested.drawsTested <= 8, `${e.mesh}: draws ${m.draws} -> ${tested.drawsTested}`);
+    }
+  } finally { vfs.close(); }
 });
