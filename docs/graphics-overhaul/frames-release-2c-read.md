@@ -24,6 +24,10 @@ ray-marched in a scratch tool). Related: OT3-1068, OT3-1071, OT3-1048, OT3-1146,
   42 / 20 / 37 / 38 ms against 38 / 17 / 20 / 12 ms: up to 3x between two runs of the same work, with the other lane
   (s1284) sharing the GPU. The scenario's own verdict wants "atlas=1 on with meshes packed", so it will fail on this. For OT3-1069: find why no mesh qualified (the gate that refuses, or the switch not reaching
   the loader) before reading any atlas numbers, and measure on one lane.
+  **Verdict (pass 16):** s1283 FAILED. Balmora and Vivec also built nothing (`meshes 0` on all three `atlas1` boots),
+  and Vivec's look diff (SSIM 0.795-0.90 with nothing built) shows how much two boots differ on their own. The cause
+  is `isAtlasable`'s mip gate: it wants each texture's chain to reach 4 px, and 81% of the retail DDS files stop
+  at 8 px. The whole read and the fix are in `atlas-retail-mip-chains.md`.
 
 ## What the frames say, note by note
 

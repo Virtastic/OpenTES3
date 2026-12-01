@@ -1,0 +1,159 @@
+# The texture atlas builds nothing on retail data: the mip-chain gate, and what it can reach once fixed
+
+Area: draw calls (OT3-1069, the load-time atlas of OT3-211). Priority: **P1** (the atlas is on by default in
+every release since `424ce71c` and live in release 3c, and it does nothing; s1283's A/B measured noise). Read
+2026-12-01 (thirteenth standing agent, pass 16) from release 2c's graphics run
+(`~/opentes3-work/logs/gfx-d302fd67.out`, s1283 lines 1220-1427), the baked sources at `d302fd67`
+(`openmw/components/sceneutil/textureatlas.cpp`, `openmw/components/resource/scenemanager.cpp` 1040-1056, 504-530)
+and a scan of every retail DDS and NIF in Morrowind.bsa, Tribunal.bsa and Bloodmoon.bsa (scratch tools, nothing in
+the repo). Related: OT3-1069, OT3-1070 (mipmaps), OT3-1074 (telemetry), OT3-1125 (instancing), OT3-1073 (terrain
+texture array), `frames-release-2c-read.md`.
+
+## What the run says
+
+s1283 booted each town twice on high, WebGL2 (`?atlas=0`, then `?atlas=1`). All three `atlas1` boots report
+`{"on":1,"meshes":0,"atlases":0,"tiles":0,"shapes":0,...,"refusedFit":0,"refusedWaste":0,"refusedBudget":0,"kept":0}`:
+Seyda Neen, Balmora and Vivec alike. The scenario's verdict lists "the atlas packed no mesh" three times.
+
+So every difference in that A/B is noise, and it is large:
+
+- Seyda Neen `grazing`: frame p50 65.07 -> 24.52 ms (-62%), GPU 37.97 -> 12.32 ms; `shore` -28%. Nothing was built.
+- Vivec: SSIM 0.795-0.90, 28-68% of pixels differ. The picture changed between two boots with the same textures
+  (time of day, weather, NPC positions, water).
+- Draw counts move by up to 8% between two boots of one view (Balmora `river` 2283 -> 2120) with no atlas.
+
+Two boots of one view can't tell a 5% draw saving from noise. OT3-1069's own A/B needs a fixed clock and weather and
+several boots per side (step A3).
+
+## Why nothing is built
+
+`isAtlasable()` (`textureatlas.cpp` 457-466, unchanged on OpenTES3's head) requires a DXT image whose stored mip
+chain goes down to the level where the shorter side is **one block (4 px)**:
+
+```cpp
+return static_cast<int>(image.getNumMipmapLevels()) >= log2i(std::min(s, t) / 4) + 1;
+```
+
+The retail textures stop one level earlier. In all 6,245 DDS files of the three BSAs:
+
+| mip chain | DXT1 | DXT3 |
+|---|---|---|
+| stops where the shorter side is 8 px (two blocks) | 3,707 | 1,377 |
+| full, to 1 x 1 | 396 | 354 |
+| to 4 px | 40 | 7 |
+| none | 38 | 233 |
+
+(plus 93 uncompressed). A 256 x 256 has 6 levels (256 ... 8), and the gate wants 7. A 256 x 128 has 5 levels and
+the gate wants 6. **81% of the textures (5,084) fail the gate on their mips alone.** Only about 750 can pass (the
+full chains, mostly Tribunal and Bloodmoon). The unit tests build their images with full chains (`makeDxtWith(...,
+levels 0)`), so they never met a retail chain.
+
+The other gates take most of what is left:
+
+- **UVs in [0, 1].** Only 9,124 of 32,560 textured shapes (28%) keep their unit-0 UVs inside [0, 1]. Tiling
+  architecture (walls, floors, roofs) repeats its texture and is out by design. With a 0.01 tolerance (exporter
+  rounding, such as 1.0001), the unit-UV shapes on candidate meshes rise from 1,505 to 2,518.
+- **Siblings.** A shape needs at least one sibling under the same parent with the same state and another texture.
+
+Upper bounds from the scan: a mesh counts when at least two of its shapes have unit UVs and at least two of its
+textures pass the format and mip gate. This does not check the sibling and state rule. Placements are the STAT,
+ACTI, CONT, DOOR, LIGH and FURN references in the three ESMs.
+
+| gate | meshes | placements (of 300,279) |
+|---|---|---|
+| today (mips to 4 px), exact [0, 1] | 253 | 6,197 (2.1%) |
+| today, UVs within 0.01 | 299 | 8,029 (2.7%) |
+| mips to 8 px accepted, exact [0, 1] | 1,367 | 50,634 (16.9%) |
+| mips to 8 px, UVs within 0.01 | 1,619 | 58,167 (19.4%) |
+
+Per town, for the s1283 cells (exterior placements):
+
+| town | today | mips to 8 px | top candidates once fixed |
+|---|---|---|---|
+| Seyda Neen (3 cells, 667 refs) | 0 | 126 (19%) | `ex_nord_win_01/02`, `ex_nord_door_01`, `flora_bc_tree_02`, `ex_common_plat_end` |
+| Balmora (6 cells, 1,115) | 2 | 386 (35%) | `hlaalu_loaddoor_ 02`, `ex_hlaalu_buttress_03`, `ex_hlaalu_dsteps_03`, the street lights |
+| Vivec (24 cells, 3,549) | 95 (doors) | 1,165 (33%) | `light_de_streetlight_01`, `furn_de_lightpost_01`, `ex_barnacles_02/03`, `in_cave_plant00` |
+
+Vivec's 95 "today" placements are load doors whose shapes differ in state, so 0 is consistent with the run.
+
+**Why the stats showed nothing.** `publishAtlasStats()` runs only when `atlasTextures()` changed a shape
+(`scenemanager.cpp` 1051-1055). A world where nothing qualifies therefore publishes only `on`, and every counter
+stays 0, the refusals included. The telemetry (`omwAtlasTelemetry`, page line 550) can't tell "nothing qualified"
+from "everything was refused".
+
+**Live today:** `[Models] texture atlas = true` is the default (settings-default.cfg 1131), and release 3c carries
+it. Every player runs the collect pass on every mesh load (a visitor per template: cheap) and gets no atlas. When
+the gate is fixed, the atlas starts acting for every player at once. That fix is a look change and a memory change
+(up to the 192 MB budget) that no player has run yet, so it ships only after s1283 passes on its own merits.
+
+## What the atlas is worth to the overhaul
+
+It is a CPU item (draws), and the realism track spends CPU: OT3-1133's AO pass, the foliage and sway notes' extra
+vertex work, and WebGPU at 1.10x WebGL2's frame (`renderer-parity-measured-overhaul.md`). Once fixed, the atlas
+reaches about a third of the placed objects in Balmora and Vivec: the small, many-shaped meshes (lamps, doors,
+windows, barnacles, cave plants). Those meshes are exactly the ones OT3-1125's instancing does not cover. Tiling
+architecture stays out unless A4 is done.
+
+## How-to
+
+Files: `openmw/components/sceneutil/textureatlas.cpp` (`isAtlasable`, `buildDxtAtlas`'s level count, the rebuilt
+levels), `textureatlas.hpp` (`AtlasStats`), `openmw/components/resource/scenemanager.cpp` (1040-1056,
+`publishAtlasStats`), `openmw/apps/components_tests/sceneutil/testtextureatlas.cpp`, `play/index.html`
+(`omwAtlasTelemetry`), `wasm-build/atlas-ab.mjs`, `wasm-build/mp-scenarios/s1283-atlas-ab.mjs`,
+`server/test/atlasab.test.ts`.
+
+1. **A1, accept the retail chain.** In `isAtlasable`, require the stored chain down to the level where the shorter
+   side is **8 px or less**, i.e. `>= log2i(std::min(s, t) / 4)` levels, at least 1. Even simpler: accept any chain
+   whose last level is still whole blocks, and let the existing rebuild (decode, box filter, re-encode) make every
+   level below the last exact one. `buildDxtAtlas` already rebuilds the levels below the exact ones (OT3-1069 (2)).
+   Check that its exact-level count is the minimum over the inputs, not the gate's figure. A tile of 8 px at its
+   last exact level still copies whole blocks, and the gutters at that level are 4 texels (one block), which the
+   gutter rule already allows.
+   - Test: a new `testtextureatlas.cpp` case with retail-shaped inputs (256 x 256 with 6 levels, 256 x 128 with
+     5, DXT1 and DXT3). The case asserts that they are atlased, that each exact level matches the source, and that
+     each rebuilt level shows the tile's own colour. It must fail on today's gate.
+   - Also a case that a chain stopping at 16 px is still refused, or rebuilt, as decided.
+2. **A2, stats that say why.** Count each rejection in `CollectVisitor` and the bucket loop:
+   - `mipsShort`, `notDxt`, `uvRange`, `units` (more than one texture unit), `texMat`, `controllers`, `rigMorph`;
+   - `single` (a bucket with one image), `stateDiffers`.
+
+   Publish them with the stats on the first mesh load and then at most once a second, not only when a shape changed.
+   Add `atlasWhy=` to the telemetry line when `atlasMeshes=0` (the three largest counters). Test: `atlasab.test.ts`
+   and `glperf.test.ts` read the new fields.
+3. **A3, an A/B that can see 5%.**
+   - s1283 first asserts `meshes > 0` on the `atlas1` boot, before measuring anything. Today it measures first and
+     fails last, which cost a 23-minute run.
+   - Pin the clock and the weather for both boots (the scenario's `start=` plus a fixed hour, Clear weather).
+   - Boot each side twice, alternating (A B A B), and compare the medians.
+   - Report the per-view spread of the two same-side boots next to the A/B delta. A delta smaller than the spread is
+     "no change", not a win or a loss.
+   - Release 2c's run is the noise reference: up to 62% frame and 8% draws between "identical" boots.
+4. **A4 (later, after A1-A3 show a win), tiling shapes through a texture array.**
+   - Shapes whose UVs leave [0, 1] can't share an atlas, because the gutters cover only 4-16 texels of repeat.
+     They can share a `sampler2DArray` layer set of one size and format, which WebGL2 has. Bucket siblings by (size,
+     format) and give each shape a layer index (a vertex attribute or a per-draw uniform after the merge). The
+     objects shader then samples `texture(diffuseArray, vec3(uv, layer))`, and repeat works natively.
+   - This is the same machinery OT3-1073 needs for terrain, so share the layer-set builder.
+   - It needs a shader define (`@diffuseArray`) and a WG5 corpus variant for WebGPU (`renderer-parity-measured-
+     overhaul.md` WP2).
+5. **Ship rule.** A1 changes what every player sees and holds in memory. Ship it only together with A2 and with
+   s1283 passing under A3 on low, mid and high. Check `atlasPeakMb` against each tier's budget, and lower the budget
+   on low (96 MB) if the low tier's wasm heap is tight.
+6. **Test frames:**
+   - s1283's 12 views per tier; SSIM 0.97 or more against `?atlas=0` on views with the clock pinned.
+   - s992's 8 still views on both renderers, for WebGPU parity.
+   - A close look at street lamps and Nord windows at 2 m and 30 m, for mip seams at the tile gutters (the rebuilt
+     levels are the risk).
+
+**Cost per tier** (estimates from the scan; A3 measures them):
+
+| tier | load time | memory | draws | frame |
+|---|---|---|---|---|
+| low | the atlas build, about 5-20 ms per qualifying mesh template, once per template, on the loading thread | atlases up to the budget (192 MB today; 96 MB proposed on low) | a guess of 5-12% fewer in towns: the qualifying meshes are about a third of the placements, but merging saves only the extra shapes | follows the draws on CPU-bound machines |
+| mid | same | same as low | same | same |
+| high | same | same as low | same | same |
+
+- The GPU is unchanged.
+- WebGPU gains the same draw saving.
+- Download: none (built at load). Licences: none (our own code, retail data in memory only).
+- **Needs:** an engine rebake (C++ and page), and s1283 on all three tiers.

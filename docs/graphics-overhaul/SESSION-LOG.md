@@ -677,3 +677,44 @@ Queue for the next agent:
 5. Foliage V2: object paging's merge keeps per-vertex normals? (`objectpaging.cpp`); groundcover textures shared with
    the tree list?
 6. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m.
+
+---
+
+## 2026-12-01: research pass 16 (thirteenth standing agent, branch ot3-fan-gfx1065m)
+
+Queue items 0, 1 and 5 of pass 15 done, plus the coordinator's correction. There is one new note with its own 📎
+comment. Three notes were changed and their comments updated in place: the frames note, the parity note and the
+foliage note. INDEX.md and this log were updated last. The scratch tools (a NIF UV-range and texture-name scan of
+all 7,319 retail NIFs, a DDS mip-chain census, per-town placement counts) are in the scratchpad's `gfxm/`. Nothing
+is in the repo.
+
+- **The atlas builds nothing** (`atlas-retail-mip-chains.md`, new; item 1).
+  - s1283 FAILED: `meshes 0` on all three `atlas1` boots (Seyda Neen, Balmora, Vivec).
+  - The cause is `isAtlasable`'s mip gate, which wants each chain down to 4 px; 5,084 of the 6,245 retail DDS
+    (81%) stop at 8 px. The unit tests only build full chains.
+  - The counters publish only when a shape changed, so they can't say why.
+  - With the gate fixed, the upper bound is about a third of Balmora's and Vivec's placements.
+  - The A/B is noise at today's two boots: up to -62% frame and 8% draws with nothing built.
+  - The atlas is on by default and live in release 3c, so the fix is a look and memory change for every player.
+  - A1-A4 how-to; the s1283 verdict is folded into `frames-release-2c-read.md`.
+- **Correction** (from the coordinator): the wgcmp-0b1ef2a7 run included OT3-1162's OSG atomics rebuild.
+  `0b1ef2a7` is live release 3c's `7328aee8` plus scenario-only commits, on one lane. In
+  `renderer-parity-measured-overhaul.md`, 1.10x is now the current engine's figure, and WP4 is now "split the
+  WebGPU frame into phases before any rerun". The INDEX row is updated.
+- **Foliage V2** (item 5): object paging's merge keeps the loader's per-vertex normals. They are flattened through
+  the inverse 3x3 and normalized, then concatenated, and nothing recomputes them. Bindings must match to merge. The
+  retail data has no groundcover. This is folded into the foliage note's step 3.
+- Item 0: this log's comment (ef206483) is updated at the end of this pass from the committed file.
+
+Queue for the next agent:
+
+0. Check that this log's 📎 comment (ef206483) holds pass 16; if not, update it from the file.
+1. When an OT3-1069 fix lands, read s1283 again under A3: meshes > 0, the rejection counters, and the spread of the
+   same-side boots against the delta. Fold it into `atlas-retail-mip-chains.md`.
+2. WP4's frame split, when the coordinator has a WebGPU trace or phase timers on balmora-street. Fold it into
+   `renderer-parity-measured-overhaul.md`.
+3. When s1068's toggle is fixed: the AA on/off pairs per tier (hair, star points, foliage cards).
+4. Lava frames: an Akulakhan's Chamber or Mount Kand Cavern pose (pass 13's item 4).
+5. Shadow detail at the far cascade on high (1024-4096 units at 4096 px): a frame at 40-58 m.
+6. OT3-1070's list against the census: 271 DDS have no mips (38 DXT1, 233 DXT3) and 93 are uncompressed. Check that
+   the list (~137 world textures) covers the world-placed ones, and whether the DXT3 group is mostly UI or icons.

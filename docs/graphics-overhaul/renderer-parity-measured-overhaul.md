@@ -6,7 +6,9 @@ comparison run on `0b1ef2a7` (engine image `morrowind:webgpu-h0b1ef2a7`, which c
 `~/opentes3-work/logs/wgcmp-0b1ef2a7.out` and the `-webgl2.log` / `-webgpu.log` lane logs, and the frames and key
 captures in `.claude/worktrees/sweep-0b1ef2a7/wasm-build/harness-out/{webgpu-sky,webgpu-water,webgpu-walk}`. Chrome
 on the Arc A750 (WebGL2 through ANGLE, WebGPU adapter `intel/gen-12hp`), 1280 x 720, view distance pinned at 16384.
-Release 3c (engine `7b1f2acfa470`, with OT3-1162's OSG atomics rebuild) is live; this run is not on it. Related:
+**Correction (pass 16):** this run IS on release 3c's engine work: `0b1ef2a7` is live release 3c's `7328aee8` plus
+scenario-only commits, and its image includes OT3-1162's OSG atomics rebuild. So the 1.10x below is the current
+engine's number, not a pre-atomics one. One lane (`1 lane(s)` in the log). Related:
 OT3-1029 (parity), OT3-1121, OT3-1159, OT3-1160 (WebGPU-only items), OT3-1148 (particle occlusion), OT3-1133 and
 OT3-1140 (the normals target), `snow-ice-solstheim.md`, `foliage-backlit-leaves-canopy-normals.md`,
 `vegetation-wind-sway.md` (new defines).
@@ -48,8 +50,10 @@ OT3-1140 (the normals target), `snow-ice-solstheim.md`, `foliage-backlit-leaves-
   SSIM 0.97 or more on still views as the bar. Weather and water pairs need their moving parts held still to be
   compared at all.
 - **WP4, measure before moving any item to WebGPU.** The 0.2 gap between round 9's expectation and this run says the
-  game frame is not the bench's per-draw cost alone. Re-run the pair on release 3c's engine (atomics on both
-  renderers) on one idle lane before any note assumes WebGPU headroom.
+  game frame is not the bench's per-draw cost alone, and the atomics rebuild does not close it (this run already has
+  it). Before any note assumes WebGPU headroom, the gap needs a per-phase split of the WebGPU frame (cull, record,
+  submit, wait) on the game's own scene, not another rerun of the same pair; re-run the pair only after a round that
+  targets what that split finds.
 
 ## How-to
 
@@ -71,11 +75,14 @@ per tier), `openmw/components/shader/shadervisitor.cpp` (780-800).
    thunder or ripples view, set the game's time scale to 0 for the frame (or fix the ripple and rain seeds through a
    test hook) so both renderers capture the same instant; until then, mask those pairs out of the SSIM verdict and
    keep them as by-eye shots.
-4. **WP4, re-measure on release 3c:** the same three scenarios, WebGL2 then WebGPU, `HARNESS_LANES=1` on an idle
-   machine, `?gpuperf` on, and fold the ratios into this note and docs/WEBGPU.md's status table (OT3-1029's).
+4. **WP4, split the frame, then re-measure:** this run is already release 3c's engine (atomics included), so a rerun
+   of the same images would only repeat 1.10x. First take the WebGPU frame's phases on balmora-street and Caius's
+   house (`?gpuperf` plus the WebGPU path's own record/submit timers, if OT3-1029 has them; otherwise a Chrome trace
+   of one 300-frame window), then, after the OT3-1029 round that acts on them, run the three scenarios WebGL2 then
+   WebGPU, `HARNESS_LANES=1` on an idle machine, and fold the ratios into this note and docs/WEBGPU.md's status table.
 5. **Test:** the ash and rain lines read "0 not in the WG5 corpus" on both renderers; s992's 8 pairs at SSIM 0.97 or
    more; the moving pairs, once held still, at 0.97 or more too.
 
 **Cost per tier:** none at run time (WP2 adds modules to the build-time corpus: a few more WGSL modules in
 `openmw.data`, a few KB each; WP3 and WP4 are test time). Download: a few KB. Licences: none. **Needs:** WP2 an
-engine rebake (the corpus is baked); WP3 scenario edits only; WP4 a run on the existing release 3c images.
+engine rebake (the corpus is baked); WP3 scenario edits only; WP4 a trace on the existing images, then a run on the next OT3-1029 round's images.
