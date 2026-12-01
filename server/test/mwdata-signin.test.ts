@@ -85,7 +85,7 @@ test('OT3-1413: nothing is served to a request that is not signed in (every rout
 test('OT3-1413: a signed-in invited session gets the data (Bearer and the omw_mw cookie)', async () => {
   const h = await boot({ serveToInvited: true, serveToAll: false });
   try {
-    for (const headers of [{ authorization: 'Bearer tok-invited' }, { cookie: `${MWDATA_COOKIE}=tok-invited` }]) {
+    for (const headers of [{ authorization: 'Bearer tok-invited' }, { cookie: `${MWDATA_COOKIE}=tok-invited` }] as Record<string, string>[]) {
       for (const line of await statuses(h.base, headers))
         assert.match(line, / (200|206)$/, `invited ${JSON.stringify(headers)}: ${line}`);
     }
