@@ -1004,7 +1004,8 @@ Queue item 0 of pass 22 first: INDEX.md's 📎 comment (f8857464) was updated fr
 identical to it (13:46 UTC). The run-bound items had nothing to read yet: at 13:47 `aa-1094ea84.out` held only the
 harness image build and `edge-aa/` one frame (`webgl2-high-hud-shown-on.png`), so release 5's AA reading stays queued.
 This pass took queue item 6's first subject. One new note with its 📎 comment (c9380bc2); INDEX.md's comment is
-updated again for the new row, and this log's (ef206483) is updated last. Scratch readers (`LIGH` records and
+updated again for the new row (13:56 UTC, checked identical to the file). This log's (ef206483) is **stale** (it lacks
+passes 22 and 23): queue item 0. Scratch readers (`LIGH` records and
 placements, NIF particle controllers, alpha and material blocks, node transforms, DDS flame textures, candle spacing
 per interior; pure Python) are in the scratchpad's `gfxt/`; nothing in the repo.
 
@@ -1025,8 +1026,8 @@ per interior; pure Python) are in the scratchpad's `gfxt/`; nothing in the repo.
 
 Queue for the next agent:
 
-0. **Check this log's 📎 comment (ef206483) against the committed file** (pass 23 updated it last; if it differs,
-   update it, alone in its context).
+0. **Update this log's 📎 comment (ef206483) from the committed file** (it lacks passes 22 and 23; about 85 KB out,
+   the echo is saved to a tool-results file), alone in its context, first.
 1. Release 5's s1068 (`1094ea849`, with `e0a2ba654`), once `~/opentes3-work/logs/aa-1094ea84.*` holds a finished run
    and the frames are in `.claude/worktrees/sweep-1094ea84/wasm-build/harness-out/edge-aa/`: `Failed parsing
    technique` absent, on/off pairs per tier, hard steps against the no-AA baseline in `frames-release-2c-read.md`;
