@@ -634,10 +634,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     cells: cellStore,
     records: recordStore,
-    evictRecords: async (target) => { // OT3-377
+    evictRecords: async (target, account) => { // OT3-377; OT3-1063 finding 041: one account's own
       await playerStore.flushAll();
       await cellStore.flushAll();
-      const r = await evictUnreferenced(recordStore, { target, protectNewest: 1000, files: scanFiles(opts.dataDir, sharedDir, dirname(opts.dataDir)) });
+      const r = await evictUnreferenced(recordStore, { target, protectNewest: account?.protectNewest ?? 1000,
+        files: scanFiles(opts.dataDir, sharedDir, dirname(opts.dataDir)), ...(account ? { account: account.key } : {}) });
       return { evicted: r.evicted, ok: r.ok };
     },
     isMapShared: () => hooks.shareFamily('map'),

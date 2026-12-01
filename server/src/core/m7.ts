@@ -68,6 +68,18 @@ const RECORDS_PER_SYNC = 128;
 // OT3-81: one account may author this many custom records. The deployment ceiling above bounds the
 // store; this bounds any single player's share of it, so one client cannot spend all 50,000.
 const MAX_RECORDS_PER_ACCOUNT = 1_000;
+// OT3-1063 finding 041: the quota counted every record the account had EVER authored that the
+// store still held, and the store frees records only near its own ceiling (EVICT_AT, 45,000). A
+// crafter's thousandth distinct potion, enchantment or spell was refused for good: an alchemist
+// levelling the skill brews a new record at nearly every point (the magnitudes follow the skill),
+// so a long career of brewing, drinking and selling reached it with almost none of those records
+// held by anyone. The refused potion stayed only in the client (never declared) and was gone at the
+// next login. An account at its quota now frees its own records nothing references, oldest first,
+// down to ACCOUNT_EVICT_TO, its newest ACCOUNT_PROTECT_NEWEST kept (an item still on its way to a
+// document), at most once per ACCOUNT_EVICT_COOLDOWN_MS (the scan reads every stored document).
+const ACCOUNT_EVICT_TO = Math.floor(MAX_RECORDS_PER_ACCOUNT * 0.8);
+const ACCOUNT_PROTECT_NEWEST = 50;
+const ACCOUNT_EVICT_COOLDOWN_MS = 10 * 60_000;
 const RECORD_REF = /mp_(?:spell|potion|enchantment|armor|weapon|clothing|book|misc)_\d+/g;
 // An outbound body is scanned once however many recipients a broadcast has.
 const refsCache = new WeakMap<object, string[]>();
@@ -181,8 +193,10 @@ interface M7Ctx {
   regionWeatherCheck?(): 'enforce' | 'observe' | 'off';
   /** OT3-273: whose world a player sees (the party anchor's character while following). */
   viewCharOf?(p: Player): string | undefined;
-  /** OT3-377: free records nothing references (recordevict.ts) down to `target` records. */
-  evictRecords?(target: number): Promise<{ evicted: number; ok: boolean }>;
+  /** OT3-377: free records nothing references (recordevict.ts) down to `target` records.
+   *  OT3-1063 finding 041: `account` = only that account's records, down to `target` of them,
+   *  its newest `protectNewest` kept. */
+  evictRecords?(target: number, account?: { key: string; protectNewest: number }): Promise<{ evicted: number; ok: boolean }>;
   /** OT3-581: what magic costs in this content (content-table.json `magic`); absent = unchecked. */
   magicCosts?(): MagicCosts | undefined;
   /** OT3-719: the public-channel chat filter (chat.ts makeChatFilter); absent = names unfiltered. */
@@ -514,6 +528,7 @@ export class WorldM7 {
           if (masked.length > 0) this.ctx.noteRecordTexts?.(player, kind, existing.recordNetId, texts);
           return;
         }
+        if (this.ctx.records.countBy(accountKey) >= MAX_RECORDS_PER_ACCOUNT) await this.evictAccountIfDue(accountKey); // finding 041
         if (this.ctx.records.countBy(accountKey) >= MAX_RECORDS_PER_ACCOUNT) {
           metrics.recordsRefused.inc();
           log('warn', 'records.dropped', { from: player.name, account: accountKey, why: 'per-player quota', cap: MAX_RECORDS_PER_ACCOUNT });
@@ -564,6 +579,22 @@ export class WorldM7 {
   }
 
   private lastEvictAt = 0;
+  private readonly accountEvictAt = new Map<string, number>(); // OT3-1063 finding 041
+
+  /** OT3-1063 finding 041: free this account's unreferenced records, at most once per cooldown. */
+  async evictAccountIfDue(accountKey: string, now = Date.now()): Promise<void> {
+    if (!this.ctx.evictRecords) return;
+    const at = this.accountEvictAt.get(accountKey);
+    if (at !== undefined && now - at < ACCOUNT_EVICT_COOLDOWN_MS) return;
+    if (this.accountEvictAt.size >= 1_000) {
+      for (const [k, t] of this.accountEvictAt) if (now - t >= ACCOUNT_EVICT_COOLDOWN_MS) this.accountEvictAt.delete(k);
+    }
+    this.accountEvictAt.set(accountKey, now);
+    try {
+      const r = await this.ctx.evictRecords(ACCOUNT_EVICT_TO, { key: accountKey, protectNewest: ACCOUNT_PROTECT_NEWEST });
+      log('info', 'records.account_evicted', { account: accountKey, evicted: r.evicted, ok: r.ok, left: this.ctx.records.countBy(accountKey) });
+    } catch (err) { log('error', 'records.evict_failed', { account: accountKey, error: String(err) }); }
+  }
   /** OT3-377: make room by evicting unreferenced records, when the cooldown allows. */
   async evictIfDue(now = Date.now()): Promise<void> {
     if (!this.ctx.evictRecords) return;

@@ -67,6 +67,8 @@ export interface EvictOptions {
   protectNewest: number;
   /** Databases to scan for references. */
   files: string[];
+  /** OT3-1063 finding 041: only this account's records (`target` and `protectNewest` count them alone). */
+  account?: string;
 }
 
 export interface EvictResult { scanned: number; referenced: number; evicted: number; ok: boolean; ms: number }
@@ -94,10 +96,11 @@ export async function evictUnreferenced(records: RecordStore, o: EvictOptions): 
   const all = records.all();
   const result: EvictResult = { scanned: all.length, referenced: referenced.size, evicted: 0, ok, ms: 0 };
   if (ok) {
-    const ids = pickEvictable(all, referenced, o.target, o.protectNewest);
+    const pool = o.account === undefined ? all : all.filter((r) => r.byAccount === o.account);
+    const ids = pickEvictable(pool, referenced, o.target, o.protectNewest);
     if (ids.length) result.evicted = await records.remove(ids);
   }
   result.ms = Date.now() - t0;
-  log(ok ? 'info' : 'warn', 'records.evicted', { ...result, target: o.target, protectNewest: o.protectNewest });
+  log(ok ? 'info' : 'warn', 'records.evicted', { ...result, target: o.target, protectNewest: o.protectNewest, ...(o.account !== undefined ? { account: o.account } : {}) });
   return result;
 }
