@@ -51,6 +51,7 @@ test('finding 068: the companion the peer carries out of the house it just left 
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { server: { password: PEER_PASS }, time: { scale: 0 }, limits: { harness: true } } });
   server.world.contentRefCell = (k) => HOMES[k];
+  server.world.contentActorCell = (k) => HOMES[k]; // c5bd1c0c3: an actor's home comes from actor-homes.json
   t.after(() => server.close());
   const peer = await TestClient.simPeer(server.port, PEER_PASS, 'Peer');
   t.after(() => peer.close());
