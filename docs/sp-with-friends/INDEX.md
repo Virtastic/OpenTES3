@@ -21,3 +21,4 @@ Status values:
 | 005 | Telekinesis on a dropped or spawned item (or Open cast at a moved chest) past 512 u is refused as unreachable and flagged | anti-cheat on honest players, magic | medium | fixed (unbaked, peer) | [005](005-telekinesis-loose-object-refused.md) |
 | 006 | Traps do nothing: a sprung trap's spell was refused as an unknown source and never reached the avatar (and one unknown add dropped the whole diff, potions too) | gameplay (traps), anti-cheat | high | fixed (unbaked, peer) | [006](006-traps-do-nothing.md) |
 | 007 | The last scroll's bolt does no damage: its hit is dropped as 'spell not known to the caster' once the used-up scroll is declared | gameplay (magic), anti-cheat | medium | fixed (unbaked, peer) | [007](007-last-scroll-hit-dropped.md) |
+| 008 | The journal's Topics tab keeps only the newest 2,000 responses across a relog (bounded by the one-frame JournalSync) | persistence, UI | low | open | [008](008-topic-log-cap.md) |
