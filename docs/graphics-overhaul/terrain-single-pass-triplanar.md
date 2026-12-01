@@ -32,6 +32,38 @@ then single-pass splatting), **P2** (triplanar on steep slopes, a look call).
   -1,-8): the near slope reads as streaked, smeared rock. Vanilla does the same; with per-pixel
   lighting and a 16384 vista it is more noticeable on the big hills (West Gash, Red Mountain).
 
+## The terrain's share of draws (estimated 2026-12-01, second agent)
+
+A model of the quadtree's chunk choice, run against the masters' land (read-only Python in the
+agent's scratchpad, not in the repo): `DefaultLodCallback` (`components/terrain/quadtreeworld.cpp:79-111`)
+with the web's settings (Morrowind `mMinSize` 1/8 cell, `lod factor` 1.0, chunks forced to 1 cell
+or less inside the 3x3 active grid, distance = eye to the chunk's box at 200 units of eye height),
+`composite map level` 0 (a chunk of 1 cell or more is one composite draw), each sub-cell chunk
+drawn once per distinct `VTEX` texture in its blendmap (`getBlendmapSize` = 16 x size + 1 texels,
+neighbour cells included), and a 91-degree horizontal frustum averaged over four headings:
+
+| place | near (multi-pass) chunks | their draws | draws / chunk | composite chunks | terrain draws |
+|---|---|---|---|---|---|
+| Seyda Neen street | 26 | 90 | 3.5 | 4 | ~94 |
+| Balmora street | 31 | 120 | 3.9 | 4.5 | ~125 |
+| Vivec | 33.5 | 101 | 3.0 | 5 | ~106 |
+| Ascadian Isles | 33 | 122 | 3.7 | 4.5 | ~127 |
+| Ghostgate | 31 | 106 | 3.4 | 5.5 | ~112 |
+| Bitter Coast rock (s992) | 27 | 97 | 3.6 | 5.5 | ~102 |
+
+Near chunks are 1/8 to 1/2 cell (9-15 of the 1/8-cell size around the player); the vista from one
+cell out to 16384 units is only 4-6 one-cell composite chunks in the frustum, so the view distance
+hardly moves the terrain's count (at 8192 the totals are within 5 of these). Add the shadow pass:
+one draw per chunk inside the shadow range (`terraindrawable.cpp:103-105`), about 5-10.
+
+**So terrain is about 100-130 of the 1300-1700 draws a town frame makes: 7-9%.** Single-pass
+splatting would save 65-95 draws a frame (5-6% of the CPU's draw work). The bigger gain is on the
+GPU: the near land covers 30-60% of an outdoor frame and every one of those pixels is shaded 3-4
+times with full lighting, shadows and fog. That makes Improvement 1 a **GPU and iGPU** item, not a
+draw-call item; it ranks below the atlas and the actor work (`actors-npc-draws-skinning.md`) for
+the CPU-bound frame, and above them for fill-bound laptops (`perf-low-tier-laptops.md`). Confirm
+with the WebGL2 draw counter (OT3-1074) and `?dt=0` before starting.
+
 ## Improvement 1 (P1): single-pass splatting
 
 Draw each chunk once: put the chunk's layer textures in a `sampler2DArray` (WebGL2 core). The

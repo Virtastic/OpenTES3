@@ -33,8 +33,9 @@ WebGPU). Priority: **P1** (reach: towns lose their shadows 15 m away), **P2** (s
   (`~/opentes3-work/logs/s992early-88b3e8a1-evidence/webgpu-walk/webgl2-region-south.png`, WebGL2,
   cell -2,-7 at night) shows a ~20 px wide black band with stair-stepped edges across a rock face on
   the left. It reads like a shadow cast by a low light (the night sky's directional light) onto a
-  surface nearly parallel to it, where one shadow texel stretches over many pixels. Not confirmed:
-  s1280's night block at `isles-fields` should be read for it.
+  surface nearly parallel to it, where one shadow texel stretches over many pixels. Analysed in
+  `shadows-night-light-and-band.md`: the steps are shadow texels, but the band is darker than a
+  shadow alone explains; s1280 runs A/B at that pose settle it.
 
 ## Improvement 1 (P1): reach -- two cascades with a blend band (OT3-1048)
 
@@ -64,6 +65,8 @@ stair-steps of grazing-angle texels (the night rock band). Optionally scale the 
 pixel within the shadow range (iGPU: ~0.3-0.8 ms at 1080p). Rebake: engine (and the WG5 bake).
 
 ## Improvement 3 (P2): night and moon light
+
+**Answered 2026-12-01 in `shadows-night-light-and-band.md`:** the night light is the sun's own light on a second east-west orbit (the moons play no part), horizontal at 20:00 and 06:00 because the web matches the light to the hidden sun disc, and nothing fades its shadows; the rock band is analysed there. The first pass's text follows.
 
 Check what directional light casts at night (the sun's light rotated to the moons in `weather.cpp` /
 `sky.cpp`, its strength). If the night light is dim but still casts full-strength shadow *ratios*,

@@ -58,6 +58,8 @@ The clean path is to **write our own** SSAO and tone curve (`post-ssao-sharpen.m
 
 ### MOP as a served mod (P1 to investigate, not to do)
 
+**Superseded 2026-12-01 by `meshes-mop-served-mod.md`** (permissions re-read from fuller quotations, the existing OT3-278 mod route that serves browsers and the peer one mod set, and a correction: MOP has no plugin, so the phase tables do not change). The first pass's text is kept below.
+
 MOP would deliver most of what our fix list does by hand, plus custom normals and tree collision.
 Concerns before any decision:
 1. **Collision changes** (trees): the sim peer must load the same meshes or players and NPCs collide
@@ -81,7 +83,7 @@ rebuild.
 | Morrowind Enhanced Textures (MET) | ESRGAN 4x, vanilla-faithful | no upload "under any circumstances" | no |
 | Intelligent Textures | ESRGAN + hand edits, 4x | no upload | no |
 | Normal Maps for Morrowind | normal maps | no upload | no |
-| Morrowind AIO normalmaps for OpenMW | normal maps | upload/conversion/asset use with credit | **yes, with credit** (re-check) |
+| Morrowind AIO normalmaps for OpenMW | normal maps | upload/conversion/asset use with credit; **but built from Intelligent Textures** (no-upload), see `meshes-mop-served-mod.md` | **no** without IT's author too (re-checked 2026-12-01) |
 | Connary's, Qwerty's, other upscales | various | unknown or disputed | avoid / ask |
 
 **The IP side.** Every AI upscale is a derivative of Bethesda's textures: a mod author can license
@@ -96,9 +98,10 @@ visual only).
 ## Normal and specular maps
 
 The engine already auto-uses `_n`, `_nh` (parallax) and `_spec` maps (`play/index.html` `auto use
-object/terrain normal/specular maps = true`: "a NO-OP with retail data"). The only hostable set found
-is "Morrowind AIO normalmaps for OpenMW" (credit). Normal maps are newly authored data, not
-resampled Bethesda pixels, so the IP risk is lower than for upscales. Cost if adopted: download (a
+object/terrain normal/specular maps = true`: "a NO-OP with retail data"). The set the first pass thought hostable,
+"Morrowind AIO normalmaps for OpenMW", is built from Intelligent Textures (no-upload), so none is (it would also need IT's
+author's word). Normal maps generated from upscaled Bethesda textures are a derivative of those
+textures, so the IP picture is the upscales' one, not "newly authored data" as the first pass said. Cost if adopted: download (a
 normal map per diffuse texture, ~1x the texture data again), GPU memory x2 for textures, and the
 per-pixel normal mapping cost. Look: changes vanilla visibly (bumpy stone); a maintainer call.
 Priority P3.

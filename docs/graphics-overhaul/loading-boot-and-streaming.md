@@ -24,6 +24,35 @@ OT3-482 (urgent prefetch). Priority: **P1** (split the demo data out of `openmw.
   loads, not rendering: the WorkQueue runs inline (`perf-cpu-draw-calls.md` Improvement 4), so a
   NIF parse or a streamed miss blocks the frame.
 
+## Live boot times and the s850/s905 status (added 2026-12-01, second agent)
+
+- **s850 and s905 have never run.** Every stored sweep lists both as `SKIP ... a measurement
+  scenario (set MEASURE_ON=1)` (`~/opentes3-work/logs/full-*.out`, `sweep-*.out`, 2026-11-17 to
+  2026-12-01), and no `measure-hitches-*.json` or `measure-boatload-*.json` exists on the machine.
+  This is by the maintainer's decision: OT3-648 was closed on 2026-11-17 with "lab measurements are
+  not a beta gate; this data will come from real users during the beta (server metrics, client perf
+  reports)". So the live `[boot]` and `[telemetry]` lines are the loading evidence, and s850/s905
+  are for a before/after of a specific loading change (the commands are in `docs/MEASUREMENTS.md`:
+  `MEASURE_ON=1 SCENARIOS="s850"` with `MEASURE_NET_KBPS=20000 MEASURE_NET_RTT_MS=60`, and
+  `MEASURE_PASSES=area,noarea SCENARIOS="s905"`).
+- **Live boots** (read-only `docker logs opentes3-mp` on the VPS, the page's `[boot]` line: ms
+  from navigation start; 8 boots since the container started, 2026-12-01 02:59-03:54 UTC):
+
+  | mark | p50 | p75 | max |
+  |---|---|---|---|
+  | `engineStart` (wasm and `openmw.data` fetched and compiled) | 3.8 s | 18.4 s | 24.5 s |
+  | `firstFrame` | 6.5 s | 22.6 s | 27.4 s |
+  | `released` (the player holds the controls) | 8.4 s | 33.7 s | 42.8 s |
+
+  Two of the eight boots spent 18.4 s and 24.5 s before `engineStart`: those are cold caches (the
+  rest start in 1.5-5.5 s), i.e. the ~40 MB brotli download of `openmw.wasm` plus `openmw.data`.
+  Of that, 33.7 MB is `openmw.data`, most of it the free demo nobody online reads. Splitting the
+  demo out (Improvement 1) is therefore most of a cold boot's first 20 seconds, on every first
+  visit and on the first visit after every release. Two boots also played the intro video
+  (`videoStart` to `videoEnd` about 3 s; one released at 42.8 s after a new-character start).
+- Multiplayer joins after the first frame take 4.4 s (p50) to 6.3 s (`firstFrame` to `released`
+  where `netJoined` exists): connect, sign in, settle.
+
 ## Improvement 1 (P1): a separate demo package
 
 Build two packages: `openmw.data` with `fsroot/` minus `gamedata/` (engine resources, ICU, shaders,
@@ -48,5 +77,5 @@ engine directory, so a release only re-downloads the wasm/js and the small resou
 
 Not graphics, but they are what players see as "it stutters": voice-line archive packing
 (`docs/PERF-PROFILING.md` open leads), real worker threads for NIF parse, and the existing prefetch
-work. Measure with s850 (warm pass) and s905 (boat load); no stored result of either is under
-`~/opentes3-work/logs`, so the next agent should find or ask for the latest numbers.
+work. Measure with s850 (warm pass) and s905 (boat load) only for a before/after of a change; the
+standing numbers come from the live `[boot]` and `[telemetry]` lines (above).

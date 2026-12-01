@@ -98,6 +98,8 @@ per-object uniform upload shows up in a WebGL2 profile. Effort: 2-3 weeks. Rebak
 
 ## What to measure first
 
+(2026-12-01: the bake of 7cc68555 carries 9058ab79; the exact runs, the night-blind detector thresholds and the missing `__omwLightStats` hook are in `lighting-dark-to-light-s1280.md`.)
+
 s1280 on a bake that has 9058ab79, `DRAWUP_HOURS=night DRAWUP_PLACES=balmora-street,vivec-canton`,
 reading the `pop`/`flip` findings with `window.__omwLightStats` beside them. If nothing pops at 32,
 Improvement 1 drops to P2.

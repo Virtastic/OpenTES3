@@ -41,6 +41,40 @@ reads it, WebGPU WG10 mirror). Frame time: a few ALU per pixel; float target +ba
 cleanly (iOS/older Macs lack the extension); multiplayer none. **Needs:** engine rebake (omwfx in
 `openmw.data`; C++ for the float target). **Licence:** none (our own shader).
 
+## Night posterization: half the dark levels are missing (P1, added 2026-12-01, second agent)
+
+**Evidence.** A histogram of the green channel of the s992 night stills (88b3e8a1, 23:00 Clear,
+`~/opentes3-work/logs/s992early-88b3e8a1-evidence/webgpu-walk/`, scene area only, HUD cut off)
+counts **zero** pixels at output levels 1, 2, 5, 7, 9, 12, 15, 18 and 22, against 8,000-62,000 at
+each neighbouring level (`webgl2-region-south.png`: 3: 8694, 4: 19582, 5: 0, 6: 19865, 7: 0,
+8: 19711, 9: 0 ...; `webgl2-balmora-street.png` the same gaps). The cause is the order of
+operations: the scene is written to `Tex_Scene` `RGBA8` (8-bit, display-referred), and
+`adjustments.omwfx` then applies `pow(rgb, 1/uGamma)` with the web's `gamma = 1.2`. The curve is
+steeper than 1 in the dark end, so scene levels 0, 1, 2, 3, 4 map to 0, 3, 4, 6, 8: each scene step
+becomes a 1.5-3 level step on screen, and the darkest non-black value is 3.
+
+**What a player sees.** Night scenes, interiors' corners and shadows are drawn with roughly half the
+tonal steps of the day: smooth gradients (a lamp's falloff on a wall, the moonlight across a
+hill) break into contours, and the contours slide across surfaces as the camera turns or the light
+moves. That sliding is a plausible part of the maintainer's "strange dark to light" at night
+(`lighting-dark-to-light-s1280.md` run D isolates it with `&gamma=1`).
+
+**Fixes, cheapest first:**
+1. **Dither at the scene write** (P1, S): add a +-0.5/255 ordered or blue-noise offset to the final
+   colour in the scene fragment shaders (`objects.frag`, `terrain.frag`, `groundcover.frag`,
+   `water.frag`, the sky) before it is quantized to 8 bits. The gamma pass then spreads noise
+   instead of steps, and the contours vanish into grain below what the eye picks out. One line per
+   shader through a shared include; no memory, a few ALU. Both renderers via the WG5 bake.
+2. **`RGBA16F` scene target where `EXT_color_buffer_float` exists** (P1/P2, M): the levels survive
+   the gamma pass exactly, and the same target gives the tone curve (Improvement 1) its headroom.
+   +8 MB at 1080p, a little bandwidth on iGPUs, a fallback to `RGBA8` plus dither where missing.
+3. **Fold the gamma into the scene shaders** (P3): exact, but it changes what every post technique
+   reads; not worth it next to 1 and 2.
+
+**Cost:** dither 1 day plus an s1280 night A/B; float target 3-5 days. **Risk:** dither adds faint
+grain (invisible at +-0.5 LSB on most panels); float targets need the fallback. Multiplayer none.
+**Needs:** engine rebake. **Licence:** none.
+
 ## Improvement 2 (P3): bloom, subtle, high tier only
 
 `bloomlinear` with a high threshold and low strength makes lamps, the sun and magic glow without the
