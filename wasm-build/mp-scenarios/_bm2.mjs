@@ -1,0 +1,74 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-1043: shared pieces of the Bloodmoon two-player scenarios s1460-s1465 (library, not a
+// scenario: the leading underscore). Everything here is a copy of what s1222 and s724 hold inline
+// (keepFull, noDeath, the werewolf's night helpers), so the six files stay short.
+import assert from 'node:assert/strict';
+import { srvEvents } from './_phase.mjs';
+import { stageOf } from './_dialogue.mjs';
+
+/** A character's toughened health, by client name (toughen() returns it), kept topped up by keepFull. */
+export const maxHp = {};
+/** Tops `c` up to its toughened health every 1.5 s until the returned function is awaited. */
+export function keepFull(ctx, c) {
+  let on = true;
+  const run = (async () => { while (on) { if (maxHp[c.name]) await c.cmd(`sethp:${maxHp[c.name]}`).catch(() => {}); await ctx.sleep(1_500); } })();
+  return async () => { on = false; await run; };
+}
+/** Fails by name when the server logged a death of `name` (OT3-1028: a death is reported as itself). */
+export const noDeath = (ctx, name, when) => {
+  const d = srvEvents(ctx, 'player.death').filter((e) => e.name === name);
+  assert.equal(d.length, 0, `${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)})`);
+};
+export const distTo = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+
+/** The pinned INFO of a LINES entry: `who` (a or b) clicked `key` (a topic or a choice number), the
+ *  `nth` time. The plan test (server/test/bloodmoon-lines.test.ts) replays every entry against the ESMs. */
+export function linesOf(tag, LINES) {
+  return (who, key, nth = 0) => {
+    const hits = LINES.filter((l) => l.who.split(',').includes(who) && (l.topic === key || l.choice === key));
+    assert.ok(hits[nth], `${tag}: no LINES entry for ${who} ${key} #${nth}`);
+    return hits[nth].info;
+  };
+}
+
+/** One dream-night's worth of helpers (s724): the engine hour, a rest to an hour, WereChangeScript's variables. */
+export const hourOf = async (c) => Number(JSON.parse(await c.eval('window.omw.state.gameTime||"{}"')).gameHour);
+export const isNight = (h) => h >= 21 || h <= 6;
+export async function restTo(ctx, c, hour, cmd = 'rest') {
+  const h0 = await hourOf(c);
+  const by = Math.max(1, Math.round((hour - h0 + 24) % 24));
+  await c.cmd(`${cmd}:${by}`);
+  await ctx.sleep(4_000);
+  ctx.log(`  ${c.name}: ${cmd} ${by} h: hour ${h0.toFixed(1)} -> ${(await hourOf(c)).toFixed(1)}`);
+}
+/** One 24 h sleep (the engine's rest, under restSky "personal": the character's own calendar). */
+export async function sleepDay(ctx, c) {
+  await c.eval("window.omw.state.slept = ''; 1");
+  await c.cmd('sleep:24');
+  await c.waitFor('String(window.omw.state.slept||"") !== ""', 90_000, `${c.name}: the engine answered the 24 h sleep`);
+  await ctx.sleep(4_000); // the global scripts see the new Day on a frame
+}
+/** WereChangeScript as this engine holds it (gscript:, OT3-614): {present, running, vars}. */
+export async function wereChange(ctx, c) {
+  const nonce = String(Date.now() % 1e9);
+  for (const until = Date.now() + 30_000; Date.now() < until;) {
+    await c.cmd(`gscript:werechangescript:${nonce}`);
+    for (const again = Math.min(until, Date.now() + 6_000); Date.now() < again;) {
+      const raw = String(await c.eval('window.omw.state.globalScript||""'));
+      if (raw) { const p = JSON.parse(raw); if (String(p.id).toLowerCase() === 'werechangescript' && String(p.nonce) === nonce) return p; }
+      await ctx.sleep(500);
+    }
+  }
+  return null;
+}
+/** Waits for the script to be at rest by day (makewolf 0, fadecontrol 0), as s724 does before a sleep. */
+export async function wereSettled(ctx, c, what) {
+  let wc = await wereChange(ctx, c);
+  for (const until = Date.now() + 60_000; Date.now() < until && !(wc?.vars?.makewolf === 0 && wc?.vars?.fadecontrol === 0); await ctx.sleep(2_000)) wc = await wereChange(ctx, c);
+  assert.ok(wc?.vars?.makewolf === 0 && wc?.vars?.fadecontrol === 0, `${what}: WereChangeScript did not settle by day: ${JSON.stringify(wc)}`);
+  return wc;
+}
+export const wolfRow = (id) => `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(id)}]||{})`;
+/** A journal quest's stage on the engine, 0 when it has none. */
+export const stage0 = async (c, q) => Number((await stageOf(c, q)) ?? 0);

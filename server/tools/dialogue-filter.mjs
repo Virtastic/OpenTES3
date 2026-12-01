@@ -107,7 +107,8 @@ export function judge(db, info, npc, cell, state) {
 
 /** The line `npc` answers on `topic` for `state` (see the header). */
 export function answer(db, { npc, topic, cell = '', state = {} }) {
-  const n = db.npcs.get(low(npc));
+  // OT3-1043: a CREA speaker (Bloodmoon's talking raven) has no NPC_ record: it answers by id, with no race, class or faction.
+  const n = db.npcs.get(low(npc)) ?? (db.creatures?.has(low(npc)) ? { id: low(npc), creature: true } : null);
   if (!n) throw new Error(`no NPC_ record "${npc}" in the load order`);
   const dials = low(topic) === 'greeting' ? Array.from({ length: 10 }, (_, i) => `greeting ${i}`) : [low(topic)];
   const unsure = [];

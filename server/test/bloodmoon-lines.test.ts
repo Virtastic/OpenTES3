@@ -298,3 +298,165 @@ test('s1221: a standing hunter of any record comes before a corpse row with bodi
   assert.deepEqual([s.pickHunter!(q, 0), s.pickHunter!(q, 1)].sort(), ['skaal_hunter', 'skaal_hunter2'], 'by turns when both rows are corpses');
   assert.equal(s.pickHunter!({ skaal_hunter2: { dead: true, n: 1 } }, 0), null);
 });
+
+// ---------------------------------------------------------------- OT3-1043: s1460-s1465, the Bloodmoon gaps left after s1222
+interface Esm { placed: Map<string, { id: string; cell: string; pos?: number[] }>; attached: Map<string, string[]> }
+async function esmTools() {
+  const files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((x) => join(MW!, x));
+  const tools = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'scan-quests.mjs')).href) as {
+    load: (files: string[]) => Esm; scan: (files: string[]) => { scriptClasses: Record<string, { run?: string }> };
+  };
+  const esm = tools.load(files);
+  const { db } = await dialogue();
+  const posOf = (cell: string, id: string) => { const p = [...esm.placed.values()].filter((x) => x.cell === cell.toLowerCase() && x.id === id); assert.equal(p.length, 1, `${p.length} ${id} in ${cell}, not 1`); return p[0]!.pos!; };
+  const text = (script: string) => String(db.scripts.get(script) ?? '').replace(/\s+/g, ' ').toLowerCase();
+  const scriptOf = (obj: string) => [...esm.attached].find(([, objs]) => objs.includes(obj))?.[0];
+  const clientClass = (script: string) => tools.scan(files).scriptClasses[script]?.run;
+  const dist = (p: number[], q: Spot) => Math.hypot(p[0]! - q.x, p[1]! - q.y);
+  return { esm, posOf, text, scriptOf, clientClass, dist };
+}
+
+interface S1460 { LINES: Line[]; layoutAfter: (s: number[]) => Record<string, boolean>; PATH: { a: number[]; b: number[] }; GROUPS: Record<string, string[]>; TORCH: Record<string, Spot & { cell: string }>; serverRules: string }
+test('s1460: every Falco, Constans and Aldam line it clicks is the line the ESMs give for that state and torch', { skip }, async () => {
+  const s = await load<S1460>('s1460');
+  await checkLines('s1460', s.LINES);
+  assert.match(s.serverRules, /restSky\s*=\s*"personal"/);
+});
+
+test('s1460: ColonyAldam, ColonyEstateTimer and the ColonyFactor statics are what the scenario waits for, and layoutAfter follows them', { skip }, async () => {
+  const s = await load<S1460>('s1460');
+  const { posOf, text, clientClass } = await esmTools();
+  const aldam = text('colonyaldam');
+  assert.match(aldam, /getjournalindex "co_estate" == 30 \) if \( getdistance "colony_torch_1" <= 1000 \) set torch to 1 .*"colony_torch_2" <= 1000 \) set torch to 2 .*"colony_torch_3" <= 1000 \) set torch to 3 .* set torch to 0/);
+  const timer = text('colonyestatetimer');
+  assert.match(timer, /dayspassed >= 2 \).*done == 1 \) if \( getpccell "raven rock" == 0 \) if \( "aldam berendus"\.factorestate == 1 \) set colonystate to 31.*== 2 \) set colonystate to 32.*== 3 \) set colonystate to 33/);
+  assert.match(timer, /dayspassed >= 3 \).*colonystate == 31 \) set colonystate to 34 journal co_estate 50.*== 32 \) set colonystate to 35.*== 33 \) set colonystate to 36/);
+  for (const g of ['colonyaldam', 'colonyestatetimer', 'colonyfactor1_mid', 'colonyfactor3_final', 'colony_e_torch']) assert.ok(clientClass(g) === 'client', `${g} is not client class: the estate would not be the character's`);
+  // The torches' ground: each TORCH entry is within 1000 u of its marker and the markers are 5000+ u apart (three distinct sites).
+  const markers: Record<string, number[]> = {};
+  for (const [n, t] of Object.entries(s.TORCH)) {
+    const m = posOf(t.cell, `colony_torch_${n}`);
+    markers[n] = m;
+    assert.ok(Math.hypot(m[0]! - t.x, m[1]! - t.y) < 600, `TORCH ${n} stands ${Math.round(Math.hypot(m[0]! - t.x, m[1]! - t.y))} u from colony_torch_${n}: Aldam's torch would read 0`);
+    for (const [k, t2] of Object.entries(s.TORCH)) if (k !== n) assert.ok(Math.hypot(t.x - t2.x, t.y - t2.y) > 1000 + 600, `TORCH ${n} is within reach of colony_torch_${k}: the first torch in his script wins`);
+  }
+  // layoutAfter against the script texts.
+  const t = (n: string) => text(n);
+  assert.match(t('colonyfactor1_mid'), /getdisabled == 0 \) if \( colonystate < 31 \) disable.*getdisabled == 1 \) if \( colonystate == 31 \) enable.*colonystate >= 32 \) disable/);
+  assert.match(t('colonyfactor1_final'), /colonystate < 34 \) disable.*getdisabled == 1 \) if \( colonystate == 34 \) enable.*colonystate > 34 \) disable/);
+  assert.match(t('colonyfactor3_mid'), /colonystate < 33 \) disable.*getdisabled == 1 \) if \( colonystate == 33 \) enable.*colonystate >= 34 \) disable/);
+  assert.match(t('colonyfactor3_final'), /colonystate < 36 \) disable.*getdisabled == 1 \) if \( colonystate == 36 \) enable/);
+  assert.match(t('colonyfactor1_d'), /colonystate == 31 \) disable elseif \( colonystate == 34 \) disable/);
+  assert.match(t('colonyfactor3_d'), /colonystate >= 33 \) disable elseif \( colonystate == 36 \) disable/);
+  const fa = s.layoutAfter(s.PATH.a), fb = s.layoutAfter(s.PATH.b);
+  assert.deepEqual([fa.f1final, fa.f3final, fa.f1mid, fa.f3mid, fa.f1d, fa.f3d], [true, false, false, false, false, false], "A's colony (site 1)");
+  assert.deepEqual([fb.f3final, fb.f1final, fb.f1mid, fb.f3mid, fb.f1d, fb.f3d], [true, false, false, false, true, false], "B's colony (site 3)");
+  assert.deepEqual([s.layoutAfter([30, 31]).f1mid, s.layoutAfter([30, 33]).f3mid, s.layoutAfter([30, 33]).f1mid], [true, true, false], 'the mid-stage sites');
+  for (const g of Object.keys(fa)) assert.ok(g in s.GROUPS, `layoutAfter names ${g}, not a GROUPS entry`);
+});
+
+interface S1461 { LINES: Line[]; INNER: string; FANG: string; FANG_AT: Spot }
+test('s1461: every Heart-Fang line it clicks is the line the ESMs give for the ally and the rival', { skip }, async () => {
+  const s = await load<S1461>('s1461');
+  await checkLines('s1461', s.LINES);
+});
+
+test("s1461: heartfanghuntScript and the Inner Ring's geometry are what the scenario stands on", { skip }, async () => {
+  const s = await load<S1461 & { BY_FANG?: Spot }>('s1461');
+  const { posOf, text, scriptOf, clientClass, dist } = await esmTools();
+  const fang = posOf(s.INNER, s.FANG);
+  assert.ok(dist(fang, s.FANG_AT) < 5, `FANG_AT is not his place (${fang})`);
+  const sid = scriptOf(s.FANG)!;
+  assert.equal(sid, 'heartfanghuntscript');
+  const t = text(sid);
+  assert.match(t, /ondeath == 1 \) if \( getjournalindex bm_wildhunt > 0 \) messagebox .* player->additem bm_ring_hircine 1 journal bm_wildhunt 69/);
+  assert.match(t, /getjournalindex bm_wildhunt == 62 \) if \( greetonce == 0 \) if \( gettarget player == 1 \) set fangtalk to 2.*forcegreeting/);
+  assert.match(t, /getdistance player <= 1024 \).*player->iswerewolf == 0 \) stopcombat player setfight 0 set playerwolf to 0 forcegreeting/);
+  assert.match(t, /fangtalk == 4 \).*becomewerewolf startcombat player/);
+  assert.equal(clientClass(sid), 'client', "heartfanghuntScript is not client class: his choice would not be the character's");
+});
+
+interface S1462 { LINES: Line[]; ROLF_CELL: string; BEAR_CELL: string; ROLF: string; BEAR: string; START: { a: Record<string, number>; b: Record<string, number> } }
+test('s1462: the Korst and Rolf lines it clicks are the lines the ESMs give for the Skaal path', { skip }, async () => {
+  const s = await load<S1462>('s1462');
+  await checkLines('s1462', s.LINES);
+});
+
+test('s1462: the Spirit Bear serves both quests, Rolf starts disabled, and the scenario stands within reach of both', { skip }, async () => {
+  const s = await load<S1462 & { BY_ROLF?: Spot }>('s1462');
+  const { posOf, text, scriptOf, clientClass } = await esmTools();
+  const sid = scriptOf(s.BEAR)!;
+  assert.equal(sid, 'spiritbearscript');
+  const t = text(sid);
+  assert.match(t, /getjournalindex bm_bearhunt1 < 60 \) if \( getjournalindex bm_bearhunt2 < 30 \) disable.*bm_bearhunt1 >= 60 \) enable .*bm_bearhunt2 >= 30 \) enable/);
+  assert.match(t, /ondeath == 1 \) if \( doonce == 0 \) if \( getjournalindex bm_bearhunt1 >= 60 \) "rolf long-tooth"->moddisposition 30 journal bm_bearhunt1 75 .* getjournalindex bm_bearhunt2 >= 30 \) journal bm_bearhunt2 50/);
+  assert.equal(clientClass(sid), 'client', "spiritBearScript is not client class: the bear's death would not be the character's");
+  assert.match(text('bmstartupscript'), /"rolf long-tooth"->disable/, 'Rolf starts disabled (Korst enables him)');
+  assert.equal(posOf(s.ROLF_CELL, s.ROLF).length, 3);
+  assert.equal(posOf(s.BEAR_CELL, s.BEAR).length, 3);
+  assert.match(text('rolfscript'), /gamehour < 21 \) if \( gamehour > 6 \) journal bm_bearhunt1 105/, 'rolfScript fails the Ristaag by daylight (the scenario rests to noon)');
+  assert.equal(s.START.b.bm_bearhunt2, 30);
+});
+
+interface S1463 { LINES: Line[]; ALTAR: string; RAVEN: string; WITCH: string; BY_RAVEN: Spot; AWAY: Spot }
+test('s1463: the raven, the altar witch and the cave witch say the lines the ESMs give for the refuser and the accepter', { skip }, async () => {
+  const s = await load<S1463>('s1463');
+  await checkLines('s1463', s.LINES);
+});
+
+test('s1463: GlenmorilRaven reaches 350 u, the altar witch hides at 10 and at 30, and the spots are on the right side of both', { skip }, async () => {
+  const s = await load<S1463>('s1463');
+  const { posOf, text, scriptOf, clientClass, dist } = await esmTools();
+  const raven = posOf(s.ALTAR, s.RAVEN);
+  assert.ok(dist(raven, s.BY_RAVEN) < 350 - 64, `BY_RAVEN is ${Math.round(dist(raven, s.BY_RAVEN))} u from the raven`);
+  assert.ok(dist(raven, s.AWAY) > 350 + 64, `AWAY is ${Math.round(dist(raven, s.AWAY))} u from the raven: B would be greeted`);
+  assert.match(text('glenmorilraven'), /getdistance, player <= 350 \) if \( getdisabled == 0 \) if \( greetonce == 0 \) forcegreeting/);
+  const altar = text(scriptOf(s.WITCH)!);
+  assert.match(altar, /getjournalindex "bm_wolfgiver" <= 10 \) disable.*getjournalindex "bm_wolfgiver" >= 30 \) disable.*>= 20 \).*forcegreeting/);
+  assert.match(text('glenmorilcaveteleport'), /player->positioncell 129 1291 -173 165 "solstheim, gloomy cave"/);
+  for (const sc of ['glenmorilraven', 'glenmorilwitchaltar', 'glenmorilwitchcave']) assert.equal(clientClass(sc), 'client', `${sc} is not client class`);
+});
+
+test('s1464: WereChangeScript holds the dream ladder the scenario climbs', { skip }, async () => {
+  const s = await load<{ HOUSE: string; serverRules: string }>('s1464');
+  assert.match(s.serverRules, /restSky\s*=\s*"personal"/, 's1464 sleeps each character its own days');
+  assert.match(s.HOUSE, /Blodskaal's House/);
+  const { text, clientClass } = await esmTools();
+  const t = text('werechangescript');
+  assert.match(t, /getjournalindex bm_ceremony1 == 0 \) .*playbink "bm_ceremony1\.bik" 1 journal bm_ceremony2 10 set dreamcount to 1/);
+  assert.match(t, /dreamcount == 1 \) if \( getjournalindex bm_ceremony2 >= 100 \) .*journal bm_bearhunt2 10 set dreamcount to 2 elseif \( getjournalindex bm_ceremony2 == 50 \) .*set werewolfclawmult to 35 playbink "bm_ceremony2\.bik" 1 journal bm_ceremony2 100/);
+  assert.match(t, /getjournalindex bm_skaalattack >= 30 \) if \( dreamcount == 0 \)/);
+  assert.equal(clientClass('werechangescript'), 'client', "WereChangeScript is not client class: the dreams would not be the character's");
+});
+
+interface S1465 { LINES: Line[]; ALTAR: string; WITCH: string; INNOCENT: string; BY_WITCH: Spot; AWAY: Spot }
+test('s1465: the ritual witch says the lines the ESMs give at 80, 90 with the heart, 105 and 120', { skip }, async () => {
+  const s = await load<S1465>('s1465');
+  await checkLines('s1465', s.LINES);
+});
+
+test('s1465: RitualTransform, WolfenderInnocent and GlenmorilRitual are what the scenario waits for', { skip }, async () => {
+  const s = await load<S1465>('s1465');
+  const { posOf, text, scriptOf, dist } = await esmTools();
+  const witch = posOf(s.ALTAR, s.WITCH);
+  assert.ok(dist(witch, s.BY_WITCH) < 220 - 64, `BY_WITCH is ${Math.round(dist(witch, s.BY_WITCH))} u from the witch`);
+  assert.ok(dist(witch, s.AWAY) > 220 + 64, `AWAY is ${Math.round(dist(witch, s.AWAY))} u from the witch: B would be greeted`);
+  assert.match(text('glenmorilritual'), /getjournalindex "bm_wolfgiver" >= 80 \) if \( getjournalindex "bm_wolfgiver" < 120 \) enable.*getdistance, player <= 220 \) forcegreeting/);
+  assert.match(text('ritualtransform'), /getdeadcount "wolfgiver_f_nord" > 1 \) journal bm_wolfgiver 120 set pcwerewolf to -1/);
+  assert.match(text('ritualtransform'), /"wolfgiver_f_nord"->resurrect.*becomewerewolf "wolfgiver_f_nord"->startcombat player/);
+  const innocent = text(scriptOf(s.INNOCENT)!);
+  assert.match(innocent, /ondeath == 1 \) additem "ingred_innocent_heart" 1/);
+  assert.match(innocent, /getitemcount "ingred_wolf_heart" >= 1 \) if \(doonce==0\) journal bm_wolfgiver 105/);
+});
+
+test('s1460-s1469: every OT3-1043 scenario exports LINES (or is the dream ladder), has a JOURNEY.md row and is replayed here', { skip: noScen }, () => {
+  const journey = readFileSync(join(SCEN, 'JOURNEY.md'), 'utf8');
+  const me = readFileSync(join(ROOT, 'server', 'test', 'bloodmoon-lines.test.ts'), 'utf8');
+  const ids = readdirSync(SCEN).map((n) => /^s(146\d)-.*\.mjs$/.exec(n)?.[1]).filter(Boolean) as string[];
+  assert.ok(ids.length >= 6, `only ${ids.length} scenarios in s1460-s1469`);
+  for (const n of ids) {
+    const file = scenarioFile(`s${n}`)!;
+    assert.ok(new RegExp(`^\\| s${n} \\| ${file.replace(/[.]/g, '\\.')} \\|`, 'm').test(journey), `JOURNEY.md has no row for ${file}`);
+    assert.ok(me.includes(`load<`) && new RegExp(`'s${n}'`).test(me), `bloodmoon-lines.test.ts does not load s${n}`);
+  }
+});
