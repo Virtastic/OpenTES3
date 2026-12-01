@@ -59,3 +59,9 @@ were unexplained too. Neither was a chargen or a corpse-credit problem; each is 
 
 The same log's second new character (WHEEZYOUTTAHERE, 16:48) shows 058's own case again: 4 bread from the census
 office declared at -2,-9 seconds after the door, `item.unexplained_increase` on release 6 (likely with 60ec12da7).
+
+The rest of that log (pass 25, 16:20-16:53 UTC), read for the hunt: the two new characters dueled (`pvp.duel_start`
+16:51:31); a blow of WHEEZYOUTTAHERE's landed on an Imperial Guard standing in the fight (16:52:47, assault +40), the
+guard arrested them and the census-office silverware, bread and one petty soul gem went to the evidence chest
+(`world.confiscated`, 16:53:16). That is vanilla: a blow on a guard is assault, and the arrest confiscates what the
+engine marked stolen (OT3-505's registry); no defect. Nothing else new.
