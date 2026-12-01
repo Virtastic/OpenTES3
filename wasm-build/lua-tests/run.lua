@@ -23420,6 +23420,7 @@ do
   check('hitnet:<net>:<dmg> strikes one named runtime actor, dead or alive here (s1320)',
     pl:find("cmd:match('^hitnet:(%d+):([%d.]+)$')", 1, true) ~= nil
       and gl:find("        elseif data.net then\n            -- OT3-1163 (s1320): that one body, even dead here.\n            local o = objects.objOfNet(data.net)", 1, true) ~= nil)
+end
 print('OT3-1063 finding 015: a guard alarmed about one player greets only that player as a criminal (alp)')
 do
   fresh()
