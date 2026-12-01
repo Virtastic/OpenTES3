@@ -260,6 +260,16 @@ function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc)
   } else {
     const changed: string[] = [];
     const sent = { name: a.name };
+    // OT3-1063 (finding 024): A CUSTOM CLASS IS ITS CONTENT, NOT ITS ID. Its id is a record the
+    // engine minted (Generated:0x<n>), and every restore rebuilds it from classSpec under a new
+    // mint (identity.lua -> mp.applyChargen), so the id differs on each relog while the class does
+    // not. Compared by id, every join of a custom-class character was a tamper (live on 3c: each
+    // of one player's joins). The same spec under another minted id is the same class: the stored
+    // id is kept, quietly.
+    const mintedClass = (v: unknown): boolean => typeof v === 'string' && v.startsWith('Generated:');
+    const sameCustomClass = stored.classSpec !== undefined && mintedClass(a.class) && mintedClass(stored.class)
+      && JSON.stringify(a.classSpec ?? null) === JSON.stringify(stored.classSpec);
+    if (sameCustomClass) a.class = stored.class;
     for (const k of FROZEN_KEYS) {
       if (JSON.stringify(a[k] ?? null) !== JSON.stringify(stored[k] ?? null)) {
         changed.push(k);

@@ -251,3 +251,35 @@ test('two creations at once: the session name echoed back after SelfName is neve
   assert.equal(refusedLog.length, 1);
   assert.equal(lastLook(b)?.['birthsign'], "lady's favor");
 });
+
+// OT3-1063 (finding 024): a custom class's id is the engine's mint (Generated:0x<n>), rebuilt under a
+// new mint on every relog; the class is its spec. Live on 3c every join of a custom-class character
+// logged state.appearance_frozen fields "class" (a tamper count) for a class that never changed.
+test('finding 024: a custom class under a new minted id is the same class; another spec is still put back', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const frozen: string[] = [];
+  const off = onLog((e) => { if (e.event === 'state.appearance_frozen') frozen.push(String((e as Record<string, unknown>)['fields'])); });
+  t.after(off);
+  const a = await TestClient.connect(server.port); t.after(() => a.close());
+  await a.joinAsNew('Vel');
+  await fence(a);
+  const spec = { name: 'Sea Reaver', description: 'salt and steel', specialization: 'combat',
+    attributes: ['strength', 'endurance'], majorSkills: ['longblade', 'block', 'heavyarmor', 'athletics', 'armorer'],
+    minorSkills: ['axe', 'bluntweapon', 'mediumarmor', 'restoration', 'mercantile'] };
+  const looks = () => a.inbox.events.filter((e) => e.name === 'PlayerAppearance').map((e) => e.value as Record<string, unknown>);
+  a.sendEvent('PlayerAppearance', { ...LOOK, class: 'Generated:0x3', classSpec: spec });
+  await fence(a);
+  a.sendEvent('PlayerAppearance', { ...LOOK, class: 'Generated:0x11', classSpec: spec }); // the next session's mint
+  await fence(a);
+  assert.deepEqual(frozen, [], 'the same custom class under a new id is no tamper');
+  assert.equal(looks().at(-1)!['class'], 'Generated:0x3', 'the stored id is kept');
+  a.sendEvent('PlayerAppearance', { ...LOOK, class: 'Generated:0x12', classSpec: { ...spec, majorSkills: ['marksman', 'block', 'heavyarmor', 'athletics', 'armorer'] } });
+  await fence(a);
+  assert.deepEqual(frozen, ['class,classSpec'], 'another spec is a change, put back');
+  assert.equal(looks().at(-1)!['class'], 'Generated:0x3');
+  a.sendEvent('PlayerAppearance', { ...LOOK, class: 'warrior' });
+  await fence(a);
+  assert.equal(frozen.length, 2, 'a content class in place of the custom one is a change too');
+});
