@@ -320,6 +320,29 @@ test('run classes: GetCollidingPC / GetStandingPC read the player (OT3-307)', ()
   assert.deepEqual([c.blocked.run, c.blocked.why, c.blocked.analysis.readsPlayer], ['client', ['reads-player'], ['pc-func:getcollidingpc']]);
 });
 
+// OT3-1063 finding 053: the engine's own player locals (OnPCEquip, OnPCAdd, OnPCDrop, OnPCHitMe,
+// OnPCRepair, PCSkipEquip) are declared by the script that reads them; declared, they still read
+// the player. Vanilla's theranaSkirtScript and brownBookScript, word for word.
+test('run classes: a declared OnPCEquip / PCSkipEquip reads the player (finding 053)', () => {
+  const book = (id: string, script: string) => record('BOOK', [['NAME', z(id)], ['SCRI', z(script)]]);
+  const clot = (id: string, script: string) => record('CLOT', [['NAME', z(id)], ['SCRI', z(script)]]);
+  const c = run([[
+    scpt('theranaskirtscript', 'Begin theranaSkirtScript\n\nshort OnPCEquip\n\nif ( OnPCEquip == 1 )\n\tSet "Therana".wearingClothes to 1\nelse\n\tSet "Therana".wearingClothes to 0\nendif\n\nEnd'),
+    clot("therana's skirt", 'theranaSkirtScript'),
+    scpt('councilortopicstelvanni', 'Begin CouncilorTopicsTelvanni\n\nAddTopic "Master Aryon"\n\nEnd'),
+    scpt('brownbookscript', 'Begin brownBookScript\n\nshort doOnce\nshort OnPCEquip\n\nif ( doOnce == 1 )\n\tReturn\nendif\n\nif ( OnActivate == 1 )\n\tStartScript CouncilorTopicsTelvanni\n\tSet doOnce to 1\n\tActivate\nendif\n\nif ( OnPCEquip == 1 )\n\tStartScript CouncilorTopicsTelvanni\n\tSet doOnce to 1\nendif\n\nEnd'),
+    book('bk_brownbook426', 'brownBookScript'),
+    scpt('skipper', 'Begin Skipper\nshort PCSkipEquip\nset PCSkipEquip to 1\nEnd'), book('bk_skip', 'Skipper'),
+    // an ordinary local stays an ordinary local
+    scpt('counter', 'Begin Counter\nshort onpcount\nset onpcount to onpcount + 1\nif ( onpcount > 3 )\n  Disable\nendif\nEnd'), acti('ctr', 'Counter'),
+  ]]).classes;
+  assert.deepEqual([c.theranaskirtscript.run, c.theranaskirtscript.why, c.theranaskirtscript.analysis.readsPlayer], ['client', ['reads-player'], ['onpc']]);
+  assert.deepEqual([c.brownbookscript.run, c.brownbookscript.why, c.brownbookscript.analysis.readsPlayer], ['client', ['reads-player'], ['onpc']]);
+  assert.equal(c.brownbookscript.analysis.onActivate, true);
+  assert.deepEqual([c.skipper.run, c.skipper.analysis.readsPlayer], ['client', ['onpc']], 'writing PCSkipEquip acts on the player');
+  assert.deepEqual([c.counter.run, c.counter.why], ['world', ['world-only']]);
+});
+
 test('run classes: the overrides file is applied last', () => {
   const c = run([runRecs()], { _comment: 'x', overrides: { PlayerRead: { run: 'world', reason: 'test' } } }).classes;
   assert.deepEqual([c.playerread.run, c.playerread.why], ['world', ['override', 'reads-player']]);

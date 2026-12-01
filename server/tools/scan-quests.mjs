@@ -92,7 +92,7 @@ const WORLD_GLOBALS = new Set(['weather', 'nextweather', 'weatherregion', 'curre
 
 // Functions that read or act on the player without naming it. Lowercase. Anything starting
 // pc / getpc / setpc / modpc / onpc is matched by pattern as well (PCRaiseRank, GetPCRank,
-// OnPCEquip ...), once declared locals and GLOB names are ruled out.
+// OnPCEquip ...), once declared locals (except PC_LOCALS below) and GLOB names are ruled out.
 const PLAYER_FUNCS = new Set([
   'placeatpc', 'forcegreeting', 'getbuttonpressed', 'showrestmenu', 'enablerestmenu', 'showmap', 'fillmap',
   'enablebirthmenu', 'enableclassmenu', 'enablenamemenu', 'enableracemenu', 'enablestatreviewmenu',
@@ -111,6 +111,14 @@ const JOURNAL_FUNCS = new Set(['journal', 'setjournalindex', 'getjournalindex', 
 const REF_WRITES = new Set([...EFFECTS, 'sethealth', 'modhealth', 'startcombat', 'stopcombat', 'aifollowcell', 'aiescortcell', 'setatstart', 'rotate', 'rotateworld', 'setangle', 'setscale', 'equip', 'drop', 'cast', 'explodespell']);
 REF_WRITES.delete('set'); REF_WRITES.delete('journal'); REF_WRITES.delete('setjournalindex'); REF_WRITES.delete('addtopic');
 const isPlayerFunc = (w) => PLAYER_FUNCS.has(w) || /^(get|set|mod|on)?pc[a-z]/.test(w);
+// OT3-1063 (finding 053): the locals the ENGINE sets from the player's own hands (mwscript's
+// special locals: the object was equipped, added, dropped, hit or repaired by the player; or,
+// written, PCSkipEquip keeps the player's equip from happening). A script declares them
+// (`short OnPCEquip`), so the declared-local rule above hid them, and a script whose only player
+// read was one ran on the peer, where no player carries, equips or reads anything: Therana's
+// skirt never told her it was worn (HT_TheranaClothes 70), and the three councillor books (brown,
+// red, yellow 426) opened, and gave their topics, to the first reader of each copy only.
+const PC_LOCALS = new Set(['onpcequip', 'onpcadd', 'onpcdrop', 'onpchitme', 'onpcrepair', 'pcskipequip']);
 // OT3-307: what only the senses perceive -- a sound or an animation group on the script's OWN
 // object. A script whose every effect is one of these (an ambient loop, a waving banner) reads
 // nothing shared and changes nothing anyone else keeps: each engine can run it for itself.
@@ -161,6 +169,7 @@ export function analyzeScript(text, globalNames) {
       setTarget = head + 1; // written, not read
       const tgt = toks[setTarget].w;
       if (!tgt.includes('.') && isGlobal(tgt)) gWrite.add(tgt);
+      if (locals.has(tgt) && PC_LOCALS.has(tgt)) player.add('onpc'); // finding 053: PCSkipEquip
     }
     if (cmd && REF_WRITES.has(cmd)) writes.add(cmd);
     // OT3-307: a command on another ref (`x->Cmd`): the peer's copy of that ref is the one
@@ -183,7 +192,7 @@ export function analyzeScript(text, globalNames) {
       const w = x.w;
       if (w === 'player') { player.add('player-ref'); return; }
       if (w.includes('.')) return; // ref.localvar
-      if (locals.has(w)) return;
+      if (locals.has(w)) { if (PC_LOCALS.has(w)) player.add('onpc'); return; } // finding 053
       if (globalNames.has(w)) { gRead.add(w); return; }
       if ((cmd === 'startscript' || cmd === 'stopscript') && i === head + 1) return; // a script id, not a function
       if (w === 'onactivate') onActivate = true;
