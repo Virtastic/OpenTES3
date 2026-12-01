@@ -3226,6 +3226,9 @@ namespace OmwWgpu
                     if (omw::wg::perf::gBlockSumLog)
                         std::fprintf(omw::wg::perf::gBlockSumLog, "F %u %zu %016llx\n", g, bi,
                             (unsigned long long)omw::wg::perf::wordHash(uniformRing.mirrors[chunk].data() + offset, b.size));
+                    for (const BlockPlan::Member& mem : plan.members) // round 12: by name
+                        omw::wg::perf::namedMember(mem.m->reflection.uniforms[mem.ui].name,
+                            uniformRing.mirrors[chunk].data() + offset + mem.layout.offset, mem.layout.extent);
 #endif
                     if (recording)
                         recordKeptBlock(prog, g, bi, b, plan, direct);
@@ -3233,6 +3236,9 @@ namespace OmwWgpu
                     dynamicOffsets.push_back(static_cast<std::uint32_t>(offset));
                     key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));
                 }
+#ifdef OMW_WGPU_BLOCK_SUM
+                omw::wg::perf::namedFold();
+#endif
                 // OT3-1029 (round 7): a texture group (the scene pass's: a compute pass and a group with
                 // blocks or storage textures take the path below alone) asks its units in one batch and
                 // binds the bind group it found before for the same sources on them (TextureBindMemo):
@@ -4813,10 +4819,16 @@ namespace OmwWgpu
                 if (omw::wg::perf::gBlockSumLog)
                     std::fprintf(omw::wg::perf::gBlockSumLog, "K %u %zu %016llx\n", g, bi,
                         (unsigned long long)omw::wg::perf::wordHash(I.uniformRing.mirrors[chunk].data() + offset, b.size));
+                for (const Impl::BlockPlan::Member& mem : plan.members) // round 12: by name
+                    omw::wg::perf::namedMember(mem.m->reflection.uniforms[mem.ui].name,
+                        I.uniformRing.mirrors[chunk].data() + offset + mem.layout.offset, mem.layout.extent);
 #endif
                 offsets.push_back(static_cast<std::uint32_t>(offset));
                 key.push_back(reinterpret_cast<std::uintptr_t>(I.uniformRing.buffers[chunk]));
             }
+#ifdef OMW_WGPU_BLOCK_SUM
+            omw::wg::perf::namedFold();
+#endif
             const WGPUBindGroup bg = I.bindGroupFor(prog, g, info, key, I.scratchEntries);
             if (I.encState.bindGroup(g, bg, offsets.data(), offsets.size()))
                 I.passSetBindGroup(g, bg, offsets.size(), offsets.data());

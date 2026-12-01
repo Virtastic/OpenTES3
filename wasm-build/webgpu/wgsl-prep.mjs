@@ -9,7 +9,9 @@
 //   - loose `uniform`s: WGSL has none. Each stage's loose uniforms become ONE std140 block,
 //     group 0, binding 0 (vertex) / 1 (fragment), members in declaration order. OT3-1029 (round 7):
 //     but for SHARED_BLOCKS (the per-draw matrices, the light list), each a block of its own at a
-//     binding both stages share, in a fixed layout. Types whose std140
+//     binding both stages share, in a fixed layout; round 12: and the frame uniforms (FRAME_BLOCK: the
+//     sun, fog, projection, view and shadow matrices...) in one block at binding 4 with one layout for
+//     every program, so a material block holds only its material's values. Types whose std140
 //     and WGSL-uniform layouts differ are widened so the two agree byte for byte: mat2 -> vec4
 //     (uses read mat2(v.xy, v.zw)), float/int/vec2/vec3 arrays -> vec4/ivec4 arrays (uses read
 //     .x/.xy/.xyz). Offsets are then the WGSL ones (layoutBlock below = scene_logic's layoutBlock).
@@ -51,6 +53,44 @@ export const SHARED_BLOCKS = [
   { binding: 3, name: 'OmwLightUniforms', members: [['PointLightCount', 'int'], ['LightBuffer', 'mat4', 'array']] },
 ];
 export const SHARED_STAGES = new Set(['vert', 'frag']);
+// OT3-1029 (round 12): the uniforms that are the same for every draw of a camera pass and move with the
+// frame (the sun, fog, projection, view and shadow matrices, the clip plane, the screen, near/far and the
+// rest renderingmanager/shadow/sky/groundcover set at the root or the camera), in ONE block of their own at
+// group 0 binding 4, shared by both stages, in this fixed layout for every program. In the stage blocks
+// they made every material block move every frame (round 11: a kept draw's material blocks repacked and a
+// new slice each frame); now a material block holds only what its material sets and stays byte-identical
+// between frames, and the frame's values are one slice per pass for every draw that answers them alike.
+// A member the stage does not declare (or declares with another type, which then stays in its own block) is
+// a pad of the same type (FRAME_PAD + name): never reflected, so never asked or written; the offsets of the
+// others are the same in every module. The matrices first, then the vec4s, so the layout has no holes.
+export const FRAME_BLOCK = {
+  binding: 4, name: 'OmwFrameUniforms', members: [
+    ['projectionMatrix', 'mat4'], ['osg_ViewMatrix', 'mat4'], ['osg_ViewMatrixInverse', 'mat4'],
+    ['shadowSpaceMatrix0', 'mat4'], ['shadowSpaceMatrix1', 'mat4'],
+    ['sun_position', 'vec4'], ['sun_diffuse', 'vec4'], ['sun_ambient', 'vec4'], ['sun_specular', 'vec4'],
+    ['osg_Fog_color', 'vec4'], ['clipPlane', 'vec4'],
+    ['gridSize', 'vec3'], ['clusterFar', 'float'], ['playerPos', 'vec3'], ['near', 'float'],
+    ['screenRes', 'vec2'], ['far', 'float'], ['skyBlendingStart', 'float'],
+    ['osg_Fog_start', 'float'], ['osg_Fog_end', 'float'], ['osg_Fog_scale', 'float'], ['osg_Fog_density', 'float'],
+    ['maximumShadowMapDistance', 'float'], ['shadowFadeStart', 'float'], ['osg_SimulationTime', 'float'],
+    ['windSpeed', 'float'], ['rainIntensity', 'float'],
+  ],
+};
+export const FRAME_PAD = 'omw_framePad_';
+// The frame block of a stage whose uniforms are `members` ([{ name, type, arrayCount }], `type` as the block
+// declares it: a widened member is never a frame member): null when it declares none of FRAME_BLOCK's,
+// else { taken: the names that leave the stage's block, list: FRAME_BLOCK's members in order as
+// { name, type, pad, offset }, size }. The bake (prepareForWgsl) and the bench's reflections
+// (tools/osg-bench/frame-reflect.mjs) both split by it.
+export function frameBlockOf(members) {
+  const byName = new Map(members.map((m) => [m.name, m]));
+  const ok = (name, type) => { const m = byName.get(name); return !!m && m.type === type && !m.arrayCount; };
+  if (!FRAME_BLOCK.members.some(([n, t]) => ok(n, t))) return null;
+  const list = FRAME_BLOCK.members.map(([name, type]) => ({ name, type, pad: !ok(name, type) }));
+  const l = layoutBlock(list.map((m) => ({ type: m.type, arrayCount: 0 })));
+  list.forEach((m, k) => { m.offset = l.offsets[k]; });
+  return { taken: new Set(list.filter((m) => !m.pad).map((m) => m.name)), list, size: l.size };
+}
 export const TEXTURE_GROUP = { frag: 1, vert: 2, comp: 1 };
 
 // osg::State compact vertex attribute aliasing is NOT what the WebGPU path uses: locations here
@@ -428,6 +468,19 @@ export function prepareForWgsl(pre, stage, locations = null, { clipFlip = false 
       list.forEach((m, k) => { m.offset = l.offsets[k]; });
       shared.push({ binding: sb.binding, name: sb.name, size: l.size, members: list });
     }
+    // OT3-1029 (round 12): the frame uniforms (FRAME_BLOCK), every member at its fixed offset.
+    const frame = frameBlockOf(members.filter((m) => m.blockType === m.type && m.blockName === m.name)
+      .map((m) => ({ name: m.name, type: m.type, arrayCount: m.arrayCount })));
+    if (frame) {
+      const list = frame.list.map((f) => {
+        if (f.pad) return { name: FRAME_PAD + f.name, glslType: f.type, arrayCount: 0, type: f.type, reflectType: f.type,
+          blockName: FRAME_PAD + f.name, blockType: f.type, precision: 'highp', offset: f.offset, pad: true };
+        const m = members.find((x) => x.name === f.name);
+        members.splice(members.indexOf(m), 1);
+        return { ...m, precision: 'highp', offset: f.offset };
+      });
+      shared.push({ binding: FRAME_BLOCK.binding, name: FRAME_BLOCK.name, size: frame.size, members: list });
+    }
   }
   const layout = layoutBlock(members.map((m) => ({ type: m.blockType === 'ivec4' || m.blockType === 'uvec4' ? 'vec4' : m.blockType, arrayCount: m.arrayCount })));
   members.forEach((m, k) => { m.offset = layout.offsets[k]; });
@@ -580,8 +633,9 @@ export function prepareForWgsl(pre, stage, locations = null, { clipFlip = false 
     block: members.length ? { group: UNIFORM_GROUP, binding: UNIFORM_BINDING[stage], size: layout.size,
       members: members.map((m) => ({ name: m.name, type: m.reflectType, arrayCount: m.arrayCount, offset: m.offset })) } : null,
     // OT3-1029 (round 7): the SHARED_BLOCKS this stage declares, by binding.
+    // Round 12: the frame block's pads are not members (never asked, never written).
     shared: shared.map((b) => ({ group: UNIFORM_GROUP, binding: b.binding, size: b.size,
-      members: b.members.map((m) => ({ name: m.name, type: m.reflectType, arrayCount: m.arrayCount, offset: m.offset })) })),
+      members: b.members.filter((m) => !m.pad).map((m) => ({ name: m.name, type: m.reflectType, arrayCount: m.arrayCount, offset: m.offset })) })),
     textures: samplers.map((s) => ({ group: tg, binding: s.binding, unit: s.binding / 2, dim: s.dim, sample: s.sample, name: s.name })),
     samplers: samplers.map((s) => ({ group: tg, binding: s.binding + 1, unit: s.binding / 2, kind: s.samplerKind, name: s.name })),
     inputs: inputs.sort((a, b) => a.location - b.location),

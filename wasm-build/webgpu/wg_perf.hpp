@@ -1158,6 +1158,16 @@ namespace omw::wg::perf
     inline std::uint64_t gBlockSum = 0;
     inline std::FILE* gBlockSumLog = nullptr; // osg-bench BENCH_SUMLOG: each bound block, in order
 #endif
+#ifdef OMW_WGPU_BLOCK_SUM
+    // OT3-1029 (round 12), osg-bench only: what each draw's shaders read BY NAME, whatever block holds it: per
+    // bind group, the distinct (name, bytes) of every reflected member of its blocks, sorted, folded in draw
+    // order. The same for two layouts that give each name the same value (round 12 moved the frame uniforms
+    // to a block of their own: reflect-shared and reflect-frame must give the same named sum).
+    inline std::uint64_t gNamedSum = 0;
+    inline std::vector<std::pair<std::uint64_t, std::uint64_t>> gNamedGroup;
+    inline void namedMember(std::string_view name, const std::uint8_t* bytes, std::size_t n);
+    inline void namedFold();
+#endif
     inline std::uint64_t newValueToken()
     {
         return ++gValueTokens;
@@ -1182,6 +1192,23 @@ namespace omw::wg::perf
             h = (h ^ *p) * 0x100000001b3ull;
         return h ^ (h >> 32);
     }
+#ifdef OMW_WGPU_BLOCK_SUM
+    inline void namedMember(std::string_view name, const std::uint8_t* bytes, std::size_t n)
+    {
+        gNamedGroup.emplace_back(wordHash(name.data(), name.size()), wordHash(bytes, n));
+    }
+    inline void namedFold()
+    {
+        if (gNamedGroup.empty())
+            return;
+        std::sort(gNamedGroup.begin(), gNamedGroup.end());
+        gNamedGroup.erase(std::unique(gNamedGroup.begin(), gNamedGroup.end()), gNamedGroup.end());
+        for (const auto& [name, value] : gNamedGroup)
+            gNamedSum = ((gNamedSum ^ name) * 0x100000001b3ull ^ value) * 0x100000001b3ull;
+        gNamedSum = (gNamedSum ^ 0x9e37ull) * 0x100000001b3ull;
+        gNamedGroup.clear();
+    }
+#endif
 
     // ---- OT3-1029 (round 7): a texture group's bind group by the sources its units held -------------
     // bindResources resolved every texture binding of every draw: the sampler unit's uniform, the

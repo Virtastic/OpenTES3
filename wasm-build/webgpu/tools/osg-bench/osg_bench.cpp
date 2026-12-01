@@ -553,6 +553,8 @@ int main(int argc, char** argv)
     // OT3-1029 (round 9): CXXX=-DOMW_WGPU_BLOCK_SUM: what every draw's shaders read from its uniform blocks
     // (the bytes at each bound slice, in draw order): equal for two builds that bind the same contents.
     std::printf("osg-bench: block contents checksum %016llx\n", static_cast<unsigned long long>(omw::wg::perf::gBlockSum));
+    // OT3-1029 (round 12): the same by name, whatever block holds each (reflect-shared = reflect-frame).
+    std::printf("osg-bench: named contents checksum %016llx\n", static_cast<unsigned long long>(omw::wg::perf::gNamedSum));
 #endif
     return 0;
 }

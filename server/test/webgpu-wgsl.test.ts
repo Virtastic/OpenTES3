@@ -354,12 +354,13 @@ test('wgsl-prep SHARED_BLOCKS: the matrices and the light list leave the stage b
   assert.deepEqual(at(v, 3).members.map((m: Any) => `${m.offset} ${m.name}`), ['0 PointLightCount', '16 LightBuffer']);
   assert.equal(at(v, 3).size, 16 + 64 * 32);
   assert.deepEqual(at(f, 3).members.map((m: Any) => `${m.offset} ${m.name}`), ['0 PointLightCount']);
-  // what stays in each stage's own block
-  assert.deepEqual(v.block.members.map((m: Any) => m.name), ['projectionMatrix']);
+  // what stays in each stage's own block (round 12: projectionMatrix went to the frame block, FRAME_BLOCK)
+  assert.equal(v.block, null);
+  assert.deepEqual(at(v, 4).members.map((m: Any) => m.name), ['projectionMatrix']);
   assert.deepEqual(f.block.members.map((m: Any) => m.name), ['alphaRef']);
   // the sidecar lists every block the WGSL declares
-  const text = p.reflectText(v, '@group(0) @binding(0) var<uniform> a: A;\n@group(0) @binding(2) var<uniform> b: B;\n@group(0) @binding(3) var<uniform> c: C;\n', '');
-  assert.deepEqual(text.split('\n').filter((l: string) => l.startsWith('block')), ['block 0 0 64', 'block 0 2 176', 'block 0 3 2064']);
+  const text = p.reflectText(v, '@group(0) @binding(2) var<uniform> b: B;\n@group(0) @binding(3) var<uniform> c: C;\n@group(0) @binding(4) var<uniform> d: D;\n', '');
+  assert.deepEqual(text.split('\n').filter((l: string) => l.startsWith('block')), ['block 0 2 176', 'block 0 3 2064', 'block 0 4 512']);
   assert.ok(text.includes('uniform 0 3 16 mat4 32 LightBuffer'));
   // another shape (a vec4 light array) stays in the stage's block; so do omwfx-only uniforms
   const odd = p.prepareForWgsl(head + 'uniform vec4 LightBuffer[8];\nuniform int PointLightCount;\nlayout(location = 0) out vec4 o;\nvoid main(){ o = LightBuffer[PointLightCount]; }\n', 'frag').meta;
@@ -367,6 +368,108 @@ test('wgsl-prep SHARED_BLOCKS: the matrices and the light list leave the stage b
   assert.deepEqual(odd.block.members.map((m: Any) => m.name), ['LightBuffer', 'PointLightCount']);
   assert.deepEqual(p.prepareForWgsl(PRE_FX_VERT.replace('layout(location = 0) ', ''), 'vert').meta.shared, []);
 });
+
+// OT3-1029 (round 12): the frame uniforms (sun, fog, projection, view and shadow matrices, screen, near/far...)
+// leave every stage block for ONE block at binding 4, in one fixed layout for every program: a material block
+// then holds only its material's values and stays byte-identical between frames.
+test('wgsl-prep FRAME_BLOCK: the frame uniforms leave the stage blocks for one fixed layout at binding 4, pads unreflected', opts, async () => {
+  const p = await loadPrep();
+  assert.equal(p.FRAME_BLOCK.binding, 4);
+  assert.equal(p.FRAME_BLOCK.name, 'OmwFrameUniforms');
+  for (const n of ['projectionMatrix', 'osg_ViewMatrixInverse', 'shadowSpaceMatrix0', 'sun_position', 'osg_Fog_color', 'near', 'far', 'screenRes', 'clipPlane'])
+    assert.ok(p.FRAME_BLOCK.members.some(([m]: [string]) => m === n), n);
+  // no material value is a frame value
+  for (const n of ['osg_FrontMaterial_diffuse', 'colorMode', 'alphaRef', 'emissiveMult', 'osg_TextureMatrix0', 'envMapColor'])
+    assert.ok(!p.FRAME_BLOCK.members.some(([m]: [string]) => m === n), n);
+  const head = '#version 310 es\nprecision highp float;\nprecision highp int;\n';
+  const vert = head + 'in vec4 osg_Vertex;\nuniform mat4 osg_ModelViewMatrix;\nuniform mat4 projectionMatrix;\nuniform vec4 sun_position;\nuniform vec4 osg_FrontMaterial_diffuse;\n' +
+    'uniform mediump float near;\nout vec4 c;\nvoid main(){ gl_Position = projectionMatrix * osg_ModelViewMatrix * osg_Vertex; c = sun_position * osg_FrontMaterial_diffuse * near; }\n';
+  const frag = head + 'layout(location = 0) out vec4 o;\nin vec4 c;\nuniform vec4 osg_Fog_color;\nuniform float far;\nuniform float alphaRef;\nuniform vec4 sun_position;\n' +
+    'void main(){ o = c * osg_Fog_color * far * alphaRef + sun_position; }\n';
+  const vp = p.prepareForWgsl(vert, 'vert', new Map([['c', 0]]));
+  const fp = p.prepareForWgsl(frag, 'frag', new Map([['c', 0]]));
+  const at = (m: Any, binding: number) => m.shared.find((b: Any) => b.binding === binding);
+  const vf = at(vp.meta, 4), ff = at(fp.meta, 4);
+  // one size for every stage and program; each name at its fixed offset in both stages
+  assert.equal(vf.size, ff.size);
+  const fixed = p.frameBlockOf(p.FRAME_BLOCK.members.map(([name, type]: [string, string]) => ({ name, type, arrayCount: 0 })));
+  assert.equal(vf.size, fixed.size);
+  const offsetOf = new Map(fixed.list.map((m: Any) => [m.name, m.offset]));
+  for (const m of [...vf.members, ...ff.members]) assert.equal(m.offset, offsetOf.get(m.name), m.name);
+  assert.ok(fixed.list.every((m: Any) => !m.pad));
+  // only what the stage declares is reflected (the pads are never asked or written)
+  assert.deepEqual(vf.members.map((m: Any) => m.name).sort(), ['near', 'projectionMatrix', 'sun_position']);
+  assert.deepEqual(ff.members.map((m: Any) => m.name).sort(), ['far', 'osg_Fog_color', 'sun_position']);
+  // the material values stay in the stage blocks
+  assert.deepEqual(vp.meta.block.members.map((m: Any) => m.name), ['osg_FrontMaterial_diffuse']);
+  assert.deepEqual(fp.meta.block.members.map((m: Any) => m.name), ['alphaRef']);
+  // the GLSL declares the whole block in both stages, the stage's names in place, the rest as pads
+  for (const g of [vp.glsl, fp.glsl]) {
+    assert.match(g, /layout\(std140, set = 0, binding = 4\) uniform OmwFrameUniforms \{\n/);
+    assert.equal((g.match(/^    highp /gm) || []).length >= p.FRAME_BLOCK.members.length, true);
+  }
+  assert.match(vp.glsl, /    highp mat4 projectionMatrix;\n    highp mat4 omw_framePad_osg_ViewMatrix;\n/);
+  assert.match(fp.glsl, /    highp mat4 omw_framePad_projectionMatrix;\n/);
+  assert.match(vp.glsl, /    highp float near;\n/); // (one precision in both stages)
+  // a frame name declared with another type stays in the stage's block; its frame slot is a pad
+  const odd = p.prepareForWgsl(head + 'uniform vec3 sun_position;\nuniform float near;\nlayout(location = 0) out vec4 o;\nvoid main(){ o = vec4(sun_position, near); }\n', 'frag').meta;
+  assert.deepEqual(odd.block.members.map((m: Any) => m.name), ['sun_position']);
+  assert.deepEqual(at(odd, 4).members.map((m: Any) => m.name), ['near']);
+  assert.match(p.prepareForWgsl(head + 'uniform vec3 sun_position;\nuniform float near;\nlayout(location = 0) out vec4 o;\nvoid main(){ o = vec4(sun_position, near); }\n', 'frag').glsl,
+    /highp vec4 omw_framePad_sun_position;/);
+  // none declared: no frame block; omwfx passes keep theirs
+  assert.equal(p.frameBlockOf([{ name: 'alphaRef', type: 'float', arrayCount: 0 }]), null);
+  assert.deepEqual(p.prepareForWgsl(PRE_FX_VERT_FRAME, 'vert').meta.shared, []);
+  // the sidecar: the frame block with the stage's names only
+  const text = p.reflectText(vp.meta, '@group(0) @binding(0) var<uniform> a: A;\n@group(0) @binding(2) var<uniform> b: B;\n@group(0) @binding(4) var<uniform> d: D;\n', '');
+  assert.ok(text.includes(`block 0 4 ${fixed.size}`));
+  assert.ok(text.includes(`uniform 0 4 0 mat4 0 projectionMatrix`));
+  assert.ok(!text.includes('omw_framePad_'));
+});
+
+test('wgsl-bake checkBlocks: each sidecar block matches its WGSL struct, and both stages of a program agree on a shared binding', opts, async () => {
+  const b = await load();
+  const wgsl = 'struct F {\n    projectionMatrix: mat4x4<f32>,\n    gridSize: vec3<f32>,\n    near: f32,\n    screenRes: vec2<f32>,\n    shadowSpaceMatrix0_: mat4x4<f32>,\n}\n' +
+    'struct M {\n    omw_m2_bump: vec4<f32>,\n    colorMode: i32,\n}\n' +
+    '@group(0) @binding(4) \nvar<uniform> f: F;\n@group(0) @binding(1) \nvar<uniform> m: M;\n';
+  const l = b.wgslUniformLayouts(wgsl);
+  assert.deepEqual([...l.get('0:4').members], [['projectionMatrix', 0], ['gridSize', 64], ['near', 76], ['screenRes', 80], ['shadowSpaceMatrix0', 96]]);
+  assert.equal(l.get('0:4').size, 160);
+  assert.equal(l.get('0:1').size, 32);
+  const reflect = (lines: string[]) => ['omw-wgsl-reflect 1', 'stage fragment', 'entry main', ...lines].join('\n') + '\n';
+  const good = reflect(['block 0 4 160', 'uniform 0 4 0 mat4 0 projectionMatrix', 'uniform 0 4 76 float 0 near', 'uniform 0 4 96 mat4 0 shadowSpaceMatrix0',
+    'block 0 1 32', 'uniform 0 1 0 vec4 0 bump', 'uniform 0 1 16 int 0 colorMode']);
+  const vgood = reflect(['block 0 4 160', 'uniform 0 4 64 vec3 0 gridSize']);
+  const files: Record<string, [string, string]> = { v: [wgsl, vgood], f: [wgsl, good] };
+  const run = () => b.checkBlocks([['v', 'f']], (h: string) => files[h][0], (h: string) => files[h][1]);
+  assert.deepEqual(run(), []);
+  // a member at another offset than naga's, a size off, a name the struct lacks, the stages disagreeing
+  files.f = [wgsl, good.replace('uniform 0 4 76 float 0 near', 'uniform 0 4 72 float 0 near')];
+  assert.match(run().join('\n'), /near at 76 in the WGSL, 72 in the sidecar/);
+  files.f = [wgsl, good.replace('block 0 4 160', 'block 0 4 176')];
+  assert.match(run().join('\n'), /block 0:4 is 160 bytes in the WGSL, 176 in the sidecar/);
+  assert.match(run().join('\n'), /block 0:4 is 160 bytes in the vertex stage, 176 in the fragment stage/);
+  files.f = [wgsl, good + 'uniform 0 4 128 float 0 far\n'];
+  assert.match(run().join('\n'), /far is reflected in block 0:4 but not in its struct/);
+  files.f = [wgsl, good];
+  files.v = [wgsl, reflect(['block 0 4 160', 'uniform 0 4 0 mat4 0 near'])];
+  assert.match(run().join('\n'), /near in block 0:4 at 0 and 76/);
+});
+
+// An omwfx vertex stage (its omw_* uniforms are no frame block's).
+const PRE_FX_VERT_FRAME = `#version 310 es
+precision highp float;
+precision highp int;
+uniform mat4 omw_projectionMatrix;
+uniform float uGamma;
+in vec2 _omw_Vertex;
+out vec2 omw_TexCoord;
+void main()
+{
+    gl_Position = omw_projectionMatrix * vec4(_omw_Vertex.xy * uGamma, 0.0, 1.0);
+    omw_TexCoord = gl_Position.xy;
+}
+`;
 
 // OT3-252 (WG10): the omwfx vertex stages write clip space from _omw_Vertex with no projection
 // matrix, so the bridge's render-texture y flip (done through the projection uniforms) cannot

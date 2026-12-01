@@ -9,7 +9,7 @@
 // Skips when wasm-build/ is absent (the server image).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -1247,4 +1247,31 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   const t = read(join('test', 'wg_keep_test.cpp'));
   for (const f of ['stateChanges();', 'textureSwaps();', 'lightChanges();', 'animated();', 'unchangedAndMoving();', 'culledThenVisible();'])
     assert.ok(t.includes(f), f);
+});
+
+test('OT3-1029 (round 12): the frame uniforms have one block of their own (binding 4), the bake checks the blocks, the bench measures it by name', opts, () => {
+  // wgsl-prep: one fixed layout at binding 4 for every program, split by frameBlockOf (the bench's reflections too).
+  const prep = read('wgsl-prep.mjs');
+  assert.match(prep, /export const FRAME_BLOCK = \{\s*binding: 4, name: 'OmwFrameUniforms', members: \[/);
+  assert.match(prep, /export function frameBlockOf\(members\)/);
+  assert.match(prep, /const frame = frameBlockOf\(/);
+  assert.match(prep, /members: b\.members\.filter\(\(m\) => !m\.pad\)/);
+  // the bake: each sidecar block against naga's struct, both stages of a program alike
+  const bake = read('wgsl-bake.mjs');
+  assert.match(bake, /export function checkBlocks\(programs, wgslOf, reflectOf\)/);
+  assert.match(bake, /for \(const p of checkBlocks\(corpus\.programs \|\| \[\], \(h\) => wgslByHash\.get\(h\), \(h\) => reflectByHash\.get\(h\)\)\)/);
+  // the bench: reflect-frame made from reflect-shared by the bake's own split, built and copied
+  assert.match(read(join('tools', 'osg-bench', 'frame-reflect.mjs')), /import \{ FRAME_BLOCK, UNIFORM_GROUP, frameBlockOf, layoutBlock \} from '\.\.\/\.\.\/wgsl-prep\.mjs';/);
+  assert.ok(existsSync(join(DIR, 'tools', 'osg-bench', 'reflect-frame', 'pairs.txt')));
+  assert.match(read(join('tools', 'osg-bench', 'build.sh')), /for set in reflect-lb32 reflect-shared reflect-frame; do/);
+  for (const f of readdirSync(join(DIR, 'tools', 'osg-bench', 'reflect-frame')).filter((f) => f.endsWith('.reflect'))) {
+    const text = read(join('tools', 'osg-bench', 'reflect-frame', f));
+    assert.match(text, /^block 0 4 512$/m, f);
+    assert.doesNotMatch(text, /^uniform 0 [01] \d+ \w+ \d+ (sun_position|projectionMatrix|osg_Fog_color|near|screenRes)$/m, f);
+  }
+  // the checksum by name: every reflected member of a group's blocks, in both the full and the kept path
+  const scene = read('wgpu_scene.cpp');
+  assert.equal((scene.match(/omw::wg::perf::namedMember\(mem\.m->reflection\.uniforms\[mem\.ui\]\.name,/g) || []).length, 2);
+  assert.equal((scene.match(/omw::wg::perf::namedFold\(\);/g) || []).length, 2);
+  assert.match(read(join('tools', 'osg-bench', 'osg_bench.cpp')), /osg-bench: named contents checksum %016llx/);
 });
