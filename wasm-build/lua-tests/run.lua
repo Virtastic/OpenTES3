@@ -8855,7 +8855,8 @@ do
       return m
     end })
     local camMode = 3
-    local cam = { MODE = MODE, getMode = function() return camMode end, getYaw = function() return 1.25 end, getPitch = function() return -0.5 end }
+    local cam = { MODE = MODE, getMode = function() return camMode end, getYaw = function() return 1.25 end, getPitch = function() return -0.5 end,
+      getPosition = function() return { x = -12290.5, y = -69820, z = 207 } end, getThirdPersonDistance = function() return 188.5 end }
     local env = setmetatable({ require = function(n) if n == 'openmw.camera' then return cam end error('no module ' .. n) end }, { __index = _G })
     local chunk = assert((loadstring or load)(src, 'poseCamMirror'))
     if setfenv then setfenv(chunk, env) else chunk = assert(load(src, 'poseCamMirror', 't', env)) end
@@ -8863,6 +8864,14 @@ do
     local v = mirror()
     check('poseCamMirror: the idle vanity orbit is named, with the camera\'s own yaw and pitch',
       v and v.mode == 'Vanity' and v.yaw == 1.25 and v.pitch == -0.5, v and v.mode)
+    -- OT3-1063 (finding 017): the camera's world position and its real third-person distance.
+    check('poseCamMirror: where the camera draws from and how far behind it sits',
+      v and v.x == -12290.5 and v.y == -69820 and v.z == 207 and v.dist == 188.5, v and tostring(v.x))
+    cam.getPosition = function() error('no position') end
+    cam.getThirdPersonDistance = nil
+    local v2 = mirror()
+    check('poseCamMirror: a camera that cannot say where it is still gives mode, yaw and pitch',
+      v2 and v2.mode == 'Vanity' and v2.x == nil and v2.dist == nil)
     camMode = 1
     check('poseCamMirror: first person', mirror().mode == 'FirstPerson')
     camMode = 9

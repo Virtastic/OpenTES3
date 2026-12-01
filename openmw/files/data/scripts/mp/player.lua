@@ -144,7 +144,15 @@ local function poseCamMirror()
             end
         end
         local m = camera.getMode()
-        return { mode = camModeOf[m] or tostring(m), yaw = camera.getYaw(), pitch = camera.getPitch() }
+        local out = { mode = camModeOf[m] or tostring(m), yaw = camera.getYaw(), pitch = camera.getPitch() }
+        -- OT3-1063 (finding 017): WHERE the camera draws from, and how far behind it really sits
+        -- (the third-person distance after the obstacle cast). A frame half covered by a wall
+        -- beside the camera could only be guessed at from mode and pitch.
+        local okPos, at = pcall(function() return camera.getPosition() end)
+        if okPos and at then out.x, out.y, out.z = at.x, at.y, at.z end
+        local okD, dist = pcall(function() return camera.getThirdPersonDistance() end)
+        if okD and type(dist) == 'number' then out.dist = dist end
+        return out
     end)
     return ok and v or nil
 end
