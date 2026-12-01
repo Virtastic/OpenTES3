@@ -417,7 +417,7 @@ int main(int argc, char** argv)
     std::printf("osg-bench: SceneView::draw + swap %.3f ms a frame, %.3f us a draw (%.0f draws a frame)\n",
         drawSum / measured, drawSum / measured * 1000.0 / (draws > 0 ? draws : drawCount), draws);
     const char* fields[] = { "drawMs", "frameMs", "gatherMs", "bindMs", "replayMs", "submitMs", "lookups", "reused",
-        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves" };
+        "uniformKiB", "same", "kept", "glSkipped", "osgFinds", "leaves", "texMemo", "bgMemo" };
     std::printf("osg-bench: last perf window:");
     for (const char* f : fields)
         std::printf(" %s=%.2f", f, bench_perf_field(f));

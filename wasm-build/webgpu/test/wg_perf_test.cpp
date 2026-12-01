@@ -173,6 +173,7 @@ static void window()
     f.uniformsSame = 30000; // OT3-1025: members answered with their last write's token
     f.uniformsKept = 24000; // and of those, answers the bridge kept without asking
     f.fastLeaves = 2700; // OT3-1029: leaves the WebGPU leaf drew
+    f.textureGroupMemo = 2650; // OT3-1029 (round 7): texture groups bound from TextureBindMemo
     w.add(f);
     f.frameMs = 80.0;
     f.pipelinesCreated = 0;
@@ -195,7 +196,7 @@ static void window()
     CHECK(line.size() == std::strlen(line.c_str())); // fits the buffer: nothing cut
     CHECK(line.find("keyMemo=1900.0 replays=12.0 batched=13500.0 ") != std::string::npos);
     const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0 "
-                       "same=30000.0 kept=24000.0 leaves=2700.0";
+                       "same=30000.0 kept=24000.0 leaves=2700.0 texMemo=2650.0";
     CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
     w.restart(6000.0);
     CHECK(w.frames() == 0);
@@ -671,8 +672,70 @@ static void passCommands()
     CHECK(passBatchingWanted(-1, 1));
 }
 
+// OT3-1029 (round 7): a texture group's bind group, kept by the sources on its units, is found only
+// for exactly those sources (pointer, version, size) and only while neither the scene's texture
+// generation nor its bind group epoch moved; the misses counted resolving it come back with it.
+static void textureBindMemo()
+{
+    using Source = TextureBindMemo::Source;
+    TextureBindMemo m;
+    int a = 0, b = 0, c = 0;
+    const Source two[2] = { { &a, 7, 256, 256 }, { nullptr, 0, 0, 0 } };
+    CHECK(m.find(two, 2, 1, 1) == nullptr); // nothing kept yet
+    void* bg = &c;
+    const std::vector<std::uint64_t> notes = { (std::uint64_t(2) << 32) | 41, (std::uint64_t(2) << 32) | 42 };
+    m.keep(two, 2, 5, 9, bg, notes);
+    const TextureBindMemo::Entry* e = m.find(two, 2, 5, 9);
+    CHECK(e != nullptr && e->bindGroup == bg);
+    CHECK(e != nullptr && e->notes == notes);
+    // any generation moved: stale (a texture created or released, a cascade moved, a group released)
+    CHECK(m.find(two, 2, 6, 9) == nullptr);
+    CHECK(m.find(two, 2, 5, 10) == nullptr);
+    // another source, version or size on a unit: not this bind group
+    Source other[2] = { { &b, 7, 256, 256 }, { nullptr, 0, 0, 0 } };
+    CHECK(m.find(other, 2, 5, 9) == nullptr);
+    other[0] = { &a, 8, 256, 256 }; // the image modified
+    CHECK(m.find(other, 2, 5, 9) == nullptr);
+    other[0] = { &a, 7, 512, 256 }; // resized
+    CHECK(m.find(other, 2, 5, 9) == nullptr);
+    other[0] = { &a, 7, 256, 256 };
+    other[1] = { &b, 1, 4, 4 }; // something bound where nothing was
+    CHECK(m.find(other, 2, 5, 9) == nullptr);
+    CHECK(m.find(two, 1, 5, 9) == nullptr); // fewer bindings asked
+    // per set of sources: a second material keeps its own entry beside the first
+    m.keep(other, 2, 5, 9, &a, {});
+    CHECK(m.find(two, 2, 5, 9) != nullptr && m.find(two, 2, 5, 9)->bindGroup == bg);
+    CHECK(m.find(other, 2, 5, 9) != nullptr && m.find(other, 2, 5, 9)->bindGroup == &a);
+    CHECK(m.find(other, 2, 5, 9)->notes.empty());
+    // kept again at new generations: found at those only
+    m.keep(two, 2, 6, 9, &b, notes);
+    CHECK(m.find(two, 2, 5, 9) == nullptr);
+    CHECK(m.find(two, 2, 6, 9) != nullptr && m.find(two, 2, 6, 9)->bindGroup == &b);
+    // a group asking nothing (every sampler inactive) is kept by the generations alone
+    m.keep(nullptr, 0, 6, 9, &c, notes);
+    CHECK(m.find(nullptr, 0, 6, 9) != nullptr && m.find(nullptr, 0, 6, 9)->bindGroup == &c);
+    // a hash collision between two sets never answers the other's bind group: the sources are compared
+    std::vector<int> objects(5000);
+    TextureBindMemo big;
+    for (std::size_t i = 0; i < objects.size(); ++i)
+    {
+        const Source s[1] = { { &objects[i], std::uint32_t(i), 64, 64 } };
+        big.keep(s, 1, 1, 1, &objects[i], {});
+        CHECK(big.size() <= TextureBindMemo::kMaxEntries); // bounded: emptied when full
+        const TextureBindMemo::Entry* f = big.find(s, 1, 1, 1);
+        CHECK(f != nullptr && f->bindGroup == &objects[i]);
+    }
+    for (std::size_t i = 0; i < objects.size(); ++i)
+    {
+        const Source s[1] = { { &objects[i], std::uint32_t(i), 64, 64 } };
+        const TextureBindMemo::Entry* f = big.find(s, 1, 1, 1);
+        CHECK(f == nullptr || f->bindGroup == &objects[i]);
+    }
+}
+
 int main()
 {
+    textureBindMemo();
     passCommands();
     findMemo();
     ownerSlots();

@@ -34,9 +34,12 @@ test('OT3-982: a sampler GL never reads binds the default, an unset one unit 0 -
   const loop = bind.slice(bind.indexOf('for (std::size_t ti = 0; ti < info.textures.size(); ++ti)'), bind.indexOf('for (std::size_t si = 0; si < info.samplers.size(); ++si)'));
   assert.ok(loop.length > 0);
   // The GL program's verdict comes first, once per program (GlBindingCache), shadow samplers apart.
-  const ask = loop.indexOf('prog.samplerGl.get(g, ti, [&] { return inputs.glBinding(t.name); })');
-  assert.ok(ask > 0, 'asks the GL program through the per-program cache');
-  assert.match(loop, /t\.sample == TextureSample::Depth\s*\? GlBinding::Unknown/);
+  // OT3-1029 (round 7): through samplerVerdict (or the group plan that listed it), which keeps the
+  // shadow path for a comparison sampler GL reads and makes one it dropped inactive as any other.
+  assert.match(loop, /const GlBinding gl = tp \? tp->gl\[ti\] : samplerVerdict\(prog, g, ti, t, inputs\);/);
+  const verdict = body(scene, 'GlBinding samplerVerdict(');
+  assert.ok(verdict.includes('prog.samplerGl.get(g, ti, [&] { return inputs.glBinding(t.name); })'), 'asks the GL program through the per-program cache');
+  assert.match(verdict, /if \(t\.sample == TextureSample::Depth && gl != GlBinding::Inactive\)\s*return GlBinding::Unknown;/);
   // Unread: the declared type's default, no unit, no texture lookup, counted as unused.
   const inactive = loop.slice(loop.indexOf('if (gl == GlBinding::Inactive)'), loop.indexOf('UniformValue unitValue;'));
   // (OT3-1025: into the key; the entries come from it for a new bind group.)
@@ -48,7 +51,7 @@ test('OT3-982: a sampler GL never reads binds the default, an unset one unit 0 -
   // Otherwise the unit is samplerChoice's (GL's default 0 for a never-set sampler), not the old
   // declaration-index fallback of unitOf.
   assert.match(loop, /samplerChoice\(t\.unit, haveUnit, haveUnit \? unitValue\.ints\[0\] : -1, gl\)\.unit;/);
-  assert.ok(loop.indexOf('const TextureSource* src = inputs.texture(unit);') > loop.indexOf('samplerChoice('));
+  assert.ok(loop.indexOf('src = inputs.texture(unit);') > loop.indexOf('samplerChoice('));
   assert.doesNotMatch(loop, /unitOf\(id, t\.name, t\.unit\)/);
   // OT3-984's guard stays behind it.
   assert.match(loop, /else if \(!sampleTypeAccepts\(t\.sample, tex->format\)\)/);

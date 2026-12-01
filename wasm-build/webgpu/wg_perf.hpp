@@ -511,6 +511,9 @@ namespace omw::wg::perf
         // OT3-1029: leaves the bridge's WebGPU leaf drew (WgRenderLeaf: no builtin matrix uniforms,
         // uniform applies through per-program slots; gFastLeaves, per-frame difference).
         std::uint64_t fastLeaves = 0;
+        // OT3-1029 (round 7): texture groups bound from their program group's TextureBindMemo (the
+        // sources on their units seen before: no texture, sampler or bind group lookup).
+        std::uint64_t textureGroupMemo = 0;
     };
 
     // ---- OT3-1023: which draws are timed --------------------------------------------------------------
@@ -559,7 +562,8 @@ namespace omw::wg::perf
     //  submitMs=.. pipelines=.. bindGroups=.. writeBuffer=../..KiB writeTexture=../..KiB
     //  uniformBlocks=.. reused=.. uniformKiB=.. lookups=.. encoder=.. skipped=.. geometryUploads=..
     //  opaqueDepth=.. glSkipped=.. osgFinds=.. plans=.. keyMemo=.. replays=.. batched=.. arena=..
-    //  gatherMs=.. bindMs=.. replayMs=.. timed=.. bgMemo=.. same=.. kept=.." (OT3-1023: drawMs,
+    //  gatherMs=.. bindMs=.. replayMs=.. timed=.. bgMemo=.. same=.. kept=.. leaves=.. texMemo=.."
+    //  (OT3-1029: leaves drawn by the WebGPU leaf; texMemo: texture groups bound by TextureBindMemo) (OT3-1023: drawMs,
     //  gatherMs and bindMs from the `timed` draws a frame, scaled to all of them; bgMemo: bind groups
     //  found by the memo; OT3-1025: same: block members answered with their last write's value token,
     //  kept: of those, answers the bridge kept without asking)
@@ -609,6 +613,7 @@ namespace omw::wg::perf
             mSum.uniformsSame += f.uniformsSame;
             mSum.uniformsKept += f.uniformsKept;
             mSum.fastLeaves += f.fastLeaves;
+            mSum.textureGroupMemo += f.textureGroupMemo;
             if (f.frameMs > mMaxFrameMs)
                 mMaxFrameMs = f.frameMs;
         }
@@ -637,7 +642,7 @@ namespace omw::wg::perf
                 "writeTexture=%.1f/%.1fKiB uniformBlocks=%.1f reused=%.1f uniformKiB=%.1f lookups=%.1f "
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
                 "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f "
-                "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f leaves=%.1f",
+                "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f leaves=%.1f texMemo=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -651,7 +656,7 @@ namespace omw::wg::perf
                 avg(&FramePerf::passReplays), avg(&FramePerf::passCommands), avg(&FramePerf::arenaDraws),
                 avgMs(&FramePerf::gatherMs), avgMs(&FramePerf::bindMs), avgMs(&FramePerf::replayMs),
                 avg(&FramePerf::timedDraws), avg(&FramePerf::bindGroupMemo), avg(&FramePerf::uniformsSame),
-                avg(&FramePerf::uniformsKept), avg(&FramePerf::fastLeaves));
+                avg(&FramePerf::uniformsKept), avg(&FramePerf::fastLeaves), avg(&FramePerf::textureGroupMemo));
             return buf;
         }
 
@@ -975,6 +980,91 @@ namespace omw::wg::perf
     {
         return ++gValueTokens;
     }
+
+    // ---- OT3-1029 (round 7): a texture group's bind group by the sources its units held -------------
+    // bindResources resolved every texture binding of every draw: the sampler unit's uniform, the
+    // texture on that unit, its WebGPU texture (a hash search), the sample type checks, each sampler
+    // (a hash search), the key of ~13 handles and the bind group (a hash of the key, or the
+    // previous key compared): ~1.1 us a draw in osg-bench (node), ~a quarter of Scene::draw. What
+    // decides that bind group, past the program's GL verdicts (fixed per program), is the source on
+    // each asked unit (the bridge's TextureSource and its version, which changes with the image or
+    // the size) and the scene's own tables: which WebGPU texture each source has (`texGen`, moved by
+    // every texture created or released and every shadow cascade slot or array change) and which
+    // bind groups are alive (the scene's bindGroupEpoch). So a program group keeps, per set of
+    // sources, the bind group it found and the misses it counted (`notes`, replayed so the frame's
+    // miss counts are the same), valid while neither generation moved: a hit is one hash search.
+    // Sources whose WebGPU texture can change without a version (the post targets, the opaque depth
+    // copy) and samplers resolved from a unit of their own are never kept (the caller's choice).
+    class TextureBindMemo
+    {
+    public:
+        struct Source
+        {
+            const void* src = nullptr;
+            std::uint32_t version = 0, width = 0, height = 0;
+            bool operator==(const Source& o) const
+            {
+                return src == o.src && version == o.version && width == o.width && height == o.height;
+            }
+        };
+        struct Entry
+        {
+            std::vector<Source> sources;
+            std::vector<std::uint64_t> notes; // what the caller counted resolving them (its encoding)
+            void* bindGroup = nullptr;
+            std::uint64_t texGen = 0, bindEpoch = 0;
+        };
+        // Entries kept before the table is emptied (a long session's streamed materials).
+        static constexpr std::size_t kMaxEntries = 2048;
+
+        static std::uint64_t hashOf(const Source* s, std::size_t n)
+        {
+            std::uint64_t h = 0xcbf29ce484222325ull ^ n;
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                h = (h ^ static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(s[i].src))) * 0x100000001b3ull;
+                h = (h ^ (static_cast<std::uint64_t>(s[i].version) << 32 ^ s[i].width ^ (std::uint64_t(s[i].height) << 16)))
+                    * 0x100000001b3ull;
+                h ^= h >> 29;
+            }
+            return h;
+        }
+
+        // The entry kept for exactly these sources while neither generation moved since, or null.
+        const Entry* find(const Source* s, std::size_t n, std::uint64_t texGen, std::uint64_t bindEpoch) const
+        {
+            const auto it = mEntries.find(hashOf(s, n));
+            if (it == mEntries.end())
+                return nullptr;
+            const Entry& e = it->second;
+            if (e.texGen != texGen || e.bindEpoch != bindEpoch || e.sources.size() != n)
+                return nullptr;
+            for (std::size_t i = 0; i < n; ++i)
+                if (!(e.sources[i] == s[i]))
+                    return nullptr;
+            return &e;
+        }
+
+        // Keeps `bindGroup` (and `notes`) for these sources at these generations; a hash collision
+        // replaces the other set's entry.
+        void keep(const Source* s, std::size_t n, std::uint64_t texGen, std::uint64_t bindEpoch, void* bindGroup,
+            const std::vector<std::uint64_t>& notes)
+        {
+            if (mEntries.size() >= kMaxEntries)
+                mEntries.clear();
+            Entry& e = mEntries[hashOf(s, n)];
+            e.sources.assign(s, s + n);
+            e.notes = notes;
+            e.bindGroup = bindGroup;
+            e.texGen = texGen;
+            e.bindEpoch = bindEpoch;
+        }
+
+        std::size_t size() const { return mEntries.size(); }
+
+    private:
+        std::unordered_map<std::uint64_t, Entry> mEntries;
+    };
 
     // The bridge's token of one source (per GL program and uniform name): a new token whenever the
     // source object or its version (osg::Uniform::getModifiedCount) differs from what it last saw.

@@ -725,7 +725,7 @@ test('OT3-1023: one Scene::draw in eight is timed (performance.now through JS ~0
   assert.match(body(scene, 'bool Scene::drawTimedNext() const'), /return mImpl->drawTimes\.timedNext\(\);/);
   const perf = read('wg_perf.hpp');
   assert.match(perf, /static constexpr std::uint64_t kEvery = 8;/);
-  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f( leaves=%\.1f)?)?"/);
+  assert.match(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f( leaves=%\.1f( texMemo=%\.1f)?)?)?"/);
   // The bridge stamps the gathering's start only on a timed draw.
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   const rec = body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)');
@@ -916,7 +916,7 @@ test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matri
   assert.match(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'), /extraParams \+= `&wgleaf=\$\{process\.env\.HARNESS_WGLEAF\}`;/);
   assert.match(render, /\+\+omw::wg::perf::gFastLeaves;/);
   const perf = read('wg_perf.hpp');
-  assert.match(perf, /kept=%\.1f leaves=%\.1f"/);
+  assert.match(perf, /kept=%\.1f leaves=%\.1f( texMemo=%\.1f)?"/);
   assert.match(body(read('wgpu_scene.cpp'), 'void Scene::endFrame()'), /same: \$0, kept: \$1, leaves: \$2/);
   // wg_leaf.hpp is host-tested against OSG's own code.
   const t = read(join('test', 'wg_leaf_test.cpp'));
@@ -946,4 +946,37 @@ test('OT3-1029: the cull keeps a drawable\'s leaf StateSet without re-referencin
   // The tool that measured all of it builds the real OSG, bridge and scene.
   const tool = readFileSync(join(DIR, 'tools', 'osg-bench', 'build.sh'), 'utf8');
   for (const f of ['osg_wgpu_bridge.cpp', 'libosgUtil.a', 'libosg.a', 'wg_glquiet', 'pre.js']) assert.ok(tool.includes(f), f);
+});
+
+test('OT3-1029 (round 7): a texture group asks its units in one batch and binds the bind group kept for the same sources, stale on any texture or cascade change', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,');
+  // Only the scene pass's texture-only groups, their units asked as a block's (one batch, a memo).
+  assert.match(bind, /if \(rp && info\.blocks\.empty\(\) && info\.storage\.empty\(\) && !info\.textures\.empty\(\)\)/);
+  assert.match(bind, /inputs\.uniformsId\(tp->asks\.data\(\), n, tp->answers\.data\(\), tp->found\.get\(\), tp->batch\);/);
+  // A hit: one find by the sources and both generations; the misses replayed; no texture or sampler lookup.
+  const hit = bind.slice(bind.indexOf('tp->memo.find('), bind.indexOf('keepGroup = true;'));
+  assert.match(hit, /tp->memo\.find\(tp->now\.data\(\), n, texGen, bindGroupEpoch\)/);
+  assert.match(hit, /noteMiss\(true, static_cast<MissKind>\(note >> 32\), static_cast<std::uint32_t>\(note\)\);/);
+  assert.match(hit, /\+\+perf\.textureGroupMemo;/);
+  for (const banned of ['textureFor(', 'samplerFor(', 'bindGroups.find(', 'shadowTexture(']) assert.ok(!hit.includes(banned), banned);
+  // Kept only when nothing in it can change without a version: no post target or opaque copy, no
+  // sampler on a unit of its own; at the generations after the lookups.
+  assert.match(bind, /if \(volatileSource\(src\)\)\s*keepGroup = false;/);
+  assert.match(bind, /src = inputs\.texture\(unitOf\(id, s\.name, s\.unit\)\);\s*keepGroup = false;/);
+  assert.match(bind, /noteRecord = nullptr;\s*if \(keepGroup\)\s*tp->memo\.keep\(tp->now\.data\(\), tp->asks\.size\(\), texGen, bindGroupEpoch, bg, tp->notes\);/);
+  // The texture generation moves with every texture created or released and every cascade change.
+  assert.match(body(scene, 'void releaseTex(Tex& t)'), /\+\+texGen;/);
+  assert.match(body(scene, 'const Tex* textureFor(const TextureSource* src)'), /slot = t;\s*\+\+texGen;/);
+  const cascade = body(scene, 'const Tex* cascadeTarget(const TextureSource& src)');
+  assert.match(cascade, /if \(!had \|\| before\.group != slot\.group \|\| before\.layer != slot\.layer\)\s*\+\+texGen;/);
+  assert.match(cascade, /\+\+texGen; \/\/ OT3-1029: the group's layers are other views now/);
+  assert.match(body(scene, 'void retireShadowArray(int group)'), /\+\+texGen;/);
+  assert.match(body(scene, 'void Scene::forgetObject(const void* id)'), /I\.cascades\.find\(id, slot\)\)\s*\+\+I\.texGen;/);
+  // A comparison sampler the GL compiler dropped is inactive as any other (no ask by name).
+  assert.match(body(scene, 'GlBinding samplerVerdict('), /if \(t\.sample == TextureSample::Depth && gl != GlBinding::Inactive\)\s*return GlBinding::Unknown;/);
+  // The perf line and __omwWgpuPerf say how many texture groups the memo bound.
+  assert.match(read('wg_perf.hpp'), /leaves=%\.1f texMemo=%\.1f"/);
+  assert.match(scene, /texMemo: \$3/);
+  assert.match(read(join('test', 'wg_perf_test.cpp')), /textureBindMemo\(\);/);
 });

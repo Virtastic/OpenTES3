@@ -11,6 +11,32 @@ globalThis.location = { search: '' };
     setViewport() {}, beginOcclusionQuery() {}, endOcclusionQuery() {}, setScissorRect() {}, setBlendConstant() {},
     setStencilReference() {} };
   globalThis.WebGPU = { getJsObject(p) { return p ? pass : undefined; }, IndexFormat: [undefined, 'uint16', 'uint32'] };
+  // OT3-1029 (round 7): BENCH_CMDSUM=1 folds every replayed pass call (its name and arguments, the
+  // handles by their stub address: setBindGroup's bind group, setPipeline's pipeline, the buffers) into
+  // a checksum printed at exit, so an A/B also proves the same calls with the same objects in the same
+  // order, beside the writeBuffer checksum (bind groups and pipelines carry no bytes). Not for timing.
+  if (typeof process !== 'undefined' && process.env.BENCH_CMDSUM === '1') {
+    let h = 0x811c9dc5 >>> 0, calls = 0;
+    const fold = (v) => {
+      if (v === undefined) v = -1;
+      else if (typeof v === 'object' && v !== null && 'h' in v) v = v.h;
+      else if (typeof v === 'string') { for (let i = 0; i < v.length; i++) fold(v.charCodeAt(i)); return; }
+      const lo = Number(v) % 4294967296, hi = Math.floor(Number(v) / 4294967296);
+      h = Math.imul(h ^ (lo >>> 0), 16777619) >>> 0;
+      h = Math.imul(h ^ (hi >>> 0), 16777619) >>> 0;
+    };
+    const proto = {};
+    for (const name of Object.keys(pass))
+      proto[name] = function (...args) {
+        ++calls;
+        fold(name);
+        // setBindGroup(index, group, u32array, start, count): the offsets themselves
+        if (name === 'setBindGroup' && args.length === 5) { fold(args[0]); fold(args[1]); for (let k = 0; k < args[4]; k++) fold(args[2][args[3] + k]); return; }
+        for (const a of args) fold(a);
+      };
+    globalThis.WebGPU.getJsObject = (p) => (p ? { __proto__: proto, h: Number(p) } : undefined);
+    process.on('exit', () => console.log('pass calls checksum ' + h.toString(16).padStart(8, '0') + ' over ' + calls + ' calls'));
+  }
 })();
 
 globalThis.__omwBenchGlCalls = 0;

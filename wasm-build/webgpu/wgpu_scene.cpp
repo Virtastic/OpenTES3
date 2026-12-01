@@ -504,6 +504,31 @@ namespace OmwWgpu
             }
             // OT3-982: what the GL program says of each sampler (group, texture index), asked once.
             mutable GlBindingCache samplerGl;
+            // OT3-1029 (round 7): per texture group (textures and samplers only), the sampler unit
+            // asks as one batch (DrawInputs::uniformsId, as a block's) and the bind groups it found by
+            // the sources on those units (TextureBindMemo). Listed once every verdict is known.
+            struct TextureGroupPlan
+            {
+                bool listed = false;
+                std::vector<GlBinding> gl; // per texture binding: the verdict its unit is chosen by
+                std::vector<std::uint32_t> asking; // the texture bindings whose unit is asked, in order
+                std::vector<UniformAsk> asks;
+                std::vector<UniformValue> answers;
+                std::unique_ptr<bool[]> found;
+                UniformBatchMemo batch;
+                std::vector<std::uint32_t> units; // per texture binding: this draw's unit
+                std::vector<const TextureSource*> srcs; // per texture binding: this draw's source
+                std::vector<omw::wg::perf::TextureBindMemo::Source> now; // per asked binding, this draw
+                std::vector<std::uint64_t> notes; // the misses counted resolving them the slow way
+                omw::wg::perf::TextureBindMemo memo;
+            };
+            mutable std::vector<TextureGroupPlan> texturePlans;
+            TextureGroupPlan& texturePlan(std::uint32_t g) const
+            {
+                if (g >= texturePlans.size())
+                    texturePlans.resize(static_cast<std::size_t>(g) + 1);
+                return texturePlans[g];
+            }
             // (OT3-1023: and of each uniform in its block plan member, BlockPlan::Member::gl.)
             bool wasSet(std::uint32_t id) const { return id < everSet.size() && everSet[id]; }
             void markSet(std::uint32_t id) const
@@ -655,6 +680,13 @@ namespace OmwWgpu
         std::vector<std::uintptr_t> scratchBindKey;
         // OT3-1023: moves on whenever a bind group is released (Program::GroupMemo goes stale).
         std::uint64_t bindGroupEpoch = 1;
+        // OT3-1029 (round 7): moves on whenever what a texture source binds as may have changed: a
+        // WebGPU texture created or released for a source, a shadow cascade slot assigned or
+        // forgotten, a cascade array created or retired (Program::TextureGroupPlan's memo goes stale).
+        std::uint64_t texGen = 1;
+        // OT3-1029 (round 7): while a texture group is resolved the slow way, the texture misses it
+        // counts (noteMiss), so a TextureBindMemo hit counts the same (kind << 32 | name id).
+        std::vector<std::uint64_t>* noteRecord = nullptr;
 
         std::map<std::pair<const void*, bool>, std::shared_ptr<Module>> moduleByShader;
         std::unordered_map<std::string, std::shared_ptr<Module>> moduleByPath;
@@ -1449,6 +1481,8 @@ namespace OmwWgpu
         {
             if (id != omw::wg::perf::NameTable::kNone)
                 missCounts.add(texture, kind, id);
+            if (texture && noteRecord)
+                noteRecord->push_back((static_cast<std::uint64_t>(kind) << 32) | id);
             std::uint64_t& n = texture ? (kind == MissKind::Missing ? stats.missingTextures
                                                  : kind == MissKind::GlDefault ? stats.glDefaultTextures
                                                                                : stats.unusedTextures)
@@ -1468,6 +1502,7 @@ namespace OmwWgpu
 
         void releaseTex(Tex& t)
         {
+            ++texGen; // OT3-1029: a kept texture group may name its view
             if (t.attachView && t.attachView != t.view)
                 wgpuTextureViewRelease(t.attachView);
             if (t.view)
@@ -1789,6 +1824,7 @@ namespace OmwWgpu
             t.shape = want;
             Tex& slot = textures[src->id];
             slot = t;
+            ++texGen; // OT3-1029: a source binds as another texture now
             return &slot;
         }
 
@@ -1893,6 +1929,7 @@ namespace OmwWgpu
             if (it->second.map.texture)
                 shadowGraveyard.push_back(it->second.map);
             shadowArrays.erase(it);
+            ++texGen; // OT3-1029: its cascades bind as defaults now
             dropBindGroups();
         }
 
@@ -1909,7 +1946,11 @@ namespace OmwWgpu
         {
             using namespace omw::wg::shadows;
             const int res = static_cast<int>(src.width);
+            CascadeSlot before;
+            const bool had = cascades.find(src.id, before);
             const CascadeSlot slot = cascades.assign(src.id, res);
+            if (!had || before.group != slot.group || before.layer != slot.layer)
+                ++texGen; // OT3-1029: the source binds another cascade layer (shadowTexture) now
             // Arrays of groups that emptied (a resolution change moves every cascade) go too.
             for (auto it = shadowArrays.begin(); it != shadowArrays.end();)
             {
@@ -1924,6 +1965,7 @@ namespace OmwWgpu
             {
                 if (a.map.texture)
                     shadowGraveyard.push_back(a.map);
+                ++texGen; // OT3-1029: the group's layers are other views now
                 a = ShadowArray();
                 const std::string label = "omw-shadow-array-" + std::to_string(slot.group);
                 if (!createShadowMap(a.map, res, need, label.c_str()))
@@ -2465,6 +2507,58 @@ namespace OmwWgpu
             plan.listed = true;
         }
 
+        // OT3-1029 (round 7): a texture group's unit asks from its sampler verdicts (OT3-982: an
+        // inactive sampler gets the default without an ask; a comparison sampler keeps the shadow
+        // path, its unit always asked). Not listed while a verdict is unknown (an unlinked program):
+        // the per-binding path runs, as before.
+        void listTextureGroup(Program::TextureGroupPlan& plan, const Program& prog, std::uint32_t g,
+            const BindGroupLayoutInfo& info, const DrawInputs& inputs)
+        {
+            const std::size_t n = info.textures.size();
+            plan.gl.assign(n, GlBinding::Unknown);
+            plan.asking.clear();
+            plan.asks.clear();
+            for (std::size_t ti = 0; ti < n; ++ti)
+            {
+                const ReflectedTexture& t = info.textures[ti];
+                plan.gl[ti] = samplerVerdict(prog, g, ti, t, inputs);
+                if (plan.gl[ti] == GlBinding::Unknown && t.sample != TextureSample::Depth)
+                    return;
+                if (plan.gl[ti] == GlBinding::Inactive)
+                    continue;
+                plan.asking.push_back(static_cast<std::uint32_t>(ti));
+                plan.asks.push_back(UniformAsk{ info.textureIds[ti], t.name });
+            }
+            plan.answers.assign(plan.asks.size(), UniformValue());
+            plan.found.reset(new bool[plan.asks.size() + 1]());
+            plan.batch = UniformBatchMemo();
+            plan.units.assign(n, 0);
+            plan.srcs.assign(n, nullptr);
+            plan.now.assign(plan.asks.size(), omw::wg::perf::TextureBindMemo::Source());
+            plan.listed = true;
+        }
+
+        // OT3-982: the verdict a texture binding's unit is chosen by. OT3-1029 (round 7): a comparison
+        // sampler the GL compiler dropped is inactive as any other (the default depth texture, no unit
+        // ask: osg-bench's shadowTexture0, inactive there, was asked by name through the State's and
+        // the leaf's std::map<std::string> on every draw); one GL reads keeps the shadow path with its
+        // unit chosen as before (Unknown: the uniform's value, else the declaration index).
+        GlBinding samplerVerdict(const Program& prog, std::uint32_t g, std::size_t ti, const ReflectedTexture& t,
+            const DrawInputs& inputs) const
+        {
+            const GlBinding gl = prog.samplerGl.get(g, ti, [&] { return inputs.glBinding(t.name); });
+            if (t.sample == TextureSample::Depth && gl != GlBinding::Inactive)
+                return GlBinding::Unknown;
+            return gl;
+        }
+
+        // OT3-1029 (round 7): a source whose WebGPU texture can change without a new version (a post
+        // target, the frame's opaque depth copy): a texture group holding one is not kept.
+        bool volatileSource(const TextureSource* src) const
+        {
+            return src && ((src >= postSrc && src < postSrc + kPostSlots) || src == &opaqueSrc);
+        }
+
         // Packs every block of `prog` from `inputs` into the uniform ring and binds all groups.
         bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,
             WGPUComputePassEncoder cp)
@@ -2583,6 +2677,55 @@ namespace OmwWgpu
                     dynamicOffsets.push_back(static_cast<std::uint32_t>(offset));
                     key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));
                 }
+                // OT3-1029 (round 7): a texture group (the scene pass's: a compute pass and a group with
+                // blocks or storage textures take the path below alone) asks its units in one batch and
+                // binds the bind group it found before for the same sources on them (TextureBindMemo):
+                // no texture, sampler, key or bind group lookup. Otherwise it is resolved below with
+                // those units and sources, and kept when nothing in it can change without a version.
+                Program::TextureGroupPlan* tp = nullptr;
+                bool keepGroup = false;
+                if (rp && info.blocks.empty() && info.storage.empty() && !info.textures.empty())
+                {
+                    tp = &prog.texturePlan(g);
+                    if (!tp->listed)
+                        listTextureGroup(*tp, prog, g, info, inputs);
+                    if (!tp->listed)
+                        tp = nullptr;
+                }
+                if (tp)
+                {
+                    const std::size_t n = tp->asks.size();
+                    perf.uniformLookups += n;
+                    if (n)
+                        inputs.uniformsId(tp->asks.data(), n, tp->answers.data(), tp->found.get(), tp->batch);
+                    for (std::size_t k = 0; k < n; ++k)
+                    {
+                        const std::uint32_t ti = tp->asking[k];
+                        const UniformValue& v = tp->answers[k];
+                        const bool haveUnit = tp->found[k] && v.ints && v.count >= 1;
+                        const std::uint32_t unit
+                            = samplerChoice(info.textures[ti].unit, haveUnit, haveUnit ? v.ints[0] : -1, tp->gl[ti]).unit;
+                        const TextureSource* src = inputs.texture(unit);
+                        tp->units[ti] = unit;
+                        tp->srcs[ti] = src;
+                        tp->now[k] = src ? omw::wg::perf::TextureBindMemo::Source{ src, src->version, src->width, src->height }
+                                         : omw::wg::perf::TextureBindMemo::Source{};
+                    }
+                    if (const omw::wg::perf::TextureBindMemo::Entry* e
+                        = tp->memo.find(tp->now.data(), n, texGen, bindGroupEpoch))
+                    {
+                        for (const std::uint64_t note : e->notes)
+                            noteMiss(true, static_cast<MissKind>(note >> 32), static_cast<std::uint32_t>(note));
+                        ++perf.textureGroupMemo;
+                        WGPUBindGroup kept = static_cast<WGPUBindGroup>(e->bindGroup);
+                        if (encState.bindGroup(g, kept, nullptr, 0))
+                            passSetBindGroup(g, kept, 0, nullptr);
+                        continue;
+                    }
+                    keepGroup = true;
+                    tp->notes.clear();
+                    noteRecord = &tp->notes;
+                }
                 // OpenMW sets each map's unit per material through the GLSL sampler uniform
                 // (diffuseMap = 0, normalMap = 1, ...): read it by name (WG5 contract), by id.
                 auto unitOf = [&](std::uint32_t id, const std::string& name, std::uint32_t reflected) {
@@ -2607,26 +2750,41 @@ namespace OmwWgpu
                     const std::uint32_t id = info.textureIds[ti];
                     // OT3-982: the unit as GL reads it (samplerChoice): a sampler the GL compiler
                     // dropped gets the declared type's default without a lookup, an unset one unit 0.
-                    // Shadow (comparison) samplers keep their own path (planShadowBinding).
-                    const GlBinding gl = t.sample == TextureSample::Depth
-                        ? GlBinding::Unknown
-                        : prog.samplerGl.get(g, ti, [&] { return inputs.glBinding(t.name); });
+                    // Shadow (comparison) samplers GL reads keep their own path (planShadowBinding).
+                    // OT3-1029 (round 7): the verdicts listed with the group's asks when it has a plan.
+                    const GlBinding gl = tp ? tp->gl[ti] : samplerVerdict(prog, g, ti, t, inputs);
                     if (gl == GlBinding::Inactive)
                     {
                         if (memoCount < 16)
                             memo[memoCount++] = { id, t.unit, nullptr };
+                        else
+                            keepGroup = false; // a sampler of this name would ask its own unit
                         noteMiss(true, MissKind::Unused, id);
                         key.push_back(reinterpret_cast<std::uintptr_t>(defaultTexture(t.dim, t.sample).view));
                         continue;
                     }
-                    UniformValue unitValue;
-                    ++perf.uniformLookups;
-                    const bool haveUnit = inputs.uniformId(id, t.name, unitValue) && unitValue.ints && unitValue.count >= 1;
-                    const std::uint32_t unit
-                        = samplerChoice(t.unit, haveUnit, haveUnit ? unitValue.ints[0] : -1, gl).unit;
-                    const TextureSource* src = inputs.texture(unit);
+                    std::uint32_t unit = 0;
+                    const TextureSource* src = nullptr;
+                    if (tp)
+                    {
+                        // OT3-1029: asked in the group's batch above
+                        unit = tp->units[ti];
+                        src = tp->srcs[ti];
+                    }
+                    else
+                    {
+                        UniformValue unitValue;
+                        ++perf.uniformLookups;
+                        const bool haveUnit = inputs.uniformId(id, t.name, unitValue) && unitValue.ints && unitValue.count >= 1;
+                        unit = samplerChoice(t.unit, haveUnit, haveUnit ? unitValue.ints[0] : -1, gl).unit;
+                        src = inputs.texture(unit);
+                    }
+                    if (volatileSource(src))
+                        keepGroup = false;
                     if (memoCount < 16)
                         memo[memoCount++] = { id, t.unit, src };
+                    else
+                        keepGroup = false;
                     // WG9: shadow maps (cascade layers, the fake/fallback maps) by planShadowBinding.
                     const Tex* tex
                         = usesShadowPath(src, t.sample) ? shadowTexture(src, t.dim, t.sample, t.name) : textureFor(src);
@@ -2707,7 +2865,10 @@ namespace OmwWgpu
                             found = true;
                         }
                     if (!found)
+                    {
                         src = inputs.texture(unitOf(id, s.name, s.unit));
+                        keepGroup = false; // OT3-1029: a unit of its own, not among the group's sources
+                    }
                     // OT3-1025: with nothing on its unit (a sampler the GL compiler dropped, ~4 an
                     // objects draw) a binding's sampler depends on its declaration only: found once
                     // per program group (samplers and shadow samplers are never released).
@@ -2773,6 +2934,14 @@ namespace OmwWgpu
                     gm.bg = bg;
                 }
                 gm.epoch = bindGroupEpoch;
+                if (tp)
+                {
+                    // OT3-1029 (round 7): this bind group for these sources, at these generations (the
+                    // lookups above may have moved them: a texture created, released views purged).
+                    noteRecord = nullptr;
+                    if (keepGroup)
+                        tp->memo.keep(tp->now.data(), tp->asks.size(), texGen, bindGroupEpoch, bg, tp->notes);
+                }
                 // Dynamic offsets go in binding order; info.blocks is sorted by binding.
                 // OT3-983: a render pass skips a group it already has bound with these offsets.
                 if (rp)
@@ -3107,8 +3276,9 @@ namespace OmwWgpu
                 // the bind groups found by their program group's memo.
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { timed: $0, bgMemo: $1 }); },
                     w.avg(&FramePerf::timedDraws), w.avg(&FramePerf::bindGroupMemo));
-                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { same: $0, kept: $1, leaves: $2 }); },
-                    w.avg(&FramePerf::uniformsSame), w.avg(&FramePerf::uniformsKept), w.avg(&FramePerf::fastLeaves));
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { same: $0, kept: $1, leaves: $2, texMemo: $3 }); },
+                    w.avg(&FramePerf::uniformsSame), w.avg(&FramePerf::uniformsKept), w.avg(&FramePerf::fastLeaves),
+                    w.avg(&FramePerf::textureGroupMemo));
                 // clang-format on
                 I.perfWindow.restart(now);
             }
@@ -3959,6 +4129,8 @@ namespace OmwWgpu
         I.moduleByShader.erase({ id, true });
         I.programMemo = Impl::ProgramMemo(); // OT3-983: a new shader may come back at this address
         // WG9: a cascade texture; its array goes when it held the last cascade.
+        if (omw::wg::shadows::CascadeSlot slot; I.cascades.find(id, slot))
+            ++I.texGen; // OT3-1029: its slot may go to another source
         if (const int g = I.cascades.forget(id); g >= 0)
         {
             I.retireShadowArray(g);
