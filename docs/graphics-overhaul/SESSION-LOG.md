@@ -226,5 +226,9 @@ after the reset).
   zesterer openmw-shaders GPL-3.0 by README only, zesterer clouds and SSAO unlicensed, MGE XE GPL-2.0 without "or
   later", the vtastek/glassmancody repositories not at the archived names. Nexus rows need a human.
 
-Next: PBR materials and the generated normal/gloss maps in depth (OT3-1157), skin, water, sky, vegetation; S5's open
+- **Materials** (`materials-pbr-lite.md`): what the shader should do with OT3-1157's maps and where material values
+  come from without them: a curated texture-name class table, normalised Blinn-Phong with Fresnel, ambient specular,
+  and rain wetness, all in the existing per-pixel path.
+
+Next: the generated normal/gloss maps' quality (OT3-1157), skin, water, sky, vegetation; S5's open
 question (does a viewer ever see a friend's hit burst) in the effects scenario.
