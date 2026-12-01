@@ -963,7 +963,8 @@ test('OT3-1029 (round 7): a texture group asks its units in one batch and binds 
   // A hit: one find by the sources and both generations; the misses replayed; no texture or sampler lookup.
   const hit = bind.slice(bind.indexOf('tp->memo.find('), bind.indexOf('keepGroup = true;'));
   assert.match(hit, /tp->memo\.find\(tp->now\.data\(\), n, texGen, bindGroupEpoch\)/);
-  assert.match(hit, /noteMiss\(true, static_cast<MissKind>\(note >> 32\), static_cast<std::uint32_t>\(note\)\);/);
+  // (round 9: replayed per run of the same notes, flushTextureNotes)
+  assert.match(hit, /flushTextureNotes\(\*tp\);/);
   assert.match(hit, /\+\+perf\.textureGroupMemo;/);
   for (const banned of ['textureFor(', 'samplerFor(', 'bindGroups.find(', 'shadowTexture(']) assert.ok(!hit.includes(banned), banned);
   // Kept only when nothing in it can change without a version: no post target or opaque copy, no
@@ -1136,7 +1137,20 @@ test('OT3-1029 (round 9): a block\'s unused names never set are counted per draw
   // At the frame's end before the counts are copied; dropped with a frame that never ended.
   const end = body(scene, 'void Scene::endFrame()');
   assert.match(end, /I\.flushAllUnused\(\);[^\n]*\n\s*I\.last = I\.stats;/);
-  assert.match(scene, /p->unusedDraws = 0;[^\n]*\n\s*\}?\s*I\.unusedPlans\.clear\(\);\s*I\.stats = FrameStats\(\);/);
+  assert.match(scene, /p->unusedDraws = 0;[^\n]*\n\s*\}?\s*I\.unusedPlans\.clear\(\);[\s\S]{0,400}I\.stats = FrameStats\(\);/);
   assert.match(read('scene_logic.hpp'), /void add\(bool texture, MissKind kind, std::uint32_t id, std::uint32_t n = 1\)/);
   assert.match(read(join('test', 'scene_logic_test.cpp')), /CHECK_EQ\(many\.tally\(nameOf\)\.line\(5\), one\.tally\(nameOf\)\.line\(5\)\);/);
+});
+
+test('OT3-1029 (round 9): a kept texture group\'s notes are replayed once per run of the same notes, as many times as draws', opts, () => {
+  const scene = read('wgpu_scene.cpp');
+  const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,');
+  assert.match(bind, /if \(!\(tp->pendingDraws && tp->pendingNotes == e->notes\)\)\s*\{\s*flushTextureNotes\(\*tp\);\s*tp->pendingNotes = e->notes;\s*\}/);
+  assert.match(bind, /if \(!e->notes\.empty\(\) && tp->pendingDraws\+\+ == 0 && !tp->queued\)/);
+  assert.ok(!/for \(const std::uint64_t note : e->notes\)\s*noteMiss/.test(bind), 'no per-draw replay');
+  const flush = body(scene, 'void flushTextureNotes(Program::TextureGroupPlan& tp)');
+  assert.match(flush, /missCounts\.add\(true, kind, id, static_cast<std::uint32_t>\(n\)\);/);
+  assert.match(flush, /stats\.missingTextures[\s\S]*stats\.glDefaultTextures[\s\S]*stats\.unusedTextures\)\s*\+= n;/);
+  assert.match(body(scene, 'void flushAllUnused()'), /flushTextureNotes\(tp\);\s*tp\.queued = false;/);
+  assert.match(scene, /tp\.pendingDraws = 0;\s*tp\.queued = false;\s*\}\s*I\.notedGroups\.clear\(\);/);
 });

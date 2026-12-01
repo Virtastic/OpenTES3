@@ -551,6 +551,12 @@ namespace OmwWgpu
                 std::vector<omw::wg::perf::TextureBindMemo::Source> now; // per asked binding, this draw
                 std::vector<std::uint64_t> notes; // the misses counted resolving them the slow way
                 omw::wg::perf::TextureBindMemo memo;
+                // OT3-1029 (round 9): the notes of the entries this group bound since they were last
+                // added to the frame's misses (the same notes for most entries of a program group: its
+                // GL-unused samplers), and for how many draws (Impl::flushTextureNotes).
+                std::vector<std::uint64_t> pendingNotes;
+                std::uint64_t pendingDraws = 0;
+                bool queued = false;
             };
             mutable std::vector<TextureGroupPlan> texturePlans;
             TextureGroupPlan& texturePlan(std::uint32_t g) const
@@ -741,8 +747,10 @@ namespace OmwWgpu
         omw::wg::perf::BlockSliceCache blockSlices;
         std::unordered_map<std::string, std::uint32_t> blockLayoutIds;
         std::vector<std::uint32_t> scratchPending;
-        // OT3-1029 (round 9): the block plans with draws whose unused names are not counted yet.
+        // OT3-1029 (round 9): the block plans with draws whose unused names are not counted yet, and the
+        // texture groups (program, group: TextureGroupPlan lives in a vector that may grow) with notes.
         std::vector<BlockPlan*> unusedPlans;
+        std::vector<std::pair<const Program*, std::uint32_t>> notedGroups;
         // OT3-983: what the open render pass has bound (set* calls with exactly that are skipped).
         // Reset for every new pass encoder and whenever a bindable object is released (a new one
         // may reuse its address).
@@ -1662,11 +1670,38 @@ namespace OmwWgpu
                     missCounts.add(false, MissKind::Unused, id, static_cast<std::uint32_t>(n));
             stats.unusedUniforms += n * plan.unusedLive.size();
         }
+        // OT3-1029 (round 9): a texture group's pending notes, `pendingDraws` times each (what noteMiss
+        // did per draw: the misses by name id and the frame's texture counters).
+        void flushTextureNotes(Program::TextureGroupPlan& tp)
+        {
+            const std::uint64_t n = tp.pendingDraws;
+            if (!n)
+                return;
+            tp.pendingDraws = 0;
+            for (const std::uint64_t note : tp.pendingNotes)
+            {
+                const MissKind kind = static_cast<MissKind>(note >> 32);
+                const std::uint32_t id = static_cast<std::uint32_t>(note);
+                if (id != omw::wg::perf::NameTable::kNone)
+                    missCounts.add(true, kind, id, static_cast<std::uint32_t>(n));
+                (kind == MissKind::Missing ? stats.missingTextures
+                        : kind == MissKind::GlDefault ? stats.glDefaultTextures
+                                                      : stats.unusedTextures)
+                    += n;
+            }
+        }
         void flushAllUnused()
         {
             for (BlockPlan* p : unusedPlans)
                 flushUnused(*p);
             unusedPlans.clear();
+            for (const auto& [prog, g] : notedGroups)
+            {
+                Program::TextureGroupPlan& tp = prog->texturePlan(g);
+                flushTextureNotes(tp);
+                tp.queued = false;
+            }
+            notedGroups.clear();
         }
 
         // OT3-982: a texture replaced or forgotten while a frame is open may already be used by a
@@ -3069,8 +3104,18 @@ namespace OmwWgpu
                     if (const omw::wg::perf::TextureBindMemo::Entry* e
                         = tp->memo.find(tp->now.data(), n, texGen, bindGroupEpoch))
                     {
-                        for (const std::uint64_t note : e->notes)
-                            noteMiss(true, static_cast<MissKind>(note >> 32), static_cast<std::uint32_t>(note));
+                        // OT3-1029 (round 9): its notes replayed (the misses it counted when resolved) once per
+                        // run of entries with the same notes, as many times as draws (flushTextureNotes).
+                        if (!(tp->pendingDraws && tp->pendingNotes == e->notes))
+                        {
+                            flushTextureNotes(*tp);
+                            tp->pendingNotes = e->notes;
+                        }
+                        if (!e->notes.empty() && tp->pendingDraws++ == 0 && !tp->queued)
+                        {
+                            tp->queued = true;
+                            notedGroups.emplace_back(&prog, g);
+                        }
                         ++perf.textureGroupMemo;
                         WGPUBindGroup kept = static_cast<WGPUBindGroup>(e->bindGroup);
                         if (encState.bindGroup(g, kept, nullptr, 0))
@@ -3518,6 +3563,13 @@ namespace OmwWgpu
         for (Impl::BlockPlan* p : I.unusedPlans)
             p->unusedDraws = 0; // OT3-1029 (round 9): a frame that never ended: its counts go with its stats
         I.unusedPlans.clear();
+        for (const auto& [prog, g] : I.notedGroups)
+        {
+            Impl::Program::TextureGroupPlan& tp = prog->texturePlan(g);
+            tp.pendingDraws = 0;
+            tp.queued = false;
+        }
+        I.notedGroups.clear();
         I.stats = FrameStats();
         I.perf = omw::wg::perf::FramePerf();
         I.encState.clearCounts();
