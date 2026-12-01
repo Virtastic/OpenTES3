@@ -10,6 +10,10 @@
     "lighting-interior-quality.md": "e1286c01-bf0b-42fa-b530-04b7afc9115a",
     "loading-first-look.md": "5e8a5d1d-7460-4001-b3d3-7eb8c567ce66",
     "licences-realism-ports.md": "67d7d28a-1fe8-48b3-bcb5-29615e32f4ee",
-    "materials-pbr-lite.md": "4fd37c6d-f7df-4679-a8a9-8fa3f3c56390"
+    "materials-pbr-lite.md": "4fd37c6d-f7df-4679-a8a9-8fa3f3c56390",
+    "normals-generated-quality.md": "3f7ca6be-4623-41ef-aa52-4ed3d4ac8e4c",
+    "water-absorption-caustics-regions.md": "599c06b7-e43e-474e-ad0d-4a55b739fa16",
+    "sky-scattering-from-weather-colours.md": "1261c798-0829-4c79-98f0-1028be499985",
+    "vegetation-wind-sway.md": "f82cd752-1a38-4138-a7cd-beec833346a3"
   }
 }
