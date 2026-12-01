@@ -89,6 +89,13 @@ const DRAW_PARTS = [
   ['RenderLeaf / State (OSG)', /^osgUtil::RenderLeaf::render|^osg::State::apply|^OmwWgpu::WgRenderLeaf|WgRenderLeaf::render/],
 ];
 
+// The browser's own API, as V8 names its native callbacks (no url): WebGL2RenderingContext's and
+// the WebGPU objects' methods (GPUDevice, GPUQueue, GPURenderPassEncoder, ...), and the JS<->wasm
+// crossing (wasm-to-js wrappers, the BigInt<->i53 conversions of MEMORY64, the heap views).
+const GL_NATIVE = /^(bindVertexArray|bindBuffer|bindTexture|bindFramebuffer|bindRenderbuffer|bindSampler|bufferData|bufferSubData|drawElements|drawArrays|drawElementsInstanced|drawArraysInstanced|drawRangeElements|uniform[1-4][fi]v?|uniform[1-4]u?i?v?|uniformMatrix[234](x[234])?fv|useProgram|getParameter|getError|enable|disable|blendFunc|blendFuncSeparate|blendEquation|blendEquationSeparate|depthFunc|depthMask|colorMask|cullFace|frontFace|activeTexture|texParameteri|texParameterf|texSubImage2D|texImage2D|vertexAttribPointer|vertexAttribIPointer|enableVertexAttribArray|disableVertexAttribArray|vertexAttrib[1-4]f|clear|clearColor|clearDepth|viewport|scissor|polygonOffset|stencilFunc|stencilOp|stencilMask|getUniformLocation|invalidateFramebuffer|readPixels|flush|drawBuffers|blitFramebuffer|samplerParameteri|getExtension|isEnabled)$/;
+const GPU_NATIVE = /^(setBindGroup|setPipeline|setVertexBuffer|setIndexBuffer|drawIndexed|draw|drawIndirect|drawIndexedIndirect|setViewport|setScissorRect|setBlendConstant|setStencilReference|executeBundles|end|finish|submit|writeBuffer|writeTexture|copyBufferToBuffer|copyTextureToTexture|beginRenderPass|beginComputePass|dispatchWorkgroups|createBindGroup|createBuffer|createTexture|createView|createSampler|createCommandEncoder|createRenderPipeline|getCurrentTexture|mapAsync|getMappedRange|unmap|destroy|pushDebugGroup|popDebugGroup|insertDebugMarker|resolveQuerySet|onSubmittedWorkDone|beginOcclusionQuery|endOcclusionQuery|setLabel|label)$/;
+const INTEROP = /^(wasm-to-js|js-to-wasm|bigintToI53Checked|growMemViews|get buffer|readI53FromI64|writeI53ToI64|UTF8ToString|stringToUTF8|INT53|getHeapMax)/;
+
 /** The kind of a sample's leaf frame. */
 function kindOf(cf, name) {
   if (cf.functionName === '(idle)') return 'idle';
@@ -96,6 +103,9 @@ function kindOf(cf, name) {
   if (cf.functionName === '(program)') return 'program';
   if (cf.functionName === '(root)') return 'program';
   if (isWasmFrame(cf)) return 'wasm';
+  if (!cf.url && GPU_NATIVE.test(name)) return 'webgpu-api';
+  if (!cf.url && GL_NATIVE.test(name)) return 'webgl-api';
+  if (INTEROP.test(name)) return 'js-interop';
   if (/^_?wgpu|^WebGPU|^emwgpu|^_emwgpu/i.test(name)) return 'js-webgpu';
   if (/^_?(emscripten_)?gl[A-Z]|^_?glu?[A-Z]|^GL\.|^webgl/.test(name)) return 'js-gl';
   return 'js-other';
@@ -158,7 +168,8 @@ const r2 = (x) => Math.round(x * 100) / 100;
 /**
  * Chrome trace events ({ ph, name, pid, tid, ts, dur, args }) -> per thread { process, thread,
  * busyMs (the union of its complete slices), topSelf: [{ name, ms }] } over the trace span, the
- * busiest first, plus { spanMs, rafs: the renderer main thread's FireAnimationFrame count }.
+ * busiest first, plus { spanMs, rafs: the engine's frames on the renderer main thread (pumpFrame
+ * calls, else FireAnimationFrame) }.
  */
 export function traceThreads(events, { top = 8, minBusyMs = 1 } = {}) {
   const procName = new Map(), thrName = new Map();
@@ -192,7 +203,12 @@ export function traceThreads(events, { top = 8, minBusyMs = 1 } = {}) {
     }
     const [pid] = k.split(':');
     const thread = thrName.get(k) ?? k;
-    if (thread === 'CrRendererMain') rafs = Math.max(rafs, evs.filter((e) => e.name === 'FireAnimationFrame').length);
+    // The engine's frames: index.html's pumpFrame (a MessageChannel task, one a frame), else the
+    // rAF callbacks (several a frame: the page's own loops fire them too).
+    if (thread === 'CrRendererMain') {
+      const pumps = evs.filter((e) => e.name === 'FunctionCall' && e.args?.data?.functionName === 'pumpFrame').length;
+      rafs = Math.max(rafs, pumps || evs.filter((e) => e.name === 'FireAnimationFrame').length);
+    }
     if (busy / 1000 < minBusyMs) continue;
     out.push({ process: procName.get(Number(pid)) ?? pid, thread, busyMs: r2(busy / 1000),
       topSelf: [...selfMs.entries()].map(([name, us]) => ({ name, ms: r2(us / 1000) })).filter((x) => x.ms > 0).sort((a, b) => b.ms - a.ms).slice(0, top) });
@@ -217,12 +233,40 @@ export function splitLine(pf) {
 }
 
 /**
+ * The page-side sampler of the engine's own per-frame phases (?perfstats=1: window.__omwPhase is a
+ * new object every engine frame), unprofiled: every new object over `ms`, read on each rAF (the
+ * page fires several a frame). Resolves to JSON { n, cull: [..], draw: [..] }.
+ */
+export function phaseSampleExpr(ms) {
+  const n = Math.max(1, Math.round(Number(ms) || 0));
+  return `new Promise(function(r){var last=null,c=[],d=[],end=performance.now()+${n};`
+    + 'function f(t){var p=globalThis.__omwPhase;if(p&&p!==last){last=p;c.push(+p.cull);d.push(+p.draw);}'
+    + 'if(t<end)requestAnimationFrame(f);else r(JSON.stringify({n:c.length,cull:c,draw:d}));}requestAnimationFrame(f);})';
+}
+
+/** phaseSampleExpr's answer and the frame mean -> { n, cullP50, drawP50, cullMean, drawMean, restMean } (ms). */
+export function phaseSummary(sample, frameMean = null) {
+  const q = (xs) => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? r2(v[Math.floor((v.length - 1) / 2)]) : null; };
+  const m = (xs) => { const v = xs.filter(Number.isFinite); return v.length ? r2(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+  const cull = sample?.cull ?? [], draw = sample?.draw ?? [];
+  const cullMean = m(cull), drawMean = m(draw);
+  return { n: cull.length, cullP50: q(cull), drawP50: q(draw), cullMean, drawMean,
+    restMean: Number.isFinite(frameMean) && cullMean !== null ? r2(frameMean - cullMean - drawMean) : null };
+}
+
+/**
  * Captures a profile on client `c` (mp-harness.mjs handle with cdp/browserCdp/onBrowserCdp/eval
  * and chromePid) for `seconds`: { seconds, profile, trace: [events], cpu, phase, perf, error? }.
  * Tracing is skipped (trace: null) when the handle has no browser session.
  */
-export async function captureFrameProfile(c, { seconds = 4, sampleUs = 200, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  const out = { seconds, profile: null, trace: null, cpu: null, phase: null, perf: null, errors: [] };
+export async function captureFrameProfile(c, { seconds = 4, sampleUs = 500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const out = { seconds, profile: null, trace: null, cpu: null, phase: null, perf: null, phases: null, perfBefore: null, errors: [] };
+  // First, unprofiled (a sampling profiler slows wasm<->JS crossings, the GL path's most): the
+  // engine's own cull / draw times each frame, and the WebGPU recording's 5 s window.
+  if (typeof c.evalAsync === 'function') {
+    out.phases = await c.evalAsync(phaseSampleExpr(seconds * 1000)).then((t) => JSON.parse(t)).catch((e) => { out.errors.push(`phases: ${e.message}`); return null; });
+    out.perfBefore = await c.eval('JSON.stringify(globalThis.__omwWgpuPerf||null)').then((t) => JSON.parse(t || 'null')).catch(() => null);
+  }
   const trace = [];
   let done = null, off = [];
   const tracing = typeof c.browserCdp === 'function';
