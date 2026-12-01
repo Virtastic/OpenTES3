@@ -919,6 +919,14 @@ namespace MWRender
 
         size_t pos = std::min(location.value_or(mTechniques.size()) + mInternalTechniques.size(), mTechniques.size());
 
+        // OT3-1068: the edge anti-aliasing pass stays last: a technique the HUD or Lua turns on
+        // goes before it (anti-aliasing works on the finished picture, and a pass after it would
+        // bring the jagged edges back).
+        if (!mTechniques.empty() && pos == mTechniques.size()
+            && mTechniques.back()->getName() == sEdgeAntialiasingTechnique
+            && technique->getName() != sEdgeAntialiasingTechnique)
+            --pos;
+
         mTechniques.insert(mTechniques.begin() + pos, technique);
         dirtyTechniques(Settings::ShaderManager::get().getMode() == Settings::ShaderManager::Mode::Debug);
 
@@ -1012,7 +1020,43 @@ namespace MWRender
             mTechniques.push_back(loadTechnique(techniqueName));
         }
 
+        // OT3-1068: the edge anti-aliasing pass after the user chain (once, even when the chain
+        // names it too), so the web game has anti-aliasing under post-processing.
+        if (Settings::postProcessing().mEdgeAntialiasing)
+        {
+            auto edgeAA = edgeAntialiasingTechnique();
+            std::erase(mTechniques, edgeAA);
+            mTechniques.push_back(std::move(edgeAA));
+        }
+#ifdef __EMSCRIPTEN__
+        Log(Debug::Info) << "[pp] edge antialiasing "
+                         << (Settings::postProcessing().mEdgeAntialiasing ? "on" : "off") << " ("
+                         << mTechniques.size() << " techniques)";
+#endif
+
         dirtyTechniques();
+    }
+
+    std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()
+    {
+        auto technique = loadTechnique(sEdgeAntialiasingTechnique);
+        technique->setInternal(true);
+        return technique;
+    }
+
+    void PostProcessor::setEdgeAntialiasing(bool enabled)
+    {
+        auto technique = edgeAntialiasingTechnique();
+        if (enabled)
+        {
+            if (!isTechniqueEnabled(technique))
+                enableTechnique(technique);
+        }
+        else
+            disableTechnique(technique);
+#ifdef __EMSCRIPTEN__
+        Log(Debug::Info) << "[pp] edge antialiasing " << (enabled ? "on" : "off") << " (live)";
+#endif
     }
 
     void PostProcessor::saveChain()

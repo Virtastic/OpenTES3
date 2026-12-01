@@ -3273,11 +3273,16 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // PP now ships ENABLED by default on web (curated GLES chain verified). ?pp=0 turns it
            // off for A/B; ?ppchain=<csv> overrides the chain. The Options-menu toggle also works,
            // and since this is only a defaults layer, a user's saved setting overrides it.
+           // OT3-1068: the edge anti-aliasing pass (shaders/edgeaa.omwfx) runs after this chain on
+           // every tier: the engine default ([Post Processing] edge antialiasing = true) stands and
+           // nothing is written. ?postaa=0 turns it off for one boot (the A/B's base, s1068),
+           // ?postaa=1 writes the default explicitly; Options > Video > Detail is the player's switch.
            (/[?&]pp=0\b/.test(location.search)
              ? ''
              : ('[Post Processing]\nenabled = true\nchain = ' +
                 (function(){ var m=/[?&]ppchain=([^&]*)/.exec(location.search);
-                   return m ? decodeURIComponent(m[1]) : 'adjustments'; })() + '\n'));
+                   return m ? decodeURIComponent(m[1]) : 'adjustments'; })() + '\n' +
+                (/[?&]postaa=([01])(?:&|$)/.test(location.search) ? 'edge antialiasing = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '')));
          // Baseline DEFAULTS layer only. The engine reads this ('/' is an earlier active
          // config dir) as additional defaults and layers the PERSISTENT user settings from
          // /userdata/config/openmw/settings.cfg (IDBFS) on top — so Options-menu changes,

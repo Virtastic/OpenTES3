@@ -1,0 +1,163 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+//
+// OT3-1068: EDGE ANTI-ALIASING, the last pass of the post-processing chain. The web build renders
+// the scene single-sample under post-processing (WebGL2 cannot resolve a multisampled depth buffer
+// into the texture post needs: postprocessor.cpp createObjectsForFrame), so without this pass the
+// default game has no anti-aliasing at all on either renderer. PostProcessor::loadChain appends it
+// after the user chain while [Post Processing] edge antialiasing is on (the default; Options >
+// Video > Detail turns it off, the page's ?postaa=0 for one boot). It runs on the tone-mapped
+// picture before the GUI is drawn, so the HUD and the menus are never touched.
+//
+// The algorithm is the one Timothy Lottes published as FXAA (NVIDIA, 2009-2011): a luma contrast
+// test against the four neighbours, the edge's orientation from the 3x3 neighbourhood, a search
+// along the edge for its two ends, a blend across the edge by the distance to the nearer end, and
+// a sub-pixel term for features thinner than a pixel. This file is written for OpenTES3 from that
+// published description; no NVIDIA source is copied. One pass, no extra targets, no lookup
+// textures, no depth: 5 texture reads on a pixel that is not on an edge (most of the frame), at
+// most 9 + 2 x 10 + 1 on one that is.
+//
+// Rules for the web: GLSL ES 3.00 (no reserved word as a name: omwfxreserved.test.ts), no
+// glsl_version (the web compiles 300 es and dirtyTechniques skips a technique asking for more),
+// and it goes through the WG5 WGSL bake for WebGPU (wgsl-bake.mjs reads every technique here).
+
+fragment main {
+
+    omw_In vec2 omw_TexCoord;
+
+    // A pixel is left alone when the luma range of it and its four neighbours is below
+    // max(EA_ABS, EA_REL x the brightest of them): dark noise and soft gradients stay untouched.
+    const float EA_ABS = 0.0312;
+    const float EA_REL = 0.125;
+    // How much of the sub-pixel blend is applied (0: edges only, 1: the full blend). Kept at half
+    // so Morrowind's 256 px textures stay as sharp as they are; only geometry edges get the blend.
+    const float EA_SUBPIX = 0.5;
+    // Steps of the search along an edge, each way (eaStride: texels per step).
+    const int EA_STEPS = 10;
+
+    float eaLuma(vec3 c)
+    {
+        return dot(c, vec3(0.299, 0.587, 0.114));
+    }
+
+    float eaLumaAt(vec2 uv)
+    {
+        return eaLuma(omw_GetLastShader(uv).rgb);
+    }
+
+    // Texels per search step: fine near the pixel, coarse far along a long edge (a roof line).
+    float eaStride(int i)
+    {
+        if (i < 4)
+            return 1.0;
+        if (i < 6)
+            return 1.5;
+        if (i < 8)
+            return 2.0;
+        if (i < 9)
+            return 4.0;
+        return 8.0;
+    }
+
+    void main()
+    {
+        vec2 px = omw.rcpResolution;
+        vec4 centre = omw_GetLastShader(omw_TexCoord);
+        float lM = eaLuma(centre.rgb);
+        float lN = eaLumaAt(omw_TexCoord + vec2(0.0, px.y));
+        float lS = eaLumaAt(omw_TexCoord - vec2(0.0, px.y));
+        float lE = eaLumaAt(omw_TexCoord + vec2(px.x, 0.0));
+        float lW = eaLumaAt(omw_TexCoord - vec2(px.x, 0.0));
+        float lMin = min(lM, min(min(lN, lS), min(lE, lW)));
+        float lMax = max(lM, max(max(lN, lS), max(lE, lW)));
+        float range = lMax - lMin;
+        if (range < max(EA_ABS, lMax * EA_REL))
+        {
+            omw_FragColor = centre;
+            return;
+        }
+
+        float lNE = eaLumaAt(omw_TexCoord + px);
+        float lSW = eaLumaAt(omw_TexCoord - px);
+        float lNW = eaLumaAt(omw_TexCoord + vec2(-px.x, px.y));
+        float lSE = eaLumaAt(omw_TexCoord + vec2(px.x, -px.y));
+
+        // Second differences across y (large on a horizontal edge) and across x (a vertical one).
+        float acrossY = abs(lNW + lSW - 2.0 * lW) + 2.0 * abs(lN + lS - 2.0 * lM) + abs(lNE + lSE - 2.0 * lE);
+        float acrossX = abs(lNW + lNE - 2.0 * lN) + 2.0 * abs(lW + lE - 2.0 * lM) + abs(lSW + lSE - 2.0 * lS);
+        bool horizontal = acrossY >= acrossX;
+
+        // The neighbour across the edge is the one with the larger step from this pixel.
+        float lNeg = horizontal ? lS : lW;
+        float lPos = horizontal ? lN : lE;
+        float gNeg = abs(lNeg - lM);
+        float gPos = abs(lPos - lM);
+        float across = horizontal ? px.y : px.x;
+        float lSide = lPos;
+        if (gNeg >= gPos)
+        {
+            across = -across;
+            lSide = lNeg;
+        }
+        float gradient = 0.25 * max(gNeg, gPos);
+        float lEdge = 0.5 * (lM + lSide); // the luma halfway across the edge
+
+        // Walk both ways along the edge from the point halfway across it (the bilinear read there
+        // is the two rows' mean) until the luma leaves the edge's: the edge's two ends.
+        vec2 along = horizontal ? vec2(px.x, 0.0) : vec2(0.0, px.y);
+        vec2 start = omw_TexCoord + (horizontal ? vec2(0.0, 0.5 * across) : vec2(0.5 * across, 0.0));
+        vec2 uvNeg = start - along;
+        vec2 uvPos = start + along;
+        float dNeg = eaLumaAt(uvNeg) - lEdge;
+        float dPos = eaLumaAt(uvPos) - lEdge;
+        bool endNeg = abs(dNeg) >= gradient;
+        bool endPos = abs(dPos) >= gradient;
+        for (int i = 1; i < EA_STEPS; ++i)
+        {
+            if (endNeg && endPos)
+                break;
+            float stride = eaStride(i);
+            if (!endNeg)
+            {
+                uvNeg -= along * stride;
+                dNeg = eaLumaAt(uvNeg) - lEdge;
+                endNeg = abs(dNeg) >= gradient;
+            }
+            if (!endPos)
+            {
+                uvPos += along * stride;
+                dPos = eaLumaAt(uvPos) - lEdge;
+                endPos = abs(dPos) >= gradient;
+            }
+        }
+
+        // Blend across the edge by where this pixel sits between the two ends: half a pixel at an
+        // end, nothing in the middle of a long edge. Only when the nearer end's luma lies on the
+        // other side of the edge's mid luma from this pixel (else the edge does not run past it).
+        float toNeg = horizontal ? (omw_TexCoord.x - uvNeg.x) : (omw_TexCoord.y - uvNeg.y);
+        float toPos = horizontal ? (uvPos.x - omw_TexCoord.x) : (uvPos.y - omw_TexCoord.y);
+        bool negNearer = toNeg < toPos;
+        float span = toNeg + toPos;
+        float shift = 0.5 - min(toNeg, toPos) / span;
+        float dEnd = negNearer ? dNeg : dPos;
+        if ((dEnd < 0.0) == (lM < lEdge))
+            shift = 0.0;
+
+        // Sub-pixel aliasing (a post or a twig thinner than a pixel): how far this pixel is from
+        // its neighbourhood's mean, eased, and scaled by EA_SUBPIX.
+        float mean = (2.0 * (lN + lS + lE + lW) + lNE + lNW + lSE + lSW) / 12.0;
+        float sub = clamp(abs(mean - lM) / range, 0.0, 1.0);
+        sub = (3.0 - 2.0 * sub) * sub * sub;
+        shift = max(shift, sub * sub * EA_SUBPIX);
+
+        vec2 uv = omw_TexCoord + (horizontal ? vec2(0.0, shift * across) : vec2(shift * across, 0.0));
+        omw_FragColor = vec4(omw_GetLastShader(uv).rgb, centre.a);
+    }
+}
+
+technique {
+    description = "Edge anti-aliasing, FXAA-style: smooths jagged geometry edges after the chain, before the GUI.";
+    version = "1.0";
+    author = "OpenTES3";
+    passes = main;
+}

@@ -23,6 +23,8 @@ namespace Settings
         SettingValue<float> mAutoExposureSpeed{ mIndex, "Post Processing", "auto exposure speed",
             makeMaxStrictSanitizerFloat(0.0001f) };
         SettingValue<bool> mTransparentPostpass{ mIndex, "Post Processing", "transparent postpass" };
+        // OT3-1068: shaders/edgeaa.omwfx appended after the chain (PostProcessor::loadChain).
+        SettingValue<bool> mEdgeAntialiasing{ mIndex, "Post Processing", "edge antialiasing" };
     };
 }
 

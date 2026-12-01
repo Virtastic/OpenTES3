@@ -210,6 +210,13 @@ state PROTECTED against the sky root's OVERRIDE Depth. It calls WebGL2's own que
 (`GLES3/gl3.h`) directly: `osg::GLExtensions` gets its query pointers from emscripten's
 GetProcAddress, which maps `glGenQueries` to WebGL1's `EXT_disjoint_timer_query`
 (`emscripten_glGenQueriesEXT`), absent on WebGL2 (the frame threw on `createQueryEXT`).
+Under post-processing the web scene is single-sample (above), so the default game had no
+anti-aliasing at all. `[Post Processing] edge antialiasing = true` (OT3-1068) has
+`PostProcessor::loadChain` append `shaders/edgeaa.omwfx`, an FXAA-style edge pass written from
+the published algorithm, after the user chain: internal (not in `chain`, Lua's `getChain` or the
+HUD), kept last by `enableTechnique`, toggled live by the Options > Video > Detail checkbox
+(`setEdgeAntialiasing`). It runs before the GUI, so menus and text stay sharp; WebGPU runs the
+same pass from the WG5 WGSL bake. The page's `?postaa=0` turns it off for one boot.
 
 ---
 
@@ -404,7 +411,7 @@ needs a surface vanilla Lua does not expose; no upstream file is patched for the
 - `openmw/apps/openmw/mwrender/npcanimation.cpp`
 - `openmw/apps/openmw/mwrender/objects.cpp`
 - `openmw/apps/openmw/mwrender/pingpongcanvas.cpp`
-- `openmw/apps/openmw/mwrender/postprocessor.cpp`
+- `openmw/apps/openmw/mwrender/postprocessor.cpp` — OT3-1068: the edge anti-aliasing pass (`shaders/edgeaa.omwfx`, new) appended after the chain
 - `openmw/apps/openmw/mwrender/precipitationocclusion.cpp` — OT3-1014: `orthoDepthMap` samples NEAREST on the web (a LINEAR depth texture is incomplete on WebGL2)
 - `openmw/apps/openmw/mwrender/postprocessor.hpp`
 - `openmw/apps/openmw/mwrender/renderingmanager.cpp`

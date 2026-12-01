@@ -212,7 +212,16 @@ namespace MWRender
         void loadChain();
         void saveChain();
 
+        // OT3-1068: the edge anti-aliasing pass (shaders/edgeaa.omwfx), [Post Processing] edge
+        // antialiasing. loadChain appends it after the user chain; this turns it on or off live
+        // (the Options checkbox, RenderingManager::processChangedSettings). It is internal (not in
+        // getChain for Lua and the HUD, never saved into 'chain') and stays the last technique.
+        static constexpr std::string_view sEdgeAntialiasingTechnique = "edgeaa";
+        void setEdgeAntialiasing(bool enabled);
+
     private:
+        std::shared_ptr<Fx::Technique> edgeAntialiasingTechnique();
+
         void populateTechniqueFiles();
 
         size_t frame() const { return mViewer->getFrameStamp()->getFrameNumber(); }

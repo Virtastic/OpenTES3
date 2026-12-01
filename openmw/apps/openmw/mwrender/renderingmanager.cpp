@@ -1492,6 +1492,11 @@ namespace MWRender
                 mPostProcessor->setSamples(Settings::video().mAntialiasing);
 #endif
             }
+            else if (it->first == "Post Processing" && it->second == "edge antialiasing")
+            {
+                // OT3-1068: the edge anti-aliasing pass, on or off with no reload (Options checkbox).
+                mPostProcessor->setEdgeAntialiasing(Settings::postProcessing().mEdgeAntialiasing);
+            }
             else if (it->first == "Post Processing" && it->second == "enabled")
             {
                 if (Settings::postProcessing().mEnabled)
