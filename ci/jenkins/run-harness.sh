@@ -61,6 +61,10 @@ if [ "${HARNESS_PREPARED:-0}" != 1 ]; then
   for f in openmw.wasm openmw.data openmw.js openmw.wasm.br openmw.data.br openmw.js.br; do
     docker cp "$cid:/srv/e/$hash/$f" "play/$f.new" && mv "play/$f.new" "play/$f"
   done
+  # OT3-1029 (round 10): the wasm symbol map (--emit-symbol-map), when the image has one: names the
+  # wasm functions of a HARNESS_WG_PROFILE capture (wasm-build/frame-profile.mjs). Optional.
+  { docker cp "$cid:/srv/e/$hash/openmw.js.symbols" play/openmw.js.symbols.new 2>/dev/null \
+      && mv play/openmw.js.symbols.new play/openmw.js.symbols; } || rm -f play/openmw.js.symbols
   # OT3-1072: the free ?nomw demo is its own package (/srv/demo/<its hash>/), no longer inside
   # openmw.data. play/index.html is unstamped here, so it loads both from play/ (flat), like the
   # engine. Every ?nomw scenario (s300-s304, s781, ...) needs it.
@@ -156,7 +160,7 @@ PASS_ENV=""
 # QUEST_* (OT3-645): the quest matrix s710 skips unless QUEST_MATRIX=1 (QUESTBOT.md "The matrix");
 # QUEST_PRESET names a slice of it (ci/jenkins/run-quest-matrix.sh runs them all), QUEST_KEEPALIVE=0
 # lets its character and the escorts die (OT3-892, OT3-936).
-for v in HARNESS_SHADERLOG HARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS \
+for v in HARNESS_SHADERLOG HARNESS_WG_PROFILE HARNESS_WG_PROFILE_S HARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS \
     QUEST_MATRIX QUEST_MODE QUEST_FILTER QUEST_KINDS QUEST_LIMIT QUEST_BUDGET_MIN QUEST_PLANS QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done

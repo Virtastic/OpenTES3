@@ -951,6 +951,14 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     };
     // OT3-442: a raw CDP call on this client's page (Emulation.setCPUThrottlingRate, ...).
     handle.cdp = (method, params = {}) => bsend(method, params, sessionId);
+    // OT3-1029 (round 10): the BROWSER target's CDP (Tracing.start/end, IO.read: the domains that
+    // trace every process, the GPU process included, not this page alone) and its events.
+    handle.browserCdp = (method, params = {}) => bsend(method, params);
+    handle.onBrowserCdp = (method, fn) => {
+      const on = (ev) => { const m = JSON.parse(ev.data); if (!m.sessionId && m.method === method) fn(m.params); };
+      browser.addEventListener('message', on);
+      return () => browser.removeEventListener('message', on);
+    };
     // OT3-482: this page's CDP events (e.g. Page.screencastFrame); returns the unsubscribe.
     handle.onCdp = (method, fn) => {
       const on = (ev) => { const m = JSON.parse(ev.data); if (m.sessionId === sessionId && m.method === method) fn(m.params); };

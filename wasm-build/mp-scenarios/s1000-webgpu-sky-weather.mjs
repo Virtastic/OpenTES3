@@ -79,6 +79,7 @@ import { BOOT, RETAIL } from './_phase.mjs';
 import { cellOf } from './_dayone.mjs';
 import { forceWeather, pinHour, poseNow, reachPose, setupCamera, snapToSpot } from './_fixedpose.mjs';
 import { awaitSky, envNum, openPass, webgpuBakeHere } from './_webgpuab.mjs';
+import { profileQuery } from '../frame-profile.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
 import { decodePng } from '../image-diff.mjs';
 import { CHARGEN, SKY_ARRIVE_S, SKY_REGIONS, SKY_SPOT, SKY_VIEWS, SKY_WEATHER, bandStats, cropImage, flashSeries, particleVerdict, skyPlan,
@@ -139,7 +140,7 @@ export default async function run(ctx) {
   };
 
   try {
-    const a = await ctx.launchClient('sky', '&shaderlog=1', { ...BOOT, chromeArgs });
+    const a = await ctx.launchClient('sky', '&shaderlog=1' + profileQuery(), { ...BOOT, chromeArgs });
     try {
       await a.dismissTour().catch(() => {});
       pass.client(a);
@@ -246,7 +247,7 @@ export default async function run(ctx) {
 /** A new character off the prison ship: the sky from the deck, then with the race window open. */
 async function chargenLeg(ctx, pass, chromeArgs) {
   const { failures } = pass;
-  const n = await ctx.launchClient('sky-new', '', { retail: true, newGame: true, joinTimeoutMs: 600_000, charId: 'c' + randomBytes(12).toString('hex'), chromeArgs });
+  const n = await ctx.launchClient('sky-new', profileQuery(), { retail: true, newGame: true, joinTimeoutMs: 600_000, charId: 'c' + randomBytes(12).toString('hex'), chromeArgs });
   try {
     await n.dismissTour(15_000).catch(() => {});
     pass.client(n);

@@ -25,6 +25,8 @@ import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../g
 import { GPU_COUNTERS_RE, dropVerdict, gpuFaults, isScene } from '../webgpu-walk.mjs';
 import { SKY_ARRIVE_S, acceptPairVerdict, acceptSheet, isWebgpuBake, pairPasses, sampleExpr, skyArrived, skyOf, speedSummary } from '../webgpu-accept-sky.mjs';
 import { pinViewDistance, poseNow, settleScene, viewDistNow } from './_fixedpose.mjs';
+import { captureFrameProfile, loadSymbols, profileReport, profileWanted, splitLine } from '../frame-profile.mjs';
+import { cpuLine } from '../gpu-memory.mjs';
 
 export const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
@@ -192,6 +194,23 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
           + (perf ? `; perf: ${wgpuPerfLine(perf)}` : '');
       }
       shots.push(shot);
+      // OT3-1029 (round 10): HARNESS_WG_PROFILE=<views|all>: where this view's frame goes, after the
+      // unprofiled sample (frame-profile.mjs). Measurement only: never a failure.
+      if (profileWanted(name)) {
+        try {
+          const cap = await captureFrameProfile(c, { seconds: envNum('HARNESS_WG_PROFILE_S', 4), sleep: ctx.sleep });
+          const base = join(out, `${renderer}-${name}`);
+          if (cap.profile) writeFileSync(`${base}.cpuprofile`, JSON.stringify(cap.profile));
+          if (cap.trace) writeFileSync(`${base}.trace.json`, JSON.stringify(cap.trace));
+          const rep = profileReport(cap, { symbols: loadSymbols() });
+          writeFileSync(`${base}.profile.json`, JSON.stringify({ view: name, renderer, frameP50: frame.p50, frameMean: frame.mean, cpu: cap.cpu, phase: cap.phase,
+            perf: cap.perf, errors: cap.errors, report: rep }, null, 2) + '\n');
+          shot.profile = { files: `${base}.*`, frames: rep.frames, errors: cap.errors };
+          const busy = (rep.threads?.threads ?? []).slice(0, 5).map((t) => `${t.thread} ${Math.round(t.busyMs / Math.max(1, rep.frames ?? 1) * 100) / 100}`).join(', ');
+          ctx.log(`PROFILE ${name} [${renderer}]: ${rep.split?.byPhase ? splitLine(rep.split) : 'no profile'}; traced busy ms a frame: ${busy || '-'}; `
+            + `${cpuLine(cap.cpu)}; phase ${JSON.stringify(cap.phase)}${cap.errors.length ? `; errors ${cap.errors.join(' | ')}` : ''}`);
+        } catch (e) { ctx.log(`PROFILE ${name} [${renderer}]: not captured: ${errMsg(e)}`); }
+      }
       ctx.log(`VIEW ${name} [${renderer}] by ${c.name} in ${shot.cell}: frame p50 ${frame.p50} p95 ${frame.p95} ms (${frame.frames} frames), `
         + `${stats.colours} colours lum ${stats.meanLum}${settled ? `, settled ${settled.s} s${settled.ok ? '' : ` NOT (${settled.reason})`}` : ''}, `
         + `view distance ${vd.raw}, sky ${sky ? JSON.stringify(sky) : 'none'} -> ${png}${extra}`);
