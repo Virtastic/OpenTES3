@@ -549,6 +549,20 @@ meshes:
             // A hand fix and an alpha fix of the shipped list, found by their normalised paths.
             EXPECT_NE(MeshFixList::parse(text).find("meshes/i/in_prison_ship.nif"), nullptr);
             EXPECT_NE(MeshFixList::parse(text).find("meshes/o/flora_chokeweed_01.nif"), nullptr);
+            // OT3-1131: the alpha block for every placed world mesh (our MOP rebuild's flora pass).
+            {
+                const MeshFixList all = MeshFixList::parse(text);
+                for (const char* path : { "meshes/f/flora_bc_fern_04.nif", "meshes/f/flora_tree_wg_06.nif" })
+                {
+                    const auto* entries = all.find(path);
+                    ASSERT_NE(entries, nullptr) << path;
+                    bool alpha = false;
+                    for (const MeshFixEntry& entry : *entries)
+                        for (const MeshFix& fix : entry.mFixes)
+                            alpha = alpha || fix.mAlphaTest.has_value();
+                    EXPECT_TRUE(alpha) << path;
+                }
+            }
             // OT3-1075: the texture-remap block (58 meshes, 85 names) and the Bonewalker UV entries.
             const MeshFixList shipped = MeshFixList::parse(text);
             const auto* balcony = shipped.find("meshes/x/ex_hlaalu_balcony_01.nif");
