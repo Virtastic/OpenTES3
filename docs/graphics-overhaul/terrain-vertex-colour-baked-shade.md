@@ -52,11 +52,23 @@ each radius (trees with no other placement within 512 units, 1,461 of them):
 ## What goes wrong under modern lighting
 
 1. **A dark stain in sunlight, with the real shadow somewhere else.** With `match sunlight to sun = true`, the sun's
-   elevation is about 79 degrees at noon, 36 degrees at 09:00 and 0 at 06:00 and 20:00. A canopy about 600 units up
-   throws its shadow 0.19 x that height from the trunk at noon (about 115 units: on the disc), 1.4x at 09:00 (about
-   840 units: clear of the disc), and much more towards dusk. So from mid-morning to mid-afternoon each tree has two
-   dark patches: the painted disc under the trunk, lit by full sun, and the real shadow map's shadow (OT3-985: object
-   shadows are on for mid and high) beside it on bright ground.
+   elevation is about 79 degrees at noon, 36 degrees at 09:00 and 0 at 06:00 and 20:00. A canopy throws its shadow
+   0.19 x its height from the trunk at noon and 1.4x at 09:00, and much more towards dusk.
+   - **Measured canopy heights (pass 22).** From the tree NIFs' vertices (each shape's own transform; parent nodes
+     ignored) times each placement's scale, over 12,801 of the 13,364 placements of `flora_tree_*`, `flora_bc_tree_*`,
+     `flora_ashtree_*` and `flora_emp_parasol_*` (the 531 unmeasured are the four `flora_tree_0N` meshes and stumps):
+     the tree top is p25 506, **p50 627**, p75 750, p90 913 units; the canopy's own height (the median of the
+     vertices in the upper 60%) is p25 329, **p50 423**, p75 624. The earlier 600-unit estimate was the tree top, not
+     the canopy.
+   - So the canopy's shadow centre lands 64 / **82** / 121 units from the trunk at noon (on the disc, whose ring
+     reaches 0.81 at 384 units) and 452 / **582** / 859 units at 09:00 (clear of the disc for the median tree, at its
+     edge for the smallest quarter). The finding stands, about half an hour later in the morning for small trees: from
+     about 09:30 to 14:30 each tree has two dark patches: the painted disc under the trunk, lit by full sun, and the
+     real shadow map's shadow (OT3-985: object shadows are on for mid and high) beside it on bright ground.
+   - **Paged trees do cast.** Object paging's merged chunks carry `Mask_Static` (`objectpaging.cpp:1015, :1032`), the
+     chunk manager adds that to the terrain root's mask (`quadtreeworld.cpp:652`), and `object shadows = true` puts
+     `Mask_Static` in the shadow cast mask (`renderingmanager.cpp:227-229`; the page sets terrain shadows on, so the
+     traversal enters the terrain root). V2's assumption holds on mid and high, within the shadow distance.
    - Worked example: Clear, 09:30, ambient about 0.55, sun times N.L about 0.6. The disc in sun is
      `0.42 x (0.55 + 0.6) = 0.48`, against the sunlit ground at the ring, `0.80 x 1.15 = 0.92`. That is a blot at 0.52x
      its surroundings where nothing casts a shadow. A canopy hides part of the sky, not the sun, so sunlit ground under
