@@ -1125,7 +1125,11 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // as the button is down). Nothing in this harness could produce one before, which is why
     // every combat test drives the synthetic `hitn:` command instead — and why a fault in the
     // INPUT path rather than the combat path would leave the whole suite green.
-    handle.mouseHold = async (ms = 700, button = 'left') => {
+    // opts (OT3-1163 s171 on 68b76f61): a player keeps the mark in front of them while the
+    // attack charges. opts.tick, an async callback run every opts.every ms (default 200) while the
+    // button is down (re-face a mark that moves); opts.until, an async predicate checked after
+    // opts.minMs (default 0) that lets go EARLY (ms is then the cap). Without opts: as before.
+    handle.mouseHold = async (ms = 700, button = 'left', opts = {}) => {
       const box = await handle.eval(
         `(function(){ var c = document.querySelector('canvas');
            if (!c) return null; var r = c.getBoundingClientRect();
@@ -1135,6 +1139,19 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       const base = { x, y, button, clickCount: 1 };
       await bsend('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 0 }, sessionId);
       await bsend('Input.dispatchMouseEvent', { type: 'mousePressed', ...base, buttons: 1 }, sessionId);
+      if (typeof opts.tick === 'function' || typeof opts.until === 'function') {
+        const t0 = Date.now(), every = Math.max(50, opts.every ?? 200), minMs = Math.min(ms, opts.minMs ?? 0);
+        try {
+          while (Date.now() - t0 < ms) {
+            if (typeof opts.tick === 'function') await opts.tick();
+            if (typeof opts.until === 'function' && Date.now() - t0 >= minMs && (await opts.until())) break;
+            await new Promise((r) => setTimeout(r, Math.max(0, Math.min(every, ms - (Date.now() - t0)))));
+          }
+        } finally {
+          await bsend('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base, buttons: 0 }, sessionId);
+        }
+        return;
+      }
       await new Promise((r) => setTimeout(r, ms));
       await bsend('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base, buttons: 0 }, sessionId);
     };
