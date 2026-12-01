@@ -54,10 +54,13 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     assert.match(read('mwmp', 'luabindings.cpp'), /Threat::notePull\(v, a\)/);
     const seq = read('mwmechanics', 'aisequence.cpp');
     assert.match(seq, /Threat::chooseTarget\(actor, \*this, targets, vanilla, duration\)/);
-    assert.match(seq, /Threat::idle\(actor\)/);
+    assert.match(seq, /Threat::idle\(actor, \*this\)/);
+    // The fight that ends under the table (its last target vanished) resets the actor too.
+    assert.ok((seq.match(/Threat::idle\(actor, \*this\)/g) ?? []).length >= 3, 'idle on an empty sequence, after the vanilla loop emptied it, and out of combat');
     const glue = readFileSync(join(MECH, 'threat.cpp'), 'utf8');
     // Vanilla stands for guards, pursuit and crime fights; a fork's copy is its own table.
     assert.match(glue, /isInPursuit\(\) \|\| actor\.getClass\(\)\.isClass\(actor, "Guard"\)/);
+    assert.match(glue, /!victim\.getClass\(\)\.isClass\(victim, "Guard"\)/, 'no table is kept for a guard');
     assert.match(glue, /avatarBounty\(front\.getCellRef\(\)\.getRefNum\(\)\) > 0/);
     assert.match(glue, /phasesMeet\(actor\.getCellRef\(\)\.getRefNum\(\), body\.getCellRef\(\)\.getRefNum\(\)\)/);
     const cmake = read('CMakeLists.txt');

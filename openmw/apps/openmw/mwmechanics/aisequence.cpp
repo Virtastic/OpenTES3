@@ -263,6 +263,8 @@ namespace MWMechanics
         if (mPackages.empty())
         {
             mLastAiPackage = AiPackageTypeId::None;
+            if (Threat::on())
+                Threat::idle(actor, *this); // OT3-1077: the fight is over, its table with it
             return;
         }
 
@@ -345,7 +347,11 @@ namespace MWMechanics
             }
 
             if (mPackages.empty())
+            {
+                if (Threat::on())
+                    Threat::idle(actor, *this);
                 return;
+            }
 
             // OT3-1077 (sim peer, [aggro]): THE THREAT TABLE NAMES THE TARGET among the player sides
             // this actor fights (mechanics/threat.hpp): the most damage, healing and pulling, with
@@ -385,7 +391,7 @@ namespace MWMechanics
             packageTypeId = package->getTypeId();
         }
         else if (Threat::on())
-            Threat::idle(actor); // OT3-1077: out of combat, its threat table is forgotten
+            Threat::idle(actor, *this); // OT3-1077: out of combat, its threat table is forgotten
 
         try
         {

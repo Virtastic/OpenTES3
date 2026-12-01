@@ -107,7 +107,12 @@ namespace MWMechanics::Threat
             const ESM::RefNum r = actor.getCellRef().getRefNum();
             char buf[48];
             std::snprintf(buf, sizeof(buf), " ref=%d:%u", r.mContentFile, r.mIndex);
-            return actor.getCellRef().getRefId().toDebugString() + buf;
+            // The record id bare ("mudcrab ref=1:341046"), not toDebugString's quoted form: the
+            // scenarios match these lines (s1310).
+            std::string id = actor.getCellRef().getRefId().toDebugString();
+            if (id.size() >= 2 && id.front() == '"' && id.back() == '"')
+                id = id.substr(1, id.size() - 2);
+            return id + buf;
         }
 
         float distance(const MWWorld::Ptr& a, const MWWorld::Ptr& b)
@@ -120,7 +125,8 @@ namespace MWMechanics::Threat
         {
             return on() && !victim.isEmpty() && !attacker.isEmpty() && victim != attacker
                 && victim.getClass().isActor() && attacker.getClass().isActor() && victim != getPlayer()
-                && ownerKeyOf(victim) == 0;
+                && ownerKeyOf(victim) == 0 && !victim.getClass().isClass(victim, "Guard")
+                && !victim.getClass().getCreatureStats(victim).getAiSequence().isInPursuit();
         }
 
         MWMP::Aggro::Table* tableFor(const MWWorld::Ptr& victim)
@@ -377,12 +383,23 @@ namespace MWMechanics::Threat
         return out;
     }
 
-    void idle(const MWWorld::Ptr& actor)
+    void idle(const MWWorld::Ptr& actor, AiSequence& seq)
     {
         auto& reg = registry();
         if (reg.size() == 0)
             return;
-        reg.erase(keyOf(actor));
+        const Key self = keyOf(actor);
+        MWMP::Aggro::Table* t = reg.find(self);
+        if (t == nullptr)
+            return;
+        // The fight ended under the table (its last target vanished, died, or the engine gave
+        // up the chase): the table has emptied, so the actor resets as it does after a drop.
+        const bool had = !t->empty();
+        reg.erase(self);
+        // Never a guard or a pursuer: their fights are vanilla (no table is kept for them; this
+        // only guards a table left from before the actor turned to pursuit).
+        if (had && !seq.isInPursuit() && !actor.getClass().isClass(actor, "Guard"))
+            reset(actor, seq);
     }
 
     std::string describe(const MWWorld::Ptr& actor)

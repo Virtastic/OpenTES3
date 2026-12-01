@@ -51,8 +51,9 @@ namespace MWMechanics
          *  target to fight. */
         Choice chooseTarget(const MWWorld::Ptr& actor, AiSequence& seq, const std::vector<MWWorld::Ptr>& targets,
             int vanillaPick, float duration);
-        /** The actor's sequence has no Combat package in front: its table (if any) is forgotten. */
-        void idle(const MWWorld::Ptr& actor);
+        /** The actor's sequence has no Combat package in front: its table (if any) is forgotten,
+         *  and an actor that still had players in it resets (forgives; heals with resetHeal). */
+        void idle(const MWWorld::Ptr& actor, AiSequence& seq);
 
         /** One line: the actor's table, highest first ("pid=3:42.0* pid=4:12.5"; * = current). */
         std::string describe(const MWWorld::Ptr& actor);
