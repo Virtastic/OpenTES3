@@ -2542,6 +2542,8 @@ actors.handlers.MP_ActorOnDeath = function(data)
     if mp.isSystem() or not mp.grantOnDeath then return end
     local obj = actorOf(data)
     if obj then pcall(mp.grantOnDeath, obj) end
+    -- Finding 066 (s1344): a credited death is this character's fight, whoever landed the blows.
+    if obj and actors.ownDeathGranted then pcall(actors.ownDeathGranted, obj) end
     if obj and mp.onDeathState then pcall(mp.onDeathState, obj, 'at grant') end -- s214
     -- One line per grant (s214): whether it named a body here at all.
     print(string.format('[mp] OnDeath granted: %s id=%s', obj and tostring(obj.recordId) or 'no such actor here', obj and tostring(obj.id) or '-'))
@@ -2578,6 +2580,21 @@ end
 -- and the revived giant beat B to death. A block lifted on a dead actor now mutes OnDeath on it
 -- (the muted read drops the flag); a live death after this is a new one (MP_ActorDeath).
 local greetHeld = {} -- refKey -> true: blocked here ({mine:false}) and not lifted since
+-- OT3-1063 finding 066 (s1344 on the release 8 images): THE CREDITED DEATH'S SCRIPT IS NOT A
+-- BYSTANDER'S. B, in A's party, landed every blow on A's Hircine aspect, so the server told A
+-- {mine:false} (only blow landers own the fight) and A's engine held the aspect's local script
+-- (OT3-718). The death was A's (quests.ts sendOnDeath: the fighters and the party sharing the
+-- kill), the grant was stored, and the held aspect1Script never read it: BM_WildHunt stayed at 87.
+-- The grant lifts the hold (never muting the OnDeath it brings), and a later {mine:false} for the
+-- same actor does not hold it again until the fight is over ({mine:true}, its reset).
+actors.deathOwned = {} -- refKey -> true (a field, not a local: this chunk is near the local limit)
+function actors.ownDeathGranted(obj)
+    local okK, key = pcall(refKeyOf, obj)
+    if not (okK and key) then return end
+    actors.deathOwned[key] = true
+    greetHeld[key] = nil
+    if mp.blockForcedGreeting then pcall(mp.blockForcedGreeting, obj, false) end
+end
 actors.handlers.MP_ForcedGreeting = function(data)
     if mp.isSystem() or not mp.blockForcedGreeting then return end
     local obj = actorOf(data)
@@ -2585,6 +2602,8 @@ actors.handlers.MP_ForcedGreeting = function(data)
     if not obj then return end
     local okK, key = pcall(refKeyOf, obj)
     if not okK then key = nil end
+    if data.mine ~= true and key and actors.deathOwned[key] then return end -- finding 066
+    if data.mine == true and key then actors.deathOwned[key] = nil end
     if data.mine ~= true then
         if key then greetHeld[key] = true end
     elseif key and greetHeld[key] then

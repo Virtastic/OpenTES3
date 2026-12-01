@@ -80,3 +80,15 @@ No new kind of defect. `item.unexplained_increase` (census-office loot, bread, T
 are one burst (SaintJiub, 16:27:13, 14 items in 30 ms): the same census-office loot put into a container; the server
 holds no record of those items (058's unexplained increase), so the put is refused. 058's fix (60ec12da7) records the
 chargen cells' loot and with it the put. Watch for `contain.put_refused` after the next release.
+
+## Release 8 proof (s1344 failed): the owner's own OnDeath was held, not blocked by this fix
+
+On 63759b64 the server did what this finding asks: `quest.ondeath_grant` credited A only (B, the follower, not named).
+A's engine stored the grant (`OnDeath grant stored`, `grant=1`, the body dead, `hasDied=1` for 8 s) and never read it:
+`[mp] local script held: a bystander of the fight with 0x3007abf`. B landed every blow, so the fight's owners
+(GreetOwners: blow landers only) were B, A was told `{mine:false}` and its copy of aspect1Script was held (OT3-718).
+Not this finding's server change, and older than release 8: before it the same hold stopped A, while B wrongly ran it.
+**Fix** (`actors.lua` `actors.ownDeathGranted`): the OnDeath grant is the server's word that the death is this
+character's, so it lifts the hold (never muting the OnDeath it brings) and a later `{mine:false}` for that actor does
+not hold it again until the fight is over (`{mine:true}`). Lua runner "finding 066" (4 checks) fails on the old
+actors.lua. Engine + peer bake (client Lua).

@@ -17264,6 +17264,44 @@ do
         m3 and m4 and m5 and nNever == 1 and #muted == 1)
     end
   end
+  -- OT3-1063 finding 066 (s1344, release 8 proof): B landed every blow on A's Hircine aspect, so A
+  -- was told {mine:false} and held the aspect's script; A's OnDeath grant must lift that hold (and a
+  -- later {mine:false} must not put it back) or the granted OnDeath is never read (BM_WildHunt 87).
+  do
+    fresh()
+    package.loaded['scripts.mp.actors'] = nil
+    local envG = stubs.install({})
+    local blocks, granted, muted = {}, {}, {}
+    envG.mp.blockForcedGreeting = function(o, on) blocks[#blocks + 1] = { o = o, on = on } end
+    envG.mp.grantOnDeath = function(o) granted[#granted + 1] = o end
+    envG.mp.muteOnDeath = function(o, on) muted[#muted + 1] = { o = o, on = on } end
+    local aspect = { id = '0x3007abf', recordId = 'bm_hircine_straspect', contentFile = 'bloodmoon.esm',
+      cell = { isExterior = false, name = "Solstheim, Mortrag Glacier: Huntsman's Hall" }, isValid = function() return true end }
+    local hall = "solstheim, mortrag glacier: huntsman's hall"
+    local actorsG = require('scripts.mp.actors')
+    actorsG.init({ ownIdFn = function() return 2 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      ownCellKeyFn = function() return hall end })
+    local deadNow = false
+    local prevDead = envG.types.Actor.isDead
+    envG.types.Actor.isDead = function() return deadNow end
+    local g1 = pcall(actorsG.handlers.MP_ForcedGreeting, { ref = aspect, cellKey = hall, mine = false })
+    local heldFirst = blocks[1] and blocks[1].on == true
+    local g2 = pcall(actorsG.handlers.MP_ActorOnDeath, { ref = aspect, cellKey = hall })
+    deadNow = true
+    local g3 = pcall(actorsG.handlers.MP_ForcedGreeting, { ref = aspect, cellKey = hall, mine = false })
+    check('finding 066: the OnDeath grant lifts the bystander hold on the credited death\'s actor (its script reads the grant)',
+      g1 and g2 and heldFirst and #granted == 1 and blocks[#blocks].o == aspect and blocks[#blocks].on == false,
+      'blocks ' .. #blocks .. ' last on=' .. tostring(blocks[#blocks] and blocks[#blocks].on))
+    check('...a later {mine:false} for the same actor does not hold it again', g3 and blocks[#blocks].on == false and #blocks == 2,
+      tostring(#blocks))
+    local g4 = pcall(actorsG.handlers.MP_ForcedGreeting, { ref = aspect, cellKey = hall, mine = true })
+    check('...the fight\'s end ({mine:true}) does not mute the granted OnDeath, and holds may come again after it',
+      g4 and #muted == 0)
+    deadNow = false
+    pcall(actorsG.handlers.MP_ForcedGreeting, { ref = aspect, cellKey = hall, mine = false })
+    check('...after the fight is over a new fight by others holds it again', blocks[#blocks].on == true)
+    envG.types.Actor.isDead = prevDead
+  end
   do
     local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
     local rs = lb:match('api%["resurrect"%](.-)"MPResurrect"') or ''
