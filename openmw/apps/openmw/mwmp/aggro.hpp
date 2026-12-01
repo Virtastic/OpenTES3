@@ -165,11 +165,24 @@ namespace MWMP::Aggro
         int buff(Key healer, Key ally, const Tunables& t);
         /** Remove `who` from every table (a disconnect). */
         void forget(Key who);
+        /** Whether any table holds `who`. */
+        bool holds(Key who) const;
+
+        /** The player id behind `who` (an avatar key): `live`, the avatar registry's answer now,
+         *  when it has one (remembered), else the id last seen for `who`, 0 if never seen. The
+         *  avatar registry lets a player go the moment its puppet despawns, and a table notices
+         *  that disconnect on the actor's next frame: without this the drop names nobody
+         *  (s1310 on fb7ea79e: "aggro drop: mudcrab ... pid=0 (disconnect)"). Bounded: once
+         *  kMaxPlayers ids are kept, those of keys no table holds are let go. */
+        int playerOf(Key who, int live);
+        std::size_t playersKnown() const { return mPlayers.size(); }
+        static constexpr std::size_t kMaxPlayers = 512;
 
         const std::unordered_map<Key, Table>& tables() const { return mTables; }
 
     private:
         std::unordered_map<Key, Table> mTables;
+        std::unordered_map<Key, int> mPlayers;
     };
 }
 

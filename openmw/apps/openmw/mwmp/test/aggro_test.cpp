@@ -241,6 +241,27 @@ static void testPerCopy()
     CHECK(reg.find(variant) == nullptr && reg.size() == 1);
 }
 
+// s1310 on fb7ea79e: A relogged, the avatar registry let A's puppet go first, and the drop the
+// crab's table logged a frame later named "pid=0 (disconnect)". The id seen while the body was
+// there answers for it after.
+static void testPlayerIds()
+{
+    Tunables t;
+    Registry reg;
+    reg.get(NPC).hit(A, 100.f, t);
+    CHECK(reg.playerOf(A, 2) == 2); // the registry knows A: remembered
+    CHECK(reg.playerOf(A, 0) == 2); // A's puppet despawned: still A's id
+    CHECK(reg.playerOf(B, 0) == 0); // never seen: nobody
+    CHECK(reg.playerOf(0, 7) == 0);
+    CHECK(reg.playerOf(A, 4) == 4); // the registry's live answer wins
+    CHECK(reg.holds(A) && !reg.holds(B));
+    // Bounded: once full, the ids of keys no table holds go; A (held) stays.
+    for (std::uint32_t i = 0; i < Registry::kMaxPlayers + 10; ++i)
+        reg.playerOf(keyOf(-1, 5000 + i), 100 + static_cast<int>(i));
+    CHECK(reg.playersKnown() <= Registry::kMaxPlayers);
+    CHECK(reg.playerOf(A, 0) == 4);
+}
+
 static void testParse()
 {
     Tunables t;
@@ -270,6 +291,7 @@ int main()
     testOwnerCredit();
     testSupport();
     testPerCopy();
+    testPlayerIds();
     testParse();
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 namespace MWMP::Aggro
 {
@@ -340,5 +341,31 @@ namespace MWMP::Aggro
     {
         for (auto& [actor, table] : mTables)
             table.remove(who);
+    }
+
+    bool Registry::holds(Key who) const
+    {
+        for (const auto& [actor, table] : mTables)
+            if (table.has(who))
+                return true;
+        return false;
+    }
+
+    int Registry::playerOf(Key who, int live)
+    {
+        if (who == 0)
+            return 0;
+        if (live > 0)
+        {
+            if (mPlayers.size() >= kMaxPlayers && mPlayers.count(who) == 0)
+            {
+                for (auto it = mPlayers.begin(); it != mPlayers.end();)
+                    it = holds(it->first) ? std::next(it) : mPlayers.erase(it);
+            }
+            mPlayers[who] = live;
+            return live;
+        }
+        const auto it = mPlayers.find(who);
+        return it == mPlayers.end() ? 0 : it->second;
     }
 }

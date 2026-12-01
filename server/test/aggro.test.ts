@@ -63,6 +63,13 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     assert.match(glue, /!victim\.getClass\(\)\.isClass\(victim, "Guard"\)/, 'no table is kept for a guard');
     assert.match(glue, /avatarBounty\(front\.getCellRef\(\)\.getRefNum\(\)\) > 0/);
     assert.match(glue, /phasesMeet\(actor\.getCellRef\(\)\.getRefNum\(\), body\.getCellRef\(\)\.getRefNum\(\)\)/);
+    // A disconnect (the avatar registry lets the body go a frame before the table's tick): the drop
+    // names the player by the id seen while the body was there, and stops the fight with the gone
+    // body by its key, so the reset forgives and heals (s1310 on fb7ea79e: pid=0, fights=1 healed=0).
+    assert.match(glue, /registry\(\)\.playerOf\(k, MWMP::avatarPlayer\(refOf\(k\)\)\)/, 'pidOf remembers the id');
+    assert.match(glue, /if \(!p\.exists\)\s+return p;\s+pidOf\(k\);/, 'the presence check refreshes the id while the body is here');
+    assert.match(glue, /if \(onSide\(target, k\)\)\s+stop\.push_back\(target\);/, 'a drop stops the fight with the gone body');
+    assert.match(glue, /keyOf\(target\) == k \|\| ownerKeyOf\(target\) == k/);
     const cmake = read('CMakeLists.txt');
     assert.match(cmake, /inbounddecode aggro/);
     assert.match(cmake, /summoning\s+threat/);

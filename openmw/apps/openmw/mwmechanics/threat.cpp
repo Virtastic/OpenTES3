@@ -25,6 +25,7 @@
 #include "../mwmp/puppets.hpp"
 
 #include "actorutil.hpp"
+#include "aipackage.hpp"
 #include "aisequence.hpp"
 #include "creaturestats.hpp"
 #include "magiceffects.hpp"
@@ -97,9 +98,30 @@ namespace MWMechanics::Threat
             return MWBase::Environment::get().getWorldModel()->getPtr(refOf(k));
         }
 
+        /** The player id behind an avatar key, also for a body the avatar registry already let go
+         *  (a disconnect: the puppet despawned before the table's tick): the id last seen. */
         int pidOf(Key k)
         {
-            return k == 0 ? 0 : MWMP::avatarPlayer(refOf(k));
+            return k == 0 ? 0 : registry().playerOf(k, MWMP::avatarPlayer(refOf(k)));
+        }
+
+        /** Whether `target` (a body the actor fights) is on the player side `k`: that avatar, or a
+         *  pet that follows it. Matched by key, not through the avatar registry, so a player who
+         *  disconnected (the registry lets the body go first, ownerKeyOf then says 0) still has its
+         *  fight stopped on the drop: s1310 on fb7ea79e kept the crab's combat package against
+         *  A's despawned body, the reset saw fights=1, and the crab neither forgave nor healed. */
+        bool onSide(const MWWorld::Ptr& target, Key k)
+        {
+            if (k == 0 || target.isEmpty())
+                return false;
+            if (keyOf(target) == k || ownerKeyOf(target) == k)
+                return true;
+            if (!target.getClass().isActor())
+                return false;
+            for (const auto& package : target.getClass().getCreatureStats(target).getAiSequence())
+                if (package->sideWithTarget() && keyOf(package->getTarget()) == k)
+                    return true;
+            return false;
         }
 
         std::string nameOf(const MWWorld::Ptr& actor)
@@ -306,6 +328,7 @@ namespace MWMechanics::Threat
                     && body.getCellRef().getCount() > 0;
                 if (!p.exists)
                     return p;
+                pidOf(k); // remembered while the body is here: its drop on a disconnect names it
                 const CreatureStats& st = body.getClass().getCreatureStats(body);
                 // A downed player (or one inside a revive's protection window, OT3-294) is out of
                 // the fight as a dead one is: the peer's AI never starts one with it either.
@@ -329,7 +352,7 @@ namespace MWMechanics::Threat
                 Log(Debug::Info) << "[mp] aggro drop: " << nameOf(actor) << " pid=" << pidOf(k) << " ("
                                  << MWMP::Aggro::dropName(why) << ")";
                 for (const MWWorld::Ptr& target : targets)
-                    if (ownerKeyOf(target) == k)
+                    if (onSide(target, k))
                         stop.push_back(target);
             }
             if (!stop.empty())
