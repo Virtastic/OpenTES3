@@ -17,7 +17,7 @@
 // same line.
 import assert from 'node:assert/strict';
 import { STEP, docByGlobal, factionOf, pick } from './_journey.mjs';
-import { goodbye, stageExpr, stageOf } from './_dialogue.mjs';
+import { dispositionOf, goodbye, stageExpr, stageOf } from './_dialogue.mjs';
 import { MARK, converse, handOver, scriptMove, seam } from './_contract.mjs';
 
 export { seam };
@@ -36,6 +36,9 @@ export const BLADES_JOIN = {
 /** Where an outer door lands a player (the DODT of the door that leads in, Morrowind.esm). */
 const reEscape = (t) => t.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
 export const room = (cell, at) => ({ cell, at, re: new RegExp(`^${reEscape(cell.toLowerCase()).replace(/'/g, '.')}$`, 'i') });
+/** Beside an NPC's placed spot (Morrowind.esm CELL ref DATA): 60 u off it, 10 u up, where the
+ *  s710 matrix stands its players (s710 goTo); the bot's approach does the rest. */
+export const besideNpc = (cell, [x, y, z]) => room(cell, { x: x + 60, y, z: z + 10 });
 export const CAIUS_HOUSE = room("Balmora, Caius Cosades' House", { x: 163, y: -228, z: 192 });
 
 /** A stage the run does not play: the quest: hook, logged as a SEAM. */
@@ -134,4 +137,22 @@ export async function greet(ctx, c, npc, info, { side = 0 } = {}) {
   await goodbye(c).catch(() => {});
   assert.ok(answered.some((x) => want.includes(x)), `${c.name}: ${npc} greeted with INFO ${r.info}, expected ${want.join(' or ')} (responses ${JSON.stringify(r.responses)})`);
   return r;
+}
+
+/** A line whose filter needs `npc` to like the player at least `min`: when the bot reads a lower
+ *  disposition, ModDisposition on that NPC by mwscript: (s710's disposition seam; the player's
+ *  own modifier, OT3-451). Persuasion and bribes are not played (QUESTBOT.md). */
+export async function ensureDisposition(ctx, c, npc, min) {
+  const d = await dispositionOf(c, npc).catch(() => undefined);
+  if (typeof d !== 'number') { ctx.log(`  (${c.name}: ${npc}'s disposition could not be read; the line's expectInfo is the judge)`); return; }
+  if (d >= min) return;
+  const add = Math.ceil(min - d) + 5;
+  seam(ctx, c, `${npc}'s disposition ${d} < ${min}: ModDisposition ${add} by mwscript: (persuasion is not played)`);
+  await c.cmd(`mwscript:${npc}:ModDisposition ${add}`);
+  for (const until = Date.now() + STEP; Date.now() < until;) {
+    const now = await dispositionOf(c, npc).catch(() => undefined);
+    if (typeof now === 'number' && now >= min) return;
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+  ctx.log(`  (${c.name}: ${npc}'s disposition still reads below ${min} after the seam; the line's expectInfo is the judge)`);
 }

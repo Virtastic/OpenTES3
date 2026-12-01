@@ -35,6 +35,8 @@ type Scenario = { file: string; lines: Record<string, Line>; plans: PlanCheck[];
 /** A journal write `Journal "<quest>" <n>` in any of the retail spellings. */
 const journal = (q: string, n: number) => new RegExp(`Journal,?\\s*"?${q}"?\\s*,?\\s*${n}\\b`, 'i');
 const has = (name: string, cmp?: string, value?: number) => (c: Cond[]) => c.some((x) => x.name === name && (cmp === undefined || x.cmp === cmp) && (value === undefined || x.value === value));
+/** A PCLevel filter (function 06). */
+const level = (cmp: string, value: number) => (c: Cond[]) => c.some((x) => x.type === '1' && x.fn === '06' && x.cmp === cmp && x.value === value);
 const all = (...fs: ((c: Cond[]) => boolean)[]) => (c: Cond[]) => fs.every((f) => f(c));
 // The comparison byte of an INFO filter: '0' =, '1' !=, '2' >, '3' >=, '4' <, '5' <=.
 const GE = '3', EQ = '0', LT = '4';
@@ -55,9 +57,28 @@ const SCENARIOS: Record<string, Scenario> = {
       tomb: { topic: 'andrano ancestral tomb', actor: 'sharn gra-muzgob', writes: ['A1_4_MuzgobInformant', 12], result: [/additem\s+"fireblade"\s+1/i, /additem\s+sc_taldamsscorcher\s+2/i, /additem\s+sc_vitality\s+2/i], why: 'A1_4 12 and the gifts' },
       skull: { topic: 'errand', actor: 'sharn gra-muzgob', writes: ['A1_4_MuzgobInformant', 15], result: [/RemoveItem,?\s*"misc_skull_llevule"/i], cond: has('misc_skull_llevule', GE, 1), why: 'takes the skull, A1_4 15' },
       cult: { topic: 'nerevarine cult', actor: 'sharn gra-muzgob', writes: ['A1_4_MuzgobInformant', 20], result: [/AddItem,?\s*"bk_A1_4_SharnsNotes"/i], cond: has('a1_4_muzgobinformant', GE, 15), why: 'the notes, A1_4 20' },
-      hand: { topic: 'orders', actor: 'caius cosades', writes: ['A1_4_MuzgobInformant', 25], result: [/RemoveItem,?\s*"bk_A1_4_SharnsNotes"/i, /PCRaiseRank/i], cond: all(has('bk_a1_4_sharnsnotes', GE, 1), has('a1_4_muzgobinformant', GE, 20)), why: 'takes the notes, A1_4 25, PCRaiseRank' },
+      hand: { topic: 'orders', actor: 'caius cosades', writes: ['A1_4_MuzgobInformant', 25], result: [/RemoveItem,?\s*"bk_A1_4_SharnsNotes"/i, /PCRaiseRank/i], cond: all(has('bk_a1_4_sharnsnotes', GE, 1), has('a1_4_muzgobinformant', GE, 20), level(LT, 3)), why: 'takes the notes, A1_4 25, PCRaiseRank' },
     },
     plans: [['a1_4_muzgobinformant', 1, 'orders'], ['a1_4_muzgobinformant', 10, 'errand'], ['a1_4_muzgobinformant', 12, 'tomb'], ['a1_4_muzgobinformant', 15, 'skull'], ['a1_4_muzgobinformant', 20, 'cult'], ['a1_4_muzgobinformant', 25, 'hand']],
+  },
+  s1101: {
+    file: 's1101-vivec-informants-addhiranirr.mjs',
+    planQuests: /^a1_(v|6)_/,
+    lines: {
+      ...BLADES,
+      orders: { topic: 'orders', actor: 'caius cosades', writes: ['A1_V_VivecInformants', 1], result: [/AddItem,?\s*"bk_A1_V_VivecInformants"/i, /AddItem,?\s*"Gold_001",\s*200/i], cond: all(has('a1_4_muzgobinformant', GE, 25), level(GE, 3)), why: 'A1_V 1 at A1_4 >= 25 and level >= 3' },
+      sevisa: { topic: 'addhiranirr', actor: 'sevisa teran', writes: ['A1_6_AddhiranirrInformant', 10], cond: all(has('a1_v_vivecinformants', GE, 1), has('a1_6_addhiranirrinformant', LT, 30)), why: 'A1_6 10' },
+      agent: { topic: 'census and excise agent', actor: 'addhiranirr', writes: ['A1_6_AddhiranirrInformant', 12], cond: has('a1_v_vivecinformants', GE, 1), why: 'A1_6 12' },
+      duvianus: { topic: 'addhiranirr', actor: 'duvianus platorius', result: [/Choice,?\s*"\[Lie\.\][^"]*",\s*1/i], cond: has('a1_6_addhiranirrinformant', GE, 12), why: 'the menu, 1 = the lie' },
+      lie: { topic: 'addhiranirr', actor: 'duvianus platorius', writes: ['A1_6_AddhiranirrInformant', 15], why: 'the lie, A1_6 15' },
+      agentGone: { topic: 'census and excise agent', actor: 'addhiranirr', writes: ['A1_6_AddhiranirrInformant', 30], cond: has('a1_6_addhiranirrinformant', GE, 15), why: 'A1_6 30' },
+      sixthHouse: { topic: 'sixth house cult', actor: 'addhiranirr', writes: ['A1_6_AddhiranirrInformant', 45], cond: has('a1_6_addhiranirrinformant', EQ, 30), why: 'A1_6 45' },
+      report: { topic: 'orders', actor: 'caius cosades', writes: ['A1_V_VivecInformants', 50], result: [/PCRaiseRank/i, /additem\s+gold_001\s+200/i], cond: all(has('a1_6_addhiranirrinformant', EQ, 45), has('a1_7huleeyainformant', GE, 50), has('a1_10_mehramilo', GE, 50)), why: 'A1_V 50 at A1_6 = 45, PCRaiseRank, 200 gold' },
+    },
+    // A1_V 50: the planner takes the A1_6 = 60 report (7182300462392120168, the sold-out path);
+    // s1101 lies to Duvianus (A1_6 ends at 45), so its report line is pinned by its filter above.
+    plans: [['a1_v_vivecinformants', 1, 'orders'], ['a1_6_addhiranirrinformant', 10, 'sevisa'], ['a1_6_addhiranirrinformant', 12, 'agent'],
+      ['a1_6_addhiranirrinformant', 15, 'duvianus', 'lie'], ['a1_6_addhiranirrinformant', 30, 'agentGone'], ['a1_6_addhiranirrinformant', 45, 'sixthHouse']],
   },
 };
 
