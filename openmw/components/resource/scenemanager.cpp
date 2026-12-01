@@ -2,6 +2,11 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include <osg/AlphaFunc>
 #include <osg/Capability>
@@ -471,6 +476,60 @@ namespace Resource
         osg::ref_ptr<Shader::ReinstateRemovedStateVisitor> reinstateRemovedStateVisitor
             = new Shader::ReinstateRemovedStateVisitor(false);
         node->accept(*reinstateRemovedStateVisitor);
+    }
+
+    void SceneManager::setTextureAtlas(bool enabled)
+    {
+        mTextureAtlas = enabled;
+#ifdef __EMSCRIPTEN__
+        MAIN_THREAD_ASYNC_EM_ASM({ globalThis.__omwAtlas = Object.assign(globalThis.__omwAtlas || {}, { on : $0 }); },
+            enabled ? 1 : 0);
+#endif
+    }
+
+    bool SceneManager::hasNamesakeMaps(const std::string& fileName) const
+    {
+        const VFS::Manager* vfs = mImageManager->getVFS();
+        auto exists = [&](bool use, const std::string& pattern) {
+            if (!use || pattern.empty())
+                return false;
+            std::string name = fileName;
+            Misc::StringUtils::replaceLast(name, ".", pattern + ".");
+            return vfs->exists(VFS::Path::Normalized(name));
+        };
+        return exists(mAutoUseNormalMaps, mNormalMapPattern) || exists(mAutoUseNormalMaps, mNormalHeightMapPattern)
+            || exists(mAutoUseSpecularMaps, mSpecularMapPattern);
+    }
+
+    void SceneManager::publishAtlasStats()
+    {
+#ifdef __EMSCRIPTEN__
+        // OT3-1069: what the atlas pass did (the [telemetry] line's atlas fields and s1283).
+        const SceneUtil::AtlasStats s = SceneUtil::atlasStats();
+        constexpr double mib = 1.0 / (1024.0 * 1024.0);
+        MAIN_THREAD_ASYNC_EM_ASM(
+            {
+                var a = globalThis.__omwAtlas || (globalThis.__omwAtlas = {});
+                a.meshes = $0;
+                a.atlases = $1;
+                a.tiles = $2;
+                a.shapes = $3;
+                a.merged = $4;
+                a.builtMb = $5;
+                a.inputMb = $6;
+                a.liveMb = $7;
+                a.peakMb = $8;
+                a.refusedFit = $9;
+                a.refusedWaste = $10;
+                a.refusedBudget = $11;
+                a.kept = $12;
+                a.buildMs = $13;
+            },
+            double(s.mMeshes), double(s.mAtlases), double(s.mTiles), double(s.mShapes), double(s.mStatesMerged),
+            double(s.mBuiltBytes) * mib, double(s.mInputBytes) * mib, double(s.mLiveBytes) * mib,
+            double(s.mPeakLiveBytes) * mib, double(s.mRefusedFit), double(s.mRefusedWaste), double(s.mRefusedBudget),
+            double(s.mKept), s.mBuildMs);
+#endif
     }
 
     void SceneManager::setAutoUseNormalMaps(bool use)
@@ -983,9 +1042,17 @@ namespace Resource
             // optimizer runs: without MERGE_GEOMETRY the atlas would cost memory and save nothing.
             if (mTextureAtlas && canOptimize(path.value()))
             {
-                const unsigned atlased = SceneUtil::atlasTextures(*loaded);
+                // OT3-1069: a texture the shader visitor will pair with a namesake normal or specular
+                // map (found by its file name, which an atlas does not have) stays as it is.
+                std::function<bool(const osg::Image&)> keep;
+                if (mAutoUseNormalMaps || mAutoUseSpecularMaps)
+                    keep = [this](const osg::Image& image) { return hasNamesakeMaps(image.getFileName()); };
+                const unsigned atlased = SceneUtil::atlasTextures(*loaded, 2048, keep);
                 if (atlased != 0)
+                {
                     Log(Debug::Verbose) << "Texture atlas " << path << ": " << atlased << " shapes";
+                    publishAtlasStats();
+                }
             }
 
             // set filtering settings

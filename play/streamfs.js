@@ -1044,7 +1044,8 @@
     // for the baseline settings.cfg; an absent or unrecognised parameter adds nothing, so the
     // engine default stands.
     //   ?meshcleanup=0|1  [Models] mesh cleanup (solo only: in MP the server's value replaces it)
-    //   ?atlas=0|1        [Models] texture atlas (OT3-211; visual only, needs mesh cleanup on)
+    //   ?atlas=0|1        [Models] texture atlas (OT3-211; visual only, needs mesh cleanup on; on by
+    //                     default since OT3-1069, so ?atlas=0 is the before of s1283's A/B)
     //   ?meshalpha=0|1    [Models] mesh fix alpha (OT3-964: the fix list's alpha entries, blend ->
     //                     alpha test; visual only, so the URL decides it even in MP; the before/after)
     //   ?physthreads=0|1|2  [Physics] async num threads (OT3-213 experiment; absent = the engine

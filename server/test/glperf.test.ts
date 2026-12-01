@@ -192,3 +192,15 @@ test('the page wires it: the game canvas only, around the pump, into the telemet
   assert.match(pump, /window\.__omwGlPerf = glw/);
   assert.match(html, /\+ omwGlPerfTelemetry\(window\.__omwGlPerf, globalThis\.__omwWgpuPerf, window\.__omwRenderer && window\.__omwRenderer\.chosen\)/);
 });
+
+const atlasLib = (): Any => new Function(`${block('GLPERF')}; return { omwAtlasTelemetry };`)();
+
+test('OT3-1069 the atlas fields: on/off, packed meshes, merged states, live and peak memory, refusals', opts, () => {
+  const { omwAtlasTelemetry } = atlasLib();
+  assert.equal(omwAtlasTelemetry(undefined), '', 'an engine without the counters says nothing');
+  assert.equal(omwAtlasTelemetry({ on: 0 }), ' atlas=0');
+  assert.equal(omwAtlasTelemetry({ on: 1 }), ' atlas=1 atlasMeshes=0 atlasMerged=0 atlasMb=0.0 atlasPeakMb=0.0 atlasMs=0', 'on, nothing loaded yet');
+  assert.equal(omwAtlasTelemetry({ on: 1, meshes: 312, merged: 941, liveMb: 87.25, peakMb: 91.04, buildMs: 1834.6, refusedFit: 0, refusedWaste: 12, refusedBudget: 0 }),
+    ' atlas=1 atlasMeshes=312 atlasMerged=941 atlasMb=87.3 atlasPeakMb=91.0 atlasMs=1835 atlasRefused=0/12/0');
+  assert.match(html, /\+ omwAtlasTelemetry\(globalThis\.__omwAtlas\)/);
+});

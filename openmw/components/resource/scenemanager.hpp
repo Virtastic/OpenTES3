@@ -195,7 +195,8 @@ namespace Resource
 
         /// OT3-211: pack sibling shapes' base textures into per-mesh S3TC atlases at load so the
         /// optimizer can merge them (SceneUtil::atlasTextures). Set before the first load.
-        void setTextureAtlas(bool enabled) { mTextureAtlas = enabled; }
+        /// OT3-1069: also published to the page (globalThis.__omwAtlas.on) for the telemetry line.
+        void setTextureAtlas(bool enabled);
 
         /// @warning It is unsafe to call this method while the draw thread is using textures! call
         /// Viewer::stopThreading first.
@@ -229,6 +230,9 @@ namespace Resource
         osg::ref_ptr<Shader::ShaderVisitor> createShaderVisitor(const std::string& shaderPrefix = "objects");
         osg::ref_ptr<osg::Node> loadErrorMarker();
         osg::ref_ptr<osg::Node> cloneErrorMarker();
+        /// OT3-1069: a namesake normal, normal-height or specular map the shader visitor would use.
+        bool hasNamesakeMaps(const std::string& fileName) const;
+        void publishAtlasStats();
 
         mutable std::mutex mSharedStateMutex;
 

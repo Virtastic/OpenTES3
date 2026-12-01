@@ -26,13 +26,17 @@ Models Settings
    :title: texture atlas
    :type: boolean
    :range: true, false
-   :default: false
+   :default: true
 
    Packs the base textures of sibling shapes within one mesh into a single S3TC atlas as the mesh
    loads and remaps their texture coordinates, so the shapes can merge into fewer draw calls.
-   Compressed blocks are copied as they are, without re-encoding. Only shapes whose texture
-   coordinates stay inside the texture (no tiling) and whose state differs only in that texture
-   take part. Visual only. Has no effect unless mesh cleanup is on.
+   Compressed blocks are copied as they are, without re-encoding. Each tile is surrounded by a
+   gutter holding what the texture's own wrap mode would sample past its edge, so filtering never
+   reads a neighbouring tile; the small mip levels where a tile is under one block are rebuilt, so
+   the atlas keeps a full mip chain. Only shapes whose texture coordinates stay inside the texture
+   (no tiling), whose state differs only in that texture and whose texture has a full mip chain
+   take part; a texture with a namesake normal or specular map keeps its own texture. Visual only.
+   Has no effect unless mesh cleanup is on.
 
 .. omw-setting::
    :title: mesh fix alpha
