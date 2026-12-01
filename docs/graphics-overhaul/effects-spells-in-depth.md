@@ -208,6 +208,8 @@ carries the `xSoftEffect` user value.
 on the effect node, with `g` from a `web vfx gain` setting (1.0 = today). In `files/shaders/compatibility/objects.frag`
 multiply `gl_FragData[0].rgb` by `emissiveGain` (default uniform 1.0 on the root state set) before fog. WGSL mirror in
 the WebGPU objects shader. High tier 2.5, mid 2.0, low 1.0 (low keeps RGBA8).
+Put the uniform only where `isMagicVFX` is true and in `Animation::addEffect`: blood also goes through
+`EffectManager::addEffect` (`mwMagicVfx = false`) and must keep 1.0 (`effects-blood-hit-splats.md`, BL5).
 
 ### H5: S6, S7, S8
 

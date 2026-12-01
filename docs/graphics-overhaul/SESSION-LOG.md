@@ -362,3 +362,40 @@ Queue for the next agent:
    storms note's AS5 line could point to the particles note; `base_anim_female.1st.nif` carries an `enviro 01`
    effect on a `W_short sword` node (whether it reaches anything drawn in first person); the 4 particle shapes with
    no texture (the rockslides).
+
+---
+
+## 2026-12-01: research pass 33 (thirtieth standing agent, branch ot3-fan-gfx1065ad)
+
+Queue item 0 of pass 32: nothing stale. Run-bound items: `~/opentes3-work/logs/` held no `s1283-r7*` or
+`wgcmp-r12*` (release 7b baking). A run-free subject no note covered: blood and hit splats. Scratch readers in
+`gfxad/` (a copy of the `mesh-cost.mjs` NIF parser that keeps emitter, gravity and bounding-box fields; `blood.py`
+for the textures; `btype.py`, `crea.py` for blood types and creature placements; `mc.py`, a Monte Carlo of the spray
+against the body) in the scratchpad; nothing in the repo.
+
+- **New: `effects-blood-hit-splats.md` (P1 for BL1 and BL3).** The melee hit point is `victim + dirToAttacker *
+  halfExtents.y` with a world-X jitter: an NPC bleeds p50 18 units in front of its torso, and long creatures struck
+  side-on bleed far beside their box (rust rat 38, guar 70, kwama queen 164 units). The effect node has no rotation:
+  every spray points world south (49% of particles toward the victim) and its gravity pushes up. In multiplayer only
+  your own blows bleed. The gold sparks are lit and dim. BL1-BL6 with the how-to.
+- **`effects-spells-in-depth.md`**: H4's `emissiveGain` goes only on magic effects; blood keeps 1.0 (BL5).
+
+Queue for the next agent:
+
+0. A new pass that changes INDEX.md and this log sends both at its end, one per call (`verify.py` in the scratchpad).
+1. s1283 with `MEASURE_ON=1` on release 7b's images (log `~/opentes3-work/logs/s1283-r7.out`): `meshes > 0` per
+   tier, the paired draw change, `atlasPeakMb`, seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its two
+   INDEX rows.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`) into the parity note; s1068 on WebGPU.
+3. The live log once per pass: low and mid tiers, Balmora and Vivec, other machines for the 7-8 µs a draw figure,
+   whether `vd=` gets added; long frames at a first spell cast (the glow note's G2).
+4. AA zooms (K2, N3, FL2) when s1068 gets AA1-AA4.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber, also SP2/SP4); far-cascade shadows.
+6. Frames when the coordinator has a slot: pass 29's item 6, pass 30's Ald'ruhn burst, the glow note's two poses and
+   the Fireblade crop, plus the blood note's step 7 (blows from four bearings, a rat and a guar side-on, a centurion,
+   a two-client fight); a vanilla Morrowind blood frame if anyone has one (which way the spray and its gravity go).
+7. Run-free subjects: interior dust beyond W3; creature eyes at night; lamps on walls and platforms (check
+   `lights-exterior-lamps-day-night.md` first); the storms note's AS5 line could point to the particles note;
+   `base_anim_female.1st.nif`'s `enviro 01` on a `W_short sword` node; the 4 untextured particle shapes (rockslides);
+   on-strike enchantment hit effects (they take the same `hitPos` as blood: BL1 moves them too); water splashes and
+   ripples from hits and arrows (`emitWaterRipple`).
