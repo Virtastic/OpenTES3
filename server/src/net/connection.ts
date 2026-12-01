@@ -290,6 +290,9 @@ export interface ServerCtx {
   chatCtx: ChatContext;
   hooks: HookBus;
   players: PlayerStore;
+  /** OT3-1063 finding 063: judge (and per [persist] abilityRepair, repair) a stored character's
+   *  base attributes lowered by a corpse's lost abilities, before the Welcome carries them. */
+  abilityRepair?(charId: string, doc: PlayerDoc): void;
   stateCtx: StateCtx;
   world: WorldState;
   combat: Combat;
@@ -3039,6 +3042,8 @@ export class Connection implements Peer {
       // The client drops what it holds at or below the Welcome's number: it has to be on disk.
       if (this.ctx.players.unsaved(this.player.charId)) this.ctx.players.commitKeys([this.player.charId]);
     }
+    // OT3-1063 finding 063: before the record (the client restores its attributes from it).
+    if (doc?.appearance && !this.isSystem && !this.creationInProgress) this.ctx.abilityRepair?.(this.player.charId, doc);
     const record = doc && (doc.appearance || forceRecord)
       ? { ...doc, bounty: this.player.bounty ?? 0, ...(explored ? { explored } : {}),
           // OT3-278: what the server changed since the last declaration, [] = nothing; only

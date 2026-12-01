@@ -345,7 +345,9 @@ export interface Config {
   };
   // OT3-278: how soon a character's one-shot progress (journal, globals, facts, kills, skills,
   // inventory) reaches disk. 0 = the 45 s sweep, as before.
-  persist: { progressFlushMs: number; viewIdleDays: number };
+  persist: { progressFlushMs: number; viewIdleDays: number;
+    /** OT3-1063 finding 063: characters stored with an ability's points off (core/abilityrepair.ts). 'apply' is a data operation. */
+    abilityRepair: 'off' | 'report' | 'apply' };
   /** OT3-641 (core/respawnpace.ts): how soon a shared death of an ordinary content actor is
    *  forgotten in a cell many characters use. All game hours on the world clock. */
   respawn: { busyHours: number; busyVisitors: number; windowHours: number; killerHoldHours: number };
@@ -1301,7 +1303,8 @@ function validate(t: Tree): Config {
       newAccountSalesNoteGold: optNonNeg(t, 'economy', 'newAccountSalesNoteGold', 50000),
       redeclareCheck: optEnum(t, 'economy', 'redeclareCheck', ['enforce', 'observe', 'off'] as const, 'observe'),
     },
-    persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60) },
+    persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60),
+      abilityRepair: optEnum(t, 'persist', 'abilityRepair', ['off', 'report', 'apply'] as const, 'report') },
     respawn: {
       busyHours: optRange(t, 'respawn', 'busyHours', 12, 1, 72),
       busyVisitors: optRange(t, 'respawn', 'busyVisitors', 6, 2, 64),

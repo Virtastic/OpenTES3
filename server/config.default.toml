@@ -722,6 +722,15 @@ progressFlushMs = 1500
 # when the cell next loads. Personal stashes and player-placed containers are never touched.
 # 0 = keep them forever.
 viewIdleDays = 60
+# OT3-1063 finding 063: a character stored with a birthsign ability's points off its base
+# attributes (a tab closed during a death wait before the 063 client fix; The Lover's Agility -25).
+# At login the stored attributes are judged against what creation gives (race, class, birthsign)
+# and the one retail script that lowers a player's base (the Bittercup, -20 once):
+#   "report" logs players.ability_repair (verdict repair or unclear) and changes nothing;
+#   "apply" also writes the repaired attributes, for the provable cases only (never past the true
+#   value; core/abilityrepair.ts); "off" does neither. "apply" changes stored characters: a data
+#   operation for the maintainer (back up players.db first).
+abilityRepair = "report"
 
 [limits]
 msgsPerSec = 60                   # per-session message token bucket

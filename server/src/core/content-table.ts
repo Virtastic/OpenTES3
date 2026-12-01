@@ -1058,6 +1058,13 @@ export class ContentTable {
     return { attributes, skills };
   }
 
+  /** OT3-1063 finding 063: what creation's abilities (the race's and the birthsign's) add to base
+   *  attributes for this pick; undefined = race unknown (no table to judge by). */
+  creationFortify(pick: ChargenPick): Record<string, number> | undefined {
+    const race = this.doc.races?.[pick.race.toLowerCase()];
+    return race ? this.abilityAttributes(race.spells, pick.birthsign) : undefined;
+  }
+
   /** OT3-1090: what the race's and the birthsign's abilities add to base attributes. */
   abilityAttributes(raceSpells: string[] | undefined, birthsign: string | undefined): Record<string, number> {
     const out: Record<string, number> = {};

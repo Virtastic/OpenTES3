@@ -1332,6 +1332,22 @@ spells of a corpse), so the corpse's base was stored as a loss and the respawn l
 subtracting the abilities instead would change what every stored record means. A repair would need to know which
 characters were hit, which nothing records (docs/sp-with-friends/063-death-lowers-ability-attributes.md).
 
+## Finding 063 follow-up: lowered characters are judged at login, repaired only when provable, off until the maintainer says (2026-12-01, delegated)
+
+**Decision.** This supersedes "not repaired" above. At login the stored base attributes are judged against what
+creation gives (race, class and birthsign from the content table) and the one retail script that lowers a player's
+base (the Bittercup, -20 once): `[persist] abilityRepair` is `"report"` by default (logs `players.ability_repair`,
+changes nothing), `"apply"` writes the repair, `"off"` does neither. Applied only in two shapes: a level-1
+character whose unfortified attributes are exactly creation's and whose fortified ones are short by a whole number
+of the ability's points (repaired to creation), or a character at any level with a fortified attribute more than
+20 below creation (repaired by the smallest whole number of lost abilities that explains it, which can never exceed
+the true value). Everything else (a vampire's extra ability, an unfortified attribute far below creation, more than
+four losses, a race the table lacks) is reported only. Skills are not touched. **Why.** Creation is deterministic
+and a player's base only rises afterwards in the retail data (every other `Mod<Attribute> -n` in the three masters
+is an NPC's), so the stored values themselves say which characters were hit, which the earlier entry thought nothing
+recorded. Switching `"apply"` on changes stored characters: a data operation for the maintainer, after a backup and
+a `"report"` run's log (docs/sp-with-friends/063-death-lowers-ability-attributes.md, core/abilityrepair.ts).
+
 ## Finding 064 An ordered StopCombat ends the NPC fights too (2026-12-01, delegated)
 
 **Decision.** A client-class script's StopCombat, carried out on the sim peer, ends the actor's fight with the

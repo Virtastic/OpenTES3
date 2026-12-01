@@ -31,7 +31,8 @@ import { notifyFromLog, type MailConfig } from './net/admin/notify';
 import { SetupToken } from './net/admin/setup-token';
 import { passwordReset } from './net/admin/reset';
 import { deleteAccount } from './persist/erase';
-import { MAX_CLAIMS, PlayerStore, newJournalEpoch, type ItemStateDoc } from './persist/playerstore';
+import { MAX_CLAIMS, PlayerStore, newJournalEpoch, repairBases, type ItemStateDoc } from './persist/playerstore';
+import { abilityRepairAtLogin } from './core/abilityrepair';
 import { CellStore } from './persist/cellstore';
 import { Atomic } from './persist/atomic';
 import { LeaseStore } from './persist/leasestore';
@@ -2190,6 +2191,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Approved cosmetic mods (meshes/textures) may differ between players; record-bearing
 
   const ctx: ServerCtx = {
+    // OT3-1063 finding 063: [persist] abilityRepair (report by default; apply is the maintainer's).
+    abilityRepair: (charId, doc) => { abilityRepairAtLogin(config.persist.abilityRepair, contentTable, charId, doc,
+      (fn) => playerStore.update(charId, (d) => { fn(d); repairBases(d); }, 'now'), (ev, f) => log('info', ev, f)); },
     worldPeer: () => worldPeerImpl(),
     peerFor: (ck) => peerForImpl(ck),
     isPeer: (p) => isPeerImpl(p),
