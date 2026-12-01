@@ -11,6 +11,7 @@
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/threatrule.hpp"
+#include "threat.hpp"
 #include "../mwworld/class.hpp"
 #include "actorutil.hpp"
 #include "aiactivate.hpp"
@@ -346,6 +347,33 @@ namespace MWMechanics
             if (mPackages.empty())
                 return;
 
+            // OT3-1077 (sim peer, [aggro]): THE THREAT TABLE NAMES THE TARGET among the player sides
+            // this actor fights (mechanics/threat.hpp): the most damage, healing and pulling, with
+            // hysteresis. Vanilla's choice stands for a non-player foe, a guard, a pursuit and a
+            // crime fight. The combat packages are the contiguous front of mPackages here.
+            if (Threat::on() && itActualCombat != mPackages.end())
+            {
+                std::vector<MWWorld::Ptr> targets;
+                int vanilla = -1;
+                for (auto it = mPackages.begin(); it != mPackages.end() && (*it)->getTypeId() == AiPackageTypeId::Combat;
+                     ++it)
+                {
+                    if (it == itActualCombat)
+                        vanilla = static_cast<int>(targets.size());
+                    targets.push_back((*it)->getTarget());
+                }
+                const Threat::Choice choice = Threat::chooseTarget(actor, *this, targets, vanilla, duration);
+                if (choice.changed)
+                {
+                    // Combat was stopped or started: the iterators are stale. Run what is in front.
+                    if (mPackages.empty())
+                        return;
+                    itActualCombat = mPackages.begin();
+                }
+                else if (choice.index >= 0 && choice.index < static_cast<int>(targets.size()))
+                    itActualCombat = std::next(mPackages.begin(), choice.index);
+            }
+
             if (nearestDist < std::numeric_limits<float>::max() && mPackages.begin() != itActualCombat)
             {
                 assert(itActualCombat != mPackages.end());
@@ -356,6 +384,8 @@ namespace MWMechanics
             package = mPackages.front().get();
             packageTypeId = package->getTypeId();
         }
+        else if (Threat::on())
+            Threat::idle(actor); // OT3-1077: out of combat, its threat table is forgotten
 
         try
         {

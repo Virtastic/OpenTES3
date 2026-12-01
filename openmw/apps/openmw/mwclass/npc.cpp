@@ -33,6 +33,7 @@
 
 #include "../mwlua/localscripts.hpp"
 
+#include "../mwmechanics/threat.hpp"
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/aisetting.hpp"
 #include "../mwmechanics/autocalcspell.hpp"
@@ -777,6 +778,8 @@ namespace MWClass
             // OT3-478: the last player body to swing at it (the peer's threat-lite target rule).
             if (MWMP::isAvatar(attacker.getCellRef().getRefNum()))
                 MWMP::noteAvatarHit(ptr.getCellRef().getRefNum(), attacker.getCellRef().getRefNum());
+            // OT3-1077: any blow (a miss too) pulls its player into the threat table (sim peer).
+            MWMechanics::Threat::notePull(ptr, attacker);
             // First handle the attacked actor
             if (!stats.getHitAttemptActor().isSet()
                 && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker)))
@@ -853,6 +856,11 @@ namespace MWClass
                 stats.setMagicka(magicka);
             }
         }
+
+        // OT3-1077: the health it took, credited to the player side that dealt it (sim peer).
+        if (hasHealthDamage && !attacker.isEmpty())
+            MWMechanics::Threat::noteDamage(
+                ptr, attacker, healthDamage, sourceType == MWMechanics::DamageSourceType::Magical);
 
         if (hasDamage && !attacker.isEmpty())
         {

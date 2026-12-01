@@ -11,13 +11,14 @@ import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const MWMP = join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp');
 const SRC = join(MWMP, 'aggro.cpp');
 const DRIVER = join(MWMP, 'test', 'aggro_test.cpp');
+const MECH = join(ROOT, 'openmw', 'apps', 'openmw', 'mwmechanics');
 const CXX = process.env.CXX || 'c++';
 const haveCxx = spawnSync(CXX, ['--version'], { encoding: 'utf8' }).status === 0;
 const opts = !existsSync(SRC)
@@ -38,3 +39,28 @@ test('OT3-1077: the threat table switches, holds, decays, drops and credits owne
     rmSync(out, { recursive: true, force: true });
   }
 });
+
+// The engine obeys and feeds it: a source pin, so a refactor that drops a hook fails here and not
+// only in a four-hour sweep.
+test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s first blow) and AiSequence obeys it',
+  existsSync(SRC) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+    const read = (...p: string[]) => readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', ...p), 'utf8');
+    for (const f of ['npc.cpp', 'creature.cpp']) {
+      const s = read('mwclass', f);
+      assert.match(s, /Threat::notePull\(ptr, attacker\)/, `${f}: a hit attempt pulls`);
+      assert.match(s, /Threat::noteDamage\(\s*ptr, attacker, healthDamage/, `${f}: health damage adds threat`);
+    }
+    assert.match(read('mwmechanics', 'spelleffects.cpp'), /Threat::noteMagic\(target, caster, stats\.getHealth\(\)\.getCurrent\(\) - healthBefore/);
+    assert.match(read('mwmp', 'luabindings.cpp'), /Threat::notePull\(v, a\)/);
+    const seq = read('mwmechanics', 'aisequence.cpp');
+    assert.match(seq, /Threat::chooseTarget\(actor, \*this, targets, vanilla, duration\)/);
+    assert.match(seq, /Threat::idle\(actor\)/);
+    const glue = readFileSync(join(MECH, 'threat.cpp'), 'utf8');
+    // Vanilla stands for guards, pursuit and crime fights; a fork's copy is its own table.
+    assert.match(glue, /isInPursuit\(\) \|\| actor\.getClass\(\)\.isClass\(actor, "Guard"\)/);
+    assert.match(glue, /avatarBounty\(front\.getCellRef\(\)\.getRefNum\(\)\) > 0/);
+    assert.match(glue, /phasesMeet\(actor\.getCellRef\(\)\.getRefNum\(\), body\.getCellRef\(\)\.getRefNum\(\)\)/);
+    const cmake = read('CMakeLists.txt');
+    assert.match(cmake, /inbounddecode aggro/);
+    assert.match(cmake, /summoning\s+threat/);
+  });

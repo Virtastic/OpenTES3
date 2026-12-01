@@ -56,6 +56,7 @@
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/journal.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
+#include "../mwmechanics/threat.hpp"
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/mechanicsmanagerimp.hpp" // OT3-451: mp.noteForkAssault
 #include "../mwbase/scriptmanager.hpp"
@@ -1339,6 +1340,8 @@ namespace MWMP
                 }
             }
             noteAvatarHit(vRef, aRef);
+            // OT3-1077: the replayed blow pulls its player into the copy's own threat table.
+            MWMechanics::Threat::notePull(v, a);
             if (!stats.getHitAttemptActor().isSet())
                 stats.setHitAttemptActor(aRef);
             MWMechanics::CreatureStats& aStats = a.getClass().getCreatureStats(a);

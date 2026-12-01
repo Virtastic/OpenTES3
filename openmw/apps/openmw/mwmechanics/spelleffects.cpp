@@ -5,6 +5,7 @@
 // Unconditional: the native sim peer needs MWMP::isAvatarUnharmed (OT3-294); the other MWMP
 // uses below stay inside their __EMSCRIPTEN__ blocks.
 #include "../mwmp/puppets.hpp"
+#include "threat.hpp" // OT3-1077: the sim peer's threat table
 
 #include <algorithm>
 #include <array>
@@ -1536,8 +1537,20 @@ namespace MWMechanics
                 applied |= ESM::ActiveEffect::Flag_Applied;
             }
             else
+            {
+                // OT3-1077: the sim peer's threat table hears what this tick did to the target's
+                // health -- a damage over time is its caster's damage, a heal on an ally its
+                // caster's support -- and a buff's first tick on an ally.
+                const bool threatOn = Threat::on();
+                const bool firstApply = !(effect.mFlags & ESM::ActiveEffect::Flag_Applied);
+                const float healthBefore = threatOn ? stats.getHealth().getCurrent() : 0.f;
                 applied |= applyActorMagicEffect(
                     target, caster, spellParams, effect, receivedMagicDamage, affectedHealth, recalculateMagicka);
+                if (threatOn && !caster.isEmpty())
+                    Threat::noteMagic(target, caster, stats.getHealth().getCurrent() - healthBefore,
+                        (magicEffect->mData.mFlags & ESM::MagicEffect::Harmful) != 0, firstApply,
+                        spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary));
+            }
             effect.mMagnitude = magnitude;
             magnitudes.add(EffectKey(effect.mEffectId, effect.getSkillOrAttribute()),
                 EffectParam(effect.mMagnitude - oldMagnitude));
