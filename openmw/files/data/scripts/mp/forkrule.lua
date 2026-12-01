@@ -82,6 +82,25 @@ function forkrule.partiesFrom(section)
     return (ok and type(t) == 'table') and t or {}
 end
 
+-- OT3-1063 (finding 022): THE CLIENT'S OWN PARTY TABLE. A theft or a pickpocket is judged on the
+-- thief's own client (the engine's commitCrime with getPlayer()), where a party member's companion is
+-- a copy following that friend's puppet: in single player your companion never reports you, but here
+-- the friend's companion was a witness like any townsperson. The engine's party rule needs the
+-- party of each member there too; PvpPairs pt goes to the sim peers only, but the client's own
+-- PartyState lists its members (with playerId when online), and that is all a client's crime needs.
+-- {[player id string] = party id}, keyed as avatars.lua keys pt; empty when not in a party.
+function forkrule.partyTableOf(state)
+    local out = {}
+    if type(state) ~= 'table' then return out end
+    local party = tonumber(state.id)
+    if party == nil or party <= 0 or type(state.members) ~= 'table' then return out end
+    for _, m in ipairs(state.members) do
+        local pid = type(m) == 'table' and tonumber(m.playerId) or nil
+        if pid ~= nil and pid > 0 then out[string.format('%.0f', pid)] = party end
+    end
+    return out
+end
+
 -- OT3-553: does an actor siding with a forked victim (its follower or escort, or the NPC it
 -- follows) join the fork to come to its aid? Exactly when a blow of the same player on it would
 -- fork: a content actor, alive, not Respawn-flagged, peaceful by default, or a story actor the

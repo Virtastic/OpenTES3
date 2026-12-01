@@ -1723,6 +1723,8 @@ local function start()
             -- before the drop), so the restore must not grant the doc's "shortfall" back.
             local liveEngine = wasJoined and net.authPath == 'resume'
             wasJoined = true
+            -- OT3-1063 (finding 022): our id in the engine's party table (PartyState may come first).
+            if not mp.isSystem() then pcall(mp.setLocalPlayer, net.playerId or 0) end
             -- OT3-987: whether this welcome carried a record, for identity.lua (player context):
             -- its appearance waits for that record to be applied instead of sending the boot
             -- template's look. Written here, in the call that makes the session Joined, so the
@@ -1776,6 +1778,12 @@ local function start()
             -- viewer (no GhostActorEnd comes), and a restarted server hands the same gids to
             -- other targets. The next session's subscriptions draw them again.
             pcall(require('scripts.mp.ghosts').reset)
+            -- OT3-1063 (finding 022): the old session's party and player id (the next PartyState
+            -- names them again).
+            if not mp.isSystem() then
+                pcall(mp.setPlayerParties, {})
+                pcall(mp.setLocalPlayer, 0)
+            end
             -- OT3-278: the server ended our trade, released our locks and closed our barter
             -- session; the player script closes every window and overlay that belonged to them.
             toPlayer('MP_SessionReset', {})
@@ -1850,6 +1858,12 @@ local eventHandlers = {
     MP_InviteReceived = function(data) toPlayer('MP_InviteReceived', data) end,
     MP_PartyState = function(data)
         pcall(require('scripts.mp.ghosts').setParty, data) -- OT3-278: party members stay solid
+        -- OT3-1063 (finding 022): the engine's party rule on this client (the peer has PvpPairs pt):
+        -- a party member's companion is no witness to our theft or pickpocket (commitCrime).
+        if not mp.isSystem() then
+            pcall(mp.setLocalPlayer, net.playerId or 0)
+            pcall(mp.setPlayerParties, require('scripts.mp.forkrule').partyTableOf(data))
+        end
         toPlayer('MP_PartyState', data)
     end,
     -- OT3-273: the world this player sees moved (party anchor). player.lua folds it into the

@@ -46,9 +46,10 @@ namespace
         return sPuppets;
     }
 
-    std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& playerPuppets()
+    // ref -> the player id the body stands in for (0 when puppet.lua did not say).
+    std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq>& playerPuppets()
     {
-        static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> sPlayerPuppets;
+        static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> sPlayerPuppets;
         return sPlayerPuppets;
     }
 
@@ -126,15 +127,40 @@ namespace MWMP
         return !puppets().empty() && puppets().find(ref) != puppets().end();
     }
 
-    void setPlayerPuppet(ESM::RefNum ref, bool on)
+    void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId)
     {
         if (on)
         {
             puppets().insert(ref);
-            playerPuppets().insert(ref);
+            playerPuppets()[ref] = playerId > 0 ? playerId : 0;
         }
         else
             playerPuppets().erase(ref);
+    }
+
+    int playerOfPuppet(ESM::RefNum ref)
+    {
+        const auto it = playerPuppets().find(ref);
+        return it == playerPuppets().end() ? 0 : it->second;
+    }
+
+    namespace
+    {
+        int& localPlayerId()
+        {
+            static int id = 0;
+            return id;
+        }
+    }
+
+    void setLocalPlayer(int playerId)
+    {
+        localPlayerId() = playerId > 0 ? playerId : 0;
+    }
+
+    int localPlayer()
+    {
+        return localPlayerId();
     }
 
     bool isPlayerPuppet(ESM::RefNum ref)

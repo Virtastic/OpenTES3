@@ -51,8 +51,16 @@ namespace MWMP
      *  of every runtime-spawned NPC puppet (levelled, PlaceAtPC) -- no crime to assault, never
      *  a witness. puppet.lua marks the player ones (it knows its playerId); setPuppet(ref,
      *  false) unmarks both. */
-    void setPlayerPuppet(ESM::RefNum ref, bool on);
+    void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId = 0);
     bool isPlayerPuppet(ESM::RefNum ref);
+    /** OT3-1063 (finding 022), CLIENT: the player id a player puppet stands in for (puppet.lua
+     *  passes it to setPlayerPuppet), 0 when it is none or was not said. The client's twin of
+     *  avatarPlayer: the party rules (mwmp/friendlyfire.hpp) need the friend behind the body. */
+    int playerOfPuppet(ESM::RefNum ref);
+    /** OT3-1063 (finding 022), CLIENT: this client's own player id (global.lua, from the session),
+     *  0 = unknown or the sim peer. getPlayer()'s id in the party table (setPlayerParties). */
+    void setLocalPlayer(int playerId);
+    int localPlayer();
 
     /** OT3-356: WHAT THE HOLDER'S COPY IS DOING. A puppet runs no AI, so GetCurrentAIPackage read
      *  its empty sequence and GetTarget its absent combat target: an escort script polling either
@@ -571,7 +579,9 @@ namespace MWMP
     int avatarPlayer(ESM::RefNum ref);
     /** OT3-1063 (finding 018), SIM PEER: the server's party id of each player in a party
      *  (mp.setPlayerParties, from PvpPairs pt), the whole table each time. partyOfPlayer: 0 = none.
-     *  A blow of a member of a follower's leader's party is a friendly hit (mwmp/friendlyfire.hpp). */
+     *  A blow of a member of a follower's leader's party is a friendly hit (mwmp/friendlyfire.hpp).
+     *  Finding 022, CLIENT: the client's own party (global.lua MP_PartyState, its members' player
+     *  ids), so a theft it judges is not witnessed by a party member's companion. */
     void setPlayerParties(std::map<int, int> parties);
     int partyOfPlayer(int playerId);
     /** A global script started for a player (ScriptStart `by`, or a StartScript run while a

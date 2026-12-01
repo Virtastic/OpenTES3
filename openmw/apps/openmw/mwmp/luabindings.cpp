@@ -696,12 +696,15 @@ namespace MWMP
             return creatureGaitScale(
                 flies, anim->getVelocity("walkforward"), anim->getVelocity(run ? "runforward" : "walkforward"));
         };
-        // Which of them are PLAYERS (backlog 342): puppet.lua knows its playerId.
-        api["setPlayerPuppet"] = [](const sol::object& obj, bool on) {
+        // Which of them are PLAYERS (backlog 342): puppet.lua knows its playerId, and passes it
+        // (OT3-1063 finding 022: the party rules ask whose body it is, playerOfPuppet).
+        api["setPlayerPuppet"] = [](const sol::object& obj, bool on, sol::optional<int> playerId) {
             if (!obj.is<MWLua::Object>())
                 return;
-            setPlayerPuppet(obj.as<MWLua::Object>().id(), on);
+            setPlayerPuppet(obj.as<MWLua::Object>().id(), on, playerId.value_or(0));
         };
+        // OT3-1063 (finding 022), client: our own player id, for getPlayer() in the party table.
+        api["setLocalPlayer"] = [](int playerId) { setLocalPlayer(playerId); };
         api["clearPuppets"] = []() { clearPuppets(); };
         // AVATAR REGISTRY (see puppets.hpp). The mirror image of the puppet one: on the SIM
         // PEER these are the bodies real players drive, and engine code that reacts to "the
@@ -1858,9 +1861,11 @@ namespace MWMP
         // Peer only: the world owner's level, which levelled lists roll against everywhere
         // (mwmechanics/actors.cpp nearestAvatarLevel). 0 = no owner known, nearest avatar rules.
         api["setPartyLevel"] = [](int level) { setPartyLevel(level); };
-        // OT3-1063 (finding 018), peer only: {[player id] = party id} for the players in a party
-        // (PvpPairs pt, avatars.lua applyPvpPairs), the whole table each time. A blow of a member of
-        // a follower's leader's party is a friendly hit (mwmechanics/combat.cpp friendlyHit).
+        // OT3-1063 (finding 018): {[player id] = party id} for the players in a party, the whole
+        // table each time. On the peer from PvpPairs pt (avatars.lua applyPvpPairs): a blow of a
+        // member of a follower's leader's party is a friendly hit (mwmechanics/combat.cpp
+        // friendlyHit). Finding 022, on a client: its own party (global.lua MP_PartyState), so
+        // a party member's companion is no witness to its theft (mechanicsmanagerimp.cpp).
         api["setPlayerParties"] = [](const sol::table& t) {
             std::map<int, int> parties;
             for (const auto& kv : t)

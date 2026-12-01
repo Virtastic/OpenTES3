@@ -122,7 +122,8 @@ local function markPuppet(on)
     -- A PLAYER's body, not an NPC's (backlog 342): the crime/witness/sneak exemptions ask the
     -- registry rather than guessing from "no content file". setPuppet(false) unmarks both.
     if ok and on and playerId ~= nil then
-        pcall(function() mp.setPlayerPuppet(self.object, true) end)
+        -- OT3-1063 (finding 022): and whose (the party rules ask for the friend behind it).
+        pcall(function() mp.setPlayerPuppet(self.object, true, playerId) end)
     end
     do
         mp.set('puppetMark', ok and (on and 'marked' or 'unmarked') or ('failed:' .. tostring(err)))

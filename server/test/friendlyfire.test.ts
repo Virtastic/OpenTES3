@@ -111,7 +111,7 @@ test('finding 022: followers of the criminal\'s party report none of its crimes'
   assert.match(h, /MWMP::partyOfPlayer\(criminalPlayer\)/);
   assert.match(h, /if \(party <= 0\)\s*return;/);
   assert.match(h, /hasPackage\(\s*MWMechanics::AiPackageTypeId::Follow\)/, 'followers only, as vanilla');
-  assert.match(h, /ally == criminal \? 0 : MWMP::avatarPlayer\(ally\.getCellRef\(\)\.getRefNum\(\)\)/);
+  assert.match(h, /ally == criminal \? 0 : playerOfBody\(ally\)/);
   assert.match(h, /MWMP::friendlyBy\(false, party, leaderParties\) == MWMP::FriendlyBy::Party/);
   for (const name of ['bool MechanicsManager::commitCrime(', 'bool MechanicsManager::reportCrime(']) {
     const at = src.indexOf(name);
@@ -121,4 +121,30 @@ test('finding 022: followers of the criminal\'s party report none of its crimes'
     assert.doesNotMatch(fn, /canReportCrime\([a-z]+, victim, playerFollowers/, `${name}: every witness test uses notWitnesses`);
     assert.doesNotMatch(fn, /startCombat\([^;]*notWitnesses/, `${name}: never the combat allies`);
   }
+});
+
+// OT3-1063 (finding 022, the client half): a theft or a pickpocket is judged on the thief's own client
+// (commitCrime with getPlayer()), where a party member's companion is a copy following that friend's
+// PUPPET. The same exemption needs whose body each is there: our own player (localPlayer, from the
+// session), a player puppet (playerOfPuppet, puppet.lua passes its playerId), an avatar on the peer.
+test('finding 022: on a client, a party member\'s companion is no witness to the theft', srcOpts, () => {
+  const src = readFileSync(join(APP, 'mwmechanics', 'mechanicsmanagerimp.cpp'), 'utf8');
+  const h = src.slice(src.indexOf('int playerOfBody('), src.indexOf('namespace MWMechanics'));
+  assert.ok(h.length > 0 && h.indexOf('int playerOfBody(') < h.indexOf('void addPartyFollowers('), 'the resolver precedes the helper');
+  assert.match(h, /if \(body == MWMechanics::getPlayer\(\)\)\s*return MWMP::localPlayer\(\);/);
+  assert.match(h, /if \(const int avatar = MWMP::avatarPlayer\(ref\)\)\s*return avatar;\s*return MWMP::playerOfPuppet\(ref\);/);
+  assert.match(h, /const int criminalPlayer = playerOfBody\(criminal\);/, 'the criminal: getPlayer() on a client');
+  const pc = readFileSync(join(APP, 'mwmp', 'puppets.cpp'), 'utf8');
+  assert.match(pc, /void setPlayerPuppet\(ESM::RefNum ref, bool on, int playerId\)/);
+  assert.match(pc, /playerPuppets\(\)\[ref\] = playerId > 0 \? playerId : 0;/);
+  assert.match(pc, /int playerOfPuppet\(ESM::RefNum ref\)/);
+  assert.match(pc, /void setLocalPlayer\(int playerId\)/);
+  const ph = readFileSync(join(APP, 'mwmp', 'puppets.hpp'), 'utf8');
+  assert.match(ph, /void setPlayerPuppet\(ESM::RefNum ref, bool on, int playerId = 0\);/);
+  assert.match(ph, /int playerOfPuppet\(ESM::RefNum ref\);/);
+  assert.match(ph, /int localPlayer\(\);/);
+  const lb = readFileSync(join(APP, 'mwmp', 'luabindings.cpp'), 'utf8');
+  assert.match(lb, /api\["setPlayerPuppet"\] = \[\]\(const sol::object& obj, bool on, sol::optional<int> playerId\)/);
+  assert.match(lb, /setPlayerPuppet\(obj\.as<MWLua::Object>\(\)\.id\(\), on, playerId\.value_or\(0\)\);/);
+  assert.match(lb, /api\["setLocalPlayer"\] = \[\]\(int playerId\) \{ setLocalPlayer\(playerId\); \};/);
 });

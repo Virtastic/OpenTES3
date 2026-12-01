@@ -116,10 +116,27 @@ namespace
     // for the friend), and the companion turned on the friend. The same rule as a friendly hit
     // (mwmp/friendlyfire.hpp): an actor that follows a member of the criminal avatar's party.
     // `out` gets every such neighbour; it is the witness exemption only, never startCombat's allies.
+    //
+    // The same on a CLIENT, where a theft or a pickpocket is judged (commitCrime with getPlayer()):
+    // a party member's companion there is a copy that follows that friend's PUPPET (actors.lua
+    // MP_ActorAI resolves the follow target locally), and it saw the theft. Whose body: an avatar
+    // (peer), a player puppet (client, playerOfPuppet) or our own player (localPlayer).
+    int playerOfBody(const MWWorld::Ptr& body)
+    {
+        if (body.isEmpty())
+            return 0;
+        if (body == MWMechanics::getPlayer())
+            return MWMP::localPlayer();
+        const ESM::RefNum ref = body.getCellRef().getRefNum();
+        if (const int avatar = MWMP::avatarPlayer(ref))
+            return avatar;
+        return MWMP::playerOfPuppet(ref);
+    }
+
     void addPartyFollowers(
         const MWWorld::Ptr& criminal, const std::vector<MWWorld::Ptr>& neighbors, std::set<MWWorld::Ptr>& out)
     {
-        const int criminalPlayer = MWMP::avatarPlayer(criminal.getCellRef().getRefNum());
+        const int criminalPlayer = playerOfBody(criminal);
         const int party = criminalPlayer > 0 ? MWMP::partyOfPlayer(criminalPlayer) : 0;
         if (party <= 0)
             return;
@@ -134,7 +151,7 @@ namespace
             std::vector<int> leaderParties;
             for (const MWWorld::Ptr& ally : sidesWith)
             {
-                const int player = ally == criminal ? 0 : MWMP::avatarPlayer(ally.getCellRef().getRefNum());
+                const int player = ally == criminal ? 0 : playerOfBody(ally);
                 if (player > 0)
                     leaderParties.push_back(MWMP::partyOfPlayer(player));
             }

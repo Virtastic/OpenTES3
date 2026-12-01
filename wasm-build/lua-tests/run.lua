@@ -6186,6 +6186,34 @@ do
     check(string.format('every MP_ handler survives an empty and a nil body (%d handlers, %d calls)', #names, #names * 2),
       #failures == 0, #failures .. ' threw:\n        ' .. table.concat(failures, '\n        '))
 
+    -- OT3-1063 (finding 022): a theft is judged on the thief's client, where a party member's
+    -- companion follows that friend's puppet; the engine's party rule needs this client's own party
+    -- (PartyState: its members' player ids) and our own id. The sim peer keeps PvpPairs pt.
+    do
+      local mpm = package.loaded['openmw.mp']
+      local netm = require('scripts.mp.net')
+      local saved = { rawget(mpm, 'isSystem'), rawget(mpm, 'setLocalPlayer'), rawget(mpm, 'setPlayerParties'), netm.playerId }
+      local gotLocal, gotParties
+      mpm.isSystem = function() return false end
+      mpm.setLocalPlayer = function(id) gotLocal = id end
+      mpm.setPlayerParties = function(t) gotParties = t end
+      netm.playerId = 5
+      local state = { id = 7, leader = 'a', members = { { acct = 'a', playerId = 5 }, { acct = 'b', playerId = 3 }, { acct = 'c' } } }
+      local okP = pcall(script.eventHandlers.MP_PartyState, state)
+      local n = 0
+      for _ in pairs(gotParties or {}) do n = n + 1 end
+      check('finding 022: a client hands the engine its own party (online members) and its own id',
+        okP and gotLocal == 5 and type(gotParties) == 'table' and gotParties['5'] == 7 and gotParties['3'] == 7 and n == 2)
+      gotParties = nil
+      pcall(script.eventHandlers.MP_PartyState, { id = 0, leader = '', members = {} })
+      check('finding 022: ...and an empty table when it leaves the party', type(gotParties) == 'table' and next(gotParties) == nil)
+      gotParties, gotLocal = nil, nil
+      mpm.isSystem = function() return true end
+      pcall(script.eventHandlers.MP_PartyState, state)
+      check('finding 022: the sim peer\'s table stays PvpPairs pt (PartyState never sets it there)', gotParties == nil and gotLocal == nil)
+      mpm.isSystem, mpm.setLocalPlayer, mpm.setPlayerParties, netm.playerId = saved[1], saved[2], saved[3], saved[4]
+    end
+
     -- s153 (#154): a pickup is said by its net id; a just-made record not registered yet is not
     -- reported at all (its declaration carries it once it has a net id).
     local from = #env.calls.events
@@ -11899,6 +11927,23 @@ do
       and next(fr.partiesFrom({ get = function() return ud end })) == nil)
     check('finding 018 (s1334): friendlyBy does not take a userdata party table for absent',
       fr.friendlyBy({ 3 }, 5, setmetatable({}, { __index = function(_, k) return ({ ['3'] = 7, ['5'] = 7 })[k] end })) == 'party')
+  end
+  -- OT3-1063 (finding 022): the client's own party table, from its PartyState.
+  do
+    local t = fr.partyTableOf({ id = 4, members = { { playerId = 2 }, { playerId = 9 }, { acct = 'offline' }, 'junk', { playerId = -1 } } })
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    check('finding 022: partyTableOf keys the online members as avatars.lua keys pt', t['2'] == 4 and t['9'] == 4 and n == 2
+      and fr.friendlyBy({ 9 }, 2, t) == 'party')
+    check('finding 022: no party, no table (id 0, garbage, nil)', next(fr.partyTableOf({ id = 0, members = { { playerId = 2 } } })) == nil
+      and next(fr.partyTableOf(nil)) == nil and next(fr.partyTableOf({ id = 3 })) == nil)
+    local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+    check('finding 022: puppet.lua says whose player puppet it is', pp:find('mp.setPlayerPuppet(self.object, true, playerId)', 1, true) ~= nil)
+    local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    local r0 = gl:find("pcall(require('scripts.mp.ghosts').reset)", 1, true)
+    check('finding 022: a session reset forgets the party and our id; a join sets our id',
+      r0 ~= nil and gl:find('pcall(mp.setPlayerParties, {})', r0, true) ~= nil and gl:find('pcall(mp.setLocalPlayer, 0)', r0, true) ~= nil
+      and gl:find("wasJoined = true\n            -- OT3-1063 (finding 022): our id in the engine's party table (PartyState may come first).\n            if not mp.isSystem() then pcall(mp.setLocalPlayer, net.playerId or 0) end", 1, true) ~= nil)
   end
   local cpf = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
   check('OT3-551: companion.lua counts its leader\'s blows into the verdict',
