@@ -54,6 +54,7 @@ The rules this work keeps:
 | OT3-1029 | round 10: the browser's frame measured, the A/B failures | **measured (2026-12-01)**: `wasm-build/frame-profile.mjs` (`HARNESS_WG_PROFILE`): the engine's frame is the page's main thread flat out on both renderers (no GPU or present wait); unprofiled, street / east-up: cull 7.4-9, rest 10-12.5 on both, draw WebGL2 12.3 / 14.4 vs WebGPU frameMs 14.7 / 18.7 (8.3 vs 7.0 us a draw): 1.06-1.12x. 0.9x needs WebGPU's draw <= 9.3 / 10.9 ms (-37-42%): a retained draw per unchanged leaf, not more trimming (section "OT3-1029", round 10). Fixed: no disableNormals on web particle keys (the ash storm's; needs the bake's wgsl/out), the rain key check (keys compiled before the state), s1001's cabin poses, chargen-deck's rule | `wasm-build/frame-profile.mjs`, `_webgpuab.mjs`, `mp-harness.mjs` (`browserCdp`), `run-harness.sh`; `permutations.mjs`, `webgpu-accept-sky.mjs`; tests `frame-profile`, `webgpu-accept-sky` |
 | OT3-1029 | round 11: kept draws (step 1 of round 10's plan) | **written, unbaked (2026-12-01)**: an unchanged leaf's draw is drawn again from its last full draw's record. Checked without applying anything: chain structure, moved levels found again by name, textures, geometry stamp. Objects held, OSG's apply owed to the next full leaf, the program's applies replayed. Same block contents and draws checksums keep off/on on every bench scenario and base/head on all three reflection sets. osg-bench: static 5.26 -> 3.13 us a draw (-40%), frame uniforms moving -23%, plus new light lists -10%. Expected **~0.94-0.98x** WebGL2 on the street, 0.86x where only the camera moves: **not 0.9x**. Bundles and more need the frame uniforms in a block of their own (a WGSL change). Section "OT3-1029", round 11 | `wg_keep.hpp`, the bridge's `keepDraw`, `completeKeep`, `KeepSlot`, `WgRenderLeaf::render`; `wgpu_scene.hpp` (`KeptDraw`), `wgpu_scene.cpp` (`recordKeptBlock`, `Scene::drawKept`, `bindGroupFor`); osg-bench change options; tests `wg_keep_test` (ASan/UBSan), `webgpu-perf`, `webgpu-logic` |
 | OT3-1029 | round 12: the frame uniforms in one block (binding 4) | **written, unbaked (2026-12-01)**: wgsl-prep FRAME_BLOCK (sun, fog, projection, view and shadow matrices, near/far, screen...: 512 bytes, one layout for every program, pads unreflected), so a material block holds only its material's values (objects.vert 416 -> 80, objects.frag 256 -> 96). The bake checks every block against naga's struct and both stages alike (checkBlocks); host corpus 240/240 + 62 clip variants, 189 programs. Same named checksum on the old and new layouts in every bench scenario; keep off/on and base/head the same. osg-bench: frame uniforms moving 3.56 -> 3.35 us a draw (-6%), game-like -7%, light lists -2%, static unchanged. Expected **~0.93-0.97x** WebGL2 on the street: **not 0.9x**. Left: the bridge carries the frame sources per record (a per-pass memo was tried, no gain), then bundles (a persistent block arena). Section "OT3-1029", round 12 | `wgsl-prep.mjs` (`FRAME_BLOCK`, `frameBlockOf`), `wgsl-bake.mjs` (`checkBlocks`), osg-bench `reflect-frame`, `frame-reflect.mjs`, named checksum (`wg_perf.hpp` `namedMember`); tests `webgpu-wgsl`, `webgpu-perf`, `wg_keep_test` |
+| OT3-1029 | round 13: shared frame and light-list blocks for kept draws | **written, unbaked (2026-12-01)**: a kept draw's frame block (binding 4) and light-list block (binding 3) are shared by every record reading them from the same uniforms at the same chain levels (`wg_keep.hpp Shared`, the scene's `KeptShared`). Shared sources leave each record's level loop, are synced once when their levels move, and bind one slice a frame and value change. A light list's block follows OpenMW's new StateSet each frame once for all its draws. A record that finds its block already read on other StateSets in the pass moves to the block of its own (`rejoinShared`: found by key, or a copy synced to them). Same block, named and draws checksums as base on reflect-frame and reflect-shared in all 11 scenarios, keep off = on, same kept counts. osg-bench: frame uniforms moving -10%, game-like -10..13%, plus new light lists -15%, static and keep-off unchanged. Expected **~0.89-0.92x** WebGL2 on the street. Section "OT3-1029", round 13 | `wg_keep.hpp` (`Shared`, `sync`, `Record::current`), `wgpu_scene.hpp/.cpp` (`KeptShared`, `shareKept`, `drawKept`), the bridge's `shareKeptBlocks`, `rejoinShared`, `KeepOps::syncShared`, `sweepSharedBlocks`; tests `wg_keep_test` (ASan/UBSan), `webgpu-perf` |
 
 ### WG3 decision: one dual-renderer engine, not two artifacts
 
@@ -2049,6 +2050,79 @@ round's largest pieces are the light lists' refind and repack, and the frame sou
 **Needs:** an OMW_WEBGPU=1 engine bake with wgsl/out regenerated (`permutations.mjs` + `wgsl-bake.mjs`). The
 bridge's and the scene's code are unchanged apart from the checksum, which is built only with
 `-DOMW_WGPU_BLOCK_SUM`. The modules and sidecars carry the new layout.
+
+**Round 13 (2026-12-01, unbaked): the frame and light-list blocks shared by kept draws.** Round 12 left each
+kept draw carrying its frame sources: the root level moved every frame, so every record looped over that
+level's sources, found them moved, and handed them to the scene, which updated its idents and looked up a
+slice. That cost ~0.35 us a draw. Fresh light lists cost the same again, plus a refind and a repack of a
+2 KiB block per draw.
+
+- **What is shared** (`wg_keep.hpp Shared`, `OmwWgpu::KeptShared`). A kept draw's frame block (group 0
+  binding 4) and light-list block (binding 3), when every member is answered (no unset name: GL would read
+  the program's last value), are shared. The scene marks the block `shareable` when it records it. The
+  bridge's `shareKeptBlocks` (in `completeKeep`, before the sources are sorted) joins the record to an
+  entry keyed by the block layout and the StateSets its sources resolve at. The entry must be in sync, with
+  the same sources in the same order and the same idents member by member (the same bytes, the rule
+  `BlockSliceCache` already relies on). Otherwise a new entry is made from the record (`Scene::shareKept`).
+- **The record.** Its shared sources sort after its own and leave every level range (`levelStart`). check()
+  then brings each shared block to the chain (`Shared::inSync`: three compares per level; else
+  `KeepOps::syncShared` runs `sync`, which re-finds by name or reads counts as check() does). The moved
+  values reach the scene once (`KeptShared::moved`: idents, `gen`). The replay reads a shared source's
+  current uniform (`Record::current`). A remapped projectionMatrix that moves, or a name that is gone,
+  invalidates the entry, and every record sharing it refuses, as a record's own source would.
+- **The scene.** `drawKept` binds a shared block from its cached slice while `sliceSerial == frameSerial`
+  and `sliceGen == gen`. Otherwise it finds a slice in `BlockSliceCache`, or packs the moved members and
+  writes one, once for all sharers.
+- **Light lists.** OpenMW's light lists are new StateSets every frame, one per set of lights. The first
+  draw of a list in a pass moves its entry to the new StateSet, and the rest find it in sync: one sync a
+  list (osg-bench: ~40 a frame, against 1418 draws). An entry already read in this pass (`Shared::seen`)
+  that a record finds on other StateSets is being pulled between two lists. In the bench, a kept slot
+  (keyed by drawable and order) is drawn by another instance of a geometry shared by 2 objects when
+  objects are hidden. Refusing that record took BENCH_HIDE=4 from 1292 to 751 kept draws. So the record
+  moves instead (`rejoinShared`): to the entry of its own StateSets by key, or to a copy of the old entry
+  synced to them. That copy is exact, because sync re-reads every source that differs. Kept counts are
+  now base's in every scenario.
+- Entries are held by the records (`KeepSlot::shared`) and pin their levels' StateSets and uniforms.
+  Unheld entries are swept every 64 frames.
+
+Correctness (osg-bench `-DOMW_WGPU_BLOCK_SUM`, 240 frames, the 11 change scenarios of `sums.sh`): base and
+head give the same block contents, named and draws checksums on reflect-frame (where sharing applies) and
+on reflect-shared (where it does not). Keep off and on are the same on both, and the kept counts are equal.
+Host test: `wg_keep_test` `sharedFrameBlock` (two leaves share the root's sources, one sync for both a
+frame, the record's own light level still moved on its own, a root found again, a projection move and a
+lost name refusing). 347 checks, under ASan/UBSan.
+
+Measured on osg-bench (round 12's protocol: `BENCH_LIGHTS=32 BENCH_LIGHT_RUN=8 BENCH_ORIENTATIONS=1`, 3
+alternating runs of 900 frames, median us a draw, SceneView::draw + swap, both on reflect-frame, load 5-12
+from other agents: read the ratios):
+
+| frame | round 12 (base) | round 13 | |
+|---|---|---|---|
+| static (only the camera moves) | 3.71 / 3.85 | 3.34 / 3.53 | noise: no source moves |
+| frame uniforms every frame | 3.96 / 4.19 | 3.58 / 3.73 | -10..11%, now the same as static |
+| + a tenth moving, a twentieth animated | 4.48 / 4.64 | 3.88 / 4.16 | -10..13% |
+| + new light lists every frame | 5.45 | 4.61 | -15% (one sync a list, not a draw) |
+| keep off (every draw in full) | 6.09 | 6.10 | unchanged |
+
+(Two sessions, first with the frame block only, the second with the light lists too. The bridge+OSG
+share with light lists fell 3.07 -> 2.65 us.)
+
+**Expected at the bake** (round 10's model as in round 12: the browser's draw ~1.66x the bench's, street
+1762 draws, WebGL2 30.07 ms):
+- the frame uniforms moving: -0.38 us a bench draw, frameMs ~10.7 -> ~9.6, **~0.89x**;
+- new light lists on most draws as well: -0.84 us, ~13.0 -> ~10.5, **~0.92x**.
+
+The noon street sits between them: **~0.89-0.92x, at the 0.9x target or just short of it.** The bake's
+perf line decides. `keptDraws=` against `draws=`, and `slices=`, should rise: every kept draw's frame and
+light blocks bind a slice.
+
+**Not done: the persistent block arena (render bundles).** The frame and light blocks are now one slice
+each per frame, which is what bundles need for them. Bundles also need the material blocks in persistent
+slices and each record's matrix block at a fixed place. Round 12's list stands; the browser's replay
+(≤ 0.43 us a draw) is what it would buy.
+
+**Needs:** an OMW_WEBGPU=1 engine bake (bridge and scene C++). No WGSL change: the round 12 bake output is
+unchanged.
 
 **The acceptance walk: s992-webgpu-walk (OT3-966, 2026-11-28, written, never run).** One scenario,
 run once per renderer pass, so the same walk is shot on both:
