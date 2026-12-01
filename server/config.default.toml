@@ -250,6 +250,12 @@ reviveFacingDeg = 75
 stuck = true
 stuckChannelSec = 10
 stuckCooldownMin = 15
+# OT3-1076: seconds a dead player lies where they fell before the respawn (server/src/core/
+# deathwait.ts). The client shows "You have died." with the time left; the body stays down for
+# everyone. The server keeps the clock in the character's record, so a relog or a reload resumes
+# the time left (never skips it, never adds to it). With downed = true it starts after the final
+# death (the bleed-out, the give-up). 0 = back at once (before OT3-1076). 0-600.
+respawnDelaySeconds = 60
 
 [presence]
 # OT3-278: PRESENT BUT NOT LOOKING (server/src/core/busy.ts). A player in any engine window or

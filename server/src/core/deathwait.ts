@@ -1,0 +1,217 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// OT3-1076: THE WAIT BEFORE A RESPAWN. A death that ends in a respawn lies on the ground for
+// [rules] respawnDelaySeconds (default 60) before the respawn plugin sends the player back. The
+// maintainer, playing live: "you respawn instantly and there is no notice". The respawn used to be
+// sent the moment the death report landed (respawn.ts onPlayerDeath, alone), so the client stood
+// up somewhere else within one round trip, with nothing said.
+//
+// THE SERVER OWNS THE CLOCK. The death's time and its end are written to the character's doc at
+// once (PlayerDoc.deathWait, flushed 'now'), so:
+//   - a relog, a reconnect or a page reload resumes the REMAINING wait: the stored end is the
+//     end, never pushed back (no extension) and never skipped (the body comes back dead and the
+//     client's death reports are answered with the time left, not with a respawn);
+//   - a graceful restart or a crash keeps it the same way (the doc is the record);
+//   - the client only shows it: PlayerDeathWait {leftMs, totalMs} at the start, on every join
+//     that resumes it, and again on each of the client's 5 s death resends (a missed one heals).
+// Every path that respawns goes through begin(): the plain death (downed off), the downed state
+// machine's ends (bleed-out, give-up, wipe, a straight respawn: [rules] downed = true, OT3-294),
+// so the 60 s apply after the FINAL death, never to a down that can still be revived.
+// A party member's Restore Health during the wait (downed off, OT3-174) still stands the body up
+// (cancel); a staff /respawn is immediate (staffNow).
+
+import type { Player } from './players';
+import { log } from '../log';
+
+export const RESPAWN_DELAY_DEFAULT_SEC = 60;
+export const RESPAWN_DELAY_MAX_SEC = 600;
+/** A death report this soon after the wait's respawn went out, with the same death number, is
+ *  the client's 5 s resend racing the resurrect: the respawn is sent again (as before), never a
+ *  new death and a new wait (OT3-707's numbering tells a real new death). */
+export const AGAIN_GUARD_MS = 10_000;
+/** A wait that ran out while the player was away respawns this soon after they are back (their
+ *  world loaded, a pose reported), never in the join's own frame. */
+export const RESUME_MIN_MS = 1_500;
+
+export interface DeathRecord {
+  /** Epoch ms of the death the wait started for. */
+  at: number;
+  /** Epoch ms the respawn is due. */
+  until: number;
+}
+
+export interface DeathWaitDeps {
+  now(): number;
+  setTimer(fn: () => void, ms: number): unknown;
+  clearTimer(t: unknown): void;
+  byId(id: number): Player | undefined;
+  /** The character's stored wait (PlayerDoc.deathWait), if any. */
+  load(charId: string): DeathRecord | undefined;
+  /** Store (or with undefined, clear) it. Must reach the database at once. */
+  save(charId: string, rec: DeathRecord | undefined): void;
+  send(p: Player, name: string, body: Record<string, unknown>): void;
+  /** The real respawn (respawn.ts policy: where, the penalty, the OT3-788 grace on the peers). */
+  respawn(p: Player, reason: string): void;
+  /** The client's resend raced the respawn: send the resurrect again, no new penalty. */
+  again(p: Player): void;
+  /** The character's stored body is dead (doc hp <= 0). Undefined = unknown (treated as dead). */
+  bodyDead?(p: Player): boolean | undefined;
+}
+
+interface Armed { charId: string; rec: DeathRecord; reason: string; timer: unknown }
+
+export type DeathReport = 'new' | 'resend' | 'again';
+
+export class DeathWait {
+  private readonly armed = new Map<number, Armed>();
+  private readonly ended = new Map<number, { at: number; seq?: number }>();
+  private readonly bypass = new Set<string>();
+
+  constructor(private delayMs: number, private readonly d: DeathWaitDeps) {}
+
+  get delay(): number { return this.delayMs; }
+  /** /live: a new length applies to the next death; a running wait keeps its stored end. */
+  setDelay(ms: number): void { this.delayMs = Math.max(0, Math.min(RESPAWN_DELAY_MAX_SEC * 1000, ms)); }
+
+  isWaiting(id: number): boolean { return this.armed.has(id); }
+  leftMs(id: number): number | undefined {
+    const a = this.armed.get(id);
+    return a ? Math.max(0, a.rec.until - this.d.now()) : undefined;
+  }
+
+  /** The respawn is due: wait for it. Idempotent while a wait runs. A stored wait of this
+   *  character (a relog, a restart) is resumed with its own end, never restarted. */
+  begin(p: Player, reason: string): 'now' | 'waiting' {
+    if (this.bypass.delete(p.charId) || this.delayMs <= 0) {
+      this.clear(p.id, p.charId);
+      this.respawnNow(p, reason);
+      return 'now';
+    }
+    if (this.armed.has(p.id)) return 'waiting';
+    const now = this.d.now();
+    let rec = valid(this.d.load(p.charId));
+    if (rec && rec.until > now + this.delayMs) rec = { at: rec.at, until: now + this.delayMs }; // a shorter delay since: never longer than today's
+    if (!rec) {
+      rec = { at: now, until: now + this.delayMs };
+      this.d.save(p.charId, rec);
+    }
+    this.arm(p, rec, reason, 0);
+    log('info', 'deathwait.start', { id: p.id, name: p.name, reason, leftMs: rec.until - now });
+    return 'waiting';
+  }
+
+  /** A PlayerDeath arrived (server.ts, before any death consequence). 'resend' = a death we are
+   *  already waiting out (told the time left again); 'again' = the resend racing the respawn (sent
+   *  again); 'new' = a death: everything a death does runs. */
+  onDeathReport(p: Player): DeathReport {
+    if (this.armed.has(p.id)) { this.tell(p); return 'resend'; }
+    const e = this.ended.get(p.id);
+    // Both numbered and the same (OT3-707): an unnumbered report stays what it always was, a death.
+    if (e && this.d.now() - e.at < AGAIN_GUARD_MS && p.deathSeq !== undefined && p.deathSeq === e.seq) {
+      this.d.again(p);
+      return 'again';
+    }
+    // A stored wait with no timer: the join below did not arm it (no record then, or a body the
+    // doc held alive) and the body is dead after all. Resume it; it is not a new death.
+    const rec = valid(this.d.load(p.charId));
+    if (rec) { this.arm(p, rec, 'resume', RESUME_MIN_MS); this.logResume(p, rec); return 'resend'; }
+    return 'new';
+  }
+
+  /** In the world (every join: resume, fresh login, a reload). A stored wait goes on from where
+   *  the clock says it is; a body the doc holds alive has nothing to wait for. */
+  onJoin(p: Player): void {
+    if (p.system === true) return;
+    const rec = valid(this.d.load(p.charId));
+    if (!rec) { if (this.d.load(p.charId) !== undefined) this.d.save(p.charId, undefined); return; }
+    if (this.d.bodyDead?.(p) === false) {
+      this.d.save(p.charId, undefined);
+      log('info', 'deathwait.alive_on_join', { id: p.id, name: p.name });
+      return;
+    }
+    if (this.armed.has(p.id)) return;
+    this.arm(p, rec, 'resume', RESUME_MIN_MS);
+    this.logResume(p, rec);
+  }
+
+  /** The connection dropped: the timer goes, the stored end stays (the next join resumes it). */
+  onDisconnect(id: number): void {
+    const a = this.armed.get(id);
+    if (a) this.d.clearTimer(a.timer);
+    this.armed.delete(id);
+    this.ended.delete(id);
+  }
+
+  /** Stood up another way (a party heal): no respawn. True = a wait was running. */
+  cancel(p: Player): boolean {
+    const had = this.armed.has(p.id);
+    this.clear(p.id, p.charId);
+    if (had) log('info', 'deathwait.cancel', { id: p.id, name: p.name });
+    return had;
+  }
+
+  /** Staff /respawn: now, not in a minute. Clears a running or stored wait and makes this
+   *  character's next begin() immediate (the down machine's staff path calls it). */
+  staffNow(charId: string, p?: Player): void {
+    if (p) this.clear(p.id, charId); else this.d.save(charId, undefined);
+    this.bypass.add(charId);
+  }
+  /** The staff call that set the bypass is over (it may not have reached begin()). */
+  staffDone(charId: string): void { this.bypass.delete(charId); }
+
+  // ---------------------------------------------------------------- internals
+
+  private arm(p: Player, rec: DeathRecord, reason: string, minMs: number): void {
+    const ms = Math.max(minMs, rec.until - this.d.now());
+    const entry: Armed = { charId: p.charId, rec, reason, timer: undefined };
+    entry.timer = this.d.setTimer(() => this.fire(p.id, entry), ms);
+    this.armed.set(p.id, entry);
+    this.tell(p);
+  }
+
+  private fire(id: number, entry: Armed): void {
+    if (this.armed.get(id) !== entry) return;
+    const p = this.d.byId(id);
+    if (!p || p.charId !== entry.charId) { this.armed.delete(id); return; }
+    // A timer may fire a hair early: never respawn before the stored end.
+    const rest = entry.rec.until - this.d.now();
+    if (rest > 0) { entry.timer = this.d.setTimer(() => this.fire(id, entry), rest); return; }
+    this.armed.delete(id);
+    this.d.save(entry.charId, undefined);
+    log('info', 'deathwait.end', { id, name: p.name, reason: entry.reason, waitedMs: this.d.now() - entry.rec.at });
+    this.respawnNow(p, entry.reason);
+  }
+
+  private respawnNow(p: Player, reason: string): void {
+    this.ended.set(p.id, { at: this.d.now(), ...(p.deathSeq !== undefined ? { seq: p.deathSeq } : {}) });
+    this.d.respawn(p, reason);
+  }
+
+  private clear(id: number, charId: string): void {
+    const a = this.armed.get(id);
+    if (a) this.d.clearTimer(a.timer);
+    this.armed.delete(id);
+    this.d.save(charId, undefined);
+  }
+
+  private tell(p: Player): void {
+    const a = this.armed.get(p.id);
+    if (!a) return;
+    const now = this.d.now();
+    this.d.send(p, 'PlayerDeathWait', {
+      leftMs: Math.max(0, a.rec.until - now),
+      totalMs: Math.max(0, a.rec.until - a.rec.at),
+    });
+  }
+
+  private logResume(p: Player, rec: DeathRecord): void {
+    log('info', 'deathwait.resume', { id: p.id, name: p.name, leftMs: Math.max(0, rec.until - this.d.now()) });
+  }
+}
+
+function valid(r: DeathRecord | undefined): DeathRecord | undefined {
+  if (!r || typeof r !== 'object') return undefined;
+  const { at, until } = r;
+  if (typeof at !== 'number' || typeof until !== 'number' || !Number.isFinite(at) || !Number.isFinite(until) || until < at) return undefined;
+  return { at, until };
+}

@@ -139,6 +139,8 @@ interface AdminCtx {
     staffUnprotect(id: number): boolean;
   };
   respawn?(p: Player): void;
+  /** OT3-1076: a staff /respawn skips the death wait (core/deathwait.ts staffNow/staffDone). */
+  deathWait?: { staffNow(charId: string, p?: Player): void; staffDone(charId: string): void };
   // OT3-159: one ref's SHARED death / disable (core/worldstate.ts).
   refs?: {
     staffRefState(cellKey: string, refKey: string): Promise<{ enabled?: boolean; death?: { atH: number; reset?: true; openWorld?: true; respawns?: true; story?: true; paced?: true };
@@ -857,7 +859,10 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (refused(t)) return rec.miss(who, t);
       rec.on(t);
       if (ctx.downed) {
-        const r = ctx.downed.staffRespawn(t.online, t.charKey!);
+        // OT3-1076: now, not after the death wait (the down machine's respawn goes through it).
+        ctx.deathWait?.staffNow(t.charKey!, t.online);
+        let r: ReturnType<NonNullable<typeof ctx.downed>['staffRespawn']>;
+        try { r = ctx.downed.staffRespawn(t.online, t.charKey!); } finally { ctx.deathWait?.staffDone(t.charKey!); }
         if (r === 'none') return rec.no('invalid', `${t.name} is offline with no parked down; /unstick moves their saved position.`);
         audit(rec, actor, 'respawn', { ended: r });
         return r === 'down' ? `Ended ${t.name}'s down; respawning them.`

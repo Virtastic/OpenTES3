@@ -24,7 +24,7 @@ type Id = { id?: number };
 async function world(t: { after(fn: () => unknown): void }, withPeer = false) {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, ...(withPeer ? { clientAuthority: false } : {}) }, rules: { downed: true } as never },
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, ...(withPeer ? { clientAuthority: false } : {}) }, rules: { downed: true, respawnDelaySeconds: 0 } as never },
   });
   t.after(() => server.close());
   const peer = withPeer ? await TestClient.simPeer(server.port, PEER_PASS) : undefined;

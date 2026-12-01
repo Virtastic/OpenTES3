@@ -605,6 +605,15 @@ export class Downed {
     log('info', 'downed.arrived_dead', { id: p.id, charId: p.charId, owed });
   }
 
+  /** OT3-1076: the respawn this character owed ran (core/deathwait.ts, at the end of its wait):
+   *  an arrived-dead mark or an owed respawn it took up is settled, and a resend of its death
+   *  is the resend (RESEND_GUARD_MS from now). */
+  respawnTaken(p: Player): void {
+    this.dropArrived(p.id);
+    this.owed.delete(p.charId);
+    this.ended.set(p.id, this.d.now());
+  }
+
   private dropArrived(id: number): void {
     const a = this.arrivedDead.get(id);
     if (!a) return;

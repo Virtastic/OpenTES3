@@ -302,7 +302,7 @@ test('a downed player whose connection drops and resumes is still down, with les
 test('a numbered death inside the resend guard downs again over the wire (OT3-707)', async (t) => {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { rules: { downed: true } as never },
+    configOverride: { rules: { downed: true, respawnDelaySeconds: 0 } as never }, // OT3-1076: the give-up respawns at once here
   });
   t.after(() => server.close());
   const join = async (name: string, x: number) => {

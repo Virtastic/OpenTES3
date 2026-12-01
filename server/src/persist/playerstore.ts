@@ -390,6 +390,10 @@ export interface PlayerDoc {
   // take/put, a drop) since this character's last accepted inventory declaration. On a warm
   // resume the server's count wins for these, both ways; every other id is the client's.
   invSrv?: string[];
+  // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
+  // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
+  // restart resumes the time left from it.
+  deathWait?: { at: number; until: number };
 }
 
 /** OT3-265: rewrites every content-ref key in the doc's per-character maps through `idxMap`, IN

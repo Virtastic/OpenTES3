@@ -17,6 +17,7 @@ export const FAR_AI_MIN_DISTANCE = 1024;
 import { parseClusterSettings, slotKey, type ClusterSettings } from './peers/cluster';
 import { parseRemotePeers, type RemotePeerDef } from './peers/remotepeer';
 import { parseLayerSettings, type LayerSettings } from './gateway/layers';
+import { RESPAWN_DELAY_DEFAULT_SEC, RESPAWN_DELAY_MAX_SEC } from './core/deathwait';
 import { envValue } from './envnames';
 
 export interface Config {
@@ -453,6 +454,8 @@ export interface Config {
     stuck?: boolean;
     stuckChannelSec?: number;
     stuckCooldownMin?: number;
+    /** OT3-1076: seconds a dead player lies before the respawn (core/deathwait.ts); 0 = at once. */
+    respawnDelaySeconds?: number;
   };
   engine: {
     enforce: 'warn' | 'refuse' | 'off';
@@ -874,6 +877,14 @@ function parseDowned(t: Tree) {
     reviveProtectSec: ranged('reviveProtectSec', 3, 0, REVIVE_PROTECT_MAX_SEC),
     reviveFacingDeg: ranged('reviveFacingDeg', 75, 0, 180),
   };
+}
+
+/** OT3-1076: [rules] respawnDelaySeconds, the wait between a death and its respawn. */
+function parseRespawnDelay(t: Tree): number {
+  const v = (t['rules'] as Tree | undefined)?.['respawnDelaySeconds'];
+  if (v === undefined) return RESPAWN_DELAY_DEFAULT_SEC;
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= RESPAWN_DELAY_MAX_SEC
+    ? v : fail('[rules].respawnDelaySeconds', `a number of seconds >= 0 and <= ${RESPAWN_DELAY_MAX_SEC}`);
 }
 
 /** OT3-647: the player's /stuck in [rules]. */
@@ -1303,6 +1314,7 @@ function validate(t: Tree): Config {
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
       ...parseDowned(t),
       ...parseStuck(t),
+      respawnDelaySeconds: parseRespawnDelay(t),
     },
     presence: parsePresence(t),
     social: parseSocial(t),

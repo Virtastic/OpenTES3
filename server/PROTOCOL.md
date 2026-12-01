@@ -535,6 +535,7 @@ same character sends it at once, before the new id's `PlayerJoinWorld`.
 | `PlayerItemAcquired` | C→S `{id=recordId, n=count}` on every count INCREASE (0.25 s scan) | credits the item against drop conservation; SPENT by a drop that uses it, and cleared wholesale by the next `PlayerInventory`. Not stored, not relayed |
 | `PlayerDeath` | C→S `{}` | server runs respawn/death-penalty plugins. While the doc says hp > 0 (the peer's report, or the client's own when peer stats are stale) the death is refused as unconfirmed (a respawn is a free heal + teleport). |
 | `PlayerResurrect` | S→C `{cellKey=string, x=,y=,z=, restoreHp=bool}` | client teleports self, restores dynamic stats, clears death |
+| `PlayerDeathWait` | S→C `{leftMs, totalMs}` | OT3-1076: the death is waited out before the respawn (`[rules] respawnDelaySeconds`, core/deathwait.ts); the client shows "You have died." with the time left and holds the body still until `PlayerResurrect`. Sent at the death, on a join that resumes a stored wait, and answering each 5 s `PlayerDeath` resend |
 
 Rejoin restore (M2): `SessionWelcome.playerRecord` is non-null once the server has stored a
 snapshot: `{appearance={…}, equipment={…}, inventory={…}, stats={dynamic=…, attributes=…,

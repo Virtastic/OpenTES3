@@ -53,7 +53,7 @@ async function scenario(t: { after(fn: () => unknown): void }, pvp: boolean, wit
     port: 0,
     host: '127.0.0.1',
     // Every client shares 127.0.0.1, so the per-IP cap must not gate the scenario.
-    configOverride: { rules: { pvp }, limits: { maxConnsPerIp: 16 }, server: { password: PEER_PASS } },
+    configOverride: { rules: { pvp, respawnDelaySeconds: 0 } as never, limits: { maxConnsPerIp: 16 }, server: { password: PEER_PASS } },
   });
   t.after(() => server.close());
 

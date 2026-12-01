@@ -19,7 +19,8 @@ const bars = (hp: number) => ({
 async function world(t: { after(fn: () => unknown): void }) {
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, admin: { dashboardToken: 'stats-dash' } },
+    // OT3-1076: the respawn at once (the death wait is deathwait.test.ts's).
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 }, admin: { dashboardToken: 'stats-dash' }, rules: { respawnDelaySeconds: 0 } as never },
   });
   t.after(() => server.close());
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
@@ -818,7 +819,7 @@ for (const clientAuthority of [true, false]) {
   test(`hp.fall ${clientAuthority ? 'is taken off the avatar under the WoW model' : 'is ignored under the replay model (the avatar falls itself)'}`, async (t) => {
     const server = await startServer({
       requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, clientAuthority } },
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, clientAuthority }, rules: { respawnDelaySeconds: 0 } as never },
     });
     t.after(() => server.close());
     const peer = await TestClient.simPeer(server.port, PEER_PASS);
@@ -868,7 +869,7 @@ for (const clientAuthority of [true, false]) {
   test(`hp.script / ft.script are taken off the avatar (clientAuthority=${clientAuthority}), a lethal one kills`, async (t) => {
     const server = await startServer({
       requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, clientAuthority } },
+      configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16, clientAuthority }, rules: { respawnDelaySeconds: 0 } as never },
     });
     t.after(() => server.close());
     const peer = await TestClient.simPeer(server.port, PEER_PASS);

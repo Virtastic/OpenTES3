@@ -21,6 +21,11 @@
 //   2. WHERE YOU DIED. Not ideal (it can loop in a bad spot) but it is recoverable, and it is
 //      strictly better than the alternative below.
 //
+// WHEN (OT3-1076): not at once. Every respawn a death earns waits [rules] respawnDelaySeconds
+// (60) on the server's clock first (core/deathwait.ts, api.deathWait): the body lies where it
+// fell, the client shows "You have died." and a relog resumes the time left. Item 0's party
+// window is that same wait; with downed on it starts after the final death.
+//
 // What this replaced: an unconditional teleport to `[rules] respawnCellKey`, whose shipped
 // default WAS the Example Suite demo's village spawn — a coordinate from a different game world
 // entirely, so on retail Morrowind every death threw the player somewhere arbitrary. The
@@ -146,7 +151,9 @@ function onDeathDowned(api: PluginApi, player: PluginPlayer) {
     for (const p of api.players()) if (api.posOfPlayer?.(p.id)?.cellKey === cell) told.add(p.id);
   }
   for (const id of told) api.chat(id, serverLine(msg('srv.respawn.fallen', { name: player.name })));
-  respawnDowned(api, player, 'straight');
+  // OT3-1076: the final death lies for the wait; the server's respawnDowned runs at its end.
+  if (api.deathWait) api.deathWait.begin(player.id, 'straight');
+  else respawnDowned(api, player, 'straight');
 }
 
 export const respawn: Plugin = {
@@ -169,6 +176,21 @@ export const respawn: Plugin = {
     }
     for (const id of told) api.chat(id, serverLine(msg('srv.respawn.fallen', { name: player.name })));
 
+    // OT3-1076: NOT AT ONCE. The body lies where it fell for [rules] respawnDelaySeconds and the
+    // client shows the time left; core/deathwait.ts owns the clock and calls respawnNow at its
+    // end. A party member's heal during it still stands them up (onPlayerRevive below).
+    if (api.deathWait) {
+      api.deathWait.begin(player.id, 'death');
+      const left = api.deathWait.leftMs(player.id);
+      if (left !== undefined && party.length > 0) {
+        const secs = Math.round(left / 1000);
+        for (const id of party) {
+          api.chat(id, { ...serverLine(msg('srv.respawn.party_member_down', { name: player.name, s: secs })), channel: 'party' });
+        }
+      }
+      api.log('info', 'respawn.waiting', { id: player.id, party, leftMs: left });
+      return;
+    }
     if (party.length === 0) { respawnNow(api, player); return; }
     const timer = setTimeout(() => { downed.delete(player.id); respawnNow(api, player); }, DOWNED_MS);
     timer.unref?.();
@@ -185,9 +207,11 @@ export const respawn: Plugin = {
     if (api.config.rules.downed === true && api.downed) return api.downed.spellRevive(healer.id, victimId) ? true : undefined;
     const downed = downedOf(api);
     const timer = downed.get(victimId);
-    if (timer === undefined || !(api.partyOnline?.(victimId) ?? []).includes(healer.id)) return;
+    const waiting = api.deathWait?.isWaiting(victimId) === true; // OT3-1076
+    if ((timer === undefined && !waiting) || !(api.partyOnline?.(victimId) ?? []).includes(healer.id)) return;
     clearTimeout(timer);
     downed.delete(victimId);
+    if (waiting) api.deathWait!.cancel(victimId);
     const max = api.maxHealthOf?.(victimId);
     const hp = Math.max(1, Math.round((max ?? 40) * REVIVE_HP_FRACTION));
     // Up where they lie: standUp skips the client's teleport; the position is the peer's.
@@ -201,6 +225,7 @@ export const respawn: Plugin = {
   },
 
   onPlayerDisconnect(api, player) {
+    api.deathWait?.onDisconnect(player.id); // OT3-1076: the stored end stays; the next join resumes it
     if (api.config.rules.downed === true && api.downed) { api.downed.onDisconnect(player.id); return; }
     const downed = downedOf(api);
     clearTimeout(downed.get(player.id));

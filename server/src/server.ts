@@ -64,11 +64,12 @@ import { StoryLicenceRows } from './core/storylicence';
 import { PvpConsent } from './core/pvp-consent';
 import { BusyFlags } from './core/busy';
 import { Downed, discardDownedFile } from './core/downed';
+import { DeathWait, RESPAWN_DELAY_DEFAULT_SEC } from './core/deathwait';
 import { Stuck } from './core/stuck';
 import { OwnWater } from './core/ownwater'; // OT3-943
 import { Mail } from './core/mail'; // OT3-650
 import { MailStore } from './persist/mailstore';
-import { respawnDowned, nearestShrine } from './plugins/builtin/respawn';
+import { respawnDowned, respawnNow, nearestShrine } from './plugins/builtin/respawn';
 import { Titles } from './core/titles';
 import { HelperRewards } from './core/helperrewards';
 import { GOLD_ID, hintGold, wealthSummary, type GoldSource } from './core/economy';
@@ -554,7 +555,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     } } : {}),
     pvp: { staffEnd: (p) => pvpConsent.staffEnd(p) },
     itemSourceOf: (charKey) => itemSources.tally(charKey),
-    respawn: (p) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, 'staff'),
+    // OT3-1076: a staff respawn is now, not at the end of the death wait.
+    respawn: (p) => { deathWait.staffNow(p.charId, p); try { respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, 'staff'); } finally { deathWait.staffDone(p.charId); } },
+    deathWait: { staffNow: (charId, p) => deathWait.staffNow(charId, p), staffDone: (charId) => deathWait.staffDone(charId) },
     // OT3-323: /handle. The account store is the shared one (a gateway's front door reads the
     // same rows), so the world writes it and announces it the way 'handleChanged' does.
     restart: restartCountdown,
@@ -842,6 +845,32 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
   };
   hooks = new HookBus(config.plugins, api);
+  // OT3-1076: THE WAIT BEFORE A RESPAWN (core/deathwait.ts). Every respawn a death earns goes
+  // through it -- the plain one (respawn.ts) and the downed machine's ends below -- and runs the
+  // real one (respawnDowned with downed on: the penalty hook; respawnNow off) when it ends.
+  const deathWait = new DeathWait((config.rules.respawnDelaySeconds ?? RESPAWN_DELAY_DEFAULT_SEC) * 1000, {
+    now: () => Date.now(),
+    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    byId: (id) => roster.get(id),
+    load: (charId) => playerStore.getCached(charId)?.deathWait,
+    save: (charId, rec) => playerStore.update(charId, (doc) => { if (rec) doc.deathWait = { at: rec.at, until: rec.until }; else delete doc.deathWait; }, 'now'),
+    send: (p, name, body) => p.peer.sendEvent(name, body as JsLike),
+    respawn: (p, reason) => {
+      const pp = { id: p.id, name: p.name, rank: p.rank };
+      if (config.rules.downed === true && downed) { downed.respawnTaken(p); respawnDowned(api, pp, reason); }
+      else respawnNow(api, pp);
+    },
+    again: (p) => respawnNow(api, { id: p.id, name: p.name, rank: p.rank }),
+    bodyDead: (p) => { const hp = playerStore.getCached(p.charId)?.stats?.dynamic?.hp?.c; return hp === undefined ? undefined : hp <= 0; },
+  });
+  api.deathWait = {
+    begin: (id, reason) => { const p = roster.get(id); if (p) deathWait.begin(p, reason); },
+    cancel: (id) => { const p = roster.get(id); return p ? deathWait.cancel(p) : false; },
+    isWaiting: (id) => deathWait.isWaiting(id),
+    leftMs: (id) => deathWait.leftMs(id),
+    onDisconnect: (id) => deathWait.onDisconnect(id),
+  };
   // OT3-294: downed, not dead. Built only when on, so [rules] downed = false is OT3-174 untouched.
   const dr = config.rules;
   const downed = dr.downed === true ? new Downed({
@@ -860,7 +889,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     isBusy: (id) => busy.isBusy(id),
     send: (p, name, body) => api.sendEvent(p.id, name, body as JsLike), // PlayerResurrect also reaches the peer
     chat: (p, channel, m) => p.peer.sendEvent('ChatMessage', { ...serverLine(m), channel }),
-    respawn: (p, reason) => respawnDowned(api, { id: p.id, name: p.name, rank: p.rank }, reason),
+    respawn: (p, reason) => deathWait.begin(p, reason), // OT3-1076: the final death lies for the wait first
     maxHealth: (id) => api.maxHealthOf!(id),
     helperCredit: (rescuer, rescued) => helperRewards.reviveReward(rescued, rescuer), // gold granted (0 = none), shown in the reviver's toast
     onDown: (p) => { trades.end(p, 'downed'); quests.releaseDialogueLocks(p.id); },
@@ -1428,7 +1457,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     spellType: (id) => contentTable.spellType(id), // OT3-322: what a client may drop from its book
     itemMax: (id) => contentTable.itemMax(id), // OT3-322 (M1): condition/charge clamped to the record
     ownKind: (id) => contentTable.ownKind(id), // OT3-973: a client's `own` tag checked against the record
-    respawnOwed: (p) => downed?.respawnOwed(p) === true, // OT3-322 (M2): no heal off 0 before an owed respawn
+    respawnOwed: (p) => downed?.respawnOwed(p) === true || deathWait.isWaiting(p.id), // OT3-322 (M2) / OT3-1076: no heal off 0 before the respawn
     chargenCeiling: (a) => contentTable.chargenCeiling(a), // OT3-9: creation's stats, clamped at ChargenComplete
     chargenCeilingCheck: () => config.limits.chargenCeilingCheck, // OT3-654: observe until a playtest says
     // Chargen named the character: put that name on the slot, replacing the placeholder the
@@ -1451,6 +1480,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // else may count it either. downed is undefined with [rules] downed = false.
       if (downed?.isRepeatDeath(player.id)) {
         log('debug', 'downed.death_resend', { id: player.id });
+        return;
+      }
+      // OT3-1076: a death being waited out (its 5 s resend, or the body a relog brought back dead)
+      // is told the time left again and is no new death; the resend racing its respawn gets the
+      // respawn again. Neither counts, logs or reaches a plugin.
+      const report = deathWait.onDeathReport(player);
+      if (report !== 'new') {
+        log('debug', 'deathwait.death_report', { id: player.id, report });
         return;
       }
       // #35: PvP attribution -- the last player to land a harmful hit, if within 10 s.
@@ -3994,6 +4031,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {
+    if (!p.system) deathWait.onJoin(p); // OT3-1076: a death being waited out goes on with the time left
     if (p.system || p.bot) return;
     pushStoryLicence(); // OT3-164: map the joiner before their first swing, not up to 2 s later
     markPlayed();

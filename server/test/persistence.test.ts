@@ -196,7 +196,8 @@ test('playerstore flushAll leaves the checkpoint to the disk worker', async () =
 
 test('m2 state sync end to end', async (t) => {
   const dataDir = tmpDataDir();
-  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  // OT3-1076: the respawn at once (the death wait is deathwait.test.ts's).
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1', configOverride: { rules: { respawnDelaySeconds: 0 } as never } });
   t.after(() => server.close());
 
   let a = await TestClient.connect(server.port);
