@@ -682,9 +682,10 @@ Queue for the next agent:
 
 ## 2026-12-01: research pass 16 (thirteenth standing agent, branch ot3-fan-gfx1065m)
 
-Queue items 0, 1 and 5 of pass 15 done, plus the coordinator's correction. There is one new note with its own 📎
-comment. Three notes were changed and their comments updated in place: the frames note, the parity note and the
-foliage note. INDEX.md and this log were updated last. The scratch tools (a NIF UV-range and texture-name scan of
+Queue items 1 and 5 of pass 15 done, plus the coordinator's correction. There is one new note with its own 📎
+comment (c87ffda9). The frames note (3de05773) and the parity note (ffadd2f0) have their comments updated in place.
+The pass ran out of context before the last three updates: the foliage note's comment (33aa4a85), INDEX.md's
+(f8857464) and this log's (ef206483) are stale and are queue item 0 below. The scratch tools (a NIF UV-range and texture-name scan of
 all 7,319 retail NIFs, a DDS mip-chain census, per-town placement counts) are in the scratchpad's `gfxm/`. Nothing
 is in the repo.
 
@@ -704,11 +705,15 @@ is in the repo.
 - **Foliage V2** (item 5): object paging's merge keeps the loader's per-vertex normals. They are flattened through
   the inverse 3x3 and normalized, then concatenated, and nothing recomputes them. Bindings must match to merge. The
   retail data has no groundcover. This is folded into the foliage note's step 3.
-- Item 0: this log's comment (ef206483) is updated at the end of this pass from the committed file.
 
 Queue for the next agent:
 
-0. Check that this log's 📎 comment (ef206483) holds pass 16; if not, update it from the file.
+0. **Update three stale 📎 comments from the committed files, in this order:**
+   - `foliage-backlit-leaves-canopy-normals.md` (33aa4a85: pass 16 added the object-paging check to step 3);
+   - INDEX.md (f8857464: the new atlas row and the corrected parity row);
+   - this log (ef206483: it lacks passes 15 and 16; about 14k tokens out, more than twice that echoed back).
+
+   Post them one at a time, with the log last.
 1. When an OT3-1069 fix lands, read s1283 again under A3: meshes > 0, the rejection counters, and the spread of the
    same-side boots against the delta. Fold it into `atlas-retail-mip-chains.md`.
 2. WP4's frame split, when the coordinator has a WebGPU trace or phase timers on balmora-street. Fold it into
