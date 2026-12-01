@@ -91,3 +91,48 @@ test('a holder moving an actor into a cell nobody stands in records nothing ther
   assert.equal(server.world.actorStreamedIn('Nowhere, Empty Room', KEY), false);
   assert.equal(server.world.actorStreamedElsewhere('Nowhere, Empty Room', KEY), false);
 });
+
+// Finding 020: an escort's phase COPY (a variant, OT3-271) walked through the door with its player.
+// The holder's ActorCellChange for a copy names the original + vphase and took the variant path,
+// which never told the reach bookkeeping: the copy was "streamed in another cell" (the original's
+// entry on the street, under the same key) until the room's first sample, which waits for the
+// re-home and the room's tag set. The copy is found in the room at once, and the original, still
+// on the street in everyone else's world, keeps its entry there.
+test('an escort\'s phase copy through a door: found in the room at once, the original still on the street', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 } } as never,
+  });
+  t.after(() => server.close());
+  const human = async (name: string, cell: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { playerId } = await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange(cell, 0, 0, 0);
+    await c.waitEvent('PlayerCellChange');
+    return { c, playerId };
+  };
+  const { playerId: bobId } = await human('Bob', '-2,-9');
+  const { playerId: aliceId } = await human('Alice', ROOM);
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  peer.sendCellChange('-2,-9', 0, 0, 0);
+  const epoch = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '-2,-9')).value as { epoch: number }).epoch;
+  peer.sendActorMoveBatch(epoch, [{ ref: { index: 77, contentFile: 0 },
+    pose: { x: 10, y: 10, z: 0, yaw: 0, pitch: 0, flags: 0, animVel: 0, counter: 0 } }]);
+  const world = server.world;
+  assert.equal(await until(() => world.actorStreamedIn('-2,-9', KEY)), true, 'the original is streamed on the street');
+  assert.equal(world.variants.request('-2,-9', KEY, 'alice-escort').ok, true);
+
+  peer.sendEvent('ActorCellChange', { cellKey: '-2,-9', epoch, ref: FOLLOWER, vphase: 'alice-escort', toCellKey: ROOM, x: 1, y: 2, z: 3 });
+  await until(() => world.actorStreamedIn(ROOM, KEY));
+
+  const alice = server.roster.get(aliceId)!, bob = server.roster.get(bobId)!;
+  assert.equal(world.actorStreamedElsewhere(ROOM, KEY), false, 'a blow on the copy in the room is not "in another cell"');
+  assert.equal(world.refClaim(alice, 'DialogueLock', ROOM, { kind: 'ref', key: KEY } as never, 'touch'), undefined,
+    'talking to the copy in the room is not refused as "actor streamed in another cell"');
+  assert.equal(world.actorStreamedIn('-2,-9', KEY), true, 'the original keeps its entry on the street');
+  assert.equal(world.refClaim(bob, 'DialogueLock', '-2,-9', { kind: 'ref', key: KEY } as never, 'touch'), undefined,
+    'talking to the original on the street is still fine');
+});

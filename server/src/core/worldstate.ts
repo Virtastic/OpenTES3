@@ -807,9 +807,12 @@ export class WorldState {
    *  the follower in the cell it now stands in read "streamed in another cell": a talk, a
    *  companion share or a blow there refused and noted for moderation. The holder's word moves
    *  the entry at once. */
-  private actorRefMoved(from: string, to: string, refKey: string): void {
+  // OT3-1063 (finding 020): `keepFrom` for a phase copy (an escort's variant). The copy goes under
+  // the ORIGINAL's key, and the original still stands in the cell the copy left (in everyone else's
+  // world): dropping that entry would refuse a talk with the original there until its next sample.
+  private actorRefMoved(from: string, to: string, refKey: string, keepFrom = false): void {
     if (from === to) return;
-    const left = this.actorRefs.get(from);
+    const left = keepFrom ? undefined : this.actorRefs.get(from);
     if (left) { left.delete(refKey); if (left.size === 0) this.actorRefs.delete(from); }
     // Only into a cell someone stands in (a follower follows a player; onCellVacated clears it):
     // a key for nobody's cell would never be cleared. Not recorded = streamed nowhere = never refused.
@@ -2066,6 +2069,9 @@ export class WorldState {
         // escorting viewers still hold K; their client carries its one object across.
         this.relayActor(cellKey, player.id, name, out, ref.key);
         if (to !== cellKey) this.relayActor(to, player.id, name, out, ref.key, cellKey);
+        // OT3-1063 (finding 020): the reach checks find the copy in the room it entered at once, as
+        // finding 014 made them find a follower; the original keeps its entry where it stands.
+        this.actorRefMoved(cellKey, to, ref.key, true);
         const rotZ = finite(body.get('rotZ')) ?? 0;
         if (!this.onVariantCellChange?.(player, cellKey, ref.key, vphase, to, { x, y, z, rotZ })) {
           log('warn', 'phase.variant_left_cell', { cellKey, key: ref.key, phase: vphase, to });
