@@ -74,6 +74,10 @@ local ownNet = {}
 local prevNet = {}
 local prevKept, prevDropped = 0, 0 -- per cell state, for the one line that says it
 local pendingSpawns = {} -- tempId -> GameObject (local drop awaiting ObjectSpawnAck)
+-- Finding 059 (the gap): tempId -> true for a pendingSpawns entry that came OUT of the local player's
+-- pack (fromInventory). Only such a refusal goes back into the pack; a script's or the peer's
+-- refused placement never was the player's.
+local pendingDrops = {}
 local tempCounter = 0
 local opCounter = 0
 local pendingOps = {} -- opId -> {op=, itemId=, n=, key=, obj=}
@@ -1684,6 +1688,7 @@ function objects.requestSpawn(obj, posOverride, cellKeyOverride, fromInventory, 
     local forId = actor == true and objects.privateSpawnFor[obj.id] or nil
     if forId ~= nil then objects.privateSpawnFor[obj.id] = nil end
     pendingSpawns[tempCounter] = obj
+    pendingDrops[tempCounter] = fromInventory == true or nil
     local pos = posOverride or obj.position
     local okYaw, rotZ = pcall(function() return obj.rotation:getYaw() end)
     if not okYaw or rotZ ~= rotZ then rotZ = 0 end -- NaN pre-placement
@@ -1719,6 +1724,7 @@ handlers.MP_ObjectSpawnAck = function(data)
     if data.tempId == nil then return end -- no key, nothing to clear: t[nil] = nil throws, and a throwing handler goes silent
     local obj = pendingSpawns[data.tempId]
     pendingSpawns[data.tempId] = nil
+    pendingDrops[data.tempId] = nil
     if not (obj and obj:isValid() and data.netId) then return end
     -- Own-Place-echo decision: keep OUR local object as the net object (no flicker);
     -- the Place broadcast that follows finds the netId mapped and skips.
@@ -1733,11 +1739,21 @@ end
 -- this the item sat in the world unnetted forever, invisible to everyone else.
 handlers.MP_ObjectSpawnRefused = function(data)
     local obj = data and pendingSpawns[data.tempId]
-    if data and data.tempId ~= nil then pendingSpawns[data.tempId] = nil end
+    local drop = data and data.tempId ~= nil and pendingDrops[data.tempId] == true
+    if data and data.tempId ~= nil then pendingSpawns[data.tempId] = nil; pendingDrops[data.tempId] = nil end
     if obj and obj:isValid() and types.Actor.objectIsInstance(obj) then
         -- The holder's naming of a runtime actor was refused (a full cell): it stays a local
         -- creature nobody else sees, which is the pre-2026-09-11 state, not an item to pocket.
         print('[mp] net actor naming refused: ' .. tostring(data and data.reason))
+        return
+    end
+    if obj and not drop then
+        -- Finding 059 (the gap): a script's PlaceItem (or the peer's placement) the server refused
+        -- (reach, rate, a full cell) never came out of anybody's pack. Putting it there was an item
+        -- from nowhere (and an unexplained increase); the server refused the placement, so it goes.
+        -- The player dropped nothing: nothing is said.
+        print(string.format('[mp] refused placement of %s removed (%s)', guard.rid(obj), tostring(data and data.reason)))
+        pcall(function() if obj:isValid() then obj:remove() end end)
         return
     end
     local player = deps.playerFn()
@@ -3284,7 +3300,7 @@ function objects.tick(now)
     -- both do nothing for an invalid object, and the row was kept for the life of the session.
     for tempId, obj in pairs(pendingSpawns) do
         local okV, v = pcall(function() return obj:isValid() end)
-        if not (okV and v) then pendingSpawns[tempId] = nil end
+        if not (okV and v) then pendingSpawns[tempId] = nil; pendingDrops[tempId] = nil end
     end
 
     guard.step('objects.mirror', function()
@@ -3441,6 +3457,9 @@ function objects.reset()
         if heldSpawns[tempId] then keptSpawns[tempId] = obj end
     end
     pendingSpawns = keptSpawns
+    local keptDrops = {}
+    for tempId in pairs(keptSpawns) do keptDrops[tempId] = pendingDrops[tempId] end
+    pendingDrops = keptDrops
     pendingOps = {}
     recentPickups = {}
     pendingTakes = {}

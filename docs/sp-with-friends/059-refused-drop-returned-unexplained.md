@@ -5,7 +5,7 @@
 | Category | anti-cheat false positive (observe), new accounts, drops |
 | Severity | low-medium (operations): nothing is refused twice, but every drop the server refuses (a probation account's, an item in an open trade, a full cell, a bound item) puts the player in the admin's "worst" list with an `item.unexplained_increase` for their own item |
 | Who | every player whose drop is refused: above all the new accounts on probation (OT3-1102), whose every drop is refused for 24 hours |
-| Status | fixed, unbaked (bbe69704f: peer, server TS) |
+| Status | fixed, unbaked (bbe69704f: peer, server TS); the gap (a refused script placement landed in the pack) fixed in pass 26 (see the INDEX row: engine + peer) |
 | Ticket | OT3-1063 (pass 25, the open lead of finding 058) |
 
 ## Where
@@ -55,8 +55,18 @@ unexplained; a gain past the returned count still is. It fails on the old code (
 unexplained"). probation 6/0, worldstate 51/0, itemsource 28/0, cheat-bot, provenance, trade-put, trust-audit,
 usedupcredit, simregionoutage, outagechargen and l10n-lint pass; tsc clean.
 
-## Noted, not changed
+## The gap, fixed (pass 26)
 
-`MP_ObjectSpawnRefused` moves ANY refused carriable object into the pack, a script's refused placement too (a
-PlaceItem refused for `reach` or `rate`). That would be an item from nowhere; it needs a script placing a carriable
-item beside a player at more than the per-minute cap, so it is noted, low, not fixed.
+`MP_ObjectSpawnRefused` moved ANY refused carriable object into the pack, a script's refused placement too (a
+PlaceItem refused for `reach`, `rate` or a full cell): an item from nowhere in the player's pack, and an unexplained
+increase. On the peer, a refused placement of a missed arrow went into the dummy player's pack.
+
+Fix (`objects.lua`): `requestSpawn` remembers which pending spawns came out of the pack (`pendingDrops`, set from
+`fromInventory`). On a refusal only such a drop goes back into the pack and is said; any other refused placement is
+removed (the server refused it, so it is nobody's) and nothing is said (the player dropped nothing). The ack, the
+invalid-object sweep and the reconnect keep `pendingDrops` in step with `pendingSpawns`.
+
+Proof: the Lua runner's "finding 059: only a refused DROP goes back into the pack" (a script placement refused for
+`rate` is removed, not pocketed, no notice; a drop refused for `contained` still goes back and is said). It fails on
+the old objects.lua (3 checks: moveInto x1, removed x0). Runner 4053 passed, 0 failed. Needs an engine rebake (client
+Lua) and the peer (it runs the same objects.lua).

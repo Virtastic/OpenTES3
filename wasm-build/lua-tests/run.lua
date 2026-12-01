@@ -6701,6 +6701,51 @@ do
   check('ObjectPlace (and its OT3-611 re-adoption), ObjectMove and WorldCellState moves teleport into the named cell', n == 4, n .. ' of 4')
 end
 
+-- Finding 059 (the gap): MP_ObjectSpawnRefused put ANY refused placement into the pack. A drop goes
+-- back (it came out of it); a script's refused PlaceItem (reach, rate, a full cell) was an item from
+-- nowhere in the player's pack. It is removed now, and nothing is said (the player dropped nothing).
+print('objects.lua -- finding 059: only a refused DROP goes back into the pack')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Actor.objectIsInstance = ty.Actor.objectIsInstance or function() return false end
+  local objects = require('scripts.mp.objects')
+  local said = {}
+  local player = { id = 'player' }
+  objects.init({ playerFn = function() return player end, ownCellKeyFn = function() return '0,0' end,
+    noticeFn = function(t) said[#said + 1] = t end })
+  local function item(id)
+    local o = { id = id, recordId = 'ingred_bread_01', count = 1, position = { x = 0, y = 0, z = 0 }, valid = true, moved = 0, removed = 0 }
+    o.rotation = { getYaw = function() return 0 end }
+    function o:isValid() return self.valid end
+    function o:moveInto() self.moved = self.moved + 1 end
+    function o:remove() self.removed = self.removed + 1; self.valid = false end
+    return o
+  end
+  local function lastTemp()
+    local t
+    for _, c in ipairs(env.calls.events) do if c.name == 'ObjectSpawnRequest' then t = c.body.tempId end end
+    return t
+  end
+  local placed = item('placed1')
+  objects.requestSpawn(placed, { x = 0, y = 0, z = 0 }, '0,0', false)
+  objects.handlers.MP_ObjectSpawnRefused({ tempId = lastTemp(), reason = 'rate' })
+  check("a script's refused placement does not land in the pack", placed.moved == 0, 'moveInto x' .. placed.moved)
+  check("a script's refused placement is removed, and nothing is said", placed.removed == 1 and #said == 0,
+    'removed x' .. placed.removed .. ', notices ' .. #said)
+  local dropped = item('dropped1')
+  objects.requestSpawn(dropped, { x = 0, y = 0, z = 0 }, '0,0', true)
+  objects.handlers.MP_ObjectSpawnRefused({ tempId = lastTemp(), reason = 'contained' })
+  check('a refused drop still goes back into the pack and is said', dropped.moved == 1 and dropped.removed == 0 and #said == 1,
+    'moveInto x' .. dropped.moved .. ', removed x' .. dropped.removed .. ', notices ' .. #said)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-366: a trap that was there and is gone (a probe, a springing) is reported once; the server's
 -- word removes it here and is not reported back.
 print('objects.lua -- OT3-366 traps: a removal is reported once, a relayed one applied silently')
