@@ -216,10 +216,51 @@ Bitter Coast trees `flora_bc_tree_01/02`, the plants. Off by default (`[Models] 
 normals = false`): it is a look change the maintainer judges. `?meshfoliage=1` shows it; s1350's
 fifth boot is that page against the default.
 
+### 6. Tree collision accuracy (a report)
+
+MOP ships "new and more accurate collision for most trees". `server/tools/mop-trees.mjs`
+(`mesh-cost.mjs --tree-collision`) compares each placed tree's collision (its RootCollisionNode, or
+without one every drawn shape) with its trunk (the drawn shapes with no alpha property), in model
+space as NifBullet composes the transforms: **stray** is the distance from each collision vertex
+and triangle centre to the nearest trunk triangle (95th percentile and maximum; over 32 u the
+collision visibly floats: a box pushed into the canopy or past the bark); **bare** is the share of
+the lower trunk (the bottom 40% of its height) farther than 24 u from any collision (bark the player
+walks into; over 50% is an outlier).
+
+81 placed tree models; 78 have a collision node. 18 outliers:
+
+| model | placed | stray p95 / max (u) | bare | what |
+|---|---:|---:|---:|---|
+| `flora_ashtree_01` | 441 | 42.3 / 49.1 | 6% | strays |
+| `flora_tree_wg_01` | 213 | 74 / 84.1 | 0 | strays (West Gash) |
+| `flora_tree_03` | 194 | 33.3 / 38.1 | 0 | strays |
+| `flora_tree_wg_04` | 173 | 35.3 / 44.6 | 39% | strays |
+| `flora_tree_ai_06` | 156 | 44.9 / 59.4 | 14% | strays (Ascadian Isles) |
+| `flora_bc_tree_03` | 136 | 51.1 / 56.9 | 61% | strays and bare |
+| `flora_tree_04` | 114 | 62.3 / 82.6 | 31% | strays |
+| `flora_bc_tree_02` | 105 | 16 / 37.1 | 64% | bare |
+| `flora_tree_wg_08` | 94 | 46 / 65.8 | 14% | strays |
+| `flora_bc_tree_04` | 89 | 33.8 / 56 | 43% | strays |
+| `flora_bc_tree_01` | 84 | 13.8 / 19.4 | 64% | bare |
+| `flora_bc_tree_05` | 65 | 41 / 60.7 | 31% | strays |
+| `flora_tree_gl_02` | 30 | 46.6 / 47.8 | 7% | strays (Grazelands) |
+| `flora_tree_mh_01` | 24 | 38.3 / 38.3 | 31% | strays (Mournhold) |
+| `flora_treedead_mh_01` | 22 | 38.3 / 38.3 | 2% | strays |
+| `flora_tree_gl_09` | 9 | 108 / 117.3 | 29% | strays |
+| `flora_bm_treebranch_01` | 8 | 41 / 52.8 | 0 | no collision node: the leaves collide |
+| `flora_bm_treebranch_02` | 8 | 39.2 / 50 | 0 | no collision node: the leaves collide |
+
+The other 63 fit (stray p95 under 32 u, bare under 50%): the ash trees 02-07, every Solstheim pine,
+the parasols, the Ascadian `flora_tree_ac_*`. Fixing an outlier means new collision geometry for
+it, which the fix list cannot express yet (it removes shapes from collision, it does not add any)
+and which changes collision, so the navmesh template must be rebuilt with it; filed as its own
+ticket (Backlog), nothing changes at runtime here. s1350 has nothing to measure for this step.
+
 ## Not done (candidates)
 
 - **Foliage normals on by default:** after the maintainer's look at s1350's `?meshfoliage=1` boot.
-- **Tree RootCollisionNode accuracy:** not measured yet.
+- **New collision for the 18 tree outliers** (section 6): a fix kind that adds collision geometry,
+  and a navmesh template rebuild in the same release.
 - **MOP's named meshes:** read the live readme by hand and file the ones we can reproduce as hand
   entries. Our own detector (section 4) covers the generic classes.
 - **Seams and slivers in shapes the collision reads** (the rest of the 7143 seam vertices and 345
@@ -245,7 +286,8 @@ fifth boot is that page against the default.
 - `server/test/mopbroken.test.ts`: the repair rules on the gtest's own cases (`NifRepairTest`), the
   DXT1 transparency check, and the retail counts of the table in section 4.
 - `server/test/mopfoliage.test.ts` and gtest `NifFoliageTest`: the foliage rule on the same cases,
-  and on the retail data its reach.
+  and on the retail data its reach. `server/test/moptrees.test.ts`: the distance and fit measures,
+  and on the retail data the 18 outliers.
 - s1350 (harness, MEASURE_ON=1): the before/after on s990's flora views, with the NIF error assert.
 
 ## Rebake

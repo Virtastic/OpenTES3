@@ -50,6 +50,7 @@
 // node collapse, without and with the texture atlas, and the cells whose draws drop the most.
 // --broken-survey runs tools/mop-broken.mjs: broken vanilla meshes by class (slivers, inverted or bad
 // normals, hairline seams, alpha flags on opaque textures, missing textures), found and repaired.
+// --tree-collision runs tools/mop-trees.mjs: every placed tree's collision against its trunk, outliers.
 // --foliage-survey runs tools/mop-foliage.mjs: the flora leaf clumps the foliage normals reach.
 
 import { closeSync, openSync, readFileSync, readSync, writeFileSync, existsSync } from 'node:fs';
@@ -1701,6 +1702,14 @@ if (isMain) {
       const res = foliageSurvey({ dataDir, recordsOf: () => recordsOf(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync)) });
       console.log(`${res.models} placed flora models, ${res.placements} placements, ${res.shapes} leaf shapes`);
       for (const r of res.rows.slice(0, Number(opt('--top') ?? 40))) console.log([r.count, r.shapes, r.cards, r.path].join('\t'));
+    });
+  } else if (args.includes('--tree-collision')) {
+    // OT3-1131 part 2: how well each placed tree's collision fits its trunk (tools/mop-trees.mjs).
+    import('./mop-trees.mjs').then(({ treeCollisionReport }) => {
+      const rows = treeCollisionReport({ dataDir, recordsOf: () => recordsOf(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((n) => join(dataDir, n)).filter(existsSync)) });
+      console.log(`${rows.length} placed tree models, ${rows.filter((r) => r.outlier).length} outliers`);
+      console.log('placed\tcollision node\tcollision tris\ttrunk tris\tleaf tris\tstray p95\tstray max\tbare\toutlier\tmesh\twhy');
+      for (const r of rows) console.log([r.count, r.hasRcn ? 'yes' : 'no', r.collisionTris, r.trunkTris, r.leafTris, r.strayP95, r.strayMax, r.bare, r.outlier ? 'OUTLIER' : '', r.path, r.why.join('; ')].join('\t'));
     });
   } else if (args.includes('--broken-survey')) {
     // OT3-1131 part 2: broken vanilla meshes found and what the cleanup pass's repair fixes (tools/mop-broken.mjs).
