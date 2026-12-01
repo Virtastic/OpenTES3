@@ -1407,13 +1407,18 @@ function objects.barterSettle(delta, moved)
     elseif vb ~= vs then f = delta / (vb - vs) end
     if not (f > 0) then f = 1 end -- also NaN
     f = math.min(f, 10)
-    local player = 0
+    -- OT3-1063 finding 030: ROUNDED ONCE, for the refused value as a whole. Rounded per item, a
+    -- sale refused whole came back a coin short or over: live on release 3c (2026-12-01 11:45:18,
+    -- Ra'Virr) a new account's 14-item sale, every put refused (containment), left a purse op of
+    -- -1 that the server refused as exceeds_sold and noted against the honest player as a
+    -- merchant_gold_refused anomaly. Rounded once, a trade refused whole is undone exactly.
+    local refusedNet = 0
     for _, m in ipairs(moved) do
         if m.refused then
-            local p = math.floor(m.value * f + 0.5)
-            if m.op == 'take' then player = player + p else player = player - p end
+            if m.op == 'take' then refusedNet = refusedNet + m.value else refusedNet = refusedNet - m.value end
         end
     end
+    local player = math.floor(refusedNet * f + 0.5)
     -- Never refund more than the trade paid in, nor claw back more than it paid out.
     if delta >= 0 then player = math.min(player, delta) else player = math.max(player, delta) end
     return delta - player, player

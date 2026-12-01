@@ -6702,6 +6702,18 @@ do
   check('an accepted trade sends its whole delta', send == 120 and back == 0)
   send, back = objects.barterSettle(10, { { op = 'take', value = 1000, refused = true }, { op = 'take', value = 0 } })
   check('a refund never exceeds what the trade paid', back <= 10 and send >= 0, send .. ' / ' .. back)
+  -- OT3-1063 finding 030: a sale refused WHOLE is undone to the coin (live: a 14-item sale refused
+  -- by containment left a -1 purse op, refused as exceeds_sold and noted as an anomaly).
+  send, back = objects.barterSettle(-7, { { op = 'put', value = 3, refused = true }, { op = 'put', value = 3, refused = true },
+    { op = 'put', value = 3, refused = true } })
+  check('three items sold for 7 and all refused: 7 back, no purse op (old: 6 back, a -1 op)', back == -7 and send == 0, send .. ' / ' .. back)
+  local many = {}
+  for i = 1, 14 do many[i] = { op = 'put', value = (i % 4) + 1, refused = true } end
+  send, back = objects.barterSettle(-23, many)
+  check('fourteen items, all refused: the whole delta back, no purse op', back == -23 and send == 0, send .. ' / ' .. back)
+  send, back = objects.barterSettle(5, { { op = 'take', value = 10, refused = true }, { op = 'put', value = 4, refused = true },
+    { op = 'put', value = 3, refused = true } })
+  check('a swap refused whole (bought 10, sold 4 and 3, paid 5): 5 back, no purse op', back == 5 and send == 0, send .. ' / ' .. back)
   local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   local h = o:sub((o:find('handlers.MP_ContainerSeedAsk', 1, true)))
   check('only the peer answers a seed ask, with a one-shot first-opener read',
