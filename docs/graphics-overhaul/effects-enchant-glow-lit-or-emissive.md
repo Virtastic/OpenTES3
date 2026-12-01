@@ -1,0 +1,134 @@
+# The enchantment glow: lit like a reflection on the web, so it fades out in the dark places it was made for
+
+Area: effects, materials, lighting. Priority: **P1** (G1: the glow is added after lighting again, as an emission,
+while the NIF reflections stay lit: free, restores the vanilla look and the loot cue in dark tombs), **P2** (G2: the
+first glow on a mesh compiles a new program mid-play; measure it, then compile those variants at load), **P3** (G3: a
+small HDR gain so the caustic crests reach the bloom on high, after OT3-1110/1107). Researched 2026-12-01 (twenty-eighth
+standing agent, pass 31): code on `OpenTES3` (`3374003f1`) and the retail ESMs and BSA (Morrowind, Tribunal, Bloodmoon),
+read with pure-Python scratch readers; no frame exists yet. Related: `materials-glass-metal-classes.md` (M3 scales the
+NIF's own `envMapColor`), `effects-spells-in-depth.md`, `lights-mood-negative-darkness-daylight.md`, OT3-1110 (HDR),
+OT3-1107 (bloom).
+
+## Today
+
+1. **One shader path for two different things.** `SceneUtil::addEnchantedGlow` (`components/sceneutil/util.cpp`
+   202-239) puts the glow on as a texture named `envMap` with an `envMapColor` uniform, the same name and uniform the
+   NIF loader uses for Bethesda's sphere-map reflections (`NiTextureEffect`, `nifloader.cpp` 623-626: the 34
+   `enviro 01` NIFs of the glass note). The shader cannot tell them apart.
+2. **The page turned on `apply lighting to environment maps = true`** (`play/index.html` 3423-3425: "env-mapped gear
+   (glass armor, enchanted items) is shaded by scene lighting instead of glowing fullbright in dark rooms"), so
+   `@preLightEnv` is 1 (`renderingmanager.cpp` 246) and `objects.frag` adds the env term *before* the multiply by
+   `lighting` (lines 217-219 against 251-253). Right for a reflection; wrong for the glow, which is magic, not a
+   reflection of the room. The upstream default is `false` (`settings-default.cfg` 494), so the web build is the one
+   that dims it.
+3. **What the glow is:** 32 frames `textures/magicitem/caust00-31.dds` (32 x 32 DXT1, 3 mips, 800 bytes each), cycled
+   at 16 frames a second (`GlowUpdater::apply`, `time * 16 % 32`), sphere-mapped from the view reflection
+   (`objects.vert` 120-125), times the colour of the enchantment's first effect (`Class::getEnchantmentColor`, the
+   `MGEF` colour). The frames are dark with thin bright crests: mean luma 0.051-0.079 (p50 0.069), peak 0.55, so the
+   glow is a sparse moving net of lines, the familiar Morrowind shimmer. The colours are bright: luma p50 0.84 over
+   the non-scroll items (the commonest is (166, 224, 255), 178 records: the pale blue of the frost and restoration
+   schools; then fire orange, 73).
+4. **Who carries it** (retail ESMs, records after the expansions' overrides):
+   - 981 enchanted item records: 389 weapons (297 on strike), 126 armour, 332 clothing (62 constant), 134 scrolls.
+   - **553 placed in the world** (240 scrolls, 193 weapons, 72 clothing, 48 armour; `ObjectAnimation` gives every
+     one the glow, `animation.cpp` 2146-2148). **546 of them are indoors**, and the interiors' own ambient (`AMBI`) is
+     p50 0.063 luma, 67% under 0.15: tombs, Telvanni towers, Mournhold's vaults. Example: the Dagger of Judgement in
+     Andrano Ancestral Tomb (ambient 0.039), near Pelagiad.
+   - 699 of 3,041 NPC records and 58 of 396 creatures carry visible enchanted gear (weapons 407, armour 246,
+     clothing 185; rings and amulets have no worn mesh), so about one placed NPC in five glows somewhere
+     (`npcanimation.cpp` 720, `actoranimation.cpp` 84/248/405/486), more when weapons are drawn.
+   - The same path draws the **spell-cast flash** (`Animation::addSpellCastGlow`, 1.5 s on the caster and target,
+     1 s on a telekinesis door), and enchanted arrows, bolts and thrown weapons in flight (`projectilemanager.cpp`
+     509/547).
+5. **The result, by arithmetic** (no frame yet): the glow's crest is about 0.55 x colour added on top in the original
+   and with the upstream default. On the web it is multiplied by the fragment's lighting first: at the page's
+   interior floor (`minimum interior brightness = 0.25`, `index.html` 3407) a crest is 0.14 x colour, a quarter of
+   vanilla, and the mean net (0.07 x 0.25 = 0.017) is under 5/255: **the enchanted loot in a dark tomb shows no
+   glow**, which is the one place the glow told a player "this is magic, take it". Beside a lamp (unclamped
+   lighting, `clamp lighting = false`, 1.5-2 near a candle) it is 1.5-2x vanilla instead. A spell flash in a cave
+   vanishes; the same flash in a lit hall blazes.
+6. **Glass gear that is also enchanted** (glass, ebony and Daedric sets with an `enviro 01` effect, and enchanted
+   copies of them) gets two textures named `envMap`; the shader binds one sampler by that name, so the glow most
+   likely replaces the reflection while it is on (to confirm in the frame of step 6 below).
+7. **A compile on first glow.** `addEnchantedGlow` and the end of a temporary glow call `recreateShaders` on the node
+   (`util.cpp` 236; `GlowUpdater::apply` on `mDone`), and an `envMap=1` key is a new program for that mesh's define
+   set. The first spell cast on a skinned NPC, the first enchanted sword drawn, each compiles and links a program on
+   the main thread unless the same key already exists. WebGL2 compiles synchronously at first draw (WebGPU: a
+   pipeline from the baked WGSL set, `wasm-build/webgpu/permutations.mjs` 125-127 has `diffuse+env` and
+   `diffuse+env+bump`, not skinned or normal-mapped glow keys). Not measured: the live telemetry has no long-frame
+   reason field.
+
+## Why it matters for realism
+
+A reflection should follow the room's light; an emission should not. The overhaul's direction (HDR, eye adaptation,
+bloom) treats glowing things as light sources, and Morrowind's enchant shimmer is the game's one universal "this
+object is charged" signal: keeping it emissive is both the vanilla look and the physically sensible split. With G1 the
+dark tombs read as in the original (loot shimmers in the gloom) while glass armour keeps its lit, more realistic
+reflection.
+
+## Improvements
+
+### G1 (P1, free): a separate `glowMap`, added after lighting
+
+The glow gets its own texture name and uniform, and the shader adds it after the lighting multiply and before the fog,
+exactly as `@preLightEnv = 0` did for it. NIF reflections keep `envMap` and stay lit (the page's setting keeps its
+purpose). Enchanted glass keeps its reflection under the glow. Vanilla intensity (gain 1.0). Cost: none on any tier
+(the fetch moves; objects without a glow are untouched).
+
+### G2 (P2): no compile on first glow
+
+Measure first (step 7 below); if a first spell flash or drawn enchanted weapon costs a frame over 50 ms on the Arc,
+compile the glow variants of the scene's actor and weapon programs during the loading screen (the define sets already
+in use, plus `glowMap=1`), and add the skinned and normal-mapped glow keys to the WebGPU permutation set.
+
+### G3 (P3, high only, after OT3-1110 and OT3-1107): the crests reach the bloom
+
+In the RGBA16F scene the glow term takes a gain of 1.25 so its 0.55 crests (times a bright colour) pass the bloom
+threshold and bleed softly, as a real emitter would; low and mid keep 1.0. Look check against vanilla: the net must
+stay a net, not a halo.
+
+**Not proposed:** a point light per enchanted item (draws, light slots, and not Morrowind), new glow textures (the
+32 x 32 frames are the look; a procedural caustic would only be worth it if frames show the 32 x 32 net blurring
+badly in first person).
+
+## How-to
+
+1. **`components/sceneutil/util.cpp`** (`addEnchantedGlow`, `GlowUpdater::setDefaults`, `removeTexture`): use
+   `new TextureType("glowMap")` instead of `"envMap"` (line 234), and the uniform name `"glowMapColor"` instead of
+   `"envMapColor"` (lines 86, 94, 235). The texture unit search (`FindLowestUnusedTexUnitVisitor`) is unchanged.
+2. **`components/shader/shadervisitor.cpp`**: add `"glowMap"` to `defaultTextures` (line 289) so the visitor emits
+   `@glowMap` (and `@glowMapUV`, unused: the UV is generated). In the branch that marks texture names, `glowMap` needs
+   no tangents.
+3. **`components/shader/shadermanager.cpp`**: `{ "glowMap", "0" }` and `{ "glowMapUV", "0" }` beside `preLightEnv`
+   (line 1213) so every template expands without it.
+4. **`files/shaders/compatibility/objects.vert`**: compute the sphere UV when `@envMap || @glowMap` (lines 116-125;
+   keep the varying name `envMapUV`, declared under the same `#if`).
+5. **`files/shaders/compatibility/objects.frag`**: declare `#if @glowMap uniform sampler2D glowMap; uniform vec4
+   glowMapColor; #endif` (and the `envMapUV` varying under `@envMap || @glowMap`), then after the
+   `#if @envMap && !@preLightEnv` block (line 251-253) and before `applyFogAtPos`:
+   `gl_FragData[0].xyz += texture2D(glowMap, envMapUV).xyz * glowMapColor.xyz;` (G3 later multiplies by a
+   `glowGain` uniform the post chain sets per tier: 1.0, 1.0, 1.25). With a normal map, reuse the per-pixel `r` the
+   env block computes, under `@glowMap` too.
+6. **WebGPU**: `wasm-build/webgpu/permutations.mjs` adds `glowMap` to `TEXTURES` (line 70) and the combinations
+   `diffuse+glow-env`, `diffuse+glow-env+skinned`, `diffuse+normal+glow-env`, `diffuse+env+glow-env`; rerun
+   `wgsl-bake.mjs` and its host test (`wasm-build/webgpu/test`). A QA flag `?glowlit=1` in `play/index.html`
+   (passed as a setting the engine reads, or a define) restores today's lit glow for the A/B.
+7. **Test (frames, the coordinator's harness):**
+   - s989 (`wasm-build/mp-scenarios/s989-renderer-ab.mjs`) with two new `AB_SCENES` entries in
+     `wasm-build/renderer-ab.mjs`: `andrano-dagger` (Andrano Ancestral Tomb, 1.5 m from the Dagger of Judgement,
+     looking down at it) and `balmora-guard-noon` (a Balmora street at noon facing an NPC with an enchanted weapon
+     drawn, e.g. by `StartCombat` in a test hook), `HARNESS_RENDERER=both`, with and without `?glowlit=1`.
+     Pass: in the tomb the dagger crop's 99th-percentile luma rises by 0.2+ over the lit-glow frame and matches a
+     vanilla-blend reference (the same frame with `apply lighting to environment maps = false`) within 2%; in Balmora
+     at noon the two differ by under 5% (lighting there is near 1).
+   - A test hook equipping an enchanted glass cuirass on an NPC: the reflection stays visible
+     under the glow.
+   - G2: the telemetry's frame times around a first `Fire Bite` cast in the census office (s989 pose, `?glperf=1`):
+     record the longest frame of the cast's second with and without the variants compiled at load.
+8. **Cost per tier:** G1 0 ms on low, mid and high (one texture fetch on glowing objects only, moved, not added;
+   one more sampler binding where glass and glow meet); no new draws, no memory, no download. G2 0 ms per frame,
+   a few ms of compile moved into the loading screen. G3 under 0.01 ms (one multiply), high only, rides on the
+   bloom's own cost. **Needs:** an engine image (C++ and shaders are baked); the WGSL corpus rebake for WebGPU. No
+   peer change (the peer is headless). **Licences:** none (code only; the glow textures are the player's retail
+   data, unchanged). **Upstream:** the split is generic (upstream has the same one path and the same setting) and
+   could be offered to OpenMW.

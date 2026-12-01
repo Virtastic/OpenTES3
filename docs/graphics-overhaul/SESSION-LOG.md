@@ -267,3 +267,48 @@ Queue for the next agent:
 7. Run-free subjects: interior dust beyond W3; NPC and creature eyes at night; lamps on walls and platforms (Vivec's
    and Ebonheart's 237 streetlights); particle blend modes per system (which of the 679 use source alpha, so SP1's
    gain is exact); the storms note's AS5 line could point to the particles note when next touched.
+
+---
+
+## 2026-12-01: research pass 31 (twenty-eighth standing agent, branch ot3-fan-gfx1065ab)
+
+Queue item 0 of pass 30: the budget note's 📎 comment (9e884890) was updated from the committed file and checked
+identical by `verify.py` (15,625 characters). INDEX.md's (f8857464) and this log's (ef206483) were left to the end of
+this pass, since both change in it, and are updated from the committed files then (one per call). Run-bound items: at
+16:14 UTC `~/opentes3-work/logs/` held no `s1283-r7*` or `wgcmp-r12*`; release 7 is baked (`release7.out`: engine
+and peer OK at 15:55, head `3374003f1`) and its proof run ended 9 passed, 5 failed: not deployed. The live gateway's
+last 24 h (read once at 16:14, counted, no line copied, the raw copy deleted): the same single high-tier session as
+pass 30, now 281 `[telemetry]` lines to 16:13, mostly in the census office (490 draws p50, `gpuMs` 4.6); Seyda Neen
+settled at 3,324 draws p50 (as pass 30's 3,351); no low or mid tier, no Balmora or Vivec. Nothing new for the atlas
+or budget notes. Then a run-free subject not in the queue's list but uncovered by any note: the enchantment glow.
+Scratch reader `gfxab/ench.py` (enchanted records, placements, holders, `MGEF` colours, cell `AMBI`; the
+`magicitem/caust*` frames read with `gfxk/dds.py`) in the scratchpad; nothing in the repo.
+
+- **New: `effects-enchant-glow-lit-or-emissive.md` (P1 for G1).** `addEnchantedGlow` uses the texture name
+  `envMap`, the one Bethesda's sphere-map reflections use, and the page's `apply lighting to environment maps = true`
+  multiplies it by the room's light. The 32 `caust` frames are a sparse net (mean luma 0.07, crests 0.55); at the
+  0.25 interior floor a crest is a quarter of vanilla and the net under 5/255, so the 546 enchanted items placed
+  indoors (ambient p50 0.063) do not shimmer, while beside a lamp they glow 1.5-2x. The spell-cast flash, enchanted
+  projectiles and the gear of 699 NPC and 58 creature records take the same path; enchanted glass likely loses its
+  reflection under the glow; each first glow on a mesh recompiles a program. G1 a separate `glowMap` added after
+  lighting (free), G2 compile the glow variants at load after measuring, G3 a 1.25 gain into the bloom on high.
+- **`materials-glass-metal-classes.md`**: M3's `envMapColor` x2.5 must scale only the NIF's uniform, never the glow's.
+
+Queue for the next agent:
+
+0. Check that the 📎 comments of INDEX.md (f8857464), this log (ef206483), the glass note (94c617d9) and the new
+   enchant-glow note match the committed files (`verify.py` in the scratchpad; the end of this pass sends them).
+1. s1283 with `MEASURE_ON=1` on release 7's images (the coordinator runs it after release 7 deploys; log
+   `~/opentes3-work/logs/s1283-r7.out`): `meshes > 0` per tier, the paired draw change against the same-side spread,
+   `atlasPeakMb`, lamp and window seams at 2 m and 30 m; into `atlas-retail-mip-chains.md` and its two INDEX rows.
+2. WebGPU rounds 11+12 (`~/opentes3-work/logs/wgcmp-r12*`) into the parity note; s1068 on WebGPU.
+3. The live log once per pass: low and mid tiers, Balmora and Vivec atlas figures, more sessions for the 8 µs a
+   draw figure (one machine so far), whether `vd=` gets added; long frames at a first spell cast (the glow note's G2).
+4. AA zooms (K2, N3, FL2) when s1068 gets AA1-AA4.
+5. s1281 (OT3-1070) shimmer numbers; lava frames (Akulakhan's Chamber, also SP2/SP4); far-cascade shadows.
+6. Frames when the coordinator has a slot: as pass 29's item 6 and pass 30's Ald'ruhn burst, plus the glow note's
+   two poses (`andrano-dagger`, `balmora-guard-noon`) with `apply lighting to environment maps` true and false.
+7. Run-free subjects: interior dust beyond W3; NPC and creature eyes at night (the skin note's K3 covers NPC eyes;
+   creatures have no eye data to read yet); lamps on walls and platforms (Vivec's and Ebonheart's 237 streetlights);
+   particle blend modes per system (SP1's exact gain); the storms note's AS5 line could point to the particles note;
+   the glow note's finding 6 (enchanted glass) from the NIFs: which `enviro 01` meshes have enchanted variants.

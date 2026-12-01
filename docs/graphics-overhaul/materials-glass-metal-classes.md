@@ -120,7 +120,9 @@ that moves with the light, and the painted one stays the main one.
 
 **M3. Keep the NIF's own shine.** Where a shape already has an `envMap` (the 34 `enviro 01` NIFs; six more are
 werewolf and spell effects), skip the hemisphere
-reflection and multiply `envMapColor` by 2.5, so Bethesda's sheen is finally visible and is not doubled.
+reflection and multiply `envMapColor` by 2.5, so Bethesda's sheen is finally visible and is not doubled. Scale only the NIF's
+uniform (`nifloader.cpp` 626), never the enchantment glow's: `effects-enchant-glow-lit-or-emissive.md` G1 moves the
+glow to its own `glowMap` and `glowMapColor`, so the two no longer share a name.
 
 **Class values** (`f0` as linear luminance or colour, roughness, metal):
 
