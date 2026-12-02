@@ -293,18 +293,26 @@ const OPS = { '==': 'eq', '=': 'eq', '>=': 'ge', '>': 'gt', '<=': 'le', '<': 'lt
 
 /**
  * Parse a script body into blocks of effects. Returns
- *   { effects: [{ op, ref, args, line, stages: [{quest, index}] }], stagesSet: [{quest,index}] }
+ *   { effects: [{ op, ref, args, line, stages: [{quest, index}] }], stagesSet: [{quest,index}],
+ *     alternatives: [{quest, a, b}] }
+ * OT3-1463: `alternatives` are two stages of one quest written in different arms of the same
+ * if/elseif/else chain (BILL_MT_WritSaren's OnDeath: "Journal MT_WritSaren 80" if the kill was
+ * seen, else 90). One run of the script writes only one of them, so neither is ever a step on the
+ * way to the other.
  * where `stages` are the stages the effect is attributed to (same-block Journal calls and
  * enclosing GetJournalIndex conditions).
  */
 export function parseScript(text) {
-  const blocks = [{ journals: [], effects: [], conds: [], gates: [] }];
+  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [] }];
+  let chains = 0;
   const all = [];
   // Enclosing if-frames; each has conds (the stage-attributing GetJournalIndex >=/==/> tests)
   // and gates (OT3-264: every GetJournalIndex test, any comparison) for its current branch.
-  const stack = [{ conds: [], gates: [] }];
+  // Each if-frame also carries its chain id and the current arm (0 for the `if`, +1 per elseif/else).
+  const stack = [{ conds: [], gates: [], chain: -1, arm: 0 }];
   let cur = blocks[0];
-  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates }; blocks.push(cur); };
+  const armsNow = () => stack.slice(1).map((f) => [f.chain, f.arm]);
+  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow() }; blocks.push(cur); };
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, ln) => {
     const line = stripComment(raw).trim();
@@ -320,13 +328,14 @@ export function parseScript(text) {
         gates.push({ quest: m[1].toLowerCase(), cmp: OPS[m[2]], value: n });
         if (['eq', 'ge', 'gt'].includes(OPS[m[2]])) conds.push({ quest: m[1].toLowerCase(), index: OPS[m[2]] === 'gt' ? n + 1 : n });
       }
-      if (head === 'if') stack.push({ conds, gates }); else Object.assign(stack[stack.length - 1], { conds, gates });
+      if (head === 'if') stack.push({ conds, gates, chain: chains++, arm: 0 });
+      else if (stack.length > 1) Object.assign(stack[stack.length - 1], { conds, gates, arm: stack[stack.length - 1].arm + 1 });
       newBlock(conds, gates);
       return;
     }
     if (head === 'else') {
       const outer = stack[stack.length - 2] ?? { conds: [], gates: [] };
-      Object.assign(stack[stack.length - 1], { conds: outer.conds, gates: outer.gates });
+      if (stack.length > 1) Object.assign(stack[stack.length - 1], { conds: outer.conds, gates: outer.gates, arm: stack[stack.length - 1].arm + 1 });
       newBlock(outer.conds, outer.gates);
       return;
     }
@@ -360,7 +369,23 @@ export function parseScript(text) {
     delete e.block;
   }
   for (const b of blocks) stagesSet.push(...b.journals);
-  return { effects: all, stagesSet };
+  const alternatives = [];
+  const altSeen = new Set();
+  const writes = blocks.flatMap((b) => b.journals.map((j) => ({ ...j, arms: b.arms })));
+  for (let i = 0; i < writes.length; i++) {
+    for (let k = i + 1; k < writes.length; k++) {
+      const [x, y] = [writes[i], writes[k]];
+      if (x.quest !== y.quest || x.index === y.index) continue;
+      const split = x.arms.some(([c, arm]) => y.arms.some(([c2, arm2]) => c2 === c && arm2 !== arm));
+      if (!split) continue;
+      const [a, b] = x.index < y.index ? [x.index, y.index] : [y.index, x.index];
+      const key = `${x.quest}:${a}:${b}`;
+      if (altSeen.has(key)) continue;
+      altSeen.add(key);
+      alternatives.push({ quest: x.quest, a, b });
+    }
+  }
+  return { effects: all, stagesSet, alternatives };
 }
 
 /**
@@ -1053,6 +1078,18 @@ export function scan(files, opts = {}) {
     }
   }
   for (const q of Object.values(quests)) q.unlisted?.sort((a, b) => a - b);
+  // OT3-1463: the quest's alternative stage pairs ([a, b], a < b): written in different arms of one
+  // if/else chain, so the 'adjacent' party-credit rule does not count one as skipped on the way to
+  // the other (MT_WritSaren 80 seen / 90 unseen).
+  for (const s of sources) {
+    for (const alt of s.parsed.alternatives ?? []) {
+      const q = quests[alt.quest];
+      if (!q) continue;
+      const v = (q.alternatives ??= []);
+      if (!v.some(([a, b]) => a === alt.a && b === alt.b)) v.push([alt.a, alt.b]);
+    }
+  }
+  for (const q of Object.values(quests)) q.alternatives?.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   const stageFor = (s) => {
     const key = `${s.quest}:${s.index}`;
     return (stages[key] ??= { quest: s.quest, index: s.index, text: '', finished: false, effects: [], undeclared: true });

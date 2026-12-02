@@ -221,6 +221,9 @@ export interface QuestCtx {
   // OT3-661: an index the content sets with no journal record (a script's Journal call): a real
   // stage for helper gold and party credit, but not in questStages (the 'adjacent' rule's list).
   unlistedStage?(questId: string, idx: number): boolean;
+  /** OT3-1463: stages `a` and `b` of the quest are written in different arms of one script if/else
+   *  (MT_WritSaren 80 seen / 90 unseen): reaching one never passes through the other. */
+  alternativeStages?(questId: string, a: number, b: number): boolean;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
@@ -1351,7 +1354,10 @@ export class Quests {
     if ((this.ctx.partyCreditRule?.() ?? 'any') !== 'adjacent') return [];
     const stages = this.ctx.questStages?.(questId.toLowerCase());
     if (!stages || stages.length === 0) return [];
-    return stages.filter((s) => s > have && s < idx);
+    // OT3-1463: a stage the content writes INSTEAD of idx (the other arm of the same if/else) is
+    // not skipped: A's unseen kill (90) never passed through the seen kill (80).
+    const q = questId.toLowerCase();
+    return stages.filter((s) => s > have && s < idx && this.ctx.alternativeStages?.(q, s, idx) !== true);
   }
 
   // The join-time replay window: JournalSync was sent this long ago at most. Echoes of its

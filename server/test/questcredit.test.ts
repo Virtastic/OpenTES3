@@ -10,10 +10,13 @@ import { PlayerStore } from '../src/persist/playerstore';
 import { CellStore } from '../src/persist/cellstore';
 import type { Player, Roster } from '../src/core/players';
 import { tmpDataDir } from './helpers';
+// @ts-expect-error -- an untyped .mjs tool
+import { parseScript } from '../tools/scan-quests.mjs';
+import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]> } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -53,6 +56,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     helperReward: (_w: Player, h: Player) => void helped.push(h.accountKey),
     ...(opts.rule ? { partyCreditRule: () => opts.rule! } : {}),
     ...(opts.stages ? { questStages: (q: string) => opts.stages![q] } : {}),
+    ...(opts.alt ? { alternativeStages: opts.alt } : {}),
   });
 
   return {
@@ -211,6 +215,33 @@ test("party credit 'adjacent': a member one stage behind is moved up; two behind
   assert.equal(w.journalOf('carol').MQ, 10, 'stage 20 would be skipped: not credited');
   assert.deepEqual(w.helped, ['carol']);
   assert.ok(w.events('carol', 'ChatMessage').some((e) => String(e.body.text).includes('Catch up')));
+  await w.close();
+});
+
+// OT3-1463 (s1162 on 2cdbf4ea, 91d737a5 x2): BILL_MT_WritSaren's OnDeath writes MT_WritSaren 80
+// (the kill was seen) OR 90 (unseen). A's unseen kill reached 90 and B, in the party at 10 holding
+// the same writ, was refused as "skipping 80" (quest.party_credit_gap), so B could never hand in
+// and Eno never offered B the next writ. 80 is the other arm of the same if/else, not a step.
+test("party credit 'adjacent': the other arm of the same script if/else is not a skipped stage (OT3-1463)", async () => {
+  const script = ['Begin BILL_MT_WritSaren', 'short CL1', 'short CL2',
+    'if ( OnDeath == 1 )', '\tif ( GetJournalIndex MT_WritSaren > 0 )', '\t\tset CL2 to GetPCCrimeLevel',
+    '\t\tif ( CL2 > CL1 )', '\t\t\tPlayer->Journal MT_WritSaren 80', '\t\telse', '\t\t\tPlayer->Journal MT_WritSaren 90',
+    '\t\tendif', '\tendif', 'endif', 'End'].join('\n');
+  const parsed = parseScript(script);
+  assert.deepEqual(parsed.alternatives, [{ quest: 'mt_writsaren', a: 80, b: 90 }]);
+  assert.deepEqual(parseScript('Begin x\nJournal q 10\nJournal q 20\nEnd').alternatives, [], 'two writes in one block are a sequence');
+  const tables = buildEffectTables({}, { mt_writsaren: { stages: [10, 80, 90, 100, 110], alternatives: [[80, 90]] } });
+  const w = harness({ party: ['a', 'b', 'c'], rule: 'adjacent', stages: { mt_writsaren: [10, 80, 90, 100, 110] },
+    alt: (q, x, y) => tables.stageAlternatives.get(q)?.has(`${x}:${y}`) === true });
+  const a = w.add('a');
+  for (const p of [w.add('b'), w.add('c')]) (p as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('a', 'MT_WritSaren', 10); w.setJournal('b', 'MT_WritSaren', 10); w.setJournal('c', 'MT_WritSaren', 10);
+  w.quests.handleEvent(a, 'JournalEntry', entry('MT_WritSaren', 90));
+  assert.equal(w.journalOf('b').MT_WritSaren, 90, 'B shares the unseen kill');
+  // A sequence is still guarded: 100 follows 80 (the seen kill's hand-in); from 10 it skips 80.
+  w.setJournal('c', 'MT_WritSaren', 10);
+  w.quests.handleEvent(a, 'JournalEntry', entry('MT_WritSaren', 100));
+  assert.equal(w.journalOf('c').MT_WritSaren, 10, '10 -> 100 still skips 80/90');
   await w.close();
 });
 
