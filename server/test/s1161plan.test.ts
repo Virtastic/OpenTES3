@@ -16,7 +16,7 @@ test('s1161: one scenario of that id, the seams, both hand-ins, documented in JO
   assert.match(s, /QUEST = 'tt_assarnibibi'/);
   assert.match(s, /RANK = 9\b/);
   assert.match(s, /stageByHook\(ctx, c, q, 100, 'the four corners/);
-  assert.match(s, /activateShrine\(ctx, c, SHRINE\)/, 'the hand\'s Activate on the shrine');
+  assert.match(s, /activateShrine\(ctx, c, SHRINE, \{ plain: true \}\)/, 'the hand\'s Activate on the shrine, whose message is plain (OT3-1462)');
   assert.match(s, /f\.add\(`B activated the shrine/, 'a mail withheld from B is a finding');
   assert.match(s, /storedHas\(d, MAIL\)/);
 });
@@ -46,6 +46,9 @@ test('s1161 on the retail masters: the lines, the shrine, the landings and the p
   assert.deepEqual(corners, [...m.CORNERS].sort(), 'the four journals the shrine checks are the scenario\'s seams');
   assert.ok(/Journal TT_Assarnibibi 100/i.test(script) && new RegExp(`AddItem "${m.MAIL}" 1`, 'i').test(script), 'the shrine writes 100 and gives the mail');
   assert.ok(!/GetButtonPressed/i.test(script), 'the shrine asks no question (one message)');
+  // OT3-1462: and no MessageBox of it has a button, so the engine shows a transient message, never
+  // the interactive box bot:msgbox reads: the scenario activates it { plain: true }.
+  assert.ok(/MessageBox "/i.test(script) && !/MessageBox "[^"]*"[ \t]+"/i.test(script), 'every message of the shrine is plain');
   const mount = landingOf(m.MOUNT.line), fane = landingOf(m.FANE.line);
   assert.ok(m.MOUNT.re.test(mount.cell) && m.FANE.re.test(fane.cell), `the landings are the cells waited for (${mount.cell}, ${fane.cell})`);
   loadedAt(db, m.SHRINE, mount);

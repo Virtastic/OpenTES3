@@ -70,7 +70,7 @@ async function archcanon(ctx, c) {
 async function climb(ctx, c) {
   seam(ctx, c, `the climb to Mount Assarnibibi is not played: ${MOUNT.line} on ${THOLER}`);
   await scriptMove(ctx, c, THOLER, MOUNT.line, MOUNT.re, 'placed on Mount Assarnibibi');
-  await activateShrine(ctx, c, SHRINE);
+  await activateShrine(ctx, c, SHRINE, { plain: true }); // OT3-1462: shrineAssarnibibi's messages have no buttons
   await reaches(c, QUEST, 100, `the shrine ${SHRINE}`);
 }
 

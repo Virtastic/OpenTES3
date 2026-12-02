@@ -33,7 +33,7 @@ test('s1160 on the retail masters: the lines, the steward, the shrines and the p
   const { INFO, TULS } = await import('../../wasm-build/mp-scenarios/s1160-temple-seven-graces.mjs' as string) as { INFO: { take: string[]; open: string; done: string[]; doneUntaken: string }; TULS: string };
   const { SHRINES, ORDER } = await import('../../wasm-build/mp-scenarios/_pilgrimage.mjs' as string) as {
     ORDER: string[];
-    SHRINES: Record<string, { quest: string; rec: string; line: string; cell: RegExp; offer?: [string, number][]; gold?: number; keeper?: { npc: string; stage: number; steps: { topic?: string; choice?: number; expectInfo?: string }[] } }>;
+    SHRINES: Record<string, { quest: string; rec: string; line: string; cell: RegExp; plain?: boolean; offer?: [string, number][]; gold?: number; keeper?: { npc: string; stage: number; steps: { topic?: string; choice?: number; expectInfo?: string }[] } }>;
   };
   // The topic: the take, the unfinished answer and the two finished ones, all for Temple speakers of rank 8.
   for (const id of INFO.take) {
@@ -66,6 +66,10 @@ test('s1160 on the retail masters: the lines, the steward, the shrines and the p
     assert.ok(new RegExp(`Journal ${s.quest} 100`, 'i').test(script), `${s.rec} writes ${s.quest} 100`);
     if (!s.keeper) for (const [item] of s.offer ?? []) assert.ok(new RegExp(`GetItemCount,?\\s*"?${item}"?`, 'i').test(script), `${s.rec} asks for ${item}`);
     if (s.gold) assert.ok(new RegExp(`GetItemCount Gold_001 >= ${s.gold}`, 'i').test(script), `${s.rec} asks for ${s.gold} gold`);
+    // OT3-1462: a script whose every MessageBox has no button shows the engine's transient message,
+    // never the interactive box activateShrine waits for: such a shrine is `plain` (and only such).
+    const asks = /MessageBox "[^"]*"[ \t]+"/i.test(script);
+    assert.equal(!!s.plain, !asks, `${s.rec}: plain is ${!!s.plain} but its script ${asks ? 'asks a question' : 'has only plain messages'}`);
     if (/GetButtonPressed/i.test(script)) assert.ok(/button == 0 \)[\s\S]*Journal/i.test(script), `${s.rec}: button 0 is the offering`);
     const land = landingOf(s.line);
     assert.ok(s.cell.test(land.cell), `${k}: the landing ${land.cell} is the cell the scenario waits for (${s.cell})`);
