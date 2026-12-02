@@ -231,3 +231,25 @@ test('s1220..s1239: every Bloodmoon scenario in its range exports LINES and has 
     assert.ok(new RegExp(`checkLines\\('s${n}'`).test(readFileSync(join(ROOT, 'server', 'test', 'bloodmoon-lines.test.ts'), 'utf8')), `bloodmoon-lines.test.ts does not replay s${n}'s LINES`);
   }
 });
+
+// OT3-1468: the totem chest is locked in Bloodmoon.esm; B must open the lock before the take, or the
+// server (rightly) sends B no contents and the loot: hook's local move is undone (91d737a5 x2).
+test('s1221: the totem chest is locked in the master and B unlocks it before the loot', { skip }, async () => {
+  const s = await load<S1221 & { CHEST_LOCK: number }>('s1221');
+  const { readRecords, zstr, sub } = await import('../tools/esm-reader.mjs');
+  let lock: number | undefined;
+  for (const r of readRecords(join(MW!, 'Bloodmoon.esm'))) {
+    if (r.type !== 'CELL' || zstr(sub(r, 'NAME')).toLowerCase() !== s.TOMB.toLowerCase()) continue;
+    let id = '';
+    for (const [k, v] of r.subs) {
+      if (k === 'FRMR') id = '';
+      else if (k === 'NAME') id = zstr(v).toLowerCase();
+      else if (k === 'FLTV' && id === s.CHEST) lock = v.readInt32LE(0);
+    }
+  }
+  assert.ok(lock && lock > 0, `${s.CHEST} is not locked in ${s.TOMB}`);
+  assert.equal(s.CHEST_LOCK, lock);
+  const src = readFileSync(join(SCEN, scenarioFile('s1221')!), 'utf8');
+  const unlock = src.search(/runLine\(ctx, b, CHEST, 'Unlock'\)/), take = src.search(/b\.cmd\(`loot:\$\{CHEST\}/);
+  assert.ok(unlock > 0 && take > unlock, 'B opens the chest\'s lock before the loot: take');
+});

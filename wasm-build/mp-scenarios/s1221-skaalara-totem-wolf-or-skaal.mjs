@@ -60,6 +60,7 @@ import { BOOT, goneExpr, probeAll, realTables, srvEvents, standingExpr } from '.
 import { rowStacks } from './s1030-item-states-honest-paths.mjs';
 import { LONG, countOf, countUntil, relogFresh, toughen } from './_journey.mjs';
 import { stageOf } from './_dialogue.mjs';
+import { runLine } from './_trib.mjs';
 import { snapTo, uiModeOf } from './_dayone.mjs';
 import {
   gOf, goInto, noLuaErrors, pairIn, seam, seamGlobal, seamStage, skipWithoutBloodmoon, stageIs, storedGlobal,
@@ -74,6 +75,7 @@ export const timeoutMs = 60 * 60_000;
 export const HUT = "Skaal Village, Shaman's Hut", TOMB = 'Solstheim, Tombs of Skaalara';
 const KORST = 'korst wind-eye', HUT_VIA = 'furn_com_cauldron_02', TOMB_VIA = 'ex_bm_tomb_door_skaalara';
 const IN_HUT = { x: 0, y: 60, z: -200 }, IN_TOMB = { x: 0, y: -150, z: -60 }, BY_CHEST = { x: -16, y: -7180, z: -111 };
+export const CHEST_LOCK = 30; // Bloodmoon.esm, Tombs of Skaalara ref 13953
 export const CHEST = 'chest_clawfang_unique', TOTEM = 'misc_bm_clawfang_unique', WOLVES = 'werewolf_ceremony';
 export const HUNTERS = ['skaal_hunter2', 'skaal_hunter'];
 const SPELL = 'bm_summonwolf', MARKS = [12210, 12211], SIDES = [0, Math.PI];
@@ -180,6 +182,12 @@ export default async function run(ctx) {
     assert.equal(await countOf(a, TOTEM), 0, 'the werewolf A got the totem');
     await snapTo(ctx, a, IN_TOMB, { cell: TOMB, within: 300, what: "the tomb's first hall" });
     await snapTo(ctx, b, BY_CHEST, { cell: TOMB, within: 300, what: 'the totem chest' });
+    // OT3-1468: the chest is LOCKED in Bloodmoon.esm (ref 13953, lock level 30). A player picks it or
+    // casts Open; the loot: hook alone opened it on B's engine while the server, rightly, sent B no
+    // contents (world.container_locked_for_viewer, 91d737a5 x2): "moved:1" and no totem kept.
+    seam(ctx, b, `${CHEST}'s lock 30 opened by Unlock (lockpicking is not played): B's own unlock (OT3-576)`);
+    await runLine(ctx, b, CHEST, 'Unlock');
+    await ctx.sleep(2_000); // the cell poll reports the script's Unlock as B's own (ObjectLock)
     await b.cmd(`loot:${CHEST}:${TOTEM}`);
     assert.ok(await countUntil(ctx, b, TOTEM, (n) => n > 0) > 0, `B did not get the totem from the chest (lootTest ${await b.eval('window.omw.state.lootTest||""')})`);
     await stageIs(b, 'bm_ceremony1', 30, 'the totem in the pack (totemScript)');
