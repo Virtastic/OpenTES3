@@ -60,7 +60,7 @@ test('s1222 on the retail masters: the ring\'s --start is the fallback; ARRIVE i
   const ins = (cells.get(m.ENTRY.toLowerCase()) ?? []).filter((r) => r.destCell === m.RING.toLowerCase());
   assert.equal(ins.length, 1, 'one door of the Entry leads into the ring');
   const [x, y, z] = ins[0]!.dest!;
-  assert.ok(Math.hypot(x! - m.ARRIVE.x, y! - m.ARRIVE.y) < 5 && Math.abs(z! - m.ARRIVE.z) < 5, `ARRIVE ${JSON.stringify(m.ARRIVE)} is not the Entry door's destination (${[x, y, z].map(Math.round)})`);
+  assert.ok(Math.hypot(x! - m.ARRIVE.x, y! - m.ARRIVE.y) < 5 && Math.abs(z! - m.ARRIVE.z) < 5, `ARRIVE ${JSON.stringify(m.ARRIVE)} is not the Entry door's destination (${[x, y, z].map((v) => Math.round(v ?? 0))})`);
   // The PositionCell runs on a ref standing in the hut the pair boots in.
   assert.ok((cells.get(m.HUT.toLowerCase()) ?? []).some((r) => r.id === m.HUT_VIA), `no ${m.HUT_VIA} in ${m.HUT}`);
 });

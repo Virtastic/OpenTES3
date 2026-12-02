@@ -236,7 +236,7 @@ test('s1220..s1239: every Bloodmoon scenario in its range exports LINES and has 
 // server (rightly) sends B no contents and the loot: hook's local move is undone (91d737a5 x2).
 test('s1221: the totem chest is locked in the master and B unlocks it before the loot', { skip }, async () => {
   const s = await load<S1221 & { CHEST_LOCK: number }>('s1221');
-  const { readRecords, zstr, sub } = await import('../tools/esm-reader.mjs');
+  const { readRecords, zstr, sub } = await import('../tools/esm-reader.mjs' as string) as any;
   let lock: number | undefined;
   for (const r of readRecords(join(MW!, 'Bloodmoon.esm'))) {
     if (r.type !== 'CELL' || zstr(sub(r, 'NAME')).toLowerCase() !== s.TOMB.toLowerCase()) continue;
