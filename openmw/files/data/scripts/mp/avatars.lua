@@ -1209,9 +1209,46 @@ local function queueNote(n)
 end
 M.queueNote = queueNote
 M.pendingNotes = function() return pendingNotes end
+-- OT3-1430 (s1220): A SCRIPT THAT TOGGLES A REF BACK AND FORTH IN ONE FRAME CHANGED NOTHING.
+-- HroldarScript, with CO_2 at 90 and neither hroldarbeaten nor hroldardead set, Enables Hroldar
+-- (GetDisabled == 1, CO_2 >= 10) and then Disables him (CO_2 >= 90) on every frame. The engine
+-- notes both, and each went out as an ObjectEnabled: ~20 toggles a second per character, each a
+-- fact flip and a new phase key on the server (8000 captures in 4 minutes, peer ack timeouts),
+-- and the meter's queue held A's ColonyServSmith Enable behind them until the colony's layout
+-- facts were stale. One frame's enable notes from ONE script on one ref are its net change: the
+-- last value when it differs from the value before the first note, nothing when it does not. A
+-- group with a note of no script (a network apply's echo) or of another script is left alone.
+function M.coalesceEnableNotes(notes)
+    if type(notes) ~= 'table' or #notes < 2 then return notes end
+    local groups, n = {}, 0
+    for i, note in ipairs(notes) do
+        local id = note.kind == 'enable' and note.ref and note.ref.id
+        if id ~= nil then
+            local g = groups[id]
+            if not g then g = { idx = {}, script = note.script, same = note.script ~= nil }; groups[id] = g end
+            if note.script == nil or note.script ~= g.script then g.same = false end
+            g.idx[#g.idx + 1] = i
+        end
+    end
+    local drop = {}
+    for _, g in pairs(groups) do
+        if g.same and #g.idx > 1 then
+            local first, last = notes[g.idx[1]], notes[g.idx[#g.idx]]
+            local before = not (first.on == true)
+            for k = 1, #g.idx - 1 do drop[g.idx[k]] = true end
+            if (last.on == true) == before then drop[g.idx[#g.idx]] = true end
+            n = n + 1
+        end
+    end
+    if n == 0 then return notes end
+    local out = {}
+    for i, note in ipairs(notes) do if not drop[i] then out[#out + 1] = note end end
+    return out
+end
 local function scriptNotesTick()
     quests.reportUnclassifiedScripts() -- OT3-95
     local ok, notes = pcall(mp.takeScriptNotes)
+    if ok and notes then notes = M.coalesceEnableNotes(notes) end
     -- OT3-307: a world script's pose settles before the meter, and a loop sound already sent is
     -- dropped there (scriptfx.take); settled poses go out once (flushPoses).
     local fx, now = objects.scriptfx, core.getRealTime()

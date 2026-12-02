@@ -17380,6 +17380,21 @@ do
     fake.quests.reportScriptRuns = nil
     check('a throwing reportScriptRuns does not lose the frame\'s taken notes', tok and #seen == 2 and seen[1] == 4 and seen[2] == 5
       and table.concat(logged, '|'):find('[mp] entry quests.reportScriptRuns failed', 1, true) ~= nil, tostring(terr) .. ' seen=' .. #seen)
+    -- OT3-1430 (s1220): HroldarScript's Enable-then-Disable in one frame is no change; one
+    -- script's toggles keep only their net value; a network echo's group is left alone.
+    local H, S, E = { id = 'hroldar' }, { id = 'smith' }, { id = 'echoed' }
+    local c = av.coalesceEnableNotes({
+      { kind = 'enable', ref = H, on = true, script = 'HroldarScript' }, { kind = 'enable', ref = H, on = false, script = 'HroldarScript' },
+      { kind = 'enable', ref = S, on = false, script = 'ColonyServSmith' }, { kind = 'enable', ref = S, on = true, script = 'ColonyServSmith' },
+      { kind = 'enable', ref = S, on = false, script = 'ColonyServSmith' },
+      { kind = 'enable', ref = E, on = false }, { kind = 'enable', ref = E, on = true, script = 'X' },
+      { kind = 'say', ref = H } })
+    local got = {}
+    for _, x in ipairs(c) do got[#got + 1] = x.ref.id .. ':' .. tostring(x.on) end
+    check('one frame\'s enable notes from one script on one ref go out as their net change (OT3-1430)',
+      table.concat(got, ',') == 'smith:false,echoed:false,echoed:true,hroldar:nil', table.concat(got, ','))
+    local single = { { kind = 'enable', ref = H, on = false, script = 'HroldarScript' } }
+    check('...a single note passes untouched', av.coalesceEnableNotes(single) == single)
   end
   package.loaded['scripts.mp.avatars'] = nil
 
