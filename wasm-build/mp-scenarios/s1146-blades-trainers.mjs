@@ -99,7 +99,9 @@ export default async function run(ctx) {
     let d = null;
     for (const until = Date.now() + STEP; Date.now() < until; await ctx.sleep(1_000)) {
       d = await stored(ctx, m);
-      if (TRAINERS.every((t) => storedStage(d, t.quest) === 1)) break;
+      // OT3-1461: wait for the gifts too. The journals are written at once, the inventory by the
+      // batched write-behind: B's moon sugar came 0.3 s before this read and landed just after it.
+      if (TRAINERS.every((t) => storedStage(d, t.quest) === 1 && t.gifts.every(([id]) => storedHas(d, id)))) break;
     }
     for (const t of TRAINERS) {
       assert.equal(storedStage(d, t.quest), 1, `the server's record of ${who}: ${t.quest}`);
