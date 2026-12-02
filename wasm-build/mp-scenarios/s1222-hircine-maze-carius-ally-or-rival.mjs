@@ -31,8 +31,17 @@
 //   6. The stored records agree (A 55, B 49) and both relogs keep them: Carius stands for A, not B.
 // THE HOOKS, plainly: quest: for the SEAM; snapto: inside the ring; hitn: for the blows on the
 // Hounds near Carius and on B's Carius; sethpbase:/sethp: (toughen, keepFull).
+// HOW THEY GET IN (OT3-1466): NOT by ?start= into the ring. The ring has no COC marker and no
+// teleport door whose far side leads back in (its only one, BM_mazegate_01, goes on to the Inner
+// Ring; the way in is the Entry's ex_dae_door_load_oval), so the engine's --start falls back to its
+// first static, In_maze01 at (0,0,0), above the maze's centre. Both players died there 1.2-1.9 s
+// after arriving, every time (91d737a5 x2, 2cdbf4ea: player.death, respawn to -2,-9), and every
+// later snapto ran in Seyda Neen's exterior ("stands at the ring door" timed out in cell 0,0). They
+// boot in Skaal Village's Shaman's Hut (s725's and s1221's start) and arrive by PositionCell where
+// the Entry's door puts a player (ARRIVE, the door's destination): the abduction and the walk from
+// the Entry are a SEAM. The relogs boot there too (the restore puts them back in the ring).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - ?start="Solstheim, Mortrag Glacier: Outer Ring" lands in the ring; snapto: (1180,180,-300),
+//   - snapto: (1180,180,-300),
 //     (1700,620,-236) and (40,450,-250) are on its floor (beside Carius, by the ring door, by the
 //     first gate's Carius marker);
 //   - the peer runs Carius once per phase, so A's AiFollow and B's StartCombat are each their own;
@@ -46,7 +55,7 @@ import { poseOf, relogFresh, toughen } from './_journey.mjs';
 import { goodbye, stageOf } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
 import {
-  factSet, gOf, noLuaErrors, pairIn, refsOf, seam, seamStage, skipWithoutBloodmoon, stageIs, storedGlobal, storedOf, storedStage,
+  factSet, gOf, goInto, noLuaErrors, pairIn, refsOf, seam, seamStage, skipWithoutBloodmoon, stageIs, storedGlobal, storedOf, storedStage,
   storedUntil, tablesEnv, talkLines,
 } from './_solstheim.mjs';
 
@@ -56,6 +65,9 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 45 * 60_000;
 
 export const RING = 'Solstheim, Mortrag Glacier: Outer Ring';
+// The start (s725, s1221) and the ring's way in: the Entry's load door's destination (Bloodmoon.esm).
+export const HUT = "Skaal Village, Shaman's Hut", HUT_VIA = 'furn_com_cauldron_02', ENTRY = 'Solstheim, Mortrag Glacier: Entry';
+export const ARRIVE = { x: 1604, y: 481, z: -170 };
 export const CARIUS = 'falx carius2', HOUND = 'bm_werewolf_maze1';
 const HUNT = 'bm_wildhunt';
 export const BY_CARIUS = { x: 1180, y: 180, z: -300 }, BY_DOOR = { x: 1700, y: 620, z: -236 }, BY_GATE = { x: 40, y: 450, z: -250 };
@@ -102,7 +114,13 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer('-26,26')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const cariusKeys = refsOf(RING, CARIUS);
   assert.equal(cariusKeys.length, 1, `the phase tables list ${cariusKeys.length} ${CARIUS} refs in the ring, not 1`);
-  let [a, b] = await pairIn(ctx, RING, 'cx', MARKS);
+  let [a, b] = await pairIn(ctx, HUT, 'cx', MARKS);
+  for (const [c, dx] of [[a, 0], [b, 120]]) {
+    seam(ctx, c, `into the Outer Ring where the Entry's door puts a player (s725's abduction and the walk from the Entry are not played)`);
+    await goInto(ctx, c, HUT_VIA, RING, { ...ARRIVE, x: ARRIVE.x + dx });
+  }
+  for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 180_000, `${c.name}: the ring is simulated (puppetedActors)`);
+  for (const c of [a, b]) noDeath(ctx, c.name, 'arriving in the ring');
   const token = await ownerToken(ctx);
   [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
   const stops = [keepFull(ctx, a), keepFull(ctx, b)];
@@ -183,8 +201,9 @@ export default async function run(ctx) {
   assert.deepEqual([storedStage(ra, HUNT), Number(storedGlobal(ra, 'cariustalk') ?? 0)], [55, 2], "A's stored record is not the ally's");
   const rb = await storedOf(ctx, MARKS[1]);
   assert.deepEqual([storedStage(rb, HUNT), Number(storedGlobal(rb, 'cariustalk') ?? 0)], [49, 0], "B's stored record is not the rival's");
-  a = await relogFresh(ctx, a, 'cx-a', { ...BOOT, startCell: RING });
-  b = await relogFresh(ctx, b, 'cx-b', { ...BOOT, startCell: RING });
+  a = await relogFresh(ctx, a, 'cx-a', { ...BOOT, startCell: HUT });
+  b = await relogFresh(ctx, b, 'cx-b', { ...BOOT, startCell: HUT });
+  for (const c of [a, b]) await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(RING.toLowerCase())}`, 60_000, `${c.name}: the relog put them back in the ring`);
   await stageIs(a, HUNT, 55, 'after the relog');
   await stageIs(b, HUNT, 49, 'after the relog');
   await ctx.sleep(8_000);

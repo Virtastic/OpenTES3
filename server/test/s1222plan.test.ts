@@ -1,0 +1,66 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1466: s1222 must not boot into Mortrag Glacier's Outer Ring with ?start=. The ring has no COC
+// marker and no teleport door whose far side leads back in, so the engine's --start
+// (World::findInteriorPosition) falls back to the first static, In_maze01 at (0,0,0), above the
+// maze's centre: both players died there within 2 s of arriving (91d737a5 x2, 2cdbf4ea), respawned
+// in Seyda Neen, and every snapto after ran outdoors. The scenario arrives where the Entry's load
+// door puts a player instead. Pinned here on the shape and, on the retail masters, on the ESM.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { MW, shape, skipRetail, skipUnless } from './tmaplan';
+
+const FILE = 's1222-hircine-maze-carius-ally-or-rival.mjs';
+type Ref = { id: string; pos: number[]; destCell?: string; dest?: number[] };
+
+test('s1222: never boots into the ring; arrives by PositionCell from the hut, the relogs too', { skip: skipUnless(FILE) }, () => {
+  const s = shape(FILE);
+  assert.doesNotMatch(s, /pairIn\(ctx, RING\b/, 'pairIn into the ring lands on the engine\'s fallback spot');
+  assert.doesNotMatch(s, /startCell: RING\b/, 'a relog booted into the ring lands on the fallback spot too');
+  assert.match(s, /pairIn\(ctx, HUT, 'cx', MARKS\)/);
+  assert.match(s, /goInto\(ctx, c, HUT_VIA, RING, \{ \.\.\.ARRIVE/);
+  assert.match(s, /noDeath\(ctx, c\.name, 'arriving in the ring'\)/);
+});
+
+test('s1222 on the retail masters: the ring\'s --start is the fallback; ARRIVE is the Entry door\'s destination', { skip: skipRetail(FILE) }, async () => {
+  const { readRecords, zstr, sub } = await import('../tools/esm-reader.mjs' as string) as {
+    readRecords: (p: string) => Iterable<{ type: string; subs: [string, Buffer][] }>;
+    zstr: (b?: Buffer) => string; sub: (r: unknown, n: string) => Buffer | undefined;
+  };
+  const m = await import(`../../wasm-build/mp-scenarios/${FILE}` as string) as {
+    RING: string; HUT: string; HUT_VIA: string; ENTRY: string; ARRIVE: { x: number; y: number; z: number };
+  };
+  const cells = new Map<string, Ref[]>();
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) {
+    for (const r of readRecords(join(MW!, f))) {
+      if (r.type !== 'CELL') continue;
+      const name = zstr(sub(r, 'NAME')).toLowerCase();
+      const refs: Ref[] = cells.get(name) ?? [];
+      let cur: Ref | null = null;
+      for (const [k, v] of r.subs) {
+        if (k === 'FRMR') { cur = { id: '', pos: [] }; refs.push(cur); }
+        else if (cur && k === 'NAME') cur.id = zstr(v).toLowerCase();
+        else if (cur && k === 'DATA' && v.length === 24) cur.pos = [0, 1, 2].map((i) => v.readFloatLE(i * 4));
+        else if (cur && k === 'DODT') cur.dest = [0, 1, 2].map((i) => v.readFloatLE(i * 4));
+        else if (cur && k === 'DNAM') cur.destCell = zstr(v).toLowerCase();
+      }
+      cells.set(name, refs);
+    }
+  }
+  const ring = cells.get(m.RING.toLowerCase())!;
+  assert.ok(ring?.length, `${m.RING} is not in the masters`);
+  // findInteriorPosition: no marker, and no teleport door of the ring has a door back in on its far side.
+  assert.ok(!ring.some((r) => /^(cocmarkerheading|xmarkerheading)$/.test(r.id)), 'the ring has a marker: --start would land on it');
+  for (const d of ring.filter((r) => r.destCell)) {
+    const back = (cells.get(d.destCell!) ?? []).filter((r) => r.destCell === m.RING.toLowerCase());
+    assert.equal(back.length, 0, `${d.id}'s far side (${d.destCell}) has a door back into the ring: --start would use it`);
+  }
+  // The way in: the Entry's load door, whose destination is ARRIVE.
+  const ins = (cells.get(m.ENTRY.toLowerCase()) ?? []).filter((r) => r.destCell === m.RING.toLowerCase());
+  assert.equal(ins.length, 1, 'one door of the Entry leads into the ring');
+  const [x, y, z] = ins[0]!.dest!;
+  assert.ok(Math.hypot(x! - m.ARRIVE.x, y! - m.ARRIVE.y) < 5 && Math.abs(z! - m.ARRIVE.z) < 5, `ARRIVE ${JSON.stringify(m.ARRIVE)} is not the Entry door's destination (${[x, y, z].map(Math.round)})`);
+  // The PositionCell runs on a ref standing in the hut the pair boots in.
+  assert.ok((cells.get(m.HUT.toLowerCase()) ?? []).some((r) => r.id === m.HUT_VIA), `no ${m.HUT_VIA} in ${m.HUT}`);
+});
