@@ -995,6 +995,45 @@ test('OT3-1063 finding 069 wired: no answer for the body, or nothing left after 
   assert.equal(server.world.forkCorpseAsked(CELL, X), false);
 });
 
+// OT3-1445 (s963 on 2cdbf4ea): finding 069 hid every empty fork body 40 ms after the death, so
+// dagoth_ur_1 (unique, nothing to drop) was disabled on A's engine before DagothUrCreature1's
+// OnDeath swung the akula doors. An empty body is hidden only for a quest carrier (OT3-758);
+// any other stays, an empty row its killer may open.
+test('OT3-1445 wired: an empty fork body stays for its OnDeath unless a quest carrier was paid from it', async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world', undefined, undefined, false,
+    { questItems: ['bk_dbcontract'], questCarriers: { quest_bandit: ['bk_dbcontract'] } });
+  const b = await join('Brannoc');
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [] });
+  await settle(400);
+  assert.equal(evs(b.c, 'ObjectEnabled').some((e) => e['enabled'] === false), false, 'the empty body stays on the killer\'s screen (its OnDeath plays)');
+  assert.equal(server.world.forkCorpseAsked(CELL, X), false, 'the answer was taken');
+  b.c.inbox.events.length = 0;
+  b.c.sendEvent('ContainerOpRequest', { ref: R(50), cellKey: CELL, opId: 1, op: 'take', itemId: 'iron dagger', n: 1 });
+  await b.c.waitUntil(() => evs(b.c, 'ContainerOpResult').some((v) => v['opId'] === 1), 'answered');
+  const r = evs(b.c, 'ContainerOpResult').find((v) => v['opId'] === 1)!;
+  assert.notEqual(r['reason'], 'absent_in_phase', 'the killer\'s own empty body, not a refusal');
+});
+
+test('OT3-1445 wired: a quest carrier\'s empty fork body still leaves the killer\'s screen (OT3-758)', async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world', undefined, undefined, false,
+    { questItems: ['bk_dbcontract'], questCarriers: { fargoth: ['bk_dbcontract'] } });
+  const b = await join('Brannoc');
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: 'bk_dbcontract', n: 1 }] });
+  await b.c.waitUntil(() => evs(b.c, 'ObjectEnabled').some((e) => e['enabled'] === false), 'the paid carrier\'s body is taken off B\'s screen');
+});
+
 // OT3-799 (s712 on a8e57a07): Dandras dies by his greeting's SetHealth 0 on A's client: a captured
 // script kill, A's `dead` fact and no shared death. questLoot.onDead never ran and his body (out of
 // A's phase) refused A's take of the contract. The captured kill of a quest carrier now pays its

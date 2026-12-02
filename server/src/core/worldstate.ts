@@ -5658,7 +5658,14 @@ export class WorldState {
     // questloot.ts paid its quest items at the death (and the unique no-drop rule leaves nothing else).
     const unique = this.noDrop && ask.recordId !== undefined && this.uniqueActors.has(ask.recordId.toLowerCase());
     const items = unique ? [] : contents.filter((i) => !this.questItems.has(i.id.toLowerCase())).map((i) => ({ ...i }));
-    if (items.length === 0) {
+    // OT3-1445: AN EMPTY BODY IS HIDDEN ONLY WHERE OT3-758 HID IT: a quest carrier, whose items
+    // questloot.ts just paid. Any other body is the scene its own OnDeath still plays on the
+    // killers' engines -- hidden 40 ms after the death (finding 069's first cut), dagoth_ur_1 was
+    // disabled before DagothUrCreature1's OnDeath swung the akula doors open (s963 on 2cdbf4ea:
+    // 90 -> 90 deg, both tries; 0ed264dd: 90 -> 135). It stays as an empty row the killers may
+    // open (nothing refused), as vanilla's body with nothing on it.
+    const carrier = ask.recordId !== undefined && (this.questItemsCarriedBy?.(ask.recordId.toLowerCase()) ?? []).length > 0;
+    if (items.length === 0 && carrier) {
       log('info', 'phase.fork_corpse_empty', { cellKey, refKey, members: ask.chars.length, unique });
       return { hide: true };
     }
