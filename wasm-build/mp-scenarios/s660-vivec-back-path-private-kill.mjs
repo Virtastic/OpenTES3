@@ -60,7 +60,12 @@ import { BOOT, RETAIL, STEP, acctName, deadOrGoneExpr, factsOf, hasFact, ownerTo
 import { jump, seam } from './_trib.mjs';
 
 export const managedPeer = true;
-export const serverRules = '\n[rules]\nrespawnCellKey = ""\n[phases]\nstoryUnlicensedFork = true\n';
+// OT3-1448: Vivec's Wrath kills A between blows (A respawns in the Palace), and since OT3-1077 an
+// NPC whose threat table empties heals to full ([aggro] resetHeal, the MMO reset: sweep of 2cdbf4ea,
+// "aggro reset: vivec_god fights=0 healed=1" after each death, 3000 hp against 900 a blow, so A's
+// copy never died). That reset is the product's and s1310 proves it; this scenario is about the
+// private kill and the back path, so it keeps the damage across A's deaths as before.
+export const serverRules = '\n[rules]\nrespawnCellKey = ""\n[phases]\nstoryUnlicensedFork = true\n[aggro]\nresetHeal = false\n';
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 45 * 60_000;
 const CELL = 'Vivec, Palace of Vivec';
