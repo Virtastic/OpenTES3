@@ -1046,6 +1046,7 @@ test('OT3-1445 wired: a quest carrier\'s empty fork body still leaves the killer
   await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
   peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: 'bk_dbcontract', n: 1 }] });
   await b.c.waitUntil(() => evs(b.c, 'ObjectEnabled').some((e) => e['enabled'] === false), 'the paid carrier\'s body is taken off B\'s screen');
+});
 
 // OT3-1103 (finding 010; DECISIONS-V2 2026-12-02, delegated): a named actor's corpse kept nothing
 // for its killers. forkCorpseAnswered emptied the fork corpse of any `uniqueActors` record under
