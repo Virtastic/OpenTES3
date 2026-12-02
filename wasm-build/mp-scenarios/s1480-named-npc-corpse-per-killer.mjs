@@ -3,21 +3,28 @@
 // s1480: A NAMED NPC'S CORPSE KEEPS ITS UNIQUE FOR EACH OF ITS KILLERS (OT3-1103, finding 010;
 // DECISIONS-V2 2026-12-02, delegated). Under [economy] noDrop a `uniqueActors` record's body was
 // stripped, and the fork corpse of finding 069 (worldstate.ts forkCorpseAnswered) was emptied for
-// such a record, so Vivec's Muatra and Almalexia's Hopesfire never reached the character whose
+// such a record, so a named NPC's own gear (Trebonius's robes, Helseth's ring) never reached the character whose
 // story kill it was. Now a fork kill (licensed or OT3-644's unlicensed fork, per character, once
 // each) seeds the killers' row with the body's real inventory, minus the quest items already paid.
-// What it proves, retail Vivec in the Palace of Vivec (vivec_god is in DEFAULT_UNIQUE_ACTORS):
-//   1. A invites B, B accepts: a party of two beside Vivec.
+// What it proves, retail Trebonius Artorius in the Vivec Guild of Mages ('trebonius artorius' is
+// in DEFAULT_UNIQUE_ACTORS and DEFAULT_STORY_ACTORS, so storyUnlicensedFork forks his fight):
+//   1. A invites B, B accepts: a party of two beside Trebonius.
 //   2. A's blows kill him: the fight forks with both members, the copy dies, no world.kill.
-//   3. The holder is asked for the copy's body and the killers' row is seeded
-//      (phase.fork_corpse_seeded, NOT phase.fork_corpse_empty with unique=true: the old bug).
-//   4. A loots Muatra from the body and keeps it; B loots their own Muatra; a second loot by A
-//      gives no second spear (one copy per killer). No phase.refused on his ref since the death.
+//   3. Each killer is paid his quest items (quest.corpse_loot: necromancers_amulet_uniq, his
+//      ebony_staff_trebonius) and the holder's read of the copy's body seeds the killers' row with
+//      the rest (phase.fork_corpse_seeded, NOT phase.fork_corpse_empty: the old `unique ? []`).
+//   4. A loots his extravagant robe and keeps it; B loots their own robe; a second loot by A gives
+//      no second robe (one copy per killer). No phase.refused on his ref since the death.
 //   5. No Lua error.
+// OT3-1455: the first cut used Vivec and Muatra. vivec_god is a CREATURE whose only item
+// (Morrowind.esm NPCO) is misc_wraithguard_no_equip, a quest item questloot.ts pays each killer, and
+// no `muatra` record exists in the retail data: his body is correctly empty, and an empty quest
+// carrier is hidden (OT3-1445), so the run on 2dd6c723 logged fork_corpse_empty, as it should.
 // THE HOOKS: social: (the party), hitn: (killUntil), sethp:/toughen, loot:, count:.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: vivec_god carries `muatra` (Morrowind.esm NPCO);
-// B, in A's party beside A, joins A's fork; 900-point blows bring down his 3000 health.
-// RETAIL DATA + managed peer + TEST_HOOKS + noDrop on (the default). Unrun at commit time.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: B, in A's party beside A, joins A's fork; 900-point
+// blows bring him down. Inventory checked against Morrowind.esm (gen-content-table questCarriers:
+// trebonius artorius -> ebony_staff_trebonius, necromancers_amulet_uniq, p_cure_common_unique).
+// RETAIL DATA + managed peer + TEST_HOOKS + noDrop on (the default).
 import assert from 'node:assert/strict';
 import { RETAIL, killUntil, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, STEP, countOf, toughen } from './_journey.mjs';
@@ -29,15 +36,16 @@ export const serverRules = '\n[rules]\nrespawnCellKey = ""\n[phases]\nstoryUnlic
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 25 * 60_000;
 
-const PALACE = 'Vivec, Palace of Vivec';
-const VIVEC = 'vivec_god';
-const MUATRA = 'muatra';
+const HALL = 'Vivec, Guild of Mages';
+const VIVEC = 'trebonius artorius'; // the named NPC under test
+const ROBE = 'extravagant_robe_01'; // an ordinary item of his: the seeded row's
+const PAID = 'necromancers_amulet_uniq'; // a quest item of his: paid to each killer at the death
 const MARKS = [1480, 1481];
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('3,-12')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
-  const [a, b] = await pairIn(ctx, PALACE, 'n80', MARKS);
+  const [a, b] = await pairIn(ctx, HALL, 'n80', MARKS);
   for (const c of [a, b]) await c.waitFor(standingExpr(VIVEC), LONG, `${c.name} does not see ${VIVEC} in the palace`);
   await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
   const kills0 = srvEvents(ctx, 'world.kill').filter((e) => String(e.refId).toLowerCase() === VIVEC).length;
@@ -70,29 +78,33 @@ export default async function run(ctx) {
     empty = srvEvents(ctx, 'phase.fork_corpse_empty').find(ofHim) ?? srvEvents(ctx, 'phase.fork_corpse_unanswered').find(ofHim) ?? null;
     if (!seeded && !empty) await ctx.sleep(1_000);
   }
-  assert.ok(seeded, `${VIVEC}'s body was not seeded for the killers: ${JSON.stringify(empty)} (unique=true is the OT3-1103 bug)`);
+  assert.ok(seeded, `${VIVEC}'s body was not seeded for the killers: ${JSON.stringify(empty)} (an empty row for a non-carrier, or unanswered)`);
   ctx.log(`ok 3: the killers' body was seeded (${JSON.stringify(seeded)})`);
+  for (const c of [a, b]) {
+    const paid = srvEvents(ctx, 'quest.corpse_loot').some((e) => e.name === c.name && String(e.item).toLowerCase() === PAID);
+    assert.ok(paid, `${c.name} was not paid ${PAID} from ${VIVEC}'s body (quest.corpse_loot)`);
+  }
 
-  // 4. Each loots their own Muatra, once.
+  // 4. Each loots their own robe, once.
   for (const [c, label] of [[a, 'A'], [b, 'B']]) {
     await c.eval('window.omw.state.lootTest = ""; window.omw.state.lootItem = ""; 1');
-    await c.cmd(`loot:${VIVEC}:${MUATRA}`);
+    await c.cmd(`loot:${VIVEC}:${ROBE}`);
     await c.waitFor('String(window.omw.state.lootTest||"").length > 0', STEP, `${label}: the loot: hook never answered for ${VIVEC}`);
     const res = String(await c.eval('window.omw.state.lootTest'));
     await ctx.sleep(6_000);
-    assert.equal(await countOf(c, MUATRA), 1, `${label}: Muatra from ${VIVEC}'s body is not in the pack once (${res})`);
+    assert.equal(await countOf(c, ROBE), 1, `${label}: the robe from ${VIVEC}'s body is not in the pack once (${res})`);
   }
   await a.eval('window.omw.state.lootTest = ""; 1');
-  await a.cmd(`loot:${VIVEC}:${MUATRA}`);
+  await a.cmd(`loot:${VIVEC}:${ROBE}`);
   await a.waitFor('String(window.omw.state.lootTest||"").length > 0', STEP, 'A: the second loot: was never answered');
   await ctx.sleep(6_000);
-  assert.equal(await countOf(a, MUATRA), 1, 'A looted a second Muatra from the same body');
+  assert.equal(await countOf(a, ROBE), 1, 'A looted a second robe from the same body');
   const refused = srvEvents(ctx, 'phase.refused').slice(deathAt).filter((e) => /^Container/.test(String(e.name)) && ofHim(e));
   assert.equal(refused.length, 0, `opens/takes of ${VIVEC}'s body were refused: ${JSON.stringify(refused.slice(0, 5))}`);
   const kills = srvEvents(ctx, 'world.kill').filter((e) => String(e.refId).toLowerCase() === VIVEC).length;
-  assert.equal(kills, kills0, 'the shared world recorded a death of Vivec');
-  ctx.log('ok 4: each killer looted their own Muatra, once');
+  assert.equal(kills, kills0, `the shared world recorded a death of ${VIVEC}`);
+  ctx.log('ok 4: each killer looted their own robe, once');
 
   noLuaErrors(a, b);
-  ctx.log(`PASS: a party that killed ${VIVEC} in a private fight each looted Muatra from their own copy`);
+  ctx.log(`PASS: a party that killed ${VIVEC} in a private fight each looted his robe from their own copy and was paid his amulet`);
 }

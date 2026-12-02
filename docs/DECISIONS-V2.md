@@ -1451,4 +1451,4 @@ A bystander is no member and gets nothing; the original's shared row is untouche
 cell, so a relog or a restart serves the same, already-looted copy.
 **Unchanged.** A unique actor's death in the shared world (no fork: a guard, a fall, a creature) is still stripped for
 everyone (`ActorStripLoot`), and so is a relocated copy's corpse (OT3-678): neither is a character's story kill.
-**Proof.** `server/test/phasefork.test.ts` 'OT3-1103 wired' x2 (fail on the old code); scenario s1480 (Vivec, Muatra).
+**Proof.** `server/test/phasefork.test.ts` 'OT3-1103 wired' x2 (fail on the old code); scenario s1480 (Trebonius Artorius; OT3-1455: Vivec carries only the Wraithguard quest item, and no Muatra record exists).
