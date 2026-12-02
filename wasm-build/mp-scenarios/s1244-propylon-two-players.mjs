@@ -9,8 +9,9 @@
 // "Player", the wrong body would be counted for the index and the wrong body moved.
 //
 //   1. A and B in Andasreth, Propylon Chamber. A holds index_beran, B holds none.
-//   2. B activates the Berandas propylon (activate:, the hand's own activateBy): B is told "You do
-//      not have the Index for this Propylon." and stays in Andasreth; A is not moved either.
+//   2. B activates the Berandas propylon (activate:, the hand's own activateBy) three times: the
+//      script refuses with a plain MessageBox (a transient message, not readable by bot:msgbox), so
+//      B stays in Andasreth with no index and no box left open; A is not moved either.
 //   3. A activates it: A lands in Berandas, Propylon Chamber within 600 u of (540, 1024); B stays in
 //      Andasreth. The index is not used up (A still holds one).
 //   4. B is given its own index and activates: B lands in Berandas too; B draws A there.
@@ -68,15 +69,19 @@ export default async function run(ctx) {
   await a.waitFor('window.omw.state.outboxDepth === undefined || window.omw.state.outboxDepth === "0"', STEP, 'the server acknowledged A\'s index');
   const startA = await poseOf(a);
 
-  // --- 2. B, without the index, is refused and stays.
-  await usePort(ctx, b);
-  let box = null;
-  for (let i = 0; i < 3 && !(box?.msgbox && NO_INDEX.test(box.msgboxText)); i++) {
-    box = await boxOf(b);
-    if (!(box.msgbox && NO_INDEX.test(box.msgboxText))) await usePort(ctx, b);
+  // --- 2. B, without the index, is refused and stays. Warp_Beran's refusal is a MessageBox with no
+  // buttons: the engine shows it as a transient message at the bottom (InterpreterContext::messageBox
+  // -> WindowManager::messageBox), never an InteractiveMessageBox, so bot:msgbox cannot read it
+  // (OT3-1470, as OT3-1462 for the shrines). The refusal is proven by what it does: B activates three
+  // times and stays, holds no index, and no interactive box is left open; step 4 proves the same
+  // activate: on B does cross once B holds an index.
+  for (let i = 0; i < 3; i++) {
+    await usePort(ctx, b);
+    assert.ok(await b.eval(inCellExpr(FROM)), `B without the index left ${FROM} on activation ${i + 1} (cell "${await cellOf(b)}")`);
   }
-  assert.ok(box?.msgbox && NO_INDEX.test(box.msgboxText), `B (no index) was not told it lacks the index: on screen ${box?.msgbox ? JSON.stringify(box.msgboxText) : 'no box'} (cell "${await cellOf(b)}")`);
-  await bot(b, 'msgbox:0', { what: 'the OK button', allowFail: true });
+  assert.equal(await countOf(b, INDEX), 0, 'B gained an index by activating the propylon');
+  const box = await boxOf(b);
+  assert.ok(!box?.msgbox, `B's refusal left an interactive box open: ${JSON.stringify(box?.msgboxText)}`);
   assert.ok(await b.eval(inCellExpr(FROM)), `B without the index left ${FROM} (cell "${await cellOf(b)}")`);
   assert.ok(await a.eval(inCellExpr(FROM)) && dist(await poseOf(a), startA) < 400, `B's activation moved A (cell "${await cellOf(a)}")`);
   ctx.log('ok: B, without the index, was refused and stayed; A did not move');

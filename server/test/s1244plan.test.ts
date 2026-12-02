@@ -47,5 +47,10 @@ test('s1244 on the retail master: the propylon counts the index, moves the Playe
   assert.deepEqual([Number(pc[1]), Number(pc[2]), Number(pc[3])], [s.LANDING.x, s.LANDING.y, s.LANDING.z]);
   const box = /MessageBox\s+"([^"]+)"/.exec(script);
   assert.ok(box && s.NO_INDEX.test(box[1]!), `the refusal is ${box?.[1]}`);
+  // OT3-1470: the refusal is a MessageBox with no buttons, which the engine shows as a transient
+  // message, never an interactive box; the scenario must not wait for bot:msgbox to read it.
+  assert.ok(!/MessageBox\s+"[^"]+"\s+"/.test(script), 'the refusal has buttons: it would be an interactive box');
+  const src = readFileSync(FILE, 'utf8');
+  assert.doesNotMatch(src, /NO_INDEX\.test\(box/, 'the scenario waits for the plain refusal in bot:msgbox, which never shows it');
   assert.ok(f.refs.some((r) => r.cell === s.TO), `${s.TO} is no cell of Morrowind.esm`);
 });
