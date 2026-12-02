@@ -13735,6 +13735,42 @@ do
   package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.variants'], package.loaded['scripts.mp.world'] = savedObjects, savedVariants, savedWorld
 end
 
+-- OT3-1438: the server's purse figure landing in an open service window keeps what the window
+-- already paid in. s1335 on 2cdbf4ea: B enchanted at Galbedir for 2936 before the ContainerState
+-- answering the open arrived; it set the purse back to 900 and rebased the window there, the close
+-- measured 0 and sent no purse op, and the fee went nowhere (B's view stayed 900).
+print('OT3-1438 objects.lua -- the canonical purse keeps the open window\'s own fee on top')
+do
+  local savedObjects, savedWorld = package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.world']
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local galbedir = { id = 'galb', recordId = 'galbedir', contentFile = 'morrowind.esm', isValid = function() return true end,
+    cell = { name = 'Balmora, Guild of Mages', isExterior = false } }
+  local purse, sets = 900, {}
+  env.types.Weapon = env.types.Weapon or {}
+  env.types.Weapon.TYPE = env.types.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  env.types.Container = env.types.Container or {}
+  env.types.Container.objectIsInstance = function() return false end
+  env.types.Actor.objectIsInstance = function(o) return o == galbedir end
+  env.types.Actor.getBarterGold = function() return purse end
+  env.types.Actor.setBarterGold = function(_, g) purse = g; sets[#sets + 1] = g end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, ownIdFn = function() return 1 end })
+  objects.onBarterOpen(galbedir, 'Enchanting')
+  purse = purse + 2936 -- Enchanting::payForEnchantment, before the server's figure lands
+  objects.handlers.MP_ContainerState({ ref = galbedir, gold = 900, items = {} })
+  check('the server\'s 900 lands with the 2936 already paid in on top', purse == 3836, purse)
+  objects.handlers.MP_ContainerState({ ref = galbedir, gold = 1000, items = {} })
+  check('a later figure (another trader paid 100) is the new base, the fee still on top', purse == 3936, purse)
+  -- No trade in the window: the canonical figure is the purse (OT3-760's rebase, unchanged).
+  purse = 50
+  objects.onBarterOpen(galbedir, 'Barter')
+  objects.handlers.MP_ContainerState({ ref = galbedir, gold = 700, items = {} })
+  check('with nothing traded the purse is the server\'s figure', purse == 700, purse)
+  package.loaded['scripts.mp.objects'], package.loaded['scripts.mp.world'] = savedObjects, savedWorld
+end
+
 -- OT3-562: an explicit "X"-> read on the sim peer resolves to the copy of X whose fight the
 -- running script's causer is in, and to the original for everyone else (never a stranger's copy).
 print('OT3-562 explicit references read the reader\'s fork')

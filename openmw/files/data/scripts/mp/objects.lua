@@ -2143,13 +2143,26 @@ end
 local function applyMerchantGold(obj, gold)
     if not (obj and obj:isValid()) or type(gold) ~= 'number' then return end
     if not types.Actor.objectIsInstance(obj) then return end
-    pcall(function() types.Actor.setBarterGold(obj, math.max(0, math.floor(gold))) end)
+    local canon = math.max(0, math.floor(gold))
     -- The purse delta we report on close is (now - baseline). The baseline was read from the
     -- LOCAL purse before the canonical figure arrived, so closing a shop without trading
     -- after somebody else had sent the server's delta of (canonical - local): every second
-    -- trader left the merchant broke.
-    local watch = containerWatch[obj.id]
-    if watch and watch.gold ~= nil then watch.gold = math.max(0, math.floor(gold)) end
+    -- trader left the merchant broke. So the baseline becomes the canonical figure.
+    -- OT3-1438: ...and what THIS window already paid in or out since that baseline stays on top
+    -- of it. An enchantment (or any fee, or a sale) made before the server's figure landed was
+    -- wiped by it: the purse was set back to the canonical 900 and rebased there, the close
+    -- measured 0 and sent no purse op, and the 2936 B paid Galbedir went nowhere (s1335 on
+    -- 2cdbf4ea: the ContainerState answering B's first open after a relog came after the fee).
+    local watch, pend = containerWatch[obj.id], containerOpenPending[obj.id]
+    local base = (watch and watch.gold) or (pend and pend.live and pend.gold) or nil
+    local made = 0
+    if base ~= nil then
+        local okg, cur = pcall(function() return types.Actor.getBarterGold(obj) end)
+        if okg and type(cur) == 'number' then made = math.floor(cur - base) end
+    end
+    pcall(function() types.Actor.setBarterGold(obj, math.max(0, canon + made)) end)
+    if watch and watch.gold ~= nil then watch.gold = canon end
+    if pend and pend.live and pend.gold ~= nil then pend.gold = canon end
 end
 
 handlers.MP_ContainerState = function(data)
