@@ -48,6 +48,8 @@ export const SJORING = 'sjoring hard-heart';
 export const FG = { faction: 'fighters guild', rank: 8, before: ['fg_killcronies', 100], quest: 'fg_killhardheart', npc: 'persius mercius' };
 export const TG = { faction: 'thieves guild', rank: 1, before: ['tg_killienith', 100], quest: 'tg_killhardheart', npc: 'stacey' };
 export const INFO = { fgTake: '830160843218527715', fgPay: '2601311142807014922', tgTake: '140814791369423678', tgPay: '157232741256349268', tgPayUnasked: '30204235622024525152' };
+/** The Fighters Guild's top rank, 1-based (Master). */
+export const FG_MASTER = 10;
 export const KEY_FG = 'key_persius mercius', KEY_TG = 'skeleton_key';
 // The halls, their arrival spots (beside each speaker's placed spot, as the matrix's goTo stands)
 // and a ref of each hall a script line runs on (the plans' `via`, a door).
@@ -122,8 +124,11 @@ export default async function run(ctx) {
   await moveTo(ctx, a, HALL.vivecFG, HALL.aldruhnFG);
   await converse(ctx, a, FG.npc, [{ topic: SJORING, expectInfo: INFO.fgPay }]);
   await reaches(a, FG.quest, 100, `Persius's reward (INFO ${INFO.fgPay})`);
-  for (const until = Date.now() + 20_000; Date.now() < until && (await rankOf(a, FG.faction)) <= rankA0;) await ctx.sleep(1_000);
-  if ((await rankOf(a, FG.faction)) <= rankA0) f.add(`A's Fighters Guild rank did not rise with Persius's reward (${rankA0})`);
+  // Vanilla (OT3-1457): sjoringScript's OnDeath raised A two ranks at the kill (GetPCRank >= 7), so A
+  // is Master before Persius speaks and his two PCRaiseRank have no rank left to give.
+  if (rankA0 !== FG_MASTER) f.add(`A's Fighters Guild rank is ${rankA0} after killing Sjoring, not ${FG_MASTER}: sjoringScript's OnDeath did not reach the killer`);
+  for (const until = Date.now() + 20_000; Date.now() < until && (await rankOf(a, FG.faction)) < FG_MASTER;) await ctx.sleep(1_000);
+  if ((await rankOf(a, FG.faction)) !== FG_MASTER) f.add(`A is not Master of the Fighters Guild after Persius's reward (rank ${await rankOf(a, FG.faction)})`);
   ctx.log(`ok: A finished the Fighters Guild's last contract (${FG.quest} 100, rank ${rankA0} -> ${await rankOf(a, FG.faction)})`);
 
   // --- 5. B's own kill and hand-in.

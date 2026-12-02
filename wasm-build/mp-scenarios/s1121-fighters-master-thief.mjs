@@ -55,6 +55,8 @@ export const timeoutMs = 60 * 60_000;
 export const SJORING = 'sjoring hard-heart', STACEY = 'stacey', PERSIUS = 'persius mercius';
 export const QUEST = 'fg_bigbosses', MASTER = 'fg_killhardheart', TG_LAST = 'tg_killhardheart', TG_BEFORE = ['tg_killienith', 100];
 export const A_RANK = 9, B_FG_RANK = 8, B_TG_RANK = 1;
+/** The Fighters Guild's top rank, 1-based (Master); sjoringScript's OnDeath raises a killer of rank >= 7 (0-based) two ranks. */
+export const FG_MASTER = 10;
 export const INFO = {
   take: '6500325681567321531', told: '272228573618720353', tgTake: '140814791369423678',
   masterUnasked: '239495628700830035', masterAsked: '2601311142807014922',
@@ -158,12 +160,15 @@ export default async function run(ctx) {
 
   // --- 4. Persius makes A Master by the unasked line.
   const rankA0 = await rankOf(a, 'fighters guild');
+  if (rankA0 !== FG_MASTER) f.add(`A's Fighters Guild rank is ${rankA0} after killing Sjoring, not ${FG_MASTER}: sjoringScript's OnDeath (PCRaiseRank twice at rank >= 7) did not reach the killer`);
   await moveTo(ctx, a, HALL.vivecFG, HALL.aldruhnFG);
   await a.waitFor(standingExpr(PERSIUS), 120_000, `A sees ${PERSIUS}`);
   await converse(ctx, a, PERSIUS, [{ topic: SJORING, expectInfo: INFO.masterUnasked }]);
   await reaches(a, MASTER, 100, `Persius's unasked reward (INFO ${INFO.masterUnasked})`);
-  for (const until = Date.now() + 20_000; Date.now() < until && (await rankOf(a, 'fighters guild')) <= rankA0;) await ctx.sleep(1_000);
-  assert.ok((await rankOf(a, 'fighters guild')) > rankA0, `A's Fighters Guild rank did not rise with Persius's reward (${rankA0})`);
+  // Vanilla (OT3-1457): sjoringScript's OnDeath already ran PCRaiseRank twice for A (GetPCRank >= 7),
+  // so A was Master before Persius spoke and his own two PCRaiseRank have no rank left to give.
+  for (const until = Date.now() + 20_000; Date.now() < until && (await rankOf(a, 'fighters guild')) < FG_MASTER;) await ctx.sleep(1_000);
+  assert.equal(await rankOf(a, 'fighters guild'), FG_MASTER, `A is not Master of the Fighters Guild after Persius's reward (rank ${rankA0} before it)`);
   ctx.log(`ok: A is Master of the Fighters Guild by the road through Stacey (${MASTER} 100, rank ${rankA0} -> ${await rankOf(a, 'fighters guild')})`);
 
   // --- 5. B, a Fighter whose Sjoring lives, asks Persius: no pay.

@@ -97,3 +97,23 @@ test('s1121 on the retail masters: the lines, the engine\'s order, the victims a
   assert.deepEqual(step(10)?.seams?.filter((x) => x.k === 'faction'), [{ k: 'faction', id: 'fighters guild', rank: S.A_RANK }]);
   assert.ok(step(100)?.seams?.some((x) => x.k === 'dead' && x.npc === S.STACEY && x.refKey === S.REFS.stacey), 'the planner kills the same Stacey');
 });
+
+// OT3-1457: Sjoring's own script makes his killer Master (OnDeath: GetPCRank "Fighters Guild" >= 7,
+// PCRaiseRank twice), so A reaches Persius already at the top rank and his two PCRaiseRank give
+// nothing. The scenario asserted a rise at Persius and failed every run (rank 10 before him).
+test('s1121/s495: Sjoring\'s death makes A Master; the scenarios expect Master at Persius, not a rise past it', { skip }, () => {
+  for (const f of ['s1121-fighters-master-thief.mjs', 's495-hard-heart-two-guilds.mjs']) {
+    const s = readFileSync(join(DIR, f), 'utf8');
+    assert.match(s, /export const FG_MASTER = 10;/, `${f} names the top rank`);
+    assert.doesNotMatch(s, /rank did not rise with Persius/, `${f} no longer wants a rise past Master`);
+  }
+});
+
+test('s1121 on the retail masters: sjoringScript raises a killer of rank >= 7 two ranks on his death', { skip: skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata') }, async () => {
+  const { db } = await infoOrder(MW!) as unknown as { db: { scripts: Record<string, string> | Map<string, string> } };
+  const sc = db.scripts instanceof Map ? db.scripts.get('sjoringscript') : db.scripts['sjoringscript'];
+  assert.ok(sc, 'sjoringScript exists');
+  assert.match(sc!, /OnDeath\s*==\s*1[\s\S]*GetPCRank\s+"Fighters Guild"\s*>=\s*7[\s\S]*PCRaiseRank\s+PCRaiseRank/i);
+  const S = await scenario() as unknown as { A_RANK: number };
+  assert.ok(S.A_RANK - 1 >= 7, 'A (0-based rank) is in reach of the OnDeath raise');
+});
