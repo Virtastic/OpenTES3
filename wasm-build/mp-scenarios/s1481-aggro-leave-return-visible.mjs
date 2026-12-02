@@ -30,11 +30,17 @@
 //      (C fights, D is the friend who stays): C strikes Thavere Vedrano until the server forks her
 //      (phase.fork), walks out of the door and straight back in; then out again until the fork is
 //      dropped (phase.fork_end / fork_disengaged), and back. C and D must both see her each time.
+//   6c. (OT3-1453) THE SAME FORK KEPT ALIVE BY A PARTY MEMBER: C and E in a party, E forks with C;
+//      C takes the door and comes back (at once, after 10 s) into the live private fight. D (base)
+//      is checked for the GHOST of the fight (ghostDump 'g<n>=obj/75') while it runs, its end when
+//      C leaves, and nothing left over. Every check of C's copy is now strict (it follows the
+//      variant's poses), and every frame is first person facing the enemy.
 // All findings are collected and reported at once. RETAIL DATA + the managed sim peer required.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { BOOT, RETAIL, ROOT, peerLines, seydaPair, srvEvents, standingExpr } from './_phase.mjs';
+import { BOOT, RETAIL, ROOT, partyUp, peerLines, seydaPair, srvEvents, standingExpr } from './_phase.mjs';
+import { setupCamera } from './_fixedpose.mjs';
 import { CAVE, barsOf, enterCave, poseOf, toughen } from './_journey.mjs';
 import { besideInCell, spawnsNear, tapKeyOf } from './_realfight.mjs';
 import { realTables } from './_phase.mjs';
@@ -51,7 +57,7 @@ const CRAB = 'mudcrab';
 const CRAB_AT = { x: -15218, y: -67712, z: 200 };
 const AWAY = { x: 30000, y: -60000, z: 2000 }; // far from both places (3,-8): B's "absent" spot
 const SEE_MS = 30_000;
-// S1481_ONLY=cave,crab,spawn,fork (HARNESS_DOCKER_ARGS="-e S1481_ONLY=spawn"): a subset; unset = all.
+// S1481_ONLY=cave,chase,crab,spawn,fork,forkparty (forkparty runs inside fork) (HARNESS_DOCKER_ARGS="-e S1481_ONLY=spawn"): a subset; unset = all.
 const ONLY = process.env.S1481_ONLY ? process.env.S1481_ONLY.split(',') : null;
 const part = (k) => !ONLY || ONLY.includes(k);
 const LIGHTHOUSE = 'Seyda Neen, Lighthouse';
@@ -98,6 +104,10 @@ async function shoot(ctx, c, r, what) {
   try {
     mkdirSync(SHOTS, { recursive: true });
     if (!c.s1481Toured) { c.s1481Toured = true; await c.dismissTour(3000).catch(() => {}); } // the first-join tour covers the view
+    // OT3-1453: FIRST PERSON. The third-person camera put the player's own body in the middle of
+    // every frame (runs 6-7: the enemy stood beside or behind it); in first person `face:` puts the
+    // enemy itself in the centre region frameStats measures.
+    if (!c.s1481Cam) { c.s1481Cam = true; ctx.log(`    ${c.name}: camera ${await setupCamera(ctx, c).catch((e) => 'NOT first person: ' + String(e.message || e).split('\n')[0])}`); }
     await c.cmd(`face:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.z + 60)}`);
     await ctx.sleep(600);
     const file = join(SHOTS, `${String(++shotN).padStart(2, '0')}-${(/webgpu/i.test(String(process.env.SMOKE_GL || '')) ? 'webgpu' : 'webgl2')}-${c.name.split('-').slice(0, 2).join('-')}-${what.replace(/[^a-z0-9]+/gi, '_').slice(0, 48)}.png`);
@@ -125,6 +135,24 @@ async function expectVisible(ctx, c, rec, what, findings, opts) {
     const peer = peerLines(ctx).filter((l) => l.includes(rec)).slice(-12);
     if (peer.length) ctx.log('    peer lines on it:\n      ' + peer.join('\n      '));
   }
+}
+// OT3-1453: THE GHOST SIDE (OT3-274). A base-phase friend watching another player's private fight is
+// shown a ghost body of the copy being fought (ghosts.lua: 'g<n>=obj/75' in window.omw.state.ghostDump)
+// beside its own solid copy; the ghost must end when the fight leaves with its fighter (the copy is
+// retired 2 s after the last member takes a door) and come back if it is still going.
+const ghostDumpOf = async (c) => String(await c.eval('String(window.omw.state.ghostDump||"")'));
+async function expectGhost(ctx, c, want, what, findings, ms = 20_000) {
+  let d = '';
+  for (const until = Date.now() + ms; Date.now() < until; await ctx.sleep(1_000)) {
+    d = await ghostDumpOf(c);
+    const has = /g\d+=obj\/75/.test(d);
+    const any = /g\d+=/.test(d);
+    if (want ? has : !any) break;
+  }
+  const ok = want ? /g\d+=obj\/75/.test(d) : !/g\d+=/.test(d);
+  const line = `${what}: ${c.name} ghostDump "${d}" -- ${ok ? 'ok' : want ? 'NO ghost body of the copy being fought' : 'a ghost target is LEFT OVER'}`;
+  ctx.log('  ' + line);
+  if (!ok) findings.push(line);
 }
 /** A strikes `rec` once (1 hp) from beside it until the peer names A as its target. */
 async function pull(ctx, a, rec, pa) {
@@ -319,7 +347,7 @@ export default async function run(ctx) {
   }
 
   // 6. A PRIVATE FIGHT (fork), interior, a friend present.
-  if (part('fork')) {
+  if (part('fork') || part('forkparty')) {
   for (const x of [a, b]) { const e = x.luaErrors(); if (e.length) findings.push(`${x.name}: Lua errors: ${e.slice(0, 5).join(' | ')}`); }
   a.close(); b.close();
   await ctx.sleep(3_000);
@@ -344,7 +372,11 @@ export default async function run(ctx) {
   ctx.log(`  fork: ${forked ? JSON.stringify({ id: forked.id, phase: forked.phase, members: forked.members }) : 'NONE (the blows never forked her)'}`);
   if (!forked) findings.push('v6: C\'s blows never forked Thavere (no phase.fork): the private-fight variants did not run');
   await expectVisible(ctx, c, THAVERE, 'v6 fork running (C)', findings, { loose: true });
+  // OT3-1453: the owner's copy must FOLLOW the copy being fought (its poses ride the fork's [K] set
+  // under the original's ref), not merely exist: the loose check above passes a body nobody drives.
+  if (forked) await expectVisible(ctx, c, THAVERE, 'v6 fork running, C\'s copy follows the variant', findings);
   await expectVisible(ctx, d, THAVERE, 'v6 fork running (D, base)', findings);
+  if (forked) await expectGhost(ctx, d, true, 'v6 fork running: D sees the ghost of C\'s fight', findings);
   const outIn = async (x, waitFn) => {
     await leaveDoor(ctx, x);
     if (waitFn) await waitFn();
@@ -352,9 +384,19 @@ export default async function run(ctx) {
     await x.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(LIGHTHOUSE.toLowerCase())}`, 60_000, `${x.name} back in the lighthouse`);
     await ctx.sleep(2_000);
   };
-  await outIn(c);
-  await expectVisible(ctx, c, THAVERE, 'v6 fork, quick return (C)', findings, { loose: true });
+  const endsQ = srvEvents(ctx, 'phase.fork_end').length + srvEvents(ctx, 'phase.fork_disengaged').length;
+  await leaveDoor(ctx, c);
+  if (forked) await expectGhost(ctx, d, false, 'v6 C out of the door: D\'s ghost of the fight ends', findings);
+  await c.cmd('door:enter');
+  await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(LIGHTHOUSE.toLowerCase())}`, 60_000, `${c.name} back in the lighthouse`);
+  await ctx.sleep(2_000);
+  await expectVisible(ctx, c, THAVERE, 'v6 fork, quick return (C)', findings);
   await expectVisible(ctx, d, THAVERE, 'v6 fork, quick return (D)', findings);
+  if (forked) {
+    const dropped = srvEvents(ctx, 'phase.fork_end').length + srvEvents(ctx, 'phase.fork_disengaged').length > endsQ;
+    ctx.log(`  v6 quick return: the fork was ${dropped ? 'dropped while C was out' : 'STILL RUNNING when C came back'}`);
+    await expectGhost(ctx, d, !dropped, `v6 C back (${dropped ? 'fork dropped: no ghost left on D' : 'fork running: D sees its ghost again'})`, findings, dropped ? 5_000 : 20_000);
+  }
   const ends0 = srvEvents(ctx, 'phase.fork_end').length;
   await outIn(c, async () => {
     for (const until = Date.now() + 90_000; Date.now() < until && srvEvents(ctx, 'phase.fork_end').length === ends0; ) await ctx.sleep(1_000);
@@ -383,6 +425,47 @@ export default async function run(ctx) {
     await ctx.sleep(5_000);
   });
   await expectVisible(ctx, c, THAVERE, 'v6b fork alone dropped, return (C)', findings);
+  // 6c (OT3-1453). THE FORK OUTLIVES ITS FIGHTER'S LOAD SCREEN: a party member fights on. C and E
+  // are a party in the lighthouse; C's blow forks Thavere and E forks with C (fork.ts sharers), so
+  // the copy is NOT retired when C takes the door: C comes back into a live private fight, behind a
+  // load screen, while E has fought it the whole time. Both must see her and C's copy must follow
+  // the variant again (its [K] stream, the peer's ack of C's phase, the client puppet re-attach).
+  if (part('forkparty')) {
+    const e = await ctx.launchClient('inv-e', '', boot);
+    await e.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${e.name}: the lighthouse is simulated`);
+    await e.waitFor(standingExpr(THAVERE), 120_000, `${e.name} sees ${THAVERE}`);
+    await toughen(ctx, e);
+    await partyUp(ctx, c, [[e, 'inv-e']]);
+    const n0 = srvEvents(ctx, 'phase.fork').filter(isHer).length;
+    for (let i = 0; i < 10 && srvEvents(ctx, 'phase.fork').filter(isHer).length === n0; i++) {
+      const v = await viewOf(c, THAVERE);
+      if (v.row) await snap(c, { x: v.row.x + 70, y: v.row.y, z: v.row.z + 16 });
+      await ctx.sleep(1_000);
+      await c.cmd(`hitn:${THAVERE}:3`);
+      await ctx.sleep(2_000);
+    }
+    const f = srvEvents(ctx, 'phase.fork').filter(isHer).slice(n0).at(-1);
+    const members = Array.isArray(f?.members) ? f.members.length : Number(f?.members ?? 0);
+    ctx.log(`  v6c fork: ${f ? JSON.stringify({ id: f.id, phase: f.phase, members: f.members }) : 'NONE'}`);
+    if (!f) findings.push('v6c: C\'s blows never forked Thavere with E in the party');
+    else if (members < 2) ctx.log('  v6c: E did not fork with C (not a sharer here): the copy dies with C\'s door; checks still run');
+    for (const [label, wait] of [['quick', 0], ['after 10 s', 10_000]]) {
+      const ends = srvEvents(ctx, 'phase.fork_end').length;
+      if (f) await e.cmd(`hitn:${THAVERE}:1`).catch(() => {}); // E keeps the fight going
+      await leaveDoor(ctx, c);
+      await ctx.sleep(wait);
+      await c.cmd('door:enter');
+      await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(LIGHTHOUSE.toLowerCase())}`, 60_000, `${c.name} back in the lighthouse`);
+      await ctx.sleep(2_000);
+      const live = srvEvents(ctx, 'phase.fork_end').length === ends;
+      ctx.log(`  v6c ${label}: the fork is ${live ? 'still running' : 'over'} on C's return`);
+      await expectVisible(ctx, c, THAVERE, `v6c party fork, C back ${label} (fork ${live ? 'live' : 'over'})`, findings);
+      await expectVisible(ctx, e, THAVERE, `v6c party fork, E fought on (${label})`, findings);
+    }
+    const ee = e.luaErrors();
+    if (ee.length) findings.push(`${e.name}: Lua errors: ${ee.slice(0, 5).join(' | ')}`);
+    e.close();
+  }
   const errs = c.luaErrors();
   if (errs.length) findings.push(`${c.name}: Lua errors: ${errs.slice(0, 5).join(' | ')}`);
   } else {

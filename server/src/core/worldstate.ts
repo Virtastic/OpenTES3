@@ -1487,6 +1487,19 @@ export class WorldState {
         return;
       }
       if (crossCell(cellKey, before)) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: ['home'], why: 'back from a relocation: the home pose is the content file\'s; the next session places it' });
+      // OT3-1453 (finding 070): a fork dropped while its member is away (the 2 s sweep retires the copy
+      // as soon as they take a door). The OT3-816 restore below reaches only screens that show the
+      // cell, and their next WorldCellState says nothing about a ref they hold no fact on, so their
+      // engine kept the body as the copy's fight left it. Owed to each such session, paid on its
+      // next WorldCellState of the cell (payForkRestore).
+      if (before?.t === 'forked' && after === undefined) {
+        for (const p of this.roster.inWorld()) {
+          if (p.system === true || viewers.includes(p) || this.viewerOf(p, cellKey) !== charId) continue;
+          let set = this.forkRestoreOwed.get(p);
+          if (!set) this.forkRestoreOwed.set(p, (set = new Set()));
+          if (set.size < 64) set.add(`${cellKey}\0${refKey}`);
+        }
+      }
       if (viewers.length === 0) return;
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       const out = this.refDeltaEvents(doc, cellKey, refKey, before, after);
@@ -1501,6 +1514,30 @@ export class WorldState {
         else for (const [name, body] of out) p.peer.sendEvent(name, body);
       }
     });
+  }
+
+  /** OT3-1453: per session, the fork restores (cellKey \0 refKey) owed since the fork was dropped
+   *  while they were away. A relog starts a fresh engine: nothing owed (WeakMap on the Player). */
+  private readonly forkRestoreOwed = new WeakMap<Player, Set<string>>();
+  /** OT3-1453: after a human's WorldCellState of `cellKey`: the OT3-816 restore (enabled, stood up)
+   *  of each fork actor dropped while they were away -- unless their world now holds a fact on it
+   *  (a new fork, a death, a hide), which the cell state already carried. */
+  private payForkRestore(p: Player, cellKey: string): void {
+    const set = this.forkRestoreOwed.get(p);
+    if (!set || set.size === 0) return;
+    for (const k of [...set]) {
+      const at = k.indexOf('\0');
+      if (k.slice(0, at) !== cellKey) continue;
+      set.delete(k);
+      const refKey = k.slice(at + 1);
+      if (this.factsFor(p, cellKey)?.[refKey] !== undefined) continue;
+      const doc = this.cells.getCached(cellKey);
+      if (doc && (doc.actorDeaths?.[refKey] !== undefined || doc.enabled?.[refKey] === false)) continue; // the shared world hides it
+      const ref = parseRefKey(refKey);
+      if (!ref) continue;
+      p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey, byId: 0, enabled: true, revive: true });
+      log('info', 'phase.fork_restore_paid', { cellKey, refKey, player: p.name });
+    }
   }
 
   /** OT3-993: how long after a whole frame of a cell (WorldCellState, CellSnapshotReplace) went
@@ -6749,6 +6786,7 @@ export class WorldState {
         this.noteViewFrame(player, cellKey); // OT3-993: a fact its own script reports now is echoed
         this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
         this.payCalm(player, cellKey); // OT3-679
+        this.payForkRestore(player, cellKey); // OT3-1453
         this.cellStateSent?.(player, cellKey); // OT3-715: the fought actors' forced greetings
       }
     }

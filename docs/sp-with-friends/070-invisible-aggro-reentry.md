@@ -5,7 +5,7 @@
 | Category | combat, cell loading, rendering |
 | Severity | high if real: an enemy you cannot see can still hit you; every player in a dungeon meets it |
 | Who | reported by a player on play.opentes3.com, hotfix 3 (engine 2f28e4c288b1, head 4eddfded5) |
-| Status | NOT REPRODUCED on the WebGL2 test engine (5 runs, 27 checks, every variant asked for). Open: the WebGPU run below |
+| Status | NOT REPRODUCED (WebGL2 and WebGPU, h2dd6c723). One ghost/variant gap fixed (OT3-1453, below); the extended s1481 is ready to run |
 | Ticket | OT3-1453 (OT3-1063) |
 
 ## The report
@@ -76,10 +76,55 @@ Prime suspects on the WebGPU side (OT3-1029, all live with the WebGPU engine):
    from the rest.
 4. Ask the reporter for their browser and the renderer line (`?renderer=webgl2` as a workaround to try).
 
-## Fix
+## The ghost and variant pass (OT3-1453, 2026-12-02)
 
-None yet: no root cause is proven. Nothing is changed in the game code. A fix waits for the WebGPU run (or for a
-reproduction from the reporter's own renderer).
+The maintainer's reading: our ghosting does not track the enemy across a load screen. Every path was traced in code,
+with the harness off (the OT3-407 gate held the machine):
+
+| path | what happens | verdict |
+|---|---|---|
+| A strikes an NPC with Fight < 80: fork (fork.ts), copy in phase K | A's own copy of the original is puppeted by the copy's poses, which ride the [K] batch under the original's ref; the original is tagged "every phase but K" | fine while A is in the cell |
+| A takes the door mid-fight | `sweepVariants` (2 s pass) retires the copy as soon as nobody of K is in or beside the cell; `forks.sweep` drops the fork: A's `forked` fact is cleared; `ghosts.releaseRef` ends the fight engagement after LINGER_MS; `calmVariantFight` owes A the calm (payCalm on A's next cell state) | **the gap is here** (below) |
+| A comes back after the drop | base phase again; WorldCellState carries nothing for a ref A holds no fact on | A's engine keeps the body as the copy's fight left it |
+| A comes back while the copy lives (a party member of K kept it) | interest regroups A into K on the move and on the peer's re-tag; OT3-829 holds A's actor frames until the peer acks K (or 2 s) | fine in code; never run before: s1481 6c |
+| D (base) watches A's fight | D gets PlayerGhost A + GhostActor (a client-local copy at Chameleon 75); D's own solid copy is untouched; on A's door the recompute ends both (GhostActorEnd, fade, remove) | fine in code; now checked by s1481 (D's ghostDump) |
+| a hostile (Fight >= 80) enemy | no fork, no ghost (engageGhost needs a variant or a phased, streamed ref) | ghosting not involved |
+| the same, in a PHASED cell (live dungeons hold other players' kill facts; the harness cave holds none) | the returning player is regrouped by key; tagged and untagged batches reach them after a leave and a return, alone or with a friend inside | fine (server/test/phasereturn1453.test.ts) |
+
+**The gap.** When a fork is dropped, facts.ts `factDelta` gives the member's screen the OT3-816 restore
+(`ObjectEnabled enabled + revive`: "their engine may show it disabled, dead or not at all"). `pushFactDelta` sends it
+only to sessions that SHOW the cell. Since the copy is retired 2 s after its fighter's door, the normal end of every
+private fight is exactly the case where nobody receives it: the member is behind the load screen, and their next
+WorldCellState says nothing about a ref they hold no fact on. Their engine keeps the body as the fight left it; a body
+left disabled then ignores every pose for good (OT3-1165: a disabled body is never puppeted), which is an enemy that
+stands and fights on the peer and is drawn on nobody's screen of that player.
+
+**Fix.** worldstate.ts: a fork drop (`forked` -> none) owes the restore to each online session of that character that
+does not see the cell (`forkRestoreOwed`, per Player, a relog starts fresh); `payForkRestore` sends it after their next
+WorldCellState of the cell, unless their world now holds a fact on the ref (a new fork, a death) or the shared world
+hides it (dead or disabled in the doc). Log `phase.fork_restore_paid`. Test `server/test/phasereturn1453.test.ts`: the
+restore reaches A only on return, once (fails on the old code: timeout); not over a `dead` fact; plus the phased-cell
+stream after a leave and a return (alone, a friend inside). Server TS only: **peer (tier2) rebuild**, no engine rebake.
+
+Not proven to be the reporter's case: no run has shown a disabled body after a fork. The extended s1481 (below) is the
+check.
+
+## s1481 extended (run after the gate)
+
+- every frame is first person (`setupCamera`: PCForce1stPerson) facing the enemy: the third-person frames showed the
+  player's own back;
+- fork part: C's copy is checked strictly (it follows the variant's poses), D's ghost of C's fight is checked while it
+  runs (`g<n>=obj/75`), its end when C takes the door, and nothing left over on C's return (or the ghost back when the
+  fork outlived the door);
+- 6c `forkparty`: C and E in a party fork together; C leaves and comes back (at once, after 10 s) into the fight E kept
+  alive; C and E checked strictly.
+
+`HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s1481` on images with the fix (peer rebuild); `S1481_ONLY=fork` for the
+ghost parts alone. `HARNESS_RENDERER=both` on an `OMW_WEBGPU=1 TEST_HOOKS=1` engine for the frames.
+
+## Fix (before OT3-1453)
+
+None: no root cause was proven by the first hunt.
 
 ## Side observation
 
