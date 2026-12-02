@@ -210,21 +210,34 @@ const better = (a: [number, number], b: [number, number] | undefined): boolean =
 /** A put: the record's bucket with the stacks the op names moved to its tail (a stack bigger
  *  than the named piece splits; the piece goes last), so the debit's walk from the tail takes
  *  exactly them. Only stacks the bucket holds are picked; `matched` is how many units were. */
-export function pickNamed(bucket: readonly ItemStateDoc[], named: readonly NamedStack[], max: ItemMax): { bucket: ItemStateDoc[]; matched: number } {
+export function pickNamed(bucket: readonly ItemStateDoc[], named: readonly NamedStack[], max: ItemMax, count?: number): { bucket: ItemStateDoc[]; matched: number } {
   const left = bucket.map(size);
   const pieces: ItemStateDoc[] = [];
   let matched = 0;
+  // OT3-1456: the pack's units the bucket does not list are fresh (a bucket lists stateful stacks
+  // and may stop short of the count: {n:2} with [{n:1, soul}] is one filled gem and one empty).
+  // An empty gem named against that bucket matched nothing, so the debit's tail rule took the
+  // FILLED gem's state off the record (s1030 leg 2 round 2). The fresh pool is a candidate too,
+  // as in takeNamed; its picked units go to the tail as a plain stack the debit takes.
+  let pool = count === undefined ? 0 : Math.max(0, count - unitsOf(bucket));
+  let fromPool = 0;
   for (const w of named) {
     let need = w.n;
     while (need > 0) {
-      let best = -1;
+      let best = -2; // -1: the fresh pool
       let score: [number, number] | undefined;
+      if (pool > 0) { const s = fit({}, w, max); if (s) { best = -1; score = s; } }
       bucket.forEach((st, i) => {
         if (left[i]! <= 0) return;
         const s = fit(st, w, max);
         if (s && better(s, score)) { best = i; score = s; }
       });
-      if (best < 0) break;
+      if (best === -2) break;
+      if (best === -1) {
+        const k = Math.min(pool, need);
+        pool -= k; fromPool += k; need -= k; matched += k;
+        continue;
+      }
       const k = Math.min(left[best]!, need);
       pieces.push({ ...bucket[best]!, n: k });
       left[best] = left[best]! - k;
@@ -235,7 +248,10 @@ export function pickNamed(bucket: readonly ItemStateDoc[], named: readonly Named
   if (matched === 0) return { bucket: bucket.map((st) => ({ ...st })), matched };
   const rest: ItemStateDoc[] = [];
   bucket.forEach((st, i) => { if (left[i]! > 0) rest.push(left[i] === size(st) ? { ...st } : { ...st, n: left[i]! }); });
-  return { bucket: [...rest, ...pieces], matched };
+  // The fresh units that stay are listed ahead of the picked ones, so the tail walk reaches only
+  // the picked pieces (a plain stack: the debit hands no state for it).
+  if (fromPool > 0 && pool > 0) rest.push({ n: pool });
+  return { bucket: [...rest, ...pieces, ...(fromPool > 0 ? [{ n: fromPool }] : [])], matched };
 }
 
 /** A take of `n` units leaving `e` (its count not lowered yet), the op naming `named`: the row's

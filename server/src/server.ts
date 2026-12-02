@@ -1120,6 +1120,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const at = inv?.findIndex((i) => i.id === recordId) ?? -1;
       if (!inv || at < 0) return;
       markServerInv(doc, [recordId]); // OT3-278: a resume takes this count from the server
+      const heldBefore = inv.reduce((s, i) => s + (i.id === recordId ? i.n : 0), 0); // OT3-1456: pickNamed's fresh pool
       const left = inv[at]!.n - fromDoc;
       if (left > 0) inv[at]!.n = left;
       else inv.splice(at, 1);
@@ -1129,7 +1130,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       let bucket = doc.itemStates?.[recordId];
       if (!bucket) return;
       if (named && named.length) {
-        const picked = pickNamed(bucket, named, contentTable.itemMax(recordId));
+        const picked = pickNamed(bucket, named, contentTable.itemMax(recordId), heldBefore);
         metrics.containerNamedStacks.inc({ op: 'put', result: picked.matched > 0 ? 'matched' : 'unmatched' });
         if (picked.matched > 0) bucket = doc.itemStates![recordId] = picked.bucket;
       }
