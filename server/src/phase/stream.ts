@@ -24,6 +24,7 @@
 import { BASE_PHASE } from './peertags';
 import { metrics } from '../metrics';
 import { log } from '../log';
+import { cellsVisible } from '../core/movement';
 
 export const MAX_TAG_SET_ID = 255;
 
@@ -112,9 +113,17 @@ export class PhaseStreamState {
   tagHome(refKey: string): string | undefined { return this.homes.get(refKey); }
 
   /** OT3-1165: the cell an event about `refKey` reported from `cellKey` is judged in: the ref's
-   *  tag home when one tags it, else `cellKey` (an untagged ref is in every phase of any cell). */
+   *  tag home when one tags it and `cellKey` is an exterior next to it (the actor wandered over the
+   *  border), else `cellKey` (an untagged ref is in every phase of any cell).
+   *  OT3-1446: ONLY A NEIGHBOUR. The peer files a wanderer under its home only from an exterior
+   *  next to it (actors.lua actorsByCell) and never streams a tagged body anywhere else; a ref
+   *  reported from a far or interior cell stands there as a relocated copy (a script's
+   *  PositionCell, OT3-678: Brallion in Fara's), whose cell, not its home, says who sees it.
+   *  Judged at home, the killer's own `dead` fact there refused every open of the body lying in
+   *  Fara's (s810 on 2cdbf4ea: absent_in_phase, the looted ring taken back). */
   judgeCell(cellKey: string, refKey: string): string {
-    return this.homes.size === 0 ? cellKey : (this.homes.get(refKey) ?? cellKey);
+    const home = this.homes.size === 0 ? undefined : this.homes.get(refKey);
+    return home !== undefined && cellsVisible(home, cellKey) ? home : cellKey;
   }
 
   /** Is `refKey` in the phase `viewerKey` (undefined = base) of this cell? An unphased cell, or

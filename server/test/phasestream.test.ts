@@ -242,6 +242,10 @@ test('pure (OT3-1165): a tagged ref is judged in the cell that tagged it, wherev
   assert.equal(s.tagHome('c:43:0'), '0,0');
   assert.equal(s.judgeCell('1,0', 'c:43:0'), '0,0', 'reported from the next cell: judged at home');
   assert.equal(s.judgeCell('1,0', 'c:44:0'), '1,0', 'an untagged ref: the reporting cell');
+  // OT3-1446: a relocated copy (an interior, or a far exterior) is judged where it stands.
+  assert.equal(s.judgeCell("sadrith mora, fara's hole in the wall", 'c:43:0'), "sadrith mora, fara's hole in the wall", 'an interior: the reporting cell');
+  assert.equal(s.judgeCell('2,0', 'c:43:0'), '2,0', 'two cells off: the reporting cell');
+  assert.equal(s.judgeCell('-1,-1', 'c:43:0'), '0,0', 'the diagonal neighbour: judged at home');
   s.peerState('0,0', { 'c:44:0': ['K'] });
   assert.equal(s.tagHome('c:43:0'), undefined, 'untagged by a later state of its home');
   assert.equal(s.tagHome('c:44:0'), '0,0');
@@ -276,6 +280,10 @@ test('wired (OT3-1165): an actor A\'s phase alone holds, reported from the next 
   assert.equal(server.world.refPresentFor(pl('Cleo'), '1,0', 'c:43:0'), false);
   assert.equal(server.world.refPresentFor(pl('Avis'), '1,0', 'c:43:0'), true);
   assert.equal(server.world.refPresentFor(pl('Cleo'), '1,0', 'c:1:0'), true, 'an untagged actor is everyone\'s');
+  // OT3-1446: an interior is never a wanderer's: there it is a relocated copy, or its corpse,
+  // and its home's tags (Brannoc's base world has it disabled there) decide nothing.
+  assert.equal(server.world.refPresentFor(pl('Brannoc'), "sadrith mora, fara's hole in the wall", 'c:43:0'), true,
+    'the body of a relocated copy in an interior is judged in that interior (s810: Brallion in Fara\'s)');
 });
 
 test('wired: a key change mid-cell stops and starts the tagged stream', async (t) => {
