@@ -309,14 +309,14 @@ test('3: content table: OnDeath kinds from the analysis (AddItem on the player, 
 
 // ---------------------------------------------------------------- 4. the kill tally
 
-test('4: tally: the killer and a sharing party member count; a bystander is counted (observe) or not credited (enforce)', () => {
+test('4: tally: the killer and a sharing party member count; a bystander is not credited in observe or enforce (OT3-1452)', () => {
   for (const mode of ['observe', 'enforce'] as const) {
     const h = harness({ mode, party: [['p1', 'p3']] });
     const a = h.add(1), b = h.add(2), mate = h.add(3);
     const kill = { recordId: ACTOR, cellKey: '0,0', killerId: a.id };
     assert.equal(h.kills.tallyCredit(a, kill), true);
     assert.equal(h.kills.tallyCredit(mate, kill), true, 'party');
-    assert.equal(h.kills.tallyCredit(b, kill), mode === 'observe', mode);
+    assert.equal(h.kills.tallyCredit(b, kill), false, mode);
   }
 });
 

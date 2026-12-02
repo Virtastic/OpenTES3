@@ -4040,7 +4040,7 @@ export class WorldState {
       // death (a guard, a fall) still counts for whoever was there, as vanilla counts it for its
       // one player. Someone across the map who never saw it keeps their quest step open.
       // OT3-319: a death a human killer is named for counts for the killer, their party and
-      // whoever fought it (tallyCredit); a bystander is counted / refused per killEffectCheck.
+      // whoever fought it (tallyCredit); a bystander is not counted (OT3-1452: observe too).
       const count = this.cells.bumpKill(killedRecordId);
       const witnesses: number[] = [];
       // OT3-783: the witnesses whose kill this is (the set whose GetDeadCount was bumped). Only they

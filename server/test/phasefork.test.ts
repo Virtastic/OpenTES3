@@ -888,8 +888,9 @@ test('OT3-812 wired: in observe mode a storied death is dead and owed quest loot
   const b = await join('Brannoc');
   peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
   await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'B sees the shared death');
-  await b.c.waitUntil(() => evs(b.c, 'WorldKillCount').some((v) => v['refId'] === 'quest_bandit'), 'observe: B\'s tally still counts it');
+  await a.c.waitUntil(() => evs(a.c, 'WorldKillCount').some((v) => v['refId'] === 'quest_bandit'), 'the killer\'s tally counts it');
   await settle(300);
+  assert.equal(evs(b.c, 'WorldKillCount').some((v) => v['refId'] === 'quest_bandit'), false, 'OT3-1452: observe no longer counts the bystander');
   assert.equal((await deathDoc(server))['c:63:1']!.reset, true, 'a storied (resetting) shared death');
   assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the killer holds dead:quest_bandit');
   assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'the observed bystander holds no fact on it');

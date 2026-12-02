@@ -286,13 +286,19 @@ export class KillEffects {
 
   /** OT3-319: does witness `p`'s own kill tally (GetDeadCount, Dead filters) count this death?
    *  Yes for a death no human is named for (a guard, a fall: every witness, as before), the
-   *  killer, a party member sharing the kill and an assist; a bystander is counted (observe) or
-   *  not credited (enforce). Off: every witness. */
+   *  killer, a party member sharing the kill and an assist; a bystander is not credited, in
+   *  observe and enforce alike (logged as a bystander tally either way). Off: every witness.
+   *  OT3-1452 (s1340 on f3fde568): observe used to count the bystander. The tally is the server's
+   *  own delivery like deathOwners, not a client report a false refusal could hurt, and OT3-812
+   *  already gives the storied `dead` fact to the owners only: so the witness of B's ordered fight
+   *  (Therana on Ra'Zahr) held GetDeadCount 1 for a Ra'Zahr still standing in A's world, and every
+   *  Dead filter and kill-count gate read him as dead. */
   tallyCredit(p: Player, kill: KillInfo, now = Date.now()): boolean {
     if (this.ctx.mode() === 'off' || p.system === true) return true;
     const fighters = this.fightersOf(kill, now);
     if (this.owns(fighters, p)) return true;
-    return this.flag(p, 'tally', kill.recordId, { recordId: kill.recordId, cellKey: kill.cellKey, fighters, at: now });
+    this.flag(p, 'tally', kill.recordId, { recordId: kill.recordId, cellKey: kill.cellKey, fighters, at: now });
+    return false;
   }
 
   /** OT3-292: whose engine may run this death's client-class OnDeath (script classes ON, the

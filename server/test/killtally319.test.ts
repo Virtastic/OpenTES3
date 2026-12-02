@@ -52,11 +52,11 @@ test('enforce: the NPC\'s combat target gets the tally, a witness who never foug
   assert.equal(tallies(s.far), 0);
 });
 
-test('observe (default): the witness is still counted for, as before', async (t) => {
+test('observe (default): the witness is not counted either (OT3-1452: the tally is the server\'s own delivery)', async (t) => {
   const s = await scene(t, 'observe');
   await fight(s);
   assert.equal(tallies(s.killer), 1);
-  assert.equal(tallies(s.watcher), 1);
+  assert.equal(tallies(s.watcher), 0);
   assert.equal(tallies(s.far), 0);
 });
 
