@@ -4478,6 +4478,47 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('OT3-1464 a born corpse (record health 0) sends no death edge and is never stood up')
+do
+  -- s1164 on 91d737a5: Ashamanu (NPDT health 0) loaded dead on the peer, her first sight went out as
+  -- an ActorDeath (A's phase kill, A's loot), then the revive stood her up ALIVE at 0 HP for B.
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({})
+  env.types.Actor.isDead = function(o) return o.dead end
+  env.types.Actor.stats.dynamic.health = function(o) return { current = o.hp, base = o.base } end
+  local resurrected = {}
+  env.mp.resurrect = function(o) resurrected[#resurrected + 1] = o.recordId; o.dead = false; o.hp = o.base end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, ownCellKeyFn = function() return '8,15' end,
+    isMpPuppetFn = function() return false end })
+  local function body(id, hp, base, dead)
+    return { id = id, recordId = id, hp = hp, base = base, dead = dead, isValid = function() return true end,
+      sendEvent = function() end }
+  end
+  local born = body('ashamanu', 0, 0, true)
+  local slain = body('mudcrab', 0, 25, true)
+  local scripted = body('dandras vules', 0, 0, true)
+  check('a body dead with health base 0 is a born corpse', actors.bornCorpse(born) == true)
+  check('a body killed by blows (base 25) is not', actors.bornCorpse(slain) == false)
+  check('a living body is not', actors.bornCorpse(body('urshamusa rapli', 30, 30, false)) == false)
+  check('a SetHealth 0 kill of a body the tracker saw alive keeps its death edge',
+    actors.bornCorpse(scripted, { aliveSeen = true }) == false)
+  actors.reviveLocal(born)
+  check('reviveLocal never stands a born corpse up at 0 HP', #resurrected == 0 and born.dead == true)
+  actors.reviveLocal(slain)
+  check('...a slain body is still stood up', #resurrected == 1 and resurrected[1] == 'mudcrab')
+  local src = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  local edge = src:find("if dead and not tracked.dead and actors.bornCorpse(obj, tracked) then", 1, true)
+  local send = src:find("mp.sendEvent('ActorDeath', {", 1, true)
+  check('the holder tests for a born corpse before its ActorDeath, and seeds its loot instead',
+    edge ~= nil and send ~= nil and edge < send
+    and src:find("tracked.dead = true -- OT3-1464: the record's corpse: no ActorDeath, its loot seeded", 1, true) ~= nil)
+  check('a tracked actor seen alive is marked so (its later death is real)',
+    src:find('tracked.aliveSeen = true -- OT3-1464', 1, true) ~= nil)
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('s172 the avatar drops standing time from a backlog instead of lagging for good')
 do
   local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')

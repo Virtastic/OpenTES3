@@ -479,6 +479,27 @@ local function actorPose(obj)
     }
 end
 
+-- OT3-1464 (s1164 on 91d737a5): A BORN CORPSE NEVER DIES. Some content actors are corpses in the
+-- record itself: an NPC_ with non-autocalc NPDT health 0 (Ashamanu, Processus Vitellius, Ralen
+-- Hlaalo, the "dead ..." bodies: 87 records in the three masters) loads dead on every engine
+-- (Npc::ensureCustomData: setHealth(0) -> dead, no death animation). Reported as an ActorDeath the
+-- first time the holder tracked it, it became a death nobody caused: credited as the phase kill of
+-- whoever's enable showed it first (their `dead` fact, the quest loot paid, the body hidden), then
+-- "revived" for the next phase (a resurrect at base 0 stands it up ALIVE at 0 HP: no death for B,
+-- no loot, no corpse). A born corpse is the record's state: no death edge (its loot is still seeded,
+-- it is looted from the body as in the single-player game), and never stood up.
+-- `aliveSeen`: a tracked actor that was alive once and then died with base 0 (a script's SetHealth 0
+-- kill, OT3-799 Dandras) died for real and keeps its death edge.
+function actors.bornCorpse(obj, tracked)
+    if tracked and tracked.aliveSeen then return false end
+    local okd, dead = pcall(types.Actor.isDead, obj)
+    if not (okd and dead) then return false end
+    local okh, h = pcall(function() return types.Actor.stats.dynamic.health(obj) end)
+    if not okh or h == nil then return false end
+    local okb, base = pcall(function() return h.base end)
+    return okb and type(base) == 'number' and base <= 0
+end
+
 local function dynSnapshot(obj)
     local d = types.Actor.stats.dynamic
     local function stat(s)
@@ -692,7 +713,11 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- there). Sent after the stats, a bystander's engine could play the death from the bars and
         -- let a script read OnDeath a frame before the mute landed.
         -- Death edge -> ActorDeath (killedRecordId is the tally key the server counts on).
-        if dead and not tracked.dead then
+        if dead and not tracked.dead and actors.bornCorpse(obj, tracked) then
+            tracked.dead = true -- OT3-1464: the record's corpse: no ActorDeath, its loot seeded
+            print(string.format('[mp] born corpse: %s in %s (no death edge)', tostring(obj.recordId), tostring(cellKey)))
+            if deps.corpseFn then pcall(deps.corpseFn, obj) end
+        elseif dead and not tracked.dead then
             tracked.dead = true
             tracked.deathNo = (tracked.deathNo or 0) + 1
             -- OT3-10: only a Respawn-flagged record may come back; the server keeps the rest dead.
@@ -727,6 +752,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 print(string.format('[mp] revive edge sent: %s in %s', tostring(obj.recordId), tostring(cellKey))) -- OT3-781
             end
             tracked.dead = false
+            tracked.aliveSeen = true -- OT3-1464: its next death is a real one
         end
 
         -- Stats diff (0.25 s min): hp/mp/ft change or death.
@@ -2727,6 +2753,12 @@ end
 -- Resurrect). mp.resurrect(obj) is the engine's own revive; the puppet drops its dead latch.
 function actors.reviveLocal(obj)
     local key = refKeyOf(obj)
+    -- OT3-1464: a resurrect at base health 0 stands the body up alive at 0 HP (CreatureStats::
+    -- resurrect sets current = base): a born corpse (or a SetHealth 0 kill) stays the corpse.
+    if actors.bornCorpse(obj) then
+        print('[mp] revive refused (health base 0, a corpse by its record): ' .. tostring(obj.recordId))
+        return false
+    end
     if puppetActors[key] then
         -- OT3-833 (s716 on 6700e570): A PUPPET'S CLIENT-RUN SCRIPT STANDS UP FRESH TOO. Its AI is
         -- the holder's, but a client-class local script (barilzarScript) runs on this engine
