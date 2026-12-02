@@ -16,9 +16,12 @@ test('s1164: one scenario of that id, both quests in full, the findings, documen
   const s = shape(FILE);
   assert.match(s, /QUEST = 'ms_whiteguar'/);
   assert.match(s, /await quest\(ctx, a, f, null\)/); assert.match(s, /await quest\(ctx, b, f, 'A'\)/);
-  assert.match(s, /killUntil\(ctx, c, ASHAMANU,/);
+  // OT3-1464: Ashamanu is a corpse by her record: found dead and looted, never killed or expected standing.
+  assert.match(s, /waitFor\(deadExpr\(ASHAMANU\)/);
+  assert.match(s, /takeFrom\(ctx, c, ASHAMANU, AMULET\)/);
+  assert.doesNotMatch(s, /killUntil\(ctx, c, ASHAMANU,/);
+  assert.doesNotMatch(s, /waitFor\(standingExpr\(ASHAMANU\)/);
   assert.match(s, /f\.add\(`\$\{GUAR\} is not standing on/);
-  assert.match(s, /f\.add\(`\$\{ASHAMANU\} is not standing on/);
 });
 
 test('s1164 on the retail masters: the lines, the scripts, the amulet, the spots and the planner agree', { skip: skipRetail(FILE) }, async () => {
@@ -57,6 +60,15 @@ test('s1164 on the retail masters: the lines, the scripts, the amulet, the spots
   const qi = finish(st);
   assert.ok(qi.questItems.includes(m.AMULET));
   assert.deepEqual(Object.entries(qi.questCarriers).filter(([, h]) => h.includes(m.AMULET)).map(([w]) => w), [m.ASHAMANU]);
+  // OT3-1464: Ashamanu is a born corpse: her NPC_ record carries full stats (NPDT 52 bytes, not
+  // autocalculated) with health 0, so every engine loads her dead (Npc::ensureCustomData); journal
+  // 60/65 call her "the corpse of a woman". The scenario must find a corpse, not a standing actor.
+  const { readRecords: rr, zstr: zs, sub: sb } = await import('../tools/esm-reader.mjs' as string) as {
+    readRecords: (f: string) => Iterable<{ type: string }>; zstr: (b?: Buffer) => string; sub: (r: unknown, n: string) => Buffer | undefined };
+  let npdt: Buffer | undefined;
+  for (const f of files) for (const r of rr(f)) if (r.type === 'NPC_' && zs(sb(r, 'NAME')).toLowerCase() === m.ASHAMANU) npdt = sb(r, 'NPDT');
+  assert.ok(npdt && npdt.length === 52, 'Ashamanu has full (non-autocalc) stats');
+  assert.equal(npdt.readUInt16LE(38), 0, "Ashamanu's record health is 0: a corpse from the start");
   // The spots: in the ref's cell, inside the radius its script reads.
   for (const [key, rec, radius] of [['camp', U, 400], ['guar', m.GUAR, 512], ['her', m.ASHAMANU, 256]] as const) {
     const s = m.SPOTS[key]!;
