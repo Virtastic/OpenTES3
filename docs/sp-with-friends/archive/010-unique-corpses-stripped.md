@@ -5,7 +5,7 @@
 | Category | gameplay (loot); world state (per-character kills) |
 | Severity | medium: a few famous artifacts that single player hands the killer are unobtainable |
 | Who | everyone, solo or with friends, with `[economy] noDrop = true` (the default) |
-| Status | **decision** (a public-economy rule, Phase 3) |
+| Status | **decided 2026-12-02 (delegated): option 2, the story-kill exemption** (OT3-1103; DECISIONS-V2) |
 | Ticket | OT3-1063 |
 
 ## Where

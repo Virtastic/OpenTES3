@@ -389,7 +389,7 @@ const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name
 
 async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world', phaseRefs?: Record<string, Record<string, { id: string }>>,
   storyKills?: Record<string, { quest: string; index: number }[]>, storyUnlicensedFork = false, content: Record<string, unknown> = {},
-  sharing?: Record<string, unknown>) {
+  sharing?: Record<string, unknown>, extraConfig: Record<string, unknown> = {}) {
   writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: { fargoth: ['fq'] }, ...content }));
   const savedTables = process.env.OMW_PHASE_TABLES;
   if (phaseRefs || storyKills) {
@@ -401,7 +401,7 @@ async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'si
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
     // OT3-644: these tests pin the licence (OT3-164: an unlicensed blow is refused); the default
     // (on) has its own test below.
-    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, phases: { storyUnlicensedFork }, ...(sharing ? { sharing } : {}) },
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, phases: { storyUnlicensedFork }, ...(sharing ? { sharing } : {}), ...extraConfig },
   });
   if (savedTables === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = savedTables;
   let closed = false;
@@ -1046,6 +1046,97 @@ test('OT3-1445 wired: a quest carrier\'s empty fork body still leaves the killer
   await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
   peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: 'bk_dbcontract', n: 1 }] });
   await b.c.waitUntil(() => evs(b.c, 'ObjectEnabled').some((e) => e['enabled'] === false), 'the paid carrier\'s body is taken off B\'s screen');
+
+// OT3-1103 (finding 010; DECISIONS-V2 2026-12-02, delegated): a named actor's corpse kept nothing
+// for its killers. forkCorpseAnswered emptied the fork corpse of any `uniqueActors` record under
+// [economy] noDrop, so Almalexia's Hopesfire and Vivec's Muatra never reached the character whose
+// story kill it was. A licensed fork kill is per character (once each), so the killers loot their
+// own copy, once; a bystander gets nothing; the quest items already paid are not in it; a relog
+// and a restart serve the same row, so nothing is taken twice.
+const HOPESFIRE = 'hopesfire';
+const QNOTE = 'bk_almalexia_note';
+const namedWorld = (t: test.TestContext, dataDir = tmpDataDir(), peerName = 'simpeer-world') => world(t, dataDir, peerName, undefined, undefined, false,
+  { storyActors: { fargoth: ['fq'] }, uniqueActors: ['fargoth'], questItems: [QNOTE], questCarriers: { fargoth: [QNOTE] } }, undefined,
+  { economy: { noDrop: true } });
+const takeFrom = async (who: { c: TestClient }, opId: number, itemId: string, n = 1): Promise<Body> => {
+  who.c.sendEvent('ContainerOpRequest', { ref: R(50), cellKey: CELL, opId, op: 'take', itemId, n });
+  await who.c.waitUntil(() => evs(who.c, 'ContainerOpResult').some((v) => v['opId'] === opId), 'answered');
+  return evs(who.c, 'ContainerOpResult').find((v) => v['opId'] === opId)!;
+};
+const openBody = async (who: { c: TestClient }): Promise<{ id: string; n: number }[] | undefined> => {
+  who.c.inbox.events.length = 0;
+  who.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, contents: [] });
+  await settle(400);
+  return evs(who.c, 'ContainerState').pop()?.['items'] as { id: string; n: number }[] | undefined;
+};
+
+test('OT3-1103 wired: two killers of a named actor (noDrop on) each loot its unique once; a bystander gets nothing; no quest item twice', async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await namedWorld(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const c = await join('Cyrus'); // the bystander, in the base beside them
+  await license(a); await license(b);
+  const acct = (id: number) => server.roster.get(id)!.accountKey;
+  b.c.sendEvent('PartyInvite', { acct: acct(a.id) });
+  await b.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyInvite');
+  a.c.sendEvent('PartyAccept', { acct: acct(b.id) });
+  await a.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyAccept');
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  assert.equal(server.phases.keyOf(a.charId, CELL), K, 'both killers share the fork');
+  peer.inbox.events.length = 0;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: HOPESFIRE, n: 1 }, { id: QNOTE, n: 1 }] });
+  await settle(300);
+  assert.equal(evs(peer, 'ActorStripLoot').length, 0, 'the story kill is not stripped');
+  const sa = await openBody(a);
+  assert.deepEqual(sa?.map((i) => i.id), [HOPESFIRE], `A's copy holds the unique and not the paid quest item (${JSON.stringify(sa)})`);
+  assert.equal((await takeFrom(a, 1, HOPESFIRE))['ok'], true, 'A takes Hopesfire');
+  assert.equal((await takeFrom(a, 2, HOPESFIRE))['ok'], false, 'once');
+  assert.equal((await takeFrom(a, 3, QNOTE))['ok'], false, 'the paid quest item is not on the body to take again');
+  assert.equal((await takeFrom(b, 4, HOPESFIRE))['ok'], true, 'B takes their own Hopesfire');
+  assert.equal((await takeFrom(b, 5, HOPESFIRE))['ok'], false, 'once');
+  assert.equal((await takeFrom(c, 6, HOPESFIRE))['ok'], false, 'the bystander gets nothing');
+  const doc = await server.world['cells'].get(CELL);
+  assert.equal(doc.forkCorpses?.[X]?.chars.includes(c.charId), false, 'the bystander is no member');
+  assert.equal(doc.containers[X]?.items.some((i) => i.id === HOPESFIRE) ?? false, false, 'the shared row holds no copy');
+});
+
+test('OT3-1103 wired: a killer\'s Hopesfire is not given again across a relog or a restart', async (t) => {
+  const dataDir = tmpDataDir();
+  {
+    const w = await namedWorld(t, dataDir);
+    const b = await w.join('Brannoc');
+    await w.license(b);
+    await w.lastPeerState(() => w.forkHit(b.id));
+    const K = w.server.phases.keyOf(b.charId, CELL)!;
+    w.peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch: w.epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+    await w.peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+    w.peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: HOPESFIRE, n: 1 }] });
+    await settle(300);
+    assert.equal((await takeFrom(b, 1, HOPESFIRE))['ok'], true, 'B takes Hopesfire');
+    // A relog: the same body, already looted by B.
+    b.c.close();
+    await settle(300);
+    const b2 = await w.join('Brannoc', true);
+    const s2 = await openBody(b2);
+    assert.equal(s2?.some((i) => i.id === HOPESFIRE) ?? false, false, `after a relog B's copy is empty (${JSON.stringify(s2)})`);
+    assert.equal((await takeFrom(b2, 2, HOPESFIRE))['ok'], false, 'and refuses a second take');
+    b2.c.close();
+    w.peer.close();
+    await w.close();
+  }
+  const w = await namedWorld(t, dataDir, 'simpeer-two');
+  const b = await w.join('Brannoc', true);
+  await settle(300);
+  const doc = await w.server.world['cells'].get(CELL);
+  assert.ok(doc.forkCorpses?.[X], 'the killers\' row survives the restart');
+  assert.equal((await takeFrom(b, 3, HOPESFIRE))['ok'], false, 'after a restart B cannot take Hopesfire again');
+  // A re-sent death of the same copy (a replaying holder) mints no second body.
+  w.peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch: w.epoch, deathNo: 2, killedRecordId: 'Fargoth' });
+  await settle(400);
+  assert.equal((await takeFrom(b, 4, HOPESFIRE))['ok'], false, 'nor after a replayed death');
 });
 
 // OT3-799 (s712 on a8e57a07): Dandras dies by his greeting's SetHealth 0 on A's client: a captured

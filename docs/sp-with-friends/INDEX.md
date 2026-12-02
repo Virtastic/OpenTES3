@@ -104,7 +104,7 @@ States as they were at that conversion; Plane has the current ones.
 | 007 | The last scroll's bolt does no damage | OT3-1100 | medium | Awaiting Bake/Sweep (166c7293, peer) |
 | 008 | The journal's Topics tab keeps only the last 2,000 responses across a relog | OT3-1101 | low | Backlog |
 | 009 | A new account cannot sell to merchants or drop anything for its first 24 hours | OT3-1102 | high | decided and fixed, unbaked (OT3-1102: the block lifted, sales watched in observe; s1336) |
-| 010 | Named NPCs' corpses drop nothing: Hopesfire and Muatra are lost | OT3-1103 | medium | Backlog, DECISION |
+| 010 | Named NPCs' corpses drop nothing: Hopesfire and Muatra are lost | OT3-1103 | medium | decided 2026-12-02 (option 2), fixed, Awaiting Bake/Sweep |
 
 ## The coordinator's live-log tickets of 2026-12-01 (children of OT3-1063)
 

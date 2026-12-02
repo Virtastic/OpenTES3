@@ -1419,3 +1419,21 @@ capability, and the dashboard is owner-only. Two things stay outside the gate an
 `[content] dataOrigin` (a bucket or CDN serving the bulk bytes must not be public), and `serveToAll` (it makes any
 signed-in account, invited or not, a reader).
 **Wording.** The chooser and the game page say the server's copy needs a sign-in with an invite.
+
+## OT3-1103 A named NPC's corpse keeps its unique items, one copy per killer (2026-12-02, delegated)
+
+**Context.** Finding 010 (docs/sp-with-friends/archive/010-unique-corpses-stripped.md): under `[economy] noDrop` the
+body of a `uniqueActors` record (the gods, Dagoth Ur, Caius, ...) kept only quest items. The rule was written for a
+world that resets ("a named NPC is an infinite loot faucet"), but in v2 a story kill is per character: a licensed fight,
+or OT3-644's unlicensed one, forks into the killer's world and each character can kill the actor once. The killers'
+own copy of the body (finding 069, `forkCorpses`) was still emptied for such a record (`unique ? []` in
+`forkCorpseAnswered`), so Vivec's Muatra (and Almalexia's Hopesfire, and every other named actor's gear) never
+reached the character whose kill it was.
+**Decision.** The maintainer: "do what's recommended" (option 2, the story-kill exemption). Played as single player
+does: a fork kill's body holds the actor's real inventory, minus the quest items questloot.ts already paid, and each
+member of the fork (the characters who earned the kill) loots their own copy of it once (`containerView`, OT3-82).
+A bystander is no member and gets nothing; the original's shared row is untouched; the row is persisted with the
+cell, so a relog or a restart serves the same, already-looted copy.
+**Unchanged.** A unique actor's death in the shared world (no fork: a guard, a fall, a creature) is still stripped for
+everyone (`ActorStripLoot`), and so is a relocated copy's corpse (OT3-678): neither is a character's story kill.
+**Proof.** `server/test/phasefork.test.ts` 'OT3-1103 wired' x2 (fail on the old code); scenario s1480 (Vivec, Muatra).

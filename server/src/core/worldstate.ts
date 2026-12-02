@@ -5655,9 +5655,15 @@ export class WorldState {
     ask: { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>; waiters: { player: Player; body: LTable }[] }): { hide: boolean } {
     clearTimeout(ask.timer);
     this.forkCorpseAsks.delete(k);
-    // questloot.ts paid its quest items at the death (and the unique no-drop rule leaves nothing else).
+    // questloot.ts paid its quest items at the death, so they are not in the row.
+    // OT3-1103 (DECISIONS-V2, 2026-12-02, delegated): the unique no-drop rule does NOT apply here.
+    // A fork is a licensed, per-character fight (OT3-269/644): each member can kill this actor once,
+    // in their own world, so the copy's body is no faucet. Almalexia's Hopesfire and Vivec's Muatra
+    // were emptied from it (`unique ? []`), and every named actor's killers found a bare body.
+    // Each member loots their own copy once (containerView, OT3-82); nobody else is a member.
     const unique = this.noDrop && ask.recordId !== undefined && this.uniqueActors.has(ask.recordId.toLowerCase());
-    const items = unique ? [] : contents.filter((i) => !this.questItems.has(i.id.toLowerCase())).map((i) => ({ ...i }));
+    const items = contents.filter((i) => !this.questItems.has(i.id.toLowerCase())).map((i) => ({ ...i }));
+    // OT3-1103: a named NPC's corpse keeps its unique items, one copy per killer (no `unique` strip).
     // OT3-1445: AN EMPTY BODY IS HIDDEN ONLY WHERE OT3-758 HID IT: a quest carrier, whose items
     // questloot.ts just paid. Any other body is the scene its own OnDeath still plays on the
     // killers' engines -- hidden 40 ms after the death (finding 069's first cut), dagoth_ur_1 was
