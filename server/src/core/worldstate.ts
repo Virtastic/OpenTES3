@@ -5365,8 +5365,9 @@ export class WorldState {
 
   // OT3-286: see SCRIPT_EFFECT_KINDS. Synchronous and doc-free: nothing is stored, so a far
   // effect mints no cell doc. Reach is the enable rule without its budget: a human reports
-  // what happened in a cell it can see or one the world already knows (a dialogue result moves
-  // an NPC into a quest cell the server has a doc for); the sim peer reports anywhere.
+  // what happened in a cell it can see, one the world already knows (a dialogue result moves
+  // an NPC into a quest cell the server has a doc for) or on a ref the game files place there
+  // (OT3-1458: a dialogue result's AddItem on a chest in another cell); the peer reports anywhere.
   private scriptEffect(player: Player, body: LTable): void {
     const kind = str(body.get('kind'), 16);
     const ref = parseObjRef(body);
@@ -5385,7 +5386,14 @@ export class WorldState {
     // OT3-322: a dialogue result ran: its speaker's results' effects (the table's), causes only without one.
     // OT3-951: the speaker of the conversation the server granted, never the one the script names.
     if (!player.system && script?.startsWith('@dialogue:')) cureCheck.noteDialogueResult(player);
-    if (!player.system && !cellsVisible(player.cellKey, cellKey) && !this.cells.has(cellKey)) {
+    // OT3-1458 (s1124): or a ref the game files place in that cell. Aengoth's result runs
+    // `"chest_small_02_anararen"->AddItem "devil_tanto_tgamg" 1` in the Rat in the Pot, on a chest
+    // in the Guild of Mages, a cell nobody had loaded yet: the effect was dropped here, so the job's
+    // tanto never became the thief's fact, the peer seeded the chest with its 25 gold and the take
+    // of the tanto A's engine holds was refused ('gone'). A placed ref is a real one (the fallback
+    // seed's rule, fallbackSeedable), and the effect only ever becomes its causer's own fact.
+    if (!player.system && !cellsVisible(player.cellKey, cellKey) && !this.cells.has(cellKey)
+        && this.contentRefPos?.(cellKey, ref.key) === undefined) {
       metrics.scriptEffects.inc({ kind, result: 'out_of_reach' });
       log('warn', 'object.out_of_reach', { from: player.name, name: 'ScriptEffect', at: player.cellKey ?? null, cellKey });
       return;

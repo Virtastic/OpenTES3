@@ -86,3 +86,38 @@ test('ScriptEffect: accepted, counted and not applied; malformed and far ones re
   await until(() => seen.length === 6, 'the peer effects');
   assert.deepEqual(seen.slice(2).map((e) => [e.kind, e.system]), [['setdelete', true], ['ai', true], ['lock', true], ['combat', true]]);
 });
+
+// OT3-1458 (s1124): a dialogue result in one cell gives a chest in another, unloaded cell an item
+// ("chest_small_02_anararen"->AddItem, Aengoth in the Rat in the Pot, the chest in the Guild of
+// Mages). The server had no doc for that cell, so the effect was out of reach and never became
+// the thief's fact. A ref the game files place there is in reach; any other far ref is not.
+test('ScriptEffect: a far effect on a ref the game files place is in reach; an unplaced one is not', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS } },
+  });
+  t.after(() => server.close());
+  const seen: ScriptEffect[] = [];
+  server.world.onScriptEffect = (e) => seen.push(e);
+  const HALL = 'ald-ruhn, guild of mages';
+  const CHEST = { __refnum: { index: 29078, contentFile: 0 } };
+  const placedKey = 'c:29078:0';
+  server.world.contentRefPos = (cellKey, refKey) => (cellKey === HALL && refKey === placedKey ? { x: 1576, y: -690, z: -497 } : undefined);
+
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Thief');
+  a.sendCellChange('ald-ruhn, the rat in the pot', 0, 0, 0);
+  await a.waitEvent('PlayerCellChange');
+  const far = (kind: string) => metrics.scriptEffects.get({ kind, result: 'out_of_reach' }) ?? 0;
+  const farBefore = far('additem');
+
+  a.sendEvent('ScriptEffect', { ref: REF, cellKey: HALL, kind: 'additem', args: { item: 'gold_001', count: 5 }, script: '@dialogue:aengoth' });
+  a.sendEvent('ScriptEffect', {
+    ref: CHEST, cellKey: HALL, kind: 'additem', args: { item: 'devil_tanto_tgamg', count: 1 }, script: '@dialogue:aengoth',
+  });
+  await until(() => seen.length === 1, 'the chest effect');
+  assert.equal(seen[0]!.key, placedKey);
+  assert.equal(seen[0]!.cellKey, HALL);
+  assert.equal(far('additem'), farBefore + 1, 'the unplaced far ref is still out of reach');
+});
