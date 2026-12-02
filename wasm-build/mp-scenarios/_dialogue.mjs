@@ -161,7 +161,7 @@ export async function talkTo(ctx, c, npc, opts = {}) {
     if (r.ok) break;
     const lock = await lockOf(c);
     if (/^window-open/.test(r.result)) opened++;
-    const next = afterTalk(r, lock, npc, opened);
+    const next = afterTalk(r, lock, npc, opened, !!opts.firstTalk);
     if (next === 'approach') {
       tooFar++;
       aim = r.npcAt ?? null;

@@ -60,10 +60,21 @@ local function mirror()
     mpApi().set('outboxNext', tostring(nextSeq))
 end
 
+-- OT3-1417: WHAT A FULL OUTBOX MAY LOSE. A script local's newest value is re-sent by the next
+-- diff and refiled at every cell entry; a journal stage, a faction rank or a container take is
+-- said once. Dropping strictly the oldest lost the latter behind a burst of the former (s1101 on
+-- 2cdbf4ea: a backlog of MemberVarUpdates past 400 dropped JournalEntry #371 and the report's
+-- FactionUpdate never reached players.db). The oldest EXPENDABLE entry goes first.
+local EXPENDABLE = { MemberVarUpdate = true }
+
 local function dropOldest()
-    local e = table.remove(queue, 1)
+    local at = 1
+    for i, q in ipairs(queue) do
+        if EXPENDABLE[q.name] then at = i; break end
+    end
+    local e = table.remove(queue, at)
     bytes = bytes - e.bytes
-    if cursor > 1 then cursor = cursor - 1 end
+    if cursor > at then cursor = cursor - 1 end
     dropped = dropped + 1
     mpApi().set('outboxDropped', tostring(dropped))
     print(string.format('[mp] outbox full: dropped %s #%d unacknowledged', e.name, e.seq))
@@ -169,9 +180,44 @@ end
 
 -- A one-shot event. Without the outbox (an older server, a player-script copy) it is sent
 -- directly, exactly as before.
+-- OT3-1417: one queued value per script local. A local that moves every poll (a timer, a
+-- counter) under a watch queued a MemberVarUpdate per poll per object; past the replay pace
+-- (20/s) the backlog grew without bound, held every later one-shot behind it for tens of seconds
+-- and finally overflowed. An entry not yet on the wire for the same object, variable and cell
+-- takes the newer value in place: the server files only the latest anyway.
+local function memberKey(body)
+    if type(body) ~= 'table' or type(body.name) ~= 'string' then return nil end
+    local who = body.net
+    if who == nil and body.ref ~= nil then
+        local ok, id = pcall(function() return body.ref.id end)
+        who = ok and id or nil
+    end
+    if who == nil then return nil end
+    return tostring(who) .. '|' .. tostring(body.cellKey) .. '|' .. body.name
+end
+
+local function coalesce(name, body)
+    if name ~= 'MemberVarUpdate' then return false end
+    local key = memberKey(body)
+    if not key then return false end
+    for i = #queue, math.max(cursor, 1), -1 do
+        local q = queue[i]
+        if q.name == name and memberKey(q.body) == key then
+            q.body.value = body.value
+            if body.script ~= nil then q.body.script = body.script end
+            return true
+        end
+    end
+    return false
+end
+
 function M.send(name, body)
     if not enabled then return mpApi().sendEvent(name, body) end
     body = body or {}
+    if coalesce(name, body) then
+        M.pump()
+        return true
+    end
     body.oseq = nextSeq
     local e = { seq = nextSeq, name = name, body = body, bytes = estimate(body, 0) + #name }
     nextSeq = nextSeq + 1

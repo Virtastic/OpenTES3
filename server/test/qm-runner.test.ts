@@ -28,7 +28,7 @@ interface Lib {
   standing: (npc: P | null, me: P | null, reach: number) => { d: number; flat: number; dz: number; ok: boolean; fell: boolean } | null;
   describeStanding: (npc: (P & { puppet?: boolean; dead?: boolean; n?: number; hz?: number }) | null, me: P | null) => string;
   FELL_DZ: number;
-  afterTalk: (r: { result?: string } | null, lock: { ref?: string; granted?: boolean } | null, npc: string, tries?: number) => string;
+  afterTalk: (r: { result?: string } | null, lock: { ref?: string; granted?: boolean } | null, npc: string, tries?: number, firstTalk?: boolean) => string;
   unseenAction: (o: { seen: boolean; dead?: boolean; disabled: boolean; enableable: boolean; tried?: string[] }) => string;
   fetchLine: (npc: string, target: { name: string; interior: boolean }, pos: number[]) => string;
   KILL_DAMAGE: number;
@@ -252,7 +252,7 @@ test('OT3-870: moveNear measures with standing(), turns with approachSides(), wa
   assert.match(src, /approachSides\(side, tries\)/);
   assert.match(src, /standing\(t, me, reach\)/);
   assert.match(src, /WARP beside/);
-  assert.match(src, /afterTalk\(r, lock, npc, opened\)/);
+  assert.match(src, /afterTalk\(r, lock, npc, opened, !!opts\.firstTalk\)/);
   assert.doesNotMatch(src, /const flat = /); // the flat-only measure is gone
 });
 
@@ -269,6 +269,12 @@ test('OT3-872: a window left open is closed and the NPC Activated again; a Force
   // Another kind of window is closed, never adopted.
   assert.equal(afterTalk({ result: 'window-open:Barter' }, hlireni, 'hlireni indavel', 2), 'clear');
   assert.equal(afterTalk({ result: 'window-open:Dialogue' }, null, 'x', 2), 'clear');
+  // OT3-1417: a firstTalk greeting that opened during the Activate is adopted at once (closing it
+  // spends TalkedToPC); somebody else's, or without firstTalk, is still closed.
+  const dralas = { ref: 'dralas gilu', granted: true };
+  assert.equal(afterTalk({ result: 'window-open:Dialogue' }, dralas, 'dralas gilu', 1, true), 'adopt');
+  assert.equal(afterTalk({ result: 'window-open:Dialogue' }, dralas, 'dralas gilu', 1), 'clear');
+  assert.equal(afterTalk({ result: 'window-open:Dialogue' }, lorbumol, 'persius mercius', 1, true), 'clear');
 });
 
 test('OT3-872: a speaker not at its spot is enabled, fetched, or reported disabled for the character', { skip }, async () => {

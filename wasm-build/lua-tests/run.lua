@@ -20073,6 +20073,28 @@ do
   for _ = 1, 60 do s.ob.send('ScriptEffect', { cellKey = 'c', kind = 'x', note = big }) end
   check('...and by bytes: 60 x 4 KB do not all stay', s.ob.depth() < 65 and s.ob.depth() >= 1, tostring(s.ob.depth()))
 
+  -- OT3-1417 (s1101 on 2cdbf4ea): a script local that moves every poll queued one
+  -- MemberVarUpdate per poll; past the 20/s pace the backlog overflowed and the oldest-first drop
+  -- took JournalEntry #371 and the report's FactionUpdate with it.
+  s = session(0)
+  s.ob.onLost() -- nothing goes on the wire: everything stays queued, as in a backlog
+  s.ob.send('FactionUpdate', { factionId = 'blades', rank = 2 })
+  for t = 1, 50 do
+    for o = 1, 4 do s.ob.send('MemberVarUpdate', { net = o, name = 'timer', value = t, cellKey = 'c' }) end
+  end
+  check('a local re-sent every poll keeps ONE queued entry per object and variable, with the newest value',
+    s.ob.depth() == 5 and s.ob.pendingBy('MemberVarUpdate', 'net')[3].value == 50, tostring(s.ob.depth()))
+  s.ob.send('MemberVarUpdate', { net = 1, name = 'state', value = 1, cellKey = 'c' })
+  s.ob.send('MemberVarUpdate', { net = 1, name = 'timer', value = 1, cellKey = 'other' })
+  check('...another variable or another cell is its own entry', s.ob.depth() == 7, tostring(s.ob.depth()))
+  s.ob.MAX_COUNT = 6
+  s.ob.send('JournalEntry', { questId = 'a1_v_vivecinformants', index = 50 })
+  local kept = {}
+  for _, b in pairs(s.ob.pendingBy('FactionUpdate', 'factionId')) do kept[#kept + 1] = b end
+  check('a full outbox drops a script local before a faction rank or a journal stage',
+    s.ob.depth() == 6 and #kept == 1 and s.ob.hasPending('JournalEntry'), tostring(s.ob.depth()))
+  s.ob.MAX_COUNT = 400
+
   -- REPLAY: the connection dies silently; one-shots keep coming (held, not into the dead socket);
   -- the redial replays every un-acked one in order, after SessionReady, before anything newer.
   s = session(0)
