@@ -85,6 +85,15 @@ bug: OT3-1081's lag slack let a friend's avatar win the swing. That bug is OT3-1
 - **Unit evidence on the release 8 head `169dd1e1`:** server suite on a pinned snapshot `5023 tests, 3610 pass, 0 fail` (`npmtest-head.out`). Lua runner `4121 passed, 0 failed`.
 - **Not part of this gate, still open:** the readiness module's OT3-158 and OT3-998 (full sweep / full feature pass on the release head). That sweep runs next, and it also re-proves audit Phase 1: s445, s446 (OT3-438) and s480-s488.
 
+### Full sweep of `2cdbf4ea` (OT3-158, OT3-998; audit Phase 1)
+Two lanes with retry on, all 456 scenarios, test images h35d7538c, from 2026-12-02 01:49:58 to 12:02:15 UTC:
+`==> 392 passed, 75 failed over 2 lane(s)` (`sweep-2cdbf4ea.status`). The 75 failures (retries included) come from 40 scenarios:
+- **29 new scenarios on their first run.** They were added 2026-11-30 to 12-01 and never ran before. Each one is ticketed.
+- **11 older scenarios:** s123, s431, s460, s660, s728, s782, s810, s90, s963, s992 and s994. They are under diagnosis. s992's failure is the known black-window detector false alarm on interiors, and one real fix, OT3-1417 (an outbox overflow dropped journal and faction messages), came out of the new ones.
+
+**Audit Phase 1 met on the live head:** the main-quest kill gates s445 and s446 (OT3-438), and the nine faction first
+contracts s480-s488, all PASS (`sweep-2cdbf4ea.out`).
+
 ## Evidence 2026-11-30: RC `88b3e8a1` (chain16)
 
 `~/opentes3-work/chain16.sh` with `H=88b3e8a1`; its progress lines are `chain16.out`. Images `morrowind:h88b3e8a` +
