@@ -17455,6 +17455,23 @@ do
     for _, x in ipairs(c) do got[#got + 1] = x.ref.id .. ':' .. tostring(x.on) end
     check('one frame\'s enable notes from one script on one ref go out as their net change (OT3-1430)',
       table.concat(got, ',') == 'smith:false,echoed:false,echoed:true,hroldar:nil', table.concat(got, ','))
+    -- OT3-1451 (s963, s1340 on d803665e): notes of other kinds are never grouped, whatever their
+    -- script: EndGame's frame (a far Disable, ModRegion, ChangeWeather, kills) and a dialogue
+    -- result's AddItem + combat order all go out.
+    local U, T = { id = 'uthol' }, { id = 'therana' }
+    local eg = av.coalesceEnableNotes({
+      { kind = 'enable', ref = { id = 'cloud' }, on = false, script = 'EndGame' },
+      { kind = 'modregion', region = 'Red Mountain Region', chances = { 50, 50 }, script = 'EndGame' },
+      { kind = 'weather', region = 'Red Mountain Region', weather = 0, script = 'EndGame' },
+      { kind = 'kill', ref = U, script = 'EndGame' }, { kind = 'kill', ref = { id = 'vemyn' }, script = 'EndGame' } })
+    local egk = {}
+    for _, x in ipairs(eg) do egk[#egk + 1] = x.kind end
+    check('OT3-1451: one script\'s ModRegion, ChangeWeather and kills are not coalesced as enable toggles',
+      table.concat(egk, ',') == 'enable,modregion,weather,kill,kill', table.concat(egk, ','))
+    local dr = av.coalesceEnableNotes({
+      { kind = 'additem', ref = { id = 'razahr' }, on = false, recordId = "therana's skirt", script = "@dialogue:ra'zahr" },
+      { kind = 'combat', ref = T, on = true, order = true, target = "Ra'Zahr", script = "@dialogue:ra'zahr" } })
+    check('OT3-1451: a dialogue result\'s AddItem and combat order both go out', #dr == 2 and dr[2].kind == 'combat', tostring(#dr))
     local single = { { kind = 'enable', ref = H, on = false, script = 'HroldarScript' } }
     check('...a single note passes untouched', av.coalesceEnableNotes(single) == single)
   end

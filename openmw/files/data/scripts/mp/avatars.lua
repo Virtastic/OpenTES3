@@ -1222,8 +1222,12 @@ function M.coalesceEnableNotes(notes)
     if type(notes) ~= 'table' or #notes < 2 then return notes end
     local groups, n = {}, 0
     for i, note in ipairs(notes) do
+        -- OT3-1451: only enable notes with a ref. `kind == 'enable' and ...` is FALSE (not nil)
+        -- for every other note, and `~= nil` grouped them all under the key false: one script's
+        -- ModRegion, ChangeWeather and kills (EndGame), or a dialogue result's AddItem and combat
+        -- order, were dropped as "toggles" of one ref.
         local id = note.kind == 'enable' and note.ref and note.ref.id
-        if id ~= nil then
+        if id then
             local g = groups[id]
             if not g then g = { idx = {}, script = note.script, same = note.script ~= nil }; groups[id] = g end
             if note.script == nil or note.script ~= g.script then g.same = false end
