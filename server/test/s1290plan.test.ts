@@ -39,6 +39,16 @@ test('s1290: four new players, staggered, both class ways, a background tab, the
   has(/newGame: true/, 'fresh slots');
   assert.ok(!/door:enter|gvar:chargenstate|ui:Chargen/i.test(s), 'no seam on the tutorial path in the code: no door:enter, no chargenstate written, no creation window opened by name');
   assert.match(journeyText(), journeyRow('s1290'), 'JOURNEY.md has the s1290 row');
+  // OT3-1437 (sweep of 2cdbf4ea): a block-scoped `gold` shadowed gold() and threw at the captain for
+  // every player; the walk to Socucius could never come within 85 u (his script takes the controls
+  // at 100); the sidesteps alternated A, D, A and cancelled out, so the escort at his post blocked
+  // the middle deck for every player.
+  assert.ok(!/(?:const|let)\s*\[[^\]]*\bgold\b[^\]]*\]\s*=|^[ \t]+(?:const|let)\s+gold\b/m.test(s), 'nothing in a block declares a `gold` that shadows gold()');
+  has(/walkLeg\(ctx, s, AT\.socucius, \d+, 'Socucius', \{ done: socuciusStarted \}\)/, "the walk to Socucius ends when his script leaves state 0");
+  has(/vars\?\.state \?\? 0\) !== 0/, "socuciusStarted reads CharGenClassNPC's state");
+  has(/keyHold\(unstick % 2 \? KEY_A : KEY_D, \d+ \* unstick\)/, 'each sidestep is longer than the last, so they do not cancel out');
+  assert.ok(!/await gold\(s\);\s*\n\s*if \(p\.gold0/.test(s), "the end check reads the gold of the player it checks (p), not an undefined s");
+  has(/st\(p\.c, 'chargenDone'\), ''\)\) === '1'\) continue;/, 'the privacy check skips a player whose creation is over');
 });
 
 /** PGRD points (exterior points in world coordinates) and edges, and one interior door's lock. */

@@ -445,9 +445,14 @@ async function ownWindow(ctx, s, mode, what, opts) {
 // ---------------------------------------------------------------- walking and using, by the keys
 /** Walk to `to` with W held, facing it each stride (face: turns the view the way the mouse does).
  *  Between strides every box and window is answered. A walk that stops getting closer is helped
- *  by a step back and a sidestep; one that still stalls is a FINDING and the player is put at the
- *  point (snapto:) so the run reports the rest. */
-async function walkLeg(ctx, s, to, reach, what) {
+ *  by a step back and a sidestep, each one longer and on the other side of the line than the last
+ *  (OT3-1437: three short sidesteps that alternated A, D, A cancelled each other out, so a player
+ *  who met the escort standing at his post on the middle deck, (185,174) by CharGenWalkNPC's
+ *  AITravel, or another new player at Socucius's counter, never got round them); one that still
+ *  stalls is a FINDING and the player is put at the point (snapto:) so the run reports the rest.
+ *  `done()`, when given, ends the walk as arrived: the game's own sign that the player is there
+ *  (Socucius's script takes the controls away within 100 u, so the walk can never get closer). */
+async function walkLeg(ctx, s, to, reach, what, { done } = {}) {
   const c = s.c;
   let best = Infinity, still = 0, unstick = 0;
   for (;;) {
@@ -457,11 +462,12 @@ async function walkLeg(ctx, s, to, reach, what) {
     if (!me) { await ctx.sleep(500); continue; }
     const d = flat(me, to);
     if (d <= reach) return;
+    if (done && (await safe(done, false))) { note(ctx, s, `walk to ${what}: arrived by the game's own sign, ${Math.round(d)} u away`); return; }
     if (d < best - 12) { best = d; still = 0; } else if (++still >= 5) {
       if (unstick < 3) {
         unstick++; still = 0;
         note(ctx, s, `walk to ${what}: stalled ${Math.round(d)} u away; a step back and a sidestep`);
-        await c.keyHold(KEY_S, 400); await c.keyHold(unstick % 2 ? KEY_A : KEY_D, 700);
+        await c.keyHold(KEY_S, 400); await c.keyHold(unstick % 2 ? KEY_A : KEY_D, 800 * unstick);
         continue;
       }
       finding(ctx, s, s.step, `the walk to ${what} stalled ${Math.round(d)} u short (pose ${JSON.stringify(me)}, target ${JSON.stringify(to)}); put there by snapto: so the run goes on`,
@@ -521,6 +527,10 @@ function checkErrors(ctx, s, id) {
 async function checkPrivacy(ctx, players) {
   for (const p of players) {
     if (p.finished || p.stopped || p.privacyFlagged) continue;
+    // OT3-1437: through the exit door creation is over (chargenDone 1, Seyda Neen) and the shared
+    // stream is right, though the step loop has not marked the player finished yet: on 2cdbf4ea
+    // all four were flagged at 'exit' standing in -2,-9.
+    if ((await safe(() => st(p.c, 'chargenDone'), '')) === '1') continue;
     const holder = (await safe(() => st(p.c, 'authorityHolder'), '')) || 'none';
     const puppets = Number(await safe(() => st(p.c, 'puppetedActors'), '0')) || 0;
     if (holder !== 'none' || puppets > 0) {
@@ -616,7 +626,9 @@ async function tutorial(ctx, s, players, hooks) {
       const g = await probeOf(c, REC.escort), me = await poseOf(c);
       note(ctx, s, `the escort stands ${g && me ? Math.round(Math.hypot(g.x - me.x, g.y - me.y)) : '?'} u away at his box`);
       await walkRoute(ctx, s, 'ship', 'the hatch');
-      await walkLeg(ctx, s, UNDER_HATCH, 50, 'under the hatch');
+      // The hatch's ladder stops a player about 77 u east of UNDER_HATCH (every player, every run on
+      // 2cdbf4ea); the hatch is within reach of Activate from there.
+      await walkLeg(ctx, s, UNDER_HATCH, 90, 'under the hatch');
       await use(ctx, s, REC.hatch, AT.hatch, outdoors, 'the hatch');
       if ((await cellOf(c)) !== SEYDA) throw new Error(`the hatch led to "${await cellOf(c)}", not ${SEYDA}`);
     });
@@ -641,11 +653,14 @@ async function tutorial(ctx, s, players, hooks) {
       await use(ctx, s, REC.customs, AT.customs, inOffice, 'the customs door');
     });
     // SOCUCIUS: class (the choice, then the list or the questions), birthsign, review, his boxes.
+    // CharGenClassNPC: GetDistance, Player < 100 -> his line, DisablePlayerControls, state 10. The
+    // controls are gone from there on, so the walk ends when his state leaves 0 (OT3-1437).
+    const socuciusStarted = async () => Number((await lscript(c, REC.socucius))?.vars?.state ?? 0) !== 0;
     await step(ctx, s, players, 'socucius', async () => {
       await walkRoute(ctx, s, 'toSocucius', 'Socucius');
-      await walkLeg(ctx, s, AT.socucius, 85, 'Socucius');
+      await walkLeg(ctx, s, AT.socucius, 85, 'Socucius', { done: socuciusStarted });
       await drive(ctx, s, async () => sawBox(s, /papers/i), "Socucius's \"Read your papers\" box (class, birthsign, review)", {
-        budgetMs: 720_000, nudgeEveryMs: 15_000, nudge: () => walkLeg(ctx, s, AT.socucius, 85, 'Socucius'),
+        budgetMs: 720_000, nudgeEveryMs: 15_000, nudge: () => walkLeg(ctx, s, AT.socucius, 85, 'Socucius', { done: socuciusStarted }),
       });
       const missing = ['ChargenClass', 'ChargenBirth', 'ChargenClassReview'].filter((m) => !s.done.get(m));
       if (missing.length) finding(ctx, s, 'socucius', `Socucius reached the papers but ${JSON.stringify(missing)} never came up`, s.hist.slice(-15).join(' | '));
@@ -717,8 +732,10 @@ async function tutorial(ctx, s, players, hooks) {
       if (String(r.info) !== INFO.duties) finding(ctx, s, 'sellus', `"duties" was answered by INFO ${r.info}, not ${INFO.duties}`, JSON.stringify(r.responses));
       await c.waitFor(stageExpr(QUEST, 1), 60_000, `"duties" wrote ${QUEST} 1 (INFO ${r.info})`);
       await goodbye(c);
-      const [pkg, dirs, gold] = [await cnt(s, PACKAGE), await cnt(s, DIRECTIONS), await gold(s)];
-      if (pkg !== 1 || dirs !== 1 || gold !== s.gold0 + 87) finding(ctx, s, 'sellus', `"duties" gave package ${pkg}, directions ${dirs}, gold ${s.gold0} -> ${gold} (want 1, 1, +87)`);
+      // Not `gold`: a const of that name in this block shadowed gold() from its first line, and
+      // s.gold0 = await gold(s) threw "Cannot access 'gold' before initialization" (OT3-1437).
+      const [pkg, dirs, goldNow] = [await cnt(s, PACKAGE), await cnt(s, DIRECTIONS), await gold(s)];
+      if (pkg !== 1 || dirs !== 1 || goldNow !== s.gold0 + 87) finding(ctx, s, 'sellus', `"duties" gave package ${pkg}, directions ${dirs}, gold ${s.gold0} -> ${goldNow} (want 1, 1, +87)`);
     });
     // EXIT: with the package the door ends creation and opens onto Seyda Neen.
     await step(ctx, s, players, 'exit', async () => {
@@ -900,7 +917,7 @@ export default async function run(ctx) {
     for (const [id, n] of Object.entries(want)) if (counts[id] !== n) finding(ctx, p, 'end', `holds ${counts[id]} x ${id}, not ${n}`, JSON.stringify(counts));
     for (const id of CLOTHES) if (!(counts[id] >= 1)) finding(ctx, p, 'end', `the vanilla starting ${id} is missing`, JSON.stringify(counts));
     if ((await stageOf(c, QUEST)) !== 1) finding(ctx, p, 'end', `${QUEST} is at ${await stageOf(c, QUEST)}, not 1`);
-    p.goldEnd = await gold(s);
+    p.goldEnd = await gold(p); // OT3-1437: was gold(s), no `s` in this loop (ReferenceError once the run got this far)
     if (p.gold0 !== null && p.goldEnd !== p.gold0 + 87) finding(ctx, p, 'end', `gold ${p.goldEnd}, not ${p.gold0} + 87`);
     p.counts = counts;
   }
