@@ -24773,6 +24773,43 @@ do
   objects.handlers.MP_WorldCellState({ cellKey = HOUSE })
   check('...a friend\'s follower is', #mine.moves == 2 and mine.cell == street)
 
+  -- OT3-1378: s1338's exact sequence with the engine's real teleport: a non-player teleport zeroes the
+  -- count until the end of the frame. The carry and the home check run in the same state's handler, so
+  -- the old check met the just-carried copy at count 0, forgot it (leftHome) and never sent it home.
+  local zc = add('zc', 84)
+  local inFlight = {}
+  function zc:teleport(c, p, opts)
+    self.moves[#self.moves + 1] = { cell = c, pos = p, opts = opts }
+    self.count = 0
+    inFlight[#inFlight + 1] = function()
+      self.cell = (c == '' or c == nil) and street or house
+      self.position = p
+      self.count = 1
+    end
+  end
+  local function frameEnd() for _, f in ipairs(inFlight) do f() end inFlight = {} end
+  local ZROW = { ['c:84:0'] = ROW }
+  -- 3. B joins on the street after the peer restart: the street's state (and its neighbours') with `away`.
+  objects.handlers.MP_WorldCellState({ cellKey = '0,0', away = ZROW })
+  objects.handlers.MP_WorldCellState({ cellKey = '1,0' }) -- the nine-cell burst, same frame
+  frameEnd()
+  check('OT3-1378: B\'s `away` carry took its copy into the house', #zc.moves == 1 and zc.cell == house)
+  check('OT3-1378: ...and the copy is still this engine\'s away from home (not forgotten mid-teleport)',
+    actors._leftHome('o:zc') == true)
+  -- 4. B walks into the house: its state names the visitor.
+  objects.handlers.MP_WorldCellState({ cellKey = HOUSE, visitors = { ['c:84:0'] = { from = '0,0', x = 3, y = 4, z = 5, rotZ = 0 } } })
+  frameEnd()
+  -- 5. B is in Balmora while A walks the companion home: B hears nothing of it.
+  objects.handlers.MP_WorldCellState({ cellKey = 'balmora, guild of mages' })
+  frameEnd()
+  check('OT3-1378: Balmora\'s state leaves the copy in the house', #zc.moves == 1)
+  -- 6. B comes back into the house: the rows are cleared.
+  env.calls.prints = {}
+  objects.handlers.MP_WorldCellState({ cellKey = HOUSE })
+  frameEnd()
+  check('OT3-1378: back in the house, the state naming no row sends the copy home (s1338 step 6)',
+    #zc.moves == 2 and zc.cell == street, tostring(#zc.moves) .. ' moves; ' .. table.concat(env.calls.prints, ' | '))
+
   -- A holder saw every crossing of the cells it holds: never on a holder.
   local held = add('held', 83)
   actors.handlers.MP_ActorCellChange({ ref = held, toCellKey = HOUSE, x = 1, y = 2, z = 3 })

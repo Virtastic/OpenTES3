@@ -2152,23 +2152,73 @@ end
 -- (phaseMoved), never this player's own follower (its engine walks it through doors itself, ahead
 -- of the holder's report).
 actors.phaseMoved = {} -- refKey -> true (a field, not a local: this chunk is near the local limit)
+-- OT3-1378: WHY A COPY WAS NOT SENT HOME, said once per actor per (check, cell state) so the next s1338
+-- run names the check without flooding the log. key -> the last line said for it.
+actors.homeSkipSaid = {}
+function actors.homeSkip(key, line)
+    if actors.homeSkipSaid[key] == line then return end
+    if actors.homeSkipSaid[key] == nil then
+        local n = 0
+        for _ in pairs(actors.homeSkipSaid) do n = n + 1 end
+        if n >= 512 then actors.homeSkipSaid = {} end
+    end
+    actors.homeSkipSaid[key] = line
+    print('[mp] home check: ' .. line)
+end
+-- OT3-1378: A COPY MID-TELEPORT IS NOT GONE. A non-player teleport zeroes the object's count until the
+-- end of the frame (retry.lua). The carry of a cell state's `away` / `visitors` row (carryAway) and
+-- this check run in the SAME WorldCellState handler, so the check met every copy it had just carried
+-- at count 0 and dropped it from leftHome as invalid, silently: the copy stood away from home and no
+-- later state could send it home (s1338 releases 7c and 8: B's "(away)" carry, then nothing). Only an
+-- object that is no longer valid leaves leftHome; one at count 0 is skipped this time and kept.
 function actors.homeUnlessFiled(cellKey, filed)
-    if type(cellKey) ~= 'string' or next(held) ~= nil then return 0 end
+    if type(cellKey) ~= 'string' then
+        actors.homeSkip('*cellKey', 'no cell key (' .. tostring(cellKey) .. ')')
+        return 0
+    end
+    if next(held) ~= nil then
+        local hk = next(held)
+        actors.homeSkip('*held', 'this engine holds cells (' .. tostring(hk) .. ' ...): nothing is sent home')
+        return 0
+    end
     filed = type(filed) == 'table' and filed or {}
     local here = string.lower(cellKey)
     local own = deps and deps.ownIdFn and deps.ownIdFn() or nil
     local mine = own ~= nil and followersOf[own] or {}
     local n = 0
     for key, obj in pairs(leftHome) do
-        if obj ~= true and not actors.phaseMoved[key] and not mine[key] then
-            local okV, valid = pcall(function() return obj:isValid() and obj.count > 0 end)
+        local rid = '?'
+        pcall(function() rid = tostring(obj.recordId) end)
+        local tag = string.format('%s (%s): ', rid, key)
+        if obj == true then
+            actors.homeSkip(key, tag .. 'no object kept')
+        elseif actors.phaseMoved[key] then
+            actors.homeSkip(key, tag .. 'a phase\'s move (phaseMoved)')
+        elseif mine[key] then
+            actors.homeSkip(key, tag .. 'this player\'s own follower (own=' .. tostring(own) .. ')')
+        else
+            local okV, valid = pcall(function() return obj:isValid() end)
+            local okC, count = pcall(function() return obj.count end)
             if not (okV and valid) then
                 leftHome[key] = nil
-            elseif not filed[obj.id] and obj.contentFile and not retry.pendingTeleport(obj) then
+                actors.homeSkip(key, tag .. 'no longer valid: forgotten')
+            elseif not (okC and type(count) == 'number' and count > 0) then
+                actors.homeSkip(key, tag .. 'count ' .. tostring(count) .. ' (mid-teleport): kept, not judged now')
+            elseif filed[obj.id] then
+                actors.homeSkip(key, tag .. 'filed by the state of ' .. here .. ' (visitors/away/relocated)')
+            elseif not obj.contentFile then
+                actors.homeSkip(key, tag .. 'no content file')
+            elseif retry.pendingTeleport(obj) then
+                actors.homeSkip(key, tag .. 'a teleport is pending')
+            else
                 local ok, cur, home = pcall(function() return shared.cellKeyOf(obj.cell), shared.cellKeyOf(obj.startingCell) end)
                 if ok and cur and home and string.lower(cur) ~= string.lower(home)
                     and (string.lower(cur) == here or string.lower(home) == here) then
                     if actors.sendHome(obj, 'not filed away') then n = n + 1 end
+                elseif not (ok and cur and home) or string.lower(cur) == string.lower(home) then
+                    -- (a state of a cell that is neither its home nor where it stands is not its business: not said)
+                    actors.homeSkip(key, tag .. string.format('cell compare (ok=%s cur=%s home=%s, state %s)',
+                        tostring(ok), tostring(cur), tostring(home), here))
                 end
             end
         end
@@ -2179,9 +2229,12 @@ end
 function actors.sendHome(obj, why)
     local key = refKeyOf(obj)
     local ok, sc, sp, sr = pcall(function() return obj.startingCell, obj.startingPosition, obj.startingRotation end)
-    if not (ok and sc and sp) then return false end
+    if not (ok and sc and sp) then
+        actors.homeSkip(key, 'sendHome ' .. key .. ': no starting cell or spot (' .. tostring(sc) .. ', ' .. tostring(sp) .. ')')
+        return false
+    end
     local homeKey = shared.cellKeyOf(sc)
-    if type(homeKey) ~= 'string' then return false end
+    if type(homeKey) ~= 'string' then actors.homeSkip(key, 'sendHome ' .. key .. ': no home cell key'); return false end
     local p = puppetActors[key]
     if p then
         pcall(function() p.obj:sendEvent('MP_Detach', {}) end)

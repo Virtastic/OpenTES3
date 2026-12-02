@@ -387,7 +387,14 @@ end
 -- cell (`visitors`, `away`); a copy this engine has away that it does not name, nor relocated for this
 -- character, is home again (actors.homeUnlessFiled). Returns how many were sent home.
 function objects.homeUnlessFiled(data)
-    if type(data) ~= 'table' or type(data.cellKey) ~= 'string' or not deps.homeUnlessFiledFn then return 0 end
+    if type(data) ~= 'table' or type(data.cellKey) ~= 'string' or not deps.homeUnlessFiledFn then
+        if not objects.homeSkipSaid then -- OT3-1378: said once
+            objects.homeSkipSaid = true
+            print('[mp] home check: not run (state ' .. tostring(type(data) == 'table' and data.cellKey or data)
+                .. ', homeUnlessFiledFn ' .. tostring(deps.homeUnlessFiledFn ~= nil) .. ')')
+        end
+        return 0
+    end
     local filed = {}
     local function note(refKey)
         local obj = type(refKey) == 'string' and resolveRefKey(refKey) or nil
