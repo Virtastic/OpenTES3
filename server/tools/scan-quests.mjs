@@ -1298,7 +1298,15 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   const reach = {};
   reach.dialogue = close(fromDialogue);
   reach.journal = close([...reach.dialogue, ...journalScripts]);
-  reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g))]);
+  // OT3-1429 (s1185): A SCRIPT THAT SHOWS OR HIDES A REF BY THE PLAYER'S FACTION STANDING. The
+  // rival Great House lords (bandenIndarysScript: "if GetPCRank Redoran == -1 Enable else Disable";
+  // Raynasa Rethan's, Reynel Uvirith's, the Telvanni menhir's) read the character's rank, which is
+  // per character like a quest global, but no global or journal reached them: the ref was no phase
+  // ref, and the first toggle (a Redoran's) became the shared row, so a Telvanni friend found
+  // Indarys Manor's lord gone. Faction reads count as quest state for the effects of that script.
+  const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction']);
+  const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
+  reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
   reach.storyGlobal = close([...reach.questGlobal, ...touches(isStoryGlobal)]);
   // OT3-514: A LOCK A SCRIPT KEEPS FOR ONE CHARACTER. A script that WRITES a per-character (story)
   // global and locks/unlocks a ref is keeping that lock in step with the character's state: the

@@ -588,6 +588,23 @@ test('phase-relevant refs: a door a script locks beside a per-character global i
     'listed for the effect check (ungated), so enforce does not refuse the renter');
 });
 
+// OT3-1429 (s1185): bandenIndarysScript hides Indarys Manor's lord from a Redoran by GetPCRank.
+// A faction read is per character, so the ref is phase-relevant; a GetPCCell read is not.
+test('phase-relevant refs: a ref a script shows or hides by the player\'s faction rank (rival stronghold lords)', () => {
+  const room = ['banden', 'cellread'];
+  const t = run([[
+    glob('gamehour'),
+    scpt('bandenscript', ['Begin BandenScript', 'if ( CellChanged == 0 )', '  Return', 'endif',
+      'if ( GetPCRank "Redoran" == -1 )', '  Enable', 'else', '  Disable', 'endif', 'End'].join('\n')),
+    npc('banden', 'BandenScript'),
+    scpt('cellscript', 'Begin CellScript\nif ( GetPCCell "Home" == 1 )\n  Disable\nendif\nEnd'), npc('cellread', 'CellScript'),
+    cellRefs('Manor', room.map((id, i): [number, string] => [i + 1, id])),
+  ]]);
+  const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
+  assert.deepEqual(t.refs.manor?.[key('banden')]?.ops, ['disable', 'enable'], JSON.stringify(t.refs));
+  assert.equal(t.refs.manor?.[key('cellread')], undefined, 'a GetPCCell read stays shared');
+});
+
 test('OT3-717: phase-ref-effects.json names each stage\'s writers (a dialogue result, a script, a StartScript chain\'s last script)', () => {
   const t = run([[
     dial('hh_guard', 4), info({ id: 's50', index: 50, text: 'Drarel' }),
