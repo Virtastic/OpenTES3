@@ -60,4 +60,14 @@ test("s1144 on the retail masters: the seams meet the cult's rank 1 and rank 2 r
     assert.ok(30 >= need.primary && 15 >= need.favoured, `rank ${r} skills ${need.primary}/${need.favoured}`);
     assert.ok(10 >= need.reputation, `rank ${r} reputation ${need.reputation}`);
   }
+  // OT3-1460: the engine's own check (npcstats.cpp hasSkillsForRank): the faction skills sorted, the
+  // best >= primary, the second AND the third >= favoured. Judge the scenario's setskill: seams with
+  // every other skill at 0, so a seam set that leans on the character's defaults fails here.
+  const seamed = new Map([...source(FILE).matchAll(/setStat\(ctx, c, 'skill', '(\w+)', (\d+)/g)].map((m) => [m[1]!, Number(m[2])]));
+  const levels = skills.map((k) => seamed.get(k!) ?? 0).sort((x, y) => y - x);
+  for (const r of [1, 2]) {
+    const need = f.ranks[r]!;
+    assert.ok(levels[0]! >= need.primary && levels[1]! >= need.favoured && levels[2]! >= need.favoured,
+      `rank ${r}: the seamed faction skills ${levels.slice(0, 3).join('/')} miss ${need.primary}/${need.favoured}/${need.favoured}`);
+  }
 });
