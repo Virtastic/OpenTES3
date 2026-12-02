@@ -187,6 +187,19 @@ export function alignToRecord(theirs: readonly ItemStateDoc[], mine: readonly It
     if (st.own) o.own = true;
     return o;
   };
+  // OT3-1444: A RECORD WITH NO STATE ON EITHER SIDE (gold, arrows, ingredients) IS ITS SIZES.
+  // The unit-by-unit pairing below is quadratic in the units: a 25,000-gold purse (s431's
+  // setup on 2cdbf4ea) blocked the server's event loop for 18-29 s on each avatar report, and
+  // the sim peer, hearing nothing for 12 s, reconnected. Every unit here is plain, so every
+  // pairing gives the same answer: the record's stacks at their sizes, then the plain units
+  // past them as one run.
+  const plain = (st: ItemStateDoc): boolean => !stateful(st) && !st.own;
+  if (theirs.every(plain) && mine.every(plain)) {
+    const res: ItemStateDoc[] = mine.map((st) => ({ n: nSize(st) }));
+    const listed = res.reduce((s, st) => s + (st.n as number), 0);
+    if (count > listed) res.push({ n: count - listed });
+    return res;
+  }
   const recUnits: { st: ItemStateDoc; i: number }[] = [];
   mine.forEach((st, i) => { for (let k = 0; k < nSize(st); k++) recUnits.push({ st: bare(st), i }); });
   while (recUnits.length < count) recUnits.push({ st: {}, i: -1 });
