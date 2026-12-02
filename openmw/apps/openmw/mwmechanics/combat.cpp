@@ -29,6 +29,7 @@
 #include "../mwworld/inventorystore.hpp"
 
 #include "../mwmp/phases.hpp"
+#include "../mwmp/clanlair.hpp"
 #include "../mwmp/friendlyfire.hpp"
 #include "../mwmp/meleelag.hpp"
 #include "../mwmp/puppets.hpp"
@@ -688,6 +689,19 @@ namespace MWMechanics
 
         if (!isAggressionCapable(actor))
             return false;
+
+        // OT3-1454: a clan vampire spares an avatar of its clan (mwmp/clanlair.hpp). Vanilla's
+        // Vampire_<Clan> reads the peer's own player, so the shared Fight says 90 for everyone.
+        if (target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum()))
+        {
+            const ESM::RefId script = actor.getClass().getScript(actor);
+            const std::string_view specials
+                = script.is<ESM::StringRefId>() ? MWMP::clanSpecialsFor(script.getRefIdString()) : std::string_view{};
+            if (!specials.empty()
+                && target.getClass().getCreatureStats(target).getSpells().hasSpell(
+                    ESM::RefId::stringRefId(specials)))
+                return false;
+        }
 
         // Aggression is easier if the target is a werewolf
         int fight = getFightTerm(actor, target);

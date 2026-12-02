@@ -39,6 +39,21 @@ friendly in dialogue but is not friendly in the peer's AI. Peer-side per-avatar 
 **Implies.** No new code for the gap; document it in player docs (PLAYTEST.md known limits). Later
 ticket candidate: peer reads personal disposition per avatar (under OT3-331/353/360).
 
+## OT3-1454 A clan lair spares its own clan's vampire (narrow exception to OT3-412)
+
+**Decision** (delegated by the maintainer to the coordinator, by it to the fixing agent, 2026-12-02).
+Option (a) of the ticket, at its narrowest: the peer's `isAggressive` (combat.cpp) treats an actor
+that runs `Vampire_Aundae`, `Vampire_Berne` or `Vampire_Quarra` as not aggressive toward an avatar
+whose body carries that clan's `Vampire <Clan> Specials` (mwmp/clanlair.hpp). Everyone else keeps the
+shared Fight 90; a fight the vampire is already in stands (a clan player who strikes first is fought).
+Option (b), resolving `player->GetSpell` in peer local scripts against "the avatar being judged",
+was not taken: the script runs once per frame for all avatars and sets one shared Fight and
+Disposition, so there is no single right avatar to resolve against.
+
+**Why.** It is the vanilla rule, applied per avatar, for exactly the three scripts that encode it;
+it can only make lair vampires less hostile, and only toward their own clan. OT3-412's general
+per-avatar aggression stays later work; disposition 20 in dialogue is unchanged.
+
 ## OT3-413 Escorts, followers and hirelings wanted by two characters
 
 **Decision.** The first owner keeps the shared NPC. A second character whose quest needs it gets a
