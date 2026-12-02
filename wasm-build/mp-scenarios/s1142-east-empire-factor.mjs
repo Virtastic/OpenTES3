@@ -46,7 +46,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 45 * 60_000;
 
 const FACTION = 'east empire company', QUEST = 'co_13', CHOICE = 'co_choice', SIDE = 'ColonySide';
-export const CARNIUS = 'carnius magius', FALCO = 'falco galenus', CONSTANS = 'constans atrius';
+export const CARNIUS = 'carnius magius', FALCO = 'falco galenus', NUNCIUS = 'antonius nuncius';
 export const INFO = {
   confront: '999522272564318481', carniusToB: '1475227665173746596', factor: '8185135575641753',
   falcoToB: '6119103351129816341', colonyClosed: '10914232193242315016',
@@ -55,18 +55,20 @@ export const TOP_RANK = 9; // the Company's nine ranks, 1-based as the factions 
 // 60 u east of each NPC's placed spot; the plan test pins the NPCs there.
 export const SPOTS = {
   falco: { npc: FALCO, cell: '-25,19', x: -197262, y: 160351, z: 879, re: /^-25, ?19$/ },
-  shrine: { npc: CONSTANS, cell: 'Fort Frostmoth, Imperial Cult Shrine', x: 3471, y: 4093, z: 16411, re: /^fort frostmoth, imperial cult shrine$/i },
+  shrine: { npc: NUNCIUS, cell: 'Fort Frostmoth, Imperial Cult Shrine', x: 3815, y: 3541, z: 15899, re: /^fort frostmoth, imperial cult shrine$/i },
 };
 const START = 'Fort Frostmoth, Imperial Cult Shrine';
 const sees = (npc) => `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`;
 const rankOf = async (c) => (await standingOf(c, FACTION))?.rank ?? 0;
 
-/** Beside Falco (exterior Position) or back in the shrine beside Constans Atrius (PositionCell),
- *  run on Falco or Constans, whichever the player sees (Carnius may lie dead in A's shrine). */
+/** Beside Falco (exterior Position) or back in the shrine beside Antonius Nuncius (PositionCell),
+ *  run on Falco or Nuncius, whichever the player sees (Carnius may lie dead in A's shrine).
+ *  OT3-1459: not Constans Atrius -- ColonyConstans (Bloodmoon.esm) keeps him Disabled until CO_9 >= 10
+ *  or CO_12a >= 40, which the seams never set, so the mwscript: hook found no enabled ref of him. */
 async function goTo(ctx, c, where) {
   const s = SPOTS[where];
   if (await c.eval(`${s.re}.test(String(window.omw.state.cell||""))`)) return;
-  const via = (await c.eval(sees(FALCO))) ? FALCO : CONSTANS;
+  const via = (await c.eval(sees(FALCO))) ? FALCO : NUNCIUS;
   const line = where === 'falco' ? `Player->Position ${s.x} ${s.y} ${s.z} 0` : `Player->PositionCell ${s.x} ${s.y} ${s.z} 0 "${s.cell}"`;
   await scriptMove(ctx, c, via, line, s.re, `placed beside ${s.npc}`);
   await c.waitFor(sees(s.npc), 120_000, `${c.name} sees ${s.npc}`);

@@ -58,10 +58,14 @@ test("s1142 on the retail masters: Falco's first greeting is the Factor line for
   assert.equal(await firstLine('aiding me', 'carnius magius', { journal: { co_choice: 50 }, globals: { colonyside: 2 } }), '1475227665173746596');
 });
 
-test('s1142 on the retail masters: Falco and Constans stand where the scenario places the player', { skip: skipBm }, async () => {
+test('s1142 on the retail masters: Falco and Nuncius stand where the scenario places the player', { skip: skipBm }, async () => {
   const s = source(FILE);
-  const spots = [...s.matchAll(/\{ npc: (FALCO|CONSTANS), cell: '([^']+)', x: (-?\d+), y: (-?\d+)/g)]
-    .map((m) => ({ npc: m[1] === 'FALCO' ? 'falco galenus' : 'constans atrius', cell: m[2]!, x: Number(m[3]), y: Number(m[4]) }));
+  const spots = [...s.matchAll(/\{ npc: (FALCO|CONSTANS|NUNCIUS), cell: '([^']+)', x: (-?\d+), y: (-?\d+)/g)]
+    .map((m) => ({ npc: ({ FALCO: 'falco galenus', CONSTANS: 'constans atrius', NUNCIUS: 'antonius nuncius' } as Record<string, string>)[m[1]!]!, cell: m[2]!, x: Number(m[3]), y: Number(m[4]) }));
   assert.equal(spots.length, 2);
+  // OT3-1459: no spot (and no mwscript: anchor) on Constans Atrius: ColonyConstans disables him
+  // until CO_9 >= 10 or CO_12a >= 40, which the scenario's seams never reach.
+  assert.ok(!spots.some((p) => p.npc === 'constans atrius'), 'Constans Atrius is disabled in the seamed state: no anchor on him');
+  assert.doesNotMatch(s, /\? FALCO : CONSTANS/, 'the mwscript: anchor in the shrine is an NPC enabled at the seams');
   await checkBeside(spots, 100);
 });
