@@ -15,7 +15,8 @@ import { MW, ROOT, SCEN_DIR, morrowind } from './esmfacts';
 
 const FILE = join(SCEN_DIR, 's1241-bounty-relog-restart-fine.mjs');
 const skip = existsSync(FILE) ? false : 'wasm-build/ is not in this build context';
-interface S1241 { GUARD: string; BOUNTY: number; PAY: number; PAY_INFOS: string[]; MA: number; MB: number; managedPeer: boolean }
+interface S1241 { GUARD: string; BOUNTY: number; PAY: number; PAY_TURNIN: number; PAY_INFOS: string[]; MA: number; MB: number; managedPeer: boolean;
+  fineFor: (bounty: number, choice: number) => number; payChoiceOf: (choices: number[]) => number | null }
 
 test('s1241: one scenario of that id, managed peer, relog / restart / pay / relog in that order, JOURNEY.md row', { skip }, async () => {
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => /^s1241-/.test(f)), ['s1241-bounty-relog-restart-fine.mjs']);
@@ -56,4 +57,32 @@ test('s1241 on the retail master: "Pay Gold." is choice 1 and both accepted answ
   }
   const guards = f.refs.filter((r) => r.id === s.GUARD && r.cell === '-2,-9');
   assert.ok(guards.length >= 1, `no ${s.GUARD} placed in Seyda Neen (-2,-9)`);
+});
+
+// OT3-1467: on 91d737a5 and 2cdbf4ea A talked to the guard and got choices [5,2,3]: a player who
+// walks up to a guard turns themselves in (the guard is not Alarmed), and that menu's "Pay Gold." is 5
+// with the CrimeGoldTurnIn fine (bounty * fCrimeGoldTurnInMult). The scenario asked for 1.
+test('s1241: a turn-in pays with choice 5 and the turn-in fine; an arrest with choice 1 and the bounty', { skip }, async () => {
+  const s = await import(pathToFileURL(FILE).href) as S1241;
+  assert.equal(typeof s.payChoiceOf, 'function', 'the scenario picks the offered "Pay Gold." (1 or 5)');
+  assert.equal(s.payChoiceOf([5, 2, 3]), 5, 'the turn-in menu of 91d737a5');
+  assert.equal(s.payChoiceOf([1, 2, 3]), 1);
+  assert.equal(s.payChoiceOf([2, 3]), null);
+  assert.equal(s.fineFor(s.BOUNTY, s.PAY), s.BOUNTY);
+  // static_cast<int>(60 * 0.9f) in the engine's float math
+  assert.equal(s.fineFor(60, s.PAY_TURNIN), Math.trunc(Math.fround(60 * Math.fround(0.9))));
+  assert.equal(s.fineFor(1, s.PAY_TURNIN), 1, 'at least 1 (updateDialogueGlobals)');
+});
+
+test('s1241 on the retail master: the not-alarmed guard greeting offers "Pay Gold." 5, answered by a PAY_INFOS line; turn-in mult 0.9', { skip: skip || (MW ? false : 'no retail Morrowind.esm') }, async () => {
+  const s = await import(pathToFileURL(FILE).href) as S1241;
+  const f = await morrowind();
+  const guardGreet = f.infos.filter((i) => i.topic === 'greeting 0' && i.cls.toLowerCase() === 'guard');
+  const turnIn = guardGreet.find((i) => i.id === '28453202671042816107');
+  assert.ok(turnIn, 'the turn-in greeting is a guard Greeting 0 line');
+  assert.match(turnIn.result, new RegExp(`"Pay Gold\\.",\\s*${s.PAY_TURNIN}\\b`));
+  assert.match(turnIn.text, /CrimeGoldTurnIn/);
+  const answer = guardGreet.find((i) => i.id === '1553958902285827759');
+  assert.ok(answer && s.PAY_INFOS.includes(answer.id), 'the turn-in answer is accepted');
+  assert.match(answer.result, /RemoveItem\s+Gold_001\s+CrimeGoldTurnIn/i);
 });
