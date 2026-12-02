@@ -53,6 +53,22 @@ dashboard. Logs are under `~/opentes3-work/logs/`; `file:N` is a line number in 
 | 21 Open | full sweep, human playtest, capped beta | full 0ed264dd (below); the Claude-simulated playtest (maintainer's 2026-11-30 decision): s995 PASS (`playtest3-01d9ab99.out`, `playtest6-f04bb9d2.out`, `playtest-88b3e8a1.out:633`) and s996 PASS, 265 checks, 0 failed (`playtest-88b3e8a1.out:800`); OT3-159 Merged on it | sweep 88b3e8a1 not finished; the 2.0 playtest is **invite-only** (OT3-1058, 2026-12-01, superseding the 2026-11-30 open sign-up), `maxPlayers = 30` concurrent, and is **owner** to launch; opening sign-up (OT3-161) is a later decision |
 | 22-25 | built-in performance, cleanup, WebGPU | 25: the WebGPU acceptance table below (s1002, s1013, s1020, look918 PASS; s992 PASS on WebGPU on `b7c67860`); wg 88b3e8a1: s989 Balmora parity 4/4 (ssim 0.9597-0.9936) and **OT3-811 black land fixed** on WebGL2 (0 black composite maps); s992 WebGL2 PASS | 25: s992's WebGPU pass FAILED on 88b3e8a1 (OT3-1021, a product weather bug, fix held for chain17); s1000, s1001, s1010-s1012 still open; OT3-983: WebGPU frames about 1.5x WebGL2's; WebGL2 stays the default (OT3-258) until WebGPU matches or beats it; 22 unmeasured |
 
+## Evidence 2026-12-02 evening: the live head `2dd6c723` (hotfix 4), OT3-407 gate PASSED twice
+
+Live since 2026-12-02 17:22 UTC: engine `4af5724b28c7` (WebGPU default for Chrome desktop and Edge), built from `2dd6c723`;
+test images `morrowind:h2dd6c723` / `openmw-mp:h2dd6c723` (`OMW_WEBGPU=1 TEST_HOOKS=1`). Hotfixes 2-4 since `2cdbf4ea`:
+OT3-1417, 1444, 1445, 1446, 1429, 1430, 1440, 1451, 1452, 1438, 1378, 1167, 1103, 1454 (each proven by its own scenario,
+see the tickets).
+
+| Run | Head / images | Lanes / retry | Journey list | s170 | s241 | Window (UTC) |
+|---|---|---|---|---|---|---|
+| g40rc1-2dd6c723 | `2dd6c723` / h2dd6c723 | 1 / 0, phase tables on, idle machine (load 0.7) | 40/40 PASS | PASS | PASS | 17:25-18:36 |
+| g40rc2-2dd6c723 | same | same | 40/40 PASS | PASS | PASS | 18:36-19:47 |
+
+Logs: `~/opentes3-work/logs/gate-g40rc{1,2}-2dd6c723/`. Proof runs on the same images: s728, s1340, s1480, s102 PASS;
+s1481 (OT3-1453) PASS on webgl2 and webgpu. Soaks: OT3-308 closed by the maintainer 2026-11-17; OT3-306 and the OT3-305
+migration rehearsal passed earlier (sections below). `deploy/build-prod.sh` produced verified images for each of hotfixes 3 and 4.
+
 ## Evidence 2026-12-02: the live head `2cdbf4ea` (release 8 + hotfix OT3-1416)
 
 `2cdbf4ea5` is what play.opentes3.com runs: release 8 (`169dd1e1`, deployed 2026-12-01 21:49 UTC) plus the
