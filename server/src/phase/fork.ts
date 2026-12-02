@@ -514,7 +514,11 @@ export class PhaseForks {
       const p = this.deps.player(id);
       if (!p || p.system === true || p.bot === true) continue;
       const had = this.deps.facts(p.charId, cellKey)?.[refKey];
-      if (had !== undefined && !(had.t === 'moved' && had.cell === cellKey)) continue;
+      // OT3-1440 (s1340): an item a quest gave the NPC (`invDelta`, Ra'Zahr's skirt) or a quest's
+      // enable (`enabled`) is no death and no absence: the body is here for them, so `dead` takes
+      // its place. Without it B, whose dialogue gave Ra'Zahr the skirt and set Therana on him, got
+      // the OnDeath but no `dead`: Ra'Zahr would stand again for B at the reset.
+      if (had !== undefined && !(had.t === 'moved' && had.cell === cellKey) && had.t !== 'invDelta' && had.t !== 'enabled') continue;
       chars.push(p.charId);
     }
     if (chars.length) this.deps.writeFacts(chars, cellKey, refKey, { t: 'dead' });

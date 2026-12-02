@@ -348,6 +348,20 @@ test('OT3-270 pure: a shared unique death is `dead` for every credited character
   assert.deepEqual(h.facts.get('C')![CELL]!['c:70:0'], { t: 'disabled' });
 });
 
+// OT3-1440 (s1340 on 2cdbf4ea): B's dialogue gave Ra'Zahr the skirt (an `invDelta` fact on him) and
+// set Therana on him; he died in the shared world, B was credited, and sharedDeath skipped B for
+// holding a fact: no `dead`, so he would stand again for B. An item or an enable gives way to dead.
+test('OT3-1440 pure: a shared death replaces an invDelta or enabled fact with dead', () => {
+  const h = harness();
+  h.facts.set('A', { [CELL]: { 'c:70:0': { t: 'invDelta', items: { "therana's skirt": 1 } } } });
+  h.facts.set('B', { [CELL]: { 'c:70:0': { t: 'enabled' } } });
+  h.facts.set('C', { [CELL]: { 'c:70:0': { t: 'disabled' } } });
+  assert.deepEqual(h.forks.sharedDeath(CELL, 'c:70:0', [1, 2, 3]).sort(), ['A', 'B']);
+  assert.deepEqual(h.facts.get('A')![CELL]!['c:70:0'], { t: 'dead' });
+  assert.deepEqual(h.facts.get('B')![CELL]!['c:70:0'], { t: 'dead' });
+  assert.deepEqual(h.facts.get('C')![CELL]!['c:70:0'], { t: 'disabled' });
+});
+
 // OT3-901 (s963 on f8a771dc): LorkhanHeart's PositionCell of Dagoth Ur to the Heart is A's `moved`
 // fact inside the chamber. A then killed him in the shared world and was left with `moved`, no
 // `dead`: he would stand again for A at the reset. A same-cell move gives way; a move to another
