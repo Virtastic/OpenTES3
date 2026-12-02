@@ -60,7 +60,9 @@ export function judge(db, info, npc, cell, state) {
   }
   if ((ex.disposition ?? 0) > 0) {
     const disp = get(state.disposition ?? {}, npc.id) ?? npc.disposition ?? 50;
-    if (disp < ex.disposition) return false;
+    // OT3-1469: under "service refusal" the engine inverts the check (Filter::testDisposition):
+    // the line applies only BELOW its disposition (a refusal for a cold NPC), never at or above.
+    if (info.dial === 'service refusal' ? disp >= ex.disposition : disp < ex.disposition) return false;
   }
   const npcScript = db.scripts.get(db.scriptOf.get(npc.id) ?? '') ?? '';
   for (const raw of info.conds) {
@@ -116,7 +118,7 @@ export function answer(db, { npc, topic, cell = '', state = {} }) {
     for (const info of d.infos.values()) {
       if (info.actor && info.actor !== n.id) continue;
       tried++;
-      const v = judge(db, info, n, cell, state);
+      const v = judge(db, { ...info, dial: dn }, n, cell, state);
       if (v === true) return { info: info.id, text: info.text, result: info.result, dial: dn, unsure, tried };
       if (typeof v === 'string') unsure.push({ id: info.id, why: v });
     }

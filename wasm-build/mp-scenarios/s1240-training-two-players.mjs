@@ -7,8 +7,11 @@
 // the session takes (world.lua's clock detector -> a personal rest, OT3-108) and the server's
 // skill-gain check against a real session had never run together, nor for two players at once.
 //
-// Arrille's Tradehouse, Seyda Neen: Elone (Morrowind.esm NPC_, class Scout, AIDT Training; her
-// top three skills Long Blade 62, Medium Armor 52, Athletics 52) is the trainer.
+// Arrille's Tradehouse, Seyda Neen: Raflod the Braggart (Morrowind.esm NPC_, class Scout, Thieves
+// Guild, AIDT Training) is the trainer. NOT Elone (OT3-1469): she is Blades, and her own "service
+// refusal" line (SameFaction = 0: "I don't offer services to the public") refuses every character
+// outside the Blades, as in vanilla. Raflod's refusals are a disposition below 20 and the
+// Elmussa Damori betrayal (HH_CaptureSpy >= 110), neither of which a fresh character meets.
 //   1. A and B stand in the shop with 1,500 gold each; the server's record has the gold.
 //   2. A trains one skill (the first row the window offers that this character can take): A's
 //      skill +1 on A's engine, A's gold falls by the price, A's view of Elone's purse rises by it;
@@ -46,7 +49,7 @@ export const timeoutMs = 35 * 60_000;
 export const serverRules = '\n[time]\nscale = 0\n';
 
 export const SHOP = "Seyda Neen, Arrille's Tradehouse";
-export const TRAINER = 'elone';
+export const TRAINER = 'raflod the braggart';
 export const PURSE = 'gold_100', PILES = 15; // 1,500 gold: three sessions at up to ~500 each
 export const MA = 1240, MB = 1241;
 const SETTLE_MS = 12_000; // the purse op at the window's close and the 2 s inventory beat

@@ -5,8 +5,10 @@
 // on B is A's session, a relog and a restart, a JOURNEY.md row), the skill-name mapping the bot
 // needs (the window lists names, bot:train: and skillof: take ids), every hook it sends being one
 // player.lua or questbot.lua parses, the server log event it reads being one the server writes, and
-// on the retail master (skipped without it) that Elone trains, stands in Arrille's Tradehouse and
-// offers the three skills the comment names.
+// on the retail master (skipped without it) that the trainer (Raflod the Braggart) trains, stands in
+// Arrille's Tradehouse and offers the three skills it does. OT3-1469: and that he gives a fresh
+// character no "service refusal" line, while Elone (the old trainer, Blades) refuses non-members
+// (SameFaction = 0), which is what failed the scenario on 91d737a5 x2 and 2cdbf4ea.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -52,13 +54,30 @@ test('s1240: every hook it sends is parsed, and the server writes the event it r
   assert.match(m7, /log\('info', 'time\.personal', \{ from: player\.name, hours/, 'the personal rest is logged with from and hours');
 });
 
-test('s1240 on the retail master: Elone trains in Arrille\'s Tradehouse, best at Long Blade, Medium Armor, Athletics', { skip: skip || (MW ? false : 'no retail Morrowind.esm') }, async () => {
+test('s1240 on the retail master: Raflod trains in Arrille\'s Tradehouse, best at Medium Armor, Long Blade, Block', { skip: skip || (MW ? false : 'no retail Morrowind.esm') }, async () => {
   const s = await import(pathToFileURL(FILE).href) as S1240;
   const f = await morrowind();
   const npc = f.npcs.get(s.TRAINER);
   assert.ok(npc, `no NPC ${s.TRAINER}`);
   assert.ok(npc.services & SERVICE.Training, `${s.TRAINER} offers no Training`);
-  assert.deepEqual(topSkills(npc).map(([n]) => n).sort(), ['Athletics', 'Long Blade', 'Medium Armor']);
+  assert.deepEqual(topSkills(npc).map(([n]) => n).sort(), ['Block', 'Long Blade', 'Medium Armor']);
   const placed = f.refs.filter((r) => r.id === s.TRAINER).map((r) => r.cell);
   assert.deepEqual(placed, [s.SHOP], `${s.TRAINER} is placed in ${JSON.stringify(placed)}`);
+});
+
+type Ans = { info: string | null; text?: string };
+type Filter = { loadDialogue: (f: string[]) => unknown; answer: (db: unknown, q: { npc: string; topic: string; cell: string; state: object }) => Ans };
+
+test('s1240 on the retail masters: the trainer serves a fresh character, Elone (Blades) refuses one', { skip: skip || (MW ? false : 'no retail Morrowind.esm') }, async () => {
+  const s = await import(pathToFileURL(FILE).href) as S1240;
+  const f = await import(pathToFileURL(join(ROOT, 'server', 'tools', 'dialogue-filter.mjs')).href) as Filter;
+  const db = f.loadDialogue(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((x) => join(MW!, x)));
+  const fresh = { factions: {}, journal: {}, funcs: { 47: 0 } }; // fn 47: PC expelled (Raflod's TG betrayal line)
+  const r = f.answer(db, { npc: s.TRAINER, topic: 'service refusal', cell: s.SHOP, state: fresh });
+  assert.equal(r.info, null, `${s.TRAINER} refuses a fresh character: ${r.text}`);
+  // The engine inverts the disposition check under "service refusal": below 20 he does refuse.
+  const cold = f.answer(db, { npc: s.TRAINER, topic: 'service refusal', cell: s.SHOP, state: { ...fresh, disposition: { [s.TRAINER]: 10 } } });
+  assert.ok(cold.info, `${s.TRAINER} at disposition 10 gives no refusal (the inverted check)`);
+  const e = f.answer(db, { npc: 'elone', topic: 'service refusal', cell: s.SHOP, state: fresh });
+  assert.equal(e.info, '3039729642278829468', 'Elone refuses outside the Blades (SameFaction = 0)');
 });
