@@ -423,6 +423,19 @@ export class LockerSessionStore {
     }
     if (!e || e.expiresAt <= Date.now()) { if (e) this.forget(token); return undefined; }
     if (this.isBanned?.(e.accountKey)) { this.revokeAccount(e.accountKey); return undefined; }
+    // OT3-1485: A SESSION IN USE DOES NOT EXPIRE UNDER THE PLAYER. The token rides the tab's
+    // boot fragment, so a player who keeps a tab (and its reloads and rejoins) going past 24 h
+    // from sign-in kept streaming /mwdata with a dead token: every Range read came back 404
+    // (esmOwnerGate), voices went silent and meshes became marker_error mid-game (prod
+    // 2026-12-03: 42 Morrowind.bsa reads, voice mp3s, in_strong_hall06.nif). The expiry now
+    // slides: once less than half the life is left, a use renews it (persisted, so a restart
+    // keeps it). An idle token still dies after its TTL; bans and revocation still end it at once.
+    const now = Date.now();
+    if (e.expiresAt - now < this.ttlMs / 2) {
+      e.expiresAt = now + this.ttlMs;
+      try { this.db?.prepare('UPDATE locker_sessions SET expiresAt = ? WHERE token = ?').run(e.expiresAt, token); }
+      catch { /* best effort: the memory copy still renews */ }
+    }
     // WHO IS PLAYING, in the one deployment where nobody joins a world.
     //
     // The dashboard counts players from the WS roster, which is right for multiplayer and
