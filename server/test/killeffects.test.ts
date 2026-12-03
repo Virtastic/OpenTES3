@@ -587,3 +587,34 @@ test('finding 054: an NPC killed in a fight a character\'s script ordered is tha
   k.noteKill(kill, t0 + 1000);
   assert.deepEqual(k.fightersOf(kill, t0 + 2000), []);
 });
+
+// OT3-1480 (s1221): the peer's copy of the dead actor's script runs OnDeath too, and its write is
+// credited to the killer (the causer). The killer's own engine already counted that death: the
+// peer's value is an echo, not a second death (huntersdead 12 after 10 hunters, huntercount -1).
+test('OT3-1480: the peer\'s OnDeath write of a kill global is not applied to the killer who saw the death', () => {
+  const h = harness('observe');
+  const a = h.add(1);
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 1 })); // A's own OnDeath
+  h.quests.handleEvent(h.peer, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 2, charId: a.charId })); // the peer's, from A's 1
+  assert.equal(h.docs.get('c1')?.globals?.[GLOBAL], 1, 'one death, counted once');
+  assert.deepEqual(sentOf(a, 'GlobalVarUpdate'), [], 'A\'s engine is not handed the peer\'s count');
+  // No death behind it (a peer script's own write), another global, a killer in a far cell, mode off: applied.
+  const n = harness('observe');
+  const na = n.add(1);
+  n.quests.handleEvent(n.peer, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 3, charId: na.charId }));
+  assert.equal(n.docs.get('c1')?.globals?.[GLOBAL], 3);
+  n.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: na.id });
+  n.quests.handleEvent(n.peer, 'GlobalVarUpdate', ev({ name: 'other_global', value: 4, charId: na.charId }));
+  assert.equal(n.docs.get('c1')?.globals?.other_global, 4);
+  const far = harness('observe');
+  const fa = far.add(1, '40,40');
+  far.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: fa.id });
+  far.quests.handleEvent(far.peer, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 5, charId: fa.charId }));
+  assert.equal(far.docs.get('c1')?.globals?.[GLOBAL], 5, 'a death A did not see: A\'s engine ran no OnDeath');
+  const off = harness('off');
+  const oa = off.add(1);
+  off.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: oa.id });
+  off.quests.handleEvent(off.peer, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 6, charId: oa.charId }));
+  assert.equal(off.docs.get('c1')?.globals?.[GLOBAL], 6);
+});

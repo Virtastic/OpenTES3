@@ -494,6 +494,7 @@ export const metrics = {
   // the script-class table on, story state is a character's, so it is dropped, not credited by
   // fallback. kind: global | journal | journal_fallback (OT3-319: scriptClasses off, no death behind it)
   // | reset (OT3-278: a story value the peer held for a character who left, set back to 0).
+  // | kill_echo (OT3-1480: the peer's copy of a kill's OnDeath counter, which the credited killer's own engine runs too).
   peerStoryDropped: reg(
     new Counter('opentes3_peer_story_dropped_total', 'Sim-peer story-global writes and journal entries dropped for naming no character.', ['kind'])),
   // OT3-278: private script spawns (a sleeper's assassin, a summon a client-run script placed).

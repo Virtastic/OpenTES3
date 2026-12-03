@@ -1608,6 +1608,12 @@ export class Quests {
         }
         let first: Player | undefined;
         for (const h of this.peerCredit(body, () => false)) {
+          // OT3-1480: a kill's OnDeath counter the credited character's own engine also runs.
+          if (this.ctx.killEffects?.peerKillEcho(h, lower) === true) {
+            metrics.peerStoryDropped.inc({ kind: 'kill_echo' });
+            log('debug', 'quest.peer_kill_global_echo', { name, value, to: h.name });
+            continue;
+          }
           this.ctx.players.update(h.charId, (doc) => { putDocGlobal((doc.globals ??= {}), name, value); });
           h.peer.sendEvent('GlobalVarUpdate', { name, value });
           first ??= h;

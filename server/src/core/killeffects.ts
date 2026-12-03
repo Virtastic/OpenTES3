@@ -257,6 +257,24 @@ export class KillEffects {
     return d === undefined || this.flag(reporter, 'global', name, d);
   }
 
+  /** OT3-1480: THE PEER'S COPY OF A KILL'S ONDEATH COUNTER IS AN ECHO. With the class table off
+   *  the actor's local script runs on the peer (its body dies there) AND on the engine of every
+   *  human who saw it die; the killer's own OnDeath write is the one that counts (allowGlobal).
+   *  The peer's write is credited to the same character (its causer, OT3-283) and used to be
+   *  stored and sent to them as well: both engines wrote "set huntersdead to ( huntersdead + 1 )"
+   *  from their own copy, and when one engine's value reached the other before its own OnDeath
+   *  read, the death counted twice (s1221: hunter2Script's huntersdead 12 after 10 deaths,
+   *  huntercount -1, so BM_Ceremony2 50 never came). true = this peer write of `name` is the
+   *  OnDeath of a death in the window that `credited` owns and saw (a cell they can see): their
+   *  own engine runs that OnDeath, so the peer's copy is not applied to their character. */
+  peerKillEcho(credited: Player, name: string, now = Date.now()): boolean {
+    if (credited.system === true || this.ctx.mode() === 'off' || this.deaths.length === 0) return false;
+    this.prune(now);
+    const lower = name.toLowerCase();
+    return this.deaths.some((d) => this.ctx.isKillGlobal(d.recordId, lower) && cellsVisible(credited.cellKey, d.cellKey)
+      && (this.owns(d.fighters, credited) || d.owners?.has(credited.charId) === true));
+  }
+
   /** OT3-616: A SPELL A DEAD NPC'S ONDEATH GIVES (s445). Dagoth Gares' CorprusOnPC says
    *  `player->AddSpell "Corprus"` beside its journal stage, and the Skaal werewolf's script gives
    *  "werewolf blood" (the only two in the retail data); with the class table off every witness's
