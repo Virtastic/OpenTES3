@@ -3086,10 +3086,44 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
                }
                box.appendChild(btn); wrap.appendChild(box); document.body.appendChild(wrap);
              }
+             // OT3-1492 ENGINE WATCH: BEGIN
+             // A tab open across a deploy resumes into the new server on its OLD engine and client
+             // Lua (prod 2026-12-03: engine.hash_mismatch right after the restart; enforce=warn let
+             // it play). Each time the session is back to Joined after a drop, read the engine the
+             // site serves now; if it moved, flush and reload once per new version, like the
+             // BAD_CONTENT reload. No HUD text: the resume token brings the player back in.
+             var ENGINE_RELOADED = 'opentes3-engine-reloaded';
+             function omwEngineWatchDecide(running, servedHtml, reloadedFor){
+               var m = /var __ENGINE_VER = "([0-9a-f]{12})"/.exec(String(servedHtml || ''));
+               if (!/^[0-9a-f]{12}$/.test(String(running || '')) || !m) return null; // unstamped dev build / no answer
+               if (m[1] === running || m[1] === reloadedFor) return null;
+               return m[1];
+             }
+             function omwEngineWatch(){
+               try {
+                 fetch(location.pathname + location.search, { cache: 'no-store', credentials: 'same-origin' })
+                   .then(function(r){ return r.ok ? r.text() : ''; })
+                   .then(function(t){
+                     var g = null; try { g = sessionStorage.getItem(ENGINE_RELOADED); } catch(e){}
+                     var nv = omwEngineWatchDecide(__ENGINE_VER, t, g);
+                     if (!nv) return;
+                     try { sessionStorage.setItem(ENGINE_RELOADED, nv); } catch(e){ return; } // no guard, no auto-reload
+                     console.log('[mp] the site now serves engine ' + nv + ' (this tab runs ' + __ENGINE_VER + ') -- reloading');
+                     try { if (window.__omwSync) window.__omwSync(); } catch(e){}
+                     window.__omwAllowLeave = true; try { if (window.Module) Module.__omwRunning = false; } catch(e){}
+                     location.reload();
+                   }).catch(function(){});
+               } catch(e){}
+             }
+             // OT3-1492 ENGINE WATCH: END
              (function(){
                var handled = false;
+               var wasJoined = false, dropped = false;
                setInterval(function(){
                  var s = window.omw.state.state;
+                 // OT3-1492: a rejoin after a drop (a restart, a deploy) checks the served engine.
+                 if (s === 'Joined') { if (wasJoined && dropped) omwEngineWatch(); wasJoined = true; dropped = false; }
+                 else if (wasJoined) dropped = true;
                  if (s === 'Joined') { try { sessionStorage.removeItem(BAD_CONTENT_RELOADED); } catch(e){} }
                  if (s === 'Failed' && !handled){
                    handled = true;
