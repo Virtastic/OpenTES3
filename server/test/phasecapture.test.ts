@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PhaseCapture, type CaptureEvent } from '../src/phase/capture';
-import type { CellFacts, Fact } from '../src/phase/facts';
+import { applyViewerFacts, validFact, type CellFacts, type Fact } from '../src/phase/facts';
+import { consumeDelta, invDeltaOf } from '../src/phase/inventory';
 import { metrics } from '../src/metrics';
 import { startServer } from '../src/server';
 import type { JsLike } from '../src/proto/lser';
@@ -49,6 +50,32 @@ function rig(phased = new Set([PHASED])) {
     ({ kind, origin: 'effect', cellKey: CELL, refKey: PHASED, args: {}, fromId: 1, system: false, causerCharId: 'A', ...o });
   return { cap, facts, writes, fixes, ev, tick: (ms: number) => { t += ms; } };
 }
+
+// OT3-1458 (s1124 on 59a34a14): Aengoth's AddItem put the tanto in the chest (A's invDelta), then
+// an Unlock of the chest replaced that fact with a lock (one fact per ref, equal rank): the take
+// of the tanto was refused 'gone'. The gift now rides the lock, both ways round, and a take of it
+// keeps the lock.
+test('pure: a gift and a lock on one ref keep each other (OT3-1458)', () => {
+  const { cap, facts, ev } = rig();
+  cap.capture(ev('additem', { args: { item: 'devil_tanto_tgamg', count: 1 } }));
+  cap.capture(ev('unlock', { args: { level: 0 } }));
+  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'lock', level: 0, items: { devil_tanto_tgamg: 1 } });
+  assert.deepEqual(invDeltaOf(facts.get('A'), PHASED), { devil_tanto_tgamg: 1 }, 'the take still sees the gift');
+  assert.ok(validFact(facts.get('A')?.[PHASED]));
+  const taken = consumeDelta(invDeltaOf(facts.get('A'), PHASED)!, 'devil_tanto_tgamg', 1, facts.get('A')?.[PHASED]);
+  assert.deepEqual(taken, { t: 'lock', level: 0 }, 'taking the gift keeps the unlock');
+  const body: Record<string, unknown> = { enabled: [], disabled: [], deaths: [], moved: {}, locks: {} };
+  applyViewerFacts(CELL, body, facts.get('A'));
+  assert.deepEqual(body['invDeltas'], { [PHASED]: { devil_tanto_tgamg: 1 } }, 'a fresh screen is shown the gift too');
+  assert.deepEqual(body['locks'], { [PHASED]: {} });
+  // The other order: a lock first, then the gift.
+  const r2 = rig();
+  r2.cap.capture(r2.ev('lock', { args: { level: 50 } }));
+  r2.cap.capture(r2.ev('additem', { args: { item: 'gold_001', count: 5 } }));
+  assert.deepEqual(r2.facts.get('A')?.[PHASED], { t: 'lock', level: 50, items: { gold_001: 5 } });
+  r2.cap.capture(r2.ev('removeitem', { args: { item: 'gold_001', count: 5 } }));
+  assert.deepEqual(r2.facts.get('A')?.[PHASED], { t: 'lock', level: 50 });
+});
 
 test('pure: each effect kind maps to its fact', () => {
   const cases: [CaptureEvent['kind'], CaptureEvent['args'], Fact | undefined][] = [

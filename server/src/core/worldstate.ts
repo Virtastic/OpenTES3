@@ -6500,7 +6500,7 @@ export class WorldState {
     if (!cont && op === 'take' && delta && itemId && n !== undefined) {
       const plan = planTake(0, deltaCount(delta, itemId), n, owner);
       if (plan.ok) {
-        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta, itemId, plan.fromDelta));
+        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta, itemId, plan.fromDelta, viewerFacts?.[ref.key]));
         player.questTriggerAt = Date.now();
         itemSources.credit(player, 'container', itemId, n, cellKey); // OT3-278
         if (player.charId) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
@@ -6619,7 +6619,7 @@ export class WorldState {
       fromBase = plan.fromBase;
       if (plan.fromDelta > 0) {
         // Recovered once: the fact goes down by what was taken from it, the row is not touched.
-        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta!, itemId, plan.fromDelta));
+        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta!, itemId, plan.fromDelta, viewerFacts?.[ref.key]));
         if (fromBase === 0) {
           if (player.charId) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
           reply(true, undefined, view.stateSeq);

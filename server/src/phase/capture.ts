@@ -308,8 +308,10 @@ export class PhaseCapture {
         return { t: 'moved', cell: a.destCellKey || ev.cellKey, pos: [a.x, a.y, a.z], rot: [0, 0, a.rotZ ?? 0] };
       }
       case 'lock': case 'unlock': {
-        if (ev.kind === 'unlock' || a.level === null) return { t: 'lock', level: 0 };
-        return { t: 'lock', level: Math.max(1, Math.min(1000, Math.round(Math.abs(a.level ?? 1)))) };
+        // OT3-1458: a gift the character's world holds on the ref stays with the lock.
+        const gift = cur?.t === 'invDelta' ? cur.items : cur?.t === 'lock' ? cur.items : undefined;
+        const level = ev.kind === 'unlock' || a.level === null ? 0 : Math.max(1, Math.min(1000, Math.round(Math.abs(a.level ?? 1))));
+        return gift ? { t: 'lock', level, items: { ...gift } } : { t: 'lock', level };
       }
       case 'additem': case 'removeitem': {
         const item = a.item?.toLowerCase();
@@ -321,15 +323,17 @@ export class PhaseCapture {
         const now = this.now();
         if (seen && seen.fromId !== ev.fromId && now - seen.at <= this.windowMs) { this.invSeen.delete(seenKey); return 'noop'; }
         this.invSeen.set(seenKey, { at: now, fromId: ev.fromId });
-        if (cur && cur.t !== 'invDelta') return 'conflict';
+        if (cur && cur.t !== 'invDelta' && cur.t !== 'lock') return 'conflict'; // OT3-1458: a lock carries it
         // OT3-322 (L7): `item` is a client string ("constructor" read Object.prototype's): a
         // null-prototype working copy and own-property tests only; the stored shape stays plain.
         if (PROTO_KEYS.has(item)) return 'noop';
-        const items: Record<string, number> = Object.assign(Object.create(null), cur?.t === 'invDelta' ? cur.items : {});
+        const items: Record<string, number> = Object.assign(Object.create(null), (cur?.t === 'invDelta' || cur?.t === 'lock' ? cur.items : undefined) ?? {});
         if (!Object.hasOwn(items, item) && Object.keys(items).length >= MAX_INV_DELTA_ITEMS) return 'conflict';
         const v = Math.max(-MAX_INV_COUNT, Math.min(MAX_INV_COUNT, (Object.hasOwn(items, item) ? items[item]! : 0) + signed));
         if (v === 0) delete items[item]; else items[item] = v;
-        return Object.keys(items).length ? { t: 'invDelta', items: { ...items } } : undefined;
+        const any = Object.keys(items).length > 0;
+        if (cur?.t === 'lock') return any ? { t: 'lock', level: cur.level, items: { ...items } } : { t: 'lock', level: cur.level };
+        return any ? { t: 'invDelta', items: { ...items } } : undefined;
       }
       default: return 'noop';
     }

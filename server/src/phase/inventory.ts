@@ -102,7 +102,7 @@ const lc = (s: string): string => s.toLowerCase();
 /** The invDelta a fact set holds for one ref (undefined = none). */
 export function invDeltaOf(facts: CellFacts | undefined, refKey: string): InvDelta | undefined {
   const f = facts?.[refKey];
-  return f?.t === 'invDelta' ? f.items : undefined;
+  return f?.t === 'invDelta' || f?.t === 'lock' ? f.items : undefined; // OT3-1458: a lock carries its gift
 }
 
 /** The count of `id` (case-insensitive) in a list. */
@@ -150,13 +150,16 @@ export function planTake(base: number, delta: number, n: number, owner: boolean)
 }
 
 /** The delta after `k` of `id` were recovered from it: the fact to write (undefined = clear). */
-export function consumeDelta(delta: InvDelta, id: string, k: number): Fact | undefined {
+export function consumeDelta(delta: InvDelta, id: string, k: number, had?: Fact): Fact | undefined {
   const items: InvDelta = {};
   for (const [key, v] of Object.entries(delta)) {
     const left = lc(key) === lc(id) && v > 0 ? v - Math.min(k, v) : v;
     if (left !== 0) items[key] = left;
   }
-  return Object.keys(items).length ? { t: 'invDelta', items } : undefined;
+  const any = Object.keys(items).length > 0;
+  // OT3-1458: the lock the gift rode on stays (`had`, the ref's fact the delta was read from).
+  if (had?.t === 'lock') return any ? { t: 'lock', level: had.level, items } : { t: 'lock', level: had.level };
+  return any ? { t: 'invDelta', items } : undefined;
 }
 
 /** A VARIANT's delta for phase K, from the deltas of K's members in the cell: per item the
