@@ -1881,6 +1881,8 @@ handlers.MP_ObjectPlace = function(data)
         netToObj[data.netId] = obj
         objIdToNet[obj.id] = data.netId
         netSpawned[obj.id] = true
+        -- OT3-1477: puppeted now, not by the next attach sweep: a blow in between landed here.
+        if deps.netActorPlacedFn then pcall(deps.netActorPlacedFn, obj, data.cellKey) end
         netActorCount = netActorCount + 1
         pcall(function() mp.set('netActors', tostring(netActorCount)) end) -- scenario mirror
         return

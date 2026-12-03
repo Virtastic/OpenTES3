@@ -24099,6 +24099,71 @@ do
   check('the enable poll skips othersNet', ob:find('if addrOf(obj) and not othersNet(obj) then', 1, true) ~= nil)
 end
 
+-- OT3-1477 (s1221 on 59a34a14): hunterScript's skaal_hunter, the peer's net actor, was built here
+-- and puppeted only by the next attach sweep; a blow in that window was applied by this engine, the
+-- hunter died here only and hunter2Script's OnDeath ran huntercount to -1. It is a puppet as placed.
+print('OT3-1477 a net actor the peer simulates is a puppet from its placement, before any sweep')
+do
+  local function run(opts)
+    fresh()
+    package.loaded['scripts.mp.objects'] = nil
+    package.loaded['scripts.mp.actors'] = nil
+    package.loaded['scripts.mp.retry'] = nil
+    local env = stubs.install({ system = opts.system })
+    local ty = package.loaded['openmw.types']
+    ty.Weapon = ty.Weapon or {}
+    ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+    ty.Player.objectIsInstance = function() return false end
+    local actorObjs = {}
+    ty.Actor.objectIsInstance = function(o) return actorObjs[o] == true end
+    package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+    local W = package.loaded['openmw.world']
+    local made, scripts = {}, {}
+    local hadCreate = W.createObject
+    W.createObject = function(rid)
+      local o = { id = 'dyn' .. (#made + 1), recordId = rid, count = 1, position = { x = 0, y = 0, z = 0 } }
+      function o:isValid() return true end
+      function o:sendEvent() end
+      function o:teleport() end -- lands at the end of the frame: no cell yet
+      function o:remove() end
+      function o:addScript(path) scripts[#scripts + 1] = path end
+      actorObjs[o] = true
+      made[#made + 1] = o
+      return o
+    end
+    local actors = require('scripts.mp.actors')
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+    local objects = require('scripts.mp.objects')
+    local deps = { playerFn = function() return nil end, ownCellKeyFn = function() return 'solstheim, tombs of skaalara' end,
+      noticeFn = function() end, ownIdFn = function() return 7 end, placeholderItemFn = function() return nil end }
+    if not opts.oldWiring then deps.netActorPlacedFn = function(o, ck) actors.puppetNetActor(o, ck) end end
+    objects.init(deps)
+    if opts.holder then actors.handlers.MP_ActorAuthorityInfo({ cellKey = 'solstheim, tombs of skaalara', holderId = opts.holder, epoch = 1 }) end
+    objects.handlers.MP_ObjectPlace({ netId = 2, actor = true, recordId = 'skaal_hunter', cellKey = 'solstheim, tombs of skaalara', x = 1, y = 2, z = 3 })
+    W.createObject = hadCreate
+    local hunter = made[1]
+    local out = { puppet = hunter ~= nil and actors.isPuppetedActor(hunter), scripts = #scripts }
+    package.loaded['scripts.mp.quests'] = nil
+    package.loaded['scripts.mp.objects'] = nil
+    package.loaded['scripts.mp.actors'] = nil
+    return out
+  end
+  local peer = run({ holder = 1 })
+  check('the peer\'s skaal_hunter is a puppet the moment it is placed (a blow goes to the peer)', peer.puppet == true and peer.scripts == 1,
+    tostring(peer.puppet) .. ' / ' .. peer.scripts .. ' script(s)')
+  local old = run({ holder = 1, oldWiring = true })
+  check('(the old wiring left it to the sweep: not a puppet yet)', old.puppet == false, tostring(old.puppet))
+  local none = run({})
+  check('with no simulator anywhere it stays ours to run (degraded)', none.puppet == false and none.scripts == 0, tostring(none.puppet))
+  local mine = run({ holder = 7 })
+  check('in a cell we hold it is not puppeted', mine.puppet == false, tostring(mine.puppet))
+  local onPeer = run({ holder = 1, system = true })
+  check('the peer never puppets its own net actor', onPeer.puppet == false, tostring(onPeer.puppet))
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua wires the placement to actors.puppetNetActor',
+    g:find('netActorPlacedFn = function(obj, cellKey) actors.puppetNetActor(obj, cellKey) end', 1, true) ~= nil)
+end
+
 -- (3) A relog sent the boot template's look (named "player") the moment the session was Joined,
 --     before the welcome's record was applied: state.appearance_frozen fields "name" on every
 --     relog. The look now waits for the record (global.lua's mpSession recordPending).

@@ -3061,6 +3061,28 @@ function actors.anyHolder()
     return next(held) ~= nil or next(holderOfCell) ~= nil
 end
 
+-- OT3-1477: A NET ACTOR ANOTHER ENGINE SIMULATES IS A PUPPET FROM ITS FIRST FRAME. The peer's
+-- runtime spawn (a script's PlaceAtMe the client asked for, a levelled creature) was built here by
+-- objects.lua MP_ObjectPlace and left to the attach sweep (once a second, and only once the body
+-- stood in our cell). A blow in that window was this engine's to apply: s1221 (59a34a14) struck
+-- two of hunterScript's skaal_hunter the moment they appeared, they died HERE ONLY (no CombatHit
+-- reached the peer, whose copies lived on), and hunter2Script's OnDeath ran huntercount down on a
+-- death the world never had; a third was struck down here, stood up by its holder and killed for
+-- real, so its OnDeath ran twice (huntersdead 12, huntercount -1: BM_Ceremony2 50 never came).
+-- The body is puppeted as it is placed (the sweep and the pose path find the row and keep it).
+-- Not on the peer, not in a cell we hold, and not with no simulator at all (degraded: ours to run).
+function actors.puppetNetActor(obj, cellKey)
+    if mp.isSystem() or not obj or type(cellKey) ~= 'string' or held[cellKey] then return false end
+    local holder = holderOfCell[cellKey]
+    if holder == nil and next(holderOfCell) == nil then return false end
+    if holder ~= nil and holder == (deps and deps.ownIdFn and deps.ownIdFn()) then return false end
+    local key = refKeyOf(obj)
+    if puppetActors[key] then return true end
+    local ok = pcall(function() obj:addScript('scripts/mp/puppet.lua', { actorKey = key }) end)
+    if ok then puppetActors[key] = { obj = obj, cellKey = cellKey } end
+    return ok
+end
+
 function actors.hasHolder(cellKey)
     return cellKey ~= nil and (held[cellKey] ~= nil or holderOfCell[cellKey] ~= nil)
 end

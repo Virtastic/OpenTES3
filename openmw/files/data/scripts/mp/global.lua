@@ -1545,6 +1545,7 @@ local function start()
     objects.init({
         playerFn = playerScript,
         cellDeathsFn = function(cellKey, keys) actors.noteCellDeaths(cellKey, keys) end,
+        netActorPlacedFn = function(obj, cellKey) actors.puppetNetActor(obj, cellKey) end, -- OT3-1477
         heldCellsFn = function() return actors.heldCells() end,
         memberVarFn = function(data) quests.handlers.MP_MemberVarUpdate(data) end,
         allAvatarsFn = function()
