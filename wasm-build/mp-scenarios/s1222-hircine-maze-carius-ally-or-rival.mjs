@@ -102,13 +102,18 @@ const carius = async (c) => (await probeAll(c))[CARIUS] ?? null;
 export const hostileFork = (ctx, who, refKey) => srvEvents(ctx, 'actor.talker_fight_fork')
   .find((e) => e.from === who && e.key === refKey && /^(forked|already)$/.test(String(e.fork))) ?? null;
 const distTo = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
-/** A living Hound within `near` u of `c`, by c's probe (its row is the nearest body of the record). */
-export const houndNearExpr = (near) => `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HOUND)}];var p=JSON.parse(window.omw.state.pose||"null");return !!r&&r.dead!==true&&!!p&&Math.hypot(r.x-p.x,r.y-p.y)<${Number(near)};})()`;
-/** `c` kills the Hounds that stand within 2500 u of it (at most 4), so a relog at its spot is not a fight. */
+/** A Hound that may stand within `near` u of `c`, by c's probe. The probe keeps ONE row per record,
+ *  the NEAREST body, with n of them (OT3-897): a corpse row with n > 1 may still hide a living
+ *  Hound further off (OT3-1482, s1222 on 9e83068c: after the first kill the nearest row was its
+ *  corpse, the loop stopped, and Hound 3:31766 killed A's 30-hp body 4 s after the relog). */
+export const houndNearExpr = (near) => `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HOUND)}];var p=JSON.parse(window.omw.state.pose||"null");return !!r&&(r.dead!==true||Number(r.n)>1)&&!!p&&Math.hypot(r.x-p.x,r.y-p.y)<${Number(near)};})()`;
+/** `c` kills the Hounds that may stand within 4000 u of it (at most 6: the ring's), so a relog at
+ *  its spot is not a fight; it stops when a strike finds no living Hound (killUntil: missed). */
 async function clearHounds(ctx, c) {
-  for (let i = 0; i < 4 && (await c.eval(houndNearExpr(2500))); i++) {
-    const k = await killUntil(ctx, c, HOUND, { dmg: 900, every: 1_000, budgetMs: 60_000 });
+  for (let i = 0; i < 6 && (await c.eval(houndNearExpr(4000))); i++) {
+    const k = await killUntil(ctx, c, HOUND, { dmg: 900, every: 1_000, budgetMs: i === 0 ? 60_000 : 20_000 });
     ctx.log(`  ${c.name} cleared a Hound before the relog: ${k.n >= 0 ? `${k.n} blows (${k.how})` : `not killed (${k.why ?? k.how})`}`);
+    if (k.n < 0) break; // no living Hound left in reach
   }
 }
 

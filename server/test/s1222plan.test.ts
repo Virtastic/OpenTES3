@@ -91,10 +91,14 @@ test('s1222: the Hounds about each player are cleared before the relogs, while k
   const m = await import(`../../wasm-build/mp-scenarios/${FILE}` as string) as { houndNearExpr: (n: number) => string };
   const at = (probe: object, pose: object | null) => {
     const window = { omw: { state: { actorProbe: JSON.stringify(probe), pose: JSON.stringify(pose) } } };
-    return new Function('window', `return ${m.houndNearExpr(2500)};`)(window) as boolean;
+    return new Function('window', `return ${m.houndNearExpr(4000)};`)(window) as boolean;
   };
   assert.equal(at({ bm_werewolf_maze1: { x: 100, y: 450, dead: false } }, { x: 40, y: 450 }), true);
-  assert.equal(at({ bm_werewolf_maze1: { x: 100, y: 450, dead: true } }, { x: 40, y: 450 }), false, 'a corpse is not a Hound');
-  assert.equal(at({ bm_werewolf_maze1: { x: 4000, y: 450 } }, { x: 40, y: 450 }), false, 'a far Hound is left');
+  assert.equal(at({ bm_werewolf_maze1: { x: 100, y: 450, dead: true } }, { x: 40, y: 450 }), false, 'a lone corpse is not a Hound');
+  // OT3-1482 (9e83068c, both tries): the nearest row a corpse, 3 more bodies behind it; one of them
+  // (3:31766) killed A 4 s after the relog. The loop goes on while a body may stand.
+  assert.equal(at({ bm_werewolf_maze1: { x: 100, y: 450, dead: true, n: 3 } }, { x: 40, y: 450 }), true, 'a corpse row with more bodies behind it stops the clearing');
+  assert.equal(at({ bm_werewolf_maze1: { x: 3000, y: 450 } }, { x: 40, y: 450 }), true, 'a Hound 3000 u off is left to hunt the relog');
+  assert.equal(at({ bm_werewolf_maze1: { x: 5000, y: 450 } }, { x: 40, y: 450 }), false, 'a far Hound is left');
   assert.equal(at({}, { x: 40, y: 450 }), false);
 });
