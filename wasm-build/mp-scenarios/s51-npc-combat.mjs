@@ -87,6 +87,16 @@ export default async function run(ctx) {
   // to this NPC counts unless that whole chain works — which is precisely the path that was
   // reported broken as "hits are not registering".
   const deadExpr = bodyDeadExpr(victim, mark.key); // that body's own row, dead (OT3-1005)
+  // OT3-1473: BOTH MUST FIGHT IT. A's first 40-point blow one-shots the mudcrab (peer: hp 15), so
+  // B never swung and was a bystander -- and since OT3-1452 a bystander's own tally does not count
+  // the death (s1340: a witness is not credited with a kill they took no part in), so 'kill tally =
+  // 1 on client B' could never hold (91d737a5 x2). Each player first lands a 1-point blow (B first),
+  // so both are fighters (combat.ts actorHit -> killeffects noteFight, the peer's hitters) before
+  // the killing blows below.
+  await b.cmd('hitn:' + victim + ':1');
+  await ctx.sleep(600);
+  await a.cmd('hitn:' + victim + ':1');
+  await ctx.sleep(600);
   const swingDeadline = Date.now() + 90_000;
   let died = false;
   while (Date.now() < swingDeadline && !died) {

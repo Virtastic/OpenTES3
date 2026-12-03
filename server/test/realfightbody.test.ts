@@ -150,6 +150,11 @@ test('OT3-1005: s59, s51, s109 and s164 pin the body and never read the record\'
   assert.doesNotMatch(s51, /\(pp\[r\]\.n \?\? 1\) === 1/);
   assert.match(s51, /const mark = await pinForBoth\(ctx, a, b, victim,/);
   assert.match(s51, /const deadExpr = bodyDeadExpr\(victim, mark\.key\);/);
+  // OT3-1473: both players land a blow before the killing ones (B first), or B is a bystander
+  // whose tally OT3-1452 rightly does not count, and 'kill tally = 1 on client B' never holds.
+  const opener = s51.indexOf("await b.cmd('hitn:' + victim + ':1');");
+  assert.ok(opener > 0 && opener < s51.indexOf("await a.cmd('hitn:' + victim + ':1');")
+    && s51.indexOf("await a.cmd('hitn:' + victim + ':1');") < s51.indexOf("await a.cmd('hitn:' + victim + ':40');"), 's51 opens with a light blow from B, then A');
   const s109 = readFileSync(S('s109-fight-wild.mjs'), 'utf8');
   assert.doesNotMatch(s109, /Object\.keys\(oa\)\.find\(\(id\) => ob\[id\] === oa\[id\]\)/, 's109: the first shared net id is gone');
   assert.match(s109, /marks = netBodiesInBoth\(oa, ob, pa, pb,/);
