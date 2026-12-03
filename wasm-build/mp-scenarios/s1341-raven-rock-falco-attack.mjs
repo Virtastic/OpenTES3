@@ -66,7 +66,7 @@ export const timeoutMs = 40 * 60_000;
 export const SHRINE = 'Fort Frostmoth, Imperial Cult Shrine', COLONY = '-25,19';
 export const CARNIUS = 'carnius magius', FALCO = 'falco galenus', BASLOD = 'baslod';
 export const CAPITON = 'capiton popillius', CIMBER = 'cimber valerius';
-export const BOW = 'steel longbow_carnius';
+export const BOW = 'steel longbow_carnius', AFER_GUARD = 'afer flaccus_guard';
 const EEC = 'east empire company';
 const AT_CARNIUS = { x: 3504, y: 4500, z: 16407 };
 /** The rug on the mining office tower (Bloodmoon.esm ref 29434 at -201762 160794 1633). */
@@ -80,8 +80,15 @@ const MARKS = [13410, 13411];
 // activator whose own script (Colony_E_1_F) disables it below ColonyState 3, so at the default 0 it
 // was not in A's world, A never stood on it, and CO_12a stayed at 10.
 export const COLONY_STATE = 20;
+// OT3-1471 (27d39a14, both tries: CO_12a stuck at 30): ColonyAssassin's 100 needs Baslod dead and
+// "Afer Flaccus_guard"->GetAiPackageDone after his AiTravel back to his post, and the guards exist
+// only for a player who hired them in CO_11 (aferguard 1, then ColonyGuards at CO_11 >= 60 and
+// ColonyState 20 disables Afer and enables Afer Flaccus_guard). A, who hired none, had the guards
+// disabled in A's world ("afer flaccus_guard DISABLED via cell state"): no guard order, and the
+// script waited on a disabled Afer for ever, as the game does. A starts as a player who hired Afer.
+export const GUARDS_HIRED = 70;
 export const START = {
-  a: { journal: { co_choice: 50 }, globals: { colonyside: 2, colonystate: COLONY_STATE }, factions: { [EEC]: 0 } },
+  a: { journal: { co_choice: 50, co_11: GUARDS_HIRED }, globals: { colonyside: 2, colonystate: COLONY_STATE, aferguard: 1 }, factions: { [EEC]: 0 } },
   b: { journal: { co_choice: 40 }, globals: { colonyside: 1, colonystate: COLONY_STATE }, factions: { [EEC]: 0 } },
 };
 const S = (who, journal = {}) => ({ journal: { ...START[who].journal, ...journal }, globals: START[who].globals, factions: START[who].factions });
@@ -128,6 +135,11 @@ export default async function run(ctx) {
     for (const [q, n] of Object.entries(START[who].journal)) await seamStage(ctx, c, q, n, 'the side taken at the crossroads (s1220 plays it)');
     await seamGlobal(ctx, c, 'ColonySide', START[who].globals.colonyside, 'the side taken at the crossroads (s1220 plays it)');
     await seamGlobal(ctx, c, 'ColonyState', START[who].globals.colonystate, "the colony built up to CO_12's days (ColonyTimer; s1220 plays its start)");
+    if (START[who].globals.aferguard) {
+      await seamGlobal(ctx, c, 'aferguard', START[who].globals.aferguard, 'Afer hired as a guard in CO_11 (s1220 does not play CO_11)');
+      seam(ctx, c, 'StartScript ColonyGuards by mwscript: (the "hire guards" line that starts it is CO_11\'s)');
+      await c.cmd(`mwscript:${CARNIUS}:StartScript ColonyGuards`);
+    }
   }
   ctx.log('ok 0: A on Carnius\'s side, B on Falco\'s, both EEC, the class table applied');
 
@@ -136,6 +148,7 @@ export default async function run(ctx) {
   await stageIs(a, 'co_12a', 10, "Carnius's order (StartScript ColonyAssassin)");
   await goOut(ctx, b, CARNIUS, { x: FALCO_POST.x + 150, y: FALCO_POST.y, z: FALCO_POST.z }, COLONY);
   await goOut(ctx, a, CARNIUS, RUG, COLONY);
+  await a.waitFor(visibleExpr(AFER_GUARD), 60_000, "A sees Afer Flaccus_guard in the colony (ColonyGuards enabled him in A's world)");
   seam(ctx, a, `${BOW} given and equipped with equip: (it lies on the table beside the rug)`);
   await a.cmd(`equip:${BOW}:16`);
   await a.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(BOW)}) >= 0`, 15_000, 'the bow is in hand');

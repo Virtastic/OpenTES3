@@ -99,6 +99,19 @@ test('s1341: the CO_12a / CO_12 lines it clicks are the lines the ESMs give for 
     const g = s.START[who]?.globals?.['colonystate'] ?? 0;
     assert.ok(g >= need, `s1341's ${who} starts at ColonyState ${g}: the tower rug (Colony_E_1_F) is disabled below ${need}`);
   }
+  // OT3-1471 (27d39a14 x2, CO_12a stuck at 30): ColonyAssassin's 100 waits on Afer Flaccus_guard's
+  // AiTravel back to his post; he exists only for a player who hired him (aferguard 1) once
+  // ColonyGuards runs at CO_11 >= its gate and the scenario's ColonyState. A starts as that player.
+  const guards = (db as unknown as { scripts: Map<string, string> }).scripts.get('colonyguards') ?? '';
+  const gate = /GetJournalIndex\s+"?CO_11"?\s*\)?\s*>=\s*(\d+)/i.exec(guards), at = /ColonyState\s*==\s*(\d+)/i.exec(guards);
+  assert.ok(gate && at && /aferguard\s*==\s*1[\s\S]*"Afer Flaccus_guard"->Enable/i.test(guards), `ColonyGuards changed: ${guards.slice(0, 200)}`);
+  const assassin = (db as unknown as { scripts: Map<string, string> }).scripts.get('colonyassassin') ?? '';
+  assert.match(assassin, /"Afer Flaccus_guard"->GetAiPackageDone == 1/, 'ColonyAssassin 100 still waits on Afer');
+  const A = s.START['a']!;
+  assert.equal(A.globals?.['aferguard'], 1, "s1341's A has not hired Afer: CO_12a cannot leave 30 by the guards");
+  assert.ok(Number(A.journal?.['co_11'] ?? 0) >= Number(gate![1]), `s1341's A has CO_11 ${A.journal?.['co_11']}, ColonyGuards wants >= ${gate![1]}`);
+  assert.equal(A.globals?.['colonystate'], Number(at![1]), 'ColonyGuards enables the guards only at its ColonyState');
+  assert.match(readFileSync(join(SCEN, 's1341-raven-rock-falco-attack.mjs'), 'utf8'), /mwscript:\$\{CARNIUS\}:StartScript ColonyGuards/, 's1341 starts ColonyGuards');
 });
 
 // ---------------------------------------------------------------- s1220: Raven Rock's two choices
