@@ -36,8 +36,13 @@ test('s1121: one scenario of that id, the beats in order, the seams logged, docu
   assert.match(s, /seam\(ctx, a, `fighters guild rank \$\{A_RANK\} by the faction: hook/);
   assert.match(s, /seam\(ctx, b, `thieves guild rank \$\{B_TG_RANK\} and fighters guild rank \$\{B_FG_RANK\}/);
   assert.match(s, /stageByHook\(ctx, b, TG_BEFORE\[0\], TG_BEFORE\[1\]/);
-  const order = ['kill(ctx, f, a, STACEY)', 'converse(ctx, b, STACEY', "expectInfo: INFO.told", 'kill(ctx, f, a, SJORING)', 'expectInfo: INFO.masterUnasked', 'talkTo(ctx, b, PERSIUS'].map((k) => s.indexOf(k));
+  const order = ['kill(ctx, f, a, STACEY)', 'converse(ctx, b, STACEY', "expectInfo: INFO.told", 'kill(ctx, f, a, SJORING', 'expectInfo: INFO.masterUnasked', 'talkTo(ctx, b, PERSIUS'].map((k) => s.indexOf(k));
   assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!)), `the beats run in order: ${order.join(', ')}`);
+  // OT3-1476: Sjoring's fork opens on the told line's StartCombat, before any blow: the scenario
+  // looks for it from a mark taken before that converse, not from kill()'s own start.
+  const mark = s.indexOf("const forksTold = srvEvents(ctx, 'phase.fork').length"), told = s.indexOf('expectInfo: INFO.told');
+  assert.ok(mark > 0 && mark < told, 'the fork mark is taken before Sjoring hears he is told');
+  assert.match(s, /kill\(ctx, f, a, SJORING, forksTold\)/);
   assert.match(s, /hb\.includes\(INFO\.masterUnasked\) \|\| hb\.includes\(INFO\.masterAsked\)/, 'a pay to B is a finding');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
   assert.match(journey, /^\| s1121 \| s1121-fighters-master-thief\.mjs \|/m, 'JOURNEY.md has the s1121 row');

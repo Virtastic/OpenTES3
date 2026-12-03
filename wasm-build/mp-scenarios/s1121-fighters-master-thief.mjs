@@ -90,9 +90,10 @@ async function sjoringWarm(ctx, c) {
     await ctx.sleep(2_000);
   }
 }
-/** A kills `rec` (a forked fight); the fork the server opened, or null. Murder bounty cleared. */
-async function kill(ctx, f, a, rec) {
-  const forks0 = srvEvents(ctx, 'phase.fork').length;
+/** A kills `rec` (a forked fight); the fork the server opened, or null. Murder bounty cleared.
+ *  `forks0` is where to look from: Sjoring's fork opens on his dialogue StartCombat (OT3-358), in
+ *  the converse BEFORE the blows, so his caller takes it before that line (OT3-1476). */
+async function kill(ctx, f, a, rec, forks0 = srvEvents(ctx, 'phase.fork').length) {
   const k = await killUntil(ctx, a, rec, { dmg: 400, every: 1_500, budgetMs: 240_000 });
   assert.ok(k.n >= 0, `A never killed ${rec} (${k.how}${k.why ? `: ${k.why}` : ''})`);
   await a.cmd('bounty:0');
@@ -145,12 +146,13 @@ export default async function run(ctx) {
   const barsB0 = await barsOf(b);
   const deathsB0 = srvEvents(ctx, 'player.death').filter((e) => e.name === b.name).length;
   await sjoringWarm(ctx, a);
+  const forksTold = srvEvents(ctx, 'phase.fork').length; // his StartCombat forks him here, not in kill()
   await converse(ctx, a, SJORING, [{ topic: 'master thief', expectInfo: INFO.told }]).catch((e) => {
     // The line's own Goodbye and StartCombat close the window under the bot: the journal decides.
     ctx.log(`  (A's "master thief" ended with: ${e.message.split('\n')[0]})`);
   });
   await reaches(a, QUEST, 100, `Sjoring's answer to Stacey's death (INFO ${INFO.told})`);
-  const forkSjoring = await kill(ctx, f, a, SJORING);
+  const forkSjoring = await kill(ctx, f, a, SJORING, forksTold);
   await ctx.sleep(4_000);
   const barsB1 = await barsOf(b);
   if (barsB0 && barsB1 && barsB1.c < barsB0.c) f.add(`B lost health (${barsB0.c} -> ${barsB1.c}) while Sjoring fought A: his turn on A reached B`);
