@@ -595,6 +595,7 @@ export class Quests {
     holder.peer.sendEvent('ScriptActivate', { ...objRefToJs(ref), cellKey, by: player.id });
   }
 
+  // (OT3-1479: the log line's field is `via`, not `event`: a field named event replaces the line's own event name, and s1344 never saw quest.use_not_own_world.)
   // OT3-1063 FINDING 067: AN OBJECT FROM THE ANCHOR'S WORLD WRITES NOTHING INTO A FOLLOWER'S
   // STORY. A party member co-present with the anchor sees the anchor's world (OT3-273), so they
   // can read the Note to Amaya the anchor's dialogue enabled, and its OnActivate (AmayaJournal:
@@ -613,7 +614,7 @@ export class Quests {
       return;
     }
     this.borrowedUse.set(player, { cellKey, refKey: ref.key, at: Date.now() });
-    log('info', 'quest.use_not_own_world', { from: player.name, event: name, cellKey, refKey: ref.key });
+    log('info', 'quest.use_not_own_world', { from: player.name, via: name, cellKey, refKey: ref.key });
   }
 
   /** The borrowed object `player` used within the window, if any. */
