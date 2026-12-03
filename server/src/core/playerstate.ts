@@ -24,7 +24,7 @@ import { countInventory } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
-import { alignToRecord, judgeStaleStates, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
+import { alignToRecord, judgeStaleStates, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
@@ -2765,6 +2765,8 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     const vRaw = finite(e.get('vSeen'));
     const vSeen = vRaw !== undefined && Number.isInteger(vRaw) && vRaw >= 0 ? vRaw : undefined;
     const merged: Record<string, ItemStateDoc[]> = {};
+    // OT3-1475: records where the body reported a gem empty that the record holds filled.
+    const soulsKept = new Set<string>();
     ctx.store.update(p.charId, (doc) => {
       const have = doc.itemStates ?? {};
       for (const [rid, bucket] of Object.entries(states)) {
@@ -2774,6 +2776,13 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
         merged[rid] = alignToRecord(bucket, have[rid] ?? [], held.get(rid) ?? units, (theirs, mine, i) => {
           if (i >= 0 && staleClientChange(p, rid, i, vSeen)) return { ...mine };
           const out: ItemStateDoc = { ...theirs };
+          // OT3-1475: the peer fills gems (a trap resolves in the avatar's gem) but never empties
+          // one the pack keeps (soulStaysInPack): a body that reads a filled gem empty has lost
+          // track of it (s1030 leg 2 round 2: the record ended {n:2} with both gems empty).
+          if (theirs.soul === undefined && mine.soul !== undefined && soulStaysInPack(rid)) {
+            out.soul = mine.soul;
+            soulsKept.add(rid);
+          }
           if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = Math.min(theirs.charge, mine.charge);
           // `own` (#233): the avatar never uses a lockpick or burns a torch, so its copy's
           // condition is the untouched original -- the doc's (the client's) stands.
@@ -2803,6 +2812,17 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
       }
       const next = { ...kept, ...merged };
       stampItemStates(p, have, next, 'pv');
+      // OT3-1475: and the body is told again: the kept soul's stacks get a client stamp, so the
+      // next AvatarState writes it onto the body (avatars.lua itemStatesToApply) instead of the
+      // body reporting the empty gem forever.
+      for (const rid of soulsKept) {
+        const stamps = (p.itemStateStamps ??= new Map());
+        (next[rid] ?? []).forEach((st, i) => {
+          if (st.soul === undefined) return;
+          const k = stampKey(rid, i);
+          stamps.set(k, { ...stamps.get(k), v: (p.itemStateSeq = (p.itemStateSeq ?? 0) + 1) });
+        });
+      }
       if (Object.keys(next).length > 0) doc.itemStates = next;
       else delete doc.itemStates;
     }, 'sweep');
@@ -2810,6 +2830,11 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     for (const [rid, bucket] of Object.entries(merged)) wire[rid] = bucket as JsLike[];
     // `seq` (OT3-278): the client echoes it as PlayerInventory.statesSeen once applied.
     p.peer.sendEvent('SelfItemStates', { itemStates: wire, seq: p.itemStateSeq ?? 0 }); // bare name; the engine adds MP_
+    if (soulsKept.size > 0) {
+      metrics.avatarSoulKept.inc({}, soulsKept.size);
+      log('debug', 'state.avatar_soul_kept', { player: p.name, records: [...soulsKept].slice(0, 8) });
+      sendAvatarRefresh(ctx, p);
+    }
   }
 }
 

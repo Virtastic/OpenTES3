@@ -116,6 +116,16 @@ export interface StaleJudgeResult {
 }
 
 const nSize = (st: ItemStateDoc | undefined): number => Math.max(1, st?.n ?? 1);
+/** OT3-1475: A SOUL NEVER LEAVES A GEM THAT STAYS IN THE PACK. Recharging or enchanting with a
+ *  soul gem consumes the gem (the count falls and the stack leaves the record); only Azura's
+ *  Star is emptied in place. So a report or a claim that holds as many gems but one soul fewer
+ *  describes a body or an engine that lost track of which gem is which (the peer's avatar
+ *  reconciling a pack that changed under it, a client snapshot taken while a container op
+ *  landed), never something a player did: the record's soul stays on that gem. Nothing is
+ *  gained by it either way, so it is not counted as an unbelieved claim. */
+export function soulStaysInPack(recId: string): boolean {
+  return recId.toLowerCase() !== 'misc_soulgem_azura';
+}
 const soulEq = (a: string | undefined, b: string | undefined): boolean =>
   a === undefined ? b === undefined : b !== undefined && a.toLowerCase() === b.toLowerCase();
 const stateful = (st: ItemStateDoc): boolean => st.condition !== undefined || st.charge !== undefined || st.soul !== undefined;
@@ -255,7 +265,9 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
   // `fresh`: the one-writer rule for a stack the peer reports (wear and the soul are its own). A
   // parked state (OT3-991) is judged by the stale rule on both paths: the peer's avatar no longer
   // holds that stack, so only a raise past it needs a cause; wear and an emptied gem stand.
-  const judge = (recId: string, mine: ItemStateDoc, base: ItemStateDoc, fresh = a.mode === 'fresh'): ItemStateDoc => {
+  // `held`: `base` is the record stack this claimed stack IS (paired with the record), not a
+  // parked or a worst-case guess: only then is a soul it lacks one the pack kept (OT3-1475).
+  const judge = (recId: string, mine: ItemStateDoc, base: ItemStateDoc, fresh = a.mode === 'fresh', held = false): ItemStateDoc => {
     const max = a.max?.(recId);
     const out: ItemStateDoc = {};
     if (mine.n !== undefined) out.n = mine.n;
@@ -298,6 +310,8 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
       // name is one the server handed it in a placement it picked up, on a stack holding none.
       if (base.soul !== undefined) out.soul = base.soul;
       else if (mine.soul !== undefined && a.pickedSoul?.(recId, mine.soul)) { explained.picked++; out.soul = mine.soul; }
+    } else if (held && mine.soul === undefined && base.soul !== undefined && soulStaysInPack(recId)) {
+      out.soul = base.soul; // OT3-1475: a gem kept in the pack is not emptied (soulStaysInPack)
     } else if (mine.soul === undefined || soulEq(mine.soul, base.soul)) {
       if (mine.soul !== undefined) out.soul = base.soul!; // the record's spelling
     } else if (a.pickedSoul?.(recId, mine.soul)) {
@@ -341,7 +355,7 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
       const j = pair[i];
       if (j !== undefined) {
         if (a.stalePeer?.(recId, j)) return { ...rec[j]!, ...(mine.n !== undefined ? { n: mine.n } : {}) };
-        return judge(recId, mine, rec[j]!);
+        return judge(recId, mine, rec[j]!, a.mode === 'fresh', true);
       }
       const k = backOf.get(i);
       if (k !== undefined) {
