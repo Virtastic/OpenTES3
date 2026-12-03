@@ -1341,6 +1341,46 @@ for (const withBase of [false, true]) {
   });
 }
 
+// OT3-1472 (s1344 on 91d737a5, finding 066): Hircine's aspect stands only in A's world (A's `enabled`
+// fact) and B follows A. B lands the killing blows. Who sees the copy was read after A's death had
+// been written, so B (seeing A's world, where it was now dead) dropped out: no death on B's screen and
+// no OnDeath judgement, so quest.ondeath_not_own_world never named B. B is now shown the death, takes
+// no fact of it, and is logged as left out of A's OnDeath; A alone is credited.
+test('OT3-1472 wired: a follower who kills a copy only the anchor\'s world holds sees it die and is named not-own-world', async (t) => {
+  const { onLog } = await import('../src/log');
+  const notOwn: Record<string, unknown>[] = [];
+  t.after(onLog((e) => { if (e.event === 'quest.ondeath_not_own_world') notOwn.push(e as never); }));
+  const dir = tmpDataDir();
+  writeFileSync(pathJoin(dir, 'script-classes.json'), JSON.stringify({ aspect1script: { run: 'client' } }));
+  const { server, peer, epoch, join } = await world(t, dir, 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'bm_hircine_straspect' } } },
+    undefined, false, {}, { scriptClasses: true });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const QB = 'c:63:1';
+  assert.equal(server.phaseFacts.set(a.charId, CELL, QB, { t: 'enabled' }), true, "A's hunt enabled the aspect");
+  await settle(300);
+  const ka = server.phases.keyOf(a.charId, CELL);
+  assert.ok(ka, 'A has a phase of their own');
+  const me = (id: number) => server.roster.get(id)!;
+  assert.equal(server.social.partyInvite(me(a.id), me(b.id).accountKey), 'ok');
+  assert.equal(server.social.partyAccept(me(b.id), me(a.id).accountKey), 'ok');
+  await settle(300);
+  assert.equal(server.world.ownWorldAgrees(me(b.id), CELL, QB), false, "following A: the aspect is A's world's");
+  server.world.phaseStream.peerState(CELL, { [QB]: [ka!] });
+  a.c.inbox.events.length = 0;
+  b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'bm_hircine_straspect', killerPlayerId: b.id, hitters: [a.id, b.id] });
+  await a.c.waitUntil(() => evs(a.c, 'ActorOnDeath').length >= 1, 'A is credited OnDeath');
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'B, the killer, is shown the death');
+  await settle(300);
+  assert.equal(evs(b.c, 'ActorOnDeath').length, 0, "B is not credited A's OnDeath");
+  const facts = (c: string) => (server.world as unknown as { viewerFacts?: (c: string, k: string) => Record<string, { t: string }> | undefined }).viewerFacts?.(c, CELL);
+  assert.equal(facts(a.charId)?.[QB]?.t, 'dead', 'A holds the death');
+  assert.notEqual(facts(b.charId)?.[QB]?.t, 'dead', "B's own world never had it: no fact");
+  assert.equal(notOwn.length, 1, JSON.stringify(notOwn));
+  assert.deepEqual(notOwn[0]?.['members'], ['Brannoc'], 'B is named');
+});
+
 // OT3-511 (s486): HR_MudcrabNest's crabs are no script's ref (not in phase-refs.json), but the hand-in
 // INFO needs them dead (story-kills.json). As open-world mobs, the first Redoran's kill left a corpse
 // for 72 h and every other Redoran's contract was stranded behind it.

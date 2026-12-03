@@ -3961,10 +3961,19 @@ export class WorldState {
       const hit = hittersOf(player, body) ?? [];
       let n = 0;
       const took: Player[] = [];
-      for (const p of this.roster.inWorld()) {
-        if (p.system === true || p.bot === true || !p.charId || !this.refPresentFor(p, cellKey, ref.key)) continue;
+      // OT3-1472 (s1344 on 91d737a5): who sees the copy is read BEFORE any death is written. A party
+      // follower sees the anchor's world, so once the anchor's `dead` fact was captured the ref was
+      // already absent for the follower and they dropped out: the friend who landed the killing
+      // blows on the anchor's Hircine aspect was no witness (no death on their screen, no OnDeath
+      // judgement, so finding 066's quest.ondeath_not_own_world never named them).
+      const sees = this.roster.inWorld().filter((p) => p.system !== true && p.bot !== true && !!p.charId && this.refPresentFor(p, cellKey, ref.key));
+      // A viewer of someone else's world whose own world never held the copy (finding 066) is shown
+      // the death but takes no fact of it: the death is the world owner's.
+      const shownOnly: Player[] = [];
+      for (const p of sees) {
         if (inBase && !copyHeld(p)) continue;
         if (!(p.id === killerId || hit.includes(p.id) || cellsVisible(p.cellKey, cellKey))) continue;
+        if (this.viewerOf(p, cellKey) !== p.charId && !this.ownWorldAgrees(p, cellKey, ref.key)) { shownOnly.push(p); continue; }
         // OT3-814: the hide the write queues waits for the death to be shown (set before the write).
         const shown = `${p.charId}|${cellKey}|${ref.key}`;
         if (this.deathShown.size > 256) for (const [k, t] of this.deathShown) if (t <= Date.now()) this.deathShown.delete(k);
@@ -3985,7 +3994,7 @@ export class WorldState {
         // this death's witnesses in the tally below (kill count, OnDeath credit), as a variant's phase is.
         const out = lToJs(body) as Record<string, JsLike>;
         const alt = this.deathMuteAlt(cellKey, ref.key, body, out, this.combatOf.get(ref.key), hittersOf(player, body));
-        for (const p of took) {
+        for (const p of took.concat(shownOnly)) {
           copyDeathSeen.add(p.id);
           p.peer.sendEvent('ActorDeath', alt && alt.to(p) ? alt.body : out);
         }
