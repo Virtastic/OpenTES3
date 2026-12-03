@@ -75,9 +75,14 @@ export const RUG = { x: -201762, y: 160794, z: 1640 };
 export const FALCO_POST = { x: -199788, y: 160287, z: 995 };
 const MARKS = [13410, 13411];
 /** The state each one starts in (SEAMS), as the plan test reads it. */
+// ColonyState 20: where ColonyTimer has the colony during CO_12 / CO_12a (13 -> 20 "Colony_update 50",
+// 20 -> 21 only after CO_12a 50 or CO_12 110). OT3-1471: the tower rug ColonyAssassin reads is an
+// activator whose own script (Colony_E_1_F) disables it below ColonyState 3, so at the default 0 it
+// was not in A's world, A never stood on it, and CO_12a stayed at 10.
+export const COLONY_STATE = 20;
 export const START = {
-  a: { journal: { co_choice: 50 }, globals: { colonyside: 2 }, factions: { [EEC]: 0 } },
-  b: { journal: { co_choice: 40 }, globals: { colonyside: 1 }, factions: { [EEC]: 0 } },
+  a: { journal: { co_choice: 50 }, globals: { colonyside: 2, colonystate: COLONY_STATE }, factions: { [EEC]: 0 } },
+  b: { journal: { co_choice: 40 }, globals: { colonyside: 1, colonystate: COLONY_STATE }, factions: { [EEC]: 0 } },
 };
 const S = (who, journal = {}) => ({ journal: { ...START[who].journal, ...journal }, globals: START[who].globals, factions: START[who].factions });
 export const LINES = [
@@ -122,6 +127,7 @@ export default async function run(ctx) {
     await c.cmd(`faction:${EEC}:1`);
     for (const [q, n] of Object.entries(START[who].journal)) await seamStage(ctx, c, q, n, 'the side taken at the crossroads (s1220 plays it)');
     await seamGlobal(ctx, c, 'ColonySide', START[who].globals.colonyside, 'the side taken at the crossroads (s1220 plays it)');
+    await seamGlobal(ctx, c, 'ColonyState', START[who].globals.colonystate, "the colony built up to CO_12's days (ColonyTimer; s1220 plays its start)");
   }
   ctx.log('ok 0: A on Carnius\'s side, B on Falco\'s, both EEC, the class table applied');
 

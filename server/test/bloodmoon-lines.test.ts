@@ -81,13 +81,24 @@ async function checkLines(id: string, lines: Line[]) {
 }
 
 // ---------------------------------------------------------------- s1341: the attack on Falco (finding 061)
-interface S1341 { LINES: Line[]; serverRules: string; RUG: { x: number; y: number; z: number } }
+interface S1341 { LINES: Line[]; serverRules: string; RUG: { x: number; y: number; z: number }; START: Record<string, State> }
 test('s1341: the CO_12a / CO_12 lines it clicks are the lines the ESMs give for that state', { skip }, async () => {
   const s = await load<S1341>('s1341');
   await checkLines('s1341', s.LINES);
   assert.match(s.serverRules, /scriptClasses\s*=\s*true/, 's1341 is the class table ON proof (finding 061)');
   const rugRef = { x: -201762, y: 160794 }; // Bloodmoon.esm ac_furn_rug_colony2 (ref 29434) in -25,19
   assert.ok(Math.hypot(s.RUG.x - rugRef.x, s.RUG.y - rugRef.y) < 40, 's1341 stands A on the tower rug ColonyAssassin reads');
+  // OT3-1471 (91d737a5 x2, 2cdbf4ea: co_12a 10, not 20): the rug is an activator whose own script
+  // disables it below a ColonyState, and A must stand on it, so A's world has the colony that far.
+  const { db } = await dialogue();
+  const rugScript = (db as unknown as { scripts: Map<string, string> }).scripts.get('colony_e_1_f') ?? '';
+  const m = /if\s*\(\s*ColonyState\s*<\s*(\d+)\s*\)\s*Disable/i.exec(rugScript.replace(/\s+/g, ' '));
+  assert.ok(m, `Colony_E_1_F no longer disables the rug below a ColonyState: ${rugScript.slice(0, 200)}`);
+  const need = Number(m[1]);
+  for (const who of ['a', 'b']) {
+    const g = s.START[who]?.globals?.['colonystate'] ?? 0;
+    assert.ok(g >= need, `s1341's ${who} starts at ColonyState ${g}: the tower rug (Colony_E_1_F) is disabled below ${need}`);
+  }
 });
 
 // ---------------------------------------------------------------- s1220: Raven Rock's two choices
