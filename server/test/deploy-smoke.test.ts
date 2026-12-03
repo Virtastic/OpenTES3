@@ -504,3 +504,12 @@ test('OT3-942: the engine build being shipped and the compose env pin reach the 
   assert.match(odd.stderr, /sets an engine pin that is not 12 hex/);
   assert.doesNotMatch(odd.stdout, /-e OPENTES3_ENGINE_PIN=/);
 });
+
+test('OT3-1486: no off-box backup cron on the host is a WARN in the pre-flight, not a refusal', skip, () => {
+  const r = deployRun(fakeHost(), TAGS);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /off-box backup {2}\/etc\/cron\.d\/opentes3-backup: none/);
+  assert.match(r.stderr, /WARN: no hourly off-box backup cron on vps: backups never leave the box \(OT3-1486/);
+  const pf = readFileSync(join(import.meta.dirname, '..', '..', 'deploy', 'lib', 'preflight-host.sh'), 'utf8');
+  assert.doesNotMatch(pf, /cat [^\n]*cron/, 'the cron line (its REMOTE) is never printed');
+});

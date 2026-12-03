@@ -22,6 +22,7 @@
 #   file_engine <name>|default file_peer <name>|default
 #   config ok|FAIL|none        data ok|FAIL             data_owner <uid:gid>|?
 #   backup_dir exists <mode> <owner>|create             disk_kb <available KiB>|?
+#   backup_cron present|none   OT3-1486: /etc/cron.d/opentes3-backup runs the off-box backup
 #   prev <tag> <image id>|none
 #   engine_pin_env <12 hex>|none|other   OT3-942: the engine pin the peer project's compose env
 #                              sets (OPENTES3_ENGINE_PIN, else OMW_ENGINE_PIN; blank = none). The
@@ -95,6 +96,14 @@ fi
 root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)"
 kb="$(df -Pk "${root:-/}" 2>/dev/null | awk 'NR == 2 { print $4 }')"
 echo "disk_kb ${kb:-?}"
+
+# OT3-1486: is the hourly off-box backup installed (deploy/ops/offbox-backup-host.sh, cron.d)?
+# Only the cron.d entry's NAME and whether it calls the script are read, never its REMOTE.
+if sud grep -lqs 'opentes3-offbox-backup\|offbox-backup-host' /etc/cron.d/opentes3-backup 2>/dev/null; then
+  echo "backup_cron present"
+else
+  echo "backup_cron none"
+fi
 
 for t in "$EP" "$PP"; do
   id="$(docker image inspect -f '{{.Id}}' "$t" 2>/dev/null)"

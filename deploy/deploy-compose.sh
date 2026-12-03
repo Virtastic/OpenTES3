@@ -362,6 +362,12 @@ echo "    config          $PF_CONFIG: $pf_cfg"
 echo "    data dir        $DATA_DIR: $pf_data (owner $pf_owner)"
 echo "    backup dir      $BACKUP_DIR: ${pf_bdir:-?}"
 echo "    disk            $disk_line"
+# OT3-1486: production ran from 2026-11-16 to 2026-12-03 with no off-box backup at all (the cron of
+# deploy/ops/offbox-backup-host.sh was never installed). A WARN, not a refusal: the deploy's own
+# backup still runs, and a fix-forward deploy must not wait on the off-site bucket.
+pf_bcron="$(pf backup_cron)"
+echo "    off-box backup  /etc/cron.d/opentes3-backup: ${pf_bcron:-?}"
+[ "$pf_bcron" = present ] || echo "    WARN: no hourly off-box backup cron on $HOST: backups never leave the box (OT3-1486, docs/OPS-RECOVERY.md section 1)" >&2
 echo "    engine build    ${SERVED_ENGINE:-unknown} ($ENGINE_IMAGE); compose env pin: ${pf_pin_env:-?}"
 OLD_PREV_IDS=()
 while read -r t id; do
