@@ -122,7 +122,13 @@ function blowsOnAvatars(ctx) {
   return out;
 }
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
-const livingHunter = async (c) => { const p = await probeAll(c); return HUNTERS.find((r) => p[r] && p[r].dead !== true) ?? null; };
+/** OT3-1468: a hunter record that may still stand. The probe keeps ONE row per record, the
+ *  NEAREST body (OT3-897), and n of them: after two kills the nearest skaal_hunter2 was a corpse
+ *  while three more stood in the tomb, and the defence stopped swinging (59a34a14: huntersdead
+ *  stuck at 2, so hunterScript, which pops from 4 dead, never placed a skaal_hunter). hitn: takes
+ *  the nearest LIVE body of the record itself, so a dead nearest row with n > 1 is still a target. */
+export const mayStand = (row) => !!row && (row.dead !== true || Number(row.n ?? 1) > 1);
+const livingHunter = async (c) => { const p = await probeAll(c); return HUNTERS.find((r) => mayStand(p[r])) ?? null; };
 
 /** A defends the totem: real blows on the nearest living hunter until BM_Ceremony2 50. */
 async function defend(ctx, a, budgetMs = 10 * 60_000) {

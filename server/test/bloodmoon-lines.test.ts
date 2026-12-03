@@ -264,3 +264,13 @@ test('s1221: the totem chest is locked in the master and B unlocks it before the
   const unlock = src.search(/runLine\(ctx, b, CHEST, 'Unlock'\)/), take = src.search(/b\.cmd\(`loot:\$\{CHEST\}/);
   assert.ok(unlock > 0 && take > unlock, 'B opens the chest\'s lock before the loot: take');
 });
+
+test('s1221: the defence keeps swinging while a hunter record has a body standing behind a nearer corpse (OT3-1468)', { skip: noScen }, async () => {
+  const s = await load<{ mayStand?: (row: unknown) => boolean }>('s1221');
+  assert.equal(typeof s.mayStand, 'function', 's1221 exports mayStand');
+  // 59a34a14: the probe's one row per record was the nearest body, a corpse, with n = 5.
+  assert.equal(s.mayStand!({ dead: true, n: 5 }), true, 'a dead nearest row with more bodies is still a target');
+  assert.equal(s.mayStand!({ dead: false, n: 1 }), true);
+  assert.equal(s.mayStand!({ dead: true, n: 1 }), false, 'the only body is dead');
+  assert.equal(s.mayStand!(undefined), false);
+});
