@@ -62,3 +62,18 @@ test('OT3-1091: /clientlog takes its level from clientLogLevel', () => {
   const src = readFileSync(join(process.cwd(), 'src', 'net', 'http.ts'), 'utf8');
   assert.match(src, /const level = clientLogLevel\(text\);/);
 });
+
+// OT3-1497: live 2026-12-03, iOS Chrome's injected script and a boot download the page recovers from.
+test('OT3-1497: __gCrWeb page errors at debug, a handled boot network rejection at warn', () => {
+  assert.equal(clientLogLevel("window error: ReferenceError: Can't find variable: __gCrWeb"), 'debug');
+  assert.equal(clientLogLevel('unhandled rejection: network error'), 'warn');
+  assert.equal(clientLogLevel('unhandled rejection: Failed to fetch'), 'warn');
+  assert.equal(clientLogLevel("window error: ReferenceError: Can't find variable: omwThing"), 'error', 'our own page error');
+  assert.equal(clientLogLevel('unhandled rejection: boom'), 'info', 'another rejection keeps its words');
+  const html = join(import.meta.dirname, '..', '..', 'play', 'index.html');
+  try {
+    const s = readFileSync(html, 'utf8');
+    assert.match(s, /if \(\/__gCrWeb\/\.test\(String\(e\.message\)\)\) return;/);
+    assert.match(s, /append\('unhandled rejection: '\+__rj, __netBoot \? 'warn' : 'err'\);/);
+  } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+});

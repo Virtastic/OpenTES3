@@ -33,6 +33,9 @@
 //     engine says "Failed to open video" and the game starts without it (live 2026-12-01 12:51 and
 //     13:02 UTC on release 4, two demo sessions; no retail session said it in 30 h: the hosted
 //     Data Files carry the video). Only that one file: any other missing video keeps its level.
+//   * OT3-1497: iOS Chrome injects its own script into every page (__gCrWeb); a page error that
+//     names it is that browser's, not the game's (live 2026-12-03 05:50, "window error:
+//     ReferenceError: Can't find variable: __gCrWeb").
 // A warning about anything else -- another script, another line of these, another mesh -- keeps
 // its level.
 //
@@ -48,7 +51,10 @@ const QUIRKS: readonly RegExp[] = [
   /Warning: OutsideBanner(?:\[local variables\])? line 38, column \d+ \(endif\): endif without matching if\/elseif/,
   /Failed to load 'meshes\/(?:ashcloud|blightcloud|snow|blizzard)\.nif': Resource 'meshes\/(?:ashcloud|blightcloud|snow|blizzard)\.nif' not found, using marker_error instead/,
   /Failed to open video: Resource 'video\/new_game\.webm' not found$/,
+  /^window error: ReferenceError: Can't find variable: __gCrWeb$/,
 ];
+
+const HANDLED_NET = /^unhandled rejection: (?:network error|Failed to fetch|Load failed|NetworkError[^\n]*)$/i;
 
 // The level the engine's own log prefix gives a line ("[14:05:26.723 E] ..."), if it has one.
 const ENGINE_LEVEL = /^\[\d{2}:\d{2}:\d{2}\.\d{3} ([EW])\]/;
@@ -61,6 +67,8 @@ export function knownClientQuirk(text: string): boolean {
 /** The level a /clientlog line is logged at: inferred from the text, a known quirk at debug. */
 export function clientLogLevel(text: string): 'error' | 'warn' | 'info' | 'debug' {
   if (knownClientQuirk(text)) return 'debug';
+  // OT3-1497: a boot download cut off by the network; the page reloads once on its own, then says so.
+  if (HANDLED_NET.test(text)) return 'warn';
   const tag = ENGINE_LEVEL.exec(text)?.[1];
   if (tag === 'E') return 'error';
   if (tag === 'W') return 'warn';

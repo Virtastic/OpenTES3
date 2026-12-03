@@ -5491,7 +5491,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      } catch(e){ append('[pump error] '+e,'err'); }
    },
  };
- window.addEventListener('error', function(e){ append('window error: '+e.message,'err'); if(e.error&&e.error.stack) append('STACK:\n'+e.error.stack,'err'); showLogOnce();
+ window.addEventListener('error', function(e){
+   // OT3-1497: iOS Chrome injects its own script (__gCrWeb) into every page; its errors are not the game's.
+   if (/__gCrWeb/.test(String(e.message))) return;
+   append('window error: '+e.message,'err'); if(e.error&&e.error.stack) append('STACK:\n'+e.error.stack,'err'); showLogOnce();
    // THE LAST GAME HAS NOT LET GO OF ITS MEMORY YET. The engine reserves one large shared memory
    // at startup (wasm64 + threads), and a page that navigates into the next game -- a world
    // switch, the sign-in rescue, a quick reload -- can ask for it before the browser has freed
@@ -5527,8 +5530,12 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    // missed three of them ("Pointer is already locked.", "The user has exited the lock before this
    // request was completed.", "...not valid for pointer lock.") -- prod logged them as errors.
    if (/pointer lock|pointer is already locked|exited the lock/i.test(String(e.reason && e.reason.message || e.reason))) { e.preventDefault(); return; }
-   append('unhandled rejection: '+(e.reason && e.reason.message || e.reason),'err');
-   showLogOnce();
+   // OT3-1497: a download cut off mid-boot ("network error", "Failed to fetch", ...) is handled
+   // below (one quiet reload, then an overlay): a warning, not an error, and no debug log.
+   var __rj = String(e.reason && e.reason.message || e.reason);
+   var __netBoot = /^network error$|Failed to fetch|Load failed|NetworkError/i.test(__rj) && !(window.Module && window.Module.__omwRunning !== undefined);
+   append('unhandled rejection: '+__rj, __netBoot ? 'warn' : 'err');
+   if (!__netBoot) showLogOnce();
    // The engine's file package failed to arrive: emscripten's loadPackage rejects with
    // "Network Error: .../openmw.data" or "<status>: <url>" and nothing else ever fires --
    // the boot screen simply sat there (backlog 409). The free demo's own package
