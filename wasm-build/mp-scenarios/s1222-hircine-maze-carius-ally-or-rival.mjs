@@ -102,6 +102,15 @@ const carius = async (c) => (await probeAll(c))[CARIUS] ?? null;
 export const hostileFork = (ctx, who, refKey) => srvEvents(ctx, 'actor.talker_fight_fork')
   .find((e) => e.from === who && e.key === refKey && /^(forked|already)$/.test(String(e.fork))) ?? null;
 const distTo = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+/** A living Hound within `near` u of `c`, by c's probe (its row is the nearest body of the record). */
+export const houndNearExpr = (near) => `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HOUND)}];var p=JSON.parse(window.omw.state.pose||"null");return !!r&&r.dead!==true&&!!p&&Math.hypot(r.x-p.x,r.y-p.y)<${Number(near)};})()`;
+/** `c` kills the Hounds that stand within 2500 u of it (at most 4), so a relog at its spot is not a fight. */
+async function clearHounds(ctx, c) {
+  for (let i = 0; i < 4 && (await c.eval(houndNearExpr(2500))); i++) {
+    const k = await killUntil(ctx, c, HOUND, { dmg: 900, every: 1_000, budgetMs: 60_000 });
+    ctx.log(`  ${c.name} cleared a Hound before the relog: ${k.n >= 0 ? `${k.n} blows (${k.how})` : `not killed (${k.why ?? k.how})`}`);
+  }
+}
 
 /** Carius's conversation: the ForceGreeting (cariushuntScript, 1.5 s within 512 u) is waited for and
  *  adopted; if it never opens, an ordinary talk greets with the same line. */
@@ -203,6 +212,12 @@ export default async function run(ctx) {
     assert.equal(await gOf(a, 'cariustalk'), 2, "A's cariustalk is not 2 after the farewell");
     assert.equal(await gOf(b, 'cariustalk'), 0, "A's farewell set B's cariustalk");
     ctx.log('ok 5: Carius saw A to the first gate (55, cariustalk 2); B\'s cariustalk 0');
+    // OT3-1466 (27d39a14, both tries): the relog lands each player where they left, as the game's
+    // load does, but at the record's own maximum: the server repairs the test-raised base (515)
+    // back to the level's (players.bases_repaired hp 515 -> 30). A Hound still hunting A at the
+    // gate struck that 30-hp body 2 s after the restore, A died and woke in Seyda Neen. A clears
+    // the Hounds about each of them first, while keepFull still holds.
+    for (const c of [a, b]) await clearHounds(ctx, c);
     noDeath(ctx, a.name, 'in the maze');
     noDeath(ctx, b.name, 'in the maze');
   } finally { for (const s of stops) await s(); }

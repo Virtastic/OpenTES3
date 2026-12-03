@@ -80,3 +80,21 @@ test('s1222: B\'s hostile Carius is read from the peer\'s fork, not B\'s puppet\
   const ok = { serverLogTail: () => line({ event: 'actor.talker_fight_fork', from: 'cx-b', key: 'c:33296:3', fork: 'forked' }) };
   assert.ok(m.hostileFork(ok, 'cx-b', 'c:33296:3'));
 });
+
+test('s1222: the Hounds about each player are cleared before the relogs, while keepFull holds (OT3-1466)', { skip: skipUnless(FILE) }, async () => {
+  const s = shape(FILE);
+  // 27d39a14: the relog restores the record's maximum (bases_repaired 515 -> 30) where A left, and the
+  // Hound still hunting A at the gate killed it 2 s after the restore: A woke in Seyda Neen.
+  const clear = s.indexOf('for (const c of [a, b]) await clearHounds(ctx, c)');
+  const stop = s.indexOf('} finally { for (const s of stops) await s(); }'), relog = s.indexOf("relogFresh(ctx, a, 'cx-a'");
+  assert.ok(clear > 0 && clear < stop && stop < relog, `the Hounds are cleared inside the keepFull window, before the relog (${clear}, ${stop}, ${relog})`);
+  const m = await import(`../../wasm-build/mp-scenarios/${FILE}` as string) as { houndNearExpr: (n: number) => string };
+  const at = (probe: object, pose: object | null) => {
+    const window = { omw: { state: { actorProbe: JSON.stringify(probe), pose: JSON.stringify(pose) } } };
+    return new Function('window', `return ${m.houndNearExpr(2500)};`)(window) as boolean;
+  };
+  assert.equal(at({ bm_werewolf_maze1: { x: 100, y: 450, dead: false } }, { x: 40, y: 450 }), true);
+  assert.equal(at({ bm_werewolf_maze1: { x: 100, y: 450, dead: true } }, { x: 40, y: 450 }), false, 'a corpse is not a Hound');
+  assert.equal(at({ bm_werewolf_maze1: { x: 4000, y: 450 } }, { x: 40, y: 450 }), false, 'a far Hound is left');
+  assert.equal(at({}, { x: 40, y: 450 }), false);
+});
