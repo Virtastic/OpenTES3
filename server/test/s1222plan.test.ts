@@ -64,3 +64,19 @@ test('s1222 on the retail masters: the ring\'s --start is the fallback; ARRIVE i
   // The PositionCell runs on a ref standing in the hut the pair boots in.
   assert.ok((cells.get(m.HUT.toLowerCase()) ?? []).some((r) => r.id === m.HUT_VIA), `no ${m.HUT_VIA} in ${m.HUT}`);
 });
+
+test('s1222: B\'s hostile Carius is read from the peer\'s fork, not B\'s puppet\'s Fight (OT3-1466)', { skip: skipUnless(FILE) }, async () => {
+  const s = shape(FILE);
+  // 59a34a14: B's puppet read fight 30 (the shared base) while the peer's forked variant struck B.
+  assert.doesNotMatch(s, /\[\$\{JSON\.stringify\(CARIUS\)\}\]\|\|\{\}\)\.fight >= 100/, 'B\'s puppet carries the shared Fight, never the variant\'s');
+  const m = await import(`../../wasm-build/mp-scenarios/${FILE}` as string) as { hostileFork: (ctx: unknown, who: string, key: string) => unknown };
+  const line = (o: object) => `{"ts":"x","level":"info",${JSON.stringify(o).slice(1)}`;
+  const ctx = { serverLogTail: () => [
+    line({ event: 'actor.talker_fight_fork', from: 'cx-a', key: 'c:33296:3', fork: 'forked' }),
+    line({ event: 'actor.talker_fight_fork', from: 'cx-b', key: 'c:9:9', fork: 'forked' }),
+    line({ event: 'actor.talker_fight_fork', from: 'cx-b', key: 'c:33296:3', fork: 'refused' }),
+  ].join('\n') };
+  assert.equal(m.hostileFork(ctx, 'cx-b', 'c:33296:3'), null, 'another player\'s, another ref\'s and a refused fork are not B\'s');
+  const ok = { serverLogTail: () => line({ event: 'actor.talker_fight_fork', from: 'cx-b', key: 'c:33296:3', fork: 'forked' }) };
+  assert.ok(m.hostileFork(ok, 'cx-b', 'c:33296:3'));
+});

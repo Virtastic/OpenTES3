@@ -22,8 +22,9 @@
 //      ring door, has no entry and no Carius talk.
 //   2. Carius follows A (A's screen: he stays within reach as A moves 600 u); B's Carius still
 //      stands at his place, not hostile.
-//   3. B goes to Carius, hears the same greeting and refuses him (44): on B's screen he turns
-//      hostile (Fight 100); on A's he is still A's companion (Fight below 100).
+//   3. B goes to Carius, hears the same greeting and refuses him (44): the peer forks him into
+//      B's fight (his variant, Fight 100, strikes B); on A's screen he is still A's companion
+//      (Fight below 100). B's puppet's own Fight is the shared base and is not read (OT3-1466).
 //   4. B kills B's Carius with real blows: 49 for B; on A's screen Carius stands and A reads 42.
 //      The server holds B's `dead` fact on his ref and none for A.
 //   5. A brings Carius to the first maze gate: his ForceGreeting gives A 55 and cariustalk 2;
@@ -97,6 +98,9 @@ const noDeath = (ctx, name, when) => {
   assert.equal(d.length, 0, `${name} died ${when} (${d.length}x, last ${JSON.stringify(d.slice(-1)[0] ?? null)})`);
 };
 const carius = async (c) => (await probeAll(c))[CARIUS] ?? null;
+/** OT3-1466: the server's fork of `refKey` into `who`'s fight (a dialogue StartCombat), or null. */
+export const hostileFork = (ctx, who, refKey) => srvEvents(ctx, 'actor.talker_fight_fork')
+  .find((e) => e.from === who && e.key === refKey && /^(forked|already)$/.test(String(e.fork))) ?? null;
 const distTo = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
 /** Carius's conversation: the ForceGreeting (cariushuntScript, 1.5 s within 512 u) is waited for and
@@ -160,11 +164,18 @@ export default async function run(ctx) {
     await snapTo(ctx, b, BY_CARIUS, { cell: RING, within: 300, what: 'beside Carius' });
     await hearCarius(ctx, b, 'b', 2, SIDES[1]);
     await stageIs(b, HUNT, 44, 'B refused Carius');
-    await b.waitFor(`(JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(CARIUS)}]||{}).fight >= 100`, 30_000, `B's Carius did not turn hostile (SetFight 100): ${JSON.stringify(await carius(b))}`);
+    // OT3-1466: B's hostile Carius is the PEER's: the refusal's StartCombat forks him into B's phase
+    // (actor.talker_fight_fork), and that variant is the one with Fight 100 that swings at B. B's
+    // screen draws it on its puppet of the ref, whose own AI Fight is the shared base (30, the one
+    // A's companion keeps: DECISIONS-V2 OT3-412), never the variant's: 59a34a14 read "fight 30"
+    // on B's puppet while the peer's variant struck B's avatar every 1-2 s.
+    let forked = null;
+    for (const until = Date.now() + 30_000; Date.now() < until && !forked; await ctx.sleep(1_000)) forked = hostileFork(ctx, b.name, cariusKeys[0]);
+    assert.ok(forked, `B's refusal did not fork Carius into B's fight (no actor.talker_fight_fork from ${b.name} on ${cariusKeys[0]}; B's puppet ${JSON.stringify(await carius(b))})`);
     const ca = await carius(a);
     assert.ok(ca && ca.dead !== true && !(Number(ca.fight) >= 100), `B's refusal turned A's companion: ${JSON.stringify(ca)}`);
     assert.equal(await stageOf(a, HUNT), 42, "B's refusal moved A's journal");
-    ctx.log(`ok 3: B refused Carius (44): hostile on B's screen (fight ${(await carius(b))?.fight}), A's companion on A's (fight ${ca.fight})`);
+    ctx.log(`ok 3: B refused Carius (44): the peer forked him into B's fight (${forked.fork}), A's companion on A's (fight ${ca.fight})`);
 
     // --- 4. B kills B's Carius.
     const k = await killUntil(ctx, b, CARIUS, { dmg: 900, every: 1_000, budgetMs: 90_000 });
