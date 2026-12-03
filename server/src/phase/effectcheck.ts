@@ -269,7 +269,7 @@ export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';
 
 /** Pure: what the tables say about (kind, target) for a character with this journal. */
 export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string,
-  journal: Record<string, number> | undefined): EffectVerdict {
+  journal: Record<string, number> | undefined, opts?: { started?: boolean }): EffectVerdict {
   const j = new Map(Object.entries(journal ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
   let best: EffectVerdict = 'unexpected';
   for (const op of KIND_OPS[kind] ?? []) {
@@ -279,7 +279,9 @@ export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target:
       if (have !== undefined && have >= l.index!) return 'staged';
       const stages = t.questStages.get(l.quest) ?? [];
       const prev = stages.filter((s) => s < l.index!).pop();
-      if (prev === undefined ? true : have !== undefined && have >= prev) best = 'near';
+      // opts.started (party sharing, OT3-1479): a quest's FIRST stage is near only for a journal
+      // that holds the quest; a member who never started it is not one step from its effects.
+      if (prev === undefined ? (opts?.started !== true || have !== undefined) : have !== undefined && have >= prev) best = 'near';
     }
   }
   return best;
@@ -302,12 +304,16 @@ export class EffectCheck {
 
   /** OT3-273: is `charId`'s journal at a stage this effect applies to (staged, or one step
    *  from it)? Party sharing writes an effect to another member only when this holds. No
-   *  tables, no target, or a gate the tables cannot pin to a stage: false (causer only). */
+   *  tables, no target, or a gate the tables cannot pin to a stage: false (causer only).
+   *  OT3-1479: an effect gated on a quest's first stage is shared only with a member whose
+   *  journal holds that quest (party credit gave them the stage, or they had it): one who never
+   *  started it got the Note to Amaya enabled in their own world by A's "orders" (A2_4 1), so
+   *  finding 067's borrowed-use rule saw both worlds agree and B's read wrote A2_4 10. */
   applies(ev: CaptureEvent, charId: string): boolean {
     const t = this.deps.tables();
     const target = this.deps.refId(ev.cellKey, ev.refKey)?.toLowerCase();
     if (!t || target === undefined || !KIND_OPS[ev.kind]) return false;
-    const v = judgeEffect(t, ev.kind, target, this.deps.journal(charId));
+    const v = judgeEffect(t, ev.kind, target, this.deps.journal(charId), { started: true });
     return v === 'staged' || v === 'near';
   }
 

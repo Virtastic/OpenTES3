@@ -132,3 +132,23 @@ test('wired enforce: refused -- no fact, and the client is put back', async (t) 
   await settle();
   assert.deepEqual(server.world.viewerFacts?.(charId, CELL), { 'c:100:1': { t: 'disabled' } });
 });
+
+// OT3-1479 (s1344 leg 6, b09703b0 x2): Caius's "orders" (A2_4_MiloGone 1) enables the Note to Amaya.
+// The first stage of a quest is "near" for any journal (the causer's dialogue result lands before
+// its JournalEntry), but party sharing (applies) wrote the enable into B's world too, B never having
+// had A2_4: both worlds then agreed on the note, finding 067's borrowed-use guard stayed silent and
+// B's read wrote A2_4 10 into B's journal (and party-credited A).
+test('applies: a quest\'s first-stage effect is shared only with a member who holds the quest', () => {
+  const t = buildEffectTables({ stages: { 'a2_4_milogone:1': [{ op: 'enable', target: 'bk_notetoamaya', source: 's', site: 's:9' }] } },
+    { a2_4_milogone: { stages: [1, 10, 20] } });
+  const journals: Record<string, Record<string, number> | undefined> = { A: { a2_4_milogone: 1 }, B: { a2_3_corpruscure: 50 }, C: { A2_4_MiloGone: 1 } };
+  const ec = new EffectCheck({ mode: 'observe', allow: [], tables: () => t, refId: () => 'bk_notetoamaya', journal: (c) => journals[c] });
+  const e = { ...ev('enable', 'c:470785:1'), causerCharId: 'A' };
+  assert.equal(ec.applies(e, 'A'), true, 'the causer, staged');
+  assert.equal(ec.applies(e, 'B'), false, 'B never started A2_4: not in B\'s world');
+  assert.equal(ec.applies(e, 'C'), true, 'a member party credit gave the stage');
+  // The causer's own check still accepts it before its JournalEntry lands.
+  journals.A = {};
+  assert.equal(ec.check(e, 'A'), 'ok');
+  assert.equal(judgeEffect(t, 'enable', 'bk_notetoamaya', {}), 'near');
+});
