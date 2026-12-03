@@ -43,7 +43,11 @@ export const serverRules = SCRIPT_CLASSES_RULES;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 40 * 60_000;
 
-const HALL = "Solstheim, Mortrag Glacier: Huntsman's Hall";
+export const HALL = "Solstheim, Mortrag Glacier: Huntsman's Hall";
+// OT3-1466 (27d39a14, both tries): with Karstaag and A's aspect dead the hall has no standing actor
+// for goTo's PositionCell to run on (Hircine is gone at 92); this ruin is a ref of the hall's own
+// (Bloodmoon.esm, one of it), as s1222's cauldron is of the hut.
+export const HALL_VIA = 'ex_dae_ruin_03';
 const HIRCINE_AT = { x: 330, y: 5616, z: -960 }, GIANT = 'bm_frost_giant';
 const HUNT = 'bm_wildhunt', ASPECT = 'bm_hircine_straspect';
 const MARKS = [766, 767];
@@ -113,8 +117,8 @@ export default async function run(ctx) {
   seam(ctx, a, 'the Blades by faction:blades:1 (s444/s493 play the join)');
   await a.cmd('faction:blades:1');
   await seamStage(ctx, a, A23, 50, 'the Corprus cure at Tel Fyr: s492 plays it');
-  await goTo(ctx, a, CAIUS_HOUSE, 'the trip to Balmora is not played');
-  await goTo(ctx, b, CAIUS_HOUSE, 'beside A', { i: 1 });
+  await goTo(ctx, a, CAIUS_HOUSE, 'the trip to Balmora is not played', { via: HALL_VIA });
+  await goTo(ctx, b, CAIUS_HOUSE, 'beside A', { via: HALL_VIA, i: 1 });
   await converse(ctx, a, CAIUS, [{ topic: 'orders', expectInfo: ORDERS }]);
   await stageIs(a, A24, 1, "Caius's orders");
   await goTo(ctx, a, MILO_ROOM, "Mehra's quarters: the walk is not played", { via: CAIUS });
