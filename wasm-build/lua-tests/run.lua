@@ -24164,6 +24164,68 @@ do
     g:find('netActorPlacedFn = function(obj, cellKey) actors.puppetNetActor(obj, cellKey) end', 1, true) ~= nil)
 end
 
+-- OT3-1478 (s1341 leg 2 on 27d39a14): ColonyAssassin Enables Capiton Popillius and orders his
+-- StartCombat in one frame. The order goes to the peer only for a ref in the puppet registry, and a
+-- disabled actor is not in world.activeActors, so no attach sweep had marked him: the fight ran on
+-- B's engine alone. A disabled content actor of a cell the peer holds is premarked.
+print('OT3-1478 a disabled content actor of a peer-held cell is in the puppet registry before its Enable')
+do
+  local function run(opts)
+    fresh()
+    package.loaded['scripts.mp.actors'] = nil
+    package.loaded['scripts.mp.retry'] = nil
+    stubs.install({ system = opts.system })
+    local ty = package.loaded['openmw.types']
+    ty.Player.objectIsInstance = function() return false end
+    ty.NPC = ty.NPC or {}
+    ty.Creature = ty.Creature or {}
+    local marks = {}
+    local mpPkg = package.loaded['openmw.mp']
+    rawset(mpPkg, 'setPuppet', function(o, on) marks[o.id] = on or nil end)
+    local cell = { name = '', isExterior = true, gridX = -25, gridY = 19 }
+    local function npc(id, rid, en, content)
+      local o = { id = id, recordId = rid, enabled = en, count = 1, contentFile = content, cell = cell,
+        position = { x = 0, y = 0, z = 0 } }
+      function o:isValid() return true end
+      function o:addScript() end
+      function o:sendEvent() end
+      return o
+    end
+    local capiton = npc('0x3007366', 'capiton popillius', false, 'bloodmoon.esm')
+    local standing = npc('0x30072f9', 'baslod', true, 'bloodmoon.esm')
+    local spawned = npc('@0x92', 'skaal_hunter', false, nil)
+    cell.getAll = function(_, t) if t == ty.NPC then return { capiton, standing, spawned } end return {} end
+    local W = package.loaded['openmw.world']
+    local hadExt = W.getExteriorCell
+    W.getExteriorCell = function(x, y) if x == -25 and y == 19 then return cell end error('no cell') end
+    local actors = require('scripts.mp.actors')
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+      ownCellKeyFn = function() return '-24,19' end })
+    if opts.holder then actors.handlers.MP_ActorAuthorityInfo({ cellKey = '-25,19', holderId = opts.holder, epoch = 1 }) end
+    if actors.premarkNeighbours then pcall(actors.premarkNeighbours, '-24,19') end
+    local out = { capiton = marks['0x3007366'] == true, standing = marks['0x30072f9'] == true, spawned = marks['@0x92'] == true }
+    if opts.lose then
+      actors.handlers.MP_ActorAuthorityInfo({ cellKey = '-25,19' })
+      out.after = marks['0x3007366'] == true
+    end
+    W.getExteriorCell = hadExt
+    rawset(mpPkg, 'setPuppet', nil)
+    package.loaded['scripts.mp.actors'] = nil
+    return out
+  end
+  local r = run({ holder = 1, lose = true })
+  check('the disabled Capiton Popillius of a peer-held cell is a puppet before ColonyAssassin enables him', r.capiton == true, tostring(r.capiton))
+  check('(an enabled actor is left to the attach sweep; a runtime one is not premarked)', r.standing == false and r.spawned == false,
+    tostring(r.standing) .. ' / ' .. tostring(r.spawned))
+  check('a lost holder unmarks him (degraded: the client runs his fight)', r.after == false, tostring(r.after))
+  local mine = run({ holder = 7 })
+  check('in a cell we hold he is not premarked', mine.capiton == false, tostring(mine.capiton))
+  local none = run({})
+  check('with no holder he is not premarked', none.capiton == false, tostring(none.capiton))
+  local peer = run({ holder = 1, system = true })
+  check('the peer never premarks', peer.capiton == false, tostring(peer.capiton))
+end
+
 -- (3) A relog sent the boot template's look (named "player") the moment the session was Joined,
 --     before the welcome's record was applied: state.appearance_frozen fields "name" on every
 --     relog. The look now waits for the record (global.lua's mpSession recordPending).

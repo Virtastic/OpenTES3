@@ -1092,12 +1092,15 @@ local function attachActorPuppets(cellKey)
                 end
             end
         end
+        actors.premarked[key] = nil -- puppet.lua marks it now (or the attach failed: the next sweep retries)
     end
+    actors.premarkDisabled(cellKey)
 end
 
 -- `degraded`: the peer is gone (holder lost), not a departure -- the puppet keeps its script
 -- and hit intercept so outage swings cancel (backlog 328, puppet.lua MP_Detach).
 local function detachActorPuppetsInCell(cellKey, degraded)
+    actors.unpremark(cellKey)
     for key, p in pairs(puppetActors) do
         if p.cellKey == cellKey then recordedDead[key], killedAt[key] = nil, nil end -- OT3-781: the next visit's record decides
         if p.cellKey == cellKey and p.obj:isValid() then
@@ -1352,6 +1355,7 @@ actors.handlers.MP_ActorAuthorityInfo = function(data)
             -- Every cell, degraded (#328): the puppets keep their script armed so an outage
             -- swing still cancels; the whole mirror clears (#295).
             for key in pairs(held) do detachActorPuppetsInCell(key, true) end
+            actors.unpremark(nil)
             for key, p in pairs(puppetActors) do
                 if p.obj:isValid() then pcall(function() p.obj:sendEvent('MP_Detach', { degraded = true }) end) end
                 puppetActors[key] = nil
@@ -3083,6 +3087,90 @@ function actors.puppetNetActor(obj, cellKey)
     return ok
 end
 
+-- OT3-1478: A DISABLED CONTENT ACTOR OF A CELL THE PEER HOLDS IS ALREADY ITS PUPPET IN THE
+-- ENGINE'S REGISTRY. Vanilla scripts Enable an actor and order it in the same frame (CO_12's
+-- ColonyAssassin: "Capiton Popillius"->Enable, then ->StartCombat "Falco Galenus"; many ambush
+-- scripts). The order reaches the peer only where MWMP::ordersPuppet holds, i.e. the ref is in
+-- the puppet registry, and a disabled actor is not in world.activeActors, so no attach sweep
+-- had marked it: the fight ran on this client alone (s1341 leg 2, 27d39a14). Only the registry
+-- mark (mp.setPuppet) is set here -- puppet.lua attaches at the first sweep after the enable --
+-- and it is undone when the cell is ours, the holder is lost, or the actor left the cell.
+actors.premarked = {} -- refKey -> { obj, cellKey }
+
+local function premarkList(cell)
+    local out = {}
+    for _, ty in ipairs({ types.NPC, types.Creature }) do
+        local ok, list = pcall(function() return cell:getAll(ty) end)
+        if ok and list then for _, o in ipairs(list) do out[#out + 1] = o end end
+    end
+    return out
+end
+
+local function cellOfKey(cellKey)
+    local x, y = cellKey:match('^(-?%d+),(-?%d+)$')
+    local ok, c
+    if x then ok, c = pcall(world.getExteriorCell, tonumber(x), tonumber(y))
+    else ok, c = pcall(world.getCellByName, cellKey) end
+    if ok then return c end
+    return nil
+end
+
+function actors.premarkDisabled(cellKey)
+    if mp.isSystem() or type(cellKey) ~= 'string' or held[cellKey] or not mp.setPuppet then return 0 end
+    local holder = holderOfCell[cellKey]
+    if holder == nil or holder == (deps and deps.ownIdFn and deps.ownIdFn()) then return 0 end
+    local cell = cellOfKey(cellKey)
+    if not cell then return 0 end
+    local n = 0
+    for _, obj in ipairs(premarkList(cell)) do
+        local ok, take = pcall(function()
+            return obj:isValid() and obj.contentFile ~= nil and obj.enabled == false and obj.count ~= 0
+        end)
+        local key = ok and take and refKeyOf(obj) or nil
+        if key and not puppetActors[key] and not actors.premarked[key] then
+            if pcall(mp.setPuppet, obj, true) then
+                actors.premarked[key] = { obj = obj, cellKey = cellKey }
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+
+-- The 3x3 exterior grid about ownCell (an interior: itself).
+function actors.premarkNeighbours(ownCell)
+    local x, y = ownCell:match('^(-?%d+),(-?%d+)$')
+    if not x then return actors.premarkDisabled(ownCell) end
+    local n = 0
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            n = n + actors.premarkDisabled(tostring(math.floor(tonumber(x)) + dx) .. ',' .. tostring(math.floor(tonumber(y)) + dy))
+        end
+    end
+    -- An actor premarked in a cell it no longer stands in (moved, deleted) is unmarked.
+    -- One puppet.lua took over is no longer ours to unmark.
+    for key, p in pairs(actors.premarked) do
+        local ok, still = pcall(function() return p.obj:isValid() and cellKeyOf(p.obj.cell) == p.cellKey end)
+        if puppetActors[key] then
+            actors.premarked[key] = nil
+        elseif not (ok and still) then
+            pcall(mp.setPuppet, p.obj, false)
+            actors.premarked[key] = nil
+        end
+    end
+    return n
+end
+
+-- nil: every cell (the holder is lost).
+function actors.unpremark(cellKey)
+    for key, p in pairs(actors.premarked) do
+        if cellKey == nil or p.cellKey == cellKey then
+            if not puppetActors[key] then pcall(mp.setPuppet, p.obj, false) end
+            actors.premarked[key] = nil
+        end
+    end
+end
+
 function actors.hasHolder(cellKey)
     return cellKey ~= nil and (held[cellKey] ~= nil or holderOfCell[cellKey] ~= nil)
 end
@@ -3281,6 +3369,9 @@ function actors.tick(now)
         if ownCell and holder and holder ~= deps.ownIdFn() and not held[ownCell] then
             guard.step('actors.attachActorPuppets', attachActorPuppets, ownCell)
         end
+        -- OT3-1478: the neighbouring exterior cells' disabled actors too (CO_12's assassins
+        -- stand in -25,19 while the player may be in -24,19).
+        if ownCell then guard.step('actors.premarkNeighbours', actors.premarkNeighbours, ownCell) end
     end
 
     -- Holder broadcast loop: EVERY frame. The rate is set by the peer's own framerate cap
