@@ -451,12 +451,26 @@ export default async function run(ctx) {
   await recordUntil(ctx, MARKS[0], ROBE, (r) => r.n === 1 && Number(r.states[0]?.charge) >= CHARGE_SET - 1 && Number(r.states[0]?.charge) <= allowed(),
     `leg 4b: A's record should hold the ${ROBE} at charge ${CHARGE_SET} (the client's grant)`);
   const keptCh0 = await kept('charge');
+  // Which rule took the claim when it was not kept: each judged result of both paths, as deltas.
+  const RESULTS = ['natural', 'recharge', 'repair', 'picked', 'parked', 'kept_charge'];
+  const judgedNow = async () => {
+    const o = {};
+    for (const [path, name] of [['fresh', 'opentes3_item_state_raise_total'], ['stale', 'opentes3_item_state_stale_total']]) {
+      for (const r of RESULTS) o[`${path}:${r}`] = await m(name, new RegExp(`result="${r}"`));
+    }
+    return o;
+  };
+  const judged0 = await judgedNow();
   await a.eval('window.omw.state.itemStateSet = ""; 1');
   await a.cmd(`setcharge:${ROBE}:${CHARGE_FULL}`);
   await a.waitFor('String(window.omw.state.itemStateSet||"") !== ""', STEP, 'leg 4b: setcharge: answered');
   assert.equal(String(await a.eval('window.omw.state.itemStateSet')), `ok:${ROBE}`, 'leg 4b: setcharge: did not write the charge');
   for (const until = Date.now() + 30_000; Date.now() < until && (await kept('charge')) <= keptCh0;) await ctx.sleep(1_000);
-  assert.ok(await kept('charge') > keptCh0, `leg 4b: a recharge to ${CHARGE_FULL} with no cause was not counted kept_charge`);
+  if (!(await kept('charge') > keptCh0)) {
+    const j1 = await judgedNow(), d = Object.fromEntries(Object.entries(j1).map(([k, v]) => [k, v - judged0[k]]).filter(([, v]) => v));
+    const rec = await recordUntil(ctx, MARKS[0], ROBE, () => true, 'leg 4b: the robe on the record', 5_000).catch((e) => e.message);
+    assert.fail(`leg 4b: a recharge to ${CHARGE_FULL} with no cause was not counted kept_charge; judged since the claim ${JSON.stringify(d)}; A's record ${JSON.stringify(rec?.states ?? rec)}; A's engine ${JSON.stringify((await stacksOf(a, ROBE))[0] ?? null)}; ${JSON.stringify(srvMatching(ctx, /item_state_(raise|stale)_unbelieved|avatar_layout_mismatch/).slice(-3)).slice(0, 600)}`);
+  }
   const rob = await recordUntil(ctx, MARKS[0], ROBE, (r) => r.n === 1 && Number(r.states[0]?.charge) <= allowed() && Number(r.states[0]?.charge) < CHARGE_FULL - 1,
     `leg 4b: after a free recharge A's record should stay within ${CHARGE_SET} + the natural recharge`);
   ctx.log(`  leg 4b: A's record keeps the robe at ${rob.states[0]?.charge} (allowed <= ${allowed().toFixed(1)}), the claim was ${CHARGE_FULL}`);
