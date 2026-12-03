@@ -128,7 +128,16 @@ const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
  *  stuck at 2, so hunterScript, which pops from 4 dead, never placed a skaal_hunter). hitn: takes
  *  the nearest LIVE body of the record itself, so a dead nearest row with n > 1 is still a target. */
 export const mayStand = (row) => !!row && (row.dead !== true || Number(row.n ?? 1) > 1);
-const livingHunter = async (c) => { const p = await probeAll(c); return HUNTERS.find((r) => mayStand(p[r])) ?? null; };
+/** A record whose nearest row stands first; else, by turns, one with more bodies behind a corpse
+ *  (a re-run fixed on skaal_hunter2's corpse row while hunterScript's three skaal_hunter stood). */
+let turn = 0;
+export const pickHunter = (p, n = turn++) => {
+  const live = HUNTERS.find((r) => p[r] && p[r].dead !== true);
+  if (live) return live;
+  const maybe = HUNTERS.filter((r) => mayStand(p[r]));
+  return maybe.length ? maybe[n % maybe.length] : null;
+};
+const livingHunter = async (c) => pickHunter(await probeAll(c));
 
 /** A defends the totem: real blows on the nearest living hunter until BM_Ceremony2 50. */
 async function defend(ctx, a, budgetMs = 10 * 60_000) {

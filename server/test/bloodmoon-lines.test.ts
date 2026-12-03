@@ -274,3 +274,13 @@ test('s1221: the defence keeps swinging while a hunter record has a body standin
   assert.equal(s.mayStand!({ dead: true, n: 1 }), false, 'the only body is dead');
   assert.equal(s.mayStand!(undefined), false);
 });
+
+test('s1221: a standing hunter of any record comes before a corpse row with bodies behind it (OT3-1468)', { skip: noScen }, async () => {
+  const s = await load<{ pickHunter?: (p: Record<string, unknown>, n?: number) => string | null }>('s1221');
+  assert.equal(typeof s.pickHunter, 'function');
+  const p = { skaal_hunter2: { dead: true, n: 5 }, skaal_hunter: { dead: false, n: 3 } };
+  assert.equal(s.pickHunter!(p, 0), 'skaal_hunter', 'the placed skaal_hunter standing, not skaal_hunter2\'s corpse');
+  const q = { skaal_hunter2: { dead: true, n: 5 }, skaal_hunter: { dead: true, n: 2 } };
+  assert.deepEqual([s.pickHunter!(q, 0), s.pickHunter!(q, 1)].sort(), ['skaal_hunter', 'skaal_hunter2'], 'by turns when both rows are corpses');
+  assert.equal(s.pickHunter!({ skaal_hunter2: { dead: true, n: 1 } }, 0), null);
+});
