@@ -4911,7 +4911,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
                  catch(e){ append('[local] cannot read ' + f.rel, 'err'); }
                }));
              }
-             await mountAll(sized.map(function(f){ return { rel: f.rel, size: f.size,
+             await mountAll(sized.map(function(f){ return { rel: f.rel, size: f.size, blob: function(){ return f.handle.getFile(); },
                mount: function(p){ StreamFS.mountLocal(p, f.handle, f.size); } }; }));
            } catch(e){ busy(false); say('Reading the folder failed: ' + (e && e.message || e)); }
          }
@@ -4927,18 +4927,61 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
              if (sub.length) arr = sub.map(function(f){ return { rel: f.rel.slice('data files/'.length), file: f.file }; });
            }
            try {
-             await mountAll(arr.map(function(f){ return { rel: f.rel, size: f.file.size,
+             await mountAll(arr.map(function(f){ return { rel: f.rel, size: f.file.size, blob: function(){ return Promise.resolve(f.file); },
                mount: function(p){ StreamFS.mountBlob(p, f.file, f.file.size); } }; }));
            } catch(e){ busy(false); say('Reading the folder failed: ' + (e && e.message || e)); }
          }
 
-         async function mountAll(files){
+         // OT3-1495: a loose plugin whose master is not in the folder (live: TR_Mainland.esm without
+         // Tamriel_Data.esm) aborted the engine at startup with a fatal error. Read each top-level
+         // plugin's masters here (its header only), and say which master is missing BEFORE the boot,
+         // with one click to play without those plugins. -> [{ file, missing }] (empty = fine).
+         async function looseGaps(files){
+           var S = window.OmwSpMods, M = window.__omwSpMods;
+           if (!S || !S.looseMasterGaps) return [];
+           try { await window.__omwSpModsReady; } catch(e){}
+           var modlib = M && M.modlib;
+           if (!modlib || !modlib.readPluginMasters) return [];
+           var top = files.filter(function(f){ return f.rel.indexOf('/') < 0; });
+           var byRel = new Map(top.map(function(f){ return [f.rel, f]; }));
+           var mfs = { list: async function(){ return []; },
+             read: async function(path, start, len){
+               var f = byRel.get(path), b = await f.blob(), s0 = start || 0;
+               return new Uint8Array(await b.slice(s0, len === undefined ? b.size : s0 + len).arrayBuffer());
+             } };
+           var plugins = [];
+           for (const f of top) {
+             if (!/\.(esm|esp|omwaddon|omwgame)$/i.test(f.rel) || /^(morrowind|tribunal|bloodmoon)\.esm$/i.test(f.rel) || !f.blob) continue;
+             plugins.push({ file: f.rel, masters: await modlib.readPluginMasters(mfs, f.rel) });
+           }
+           return S.looseMasterGaps(plugins, top.map(function(f){ return f.rel; }));
+         }
+         async function mountAll(files, skip){
            var rootFiles = new Map(), hasVideo = false;
            files.forEach(function(f){ if (f.rel.indexOf('/') < 0) rootFiles.set(f.rel.toLowerCase(), f.rel); });
            if (!rootFiles.has('morrowind.esm') || !rootFiles.has('morrowind.bsa')) {
              busy(false);
              say('Morrowind.esm and Morrowind.bsa were not found there. Pick the "Data Files" folder inside your Morrowind install.');
              return;
+           }
+           if (!skip) {
+             var gaps = [];
+             try { gaps = await looseGaps(files); } catch(e){ append('[local] plugin masters not checked: ' + (e && e.message || e), 'err'); }
+             if (gaps.length) {
+               busy(false);
+               say('Some plugins in this folder cannot load: ' + window.OmwSpMods.looseMasterMessage(gaps)
+                 + ' Add the missing files to the folder and choose it again, or play without these plugins.');
+               var go = document.createElement('button');
+               go.type = 'button'; go.className = 'mw-button mw-button-large'; go.id = 'omw-local-without';
+               go.textContent = 'Play without ' + gaps.map(function(g){ return g.file; }).join(', ');
+               go.onclick = function(){ busy(true); mountAll(files, new Set(gaps.map(function(g){ return g.file.toLowerCase(); }))); };
+               if (note && note.parentNode) note.parentNode.insertBefore(go, note.nextSibling);
+               return;
+             }
+           } else {
+             files = files.filter(function(f){ return !(f.rel.indexOf('/') < 0 && skip.has(f.rel.toLowerCase())); });
+             rootFiles = new Map(Array.from(rootFiles).filter(function(e){ return !skip.has(e[0]); }));
+             append('[local] left out (a master is missing): ' + Array.from(skip).join(', '));
            }
            FS.mkdirTree('/mwdata');
            var n = 0;

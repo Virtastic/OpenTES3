@@ -301,6 +301,34 @@
     return r.ok ? { content: r.contentFiles, archives: r.archives } : null;
   }
 
+  // OT3-1495: loose plugins in a picked Data Files folder whose masters are not there.
+  // plugins: [{ file, masters: [names] }] (the folder's top-level plugins, headers read);
+  // present: every top-level file name. A plugin is dropped when a master is absent, and so is
+  // whatever needs a dropped plugin (repeated until nothing changes). -> [{ file, missing: [..] }]
+  // in the order given. The official masters are judged like any other name: a folder without
+  // Tribunal.esm cannot satisfy a plugin that needs it.
+  function looseMasterGaps(plugins, present){
+    var have = new Set((present || []).map(function(n){ return String(n).toLowerCase(); }));
+    var out = new Map(), changed = true;
+    while (changed) {
+      changed = false;
+      (plugins || []).forEach(function(p){
+        var k = String(p.file).toLowerCase();
+        if (out.has(k)) return;
+        var miss = (p.masters || []).filter(function(m){ return !have.has(String(m).toLowerCase()); });
+        if (!miss.length) return;
+        out.set(k, { file: p.file, missing: miss });
+        have.delete(k); changed = true;
+      });
+    }
+    return (plugins || []).filter(function(p){ return out.has(String(p.file).toLowerCase()); })
+      .map(function(p){ return out.get(String(p.file).toLowerCase()); });
+  }
+  // The words the folder page shows for those gaps.
+  function looseMasterMessage(gaps){
+    return gaps.map(function(g){ return g.file + ' needs ' + g.missing.join(' and ') + ', which ' + (g.missing.length > 1 ? 'are' : 'is') + ' not in this folder'; }).join('; ') + '.';
+  }
+
   // ---- safe mode and boot records ----------------------------------------------------------
   // What a boot loaded, as one comparable string, and the names behind it.
   function listHash(names){
@@ -596,6 +624,7 @@
     activeProfile: activeProfile, reconcile: reconcile, duplicateProfile: duplicateProfile, deleteProfile: deleteProfile,
     switchProfile: switchProfile, moveMod: moveMod, movePlugin: movePlugin, migrateProfiles: migrateProfiles,
     PROFILES_VERSION: PROFILES_VERSION, stackDoc: stackDoc, buildCfg: buildCfg, retailBase: retailBase,
+    looseMasterGaps: looseMasterGaps, looseMasterMessage: looseMasterMessage,
     listHash: listHash, bootRecord: bootRecord, safeModeDecision: safeModeDecision, recordSaves: recordSaves,
     saveMismatch: saveMismatch, mismatchLabel: mismatchLabel, mismatchDetail: mismatchDetail, sizeWarning: sizeWarning,
     listInstalled: listInstalled, loadProfiles: loadProfiles, saveProfiles: saveProfiles, state: state,

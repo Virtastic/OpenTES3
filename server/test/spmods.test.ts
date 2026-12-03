@@ -342,3 +342,28 @@ test('plugin order inside a mod: kept from the install, moved by the player, hon
   const r = M.buildCfg(modlib, ['data=/gamedata'], { base: { dataDir: '/gamedata', content: [], archives: [] }, pack: null, playerMods: doc.mods, playerRoot: '/r' });
   assert.deepEqual(J(r.stack.content), ['Mid.esp', 'Zed.esp', 'Late.esp', 'Dep.esp'], 'the player\'s order, a master still before its dependent');
 });
+
+// OT3-1495: a loose plugin whose master is not in the picked folder (live: TR_Mainland.esm
+// without Tamriel_Data.esm, a fatal error at every boot) is named before the boot.
+test('OT3-1495: looseMasterGaps names the missing master and what depends on the dropped plugin', opts, () => {
+  const S = load();
+  const names = ['Morrowind.esm', 'Morrowind.bsa', 'Tribunal.esm', 'TR_Mainland.esm', 'TR_Addon.esp', 'Fine.esp'];
+  const gaps = S.looseMasterGaps([
+    { file: 'TR_Mainland.esm', masters: ['Morrowind.esm', 'Tamriel_Data.esm'] },
+    { file: 'TR_Addon.esp', masters: ['Morrowind.esm', 'tr_mainland.esm'] },
+    { file: 'Fine.esp', masters: ['Morrowind.esm', 'Tribunal.esm'] },
+  ], names);
+  assert.deepEqual(JSON.parse(JSON.stringify(gaps)), [
+    { file: 'TR_Mainland.esm', missing: ['Tamriel_Data.esm'] },
+    { file: 'TR_Addon.esp', missing: ['tr_mainland.esm'] },
+  ]);
+  assert.equal(S.looseMasterMessage(gaps.slice(0, 1)), 'TR_Mainland.esm needs Tamriel_Data.esm, which is not in this folder.');
+  assert.equal(S.looseMasterGaps([{ file: 'Fine.esp', masters: ['Morrowind.esm'] }], names).length, 0);
+});
+
+test('OT3-1495: the local folder page checks the masters before it builds the load order', opts, () => {
+  const html = readFileSync(join(import.meta.dirname, '..', '..', 'play', 'index.html'), 'utf8');
+  const body = html.slice(html.indexOf('async function mountAll(files, skip)'));
+  assert.ok(body.indexOf('looseGaps(files)') > 0 && body.indexOf('looseGaps(files)') < body.indexOf('buildLoadOrder(rootFiles)'));
+  assert.match(html, /blob: function\(\)\{ return f\.handle\.getFile\(\); \}/);
+});
