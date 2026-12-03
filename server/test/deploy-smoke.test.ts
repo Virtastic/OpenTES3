@@ -302,7 +302,14 @@ test('OT3-544: --engine-image/--peer-image ship a local build under the compose 
 test('OT3-544: too little docker disk on the host refuses', skip, () => {
   const r = deployRun(fakeHost(), TAGS, { FAKE_SIZE: String(2 ** 52) });
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /not enough disk on vps for the images/);
+  assert.match(r.stderr, /not enough disk on vps: /);
+});
+
+test('OT3-1484: room for the images but not the disk floor refuses before anything is touched', skip, () => {
+  const r = deployRun(fakeHost(), [...TAGS, '--disk-floor-gb', '9999'], {});
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not enough disk on vps: .*floor 9999 GiB/);
+  assert.doesNotMatch(r.stdout, /1\/8 tag the running images/);
 });
 
 test('OT3-544 G2: the backup dir is made through sudo (700, data owner) and the tarball reads owner-only files', skip, () => {

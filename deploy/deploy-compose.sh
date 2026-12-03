@@ -63,7 +63,9 @@
 # deploy/lib/preflight-host.sh, read-only, run over ssh by --dry-run TOO): `sudo -n` works, the
 # compose files in ENGINE_DIR/PEER_DIR reference ENGINE_TAG/PEER_TAG, the config (CONFIG_PATH or
 # the smoke's default) and the data dir are readable through sudo, the docker disk has at least
-# 2x the size of the two images free, and which :prev images step 1 will overwrite. It prints a
+# 2x the size of the two images free plus a floor (OT3-1484: --disk-floor-gb, default 5 GiB), and
+# which :prev images step 1 will overwrite. After the gates, step 9 keeps the newest --keep-backups
+# (default 8) deploy backups of each kind and removes the old :prev image ids left untagged. It prints a
 # summary and refuses on any mismatch.
 # Image pre-flight (OT3-322): the tags about to be shipped get the
 # same image checks as build-prod.sh (deploy/lib/verify-images.sh: no test hooks in the engine,
@@ -134,6 +136,8 @@ while [ $# -gt 0 ]; do
     --no-cdn-purge) CDN_PURGE=0 ;;
     --displaced-npcs) DISPLACED_NPCS="$2"; shift ;;
     --displaced-refs) DISPLACED_REFS="$2"; shift ;;
+    --keep-backups) KEEP_BACKUPS="$2"; shift ;;
+    --disk-floor-gb) DISK_FLOOR_GB="$2"; shift ;;
     -h|--help) sed -n '5,/^set -euo pipefail/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -176,6 +180,14 @@ GAMEDATA_DIR="${GAMEDATA_DIR:-$DATA_DIR/gamedata}"
 COMPOSE_FILE_NAME="${COMPOSE_FILE_NAME-}"
 case "$CONFIG_PROFILE" in playtest|production) ;; *) echo "CONFIG_PROFILE must be playtest or production" >&2; exit 2 ;; esac
 case "$PHASE_TABLES" in image|host) ;; *) echo "PHASE_TABLES must be image or host" >&2; exit 2 ;; esac
+# OT3-1484: retention and the disk floor. KEEP_BACKUPS deploy backups of each kind stay in
+# BACKUP_DIR after a healthy deploy (older sqlite-<stamp>/ and data-<stamp>.tar.gz are removed),
+# and the pre-flight refuses when the free disk minus the images' need is under DISK_FLOOR_GB
+# (the box is shared: SQLite, its WAL and the logs need room after the load).
+KEEP_BACKUPS="${KEEP_BACKUPS:-8}"
+DISK_FLOOR_GB="${DISK_FLOOR_GB:-5}"
+[[ "$KEEP_BACKUPS" =~ ^[0-9]{1,4}$ ]] && [ "$KEEP_BACKUPS" -ge 2 ] || { echo "--keep-backups must be an integer >= 2" >&2; exit 2; }
+[[ "$DISK_FLOOR_GB" =~ ^[0-9]{1,4}$ ]] || { echo "--disk-floor-gb must be an integer" >&2; exit 2; }
 DISPLACED_NPCS="${DISPLACED_NPCS:-off}"
 DISPLACED_REFS="${DISPLACED_REFS-}"
 case "$DISPLACED_NPCS" in off|report|apply) ;; *) echo "--displaced-npcs must be off, report or apply" >&2; exit 2 ;; esac
@@ -332,9 +344,10 @@ e_b="$(img_bytes "$ENGINE_IMAGE")"; p_b="$(img_bytes "$PEER_IMAGE")"
 need_kb=""; disk_line="${pf_disk:-?} KiB free"
 if [[ "$e_b" =~ ^[0-9]+$ && "$p_b" =~ ^[0-9]+$ ]]; then
   need_kb=$(( (e_b + p_b) * 2 / 1024 ))
-  disk_line="$disk_line, need $need_kb KiB (2x the two images, $(( (e_b + p_b) / 1048576 )) MiB)"
-  if ! [[ "$pf_disk" =~ ^[0-9]+$ ]] || [ "$pf_disk" -lt "$need_kb" ]; then
-    pf_bad+=("not enough disk on $HOST for the images: $disk_line")
+  floor_kb=$(( DISK_FLOOR_GB * 1048576 ))
+  disk_line="$disk_line, need $need_kb KiB (2x the two images, $(( (e_b + p_b) / 1048576 )) MiB) + floor $DISK_FLOOR_GB GiB"
+  if ! [[ "$pf_disk" =~ ^[0-9]+$ ]] || [ "$pf_disk" -lt "$(( need_kb + floor_kb ))" ]; then
+    pf_bad+=("not enough disk on $HOST: $disk_line (OT3-1484: free space on the shared box first; --disk-floor-gb lowers the floor)")
   fi
 elif [ "$DRY" = 1 ]; then
   disk_line="$disk_line, need unknown (an image is not built here yet; the real run checks)"
@@ -350,9 +363,10 @@ echo "    data dir        $DATA_DIR: $pf_data (owner $pf_owner)"
 echo "    backup dir      $BACKUP_DIR: ${pf_bdir:-?}"
 echo "    disk            $disk_line"
 echo "    engine build    ${SERVED_ENGINE:-unknown} ($ENGINE_IMAGE); compose env pin: ${pf_pin_env:-?}"
+OLD_PREV_IDS=()
 while read -r t id; do
   [ -n "$t" ] || continue
-  if [ "$id" = none ]; then echo "    :prev           $t (new)"; else echo "    :prev           $t will be OVERWRITTEN (now $id)"; fi
+  if [ "$id" = none ]; then echo "    :prev           $t (new)"; else echo "    :prev           $t will be OVERWRITTEN (now $id)"; OLD_PREV_IDS+=("$id"); fi
 done < <(printf '%s\n' "$pf_out" | sed -n 's/^prev //p')
 if [ "${#pf_bad[@]}" -gt 0 ]; then
   for m in "${pf_bad[@]}"; do echo "FAILED: $m" >&2; done
@@ -515,8 +529,8 @@ if ! remote "umask 077 && $MKBACKUP && ${SUDO}test -d $qDATA_DIR && ${SUDO}tar -
 fi
 echo "    backup on $HOST: $BACKUP_DIR/sqlite-$STAMP/ and $BACKUP_DIR/data-$STAMP.tar.gz"
 echo "    PRIVATE (dir 700, files owner-only): accounts, TOTP secrets, the gateway token. Copy off-box"
-echo "    over an encrypted channel only. Retention: nothing is deleted automatically; prune old"
-echo "    $BACKUP_DIR/*-<stamp> by hand once a newer deploy has proven healthy."
+echo "    over an encrypted channel only. Retention (OT3-1484): after the gates pass, the newest"
+echo "    $KEEP_BACKUPS sqlite-<stamp>/ and data-<stamp>.tar.gz are kept, older ones are removed."
 
 # ---------------------------------------------------------------- 5b. displaced NPCs (OT3-876)
 if [ "$DISPLACED_NPCS" != off ]; then
@@ -600,5 +614,14 @@ run bash "$REPO/ci/jenkins/host-gate.sh" "$PUBLIC_HOST" ${APEX_HOST:+"$APEX_HOST
 # --data at an empty path: probe-only mode, whose exit status is the verdict (mp-health.py).
 run python3 "$REPO/deploy/mp-health.py" --data /nonexistent-omw-data --probe "$GATE_URL" \
   || rollback "mp-health.py --probe failed for $GATE_URL"
+
+# ---------------------------------------------------------------- 9. retention (OT3-1484)
+# Only after the gates: a rollback above still has every backup and the old :prev image. FAILS
+# SOFT. Touches only opentes3's own deploy backups and the image ids :prev pointed at before
+# step 1 (removed only if now untagged and unused): never a prune on the shared box.
+say "9/8 retention on $HOST: keep $KEEP_BACKUPS deploy backups of each kind; drop untagged old :prev ids"
+remote_script "$HOST_SUDO" "$BACKUP_DIR" "$KEEP_BACKUPS" "$STAMP" ${OLD_PREV_IDS[@]+"${OLD_PREV_IDS[@]}"} \
+    < "$REPO/deploy/lib/retention-host.sh" \
+  || echo "    WARN: the retention step failed (above); the deploy stands. Prune $BACKUP_DIR by hand." >&2
 
 say "deployed $ENGINE_TAG + $PEER_TAG to $HOST (backup $BACKUP_DIR/*-$STAMP)"
