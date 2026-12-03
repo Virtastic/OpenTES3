@@ -2,6 +2,9 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "animation.hpp"
 
+#include <mutex>
+#include <set>
+
 #include <algorithm>
 #include <limits>
 
@@ -692,8 +695,18 @@ namespace MWRender
             NodeMap::const_iterator found = nodeMap.find(bonename);
             if (found == nodeMap.end())
             {
-                Log(Debug::Warning) << "Warning: addAnimSource: can't find bone '" + bonename << "' in " << baseModel
-                                    << " (referenced by " << kfname << ")";
+                // OT3-1493: once per (mesh, kf, bone). Live, every Mine Scrib built (r/xminescrib) said
+                // the same 25 lines again: ~5,700 a day, burying the warnings that mean something.
+                static std::mutex sWarnedMutex;
+                static std::set<std::string> sWarned;
+                bool first;
+                {
+                    std::lock_guard<std::mutex> lock(sWarnedMutex);
+                    first = sWarned.insert(baseModel + '|' + std::string(kfname.value()) + '|' + bonename).second;
+                }
+                if (first)
+                    Log(Debug::Warning) << "Warning: addAnimSource: can't find bone '" + bonename << "' in "
+                                        << baseModel << " (referenced by " << kfname << ")";
                 continue;
             }
 
