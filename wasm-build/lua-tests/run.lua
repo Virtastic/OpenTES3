@@ -6172,6 +6172,33 @@ do
     check('OT3-1024: a newly trapped soul fills the empty gem, not the filled one',
       inv:countWhere('misc_soulgem_petty', 'soul', 'rat') == 1 and inv:countWhere('misc_soulgem_petty', 'soul', 'mudcrab') == 1)
   end
+  -- OT3-1475 (s1030 leg 2 round 2): the owner put the EMPTY gem away; the avatar's surplus must
+  -- shed the empty one, not the first stack (the filled one), or its next report empties the record.
+  do
+    local W, frame = world()
+    local inv = W.inventory()
+    inv:put('misc_soulgem_petty', 1, { soul = 'mudcrab' })
+    inv:put('misc_soulgem_petty', 1, {})
+    local r = recon(W, inv, { { id = 'misc_soulgem_petty', n = 1 } },
+      { states = { misc_soulgem_petty = { { n = 1, soul = 'mudcrab' } } }, itemData = W.itemData })
+    frame()
+    check('OT3-1475: a surplus sheds the gem the doc names no soul for; the filled one stays',
+      r.removed == 1 and inv:countOf('misc_soulgem_petty') == 1 and inv:countWhere('misc_soulgem_petty', 'soul', 'mudcrab') == 1,
+      string.format('removed=%d n=%d souled=%d', r.removed, inv:countOf('misc_soulgem_petty'), inv:countWhere('misc_soulgem_petty', 'soul', 'mudcrab')))
+    -- With the filled gem put away (the doc names no soul) a surplus of the filled kind still sheds.
+    local W2, frame2 = world()
+    local inv2 = W2.inventory()
+    inv2:put('misc_soulgem_petty', 1, {})
+    inv2:put('misc_soulgem_petty', 1, { soul = 'mudcrab' })
+    recon(W2, inv2, { { id = 'misc_soulgem_petty', n = 1 } }, { states = { misc_soulgem_petty = {} }, itemData = W2.itemData })
+    frame2()
+    check('OT3-1475: no state named: the count still converges', inv2:countOf('misc_soulgem_petty') == 1)
+  end
+  do
+    local av = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+    check('OT3-1475: the avatar reconcile hands reconcileInventory the doc states and itemData',
+      av:find('states = docStates, itemData = types.Item.itemData', 1, true) ~= nil)
+  end
   do
     local W, frame = world()
     local inv = W.inventory()

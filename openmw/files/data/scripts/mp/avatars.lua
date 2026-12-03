@@ -261,8 +261,18 @@ local function applyAvatarDoc(id)
         -- as the effect runs, whatever the relayed equipment says; the engine takes it back at
         -- expiry, and with the effect gone the next pass sheds any copy left.
         for rid in pairs(shared.conjuredBoundRecords(core, types.Actor.activeSpells(obj))) do keep[rid] = true end
+        -- OT3-1475: the doc's states, so a surplus sheds the stack the owner gave up, not a filled gem.
+        local docStates = {}
+        for recId, bucket in pairs(doc.itemStates or {}) do
+            local lb = {}
+            for i, st in ipairs(bucket) do
+                lb[i] = { n = st.n, condition = st.condition, charge = st.charge, soul = st.soul }
+            end
+            docStates[worldmp.toLocal(recId)] = lb
+        end
         local r = reconcile.reconcileInventory({
             inventory = inventory, items = items, key = key, keep = keep, shed = doc.inventory ~= nil,
+            states = docStates, itemData = types.Item.itemData,
             createObject = function(rid, n) return world.createObject(rid, n) end,
             log = function(msg) print('[mp] avatar #' .. tostring(id) .. ' ' .. msg) end,
         })
