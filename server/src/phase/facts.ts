@@ -462,7 +462,8 @@ type Body = Record<string, unknown>;
 
 /** Lays `facts` over a cellStateBody-shaped body, in place. No facts: the body is untouched
  *  (byte-identical to the base frame). */
-export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined, arrivals?: readonly ArrivalRow[]): void {
+export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts | undefined, arrivals?: readonly ArrivalRow[],
+  corpse?: (refKey: string) => boolean): void {
   // OT3-271: the refs of other cells that stand HERE for this viewer (relocate.ts). None: no key.
   const foreign = foreignOf(arrivals);
   if (foreign) body['foreign'] = foreign;
@@ -475,10 +476,20 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
   const moved = body['moved'] as Record<string, unknown>;
   const locks = body['locks'] as Record<string, unknown>;
   const hide = (r: string) => { enabled.delete(r); disabled.add(r); };
+  let corpses = false;
   for (const r of refs.sort()) {
     const f = facts[r]!;
     switch (f.t) {
-      case 'dead': if (!deaths.has(r)) hide(r); break;
+      case 'dead':
+        if (deaths.has(r)) break;
+        // OT3-1481 (s1221 on 9e83068c, both tries): a ref some script of the cell Enables is shown
+        // as the corpse it is, not hidden. hunter3Script ("if GetDisabled == 1 and BM_Ceremony2 >=
+        // 10: Enable") turned the hide straight back on a relogged engine, where the content ref
+        // is alive: the hunter A killed stood again. A recorded death is killed on arrival with
+        // its OnDeath muted (actors.lua killRecorded1), and a corpse reads GetDisabled 0.
+        if (corpse?.(r) === true) { deaths.add(r); enabled.delete(r); disabled.delete(r); corpses = true; }
+        else hide(r);
+        break;
       case 'disabled': hide(r); break;
       case 'enabled': disabled.delete(r); enabled.add(r); break;
       case 'moved':
@@ -499,6 +510,7 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
   }
   body['enabled'] = [...enabled];
   body['disabled'] = [...disabled];
+  if (corpses) body['deaths'] = [...deaths];
 }
 
 /** The shared state of one ref, as the cell doc has it (undefined = what the content files say,

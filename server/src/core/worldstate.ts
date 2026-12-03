@@ -515,7 +515,7 @@ export function viewerFree(doc: CellDoc, charId: string | undefined, ownMemberVa
 
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
   charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts,
-  arrivals?: readonly ArrivalRow[]): Record<string, JsLike> {
+  arrivals?: readonly ArrivalRow[], corpse?: (refKey: string) => boolean): Record<string, JsLike> {
   const locks: Record<string, JsLike> = {};
   for (const [key, level] of Object.entries(doc.locks)) locks[key] = level === null ? {} : { lockLevel: level };
   for (const key of unlockedBy(doc, charId)) locks[key] = {}; // OT3-381: what this character opened by hand
@@ -555,7 +555,7 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
     body['memberVars'] = mv;
   }
   // OT3-266: the viewer's own facts over the shared base (phase/facts.ts). None: untouched.
-  applyViewerFacts(cellKey, body, facts, arrivals); // OT3-271: + refs moved in from other cells
+  applyViewerFacts(cellKey, body, facts, arrivals, corpse); // OT3-271 (+ OT3-1481 corpse): + refs moved in from other cells
   let nodes = lserNodeCount(body);
   if (nodes <= CELL_STATE_NODE_BUDGET) return body;
   const dropped: Record<string, number> = {};
@@ -1276,6 +1276,12 @@ export class WorldState {
   /** OT3-817 (s718): is `refKey` a ref some script of the cell Enables (ContentTable.enableTargets)?
    *  Unset = none. */
   scriptEnableTarget?: (cellKey: string, refKey: string) => boolean;
+  /** OT3-1481: a viewer's `dead` fact on a ref some script of the cell Enables is sent as a corpse
+   *  (phase/facts.ts applyViewerFacts), not a hide that script would undo. */
+  private corpseIn(cellKey: string): ((refKey: string) => boolean) | undefined {
+    const t = this.scriptEnableTarget;
+    return t ? (refKey) => t(cellKey, refKey) : undefined;
+  }
   /** OT3-799: a captured script kill of a quest carrier: these characters hold its `dead` fact. */
   onCapturedDeath?: (charIds: string[], cellKey: string, refKey: string, recordId: string, hide: boolean) => void;
 
@@ -1609,7 +1615,7 @@ export class WorldState {
     return this.inCellQueue(cellKey, async () => {
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       if (refs.length > cap) {
-        const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, undefined, undefined, after);
+        const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, undefined, undefined, after, undefined, this.corpseIn(cellKey));
         p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)));
         this.noteViewFrame(p, cellKey); // OT3-993
         sent = 'snapshot';
@@ -6795,7 +6801,7 @@ export class WorldState {
       // and encoded once for everyone (most cells of a nine-cell entry, for most players).
       const body = !player.system && this.shareCellBase && viewerFree(doc, viewer, withMv ? ownMv : undefined, facts, arrivals)
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
-        : cellStateBody(cellKey, doc, deaths, withMv, viewer, ownMv, facts, arrivals);
+        : cellStateBody(cellKey, doc, deaths, withMv, viewer, ownMv, facts, arrivals, player.system ? undefined : this.corpseIn(cellKey));
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
@@ -7033,10 +7039,10 @@ export class WorldState {
       // their container copy) gets their own frame, as on entry (sendCellState): the shared one
       // offered a taken unique floor item back to its taker until the next cell load.
       const viewer = this.viewerOf(p, cellKey);
-      if (!viewerFree(doc, viewer, undefined, undefined, undefined)) return cellStateBody(cellKey, doc, deaths, false, viewer, undefined, facts);
+      if (!viewerFree(doc, viewer, undefined, undefined, undefined)) return cellStateBody(cellKey, doc, deaths, false, viewer, undefined, facts, undefined, this.corpseIn(cellKey));
       const key = phaseKeyOf(facts) ?? '';
       let b = groups.get(key);
-      if (!b) { b = cellStateBody(cellKey, doc, deaths, false, undefined, undefined, facts); groups.set(key, b); }
+      if (!b) { b = cellStateBody(cellKey, doc, deaths, false, undefined, undefined, facts, undefined, this.corpseIn(cellKey)); groups.set(key, b); }
       return b;
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)

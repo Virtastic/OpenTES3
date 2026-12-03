@@ -261,3 +261,23 @@ test('wired: a relog rebuilds the same view', async (t) => {
   await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === 'Avis' && p.cellKey === CELL), 'back');
   assert.equal(view(await cellBody(c)), before);
 });
+
+// OT3-1481 (s1221 on 9e83068c, both tries): A killed the tomb's skaal_hunter2 (an `enabled` fact
+// from hunter3Script, then `dead`). On A's relog the dead fact hid the content ref, and
+// hunter3Script ("GetDisabled == 1 and BM_Ceremony2 >= 10: Enable") turned it straight back on:
+// the hunter stood again for A. A dead fact on a ref some script of the cell Enables is the
+// corpse (deaths: killed on arrival, OnDeath muted), never a hide; other dead facts still hide.
+test('pure: a dead fact on a script-enabled ref is a corpse, not a hide (OT3-1481)', () => {
+  const doc = baseDoc();
+  doc.enabled = { ...doc.enabled, 'c:20:0': false }; // the world's base hides the hunter (journal < 10)
+  const facts: CellFacts = { 'c:20:0': { t: 'dead' }, 'c:1:0': { t: 'dead' } };
+  const target = (r: string) => r === 'c:20:0';
+  const b = cellStateBody(CELL, doc, ['c:9:0'], false, 'char1', undefined, facts, undefined, target) as unknown as Body;
+  assert.ok(b.deaths.includes('c:20:0'), `the hunter is not a corpse for its killer: ${JSON.stringify(b.deaths)}`);
+  assert.ok(!b.disabled.includes('c:20:0'), 'the hunter is hidden: its own script Enables it again');
+  assert.ok(b.disabled.includes('c:1:0'), 'a dead fact on a ref no script enables is no longer hidden');
+  assert.ok(!b.deaths.includes('c:1:0'));
+  // The base frame (and the shared deaths list) is untouched.
+  const base = cellStateBody(CELL, doc, ['c:9:0'], false) as unknown as Body;
+  assert.deepEqual(base.deaths, ['c:9:0']);
+});
