@@ -138,6 +138,8 @@ export const pickHunter = (p, n = turn++) => {
   return maybe.length ? maybe[n % maybe.length] : null;
 };
 const livingHunter = async (c) => pickHunter(await probeAll(c));
+/** A hunter whose nearest body is alive and enabled (the relog check: no guesses). */
+export const standingHunter = (p) => HUNTERS.find((r) => p[r] && p[r].dead !== true && p[r].enabled !== false && Number(p[r].hp ?? 1) > 0);
 
 /** A defends the totem: real blows on the nearest living hunter until BM_Ceremony2 50. */
 async function defend(ctx, a, budgetMs = 10 * 60_000) {
@@ -250,7 +252,10 @@ export default async function run(ctx) {
   a = await relogFresh(ctx, a, 'tz-a', { ...BOOT, startCell: TOMB });
   await stageIs(a, 'bm_ceremony2', 50, 'after the relog');
   await ctx.sleep(8_000);
-  assert.equal(await livingHunter(a), null, `a hunter stands again for A after the relog: ${JSON.stringify((await probeAll(a))[HUNTERS[0]])}`);
+  // OT3-1481: a killed hunter comes back as a corpse (dead, enabled), not hidden. Only a body that is
+  // alive counts here: pickHunter's mayStand guess is for choosing a target in the defence, not evidence.
+  const after = await probeAll(a);
+  assert.equal(standingHunter(after), undefined, `a hunter stands again for A after the relog: ${JSON.stringify(HUNTERS.map((r) => after[r]))}`);
   b = await relogFresh(ctx, b, 'tz-b', { ...BOOT, startCell: HUT });
   await stageIs(b, 'bm_ceremony1', 100, 'after the relog');
   noLuaErrors(a, b);
