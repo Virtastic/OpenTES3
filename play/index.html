@@ -1919,6 +1919,15 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    while (times.length && now - times[0] > limit.windowMs) times.shift();
    return times.length >= limit.count;
  }
+ // OT3-1498: an error that names a shader or pipeline that cannot be built is fatal at once: the
+ // pipeline is invalid for the rest of the session, so every frame that uses it fails (a Windows
+ // player's FXC rejected one post pass and drew 148 invalid-pipeline errors before the rate
+ // threshold tripped, slowly, on a frame rate the errors themselves had sunk). type 1 is a
+ // validation error (WGPUErrorType_Validation), 4 internal; the browser words the message.
+ function omwGpuErrorFatal(type, message){
+   var m = String(message || '');
+   return /compile failed|shader module[^\n]*(invalid|error)|Invalid (ShaderModule|RenderPipeline|ComputePipeline)|Error while parsing WGSL/i.test(m);
+ }
  // OT3-258: the Settings tab's Renderer row, from omwRendererInfo(). show: false keeps the row
  // out of a default boot on an engine without WebGPU (every production engine today), where
  // there is nothing to choose. Options set the saved choice: auto = no saved choice.
@@ -2138,7 +2147,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      var r = window.__omwRenderer;
      if (!r || r.chosen !== 'webgpu') return;
      r.gpuErr = (r.gpuErr | 0) + 1;
-     if (omwGpuErrorTrip(errTimes, Date.now(), OMW_GPU_ERROR_LIMIT))
+     if (omwGpuErrorFatal(type, message))
+       window.omwWebGpuFail('gpu-errors-pipeline', 'type=' + type + ': ' + String(message || '').slice(0, 160));
+     else if (omwGpuErrorTrip(errTimes, Date.now(), OMW_GPU_ERROR_LIMIT))
        window.omwWebGpuFail('gpu-errors', errTimes.length + ' in ' + (OMW_GPU_ERROR_LIMIT.windowMs / 1000) + ' s, last type='
          + type + ': ' + String(message || '').slice(0, 160));
    };

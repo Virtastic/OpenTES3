@@ -40,9 +40,20 @@ fragment main {
         return dot(c, vec3(0.299, 0.587, 0.114));
     }
 
+    // OT3-1498: every read is an explicit level-0 read (textureLod), never an implicit-derivative
+    // one (texture / omw_GetLastShader). The search loop below breaks on the picture's data, and
+    // Direct3D's FXC compiler (WebGPU on Windows: WGSL -> HLSL -> FXC) refuses a gradient
+    // instruction inside a loop it cannot unroll: the pipeline failed with "FXC compile failed with
+    // error: E_FAIL" and the whole WebGPU renderer fell back. The chain's targets have no mipmaps,
+    // so level 0 is exactly what the implicit read sampled.
+    vec4 eaRead(vec2 uv)
+    {
+        return textureLod(omw_SamplerLastShader, uv, 0.0);
+    }
+
     float eaLumaAt(vec2 uv)
     {
-        return eaLuma(omw_GetLastShader(uv).rgb);
+        return eaLuma(eaRead(uv).rgb);
     }
 
     // Texels per search step: fine near the pixel, coarse far along a long edge (a roof line).
@@ -62,7 +73,7 @@ fragment main {
     void main()
     {
         vec2 px = omw.rcpResolution;
-        vec4 centre = omw_GetLastShader(omw_TexCoord);
+        vec4 centre = eaRead(omw_TexCoord);
         float lM = eaLuma(centre.rgb);
         float lN = eaLumaAt(omw_TexCoord + vec2(0.0, px.y));
         float lS = eaLumaAt(omw_TexCoord - vec2(0.0, px.y));
@@ -151,7 +162,7 @@ fragment main {
         shift = max(shift, sub * sub * EA_SUBPIX);
 
         vec2 uv = omw_TexCoord + (horizontal ? vec2(0.0, shift * across) : vec2(shift * across, 0.0));
-        omw_FragColor = vec4(omw_GetLastShader(uv).rgb, centre.a);
+        omw_FragColor = vec4(eaRead(uv).rgb, centre.a);
     }
 }
 

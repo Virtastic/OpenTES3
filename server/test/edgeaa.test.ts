@@ -63,7 +63,8 @@ test('OT3-1068: the pass is one fragment pass on the finished picture, cheap and
   assert.doesNotMatch(fx, /\b(hdr|pass_normals|pass_lights)\s*=\s*true/, 'no HDR targets, no normals (off on the web), no lights');
   assert.doesNotMatch(fx, /render_target|uniform_sampler|rt1\s*=/, 'no extra targets or lookup textures');
   assert.doesNotMatch(fx, /omw_GetDepth|omw_GetNormals|omw_GetLinearDepth|omw_SamplerDepth/, 'colour only: no depth');
-  assert.match(fx, /omw_GetLastShader\(omw_TexCoord\)/, 'reads the chain\'s output');
+  assert.match(fx, /textureLod\(omw_SamplerLastShader, uv, 0\.0\)/, 'reads the chain\'s output, level 0 (OT3-1498: FXC)');
+  assert.match(fx, /vec4 centre = eaRead\(omw_TexCoord\);/);
   assert.match(fx, /omw\.rcpResolution/, 'one texel at the scene\'s render size (postprocessor.cpp setResolution: renderWidth/renderHeight)');
   // The work per pixel is bounded: an early out below the contrast threshold, a fixed search.
   assert.match(fx, /if \(range < max\(EA_ABS, lMax \* EA_REL\)\)\s*\{\s*omw_FragColor = centre;\s*return;/);
@@ -71,7 +72,7 @@ test('OT3-1068: the pass is one fragment pass on the finished picture, cheap and
   assert.match(fx, /for \(int i = 1; i < EA_STEPS; \+\+i\)/);
   // Morrowind's textures stay sharp: the sub-pixel blend is capped at half.
   assert.match(fx, /const float EA_SUBPIX = 0\.5;/);
-  assert.match(fx, /omw_FragColor = vec4\(omw_GetLastShader\(uv\)\.rgb, centre\.a\);/, 'alpha kept');
+  assert.match(fx, /omw_FragColor = vec4\(eaRead\(uv\)\.rgb, centre\.a\);/, 'alpha kept');
   // Licence: written from the published algorithm, no NVIDIA source.
   assert.match(fx, /SPDX-License-Identifier: GPL-3\.0-or-later/);
   assert.match(fx, /no NVIDIA source is copied/);

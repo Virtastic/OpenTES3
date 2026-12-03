@@ -23,7 +23,7 @@ const block = (name: string) => {
 type Any = any;
 const lib = (): Any => new Function(`${block('RENDERER')}; return { OMW_GPU_FEATURES, OMW_RENDERER_POLICY, omwBrowserFamily,
   omwRendererRequest, omwWebGpuProbe, omwRendererDecide, omwRendererLine, omwRendererTelemetry,
-  OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip, omwRendererPolicyNorm, omwRendererSettingsView,
+  OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip, omwGpuErrorFatal, omwRendererPolicyNorm, omwRendererSettingsView,
   OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwSoftwareAdapter, omwAdapterLabel };`)();
 
 function adapter(features: string[], info: Record<string, unknown> = { vendor: 'nvidia', architecture: 'ampere' }) {
@@ -266,6 +266,22 @@ test('OT3-255 an error burst falls back; scattered errors do not', opts, async (
   assert.deepEqual(b.overlays, ['Switching graphics to WebGL2']);
   assert.match(b.logs.at(-1)![0], /^\[renderer\] webgpu failed: gpu-errors \(30 in 10 s, last type=2: Invalid BindGroup\) -- reloading on webgl2$/);
   assert.equal(b.logs.at(-1)![1], 'err');
+});
+
+test('OT3-1498 a shader or pipeline that cannot be built falls back on the FIRST error, not after a burst', opts, async () => {
+  const L = lib();
+  // The production lines (Windows, D3D12/FXC), verbatim apart from the label.
+  assert.equal(L.omwGpuErrorFatal(2, 'FXC compile failed with error: E_FAIL.'), true);
+  assert.equal(L.omwGpuErrorFatal(1, '[Invalid RenderPipeline "8040cb2a79c9bfcd.vert.wgsl"] is invalid due to a previous error.'), true);
+  assert.equal(L.omwGpuErrorFatal(1, 'Invalid ShaderModule "x"'), true);
+  assert.equal(L.omwGpuErrorFatal(2, 'Invalid BindGroup'), false, 'a one-off bind group error still waits for the burst');
+  assert.equal(L.omwGpuErrorFatal(1, '[Invalid CommandBuffer] is invalid due to a previous error.'), false);
+  const b = boot('', { stored: 'webgpu', gpu: HW() });
+  await b.g.omwSelectRenderer();
+  b.g.omwWebGpuError(2, 'FXC compile failed with error: E_FAIL.');
+  assert.equal(b.reloaded(), 1, 'one compile failure is enough');
+  assert.equal(b.ss.get('opentes3.gpuFallback'), 'gpu-errors-pipeline');
+  assert.match(b.logs.at(-1)![0], /^\[renderer\] webgpu failed: gpu-errors-pipeline \(type=2: FXC compile failed/);
 });
 
 test('OT3-255 the engine failing to start WebGPU falls back instead of leaving a black #canvas', opts, async () => {
