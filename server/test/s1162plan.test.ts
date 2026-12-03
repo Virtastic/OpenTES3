@@ -20,6 +20,12 @@ test('s1162: one scenario of that id, the party, the kill by blows, the gate che
   assert.match(s, /stageByHook\(ctx, a, YASAL, 100,/, 'only A has the earlier writ');
   assert.match(s, /f\.add\(`B, a co-present party member/);
   assert.match(s, /f\.add\(`B, without \$\{YASAL\}/);
+  // OT3-1463: for B the gate holding means Eno never lists "sarayn sadus" (no INFO passes), so the
+  // bot's "not-offered" is the pass, not a thrown step (59a34a14 proof).
+  const at = s.indexOf("converse(ctx, b, ENO, [{ topic: 'sarayn sadus' }]");
+  assert.ok(at >= 0, "B asks Eno for sarayn sadus");
+  const gate = s.slice(at);
+  assert.ok(gate.length > 0 && /^[^;]*\.catch\([\s\S]{0,200}not-offered/.test(gate), 'B\'s "sarayn sadus" accepts not-offered as the gate holding');
 });
 
 test('s1162 on the retail masters: the writ lines, the target script, the landings and the planner agree', { skip: skipRetail(FILE) }, async () => {
