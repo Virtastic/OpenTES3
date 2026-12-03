@@ -329,6 +329,14 @@
     return gaps.map(function(g){ return g.file + ' needs ' + g.missing.join(' and ') + ', which ' + (g.missing.length > 1 ? 'are' : 'is') + ' not in this folder'; }).join('; ') + '.';
   }
 
+  // OT3-1496: the browser gives this site no private storage at all (navigator.storage.getDirectory
+  // throws SecurityError: a Firefox private window, or site data blocked or cleared on exit).
+  // Nothing can have been installed there; it is the browser's setting, not a fault.
+  function storeBlocked(e){
+    return !!e && (e.name === 'SecurityError' || /security error/i.test(String(e.message || e)));
+  }
+  var STORE_BLOCKED_TEXT = 'This browser window does not let the site keep files (a private window, or site data blocked or cleared when the browser closes), so it cannot keep mods. Use a normal window, or allow this site to store data.';
+
   // ---- safe mode and boot records ----------------------------------------------------------
   // What a boot loaded, as one comparable string, and the names behind it.
   function listHash(names){
@@ -624,7 +632,7 @@
     activeProfile: activeProfile, reconcile: reconcile, duplicateProfile: duplicateProfile, deleteProfile: deleteProfile,
     switchProfile: switchProfile, moveMod: moveMod, movePlugin: movePlugin, migrateProfiles: migrateProfiles,
     PROFILES_VERSION: PROFILES_VERSION, stackDoc: stackDoc, buildCfg: buildCfg, retailBase: retailBase,
-    looseMasterGaps: looseMasterGaps, looseMasterMessage: looseMasterMessage,
+    looseMasterGaps: looseMasterGaps, storeBlocked: storeBlocked, STORE_BLOCKED_TEXT: STORE_BLOCKED_TEXT, looseMasterMessage: looseMasterMessage,
     listHash: listHash, bootRecord: bootRecord, safeModeDecision: safeModeDecision, recordSaves: recordSaves,
     saveMismatch: saveMismatch, mismatchLabel: mismatchLabel, mismatchDetail: mismatchDetail, sizeWarning: sizeWarning,
     listInstalled: listInstalled, loadProfiles: loadProfiles, saveProfiles: saveProfiles, state: state,

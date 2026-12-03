@@ -367,3 +367,18 @@ test('OT3-1495: the local folder page checks the masters before it builds the lo
   assert.ok(body.indexOf('looseGaps(files)') > 0 && body.indexOf('looseGaps(files)') < body.indexOf('buildLoadOrder(rootFiles)'));
   assert.match(html, /blob: function\(\)\{ return f\.handle\.getFile\(\); \}/);
 });
+
+// OT3-1496: live 'Security error when calling GetDirectory' (Firefox's words when a window has no
+// site storage): told apart from a real failure, explained on the mods page.
+test('OT3-1496: storeBlocked knows a window without site storage', opts, () => {
+  const S = load();
+  assert.equal(S.storeBlocked({ name: 'SecurityError', message: 'The operation is insecure.' }), true);
+  assert.equal(S.storeBlocked(new Error('Security error when calling GetDirectory')), true);
+  assert.equal(S.storeBlocked(new Error('NotFoundError')), false);
+  assert.equal(S.storeBlocked(null), false);
+  assert.match(S.STORE_BLOCKED_TEXT, /private window/);
+  const html = readFileSync(join(PLAY, 'index.html'), 'utf8');
+  assert.match(html, /storeBlocked\(e\)\) append\('\[sp-mods\] this browser window keeps no site files/);
+  const mods = readFileSync(join(PLAY, 'mods.html'), 'utf8');
+  assert.match(mods, /if \(M\.storeBlocked\(e\)\) \{ \$\('mm-unsupported'\)\.textContent = M\.STORE_BLOCKED_TEXT/);
+});

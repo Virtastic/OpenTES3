@@ -3710,7 +3710,13 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            var ok = await window.OmwSpMods.mountMods(on, function(p, h, n){ StreamFS.mountLocal(p, h, n); },
              function(d){ FS.mkdirTree(d); }, '/omwspmods', append);
            M.playerMods = on.filter(function(m){ return ok.indexOf(m.slug) >= 0; });
-         } catch(e){ append('[sp-mods] mods could not be read: playing without them (' + (e && e.message || e) + ')', 'err'); M.playerMods = []; }
+         } catch(e){
+           // OT3-1496: no site storage in this window (private browsing, blocked site data): no mod
+           // can be installed here, so there is nothing missing and nothing to report as an error.
+           if (window.OmwSpMods.storeBlocked && window.OmwSpMods.storeBlocked(e)) append('[sp-mods] this browser window keeps no site files (private window or blocked site data): no mods');
+           else append('[sp-mods] mods could not be read: playing without them (' + (e && e.message || e) + ')', 'err');
+           M.playerMods = [];
+         }
        }
        function __spModCfg(lines, o){
          var M = window.__omwSpMods, S = window.OmwSpMods;

@@ -434,6 +434,9 @@
      try { modlib = await import('./modlib.mjs'); }
      catch(e){ $('mm-unsupported').textContent = 'The mod rules could not be loaded (' + (e && e.message || e) + ').'; $('mm-unsupported').hidden = false; return; }
      window.__omwModsReady = true;
+     // OT3-1496: a window with no site storage (private browsing, blocked site data) says why.
+     try { await navigator.storage.getDirectory(); }
+     catch(e){ if (M.storeBlocked(e)) { $('mm-unsupported').textContent = M.STORE_BLOCKED_TEXT; $('mm-unsupported').hidden = false; return; } }
      await reload();
      // The server's own mods, offered as switches. Only a verified owner is served the list
      // (the hosted copy); anyone else gets a 403/404 and sees just their own mods. A GET of
