@@ -28,6 +28,24 @@ test('s496: one scenario of that id, A the Legion and B the Mages in one pit, do
   assert.match(s, /seam\(ctx, c, `\$\{npc\} fetched into the pit/, 'a fetch is a logged seam, after a finding');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
   assert.match(journey, /^\| s496 \| s496-arena-duels-two-lines\.mjs \|/m, 'JOURNEY.md has the s496 row');
+  // OT3-1474: Varus turns away a Legion member out of uniform (greeting 1, Goodbye), so A is
+  // dressed (WearingLegionUni 1) before the "duel" talk (the 91d737a5 sweep: goodbye-only).
+  assert.match(s, /await dress\(ctx, a\);\s+await converse\(ctx, a, LEGION\.npc/, 'A puts on the uniform before Varus');
+  assert.match(s, /equip:imperial_chain_cuirass:1[\s\S]*WearingLegionUni/, 'dress equips the cuirass and waits for WearingLegionUni');
+});
+
+test('s496 on the retail masters: Varus answers a rank 9 Legion member out of uniform with Goodbye, in uniform with a talk (OT3-1474)', { skip: skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata') }, async () => {
+  const { loadDialogue, answer } = await import('../tools/dialogue-filter.mjs' as string) as {
+    loadDialogue: (f: string[]) => unknown; answer: (db: unknown, q: object) => { info: string; result: string; unsure: unknown[] } };
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+  const db = loadDialogue(defaultContentList(MW!));
+  // function 47 = FactionRankDifference (Varus and a rank 9 PC: <= 1), 60 = PCVampire.
+  const greet = (uni: number) => answer(db, { npc: 'varus vatinius', topic: 'greeting', cell: 'Ebonheart, Grand Council Chambers',
+    state: { factions: { 'imperial legion': 9 }, globals: { wearinglegionuni: uni }, funcs: { '47': 0, '60': 0 } } });
+  const out = greet(0);
+  assert.equal(out.info, '2350315055279237208', 'out of uniform: "You\'re out of uniform."');
+  assert.match(out.result, /^\s*goodbye\s*$/im);
+  assert.notEqual(greet(1).info, '2350315055279237208', 'in uniform: the out-of-uniform greeting stays away');
 });
 
 type Info = { id: string; actor?: string; result: string; pcFaction?: string; conds: { name: string; value: number | null }[] };

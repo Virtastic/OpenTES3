@@ -40,8 +40,8 @@
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, faction:, quest:, mwscript:, hitn:). Unrun at commit
 // time.
 import assert from 'node:assert/strict';
-import { barsOf, factionOf, toughen } from './_journey.mjs';
-import { scriptMove } from './_contract.mjs';
+import { barsOf, countOf, factionOf, hasExpr, toughen } from './_journey.mjs';
+import { handOver, scriptMove } from './_contract.mjs';
 import { RETAIL, killUntil, srvEvents, standingExpr } from './_phase.mjs';
 import { MARKS, converse, findings, pair, reaches, relogBoth, runLine, seam, stageByHook, stageNow, stored, storedStage } from './_trib.mjs';
 
@@ -73,6 +73,22 @@ async function lineEnd(ctx, c, g) {
   for (const until = Date.now() + 30_000; Date.now() < until && (await rankOf(c, g.faction)) < g.rank;) await ctx.sleep(1_000);
   assert.ok((await rankOf(c, g.faction)) >= g.rank, `${c.name} is not ${g.faction} rank ${g.rank} after the faction: hook`);
   for (const [q, st] of g.before) await stageByHook(ctx, c, q, st, 'a stage the plans read before the last step');
+}
+
+/** Into the Legion's uniform before Varus is spoken to (OT3-1474; s482, s1145): his Greeting 1 INFO
+ *  2350315055279237208 ("You're out of uniform. Talk to me when you're serious." + Goodbye) answers
+ *  any Legion member at a rank difference <= 1 while the GLOBAL WearingLegionUni is 0, so a rank 9
+ *  member out of uniform never reaches "duel" (the 91d737a5 sweep: goodbye-only). The join's
+ *  cuirass, equipped (LegionUniform OnPCEquip -> WearingLegionUni 1); gvar: only if it did not. */
+async function dress(ctx, c) {
+  if ((await countOf(c, 'imperial_chain_cuirass')) < 1) await handOver(ctx, c, 'imperial_chain_cuirass', 1, "Darius's join gives it (s482); the join is not played");
+  await c.cmd('equip:imperial_chain_cuirass:1');
+  const worn = await c.waitFor(hasExpr('globalVars', 'WearingLegionUni', 1), 20_000, 'uniform').then(() => true, () => false);
+  if (!worn) {
+    seam(ctx, c, 'the equipped imperial_chain_cuirass did not set WearingLegionUni 1 (LegionUniform OnPCEquip); set with gvar:');
+    await c.cmd('gvar:WearingLegionUni:1');
+    await c.waitFor(hasExpr('globalVars', 'WearingLegionUni', 1), 20_000, `${c.name}: WearingLegionUni 1`);
+  }
 }
 
 /** In the pit: the opponent vivecArenaScript should have brought in for `c`. Fetched with the
@@ -108,6 +124,7 @@ export default async function run(ctx) {
   const watchB = async () => ({ il: await stageNow(b, LEGION.quest), mg: await stageNow(b, MAGES.quest), legion: await rankOf(b, LEGION.faction), mages: await rankOf(b, MAGES.faction) });
 
   // --- 1. A's duel; B waits in Trebonius's hall.
+  await dress(ctx, a);
   await converse(ctx, a, LEGION.npc, [{ topic: 'duel', expectInfo: INFO.duel }]);
   await reaches(a, LEGION.quest, 10, `Varus's challenge (INFO ${INFO.duel})`);
   await moveTo(ctx, b, HALL.council, HALL.mages);
