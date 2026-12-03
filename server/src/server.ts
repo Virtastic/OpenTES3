@@ -3383,6 +3383,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     wantedKeyOf: (charId, cellKey) => phases.wantedKeyOf(charId, cellKey),
     hasRoom: (cellKey) => phaseBudget.hasRoom(cellKey),
     requestVariant: (cellKey, refKey, phase, opts) => world.requestVariant(cellKey, refKey, phase, opts),
+    recordOf: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey) ?? contentTable.speakerRef(refKey)?.id, // OT3-1476: a script fight names its actor
     assaultCrime: () => config.phases.forkAssaultCrime, // OT3-540
     allies: () => config.phases.forkAllies, // OT3-553
     storyUnlicensed: () => config.phases.storyUnlicensedFork, // OT3-644

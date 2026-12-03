@@ -1555,3 +1555,22 @@ test('pure: wounds expire after 5 minutes, a death in the fork keeps nothing, a 
   h.forks.onDeath({ cellKey: CELL, refKey: X, phase: K2, witnesses: [1], deathNo: 1 });
   assert.equal(h.forks.woundCount, 0, 'a kill leaves no wounds');
 });
+
+// OT3-1476 (s1121 on 59a34a14): Sjoring's "master thief" line runs StartCombat on A's client, and
+// the OT3-358 fork it opens named no record: phase.fork logged refId null, the fork's actor had
+// no record id, and the fighter's peer story (OT3-670) and the death weakening (OT3-900) were
+// asked about `undefined`. The content tables name it; the story gate still reads the request.
+test('OT3-1476 pure: a script-started fork names its actor from the content tables', () => {
+  const h = harness();
+  const deps = (h.forks as unknown as { deps: ForkDeps }).deps;
+  const asked: (string | undefined)[] = [];
+  deps.recordOf = (cell, ref) => (cell === CELL && ref === 'c:62:1' ? 'Sjoring Hard-Heart' : undefined);
+  deps.weaken = (rid) => { asked.push(rid); return undefined; };
+  assert.equal(h.forks.request({ cellKey: CELL, refKey: 'c:62:1', playerId: 3 }), 'forked');
+  const f = [...(h.forks as unknown as { forks: Map<string, { actors: Map<string, { recordId?: string }> }> }).forks.values()][0]!;
+  assert.equal(f.actors.get('c:62:1')?.recordId, 'sjoring hard-heart', 'the fork knows whom it fights (was undefined)');
+  assert.deepEqual(asked, ['sjoring hard-heart'], 'the death weakening is asked about the actor');
+  // The story licence is the request's own: a script fork of a story actor is not refused by it.
+  deps.recordOf = () => 'fargoth';
+  assert.equal(h.forks.request({ cellKey: CELL, refKey: 'c:63:1', playerId: 1 }), 'forked');
+});

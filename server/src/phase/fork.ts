@@ -154,6 +154,10 @@ export function forkLandsBlow(outcome: ForkOutcome): boolean {
 }
 
 export interface ForkDeps {
+  /** OT3-1476: the record id of a content ref, for a request that names none (a script's
+   *  StartCombat, OT3-358: server.ts onCombatOrderFork knows only the ref). Never gates the
+   *  fork (the story licence reads the request's own id); it names the fork's actor. */
+  recordOf?(cellKey: string, refKey: string): string | undefined;
   player(id: number): ForkPlayer | undefined;
   /** Online humans (the stale-fact sweep reads their facts). */
   online(): Iterable<ForkPlayer>;
@@ -280,6 +284,10 @@ export class PhaseForks {
       count('story_unlicensed'); // OT3-644: their own world's story actor, theirs to kill
     }
     if (this.deps.forkable && !this.deps.forkable(req, story)) { count('refused_not_forkable'); return 'not_forkable'; }
+    // OT3-1476: a script-started fork (OT3-358) names no record: the fork's actor, its log line
+    // (phase.fork refId), the fighter's peer story (OT3-670), the death weakening (OT3-900) and
+    // the party sharers read it from the content tables. The story gate above is unchanged.
+    const actorId = rid ?? this.deps.recordOf?.(req.cellKey, req.refKey)?.toLowerCase();
     const cur = this.deps.facts(p.charId, req.cellKey)?.[req.refKey];
     if (cur?.t === 'forked') {
       if (this.deps.ownsId?.(cur.id) === true) { count('refused_has_fact'); return 'refused'; } // OT3-271: escorting it
@@ -334,13 +342,13 @@ export class PhaseForks {
         count('refused_write');
         return 'refused';
       }
-      this.deps.beforeFight?.(p, rid);
-      const weaken = this.deps.weaken?.(rid, running.members); // OT3-900
+      this.deps.beforeFight?.(p, actorId);
+      const weaken = this.deps.weaken?.(actorId, running.members); // OT3-900
       const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
-      running.actors.set(req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' });
+      running.actors.set(req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' });
       count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
-      log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase: running.phase,
+      log('info', 'phase.fork_joined', { id: running.id, cellKey: req.cellKey, refKey: req.refKey, refId: actorId ?? null, phase: running.phase,
         ...(req.allyOf !== undefined ? { allyOf: req.allyOf } : {}) });
       this.deps.onForked?.(p, req.cellKey, req.refKey);
       return 'forked';
@@ -348,7 +356,7 @@ export class PhaseForks {
 
     const wanted = (c: string) => this.deps.wantedKeyOf(c, req.cellKey);
     const mine = wanted(p.charId);
-    const listed = this.deps.sharers?.(p, { cellKey: req.cellKey, refKey: req.refKey, ...(rid ? { recordId: rid } : {}) }) ?? [p.charId];
+    const listed = this.deps.sharers?.(p, { cellKey: req.cellKey, refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}) }) ?? [p.charId];
     // Only characters who stand in the attacker's phase of the cell now land in the fork's phase
     // with them (same facts + the same fork id = the same key), and none who hold a fact on X.
     const members = [p.charId, ...listed.filter((c) => c !== p.charId
@@ -364,8 +372,8 @@ export class PhaseForks {
     }
     const phase = this.deps.keyOf(p.charId, req.cellKey);
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
-    this.deps.beforeFight?.(p, rid);
-    const weaken = this.deps.weaken?.(rid, uniq); // OT3-900
+    this.deps.beforeFight?.(p, actorId);
+    const weaken = this.deps.weaken?.(actorId, uniq); // OT3-900
     const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { combat: p.id, ...blow, ...(seed ? { seed } : {}), ...(weaken ? { weaken } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
@@ -373,9 +381,9 @@ export class PhaseForks {
       return this.capped(p, req, v.reason ?? 'variant_refused');
     }
     this.forks.set(id, { id, cellKey: req.cellKey, phase, members: uniq, attacker: p.id, since: this.now(),
-      actors: new Map([[req.refKey, { refKey: req.refKey, ...(rid ? { recordId: rid } : {}), state: 'live' }]]) });
+      actors: new Map([[req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live' }]]) });
     count('forked');
-    log('info', 'phase.fork', { id, cellKey: req.cellKey, refKey: req.refKey, refId: rid ?? null, phase, attacker: p.id, members: uniq.length });
+    log('info', 'phase.fork', { id, cellKey: req.cellKey, refKey: req.refKey, refId: actorId ?? null, phase, attacker: p.id, members: uniq.length });
     this.deps.onForked?.(p, req.cellKey, req.refKey);
     return 'forked';
   }
