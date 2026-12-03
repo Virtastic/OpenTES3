@@ -1861,10 +1861,27 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    if (req.want !== 'webgpu') return { chosen: 'webgl2', source: req.source, reason: req.source };
    var fb = function(why){ return { chosen: 'webgl2', source: req.source, reason: why, fellBack: true }; };
    if (req.off) return fb('disabled-by-server');
-   if (tabFailed) return fb('failed-this-tab:' + tabFailed);
+   if (tabFailed) return fb(/^browser:/.test(tabFailed) ? 'failed-this-browser:' + tabFailed.slice(8) : 'failed-this-tab:' + tabFailed);
    if (!probe || !probe.ok) return fb((probe && probe.reason) || 'no-probe');
    return { chosen: 'webgpu', source: req.source, reason: req.source };
  }
+ // OT3-1499: a device hang or an unbuildable pipeline is this machine's GPU or driver, not this
+ // tab: the next tab, or tomorrow's visit, would hang the same way (a Windows iGPU hung with
+ // DXGI_ERROR_DEVICE_HUNG 3 s after its first frame). So a policy default that failed that way is
+ // remembered in the browser (localStorage opentes3.gpuFailed = {why, at}) for OMW_GPU_FAIL_KEEP_MS,
+ // and a policy boot inside that window stays on WebGL2 with reason failed-this-browser:<why>.
+ // A saved choice or ?renderer=webgpu still tries (the player or support asked), and picking a
+ // renderer in Settings clears it. raw: the stored string; '' when nothing applies.
+ var OMW_GPU_FAIL_KEEP_MS = 14 * 24 * 3600 * 1000;
+ function omwGpuFailRemembered(raw, now){
+   var r = null;
+   try { r = JSON.parse(String(raw || 'null')); } catch (e) { r = null; }
+   if (!r || typeof r.why !== 'string' || !r.why || typeof r.at !== 'number') return '';
+   if (!(now - r.at >= 0 && now - r.at < OMW_GPU_FAIL_KEEP_MS)) return '';
+   return r.why;
+ }
+ // Which running failures are the machine's (remembered), not a one-off.
+ function omwGpuFailSticky(why){ return why === 'device-lost' || why === 'gpu-errors-pipeline'; }
  function omwAdapterName(a){
    if (!a) return '';
    return [a.vendor, a.architecture].filter(Boolean).join('/') || a.description || a.device || 'unknown';
@@ -1986,7 +2003,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
    // player saying "try it", so this tab's failure record goes too.
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
-     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback');
+     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed');
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
    };
@@ -2022,6 +2039,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      var policy = cachedPolicy();
      var req = omwRendererRequest(location.search, stored, policy, family);
      var tabFailed = sess('get', 'opentes3.gpuFallback') || '';
+     if (!tabFailed && req.want === 'webgpu' && req.source === 'policy') {
+       var remembered = omwGpuFailRemembered(store('get', 'opentes3.gpuFailed'), Date.now());
+       if (remembered) tabFailed = 'browser:' + remembered;
+     }
      // OT3-960: a software adapter only with ?gpufallback=1 (tests, support); the engine reads the
      // same answer for its own adapter (omw_webgpu.cpp onAdapter).
      var softwareForced = omwGpuFallbackForced(location.search);
@@ -2091,6 +2112,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      failing = true;
      r.failed = why;
      sess('set', 'opentes3.gpuFallback', why);
+     if (r.source === 'policy' && omwGpuFailSticky(why)) store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: Date.now() }));
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
      append('[renderer] webgpu failed: ' + why + (detail ? ' (' + String(detail).slice(0, 200) + ')' : '')
        + ' -- reloading on webgl2', 'err');

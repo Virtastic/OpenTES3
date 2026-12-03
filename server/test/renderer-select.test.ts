@@ -24,7 +24,7 @@ type Any = any;
 const lib = (): Any => new Function(`${block('RENDERER')}; return { OMW_GPU_FEATURES, OMW_RENDERER_POLICY, omwBrowserFamily,
   omwRendererRequest, omwWebGpuProbe, omwRendererDecide, omwRendererLine, omwRendererTelemetry,
   OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip, omwGpuErrorFatal, omwRendererPolicyNorm, omwRendererSettingsView,
-  OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwSoftwareAdapter, omwAdapterLabel };`)();
+  OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwGpuFailRemembered, omwGpuFailSticky, OMW_GPU_FAIL_KEEP_MS, omwSoftwareAdapter, omwAdapterLabel };`)();
 
 function adapter(features: string[], info: Record<string, unknown> = { vendor: 'nvidia', architecture: 'ampere' }) {
   return { features: new Set(features), info };
@@ -322,6 +322,39 @@ test('OT3-255 the engine reports errors and a failed start to the page', existsS
 });
 
 const tick = () => new Promise((r) => setImmediate(r));
+
+test('OT3-1499 a device hang under the policy default is remembered by the browser: the next tab boots WebGL2 without hanging again', opts, async () => {
+  const L = lib(), now = 1_800_000_000_000;
+  assert.equal(L.OMW_GPU_FAIL_KEEP_MS, 14 * 24 * 3600 * 1000);
+  assert.equal(L.omwGpuFailRemembered(JSON.stringify({ why: 'device-lost', at: now - 1000 }), now), 'device-lost');
+  assert.equal(L.omwGpuFailRemembered(JSON.stringify({ why: 'device-lost', at: now - L.OMW_GPU_FAIL_KEEP_MS }), now), '', 'expires');
+  assert.equal(L.omwGpuFailRemembered('{bad', now), ''); assert.equal(L.omwGpuFailRemembered(null, now), '');
+  assert.equal(L.omwGpuFailSticky('device-lost'), true); assert.equal(L.omwGpuFailSticky('gpu-errors-pipeline'), true);
+  assert.equal(L.omwGpuFailSticky('gpu-errors'), false, 'a burst of other errors stays a tab matter');
+
+  const dflt = { webgpu: 'default', webgpuFor: ['chrome-desktop'] };
+  const a = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
+  const ra = await a.g.omwSelectRenderer();
+  assert.equal(ra.chosen, 'webgpu');
+  a.g.omwWebGpuDeviceLost(1, 'DXGI_ERROR_DEVICE_HUNG');
+  assert.equal(a.reloaded(), 1, 'this tab still reloads onto WebGL2 with its saves synced');
+  assert.equal(JSON.parse(a.ls.get('opentes3.gpuFailed')!).why, 'device-lost');
+
+  // A NEW tab (empty sessionStorage) in the same browser: no probe, no second hang.
+  const b = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
+  b.ls.set('opentes3.gpuFailed', a.ls.get('opentes3.gpuFailed')!);
+  const rb = await b.g.omwSelectRenderer();
+  assert.deepEqual([rb.chosen, rb.reason, rb.fellBack], ['webgl2', 'failed-this-browser:device-lost', true]);
+  assert.equal(b.gpuAsked(), 0);
+
+  // The player's own choice still tries WebGPU; picking a renderer clears the memory.
+  const c = boot('', { stored: 'webgpu', gpu: HW() });
+  c.ls.set('opentes3.gpuFailed', a.ls.get('opentes3.gpuFailed')!);
+  assert.equal((await c.g.omwSelectRenderer()).chosen, 'webgpu');
+  c.g.omwWebGpuDeviceLost(1, 'again');
+  c.g.omwSetRenderer(null);
+  assert.equal(c.ls.has('opentes3.gpuFailed'), false);
+});
 
 test('OT3-258 a default boot stays synchronous and learns the server policy afterwards, for the next load', opts, async () => {
   const pol = { webgpu: 'default', webgpuFor: ['chrome-desktop'] };
