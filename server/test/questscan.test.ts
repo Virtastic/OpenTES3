@@ -891,3 +891,28 @@ test('finding 137: organic-loot.json holds each plant record\'s levelled entries
   assert.deepEqual(l.lists.random_outer, { cn: 10, fl: 2, e: [['random_pearl', 1], ['ingred_ash_salts_01', 5]] });
   assert.deepEqual(l.refs['bitter coast'], { 'c:1:0': 'kollop_01', 'c:2:0': 'flora_mix' });
 });
+
+// OT3-1636 (finding 162): Bloodmoon's ColonyBaroShip shows Baro Egnatius's ship (hull, trapdoor, door)
+// exactly while Baro stands. Baro is the character's (ColonyBaro: client class, toggled on
+// ColonyService / CO_5), but the mirror script was world class: the peer read its own Baro at the
+// content default and kept the ship moored for everyone from day one. ColonyBaroShip word for word
+// (ColonyBaro cut to its toggle); a twin mirroring a ref only a world script toggles stays world.
+test('finding 162: a self-toggle mirroring a client-toggled ref\'s GetDisabled (Baro\'s ship) is client class and its refs are phase-relevant', () => {
+  const ship = 'Begin ColonyBaroShip\n\nif ( "Baro Egnatius"->GetDisabled == 1 )\n\tif ( GetDisabled == 0 )\n\t\tDisable\n\tendif\nelseif ( "Baro Egnatius"->GetDisabled == 0 )\n\tif ( GetDisabled == 1 )\n\t\tEnable\n\tendif\nendif\n\n\nEnd';
+  const room = ['baro egnatius', 'ex_co_ship_baro', 'lone', 'twin_ship'];
+  const t = run([[
+    glob('colonyservice'),
+    scpt('colonybaro', 'Begin ColonyBaro\nif ( GetJournalIndex CO_5 >= 70 )\n\tDisable\nendif\nif ( GetDisabled == 1 )\n\tif ( ColonyService >= 5 )\n\t\tEnable\n\tendif\nendif\nEnd'),
+    npc('baro egnatius', 'ColonyBaro'),
+    scpt('colonybaroship', ship), npc('ex_co_ship_baro', 'ColonyBaroShip'),
+    scpt('loneworld', 'Begin LoneWorld\nif ( GetSecondsPassed > 0 )\n\tDisable\nendif\nEnd'), npc('lone', 'LoneWorld'),
+    scpt('twinship', ship.replace('ColonyBaroShip', 'TwinShip').replace(/Baro Egnatius/g, 'lone')), npc('twin_ship', 'TwinShip'),
+    cellRefs('Raven Rock', room.map((id, i): [number, string] => [i + 1, id])),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.colonybaroship.run, c.colonybaroship.analysis.readsPlayer], ['client', ['mirror-gate']]);
+  assert.equal(c.twinship.run, 'world', 'a mirror of a ref only a world script toggles stays world');
+  const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
+  assert.deepEqual(t.refs['raven rock']?.[key('ex_co_ship_baro')]?.ops, ['disable', 'enable'], JSON.stringify(t.refs));
+  assert.equal(t.refs['raven rock']?.[key('twin_ship')], undefined);
+});

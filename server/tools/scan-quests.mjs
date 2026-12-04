@@ -199,6 +199,33 @@ export function deathGatedSelfDisable(text) {
  */
 const MEMBER_COND = /^(?:"([^"]+)"|([a-z_][\w']*))\.([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/;
 
+/** Finding 162 (OT3-1636): A SELF-TOGGLE THAT MIRRORS ANOTHER REF'S ENABLE. Bloodmoon's
+ *  ColonyBaroShip (Baro Egnatius's ship, its trapdoor and its door at Raven Rock) does nothing but
+ *  `if ( "Baro Egnatius"->GetDisabled == 1 ) Disable elseif ( ... == 0 ) Enable`. Baro is a phase
+ *  ref (ColonyBaro, client class: he comes at ColonyService 5 and goes at CO_5 70), so his state is
+ *  the character's; on the peer the script read the peer's Baro, who stands at the content default
+ *  for ever, and kept the ship moored for everyone from day one and after he left. Such a script
+ *  reads the character's world (`mirror-gate`: client class, its objects phase refs) when every
+ *  mirrored ref is toggled by a client-class script. Same narrow grammar as finding 053: only
+ *  if / elseif / else / endif / return, conditions `[x->]GetDisabled == 0|1`, a bare Enable or
+ *  Disable. Returns the mirrored ids (lowercased, sorted, non-empty), or null. */
+export function mirrorGatedSelfToggle(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const mirrored = new Set();
+  let toggles = false;
+  for (const l of lines) {
+    if (/^(begin|end|endif|else|return)\b/.test(l)) continue;
+    if (/^(enable|disable)$/.test(l)) { toggles = true; continue; }
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const m = c[1].trim().match(/^(?:(?:"([^"]+)"|([a-z_][\w']*))\s*->\s*)?getdisabled\s*(==|!=|=)\s*[01]$/);
+    if (!m) return null;
+    const who = m[1] ?? m[2];
+    if (who) mirrored.add(who);
+  }
+  return toggles && mirrored.size ? [...mirrored].sort() : null;
+}
+
 /** Finding 117 (OT3-1580): the other objects' locals a script reads in a condition
  *  (`if ( therdon.change == 1 )`), as [object, local] pairs, lowercased, sorted, deduplicated. */
 export function memberReadsOf(text) {
@@ -1416,6 +1443,15 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
     }
     if (ok) a.readsPlayer = [...new Set([...a.readsPlayer, 'member-gate'])].sort();
   }
+  // Finding 162 (OT3-1636): a self-toggle mirroring refs that a client-class script toggles.
+  const clientToggled = (obj) => Object.entries(classes).some(([sid, e]) => (e.attachedTo ?? []).includes(obj)
+    && mine(sid) && (analysis.get(sid)?.refWrites ?? []).some((w) => w === 'enable' || w === 'disable'));
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length) continue;
+    const mirrored = mirrorGatedSelfToggle(text);
+    if (mirrored && mirrored.every(clientToggled)) a.readsPlayer = [...new Set([...a.readsPlayer, 'mirror-gate'])].sort();
+  }
 }
 
 function classifyScripts(db, classes, overrides, analysis) {
@@ -2226,7 +2262,7 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   // ref, and the first toggle (a Redoran's) became the shared row, so a Telvanni friend found
   // Indarys Manor's lord gone. Faction reads count as quest state for the effects of that script.
   const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction',
-    'dead-count', 'member-gate']); // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
+    'dead-count', 'member-gate', 'mirror-gate']); // finding 162 (OT3-1636): a self-toggle mirroring a phase ref (Baro's ship) // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
   const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
   reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
   reach.storyGlobal = close([...reach.questGlobal, ...touches(isStoryGlobal)]);
