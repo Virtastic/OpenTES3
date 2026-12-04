@@ -2051,3 +2051,14 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
 - Checks (ci/capped.sh, scratch tree deleted): new `server/test/underwaterwobble.test.ts` 0 pass / 6 fail / 1 skip before,
   7/7 after; edgeaa.test.ts on the stack 19 pass / 1 skip. syn.sh postprocessor.cpp, renderingmanager.cpp,
   settingswindow.cpp rc 0; with `-D__EMSCRIPTEN__` only the pre-existing `emscripten_async_call` stub error. Notes only.
+
+## Pass 152 (2026-12-04): the fsroot layout copy fixed at its source (look-OT3-1273 and look-OT3-1359)
+
+- `look-OT3-1273.diff` (sha256 `ef04615a977e`, was `e2e6162d690c`, kept as `.pre152`) now also updates
+  `fsroot/resources/vfs/mygui/openmw_settings_window.layout` with the same WebShadowsBox hunk as the openmw copy.
+- `look-OT3-1359.diff` (sha256 `5115af0b0395`, was `6c14da1731bd`, kept as `.pre152`): its fsroot hunk is now the same
+  incremental UnderwaterWobbleBox hunk as the openmw copy, on top of 1273, instead of a whole-file rewrite.
+- Fresh `git archive` of `bc93a5836`: the eight approval patches + look-1237, 1273, 1288, 1359 all `git apply` rc 0; both
+  layout copies byte-identical. ci/capped.sh on the stack: edgeaa, look-shadow-slider, underwaterwobble, look-splash-page,
+  look-lampreach 33 pass / 0 fail / 1 skip. look-OT3-1273 alone on HEAD: edgeaa + look-shadow-slider 16 pass / 0 fail /
+  1 skip. README sha256 prefixes updated. Scratch trees deleted. Notes only.
