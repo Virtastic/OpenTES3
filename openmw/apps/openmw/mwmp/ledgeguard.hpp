@@ -44,6 +44,7 @@ namespace MWMP::LedgeGuard
         // (a "step up"), and the next sample past its edge saw a false drop from it and cut the leg.
         // A ceiling lower than this is one the walker could not pass under anyway.
         float probeUp = 96.f;
+        float deepProbe = 8192.f; // how deep the one extra ray at a cut looks for the drop (log only)
         int maxSamples = 64; // a longer leg is sampled more coarsely (bounded rays per plan)
     };
 
@@ -52,7 +53,8 @@ namespace MWMP::LedgeGuard
      *  ground under `from` itself (the walker is already falling, or the physics has no floor
      *  there), the leg is left alone (1): the guard only ever stops a walk that starts on ground. */
     template <class Ground>
-    float safeFraction(const Point& from, const Point& to, Ground&& ground, const Tunables& t = {})
+    float safeFraction(
+        const Point& from, const Point& to, Ground&& ground, const Tunables& t = {}, float* dropOut = nullptr)
     {
         const float dx = to.x - from.x, dy = to.y - from.y;
         const float len = std::sqrt(dx * dx + dy * dy);
@@ -78,7 +80,17 @@ namespace MWMP::LedgeGuard
             const float top = last + t.probeUp * scale + climb;
             const float g = ground(x, y, top, (top - last) + t.maxDrop);
             if (std::isnan(g) || last - g > t.maxDrop)
+            {
+                // The cliff's depth below the last ground, for the stand line (observability only): the
+                // sampling ray stops at maxDrop, so one deeper ray at the cut, only when asked; -1
+                // when there is no ground even `deepProbe` below (the void, an unloaded cell).
+                if (dropOut)
+                {
+                    const float deep = ground(x, y, top, (top - last) + t.deepProbe);
+                    *dropOut = std::isnan(deep) ? -1.f : last - deep;
+                }
                 return static_cast<float>(i - 1) / static_cast<float>(n);
+            }
             last = g;
         }
         return 1.f;
@@ -87,9 +99,10 @@ namespace MWMP::LedgeGuard
     /** The leg cut at the first cliff: `to` itself when safe, else the last safe sample (at its
      *  ground height). `cut` says whether it was cut; `none` that not even one step is safe. */
     template <class Ground>
-    Point clampLeg(const Point& from, const Point& to, Ground&& ground, bool& cut, bool& none, const Tunables& t = {})
+    Point clampLeg(const Point& from, const Point& to, Ground&& ground, bool& cut, bool& none, const Tunables& t = {},
+        float* dropOut = nullptr)
     {
-        const float f = safeFraction(from, to, ground, t);
+        const float f = safeFraction(from, to, ground, t, dropOut);
         cut = f < 1.f;
         none = !(f > 0.f);
         if (!cut)
@@ -100,6 +113,52 @@ namespace MWMP::LedgeGuard
             p.z = g;
         return p;
     }
+
+    /** OT3-1611 observability. The guard has no give-up: a walker whose last leg is cut the same way
+     *  on every replan stands at the edge for as long as its target stays out of reach (vanilla
+     *  would have walked it off). That is the intended outcome at Akulakhan, but a live occurrence
+     *  on an ordinary road would strand a traveller or an escort, so the peer says so: once a walker
+     *  has stood at a cut leg for `minSecs`, one line, then at most one per `every` seconds of
+     *  standing. Feed it every frame the walker stands at the cut edge (`dt` seconds); moving more
+     *  than `moveTol` from where it stood, or `clear()` (it arrived, or walks again), restarts the
+     *  stand. The rate limit survives a restart, so a walker shuffling at the edge still says at most
+     *  one line per `every` seconds. Behaviour is never changed by it. */
+    struct StandWatch
+    {
+        float minSecs = 20.f;
+        float every = 60.f;
+        float moveTol = 32.f;
+
+        bool standing = false;
+        Point at;
+        float stood = 0.f; // seconds at this spot
+        float sinceSaid = 0.f; // seconds of standing since the last line
+        bool said = false; // a line was ever said
+
+        /** True when a line is due now. */
+        bool update(const Point& pos, float dt)
+        {
+            if (!(dt > 0.f))
+                dt = 0.f;
+            sinceSaid += dt;
+            const float dx = pos.x - at.x, dy = pos.y - at.y, dz = pos.z - at.z;
+            if (!standing || dx * dx + dy * dy + dz * dz > moveTol * moveTol)
+            {
+                standing = true;
+                at = pos;
+                stood = 0.f;
+                return false;
+            }
+            stood += dt;
+            if (stood <= minSecs || (said && sinceSaid < every))
+                return false;
+            said = true;
+            sinceSaid = 0.f;
+            return true;
+        }
+
+        void clear() { standing = false; stood = 0.f; }
+    };
 }
 
 #endif

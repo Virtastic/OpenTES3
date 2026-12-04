@@ -741,6 +741,8 @@ export const metrics = {
   // OT3-647: the player's own /stuck (core/stuck.ts). result: started | moved |
   // refused_<why> | cancelled_<why>.
   stuck: reg(new Counter('opentes3_stuck_total', 'Player /stuck requests, by how they ended (core/stuck.ts).', ['result'])),
+  // OT3-1611: a walker the cliff guard stopped at an edge stood there > 20 s (peer line, core/cliffstands.ts).
+  cliffStands: reg(new Counter('opentes3_cliff_stands_total', 'Peer walkers standing > 20 s at a leg the cliff guard cut (at most one per walker a minute), by AI package (core/cliffstands.ts).', ['package'])),
   ownWater: reg(new Counter('opentes3_own_water_total', 'A client\'s own interior water level (CellWater, OT3-943), by what became of it (core/ownwater.ts).', ['result'])),
   // OT3-1102: the new-account sales watch (observe only; core/worldstate.ts noteNewAccountSale).
   newAccountSales: reg(new Counter('opentes3_new_account_sales_total',

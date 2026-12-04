@@ -126,6 +126,64 @@ int main()
         CHECK(safeFraction(Point{ 0, 0, 0 }, Point{ 100000, 0, 0 }, flat) == 1.f);
         CHECK(rays <= 65);
     }
+    {
+        // OT3-1611 observability: the drop depth at the cut, and the stand watch's threshold and rate.
+        auto chamber = rayOver([](float x, float y, float) {
+            return (std::fabs(x) <= 150.f && y >= 2400.f && y <= 3300.f) ? -200.f : -3200.f;
+        });
+        float drop = 0.f;
+        CHECK(safeFraction(Point{ -40, 2590, -180 }, Point{ 48, 3870, -250 }, chamber, Tunables{}, &drop) < 1.f);
+        CHECK(std::fabs(drop - 3000.f) < 1e-3f);
+        auto voidOver = rayOver([](float x, float, float) { return x > 300.f ? NONE : 0.f; });
+        drop = 0.f;
+        CHECK(safeFraction(Point{ 0, 0, 0 }, Point{ 1000, 0, 0 }, voidOver, Tunables{}, &drop) < 1.f);
+        CHECK(drop == -1.f);
+
+        StandWatch w;
+        const Point edge{ 0, 3290, -200 };
+        int lines = 0;
+        float firstAt = -1.f;
+        float t = 0.f;
+        for (int i = 0; i < 20 * 60 * 5; ++i) // five minutes at 20 frames a second, standing still
+        {
+            t += 0.05f;
+            if (w.update(edge, 0.05f))
+            {
+                ++lines;
+                if (firstAt < 0.f)
+                    firstAt = t;
+            }
+        }
+        CHECK(firstAt > 20.f && firstAt < 20.5f); // not before 20 s of standing
+        CHECK(lines == 5); // at ~20 s, then once a minute: 80, 140, 200, 260
+        // Shuffling within the tolerance is still standing; a real move restarts the stand.
+        StandWatch m;
+        int early = 0;
+        for (int i = 0; i < 20 * 19; ++i)
+            early += m.update(Point{ static_cast<float>(i % 20), 0, 0 }, 0.05f) ? 1 : 0;
+        CHECK(early == 0);
+        CHECK(!m.update(Point{ 500, 0, 0 }, 0.05f)); // moved: a new stand
+        CHECK(m.stood == 0.f);
+        // The rate limit survives a restart: a walker that steps along the edge every 25 s says one
+        // line per minute at most, not one per stand.
+        StandWatch s;
+        int said = 0;
+        for (int i = 0; i < 20 * 300; ++i)
+        {
+            const float x = 100.f * static_cast<float>(i / (20 * 25));
+            said += s.update(Point{ x, 0, 0 }, 0.05f) ? 1 : 0;
+        }
+        CHECK(said >= 4 && said <= 5);
+        // clear() (arrived, or walking again) restarts the stand.
+        StandWatch c;
+        for (int i = 0; i < 20 * 15; ++i)
+            c.update(edge, 0.05f);
+        c.clear();
+        int afterClear = 0;
+        for (int i = 0; i < 20 * 15; ++i)
+            afterClear += c.update(edge, 0.05f) ? 1 : 0;
+        CHECK(afterClear == 0);
+    }
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

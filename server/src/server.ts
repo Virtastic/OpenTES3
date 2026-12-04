@@ -141,6 +141,7 @@ import { startTestBots } from './dev/testbots';
 import { metrics } from './metrics';
 import { SimPeerSupervisor, type Spawner } from './core/simpeer';
 import { CombatStats } from './core/combatstats';
+import { parseCliffStand, packageLabel } from './core/cliffstands';
 import { SimHealth } from './core/simhealth';
 import { SimAdmission, SIM_ADMIT_DEFAULTS, projectHeld, footprint } from './core/simadmit';
 import { SlowPeerPolicy, SLOW_RECENT_MS } from './core/slowpeer';
@@ -2951,7 +2952,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   (combatTick as { unref?: () => void }).unref?.();
   const simPeers = new SimPeerSupervisor({
     settings: config.simPeer,
-    onLine: (text) => { combatStats.note(text); },
+    onLine: (text) => {
+      if (combatStats.note(text)) return;
+      // OT3-1611: a walker standing at a cliff the guard cut its leg at (core/cliffstands.ts).
+      const stand = parseCliffStand(text);
+      if (stand) {
+        metrics.cliffStands.inc({ package: packageLabel(stand.pkg) });
+        log('warn', 'peer.cliff_stand', { ...stand });
+      }
+    },
     // OT3-502: [simPeer] wsUrl (a wss:// or private-network URL); empty = loopback, as before.
     wsUrl: () => config.simPeer.wsUrl || `ws://127.0.0.1:${port}/ws`,
     password: config.server.password,

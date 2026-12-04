@@ -3,6 +3,7 @@
 #include <cstring>
 #include <limits>
 
+#include <components/debug/debuglog.hpp>
 #include <components/detournavigator/agentbounds.hpp>
 #include <components/detournavigator/navigator.hpp>
 #include <components/esm/util.hpp>
@@ -103,6 +104,8 @@ void MWMechanics::AiPackage::reset()
     mShortcutFailPos = osg::Vec3f();
     mTargetNotFound = false;
     mLegCut = false;
+    mLegDrop = 0.f;
+    mCutStand.clear();
 
     mPathFinder.clearPath();
     mObstacleCheck.clear();
@@ -112,7 +115,7 @@ namespace
 {
     // OT3-1611 (finding 144): a walker's straight leg from `from` toward `to`, cut at the first
     // cliff (mwmp/ledgeguard.hpp); `from` itself when not one step is safe.
-    osg::Vec3f clampWalk(const osg::Vec3f& from, const osg::Vec3f& to)
+    osg::Vec3f clampWalk(const osg::Vec3f& from, const osg::Vec3f& to, float& drop)
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const auto ground = [world](float x, float y, float zTop, float depth) -> float {
@@ -122,7 +125,7 @@ namespace
         };
         bool cut = false, none = false;
         const MWMP::LedgeGuard::Point p = MWMP::LedgeGuard::clampLeg(
-            { from.x(), from.y(), from.z() }, { to.x(), to.y(), to.z() }, ground, cut, none);
+            { from.x(), from.y(), from.z() }, { to.x(), to.y(), to.z() }, ground, cut, none, {}, &drop);
         if (!cut)
             return to;
         if (none)
@@ -246,7 +249,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                 {
                     if (rebuilt)
                     {
-                        const osg::Vec3f end = clampWalk(position, lastPos);
+                        const osg::Vec3f end = clampWalk(position, lastPos, mLegDrop);
                         if ((end - lastPos).length() > 1.f)
                         {
                             mLegCut = true;
@@ -263,7 +266,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                         mPathFinder.addPointToPath(dest);
                     else if (!mLegCut)
                     {
-                        const osg::Vec3f end = clampWalk(lastPos, dest);
+                        const osg::Vec3f end = clampWalk(lastPos, dest, mLegDrop);
                         if ((end - dest).length() > 1.f)
                             mLegCut = true;
                         if ((end - lastPos).length() > 1.f)
@@ -299,8 +302,19 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
         actor.getClass().getMovementSettings(actor).mPosition[1] = 0;
         zTurn(actor, getZAngleToPoint(position, dest));
         world->removeActorPath(actor);
+        // OT3-1611 observability: the guard has no give-up, so a walker whose last leg is cut the
+        // same way on every replan stands here as long as its target is out of reach. Say so on the
+        // peer after 20 s, at most once a minute per walker (server: opentes3_cliff_stands_total).
+        if (MWMP::isSimPeer() && mCutStand.update({ position.x(), position.y(), position.z() }, duration))
+            Log(Debug::Info) << "[mp] cliff stand on peer: " << actor.getCellRef().getRefId().toDebugString()
+                             << " stood " << static_cast<int>(mCutStand.stood) << " s at ("
+                             << static_cast<int>(position.x()) << "," << static_cast<int>(position.y()) << ","
+                             << static_cast<int>(position.z()) << "), target " << static_cast<int>(distToTarget)
+                             << " u, drop " << static_cast<int>(mLegDrop) << " u, package "
+                             << static_cast<int>(getTypeId());
         return false;
     }
+    mCutStand.clear();
     if (isDestReached || mPathFinder.checkPathCompleted()) // if path is finished
     {
         // turn to destination point
