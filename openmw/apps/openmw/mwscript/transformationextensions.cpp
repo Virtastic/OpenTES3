@@ -26,6 +26,10 @@
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
+#include "../mwmechanics/levelledlist.hpp"
+#include "../mwworld/esmstore.hpp"
+#include <components/esm3/loadlevlist.hpp>
+#include <optional>
 
 #include "interpretercontext.hpp"
 #include "ref.hpp"
@@ -637,13 +641,34 @@ namespace MWScript
         // AI-off statue only this engine has and nobody asked the holder for: the fabricants never
         // fought anyone. Routed like PlaceAt: a "spawn" note, which scripts/mp turns into the
         // server's private QuestSpawn ask. True when the opcode is done (nothing placed here).
+        // OT3-1063 finding 180: THE ACTOR A SCRIPT'S PLACEMENT MAKES, when a holder simulates the
+        // world: the record itself for a creature or NPC, and for a levelled creature list
+        // (fab_cent_fight_watch's PlaceItem "in_dwe_all_tribunal", Bamz-Amschend) the roll, made
+        // here against this player's level as vanilla rolls it. isActor() is false for a LEVC, so
+        // it was placed locally: its creature an AI-off statue on this client alone, gone at relog.
+        // An empty id: the list rolled nothing. nullopt: not an actor, place it here as before.
+        static std::optional<ESM::RefId> holderActorRecord(const MWWorld::Ptr& ptr, const ESM::RefId& itemID)
+        {
+            if (MWMP::localSpawnsEnabled())
+                return std::nullopt;
+            if (ptr.getClass().isActor())
+                return itemID;
+            if (ptr.getType() != ESM::CreatureLevList::sRecordId)
+                return std::nullopt;
+            const MWWorld::ESMStore& esm = *MWBase::Environment::get().getESMStore();
+            return MWMechanics::getLevelledItem(esm.get<ESM::CreatureLevList>().find(itemID), true,
+                MWBase::Environment::get().getWorld()->getPrng());
+        }
+
         static bool placeActorThroughHolder(const MWWorld::Ptr& ptr, const ESM::RefId& itemID,
             const MWWorld::CellStore& store, const ESM::Position& pos)
         {
-            if (!ptr.getClass().isActor() || MWMP::localSpawnsEnabled())
+            const std::optional<ESM::RefId> actorId = holderActorRecord(ptr, itemID);
+            if (!actorId)
                 return false;
-            MWMP::recordScriptNote({ "spawn", {}, false, itemID.serializeText(), 1, MWMP::cellKeyOf(store), {},
-                { pos.pos[0], pos.pos[1], pos.pos[2] } });
+            if (!actorId->empty())
+                MWMP::recordScriptNote({ "spawn", {}, false, actorId->serializeText(), 1, MWMP::cellKeyOf(store), {},
+                    { pos.pos[0], pos.pos[1], pos.pos[2] } });
             return true;
         }
 
@@ -791,16 +816,19 @@ namespace MWScript
                     // gated on GetPCSleep / OnActivate / a dialogue result, which only happen
                     // here), so the request travels: scripts/mp asks the server to have the
                     // holder spawn it, at vanilla's first-choice spot (safePlaceObject dir 0..3).
-                    if (ref.getPtr().getClass().isActor() && !MWMP::localSpawnsEnabled())
+                    const std::optional<ESM::RefId> actorId = holderActorRecord(ref.getPtr(), itemID); // finding 180
+                    if (actorId)
                     {
-                        if (i == 0)
+                        // A levelled list rolls once per body (vanilla); a plain actor goes once, with the count.
+                        const bool levelled = *actorId != itemID;
+                        if ((i == 0 || levelled) && !actorId->empty())
                         {
                             const ESM::Position ipos = actor.getRefData().getPosition();
                             const osg::Quat orientation(ipos.rot[2], osg::Vec3f(0, 0, -1));
                             const osg::Vec3f axis = direction < 2 ? osg::Vec3f(0, 1, 0) : osg::Vec3f(1, 0, 0);
                             const float sign = (direction == 0 || direction == 3) ? 1.f : -1.f;
                             const osg::Vec3f at = ipos.asVec3() + (orientation * axis) * (distance * sign);
-                            MWMP::recordScriptNote({ "spawn", {}, false, itemID.serializeText(), count,
+                            MWMP::recordScriptNote({ "spawn", {}, false, actorId->serializeText(), levelled ? 1 : count,
                                 MWMP::cellKeyOf(*actor.getCell()), {}, { at.x(), at.y(), at.z() } });
                         }
                         continue;

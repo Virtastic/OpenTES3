@@ -1167,3 +1167,23 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - No new finding. Guard test `server/test/movedclient-sideeffects.test.ts` (retail): the 17 stay client class
   and carry no per-friend-duplicating op. tsc: clean for it; 2 errors already on the branch in puppet-mirror-effects.test.ts (OT3-1538, line 56: string | undefined).
 - Next finding 180.
+
+## Pass 125 (2026-12-04): one-shot activator locals across a relog; Mournhold side quests
+
+- **Pass 124's open item, verdict no defect.** A client-class activator's doOnce is the character's own:
+  the activation watch (quests.lua onActivate, 6 s, extended while moving: finding 174) and the own-cell
+  watches (armOwnCellWatches, every client-class scripted ref in the cell) relay it, the server files it
+  (storeCharMemberVar) and every cell entry replays it, as a vanilla save keeps locals. Only menu-wait values
+  are kept out (finding 171/172), and the scanner's menuLocals never takes a doOnce (menuwaits.test.ts).
+  bill_gts_cursed_chest sets doOnce in the OnActivate frame (MessageBox with no buttons: not a menu wait), so
+  after a relog the chest opens normally and never raises the guardians again; the guardians' getimBoy is
+  covered by the own-cell watch (BILL_GTs_Skeletal_Guardians is client class).
+- **Museum of Artifacts:** Torasa Aram's 33 locals and the 32 display scripts (Museum*) are all client class
+  (reads-player); each display reads that character's own Torasa local. No finding in the time-box.
+- **Finding 180 (OT3-1663), fixed (engine):** fab_cent_fight_watch's PlaceItem of the LEVC
+  `in_dwe_all_tribunal` (Hearthfire Hall) was placed locally: isActor() is false for a levelled list.
+  holderActorRecord rolls it and routes the creature. placeitemactor.test.ts 4/4, syn-hooks ok.
+- Not done (next pass): Great Bazaar merchant stock per character, Dorom/Plaza Brindisi fights
+  (MatchMake*, SadriFight, karrod*), Godsreach houses; peer-side `cellChanged` in the world-class
+  fab_cent_attack/fab_cent_fight_die (they read the watcher's per-character fight_state).
+- Next finding 181.

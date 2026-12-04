@@ -30,7 +30,7 @@ test('finding 146: PlaceItemCell and PlaceItem route an actor to the holder on a
     const src = readFileSync(SRC, 'utf8');
     const helper = src.slice(src.indexOf('static bool placeActorThroughHolder'));
     assert.ok(src.includes('static bool placeActorThroughHolder'), 'no actor routing helper');
-    assert.match(helper.slice(0, 800), /isActor\(\)\s*\|\|\s*MWMP::localSpawnsEnabled\(\)\)\s*return false;/);
+    assert.match(helper.slice(0, 800), /holderActorRecord\(ptr, itemID\);\s*if \(!actorId\)\s*return false;/);
     assert.match(helper.slice(0, 800), /recordScriptNote\(\{\s*"spawn"/);
     for (const op of ['OpPlaceItemCell', 'OpPlaceItem']) {
       const body = classBody(src, op);
@@ -58,4 +58,45 @@ test('finding 146 on the retail masters: the actor PlaceItem rows are the machin
     }
     assert.deepEqual([...rows].sort(), ['sotha_machine1:fabricant_machine_1', 'werestatue1script:bm_werewolf_maze1',
       'werestatue2script:bm_werewolf_maze1']);
+  });
+
+// Finding 180: a LEVELLED CREATURE list is no actor to isActor(), so fab_cent_fight_watch's two
+// PlaceItem "in_dwe_all_tribunal" (Bamz-Amschend, Hearthfire Hall, TR_Bamz) built the list on the
+// client: its creature a local AI-off statue nobody else saw, lost at relog with fight_state 3 kept.
+test('finding 180: a levelled creature list placed by a script is rolled and routed to the holder',
+  existsSync(SRC) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+    const src = readFileSync(SRC, 'utf8');
+    const at = src.indexOf('static std::optional<ESM::RefId> holderActorRecord');
+    assert.ok(at >= 0, 'no holderActorRecord');
+    const helper = src.slice(at, at + 900);
+    assert.match(helper, /localSpawnsEnabled\(\)\)\s*return std::nullopt;/);
+    assert.match(helper, /isActor\(\)\)\s*return itemID;/);
+    assert.match(helper, /ESM::CreatureLevList::sRecordId/);
+    assert.match(helper, /getLevelledItem\(/);
+    const placeAt = classBody(src, 'OpPlaceAt');
+    assert.match(placeAt, /holderActorRecord\(ref\.getPtr\(\), itemID\)/, 'PlaceAt* still asks isActor() alone');
+  });
+
+test('finding 180 on the retail masters: the only levelled-list placement is the Bamz-Amschend fight',
+  MW ? {} : { skip: 'no retail Tribunal.esm under play/mwdata' }, async () => {
+    const { readRecords, zstr, sub } = await import('../tools/esm-reader.mjs' as string) as {
+      readRecords: (p: string) => Iterable<{ type: string; subs: [string, Buffer][] }>; zstr: (b?: Buffer) => string;
+      sub: (r: { subs: [string, Buffer][] }, n: string) => Buffer | undefined };
+    const levc = new Set<string>(); const scripts: string[] = [];
+    for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) {
+      for (const r of readRecords(join(MW!, f))) {
+        if (r.type === 'LEVC') levc.add(zstr(sub(r, 'NAME')).toLowerCase());
+        if (r.type === 'SCPT') scripts.push(zstr(sub(r, 'SCTX')));
+      }
+    }
+    const rows = new Set<string>();
+    for (const text of scripts) {
+      const name = /^\s*begin\s+(\S+)/i.exec(text)?.[1]?.toLowerCase();
+      for (const line of text.split(/\r?\n/)) {
+        const m = /^\s*(?:"[^"]*"\s*->\s*)?place(?:item(?:cell)?|atpc|atme|at)\s*,?\s*"?([^"\s,]+)"?/i.exec(line.split(';')[0] ?? '');
+        const id = m?.[1]?.toLowerCase();
+        if (id && levc.has(id)) rows.add(`${name}:${id}`);
+      }
+    }
+    assert.deepEqual([...rows].sort(), ['fab_cent_fight_watch:in_dwe_all_tribunal']);
   });
