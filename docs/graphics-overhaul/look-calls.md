@@ -2,17 +2,18 @@
 
 ## LOOK-CALLS brief for the maintainer (pass 171, 2026-12-04): read this first
 
-Six look diffs are ready (`~/opentes3-work/gfx-diffs-combined/`). Each is off by default: with no query the game looks as it does now.
+Seven look diffs are ready (`~/opentes3-work/gfx-diffs-combined/`). Each is off by default: with no query the game looks as it does now.
 - **OT3-1237 splash paintings** (`look-OT3-1237.diff`): retail Splash art behind the loading box at 35%. `?splash=1`. ~0 ms/frame. Page only (image rebuild, no rebake). Proof: s1011 with and without.
 - **OT3-1273 Real-time Shadows choice** (`look-OT3-1273.diff`): Options > Detail off / actors / all. `?shadowslider=1`. 0 while hidden. Engine bake. Proof: s1280 per choice.
 - **OT3-1288 lamp reach** (`look-OT3-1288.diff`): `?lampreach=1.0..3.0`; 1.75x stays default, 1.0 = original. Page only. Proof: s1280 Balmora night.
 - **OT3-1359 underwater wobble** (`look-OT3-1359.diff`): hidden omwfx pass, `?uwwobble=1` + Options checkbox. 0 above water, ~0.05 ms Arc under water. Bake; needs 1273. Proof: U-series dives.
 - **OT3-1350 Dwemer steam** (`look-OT3-1350.diff`): retail steam on the 41 exterior Dwemer stacks. `?dwsteam=1`. Est. <0.1 ms. Bake. Proof: s1280 ruin stills.
 - **OT3-1233 ground blood** (`look-OT3-1233.diff`, pass 170): pool of 24 red quads in one draw, lit like the ground, one down-ray per 100 ms. `?blooddecals=1`, `[Game] blood decals = false` on every tier. Bake. Applies only last in the stack order; softer than the plan (no fade by type, red only). Proof: s1280 combat stills on and off.
+- **OT3-1651 blizzard wrap-around** (`look-OT3-1651.diff`, pass 189): the blizzard's flakes get rain and snow's 1024 x 1024 x 800 wrap box, so they stop sliding with the camera and running out while walking. Vanilla and upstream behave as today, hence a look call. `?blizzardwrap=1`, `[Game] web blizzard wrap around = false` on every tier. 0 ms (one operator per blizzard system). Bake. Applies last (on 1233). Proof: s1280 `solstheim-moesring-blizzard` pose, walking, on and off.
 
 Already applied as bug fixes, awaiting the next bake/sweep: OT3-1220 friends' blood (5ad255233, 21b579166 + peer build), OT3-1202 blood on the body (67a3b7e3a, 0a347df90).
 
-Stack check (pass 171, fresh `git archive` of OpenTES3 `53d5cde80`: all 14 diffs `git apply` rc 0 in order (rank1, rank2, rank3, rank5, rank6, rank6b, rank7, rank10, look 1237, 1273, 1288, 1359, 1350, 1233). rank1 had drifted (one `play/index.html` hunk, context moved by OT3-1642 5d6ad0e54) and was refreshed; the old copy is `rank1-all.pre171.diff`).
+Stack check (pass 171, fresh `git archive` of OpenTES3 `53d5cde80`: all 14 diffs `git apply` rc 0 in order (rank1, rank2, rank3, rank5, rank6, rank6b, rank7, rank10, look 1237, 1273, 1288, 1359, 1350, 1233); pass 189 adds look 1651 as the 15th, rc 0 on `ca2caef63`. rank1 had drifted (one `play/index.html` hunk, context moved by OT3-1642 5d6ad0e54) and was refreshed; the old copy is `rank1-all.pre171.diff`).
 
 Step-2 calls still without a patch (estimates): OT3-1207 water splashes (2-3 days); OT3-1412 eyeshine (2-2.5 days, plan in `look-OT3-1412-plan.md`); OT3-1184 G3 (1 day after G1); OT3-1351 night lift (already `?nightlift=1`, judge from batch stills).
 

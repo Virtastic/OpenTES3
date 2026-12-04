@@ -2247,3 +2247,17 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
   fields and ignore `programsNew=`/`linkMs=`/`linkMaxMs=`. Rides the next engine bake.
 - `stack-check.sh` on `fc382d15f`: all 14 diffs apply with no drift (no `.preNNN` needed), 160/150/0/10 tests,
   tsc rc 0, Lua runner 4347/0; glperf.test.ts 13/13 on the stacked tree too.
+
+## Pass 189 (2026-12-04): the blizzard wrap-around as a look diff (OT3-1651)
+
+- `look-OT3-1651.diff` (5 files, +53/-1, sha256 prefix `b5b8565d6d24`): `sky.cpp` adds `wrapForEffect =
+  occlusionEnabledForEffect || (Settings::game().mWebBlizzardWrapAround && effect == blizzard)` and gates the
+  `WrapAroundOperator` on it; occlusion stays rain and snow only. New `[Game] web blizzard wrap around = false`
+  (game.hpp, settings-default.cfg), page flag `?blizzardwrap=1|0` in the [Game] block, no tier writes it. Off by
+  default because vanilla and upstream leave the blizzard without the wrap (look call 7 in look-calls.md).
+- Checks (host, no docker): `server/test/look-blizzardwrap.test.ts` 2/2 with the diff, 0/2 without (engine and page
+  hunks stashed). `syn-hooks.sh` on sky.cpp and game.hpp: rc 0 with and without `OMW_TEST_HOOKS`.
+  `stack-check.sh` (now 15 diffs, 1651 last) on `ca2caef63`: all apply rc 0, 162 tests 152 pass 0 fail 10 skip,
+  tsc rc 0, Lua runner 4347/0 RUNNER COMPLETE. Not baked, not run.
+- Proof after a yes and a bake: s1280 `solstheim-moesring-blizzard` pose (pass 188) with and without the flag,
+  plus a short walk: flakes stay put in the world with it, slide with the eye without.

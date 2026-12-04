@@ -59,6 +59,8 @@ s1220, s1341; none of them saves a picture), so nothing here is measured on scre
   (Bloodmoon.bsa is in the fallback-archive list in `play/index.html`).
 - Nothing found that is broken by the browser or by multiplayer in the Solstheim weather path.
 
+**Pass 189:** the diff is ready: `~/opentes3-work/gfx-diffs-combined/look-OT3-1651.diff` (`?blizzardwrap=1`, off by default; look-calls.md).
+
 ## The Solstheim frames: s1280 poses (pass 188, OT3-1651)
 
 Pass 187 found no Solstheim screenshot on record. Three opt-in places now sit in the draw-up
