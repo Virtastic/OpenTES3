@@ -795,3 +795,8 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **Suite gate** on the hotfix 10 snapshot of aa6169515: 5285 tests, 3771 pass, 1 fail, 1513 skipped. The one failure was mopbroken.test.ts (OT3-1621, 4af9ae17a): its retail counts read openmw/files/data/meshfixes/meshfixes.yaml, absent from a server-only copy (2437 repaired inverted normals instead of 2436). It now skips there. Test only.
 - **Rest and training hunt:** nothing found.
 - **Note, not a defect:** the cure check sees a plain Wait reported the same way as a rest (no bed); the hours it allows are the same, so no honest player is flagged.
+
+## Pass 88 (2026-12-04): travel with a friend, werewolves, rest interruptions
+
+- **Finding 151 (OT3-1622), fixed (server).** A party follow accepted after the leader had moved on landed the member wherever the leader went next, for the first trip's fare. The member now lands at the trip's end unless the leader is still in that cell.
+- **Read, no defect:** a rest interruption's creature is spawned by the holder (waitdialog.cpp asks the peer); a witnessed werewolf transformation sets that character's own PCKnownWerewolf and bounty (OT3-348), and the peer's NPCs read the avatar's flag.

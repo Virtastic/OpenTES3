@@ -1534,7 +1534,9 @@ export class Social {
   }
 
   // ------------------------------------------------------------ group travel (OT3-79)
-  private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true; hours?: number }>();
+  /** `dest`: where the leader's trip set them down (finding 151); absent for a summon. */
+  private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true; hours?: number;
+    dest?: { cellKey: string; x: number; y: number; z: number } }>();
   private readonly lastSummonAt = new Map<AccountKey, number>();
 
   /** The leader took a travel service out of `from`. Members standing in that cell (or one
@@ -1570,6 +1572,11 @@ export class Social {
     fare = Math.max(0, Math.min(Math.round(fare), 100_000));
     hours = travelHours(hours);
     const expires = this.d.now() + FOLLOW_TTL_MS;
+    // Finding 151: the trip's landing, read now (the accepted cell change out of `from` has just
+    // set the leader down; lastDeclared is the arrival even before player.pose is rewritten).
+    const at = player.lastDeclared ?? player.pose;
+    const dest = player.cellKey && player.cellKey.toLowerCase() !== from.toLowerCase() && at
+      ? { cellKey: player.cellKey, x: at.x, y: at.y, z: at.z } : undefined;
     for (const m of members) {
       if (m === me) continue;
       const p = this.onlinePlayer(m);
@@ -1578,7 +1585,7 @@ export class Social {
       const near = there === from
         || (parseExterior(there) !== null && parseExterior(from) !== null && cellsVisible(there, from));
       if (!near) continue;
-      this.follows.set(m, { leader: me, fare, expires, ...(hours > 0 ? { hours } : {}) });
+      this.follows.set(m, { leader: me, fare, expires, ...(hours > 0 ? { hours } : {}), ...(dest ? { dest } : {}) });
       p.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(me), leaderName: player.name, fare });
     }
   }
@@ -1600,18 +1607,25 @@ export class Social {
     // travel follow is the same teleport, so the same rules apply to it (both ends, and the
     // destination cell).
     if (offer.summon && !this.d.summon?.enabled) return 'disabled';
-    const why = this.summonBlocked(leader) ?? this.summonBlocked(player);
+    // Finding 151: A TRIP FOLLOWED IS THAT TRIP. While the leader still stands in the cell the
+    // trip set them down in, the member lands beside them (their live spot). Once the leader has
+    // gone on -- a second strider or guide, a door into a dungeon or a house locked for the
+    // member, a Recall -- the member lands where the TRIP ended, as the member's own ticket would
+    // have put them, not wherever the leader went next for the first trip's fare.
+    const moved = offer.dest !== undefined && leader.cellKey.toLowerCase() !== offer.dest.cellKey.toLowerCase();
+    const land = moved ? offer.dest! : { cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z };
+    const why = (moved ? undefined : this.summonBlocked(leader)) ?? this.summonBlocked(player);
     if (why) return why;
-    if (this.summonDenied(leader.cellKey)) return 'no_teleport';
+    if (this.summonDenied(land.cellKey)) return 'no_teleport';
     let fare = offer.fare, paid = 0;
     if (fare > 0 && this.d.chargeGold) {
       if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return 'cannot_afford';
       paid = fare; fare = 0;
     }
-    // The teleport this asks for is explained (#361), only as a landing on the leader's spot.
-    player.serverMove = { cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z, at: Date.now() };
+    // The teleport this asks for is explained (#361), only as a landing on that spot.
+    player.serverMove = { ...land, at: Date.now() };
     player.peer.sendEvent('PartyFollowGo', {
-      cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z, fare,
+      cellKey: land.cellKey, x: land.x, y: land.y, z: land.z, fare,
       ...(paid > 0 ? { paid } : {}),
       // Finding 082: the trip's hours, which the member's client rests and advances as the
       // Travel window does for the leader (a summon is no trip: none).

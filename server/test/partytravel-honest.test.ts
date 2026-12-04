@@ -224,3 +224,30 @@ for (const [what, from, to, order, claimed, want] of [
     assert.equal(go.hours, want);
   });
 }
+
+// Finding 151: a member who says yes after the leader has gone on (a door into a house or a
+// dungeon locked in the member's world, a second trip, a Recall) lands where the TRIP ended, as
+// their own ticket would have put them: not wherever the leader went next, for the first fare.
+test('finding 151: the leader has gone on before the yes: the member lands at the trip\'s end', async (t) => {
+  const { lead, mate, gold } = await boot(t, SEYDA);
+  await leaderTravels(lead, SEYDA, BALMORA, 'jump-first');
+  const prompt = (await mate.c.waitEvent('PartyFollowPrompt')).value as Prompt;
+  // The leader walks on: the server's record of them is now another cell.
+  lead.me().cellKey = GUILD_A.cellKey;
+  lead.me().pose = { ...lead.me().pose!, x: GUILD_A.x, y: GUILD_A.y, z: GUILD_A.z };
+  mate.c.sendEvent('PartyFollow', { acct: prompt.leaderAcct });
+  const go = (await mate.c.waitEvent('PartyFollowGo')).value as Spot & { paid?: number };
+  assert.deepEqual([go.cellKey, go.x, go.y, go.z, go.paid], [BALMORA.cellKey, BALMORA.x, BALMORA.y, BALMORA.z, FARE],
+    'the member is set down at the strider port the trip ended at, for that trip\'s fare');
+  assert.equal(await gold(mate, PURSE - FARE), PURSE - FARE);
+});
+
+test('finding 151: the leader still in the trip\'s cell: the member lands on their live spot', async (t) => {
+  const { lead, mate } = await boot(t, SEYDA);
+  await leaderTravels(lead, SEYDA, BALMORA, 'cell-first');
+  const prompt = (await mate.c.waitEvent('PartyFollowPrompt')).value as Prompt;
+  lead.me().pose = { ...lead.me().pose!, x: BALMORA.x + 300 };
+  mate.c.sendEvent('PartyFollow', { acct: prompt.leaderAcct });
+  const go = (await mate.c.waitEvent('PartyFollowGo')).value as Spot;
+  assert.deepEqual([go.cellKey, go.x], [BALMORA.cellKey, BALMORA.x + 300], 'beside the leader, where they stand now');
+});
