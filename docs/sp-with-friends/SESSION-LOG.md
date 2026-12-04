@@ -905,3 +905,11 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **FG_RatHunt split by two unpartied friends:** each keeps only their own kills; the friend's kills stand again after the reset, so neither is stranded for good (unlike finding 163's phase copies). Partied friends share the tally (OT3-90).
 - **Licence scan:** every story-kills actor with no stage below its kill index (the B1-B8 kill lists, the hortator councillors, tr_dbattack's assassins) is either not an operator story actor (no licence needed) or one by design (crassius curio, nibani maesa, sul-matuul: OT3-164). No defect.
 - Open lead, not filed: crassius curio is unhurtable for everyone (an operator story actor whose only kill stages, b6_*hort 5, are the quests' first stages), so the vanilla Hlaalu hortator route of killing a councillor is closed for him. That is a product call on OT3-164, not a friends defect.
+
+## Pass 105 (2026-12-04): a friend kills the bounty target; the Dark Brotherhood attacks with two friends
+
+- **s1571 written (unrun):** B (no contract) kills Dura gra-Bol (FG_OrcBounty, AIDT fight 30: a townsperson,
+  so B's first blow forks her; a shared death would be a 2 h `reset`); A's tally stays 0, A finds her
+  standing, kills her and Eydis pays (INFO 1315817146980114093: journal >= 10, Dead >= 1). node --check only.
+- **Finding 166 (OT3-1640):** TR_DBAttack 10 was party-credited (writer: db_assassinScript OnDeath, not the
+  GetPCSleep script). Fixed in sleepStages. The rest of the DB review: no defect (see 166).
