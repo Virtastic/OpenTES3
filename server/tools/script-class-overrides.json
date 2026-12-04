@@ -10,6 +10,11 @@
    "run": "client",
    "reason": "OT3-943: the Temple Sewers West flood is the character's who pulled the lever (DECISIONS-V2 OT3-943): their client raises its own water and declares it for its avatar; the Black Dart SetHealth 25 is ordered to the peer (OT3-291 dynamic-stat order).",
    "textHash": "62363cbdb189ff98"
+  },
+  "sotha_machine2": {
+   "run": "client",
+   "reason": "OT3-1063 finding 119: the Dome of Serlyn fabricant machine is one interlock split over two lever scripts. sotha_machine1 (lever 1, door 1, the fabricant timer) is client class (GetStandingPC) and reads \"act_sotha_mach_door2\".state; sotha_machine2 (lever 2, door 2) ran on the sim peer, so its door2.state never reached any client's engine: lever 1 was never locked by an open door 2 and the machine kept making fabricants with door 2 open, and lever 2 judged door 1 by the peer's copy, not the character's. Both levers run on the character's own client, like the water levers (OT3-943).",
+   "textHash": "39422648d28c0aa2"
   }
  }
 }

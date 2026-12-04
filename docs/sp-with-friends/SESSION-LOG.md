@@ -445,3 +445,18 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   phase item fact) and OnDeath (granted to killers) are per character too.
 - Retail scan diff for both: exactly therdon2script and highpocketsscript world -> client.
 - Not run: needs engine rebake + peer rebuild; the C++ change was not compiled (no docker).
+
+## Pass 47 (2026-12-04)
+
+- **s1555** (OT3-1582): the two-client relog scenario pass 46 asked for. A plays MS_JobHunt by real
+  dialogue (Ilnori's "become an adventurer", Therdon's "drink away" chain), B beside A never talks;
+  hall, tavern, then A relogs in the hall (finding 117's login restore). Plan test s1555plan.test.ts.
+  Not run (needs the rebake with 116-117).
+- **Audit of member-reads.json** (62 refs): for each cross-object local a client script reads, who
+  writes it. One defect: **finding 119** (OT3-1583), the Dome of Serlyn fabricant machine, whose
+  lever 2 script ran on the peer while lever 1's read its door; sotha_machine2 overridden to client.
+  Every other writer is client class or a dialogue result (list in 119).
+- Lead for the next pass: sotha_machine1 places a fabricant (PlaceItemCell) on every client in the
+  Dome; with two friends there, check that each sees the right number (private QuestSpawn per
+  runner, or doubled).
+
