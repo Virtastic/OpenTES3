@@ -85,7 +85,7 @@ Pass 89 fetched each MR's diff (`gitlab.com/OpenMW/openmw/-/merge_requests/<n>.d
 | !5652 particle affectors on saved particles | clean | `components/nifosg/nifloader.cpp` (`applyToSavedParticles`, GrowFade/Color affectors at load; the manual `partsys->update(0.0)` moves after the programs) + test in `testnifloader.cpp` | cherry-pick | none textual. Look check: saved particles (smoke, ash motes in prebuilt .nif) appear at load at their right size/alpha instead of popping in on frame 2 |
 | !5636 star rotation from game time | clean | `apps/openmw/mwrender/sky.cpp` (~543, ~568), `sky.hpp` (drops `mAtmosphereNightRoll`) | cherry-pick | game time is the client's own (per-character rest clock under phases): friends in different phases may see different star angles, which is right; same phase = same sky. sky.cpp's web blocks (`:360`, `:374`, OT3-923 clouds) are untouched |
 | !5608 vanilla moon phases/visibility | one hunk fails | `apps/openmw/mwworld/weather.cpp`, `weather.hpp`, `mwrender/sky.cpp`, test `apps/openmw_tests/mwworld/testweather.cpp` | the failing hunk only adds `safeDivide()` beside `calculateStormDirection`, whose signature differs (ours: `const std::string&`, upstream: `VFS::Path::NormalizedView`); insert `safeDivide` by hand, the rest (945 added lines, mostly the test) applies | weather.cpp has no web markers. Moon phase follows each client's game day: same per-phase note as !5636. Biggest item of the bundle; review the test, not the whole diff |
-| !5689 moon texture LOD bias | clean | `apps/openmw/mwrender/skyutil.cpp:575-` (`setLODBias(-0.75f)` on `mPhaseTex`, `mCircleTex`) | **a no-op on the web**: our OSG patch skips `GL_TEXTURE_LOD_BIAS` under `__EMSCRIPTEN__` (`deps/src/osg/src/osg/Texture.cpp:2042`, not a WebGL2 pname), and WebGPU samplers have no bias either. Port as a shader bias instead: `files/shaders/compatibility/sky.frag:46-47` (`paintMoon`) `texture2D(diffuseMap, diffuseMapUV, -0.75)` and the same on `maskMap` (fragment-shader bias is valid in GLSL ES 3); the WebGPU sky moon path needs `textureSampleBias` | keep the C++ line too (desktop parity, harmless) |
+| !5689 moon texture LOD bias | clean | `apps/openmw/mwrender/skyutil.cpp:575-` (`setLODBias(-0.75f)` on `mPhaseTex`, `mCircleTex`) | **a no-op on the web**: our OSG patch skips `GL_TEXTURE_LOD_BIAS` under `__EMSCRIPTEN__` (`deps/src/osg/src/osg/Texture.cpp:2042`, not a WebGL2 pname), and WebGPU samplers have no bias either. Port as a shader bias instead: `files/shaders/compatibility/sky.frag:46-47` (`paintMoon`) `texture2D(diffuseMap, diffuseMapUV, -0.75)` and the same on `maskMap` (fragment-shader bias is valid in GLSL ES 3); WebGPU needs no extra code: the moon is drawn by the baked `sky.frag` (pass 90 below; naga 30.0.1 emits `textureSampleBias` for the 3-argument lookup) | keep the C++ line too (desktop parity, harmless) |
 | !5532 preload without hysteresis | clean | `apps/openmw/mwworld/cellpreloader.cpp` (~397: abort a stale terrain preload when the grid set changes), `scene.cpp` (~1145: `getNewGridCenter(predictedPos, nullptr)`) | cherry-pick first | scene.cpp has 32 web markers but none in these hunks. An aborted preload drops an in-flight `/mwdata` stream read: check the StreamFS miss count in s1549 does not rise |
 | !5554 preload around a static camera | clean **after !5532** (except `apps/openmw_tests/CMakeLists.txt`, add `mwworld/testpositioncellgrid.cpp` by hand) | `mwrender/camera.cpp/.hpp`, `renderingmanager.cpp`, `cellpreloader.cpp`, `scene.cpp`, new `mwworld/positioncellgrid.cpp` | cherry-pick after !5532 | measure with s1549 (cell crossing) before/after: this is the one item whose win is a number, not a look |
 
@@ -93,3 +93,50 @@ Net bundle: 7 cherry-picks (!5401, !5652, !5636, !5608 with one hand hunk, !5532
 the shader bias), 2 hand ports (!5470, !5739 as a behaviour change), 1 test-only (!5695), 2 skipped (!5690, !5596).
 One engine rebake covers all of it; look checks: stars and moons at night (two clients, same phase), a scene with
 NiLODNode meshes, a fog transition with start == end, and s1549 for the preload pair.
+
+## Pass 90: the WebGPU sky/moon path, and the exact shader-side LOD bias spec (OT3-1530, !5689)
+
+**How the sky reaches WebGPU (traced end to end).** There is no special sky path in WebGPU. `sky.cpp`/`skyutil.cpp`
+are untouched (`wasm-build/webgpu/osg/osg_wgpu_bridge.cpp:30-34`): the bridge only special-cases osgParticle
+systems (weather) and the sun's `osg::QueryGeometry` occlusion grids. Every other sky drawable (atmosphere, night
+atmosphere, clouds, the two moons, sun, sun glare) is an ordinary drawable recorded through the generic leaf path
+(`wgpu_scene.cpp`, the program lookup by the GLSL program's two source hashes, then pipeline/bind groups per draw).
+Its shader is the baked `sky` program:
+1. `permutations.mjs:251` `program('sky', { ...STEREO, ...SKY_TEXMAT }, 'sky')` (or the `?shaderlog=1` capture) puts
+   the GLSL the engine hands WebGL into the corpus: `ShaderManager`'s GLES rewrite of `compatibility/sky.frag`.
+2. `wgsl-bake.mjs`: `glslang -E` -> `wgsl-prep.mjs` (splits `sampler2D diffuseMap/maskMap` into texture + sampler
+   pairs, rewrites every use as `sampler2D(tex, smp)`) -> `glslang -V` -> naga 30.0.1 (`fetch-shader-tools.sh:24`)
+   -> WGSL, validated twice.
+3. At run time the moon draw uses the sky program with `pass == PASS_MOON` (a uniform), units 0/1 = `mPhaseTex`,
+   `mCircleTex` (`skyutil.cpp:553-554`). Its sampler is `SamplerDesc` (`scene_logic.hpp:550`), which has **no**
+   LOD bias field (WGPUSamplerDescriptor has none either), so a `setLODBias` cannot reach WebGPU through state.
+
+**Verified: naga already translates a GLSL bias.** A 3-argument `texture(sampler2D(t, s), uv, -0.75)` through the
+repo's own pinned tools (`glslang -V` then `naga --keep-coordinate-space`, the bake's flags) gives
+`textureSampleBias(dt, ds, _e5, -0.75f)` and passes naga's WGSL validator. Uniformity is not a concern:
+`paintMoon` is reached by `if (pass == PASS_MOON)` on a uniform, the same control flow the existing implicit-LOD
+`textureSample` calls already pass in. So **one GLSL edit serves both renderers**; nothing to write by hand in WGSL
+and nothing in the bridge.
+
+**Spec SB1 (moon LOD bias, both renderers).**
+- `openmw/files/shaders/compatibility/sky.frag:47-48` (`paintMoon`):
+  ```glsl
+  vec4 phase = texture2D(diffuseMap, diffuseMapUV, @moonLodBias);
+  vec4 mask = texture2D(maskMap, diffuseMapUV, @moonLodBias);
+  ```
+  with `@moonLodBias` a define (`-0.75`, upstream's value; `0.0` restores today), set where the sky program's
+  defines are built (`sky.cpp`, the `"sky"` shader request) and added to `permutations.mjs`'s sky define map, or
+  simply the literal `-0.75` if no switch is wanted. Fragment-stage bias on `texture()` is valid GLSL ES 3.00;
+  `ShaderManager` leaves `texture2D(` with three arguments to the GLES prelude's `texture2D -> texture` mapping
+  (only the `Lod/Proj` variants are rewritten at `shadermanager.cpp:230-232`), check the captured source once.
+- Keep upstream's C++ `setLODBias(-0.75f)` on `mPhaseTex`/`mCircleTex` when cherry-picking !5689 (desktop parity;
+  on the web it is inert) but **not both on desktop**: if the shader bias ships, drop the C++ line or the bias
+  doubles on a desktop build. For this repo (web only) take the shader bias, skip the C++ line.
+- WebGPU: rebake the WGSL corpus (`wgsl-bake.mjs`; sky.frag's hash changes, so the manifest entry is new). Expect
+  the sky fragment module to show two `textureSampleBias` calls; `grep -c textureSampleBias` on the baked sky
+  module is the cheap check.
+- Effect needs mipmaps: bias only moves the mip choice. The moon textures (`tx_*moon*`, `tx_mooncircle*`) come
+  through `ImageManager` as DDS with mip chains, so the bias applies; on a texture with no mips it is a no-op.
+- Cost: none measurable (two samples already taken). Risk: slightly more shimmer on the moon edge at low
+  resolution, which is upstream's accepted trade. Look check: both moons at night, GL2 and WebGPU side by side.
+- Priority P2, rides the OT3-1530 sky bundle and its one engine rebake.

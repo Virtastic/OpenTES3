@@ -1503,3 +1503,9 @@ Notes and batch tooling only; nothing run.
   `GL_TEXTURE_LOD_BIAS` under emscripten), port it as a shader bias in `sky.frag`; our fog never divides by zero but
   shows no fog at start == end (port !5739's behaviour); !5690/!5596 fix a post-fork `alpha` uniform we do not have
   (skip); !5695 is already correct here via OT3-924 (port its test only). Notes only.
+
+## Pass 90 (2026-12-04): WebGPU sky path and LOD bias
+- Traced the WebGPU sky: no special path, the moon is a generic leaf draw with the baked `sky` program; naga 30.0.1
+  turns GLSL `texture(s, uv, bias)` into `textureSampleBias` (verified with the pinned tools). Spec SB1 (one
+  `sky.frag` edit serves both renderers) in `upstream-rendering-since-fork.md`. LOD-bias census F5 in
+  `renderer-web-fixed-function-state-audit.md`: only multiview (inert) and upstream !5689 set one; a trap, P3. Notes only.

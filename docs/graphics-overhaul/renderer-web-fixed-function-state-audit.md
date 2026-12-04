@@ -285,3 +285,27 @@ Cast and hit static fade shapes (NiFloatData, quadratic keys) for picking proof 
 over 0-1.07 s (clamp, the widest one-shot span); `magic_cast_myst` 0 to 0.75 to 0 over 0.6 s; `magic_hit_rest`
 0 to 1 (0.2-0.33 s), holds 1 to 1.4 s, to 0 at 1.53 s (a plateau: poor for a proof). One-shot cast VFX last ~1 s, so
 two casts 1.5 s apart never overlap and prove nothing; s1546 staggers them 0.5 s.
+
+## Pass 90: texture LOD bias on the web (F5)
+
+`osg::Texture::setLODBias` and `osg::Sampler::setLODBias` reach GL as `GL_TEXTURE_LOD_BIAS`, which is not a WebGL2
+pname. Our OSG patch skips it under `__EMSCRIPTEN__` (`deps/src/osg/src/osg/Texture.cpp:2042-2046`);
+`Sampler.cpp:223` still calls `glSamplerParameterf(..., GL_TEXTURE_LOD_BIAS)` but nothing in the engine uses
+`osg::Sampler`. WebGPU's `SamplerDesc` (`wasm-build/webgpu/scene_logic.hpp:550`) has no bias field at all
+(WGPUSamplerDescriptor has none). So **any state-level LOD bias is dropped on both web renderers.**
+
+Every place the engine sets one (grep of `openmw/apps`, `openmw/components`, `openmw/files`, settings and
+shaders for `LODBias`, `lod bias`, `mipmap bias`):
+
+| caller | what it does | lost on the web | priority |
+|---|---|---|---|
+| `components/stereo/multiview.cpp:252` | copies a texture array's bias to the per-eye Texture2D | nothing: stereo/multiview is off on the web, and the source bias is 0 | none |
+| upstream !5689 `skyutil.cpp:575-` (not yet in our tree, OT3-1530) | -0.75 on the moon phase and circle textures | the whole fix: moons stay as blurry as today | P2, port as shader bias (spec SB1 in `upstream-rendering-since-fork.md`, pass 90) |
+
+There is no `texture lod bias` / mipmap-bias setting in `settings-default.cfg`, no NIF property maps to one, and no
+shader uses a 3-argument `texture()` bias today. So nothing currently shipped loses a bias: F5 is a **trap**, not
+a break. Rule for future ports and graphics notes: a bias must be written in the shader (`texture(s, uv, bias)`,
+which naga 30.0.1 turns into `textureSampleBias`, verified in pass 90), never as OSG texture/sampler state. A
+global "sharper textures" bias (a common desktop tweak) would therefore be a define in the object/terrain shaders,
+not a setting on textures; do not file it unless a look check asks for it. Priority P3 (documentation; the only
+real loss is !5689, tracked as P2 above).
