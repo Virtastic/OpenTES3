@@ -1010,6 +1010,28 @@ test('OT3-1063 finding 069 wired: no answer for the body, or nothing left after 
   assert.equal(server.world.forkCorpseAsked(CELL, X), false);
 });
 
+// OT3-1501 (finding 071): the in-session gap OT3-1481 left. Hiding the unanswered body is what a
+// script Enabling that ref waits for (hunter3Script: 'GetDisabled == 1 ... Enable'): the killed
+// hunter stood up again on the killer's screen ~8 s after the kill. A script's enable target
+// stays the corpse it is; any other ref is still hidden (the test above).
+test('OT3-1501 wired: an unanswered fork body some script Enables is not hidden (the script would stand it up)', async (t) => {
+  const was = WorldState.FORK_CORPSE_WAIT_MS;
+  WorldState.FORK_CORPSE_WAIT_MS = 400;
+  t.after(() => { WorldState.FORK_CORPSE_WAIT_MS = was; });
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t);
+  server.world.scriptEnableTarget = (ck, rk) => ck === CELL && rk === X;
+  const b = await join('Brannoc');
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  b.c.inbox.events.length = 0;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  await b.c.waitUntil(() => server.world.forkCorpseAsked(CELL, X) === false, 'the ask timed out');
+  await settle(300);
+  assert.equal(evs(b.c, 'ObjectEnabled').some((e) => e['enabled'] === false), false, 'the body stays a corpse on B\'s screen');
+});
+
 // OT3-1445 (s963 on 2cdbf4ea): finding 069 hid every empty fork body 40 ms after the death, so
 // dagoth_ur_1 (unique, nothing to drop) was disabled on A's engine before DagothUrCreature1's
 // OnDeath swung the akula doors. An empty body is hidden only for a quest carrier (OT3-758);

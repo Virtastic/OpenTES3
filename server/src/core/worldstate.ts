@@ -1614,7 +1614,11 @@ export class WorldState {
     if (refs.length === 0) return Promise.resolve(sent);
     return this.inCellQueue(cellKey, async () => {
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
-      if (refs.length > cap) {
+      // OT3-1501: a `dead` fact gained here on a ref some script Enables would be a hide that
+      // script undoes; only the cell state sends it as the corpse it is (OT3-1481).
+      const corpse = this.corpseIn(cellKey);
+      const corpseGained = corpse !== undefined && refs.some((r) => after?.[r]?.t === 'dead' && before?.[r]?.t !== 'dead' && corpse(r));
+      if (refs.length > cap || corpseGained) {
         const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, undefined, undefined, after, undefined, this.corpseIn(cellKey));
         p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)));
         this.noteViewFrame(p, cellKey); // OT3-993
@@ -5779,6 +5783,16 @@ export class WorldState {
     const viewers = this.roster.inWorld().filter((p) => p.system !== true && cellsVisible(p.cellKey, cellKey)
       && chars.has(this.viewerOf(p, cellKey) ?? ''));
     if (viewers.length === 0) return;
+    // OT3-1501 (finding 071): A BODY SOME SCRIPT ENABLES STAYS A CORPSE. Hiding it (ObjectEnabled
+    // false) is what that script waits for: hunter3Script ('GetDisabled == 1 and BM_Ceremony2 >=
+    // 10: Enable') stood the killed skaal_hunter2 straight back up on the killer's screen, alive,
+    // in the session (OT3-1481 closed the relog path only). The body died on these screens and
+    // reads GetDisabled 0 there, as at their next load of the cell (cellStateBody lists it in
+    // deaths), so nothing is sent.
+    if (this.corpseIn(cellKey)?.(refKey) === true) {
+      log('info', 'phase.private_corpse_kept', { cellKey, refKey, viewers: viewers.map((p) => p.name), why: 'script_enable_target' });
+      return;
+    }
     const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
     const out = this.refDeltaEvents(doc, cellKey, refKey, undefined, { t: 'dead' });
     for (const p of viewers) this.sendDeadHide(p, this.viewerOf(p, cellKey) ?? '', cellKey, refKey, out);

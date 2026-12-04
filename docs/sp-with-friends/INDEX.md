@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 070.
+The next finding is 072.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -191,3 +191,4 @@ The next finding is 070.
 | 068 | A companion carried out of a house stayed filed in the house: the house's authority was revoked before the companion crossed (release 7c's s1337/s1338) | followers, actor authority | medium | DECIDED (2026-12-01, delegated): a cell's last holder may report an actor leaving it for 5 s after the revoke. Fixed, unbaked (f9652ae5c = 01c402e13: engine + peer) | [068](068-companion-left-behind-by-revoked-house.md) |
 | 069 | A party that killed a story NPC in a private fight could not loot the body: 19 opens refused absent_in_phase (live: Thavere Vedrano) | per-character world, parties, loot | medium | DECIDED (2026-12-01, delegated): each killer loots their own copy of the body. Fixed, unbaked (8f8165084 = 5d1197f6d: peer). s1345 plays it, not run | [069](069-forked-kill-corpse-unlootable.md) |
 | 070 | An enemy aggroed, left and returned to is invisible (player report, live hotfix 3) | combat, cell loading, phases/ghosts, rendering | high if real | NOT REPRODUCED (s1481 on WebGL2 and WebGPU). Ghost/variant pass (OT3-1453): a private fight dropped while its fighter is behind a load screen (the normal end: the copy retires 2 s after the door) never sent them the OT3-816 restore; now owed and paid on their next cell state (phasereturn1453.test.ts). Phased leave/return stream checked server-side: fine. s1481 extended (first-person frames, strict fork checks, D's ghost, 6c party-kept fork); runs after the gate | [070](070-invisible-aggro-reentry.md) |
+| 071 | A killed actor some script Enables (s1221's skaal hunter) stood up again in the session: the unanswered fork-body hide and a view-shift hide were what the script waited for | per-character world, kill effects, quests | medium | fixed, unbaked (peer). OT3-1501 | [071](071-killed-actor-script-reenabled-in-session.md) |
