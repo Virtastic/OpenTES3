@@ -141,3 +141,15 @@ cannot reproduce it).
 **Risks.** A dGPU misread as integrated loses some shadow sharpness only; masked strings keep today's tier. The
 Arc harness must classify `dgpu` or every s989 baseline shifts: the fixture covers it. Effort half a day. Page only
 (engine image rebuild, no C++).
+
+## Exact diff (pass 110): IG1 + IG4 in rank2-all.diff
+
+In `~/opentes3-work/gfx-diffs-combined/rank2-all.diff` (with FX1), at `016075b9b`. `omwGpuClass` and
+`omwTierGpuCap` live in the RENDERER block (testable like the renderer functions), the WebGL renderer string is kept
+as `window.__omwGlRenderer` (the probe is skipped on WebGL2 and `failed-this-browser` boots), the cap is applied right
+after the TIER table, before `__vd` and the shadow settings. `[tier] ... gpu=igpu cap=shadow2048,vd12288`;
+` gpu=` on `[telemetry]` (after `tier=`) and `[mem]` (after `growFailed=`, keeps clientmemory's anchored regex);
+server `observeClientGpuClass` -> `opentes3_client_frame_ms_by_gpu{gpu,tier}`. Spec correction: Dawn names the Arc
+A750 `gen-12hp` (harness logs), so `gen-12hp`/`xe-hpg`/`xe-2hpg` are dGPU; `xe-lpg` (Meteor Lake) is integrated.
+Test `server/test/gpu-class.test.ts` (19 adapter fixtures, cap/override cases, boot ordering, server metric) fails
+on HEAD. Checks: see the README section.

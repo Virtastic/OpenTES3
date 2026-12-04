@@ -139,6 +139,18 @@ clean on a fresh `git archive` copy.
   osg_wgpu_bridge.cpp, wgpu_scene.cpp, wg_glquiet.cpp, lightmanager.cpp. renderingmanager.cpp (SG1's one line) needs
   SDL headers the host lacks (HEAD fails the same); the bake compiles it.
 
+### Rank 2 combined patch (pass 110): integrated-GPU safety + FXC guard
+
+`~/opentes3-work/gfx-diffs-combined/rank2-all.diff` (README section beside rank 1's): IG1 + IG4 (OT3-1499) and FX1
+(OT3-1500) at `016075b9b`, 6 files +307/-4, `git apply --check` clean on HEAD and on top of `rank1-all.diff`.
+Page + server + bake tool only, no C++. Off: `?igpucap=0`, `OMW_WGSL_FXC_CHECK=warn`. New tests fail before;
+105 tests 0 fail on HEAD+rank2, 187 tests 0 fail on HEAD+rank1+rank2, tsc clean.
+- **Finding:** the Arc A750 reports `intel/gen-12hp`, not `xe-hpg`: the spec's classifier would have capped the
+  harness. Fixed in the patch (fixture pins it).
+- **Finding:** every local WGSL bake (main checkout and 13 worktrees) predates OT3-1498's bloomlinear fix and still
+  holds the 3 FXC-broken modules; the next bake must rebake the WGSL. Prototype bakes add ssao +3, volfog +1,
+  hdr +2, intgfx +6 hits: FX1 is the guard those tracks need before they land.
+
 ## Bake order (from `archive/order-of-work-top10-realism.md`)
 
 - **A (release 5):** `e0a2ba654` (AA actually runs), plus OT3-1069 A1 and A2 (atlas accepts 8 px mip chains; rejection counters). Judged by s1068 on/off per tier with no parse errors, s1283 with A3, and s1281.

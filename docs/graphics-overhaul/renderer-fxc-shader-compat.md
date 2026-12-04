@@ -90,3 +90,15 @@ with a scratch shader). Later, FX2 (real `fxc.exe /T ps_5_1` under Wine) over th
 
 **Risks.** False positives on a loop the compiler unrolls (a constant-bound loop FXC accepts): the warn mode
 covers it; authors switch to `textureSampleLevel` anyway. Effort 1 day. Tooling only, no rebake (FX3: page).
+
+## Exact diff (pass 110): FX1 in rank2-all.diff
+
+In `~/opentes3-work/gfx-diffs-combined/rank2-all.diff`. `wgsl-bake.mjs` exports `fxcLoopSamples(wgsl)` (fn bodies
+by brace matching, call graph within the module, `loop`/`for`/`while` bodies; comments stripped) and
+`fxcCheckMode(env)`; `bake()` pushes `{step: 'fxc loop sample'}` failures for each fragment module, or prints
+`FXC WARN` under `OMW_WGSL_FXC_CHECK=warn`. webgpu-wgsl.test.ts: unit shapes (bloomlinear, edge-AA two helpers
+deep, for/Bias, while/Compare, a clean module with every allowed form), the bake wiring, and a corpus case over
+the manifest's fragment modules (skips without a local bake). Parity: on the main checkout's pre-fix bake
+(165 modules) it flags exactly the predicted 3; the scan only reads, no output hash changes. All 14 local bakes
+are pre-fix (stale); prototype bakes add ssao +3, volfog +1, hdr +2, intgfx +6 hits. FX3 (count FXC clients) is
+not in this patch.
