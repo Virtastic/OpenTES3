@@ -896,3 +896,12 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 
 - **No new finding.** The cliff guard's missing give-up (doc 145, still open) is now visible live: a peer walker standing > 20 s at a cut leg logs `cliff stand on peer` (rate limited to one per walker a minute), counted as `opentes3_cliff_stands_total` (81c714abb). Host C++ driver 33/0, ledgeguard + cliffstands 8/0, tsc clean. Needs an engine rebake.
 - **s1570, written, unrun:** AiTravel along Ebonheart's south brink (a real terrain cliff from LAND 1,-13) arrives both ways without a stall, a fall or a stand line.
+
+## Pass 104 (2026-12-04): faction first contracts with two friends (Morag Tong, Fighters Guild, Thieves Guild, Legion, Great Houses)
+
+- **No new finding.** Read against the retail tables (story-kills, phase-quests) and the kill-credit code (killeffects.ts, worldstate.ts actorDeath, phase/fork.ts sharedDeath).
+- **Writ target killed by a friend without the writ (MT_WritOran and the 15 other writs, FG bounties):** not a story actor (DEFAULT_STORY_ACTORS), so A may kill it. A townsperson (Fight < 80) forks on the first blow: the death is private to A. A hostile one dies in the shared world as a `reset` death: A keeps a `dead` fact and a tally of 1 (A's own later writ reads "already dead" through bill_mt_writ*, as in vanilla); B's tally is untouched and the body stands again for B after about four real minutes (UNIQUE_RESET_HOURS, held while a fighter is in the cell). B's quest is not broken.
+- **Rewards:** writ and bounty pay-outs are dialogue results on each client: per character.
+- **FG_RatHunt split by two unpartied friends:** each keeps only their own kills; the friend's kills stand again after the reset, so neither is stranded for good (unlike finding 163's phase copies). Partied friends share the tally (OT3-90).
+- **Licence scan:** every story-kills actor with no stage below its kill index (the B1-B8 kill lists, the hortator councillors, tr_dbattack's assassins) is either not an operator story actor (no licence needed) or one by design (crassius curio, nibani maesa, sul-matuul: OT3-164). No defect.
+- Open lead, not filed: crassius curio is unhurtable for everyone (an operator story actor whose only kill stages, b6_*hort 5, are the quests' first stages), so the vanilla Hlaalu hortator route of killing a councillor is closed for him. That is a product call on OT3-164, not a friends defect.
