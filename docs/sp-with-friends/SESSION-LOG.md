@@ -362,3 +362,32 @@ Every client-Lua compare of the player's cell against another player's or a shar
   of the merchant (interiors load one cell). No defect.
 - **(b) Proof scenario:** s1553 (OT3-1574): Arrille's crate (`iron tanto`) and floor (`silver staff`) purchases
   survive a relog and are not offered again. Not run yet; needs an engine rebake.
+
+## Pass 42 (2026-12-04): items moved with no window (lead c of pass 41)
+
+ESM scan of every SCPT text and INFO result in Morrowind/Tribunal/Bloodmoon (comment lines skipped), phase
+tables rebuilt from retail with `server/tools/build-tables.sh`.
+
+- **(1) Scripted AddItem/RemoveItem on NPCs and containers:** 34 distinct `<ref>->AddItem/RemoveItem` targets
+  that are not the player (aryonScript's Hortator robe crate, lookoutScript's Fargoth stump, Brallion's ring,
+  Karrod's blade pieces, the clawfang chest, Warlord_aScript, Kolfinna's wergild, ...). Every one is in
+  phase-refs.json with that op (the only miss, hircine1Script's key_hircine2, is a commented-out line), so the
+  op becomes the causer's `invDelta` fact (OT3-272), reported by the OT3-72 script-op path (also into an open
+  watch, OT3-778). The Fargoth stump's empty first open is not canonical (worldstate.ts). No defect.
+- **(2) Bought houses and keys changing ownership:** retail has no SetOwner; ownership changes through the
+  ref's owner global (`Rent_*` beds, `OwnershipHHCS` for the Caldera mine). Those are story globals, stored per
+  character (quests.ts, phase-quests.json), and theft is judged on the thief's own client against its own
+  globals. A friend who has not rented the room or bought the mine still steals, as in their own game. No defect.
+- **(3) NPCs picking up items:** the engine never does it; the scripted cases are RemoveItem on the player
+  (Sadri's thief, dialogue hand-ins: finding 090, OT3-314 gains) or on an NPC (covered by (1)). Pickpocketing is
+  pickpocket.lua. No defect.
+- **(4) PlaceItem/PlaceAtPC/PlaceAtMe of non-actors:** 35 retail calls. All place an activator effect
+  (`bm_wereeffect*`, `sprigganup`, `wildwerewolf`, `sotha alma appear effect`, `trapprojectile`) or one of four
+  unnamed effect rings (`glenmoril_ring_bm`, `hroldar_ring`, `ulfgar_ring`, `ritual_ring`, CLOT) whose own script
+  casts a magnitude-1 visual spell, disables itself on its first frame and SetDeletes 3 s later. No carriable
+  item is ever placed by a retail script, so no duplication or loss path. The effects are shared placements
+  (a friend nearby sees them), which is cosmetic. No defect.
+
+Lead for the next pass: whether a placed effect ring's server row outlives its SetDelete (the ScriptEffect is
+counted, the placed row is not removed), so a later visitor's engine builds it again and replays its visual.
+Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
