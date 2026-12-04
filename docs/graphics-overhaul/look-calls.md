@@ -1,5 +1,22 @@
 # LOOK CALL decision sheet (OT3-1065)
 
+## LOOK-CALLS brief for the maintainer (pass 149, 2026-12-04): read this first
+
+Three look diffs are ready (`~/opentes3-work/gfx-diffs-combined/`). Each is off by default, so with no query the game looks exactly as it does now. They apply cleanly on top of the eight approval patches.
+- **OT3-1237 splash paintings** (`look-OT3-1237.diff`): the painted Splash screens from the player's retail data appear behind the loading box at 35%. Flag `?splash=1`. Cost: one TGA fetch per load, about 0 ms per frame. Page only: needs an engine image rebuild, but no openmw.data or WGSL rebake. Proof after a yes: s1011 loading frames with and without the flag.
+- **OT3-1273 Real-time Shadows choice** (`look-OT3-1273.diff`): Options > Detail gets off / actors / all, saved in settings.cfg. Flag `?shadowslider=1` shows it. Cost: 0 while hidden; shadows cost what the chosen preset costs. C++ change: needs an engine bake (host syntax check rc 0). Proof after a yes: s1280 with each of the three choices.
+- **OT3-1288 lamp reach** (`look-OT3-1288.diff`): `?lampreach=1.0..3.0` sets the engine-wide light radius multiplier. Today's 1.75x stays the default, and `1.0` gives the original game's reach. Cost: 0 at 1.0 or less; above that, more lit pixels per lamp. Page only, no rebake. Proof after a yes: s1280 Balmora at night, with no query and with `?lampreach=1.0`.
+
+Step-2 calls still without a patch. The effort figures are estimates, not measured:
+- **OT3-1207 water splashes**: needs new particle emitters, plus hooks for bodies, arrows and wading. About 2-3 days.
+- **OT3-1233 blood on the ground** (setting, default off): needs a decal or projected-quad system with fade-out. About 2-3 days.
+- **OT3-1350 Dwemer steam**: needs a new particle system on the 41 stacks, plus wind. About 1-2 days.
+- **OT3-1359 underwater wobble** (high preset only, with a checkbox): needs a post-process pass on both renderers, plus the WGSL port. About 1-2 days.
+- **OT3-1412 eyeshine**: needs shader work, plus a UV mask measured by hand for each of the 5 creatures. About 3 days.
+- **OT3-1184 (G3)**: depends on G1's glowMap split landing first. About 1 day after G1.
+- **OT3-1351 night horizon lift**: already has `?nightlift=1`, so it needs no new patch. Answer it from the batch stills.
+
+
 Every open OpenTES3 ticket whose title starts with `LOOK CALL`, checked in Plane on 2026-12-04 (project OT3, state
 group Backlog/Unstarted/Started, filter `title ~ "LOOK CALL"`). **Exact count: 68.** The figure of "about 40" in the
 December summary was low. The filter returns 69 items, but one of them, OT3-1515 (dawn/dusk curves, whose TD2 part is

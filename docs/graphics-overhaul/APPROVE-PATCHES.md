@@ -18,6 +18,7 @@ profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction withou
 - **Three look calls (yours):** (1) OT3-1283 AA judge: fail a view at over 3% AND over 12 levels (default), or over 4%
   alone? (2) OT3-1515 TD2: mix sky colours in linear light, yes or no (not in any patch)? (3) OT3-1450 pair verdicts:
   (a) drop the sky band, (b) keep the whole-frame bar and report sky and ground apart (recommended), (c) as today?
+- **Optional, off by default (pass 149):** three look diffs ride on top of the eight patches. With no query they change nothing. `look-OT3-1237` adds the Splash paintings (`?splash=1`, page only). `look-OT3-1273` adds a Real-time Shadows choice (`?shadowslider=1`, C++, needs the engine bake). `look-OT3-1288` adds lamp reach (`?lampreach=1.0..3.0`, page only). The one-line brief for each is at the top of look-calls.md.
 - **Measurements after hotfix 9 ships and hotfix 10 is proven** (`gfx-batch.sh --post`, 1 lane, idle machine):
   P1 s90 draws (~12 min): is +64 draws OT3-1048's second cascade -> rebaseline s90 or hunt (DA1).
   P2 s989 refraction (~1.5 h): the RTT's whole cost -> port OT3-1529 (rank 4) or not.
