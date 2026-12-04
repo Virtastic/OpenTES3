@@ -1852,3 +1852,35 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
   the low-tier edge plate right after the fade frame; lower-left control box). `server/test/s1550plan.test.ts` 3/3,
   source checks only (the draft cannot load from drafts/).
 - APPROVE-PATCHES.md: an at-a-glance table, eight patches one line each; rank10 added to the apply order. Notes only.
+
+## Pass 133 (2026-12-04): audit of every visual scenario for the plate/sky-drift flaw (s1545/s1546's)
+The flaw: a reference frame compared with frames taken many seconds later, or a control region over sky, moving
+water or actors. Clouds and sky light drift with wall time even on a frozen clock. Scanned every scenario that
+decodes a screenshot (20 files) plus image-diff, look-ab, renderer-ab, webgpu-accept(-sky), drawup, edge-aa,
+shadow-swim, lampwalk, _abrun, _webgpuab and _distort. Proof lists checked: hotfix9/hotfix10-proof.txt,
+gfx-batch.sh, chain17.sh.
+- FIXED earlier: s1546 (pass 131, OT3-1538), s1545 (c2cb956d1), s1550 draft (pass 132).
+- s1010 (hotfix10 proof list): toggleSame compares the first `adjustments` shot with the return after three toggles,
+  over the inland (horizon) view. LOW: measured 0.1-0.3% differ against the 2% limit, ssim 0.958-0.96 against 0.90,
+  and tone 0. bloomSkyLift uses the sky band's median, which drifting clouds do not move. No change.
+- s1068 (no proof list): toggleSame on `on` against `back`, about 24 s apart. Same rule and views as s1010, so LOW.
+  edgeChange off/on, 8 s apart: drift can only add `changed` pixels (a false pass of minChanged 0.1%, or
+  flatShare under EDGEAA_GATE only). Reported, not fixed.
+- s1002 (hotfix10) and s993: before against still/back, about 6-20 s apart, judged only inside GROUND_MASK (y 0.55-0.78,
+  no sky), clock frozen. LOW: measured still 0-0.0013. A walking NPC in the mask is the remaining risk, and it has
+  not happened yet.
+- s1020 (no list): without/with/after, with `after` as its own noise control (noise = after against without, the
+  longest gap). Drift fails it as "the scene changed by itself", which is inconclusive and never a false pass. LOW.
+- s1012: bloom/base sky lift judged on the band median, so it is drift-robust. LOW.
+- s1280 (gfx-batch): compares consecutive frames only (about 200 ms apart), with rowBands below the horizon. No
+  long-lag plate. NONE.
+- s1284: judges light/shadow counters, not pixels. NONE. s1000/s1001: band stats and log verdicts only. NONE.
+- s1011: an interior, so no sky (said in its own header). NONE.
+- Cross-renderer pairs (s989, s992, s1000/s1001/s1010/s1012 via _webgpuab, s1283, s990 via _abrun): the WebGL2 and
+  WebGPU clients run one after the other, minutes apart, and each pair is compared over the whole frame, sky
+  included. RESIDUAL, accepted: the thresholds are provisional and loose (ssim 0.80, 10%). s990 only reports, and
+  s1283 has a noise floor. The one recorded pair fail (s1010 msaa-bloom-inland, 17%) may partly be sky. If it
+  repeats, the candidate fix is to judge pairs with the top band masked or to report the sky band apart. Not
+  changed now: changing a parity threshold is the maintainer's gate.
+- Not visual despite matching "plate": s1066/s871 (nameplates), s102/s132/s153/s1161/s1030/s183/s172/s222.
+Result: no live risk left in a gate or proof-list scenario, so no harness commit. Notes only.
