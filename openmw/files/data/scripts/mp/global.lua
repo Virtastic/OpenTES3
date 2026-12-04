@@ -1005,6 +1005,18 @@ local function mirrorPuppets()
                 name = rec and rec.name or p.name, eq = eq, actives = actives, dead = okD and dead or false, were = okW and were == true or false,
                 vamp = okV and vamp == true or false, falls = p.falls or 0,
                 flags = lastFlags[id] or 0, jumps = jumpEdges[id] or 0, stance = okS and st or -1 }
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            -- OT3-1538: what DRAWS this friend see-through, as the engine holds it (mp.testActorFade:
+            -- the Invisibility modifier and Chameleon magnitude in its MagicEffects, the Animation's
+            -- alpha). `actives` says the relay landed; this says the effect reached the renderer.
+            if mp.testActorFade then
+                local okF, f = pcall(mp.testActorFade, p.obj)
+                local inv, cham, alpha = tostring(okF and f or ''):match('^([^,]+),([^,]+),([^,]+)$')
+                if inv then
+                    m[kit.idKey(id)].fade = { inv = tonumber(inv), cham = tonumber(cham), alpha = tonumber(alpha) }
+                end
+            end
+            -- @testhook end
         end
     end
     mp.set('puppets', json.encode(m))

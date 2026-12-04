@@ -163,6 +163,20 @@ async function puppetCarries(ctx, b, idA, n, what) {
   throw new Error(`B's puppet of A carries [${seen}], not ${what}: the effect relay, not the shader`);
 }
 
+/** OT3-1538 (pass 198): the relay landing (`actives`) is not the effect reaching the renderer. A puppet's
+ *  mirrored Invisibility/Chameleon used to stop at the puppet seam (spelleffects.cpp) and never entered
+ *  its MagicEffects, so setVisibility kept alpha 1. The test-hook `fade` row (mp.testActorFade) reads the
+ *  engine's own numbers; wait for `ok(fade)` and return the row (logged into the index). */
+async function puppetFade(ctx, b, idA, ok, what) {
+  const row = `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(String(idA))}]||{})`;
+  let fade = null;
+  for (const by = Date.now() + 10_000; Date.now() < by; await ctx.sleep(500)) {
+    fade = JSON.parse(String(await b.eval(`JSON.stringify(${row}.fade||null)`)));
+    if (fade && ok(fade)) return fade;
+  }
+  throw new Error(`B's puppet of A: engine fade ${JSON.stringify(fade)}, not ${what}: the effect stopped before MagicEffects/setAlpha (OT3-1538), not the shader`);
+}
+
 const d3 = (a, b, o) => Math.abs(a.data[o] - b.data[o]) + Math.abs(a.data[o + 1] - b.data[o + 1]) + Math.abs(a.data[o + 2] - b.data[o + 2]);
 
 /** A's part of B's frame, as fractions of the frame: B faces A, so A stands in the middle fifth, from just
@@ -241,6 +255,7 @@ export default async function run(ctx) {
   const chamId = await castSelf(ctx, a, 'chameleon', CHAM_MAG, 60);
   await a.cmd('stance:none').catch(() => {});
   await puppetCarries(ctx, b, idA, 1, 'Chameleon');
+  const fadeCham = await puppetFade(ctx, b, idA, (f) => f.cham >= CHAM_MAG - 1 && f.alpha > 0 && f.alpha <= 0.55, `Chameleon ${CHAM_MAG} at alpha 0.5`);
   const cham = await frame('cham');
 
   await back();
@@ -249,11 +264,13 @@ export default async function run(ctx) {
   const invisId = await castSelf(ctx, a, 'invisibility', 100, 60);
   await a.cmd('stance:none').catch(() => {});
   await puppetCarries(ctx, b, idA, 1, 'Invisibility');
+  const fadeInvis = await puppetFade(ctx, b, idA, (f) => f.inv > 0 && f.alpha >= 0 && f.alpha <= 0.1, 'Invisibility at alpha 0.05');
   const invis = await frame('invis');
 
   await back();
   await a.cmd(`dispel:${invisId}`);
   await puppetCarries(ctx, b, idA, 0, 'nothing (Invisibility dispelled)');
+  const fadeAfter = await puppetFade(ctx, b, idA, (f) => f.inv === 0 && f.cham === 0 && f.alpha >= 0.99, 'solid again (alpha 1)');
   const after = await frame('after');
 
   // B's camera must not have moved, and A must have stood on its spot in every frame.
@@ -270,9 +287,10 @@ export default async function run(ctx) {
   const plateDrift = Object.fromEntries(Object.entries(frames).map(([k, v]) => [k, controlDrift(solid.plate, v.plate)]));
   const aPoses = Object.fromEntries(Object.entries(frames).map(([k, v]) => [k, v.aPose]));
   const shaders = shaderErrors(consoleLines(b).slice(n0));
-  const rec = { renderer: RENDERER, maskPx: mask.size, op, drift, plateDrift, shaders, bPose, bEnd, aPoses };
+  const fade = { cham: fadeCham, invis: fadeInvis, after: fadeAfter };
+  const rec = { renderer: RENDERER, maskPx: mask.size, op, fade, drift, plateDrift, shaders, bPose, bEnd, aPoses };
   writeFileSync(join(OUT, `${RENDERER}-index.json`), JSON.stringify(rec, null, 2));
-  ctx.log(`friend fade (${RENDERER}): mask ${mask.size} px, opacity cham ${op.cham} invis ${op.invis} after ${op.after}; control drift ${JSON.stringify(drift)}`);
+  ctx.log(`friend fade (${RENDERER}): mask ${mask.size} px, opacity cham ${op.cham} invis ${op.invis} after ${op.after}; engine fade ${JSON.stringify(fade)}; control drift ${JSON.stringify(drift)}`);
 
   assert.ok(bEnd && bPose && Math.abs(bEnd.x - bPose.x) < 8 && Math.abs(bEnd.y - bPose.y) < 8, `B's camera moved during the frames: ${JSON.stringify({ bPose, bEnd })}`);
   for (const [k, p] of Object.entries(aPoses)) assert.ok(p && Math.hypot(p.x - A_AT.x, p.y - A_AT.y) <= 16, `A was not on its spot in ${k}: ${JSON.stringify(p)}`);

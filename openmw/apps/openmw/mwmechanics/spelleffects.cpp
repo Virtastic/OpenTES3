@@ -1340,8 +1340,18 @@ namespace MWMechanics
         // tick -- the owner applies the spell record whole, with its own durations -- and
         // let the local copy tick down untouched. (The two per-tick branches below are now
         // unreachable for puppets; they stay as the desktop path's shape.)
+        // OT3-1538: THE OWNER'S OWN EFFECTS, MIRRORED ONTO A FRIEND'S PUPPET, ARE NOT A HIT.
+        // global.lua MP_AvatarActiveSpells adds the friend's Invisibility, Chameleon, Light,
+        // Levitate... to the observer's puppet from Lua with the puppet itself as caster, so the
+        // body SHOWS them. This seam caught those too: it returned before the desktop path below
+        // put the magnitude into the puppet's MagicEffects, so CharacterController::setVisibility
+        // read Invisibility 0 / Chameleon 0 and drew an invisible friend fully solid (s1545), and
+        // it forwarded the mirror back to the server as a self-hit. Such a mirror takes the
+        // desktop path, like any spell on the local player's own body.
+        const bool ownerMirror = MWMP::isOwnerEffectMirror(MWMP::isPlayerPuppet(target.getCellRef().getRefNum()),
+            !caster.isEmpty() && caster == target, spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua));
         if (!(effect.mFlags & ESM::ActiveEffect::Flag_Remove) && target.getClass().isActor()
-            && MWMP::isPuppet(target.getCellRef().getRefNum()))
+            && MWMP::isPuppet(target.getCellRef().getRefNum()) && !ownerMirror)
         {
             // A WEAPON'S ON-STRIKE ENCHANTMENT IS THE AVATAR'S SWING. The avatar lands the blow
             // on the peer and casts the enchantment there natively; the owner's dead local

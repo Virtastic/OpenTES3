@@ -1862,6 +1862,21 @@ namespace MWMP
                 },
                 "mpTestDisposeCorpse");
         };
+        // OT3-1538 (test builds only, s1545): what draws an actor see-through, read where the
+        // renderer reads it: the Invisibility modifier and Chameleon magnitude in its MagicEffects
+        // (CharacterController::setVisibility) and the alpha its Animation was last given.
+        // "inv,cham,alpha"; alpha -1 when the actor has no animation.
+        api["testActorFade"] = [](const MWLua::GObject& object) -> std::string {
+            const MWWorld::Ptr ptr = object.ptr();
+            if (ptr.isEmpty() || !ptr.getClass().isActor())
+                return "";
+            const auto& fx = ptr.getClass().getCreatureStats(ptr).getMagicEffects();
+            const float inv = fx.getOrDefault(ESM::MagicEffect::Invisibility).getModifier();
+            const float cham = fx.getOrDefault(ESM::MagicEffect::Chameleon).getMagnitude();
+            const MWRender::Animation* anim = MWBase::Environment::get().getWorld()->getAnimation(ptr);
+            const float alpha = anim ? anim->getAlpha() : -1.f;
+            return std::to_string(inv) + "," + std::to_string(cham) + "," + std::to_string(alpha);
+        };
         api["testRunResult"] = [luaManager = context.mLuaManager](const MWLua::GObject& object, std::string_view line,
                                    sol::optional<std::string_view> as) {
             std::string script(line);

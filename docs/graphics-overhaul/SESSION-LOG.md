@@ -2301,3 +2301,17 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
 
 ## Pass 196 (2026-12-04): audio on the web
 - `audio-web.md`: what we have, per-frame cost, memory, music streaming, autoplay; AU5-AU9 ranked. Tickets OT3-1657 (AU5), OT3-1658 (AU6). Estimates are marked; nothing run. Notes only.
+
+## Pass 198 (2026-12-04): OT3-1538 fixed at the root (approved code pass)
+- Cause: hypothesis (1) of pass 197. The friend's Invisibility/Chameleon reached B's puppet as an active spell
+  (`actives` in s1545 was right), but `spelleffects.cpp`'s puppet seam (`#ifdef __EMSCRIPTEN__`, "THE WHOLE SEAM")
+  caught every effect on a puppet, forwarded it as a MagicHit and returned before the desktop path put its magnitude
+  into the puppet's MagicEffects. `CharacterController::setVisibility` read Invisibility 0 / Chameleon 0 and set alpha 1,
+  so 82dc48752's shader uniforms faithfully drew 1. Not the material override, not blending.
+- Fix: `MWMP::isOwnerEffectMirror(playerPuppet, caster == target, Flag_Lua)` (puppets.cpp): the owner's mirrored effect
+  (global.lua MP_AvatarActiveSpells adds it with the puppet as caster) takes the desktop path. Also stops the mirror
+  being sent back to the server as a self-hit. Same root fixes Light/Levitate/Slowfall/WaterWalking on a friend's puppet.
+- Test hook `mp.testActorFade(obj)` (luabindings.cpp, OMW_TEST_HOOKS) -> `puppets[id].fade = {inv, cham, alpha}`
+  (global.lua @testhook); s1545 waits for alpha 0.5 (cham), <= 0.1 (invis), 1 (after) before each frame.
+- Tests: `server/test/puppet-mirror-effects.test.ts` (2 of 3 fail before, 3/3 after), syn-hooks ok (also with
+  -D__EMSCRIPTEN__ on spelleffects.cpp), Lua runner 4363/0. Needs an engine rebake (C++ + client Lua); s1545 unrun.
