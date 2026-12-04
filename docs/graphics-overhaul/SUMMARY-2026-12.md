@@ -1,6 +1,15 @@
-# Graphics overhaul: summary for the maintainer (December 2026, passes 42-125)
+# Graphics overhaul: summary for the maintainer (December 2026, passes 42-139)
 
-**Approval sheet for the six ready patches (one page, pass 118): `APPROVE-PATCHES.md`.**
+## Decide these, in order (pass 139; all eight patches stack clean on 9e39a9877, 287 pass / 0 fail, tsc rc 0)
+1. **Apply rank1 + rank2** (perf est. -5.6..-7.5 ms WebGL2; iGPU boot hang, FXC check). No look change. Yes/no.
+2. **Apply rank5 + rank6 + rank6b** (dawn/dusk ease; vanilla fog, lamps, clamps; indoor pool glint). Same bake as 1. Yes/no.
+3. **Apply rank7 + rank10** (sharp HiDPI HUD; minimap drawn once per crossing). Engine rebake. Yes/no.
+4. **OT3-1283 AA threshold** for rank3 (harness only): fail a view at >3% AND >12 levels (default), or >4% alone?
+5. **TD2:** mix sky colours in linear light, yes or no (not in any patch)?
+6. **Pair verdict and sky (OT3-1450):** (a) drop top fifth, (b) report sky band apart (recommended), (c) as is?
+7. **Bake slot** for 1-3 (one engine + WGSL rebake + peer build), then the proof runs and `gfx-batch.sh --post`.
+Every item has an off flag; a failed parity run turns one flag off, never reverts a patch.
+One page per patch: `APPROVE-PATCHES.md`. Everything below is background.
 
 This page is the short version. The details are in the linked notes, in `INDEX.md` (the ranked list) and in `SESSION-LOG.md` (one section per pass). Times are milliseconds per frame (ms). The gains are estimates ("est.") from the frame profiles of 1 December on the A750 laptop; the batch in section 5 measures them. At 60 fps a frame has 16.7 ms, so 1 ms is about 6% of it. This is research only: no engine code was changed by it.
 

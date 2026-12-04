@@ -1946,3 +1946,8 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
   webgpu-walk 18/0 on the stack. drafts/s992-query-knob.diff deleted.
 - gfx-batch.sh item 42 guard: message now points at 770f58f36 (`bash -n` ok); the guard's grep passes on this worktree.
   gfx-batch-read.mjs item 42 hint updated (`node --check` ok). Nothing run. Notes only.
+
+## Pass 139 (2026-12-04): final stack check of the eight patches, summary first page
+- Fresh `git archive` of OpenTES3 9e39a9877: all eight patches `git apply --check` clean cumulatively; none changed, no .pre139.
+- Union of 26 named test files on the full stack: 298 tests, 287 pass, 0 fail, 11 skip; tsc rc 0.
+- SUMMARY-2026-12.md now opens with the seven decisions in order (under 15 lines). Nothing baked or swept. Notes only.

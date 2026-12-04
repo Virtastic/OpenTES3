@@ -30,6 +30,14 @@ Details per patch (switches, costs, proof runs):
 | `rank7-hidpi-hu1.diff` (OT3-1521 HU1, pass 128) | Sharp text and HUD on HiDPI laptops (MacBook, 1440x900 at DPR 2: native 2880x1800 canvas, GUI scale 2.00 instead of 1.75 upscaled); no change on DPR-1 screens under 4 MP; resize keeps SSAA | scene pixels unchanged; +1.2 MP final blit and GUI fill: < 0.1 ms A750, ~0.2 ms iGPU; +5 MB framebuffer | `?nativeui=0` | engine rebake | none (vanilla HUD, sharper) | s1285 screenshots 1440x900 DPR 2, default vs `?nativeui=0`; s989 same viewport frame p50 within +0.1 ms; DPR-1 1280x720 s989 = base bake |
 | `rank10-localmap.diff` (OT3-1526 LM1+LM4, pass 130) | Same minimap; a cell crossing no longer draws each new map segment 4 times (draw once after a confirmed draw, 30-frame bound) and the map camera loses its MSAA target | est. -1 to -3 ms on the crossing frames (mid), 0 between crossings | `?mapdraw=4` `?mapmsaa=1` | engine rebake (TEST_HOOKS for the counter) | none | s992 both renderers default vs `S992_QUERY='mapdraw=4&mapmsaa=1'`: `__omwLocalMap.draws/segments` 1.0 vs 4.0, minimap crop within 2/255, no black segment; s989 or s1549 crossing p95 with `&mapdraw=4` |
 
+## Stack check (pass 139, fresh `git archive` of OpenTES3 9e39a9877, includes cd39fe748)
+- All eight `git apply --check` clean in order rank1 -> rank2 -> rank3 -> rank5 -> rank6 -> rank6b -> rank7 -> rank10,
+  applied cumulatively. sha256 prefixes: rank1 `d49a1be66bdd`, rank2 `9eb2b8c788b8`, rank3 `0b3daf0501d2`, rank5
+  `5b0bc87e9645`, rank6 `dfbd08651c88`, rank6b `b2caa272b9c9`, rank7 `daf37de43201`, rank10 `75afadfc8bbd`. No patch changed.
+- Union of named tests via `ci/capped.sh` on the stacked copy (26 files: the pass 118/119 union + canvasplan,
+  localmapdraw, webgpu-walk): **298 tests, 287 pass, 0 fail, 11 skip** (naga/glslang/capture/WGSL bake absent).
+  `tsc --noEmit` **rc 0**. Engine C++ and GLSL/WGSL are checked only by the bake.
+
 ## Look calls: the maintainer's questions (pass 134)
 - **Pair verdicts and the sky (OT3-1450), `renderer-pair-sky-band-decision.md`:** "WebGL2-vs-WebGPU pairs are
   shot minutes apart and judged over the whole frame, sky included. Should the pair verdict (a) leave the top fifth
