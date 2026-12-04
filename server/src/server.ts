@@ -1677,6 +1677,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     stageTopics: (q, i) => contentTable.effectTables?.stageTopics?.get(`${q}:${i}`), // OT3-1063 finding 085
     stageStanding: (q, i) => contentTable.effectTables?.stageStanding?.get(`${q}:${i}`), // OT3-1063 finding 086
     stageGlobals: (q, i) => contentTable.effectTables?.stageGlobals?.get(`${q}:${i}`), // OT3-1063 finding 087
+    stageItems: (q, i) => contentTable.effectTables?.stageItems?.get(`${q}:${i}`), // OT3-1063 finding 095
+    creditItem: (m, item, count, q, i) => { // OT3-1063 finding 095
+      itemSources.credit(m, 'reward', item, count);
+      tradeLedger.write({ id: 0, ts: Date.now(), reason: `party credit item: ${q}@${i}`,
+        a: { char: 'server:questcredit', name: 'party quest credit', gave: [{ id: item, n: count }] }, b: { char: m.charId, name: m.name, gave: [] } });
+      m.peer.sendEvent('AdminGive', { recordId: item, count });
+    },
     finishingStage: (q, i) => contentTable.effectTables?.questFinishing?.get(q)?.has(i) === true, // OT3-1063 finding 093
     choiceStage: (q, i) => contentTable.effectTables?.choiceStages?.get(q)?.has(i) === true, // OT3-1063 finding 093
     choiceBetween: (q, a, b) => contentTable.effectTables?.choiceGroups?.get(q)?.some((g) => g.includes(a) && g.includes(b)) === true, // OT3-1063 finding 094

@@ -156,3 +156,12 @@ OT3-1537).
   Enable a character's own fact (capture). Each character sells their own copy. No defect found; not played.
 - **Solstheim weather.** Vanilla Bloodmoon has no frost damage. Script weather (ModRegion/ChangeWeather) is already
   the character's own sky (OT3-278, `server/src/core/weather.ts`). No defect found by reading.
+
+## 2026-12-04 pass 23: the promotion gap, items with party credit
+
+- **(a) A1_V_VivecInformants 50 -> 55.** No writer of 55 exists in any retail ESM: a dead stage (59 such
+  finished-flagged stages, all unreachable). The promotion is 50's PCRaiseRank (086). Unchained live ending pairs
+  are reached by the member's own dialogue; nothing lost. Details in finding 095's file.
+- **(b) Main quest with two friends.** Found and fixed: finding 095 (OT3-1545), party credit dropped the stage's
+  items (Wraithguard at B8_MeetVivec 50). The Tribunal ending (s718, Sotha_Alma, TribEnd) and Dagoth Ur's end
+  (037) read: already covered. Not done: the Hortator/Nerevarine titles at different points beyond item credit.

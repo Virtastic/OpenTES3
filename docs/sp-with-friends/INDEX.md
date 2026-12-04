@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 094.
+The next finding is 096.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -215,3 +215,4 @@ The next finding is 094.
 | 092 | A spell bought at a spellmaker was lost by a reload inside about 2 s while its fee was kept: the fee went out at once (040), the spell at the 1 s diff after its record's ack | services (spellmaking), persistence, browser (reload) | low | fixed, unbaked (engine: client Lua; OT3-1539) | [092](092-spellmaker-fee-before-spell.md) |
 | 093 | Party credit made or flipped a friend's ending choice: a member who sided with Falco (CO_Choice 40) was moved to Carnius's 50 and ColonySide 2 by a friend's choice, and an undecided member was put on the friend's side | parties, quests (Bloodmoon, Raven Rock), per-character world | medium | fixed, unbaked (peer; OT3-1543) | [093](093-party-credit-flips-ending-choice.md) |
 | 094 | Party credit made a friend's dialogue Choice for a member: a friend's "No" closed the quest for them (MV_InnocentAshlanders 40), a member's answer was swapped for the friend's (80 -> 85); 093 also stopped BM_WolfGiver 110 -> 120 (one path) | parties, quests, per-character world | medium | fixed, unbaked (peer; OT3-1544) | [094](094-party-credit-makes-dialogue-choice.md) |
+| 095 | A party member credited a stage did not get the items its dialogue gives (B8_MeetVivec 50's Wraithguard: the main quest could not be finished; 436 retail stages) | parties, quests (main quest), items | high | fixed, unbaked (peer; OT3-1545) | [095](095-party-credit-without-stage-items.md) |

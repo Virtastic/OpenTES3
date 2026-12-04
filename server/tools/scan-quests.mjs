@@ -426,6 +426,20 @@ export function parseScript(text) {
     }
     for (const j of b.journals) globalSets.push({ quest: j.quest, index: j.index, sets });
   }
+  // OT3-1063 (finding 095): per stage written in a block, the items that block hands the player
+  // (`Player->AddItem x n`, never gold: the helper reward pays a helper). B8_MeetVivec 50's
+  // Wraithguard: a member credited the stage without it could never finish the main quest.
+  const itemGives = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const items = [];
+    for (const e of b.effects) {
+      if (e.op !== 'additem' || e.ref !== 'player' || !e.args[0] || e.args[0] === 'gold_001') continue;
+      const n = Number(e.args[1] ?? 1);
+      if (Number.isInteger(n) && n > 0) items.push([e.args[0], n]);
+    }
+    for (const j of b.journals) itemGives.push({ quest: j.quest, index: j.index, items });
+  }
   const alternatives = [];
   const altSeen = new Set();
   const writes = blocks.flatMap((b) => b.journals.map((j) => ({ ...j, arms: b.arms })));
@@ -442,7 +456,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives, topics, standing, globalSets };
+  return { effects: all, stagesSet, alternatives, topics, standing, globalSets, itemGives };
 }
 
 /**
@@ -1092,7 +1106,8 @@ export function choicesAndChains(db, quests, stages) {
     }
   }
   // A dialogue writer of finishing stage b whose journal filters on the quest all hold at finishing
-  // stage a (A1_V_VivecInformants 55, the promotion, is said only at == 50): a character at a goes on to
+  // stage a (a promotion line said only at the earlier ending; retail A1_V_VivecInformants 55 has no writer at all, a dead
+  // stage: finding 095's audit): a character at a goes on to
   // b in their own game, so it is a chain too. A writer with no journal filter is no evidence.
   const holds = (cmp, have, v) => ({ 0: have === v, 1: have !== v, 2: have > v, 3: have >= v, 4: have < v, 5: have <= v })[cmp] === true;
   for (const dial of db.dials.values()) {
@@ -1313,6 +1328,32 @@ export function scan(files, opts = {}) {
     }
     if (Object.keys(set).length === 0 && Object.keys(add).length === 0) continue;
     (quests[quest].globals ??= {})[index] = { ...(Object.keys(set).length ? { set } : {}), ...(Object.keys(add).length ? { add } : {}) };
+  }
+  // OT3-1063 (finding 095): stage -> the items its writer hands the player with it (phase-quests.json
+  // `items`: { "<index>": { item: n } }). B8_MeetVivec 50's Wraithguard, A1_4_MuzgobInformant 55's
+  // intervention scrolls: a member credited the stage was past the line that gives them, so a quest
+  // item was lost for good. Only an item EVERY writer of the stage gives (the least count), so party
+  // credit never hands on more than the stage itself always gave.
+  const itemRows = new Map();
+  for (const s of sources) {
+    for (const st of s.parsed.itemGives ?? []) {
+      if (!quests[st.quest]) continue;
+      const key = `${st.quest}:${st.index}`;
+      if (!itemRows.has(key)) itemRows.set(key, []);
+      const m = new Map();
+      for (const [id, n] of st.items) m.set(id, (m.get(id) ?? 0) + n);
+      itemRows.get(key).push(m);
+    }
+  }
+  for (const [key, rows] of itemRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const items = {};
+    for (const id of [...rows[0].keys()].sort()) {
+      if (!rows.every((r) => r.has(id))) continue;
+      items[id] = Math.min(...rows.map((r) => r.get(id)));
+    }
+    if (Object.keys(items).length > 0) (quests[quest].items ??= {})[index] = items;
   }
   const stageFor = (s) => {
     const key = `${s.quest}:${s.index}`;

@@ -16,13 +16,14 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
   const list: Player[] = [];
   const sent = new Map<string, Sent[]>();
   const helped: string[] = [];
+  const given: Array<[string, string, number]> = [];
 
   const add = (acct: string, cellKey = '0,0'): Player => {
     const box: Sent[] = [];
@@ -64,10 +65,11 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.choice ? { choiceStage: opts.choice } : {}),
     ...(opts.between ? { choiceBetween: opts.between } : {}),
     ...(opts.continues ? { endingContinues: opts.continues } : {}),
+    ...(opts.items ? { stageItems: opts.items, creditItem: (m: Player, item: string, n: number) => void given.push([m.accountKey, item, n]) } : {}),
   });
 
   return {
-    quests, players, add, helped,
+    quests, players, add, helped, given,
     events: (acct: string, name: string) => (sent.get(acct) ?? []).filter((e) => e.name === name),
     journalOf: (acct: string) => players.getCached(acct)?.journal ?? {},
     setJournal: (acct: string, questId: string, idx: number) =>
@@ -526,5 +528,27 @@ test('party credit never makes a dialogue choice for a member (finding 094)', as
   w.setJournal('lead', 'BM_WolfGiver', 110); w.setJournal('cured', 'BM_WolfGiver', 110);
   w.quests.handleEvent(lead, 'JournalEntry', entry('BM_WolfGiver', 120));
   assert.equal(w.journalOf('cured').BM_WolfGiver, 120, 'a finished-flagged stage that goes on is not an ending');
+  await w.close();
+});
+
+// OT3-1063 (finding 095): B8_MeetVivec 50 is written by Vivec's dialogue with
+// `player->additem "Wraithguard" 1`. A member credited 50 was past every line that gives it, so
+// they could never wear it and never finish the main quest. Party credit hands the stage's items on.
+test('party credit hands on the items the stage\'s writer gives (finding 095)', async () => {
+  const result = ['Journal "B8_MeetVivec" 50', 'player->additem "Wraithguard" 1', 'player->removeitem "misc_Wraithguard_no_equip" 1',
+    'Player->AddItem, "Gold_001", 200', 'AddItem "speaker_thing" 1', 'if ( GetJournalIndex B8_MeetVivec >= 55 )', '\tplayer->additem "later" 1', 'endif'].join('\n');
+  assert.deepEqual(parseScript(result).itemGives.filter((g: { items: unknown[] }) => g.items.length > 0),
+    [{ quest: 'b8_meetvivec', index: 50, items: [['wraithguard', 1]] }], 'only the player\'s, never gold or the speaker\'s, only the Journal\'s own block');
+  const tables = buildEffectTables({}, { b8_meetvivec: { stages: [30, 40, 50, 55], items: { 50: { wraithguard: 1, gold_001: 200 }, 55: { bk_vivecs_plan: 1 } } } });
+  assert.deepEqual(tables.stageItems?.get('b8_meetvivec:50'), { wraithguard: 1 }, 'gold is the helper reward\'s, never an item credit');
+  const w = harness({ party: ['lead', 'mate', 'behind'], rule: 'adjacent', stages: { b8_meetvivec: [30, 40, 50, 55] },
+    items: (q, i) => tables.stageItems?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  (w.add('behind') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('lead', 'B8_MeetVivec', 40); w.setJournal('mate', 'B8_MeetVivec', 40); w.setJournal('behind', 'B8_MeetVivec', 30);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('B8_MeetVivec', 50));
+  assert.equal(w.journalOf('mate').B8_MeetVivec, 50);
+  assert.deepEqual(w.given, [['mate', 'wraithguard', 1]], 'the credited member gets Wraithguard; the writer had it from Vivec; a member not credited gets nothing');
   await w.close();
 });

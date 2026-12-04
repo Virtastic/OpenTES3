@@ -242,6 +242,10 @@ export interface QuestCtx {
   choiceBetween?(questId: string, a: number, b: number): boolean;
   endingContinues?(questId: string, a: number, b: number): boolean;
   stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
+  /** OT3-1063 (finding 095): the items (record id -> count) the stage's writer hands the player with it. */
+  stageItems?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
+  /** OT3-1063 (finding 095): put a credited stage's item on a party member (ledgered, AdminGive). */
+  creditItem?(m: Player, item: string, count: number, questId: string, idx: number): void;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
@@ -1457,6 +1461,13 @@ export class Quests {
       for (const [name, value] of globals) m.peer.sendEvent('GlobalVarUpdate', { name, value });
       if (globals.length > 0) log('info', 'quest.party_credit_globals', { questId, index: idx, to: m.name, globals: Object.fromEntries(globals) });
       this.creditStanding(m, questId, idx);
+      // OT3-1063 (finding 095): the items the stage's dialogue hands over (B8_MeetVivec 50's
+      // Wraithguard). The member's journal is past the line that gives them, so without this a
+      // quest item was lost for good (no Wraithguard: the main quest could not be finished).
+      for (const [item, count] of Object.entries(this.ctx.stageItems?.(ql, idx) ?? {})) {
+        this.ctx.creditItem?.(m, item, count, questId, idx);
+        log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
+      }
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
   }
