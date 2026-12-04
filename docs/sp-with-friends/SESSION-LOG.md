@@ -582,3 +582,12 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   stopped; the client watches them while the global runs. Needs peer rebuild and engine rebake.
 - Lead (b), the MG_ReturnBook scenario, not written this pass (next pass: s1559+).
 
+
+## Pass 59 (2026-12-04): the MG_ReturnBook scenario, and the full suite after findings 116-131
+
+- **s1559** written for findings 129/130 (OT3-1593, OT3-1594): A steals the book from Sirilonwe's chest
+  and puts it back; Edwinna's bookInBox reads 1 on A's engine, 0 on B's; the chest ending (INFO
+  9005325072360828695, MG_ReturnBook 100) comes for A only, B gets "Like I said"; A keeps it over a relog.
+  Plan test s1559plan.test.ts (retail ids and dialogue order). Not run (needs the peer rebuild and rebake).
+- Full server suite with play/mwdata present: 5238 tests, 5215 pass, 0 fail, 23 skipped. Lua runner
+  4251 passed, 0 failed. No new finding.
