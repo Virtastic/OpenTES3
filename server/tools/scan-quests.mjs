@@ -303,7 +303,7 @@ const OPS = { '==': 'eq', '=': 'eq', '>=': 'ge', '>': 'gt', '<=': 'le', '<': 'lt
  * enclosing GetJournalIndex conditions).
  */
 export function parseScript(text) {
-  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [] }];
+  const blocks = [{ journals: [], effects: [], conds: [], gates: [], arms: [], facreps: [] }];
   let chains = 0;
   const all = [];
   // Enclosing if-frames; each has conds (the stage-attributing GetJournalIndex >=/==/> tests)
@@ -312,7 +312,7 @@ export function parseScript(text) {
   const stack = [{ conds: [], gates: [], chain: -1, arm: 0 }];
   let cur = blocks[0];
   const armsNow = () => stack.slice(1).map((f) => [f.chain, f.arm]);
-  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow() }; blocks.push(cur); };
+  const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [] }; blocks.push(cur); };
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, ln) => {
     const line = stripComment(raw).trim();
@@ -351,6 +351,13 @@ export function parseScript(text) {
     if (arrow) { ref = (arrow[2] ?? arrow[1]).toLowerCase(); rest = arrow[3]; }
     const w = words(rest);
     const op = w[0]?.toLowerCase();
+    // OT3-1063 (finding 086): ModPCFacRep beside a Journal is the stage's faction reward; kept
+    // apart from the effect table (no world effect), read by stageStanding below.
+    if (op === 'modpcfacrep' && !ref) {
+      const n = Number(w[1]);
+      if (Number.isFinite(n) && Number.isInteger(n)) cur.facreps.push({ delta: n, faction: w[2]?.toLowerCase() || null });
+      return;
+    }
     if (!op || !EFFECTS.has(op)) return;
     const args = w.slice(1).map((a) => a.toLowerCase());
     if (op === 'set' && args[0] === undefined) return;
@@ -383,6 +390,17 @@ export function parseScript(text) {
     delete e.block;
   }
   for (const b of blocks) stagesSet.push(...b.journals);
+  // OT3-1063 (finding 086): per stage written in a block, the faction reputation and the
+  // PCRaiseRank that block gives the player beside it (faction null = the speaker's own, as the
+  // engine's ModPCFacRep / PCRaiseRank with no faction argument).
+  const standing = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const rep = new Map();
+    for (const r of b.facreps) rep.set(r.faction, (rep.get(r.faction) ?? 0) + r.delta);
+    const raise = b.effects.filter((e) => e.op === 'pcraiserank' && !e.ref).map((e) => e.args[0] || null);
+    for (const j of b.journals) standing.push({ quest: j.quest, index: j.index, rep: [...rep], raise });
+  }
   const alternatives = [];
   const altSeen = new Set();
   const writes = blocks.flatMap((b) => b.journals.map((j) => ({ ...j, arms: b.arms })));
@@ -399,7 +417,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives, topics };
+  return { effects: all, stagesSet, alternatives, topics, standing };
 }
 
 /**
@@ -1000,7 +1018,7 @@ export function scan(files, opts = {}) {
   for (const id of db.scripts.keys()) sources.push({ from: `script:${id}`, parsed: parse(id) });
   for (const dial of db.dials.values()) {
     for (const info of dial.infos.values()) {
-      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, result: info.result });
+      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, faction: info.faction, result: info.result });
     }
   }
   const unresolvedSeen = new Set(), targets = new Set();
@@ -1115,6 +1133,39 @@ export function scan(files, opts = {}) {
     }
   }
   for (const q of Object.values(quests)) if (q.topics) for (const v of Object.values(q.topics)) v.sort();
+  // OT3-1063 (finding 086): stage -> the faction standing its writer gives with it (phase-quests.json
+  // `standing`: { "<index>": { rep: { faction: n }, raise: [faction] } }). Every writer of the stage
+  // counts: the reputation is the least any writer gives (a writer giving none makes it 0), and a
+  // rank is raised only when every writer raises it, so party credit never hands on more than the
+  // stage itself always gave. No faction argument means the speaker's (ONAM's faction, else the
+  // INFO's speaker-faction filter); a script writer with none named is left out of the reward.
+  const standingRows = new Map();
+  for (const s of sources) {
+    const own = s.from.startsWith('info:') ? ((s.actor && db.npcFaction?.get(s.actor)) || s.faction || null) : null;
+    for (const st of s.parsed.standing ?? []) {
+      if (!quests[st.quest]) continue;
+      const rep = {};
+      let ok = true;
+      for (const [f, n] of st.rep) { const fac = f ?? own; if (!fac) { ok = false; break; } rep[fac] = (rep[fac] ?? 0) + n; }
+      const raise = [];
+      for (const f of st.raise) { const fac = f ?? own; if (!fac) { ok = false; break; } raise.push(fac); }
+      const key = `${st.quest}:${st.index}`;
+      if (!standingRows.has(key)) standingRows.set(key, []);
+      standingRows.get(key).push(ok ? { rep, raise } : { rep: {}, raise: [] });
+    }
+  }
+  for (const [key, rows] of standingRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const rep = {};
+    for (const f of new Set(rows.flatMap((r) => Object.keys(r.rep)))) {
+      const n = Math.min(...rows.map((r) => r.rep[f] ?? 0));
+      if (n > 0) rep[f] = n;
+    }
+    const raise = [...new Set(rows[0].raise)].filter((f) => rows.every((r) => r.raise.includes(f))).sort();
+    if (Object.keys(rep).length === 0 && raise.length === 0) continue;
+    (quests[quest].standing ??= {})[index] = { ...(Object.keys(rep).length ? { rep } : {}), ...(raise.length ? { raise } : {}) };
+  }
   const stageFor = (s) => {
     const key = `${s.quest}:${s.index}`;
     return (stages[key] ??= { quest: s.quest, index: s.index, text: '', finished: false, effects: [], undeclared: true });

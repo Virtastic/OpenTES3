@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[] } | undefined } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -58,6 +58,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.stages ? { questStages: (q: string) => opts.stages![q] } : {}),
     ...(opts.alt ? { alternativeStages: opts.alt } : {}),
     ...(opts.topics ? { stageTopics: opts.topics } : {}),
+    ...(opts.standing ? { stageStanding: opts.standing, factionRanks: (f: string) => (f === 'blades' ? 9 : 10) } : {}),
   });
 
   return {
@@ -336,5 +337,43 @@ test('party credit hands on the topics the stage\'s own dialogue adds (finding 0
   assert.equal(w.events('far', 'TopicsLearned').length, 0, 'a member not credited learns nothing');
   assert.equal(w.events('lead', 'TopicsLearned').length, 0, 'the writer learned it from their own dialogue');
   assert.equal(w.players.getCached('far')?.topics, undefined);
+  await w.close();
+});
+
+// OT3-1063 (finding 086): FG_SilenceMagistrate 100 is written by the guild's dialogue with
+// ModPCFacRep 10 beside it; the Blades' A1_4_MuzgobInformant 25 with PCRaiseRank. A party member
+// credited the stage had the quest closed in their journal without the guild's reward, and the
+// giver never offers it again.
+test('party credit hands on the faction standing the stage gives (finding 086)', async () => {
+  const parsed = parseScript(['Journal FG_SilenceMagistrate 100', 'ModPCFacRep 10 "Fighters Guild"', 'ModPCFacRep 2', 'PCRaiseRank',
+    'if ( PCRank < 3 )', '\tModPCFacRep 50', 'endif'].join('\n'));
+  assert.deepEqual(parsed.standing, [{ quest: 'fg_silencemagistrate', index: 100, rep: [['fighters guild', 10], [null, 2]], raise: [null] }],
+    'only the block of the Journal');
+  const tables = buildEffectTables({}, {
+    fg_silencemagistrate: { stages: [10, 100], standing: { 100: { rep: { 'fighters guild': 10 } } } },
+    a1_4_muzgobinformant: { stages: [20, 25], standing: { 25: { raise: ['blades'] } } },
+  });
+  assert.deepEqual(tables.stageStanding?.get('fg_silencemagistrate:100'), { rep: { 'fighters guild': 10 }, raise: [] });
+  const w = harness({ party: ['lead', 'mate', 'out'], rule: 'adjacent',
+    stages: { FG_SilenceMagistrate: [10, 100], fg_silencemagistrate: [10, 100], a1_4_muzgobinformant: [20, 25] },
+    standing: (q, i) => tables.stageStanding?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  (w.add('out') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.players.update('mate', (d) => { d.factions = { 'fighters guild': { rank: 3, reputation: 20 }, blades: { rank: 4 } }; }, 'now');
+  w.players.update('out', (d) => { d.factions = { 'fighters guild': { rank: 2, reputation: 5, expelled: true }, blades: { rank: 9 } }; }, 'now');
+  for (const a of ['lead', 'mate', 'out']) { w.setJournal(a, 'FG_SilenceMagistrate', 10); w.setJournal(a, 'A1_4_MuzgobInformant', 20); }
+  w.quests.handleEvent(lead, 'JournalEntry', entry('FG_SilenceMagistrate', 100));
+  assert.equal(w.journalOf('mate').FG_SilenceMagistrate, 100);
+  assert.deepEqual(w.players.getCached('mate')?.factions?.['fighters guild'], { rank: 3, reputation: 30 });
+  assert.deepEqual(w.events('mate', 'FactionUpdate').map((e) => e.body), [{ factionId: 'fighters guild', rank: 3, reputation: 30 }]);
+  assert.equal(w.events('out', 'FactionUpdate').length, 0, 'an expelled member gets no standing');
+  assert.equal(w.players.getCached('out')?.factions?.['fighters guild']?.reputation, 5);
+  assert.equal(w.events('lead', 'FactionUpdate').length, 0, 'the writer had it from their own dialogue');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('A1_4_MuzgobInformant', 25));
+  assert.deepEqual(w.players.getCached('mate')?.factions?.blades, { rank: 5 });
+  assert.equal(w.events('mate', 'FactionUpdate').length, 2);
+  assert.equal(w.journalOf('out').A1_4_MuzgobInformant, 25);
+  assert.equal(w.events('out', 'FactionUpdate').length, 0, 'a rank already at the faction\'s last is not raised');
   await w.close();
 });

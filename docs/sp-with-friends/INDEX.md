@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 085.
+The next finding is 087.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -206,3 +206,4 @@ The next finding is 085.
 | 083 | A dialogue "follow me" to a player's own escort copy left at rest in another cell did nothing, and "wait here" to a running escort copy left it following: follow claims on a variant were dropped (TODO(P9)) | per-character world, followers, escorts | medium | fixed, unbaked (peer; OT3-1525) | [083](083-variant-follow-claim-dropped.md) |
 | 084 | A player's summons stayed at the door when the player went through it: the peer's avatar is moved by a Lua teleport, which carried its followers but not its summons | summons, doors, combat | medium | fixed, unbaked (engine Lua + peer; OT3-1527) | [084](084-summons-left-at-the-door.md) |
 | 085 | A party member credited a quest stage did not get the topic the stage's dialogue adds (EB_Express 20's "delivery for Llaalam Dredil"): their journal sent them to an NPC with nothing to say | parties, quests, per-character world | medium | fixed, unbaked (peer; OT3-1528) | [085](085-party-credit-without-stage-topic.md) |
+| 086 | A party member credited a guild quest's last stage got no faction reputation or rank the turn-in gives (FG_SilenceMagistrate 100's +10, the Blades' PCRaiseRank; 379 retail stages): the quest closed and the reward was lost for good | parties, quests, factions | medium | fixed, unbaked (peer; OT3-1531) | [086](086-party-credit-without-faction-standing.md) |

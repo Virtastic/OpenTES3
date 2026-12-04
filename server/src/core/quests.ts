@@ -227,6 +227,9 @@ export interface QuestCtx {
   // OT3-1063 (finding 085): the topics the stage's own dialogue adds (AddTopic beside its Journal);
   // party credit hands them on with the stage. Lowercased quest id.
   stageTopics?(questId: string, idx: number): readonly string[] | undefined;
+  // OT3-1063 (finding 086): the faction reputation and rank the stage's writers always give with it
+  // (ModPCFacRep / PCRaiseRank beside its Journal); party credit hands them on. Lowercased quest id.
+  stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[] } | undefined;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
@@ -1321,6 +1324,37 @@ export class Quests {
     return stages === undefined || stages.includes(idx) || this.ctx.unlistedStage?.(questId.toLowerCase(), idx) === true;
   }
 
+  /** OT3-1063 (finding 086): the faction standing a credited stage gives (FG_SilenceMagistrate
+   *  100's "ModPCFacRep 10", the Blades' PCRaiseRank). The member's journal now says the quest is
+   *  done, so the giver will never give it them again: without this the guild's reward for the
+   *  quest was lost for good. Only a member in good standing in that faction gets it (the dialogue
+   *  that gives it is filtered to members); a rank never goes past the faction's last. The server
+   *  writes the doc and sends the member's client the new state (its applier caches it, so the
+   *  client's next diff echoes nothing). */
+  private creditStanding(m: Player, questId: string, idx: number): void {
+    const st = this.ctx.stageStanding?.(questId.toLowerCase(), idx);
+    if (!st) return;
+    const changed: Array<{ factionId: string; rank: number; reputation?: number; expelled?: boolean }> = [];
+    this.ctx.players.update(m.charId, (doc) => {
+      for (const f of new Set([...Object.keys(st.rep), ...st.raise])) {
+        const had = doc.factions?.[f];
+        if (!had || had.rank < 1 || had.expelled === true) continue;
+        const max = this.ctx.factionRanks?.(f);
+        const rank = st.raise.includes(f) && (typeof max !== 'number' || had.rank < max) ? had.rank + 1 : had.rank;
+        const add = st.rep[f] ?? 0;
+        const reputation = add > 0 ? Math.min(MAX_FACTION_REP, (had.reputation ?? 0) + add) : had.reputation;
+        if (rank === had.rank && reputation === had.reputation) continue;
+        const next = { ...had, rank, ...(reputation !== undefined ? { reputation } : {}) };
+        (doc.factions ??= {})[f] = next;
+        changed.push({ factionId: f, ...next });
+      }
+    }, 'now');
+    for (const c of changed) {
+      m.peer.sendEvent('FactionUpdate', c);
+      log('info', 'quest.party_credit_standing', { questId, index: idx, to: m.name, faction: c.factionId, rank: c.rank, reputation: c.reputation });
+    }
+  }
+
   private creditParty(player: Player, questId: string, idx: number, speaker?: string): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
@@ -1360,6 +1394,7 @@ export class Quests {
       }, 'now');
       m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
       if (topics.length > 0) m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
+      this.creditStanding(m, questId, idx);
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
   }
