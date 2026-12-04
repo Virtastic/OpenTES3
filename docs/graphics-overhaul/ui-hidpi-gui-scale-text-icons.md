@@ -77,3 +77,106 @@ HU1 page only (plus the render-scale setting path, already engine-side); HU2-HU4
 
 P2 for HU1 and HU2 (every HiDPI player reads text all session), P3 for the rest. Evidence pass: screenshots of the
 inventory and a book at DPR 2 on a 1440x900 viewport, before and after, when a run can set the viewport.
+
+## Implementation spec (pass 56, INDEX rank 7)
+
+Read again on 2026-12-04 against `OpenTES3` (head 9752f43f7). One engine commit (HU1 + HU2 + HU4) and one
+harness-only commit (the s1285 screenshot scenario). HU3 and HU5 stay P3 and are not specced.
+
+### HU1: native canvas, the budget moved to the scene
+
+- **Today.** `play/index.html` boot IIFE :2264-2306 computes `scale = min(1, sqrt(__maxPixels / (w*h)))`
+  (:2270) and sizes the canvas by it; the resize handler :2332-2349 and `__omwSetSSAA` :2364-2381 repeat the
+  formula. The engine already has a scene-only scale: `PostProcessor::renderWidth/renderHeight`
+  (`mwrender/postprocessor.cpp:1123, :1134`) multiply by `[Video] internal render scale`
+  (`settings/categories/video.hpp:33`, clamp 0.2-1). That setting belongs to the player (Options resolution
+  tiers, `settingswindow.cpp:596`, and `?rs=` at index.html :3280), so HU1 must not overwrite it.
+- **Change.**
+  1. Page: compute `budgetScale` exactly as today, but size the canvas at `min(1, sqrt(__maxRenderPixels /
+     (w*h)))` (native up to the 5.5 MP ceiling) and publish `window.__sceneBudget = budgetScale / canvasScale`
+     (<= 1; 1 on every screen under 4 MP, so nothing changes there). Same three sites; factor the formula into
+     one `omwCanvasPlan(cssW, cssH, dpr, ss)` returning `{rw, rh, guiScale, sceneBudget}` so boot, resize and
+     SSAA cannot drift (today they are three copies). SSAA keeps today's meaning (canvas x ss under the 5.5 MP ceiling); where the ceiling
+     bites, `__sceneBudget` absorbs the difference so the scene never exceeds the budget x ss.
+  2. Engine: a web-only multiplier, not a setting: `float PostProcessor::sWebSceneBudget = 1.f` read in
+     `renderWidth/Height` as `mWidth * internalRenderScale * sWebSceneBudget`; set from `engine.cpp`
+     `createWindow` (:721-735, beside the `__renderW` read) by `EM_ASM_DOUBLE({ return globalThis.__sceneBudget
+     || 1; })`, and on every resize by a new `omw_set_scene_budget(float)` export next to `omw_set_render_scale`
+     (:1369) that calls the same dispatch (`processChangedSettings` with a synthetic `Video/internal render
+     scale` change so `renderingmanager.cpp:1429` resizes the FBO chain).
+  3. Check every target sized from `mWidth` rather than `renderWidth()`: `grep -n "mWidth\|getTraits()->width"
+     mwrender/postprocessor.cpp mwrender/renderingmanager.cpp mwrender/water.cpp` and the WebGPU scene size
+     (`wasm-build/webgpu/wgpu_scene.cpp`, the swapchain vs scene target). Anything scene-side must follow
+     `renderWidth()`; only the final pass, the HUD camera and MyGUI stay at canvas size.
+- **Rollback switch.** Page `?nativeui=0` (and `window.__nativeUi = false`) restores today's plan (canvas =
+  budget, `__sceneBudget = 1`). One line in `omwCanvasPlan`.
+- **Parity check.** At DPR 1 under 4 MP (the harness default 1280x720): canvas, `__guiScale`, `__sceneBudget`
+  and every s989 frame number identical to the base bake (`__sceneBudget` 1 means the engine path is a multiply
+  by 1). Unit: a new `server/test/canvasplan.test.ts` extracting `omwCanvasPlan` from index.html (the way
+  `webgfxsettings.test.ts` reads the page) with table cases: 1280x720@1 -> 1280x720, budget 1; 1440x900@2 ->
+  2880x1800, guiScale 2.0, budget 0.877; 3840x2160@1 -> 3127x1759 (5.5 MP ceiling), budget 0.85; ss 2 on
+  1280x720@1 -> 2560x1440 (as today: SSAA still enlarges the canvas, capped by the ceiling), `?nativeui=0` -> today's numbers.
+- **Measurement target.** s1285 (below) at 1440x900 CSS, DPR 2: `__guiScale` 2.00 (today 1.75), canvas
+  2880x1800, HUD text edges one device pixel (the glyph-edge width metric below <= 1.3 px vs about 1.7 today).
+  s989 at the same viewport, `MEASURE_AB_QUERY=nativeui=0`: frame p50 within +0.1 ms on the A750 (scene pixels
+  equal; only the final blit and GUI grow). That fits every tier in `perf-budget.md`, so on for all.
+- **Risks.** WebGL2 default framebuffer at 5.2 MP instead of 4 MP (+5 MB); the screenshot path
+  (`omw_debug_screenshot`, harness shots) now returns larger PNGs; picking/cursor maths that assume
+  canvas == scene size (grep `__renderW` users in index.html: the HUD layout at :8870 uses `__guiScale`, fine).
+
+### HU2: fonts rasterised for the largest scale the session can reach
+
+- **Today.** `FontLoader` gets `mScalingFactor` once (`windowmanagerimp.cpp:268`); TTF resolution is
+  `70 * ceil(mScalingFactor)` (`components/fontloader/fontloader.cpp:377`) and the book font
+  `70 * bookScale * mScalingFactor` (:390-391). The scale changes later in `windowResized` (:1413-1416) and the
+  fonts do not (TODO :326).
+- **Change (simple form, no live swap).** Page publishes `window.__guiScaleMax` = the `guiScale` `omwCanvasPlan`
+  would give with ss = 2 (the most the Options AA switch reaches), clamped to 2 x DPR. `WindowManager`
+  constructor (:251) reads it beside `__guiScale` and passes `fontScale = gui scaling factor * max(__guiScale,
+  __guiScaleMax)` to `FontLoader` instead of `mScalingFactor` (web only, `#ifdef __EMSCRIPTEN__`). MyGUI draws
+  the glyphs at layout size from the larger raster (minified, see HU4 for the mips that keep that clean).
+  A monitor/zoom change past `__guiScaleMax` still goes soft: logged once (`[gui] font raster for X, now Y`),
+  left for a later live-swap item.
+- **Rollback.** `?fontmax=0` makes the page publish `__guiScaleMax = __guiScale` (today's raster).
+- **Parity.** At scale 1 with SSAA unreachable (`__guiScaleMax == 1`) the resolution strings are the same as
+  today; a host test in `server/test/canvasplan.test.ts` for `__guiScaleMax`; `__omwFontMs` (boot font time)
+  reported by s1285.
+- **Target.** s1285 shot `journal-ss2` (after `__omwSetSSAA(2)`): glyph-edge width within 0.2 px of the
+  `journal` shot (today about 2x wider); `__omwFontMs` + <= 40 ms at boot; font atlas memory x4 at most
+  (a few MB).
+- **Risks.** Larger atlases on low-memory iGPUs: cap `fontScale` at 4 and at `GL_MAX_TEXTURE_SIZE`/glyph count;
+  low tier keeps `__guiScaleMax = __guiScale`.
+
+### HU4: mips for GUI textures below scale 1, and for the downscaled font atlas
+
+- **Today.** `components/myguiplatform/myguitexture.cpp:75-76` (createManual) and :107 (loadFromFile) set
+  LINEAR/LINEAR, no mips. Note: the 142 inventory icons and 97 menu textures are exactly the single-level DXT
+  files OT3-1070 left out on purpose (`Resource::buildsMissingMips` refuses `icons/`, `menu_*`): their pixels
+  stay untouched; HU4 only changes how they are filtered.
+- **Change.** When `RenderManager::getScalingFactor() < 0.99` or the texture is a font atlas made at a larger
+  scale than it is drawn (HU2), set `MIN_FILTER = LINEAR_MIPMAP_LINEAR` and `setUseHardwareMipMapGeneration
+  (true)` for uncompressed images; DXT GUI images go through the decode path of OT3-1070's
+  `s3tcdecode.cpp` first (a GUI-only flag, not the world path rule). At scale >= 1 nothing changes
+  (texel-exact).
+- **Rollback.** `[GUI] web gui mipmaps` (default true), page `?guimips=0`.
+- **Parity.** Scale >= 1: identical s1285 shots (byte-equal HUD region). Below 1 (a `MEASURE_WINDOW` 3840x2160
+  DPR 1 pass of s1285): the compass and icon region's frame-to-frame change while turning drops.
+
+### Rebake and order
+
+HU1 page + one engine export, HU2/HU4 engine: one engine rebake, no peer, no assets. Land HU1 + HU2 together:
+HU1 makes `__guiScale` an integer on common laptops, which HU2's `ceil` then matches.
+
+### s1285 (new, harness-only): the HiDPI screenshot set
+
+The harness can only emulate DPR for tablets today (`harness-input.mjs:101` `tabletEmulation`, `mobile: true`,
+touch on). Add `opts.dpr` to `mp-harness.mjs` beside `opts.tablet` (:872-882): one
+`Emulation.setDeviceMetricsOverride { width, height, deviceScaleFactor, mobile: false }` before load, no touch.
+New `wasm-build/mp-scenarios/s1285-hidpi-ui.mjs` (id free; MEASURE_ON only; retail; TEST_HOOKS engine):
+`S1285_VIEWPORT=1440,900`, `S1285_DPR=2`, passes `S1285_QUERIES` (default `,nativeui=0`), per pass: Seyda Neen
+`street` pose at noon, shots `hud`, `inventory` (key I; the doll for ID1), `journal` (key J: book font), then
+`__omwSetSSAA(2)` and `journal-ss2`, `inventory-ss2`. Records `__guiScale`, `__guiScaleMax`, `__sceneBudget`,
+canvas size, `__omwFontMs`, `__omwTexStats`; per shot a glyph-edge width (mean 10-90% rise of dark-to-light
+transitions in the HUD text boxes) and the doll box's stair-step count (`edge-aa.mjs` hard steps). Unit test
+`server/test/hidpiui.test.ts` for the metric. FAILS only on a pass whose switches did not take or a non-scene
+frame; the look is for a person. About 12 minutes, about 60 MB of PNGs.

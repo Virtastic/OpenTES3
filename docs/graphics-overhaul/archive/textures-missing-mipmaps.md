@@ -114,3 +114,31 @@ Option (a) (RGBA8 with mips) first: one engine change, both renderers, no new de
 under `openmw/extern/stb_dxt/`, re-encode each built level back to BC1/BC2 in the same hook
 (`GL_COMPRESSED_RGB(A)_S3TC_*` with `setMipmapLevels`), and a host test comparing decode(encode(x))
 to x within a PSNR floor. Same harness runs; memory back to DXT size + 1/3.
+
+## Implementation spec (pass 56, INDEX rank 8): the code is in and live; what is left is the run
+
+**Status corrected.** OT3-1070 landed as `ddefbcb03` (2026-12-01), a different design from the How-to above:
+the decoder is `openmw/components/resource/s3tcdecode.{hpp,cpp}` (DXT1/3/5), the rule is
+`Resource::buildsMissingMips` (31 world textures; never `icons/`, `menu_*`, `bookart/`, `splash/`), and
+`ImageManager` (web only) decodes each such image once to RGB(A)8 with no chain, so WebGL2 builds the chain
+with `glGenerateMipmap` and WebGPU with its CPU box filter. Switch `[General] build missing mipmaps = true`
+(`settings-default.cfg:424`), page `?mipgen=0|1` (`play/streamfs.js:1061-1082`); `__omwTexStats` has
+`mipsBuilt`, `mipBuildMs`, `mipGen`. Live since release 2c (`d302fd67`), in the TEST engine `morrowind:hbada13b8`.
+The ~137 count was wrong (142 inventory icons were counted as gear); the corrected split is pinned by
+`server/test/texmipsplan.test.ts`. **s1281 (written for it) has never run**, so the ticket has no proof.
+
+So no code is needed. Left:
+
+1. **The run (coordinator):** s1281 on `morrowind:hbada13b8` / `openmw-mp:hbada13b8` from the pinned
+   `sweep-bada13b8` worktree (exact command in SESSION-LOG pass 56 batch, item 6). Passes `?mipgen=0` then
+   `?mipgen=1`, an armoured Skaal (full bear set: 6 of the 31) at 1000 u, 12 frames each, plus the OT3-1075
+   cave shot.
+2. **Expected:** PASS; `mipGen` matches the URL in both passes; pass 1 `mipsBuilt >= 6` (the bear set) and
+   `mipBuildMs` < 5 total; pass 0 `mipsBuilt = 0`; the NPC box's frame-to-frame change (`meanAbsDiff`) lower in
+   pass 1 (target >= 25% lower while the NPC idles) and fine detail (|Laplacian|) lower; cave shot no magenta.
+3. **The read (research pass, no run):** the two PNG strips side by side, the numbers into this note and a
+   comment on OT3-1070; move OT3-1070 (and OT3-1075 on the cave shot) to Merged/Shipped on the evidence.
+4. **Not covered by s1281:** the waterfalls, Mournhold sewer walls and particles in the 31. If the read wants
+   them, s1280 `DRAWUP_PLACES=mournhold-sewers` is not a defined place; leave them to the next drawup set.
+
+**Rollback** is already there (`?mipgen=0`, or the setting false). **Risk:** none new: the code is live.

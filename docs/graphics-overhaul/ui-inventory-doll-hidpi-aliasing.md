@@ -53,3 +53,59 @@ Engine rebake (C++). No assets, no licence concern. Look stays vanilla (same dol
 ## Priority
 
 P2. Every player opens the inventory constantly, and HiDPI laptops are common among our players.
+
+## Implementation spec (pass 56, INDEX rank 7, OT3-1519)
+
+Read again on 2026-12-04 against `OpenTES3` (9752f43f7). One engine commit, landed with OT3-1521's HU1/HU2
+(`ui-hidpi-gui-scale-text-icons.md`, which also specs the s1285 screenshot scenario that measures this).
+
+### ID1: the RTT sized for the device, without rebuilding on resize
+
+- **Where.** `mwrender/characterpreview.cpp`: `InventoryPreview` ctor :380 (512, 1024), `RaceSelectionPreview`
+  ctor :521 (512, 512), `CharacterPreviewRTTNode` ctor :151-165 (aspect from the texture size), the
+  `screenRes` uniform :277; `InventoryPreview::setViewport` :384-395 (clamps to `mSizeX/mSizeY`);
+  `mwgui/inventorywindow.cpp:94` (built once), `getPreviewViewportSize` :945-951 and
+  `mapPreviewWindowToViewport` :953+ (both already read `getTextureWidth/Height`, so they follow a bigger RTT).
+- **Change.** A web-only factor `k` chosen once at construction: `k = clamp(ceil(gui scaling factor *
+  max(__guiScale, __guiScaleMax)), 1, 2)` (HU2's `__guiScaleMax`; before HU2 lands, `__guiScale`), and `k = 1`
+  on the low tier (`globalThis.__omwTier === 'low'`) or when `1024*k > GL_MAX_TEXTURE_SIZE`. Pass `512*k,
+  1024*k` (and `512*k` square for the race preview). The projection aspect stays the texture's (0.5 / 1.0),
+  so the framing and the viewport-crop behaviour are upstream's at every k; only the clamp in
+  `getPreviewViewportSize` moves out of reach (a 1024x2048 RTT covers a 512x1024-CSS-px avatar box at DPR 2).
+  No resize-time rebuild: the window can only grow to the canvas, and k already covers the largest scale.
+- **Rollback.** `[GUI] web preview scale` (0 = auto as above, 1 = today); page `?dollscale=1`.
+- **Parity.** k = 1 on DPR-1 screens (the harness default), so s1285's DPR-1 pass and every existing scenario
+  see byte-identical inventory shots; `getSlotSelected` picks the same slot for the same widget click (a
+  gtest is not practical here: check it in s1285 by clicking the doll's chest and reading the selected slot
+  through the existing TEST hook used by the inventory scenarios).
+- **Target.** s1285 `inventory` at DPR 2: doll box stair steps per 1000 edge px down >= 40% against
+  `?dollscale=1` (magnification removed); no stretch (doll bounding box aspect within 2% of the DPR-1 shot).
+- **Cost.** Memory at k = 2: 1024x2048 RGBA8 + D24S8 = 16 MB (inventory) + 8 MB (race, only in chargen), vs
+  4 + 2 MB now. Frame: zero (DrawOnceCallback; one redraw on change).
+
+### ID2: anti-alias the doll alone (supersample, not MSAA)
+
+- **Why not MSAA.** The page comment at index.html :2271-2276 records that the multisample resolve blit renders
+  black on the web's GLES path, and `RTTNode` (:152) only gets samples from `[Video] antialiasing` (0 on web).
+  An MSAA doll would be a new, unproven path; supersampling reuses the working single-sample one.
+- **Change.** On mid/high, `k_ss = min(2, 2048 / (1024*k))` extra factor on the RTT (k = 1 screens get a 2x
+  supersampled 1024x2048 doll; k = 2 screens are already at the 2048 cap and get none), viewport and the
+  widget's UV rect scaled by the same factor in `setViewport` / `updatePreviewSize`
+  (`inventorywindow.cpp:554`); the RTT texture gets `generateMipmaps = true` (`RTTNode` 4th argument) so the
+  2:1 minification is a proper box filter. Premultiplied alpha (`SetUpBlendVisitor`, :92, `GL_ONE` source
+  blend) is unaffected by mips of a premultiplied image.
+- **Rollback.** `?dollaa=0`. **Parity.** `?dollaa=0` shots equal ID1-only shots. **Target.** DPR-1 s1285
+  `inventory`: stair steps down >= 30% against `?dollaa=0`; mip generation <= 1 ms per redraw (one
+  `glGenerateMipmap` of 8 MB).
+- **WebGPU.** The bridge must honour the RTT's mip request (check `osg_wgpu_bridge.cpp` RTT texture creation
+  `mipLevelCount`); if it does not, ID2 is WebGL2-only until it does (switch defaults off under `?webgpu=1`).
+
+### ID3
+
+The race preview takes the same `k` and `k_ss` (512*k*k_ss square, cap 2048). Shot in s1285 only if the scenario
+can open chargen; otherwise judged by a manual screenshot.
+
+### Risks
+
+The inventory widget's `ImageBox` UV maths at :554-570 must use the scaled viewport consistently (a mismatch
+shows as a quarter doll: the s1285 shot catches it). Multiplayer: none.

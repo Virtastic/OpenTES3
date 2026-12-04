@@ -29,7 +29,8 @@
     "ui-world-map-blocky-coast.md": "0f67a56c-c15e-477c-bca0-f055ffe4dd63",
     "ui-hidpi-gui-scale-text-icons.md": "53e01e82-ac4e-4e25-9edb-3ac500762721",
     "pass-53-implementation-specs": "2cd3eafd-8700-4c48-bcf9-097cb030380f",
-    "pass-54-specs-aa-drawup-osg-bundle": "71922563-8097-4abc-98a4-5d02942a8339"
+    "pass-54-specs-aa-drawup-osg-bundle": "71922563-8097-4abc-98a4-5d02942a8339",
+    "pass-56-specs-hidpi-textures-run-batch": "46c7dc95-f3e2-4283-b274-74930adf9f64"
   },
   "spec_comments_pass53": {
     "OT3-1510": "deeca7ff-ff74-44fd-b795-1832cbbc7d07",
@@ -49,5 +50,11 @@
   "spec_comments_pass55": {
     "OT3-1515": "ea5fcbc3-0af3-43b8-bb46-bf117fe126ae",
     "OT3-1517": "d5cb3f98-0fed-436b-8583-6648a5ffbdf3"
+  },
+  "spec_comments_pass56": {
+    "OT3-1521": "5888e5cf-d178-4f56-aec7-4b7d8fd28f0d",
+    "OT3-1519": "2779af78-fb94-4e89-838d-c3cf246293b7",
+    "OT3-1070": "90fab13a-5245-4a1f-b4f1-0c291551903b",
+    "OT3-1069": "7202b264-bf44-486e-9200-9d8079f20459"
   }
 }

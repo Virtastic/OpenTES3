@@ -266,3 +266,23 @@ session in character creation. **The atlas grows as the town streams in**, and r
 - **s1283 did not run in release 7's proof run**: it is a measurement scenario and skips without `MEASURE_ON=1`
   (`proof-r7.out`: "SKIP ... set MEASURE_ON=1"). The A/B needs the coordinator to run it with that flag.
 - Still open: low and mid tiers, Balmora and Vivec, the A/B (s1283 with `MEASURE_ON=1`), and the look (step 6).
+
+## Implementation spec (pass 56, INDEX rank 8): the measurement on retail data
+
+The fix (`0c9b9989c`, A1-A3) is live since release 5 and in `morrowind:hbada13b8`; release 6's first player showed
+it building (Seyda Neen 22 meshes). The draw saving, the look and `atlasPeakMb` were never measured: **s1283 has
+not run since the fix.** No code needed.
+
+- **Run (coordinator):** s1283 `MEASURE_ON=1` on `morrowind:hbada13b8` / `openmw-mp:hbada13b8` from the pinned
+  `sweep-bada13b8` worktree, 1 lane, no retry, quiet machine (SESSION-LOG pass 56 batch, item 7). Defaults:
+  `MEASURE_ATLAS_ROUNDS=2` (B A A B), `MEASURE_SAMPLE_S=20`, scenes Seyda Neen, Balmora, Vivec, WebGL2 high.
+  Second run, only if the first PASSes: `MEASURE_RENDERERS=webgpu` on an `OMW_WEBGPU=1` engine and
+  `MEASURE_TIERS=mid`.
+- **Expected:** the atlas gate passes at once (`atlasMeshes > 0` on the first `atlas1` boot; on the 12-01 run it
+  failed here); per renderer/tier a draw change with its Student-t 95% interval, called "no change" when inside
+  the same-side spread; target from the scan above: Balmora and Vivec draws -5% or better at the street views,
+  Seyda Neen smaller; `atlasPeakMb` under the 192 MB budget (expect well under 32); the look pair within
+  SSIM 0.85 or no further apart than two same-side boots.
+- **Read:** into this note (one row per view) and a comment on OT3-1069. If the interval cannot see 5%, record it
+  and do not rerun with more rounds unless the maintainer asks (the atlas is cost-neutral when it does nothing).
+- **Rollback:** `?atlas=0` / `[Models] texture atlas = false`.

@@ -871,3 +871,78 @@ Run-free and read-only. Pass 54 (ff2366845) cherry-picked first. Pass 54's queue
   at water.cpp:466). Comment d5cb3f98 on OT3-1517.
 - Queue: rank 7 (HiDPI UI, OT3-1521/1519) and rank 8 (mips for 31 world textures, OT3-1070) specs; read s1280 A-D
   and the s990 A/Bs (`?todease`, `?floatscene`, `?iwglint`) once the coordinator runs them.
+
+## 2026-12-04: research pass 56 (worktree gfx1065-12040213)
+
+Run-free and read-only. Pass 55 (c3f47b350) cherry-picked first. Pass 55's queue, ranks 7 and 8:
+
+- **Rank 7 (HiDPI UI):** "Implementation spec (pass 56)" in `ui-hidpi-gui-scale-text-icons.md` (OT3-1521): HU1 as
+  one `omwCanvasPlan()` for the three copies of the canvas formula (index.html :2264-2306, :2332-2349,
+  :2364-2381), canvas native up to 5.5 MP, the 4 MP budget moved into a web-only `sWebSceneBudget` multiplier in
+  `PostProcessor::renderWidth/Height` (:1123/:1134), not into the player's `internal render scale`; HU2 fonts
+  rasterised at `__guiScaleMax` (the SSAA-2 scale) via the FontLoader ctor (windowmanagerimp.cpp:268,
+  fontloader.cpp:377/:390); HU4 GUI mips below scale 1 (myguitexture.cpp:75/:107); new harness scenario s1285
+  (desktop DPR emulation, `opts.dpr` beside `opts.tablet`). `ui-inventory-doll-hidpi-aliasing.md` (OT3-1519):
+  ID1 a fixed per-session factor k on the 512x1024 RTT (characterpreview.cpp:380/:521), no rebuild on resize;
+  ID2 supersampling with RTT mips instead of MSAA (the page records MSAA resolve renders black on the web).
+- **Rank 8 (textures):** found OT3-1070 already in and live (`ddefbcb03`, release 2c; s3tcdecode +
+  `buildsMissingMips`, `?mipgen`), and OT3-1069's atlas fix live since release 5. Neither has ever been measured:
+  s1281 never ran, s1283 not since the fix. Specs = the two runs and their read
+  (`archive/textures-missing-mipmaps.md`, `archive/atlas-retail-mip-chains.md`).
+- **The pending-run batch below** gathers every run passes 53-56 ask for.
+- Plane: comments on OT3-1521, 1519, 1070, 1069 and summary 46c7dc95 on OT3-1065; ids in `.plane-comments.json`.
+
+### Pending harness runs: one batch for the coordinator (2026-12-04)
+
+Common to all: run from the pinned worktree `W=/home/mstavridis/openmw-web/.claude/worktrees/sweep-bada13b8`
+(at `bada13b86`, mwdata hard-linked, `server/node_modules` installed), images `ENGINE_TAG=morrowind:hbada13b8
+PEER_TAG=openmw-mp:hbada13b8` (built from that head, so the mp-script check passes), one lane, no retry, Arc GPU
+(`HARNESS_GPU=auto`), nothing else heavy running (`free -g` > 15 GB, `df -h /` >= 20 GB free; it was 21 GB on
+12-04 02:15, so **free disk first**: merged agent worktrees and stale tags). Prefix every line below with
+
+```
+cd $W && MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 SRC=$W HOST_SRC=$W \
+  ENGINE_TAG=morrowind:hbada13b8 PEER_TAG=openmw-mp:hbada13b8
+```
+
+and end it with `LOG=~/opentes3-work/logs/<name>-bada13b8.log bash ci/jenkins/run-harness.sh`. After each run,
+`cp -a wasm-build/harness-out/<dir> ~/opentes3-work/logs/<name>-bada13b8/` (the next run overwrites it).
+
+**Runnable now (no new code, no bake): items 1-8, about 9 h in all.**
+
+| # | name | env (after the prefix) | out dir | expected output | time | disk |
+|---|---|---|---|---|---|---|
+| 1 | drawup-A | `HARNESS_RENDERER=webgl2 SCENARIOS=s1280 DRAWUP_PLACES=bitter-rock,balmora-street,vivec-canton,seyda-street,isles-fields DRAWUP_HOURS=nightfall,night,late DRAWUP_KEEP=all DRAWUP_QUERY=` | `drawup` | `webgl2-findings.json`, `frames.json` with `__omwLightStats`/`__omwShadowStats`; findings per place/hour (rank 4) | 1.5 h | 2-3 GB |
+| 2 | drawup-B | as 1, `DRAWUP_QUERY='&noshadow=1'` | `drawup` | same files; findings gone vs A = shadow | 1.5 h | 2-3 GB |
+| 3 | drawup-C | as 1, `DRAWUP_PLACES=balmora-street,vivec-canton DRAWUP_QUERY='&maxlights=8'` (only if A has findings B does not explain) | `drawup` | light-cut findings with `stateDelta` | 40 min | 1 GB |
+| 4 | drawup-D | as 1, `DRAWUP_HOURS=night DRAWUP_QUERY='&gamma=1'` (same condition) | `drawup` | posterization findings shrink | 30 min | 1 GB |
+| 5 | look-floatscene | `SCENARIOS=s990 MEASURE_LOOK_TICKETS=1110` | `look-ab` | 2 boots, `high-floatscene` vs base, no `shaderErrors`; PNG pair + contact sheet (OT3-1110 look call) | 25 min | 50 MB |
+| 6 | mips | `SCENARIOS=s1281` | `s1281` | PASS; `mipsBuilt` 0 / >= 6, `mipBuildMs` < 5, NPC box change lower with `?mipgen=1`, cave no magenta (OT3-1070, 1075) | 20 min | 30 MB |
+| 7 | atlas | `SCENARIOS=s1283` | `atlas-ab` (`measure-atlas-ab.json`) | atlas gate passes (meshes > 0), per-view draws with 95% interval, `atlasPeakMb` < 192, look within spread (OT3-1069) | 1-1.5 h | 200 MB |
+| 8 | look-dither | `SCENARIOS=s990 MEASURE_LOOK_TICKETS=1104` (OT3-1104 shipped on unit tests; confirms the 3-30 green levels) | `look-ab` | every night level present on the default page | 25 min | 50 MB |
+
+Order: 6, 7, 5, 8 (short, independent), then 1 and 2, then 3/4 only if needed. Delete the drawup PNGs once the
+read is written (pass 54 note).
+
+**Need a harness-only commit first (no bake; cherry-pick into `$W`, the mp scripts are untouched):**
+
+| # | name | needs | env | expected | time | disk |
+|---|---|---|---|---|---|---|
+| 9 | aa-gate | AA1-AA4 (OT3-1283/1289/1295/1300) per `archive/aa-release-5-measured.md` pass 54 spec | `HARNESS_RENDERER=both EDGEAA_GATE=1 SCENARIOS=s1068` | PASS with the gate: hard steps down >= 15% per view (measured 31-50%), still-pixel flat change within 0.5 pt | 1 h | 300 MB |
+| 10 | hidpi-before | s1285 + `opts.dpr` (pass 56 spec in `ui-hidpi-gui-scale-text-icons.md`) | `SCENARIOS=s1285` (defaults 1440x900, DPR 2) | the baseline: `__guiScale` 1.76, canvas 2530x1581, glyph-edge widths, doll stair steps; PNGs `hud/inventory/journal(-ss2)` | 12 min | 60 MB |
+
+**Need an engine commit and a TEST bake first (engine + peer from the same head, then a new pinned sweep
+worktree `sweep-<sha>` and the same prefix with the new tags):**
+
+| # | name | needs | env | expected | time |
+|---|---|---|---|---|---|
+| 11 | look-tod | OT3-1515 TD1-TD3 (pass 55) | `SCENARIOS=s990 MEASURE_LOOK_TICKETS=1515` (new plan entry: `?todease=0`, base, `?todlinear=1`, the ten-hour time-lapse) | stills per hour; no slope kink at window edges; dusk fog not brown with `?todlinear=1` (LOOK CALL) | 1 h |
+| 12 | look-iwglint | OT3-1517 IW1/IW2 + the interior s990 view (pass 55) | `SCENARIOS=s990 MEASURE_LOOK_TICKETS=1517` (`?iwglint=0` vs base) | exterior stills bit-identical; cave pool: no hard sun highlight, lamp glints present | 30 min |
+| 13 | clamps | the six clamp tickets (pass 55 table) | `SCENARIOS=s990` with each switch (`?intfog=16384` etc.) | parity per the table | 1.5 h |
+| 14 | hidpi-after | OT3-1521 HU1/HU2/HU4 + OT3-1519 ID1/ID2 | `SCENARIOS=s1285 S1285_QUERIES=',nativeui=0,fontmax=0,dollscale=1,dollaa=0'` | `__guiScale` 2.00, canvas 2880x1800, glyph edges <= 1.3 px, `journal-ss2` within 0.2 px of `journal`, doll steps -40% | 25 min |
+| 15 | cost | items 11-14's engine | `SCENARIOS=s989 MEASURE_AB_QUERY=todease=0` (then `nativeui=0`, `dollaa=0`) | frame p50 within the tier budgets of `perf-budget.md` | 45 min each |
+
+One bake can carry 11-14 (all engine, no peer change) plus rank 1's first bake (WT1, SG1, BR1, IG1, FX1, pass 53).
+
+- Queue for next passes: read the batch's outputs as they land (items 6, 7, 5 first); then INDEX rank 9 (actor
+  draws, OT3-1108/1114) and rank 10 (CM1, PL1, LM1) specs.

@@ -24,10 +24,13 @@ integrated-GPU hang are the largest wins for players today), then the look. Ever
 | 4 | Settle "dark to light": detectors and hooks are in hbada13b8; what is left is s1280 runs A-D and their read (spec: pass 54, `archive/lighting-dark-to-light-s1280.md`) | OT3-1106, OT3-1105 |
 | 5 | Night posterization and the tone base: dither (shipped, 2167297cd), then an RGBA16F scene and a filmic curve (in, off: 6ee20c692); dawn/dusk colour curves eased and mixed in linear light (zero frame cost; spec pass 55 in `sky-time-of-day-colour-curves.md`) | OT3-1104, OT3-1110, OT3-1515 |
 | 6 | The original's clamps and distances back (free, no new look): interior fog, the exterior lamps' day cap, sea-glow lights, particle lighting, the underwater range, self-lit creature effects; interior water without the fake sun glint (spec pass 55, bundle table in `water-interior-fake-sun-glint-lamps.md`) | OT3-1194, OT3-1269, OT3-1171, OT3-1188, OT3-1326, OT3-1312, OT3-1517 |
-| 7 | HiDPI sharpness of the vanilla UI: native canvas with the budget moved to the scene render scale, fonts re-rasterised on a scale change, the inventory doll and race preview at device resolution with AA (zero per-frame cost) | OT3-1521, OT3-1519 |
-| 8 | Textures: mipmaps for the 31 world textures without them; measure the atlas on retail data (s1283 `MEASURE_ON=1`) | OT3-1070, OT3-1069 |
+| 7 | HiDPI sharpness of the vanilla UI: native canvas with the budget moved to the scene render scale, fonts re-rasterised on a scale change, the inventory doll and race preview at device resolution with AA (zero per-frame cost); spec pass 56 in both UI notes, screenshots by the new s1285 | OT3-1521, OT3-1519 |
+| 8 | Textures: mipmaps for the 31 world textures without them (in and live since release 2c, `ddefbcb03`) and the atlas fix (live since release 5): neither ever measured; spec pass 56 = s1281 and s1283 runs and their read | OT3-1070, OT3-1069 |
 | 9 | Actor draws and lights: one draw per NPC body; a stable light cut (shares SG1's stable light StateSets) | OT3-1108, OT3-1114, OT3-1071, OT3-1049, OT3-1191 |
 | 10 | Land and distance: composite map level 1 (CM1) with height-blended terrain transitions; distant lamps paged (PL1); the local-map crossing draw once (LM1) | OT3-917, OT3-1073, OT3-1143, OT3-1049 |
+
+**Pending runs:** every harness run ranks 1-8 ask for (s1280 A-D, s990 A/Bs, s1281, s1283, s1068 gate, s1285 HiDPI)
+is one batch with commands, images, expected output and disk in `SESSION-LOG.md`, pass 56.
 
 Also open, not ranked: the free demo out of openmw.data (OT3-1072, download size), the world map (OT3-1520), the
 bake order and realism track below.
