@@ -2818,6 +2818,10 @@ local eventHandlers = {
                 -- Finding 025: a Recall or an Intervention (`alone`) leaves them where they stood.
                 local carry = isSystem and shared.carriesFollowers(prevCell, data.cellKey, from, data)
                 -- OT3-1004: then each steps aside, a body's width behind the leader (askCarrySpots).
+                -- Finding 084: and its summons, gathered before the body moves (actors.summonsOf).
+                -- Vanilla's rule for them: within FOLLOW_RANGE, fighting or not (getFollowers'
+                -- includeHostiles for the player).
+                local summons = carry and actors.summonsOf(p.obj) or nil
                 local carryFollowers = carry and function()
                     local carried = {}
                     for _, follower in pairs(actors.followersOf(data.id)) do
@@ -2825,6 +2829,12 @@ local eventHandlers = {
                             if tryTeleport(follower.obj, dest, util.vector3(data.x, data.y, data.z)) then
                                 carried[#carried + 1] = follower.obj
                             end
+                        end
+                    end
+                    for _, s in ipairs(summons or {}) do
+                        local okN, near = pcall(function() return s:isValid() and (s.position - from):length() <= FOLLOW_RANGE end)
+                        if okN and near and tryTeleport(s, dest, util.vector3(data.x, data.y, data.z)) then
+                            carried[#carried + 1] = s
                         end
                     end
                     askCarrySpots(data.id, p.obj, dest, data.cellKey, data, carried)

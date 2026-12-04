@@ -2424,6 +2424,25 @@ function actors.refollow(playerId, target)
     end
 end
 
+-- OT3-1063 (finding 084): A PLAYER'S SUMMONS COME THROUGH THE DOOR WITH THEM. On the peer the
+-- avatar is an NPC to the engine, and a Lua teleport carries nobody (only ActionTeleport for THE
+-- player gathers getActorsFollowing, which is where a summon's AiFollow puts it in vanilla). The
+-- summoned Scamp or Atronach stayed at the door outside, its owner arrived alone. The summons of
+-- `master` are the creatures in its cell the engine noted it summoning (mp.summonerOf). Peer
+-- only; read BEFORE the master moves (its cell is the one they stand in).
+function actors.summonsOf(master)
+    local out = {}
+    if not (master and mp.isSystem() and mp.summonerOf) then return out end
+    local okI, mid = pcall(function() return master.id end)
+    local okL, list = pcall(function() return master.cell:getAll(types.Creature) end)
+    if not (okI and okL and list) then return out end
+    for _, c in ipairs(list) do
+        local okm, m = pcall(mp.summonerOf, c)
+        if okm and m and m.id == mid then out[#out + 1] = c end
+    end
+    return out
+end
+
 function actors.forgetFollowers(playerId)
     followersOf[playerId] = nil
 end

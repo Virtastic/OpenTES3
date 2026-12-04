@@ -25391,6 +25391,40 @@ do
 end
 
 
+-- OT3-1063 (finding 084): an avatar's summons cross a door with it on the peer.
+print('OT3-1063 finding 084 -- a player\'s summons come through the door with their avatar')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = true })
+  local mp = package.loaded['openmw.mp']
+  local scamp = { id = 'scamp', recordId = 'scamp_summon' }
+  local wolf = { id = 'wolf', recordId = 'wolf' }
+  local other = { id = 'atro', recordId = 'atronach_flame_summon' }
+  local cell = { getAll = function() return { scamp, wolf, other } end }
+  local body = { id = 'avatarA', cell = cell }
+  mp.summonerOf = function(o) return ({ scamp = { id = 'avatarA' }, atro = { id = 'avatarB' } })[o.id] end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end })
+  local got = actors.summonsOf(body)
+  check('the avatar\'s own summon only: not a wild creature, not another player\'s', #got == 1 and got[1] == scamp, tostring(#got))
+  check('no master: none', #actors.summonsOf(nil) == 0)
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = false })
+  package.loaded['openmw.mp'].summonerOf = mp.summonerOf
+  local cl = require('scripts.mp.actors')
+  cl.init({ ownIdFn = function() return 1 end })
+  check('a player client gathers nothing (the peer carries)', #cl.summonsOf(body) == 0)
+  package.loaded['scripts.mp.actors'] = nil
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local a = g:find('local summons = carry and actors.summonsOf(p.obj) or nil', 1, true)
+  local c = g:find('local carryFollowers = carry and function()', 1, true)
+  local m = g:find('local moved = tryTeleport(p.obj, dest, util.vector3(data.x, data.y, data.z), carryFollowers)', 1, true)
+  check('global.lua gathers the summons before the avatar moves, and carries them in the door carry',
+    a ~= nil and c ~= nil and m ~= nil and a < c and c < m
+    and g:find('for _, s in ipairs(summons or {}) do', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)
