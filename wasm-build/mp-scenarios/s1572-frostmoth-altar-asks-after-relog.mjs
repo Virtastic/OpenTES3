@@ -13,9 +13,11 @@
 //      171: a 10 filed by an old client is dropped at replay); relog; activate: the box appears.
 // THE HOOKS: activate:<record> (the hand's Activate), bot:msgbox (the box on screen and its
 // buttons). Everything the altar does is Bloodmoon.esm's shrineImperial.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the Frostmoth altar (ref c:12421:2, menu-locals.json) is
-// the record furn_imp_altar_cure_01, as Fort Pelagiad's (s450), and activate: picks the one in this
-// cell; a startCell boot lands inside the shrine within reach of it. Needs a peer built with the
+// CHECKED IN THE ESM (pass 113): Bloodmoon.esm's "Fort Frostmoth, Imperial Cult Shrine" places refnum
+// 12421 as Furn_imp_altar_cure_01 (shrineImperial). menu-locals.json keys it c:12421:2 (the scan's
+// file index); the live world rekeys it to c:12421:3 (content_table.phase_rekeyed), the row the live
+// DB holds. Same ref. activate: goes by record id, so no index is used here.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: activate: picks the altar in this cell; a startCell boot lands inside the shrine within reach of it. Needs a peer built with the
 // phase tables (menu-locals.json) and an engine baked with finding 172's quests.lua.
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
