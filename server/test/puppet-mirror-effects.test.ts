@@ -36,7 +36,7 @@ test('isOwnerEffectMirror: only a Lua-added self-cast on a puppet', engine, () =
   const src = readFileSync(pup, 'utf8');
   const m = /bool isOwnerEffectMirror\(bool (\w+), bool casterIsTarget, bool luaAdded\)\s*\{\s*return ([^;]+);/.exec(src);
   assert.ok(m, 'isOwnerEffectMirror missing from puppets.cpp');
-  const f = new Function(m[1], 'casterIsTarget', 'luaAdded', `return ${m[2]};`);
+  const f = new Function(m[1]!, 'casterIsTarget', 'luaAdded', `return ${m[2]};`);
   for (const p of [false, true]) for (const c of [false, true]) for (const l of [false, true])
     assert.equal(f(p, c, l), p && c && l, `isOwnerEffectMirror(${p}, ${c}, ${l})`);
 });
@@ -53,5 +53,5 @@ test('the NPC relay adds its mirror with the puppet as caster, from Lua (pass 19
   const m = /local ACTOR_VISIBLE_EFFECT = \{([^}]+)\}/.exec(src);
   assert.ok(m, 'ACTOR_VISIBLE_EFFECT moved');
   for (const id of ['invisibility', 'chameleon', 'light', 'paralyze', 'levitate'])
-    assert.match(m[1], new RegExp(`\\b${id} = true`), id);
+    assert.match(m[1]!, new RegExp(`\\b${id} = true`), id);
 });

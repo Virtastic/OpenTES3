@@ -3725,7 +3725,19 @@ function actors.tick(now)
                     local iv, ch = fx:getEffect('invisibility'), fx:getEffect('chameleon')
                     row.inv = iv and iv.magnitude or 0
                     row.cham = ch and ch.magnitude or 0
+                    -- OT3-1538 (s1581): an NPC puppet's own Light, and the alpha its Animation was last
+                    -- given (mp.testActorFade: what the renderer draws), so a watcher proves the peer's
+                    -- effect reached the puppet's MagicEffects AND the draw, not only the relay.
+                    local li = fx:getEffect('light')
+                    row.light = li and li.magnitude or 0
                 end)
+                if mp.testActorFade then
+                    pcall(function()
+                        local f = mp.testActorFade(obj)
+                        local a = f and f:match(',([%-%d%.]+)$')
+                        if a then row.alpha = tonumber(a) end
+                    end)
+                end
                 -- @testhook end
             end
         end
