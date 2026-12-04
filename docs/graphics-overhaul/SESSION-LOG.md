@@ -2228,3 +2228,7 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
   context of BR1's `fastBind()` hunk). Rebased that hunk only (`rank1-all.pre182.diff` kept). Then all 14 apply,
   160/150/0/10 tests, tsc rc 0, Lua runner 4347/0 with the 5.4 compile of every mp/*.lua `ok` on the stacked tree.
   Details in APPROVE-PATCHES.md "Stack check (pass 182)". No engine change in the repo.
+
+## Pass 183 (2026-12-04): WebGL2 program link stalls
+
+- New note `webgl2-program-link-stalls.md`: OSG links synchronously, the parallel-compile extension is unused, and the ICO pre-links only the programs on loaded cells. The shaderlog evidence shows about 30-35 programs a session. Proposes a counter parallel to OT3-1649. Comment posted on OT3-1649. Notes only.
