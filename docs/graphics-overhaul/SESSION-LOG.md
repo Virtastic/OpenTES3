@@ -2079,3 +2079,13 @@ of the band above 78%. New test in `server/test/blackland.test.ts` (2% scattered
 drawup OT3-1120) now use solid squares. The new test fails on the old code. Real frames from the 4af9ae17 sweep
 (`webgpu-walk/webgl2-region-*.png`, 1280x633): watch old 0.56% (3505 px, black) -> new 0 px; south old 0.52%
 (3260 px, black) -> new 0 px. Harness-only; no engine change, no rebake.
+
+## Pass 159 (2026-12-04): lookab "s1283 / s990" failures not reproducible on 3e9a6b765
+
+Pass 158 reported 2 failing cases in `server/test/lookab.test.ts` on plain HEAD. Not reproduced, through `ci/capped.sh`:
+lookab + atlasab (the s1283 tests live in `atlasab.test.ts`, not lookab) 38/0 in this worktree, in a full `git archive`
+of 3e9a6b765, in the main checkout, in `~/opentes3-work/snap-test`, and 6 parallel reruns (no flake). With
+`gfx-diffs-combined/look-OT3-1350.diff` applied, every test file naming s990/s1283 (8 files) 115/0. A server-only copy
+(peer image view) skips all 38 cleanly. Full `npm test` on the 3e9a6b765 snapshot: 5329 tests, 5134 pass, 0 fail,
+195 skipped. The likeliest past cause is the OT3-1586 page-cut ReferenceError (d7f792618, 07:28 UTC), already fixed:
+every gfx branch before 12040800 lacks it. No test change made. Notes only.
