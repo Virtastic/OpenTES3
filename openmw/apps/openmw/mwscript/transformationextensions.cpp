@@ -630,6 +630,23 @@ namespace MWScript
             }
         };
 
+        // OT3-1063 finding 146: A SCRIPT'S PlaceItem / PlaceItemCell OF AN ACTOR ON A CLIENT. The
+        // Dome of Serlyn machine (sotha_machine1: PlaceItemCell "fabricant_machine_1") and Hircine's
+        // werewolf statues (werestatue1/2script: PlaceItem BM_werewolf_maze1) make creatures this
+        // way, from client-class scripts. While a holder simulates the world, a local actor is an
+        // AI-off statue only this engine has and nobody asked the holder for: the fabricants never
+        // fought anyone. Routed like PlaceAt: a "spawn" note, which scripts/mp turns into the
+        // server's private QuestSpawn ask. True when the opcode is done (nothing placed here).
+        static bool placeActorThroughHolder(const MWWorld::Ptr& ptr, const ESM::RefId& itemID,
+            const MWWorld::CellStore& store, const ESM::Position& pos)
+        {
+            if (!ptr.getClass().isActor() || MWMP::localSpawnsEnabled())
+                return false;
+            MWMP::recordScriptNote({ "spawn", {}, false, itemID.serializeText(), 1, MWMP::cellKeyOf(store), {},
+                { pos.pos[0], pos.pos[1], pos.pos[2] } });
+            return true;
+        }
+
         class OpPlaceItemCell : public Interpreter::Opcode0
         {
         public:
@@ -665,6 +682,8 @@ namespace MWScript
                 pos.rot[0] = pos.rot[1] = 0;
                 pos.rot[2] = osg::DegreesToRadians(zRotDegrees);
                 MWWorld::ManualRef ref(*MWBase::Environment::get().getESMStore(), itemID);
+                if (placeActorThroughHolder(ref.getPtr(), itemID, *store, pos)) // finding 146
+                    return;
                 ref.getPtr().mRef->mData.mPhysicsPostponed = !ref.getPtr().getClass().isActor();
                 ref.getPtr().getCellRef().setPosition(pos);
                 MWWorld::Ptr placed = MWBase::Environment::get().getWorld()->placeObject(ref.getPtr(), store, pos);
@@ -712,6 +731,8 @@ namespace MWScript
                 pos.rot[0] = pos.rot[1] = 0;
                 pos.rot[2] = osg::DegreesToRadians(zRotDegrees);
                 MWWorld::ManualRef ref(*MWBase::Environment::get().getESMStore(), itemID);
+                if (placeActorThroughHolder(ref.getPtr(), itemID, *store, pos)) // finding 146
+                    return;
                 ref.getPtr().mRef->mData.mPhysicsPostponed = !ref.getPtr().getClass().isActor();
                 ref.getPtr().getCellRef().setPosition(pos);
                 MWWorld::Ptr placed = MWBase::Environment::get().getWorld()->placeObject(ref.getPtr(), store, pos);

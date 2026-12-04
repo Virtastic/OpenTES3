@@ -749,3 +749,7 @@ records, per-cell fog) against the server's character doc and the join restore:
 
 - **Fixed (engine and peer, OT3-1611):** the ledge probe now starts 96 u above the last ground (the walker's height band), plus at most the leg's own climb in that sample. An upper floor overhead is no longer read as ground. Host checks 22/0, and 2 of them fail on the old header.
 - **s1563 (unrun):** an escort is recruited on Balmora's east bank and led over the Odai bridge and up the west bank's stairs to the upper town. It fails if the escort stands still for 30 s away from its destination, does not cross, does not climb, is reported as following nobody, or is dismissed. Plan test: `s1563plan.test.ts`.
+
+## Pass 77 (2026-12-04): s1556 on the hotfix 9 proof (f694ab05)
+
+- **Finding 146 (OT3-1615), fixed (engine).** s1556 failed both tries with no fabricant ask from either friend: PlaceItemCell (sotha_machine1) and PlaceItem (werestatue1/2script) built the actor locally on the client instead of asking the holder like PlaceAt. Now routed through the "spawn" note. Test: `placeitemactor.test.ts` 2/0, 1/1 on the old code. The scenario was right; it needs the engine rebake.
