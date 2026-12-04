@@ -663,3 +663,30 @@ test('finding 052: the fine speakers are the guards, the fixers of a fine topic 
     assert.deepEqual(named('sadrith mora, wolverine hall'), ['c:4:0', 'c:6:0'], 'the fixer Phane Rielle and the guard; Torasa Aram only RAISES a bounty');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// OT3-1063 (finding 097): MoonAndStar writes A2_6_Incarnate 50, then (after two GetPCRank ifs) starts
+// All_Hortator / All_Nerevarine and adds the Hortator topics. The statements after a nested if were
+// put in a block of their own, with no stage: party credit never handed those topics on, and never
+// started the driver scripts, so a friend credited the stage was never named Hortator by them.
+test('finding 097: a writer\'s statements after a nested if keep its stage; the quest-driver scripts it starts are listed', () => {
+  const t = run([[
+    dial('q_star', 4),
+    info({ id: 'n', name: true, text: 'The Star' }),
+    info({ id: 's29', index: 29, text: 'At the hand.' }),
+    info({ id: 's50', index: 50, text: 'I took the ring.', finished: true }),
+    dial('the ring', 0),
+    info({ id: 'r1', actor: 'azura', result: [
+      'Journal "q_star" 50',
+      'if ( GetPCRank, Redoran >= 0 )',
+      '\tmodFactionReaction, "Redoran", "Nerevarine", 4',
+      'endif',
+      'StartScript All_Count',
+      'StartScript Mover',
+      'AddTopic "house hortator"',
+    ].join('\n') }),
+    scpt('all_count', 'Begin All_Count\nif ( GetJournalIndex q_star >= 50 )\n\tif ( GetJournalIndex q_star >= 29 )\n\t\tJournal q_named 50\n\t\tStopScript All_Count\n\tendif\nendif\nEnd'),
+    scpt('mover', 'Begin Mover\nif ( GetJournalIndex q_star >= 50 )\n\tPlayer->PositionCell 0 0 0 0 "Somewhere"\n\tStopScript Mover\nendif\nEnd'),
+  ]]);
+  assert.deepEqual(t.quests.q_star.topics?.['50'], ['house hortator'], 'the AddTopic after the nested if is the stage\'s');
+  assert.deepEqual(t.quests.q_star.scripts?.['50'], ['all_count'],  'the journal-only driver is listed; a script that moves the player never is');
+});

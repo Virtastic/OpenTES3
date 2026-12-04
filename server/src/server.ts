@@ -1680,6 +1680,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     stageItems: (q, i) => contentTable.effectTables?.stageItems?.get(`${q}:${i}`), // OT3-1063 finding 095
     stageWriters: (q, i) => contentTable.effectTables?.stageWriters?.get(`${q}:${i}`), // OT3-1063 finding 096
     stageLocals: (q, i) => contentTable.effectTables?.stageLocals?.get(`${q}:${i}`), // OT3-1063 finding 096
+    stageScripts: (q, i) => contentTable.effectTables?.stageScripts?.get(`${q}:${i}`), // OT3-1063 finding 097
     creditItem: (m, item, count, q, i) => { // OT3-1063 finding 095
       itemSources.credit(m, 'reward', item, count);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: `party credit item: ${q}@${i}`,

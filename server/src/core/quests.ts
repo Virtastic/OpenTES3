@@ -253,6 +253,8 @@ export interface QuestCtx {
   stageWriters?(questId: string, idx: number): readonly string[] | undefined;
   /** OT3-1063 (finding 096): the speaker's locals that stop the stage's item-giving line from playing twice. */
   stageLocals?(questId: string, idx: number): readonly string[] | undefined;
+  /** OT3-1063 (finding 097): the quest-driver global scripts the stage's writer starts (All_Hortator). */
+  stageScripts?(questId: string, idx: number): readonly string[] | undefined;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
@@ -1501,6 +1503,20 @@ export class Quests {
       // (Baladas's givenReward): the writer's own write of them goes onto the member too.
       const locals = this.ctx.stageLocals?.(ql, idx) ?? [];
       if (locals.length > 0) this.creditLocals(player, m, locals);
+      // OT3-1063 (finding 097): the quest-driver scripts the writer starts with the stage (MoonAndStar's
+      // All_Hortator and All_Nerevarine: they write B8_All_Hortator 50 once the three Houses have named
+      // the character; the stronghold timers that build it). Never run for the member, their quest never
+      // moved on. They run on the member's own engine and are kept on their character (backlog 219).
+      const scripts = this.ctx.stageScripts?.(ql, idx) ?? [];
+      if (scripts.length > 0) {
+        this.ctx.players.update(m.charId, (doc) => {
+          const set = new Set(doc.scripts ?? []);
+          for (const s of scripts) set.add(s);
+          doc.scripts = [...set].slice(0, MAX_SCRIPTS);
+        }, 'now');
+        for (const script of scripts) m.peer.sendEvent('ClientScriptStart', { script });
+        log('info', 'quest.party_credit_scripts', { questId, index: idx, to: m.name, scripts: [...scripts] });
+      }
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
   }

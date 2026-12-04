@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -68,6 +68,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.items ? { stageItems: opts.items, creditItem: (m: Player, item: string, n: number) => void given.push([m.accountKey, item, n]) } : {}),
     ...(opts.writers ? { stageWriters: opts.writers } : {}),
     ...(opts.locals ? { stageLocals: opts.locals } : {}),
+    ...(opts.scripts ? { stageScripts: opts.scripts } : {}),
   });
 
   return {
@@ -619,5 +620,27 @@ test('party credit mirrors the speaker local that gates the item line (finding 0
   // The credited member far away gets it on their doc (replayed when they load the cell), not live.
   assert.equal(w.journalOf('late').HT_DwemerLaw, 10, 'the far member is not credited (not co-present): nothing mirrored');
   assert.equal(own('late'), undefined);
+  await w.close();
+});
+
+// OT3-1063 (finding 097): picking up the Moon-and-Star (A2_6_Incarnate 50) starts All_Hortator and
+// All_Nerevarine, which write B8_All_Hortator / B8_All_Nerevarine 50 once the Houses and the tribes
+// have named the character. A friend beside the picker was credited the stage, the Nerevarine faction
+// (088) and its topics (085), but the scripts ran on the picker's engine only: the friend's titles
+// were never counted. Party credit starts them on the member's engine and keeps them on the character.
+test('party credit starts the quest-driver scripts the stage\'s writer starts (finding 097)', async () => {
+  const tables = buildEffectTables({}, { a2_6_incarnate: { stages: [29, 50], scripts: { 50: ['All_Hortator', 'all_nerevarine', 'bad id!'] } } });
+  assert.deepEqual(tables.stageScripts?.get('a2_6_incarnate:50'), ['all_hortator', 'all_nerevarine'], 'phase-quests.json scripts, ids only');
+  const w = harness({ party: ['lead', 'mate', 'done'], rule: 'any', stages: { A2_6_Incarnate: [29, 50] },
+    scripts: (q, i) => tables.stageScripts?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  (w.add('done') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('lead', 'A2_6_Incarnate', 29); w.setJournal('mate', 'A2_6_Incarnate', 29); w.setJournal('done', 'A2_6_Incarnate', 50);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('A2_6_Incarnate', 50));
+  assert.deepEqual(w.events('mate', 'ClientScriptStart').map((e) => e.body.script), ['all_hortator', 'all_nerevarine'], 'they start on the member\'s engine');
+  assert.deepEqual([...(w.players.getCached('mate')?.scripts ?? [])].sort(), ['all_hortator', 'all_nerevarine'], 'and are kept on the character (a relog starts them again)');
+  assert.equal(w.events('done', 'ClientScriptStart').length, 0, 'a member already past the stage (they ran the writer) is not touched');
+  assert.equal(w.events('lead', 'ClientScriptStart').length, 0, 'nor the writer');
   await w.close();
 });

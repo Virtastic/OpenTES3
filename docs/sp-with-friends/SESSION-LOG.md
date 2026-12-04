@@ -172,3 +172,7 @@ OT3-1537).
   gave the item again, and speaker-local-gated lines replayed (HT_DwemerLaw, HR_CalderaCorrupt). Credit is once per stage
   per character, journal-gated and global-gated lines close, and unique artifacts are bound per character. Open lead: an
   AdminGive lost to a socket drop in the instant after credit is not repaid.
+- **Titles with friends at different points.** Found and fixed: finding 097 (OT3-1551). All_Hortator/All_Nerevarine and
+  the stronghold timers never started for a credited member, and the scanner lost statements after a nested if. Titles
+  themselves are never credited (B5/B6/B7 have no stage below 50). Not played: s1106/s492 cover the solo path; a credited-
+  friend scenario is owed.

@@ -314,7 +314,7 @@ export function parseScript(text) {
   // Enclosing if-frames; each has conds (the stage-attributing GetJournalIndex >=/==/> tests)
   // and gates (OT3-264: every GetJournalIndex test, any comparison) for its current branch.
   // Each if-frame also carries its chain id and the current arm (0 for the `if`, +1 per elseif/else).
-  const stack = [{ conds: [], gates: [], chain: -1, arm: 0 }];
+  const stack = [{ conds: [], gates: [], chain: -1, arm: 0, block: blocks[0] }];
   let cur = blocks[0];
   const armsNow = () => stack.slice(1).map((f) => [f.chain, f.arm]);
   const newBlock = (conds, gates) => { cur = { journals: [], effects: [], conds, gates, arms: armsNow(), facreps: [] }; blocks.push(cur); };
@@ -336,17 +336,24 @@ export function parseScript(text) {
       if (head === 'if') stack.push({ conds, gates, chain: chains++, arm: 0 });
       else if (stack.length > 1) Object.assign(stack[stack.length - 1], { conds, gates, arm: stack[stack.length - 1].arm + 1 });
       newBlock(conds, gates);
+      if (stack.length > 1) stack[stack.length - 1].block = cur;
       return;
     }
     if (head === 'else') {
       const outer = stack[stack.length - 2] ?? { conds: [], gates: [] };
       if (stack.length > 1) Object.assign(stack[stack.length - 1], { conds: outer.conds, gates: outer.gates, arm: stack[stack.length - 1].arm + 1 });
       newBlock(outer.conds, outer.gates);
+      if (stack.length > 1) stack[stack.length - 1].block = cur;
       return;
     }
     if (head === 'endif') {
       if (stack.length > 1) stack.pop();
-      newBlock(stack[stack.length - 1].conds, stack[stack.length - 1].gates);
+      // OT3-1063 (finding 097): the statements after a nested if run on the same path as the ones
+      // before it: the enclosing arm's block goes on (MoonAndStar's AddTopic "Redoran Hortator" and
+      // StartScript All_Hortator follow its GetPCRank ifs, and were credited with no stage at all).
+      const outer = stack[stack.length - 1];
+      if (outer.block) cur = outer.block;
+      else newBlock(outer.conds, outer.gates);
       return;
     }
     if (head === 'begin' || head === 'end') return;
@@ -1045,6 +1052,9 @@ export function bothReferenceSites(db, classes) {
 // ({ "<a>": [b, ...] }): a finishing stage whose own effects go on to a later finishing stage of
 // the same quest (BM_WolfGiver 110 -> 120, the ritual's script sets 120): not two endings, so a
 // member at 110 is still credited 120.
+// OT3-1063 (finding 097): a quest-driver script's every line (scan: `scripts`): declarations, its own
+// state, the journal, topics, a message, a return and a stop. Conditions may read anything.
+const DRIVER_LINE = /^(begin|end|short|long|float|set|if|elseif|else|endif|return|journal|stopscript|addtopic|messagebox)\b/i;
 export const CHOICE_FN = '50'; // SCVR function code of `Choice`
 export function choicesAndChains(db, quests, stages) {
   for (const dial of db.dials.values()) {
@@ -1373,6 +1383,44 @@ export function scan(files, opts = {}) {
       for (const n of setters) if (!row.includes(n)) row.push(n);
       row.sort();
     }
+  }
+  // OT3-1063 (finding 097): stage -> the quest-driver global scripts its writer starts with it
+  // (phase-quests.json `scripts`: { "<index>": [script ids] }). MoonAndStar's StartScript All_Hortator
+  // / All_Nerevarine at A2_6_Incarnate 50 (they write B8_All_Hortator 50 once the three Houses name
+  // the character), HR_Stronghold 50's Strong_Build_Start_R (the days until the stronghold stands):
+  // a member credited the stage never ran the writer, so nothing ever moved their quest on. Only a
+  // client-class script that does nothing but keep its own state, write the journal and stop
+  // (DRIVER_LINE): never one that moves, fights, teleports or hands out items. Only a script EVERY
+  // writer of the stage starts.
+  const driverScript = (id) => {
+    if (classes[id]?.run !== 'client' || !db.scripts.has(id)) return false;
+    return db.scripts.get(id).split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean).every((l) => DRIVER_LINE.test(l));
+  };
+  const scriptRows = new Map();
+  for (const src of sources) {
+    const parsed = src.parsed;
+    const byStage = new Map();
+    for (const e of parsed.effects) {
+      if (e.op !== 'startscript' || e.ref || !e.args[0]) continue;
+      for (const st of e.stages) {
+        if (!parsed.stagesSet.some((x) => x.quest === st.quest && x.index === st.index)) continue;
+        const k = `${st.quest}:${st.index}`;
+        if (!byStage.has(k)) byStage.set(k, new Set());
+        byStage.get(k).add(e.args[0]);
+      }
+    }
+    for (const st of parsed.stagesSet) {
+      if (!quests[st.quest]) continue;
+      const k = `${st.quest}:${st.index}`;
+      if (!scriptRows.has(k)) scriptRows.set(k, []);
+      scriptRows.get(k).push(byStage.get(k) ?? new Set());
+    }
+  }
+  for (const [key, rows] of scriptRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const ids = [...rows[0]].filter((id) => rows.every((r) => r.has(id)) && driverScript(id)).sort();
+    if (ids.length > 0) (quests[quest].scripts ??= {})[index] = ids;
   }
   const stageFor = (s) => {
     const key = `${s.quest}:${s.index}`;
