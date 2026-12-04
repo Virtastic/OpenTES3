@@ -1,0 +1,9 @@
+# 137: a plant's levelled roll is frozen for every character (OT3-1607)
+
+- **Where:** `server/src/core/worldstate.ts` (`containerView`, `expireOrganicViews`, the first-open seed), `server/tools/scan-quests.mjs` (organic mark in ref-positions.json).
+- **What:** Retail has 108 Respawn-flagged containers. 98 of them are plants whose only entry is a one-item levelled list with chance-none from 0 to 50%: `random_pearl` 50, `random_black_lichen` 30, the Bloodmoon sedges, stalks, timsa and spines 30, and 10-25 for most others. That is about 24k placements. The server seeds the shared row once, from the holder's roll. When a character's view expires after 30 days (OT3-380, finding 099), the character sees that same shared row again. Nothing re-rolls it.
+- **Effect:** A plant that rolled its item comes back full every month, for everyone. A plant that rolled empty stays empty for everyone. It changes only when the peer's engine respawns the container (`CellStore::respawn`, on a cell load after iMonthsToRespawn) and an open re-seeds the still-unseeded row. In single player, every regrowth rolls again. About half the kollops never hold a pearl, and players can learn which ones always do.
+- **Not a dupe:** each character's own copy of a container is the design (DECISIONS OT3-82). Two friends who harvest the same plant each get its yield once, as each would in single player.
+- **Who:** alchemists and anyone farming ingredients. **Severity:** low.
+- **Fix (planned, not done in pass 67):** the scanner writes each organic CONT record's levelled entries (list, count, chance-none, items, Each flag). The server rolls a character's view when it creates it (vanilla `ContainerStore::addInitialItem`: one roll per entry, or one per unit with Each). The shared row stays the holder's. The change needs the tables and the peer image rebuilt.
+- **Evidence:** an ESM census (pass 67) of CONT FLAG bit 2 against the LEVI NNAM chance-none values.
