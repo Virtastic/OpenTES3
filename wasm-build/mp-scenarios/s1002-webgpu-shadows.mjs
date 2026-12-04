@@ -199,7 +199,7 @@ export default async function run(ctx) {
           continue;
         }
         spot = v.spot;
-        const { img: before } = await pass.shot(a, v.name, { what: v.what });
+        const { img: before } = await pass.shot(a, v.name, { what: v.what, dim: !!v.dim });
         notesFor(v.name, before);
         if (!v.turn) continue;
 

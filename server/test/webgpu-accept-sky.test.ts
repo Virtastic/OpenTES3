@@ -487,6 +487,15 @@ test('OT3-251: s1002 turns the camera over the shadows at noon, then looks at th
   for (const k of ['awayDeg', 'stepDeg', 'rateDegS']) assert.equal(SHIMMER_TURN[k], SW.SWIM_DEFAULTS[k], k);
   const t = SW.turnSchedule(SHIMMER_TURN);
   assert.equal(t.frames.length, 25);
+  // OT3-1600: the hill-ground close-up is judged by the dim rule; s1002 passes the flag through.
+  const hg = SHADOW_VIEWS.find((v: Any) => v.name === 'hill-ground');
+  assert.equal(hg.dim, true, 'hill-ground fills the frame with one terrain texture: judged dim');
+  const WW = await import('../../wasm-build/webgpu-walk.mjs');
+  const bada = { colours: 199, dominant: 0.24, fineDominant: 0.10, meanLum: 49 };
+  assert.equal(WW.isScene(bada, { night: !!hg.dim }), true, "hbada13b8's hill-ground frame is a scene");
+  assert.equal(WW.isScene({ colours: 199, dominant: 0.99, fineDominant: 0.99, meanLum: 2 }, { night: !!hg.dim }), false, 'a black frame still fails');
+  const s1002 = (await import('node:fs')).readFileSync(new URL('../../wasm-build/mp-scenarios/s1002-webgpu-shadows.mjs', import.meta.url), 'utf8');
+  assert.match(s1002, /pass\.shot\(a, v\.name, \{[^}]*dim: !!v\.dim/);
   const shots = shadowShots();
   assert.equal(new Set(shots).size, shots.length);
   assert.deepEqual(shots.slice(0, 4), ['ground', 'ground-still', 'ground-turn', 'street']);

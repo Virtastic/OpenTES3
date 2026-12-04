@@ -513,7 +513,11 @@ export const SHADOW_VIEWS = [
   { name: 'ground', spot: 'spawn', hour: 12, yaw: 36.9, pitch: 20.1, turn: true, what: 'the ground among the Seyda Neen buildings at noon, where their shadows fall (s990/s993): the shimmer leg' },
   { name: 'street', spot: 'spawn', hour: 12, yaw: 78.7, pitch: 3.7, what: 'east down the street at noon: buildings, NPCs and their shadows at distance' },
   { name: 'hill-slope', spot: 'hill', hour: 12, yaw: -132.9, pitch: 22, what: 'from the hilltop down the lit slope at noon: acne on terrain close to the light\'s near plane' },
-  { name: 'hill-ground', spot: 'hill', hour: 12, yaw: -132.9, pitch: 55, what: 'the ground at the feet on the hilltop at noon: self-shadowing on the highest land' },
+  // OT3-1600: `dim` -- the frame is one terrain texture filling the screen, so it has few colours by
+  // design: hbada13b8 (and 91d737a5) drew it correctly on both renderers at 199 colours, 24 % in one
+  // 4-bit bucket, 10 % at 5 bits, lum 49, and the day rule's > 200 colours failed it every run. The
+  // dim rule (5-bit bucket, lum > 4) still fails a black, flat or white frame.
+  { name: 'hill-ground', spot: 'hill', hour: 12, yaw: -132.9, pitch: 55, dim: true, what: 'the ground at the feet on the hilltop at noon: self-shadowing on the highest land' },
   { name: 'ground-low', spot: 'spawn', hour: 17, yaw: 36.9, pitch: 20.1, what: 'the same ground in the late afternoon: long shadows, grazing light (acne, peter-panning)' },
   { name: 'street-low', spot: 'spawn', hour: 17, yaw: 78.7, pitch: 3.7, what: 'down the street in the late afternoon: long shadows across it' },
 ];
