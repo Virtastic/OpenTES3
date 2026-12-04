@@ -6221,7 +6221,12 @@ export class WorldState {
       if (cont.organic && !cont.stash && own && !cont.views?.[own.charId]
           && (this.viewAs?.(player, cellKey)?.charId ?? player.charId) === own.charId) {
         const roll = this.organicRoll?.(cellKey, ref.key, player);
-        if (roll) { containerView(cont, own.charId, false, true, own.nowH, roll); this.cells.markDirty(cellKey); }
+        if (roll) {
+          containerView(cont, own.charId, false, true, own.nowH, roll); this.cells.markDirty(cellKey);
+          // s1561: each character's roll, beside the shared row it leaves alone.
+          log('info', 'container.organic_roll', { player: player.name, charId: own.charId, cellKey, refKey: ref.key,
+            roll: roll.map((i) => [i.id, i.n]), shared: cont.items.map((i) => [i.id, i.n]), sharedSeq: cont.stateSeq });
+        }
       }
     }
     // THE 24h RESTOCK, checked on open because that is when anyone can observe it. Without
