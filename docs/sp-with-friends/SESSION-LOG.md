@@ -1126,3 +1126,14 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **New and fixed: 177** (OT3-1659): a freed slave's Drop of its bracers is a `drop` order; holder `mp.dropItem`.
   Tests: scriptorders.test.ts (fails before), Lua runner 4363/0, syn-hooks ok. Needs engine rebake + peer rebuild.
 - Next finding 178.
+
+## Pass 122 (2026-12-04)
+
+- **s1576 written (unrun)** for 177 (OT3-1659): S'Vandra (Hlormaren, Dome; ESM: slaveScript, slave_bracer_right
+  only), A frees her (mvar slaveStatus 3), drop order forwarded, both see the bracer, B takes it, gone for A.
+- Plane: OT3-1652 and OT3-1659 already "Awaiting Bake/Sweep".
+- **Audit, the other direction** (world-class script effects that stay on the peer): table in 178's file. Sound,
+  Say, MessageBox, enable/lock/position, actor state: relayed. Not relayed: PlayGroup/LoopGroup and member writes.
+- **New and fixed: 178** (OT3-1660): the Sotha Sil lever-doors and the Dome light/steam scripts are client class.
+  Test sothalevers.test.ts (fails before), tsc 0. Needs a peer rebuild (tables).
+- Next finding 179.
