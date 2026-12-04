@@ -79,6 +79,13 @@ check_memory() {
 
 build_engine() {
   check_memory
+  # OT3-1500: wasm-build/webgpu/wgsl/out is gitignored and the image cannot bake it (.dockerignore
+  # drops the bake tools), so a WebGPU engine ships whatever the host last baked. Rebake from HEAD.
+  if [ "${OMW_WEBGPU:-0}" = 1 ]; then
+    run bash "$REPO/wasm-build/webgpu/fetch-shader-tools.sh"
+    run node "$REPO/wasm-build/webgpu/permutations.mjs"
+    run node "$REPO/wasm-build/webgpu/wgsl-bake.mjs"
+  fi
   run env DOCKER_BUILDKIT=1 docker build --network=host --build-arg CCACHE=1 ${OMW_WEBGPU:+--build-arg OMW_WEBGPU=$OMW_WEBGPU} \
     --build-arg TEST_HOOKS=0 -t "$ENGINE_TAG" -f "$REPO/Dockerfile" "$REPO"
 }

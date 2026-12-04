@@ -47,6 +47,11 @@ verify_engine_image() {
     # OT3-1094: one ICU data file, at /icu (main.cpp u_setDataDirectory); the staging copy stays out.
     grep -q "\"/icu/icudt68l.dat\"" "$d/openmw.js" || { echo "FAIL openmw.data has no /icu/icudt68l.dat (the engine dies in SettingsWindow)"; exit 1; }
     if grep -q "\"/icudt68l.dat\"" "$d/openmw.js"; then echo "FAIL openmw.data carries the ICU data twice (/icudt68l.dat)"; exit 1; fi
+    # OT3-1500: FXC (Windows D3D12) rejects these modules (implicit sample in a loop, OT3-1498).
+    # Their presence means the WGSL was not rebaked after a349d66a8; the fixed shaders would miss.
+    for h in a9de44123e3cb1ff 6054c91f3902cb9e 2100c3a104479851; do
+      if grep -q "/resources/shaders/wgsl/$h\." "$d/openmw.js"; then echo "FAIL openmw.data carries FXC-rejected WGSL $h (stale wgsl/out: rerun wgsl-bake.mjs)"; exit 1; fi
+    done
     echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua, the demo in its own package ($d)"'
 }
 
