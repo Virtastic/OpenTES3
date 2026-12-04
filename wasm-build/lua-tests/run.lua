@@ -4453,6 +4453,49 @@ do
     actors.noteHitPos(mob, 'x', 2, 3)
     check('a non-number point is ignored', actors._takeHitPos(mob, true) == nil)
   end
+  -- s1580's contact check: the peer logs each noted point and the watcher each spray, in test builds only.
+  local function stripHooks(src)
+    local out, skip = {}, false
+    for line in (src .. '\n'):gmatch('([^\n]*)\n') do
+      if line:match('^%s*%-%- @testhook begin') then skip = true; out[#out + 1] = ''
+      elseif line:match('^%s*%-%- @testhook end') then skip = false; out[#out + 1] = ''
+      else out[#out + 1] = skip and '' or line end
+    end
+    return table.concat(out, '\n')
+  end
+  local function hitposLines(stripped)
+    package.loaded['scripts.mp.actors'] = nil
+    local asrc = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+    if stripped then
+      local chunk = (loadstring or load)(stripHooks(asrc), '@actors.lua(stripped)')
+      package.preload['scripts.mp.actors'] = chunk
+    end
+    local ok, m = pcall(require, 'scripts.mp.actors')
+    package.preload['scripts.mp.actors'] = nil
+    if not ok then return -1 end
+    m.init({ ownIdFn = function() return 1 end, netIdOf = function() return 42 end, playerIdOf = function() return nil end })
+    local got, oldPrint = {}, print
+    print = function(...) got[#got + 1] = table.concat({ ... }, ' ') end
+    m.noteHitPos({ id = 'mob2' }, 10.4, -20.6, 130.2)
+    print = oldPrint
+    local n = 0
+    for _, l in ipairs(got) do if l == '[mp] OT3-1220 hitpos 10,-21,130' then n = n + 1 end end
+    return n
+  end
+  check('a test build logs "[mp] OT3-1220 hitpos x,y,z" where noteHitPos records a point', hitposLines(false) == 1)
+  check('...and a release bake (@testhook regions blanked) does not', hitposLines(true) == 0)
+  do
+    local psrc = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+    local n, ns = 0, 0
+    for _ in psrc:gmatch("print%(string%.format%('%[mp%] OT3%-1220 spray ") do n = n + 1 end
+    for _ in stripHooks(psrc):gmatch("print%(string%.format%('%[mp%] OT3%-1220 spray ") do ns = ns + 1 end
+    check('puppet.lua logs "[mp] OT3-1220 spray x,y,z" at both of the watcher\'s spray points, test builds only', n == 2 and ns == 0)
+    local hitSpray = psrc:find('vector3(data.hit.x, data.hit.y, data.hit.z))', 1, true)
+    local bodySpray = psrc:find('I.Combat.spawnBloodEffect(othersBloodPos())', 1, true)
+    local p1 = hitSpray and psrc:find("OT3-1220 spray", hitSpray, true)
+    local p2 = bodySpray and psrc:find("OT3-1220 spray", bodySpray, true)
+    check('...each right after its spawnBloodEffect', p1 and bodySpray and p1 < bodySpray and p2 and p2 - bodySpray < 400)
+  end
   local src = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
   local s = src:find('MP_Stats = function(data)', 1, true)
   local e = s and src:find('MP_EffectFx = function(data)', s, true)

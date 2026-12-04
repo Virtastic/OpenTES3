@@ -137,7 +137,8 @@ clean). Unrun (node --check). Run twice: default (WebGL2) and `S1580_RENDERER=we
 the west; B, 300 u south facing north, takes a control frame before and a frame right after each bar drop:
 blood-red pixels must rise on 2 of 3 blows and on the struck half. Negatives: A's `castat:` spell drop and a
 third client joining afterwards (resync) show no spray. The 30 u contact check runs only when the peer logs
-`[mp] OT3-1220 hitpos x,y,z` and B logs `[mp] OT3-1220 spray x,y,z`; neither line is in the tree, so today it
-is a logged SEAM (adding them is two test-hook prints, a rebake and a peer rebuild). Mark: a guar when the
-spot (`S1580_SPOT`, default s164's -2,-7) has one, else the nearest creature (logged as a SEAM). Frames are
+`[mp] OT3-1220 hitpos x,y,z` and B logs `[mp] OT3-1220 spray x,y,z`; both are now @testhook prints (pass 180:
+actors.noteHitPos, and both of puppet.lua's spray points), so the check needs a rebake and a peer rebuild,
+else it is a logged SEAM. Mark: a guar when the spot (`S1580_SPOT`, default -3514,-61750,520 in -1,-8, by the
+wild guar Morrowind.esm places at -3514,-61923,408) has one, else the nearest creature (logged as a SEAM). Frames are
 kept in `harness-out/s1580/` for OT3-1202's before/after.

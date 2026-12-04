@@ -1156,10 +1156,16 @@ return guard.script({
                     elseif not recent and not resync and type(data.hit) == 'table' and I.Combat and I.Combat.spawnBloodEffect
                         and type(data.hit.x) == 'number' and type(data.hit.y) == 'number' and type(data.hit.z) == 'number' then
                         I.Combat.spawnBloodEffect(require('openmw.util').vector3(data.hit.x, data.hit.y, data.hit.z)) -- OT3-1220b: the holder's contact point
+                        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                        print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', data.hit.x, data.hit.y, data.hit.z)) -- s1580's contact check
+                        -- @testhook end
                     elseif not recent and not resync and I.Combat and I.Combat.spawnBloodEffect
                         and core.getRealTime() - magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S
                         and next(EffectFx.bookWanted(glowBook, core.getRealTime())) == nil then
                         I.Combat.spawnBloodEffect(othersBloodPos()) -- OT3-1220
+                        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                        local at = othersBloodPos(); print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', at.x, at.y, at.z)) -- s1580
+                        -- @testhook end
                     end
                 elseif ftDrop and recent then
                     if core.getRealTime() - lastPunchSoundAt > SWING_FEEL_WINDOW_S then

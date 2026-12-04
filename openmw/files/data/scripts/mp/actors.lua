@@ -84,6 +84,9 @@ function actors.noteHitPos(actor, x, y, z)
     local key = refKeyOf(actor)
     if not hitPosOf[key] then hitPosN = hitPosN + 1 end
     hitPosOf[key] = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5), t = core.getRealTime() }
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+    print(string.format('[mp] OT3-1220 hitpos %.0f,%.0f,%.0f', hitPosOf[key].x, hitPosOf[key].y, hitPosOf[key].z)) -- s1580's contact check
+    -- @testhook end
 end
 local function takeHitPos(obj, hpDropped)
     local key = refKeyOf(obj)

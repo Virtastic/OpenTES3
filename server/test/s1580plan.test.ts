@@ -21,10 +21,10 @@ const mod = async () => await import(pathToFileURL(FILE).href) as {
   sideVerdict: (b: { sprayed: boolean; struck: number; far: number }[]) => { sprayed: number; ok: boolean };
   pointsIn: (t: string, tag: string) => { x: number; y: number; z: number }[];
   contactVerdict: (s: { x: number; y: number; z: number }[], c: { x: number; y: number; z: number }[]) => { d: number[]; ok: boolean };
-  NEAR: number; BLOWS: number;
+  NEAR: number; BLOWS: number; SPOT: string;
 };
 
-test('s1580: one scenario of that id, both sides struck, both negatives, both renderers', { skip }, () => {
+test('s1580: one scenario of that id, both sides struck, both negatives, both renderers', { skip }, async () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1580-/.test(f)), ['s1580-friend-blood-contact.mjs']);
   const s = readFileSync(FILE, 'utf8');
   assert.match(s, /export const managedPeer = true/);
@@ -33,6 +33,8 @@ test('s1580: one scenario of that id, both sides struck, both negatives, both re
   assert.ok(s.indexOf('a.cmd(`castat:') > s.indexOf("for (const side of"), 'the spell comes after the blows');
   assert.ok(s.indexOf("launchClient('bot-c'") > s.indexOf('a.cmd(`castat:'), 'the joiner comes last');
   assert.ok(s.indexOf('-pre`)') < s.indexOf('swingUntil(ctx, a'), 'a control frame before each blow');
+  const m = await mod();
+  assert.equal(m.SPOT, '-3514,-61750,520', 'the default spot stands by the placed guar in -1,-8 (Morrowind.esm, -3514,-61923,408)');
 });
 
 test('s1580: the red counter and the side verdict', { skip }, async () => {

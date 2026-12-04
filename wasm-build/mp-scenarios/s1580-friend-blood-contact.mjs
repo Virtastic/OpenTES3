@@ -14,7 +14,7 @@
 //      right before it: the blood-red pixels in a box around the creature rise, and the rise is on
 //      the struck side (east blows: right half > left half; west blows: the mirror).
 //   2. The contact point: when the peer logs `[mp] OT3-1220 hitpos x,y,z` and B logs
-//      `[mp] OT3-1220 spray x,y,z` (one-line test-hook logs; not in the tree at 08a0c784d),
+//      `[mp] OT3-1220 spray x,y,z` (one-line @testhook logs in actors.lua/puppet.lua, test builds only; need a rebake and a peer rebuild),
 //      every spray is within 30 u of a peer contact point. Without the lines this is a SEAM
 //      (logged, not failed): the frames still prove side and presence.
 //   3. Negatives: (a) A's damage spell (castat:) drops the bar with no spray on B (vanilla puts
@@ -36,7 +36,9 @@ export const RENDERER = process.env.S1580_RENDERER === 'webgpu' ? 'webgpu' : 'we
 const QUERY = RENDERER === 'webgpu' ? 'renderer=webgpu' : '';
 const BOOT = { retail: true, joinTimeoutMs: 420_000, renderer: RENDERER };
 const STEP = 30_000;
-export const SPOT = process.env.S1580_SPOT || '-12500,-53100,512'; // -2,-7 (s164's creatures)
+// -1,-8: Morrowind.esm places a wild "guar" (FRMR in cell -1,-8) at -3514,-61923,408 on open
+// ground south of Pelagiad; A stands 173 u north of it, B 300 u further south (past the guar).
+export const SPOT = process.env.S1580_SPOT || '-3514,-61750,520';
 export const PREFER = ['guar', 'guar_feral', 'kwama forager', 'scrib', 'mudcrab'];
 export const WEAPON = 'iron longsword';
 export const BLOWS = 3; // per side
