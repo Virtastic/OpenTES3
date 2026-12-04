@@ -429,3 +429,32 @@ test('OT3-984: s1013 is wired: the opaque depth judged on WebGPU, the copy line 
   assert.ok(s.includes('const skip = acceptSkip(ctx);') && s.includes('SCENARIOS="s1013"'));
   assert.ok(read('docs/WEBGPU.md').includes('s1013-webgpu-soft'));
 });
+
+test('OT3-1450: a failing WebGL2/WebGPU pair keeps both frames, the heat map and its row out of the retry\'s way', opts, async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const run: Any = await import(join(WB, 'mp-scenarios', '_abrun.mjs'));
+  const { encodePng }: Any = await import(join(WB, 'image-diff.mjs'));
+  const tmp = mkdtempSync(join(tmpdir(), 'ot3-1450-'));
+  try {
+    const dir = join(tmp, 'harness-out', 's1010');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(dir, { recursive: true });
+    const img = (v: number) => { const data = new Uint8Array(32 * 32 * 4); for (let i = 0; i < data.length; i++) data[i] = (i % 4 === 3) ? 255 : (v + (i % 97)) & 255; return encodePng({ width: 32, height: 32, data }); };
+    writeFileSync(join(dir, 'gl.png'), img(0));
+    writeFileSync(join(dir, 'gpu.png'), img(128));
+    writeFileSync(join(dir, 'same.png'), img(0));
+    const t = { minSsim: 0.9, maxDiffShare: 0.05 };
+    const bad = run.pairRow(dir, 'live-bloom-inland', 'w', 'gl.png', 'gpu.png', { t });
+    assert.equal(bad.pass, false);
+    assert.ok(bad.kept && bad.kept.startsWith(join(tmp, 'harness-out', 'kept-pairs', 's1010-')), `kept under kept-pairs: ${bad.kept}`);
+    for (const f of ['gl.png', 'gpu.png', 'diff-live-bloom-inland.png', 'row.json']) assert.ok(existsSync(join(bad.kept, f)), `${f} kept`);
+    assert.equal(JSON.parse(readFileSync(join(bad.kept, 'row.json'), 'utf8')).name, 'live-bloom-inland');
+    const good = run.pairRow(dir, 'ok', 'w', 'gl.png', 'same.png', { t });
+    assert.equal(good.pass, true);
+    assert.equal(good.kept, undefined, 'a passing pair keeps nothing');
+    assert.equal(run.pairRow(dir, 'off', 'w', 'gl.png', 'gpu.png', { t, keep: false }).kept, undefined);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

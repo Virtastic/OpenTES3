@@ -1893,3 +1893,12 @@ Result: no live risk left in a gate or proof-list scenario, so no harness commit
   a pair by <= 1.4 points. The 17.1% fail (sweep bada13b8, frames not kept) would need a 45.5% sky band to pass
   under (a), so sky drift is unlikely to be its cause. Recommended (b) + keep failing pair frames.
 - APPROVE-PATCHES.md: new "Look calls" section with the exact question. Notes only.
+
+## Pass 135 (2026-12-04): failing WebGL2/WebGPU pairs keep their frames (OT3-1450, harness-only)
+- Pass 134's no-decision half applied: `_abrun.mjs pairRow` (s1010-s1013) now copies a failing pair's WebGL2 frame,
+  WebGPU frame, heat map and `row.json` into `wasm-build/harness-out/kept-pairs/<scenario>-<process stamp>/<pair>/`
+  (new `keepPairFrames`, `KEEP_STAMP`; `row.kept` names the folder). The retry and the next run reuse the same
+  names in `harness-out/<scenario>/`, which is how bada13b8's 17.1% frames were lost. Never throws, never changes
+  a verdict; `opts.keep: false` turns it off. Not covered: `_webgpuab.mjs writeSheet` (s989/s992/s1000/s1001).
+- Test: webgpu-accept.test.ts "OT3-1450" (fails on the old `_abrun.mjs`, passes now; file + rendererab 29/29).
+  Takes effect on the next harness run, no rebake needed (scenario-side code).
