@@ -675,6 +675,42 @@ test('party credit never hands a sleeper\'s dream to a friend awake beside them 
   await w.close();
 });
 
+// OT3-1063 (finding 166): TR_DBAttack 10 ("I was attacked in my sleep") is written by
+// db_assassinScript's OnDeath, the local script of the assassins only dbattackScript's PlaceAtPC (a
+// GetPCSleep script) puts in the world. Finding 108's rule read only the writer's own text, so a
+// partied friend who was awake was told they had been attacked. Commented placements, an assassin
+// also placed in a cell, or one spawned by an ordinary script are not the sleeper's own.
+test('the sleep ambusher\'s own death stage is the sleeper\'s alone (finding 166)', () => {
+  const scripts = new Map([
+    ['dbattackscript', 'if ( GetPCSleep == 1 )\n  PlaceAtPC "db_assassin1b" 1 128 1\n  PlaceAtPC, db_assassin2, 1, 128, 1\nendif'],
+    ['db_assassinscript', 'if ( GetJournalIndex TR_DBAttack == 0 )\n if ( OnDeath == 1 )\n  Journal TR_DBAttack 10\n endif\nendif'],
+    ['dbdartscript', 'if ( player->GetItemCount "ebony dart_db_unique" > 0 )\n Journal TR_DBAttack 20\nendif'],
+    ['awakespawn', 'PlaceAtPC "thug" 1 128 1'],
+    ['thugscript', 'if ( OnDeath == 1 )\n Journal X_Thug 10\nendif'],
+    ['guardscript', 'if ( OnDeath == 1 )\n Journal X_Guard 10\nendif'],
+    ['ghostscript', 'if ( OnDeath == 1 )\n Journal X_Ghost 10\nendif'],
+    ['commentspawn', 'if ( GetPCSleep == 1 )\n; PlaceAtPC "ghost" 1 128 1\nendif'],
+  ]);
+  const attached = new Map([
+    ['db_assassinscript', ['db_assassin1b', 'db_assassin2']],
+    ['dbdartscript', ['ebony dart_db_unique']],
+    ['thugscript', ['thug']],
+    ['guardscript', ['db_assassin1b', 'cell guard']],
+    ['ghostscript', ['ghost']],
+  ]);
+  const placed = new Map([['c:1:0', { id: 'cell guard', cell: 'x' }]]);
+  const writers = {
+    'TR_DBAttack:10': ['script:db_assassinscript'],
+    'TR_DBAttack:20': ['script:db_assassinscript', 'script:dbdartscript'],
+    'X_Thug:10': ['script:thugscript'],
+    'X_Guard:10': ['script:guardscript'],
+    'X_Ghost:10': ['script:ghostscript'],
+  };
+  assert.deepEqual(sleepStages(writers, scripts, attached, placed), { tr_dbattack: [10] },
+    'the ambusher\'s OnDeath stage only; the dart pick-up, an awake spawn, a cell-placed actor and a commented placement are not');
+  assert.deepEqual(sleepStages(writers, scripts), {}, 'without the attachments nothing changes (the old call)');
+});
+
 // OT3-1063 (finding 109): Divayth Fyr's potion (the "potion" result, Choice 5) writes A2_3_CorprusCure 50
 // beside `player->removespell corprus` and the three immunities. His potion topic says "It worked" to
 // anyone at 50, so a member credited the stage by a friend's drink kept Corprus for good.
