@@ -104,3 +104,27 @@ the real contact point. Research of the peer side:
   with the diff (run on a scratch copy through `ci/capped.sh`). The four Lua files parse with `luac5.1 -p`;
   the Lua runner was not run (under repair). Needs an engine rebake (client Lua) and a peer rebuild.
   `git apply --check` passes on 5ad255233.
+
+
+## Proof after the bake: harness scenario outline (pass 167; not written)
+
+Needs an engine rebake (puppet.lua) and a peer rebuild (companion.lua, server `boundHitPos`) of `21b579166` or later.
+
+- **Id/name:** next free `s1xxx-friend-blood-contact.mjs`; retail, phase tables on; run once with `?renderer=webgl2` and
+  once with WebGPU (same scenario, a `RENDERER` param, two lanes or two runs).
+- **Setup:** clients A and B in one phase, same exterior cell (Seyda Neen, flat ground, noon, clear weather), B
+  4-5 m from a scripted target NPC (or a rust rat), camera fixed on the target via the test hooks, both 1 m apart so
+  the victim is centred on B's frame. No god mode on the victim; set its health high so it does not die.
+- **Act:** A lands 3 melee hits from a known bearing (test-hook hit, `mpTest`), 2 s apart. Repeat once from the
+  opposite side.
+- **Assert (B, the watcher):** (1) B's client log shows an MP_Stats with `hit` per landed blow and an
+  `OT3-1220b` spray at that point (log the point; add a one-line test-hook log if missing); (2) the sprayed point is
+  within 30 units of the peer's logged `attack.hitPos` (identical after rounding) and inside 2x the victim's box;
+  (3) frames at +100 ms after each hit vs a pre-hit control: mean red in a box around the projected spray point rises
+  above a threshold, and is on the attacker's side of the victim (opposite-side run flips it); (4) the fallback:
+  a blow whose `hit` is stripped (a test hook feeds an out-of-world point) still sprays at the body point.
+- **Assert (A, the striker):** exactly one spray per blow (predicted + confirming drop must not double up), at A's own
+  `attack.hitPos`.
+- **Negatives:** a resync/first MP_Stats after spawn sprays nothing; a magic-damage drop (within 1 s of a relayed
+  burst) sprays nothing.
+- **Pass on both renderers.** Frames kept for OT3-1202's before/after (the same frames show the box-plane gap).

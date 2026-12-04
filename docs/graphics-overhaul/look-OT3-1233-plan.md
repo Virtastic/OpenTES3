@@ -36,6 +36,25 @@ ripple code).
   hit, and the drop that follows your own swing, lines ~1142). BL1-BL3 (blood placement, direction, friends' hits)
   are separate tickets (OT3-1202/1210/1220); this plan rides on whatever position they produce.
 
+## Dependencies, re-checked after OT3-1220 (pass 167, 2026-12-04, head 21b579166)
+
+- **OT3-1220 (BL3, friends' and NPCs' blows) is in code** (pass 164 body-point fallback, pass 166 `21b579166`
+  exact point): the peer's `companion.lua` onHit keeps `attack.hitPos`, the next health-dropping
+  `ActorStatsDynamic` carries `hit={x,y,z}` (server `boundHitPos`), and `puppet.lua` MP_Stats sprays there
+  (`puppet.lua:1156-1158`), body point (`othersBloodPos`) as the fallback. Unproven until a bake + sweep.
+- **The blow's own player already sprays at the engine's contact point:** the predicted hit
+  (`puppet.lua:449`, `attack.hitPos`) and the confirming drop after your own swing (`lastSwingPos = attack.hitPos`,
+  `puppet.lua:505`, sprayed at `:1154-1155`). So local and watcher now use the *same* kind of point: the engine's
+  `hitPos` (the local engine for your own blow, the peer's engine for everyone else's).
+- **OT3-1202 (BL1) is NOT done.** That point is still computed the old way (`combat.cpp:939-945`:
+  `resultPos + dirToActor * halfExtents.y`, X-axis jitter, mesh translation ignored), i.e. on the collision box's
+  plane, up to 1-2 m off long creatures. OT3-1220 relays that point faithfully, it does not move it. The upside:
+  BL1 is now one fix in `combat.cpp` (plus `projectileHit`) that corrects the blood for the striker *and* every
+  watcher at once, provided the engine and the peer ship together.
+- **For this plan:** the ray-down in `BloodDecals` starts from the spray point, so with BL1 unfixed a stain from a
+  flank blow on a guar lands ~1 m beside it. Keep the order: BL1 first, then BL6 (this plan). BL3's dependency is
+  satisfied in code.
+
 ## What OpenMW upstream has
 
 No decal system. Upstream OpenMW (0.48-0.49 and master) has only the vanilla sprays and the water ripple pool
@@ -166,5 +185,5 @@ existing test hooks if one is cheap; otherwise the frames are enough.
 
 After a "yes in principle" on the look call (look-calls.md, the "content the original did not have" batch):
 write the diff (`~/opentes3-work/gfx-diffs-combined/look-OT3-1233.diff`) against the current head, check it applies
-with the other look diffs, then the maintainer decides whether to merge. Best after BL1/BL3 (OT3-1202/1220) so the
-stain lands under the body and appears for friends' hits too.
+with the other look diffs, then the maintainer decides whether to merge. Best after BL1 (OT3-1202, still open) so the
+stain lands under the body; BL3 (OT3-1220, friends' hits) is in code since `21b579166`.

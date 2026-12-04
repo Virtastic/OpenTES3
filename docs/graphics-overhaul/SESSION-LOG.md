@@ -2130,3 +2130,12 @@ Applied `fix-OT3-1220b.diff` (peer hit position relayed with the health update, 
 runner's handle. Tests: `server/test/actorhitpos.test.ts` (fails before, passes after;
 with actor.test.ts 27/27), tsc clean; 10 new Lua runner cases (4 checks fail on the old files),
 runner 4337 passed, 0 failed, RUNNER COMPLETE. Needs an engine rebake and a peer rebuild.
+
+## Pass 167 (2026-12-04): OT3-1202 re-checked after OT3-1220
+
+Notes only. OT3-1220 (`21b579166`) relays the peer engine's `attack.hitPos`; the striker already sprays at its own
+engine's `attack.hitPos` (`puppet.lua:449`, `:505`, `:1154`). Both are the point `combat.cpp:939-945` computes, still
+on the collision box's plane (BL1 unfixed). So OT3-1202 is not done, but is now a single engine fix that corrects
+striker and watchers together (engine + peer ship together). `look-OT3-1233-plan.md` gained a re-checked
+dependency section (BL3 satisfied in code, BL1 open, keep BL1 before BL6); `look-OT3-1220-plan.md` gained a
+two-client harness scenario outline (WebGL2 + WebGPU) for proving OT3-1220 after the bake. Comments on OT3-1202/1220.
