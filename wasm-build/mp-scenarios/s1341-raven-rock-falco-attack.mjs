@@ -53,7 +53,7 @@
 // Written in pass 26, not run.
 import assert from 'node:assert/strict';
 import { BOOT, SCRIPT_CLASSES_RULES, peerLines, realTables, waitClasses } from './_phase.mjs';
-import { relogFresh, srvMatching } from './_journey.mjs';
+import { relogFresh, srvMatching, toughen } from './_journey.mjs';
 import { stageOf } from './_dialogue.mjs';
 import { goInto, goOut, noLuaErrors, pairIn, seamGlobal, seamStage, skipWithoutBloodmoon, stageIs, tablesEnv, talkLines } from './_solstheim.mjs';
 
@@ -184,8 +184,16 @@ export default async function run(ctx) {
   const ov = await orderedUntil(ctx, CIMBER, from2, 'Cimber Valerius set on Falco', 30_000);
   ctx.log(`ok 2b: the Imperials were ordered on Falco: ${oc.trim().slice(0, 120)} | ${ov.trim().slice(0, 120)}`);
   seam(ctx, b, 'the two Imperials killed with hitn: (s164 plays a real melee kill)');
+  // OT3-1602 (hbada13b8 webgpu, first try): B's blows fork each Imperial onto B, and the archer's
+  // last dire viperarrow (40 + poison) killed a fresh 40-hp B a moment after he fell: B woke in the
+  // Fort Frostmoth shrine and waited 60 s for a Falco three cells away. A level-1 character who
+  // picks a fight with two Imperial archers can die in vanilla too; B is raised first, as s1310 does.
+  await toughen(ctx, b);
+  const deaths0 = new Set(srvMatching(ctx, /^player\.death$/));
   await killWithHits(ctx, b, CAPITON);
   await killWithHits(ctx, b, CIMBER);
+  const died = srvMatching(ctx, /^player\.death$/).filter((l) => !deaths0.has(l));
+  assert.deepEqual(died, [], `a player died in the fight with the Imperials (the wait for Falco would time out in the shrine): ${JSON.stringify(died).slice(0, 300)}`);
   await stageIs(b, 'co_12', 100, 'both attackers dead (GetDeadCount)', 60_000);
   await talkLines(ctx, b, FALCO, { side: 0, steps: [{ topic: 'assassinated', info: info('b', FALCO, 1) }] });
   await stageIs(b, 'co_12', 110, "Falco's thanks");

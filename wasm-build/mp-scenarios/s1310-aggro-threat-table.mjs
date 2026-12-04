@@ -122,6 +122,23 @@ async function clearSpawns(ctx, a) {
   }
 }
 
+/** While `c`'s nearest CRAB row is a spawn (a net id) and not the placed crab, kill it by net id. */
+async function killStrays(ctx, c) {
+  for (let i = 0; i < 4; i++) {
+    const r = await rowOf(c, CRAB);
+    if (!r || r.net == null || r.dead) return;
+    for (let blow = 0; blow < 4; blow++) {
+      await c.cmd(`hitnet:${r.net}:100`);
+      await ctx.sleep(1_500);
+      const now = await rowOf(c, CRAB);
+      if (!now || String(now.net) !== String(r.net) || now.dead) break;
+    }
+    ctx.log(`  ${c.name}: the nearest ${CRAB} was spawn net ${r.net}, not the placed one: struck by net id`);
+  }
+  const left = await rowOf(c, CRAB);
+  assert.ok(!left || left.net == null || left.dead, `${c.name}: the nearest ${CRAB} is still spawn net ${left?.net}; hitn: would strike it, not the placed crab`);
+}
+
 const snap = (c, p, z) => c.cmd(`snapto:${Math.round(p.x)},${Math.round(p.y)},${Math.round(z ?? p.z)}`);
 
 export default async function run(ctx) {
@@ -149,6 +166,11 @@ export default async function run(ctx) {
   await snap(a, side.near, crab.z + 8);
   await snap(b, side.far, crab.z + 8);
   await ctx.sleep(3_000);
+  // OT3-1602 (hbada13b8 webgpu, first try): a spawn clearSpawns could not reach ("A's probe row
+  // never became it; left") stood nearer B than the placed crab, so B's hitn: went to it (peer:
+  // CombatHit net=12 -> mudcrab ref=-1:110, B its target) and the placed crab never heard of B.
+  // hitn: strikes the nearest row of the record; each player first kills any spawn that is it.
+  for (const c of [a, b]) await killStrays(ctx, c);
   await a.cmd(`hitn:${CRAB}:1`);
   await waitAggro(ctx, m1, (e) => e.kind === 'target' && targetPid(e) === pa, TURN_MS, 'step 1: the crab never named A, who pulled it');
   step(1, 'A pulled it');
