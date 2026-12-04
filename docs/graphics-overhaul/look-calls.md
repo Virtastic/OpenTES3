@@ -22,7 +22,7 @@ Counts by area: sky 13, water 11, lighting 18, actors 2, UI and post-process 4, 
 |---|---|---|
 | OT3-1283 | Does s1068's "texture softened" check count only still pixels, so motion stops failing it, and which flat-change line (3%) is acceptable? | exist (release-5 s1068 table, `archive/aa-release-5-measured.md`) |
 | OT3-1304 | Is the edge AA too soft? If yes, tune it to FXAA's defaults (EA_SUBPIX 0.375, EA_REL 0.166) | exist (same s1068 frames) |
-| OT3-1288 | Keep the 1.75x reach for exterior lamps (lit Balmora streets, 2.9x the original's lit land)? Add a `?lampreach=` key or not? | exist (this is today's live look) |
+| OT3-1288 | Keep the 1.75x reach for exterior lamps (lit Balmora streets, 2.9x the original's lit land)? Add a `?lampreach=` key or not? | exist (this is today's live look); key diff ready, off by default (`look-OT3-1288.diff`, `?lampreach=1.0` = the original's reach, pass 148) |
 
 ## Sky, fog and night (13)
 

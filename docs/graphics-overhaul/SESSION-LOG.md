@@ -2023,3 +2023,17 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
 - Stacked tests (ci/capped.sh): look-shadow-slider + look-splash-page 5/5.
 - No error found, so both diffs are unchanged (no .pre147 copy). The bake stays the real compile (EM_ASM JS bodies).
   Next look-calls step-2 item not started this pass (time box). Notes only.
+
+## Pass 148 (2026-12-04): look-call diff three, OT3-1288 `?lampreach=` key (off by default)
+
+- Picked as the cheapest step-2 item left without a patch: OT3-1288 asks "keep 1.75x and add a `?lampreach=` key or
+  not", and the key is page only (LE2 how-to step 2): no shader, no C++, no rebake of openmw.data. OT3-1350, 1233 and
+  1359 still need new effects code; OT3-1184 (G3) waits on G1's glowMap split; OT3-1351 already has `?nightlift=1`.
+- `~/opentes3-work/gfx-diffs-combined/look-OT3-1288.diff` (sha256 `8269ac0841e0`, 2 files +60): `omwLampReachLine`
+  in play/index.html writes `[Shaders] light radius multiplier = N` for `?lampreach=1.0..3.0` (one decimal), appended
+  after `maximum light distance`; no query or a bad value writes nothing. Engine-wide (interior lamps follow).
+  README section added.
+- Checks (ci/capped.sh, scratch tree deleted): new `server/test/look-lampreach.test.ts` 0/2 on HEAD, 2/2 patched;
+  stacked on the eight approval patches + look-OT3-1237 + look-OT3-1273, all eleven `git apply` rc 0 and lampreach +
+  lookswitches + look-splash-page + look-shadow-slider 11/0; `node --check` on the six inline scripts passes.
+  No C++, so no syn.sh run. Proof after a yes: s1280 Balmora night, no query vs `?lampreach=1.0`. Notes only.
