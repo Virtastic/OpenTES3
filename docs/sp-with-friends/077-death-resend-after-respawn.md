@@ -5,4 +5,4 @@
 - **Who:** any player who dies with the death wait on. **Severity:** low (moderation noise, a spurious resurrect).
 - **Fix:** `Player.deathTakenSeq` holds the number of the last death the server took. If a resend carries the same number while the peer reports the body alive, the server drops it quietly. A new number is still judged. OT3-1512.
 - **Proof:** `avatarstats.test.ts` "OT3-1512" fails on the old code and passes now. Peer (tier2) rebuild only.
-- **Open:** the other live cases (12-01 and 12-02, hp 37-40 in a fight or after a 64-unit fall) are real disagreements between the client and the peer: the client died, the peer's body did not. They are the remaining lead (b).
+- **Open: closed (pass 7).** All seven live `death_unconfirmed` lines (12-01 to 12-03) land 0.2 to 13 s after a `respawn.sent` that follows a 60 s death wait, and their hp (40, 37.75, 37.98, 55) is the respawn's refill. The fight and the fall seen before them were before the death, not disagreements. Every one is this resend case; none needs a further fix.
