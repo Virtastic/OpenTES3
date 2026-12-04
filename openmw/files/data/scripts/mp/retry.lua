@@ -161,7 +161,18 @@ function retry.tick(now)
         if not valid(r.obj) then
             removes[id] = nil
         elseif now >= r.at then
-            if pcall(function() r.obj:remove() end) then removes[id] = nil else r.at = now + 1 end
+            if pcall(function() r.obj:remove() end) then
+                removes[id] = nil
+            else
+                -- OT3-1612: a removed object stays valid at count 0 (World::deleteObject keeps the
+                -- ref registered until its cell unloads), and so does one mid-teleport, but only
+                -- until the end of ITS frame. Count 0 on two tries a second apart is therefore
+                -- an object already gone (another remove, a pickup, a script's Disable+delete):
+                -- done, not a retry once a second until the cell unloads.
+                local okC, c = pcall(function() return r.obj.count end)
+                local zero = okC and c == 0
+                if zero and r.zero then removes[id] = nil else r.zero = zero; r.at = now + 1 end
+            end
         end
     end
 end

@@ -9,8 +9,10 @@
 --   * remove(n), and the source side of split(n) and moveInto(), change counts AT ONCE;
 --   * the add side of moveInto() lands in applyDelayedActions(), which runs after every event
 --     handler and the global onUpdate of the frame;
---   * a moved object's own count reads 0 from the call on and it never gets a parentContainer:
---     the container adds a NEW object at the end of the frame.
+--   * a moved object's own count reads 0 from the call until the end of the frame. Then, if it
+--     stacked with an item already held, that stack grew and the moved object stays at 0;
+--     otherwise it is the SAME object (same id: ContainerStore::addNewStack keeps the RefNum and
+--     registerPtr repoints it), back at its count, with the destination as its parentContainer.
 -- So within one frame countOf/getAll see removals but not adds. On a sim peer many network
 -- events land in one frame, and every read-then-add reconcile raced itself: an avatar granted
 -- the same shortfall twice, an equipped item fabricated three times at spawn (backlog 507),

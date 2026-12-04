@@ -5406,7 +5406,7 @@ do
   check('a refused remove() disables the body at once (no solid ghost while the retry waits)',
     io.open('./openmw/files/data/scripts/mp/retry.lua'):read('*a'):find('pcall(function() obj.enabled = false end)', 1, true) ~= nil)
   check('the remove retry has no deadline, on a once-a-second cadence',
-    io.open('./openmw/files/data/scripts/mp/retry.lua'):read('*a'):find('if pcall(function() r.obj:remove() end) then removes[id] = nil else r.at = now + 1 end', 1, true) ~= nil)
+    io.open('./openmw/files/data/scripts/mp/retry.lua'):read('*a'):find('else r.zero = zero; r.at = now + 1 end', 1, true) ~= nil) -- OT3-1612: ends only when gone
   check('despawnPuppet takes the body out of the avatar registry',
     g:find('pcall(mp.setAvatar, p.obj, false)', 1, true) ~= nil)
   check('the owner re-sends its active effects when its look (the peer rebuild keys) changes',
@@ -6285,6 +6285,22 @@ do
       afterSplit == 2 and pieceCount == 0 and beforeFrame == 2 and inv:countOf('gem') == 3)
     local threw = not pcall(function() piece:moveInto(inv) end)
     check("frameworld: moving an object that already says 0 throws, as the engine's removeFn does", threw)
+  end
+  -- ContainerStore::add: a non-stacking move keeps the SAME object (addNewStack copies the RefNum,
+  -- registerPtr repoints it); a stacking one grows the held stack and leaves the mover at 0.
+  do
+    local W, frame = world()
+    local inv = W.inventory('chest')
+    local loose = W.createObject('dagger', 1)
+    loose:moveInto(inv)
+    frame()
+    check('frameworld: a non-stacking moveInto lands as the same object, count back, parentContainer set',
+      inv:getAll()[1] == loose and loose.count == 1 and loose.parentContainer == 'chest')
+    local other = W.createObject('dagger', 2)
+    other:moveInto(inv)
+    frame()
+    check('frameworld: a stacking moveInto grows the held stack and the mover stays at 0',
+      #inv:getAll() == 1 and loose.count == 3 and other.count == 0 and other.parentContainer == nil)
   end
 
   -- #1 SOUL GEMS. A stack of three walked as {n=2},{n=1,soul}: exactly one gem gets the soul.
@@ -8649,12 +8665,17 @@ do
   local retry = require('scripts.mp.retry')
   -- An engine-shaped object whose remove/teleport throw `fails` times, like a body whose
   -- teleport has not landed yet (count 0 until the end of the frame).
+  -- As in the engine, a removed object stays valid at count 0 (deleteObject keeps the ref
+  -- registered), and removing it again throws.
   local function body(id, removeFails, teleportFails)
-    local o = { id = id, recordId = 'rec_' .. id, enabled = true, valid = true, at = nil, moves = 0 }
+    local o = { id = id, recordId = 'rec_' .. id, enabled = true, valid = true, at = nil, moves = 0, count = 1 }
     function o:isValid() return self.valid end
     function o:remove()
-      if removeFails > 0 then removeFails = removeFails - 1; error("Can't remove 0 of 0 items") end
-      self.valid = false
+      if removeFails > 0 or self.count == 0 then
+        if removeFails > 0 then removeFails = removeFails - 1 end
+        error("Can't remove 0 of 0 items")
+      end
+      self.count = 0; self.removed = true
     end
     function o:teleport(cell, pos, opts)
       if teleportFails > 0 then teleportFails = teleportFails - 1; error('already in the process of teleporting') end
@@ -8670,7 +8691,7 @@ do
   print = rawPrint
   check('a refused remove reports false and disables the object at once', removedNow == false and a.enabled == false and a.valid)
   retry.tick(10)
-  check('the next tick removes it', a.valid == false)
+  check('the next tick removes it', a.removed == true and not retry.pendingRemove(a))
   check('the refusal is said once', #said == 1 and said[1]:find('remove refused for a', 1, true) ~= nil, said[1])
 
   local b = body('b', 0, 2)
@@ -8702,12 +8723,47 @@ do
   retry.teleport(e, '', 1)
   retry.remove(e)
   retry.tick(200)
-  check('a remove cancels the queued teleport', e.valid == false and e.moves == 0)
+  check('a remove cancels the queued teleport', e.removed == true and e.moves == 0)
   check('a teleport on an object waiting to be removed is refused', (function()
     local f = body('f', 5, 0)
     retry.remove(f)
     return retry.teleport(f, '', 1) == false and f.moves == 0
   end)())
+
+  -- OT3-1612 (finding 141): an object already removed stays valid at count 0 until its cell
+  -- unloads; its remove is done after two refusals at count 0 a second apart, not retried once a
+  -- second for as long as the cell stays loaded. One whose count was 0 only for a teleport's
+  -- frame still gets removed.
+  do
+    local gone = body('gone', 0, 0)
+    gone:remove()
+    print = function() end
+    retry.remove(gone)
+    print = rawPrint
+    local tries = 0
+    local raw = gone.remove
+    gone.remove = function(self) tries = tries + 1; return raw(self) end
+    for t = 400, 460 do retry.tick(t) end
+    check('OT3-1612: a remove of an object already gone (count 0, still valid) stops retrying',
+      not retry.pendingRemove(gone) and tries <= 2, tries .. ' tries')
+    local mid = body('mid', 0, 0)
+    mid.count = 0 -- a teleport in flight this frame
+    print = function() end
+    retry.remove(mid)
+    print = rawPrint
+    mid.count = 1 -- the teleport landed at the end of the frame
+    retry.tick(500)
+    check('OT3-1612: a remove refused mid-teleport still lands once the count is back', mid.removed == true and not retry.pendingRemove(mid))
+    local slow = body('slow', 0, 0)
+    slow.count = 0
+    print = function() end
+    retry.remove(slow)
+    print = rawPrint
+    retry.tick(600) -- still 0 on the first retry (teleported again that frame)
+    slow.count = 1
+    retry.tick(601)
+    check('OT3-1612: one retry at count 0 is not taken for gone', slow.removed == true)
+  end
 
   -- A follower queued by an onLanded during the tick is not lost to the table walk.
   local g, h = body('g', 0, 1), body('h', 0, 1)

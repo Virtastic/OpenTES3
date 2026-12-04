@@ -4,8 +4,11 @@
 -- A stub world whose inventories change the way the ENGINE's do (mwlua/objectbindings.cpp):
 --   * remove(n) and the source side of split(n)/moveInto() change counts at once;
 --   * split(n) returns a new object OUTSIDE any inventory;
---   * moveInto() zeroes the moved object at once and adds a NEW object to the destination only
---     at endFrame() -- the engine's applyDelayedActions;
+--   * moveInto() zeroes the moved object at once and lands only at endFrame() -- the engine's
+--     applyDelayedActions. There, when it stacks with an item already held, that stack grows and
+--     the moved object stays at count 0; otherwise the SAME object (same id: ContainerStore::
+--     addNewStack copies the RefNum and registerPtr repoints it) is in the destination with its
+--     count back and a parentContainer. Gold always lands as a gold_001 stack (a new object);
 --   * a count of 0 (or asking for more than the count) throws "Can't remove", as the engine does;
 --   * items stack when record and item data are equal (ContainerStore::stacks).
 -- The old run.lua fake applied adds at once and removals never, so it could not see a single
@@ -53,8 +56,7 @@ function F.new()
         local n = self.count
         removeCheck(self, n)
         self.count = 0
-        local rec, data = self.recordId, copy(self.data)
-        W.queue[#W.queue + 1] = function() inv:_add(rec, n, data) end
+        W.queue[#W.queue + 1] = function() inv:_land(self, n) end
     end
 
     local Inv = {}
@@ -78,6 +80,20 @@ function F.new()
         end
         self.items[#self.items + 1] = newObj(recordId, n, data)
     end
+    -- ContainerStore::add with an existing object (moveInto's delayed action).
+    function Inv:_land(obj, n)
+        local rec = obj.recordId
+        if rec:lower():match('^gold_%d+$') then return self:_add('gold_001', n, {}) end
+        for _, it in ipairs(self.items) do
+            if it ~= obj and it.recordId == rec and it.count > 0 and sameData(it.data, obj.data) then
+                it.count = it.count + n
+                return
+            end
+        end
+        obj.count = n
+        obj.parentContainer = self.owner
+        self.items[#self.items + 1] = obj
+    end
     -- test helpers: what the pack holds, and how many of a record carry a given field value
     function Inv:put(recordId, n, data) self:_add(recordId, n, data) end
     function Inv:countWhere(recordId, field, value)
@@ -88,7 +104,7 @@ function F.new()
         return c
     end
 
-    function W.inventory() return setmetatable({ items = {} }, Inv) end
+    function W.inventory(owner) return setmetatable({ items = {}, owner = owner }, Inv) end
     function W.createObject(recordId, n) return newObj(recordId, n or 1, {}) end
     function W.itemData(obj) return obj.data end
     -- The engine's applyDelayedActions: every add queued this frame lands.
