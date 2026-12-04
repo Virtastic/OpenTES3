@@ -1751,3 +1751,11 @@ compiled by the same hunk), and the metrics name (no doc or dashboard list). Non
 tests (pass 118's list plus webgpu-glquiet, texmipsplan, l10n) via ci/capped.sh: 273 tests, 261 pass, 1 fail (the
 same pre-existing build-prod.sh one), 11 skip. tsc --noEmit now rc 2 on clean HEAD too (webgpu-accept-sky.test.ts:493
 imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-1600), not from the patches. Notes only.
+
+## Pass 120 (2026-12-04): OT3-1601, MSAA and alpha-tested foliage
+- Cause found by code read and existing logs (no run): see `renderer-msaa-alpha-test-foliage.md`. WebGL2: A2C on a
+  single-sample scene target (postprocessor.cpp effectiveSamples = 1). WebGPU: no GREATER+a2c WGSL module, the leaf
+  fragment misses (`objects.frag e7d348babc53f29a`, only in the MSAA clients of wg-b7c67860-evidence).
+- Ready patch `renderer-msaa-alpha-test-foliage.diff` (util.cpp + server/test/web-msaa-alpha-test.test.ts), apply-checked
+  on a5da1213c, test passes with it, fails without. Independent of the six APPROVE-PATCHES diffs.
+- APPROVE-PATCHES stack check: both pre-existing failures are fixed on the head by the coordinator (2581884ac, a5da1213c).

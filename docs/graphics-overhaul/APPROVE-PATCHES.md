@@ -43,4 +43,10 @@ patch. The other items still ship on the same bake. Open a ticket for the failed
   Restacked on 546ad770a: clean; union + webgpu-glquiet, texmipsplan, l10n: 273 tests, 261 pass, 1 fail (same
   pre-existing), 11 skip. tsc rc 2 on clean HEAD as well (webgpu-accept-sky.test.ts imports webgpu-walk.mjs with no
   declaration, OT3-1600), not from the patches.
+- **Pre-existing failures fixed on the head (coordinator):** webgpu-wgsl "default build untouched" now allows the
+  guarded WGSL rebake in build-prod.sh (2581884ac, OT3-1500), and webgpu-accept-sky's import of webgpu-walk.mjs is
+  typed (a5da1213c, OT3-1600; tsc rc 0 again). From a5da1213c on, the union run should show 0 fails and tsc rc 0 with
+  the six patches; any fail there is now the stack's.
+- Separate ready patch, not one of the six:  (OT3-1601, pass 120), util.cpp
+  only, no overlap; ride the same engine bake.
 - Not checked on the host: GLSL compile and the WGSL bake of the new uniforms (the bake is their check).
