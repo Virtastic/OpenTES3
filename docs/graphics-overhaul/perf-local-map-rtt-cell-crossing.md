@@ -116,3 +116,5 @@ Ticket OT3-1526 (filed in pass 57; the note had none). Lines are at `1d69b3510`.
   forever (it then behaves like today plus 27 frames). WebGL2 draw callbacks run on the same thread (no threading
   model on the web), so the atomic is cheap insurance. MP: none (client only). No shader, no WebGPU corpus change.
 - **Harness runs:** batch items 20 and 21 in `SESSION-LOG.md` (pass 57).
+
+**Re-checked at 84a1a3eba (pass 96).** `localmap.cpp`, `mapwindow.cpp:617`, `util.cpp:75`, `map.hpp`: no commits since the spec, all hold. Tonight's merges: OT3-1548's ?cacheexpiry and s1549-cache-crossing (OT3-1556) measure the same crossing stall LM1+LM4 targets (worst frame/p95 per crossing); measure LM1 with s1549's route and the default expiry, and do not credit a cacheexpiry gain to LM1 or the other way round. OT3-1549's boot marks and OT3-1555's reload: none. OT3-1538/1546: none.

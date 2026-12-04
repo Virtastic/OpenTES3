@@ -50,3 +50,5 @@ zero in the first water normal layer). Port them together.
   WebGPU pass split cost. Needs a LOOK CALL screenshot set (coast, Vivec canals, underwater, Bitter Coast) on both
   renderers.
 - Ticket: OT3-1529 (Backlog, LOOK CALL, child of OT3-1065).
+
+**Re-checked at 84a1a3eba (pass 96).** `water.cpp` (:287 and the RTT setup) and `files/shaders/compatibility/water.frag` untouched since the note; the `?norefr=1` path is pending batch item 25 and still unrun. Tonight's merges: none touch water. OT3-1546's ?expfog=1 changes the fog the waterline blends into, so item 25's A/B must run with no look switch. OT3-1548's ?cacheexpiry is unrelated (mesh cache, not RTT).

@@ -163,3 +163,5 @@ Read again on 2026-12-04 (pass 55). Rank 5 has three parts; two already exist in
 TD1 + TD3 in one engine commit (one rebake, no peer change, no assets); TD2 in the same commit behind its off
 switch so the look call needs no new bake. The proof run (s990 stills, `?todease=0` vs default and `?todlinear=1`)
 is the coordinator's.
+
+**Re-checked at 84a1a3eba (pass 96).** `weather.cpp` (:38-46, :65, :857-861, `calculateTransitionResult` :1354/:1368-1373), `sky.cpp`, `postprocessor.cpp:639-648`, `world.lua:228`: no commits since the spec, every line holds. Tonight's merges: OT3-1546's ?nightlift=1 overrides `Weather_Clear_Sky_Night_Color`/`Fog_Night_Color` by fallback lines pushed after the bundled ones; the eased curves here interpolate between those same keys, so a ?nightlift still is not a test of the curve and the OT3-1515 banding read must be done with nightlift off (or as its own row). ?expfog=1 changes where fog colour dominates at dusk; same rule. OT3-1538/1548/1549/1555: none.

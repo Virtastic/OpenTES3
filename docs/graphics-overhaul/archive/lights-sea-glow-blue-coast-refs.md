@@ -196,3 +196,5 @@ in since `980a6a6b0`.
 - **Risks:** none at 32; a negative light that was meant to win a slot in a dark crypt now loses it only when more
   than max lights reach the object (never at 32 indoors per pass 40). Engine rebake; no peer, shader or WGSL change.
 - **Harness runs:** batch items 23 (baseline, now) and 24 (after the bake) in `SESSION-LOG.md`, pass 57.
+
+**Re-checked at 84a1a3eba (pass 96).** `lightmanager.cpp:838-855`, `lightmanager.hpp:105-141`, `lightutil.cpp:115-135`, `lightcut.hpp`, `util.glsl`, `lightcut-hosttest`: hold. Tonight's merges: OT3-1546's ?lightquad=A|B changes every light's falloff, so the radius a cut class compares against changes too; OT3-1191's cut-class A/B runs with lightquad off. OT3-1538: none (material uniforms, not lights). OT3-1548/1549/1555: none.

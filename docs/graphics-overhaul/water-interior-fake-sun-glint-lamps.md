@@ -92,7 +92,7 @@ the table gives each one's exact place, switch and parity so the bundle can be o
 
 | ticket | change (file:line) | switch (page knob) | parity check |
 |---|---|---|---|
-| OT3-1194 F1+F2 interior fog | `files/settings-default.cfg:147` `distant interior fog end` 16384 -> 7168 (or write it from the `play/index.html` fog block ~3360 so desktop stays upstream); F2: in `FogManager::configure(viewDistance, cell)` (`mwrender/fogmanager.cpp:34-50`) scale the interior fog colour by the same factor `configureAmbient` (`renderingmanager.cpp:561-580`) applies for `minimum interior brightness = 0.25` (`play/index.html:3502`) | `?intfog=16384` restores | s990 interior stills (Arrille's, a cave): far wall fog % matches the archive note's table within 5% |
+| OT3-1194 F1+F2 interior fog | `files/settings-default.cfg:147` `distant interior fog end` 16384 -> 7168 (or write it from the `play/index.html` fog block ~3360 so desktop stays upstream); F2: in `FogManager::configure(viewDistance, cell)` (`mwrender/fogmanager.cpp:34-50`) scale the interior fog colour by the same factor `configureAmbient` (`renderingmanager.cpp:561-580`) applies for `minimum interior brightness = 0.25` (`play/index.html:3634`) | `?intfog=16384` restores | s990 interior stills (Arrille's, a cave): far wall fog % matches the archive note's table within 5% |
 | OT3-1326 U1 underwater range | `fogmanager.cpp:45-46` and `:70-71`: on the web use the classic `min(vd, 7168) * (1 - f)` .. `min(vd, 7168)` with `underwaterFog` (already passed into `configure`, `:53`) instead of `distant underwater fog start/end` (`settings-default.cfg:141-143`) | `[Fog] web classic underwater fog = true`, `?uwfog=0` | dive stills at day/night: fog % at 10/20/35 m matches U1's table (64/68/74% day) |
 | OT3-1269 MD3+LE1+LE3 lamp day cap | soft knee on the point-light sum by the sun's headroom in `objects.vert:163-190` / `objects.frag` and `terrain.frag` (per pixel path, `lib/light/lighting.glsl`): `pt *= kneeCap(1 - luma(sun*NdotL + amb))`; uniform from `setSunColour` | `[Shaders] web light day cap = true`, `?daycap=0` | noon vs midnight Balmora streetlight footprint (archive note's 23.0 -> ~0.4 cells² at noon); night identical |
 | OT3-1171 SG1+SG2+MD4 model-less lights | `components/sceneutil/lightutil.cpp:60-91` (`configureLight`): for model-less lights (no mesh) set constant attenuation `1 + radius / 1.75` (the ticket's formula; `:69-70` set `constantAttenuation` today) so a light is never brighter than its texture, and reach back to the record radius (the ticket's SG2) | `[Shaders] web modelless light clamp = true`, `?mlclamp=0` | coast-ref floor brightness p50 <= 1.0 (from 1.95); ghostgate glow footprint near the original's |
@@ -101,7 +101,7 @@ the table gives each one's exact place, switch and parity so the bundle can be o
 
 - All are shader/C++ + settings: one engine rebake, no peer, no assets, zero or negative frame cost (on for every
   tier by `perf-budget.md`; verify with one s989 pair, budget for low is +0).
-- `clamp lighting = false` (`play/index.html:3514`) stays: these are targeted clamps, not the global one.
+- `clamp lighting = false` (`play/index.html:3646`) stays: these are targeted clamps, not the global one.
 - Risks: LOOK of each is vanilla's, but OT3-1269 and OT3-1171 were tagged as the original's look already approved
   ("free, no new look"); OT3-1194's shorter fog must be checked against OT3-1049 lights in big interiors (Vivec
   cantons). WebGPU: shaders go through `wgsl-bake.mjs`; keep FXC-clean (OT3-1500's checker).
@@ -123,7 +123,7 @@ the table gives each one's exact place, switch and parity so the bundle can be o
     `waterLampSpecular(viewPos, viewNormal)` looping `waterLightCount` (const bound 4, unrolled, WebGL2 and FXC
     safe): `specularIntensity(n, v, 200.0, l) * colour * calcAttenuation-like falloff`.
 - Switch: `[Water] web interior lamp glint = true` (`components/settings/categories/water.hpp` +
-  `settings-default.cfg`), page knob `?iwglint=0` in the `[Water]` block (`play/index.html:3320-3327`); off restores
+  `settings-default.cfg`), page knob `?iwglint=0` in the `[Water]` block (`play/index.html:3448-3455`); off restores
   the current shader path exactly (uniform false, count 0).
 - Parity: exteriors bit-identical (count 0, `isInterior` false): s990 exterior stills must match the base bake.
   Interior: the NW/SE screenshot pair over a pool (no glint either way), a torch held over the water (a lamp-coloured
@@ -141,3 +141,5 @@ the table gives each one's exact place, switch and parity so the bundle can be o
   `[Water] web interior reflection detail` (default 2) read there, page knob `?irefl=0` for the A/B.
 - Target: if the pass costs > 0 ms p50 on low, low ships `web interior reflection detail = 0`; mid/high keep 2.
   Do OT3-1049 first. The run is the coordinator's.
+
+**Re-checked at 84a1a3eba (pass 96).** C++ and shader refs (`renderingmanager.cpp:561-580`, `fogmanager.cpp:34-50`, `lightutil.cpp:60-91`, `water.cpp:466`, `water.frag`, `lighting_fragment_impl.glsl`, `clamp.glsl:5-7`, `objects.vert:163-190`, `shadervisitor.cpp:780`) hold; `animation.cpp` gained 21 lines (OT3-1538) far from the light attach code. Page refs moved: minimum interior brightness 3502 -> 3634, `clamp lighting` 3514 -> 3646, `[Water]` block 3320-3327 -> 3448-3455 (updated above). Tonight's merges: OT3-1546's ?lightquad=A|B rewrites `LightAttenuation_*` fallbacks, the same distances this bundle restores; the bundle's stills must run with lightquad off, and if the maintainer picks a lightquad look the clamp/distance values here need a second look. ?expfog=1 interacts with the interior fog item (F1): one switch per still. OT3-1538's new OVERRIDE material uniforms do not touch the lighting clamps. OT3-1548/1549/1555: none.

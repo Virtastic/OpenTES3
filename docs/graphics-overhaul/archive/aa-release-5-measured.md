@@ -225,3 +225,5 @@ One commit per ticket (OT3-1283, OT3-1289, OT3-1295, OT3-1300), in that order. L
   (s1068 runs SERVER_RULES; s1280 sets hours the same way, so the path exists). The "still" mask hides real
   texture softening where the scene moves too; it is a lower bound, which is why AA1 keeps the mean-delta line.
 - Cost per tier: zero for players (scenario only).
+
+**Re-checked at 84a1a3eba (pass 96).** `wasm-build/edge-aa.mjs`, `s1068-edge-aa.mjs`, `renderer-ab.mjs` and the postprocessor: no commits since this spec (`0df371cdd`), every reference holds. The page's edge-AA default comment moved 3554 -> 3686 (about +130 lines from OT3-1535/1546/1547/1548/1549/1555). Tonight's merges: OT3-1538 (82dc48752, 9f5cc2bc3) makes Invisibility/Chameleon/ghost/fading effects really translucent on the web, so s1068's still set should not include a translucent actor in the hard-step count (alpha edges are blended, not stepped; counts are comparable only on runs that both have the fix). OT3-1546's ?expfog/?lightquad/?nightlift are off by default and change no geometry edges; never combine them with an s1068 on/off pair. OT3-1548/1549/1555: no interaction.

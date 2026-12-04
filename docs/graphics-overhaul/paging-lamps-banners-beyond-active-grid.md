@@ -15,8 +15,8 @@ rule: what object paging keeps, strips and drops for every record type that is p
 - **The active grid** is the player's cell and its 8 neighbours (3 x 3 cells of 8,192 units). Its objects are loaded
   as live scene nodes. On the web the edge of the grid is 4,096 to 12,288 units from the player, depending on where in
   the cell the player stands. The view reaches 8,192 units on low, 12,288 on mid and 16,384 on high
-  (`play/index.html:3155-3157`), with `distant terrain`, `object paging` and `object paging active grid` on
-  (`:3201-3203`).
+  (`play/index.html:3372-3374`), with `distant terrain`, `object paging` and `object paging active grid` on
+  (`:3418-3420`).
 - **Beyond the grid, only paged types are drawn.** `typeFilter` (`apps/openmw/mwrender/objectpaging.cpp:60-80`)
   pages `STAT`, `ACTI` and `DOOR` into every chunk, and `CONT` only into chunks smaller than 2 cells (in practice out to
   about 16,384 units, so the flora reaches every tier's view distance). **`LIGH` is not in the list.** Nor are actors
@@ -201,3 +201,5 @@ here; PL3/PL4 stay P3.
   lamp left behind after a player takes a non-carryable lamp (impossible: step 3) or disables one by script (the
   ref tracker already hides disabled paged refs). Engine rebake; no peer change.
 - **Harness runs:** batch item 19 in `SESSION-LOG.md` (pass 57).
+
+**Re-checked at 84a1a3eba (pass 96).** `objectpaging.cpp:60-80`, `animation.cpp` (OT3-1538's +21 lines are in the transparency code, not the light attach), `terrain.hpp`: hold. Page refs fixed above: tier table 3372-3374, `distant terrain`/`object paging`/`active grid` 3418-3420. Tonight's merges: OT3-1548's ?cacheexpiry interacts with PL1 (paged lamp chunks are cached like other paged chunks): same value both sides of the A/B. OT3-1546's ?lightquad changes the near lamps PL1 must match at the active-grid border: run PL1 stills with lightquad off. OT3-1549/1555: none.

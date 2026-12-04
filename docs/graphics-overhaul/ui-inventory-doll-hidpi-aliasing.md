@@ -14,7 +14,7 @@
   pixels. The vertical clamp hits at 512 CSS px, so the doll is magnified and, once only one axis clamps, stretched
   wider than it is tall.
 - MSAA is the only anti-aliasing the doll gets (`RTTNode(..., Settings::video().mAntialiasing, ...)`), and the web
-  runs `antialiasing = 0` (`settings-default.cfg:676`; AA is the post-process edge pass, `play/index.html:3554`), which
+  runs `antialiasing = 0` (`settings-default.cfg:676`; AA is the post-process edge pass, `play/index.html:3686`), which
   never sees this RTT. Edges of armour and hair are hard stair steps, and the magnification above makes each step
   2-3 device pixels.
 - The race/character-creation preview (`RaceSelectionPreview`, line 521) is a fixed 512x512 with the same no-AA path.
@@ -85,7 +85,7 @@ Read again on 2026-12-04 against `OpenTES3` (9752f43f7). One engine commit, land
 
 ### ID2: anti-alias the doll alone (supersample, not MSAA)
 
-- **Why not MSAA.** The page comment at index.html :2271-2276 records that the multisample resolve blit renders
+- **Why not MSAA.** The page comment at index.html :2359-2364 records that the multisample resolve blit renders
   black on the web's GLES path, and `RTTNode` (:152) only gets samples from `[Video] antialiasing` (0 on web).
   An MSAA doll would be a new, unproven path; supersampling reuses the working single-sample one.
 - **Change.** On mid/high, `k_ss = min(2, 2048 / (1024*k))` extra factor on the RTT (k = 1 screens get a 2x
@@ -109,3 +109,5 @@ can open chargen; otherwise judged by a manual screenshot.
 
 The inventory widget's `ImageBox` UV maths at :554-570 must use the scaled viewport consistently (a mismatch
 shows as a quarter doll: the s1285 shot catches it). Multiplayer: none.
+
+**Re-checked at 84a1a3eba (pass 96).** `inventorywindow.cpp` (:94, :554, :945), `characterpreview.cpp:380`, `windowmanagerimp.cpp:252-254`, `osg_wgpu_bridge.cpp`: hold. Page: edge-AA comment 3554 -> 3686, SSAA comment 2271-2276 -> 2359-2364 (updated above). Tonight's merges: OT3-1538 may make an invisible or chameleon player draw translucent in the doll too (not checked whether the preview picks up the TransparencyUpdater); add an Invisibility still to the s1285 parity check so the AA'd doll RTT is seen with alpha either way. OT3-1546/1548/1549/1555: none.

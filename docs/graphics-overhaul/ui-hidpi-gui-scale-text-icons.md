@@ -85,12 +85,12 @@ harness-only commit (the s1285 screenshot scenario). HU3 and HU5 stay P3 and are
 
 ### HU1: native canvas, the budget moved to the scene
 
-- **Today.** `play/index.html` boot IIFE :2264-2306 computes `scale = min(1, sqrt(__maxPixels / (w*h)))`
-  (:2270) and sizes the canvas by it; the resize handler :2332-2349 and `__omwSetSSAA` :2364-2381 repeat the
+- **Today.** `play/index.html` boot IIFE :2352-2394 computes `scale = min(1, sqrt(__maxPixels / (w*h)))`
+  (:2358) and sizes the canvas by it; the resize handler :2420-2437 and `__omwSetSSAA` :2452-2469 repeat the
   formula. The engine already has a scene-only scale: `PostProcessor::renderWidth/renderHeight`
   (`mwrender/postprocessor.cpp:1123, :1134`) multiply by `[Video] internal render scale`
   (`settings/categories/video.hpp:33`, clamp 0.2-1). That setting belongs to the player (Options resolution
-  tiers, `settingswindow.cpp:596`, and `?rs=` at index.html :3280), so HU1 must not overwrite it.
+  tiers, `settingswindow.cpp:596`, and `?rs=` at index.html :3408), so HU1 must not overwrite it.
 - **Change.**
   1. Page: compute `budgetScale` exactly as today, but size the canvas at `min(1, sqrt(__maxRenderPixels /
      (w*h)))` (native up to the 5.5 MP ceiling) and publish `window.__sceneBudget = budgetScale / canvasScale`
@@ -122,7 +122,7 @@ harness-only commit (the s1285 screenshot scenario). HU3 and HU5 stay P3 and are
   equal; only the final blit and GUI grow). That fits every tier in `perf-budget.md`, so on for all.
 - **Risks.** WebGL2 default framebuffer at 5.2 MP instead of 4 MP (+5 MB); the screenshot path
   (`omw_debug_screenshot`, harness shots) now returns larger PNGs; picking/cursor maths that assume
-  canvas == scene size (grep `__renderW` users in index.html: the HUD layout at :8870 uses `__guiScale`, fine).
+  canvas == scene size (grep `__renderW` users in index.html: the HUD layout at :9029 uses `__guiScale`, fine).
 
 ### HU2: fonts rasterised for the largest scale the session can reach
 
@@ -180,3 +180,5 @@ canvas size, `__omwFontMs`, `__omwTexStats`; per shot a glyph-edge width (mean 1
 transitions in the HUD text boxes) and the doll box's stair-step count (`edge-aa.mjs` hard steps). Unit test
 `server/test/hidpiui.test.ts` for the metric. FAILS only on a pass whose switches did not take or a non-scene
 frame; the look is for a person. About 12 minutes, about 60 MB of PNGs.
+
+**Re-checked at 84a1a3eba (pass 96).** Engine refs (`windowmanagerimp.cpp`, `myguirendermanager.cpp:546`, `postprocessor.cpp:1123/:1134`, `renderingmanager.cpp:1429`, `fontloader.cpp:377`, `myguitexture.cpp:75-76`, `video.hpp:33`, `settingswindow.cpp:596`) hold. Page refs moved about +88 (boot IIFE) and +128 (settings writer) and are updated above: boot IIFE 2352-2394, `scale` 2358, resize handler 2420-2437, `__omwSetSSAA` 2452-2469, `?rs=` 3408, HUD layout 9029. Tonight's merges: OT3-1555's engine-watch reload now waits for a settled session; a HU1 re-raster on a scale change is not a reload and does not interact. OT3-1549's boot marks sit before the canvas sizing and do not read `__renderW`. OT3-1546/1548: page switches written in the settings block, none touch the canvas or GUI scale. OT3-1538: none.

@@ -24,7 +24,7 @@ Answers the queue's terrain follow-up: how blurred the first composite ring is, 
   `cos(fov / 2)` (`apps/openmw/mwrender/renderingmanager.cpp:1276-1277`, "our fog is not radial yet"): with the 60 degree
   field of view, 1.155 times the camera's. Beyond the camera's own view distance that land shows only towards the sides
   of the screen, where the far plane is further out radially.
-- **So the composites sit in one band per tier.** The tier table (`play/index.html:3155-3157`) sets the view distance to
+- **So the composites sit in one band per tier.** The tier table (`play/index.html:3372-3374`) sets the view distance to
   8,192 (low), 12,288 (mid) and 16,384 (high):
 
 | tier | terrain drawn to | band drawn from composite maps | composite chunks (player at a cell centre / at a cell corner) |
@@ -45,7 +45,7 @@ Answers the queue's terrain follow-up: how blurred the first composite ring is, 
   the pixel. The step from sharp to soft is a visible line on hillsides that face the player, at 117 m: Red Mountain's
   flanks, the Ashlands ridges, the West Gash valleys.
 - **Flat ground at grazing angles** hides it. The footprint along the view direction is hundreds of units a pixel, so
-  both sides are minified and anisotropic filtering (16x on the web, `play/index.html:3444`) decides the look.
+  both sides are minified and anisotropic filtering (16x on the web, `play/index.html:3671`) decides the look.
 - **What else changes at the border:** no normal maps beyond it (they matter once R5 generates them for every land
   texture), and the blend shape. The transitions note's HB1/HB2 would make borders crisp and irregular on the near
   side, while the composite keeps today's 256-unit crossfade. That note says the crossfade is 2-4 px at the composite
@@ -135,9 +135,9 @@ engine rebake.
 ## Implementation spec (pass 57, OT3-1394): CM1
 
 CM1 is a page default only: no engine change, so its A/B runs **now** on the existing hbada13b8 images
-(`?complevel=1` is already honoured, `play/index.html:3314`).
+(`?complevel=1` is already honoured, `play/index.html:3442`).
 
-- **Change:** `play/index.html` `[Terrain]` writer (:3309-3315). Today it writes `composite map level` only when
+- **Change:** `play/index.html` `[Terrain]` writer (:3437-3443). Today it writes `composite map level` only when
   `?complevel=` is present (engine default 0 on the web build, so chunks of one cell and up draw a composite; the
   engine test is `chunkSize >= mCompositeMapLevel`, `components/terrain/chunkmanager.cpp:306`). New: always write
   `'composite map level = ' + (complevel param || '1')`, and log it on the boot's `[terrain]` line.
@@ -153,3 +153,5 @@ CM1 is a page default only: no engine change, so its A/B runs **now** on the exi
 - **Risks:** draw calls on low (+0-16): if s989 shows low over +0, set `?complevel` default 1 on mid and high only.
   HB1 (OT3-1391, LOOK CALL) then needs no composite twin on low/mid.
 - **Harness runs:** batch items 16-18 in `SESSION-LOG.md` (pass 57), runnable now.
+
+**Re-checked at 84a1a3eba (pass 96).** `chunkmanager.cpp:306`, `quadtreeworld.cpp:79-111`, `compositemaprenderer.cpp:556`, `renderingmanager.cpp:1276-1277`, terrain shaders: hold. Page refs were already stale when written and are fixed above: tier table 3372-3374, anisotropy 3671, `?complevel` 3442, `[Terrain]` writer 3437-3443. Tonight's merges: OT3-1548's ?cacheexpiry=N changes how often chunks/meshes reload at crossings; CM1's A/B must keep the default (no cacheexpiry) or carry the same value on both sides, and s1549-cache-crossing's back-and-forth route is a ready path to check CM1's crossing cost. OT3-1546's ?expfog=1 changes how the far composites fade into fog (the first ring look): no expfog in CM1 stills. OT3-1538/1549/1555: none.

@@ -1678,3 +1678,26 @@ Light pass, no runs. WT1, SG1, BR1 (rank 1) and IG1+IG4 (rank 2) re-read against
   IG4's `gpu=` goes on the `[telemetry]` line itself (`omwRendererTelemetry` is '' on default boots). Server
   `http.ts` parses fields by regex, unknown keys are safe.
 - The OSG builder rebuild (`cf9663efbbce`) does not touch these five; no spec depends on it.
+
+## Pass 96 (2026-12-04): ranks 3-10 specs re-checked against today's head
+
+Light pass, no runs. Every rank 3-10 spec re-read against `84a1a3eba`; each gained a "Re-checked at 84a1a3eba
+(pass 96)" paragraph. What moved:
+- Engine C++, shaders, `wasm-build/*.mjs`: the only engine commits since the pass 54-57 specs are OT3-1538
+  (`animation.cpp` +21, `nifosg/controller.cpp`) and Lua-only OT3-1453/1560/1562/1563. No cited C++/shader/tool
+  line moved.
+- `play/index.html`: updated in water-interior (3634, 3646, 3448-3455), inventory doll (3686, 2359-2364), HiDPI
+  (2352-2394, 2358, 2420-2437, 2452-2469, 3408, 9029), composite map and paging (tier table 3372-3374, anisotropy
+  3671, `?complevel` 3442, `[Terrain]` 3437-3443 / 3418-3420). The terrain and paging tier-table and anisotropy refs
+  were already wrong when written (they pointed at the OT3-1492 rejoin timer and the dither comment).
+- Interactions with tonight's merges:
+  - OT3-1546 (?expfog, ?lightquad, ?nightlift): changes exactly what ranks 5, 6, 7, 9 (OT3-1191) and 10 look at.
+    Rule added to each: their A/Bs and stills run with no look switch; a switch run is its own labelled row.
+  - OT3-1538: translucent ghosts/invisible actors on the web. Rank 9's OT3-1114 must keep the actor-root OVERRIDE
+    stateset above a merged body and not merge across instances (s1545/s1546 join its parity run); rank 3 compares
+    hard steps only between bakes that both have the fix; rank 5 likewise; rank 8 adds an Invisibility still to
+    s1285.
+  - OT3-1548 (?cacheexpiry) and s1549-cache-crossing: rank 10 (CM1, PL1, LM1+LM4) keeps the default expiry or the
+    same value on both sides; s1549's route is the ready path for LM1's crossing measurement.
+  - OT3-1549 boot marks, OT3-1555 engine-watch reload: no interaction with ranks 3-10 (the reload fires only on an
+    engine hash change, which a pinned harness bake never has).
