@@ -51,6 +51,10 @@ local SNAP_HOURS = 48.0
 -- An unexplained local jump this large means the ENGINE advanced time (rest/wait/script).
 local LOCAL_JUMP_HOURS = 0.05
 local MAX_REQUEST_HOURS = 30 * 24 -- server cap (worldtime.ts MAX_ADVANCE_HOURS)
+-- Finding 126: the largest local jump still taken as the engine's own advance (sent as several
+-- requests of at most MAX_REQUEST_HOURS). A jail term runs bounty/100 days; a year covers a
+-- 36,500 bounty. Beyond it the jump is a desync and the slew takes the world's time.
+local MAX_JUMP_HOURS = 365 * 24
 -- How long a record may wait for a record it REFERENCES to be acked (see registerRecord).
 local DEP_WAIT_SECONDS = 15
 
@@ -314,9 +318,15 @@ local function tickClock(now)
     if lastLocalAbs and lastTickAt then
         local expectedDrift = (now - lastTickAt) * (timeScale or 0) / 3600
         local jump = localAbs - lastLocalAbs - expectedDrift
-        if jump > LOCAL_JUMP_HOURS and jump <= MAX_REQUEST_HOURS then
-            timeRequests = timeRequests + 1
-            outbox.send('WorldTimeRequest', { advanceHours = jump, reason = 'rest' }) -- OT3-278
+        if jump > LOCAL_JUMP_HOURS and jump <= MAX_JUMP_HOURS then
+            -- Finding 126: a jail sentence is bounty / iDaysinPrisonMod (100) days, so a bounty
+            -- over 3000 jails for more than the server's 30-day cap per request. That jump was
+            -- never reported and the slew snapped the prisoner's clock back a month or more:
+            -- the sentence's days were lost for their quests and timers. Sent in parts instead.
+            for _, part in ipairs(worldmp.requestParts(jump)) do
+                timeRequests = timeRequests + 1
+                outbox.send('WorldTimeRequest', { advanceHours = part, reason = 'rest' }) -- OT3-278
+            end
             -- Adopt it locally: the server will echo it back as WorldTime and the slew
             -- must not then treat our own rest as a gap to close twice.
             if targetAbs then targetAbs = targetAbs + jump end
@@ -1396,6 +1406,18 @@ end
 
 function worldmp.init(d)
     deps = d
+end
+
+-- Finding 126: a local jump as the requests that carry it, each within the server's cap.
+function worldmp.requestParts(jump)
+    local parts = {}
+    local left = jump
+    while left > MAX_REQUEST_HOURS do
+        parts[#parts + 1] = MAX_REQUEST_HOURS
+        left = left - MAX_REQUEST_HOURS
+    end
+    if left > 0 then parts[#parts + 1] = left end
+    return parts
 end
 
 -- Exposed for the Lua unit runner (wasm-build/lua-tests): the dayspassed math is pure.

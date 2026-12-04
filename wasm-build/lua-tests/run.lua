@@ -1983,6 +1983,39 @@ do
   end
 end
 
+-- ================================ world.lua: a jail term over 30 days reaches the server (finding 126)
+-- A bounty over 3000 jails for bounty/100 days. The jump was above the server's 30-day cap per
+-- request, so it was never sent and the slew snapped the prisoner's clock back the whole term.
+print('world.lua -- a 40-day jail jump goes out as requests within the 30-day cap (finding 126)')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local g = { gamehour = 10, day = 1, month = 0, year = 427, dayspassed = 1 }
+  local envJ = stubs.install({ globals = g })
+  local okLoad, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (jail test)', okLoad, tostring(worldmp))
+  if okLoad then
+    local parts = worldmp.requestParts(960)
+    check('finding 126: 960 h is 720 + 240', #parts == 2 and parts[1] == 720 and parts[2] == 240,
+      '#parts=' .. #parts)
+    check('finding 126: 24 h stays one request', #worldmp.requestParts(24) == 1)
+    worldmp.tick(1000)
+    g.month = 1; g.day = 10 -- 40 days later: Morning Star 1 -> Sun's Dawn 10
+    worldmp.tick(1010)
+    local hours, n = 0, 0
+    for _, c in ipairs(envJ.calls.events) do
+      if c.name == 'WorldTimeRequest' then
+        n = n + 1
+        hours = hours + c.body.advanceHours
+        check('finding 126: each request is within the server cap', c.body.advanceHours <= 720,
+          tostring(c.body.advanceHours))
+      end
+    end
+    check('finding 126: the whole 40 days were requested', n == 2 and math.abs(hours - 960) < 0.1,
+      'n=' .. n .. ' hours=' .. hours)
+  end
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- ================================ world.lua: a just-made item is credited when its record is acked
 -- s108: equiptest made a record, the drop went out 1.1 s later, and the server refused it as
 -- unowned (held 0): the per-event credit skipped a record with no net id yet and the 2 s

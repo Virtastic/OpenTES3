@@ -521,3 +521,11 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   (list in 125). Only relative ones stack: **finding 125** (OT3-1589) widens 124's rule to
   ModCurrent<stat> and ModFight/ModAlarm/ModFlee/ModHello; dialogue results stay per line.
 - s1557 is new: A then B boot into Ashmelech; one Restoration order per vampire. Not run.
+
+## Pass 53 (2026-12-04): jail, bounty and the rest clock
+
+- Jail time reaches the server as a rest from the client's jump detector, onto the prisoner's own
+  offset: a friend's clock never moves. Skill loss is client-local, per character. `m7.ts jail()` is
+  dead code (no `reason = 'jail'` sender), harmless.
+- A term over 30 days was dropped by the detector's per-request cap: **finding 126** (OT3-1590).
+- Weather overrides were already per character (OT3-278); not re-audited.
