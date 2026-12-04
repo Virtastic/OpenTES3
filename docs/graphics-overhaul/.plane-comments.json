@@ -1,5 +1,5 @@
 {
-  "_about": "OT3-1065: one comment per file in docs/graphics-overhaul/ (not archive/), heading '📎 <filename>' with the full content in <pre>. When a file changes, UPDATE that comment by this id; a new note gets a new comment. Reset 2026-12-01 at the conversion into tickets. Reset again 2026-12-01 at the second conversion (OT3-1169..OT3-1359): the 46 converted notes' comments were deleted.",
+  "_about": "OT3-1065: one comment per file in docs/graphics-overhaul/ (not archive/), heading '📎 <filename>' with the full content in <pre>. When a file changes, UPDATE that comment by this id; a new note gets a new comment. Reset 2026-12-01 at the conversion into tickets. Reset again 2026-12-01 at the second conversion (OT3-1169..OT3-1359): the 46 converted notes' comments were deleted. From pass 58 the mirrors are short pointer comments (file on OpenTES3 at a commit), not full text.",
   "workitem_id": "98ca42df-9e6e-4cb6-a606-0a3f9abbea14",
   "comments": {
     "STANDING-INSTRUCTIONS.md": "a11ccf52-079a-4cac-a429-2c0c4679a780",
@@ -8,12 +8,12 @@
     "SESSION-LOG-ARCHIVE.md": "ce085cf8-fb0f-404c-8312-7d1fa5118027",
     "terrain-texture-transitions-height-blend.md": "42b909eb-6115-4d2c-907d-ed8e43d29053",
     "effects-forcefields-ghostfence-akulakhan-crater.md": "a8876b79-53dc-41b1-b1a0-c45a5bdb5147",
-    "terrain-composite-map-lod-border.md": "7fb1b9bd-4c3f-4221-8656-ecd98d790401",
+    "terrain-composite-map-lod-border.md": "61fe66a5-6657-4674-a1a6-a22bc0c6baf7",
     "water-ashmire-mud-pools-bubbles.md": "8b39a43d-7f9b-4020-8bdd-bb7badc8c64d",
-    "paging-lamps-banners-beyond-active-grid.md": "dfd00637-b932-4a3d-acda-bc630e381062",
+    "paging-lamps-banners-beyond-active-grid.md": "4053f819-d004-4d52-8845-b4ce758fafbb",
     "effects-rockslide-sotha-sil-steam-jets.md": "ae46c8fd-5697-452d-8cac-7551886f2b25",
     "creatures-eyes-eyeshine-night.md": "c7a86266-ab4b-42bd-aaa9-35aea1851e64",
-    "perf-local-map-rtt-cell-crossing.md": "1664c1b8",
+    "perf-local-map-rtt-cell-crossing.md": "05e7b63f-886a-4788-a812-b67dd8b0c2cf",
     "perf-webaudio-listener-fanout.md": "5f4cc095-c602-4cc8-bb06-ce713ebea980",
     "perf-webgpu-draw-timers-in-production.md": "73d7e68a-d6df-4deb-bed4-b16d9366d6b3",
     "perf-osg-refcount-mutex-stale-builder.md": "fdc31192-8146-4329-b917-4256a109f5bc",
@@ -30,7 +30,14 @@
     "ui-hidpi-gui-scale-text-icons.md": "53e01e82-ac4e-4e25-9edb-3ac500762721",
     "pass-53-implementation-specs": "2cd3eafd-8700-4c48-bcf9-097cb030380f",
     "pass-54-specs-aa-drawup-osg-bundle": "71922563-8097-4abc-98a4-5d02942a8339",
-    "pass-56-specs-hidpi-textures-run-batch": "46c7dc95-f3e2-4283-b274-74930adf9f64"
+    "pass-56-specs-hidpi-textures-run-batch": "46c7dc95-f3e2-4283-b274-74930adf9f64",
+    "animation-smooth-transitions-blending.md": "7a4c3cb0-56d0-4d69-8e4f-eb6ce405e904",
+    "actors-low-tier-pop-in.md": "1df1cef6-52d9-4caa-8dbd-6af97ea4069b",
+    "effects-on-strike-enchantment-hits.md": "fbf80429-913d-4b65-b90e-96ad5f5a17f5",
+    "perf-integrated-gpu-shadow-cap.md": "db8093db-ea9d-4c7e-986d-2d6740b3f5d4",
+    "perf-osg-patch-bundle-fl1-sg2-ua1b.md": "8cef848f-60e5-49d4-bae2-b1e28ddcafc5",
+    "perf-s90-draw-attribution.md": "8a400073-fbb7-4a99-8cb0-5a86e5ee9070",
+    "renderer-fxc-shader-compat.md": "86e33be3-c331-43ca-8ec8-75642fd631e2"
   },
   "spec_comments_pass53": {
     "OT3-1510": "deeca7ff-ff74-44fd-b795-1832cbbc7d07",
@@ -64,5 +71,44 @@
     "OT3-1406": "d894ed0d-6c8b-437d-8c61-21d6e77c1031",
     "OT3-1526": "04481ef2-2dfe-4006-9de9-d3810c36538c",
     "OT3-1065 summary": "ecc9cff5-c908-4334-8111-5df850c67c81"
-  }
+  },
+  "superseded_mirrors_pass58": {
+    "paging-lamps-banners-beyond-active-grid.md": "dfd00637-b932-4a3d-acda-bc630e381062 (403: other author, left in place)",
+    "terrain-composite-map-lod-border.md": "7fb1b9bd-4c3f-4221-8656-ecd98d790401 (403: other author, left in place)"
+  },
+  "mirror_blobs": {
+    "INDEX.md": "6642361e22fae61c7431b1d62233c236126da993",
+    "SESSION-LOG-ARCHIVE.md": "cd3924ded9f668d4b7d194c4dccec4ae1d5e3708",
+    "SESSION-LOG.md": "f6eee8d799b4bc82fdda130063bd3b4961da8326",
+    "STANDING-INSTRUCTIONS.md": "37984ee4ee6a91198e7f5370264499de681856c9",
+    "actors-low-tier-pop-in.md": "c9e28dbf525508f0f5c0958a42704d784fb70875",
+    "animation-smooth-transitions-blending.md": "1c632cfce3c3843e750777955dbadbbcdd897c0a",
+    "creatures-eyes-eyeshine-night.md": "a1d4aaf75ddf2cef162d1a6f11f360dc8316c15a",
+    "effects-forcefields-ghostfence-akulakhan-crater.md": "31ccc9bfe7c58d56dde9294860b745c7ccd23964",
+    "effects-on-strike-enchantment-hits.md": "de66e4cfcb528b2881cc47d2c9d2e1a0c5398fd1",
+    "effects-rockslide-sotha-sil-steam-jets.md": "108e6e1b165fc7c21039d33da5b1947fcf4b3011",
+    "paging-lamps-banners-beyond-active-grid.md": "fd05a7daae32efa29383dfd8a87019f01c3687e5",
+    "perf-ico-flush-deleted-gl-objects.md": "3e644d76857b04c3cc6ebdbc5b4bb25776e30eb4",
+    "perf-integrated-gpu-shadow-cap.md": "b9684dacaa3c5699f7e3cdd0327d088bcdf6a934",
+    "perf-local-map-rtt-cell-crossing.md": "7551dbc3d3e371ee291b96ff0719f7c250318e9d",
+    "perf-osg-patch-bundle-fl1-sg2-ua1b.md": "e2d0f5cecf056127163ea8c4f4762784cfca1a62",
+    "perf-osg-refcount-mutex-stale-builder.md": "bae7cbeb1ef4b858897f681d21916a348c496376",
+    "perf-osg-stategraph-light-churn.md": "d9b2b412aa86f05398acdb5fc6ba18afaebc5310",
+    "perf-s90-draw-attribution.md": "7d84cb9acd272468a79e97312be2828de6a98e3e",
+    "perf-webaudio-listener-fanout.md": "a9109fb1273c30c4d3a033823b19eb4624b884bb",
+    "perf-webgl2-glue-per-call-overhead.md": "8689134f5a196f2337b454d63abeff7ed8829585",
+    "perf-webgl2-uniform-apply-walk.md": "06af13a213b1069df491a94c59435f35e707dbf5",
+    "perf-webgpu-bindresources-same-graph.md": "fc666205c3058fce5b8badd38e141bddab8846ef",
+    "perf-webgpu-draw-timers-in-production.md": "655e764aecc22f03e134dbaf2f8bbdefa46d6db0",
+    "renderer-fxc-shader-compat.md": "355e392597ae141408d1e6915a5aaf5a6fbff008",
+    "sky-time-of-day-colour-curves.md": "42e7ced4245d46e572df38a948a8c9bb4c0a9b83",
+    "terrain-composite-map-lod-border.md": "ce1a120d6a11d67f60f658a4aea333db211bf745",
+    "terrain-texture-transitions-height-blend.md": "b9ec0944673d24058f369f21e95c6715fe092117",
+    "ui-hidpi-gui-scale-text-icons.md": "91d5997a10de7ffe85daf51e819caec964a863e0",
+    "ui-inventory-doll-hidpi-aliasing.md": "8b6a7ac08ffe4871845e37d30043e0d0470b757a",
+    "ui-world-map-blocky-coast.md": "f8b4011ad43f25b9ddf3ac56f77ae7ab110659b0",
+    "water-ashmire-mud-pools-bubbles.md": "f6f70892a54edddcb87bdd3f231e18a1a86765a7",
+    "water-interior-fake-sun-glint-lamps.md": "b584923181e9d835fa9e65019deb8acb3f924776"
+  },
+  "mirror_blobs_about": "git blob hash (git hash-object) of each file as its Plane mirror comment reflects it; ~/opentes3-work/gfx-mirror-stale.py compares."
 }
