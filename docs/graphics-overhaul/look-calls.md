@@ -11,7 +11,7 @@ Four look diffs are ready (`~/opentes3-work/gfx-diffs-combined/`). Each is off b
 Step-2 calls still without a patch. The effort figures are estimates, not measured:
 - **OT3-1207 water splashes**: needs new particle emitters, plus hooks for bodies, arrows and wading. About 2-3 days.
 - **OT3-1233 blood on the ground** (setting, default off): needs a decal or projected-quad system with fade-out. About 2-3 days.
-- **OT3-1350 Dwemer steam**: needs a new particle system on the 41 stacks, plus wind. About 1-2 days.
+- **OT3-1350 Dwemer steam**: reuse the retail volcano steam emitter on the 41 exterior stacks (meshfix `attach:`), plus wind. About 1 day (+0.5 if OT3-1337's WindAffector is not in). Plan: `look-OT3-1350-plan.md`.
 - **OT3-1412 eyeshine**: needs shader work, plus a UV mask measured by hand for each of the 5 creatures. About 3 days.
 - **OT3-1184 (G3)**: depends on G1's glowMap split landing first. About 1 day after G1.
 - **OT3-1351 night horizon lift**: already has `?nightlift=1`, so it needs no new patch. Answer it from the batch stills.

@@ -2062,3 +2062,10 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
   layout copies byte-identical. ci/capped.sh on the stack: edgeaa, look-shadow-slider, underwaterwobble, look-splash-page,
   look-lampreach 33 pass / 0 fail / 1 skip. look-OT3-1273 alone on HEAD: edgeaa + look-shadow-slider 16 pass / 0 fail /
   1 skip. README sha256 prefixes updated. Scratch trees deleted. Notes only.
+
+## Pass 153 (2026-12-04): OT3-1350 plan
+
+`look-OT3-1350-plan.md`: Dwemer stack steam as a meshfix `attach:` of the retail `ex_volcano_steam.nif` (scale 0.6,
+rate 20) at the cap of `ex_dwrv_steamstack00` (41 exterior of 47 placements; interior excluded at insert), wind from
+a `WindAffector` shared with OT3-1337 (none exists in the tree or the diff set yet), `[Models] dwemer steam` off,
+`?dwsteam=1|0`, static test + gtest outlined. Estimate down to ~1 day (+0.5 WindAffector). Notes only.
