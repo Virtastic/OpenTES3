@@ -47,8 +47,11 @@ test('Dockerfile / build scripts: OMW_WEBGPU defaults to 0 and only an explicit 
   // Since 2026-12-01 prod ships the WebGPU engine (maintainer: WebGPU on Chrome/Edge): build-prod
   // passes OMW_WEBGPU through ONLY when the caller sets it, never on its own.
   const prod = read('deploy', 'build-prod.sh');
+  // OT3-1500's WGSL rebake is gated on the same caller value (`if [ "${OMW_WEBGPU:-0}" = 1 ]`):
+  // a read, never an assignment. What must not appear is build-prod setting it itself.
   for (const line of prod.split('\n').filter((l) => /OMW_WEBGPU/.test(l)))
-    assert.match(line, /\$\{OMW_WEBGPU:\+--build-arg OMW_WEBGPU=\$OMW_WEBGPU\}/, `build-prod sets OMW_WEBGPU only from the caller: ${line}`);
+    assert.match(line, /\$\{OMW_WEBGPU:\+--build-arg OMW_WEBGPU=\$OMW_WEBGPU\}|^\s*if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then$/, `build-prod sets OMW_WEBGPU only from the caller: ${line}`);
+  assert.doesNotMatch(prod, /^\s*(export\s+)?OMW_WEBGPU=|--build-arg OMW_WEBGPU=1/m, 'build-prod never sets OMW_WEBGPU on its own');
   assert.doesNotMatch(read('ci', 'jenkins', 'build-engine.sh'), /OMW_WEBGPU/);
 });
 
