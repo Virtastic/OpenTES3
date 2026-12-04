@@ -1424,3 +1424,43 @@ live line (the initial memory, never grown), so the per-tier peak is unknown. Fi
 telemetry. The page leaves `cache expiry delay` at 5 s, and with preloading off this means main-thread reloads at
 crossings. Filed OT3-1548, a page-only A/B to add to the pending batch. Cold boot: the fetch plus compile phase
 is 3.2 s median and 24 s cold, and the rest is about 7 s steady. Filed OT3-1549.
+
+## Pass 85 (2026-12-04): OT3-1547/1548 into the pending batch, OT3-1549 measurement spec
+
+Notes and batch tooling only; nothing run.
+
+- **Batch items 39 and 40 (NEXT-ENGINE).** Both need an engine baked from a head with `370c15962` (OT3-1547,
+  `usedMb`/`peakUsedMb` on the `[telemetry]` line) and `7f7c59cc6` (OT3-1548, `?cacheexpiry=N`). Added to
+  `~/opentes3-work/gfx-batch.sh` under `NEXT_ENGINE` (run with `GFX_BATCH_NEXT=1` and `GFX_ENGINE_TAG` naming that
+  image). The script now refuses an item whose scenario file is not in the pinned worktree.
+  - **39-high / 39-mid / 39-low:** s989 at each tier, no switch. `gfx-batch-read.mjs 39` reads `usedMb`/`peakUsedMb`
+    from the client logs' `[telemetry]` lines (the harness writes `client-<name>.log`; the batch copies it). It
+    reports per-tier p50/max/peak and the M2 call: low peak < 768 MB specify M2, 768-1024 marginal, >= 1024 drop.
+    An older engine prints no `usedMb` and the reader says so.
+  - **40base / 40-30 / 40-60 / 40-lru256:** the cache A/B on high (5 s today, 30 s, 60 s, and 5 s with
+    `?lru=256`; `streamfs.js` line 66 already reads `?lru=`, so C2 needs no page change). `gfx-batch-read.mjs 40`
+    reads worstFrameMs p95/max, sfsMiss and sfsStallMs totals and peakUsedMb. ADOPT a variant when the stall total
+    falls >= 30% or the worstFrameMs p95 falls >= 20%, and its peak rises <= 256 MB over base and stays under 1400 MB.
+    It checks that base had misses at all (else the route proved nothing).
+  - Checked: `bash -n gfx-batch.sh`, `node --check gfx-batch-read.mjs`, the fixture (`gfx-batch-read-fixture.sh`,
+    fake client logs for 39 and 40 added) runs all items with no reader error; `--list` shows the new items.
+- **No existing scenario can run the cache A/B; s1548 is specified here, not written.** s989 and s1280 stand at
+  fixed views (s989 takes `MEASURE_AB_QUERY`, but never crosses). s992 crosses a region line and does one door in
+  and out, but has no page-query knob and does each once. s185 crosses one cell line once, also with no knob. A
+  single crossing cannot show expiry: the reload only happens on the way BACK after the 5 s.
+  - **s1548-cache-crossing (MEASURE, skips unless MEASURE_ON=1):** one retail client at `MEASURE_TIER` (default high)
+    with `S1548_QUERY` appended to its page URL. Seyda Neen exterior. Leg A: walk (not snap: snapping skips the
+    streaming) west across the -2,-9 / -3,-9 line (s185's route), wait W s, walk back, 4 round trips, with
+    W = 10 s (past 5 s, inside 30 s) on trips 1-2 and W = 40 s (past 30, inside 60) on trips 3-4. Leg B: the door
+    loop, enter and leave a Seyda Neen house (s992's door and `door:enter`, s444) 4 times with the same waits.
+    Before leg A, 60 s idle so the boot's warm-up (`sfsWarm`) is done. Logs each crossing's time so the reader can
+    window the telemetry; writes `measure-cache-crossing.json` (per crossing: worst frame in the 3 s after, the
+    sfsMiss/sfsStallMs delta, usedMb), and the page's own 5 s `[telemetry]` lines stay in `client-*.log` (what
+    reader 40 uses today; the JSON is the finer cut once it exists). Asserts only that every crossing happened (cell
+    name changed). About 8 min per run, so 4 runs are about 35 min with boots.
+  - It is a new scenario (code), so it is a separate ticket's work, not OT3-1065's: file it under OT3-1548.
+- **OT3-1549 measurement spec** written into `perf-memory-loading-caches.md` (L1): `dataFetched` in `setStatus`,
+  `wasmFetched`/`dataEnd` from resource timing at `runtimeInit`, `wasmCompiled` from an always-on wrapper of
+  `instantiateStreaming`/`instantiate` (the `?wasmdbg` pattern), with the exact `play/index.html` lines. Found
+  on the way: `engineStart` is set when the last download dependency clears (the paint gate in
+  `monitorRunDependencies`), so the "script to engineStart" phase is the whole download plus compile, as pass 83 assumed.

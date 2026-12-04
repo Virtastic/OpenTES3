@@ -47,6 +47,10 @@ lines (630-817 ms) are town meshes (`ex_hlaalu_*`) and creatures (`shalk`, `azur
   crossing and a door loop. Measure the crossing frame p95/max, `sfsMiss`/`sfsStallMs` and the used heap (M1).
   Make it the default on mid/high only within the memory budget; low stays at 5. This is a page change
   with no rebake. It is a likely hitch cut at zero steady-state frame cost.
+- **C1 batch (pass 85):** items 40base / 40-30 / 40-60 / 40-lru256 in `~/opentes3-work/gfx-batch.sh`, read by
+  `gfx-batch-read.mjs 40` (thresholds in SESSION-LOG pass 85). They need the scenario s1548 (spec there) and an
+  engine baked from a head with OT3-1547/1548. Note: `?lru=256` grows the JS-side cache, not the wasm heap, so
+  `peakUsedMb` does not show its cost (+128 MB of JS ArrayBuffers on high).
 - **C2 (P3, note only):** the streamfs comment "high:384 is headroom" is out of date. 384 one-MB slots became
   192 two-MB slots (the same 384 MB). Live sessions still evict on high. Measure the eviction cost against
   `lru=256` in the same C1 batch before changing the defaults.
@@ -68,6 +72,33 @@ The cold download plus compile is the only phase that varies 10x. Everything aft
 
 - **L1 (P2, OT3-1549):** split engineStart into `dataFetched` and `wasmCompiled` marks. Find what in
   `openmw.data` the first frame does not need and stream it lazily. Overlap the wasm compile with the data fetch.
+- **L1 measurement spec (pass 85).** Line numbers are `play/index.html` at `dd3672044`.
+  - What the glue does (read from the built `play/openmw.js`): the wasm goes through
+    `WebAssembly.instantiateStreaming` (fallback `instantiateArrayBuffer`), so download and compile already overlap
+    for the wasm; `openmw.data` is fetched by the package loader, which reports `Downloading data... (x/y)` through
+    `Module.setStatus`. Today's marks cannot separate them: `scriptStart` (2641, `__omwMark` defined at 2634),
+    `engineStart` (1330, set in the loader's `creep()`, called from `monitorRunDependencies` at 2788 when one
+    dependency is left: the paint gate, so it is "every download done", not "engine started"), `runtimeInit` (5429,
+    `onRuntimeInitialized`: compiled and instantiated).
+  - New marks, all through `__omwMark` so they land in the `[boot]` line (1403) and as `omw:<name>` performance
+    marks with no other plumbing:
+    1. `dataFetched`: in `setStatus` (5404), when the `(x/y)` match has x === y and y > 0.
+    2. `wasmFetched` and `dataEnd`: at `runtimeInit` (5429), read `performance.getEntriesByType('resource')` for the
+       entries whose name ends `openmw.wasm` / `openmw.data` and mark `responseEnd` (rounded; a cached reply has
+       `transferSize` 0, so also log `wasmKB`/`dataKB` = `transferSize >> 10`, which tells cold from warm).
+       Resource timing is the only exact "bytes done" for a streamed response; no wrapper is needed.
+    3. `wasmCompiled`: wrap `WebAssembly.instantiateStreaming` and `WebAssembly.instantiate` the way the
+       `?wasmdbg` block does (403-420), but always on, marking when the returned promise resolves. Install it
+       before `openmw.js` is appended (5668-5700), and only mark the first call with a `.wasm` source.
+  - Derived, computed by the reader, not the page: wasm compile tail = `wasmCompiled - wasmFetched` (what streaming
+    compile did not hide); data wait = `dataFetched - wasmCompiled` (> 0: the data is the long pole, so lazy data
+    pays; < 0: the compile is, so a smaller or cached module pays); `runtimeInit - max(both)` = glue start-up.
+  - Server side: the `[boot]` line already reaches telemetry as one text line, so the new keys come for free; a
+    `client_boot_phase_ms{phase}` histogram is optional and comes after the first week of lines.
+  - Test: a page test like `cacheexpiry`'s (fails on the old page) that the four names are in the `[boot]` keys.
+  - Read: n >= 20 live cold boots (`wasmKB > 0`). If data wait dominates the 24 s cold case, do the lazy-data
+    split; if the compile tail does, look at `Cache-Control`/`immutable` on the versioned wasm and a code-cache
+    friendly serving first (no engine change).
 - **L2 (P3):** the 2.5 s settle after the join. Check what it waits for (`settleWarm`) before cutting anything.
   It exists to hide pops, so this is a look call.
 
