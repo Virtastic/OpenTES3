@@ -47,6 +47,6 @@ patch. The other items still ship on the same bake. Open a ticket for the failed
   guarded WGSL rebake in build-prod.sh (2581884ac, OT3-1500), and webgpu-accept-sky's import of webgpu-walk.mjs is
   typed (a5da1213c, OT3-1600; tsc rc 0 again). From a5da1213c on, the union run should show 0 fails and tsc rc 0 with
   the six patches; any fail there is now the stack's.
-- Separate ready patch, not one of the six:  (OT3-1601, pass 120), util.cpp
+- Separate ready patch, not one of the six: `renderer-msaa-alpha-test-foliage.diff` (OT3-1601, pass 120), util.cpp
   only, no overlap; ride the same engine bake.
 - Not checked on the host: GLSL compile and the WGSL bake of the new uniforms (the bake is their check).
