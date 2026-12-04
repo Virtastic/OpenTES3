@@ -42,7 +42,7 @@ test('s1242: the Mark round trip it stands on exists (PlayerMark -> doc.mark -> 
   assert.match(identity, /mp\.sendEvent\('PlayerMark'/, 'the client reports its Mark');
   assert.match(identity, /pcall\(mp\.setMark, record\.mark\.cell/, 'the restore puts the Mark back');
   const ps = readFileSync(join(ROOT, 'server', 'src', 'core', 'playerstate.ts'), 'utf8');
-  assert.match(ps, /doc\.mark = \{ cell, x, y, z \}/, 'the server stores the Mark on the character');
+  assert.match(ps, /doc\.mark = [^;]*\{ cell, x, y, z(, rz)? \}/, 'the server stores the Mark on the character');
   const player = lua('player.lua');
   for (const h of ['learnspell', 'setskill', 'setmp', 'press', 'snapto', 'social', 'gvar']) assert.ok(player.includes(`'^${h}`), `player.lua parses no ${h}:`);
 });
