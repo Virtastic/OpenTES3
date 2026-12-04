@@ -662,3 +662,16 @@ seven comment ids in `.plane-comments.json`, and this entry. All run-free, from 
 - **Correction (pass 40, applied by pass 41):** the height-blend note said the composite's crossfade is 2-4 px at the
   LOD border; that holds on flat ground only. On a slope facing the player it is about 29 px at 8,192 units, so HB1/HB2
   ship with the composite note's CM1 or CM2. The note's text and its 📎 comment (42b909eb) are updated.
+
+---
+
+## 2026-12-04: research pass 42 (branch of worktree gfx1065)
+
+Fresh input from production: OT3-1498 (FXC refused edge-AA), OT3-1499 (DXGI hang on an Intel UHD at 1080p with 4096
+shadow maps) and the open OT3-1450. Run-free: the code, the tickets, and a scratch scan of the baked WGSL corpus.
+
+- `perf-integrated-gpu-shadow-cap.md`: IG1-IG5 and a measurement plan. Comment on OT3-1134 (eb3e7827).
+- `renderer-fxc-shader-compat.md`: corpus scan, FX1-FX4. New Backlog ticket OT3-1500 (child of OT3-1065).
+- `perf-s90-draw-attribution.md`: DA1, DA2. Comment on OT3-1450 (9bacceb5).
+- OT3-1065 comment e321c4ee lists the three notes. INDEX.md rank 10 now names the iGPU cap and OT3-1500.
+
