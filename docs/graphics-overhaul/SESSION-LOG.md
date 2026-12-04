@@ -970,6 +970,11 @@ that bake, `play/index.html` ~3328), same prefix:**
 | # | name | env (after the prefix) | out dir | expected output | time | disk |
 |---|---|---|---|---|---|---|
 | 25 | norefr-cost | `HARNESS_RENDERER=both SCENARIOS=s989 MEASURE_AB_QUERY=norefr=1` | `s989` | frame p50/p95 per view base vs `norefr=1` on both renderers: the refraction RTT's whole cost. Coast and Vivec views (water in view) should drop 1.5-4 ms; views with no water within noise (else the RTT is not culled when water is off-screen: a finding of its own). >= 1.5 ms on a water view keeps OT3-1529 at INDEX rank 4; < 0.8 ms drops it below the top 10 | 45 min | 50 MB |
+| 989base-low | s989-base-low | `SCENARIOS=s989 MEASURE_TIER=low` | `s989` | the low-tier base of 17-low, 26, 27 (pass 65) | 45 min | 50 MB |
+| 17-low | cm1-cost-low | `SCENARIOS=s989 MEASURE_TIER=low MEASURE_AB_QUERY=complevel=1` | `s989` | item 17's low half: worst view p50 rise within noise (`NOISE_MS` 0.3) = low +0, else CM1 stays off on low | 45 min | 50 MB |
+| 26 | postaa-cost-low | `SCENARIOS=s989 MEASURE_TIER=low MEASURE_AB_QUERY=postaa=0` | `s989` | OT3-1068 post AA cost on low = base - off, per view (WebGL2 judged). Budget: worst p50 <= 0.3 ms (noise) = stays ON on low; over = default OFF on low. With 26-hd: iGPU projection = 1080p cost x `IGPU_FACTOR` (6, A750 vs UHD 620/Vega 8 class, an assumption): <= 0.5 ms OK, <= 1 ms WATCH (live `gpu=`/`bound=` telemetry), > 1 ms RISK (off under the integrated-GPU profile, rank 2) | 45 min | 50 MB |
+| 27 | dither-cost-low | `SCENARIOS=s989 MEASURE_TIER=low MEASURE_AB_QUERY=dither=0` | `s989` | OT3-1104 dither ALU cost on low, same rules as 26 (WebGPU bakes the scene half on, so its delta is the gamma half only: judge WebGL2) | 45 min | 50 MB |
+| 989base-low-hd, 26-hd, 27-hd | igpu-proxy | as 989base-low, 26, 27 plus `MEASURE_WINDOW=1920,1080` | `s989` | the pixel-bound 1080p pair feeding the iGPU projection of 26 and 27 (2.25x the pixels of 720p). Check the run's screenshots are 1920 wide, or the proxy measured nothing | 3 x 50 min | 150 MB |
 
 Order with the rest: right after 22 (both gate a multi-day engine item).
 
@@ -1121,3 +1126,26 @@ Run-free. Scripts outside the repo, in `~/opentes3-work/`.
   is conditional on item 17, which needs a `MEASURE_TIER=low` pair; AP1 (beyond the top 10) raises low by design.
   The rest is zero or saving; AA's iGPU estimate and the dither's unmeasured ALU are watch items.
 - Queue: run the reader on the batch when it lands; Plane comments on OT3-1391 and OT3-1406 (low default).
+
+## Pass 65 (2026-12-04): low-tier pairs in the batch; post AA and dither measure-planned
+
+Run-free. Scripts outside the repo, in `~/opentes3-work/`.
+
+- **Plane:** pass 64's two comments posted: OT3-1391 (HB1 height blend default ON mid/high only, low opt-in
+  `?terrainblend=1` until an s989 low pair shows +0) and OT3-1406 (`pagelamps` OFF on low until item 19 runs at
+  `MEASURE_TIER=low` and shows +0).
+- **Batch:** `gfx-batch.sh` adds `989base-low`, `17-low`, `26`, `27`, `989base-low-hd`, `26-hd`, `27-hd` (table rows
+  above), in the order `... 17 989base-low 17-low 26 27 989base-low-hd 26-hd 27-hd 16 ...` (+7 runs, about 5.5 h on
+  one lane). `bash -n` clean. s989 applies `MEASURE_TIER` and `MEASURE_AB_QUERY` to every client, and run-harness
+  forwards `MEASURE_*`, so no harness change is needed.
+- **Post AA on an iGPU (item 26):** the harness has only the A750, so the plan measures the budget's own number
+  (720p low, Arc) and a 1080p pair as a pixel-bound proxy, projected by `IGPU_FACTOR` (default 6, an assumption). The
+  projection replaces the 0.3-0.6 ms estimate only until a real iGPU number exists: the live `gpu=`/`bound=`
+  telemetry (OT3-1074/1500) on low-tier sessions, or one s989 run on an iGPU laptop, is the real answer.
+- **Dither (item 27):** the `?dither=0` switch already exists (`web scene dither`), so the cost is one more s989 pair.
+  On WebGPU the switch flips the gamma pass half only (the scene modules bake the dither on), so WebGL2 decides.
+- **Reader:** `gfx-batch-read.mjs` reads 26 and 27 (`all` order `... 17 26 27 16 ...`); item 17 now also reads the
+  `-low` dirs and says NO DECISION on low when no low pair exists. `node --check` and the fixture
+  (`gfx-batch-read-fixture.sh`, with synthetic low/1080p files for 26 and 27) clean: every item prints a decision.
+- Queue: run the batch (coordinator), then record 17/26/27's low verdicts in `perf-low-tier-budget-review.md` and on
+  OT3-1394, OT3-1068, OT3-1104.

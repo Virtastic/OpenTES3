@@ -49,6 +49,8 @@ before it defaults on there.
 ## Follow-ups
 
 - INDEX rank 10's line now says HB1 and PL1 are mid/high by default (low opt-in) pending a low s989 pair.
-- Batch: items 17 and 19 need a low-tier pair (`MEASURE_TIER=low`); the reader already applies low +0.
-- Plane: comments on OT3-1391 (HB1 low default), OT3-1406 (PL1 low default) belong to the next pass with Plane
-  access; this pass is file-only.
+- Batch: items 17 and 19 need a low-tier pair (`MEASURE_TIER=low`); the reader already applies low +0. Pass 65
+  added 17's (`989base-low`, `17-low`); 19 still needs its bake.
+- Plane: comments on OT3-1391 (HB1 low default) and OT3-1406 (PL1 low default) posted in pass 65.
+- The two watch items are measure-planned (pass 65): batch item 26 (post AA cost on low, plus a 1080p pair projected
+  to an iGPU) and item 27 (dither cost on low); `gfx-batch-read.mjs 26|27` applies low +0 and the iGPU projection.
