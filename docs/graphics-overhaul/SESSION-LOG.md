@@ -1464,3 +1464,14 @@ Notes and batch tooling only; nothing run.
   `instantiateStreaming`/`instantiate` (the `?wasmdbg` pattern), with the exact `play/index.html` lines. Found
   on the way: `engineStart` is set when the last download dependency clears (the paint gate in
   `monitorRunDependencies`), so the "script to engineStart" phase is the whole download plus compile, as pass 83 assumed.
+
+## Pass 86 (2026-12-04): the cache-crossing scenario written (OT3-1556, child of OT3-1548)
+
+- **Written as s1549-cache-crossing, not s1548:** s1548 went to OT3-1557 (s1548-ten-fps-friend-fights) first, and
+  duplicate ids are fatal. The knob is `S1549_QUERY` (MEASURE_AB_QUERY also read); `gfx-batch.sh` items 40-* and
+  `gfx-batch-read.mjs` now say s1549 (`.bak86` kept; `bash -n` / `node --check` pass).
+- The scenario follows pass 85's spec: 60 s idle, 4 walked round trips over the -2,-9 / -3,-9 line and 4 door loops
+  (nearest Seyda Neen door), waits 10 s on trips 1-2 and 40 s on 3-4; per crossing (16) worst frame and p95 over
+  the 3 s after (in-page rAF recorder), StreamFS miss/stall delta, usedMb, wall time; `measure-cache-crossing.json`
+  with a per-leg, per-wait summary. Asserts only that every crossing happened. Pinned by `server/test/s1549plan.test.ts`.
+- Not run (no bake, no harness). Reader 40 still reads the `[telemetry]` lines; the JSON is the finer cut for later.

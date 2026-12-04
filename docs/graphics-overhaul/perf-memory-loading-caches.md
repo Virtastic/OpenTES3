@@ -48,7 +48,7 @@ lines (630-817 ms) are town meshes (`ex_hlaalu_*`) and creatures (`shalk`, `azur
   Make it the default on mid/high only within the memory budget; low stays at 5. This is a page change
   with no rebake. It is a likely hitch cut at zero steady-state frame cost.
 - **C1 batch (pass 85):** items 40base / 40-30 / 40-60 / 40-lru256 in `~/opentes3-work/gfx-batch.sh`, read by
-  `gfx-batch-read.mjs 40` (thresholds in SESSION-LOG pass 85). They need the scenario s1548 (spec there) and an
+  `gfx-batch-read.mjs 40` (thresholds in SESSION-LOG pass 85). They need the scenario s1549-cache-crossing (OT3-1556; spec there as s1548, renumbered: s1548 is OT3-1557's) and an
   engine baked from a head with OT3-1547/1548. Note: `?lru=256` grows the JS-side cache, not the wasm heap, so
   `peakUsedMb` does not show its cost (+128 MB of JS ArrayBuffers on high).
 - **C2 (P3, note only):** the streamfs comment "high:384 is headroom" is out of date. 384 one-MB slots became
