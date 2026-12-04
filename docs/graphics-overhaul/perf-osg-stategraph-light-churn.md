@@ -95,6 +95,13 @@ frame (webgl2 126 and 112 frames, webgpu 120 and 97). Priority **P1** for SG1. I
 ## Implementation spec (pass 53, OT3-1513): SG1
 
 Code read at `9df2b86a9`. Files: `openmw/components/sceneutil/lightmanager.{hpp,cpp}`.
+**Re-checked at `8e6edefa0` (pass 95).** `lightmanager.{hpp,cpp}` untouched since `9df2b86a9`; every line above holds
+(`update` :559, `clear()` :593, `getLightListStateSet` :617, `pushLightState` :778, push :891, cache
+`lightmanager.hpp:274`). New risk note from OT3-1538: `TransparencyUpdater` now pushes a fresh per-cull StateSet
+with OVERRIDE `osg_FrontMaterial_*` uniforms (82dc48752) and `AlphaController` a per-instance diffuse uniform
+(9f5cc2bc3). Their names never overlap the light uniforms (`LightBuffer`, `PointLightCount`), so a stable light
+StateSet cannot mask them; but s1545/s1546 (the OT3-1538 proofs) join SG1's parity list, run with `lightsets=0`
+and `=1` on the same bake, because a faded actor is exactly a leaf whose StateGraph path changes per frame.
 - Today: `LightManager::update(size_t frameNum)` (`lightmanager.cpp:559`) ends with
   `mLightListStateSetCache.clear()` (:593). `LightManager::getLightListStateSet(lightList, frameNum, viewMatrix)`
   (:617) keys `std::map<std::vector<int>, ref_ptr<StateSet>> mLightListStateSetCache` (`lightmanager.hpp:274`)

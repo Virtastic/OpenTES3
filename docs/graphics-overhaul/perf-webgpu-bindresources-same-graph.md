@@ -79,6 +79,16 @@ names from `wgbeat10`'s `openmw.js.symbols`, and `wasm-build/webgpu/wgpu_scene.c
 
 Code read at `9df2b86a9`. Files: `wasm-build/webgpu/wgpu_scene.{hpp,cpp}`, `wasm-build/webgpu/osg/
 osg_wgpu_bridge.cpp`, `wasm-build/webgpu/wg_perf.hpp`.
+**Re-checked at `8e6edefa0` (pass 95).** No commit touched `wasm-build/webgpu/` except via OT3-1538's 82dc48752
+(`leafUniform`, `osg_wgpu_bridge.cpp:284`, now honours OVERRIDE; line counts elsewhere unchanged). All refs hold:
+`bindResources` :2978, direct branch :3038, callers :4402/:5021, `bindGroupEpoch` :779/:1108/:1139, `texGen` :783
+(bumps now also :2046, :2151, :2172, :2187, :5280: all must invalidate `lastBind`, which the epoch compare already
+does), `DrawInputs` `wgpu_scene.hpp:179`, `StateInputs` :970, `WgRenderLeaf::render` :4511 (`needApply` :4532-4563,
+`gSameGraphLeaves` :4551), `passBatchingWanted` `wg_perf.hpp:445`, `gBlockSum` :1163, `passBatching` read
+`wgpu_scene.cpp:3687`. New risk: OT3-1538 writes per-instance and OVERRIDE material uniforms from update/cull
+callbacks. They land before the draw and live on distinct StateSets, so two leaves with the same StateGraph still
+see the same values and the serial rule stays sound; fading actors simply break same-graph runs (fewer fast binds,
+not wrong ones). Add s1545/s1546 on WebGPU with `wgfastbind=0` vs `1` to the parity check.
 - `Scene::Impl::bindResources(const Program&, const DrawInputs&, WGPURenderPassEncoder, WGPUComputePassEncoder)`
   (`wgpu_scene.cpp:2978`) loops every group and block; the direct matrices path is the `plan.matrices &&
   inputs.drawMatrices(dm)` branch (~3038, counted `perf.drawBlocksDirect`). Callers: the draw path (~4402) and

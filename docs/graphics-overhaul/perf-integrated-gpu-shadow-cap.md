@@ -79,6 +79,22 @@ shadows). No assets, no licensing concern.
 ## Implementation spec (pass 53, OT3-1499): IG1 + IG4
 
 Code read at `9df2b86a9`, all in `play/index.html`:
+**Re-checked at `8e6edefa0` (pass 95): `play/index.html` moved about +120 lines; use these.** `__devMem` :3354,
+`__cores` :3362, `__tier` :3363, `TIER` table :3371-3375 (insert the cap after :3375), `__omwTier` :3382 (add
+`gpu` here), `[tier]` line :3388, shadow settings :3520-3521, `omwGl` :1745, `omwSoftwareAdapter(info, adapter)`
+:1912 (**now two arguments**: pass the adapter through or call with `(info, null)`), `omwAdapterName` :1973,
+`window.__omwRenderer = dec` :2150, `omwRendererTelemetry` :2003, `[telemetry]` line :1269-1272 (now also carries
+OT3-1547's `usedMb`), `[mem]` line :986. Server: `server/src/net/http.ts` parses telemetry field by field
+(`TIER_RE` :498, `USED_RE` :476), so unknown keys pass; add a `GPU_RE` the same way to file by class.
+**What OT3-1499 already shipped (not IG1):** `omwGpuFailRemembered`/`omwGpuFailSticky` (:1955-1972) remember a
+device hang or pipeline failure in `localStorage opentes3.gpuFailed` for 14 days and keep policy boots on WebGL2
+(`rFallback=failed-this-browser:...`). That moves the hung iGPU off WebGPU but **does not cap shadows or vd**, so
+IG1 is still needed: the cap applies on both renderers. Two consequences: (a) on a `failed-this-browser` boot the
+probe is skipped, `__omwRenderer.adapterInfo` is null, and `omwGpuClass` must fall back to `omwGl.renderer` (the
+spec's second input already covers it; add that fixture); (b) `omwRendererTelemetry` returns '' on a default
+boot, so IG4's `gpu=` must be appended on the `[telemetry]` line itself, not inside that function. The
+`powerPreference = 'high-performance'` hint (:672-683) means a dual-GPU laptop should report its dGPU; an `igpu`
+class on such a machine is a signal worth logging, not a bug in the classifier.
 - Tier: `__devMem`/`__cores` (~3226-3234), `__tier` (:3235), the `TIER` table (:3243-3247), `__omwTier` (:3254),
   the `[tier]` log line (:3260). Shadows: `shadow map resolution` / `number of shadow maps` (:3389-3390, `?shadowres`
   and `?shadowmaps` override); view distance `__vd` (`?vd=` override).

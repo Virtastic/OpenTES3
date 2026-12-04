@@ -1662,3 +1662,19 @@ that s1550 ride with them (same engine, one more client boot pair).
   - Verified with `bash -n` and by reading; the script itself was not executed.
 - **Rule for later passes:** never execute `gfx-batch.sh` from this ticket, not even one item or to
   test a guard; only `bash -n`, `--list`, or `GFX_BATCH_DRYRUN=1`.
+
+## Pass 95 (2026-12-04): ranks 1-2 specs re-checked against today's head
+
+Light pass, no runs. WT1, SG1, BR1 (rank 1) and IG1+IG4 (rank 2) re-read against `8e6edefa0`; each spec gained a
+"Re-checked at 8e6edefa0" paragraph. What moved:
+- `wasm-build/webgpu/` and `lightmanager.{hpp,cpp}`: no commits since the specs' `9df2b86a9` except OT3-1538's
+  82dc48752 (`leafUniform` honours OVERRIDE). WT1: `DrawTimeSampler` :553 -> :554, the rest holds. SG1, BR1: every
+  line holds; BR1 lists the newer `texGen` bump sites. Risk notes added: OT3-1538's per-instance/OVERRIDE material
+  uniforms are on separate StateSets and names, so neither SG1 nor BR1's serial rule is broken; s1545/s1546 join
+  both parity checks.
+- `play/index.html`: about +120 lines (OT3-1535/1547/1548/1549/1555). IG1/IG4 refs updated. `omwSoftwareAdapter`
+  now takes `(info, adapter)`. OT3-1499 already shipped the 14-day `opentes3.gpuFailed` WebGL2 fallback, which is
+  not IG1: no shadow/vd cap yet. On a fallback boot `adapterInfo` is null, so the GL-string fixture is required;
+  IG4's `gpu=` goes on the `[telemetry]` line itself (`omwRendererTelemetry` is '' on default boots). Server
+  `http.ts` parses fields by regex, unknown keys are safe.
+- The OSG builder rebuild (`cf9663efbbce`) does not touch these five; no spec depends on it.

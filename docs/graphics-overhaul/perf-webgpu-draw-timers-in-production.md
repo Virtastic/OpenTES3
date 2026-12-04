@@ -65,6 +65,12 @@ a frame: negligible. No note is needed on allocation; the cost found instead is 
 ## Implementation spec (pass 53, OT3-1503): WT1
 
 Code read at `9df2b86a9`.
+**Re-checked at `8e6edefa0` (pass 95).** No commit touched `wasm-build/webgpu/` since `9df2b86a9`. One shift:
+`class DrawTimeSampler` is now `wg_perf.hpp:554` (was :553); `timedNext()` :559, `tick()` :561, `passBatchingWanted`
+:445 unchanged. `wgpu_scene.cpp` refs hold: `drawTimes.tick` :4090 and :4695, `I.bindResources` :4402,
+`drawTimedNext` :3621, `passBatching` read :3687 (spec said ~3676: that is the block start), bridge gather stamp
+`osg_wgpu_bridge.cpp:2866`. OT3-1538 (82dc48752, 9f5cc2bc3) changed `leafUniform` only; no effect on WT1. Risks
+unchanged.
 - `class DrawTimeSampler` (`wasm-build/webgpu/wg_perf.hpp:553`): `kEvery = 8`, `timedNext()` (:559), `tick()`
   (:561), `scale()`.
 - Users: `Scene::draw` (`wgpu_scene.cpp` ~4088, `I.drawTimes.tick(I.perf)` and the `DrawTimer` RAII),
