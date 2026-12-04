@@ -31,6 +31,7 @@
 #include "../mwmp/phases.hpp"
 #include "../mwmp/clanlair.hpp"
 #include "../mwmp/friendlyfire.hpp"
+#include "../mwmp/hitcontact.hpp"
 #include "../mwmp/meleelag.hpp"
 #include "../mwmp/puppets.hpp"
 
@@ -241,12 +242,24 @@ namespace MWMechanics
     }
 
     void projectileHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, MWWorld::Ptr weapon,
-        const MWWorld::Ptr& projectile, const osg::Vec3f& hitPosition, float attackStrength)
+        const MWWorld::Ptr& projectile, const osg::Vec3f& physicsHitPosition, float attackStrength)
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const MWWorld::Store<ESM::GameSetting>& gmst = world->getStore().get<ESM::GameSetting>();
 
         bool validVictim = !victim.isEmpty() && victim.getClass().isActor();
+
+        // OT3-1202: the physics point is on the collision box (its corners, its top over a low
+        // back); pull it onto the body so the arrow's blood is not sprayed in the air.
+        osg::Vec3f hitPosition = physicsHitPosition;
+        if (validVictim)
+        {
+            const osg::Vec3f feet = victim.getRefData().getPosition().asVec3();
+            const osg::Vec3f h = world->getHalfExtents(victim);
+            const auto p = MWMP::HitContact::pullOntoBody({ hitPosition.x(), hitPosition.y(), hitPosition.z() },
+                { feet.x(), feet.y(), feet.z() }, victim.getRefData().getPosition().rot[2], { h.x(), h.y(), h.z() });
+            hitPosition = osg::Vec3f(p.x, p.y, p.z);
+        }
 
         // WHERE AN AVATAR'S ARROW ENDS, on the sim peer (s138 #186: 24 real shots, the mark never died,
         // and nothing said whether an arrow ever hit anything). One line per arrow that reaches here.
@@ -928,21 +941,21 @@ namespace MWMechanics
         // Morrowind does this elsewhere, but roughly at the same time
         // and it would be hard to track the original hit results outside of this function
         // without code duplication
-        // The idea is to use a random point on a plane in front of the target
-        // that is defined by its width and height
+        // OT3-1202: the point goes on the victim's body (an ellipse of its half extents turned by its
+        // yaw, mwmp/hitcontact.hpp), not on a plane halfExtents.y() out whatever the angle, which on a
+        // long creature struck from the flank hung the blood 1-2 m in the air. Same random spread:
+        // across the line of the blow and 25%-85% of the height (the box top floats over a low back).
         if (!result.isEmpty())
         {
-            osg::Vec3f resultPos(result.getRefData().getPosition().asVec3());
-            osg::Vec3f dirToActor = actorPos - resultPos;
-            dirToActor.normalize();
-
-            hitPos = resultPos + dirToActor * world->getHalfExtents(result).y();
-            // -25% to 25% of width
-            float xOffset = Misc::Rng::deviate(0.f, 0.25f, world->getPrng());
-            // 20% to 100% of height
-            float zOffset = Misc::Rng::deviate(0.6f, 0.4f, world->getPrng());
-            hitPos.x() += world->getHalfExtents(result).x() * 2.f * xOffset;
-            hitPos.z() += world->getHalfExtents(result).z() * 2.f * zOffset;
+            const osg::Vec3f resultPos(result.getRefData().getPosition().asVec3());
+            const osg::Vec3f h = world->getHalfExtents(result);
+            const osg::Vec3f toActor = actorPos - resultPos;
+            const float side = Misc::Rng::deviate(0.f, 0.25f, world->getPrng()) * 2.f;
+            const float height = Misc::Rng::deviate(0.55f, 0.3f, world->getPrng());
+            const auto p = MWMP::HitContact::bodyContact({ resultPos.x(), resultPos.y(), resultPos.z() },
+                result.getRefData().getPosition().rot[2], { h.x(), h.y(), h.z() },
+                { toActor.x(), toActor.y(), 0.f }, side, height);
+            hitPos = osg::Vec3f(p.x, p.y, p.z);
         }
 
         return std::make_pair(result, hitPos);
