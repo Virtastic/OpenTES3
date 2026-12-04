@@ -1189,3 +1189,13 @@ Run-free, code read only.
   half-faded range-edge NPC on both renderers. Blocked on a s990 hook (`MEASURE_CHAMELEON=<npc>,<n>` applying
   `activeEffects:modify`); add to the batch when the hook lands with TR1/TR2.
 - Queue: run the batch (coordinator); item 28 hook with TR1/TR2's implementation.
+
+## Pass 68 (2026-12-04): OT3-1453, actors invisible after a cell reload
+
+- **New note** `actors-invisible-after-cell-reload-ot3-1453.md`: five alpha paths read in code. The most likely
+  engine-side cause is D: relayed visible magic is diff-only and is dropped after the puppet detaches, so an
+  Invisibility applied on our copy survives a missed remove and is drawn at alpha 0.05 (character.cpp
+  setVisibility). It only applies to enemies that had such an effect, since the AI rates Invisibility and
+  Chameleon at 0. For a plain enemy the WebGPU kept-draws suspect (finding 070) stays first. Repro recipe given,
+  along with the s1481 gap: no alpha or magnitude check.
+- Plane: comment on OT3-1453.
