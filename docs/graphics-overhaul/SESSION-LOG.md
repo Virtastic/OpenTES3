@@ -693,3 +693,21 @@ function) and the code. Checked GC/allocation per frame first: 0.00-0.05 ms a fr
 - `perf-webgpu-draw-timers-in-production.md` (P2 WT1; P3 WT2, WT3): OT3-1023's sampled per-draw timers still read
   `performance.now()` ~1,500 times a frame at ~0.55 us each in Chrome: 0.58-0.84 ms/frame, always on. New Backlog
   ticket OT3-1503. Comment 73d7e68a.
+
+## 2026-12-04: research pass 45 (worktree gfx1065d)
+
+Run-free: the Dec 1 frame profiles (`~/opentes3-work/logs/wg10-2-webgpu-sky/*.cpuprofile`) with the matching
+build's `openmw.js.symbols` (wasm size 34869993, from `.claude/worktrees/wgbeat10/play/`) for wasm names and
+callers, plus `wasm-objdump` of that `openmw.wasm` for call graphs, plus the OSG and emscripten glue code.
+
+- `perf-ico-flush-deleted-gl-objects.md` (P2 FL1; P3 FL2, FL3): 0.37-0.46 ms/frame on both renderers. New Backlog
+  ticket OT3-1505.
+- `perf-webgl2-glue-per-call-overhead.md` (P2 GG1, GG2; P3 GG3, GG4): WebGL2 glue costs 1.2-1.5 ms/frame, and about
+  0.6-0.8 ms of it is useless. New Backlog ticket OT3-1506.
+- Lead, no note yet: `__pthread_mutex_lock` + `unlock` take 0.8-1.1 ms/frame of self time, with callers in cull
+  (`CullVisitor::reset`, `createOrReuseRenderLeaf`, `pushModelViewMatrix`, `StateGraph::prune`/`~StateGraph`) and in
+  `WgRenderLeaf::render`. In the wasm, only 33 functions call it directly (`OpenThreads::Mutex::lock`,
+  `std::mutex::lock`, mimalloc slow paths). V8 inlines those calls, so the profile cannot name the lock's owner.
+  To attribute it, it needs a build with `-fno-inline` or a call counter. Not yet a note.
+- Not graphics, noted only: client Lua (`luaV_execute` + `luaD_precall` + `lua_getfield`) is about 2.2-2.6
+  ms/frame. That is for the OT3-1063 side.

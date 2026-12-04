@@ -1,0 +1,78 @@
+# The compile operation walks every buffer-object set each frame to delete nothing (pass 45, profile read)
+
+Priority: P2 (FL1), P3 (FL2, FL3). Engine side only: a small patch to our OSG copy (`deps/src/osg`, FL1/FL2) or
+`renderingmanager.cpp` (FL3). Needs an OSG rebuild in `deps/wasm64` and an engine rebake; no peer change worth
+measuring (the peer has no GL context), no assets, no licence question (OSG is OSGPL/LGPL-based; a patch to our copy
+stays under it, as our other OSG patches do).
+
+Not a graphics feature, but main-thread frame time on both renderers, so it counts against the same budget
+(`~/opentes3-work/perf-budget.md`).
+
+## What we have now
+
+- `renderingmanager.cpp:291-310` installs an `osgUtil::IncrementalCompileOperation` (ICO) on the emscripten build,
+  with `setMinimumTimeAvailableForGLCompileAndDeletePerFrame(0.004)` and 1,000 objects a frame. The ICO runs every
+  frame from `GraphicsContext::runOperations()`.
+- Every run ends with `osg::flushDeletedGLObjects(contextID, currentTime, flushTime)`
+  (`deps/src/osg/src/osgUtil/IncrementalCompileOperation.cpp:714`), even when nothing was compiled and nothing was
+  orphaned. `ContextData::flushDeletedGLObjects` (`src/osg/ContextData.cpp:83`) `dynamic_cast`s each manager and
+  calls it.
+- `GLBufferObjectManager::flushDeletedGLObjects` (`src/osg/BufferObject.cpp:978`) loops over
+  `_glBufferObjectSetMap`, which holds **one set per exact `BufferObjectProfile` (target, usage, byte size)**
+  (`getGLBufferObjectSet`, line 917). Every distinct VBO/EBO size in the loaded world is its own set, so the map
+  holds thousands of sets after a few cells (inferred from the cost; not counted yet, see Measure).
+- For each set, `GLBufferObjectSet::flushDeletedGLBufferObjects` (line 515) takes the set's `OpenThreads::Mutex`
+  (a real `pthread_mutex` in our `-pthread` build), checks the pending-orphan list, then the pool-size test.
+  The pool maximum is the default 0, so the "plenty of space" early return never fires and it goes on to find
+  the orphan list empty. The `ElapsedTime` timers around it read the clock (`__clock_gettime` shows under it in
+  the profile).
+
+## Evidence
+
+Self time of `osg::GLBufferObjectManager::flushDeletedGLObjects`, Dec 1 frame profiles
+(`~/opentes3-work/logs/wg10-2-webgpu-sky/*.cpuprofile`, engine `34869993`, names from that build's
+`openmw.js.symbols`; the whole call is under `ContextData::flushDeletedGLObjects` <
+`IncrementalCompileOperation::operator()` < `runOperations` < `renderingTraversals`):
+
+| run | frames | ms/frame |
+|---|---|---|
+| WebGL2 noon-street | 126 | 0.46 |
+| WebGL2 noon-east-up | 112 | 0.43 |
+| WebGPU noon-street | 120 | 0.37 |
+| WebGPU noon-east-up | 97 | 0.40 |
+
+0.37-0.46 ms every frame on the A750 laptop, on both renderers (the WebGPU build still creates the GL buffer
+objects), in a static scene where nothing is deleted. It is the largest OSG function that does no rendering
+work. Native OpenMW pays the same walk, but a native uncontended mutex and loop are several times cheaper than
+wasm64 with V8's `pthread_mutex` emulation.
+
+## Improvement
+
+- **FL1 (P2): skip the walk when nothing is orphaned.** In `GLBufferObjectManager::flushDeletedGLObjects`
+  return at once when `_numOrphanedGLBufferObjects == 0` and no set has pending orphans (keep one manager-level
+  "pending" flag that `GLBufferObjectSet::orphan` sets under its lock and the flush clears). Same for the texture
+  object manager if it shows up later. Behaviour is unchanged: the walk only ever deleted orphans. Expect the
+  0.4 ms to drop to near zero except in frames after a cell unload.
+- **FL2 (P3): set a pool maximum.** `DisplaySettings::setMaxBufferObjectPoolSize` (or the manager's
+  `setMaxGLBufferObjectPoolSize`) to a value above the working set makes the existing "plenty of space" return
+  fire before the orphan checks. Cheaper to try (no OSG patch), but it still takes every set's lock, so it saves
+  only part of it, and it changes when orphans are freed (they would stay until the pool is full: GPU memory).
+- **FL3 (P3): flush every Nth frame.** Call the ICO's flush part only every 8th frame, or only after a cell
+  unload. Needs an ICO subclass or patch; FL1 makes it unnecessary.
+
+## Cost and risk
+
+- Effort: FL1 is ~20 lines in OSG plus an OSG rebuild (`build-deps.sh osg`) and an engine rebake. Cost-saving
+  on every tier, so it may be on by default on low too.
+- Browser/MP risk: none for MP (client-only). The one risk is a leaked GL buffer if the pending flag misses an
+  orphan path; check `GLBufferObjectSet::orphan` and `handlePendingOrphandedGLBufferObjects` are the only entry
+  points, and watch `arenaMiB` / `uniformKiB` and GPU memory over s989/s990 and a cell-crossing walk.
+
+## Measure
+
+1. Before patching, count the sets: log `_glBufferObjectSetMap.size()` once a second behind a debug switch (or
+   read it with `GLBufferObjectManager::reportStats`).
+2. s989/s990 frame p50/p95 per view, FL1 off against on, same bake. Expect about -0.4 ms on both renderers.
+
+Related: `perf-webaudio-listener-fanout.md`, `perf-webgpu-draw-timers-in-production.md` (the other
+per-frame main-thread costs found in the same profiles). Ticket: OT3-1505 (new).
