@@ -4,6 +4,30 @@ Eight ready patches (pass 130) in `~/opentes3-work/gfx-diffs-combined/` (details
 item defaults ON and has a page flag that turns it OFF with no rebuild. Times are est. ms per frame from the 1 Dec A750
 profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction without the RTT) has no patch yet.
 
+## Maintainer brief (pass 144, 2026-12-04): read this first
+- **For players:** steadier frame rates on both renderers with the same picture; integrated-GPU laptops stop hanging on
+  boot; the original game's look back (interior fog, underwater range, lamps that do not blind by day, self-lit
+  effects, no fake sun on indoor pools); dawn and dusk that ease; sharp HUD text on HiDPI screens; no hitch from the
+  minimap on cell crossings. Every engine item is ON by default and has a page flag that turns it off with no rebuild.
+- **Estimated saving per frame (A750, 16.7 ms = 60 fps):** WebGL2 -5.6 to -7.5 ms, WebGPU -4.5 to -6.9 ms (rank1),
+  plus -1 to -3 ms on cell-crossing frames on both (rank10). The look and HiDPI items cost about 0 (< 0.1 ms on A750,
+  ~0.2 ms on an iGPU for HiDPI). Estimates, not measurements, until the proof runs below.
+- **One bake carries them:** a single engine bake with a fresh WGSL rebake, plus one peer build (rank2's gpu metric).
+  rank3 is harness-only and needs no bake. Apply order: rank1, rank2, rank3, rank5, rank6, rank6b, rank7, rank10
+  (stack-checked clean on 9e39a9877: 298 tests, 0 fail).
+- **Three look calls (yours):** (1) OT3-1283 AA judge: fail a view at over 3% AND over 12 levels (default), or over 4%
+  alone? (2) OT3-1515 TD2: mix sky colours in linear light, yes or no (not in any patch)? (3) OT3-1450 pair verdicts:
+  (a) drop the sky band, (b) keep the whole-frame bar and report sky and ground apart (recommended), (c) as today?
+- **Measurements after hotfix 9 ships and hotfix 10 is proven** (`gfx-batch.sh --post`, 1 lane, idle machine):
+  P1 s90 draws (~12 min): is +64 draws OT3-1048's second cascade -> rebaseline s90 or hunt (DA1).
+  P2 s989 refraction (~1.5 h): the RTT's whole cost -> port OT3-1529 (rank 4) or not.
+  P3 actors' draw share (~25 min): >= 25% builds OT3-1114, < 10% drops it.
+  P4 s992 atlas (~1.3 h): interior walls match `?atlas=0` -> OT3-1450 Merged.
+  P5 the rest of group A (~15.5 h): look calls, low tier, CM1. The patches' own proof runs follow their bake.
+- **When NOT to apply a patch:** if a proof run shows its off switch does not give back the base bake's picture or
+  numbers (for example `?glglue=check` reports an ibo mismatch, or flag-off stills differ from the base bake). The
+  flag is the safety net; without it, hold that patch and ship the others.
+
 ## At a glance (pass 132): eight patches, one line each
 
 | # | patch | ticket(s) | one line | needs | maintainer call |
