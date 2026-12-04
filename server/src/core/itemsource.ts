@@ -292,11 +292,11 @@ export class ItemSources {
    * barter buy, a script grant, a harvest). Read-only, and only a LABEL for the redeclare count
    * (core/departures.ts basis): it never widens or narrows what a declaration may store.
    */
-  clientCredit(p: Player, id: string, now = Date.now()): boolean {
+  clientCredit(p: Player, id: string, now = Date.now(), kind?: CreditKind): boolean {
     const s = p.charId ? this.chars.get(p.charId) : undefined;
     if (!s) return false;
     const lid = id.toLowerCase();
-    for (const c of s.ring) if (c && c.client && c.id === lid && now - c.at <= CREDIT_BACK_MS) return true;
+    for (const c of s.ring) if (c && c.client && c.id === lid && now - c.at <= CREDIT_BACK_MS && (!kind || c.kind === kind)) return true;
     return false;
   }
 

@@ -20,7 +20,7 @@ import { serverWhisper } from './chat';
 import { isPlaceholderCharacterName } from './accounts';
 import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
-import { countInventory, spendPursePaid } from './economy';
+import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { settleOwedGives } from './owedgives';
 import { takePickedSoul } from './pickedsouls';
@@ -150,6 +150,8 @@ export interface StateCtx {
   itemMax?(id: string): { h?: number; ch?: number } | undefined;
   // OT3-1063 (finding 156): an item record's base value (world.itemValue). Absent = unknown.
   itemValue?(id: string): number | undefined;
+  // OT3-1063 (finding 157): a content item's magic effects (an ingredient's). Absent = unknown.
+  itemEffects?(id: string): readonly unknown[] | undefined;
   // OT3-973: an item's client-only-wear kind (ContentTable.ownKind). Absent or 'unchecked' = the
   // client's `own` tag is taken as claimed.
   ownKind?(id: string): string | undefined | 'unchecked';
@@ -1771,6 +1773,15 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
   const redeclared: Record<string, unknown>[] = [];
   const deferredLog: { item: string; n: number }[] = []; // OT3-736
   const goldFell = (declared.get(GOLD) ?? 0) < (before.get(GOLD) ?? 0);
+  // Finding 157: the ingredients this declaration shows leaving the pack (a brew's inputs).
+  if (ctx.itemEffects) {
+    const fell = new Map<string, number>();
+    for (const [id, had] of before) {
+      const left = had - (declared.get(id) ?? 0);
+      if (left > 0 && id !== GOLD && (ctx.itemEffects(id)?.length ?? 0) > 0) fell.set(id, left);
+    }
+    noteBrewFell(player, fell, nowMs);
+  }
   for (const [id, n] of declared) {
     const had = before.get(id) ?? 0;
     const gain = n - had;
@@ -1800,7 +1811,11 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
     // still paid from the budget below: the purse explains the source, not the amount).
     const outN = id !== GOLD && goldFell ? departures.outstanding(player, id, nowMs) : 0;
     const bought = outN > 0 ? spendPursePaid(player, Math.min(unexplained, outN), ctx.itemValue?.(id), nowMs) : 0;
-    const refused = departures.judge(player, id, unexplained - bought, basis, nowMs, judged);
+    // Finding 157: the part the client reported as a brew, paid by ingredients that left the pack.
+    const outB = id !== GOLD && unexplained - bought > 0 ? departures.outstanding(player, id, nowMs) : 0;
+    const brewed = outB > 0 && itemSources.clientCredit(player, id, nowMs, 'alchemy')
+      ? spendBrewFell(player, id, Math.min(unexplained - bought, outB), nowMs) : 0;
+    const refused = departures.judge(player, id, unexplained - bought - brewed, basis, nowMs, judged);
     const want = n - refused - deferred;
     if (refused > 0) {
       unexplained -= refused;

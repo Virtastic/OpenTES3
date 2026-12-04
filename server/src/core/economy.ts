@@ -54,6 +54,33 @@ export function spendPursePaid(p: Player, want: number, value: number | undefine
   return n;
 }
 
+// OT3-1063 (finding 157): AN HONEST BREW OF A POTION ID THAT LEFT THE PACK WITHIN THE HOUR. A brew
+// reuses an existing potion record when one matches (OpenMW Alchemy::getRecord), so a potion handed
+// to a friend and then brewed again from the same recipe is a gain of a departed id: counted as a
+// redeclare (basis client_credit), refused under enforce. The brew IS server-seen in part: its
+// ingredients left the pack in the declarations (each brewed potion takes one of each of at least
+// two ingredients). The falls of content items with magic effects (ingredients) are pooled
+// BREW_FELL_MS, and a gain the client reported as a brew (ItemGain why=alchemy) is explained up to
+// the SECOND largest pooled fall; each unit explained spends one of every pooled ingredient.
+export const BREW_FELL_MS = 30_000;
+export function noteBrewFell(p: Player, fell: ReadonlyMap<string, number>, now = Date.now()): void {
+  if (fell.size === 0) return;
+  const pool = p.brewFell && now - p.brewFell.at <= BREW_FELL_MS ? p.brewFell.fell : new Map<string, number>();
+  for (const [id, n] of fell) if (n > 0) pool.set(id, (pool.get(id) ?? 0) + n);
+  p.brewFell = { fell: pool, at: now };
+}
+/** Units of a brewed potion the pooled ingredient falls explain (at most `want`); spends them. */
+export function spendBrewFell(p: Player, potion: string, want: number, now = Date.now()): number {
+  const b = p.brewFell;
+  if (!(want > 0) || !b || now - b.at > BREW_FELL_MS) return 0;
+  b.fell.delete(potion); // the potion's own departure is no ingredient
+  const falls = [...b.fell.values()].filter((n) => n > 0).sort((x, y) => y - x);
+  const n = Math.min(want, falls[1] ?? 0);
+  if (n <= 0) return 0;
+  for (const [id, f] of b.fell) { if (f <= n) b.fell.delete(id); else b.fell.set(id, f - n); }
+  return n;
+}
+
 /** One accepted inventory declaration: count the gold change and every item gained. */
 export function countInventory(p: Player, before: Map<string, number>, after: { id: string; n: number }[], now = Date.now()): void {
   for (const { id, n } of after) {
