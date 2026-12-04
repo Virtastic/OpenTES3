@@ -2239,3 +2239,11 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
   first `LINK_STATUS` query in `omwGlPerfInstall`; ` programsNew= linkMs= linkMaxMs=` on the WebGL2 `[telemetry]`
   line when non-zero. New glperf.test.ts case fails before, 13/13 after; applies clean on `8ec2af635`. No OSG
   rebuild, rides the next engine bake. Comment on OT3-1649. Notes only.
+
+## Pass 185 (2026-12-04): the WebGL2 link counter applied
+
+- Coordinator approved pass 184's diff (diagnostics only, page only). Applied as `fc382d15f` `CL (OT3-1649)`:
+  glperf.test.ts 13/13, tsc clean; `deploy/mp-health.py` and `server/src/net/http.ts` read keyed, word-bounded
+  fields and ignore `programsNew=`/`linkMs=`/`linkMaxMs=`. Rides the next engine bake.
+- `stack-check.sh` on `fc382d15f`: all 14 diffs apply with no drift (no `.preNNN` needed), 160/150/0/10 tests,
+  tsc rc 0, Lua runner 4347/0; glperf.test.ts 13/13 on the stacked tree too.
