@@ -2122,3 +2122,11 @@ stays the fallback. No new message, ~20 bytes per landed blow per watcher, cosme
 `~/opentes3-work/gfx-diffs-combined/fix-OT3-1220b.diff` (6 files, +94/-2) with
 `server/test/actorhitpos.test.ts` (fails before, passes after; tsc clean; actor.test.ts 26/26).
 Write-up appended to `look-OT3-1220-plan.md`.
+
+## Pass 166 (2026-12-04): OT3-1220b applied (coordinator-approved code, same bug fix)
+
+Applied `fix-OT3-1220b.diff` (peer hit position relayed with the health update, server
+`boundHitPos`, watcher sprays at the point, body point fallback) plus `actors._takeHitPos` as the
+runner's handle. Tests: `server/test/actorhitpos.test.ts` (fails before, passes after;
+with actor.test.ts 27/27), tsc clean; 10 new Lua runner cases (4 checks fail on the old files),
+runner 4337 passed, 0 failed, RUNNER COMPLETE. Needs an engine rebake and a peer rebuild.

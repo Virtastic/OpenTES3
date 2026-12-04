@@ -407,6 +407,11 @@ return guard.script({
                             return false
                         end
                     end
+                    -- OT3-1220: WHERE IT LANDED, for the watchers' blood (the next bar report carries it).
+                    if attack.successful and attack.hitPos and (d.health or 0) > 0 then
+                        local p = attack.hitPos
+                        core.sendGlobalEvent('mpActorHitPos', { actor = self.object, x = p.x, y = p.y, z = p.z })
+                    end
                     -- KILL CREDIT (assists): who landed a blow, at most once a second per attacker.
                     -- global.lua resolves the attacker to a player (avatar, summon, follower).
                     if aid and attack.successful then

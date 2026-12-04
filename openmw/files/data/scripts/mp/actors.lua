@@ -74,6 +74,27 @@ local function refKeyOf(obj)
     -- server gave them (actorAddr), and resolved back with actorOf.
     return 'o:' .. obj.id
 end
+-- OT3-1220: where an actor last took a landed blow; the next bar report that drops its health
+-- carries it (`hit`) so the watchers' puppets bleed there. Consumed once, stale after 0.5 s.
+local hitPosOf, hitPosN = {}, 0
+local HIT_POS_S = 0.5
+function actors.noteHitPos(actor, x, y, z)
+    if not (actor and type(x) == 'number' and type(y) == 'number' and type(z) == 'number') then return end
+    if hitPosN >= 2048 then hitPosOf, hitPosN = {}, 0 end
+    local key = refKeyOf(actor)
+    if not hitPosOf[key] then hitPosN = hitPosN + 1 end
+    hitPosOf[key] = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5), t = core.getRealTime() }
+end
+local function takeHitPos(obj, hpDropped)
+    local key = refKeyOf(obj)
+    local h = hitPosOf[key]
+    if not h then return nil end
+    if not hpDropped and core.getRealTime() - h.t <= HIT_POS_S then return nil end -- not this report's
+    hitPosOf[key], hitPosN = nil, hitPosN - 1
+    if not hpDropped then return nil end
+    return core.getRealTime() - h.t <= HIT_POS_S and { x = h.x, y = h.y, z = h.z } or nil
+end
+actors._takeHitPos = takeHitPos -- the Lua runner's handle (OT3-1220)
 
 -- WIRE ADDRESS of an actor: content ref, or the net id of a runtime-spawned one. nil for a
 -- runtime actor the server has not named yet -- it must not travel until it can be resolved
@@ -782,8 +803,10 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
             if fp ~= tracked.statsFp then
                 tracked.statsFp = fp
                 tracked.nextStats = now + STATS_MIN_INTERVAL
+                local hit = takeHitPos(obj, tracked.statsHp ~= nil and dyn.hp.c < tracked.statsHp) -- OT3-1220
+                tracked.statsHp = dyn.hp.c
                 mp.sendEvent('ActorStatsDynamic',
-                    withAddr({ cellKey = cellKey, epoch = epoch, hp = dyn.hp, mp = dyn.mp, ft = dyn.ft }, obj))
+                    withAddr({ cellKey = cellKey, epoch = epoch, hp = dyn.hp, mp = dyn.mp, ft = dyn.ft, hit = hit }, obj))
             end
         end
 
@@ -1525,7 +1548,7 @@ actors.handlers.MP_ActorStatsDynamic = function(data)
                 actors.reviveLocal(obj)
             end
         end
-        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft }) end)
+        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit }) end)
     end
 end
 

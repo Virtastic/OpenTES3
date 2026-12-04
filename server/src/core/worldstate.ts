@@ -341,6 +341,18 @@ function coord(v: LValue | undefined): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_ABS_COORD ? v : undefined;
 }
 
+// OT3-1220: where the holder's actor took the blow that this bar report carries, so a watcher's
+// puppet bleeds at the contact point. Cosmetic: only a finite in-world x/y/z, in whole units,
+// travels; anything else is stripped and the bars relay without it.
+function boundHitPos(out: Record<string, JsLike>): void {
+  const h = out['hit'];
+  if (h === undefined) return;
+  const t = h !== null && typeof h === 'object' && !Array.isArray(h) ? h as Record<string, JsLike> : undefined;
+  const x = coord(t?.['x'] as LValue), y = coord(t?.['y'] as LValue), z = coord(t?.['z'] as LValue);
+  if (x === undefined || y === undefined || z === undefined) delete out['hit'];
+  else out['hit'] = { x: Math.round(x), y: Math.round(y), z: Math.round(z) };
+}
+
 // GOLD IS A STACK (see playerstate.ts): 10,001 gold dropped or stashed was silently invalid
 // -- no refusal on the wire -- so it lay on the ground on the dropper's screen alone and was
 // gone after a resync, while their inventory had already told the server they no longer
@@ -2265,6 +2277,7 @@ export class WorldState {
         return true;
       }
       case 'ActorStatsDynamic': {
+        boundHitPos(out); // OT3-1220
         const bar = (k: string): { c: number; b: number } | undefined => {
           const t = out[k] as { c?: unknown; b?: unknown } | undefined;
           return t && typeof t.c === 'number' && typeof t.b === 'number' ? { c: t.c, b: t.b } : undefined;
@@ -3722,6 +3735,7 @@ export class WorldState {
     }
     // Stats/Equip/AI: relay verbatim cell-scoped (excluding the holder).
     const out = { ...lToJs(body) as Record<string, JsLike> };
+    if (name === 'ActorStatsDynamic') boundHitPos(out); // OT3-1220
     if (name === 'ActorAI' && body.get('combat') !== undefined) {
       const foe = finite(body.get('combat'));
       if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.onFight?.(ref.key, foe); }

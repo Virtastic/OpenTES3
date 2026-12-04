@@ -1153,6 +1153,9 @@ return guard.script({
                     flinch()
                     if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then
                         I.Combat.spawnBloodEffect(lastSwingPos)
+                    elseif not recent and not resync and type(data.hit) == 'table' and I.Combat and I.Combat.spawnBloodEffect
+                        and type(data.hit.x) == 'number' and type(data.hit.y) == 'number' and type(data.hit.z) == 'number' then
+                        I.Combat.spawnBloodEffect(require('openmw.util').vector3(data.hit.x, data.hit.y, data.hit.z)) -- OT3-1220b: the holder's contact point
                     elseif not recent and not resync and I.Combat and I.Combat.spawnBloodEffect
                         and core.getRealTime() - magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S
                         and next(EffectFx.bookWanted(glowBook, core.getRealTime())) == nil then

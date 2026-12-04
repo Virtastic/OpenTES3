@@ -4426,6 +4426,48 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('OT3-1220b: the peer relays where a blow landed; the watcher sprays there, else at the body')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({ system = true })
+  local actors = require('scripts.mp.actors')
+  check('actors exposes noteHitPos and its taker', type(actors.noteHitPos) == 'function' and type(actors._takeHitPos) == 'function')
+  if type(actors.noteHitPos) == 'function' and type(actors._takeHitPos) == 'function' then
+    actors.init({ ownIdFn = function() return 1 end, netIdOf = function() return 42 end, playerIdOf = function() return nil end })
+    local mob = { id = 'mob' }
+    actors.noteHitPos(mob, 10.4, -20.6, 130.2)
+    local h = actors._takeHitPos(mob, true)
+    check('a health drop takes the noted point, rounded', h and h.x == 10 and h.y == -21 and h.z == 130)
+    check('...once only', actors._takeHitPos(mob, true) == nil)
+    actors.noteHitPos(mob, 1, 2, 3)
+    check('a report without a drop inside 0.5 s leaves the point for the drop', actors._takeHitPos(mob, false) == nil
+      and actors._takeHitPos(mob, true) ~= nil)
+    actors.noteHitPos(mob, 1, 2, 3)
+    env.advance(0.6)
+    check('a point older than 0.5 s is never used', actors._takeHitPos(mob, true) == nil)
+    actors.noteHitPos(mob, 1, 2, 3)
+    env.advance(0.6)
+    actors._takeHitPos(mob, false)
+    check('a stale point is dropped by a non-drop report', actors._takeHitPos(mob, true) == nil)
+    actors.noteHitPos(mob, 'x', 2, 3)
+    check('a non-number point is ignored', actors._takeHitPos(mob, true) == nil)
+  end
+  local src = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+  local s = src:find('MP_Stats = function(data)', 1, true)
+  local e = s and src:find('MP_EffectFx = function(data)', s, true)
+  local body = s and e and src:sub(s, e) or ''
+  local hitAt = body:find("type(data.hit) == 'table'", 1, true)
+  local bodyAt = body:find('I.Combat.spawnBloodEffect(othersBloodPos())', 1, true)
+  check('MP_Stats with hit sprays at the relayed point',
+    hitAt ~= nil and body:find('I.Combat.spawnBloodEffect(require(\'openmw.util\').vector3(data.hit.x, data.hit.y, data.hit.z))', 1, true) ~= nil)
+  check('...and without hit falls back to the body point (after the hit branch)', hitAt ~= nil and bodyAt ~= nil and bodyAt > hitAt)
+  local a = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('the bar report carries hit and the watcher passes it to MP_Stats',
+    a:find('ft = dyn.ft, hit = hit }', 1, true) ~= nil and a:find('ft = data.ft, hit = data.hit }', 1, true) ~= nil)
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('s171 a puppet never echoes the holder\'s fight or travel back as the player\'s own claim')
 do
   -- The peer's creature engages us -> MP_ActorAI stacks Combat on our puppet -> companion.lua
