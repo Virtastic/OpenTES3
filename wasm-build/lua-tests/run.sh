@@ -24,8 +24,9 @@ cd "$ROOT"
 
 if [ -n "${LUA:-}" ]; then
   # OT3-278: the local path used to skip the browser's 5.4 compile entirely. Run it whenever a
-  # luac5.4 is on PATH (set LUAC54= to point at another one).
-  LUAC54="${LUAC54:-$(command -v luac5.4 || true)}"
+  # luac5.4 is on PATH (set LUAC54= to point at another one). Fallback: ~/opentes3-work/bin/luac5.4
+  # (host build of deps/src/lua-5.4.7: cd src && make linux-noreadline; see graphics SESSION-LOG pass 181).
+  LUAC54="${LUAC54:-$(command -v luac5.4 || { [ -x "$HOME/opentes3-work/bin/luac5.4" ] && echo "$HOME/opentes3-work/bin/luac5.4"; } || true)}"
   if [ -n "$LUAC54" ]; then
     tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
     for f in openmw/files/data/scripts/mp/*.lua; do
@@ -39,7 +40,7 @@ if [ -n "${LUA:-}" ]; then
   fi
   # OT3-278: and RUN the pure modules under both interpreters: the browser (5.4) and the peer
   # (LuaJIT, 5.1 semantics) must give the same answers (portable.lua), json's escaping too.
-  LUA54="${LUA54:-$(command -v lua5.4 || true)}"
+  LUA54="${LUA54:-$(command -v lua5.4 || { [ -x "$HOME/opentes3-work/bin/lua5.4" ] && echo "$HOME/opentes3-work/bin/lua5.4"; } || true)}"
   if [ -n "$LUA54" ]; then
     a="$(mktemp)"; b="$(mktemp)"
     "$LUA" wasm-build/lua-tests/portable.lua > "$a" 2>&1; "$LUA54" wasm-build/lua-tests/portable.lua > "$b" 2>&1

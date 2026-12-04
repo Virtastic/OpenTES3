@@ -2211,3 +2211,14 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
   status box: applied / waiting on the maintainer / plans only.
 
 ---
+
+## Pass 181 (2026-12-04): the Lua 5.4 compile check runs again
+
+- Gap (pass 180): `wasm-build/lua-tests/run.sh` looked only on PATH for `luac5.4`/`lua5.4`; the
+  laptop has only Lua 5.1 (`/usr/bin/lua`), so the browser's 5.4 compile and the 5.1-vs-5.4
+  portable check were skipped.
+- Fix: built Lua 5.4.7 from the source already in `deps/src/lua-5.4.7` with the host gcc (copy
+  `src/`, `make clean && make linux-noreadline`, about 2 s) into `~/opentes3-work/bin/{lua5.4,luac5.4}`.
+  run.sh now falls back to those when PATH has none (PATH and `LUAC54=`/`LUA54=` still win).
+- Result: runner 4346 passed, 0 failed; "every mp/*.lua compiles under Lua 5.4" (with and without
+  test hooks) and the portable 5.1/5.4 diff are both `ok` again. No engine change, no rebake.
