@@ -34,7 +34,7 @@ namespace MWGui
         void clear() override { resetReference(); }
 #ifdef OMW_TEST_HOOKS
         /// OT3-1629 (test builds only, mp.testDisposeCorpse, s1567): the Dispose of Corpse button.
-        bool testCanDispose() const { return !mPtr.isEmpty() && mPtr.getClass().isActor(); }
+        bool testCanDispose() const;
         void testDisposeCorpse() { onDisposeCorpseButtonClicked(nullptr); }
 #endif
 

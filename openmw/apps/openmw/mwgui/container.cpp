@@ -35,6 +35,13 @@
 
 namespace MWGui
 {
+#ifdef OMW_TEST_HOOKS
+    bool ContainerWindow::testCanDispose() const
+    {
+        return !mPtr.isEmpty() && mPtr.getClass().isActor();
+    }
+
+#endif
 
     ContainerWindow::ContainerWindow(DragAndDrop& dragAndDrop, ItemTransfer& itemTransfer)
         : WindowBase("openmw_container_window.layout")
