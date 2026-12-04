@@ -184,6 +184,31 @@ namespace
         void operator()(std::string) const {}
     };
 
+#ifdef __EMSCRIPTEN__
+    // OT3-1063 finding 170 (OT3-1644): in the browser the screenshot file lands in the tab's
+    // IndexedDB, out of the player's reach and on the saves' quota. Hand it to the page, which
+    // offers it as a download and deletes the copy (index.html __omwScreenshot); the vanilla
+    // message, when enabled, still follows. Runs on the work queue's thread: MAIN_THREAD_EM_ASM
+    // runs the page code (DOM, FS) on the main thread, and the path outlives the blocking call.
+    struct ScreenCaptureToPage
+    {
+        std::function<void(std::string)> mNext;
+        void operator()(std::string filePath) const
+        {
+            if (!filePath.empty())
+            {
+                // clang-format off
+                MAIN_THREAD_EM_ASM({
+                    try { if (globalThis.__omwScreenshot) globalThis.__omwScreenshot(UTF8ToString($0)); }
+                    catch (e) {}
+                }, filePath.c_str());
+                // clang-format on
+            }
+            mNext(std::move(filePath));
+        }
+    };
+#endif
+
     class IdentifyOpenGLOperation : public osg::GraphicsOperation
     {
     public:
@@ -1034,8 +1059,16 @@ void OMW::Engine::prepareEngine()
     mScreenCaptureOperation = new SceneUtil::AsyncScreenCaptureOperation(mWorkQueue,
         new SceneUtil::WriteScreenshotToFileOperation(mCfgMgr.getScreenshotPath(),
             Settings::general().mScreenshotFormat,
-            Settings::general().mNotifyOnSavedScreenshot ? std::function<void(std::string)>(ScreenCaptureMessageBox{})
-                                                         : std::function<void(std::string)>(IgnoreString{})));
+#ifdef __EMSCRIPTEN__
+            std::function<void(std::string)>(ScreenCaptureToPage{
+#endif
+                Settings::general().mNotifyOnSavedScreenshot
+                    ? std::function<void(std::string)>(ScreenCaptureMessageBox{})
+                    : std::function<void(std::string)>(IgnoreString{})
+#ifdef __EMSCRIPTEN__
+                    })
+#endif
+                ));
 
     mScreenCaptureHandler = new osgViewer::ScreenCaptureHandler(mScreenCaptureOperation);
 

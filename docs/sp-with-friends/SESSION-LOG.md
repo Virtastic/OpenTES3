@@ -979,3 +979,18 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   suspends it) and mid-dialogue (dialogue locks are released on disconnect); chat and page dialogs take focus
   only on the player's own action.
 - Next finding 169.
+
+## Pass 110 (2026-12-04): browser half: save/load, console, keys, screenshots, audio
+
+- **Finding 169 (OT3-1643), fixed:** online save, load, New Game and the death load prompt were open
+  during a reconnect window (the guards read the socket's Joined state).
+- **Finding 170 (OT3-1644), fixed:** the screenshot key wrote into IndexedDB; now a download.
+- **Read, no defect:** the console is refused for the whole online session at its one opener
+  (actionmanager.cpp, `OPENMW_MP_URL`; closing still works), and the Lua console rides it. The page
+  swallows F5, Ctrl+R, Ctrl+S and Tab (capture listener, preventDefault only, so the engine still sees
+  them: F5 is the quick-save key); Ctrl+W/tab close meets the beforeunload guard; the first Esc in a
+  pointer lock is the browser's (hint shown; Keyboard Lock in fullscreen). Rebinding goes through
+  the engine's own bindings (035 covered the one page key). Audio: every AudioContext is tracked and
+  resumed on the first gesture and by a 2-min pump after interaction; a context made later is resumed
+  by the next gesture or pointer lock.
+- Next finding 171.

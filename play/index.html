@@ -1781,6 +1781,31 @@ function omwBootResourceMarks(entries){
    go();
  };
  /*END GPURELOAD*/
+ /*SHOTSAVE*/
+ // OT3-1063 finding 170 (OT3-1644): the engine's screenshot key (F12 by default) wrote a PNG into
+ // the tab's IndexedDB (/userdata/.../screenshots), where the player can never open it and where it
+ // quietly eats the storage quota the saves live in. The engine hands the written file here: the
+ // page gives it to the player as a download (the key press is the user activation) and removes
+ // the copy from the virtual file system.
+ window.__omwScreenshot = function(path, fs, doc){
+   fs = fs || (typeof FS !== 'undefined' ? FS : null); doc = doc || document;
+   if (!fs || !path) return false;
+   var data;
+   try { data = fs.readFile(path); } catch (e) { return false; }
+   var name = 'opentes3-' + new Date().toISOString().replace(/[:.]/g, '-').replace(/-\d+Z$/, 'Z')
+     + (/\.[a-z0-9]+$/i.exec(path) || ['.png'])[0].toLowerCase();
+   var type = /\.jpe?g$/i.test(path) ? 'image/jpeg' : (/\.tga$/i.test(path) ? 'image/x-tga' : 'image/png');
+   try {
+     var url = URL.createObjectURL(new Blob([data], { type: type }));
+     var a = doc.createElement('a');
+     a.href = url; a.download = name; a.style.display = 'none';
+     doc.body.appendChild(a); a.click(); a.remove();
+     setTimeout(function(){ try { URL.revokeObjectURL(url); } catch (e) {} }, 10000);
+   } catch (e) { return false; }
+   try { fs.unlink(path); } catch (e) {}
+   return true;
+ };
+ /*END SHOTSAVE*/
  // WebGL context loss: OSG/OpenMW has no GPU-resource restore path, so the correct handling
  // tier is: sync saves, tell the user, reload cleanly (state comes back from IndexedDB).
  (function(){
