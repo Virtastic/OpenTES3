@@ -554,3 +554,11 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   dead, or the werewolves (world night, as designed). The other overrides read no clock. No new defect
   (details in 128).
 
+## Pass 56 (2026-12-04): world-class scripts that read per-character state
+
+- Listed the 149 world-class scripts on placed objects (retail) and grepped them for GetItemCount,
+  GetDistance, GetDetected, disease, CellChanged and GetDeadCount. The disease scripts, the
+  fight scripts (NPC against NPC), replenishammo and barenAlenScript (an NPC's own shared
+  inventory) are world effects, as designed.
+- **Finding 129** (OT3-1593): landDeedChest and sirilonweChest count a per-character container on the peer.
+- Cross-cell writes from client-class scripts (12 in retail) are never filed: finding 130.

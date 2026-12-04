@@ -797,3 +797,31 @@ test('finding 097: a writer\'s statements after a nested if keep its stage; the 
   assert.deepEqual(t.quests.q_star.topics?.['50'], ['house hortator'], 'the AddTopic after the nested if is the stage\'s');
   assert.deepEqual(t.quests.q_star.scripts?.['50'], ['all_count'],  'the journal-only driver is listed; a script that moves the player never is');
 });
+
+// OT3-1593 (finding 129): a container's script that counts its own contents runs on the character's
+// client. Every chest is the character's own copy (OT3-82); the peer keeps the shared row, so on the
+// peer landDeedChest (HH_ReplaceDocs) never saw the fake deed a character put in, and
+// sirilonweChest (MG_ReturnBook) always saw the book the content places there. landDeedChest word
+// for word; a creature's own ammo count (replenishammo) and a chest that counts ANOTHER ref's
+// contents stay world.
+test('finding 129: a container script counting its own contents (landDeedChest, sirilonweChest) is client class', () => {
+  const cont = (id: string, script: string) => record('CONT', [['NAME', z(id)], ['SCRI', z(script)], ['FLAG', i32(8)]]);
+  const crea = (id: string, script: string) => record('CREA', [['NAME', z(id)], ['SCRI', z(script)]]);
+  const t = run([[
+    glob('gamehour'),
+    scpt('odralhelviscript', 'begin odralHelviScript\n;for HH_ReplaceDocs\nshort replacedDocs\nend odralHelviScript'),
+    npc('odral helvi', 'odralHelviScript'),
+    scpt('landdeedchest', 'Begin landDeedChest\n;for HH_ReplaceDocs\n;short replacedDocs in "Odral Helvi"\nif ( GetItemCount "bk_landdeedfake_hhrd" > 0 )\n\tif ( "Odral Helvi".replacedDocs == 0 )\n\t\tSet "Odral Helvi".replacedDocs to 1\n\tendif\nelse\n\tif ( "Odral Helvi".replacedDocs == 1 )\n\t\tSet "Odral Helvi".replacedDocs to 0\n\tendif\nendif\nEnd'),
+    cont('chest_small_02_hhrd', 'landDeedChest'),
+    scpt('replenishammo', 'Begin replenishammo\nIf ( GetItemCount centurion_projectile_dart < 2 )\n\tadditem "centurion_projectile_dart" 5\nendif\nEnd'),
+    crea('centurion_projectile', 'replenishammo'),
+    scpt('otherchest', 'Begin otherChest\nif ( "chest_small_02_hhrd"->GetItemCount "bk_landdeedfake_hhrd" > 0 )\n\tPlaySound "Door Open"\nendif\nEnd'),
+    cont('other_chest', 'otherChest'),
+    cellRefs('Records', [[1, 'chest_small_02_hhrd'], [2, 'other_chest'], [3, 'centurion_projectile']]),
+    cellRefs('Caldera', [[4, 'odral helvi']]),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.landdeedchest.run, c.landdeedchest.why], ['client', ['container-view']]);
+  assert.equal(c.replenishammo.run, 'world', 'a creature\'s own inventory is the peer\'s');
+  assert.equal(c.otherchest.run, 'world', 'another ref\'s count is not this copy');
+});

@@ -358,6 +358,18 @@ export function isAmbient(a, onActor) {
     && a.refWrites.length === 0 && a.globalsWritten.length === 0 && a.starts.length === 0;
 }
 
+/** OT3-1063 finding 129 (OT3-1593): a script carried by a CONTAINER that counts its own contents
+ *  (`GetItemCount x` with no `ref->`). Every chest is looted from the character's own copy
+ *  (OT3-82 containerView): a put or a take lands on that copy, and the peer keeps only the shared
+ *  row. On the peer such a script read the content default forever: landDeedChest (HH_ReplaceDocs)
+ *  never saw the fake deed a character put in, so Odral's `replacedDocs` stayed 0 and the honest
+ *  ending never came; sirilonweChest (MG_ReturnBook) always saw the book the content places there,
+ *  so Edwinna's `bookInBox` said "returned" for a character who still carried it. The character's
+ *  own client holds its own copy (cell state carries the view), so the script runs there. */
+export function readsOwnContents(text) {
+  return text.split(/\r?\n/).some((l) => { const s = stripComment(l).trim(); return !s.includes('->') && /\bgetitemcount\b/i.test(s); });
+}
+
 /** OT3-777: a world-only script that is a DAY COUNTER: it reads the calendar (Day, Month, Year,
  *  DaysPassed; never GameHour) and does nothing but write its own locals -- no player read, no
  *  global write, no ref write, no StartScript, no command on another ref, no OnActivate /
@@ -1328,6 +1340,8 @@ function classifyScripts(db, classes, overrides, analysis) {
       if (a.readsPlayer.length) why.push('reads-player');
       if (story.length) why.push('story-global');
       if (fromDialogue.has(id)) why.push('dialogue-started');
+      // finding 129 (OT3-1593): a container's own contents are the character's own copy.
+      if (e.attachedTo.length && e.attachedTo.every((o) => db.kinds.get(o) === 'CONT') && readsOwnContents(db.scripts.get(id) ?? '')) why.push('container-view');
       if (why.length) run = 'client';
       else if (isAmbient(a, db.actorAttached.has(id))) { run = 'both'; why = ['ambient']; }
       else {
