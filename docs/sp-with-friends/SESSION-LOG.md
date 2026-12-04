@@ -789,3 +789,9 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **interiorrooms.test.ts (OT3-875), test defect.** OT3-1611 (1d715630b) added a third AiCombat ray (the side-step cliff probe), correctly room-filtered; the test pinned the count at 2. It now asserts that every AiCombat ray passes the actor.
 - **restoredrill.test.ts (OT3-1620), drill race.** startServer answers /healthz before it logs `server.start`, the line `check_opened` greps; under a full-suite load the grep ran first. `boot` now waits for both.
 - **s1564 (unrun, OT3-1619):** B follows A; A picks and empties Arrille's chest_small_01_gold_10; B's open gets no state, B's own pick opens it with all 10 gold, and it stays open and empty for B after B leaves and comes back.
+
+## Pass 87 (2026-12-04): the hotfix 10 suite gate; rest and training
+
+- **Suite gate** on the hotfix 10 snapshot of aa6169515: 5285 tests, 3771 pass, 1 fail, 1513 skipped. The one failure was mopbroken.test.ts (OT3-1621, 4af9ae17a): its retail counts read openmw/files/data/meshfixes/meshfixes.yaml, absent from a server-only copy (2437 repaired inverted normals instead of 2436). It now skips there. Test only.
+- **Rest and training hunt:** nothing found.
+- **Note, not a defect:** the cure check sees a plain Wait reported the same way as a rest (no bed); the hours it allows are the same, so no honest player is flagged.
