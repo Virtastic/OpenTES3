@@ -55,10 +55,10 @@ measure each with s989 on both renderers. "Rebake" = engine rebake only; "OSG" =
 |---|---|---|---|---|---|
 | 1 | OT3-1162 / OT3-1507 | atomic OSG ref counts (builder already rebuilt, `cf9663efbbce`); add the RC2 guard | 0.7-1.0 | 0.7-1.0 | rebake only (builder done) |
 | 2 | OT3-1510 | UA1: WebGL2 uniform walk down to the WebGPU slot path | 2.5-3.0 | 0 | rebake (option b: OSG) |
-| 3 | OT3-1513 | SG1: stable per-camera light StateSets (no StateGraph churn); SG2 +0.3-0.5 | 1.0-1.4 | 1.0-1.4 | rebake (SG2: OSG) |
+| 3 | OT3-1513 | SG1: stable per-camera light StateSets (no StateGraph churn; exact diff, pass 100); SG2 +0.3-0.5 | 1.0-1.4 | 1.0-1.4 | rebake (SG2: OSG) |
 | 4 | OT3-1514 | BR1: bindResources same-StateGraph fast path | 0 | 1.5-2.5 | rebake |
 | 5 | OT3-1506 | GG1/GG2: emscripten GL glue (`glBindVertexArray` getParameter, uniform arrays) | 0.6-0.8 | 0 | relink + rebake |
-| 6 | OT3-1503 | WT1: WebGPU per-draw timers off in production | 0 | 0.5-0.7 | rebake |
+| 6 | OT3-1503 | WT1: WebGPU per-draw timers off in production (exact diff, pass 100) | 0 | 0.5-0.7 | rebake |
 | 7 | OT3-1502 | AU1: OpenAL listener walk over playing sources only | 0.4-0.9 | 0.4-0.9 | relink (`--js-library`) + rebake |
 | 8 | OT3-1505 | FL1: ICO `flushDeletedGLObjects` only when something was deleted | 0.4 | 0.4 | OSG |
 

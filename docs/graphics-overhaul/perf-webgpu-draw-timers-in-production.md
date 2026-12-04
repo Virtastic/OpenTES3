@@ -104,25 +104,27 @@ WebGPU image diff max 0.
 
 **Risks.** Only tooling silently reading 0s: the `-` output and the grep list above cover it.
 
-## Ready-to-apply diff (pass 99, OT3-1503)
+## Ready-to-apply diff (pass 100, OT3-1503; replaces pass 99's draft)
 
-Written against `f0b2b94a2` (refs unchanged since pass 95: `DrawTimeSampler` `wg_perf.hpp:554`, `passBatchingWanted`
-:445, the `passBatching` read block `wgpu_scene.cpp:3676-3691`, the `drawTimes` member :939, the `scale()` call
-:3817). **Not applied: notes only.** Apply with `git apply` from the repo root, then fix offsets if a later commit moved
-the context. It is the smallest WT1: the sampler gets an `enabled` gate, `beginFrame` reads the switch once, and the
-frame publishes whether its draw sums are real. `frameMs`/`submitMs` and every `drawCalls` count stay as today.
+**Exact and verified.** Generated in pass 100 by editing copies of the three files and `diff -u` against the
+originals at `c6fddb68c` (the `wasm-build/webgpu/` tree is unchanged since `9df2b86a9`). `git apply --check` passes
+against a clean `git archive HEAD wasm-build/webgpu` copy, and the patched `wg_perf_test.cpp` compiles with the
+suite's own flags (`c++ -std=c++17 -O1 -Wall -Wextra -Werror`) and runs: **34842 checks, 0 failed**. (The
+`wgpu_scene.cpp` part is not compiled: it needs the emscripten toolchain, so the first proof is the bake.) Pass 99's
+two gaps are closed: the `__omwWgpuPerf.drawTimers` publish now sits after the complete `timed`/`bgMemo` statement,
+and the hunk offsets are the real ones. **Not applied: notes only.** Apply from the repo root with `git apply`.
 
-**The switch.** On when the URL has `?wgperf=1`, or `globalThis.__omwWgpuPerfTimers === true`; `?wgperf=0` forces it
-off (the URL wins, as `wgbatch`). With neither, the default is **on in a TEST_HOOKS bake** (`OMW_TEST_HOOKS` is in
-the global `CMAKE_CXX_FLAGS`, `configure-openmw.sh:80`, so it reaches `wgpu_scene.cpp`) and **off in a release bake**
-(`deploy/build-prod.sh` builds `TEST_HOOKS=0`). So every harness scenario and perf tool on `morrowind:test` keeps
-today's numbers with no tooling edit, and players never pay. A tool that profiles a release-style build passes
-`wgperf=1`.
+The switch is pass 99's: on when the URL has `?wgperf=1` or `globalThis.__omwWgpuPerfTimers === true`; `?wgperf=0`
+forces it off (the URL wins, as `wgbatch`). With neither, **on in a TEST_HOOKS bake** (`OMW_TEST_HOOKS` is in the
+global `CMAKE_CXX_FLAGS`, `configure-openmw.sh:80`) and **off in a release bake** (`deploy/build-prod.sh`,
+`TEST_HOOKS=0`). Every harness scenario and perf tool on `morrowind:test` keeps today's numbers with no tooling edit;
+players never pay. `frameMs`/`submitMs` and every `drawCalls` count stay as today. `DrawTimeSampler::enabled`
+defaults to `true` so the host test's existing `drawTimes()` case is unchanged; `beginFrame` sets it.
 
 ```diff
 --- a/wasm-build/webgpu/wg_perf.hpp
 +++ b/wasm-build/webgpu/wg_perf.hpp
-@@ -449,6 +449,21 @@
+@@ -451,6 +451,19 @@
          return true;
      }
  
@@ -142,24 +144,22 @@ today's numbers with no tooling edit, and players never pay. A tool that profile
      // ---- the per-frame breakdown ---------------------------------------------------------------------
      struct FramePerf
      {
-@@ -554,9 +569,13 @@
-     class DrawTimeSampler
+@@ -555,8 +568,11 @@
      {
      public:
          static constexpr std::uint64_t kEvery = 8;
--        // Whether the next tick() is a timed call.
--        bool timedNext() const { return mCalls % kEvery == 0; }
 +        // OT3-1503: off, no call is timed (drawCalls still counts, timedDraws stays 0, scale() zeroes
 +        // the sums). Scene::beginFrame sets it once from drawTimersWanted().
 +        bool enabled = true;
-+        // Whether the next tick() is a timed call.
+         // Whether the next tick() is a timed call.
+-        bool timedNext() const { return mCalls % kEvery == 0; }
 +        bool timedNext() const { return enabled && mCalls % kEvery == 0; }
          // One Scene::draw call; true when it is timed. Counted into `f` (drawCalls, timedDraws).
          bool tick(FramePerf& f)
          {
 --- a/wasm-build/webgpu/wgpu_scene.cpp
 +++ b/wasm-build/webgpu/wgpu_scene.cpp
-@@ -936,6 +936,8 @@
+@@ -937,6 +937,8 @@
          double frameStartMs = 0;
          // OT3-1023: which Scene::draw calls are timed (drawMs, gatherMs, bindMs).
          omw::wg::perf::DrawTimeSampler drawTimes;
@@ -167,7 +167,9 @@ today's numbers with no tooling edit, and players never pay. A tool that profile
 +        int drawTimers = -1;
          std::uint64_t glSkippedSeen = 0; // OT3-983: omw::wg::hiddenGlSkippedCalls() at the last frame end
          std::uint64_t keptSeen = 0; // OT3-1025: omw::wg::perf::gUniformAnswersKept at the last frame end
-@@ -3690,6 +3692,30 @@
+         std::uint64_t leavesSeen = 0; // OT3-1029: omw::wg::perf::gFastLeaves at the last frame end
+@@ -3689,6 +3691,29 @@
+                 I.passBatching ? "on (the scene pass's encoder calls replayed by one JS call per pass; ?wgbatch=0 for direct calls)"
                                 : "off (direct emdawnwebgpu calls: ?wgbatch=0 or __omwWgpuBatch = false)");
          }
 +        if (I.drawTimers < 0)
@@ -195,21 +197,22 @@ today's numbers with no tooling edit, and players never pay. A tool that profile
 +        }
          if (I.arenaMode < 0)
          {
-@@ -3855,2 +3881,4 @@
+             // OT3-1020: on unless ?wgarena=0 or globalThis.__omwWgpuArena === false (a buffer per
+@@ -3854,6 +3879,8 @@
+                 // the bind groups found by their program group's memo.
                  EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { timed: $0, bgMemo: $1 }); },
+                     w.avg(&FramePerf::timedDraws), w.avg(&FramePerf::bindGroupMemo));
 +                // OT3-1503: drawTimers 0 = drawMs/gatherMs/bindMs are not measurements, only zeros.
 +                EM_ASM({ globalThis.__omwWgpuPerf.drawTimers = $0; }, I.drawTimers);
-```
-
-(The last hunk goes after the full `timed`/`bgMemo` statement, whose argument line is cut here; place it after that
-statement's `;`. `git apply --recount` handles the counts if the context is pasted with the real argument line.)
-
-**The tests that prove it** (cheap, no bake):
-
-```diff
+                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { same: $0, kept: $1, leaves: $2, texMemo: $3, sparse: $4 }); },
+                     w.avg(&FramePerf::uniformsSame), w.avg(&FramePerf::uniformsKept), w.avg(&FramePerf::fastLeaves),
+                     w.avg(&FramePerf::textureGroupMemo), w.avg(&FramePerf::uniformBatchesSparse));
 --- a/wasm-build/webgpu/test/wg_perf_test.cpp
 +++ b/wasm-build/webgpu/test/wg_perf_test.cpp
-@@ (after drawTimes()) @@
+@@ -265,6 +265,26 @@
+     CHECK(none.drawMs == 0.0);
+ }
+ 
 +// OT3-1503 (WT1): a disabled sampler times nothing but still counts; the switch's precedence.
 +static void drawTimersOff()
 +{
@@ -229,9 +232,17 @@ statement's `;`. `git apply --recount` handles the counts if the context is past
 +    CHECK(drawTimersWanted(-1, 1, 0) && !drawTimersWanted(-1, 0, 1)); // then the flag
 +    CHECK(drawTimersWanted(-1, -1, 1) && !drawTimersWanted(-1, -1, 0)); // test bake on, release off
 +}
-@@ int main() @@
++
+ // OT3-1029 (round 9): the frame's block slices by their members' idents. A block's bytes are a function
+ // of its layout and what each member was last written from (packUniform* from the values alone; a member
+ // never written is zero), so a hit must give a slice whose bytes are the block's: modelled here with
+@@ -864,5 +884,6 @@
+     blockReuse();
+     blockSlices();
      drawTimes();
 +    drawTimersOff();
+     return CHECK_DONE();
+ }
 ```
 
 `webgpu-logic.test.ts` compiles and runs `wg_perf_test.cpp`, so `ci/capped.sh 4 -- npx tsx --test
