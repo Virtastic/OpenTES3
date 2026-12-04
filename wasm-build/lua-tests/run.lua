@@ -18190,6 +18190,91 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-1063 finding 113: a Barter window sells from the merchant's owned crates and loose items too
+-- (tradewindow.cpp getContainersOwnedBy/getItemsOwnedBy). Those purchases are reported at the close.
+print('objects.lua -- purchases from a merchant\'s crates and shelves are reported (finding 113)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Container = { objectIsInstance = function(o) return o.isCrate == true end,
+    content = function(o) return { getAll = function() return o.items end, resolve = function() o.resolved = true end } end }
+  ty.Item.objectIsInstance = function(o) return o.isCrate ~= true and o.recordId ~= nil end
+  ty.Item.isCarriable = function() return true end
+  ty.Actor.objectIsInstance = function() return false end
+  local objects = require('scripts.mp.objects')
+  local me = { id = 'me' }
+  objects.init({ playerFn = function() return me end, ownIdFn = function() return 1 end,
+    ownCellKeyFn = function() return 'Seyda Neen, Arrille\'s Tradehouse' end, noticeFn = function() end })
+  local function ok() return true end
+  local crate = { id = 'c1', isCrate = true, contentFile = 'morrowind.esm', owner = { recordId = 'arrille' },
+    items = { { recordId = 'p_restore_health_b', count = 3 }, { recordId = 'iron_dagger', count = 1 } }, isValid = ok }
+  local bowlValid = true
+  local bowl = { id = 's1', recordId = 'misc_de_bowl_01', count = 1, contentFile = 'morrowind.esm',
+    owner = { recordId = 'Arrille' }, isValid = function() return bowlValid end }
+  local other = { id = 's2', recordId = 'misc_de_cup_01', count = 1, contentFile = 'morrowind.esm',
+    owner = { recordId = 'fargoth' }, isValid = ok }
+  local coins = { id = 's3', recordId = 'gold_005', count = 5, contentFile = 'morrowind.esm',
+    owner = { recordId = 'arrille' }, isValid = ok }
+  local merchant = { id = 'm1', recordId = 'arrille', contentFile = 'morrowind.esm', isValid = ok,
+    cell = { name = "Seyda Neen, Arrille's Tradehouse", isExterior = false,
+      getAll = function() return { crate, bowl, other, coins } end } }
+  local function sent(name)
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == name then out[#out + 1] = e.body end end
+    return out
+  end
+  local src = objects.ownedSources(merchant)
+  check('the open lists the merchant\'s crates and loose items by owner (not another\'s, not coins)',
+    #src.crates == 1 and src.crates[1].obj == crate and src.crates[1].before.p_restore_health_b == 3
+    and #src.shelf == 1 and src.shelf[1].obj == bowl and crate.resolved == true)
+  env.setInventory({ { recordId = 'gold_001', count = 100 } })
+  objects.onBarterOpen(merchant, 'Barter')
+  -- the trade: two potions out of the crate, the bowl off the shelf (deleted), 60 gold paid
+  crate.items = { { recordId = 'p_restore_health_b', count = 1 }, { recordId = 'iron_dagger', count = 1 } }
+  bowlValid = false
+  env.setInventory({ { recordId = 'gold_001', count = 40 }, { recordId = 'p_restore_health_b', count = 2 },
+    { recordId = 'misc_de_bowl_01', count = 1 } })
+  objects.onBarterClose()
+  local opens, ops, takes = sent('ContainerOpen'), sent('ContainerOpRequest'), sent('ObjectTakeRequest')
+  check('the crate is opened with the stock it held before the trade',
+    #opens == 1 and opens[1].ref == crate and #opens[1].contents == 2)
+  check('...and the two potions bought from it are a take from the crate',
+    #ops == 1 and ops[1].ref == crate and ops[1].op == 'take' and ops[1].itemId == 'p_restore_health_b' and ops[1].n == 2)
+  check('the bowl bought off the shelf is asked for as a take of that ref',
+    #takes == 1 and takes[1].ref == bowl and takes[1].itemId == 'misc_de_bowl_01' and takes[1].n == 1)
+  -- refused (somebody else's world took it): the copy leaves the pack again
+  local removed = 0
+  local realInv = ty.Actor.inventory
+  local held = { recordId = 'misc_de_bowl_01', count = 1, remove = function(_, n) removed = removed + n end }
+  ty.Actor.inventory = function() return { getAll = function() return { held } end,
+    find = function(_, id) return id == held.recordId and held or nil end } end
+  objects.handlers.MP_ObjectTakeResult({ opId = takes[1] and takes[1].opId, ok = false, reason = 'gone' })
+  ty.Actor.inventory = realInv
+  check('a refused shelf take takes the bought copy back out of the pack', removed == 1)
+  -- a trade that bought nothing from them reports nothing
+  env.setInventory({ { recordId = 'gold_001', count = 40 } })
+  objects.onBarterOpen(merchant, 'Barter')
+  objects.onBarterClose()
+  check('a trade that bought nothing from the crates or shelves reports nothing',
+    #sent('ContainerOpRequest') == 1 and #sent('ObjectTakeRequest') == 1)
+  -- pure: the merchant's own pack goes first; a crate fall the pack does not show is not ours
+  local t = objects.ownedTakes({ gold_001 = 100 }, { gold_001 = 10, iron_dagger = 2 }, { iron_dagger = 1 }, {},
+    { { before = { iron_dagger = 2 }, now = { iron_dagger = 0 } } }, { { rec = 'iron_dagger', n = 1, left = 0 } })
+  check('ownedTakes: the merchant\'s own dagger first, then one from the crate, none left for the shelf',
+    #t.crates == 1 and t.crates[1].n == 1 and #t.shelf == 0)
+  local p = objects.ownedTakes({}, { misc_x = 1 }, nil, nil, {}, { { rec = 'misc_x', n = 3, left = 2 } })
+  check('ownedTakes: a loose stack only partly bought is not asked for', #p.shelf == 0)
+  local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
+  local bc = o:match('function objects%.onBarterClose%(%)(.-)\nend') or ''
+  check('the crates and shelves are said before the merchant\'s watch is let go',
+    (bc:find("'barterClose.ownedSources'", 1, true) or 1e9) < (bc:find('for id, watch in pairs(containerWatch)', 1, true) or 0))
+  package.loaded['scripts.mp.objects'] = nil
+end
+
 -- OT3-314: a script's AddItem on the player says where the item came from (ItemGain).
 print('objects.lua -- ItemGain for script grants to the player (OT3-314)')
 do

@@ -1283,6 +1283,129 @@ function objects.onBarterOpen(merchant, mode)
     else
         barterSession = { obj = merchant, barter = mode == 'Barter', pack = pack }
     end
+    -- OT3-1063 finding 113: what the Barter window also sells, as it stands before any trade.
+    if mode == 'Barter' and not barterSession.owned then
+        barterSession.owned = objects.ownedSources(merchant)
+        barterSession.stock = okc and stockNow or nil
+    end
+end
+
+-- OT3-1063 finding 113: A MERCHANT SELLS FROM ITS CRATES AND ITS SHELVES TOO. The engine's Barter
+-- window offers the merchant's own pack AND every container and loose item the merchant owns in
+-- the loaded cells (tradewindow.cpp setPtr: getContainersOwnedBy, getItemsOwnedBy), the
+-- vanilla rule. Retail has 13,536 merchant-owned loose items in 222 cells and 2,599 merchant-owned
+-- containers with fixed stock (Arrille's shelves, Elegal's barrels). A purchase from them moves
+-- the item out of the crate's store or deletes the loose item (ContainerItemModel::removeItem):
+-- no activation, no window pickup, no watch on the crate. Nothing reached the server, so the
+-- bought item was back on the shelf or in the crate for the buyer at the next load of the cell:
+-- buyable (or stealable) again, a duplicate every time. The sources are listed at the open, by
+-- owner (the merchant's own cell, where the shop is), and what left them is reported at the close.
+function objects.ownedSources(merchant)
+    local out = { crates = {}, shelf = {} }
+    local okC, cell = pcall(function() return merchant.cell end)
+    if not okC or not cell then return out end
+    local owner = string.lower(tostring(merchant.recordId or ''))
+    if owner == '' then return out end
+    pcall(function()
+        for _, obj in ipairs(cell:getAll()) do
+            local okO, o = pcall(function() return obj ~= merchant and obj.owner and obj.owner.recordId end)
+            local okE, en = pcall(function() return obj.enabled end)
+            if okO and type(o) == 'string' and string.lower(o) == owner and not (okE and en == false) then
+                if types.Container.objectIsInstance(obj) then
+                    -- The window resolves the crate's levelled lists; resolved first (OT3-655), the
+                    -- reading here is the stock it shows.
+                    pcall(function() types.Container.content(obj):resolve() end)
+                    local counts = snapshotContainer(obj, false)
+                    if counts then out.crates[#out.crates + 1] = { obj = obj, before = counts } end
+                elseif types.Item.objectIsInstance(obj) and types.Item.isCarriable(obj)
+                    and guard.rid(obj):sub(1, 5) ~= 'gold_' then -- coins are never sold
+                    local okN, n = pcall(function() return obj.count end)
+                    if okN and type(n) == 'number' and n >= 1 then
+                        out.shelf[#out.shelf + 1] = { obj = obj, rec = obj.recordId, n = math.floor(n),
+                            ck = cellKeyOfObj(obj), addr = addrOf(obj) }
+                    end
+                end
+            end
+        end
+    end)
+    return out
+end
+
+-- (pure) What the trade took from the merchant's crates and shelves. `avail` per record is what
+-- the pack gained beyond what the merchant's own pack lost (the engine sells from the merchant's
+-- pack first): a crate's fall, then a loose item gone from the world, is a purchase up to that.
+-- crates: { {before=, now=} }, shelf: { {rec=, n=, left=} } (left: the count still in the world).
+-- Returns { crates = { {i=, id=, n=} }, shelf = { {i=, n=} } }. A loose stack only partly bought
+-- (left between 0 and n) cannot be asked for (a take is the whole ref) and is left out.
+function objects.ownedTakes(packBefore, packNow, stockBefore, stockNow, crates, shelf)
+    local avail = {}
+    for id, n in pairs(packNow or {}) do
+        local sold = math.max(0, ((stockBefore or {})[id] or 0) - ((stockNow or {})[id] or 0))
+        local r = n - ((packBefore or {})[id] or 0) - sold
+        if r > 0 then avail[id] = r end
+    end
+    local out = { crates = {}, shelf = {} }
+    for i, c in ipairs(crates or {}) do
+        local ids = {}
+        for id in pairs(c.before or {}) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            local n = math.min((c.before[id] or 0) - ((c.now or {})[id] or 0), avail[id] or 0)
+            if n > 0 then
+                out.crates[#out.crates + 1] = { i = i, id = id, n = n }
+                avail[id] = avail[id] - n
+            end
+        end
+    end
+    for i, s in ipairs(shelf or {}) do
+        if (s.left or 0) <= 0 then
+            local n = math.min(s.n or 0, avail[s.rec] or 0)
+            if n > 0 then
+                out.shelf[#out.shelf + 1] = { i = i, n = n }
+                avail[s.rec] = avail[s.rec] - n
+            end
+        end
+    end
+    return out
+end
+
+-- OT3-1063 finding 113: said at the close, before the merchant's watch is let go, so a crate's
+-- take settles with this trade's purse (a refused one is refunded, settleBarter). A crate the
+-- server has no row for yet is opened first with the stock it held before the trade (the
+-- first-opener read, or the holder's seed: the take waits behind it). A loose item is asked for
+-- after the fact, as a book window's Take is (OT3-600): a refusal takes the copy back out.
+function objects.reportOwnedSources(session, packNow, linkWatch)
+    local owned = session and session.owned
+    if not owned or (#owned.crates == 0 and #owned.shelf == 0) then return end
+    for _, c in ipairs(owned.crates) do c.now = snapshotContainer(c.obj, false) or c.before end
+    for _, s in ipairs(owned.shelf) do
+        local okL, left = pcall(function() return s.obj:isValid() and s.obj.count or 0 end)
+        s.left = okL and left or s.n
+    end
+    local stockNow = session.obj and session.obj:isValid() and snapshotContainer(session.obj, true) or nil
+    local t = objects.ownedTakes(session.pack, packNow, session.stock, stockNow or session.stock, owned.crates, owned.shelf)
+    local opened = {}
+    for _, tk in ipairs(t.crates) do
+        local c = owned.crates[tk.i]
+        if not opened[tk.i] then
+            opened[tk.i] = true
+            sendAddressed('ContainerOpen', c.obj, { contents = countsToItems(c.before) })
+        end
+        objects.sendContainerOp(c.obj, 'take', tk.id, tk.n, linkWatch)
+    end
+    for _, tk in ipairs(t.shelf) do
+        local s = owned.shelf[tk.i]
+        if s.addr and not isChargenCell(s.ck) then
+            opCounter = opCounter + 1
+            pendingTakes[opCounter] = { obj = s.obj, at = core.getRealTime(), taken = { rec = s.rec, n = tk.n } }
+            local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n }
+            for k, v in pairs(s.addr) do body[k] = v end
+            mp.sendEvent('ObjectTakeRequest', body)
+        end
+    end
+    if #t.crates + #t.shelf > 0 then
+        print('[mp] barter: ' .. #t.crates .. ' crate and ' .. #t.shelf .. ' shelf purchases from ' .. guard.rid(session.obj) .. ' reported')
+    end
 end
 
 -- The BarterDone body for a pack before/after (pure; objects.onBarterClose sends it).
@@ -1612,6 +1735,9 @@ function objects.onBarterClose()
             local body = objects.barterBody(session.pack or {}, packSnapshot())
             if body then sendAddressed('BarterDone', session.obj, body) end
         end)
+        -- OT3-1063 finding 113: the merchant's crates and shelves, while its watch still links the purse.
+        guard.entry('barterClose.ownedSources', objects.reportOwnedSources, session, packSnapshot(),
+            containerWatch[session.obj.id])
     end
     for id, watch in pairs(containerWatch) do
         if watch.live and watch.obj and watch.obj:isValid() then

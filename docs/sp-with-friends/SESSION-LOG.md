@@ -341,3 +341,16 @@ Every client-Lua compare of the player's cell against another player's or a shar
   `server/test/s1552plan.test.ts`): in a party, B credited EB_Express 20 must get Llaalam's letter and the topic
   (085, 095); A's Almalexia send (TR_SothaSil 20, journey) must leave B at 10 in the High Chapel with helper gold,
   and B then takes the line themselves (111). Unrun at commit time; needs the peer rebuild with 03e91c463.
+
+## Pass 40 (2026-12-04): open hunt (merchants, temple services, Ordinator armour, owned containers)
+
+- **(1) Merchant gold and unique stock.** Purses are per character (pass 15). Every merchant-sold quest item
+  (14 in retail, e.g. sottilde's code book, silver staff of shaming) is in questItems, so a shared merchant row
+  never loses it. No defect there. Found finding 113 (OT3-1572) instead: purchases from the merchant's owned
+  crates and shelf items were never reported.
+- **(2) Temple/Imperial Cult donations.** Dialogue results (RemoveItem gold, ModPCFacRep) run on the talker's
+  client; the faction rise passes factionCause (talking). No defect by reading.
+- **(3) Ordinator armour.** `WearingOrdinatorUni` is set by OrdinatorUniform's OnPCEquip on the wearer's client and
+  stored on their character; the greeting (SetFight 100, StartCombat player) fights only the talker (a hostile
+  line never becomes a shared order, 056). A friend is not attacked. No defect.
+- **(4) Owned containers.** Containers are per-character views (OT3-82); a friend loots their own copy. No defect.
