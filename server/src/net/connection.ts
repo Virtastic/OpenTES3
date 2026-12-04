@@ -229,6 +229,7 @@ import { refusals } from '../core/refusals';
 import type { CellWater } from '../core/cellwater';
 import type { DoorLinks } from '../core/doorlinks';
 import sameCellDoorTable from '../core/same-cell-doors.json';
+import interiorEntryTable from '../core/interior-entries.json';
 
 type SessionState = 'CONNECTED' | 'HELLO_OK' | 'AUTHED' | 'IN_WORLD' | 'CLOSED';
 
@@ -403,6 +404,30 @@ export function doorExplains(at: number | undefined, cellKey: string, x: number,
   const dests = sameCellDoors.get(cellKey.toLowerCase());
   if (!dests) { metrics.refused.inc({ check: 'same_cell_door_unlisted' }); return true; }
   return dests.some((d) => Math.hypot(x - d[0]!, y - d[1]!, z - d[2]!) <= DEST_SLOP);
+}
+
+// OT3-1063 (finding 154): A FALL INTO THE VOID IS NOT A TELEPORT CHEAT. An interior player who
+// drops 90 u below the cell's lowest reference (a seam in the floor's collision, a relog placed
+// under it) is reset by the engine (Scene::playerMoved, OpenMW #1415) with an ActionTeleport to
+// World::findInteriorPosition: the destination of a load door that leads INTO the cell
+// (tools/interior-entries.mjs). It is a lone teleport (PlayerCellChange.alone, finding 025) and no
+// cast, door, conversation or script stands behind it, so an honest player more than 1024 u from
+// the entrance was refused under enforce -- handed back the spot in the void, where the engine
+// reset them again. Explained when it is reported as lone, lands on an entry of this interior and
+// goes UP from where the player was (below the lowest reference, so below every entry), at most
+// VOID_RESETS_PER_MIN a minute per session. A cell the table does not list is not explained.
+const interiorEntries = new Map<string, number[][]>(
+  Object.entries(interiorEntryTable as Record<string, number[][]>).map(([k, v]) => [k.toLowerCase(), v]));
+export const VOID_RESETS_PER_MIN = 6;
+export function voidResetExplains(cellKey: string, x: number, y: number, z: number, alone: boolean, fromZ: number | undefined, recent: number[], now: number): boolean {
+  if (!alone || fromZ === undefined || !(fromZ < z) || parseExterior(cellKey) !== null) return false;
+  const entries = interiorEntries.get(cellKey.toLowerCase());
+  if (!entries || !entries.some((d) => Math.hypot(x - d[0]!, y - d[1]!, z - d[2]!) <= DEST_SLOP)) return false;
+  while (recent.length > 0 && now - recent[0]! > 60_000) recent.shift();
+  const ok = recent.length < VOID_RESETS_PER_MIN;
+  metrics.refused.inc({ check: ok ? 'same_cell_jump_void' : 'same_cell_jump_void_rate' });
+  if (ok) recent.push(now);
+  return ok;
 }
 
 /** OT3-349: a same-cell jump the client says a script made (PlayerCellChange.script, from the
@@ -1936,6 +1961,7 @@ export class Connection implements Peer {
   // after a teleport) still appear in batches, then relay to ALL in-world players with
   // the sender's id added (everyone must know who entered/left their bubble).
   private readonly scriptJumps: number[] = []; // OT3-349: accepted script-explained jumps (scriptJumpExplains)
+  private readonly voidResets: number[] = []; // finding 154: accepted void resets (voidResetExplains)
   private cellFloodLogged = false;
 
   /** OT3-578: may this player name `cellKey`? (handleCellChange: refused keys are dropped.) */
@@ -2110,7 +2136,8 @@ export class Connection implements Peer {
           || recent(player.lastDialogueAt) || this.ctx.quests.holdsDialogue(player.id) || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000)
           || serverMoveExplains(player.serverMove, cellKey, x, y, z, now) || doorExplains(player.lastTeleportDoorAt, cellKey, x, y, z, now)
           || scriptJumpExplains(body instanceof Map ? body.get('script') : undefined, this.ctx.world.moveScripts?.(), this.scriptJumps, now) // OT3-349
-          || sentenceExplains(player, now); // finding 153
+          || sentenceExplains(player, now) // finding 153
+          || voidResetExplains(cellKey, x, y, z, alone, last !== undefined && sinceLast <= 5_000 ? Math.min(last.z, player.pose.z) : player.pose.z, this.voidResets, now); // finding 154
         if (!explained && this.ctx.config.limits.sameCellJump === 'observe') {
           refusals.refuse(player, 'same_cell_jump', 'observed', { client: false, detail: { cellKey, dist: Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) } });
         } else if (!explained) {
