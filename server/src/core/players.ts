@@ -378,6 +378,8 @@ export interface Player {
    *  id: the client's own report of the same acquisition (PlayerItemAcquired) is absorbed here
    *  instead of crediting pendingAcquired twice. Cleared with it by each inventory snapshot. */
   serverCredited?: Map<string, number>;
+  /** OT3-1063 (finding 098): AdminGives not yet seen in a declaration (owedgives.ts); folded into the doc at logout. */
+  owedGives?: { id: string; n: number; base: number; at: number }[];
   /** OT3-736: container takes received and not yet decided, by lowercase record id (takesinflight.ts). */
   takesInFlight?: Map<string, { n: number; at: number }>;
   /** OT3-886: gains a declaration stored with no server-seen source yet, by lowercase record id

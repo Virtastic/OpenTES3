@@ -199,7 +199,8 @@ import {
   type ManifestEntry,
 } from '../proto/session';
 import { log } from '../log';
-import { OSEQ_KEY, admitOseq, validOseq } from './outbox';
+import { OSEQ_KEY, admitOseq, markServerInv, validOseq } from './outbox';
+import { foldOwedGives } from '../core/owedgives';
 /** OT3-278: acks are batched this long (a replay of 100 events costs one Ack, not 100). */
 const ACK_DELAY_MS = 200;
 /** ...and wait at most this long for the doc's own flush before writing it for the Ack. */
@@ -879,6 +880,12 @@ export class Connection implements Peer {
               const have = inv.find((i) => i.id === id);
               if (have) have.n += n; else inv.push({ id, n });
             }
+          }
+          // OT3-1063 (finding 098): a server give (party-credited stage item) no declaration showed.
+          const owed = foldOwedGives(this.player!, (doc.inventory ??= []));
+          if (owed.length > 0) {
+            markServerInv(doc, owed);
+            log('info', 'state.owed_give_folded', { player: this.player!.name, items: owed });
           }
         });
         this.ctx.track?.(this.ctx.players.flushKey(charId));

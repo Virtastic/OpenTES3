@@ -176,3 +176,11 @@ OT3-1537).
   the stronghold timers never started for a credited member, and the scanner lost statements after a nested if. Titles
   themselves are never credited (B5/B6/B7 have no stage below 50). Not played: s1106/s492 cover the solo path; a credited-
   friend scenario is owed.
+
+## 2026-12-04 pass 25: 097's owed scenario; the credit-then-drop lead
+
+- **Scenario owed by pass 24.** s1547 (3479d3869, OT3-1551) plays B, in A's party, credited HR_Stronghold 50 by A's payment:
+  the build timer is sent to B and stored, and only B's rests write 55 and Stronghold 1. s1547plan.test.ts pins it on retail. Not run.
+- **Lead from pass 24 (an AdminGive lost to a socket drop).** Real: finding 098 (OT3-1552). The give is owed until a declaration
+  shows it and is folded into the doc at logout. Other AdminGive users (helper gold, staff /give live) take the same path only
+  if routed through creditItem. Helper gold still carries the same small window (low value, not quest-blocking): noted, not changed.

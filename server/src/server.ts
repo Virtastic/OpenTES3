@@ -24,6 +24,7 @@ import { setTriageDiagnostics } from './core/triage';
 import { chooserRoute, clientRoutes, defaultClientDir } from './net/client-routes';
 import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
+import { oweGive } from './core/owedgives'; // OT3-1063 finding 098
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
 import { checkStamp, describeProblem, resolveTablesDir, sizesOf, tableContentList } from './core/tables';
@@ -1685,6 +1686,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       itemSources.credit(m, 'reward', item, count);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: `party credit item: ${q}@${i}`,
         a: { char: 'server:questcredit', name: 'party quest credit', gave: [{ id: item, n: count }] }, b: { char: m.charId, name: m.name, gave: [] } });
+      // OT3-1063 (finding 098): owed until a declaration shows it; a logout before that folds it into the doc.
+      const lc = item.toLowerCase();
+      const base = (playerStore.getCached(m.charId)?.inventory ?? []).reduce((s, i) => s + (i.id.toLowerCase() === lc ? i.n : 0), 0)
+        + [...(m.pendingAcquired ?? [])].reduce((s, [id, n]) => s + (id.toLowerCase() === lc ? n : 0), 0);
+      oweGive(m, item, count, base);
       m.peer.sendEvent('AdminGive', { recordId: item, count });
     },
     finishingStage: (q, i) => contentTable.effectTables?.questFinishing?.get(q)?.has(i) === true, // OT3-1063 finding 093

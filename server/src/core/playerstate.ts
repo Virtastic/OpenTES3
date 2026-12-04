@@ -22,6 +22,7 @@ import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
+import { settleOwedGives } from './owedgives';
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
 import { alignToRecord, judgeStaleStates, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
@@ -2081,6 +2082,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   // double-counting: credit and snapshot are the same items seen twice.
   player.pendingAcquired?.clear();
   player.serverCredited?.clear(); // OT3-278
+  { const sum = new Map<string, number>(); for (const i of out) sum.set(i.id, (sum.get(i.id) ?? 0) + i.n); settleOwedGives(player, sum); } // OT3-1063 (finding 098)
   // OT3-278 (wire F4): a slot left out for want of the item gets its answer now.
   if (player.equipClaim && (player.equipClaim.stripped > 0 || player.equipClaim.deferred)) applyEquipment(ctx, player, player.equipClaim.timer === undefined && !player.equipClaim.deferred);
   return true;

@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 098.
+The next finding is 099.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -218,3 +218,4 @@ The next finding is 098.
 | 095 | A party member credited a stage did not get the items its dialogue gives (B8_MeetVivec 50's Wraithguard: the main quest could not be finished; 436 retail stages) | parties, quests (main quest), items | high | fixed, unbaked (peer; OT3-1545) | [095](095-party-credit-without-stage-items.md) |
 | 096 | Party-credited stage items could be duplicated: one line writing two stages (two Hortator rings), a regressed journal, and a line gated on the speaker's own local (Baladas's givenReward) replayed for the member | parties, quests, items, duplication | low-medium | fixed, unbaked (peer; OT3-1550). Audit of 095: unique artifacts are bound per character, nothing assumes one copy | [096](096-party-credit-item-duplicates.md) |
 | 097 | Party credit never started the quest-driver scripts: All_Hortator/All_Nerevarine (the titles were not counted for a friend credited A2_6_Incarnate 50) and the stronghold build timers (never built); the scanner also lost a writer's statements after a nested if | parties, quests (main quest, strongholds), scripts | medium (high for strongholds) | fixed, unbaked (peer; OT3-1551) | [097](097-party-credit-without-driver-scripts.md) |
+| 098 | A party-credited stage item (Wraithguard) was lost for good when the member's connection dropped before a declaration counted it: the journal and the ledger already said given | parties, quests, items, persistence (reconnect) | medium | fixed, unbaked (peer; OT3-1552) | [098](098-party-credit-item-lost-on-drop.md) |
