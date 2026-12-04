@@ -455,7 +455,8 @@ test('OT3-1120: an anchor with black land or warning magenta fails, a clean nigh
   assert.match(bad.problems[0], /^balmora-street-noon: black land \(OT3-811\): \d+(\.\d)?% .*terraindiag=1/);
   // Just under and over the 0.5% line.
   const rows = Math.floor(H * 0.78), band = rows * W;
-  const blackPx = (n: number) => still([60, 70, 50], (x, y) => (y * W + x < n ? [0, 0, 0] : null));
+  // A solid square whose 3x3-black interior is about n pixels (blackLand counts solid patches only, OT3-811).
+  const blackPx = (n: number) => { const k = Math.round(Math.sqrt(n)) + 2; return still([60, 70, 50], (x, y) => (x < k && y < k ? [0, 0, 0] : null)); };
   assert.equal(m.anchorCheck(blackPx(Math.floor(band * 0.004))).problems.length, 0);
   assert.equal(m.anchorCheck(blackPx(Math.ceil(band * 0.006))).problems.length, 1);
   // A place's own blackMax raises the line (a dim dungeon), never removes the check.

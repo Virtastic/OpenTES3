@@ -2069,3 +2069,13 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
 rate 20) at the cap of `ex_dwrv_steamstack00` (41 exterior of 47 placements; interior excluded at insert), wind from
 a `WindAffector` shared with OT3-1337 (none exists in the tree or the diff set yet), `[Models] dwemer steam` off,
 `?dwsteam=1|0`, static test + gtest outlined. Estimate down to ~1 day (+0.5 WindAffector). Notes only.
+
+## 2026-12-04: pass 156 (harness fix for OT3-811, branch of gfx1065-12041414)
+
+Applied pass 155's `harness-blackland-solid-patch.diff`: `wasm-build/image-diff.mjs` `blackLand()` now counts an
+exact-black pixel only when its whole 3x3 neighbourhood is exact black (frame borders never counted), bar still 0.5%
+of the band above 78%. New test in `server/test/blackland.test.ts` (2% scattered single pixels -> 0; 40x40 patch ->
+1444 px, fails; all-black frame, corner patch, 2x2 frame, 2x2 clumps), and the two threshold tests (blackland,
+drawup OT3-1120) now use solid squares. The new test fails on the old code. Real frames from the 4af9ae17 sweep
+(`webgpu-walk/webgl2-region-*.png`, 1280x633): watch old 0.56% (3505 px, black) -> new 0 px; south old 0.52%
+(3260 px, black) -> new 0 px. Harness-only; no engine change, no rebake.

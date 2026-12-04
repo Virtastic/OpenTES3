@@ -235,10 +235,19 @@ export function sceneStats(img, { maxDominant = 0.5 } = {}) {
 export function blackLand(img, { top = 0.78, maxShare = 0.005 } = {}) {
   const rows = Math.max(0, Math.min(img.height, Math.floor(img.height * top)));
   const n = rows * img.width;
+  // A black pixel counts only inside a solid 3x3 black patch (s992 on 4af9ae17: night canopy
+  // speckle reached 0.55% exact black with no pixel whose 8 neighbours are black; land drawn
+  // black is a solid stretch).
+  const w = img.width, d = img.data;
+  const isB = (x, y) => { const o = (y * w + x) * 4; return d[o] === 0 && d[o + 1] === 0 && d[o + 2] === 0; };
   let pixels = 0;
-  for (let i = 0; i < n; i++) {
-    const o = i * 4;
-    if (img.data[o] === 0 && img.data[o + 1] === 0 && img.data[o + 2] === 0) pixels++;
+  for (let y = 1; y < rows - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      if (!isB(x, y)) continue;
+      let solid = true;
+      for (let b = -1; b <= 1 && solid; b++) for (let a = -1; a <= 1; a++) if (!isB(x + a, y + b)) { solid = false; break; }
+      if (solid) pixels++;
+    }
   }
   const share = n ? Number((pixels / n).toFixed(4)) : 0;
   return { share, pixels, black: share > maxShare };

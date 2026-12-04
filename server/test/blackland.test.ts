@@ -58,7 +58,7 @@ test('OT3-811 blackLand: a black stretch of land above the HUD is flagged; a dar
   const hill = frame(W, H, [120, 110, 90], (x, y) => (x >= 130 && x < 190 && y >= 30 && y < 50 ? [0, 0, 0] : null));
   const v = d.blackLand(hill);
   assert.equal(v.black, true);
-  assert.equal(v.pixels, 60 * 20);
+  assert.equal(v.pixels, 58 * 18); // OT3-811 solid patch: only pixels whose 3x3 is all black count
   assert.ok(v.share > 0.02 && v.share < 0.04, `share ${v.share}`);
   // A night street (s992 at night): very dark, with the scattered exact-black texels a real night
   // shot has (0.15% at most), but no black stretch.
@@ -70,11 +70,46 @@ test('OT3-811 blackLand: a black stretch of land above the HUD is flagged; a dar
   assert.equal(d.blackLand(hud).black, false);
   // The threshold: 0.5% of the band.
   const band = Math.floor(H * 0.78) * W;
-  const just = (n: number) => frame(W, H, [120, 110, 90], (x, y) => (y * W + x < n ? [0, 0, 0] : null));
-  assert.equal(d.blackLand(just(Math.floor(band * 0.004))).black, false);
-  assert.equal(d.blackLand(just(Math.ceil(band * 0.006))).black, true);
+  // A solid block of k x k black: (k-2)^2 pixels count.
+  const block = (k: number) => frame(W, H, [120, 110, 90], (x, y) => (x >= 10 && x < 10 + k && y >= 10 && y < 10 + k ? [0, 0, 0] : null));
+  const kFor = (share: number) => Math.round(Math.sqrt(band * share)) + 2;
+  assert.equal(d.blackLand(block(kFor(0.004))).black, false);
+  assert.equal(d.blackLand(block(kFor(0.006))).black, true);
   // One off in a channel is not exact black (a fogged or lit texel).
   assert.equal(d.blackLand(frame(W, H, [0, 0, 1])).black, false);
+});
+
+test('OT3-811 blackLand solid patch: canopy speckle (s992 on 4af9ae17) passes, a solid stretch fails, edges are safe', wb, async () => {
+  const d: Any = await import(join(WB, 'image-diff.mjs'));
+  const W = 320, H = 160;
+  const band = Math.floor(H * 0.78) * W;
+  // Scattered single black pixels at ~2% of the band (every 50th pixel, never touching): 0%.
+  const speckle = frame(W, H, [8, 10, 6], (x, y) => ((y * W + x) % 50 === 0 && y < H * 0.78 ? [0, 0, 0] : null));
+  let raw = 0;
+  for (let i = 0; i < band; i++) if (speckle.data[i * 4] === 0 && speckle.data[i * 4 + 1] === 0 && speckle.data[i * 4 + 2] === 0) raw++;
+  assert.ok(raw / band > 0.019, `raw speckle share ${raw / band}`);
+  const s = d.blackLand(speckle);
+  assert.equal(s.pixels, 0);
+  assert.equal(s.share, 0);
+  assert.equal(s.black, false); // the old per-pixel count read 2% and failed here
+  // A solid 40x40 black patch: 38*38 = 1444 of 39680 = 3.6% > 0.5%.
+  const patch = frame(W, H, [120, 110, 90], (x, y) => (x >= 100 && x < 140 && y >= 40 && y < 80 ? [0, 0, 0] : null));
+  const p = d.blackLand(patch);
+  assert.equal(p.pixels, 38 * 38);
+  assert.equal(p.black, true);
+  // Edges: an all-black frame does not read outside the buffer and counts the interior of the band.
+  const all = frame(W, H, [0, 0, 0]);
+  const a = d.blackLand(all);
+  const rows = Math.floor(H * 0.78);
+  assert.equal(a.pixels, (rows - 2) * (W - 2));
+  assert.equal(a.black, true);
+  // A patch flush with the top-left corner still counts its inner pixels; tiny frames do not throw.
+  const corner = frame(W, H, [120, 110, 90], (x, y) => (x < 60 && y < 60 ? [0, 0, 0] : null));
+  assert.equal(d.blackLand(corner).pixels, 58 * 58);
+  assert.equal(d.blackLand(frame(2, 2, [0, 0, 0])).pixels, 0);
+  // Pairs and 2x2 clumps (dense speckle) are not solid either.
+  const clumps = frame(W, H, [8, 10, 6], (x, y) => (x % 4 < 2 && y % 4 < 2 ? [0, 0, 0] : null));
+  assert.equal(d.blackLand(clumps).black, false);
 });
 
 test('OT3-811 abVerdict: a shot with black land fails, with the engine\'s composite-map counts', wb, async () => {
