@@ -51,6 +51,16 @@ Details per patch (switches, costs, proof runs):
 | `rank7-hidpi-hu1.diff` (OT3-1521 HU1, pass 128) | Sharp text and HUD on HiDPI laptops (MacBook, 1440x900 at DPR 2: native 2880x1800 canvas, GUI scale 2.00 instead of 1.75 upscaled); no change on DPR-1 screens under 4 MP; resize keeps SSAA | scene pixels unchanged; +1.2 MP final blit and GUI fill: < 0.1 ms A750, ~0.2 ms iGPU; +5 MB framebuffer | `?nativeui=0` | engine rebake | none (vanilla HUD, sharper) | s1285 screenshots 1440x900 DPR 2, default vs `?nativeui=0`; s989 same viewport frame p50 within +0.1 ms; DPR-1 1280x720 s989 = base bake |
 | `rank10-localmap.diff` (OT3-1526 LM1+LM4, pass 130) | Same minimap; a cell crossing no longer draws each new map segment 4 times (draw once after a confirmed draw, 30-frame bound) and the map camera loses its MSAA target | est. -1 to -3 ms on the crossing frames (mid), 0 between crossings | `?mapdraw=4` `?mapmsaa=1` | engine rebake (TEST_HOOKS for the counter) | none | s992 both renderers default vs `S992_QUERY='mapdraw=4&mapmsaa=1'`: `__omwLocalMap.draws/segments` 1.0 vs 4.0, minimap crop within 2/255, no black segment; s989 or s1549 crossing p95 with `&mapdraw=4` |
 
+## Stack check (pass 182, fresh `git archive` of OpenTES3 d5d526757)
+- `stack-check.sh` on d5d526757 (after OT3-1220/1202, OT3-1642, OT3-1644, OT3-1646/1648, OT3-1650, the OT3-1074
+  pipeline counter). First run: `rank1-all.diff` FAILED on `wg_perf_test.cpp` (OT3-1074 added `pipelineTotals()`
+  just above `main()`, so BR1's `fastBind()` hunk lost its context). Rebased that one hunk (same 114 added lines,
+  now placed above `main()`); nothing else in rank1 changed. New sha256 `04ef7f1ff853`, old copy `rank1-all.pre182.diff`.
+- After the fix: all 14 `git apply` rc 0 in order; union of 15 named test files **160 tests, 150 pass, 0 fail,
+  10 skip**; `tsc --noEmit` **rc 0**; Lua runner **4347 passed, 0 failed, RUNNER COMPLETE**, with "every mp/*.lua
+  compiles under Lua 5.4, with and without its test hooks" and the 5.1/5.4 portable check `ok` on the stacked tree;
+  `luac5.4 -p` on the stacked tree's 56 `mp/*.lua`: 0 fail. Engine C++/GLSL/WGSL: bake only.
+
 ## Stack check (pass 172, fresh `git archive` of OpenTES3 1545a7245)
 - One command now: `~/opentes3-work/gfx-diffs-combined/stack-check.sh [repo] [rev]` (archive, apply the 14 in order,
   union of named server tests + `tsc --noEmit` + Lua runner, all through `ci/capped.sh`; never bakes or sweeps).

@@ -2222,3 +2222,9 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
   run.sh now falls back to those when PATH has none (PATH and `LUAC54=`/`LUA54=` still win).
 - Result: runner 4346 passed, 0 failed; "every mp/*.lua compiles under Lua 5.4" (with and without
   test hooks) and the portable 5.1/5.4 diff are both `ok` again. No engine change, no rebake.
+
+## Pass 182 (2026-12-04): stack check on d5d526757
+- `stack-check.sh` on today's head: rank1 broke on `wg_perf_test.cpp` (OT3-1074's `pipelineTotals()` moved the
+  context of BR1's `fastBind()` hunk). Rebased that hunk only (`rank1-all.pre182.diff` kept). Then all 14 apply,
+  160/150/0/10 tests, tsc rc 0, Lua runner 4347/0 with the 5.4 compile of every mp/*.lua `ok` on the stacked tree.
+  Details in APPROVE-PATCHES.md "Stack check (pass 182)". No engine change in the repo.
