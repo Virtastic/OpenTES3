@@ -2650,6 +2650,9 @@ local script = {
         MP_SessionReset = function()
             pcall(function() if I.UI.getMode() ~= nil then I.UI.setMode() end end)
             pageHold, uiBusy, uiBusySentAt, lastUiModeSaid = false, false, -1e9, nil
+            -- OT3-1435: the next Joined arms a new restore hold (global.lua restoreTarget); the
+            -- player's first move after it must release that one too, not only the first session's.
+            tookControlsSaid = false
             restoregate.reset(core.getRealTime()) -- integration: a gate of the dead session never stays shut
             liveContainerOpen, barterTarget = false, nil
             pcall(function()
@@ -2703,6 +2706,16 @@ local script = {
         end,
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
+            -- OT3-1435: A CONVERSATION IS THE PLAYER'S OWN ACT. The post-login restore hold
+            -- (global.lua restorePositionTick, 8 s) let go only on a movement key or a script's
+            -- move; a guide's Travel service is neither, so a trip bought in those seconds was
+            -- teleported straight back to the login spot, fare paid (s1243 on hbada13b8: A
+            -- Caldera -> Balmora -> Caldera in 56 ms, 7 s after the rejoin). The engine's late
+            -- placement never opens a dialogue: talking ends the hold like a key does.
+            if not tookControlsSaid and (data.newMode == 'Dialogue' or data.newMode == 'Travel') then
+                tookControlsSaid = true
+                core.sendGlobalEvent('mpPlayerTookControls', {})
+            end
             -- OT3-105/278: the busy claim follows the UI mode mirror (uiModeMirrorTick, renewed).
             if pageHold and (data.newMode == 'Interface' or data.oldMode == 'Interface') then
                 if data.oldMode == 'Interface' then pageHold = false end

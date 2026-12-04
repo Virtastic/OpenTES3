@@ -10720,9 +10720,14 @@ do
   local holdAt, lockAt = umc:find('if pageHold and', 1, true), umc:find("mpDialogueClosed", 1, true)
   check('a page overlay over a dialogue/barter does not release the lock or the session', holdAt ~= nil and lockAt ~= nil and holdAt < lockAt
     and pls:find("if ui_mode == 'on' then pageHold = true", 1, true) ~= nil)
+  -- OT3-1435: a guide's trip in the 8 s after a login was dragged back by the restore hold.
+  local relAt = umc:find("data.newMode == 'Dialogue' or data.newMode == 'Travel'", 1, true)
+  check('opening a dialogue or Travel window releases the post-login restore hold (OT3-1435)', relAt ~= nil
+    and (umc:find("core.sendGlobalEvent('mpPlayerTookControls', {})", relAt, true) or math.huge) < (holdAt or 0))
   local rst = pls:match('MP_SessionReset = function%(%)(.-)\n        end,') or ''
   check('session reset: windows closed, hold/busy/controls released, trade card and party frame cleared',
     rst:find('I.UI.setMode()', 1, true) and rst:find('pageHold, uiBusy', 1, true) and rst:find('self.controls.movement', 1, true)
+    and rst:find('tookControlsSaid = false', 1, true)
     and rst:find("mp.set('trade'", 1, true) and rst:find("mp.set('partyFrame', '[]')", 1, true) and rst:find("mp.set('sessionReset'", 1, true))
   local leave = gl:match("if state ~= 'Joined' then(.-)\n        end\n    end") or ''
   check('leaving Joined sends the reset after the module resets', leave:find("toPlayer('MP_SessionReset'", 1, true) ~= nil

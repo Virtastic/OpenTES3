@@ -662,3 +662,20 @@ records, per-cell fog) against the server's character doc and the join restore:
 - **Drowning timer on relog** (pass 61's cosmetic list): a relog underwater comes back with full
   breath. Judged not worth an engine field: a relog costs 15-20 s of loading, about the whole
   vanilla breath (fHoldBreathTime 20), and surfacing is always cheaper. Left, noted.
+
+## Pass 64 (2026-12-04): hotfix 8 sweep leads (OT3-1602, OT3-1435)
+
+- **s1341 "rf-b sees falco galenus" (OT3-1602): scenario.** B's hitn: blows forked each Imperial
+  onto B; Cimber Valerius's last dire viperarrow (40 + poison) landed 0.4 s after his variant died
+  and killed a fresh 40-hp B (`player.death` id 3, respawn to the Fort Frostmoth shrine), so the
+  wait for Falco ran in the wrong cell. The "actor authority REVOKED" lines are the teardown, after
+  the failure. Fixed: B is toughened before the fight, and a player death in it fails by name.
+- **s1310 step 2 (OT3-1602): scenario.** clearSpawns left a mudcrab spawn ("A's probe row never
+  became it; left") nearer B than the placed crab; B's hitn: went to it (peer: CombatHit net=12,
+  ref -1:110 turned on B) and the placed crab never heard of B. REVOKED again only the teardown.
+  Fixed: each player kills any spawn that is its nearest mudcrab row by net id (hitnet:) first.
+- **s1243 return ride (OT3-1435): product, finding 135.** The 8 s post-login restore hold dragged
+  the guide's trip back (Caldera -> Balmora -> Caldera in 56 ms). Fixed in client Lua; unbaked.
+- Side note, not fixed: the base Capiton and Cimber (not B's forks) went on fighting Falco on the
+  peer for a minute after B's forks died (ColonyAssassin's order is on the base actors). B's
+  CO_12 still reached 100 (GetDeadCount in B's phase). Not seen to harm the quest; noted.
