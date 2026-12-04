@@ -49,7 +49,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { BOOT, RETAIL, ROOT, partyUp, peerLines, seydaPair, srvEvents, standingExpr } from './_phase.mjs';
+import { BOOT, RETAIL, ROOT, SCRIPT_CLASSES_RULES, partyUp, peerLines, seydaPair, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
 import { setupCamera } from './_fixedpose.mjs';
 import { CAVE, barsOf, enterCave, poseOf, toughen } from './_journey.mjs';
 import { besideInCell, spawnsNear, tapKeyOf } from './_realfight.mjs';
@@ -57,7 +57,11 @@ import { realTables } from './_phase.mjs';
 
 export const managedPeer = true;
 export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
-export const serverRules = '\n[rules]\nrespawnCellKey = ""\n\n[aggro]\nforget = 6\n';
+// Leg 7's cast is a client-class script's ORDER (matchmakefons: ordersPuppet needs the class table on
+// the client, and the server's acceptScriptOrders): both need [sharing] scriptClasses, which defaults
+// off. Same cause as s1581 (proof 16cdd7c5, OT3-1538): off, the ExplodeSpell ran on A's own puppet,
+// no ScriptOrder reached the server and the slaver never turned invisible (finding 184).
+export const serverRules = '\n[rules]\nrespawnCellKey = ""\n\n[aggro]\nforget = 6\n' + SCRIPT_CLASSES_RULES;
 export const timeoutMs = 30 * 60_000;
 
 const LABELS = ['inv-a', 'inv-b'];
@@ -208,6 +212,7 @@ async function waitReset(ctx, rec, from, ms = 90_000) {
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   const [a, b] = await seydaPair(ctx, LABELS);
+  for (const c of [a, b]) ctx.log(`  ${c.name}: ${await waitClasses(c)}`);
   const pa = Number(await a.eval('window.omw.state.playerId||0'));
   await Promise.all([toughen(ctx, a), toughen(ctx, b)]);
   const findings = [];
