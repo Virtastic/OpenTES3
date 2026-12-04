@@ -26,6 +26,23 @@ engine code, `openmw/files/settings-default.cfg` and `fsroot/resources/vfs/`.
   the speed-envelope check see the same velocity on and off. Hit and release timing come from text keys and do not
   change. A two-client run (s990-style) with the player walking, running, drawing and attacking: the server's
   speed-envelope refusals (observe mode) must be equal on and off.
+- **Speed check, answered by reading the code (pass 59): blending does not change movement speed.**
+  - Root motion is read from the raw track, not the blend. In `Animation::resetActiveGroups`
+    (`openmw/apps/openmw/mwrender/animation.cpp`, the `useSmoothAnims` block) the blend controller is only what is
+    attached to the bone as its update callback; `mAccumCtrl = it->second` keeps the original
+    `KeyframeController`. `Animation::updatePosition` (`mAccumCtrl->getTranslation(newtime) - ...(oldtime)`) and so
+    `runAnimation`'s returned movement never pass through `NifAnimBlendController`/`BoneAnimBlendController`.
+  - The visual root cannot drift either: `ResetAccumRootCallback` is added to `mAccumRoot` after the blend callback
+    ("make sure reset is last") and zeroes the accumulated axes (x, y) every frame, blended or not. Only z (not
+    accumulated) is blended, which is pose, not travel.
+  - Speed scaling is from text keys: `CharacterController` sets `mMovementAnimSpeed` from `getVelocity` /
+    `calcAnimVelocity` (key positions on the raw nonaccum track), and the OT3-1082 puppet gait
+    (`mwmp/puppetgait.hpp`) uses the same values. None of these read a blended transform.
+  - So the position the client declares (physics fed by `runAnimation`'s movement) is the same on and off; the
+    speed-envelope check sees no difference. One remaining visual-only effect: the legs ease into a run over the
+    blend window while the body already moves at full speed (the same travel as today, so no gameplay change). The
+    s990-style two-client refusal count stays the proof run when AB1 is implemented, but it is no longer a blocker
+    to filing it.
 - **Cost:** a page edit, no rebake (the yaml and code are already in `openmw.data`). CPU: one extra matrix lerp per
   animated bone during a blend (0.25 s windows); 20 visible actors x ~50 bones is under 0.1 ms on the A750 laptop
   (estimate, measure with s989 `MEASURE_AB_QUERY=animblend=0`).

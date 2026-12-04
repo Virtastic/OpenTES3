@@ -1005,3 +1005,13 @@ Run-free. Pass 57 (2a3816b63) cherry-picked first.
   faces and heads (`archive/skin-hair-eyes-heads.md`).
 - Queue: unchanged (read the pending batch as it lands, 22 first); AB1's accum-root check is a code read for the
   next pass.
+
+## 2026-12-04: research pass 59 (worktree gfx1065-12040226)
+
+- Fixed pass 58's 23 pointer comments on OT3-1065: they named commit f146a2e33 (a deleted worktree branch, merged as
+  f09327c64). Each now points at the file by path on branch `OpenTES3`, with no hash, so it never goes stale. The two
+  older mirrors by another account (403) are unchanged; their replacement pointers were among the 23.
+  `~/opentes3-work/gfx-mirror-stale.py` now prints the pointer wording to use (`--pointer <file>`).
+- AB1 speed check (animation-smooth-transitions-blending.md): code read says smooth transitions leave root motion,
+  movement speed and the declared position unchanged (`mAccumCtrl` is the raw keyframe controller;
+  `ResetAccumRootCallback` runs after the blend). Notes only.
