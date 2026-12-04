@@ -177,6 +177,50 @@ export function deathGatedSelfDisable(text) {
   return disables && dead.size ? [...dead].sort() : null;
 }
 
+/*
+ * Finding 116 (OT3-1579): A MEMBER-GATED SELF-TOGGLE. Finding 053's class, gated by an object
+ * local instead of a kill tally: MS_JobHunt's Ilnori Faustus (IlnoriScript: `change == 1` ->
+ * Disable, he leaves to be an adventurer) and Therdon (TherdonScript: he leaves the tavern for
+ * the smithy). Their `change` is written by no line of their own script, only by a script the
+ * character's dialogue starts (IlnoriCellCheck / TherdonCellCheck: `set ilnori_faustus.change to
+ * 1` on the next CellChanged), so it is that character's object local (filed per character,
+ * OT3-113, replayed with the cell). On the peer the script read the value forwarded from whoever
+ * talked first, and Disabled the NPC for the whole world: one character's chat sent Ilnori and
+ * Therdon away for every friend, who could then never start or finish the quest. Same narrow
+ * grammar as deathGatedSelfDisable, plus: a condition on an own local the script never sets (the
+ * gate), and a bare Enable. Returns those gate locals (non-empty), or null. The caller
+ * (classifyScripts) still requires every writer of each gate to be a character's own (a dialogue
+ * result, or a script that runs on the client); a local the peer's world scripts write stays world.
+ * Another object's local (`therdon.change` in Therdon2Script) is not a gate: a character's locals
+ * are replayed per cell, so a client reading a ref in another cell would see 0 after a relog.
+ */
+export function memberGatedSelfToggle(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(), set = new Set(), gates = new Set();
+  let toggles = false;
+  for (const l of lines) {
+    const m = l.match(/^(short|long|float)\s+([^\s,;]+)/);
+    if (m) locals.add(m[2]);
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s) set.add(s[1]);
+  }
+  for (const l of lines) {
+    if (/^(short|long|float|begin|end|endif|else|return)\b/.test(l)) continue;
+    if (/^(disable|enable|setdelete(\s+1)?)$/.test(l)) { toggles = true; continue; }
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s && locals.has(s[1])) continue;
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const cond = c[1].trim();
+    if (/^cellchanged\s*(==|=)\s*[01]$/.test(cond)) continue;
+    if (/^getdeadcount\s*,?\s*(?:"[^"]+"|\S+)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/.test(cond)) continue;
+    const v = cond.match(/^([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (v && locals.has(v[1])) { if (!set.has(v[1])) gates.add(v[1]); continue; }
+    return null;
+  }
+  return toggles && gates.size ? [...gates].sort() : null;
+}
+
 /**
  * OT3-279: a full-text pass over one script body. Every statement and condition, comments
  * stripped, string literals kept apart from bare words (a quoted id is never a global read,
@@ -1170,6 +1214,39 @@ export function phaseLocks(placed, refs) {
  * Each class entry gets `run`, `why` and `analysis` (analyzeScript's lists). Returns the counts
  * per class and per reason for the report.
  */
+/** Finding 116 (OT3-1579): a member-gated self-toggle whose every gate local is written only by
+ *  the character (a dialogue result, or a script that reads the player, reads or writes a story
+ *  global, or is started from dialogue) reads the player (`member-gate`): client class, and its
+ *  object a phase ref (refEffects). Writers: `Set <object>.<gate> to` anywhere, and a bare
+ *  `Set <gate> to` in a dialogue result the object itself speaks. */
+function memberGates(db, classes, analysis, names, fromDialogue) {
+  const results = [];
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) if (info.result) results.push({ text: info.result, actor: info.actor?.toLowerCase() });
+  const mine = (id) => { const a = analysis.get(id); return fromDialogue.has(id) || (a && (a.readsPlayer.length > 0 || [...a.globalsRead, ...a.globalsWritten].some(isStoryGlobal))); };
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const [id, text] of db.scripts) {
+    const objs = classes[id]?.attachedTo ?? [];
+    const a = analysis.get(id);
+    if (!objs.length || !a || a.readsPlayer.length) continue;
+    const gates = memberGatedSelfToggle(text);
+    if (!gates) continue;
+    let ok = true;
+    for (const g of gates) {
+      const re = new RegExp(`(^|\\n)\\s*set\\s+(${objs.map((o) => `"${esc(o)}"|${/\s/.test(o) ? '(?!)' : esc(o)}`).join('|')})\\.${esc(g)}\\s+to\\b`, 'i');
+      const bare = new RegExp(`(^|\\n)\\s*set\\s+${esc(g)}\\s+to\\b`, 'i');
+      let writers = 0;
+      for (const [sid, st] of db.scripts) {
+        if (sid === id || !re.test(st)) continue;
+        writers++;
+        if (!mine(sid)) ok = false;
+      }
+      for (const r of results) if (re.test(r.text) || (r.actor && objs.includes(r.actor) && bare.test(r.text))) writers++;
+      if (!writers) ok = false;
+    }
+    if (ok) a.readsPlayer = [...new Set([...a.readsPlayer, 'member-gate'])].sort();
+  }
+}
+
 function classifyScripts(db, classes, overrides, analysis) {
   const names = new Set(db.globals.keys());
   // Dialogue closure: scripts an INFO result starts, and what those start, transitively.
@@ -1184,6 +1261,7 @@ function classifyScripts(db, classes, overrides, analysis) {
   while (queue.length) {
     for (const s of analysis.get(queue.shift())?.starts ?? []) if (db.scripts.has(s) && !fromDialogue.has(s)) { fromDialogue.add(s); queue.push(s); }
   }
+  memberGates(db, classes, analysis, names, fromDialogue); // finding 116 (OT3-1579)
   const counts = { world: 0, client: 0, both: 0 }, reasons = {};
   for (const [id, e] of Object.entries(classes)) {
     const a = analysis.get(id) ?? analyzeScript('', names);
@@ -1967,7 +2045,7 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   // ref, and the first toggle (a Redoran's) became the shared row, so a Telvanni friend found
   // Indarys Manor's lord gone. Faction reads count as quest state for the effects of that script.
   const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction',
-    'dead-count']); // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
+    'dead-count', 'member-gate']); // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
   const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
   reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
   reach.storyGlobal = close([...reach.questGlobal, ...touches(isStoryGlobal)]);

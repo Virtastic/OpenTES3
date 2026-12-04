@@ -633,6 +633,31 @@ test('finding 053: a death-gated self-disable (the Telvanni Mouths) is client cl
     'listed for the effect check, so enforce does not refuse the killer');
 });
 
+// OT3-1579 (finding 116): MS_JobHunt's Ilnori Faustus and Therdon leave (Disable) on a `change` local
+// that only a dialogue-started CellCheck script sets: the character's own object local. On the peer
+// the first talker's forwarded value sent them away for everyone. IlnoriScript word for word; a twin
+// whose gate the peer's own world script sets stays world.
+test('finding 116: a self-disable gated by a local only the character writes (Ilnori, Therdon) is client class and its ref is phase-relevant', () => {
+  const room = ['ilnori_faustus', 'twin', 'lone'];
+  const ilnori = 'Begin IlnoriScript\n\nshort change\nshort nolore\nshort doonce\nshort doonceB\n\nif ( doonce = 0 )\n\tif ( change == 1 )\n\t\tDisable\n\t\tset doonce to 1\n\tendif\nendif\n\nif ( doonceB = 0 )\n\tif ( getdeadcount ilnori_faustus >= 1 )\n\t\tif ( CellChanged == 1 )\n\t\t\tdisable\n\t\t\tset doonceB to 1\n\t\tendif\n\tendif\nendif\n\nEnd';
+  const t = run([[
+    glob('gamehour'),
+    dial('become an adventurer', 0),
+    info({ id: 'i1', actor: 'ilnori_faustus', result: 'Journal "MS_JobHunt" 1\r\nStartScript IlnoriCellCheck' }),
+    scpt('ilnoricellcheck', 'Begin IlnoriCellCheck\n\nif ( GetJournalIndex "MS_JobHunt" == 1 )\n\tif ( CellChanged == 1 )\n\t\tset ilnori_faustus.change to 1\n\t\tStopScript, IlnoriCellCheck\n\tendif\nendif\n\nEnd'),
+    scpt('ilnoriscript', ilnori), npc('ilnori_faustus', 'IlnoriScript'),
+    scpt('twinscript', ilnori.replace('IlnoriScript', 'TwinScript')), npc('twin', 'TwinScript'),
+    scpt('twinworld', 'Begin TwinWorld\nif ( GetSecondsPassed > 0 )\n\tset twin.change to 1\nendif\nEnd'), npc('lone', 'TwinWorld'),
+    cellRefs('Craftsmen', room.map((id, i): [number, string] => [i + 1, id])),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.ilnoriscript.run, c.ilnoriscript.analysis.readsPlayer], ['client', ['member-gate']]);
+  assert.equal(c.twinscript.run, 'world', 'a gate the peer\'s own world script writes stays world');
+  const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
+  assert.deepEqual(t.refs.craftsmen?.[key('ilnori_faustus')]?.ops, ['disable'], JSON.stringify(t.refs));
+  assert.equal(t.refs.craftsmen?.[key('twin')], undefined);
+});
+
 test('OT3-717: phase-ref-effects.json names each stage\'s writers (a dialogue result, a script, a StartScript chain\'s last script)', () => {
   const t = run([[
     dial('hh_guard', 4), info({ id: 's50', index: 50, text: 'Drarel' }),

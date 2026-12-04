@@ -423,3 +423,13 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   dialogue result, which ordersPuppet never orders). Added a TEST_HOOKS-only scope argument and `mwscriptas:`;
   leg 7 orders tanisie verethi to ExplodeSpell "invisibility" as client-class `matchmakefons`, checks both clients see
   it, then A leaves 45 s and both must see her drawn normally. Engine rebake; not run.
+
+## Pass 45 (2026-12-04): audit of finding 053's class
+
+- Every world-class attached retail script that Disables/Enables/SetDeletes was checked against what gates it
+  (GetDeadCount, globals, journal, object locals and their writers). Besides the six Mouths (OT3-1577) one more
+  member: **finding 116** (OT3-1579), IlnoriScript and TherdonScript (MS_JobHunt), gated by a `change` local only
+  the character's dialogue-started CellCheck writes. Scanner widened (`memberGatedSelfToggle`/`memberGates`);
+  retail diff is exactly those two scripts. Left world with reasons: Therdon2Script (cross-cell `therdon.change`
+  needs a cross-cell member replay; lead for the next pass) and highPocketsScript (MS_HolyElf: RemoveItem + OnDeath).
+  Journal-gated toggles were already client class; global-gated ones are unreferenced.
