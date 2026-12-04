@@ -1,0 +1,45 @@
+# Animation blending: actors snap between poses; OpenMW's blend rules ship but are off (OT3-1065, pass 58)
+
+**Priority: P2** (AB1), **P3** (AB2). Look track, next tier after the top 10. Notes only, no run; read from the
+engine code, `openmw/files/settings-default.cfg` and `fsroot/resources/vfs/`.
+
+## What we have now
+
+- `[Game] smooth animation transitions = false` (`openmw/files/settings-default.cfg:314`, the upstream default; the
+  page's settings block in `play/index.html` does not set it). So every animation change (idle to walk, walk to run,
+  draw weapon, attack wind-up to recoil, hit stagger, the turn of a remote player's puppet) is a hard cut from one
+  keyframe pose to the next: the vanilla 2002 look, most visible on the many NPCs of a town and on other players'
+  puppets, whose state changes arrive in bursts over the network.
+- The engine code is there and compiled: `mwrender/animation.cpp:760` loads blend rules per KF source when the setting
+  is on, `:1229` wraps each bone's controller in `NifAnimBlendController` / `BoneAnimBlendController`.
+- The rules file ships already: `fsroot/resources/vfs/animations/animation-config.yaml` (69 lines, upstream's global
+  config: 0.25 s sine blends between most groups, faster ones for attacks and hits) is in `openmw.data`.
+- Archive check: no note covers animation (`actors-npc-draws-skinning.md` is draw counts and skinning cost only).
+
+## AB1 (P2): turn smooth animation transitions on in the browser client
+
+- **How:** one line in the page's generated `settings.cfg` (`[Game] smooth animation transitions = true`), behind
+  `?animblend=0` for a before/after. The sim peer keeps `false` (it draws nothing; blending only changes bone
+  transforms, not text keys).
+- **To check before shipping (the MP risk):** that blending never moves the accum root (the root bone's travel that
+  gives an actor's speed): upstream excludes it, confirm in `NifAnimBlendController` that the client's own movement and
+  the speed-envelope check see the same velocity on and off. Hit and release timing come from text keys and do not
+  change. A two-client run (s990-style) with the player walking, running, drawing and attacking: the server's
+  speed-envelope refusals (observe mode) must be equal on and off.
+- **Cost:** a page edit, no rebake (the yaml and code are already in `openmw.data`). CPU: one extra matrix lerp per
+  animated bone during a blend (0.25 s windows); 20 visible actors x ~50 bones is under 0.1 ms on the A750 laptop
+  (estimate, measure with s989 `MEASURE_AB_QUERY=animblend=0`).
+- **Look:** still Morrowind: the same animations, eased into each other. It is the setting most OpenMW players turn on.
+
+## AB2 (P3): blend the network puppets' state changes
+
+Remote puppets change animation group when a pose message lands, so even with AB1 a late packet shows a cut followed
+by a catch-up. Once AB1 is on, read the puppet update in the client mp Lua (`openmw/files/data/scripts/mp/`) for a
+group change applied twice in one blend window (a flicker between walk and run at the threshold) and add hysteresis
+there. Client-Lua edit, engine rebake. Do after AB1 has a before/after.
+
+## Not recommended here
+
+`turn to movement direction` and `smooth movement` (`settings-default.cfg:349-352`) change how actors move, not only
+how they look: on the sim peer and the speed envelope that is gameplay, not graphics. `weapon sheathing` / `shield
+sheathing` need modded meshes. Leave all four off.

@@ -988,3 +988,20 @@ Run-free and read-only. Pass 56 (ceef2f436) cherry-picked first. Pass 56's queue
   `.plane-comments.json`.
 - Queue for next passes: read the batch's outputs as they land (22 first); then the WebGPU side of ranks 9/10
   (OT3-1114 under WebGPU rig geometry, OT3-248) and HB1's look stills (OT3-1391).
+
+## 2026-12-04: research pass 58 (worktree gfx1065-12040222)
+
+Run-free. Pass 57 (2a3816b63) cherry-picked first.
+
+- **Plane mirrors:** the full-content "📎 <file>" comments were behind for the notes edited in passes 53-57, and Plane's
+  tool cannot carry 30-60 KB bodies. New one-off script outside the repo, `~/opentes3-work/gfx-mirror-stale.py
+  <worktree> [--record]`: compares each file's git blob hash with `mirror_blobs` in `.plane-comments.json` (missing =
+  the blob at pass 52, `dea325e83`), lists STALE and NOCOMMENT files; `--record` stores the current hashes. Each stale
+  mirror was replaced with a short pointer comment (file on the OpenTES3 branch at its commit); new notes got pointer
+  comments too; hashes recorded.
+- **Next tier beyond the top 10** (only where `archive/` has nothing): `animation-smooth-transitions-blending.md`
+  (AB1 P2: blending is shipped but off) and `actors-low-tier-pop-in.md` (AP1 P2: low's 3072 actor range also hides
+  NPCs). Already covered, not redone: groundcover and distant LOD meshes (`archive/meshes-distant-land-objects.md`),
+  faces and heads (`archive/skin-hair-eyes-heads.md`).
+- Queue: unchanged (read the pending batch as it lands, 22 first); AB1's accum-root check is a code read for the
+  next pass.
