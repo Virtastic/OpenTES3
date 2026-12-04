@@ -1279,3 +1279,23 @@ Run-free, code read only.
 - Not covered: the AlphaController per-instance half (9f5cc2bc3). The draft header describes the cheap follow-up
   (two casts of one spell 1.5 s apart, both cast VFX are one NIF).
 - To adopt: copy into wasm-build/mp-scenarios under a free id. It needs a TEST_HOOKS bake (mwscript:). Notes only.
+
+## Pass 75 (2026-12-04): the per-instance proof for OT3-1538 (draft) and the AlphaController census
+
+- Draft `drafts/s1546-two-fades-one-mesh.mjs` (placeholder id, outside wasm-build, written without a run; `node --check`
+  clean). Three retail clients: A and C cast `hearth heal` (self Restore Health, castStatic VFX_RestorationCast =
+  `e\magic_cast_restore.nif`) in the spell stance through the use key; B watches both puppets (MP_CastFx addVfx) from
+  first person, A left, C right. Burst screenshots per run; per-region curve D(t) normalised by the solo peak, zeroed
+  at onset. Runs soloA1, soloA2 (noise floor), soloC, pair (C 500 ms after A). PASS: noise <= 0.10, mean |pair - solo|
+  over 0.45-1.1 s <= 0.15 for each region (old code: >= 0.25 in one region), stagger 250-900 ms (else a retime),
+  masks >= 800 px, control strip steady, no shader errors. The animation and the hit static cancel (in solo and pair).
+  `S1546_RENDERER=webgpu` for the bridge.
+- Why not the brief's 1.5 s: magic_cast_restore fades 1.0 to 0.0 over 1.07 s (clamp), so casts 1.5 s apart never
+  overlap. Why not placed statics: their clamp controllers run on global time, so copies agree on the fixed code too.
+- Census (renderer-web-fixed-function-state-audit.md, "Pass 75"): 51 of 7320 NIFs carry 188 NiAlphaControllers
+  (21 spell VFX, 14 creatures incl. ancestor ghosts and dremora, 7 activators on global time, 8 root, 1 w). The
+  creature case (several ghosts in one tomb) is the bigger player-facing win of 9f5cc2bc3; a two-ghost proof needs
+  peer-placed NPCs, not drafted.
+- INDEX "also open": OT3-1072 (demo out of openmw.data) is done (link-openmw.sh 342-356 guard), line updated.
+- To adopt s1546: copy into wasm-build/mp-scenarios under a free id; TEST_HOOKS bake with 9f5cc2bc3. Notes only.
+- Queue: unchanged (pending batch); the world map (OT3-1520) has its spec; textures measure-only wait on items 6, 7.

@@ -39,7 +39,7 @@ stand (perf first, then the look; every item fits `perf-budget.md`). Reasoning:
 **Pending runs:** every harness run the top 10 asks for (s1280 A-D, s990 A/Bs, s1281, s1283, s1068 gate, s1285 HiDPI, s989 `?norefr=1` item 25)
 is one batch with commands, images, expected output and disk in `SESSION-LOG.md`, pass 56.
 
-Also open, not ranked: textures measure-only (OT3-1070, OT3-1069: pending items 6, 7), the free demo out of openmw.data (OT3-1072, download size), the world map (OT3-1520), the
+Also open, not ranked: textures measure-only (OT3-1070, OT3-1069: pending items 6, 7), (the free demo is already out of openmw.data: OT3-1072 in link-openmw.sh, guarded at link; pass 75), the world map (OT3-1520), the
 bake order and realism track below.
 
 ### Per-frame CPU savings from passes 42-48 (pick an order)

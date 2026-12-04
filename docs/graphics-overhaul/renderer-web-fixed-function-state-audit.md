@@ -262,3 +262,26 @@ affected it stays P3 backlog with the spec. Harness items 29-31 are in SESSION-L
    override does not touch. Parity, accepted; no ticket.
 
 No Plane comment on OT3-1538 was needed: (1) is not a regression.
+
+## Pass 75: who depends on the per-instance AlphaController (OT3-1538's blast radius)
+
+Census of all 7320 NIFs in Morrowind/Tribunal/Bloodmoon.bsa (NiAlphaController blocks, cycle from `(flags>>1)&3`):
+**51 meshes, 188 controllers (150 clamp, 38 loop).** By folder:
+
+| folder | meshes | examples | time source | did the shared uniform show? |
+|---|---|---|---|---|
+| `e\` (spell VFX) | 21 | magic_cast_restore, magic_cast_myst, cure_hit, magic_hit_rest, magic_area*, absorb, frost_shield | per effect (`EffectAnimationTime`, reset by `addEffect`) | **yes**: two casters' copies drew at one alpha |
+| `r\` (creatures) | 14 | ancestor ghost, dwarven specter, dremora, azura, dagoth_r (+ x variants) | the actor's own animation time | **yes**: every ghost in a tomb faded in step with whichever updated last |
+| root (`in_om_shrinefx`, `were_morph*`, `spriggan_summon`) | 8 | | object or effect time | partly (were_morph is per actor) |
+| `f\` (activators) | 7 | active_blight_large, active_akhul_steam, bm_forcefield, bm_ice_wall | global frame time | no: every copy is on one clock anyway, as on desktop |
+| `w\` | 1 | magic_target_ill | effect time | yes |
+
+So 9f5cc2bc3 matters most for spell VFX between friends (any two casts of one school overlapping) and for repeated
+creatures (tombs with several ancestor ghosts, Dagoth Ur's halls). The draft `drafts/s1546-two-fades-one-mesh.mjs`
+covers the VFX case on two puppets. A creature form (two ancestor ghosts side by side, phase-offset idle) would be
+stronger evidence but needs the peer to place and hold two NPCs: a follow-up, not drafted.
+
+Cast and hit static fade shapes (NiFloatData, quadratic keys) for picking proof meshes: `magic_cast_restore` 1.0 to 0.0
+over 0-1.07 s (clamp, the widest one-shot span); `magic_cast_myst` 0 to 0.75 to 0 over 0.6 s; `magic_hit_rest`
+0 to 1 (0.2-0.33 s), holds 1 to 1.4 s, to 0 at 1.53 s (a plateau: poor for a proof). One-shot cast VFX last ~1 s, so
+two casts 1.5 s apart never overlap and prove nothing; s1546 staggers them 0.5 s.
