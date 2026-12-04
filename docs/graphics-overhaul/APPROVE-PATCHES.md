@@ -37,4 +37,10 @@ patch. The other items still ship on the same bake. Open a ticket for the failed
 - The 1 fail is pre-existing on clean HEAD, not from the patches: webgpu-wgsl "default build untouched" rejects
   `deploy/build-prod.sh`, which since OT3-1500 runs `wgsl-bake.mjs` under `OMW_WEBGPU=1`. The test needs updating to
   allow that guarded call (a ticket, not a patch blocker).
+- **Pass 119 mirror audit of rank1, rank2, rank3, rank5:** no miss (none touches a shader; fsroot/defaults.bin is
+  regenerated from settings-default.cfg at link; the new glue JS and C++ units are wired by rank1's own link-openmw.sh
+  hunk; no player text for play/l10n.js; server/web/index.html is the admin page, not a mirror). Patches unchanged.
+  Restacked on 546ad770a: clean; union + webgpu-glquiet, texmipsplan, l10n: 273 tests, 261 pass, 1 fail (same
+  pre-existing), 11 skip. tsc rc 2 on clean HEAD as well (webgpu-accept-sky.test.ts imports webgpu-walk.mjs with no
+  declaration, OT3-1600), not from the patches.
 - Not checked on the host: GLSL compile and the WGSL bake of the new uniforms (the bake is their check).
