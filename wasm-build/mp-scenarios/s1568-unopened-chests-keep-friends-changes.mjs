@@ -20,10 +20,11 @@
 // as s209 adds its door): retail has no quest RemoveItem on an unopened chest in reach.
 //
 //   0. A and B (two characters, no party) boot in the shop. Neither opens anything yet.
-//   1. 160. A goes beside SACK and takes all 10 saltrice (chest:open + chesttake, A's engine). B
-//      never opened SACK: after the delta and a wait past the delayed removal, B's own engine copy
-//      (contstates, a read that does not resolve) holds no saltrice. Then B opens it: no saltrice
-//      in B's ContainerState view or in B's engine copy, and B's take gets nothing.
+//   1. A goes beside SACK and takes all 10 saltrice (chest:open + chesttake, A's engine). Loot is
+//      per character (OT3-82): B never opened SACK, and B's own engine copy (contstates, a read that
+//      does not resolve) still holds its 10, before and after B opens it (B's ContainerState view
+//      10), and B's take gets B's own 10. (OT3-1633: the first version asserted B saw 0, a shared-
+//      loot rule v2 does not have; finding 160 is the shared-row case, pinned by the Lua runner.)
 //   2. 161. A's quest removes 2 green glasses from CUPBOARD (the mwscript: hook runs RemoveItem on
 //      the content ref, a dialogue-result line): A's facts hold invDelta -2 on it, B's nothing. A
 //      relogs (a fresh engine: the cell state carries invDeltas). A's engine copy of the still
@@ -34,8 +35,7 @@
 // bot's talk:/service:/barter: rows. RETAIL DATA + managed peer + the scanner's tables + an engine
 // baked with 5697dfd35/270c45f35/c34ed2fc2 (findings 159-161). Unrun at commit time.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: taking Albecius' saltrice raises no fight (a small
-// theft bounty is fine); the server relays A's take to B's engine as a delta while B has never
-// opened the sack; the invDelta capture keys the item lower-cased; contstates reads a cupboard B
+// theft bounty is fine); the invDelta capture keys the item lower-cased; contstates reads a cupboard B
 // never opened without resolving it (the Lua getAll does not resolve).
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, copyFileSync, writeFileSync } from 'node:fs';
@@ -173,18 +173,27 @@ export default async function run(ctx) {
   await a.waitFor('String(window.omw.state.chestTakeAll||"") !== ""', STEP, 'A: the take ran');
   assert.equal(await countUntil(ctx, a, SACK.item, (n) => n === before + SACK.n), before + SACK.n, 'A did not get the 10 saltrice');
   await ctx.sleep(5_000 + RESOLVE_WAIT_MS);
-  assert.equal(await engineCount(b, SACK.item), 0,
-    "B never opened the sack, and A's take came back on B's copy (finding 160: the delta's remove was undone by resolve())");
+  // OT3-1633 (hotfix 11 proof, 4c0a9004): a content chest's loot is PER CHARACTER (OT3-82,
+  // containerView): A's take lands on A's own copy and the server relays it to nobody (only a
+  // shared row, a merchant's stock or the peer's, is relayed as a ContainerUpdate). So B's sack
+  // keeps its 10 and B loots their own 10, as in B's single-player game. The old step asserted B
+  // saw 0, a shared-loot rule v2 does not have. Finding 160 (a delta undone by resolve()) is the
+  // shared-row case; the Lua runner pins it.
+  assert.equal(await engineCount(b, SACK.item), SACK.n,
+    "B never opened the sack, and B's own copy lost saltrice A took (loot is per character, OT3-82)");
   const viewB = await openView(b, sackB, SACK.item);
-  assert.equal(viewB, 0, `B's open of the sack shows ${viewB} saltrice that A took`);
+  assert.equal(viewB, SACK.n, `B's open of the sack shows ${viewB} saltrice, not B's own ${SACK.n}`);
   await ctx.sleep(RESOLVE_WAIT_MS);
-  assert.equal(await engineCount(b, SACK.item), 0, "after B's open, B's engine copy of the sack holds A's saltrice again");
+  assert.equal(await engineCount(b, SACK.item), SACK.n, "after B's open, B's engine copy of the sack does not hold B's own saltrice");
   const bBefore = await countOf(b, SACK.item);
   await b.eval('window.omw.state.chestTakeAll = ""; 1');
   await b.cmd(`chesttake::${SACK.item}*`);
+  await b.waitFor('String(window.omw.state.chestTakeAll||"") !== ""', STEP, 'B: the take ran');
+  assert.equal(await countUntil(ctx, b, SACK.item, (n) => n === bBefore + SACK.n), bBefore + SACK.n, "B did not get B's own 10 saltrice");
   await ctx.sleep(6_000);
-  assert.equal(await countOf(b, SACK.item), bBefore, 'B took saltrice out of a sack A emptied (a duplicate)');
-  ctx.log("ok 1: A's take left B's never-opened sack empty, before and after B opened it");
+  assert.equal(await countOf(b, SACK.item), bBefore + SACK.n, "B's take of B's own saltrice was undone");
+  assert.equal(await countOf(a, SACK.item), before + SACK.n, "B's take changed A's pack");
+  ctx.log("ok 1: A's take stayed A's; B's never-opened sack kept B's 10 saltrice, and B looted them");
 
   // --- 2. Finding 161: a quest's removal from a chest nobody opened, for A only.
   await adopt(a, CUPBOARD.id);

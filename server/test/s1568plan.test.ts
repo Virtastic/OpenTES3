@@ -29,9 +29,12 @@ test('s1568: one file, in JOURNEY.md, reads B before B opens, the hooks it uses 
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1568-/.test(f)), ['s1568-unopened-chests-keep-friends-changes.mjs']);
   assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1568 \| s1568-unopened-chests-keep-friends-changes\.mjs \|/m);
   const s = readFileSync(FILE, 'utf8');
-  // Finding 160 is about the copy B never opened: B's engine read must come before B's open.
-  const firstB = s.indexOf('await engineCount(b, SACK.item), 0');
+  // B's never-opened copy is read before B's open, and it keeps B's own 10: loot is per character
+  // (OT3-82); the hotfix 11 proof failed on a step that wanted A's take on B's copy (OT3-1633).
+  const firstB = s.indexOf('await engineCount(b, SACK.item), SACK.n');
   assert.ok(firstB > 0 && firstB < s.indexOf('openView(b, sackB'), "B's unopened copy is read before B opens the sack");
+  assert.ok(!s.includes('await engineCount(b, SACK.item), 0'), "B's copy must not lose A's take (A's loot is A's)");
+  assert.match(s, /countUntil\(ctx, b, SACK\.item, \(n\) => n === bBefore \+ SACK\.n\)/, 'B loots B\'s own 10');
   // Finding 161 needs a fresh engine (invDeltas arrive with the cell state): a relog before the read.
   assert.ok(s.indexOf('relogFresh') < s.indexOf('await engineCount(a, CUPBOARD.item)'));
   const lua = readFileSync(LUA, 'utf8');
