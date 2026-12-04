@@ -91,12 +91,19 @@ const STAGGER_MS = 500, BURST_MS = 2_200, COOLDOWN_MS = 4_000;
 const MASK_D = 60, MIN_MASK = 800, CONTROL_D = 6, ONSET = 0.2;
 const WINDOW = [0.45, 1.1]; // seconds after a region's onset: the overlap, where the old code diverges
 const NOISE_MAX = 0.10, PAIR_MAX = 0.15;
+export const WEATHER_SETTLE_MS = 90_000; // s990's MEASURE_LOOK_WEATHER_S: a weather transition runs ~67 s
 
 // B at the spawn looking along the street yaw; A and C 350 u ahead, 90 u either side of the axis.
 const YAW = 78.7, GAP = 350, SIDE = 90;
-const rad = YAW * Math.PI / 180;
 const B_AT = { ...SPOTS.spawn };
-const ahead = (side) => ({ x: B_AT.x + GAP * Math.sin(rad) - side * Math.cos(rad), y: B_AT.y + GAP * Math.cos(rad) + side * Math.sin(rad), z: B_AT.z });
+// Facing yaw (clockwise from north), forward is (sin, cos) and B's RIGHT is (cos, -sin): side > 0 is right.
+// (The hotfix 10 proof, 4af9ae17, had the sign the other way: A stood on the right and C on the left, so
+// the left-half mask "A" held C's cast and the run judged the wrong copy in each region.)
+export const rightOf = (at, yaw, gap, side) => {
+  const r = yaw * Math.PI / 180;
+  return { x: at.x + gap * Math.sin(r) + side * Math.cos(r), y: at.y + gap * Math.cos(r) - side * Math.sin(r), z: at.z };
+};
+const ahead = (side) => rightOf(B_AT, YAW, GAP, side);
 const A_AT = ahead(-SIDE), C_AT = ahead(SIDE); // A left, C right in B's view
 const away = (p) => ({ x: p.x + 4000, y: p.y, z: p.z + 200 });
 const snap = (p) => `snapto:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`;
@@ -152,7 +159,12 @@ export default async function run(ctx) {
   // the friend stands: s1545 on f694ab05 photographed it in every frame (mask 0 and 26 px, both tries). Closed by
   // its x, as a player would, before any frame is taken.
   for (const x of [a, c, b]) await x.dismissTour();
+  // Clear sky, filed and SETTLED before any frame. The hotfix 10 proof (4af9ae17) took the plate seconds
+  // after the ChangeWeather: the sky was still in its transition (0.015/s, ~67 s, s990 waits 90 s) and
+  // rain streaked every frame, so the control strip moved 7-59 and rain filled both masks (stagger 0).
   await runLine(ctx, b, 'fargoth', 'ChangeWeather "Bitter Coast Region" 0');
+  await b.waitFor(`String(window.omw.state.weatherOverrides||"").split(",").indexOf("w:bitter coast region=0") >= 0`, 30_000, 'B: the clear sky filed');
+  const weather0 = Date.now();
   for (const x of [a, c, b]) { await x.cmd('stance:none').catch(() => {}); await runLine(ctx, x, 'fargoth', 'DisableVanityMode'); }
   await runLine(ctx, b, 'fargoth', 'PCForce1stPerson');
 
@@ -171,6 +183,7 @@ export default async function run(ctx) {
   }
   for (const [x, at] of [[a, A_AT], [c, C_AT]]) await place(ctx, x, away(at));
   await ctx.sleep(4_000);
+  await ctx.sleep(Math.max(0, WEATHER_SETTLE_MS - (Date.now() - weather0)));
   const plateFile = join(OUT, `${RENDERER}-plate.png`);
   await b.screenshot(plateFile);
   const plate = load(plateFile);
