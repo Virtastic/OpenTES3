@@ -54,6 +54,7 @@
 #include <components/sceneutil/workqueue.hpp>
 
 #include <components/files/configurationmanager.hpp>
+#include <components/files/conversion.hpp>
 
 #include <components/version/version.hpp>
 
@@ -190,18 +191,23 @@ namespace
     // offers it as a download and deletes the copy (index.html __omwScreenshot); the vanilla
     // message, when enabled, still follows. Runs on the work queue's thread: MAIN_THREAD_EM_ASM
     // runs the page code (DOM, FS) on the main thread, and the path outlives the blocking call.
+    // The operation's callback receives the bare file name (screenshot000.png), not a path: join it
+    // to the screenshot directory, or the page's FS.readFile resolves it against the FS cwd and
+    // finds nothing (pass 110 shipped that way; review in pass 111).
     struct ScreenCaptureToPage
     {
+        std::filesystem::path mDir;
         std::function<void(std::string)> mNext;
         void operator()(std::string filePath) const
         {
             if (!filePath.empty())
             {
+                const std::string full = Files::pathToUnicodeString(mDir / Files::pathFromUnicodeString(filePath));
                 // clang-format off
                 MAIN_THREAD_EM_ASM({
                     try { if (globalThis.__omwScreenshot) globalThis.__omwScreenshot(UTF8ToString($0)); }
                     catch (e) {}
-                }, filePath.c_str());
+                }, full.c_str());
                 // clang-format on
             }
             mNext(std::move(filePath));
@@ -1060,7 +1066,7 @@ void OMW::Engine::prepareEngine()
         new SceneUtil::WriteScreenshotToFileOperation(mCfgMgr.getScreenshotPath(),
             Settings::general().mScreenshotFormat,
 #ifdef __EMSCRIPTEN__
-            std::function<void(std::string)>(ScreenCaptureToPage{
+            std::function<void(std::string)>(ScreenCaptureToPage{ mCfgMgr.getScreenshotPath(),
 #endif
                 Settings::general().mNotifyOnSavedScreenshot
                     ? std::function<void(std::string)>(ScreenCaptureMessageBox{})

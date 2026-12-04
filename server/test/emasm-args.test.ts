@@ -15,7 +15,7 @@ const opts = DIRS.every((d) => existsSync(d)) ? {} : { skip: 'the engine sources
 /** The JS body of each EM_ASM*( { ... } , args) call: from its opening brace to the matching one. */
 export function emAsmBodies(src: string): string[] {
   const out: string[] = [];
-  for (const m of src.matchAll(/\bEM_ASM(?:_INT|_DOUBLE|_PTR)?\s*\(\s*\{/g)) {
+  for (const m of src.matchAll(/\b(?:MAIN_THREAD_(?:ASYNC_)?)?EM_ASM(?:_INT|_DOUBLE|_PTR)?\s*\(\s*\{/g)) {
     let depth = 0;
     const start = (m.index ?? 0) + m[0].length - 1;
     for (let i = start; i < src.length; i++) {
@@ -43,6 +43,9 @@ test('emAsmBodies / maxArg read an EM_ASM call', () => {
   const b = emAsmBodies(src);
   assert.equal(b.length, 2);
   assert.deepEqual(b.map(maxArg), [16, 3]);
+  // OT3-1644 review: `\bEM_ASM` never matched inside MAIN_THREAD_EM_ASM (no word boundary after `_`),
+  // so the proxied calls (screenshot hand-off, window manager) were never scanned.
+  assert.deepEqual(emAsmBodies('MAIN_THREAD_EM_ASM({ f($16); }, 0);\nMAIN_THREAD_ASYNC_EM_ASM({ g($2); }, 0, 1, 2);').map(maxArg), [16, 2]);
 });
 
 test('no EM_ASM in the engine or the WebGPU backend uses an argument past $15', opts, () => {

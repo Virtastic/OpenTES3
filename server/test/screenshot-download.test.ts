@@ -54,5 +54,18 @@ test('a missing file downloads nothing', opts, () => {
 test('the engine hands every written screenshot to the page, the vanilla message after', opts, () => {
   const e = readFileSync(engineUrl, 'utf8');
   assert.match(e, /struct ScreenCaptureToPage[\s\S]*?MAIN_THREAD_EM_ASM\([\s\S]*?__omwScreenshot\(UTF8ToString\(\$0\)\)[\s\S]*?mNext\(std::move\(filePath\)\)/);
-  assert.match(e, /ScreenCaptureToPage\{\s*#endif\s*Settings::general\(\)\.mNotifyOnSavedScreenshot/);
+  assert.match(e, /ScreenCaptureToPage\{ mCfgMgr\.getScreenshotPath\(\),\s*#endif\s*Settings::general\(\)\.mNotifyOnSavedScreenshot/);
+});
+
+// Pass 111 review: the capture operation's callback gets the bare file name (screenshot000.png). Pass
+// 110 handed that to the page, whose FS.readFile resolved it against the FS cwd: nothing downloaded
+// through the hook, nothing unlinked; the only download was screencapture.cpp's own older EM_ASM block.
+const capUrl = new URL('../../openmw/components/sceneutil/screencapture.cpp', import.meta.url);
+test('the page gets the full path, and the capture has one download path', opts, () => {
+  const e = readFileSync(engineUrl, 'utf8');
+  const body = /struct ScreenCaptureToPage[\s\S]*?\n    \};/.exec(e)?.[0] ?? '';
+  assert.match(body, /mDir \/ Files::pathFromUnicodeString\(filePath\)/);
+  assert.match(body, /\}, full\.c_str\(\)\);/);
+  assert.match(readFileSync(capUrl, 'utf8'), /mCallback\(Files::pathToUnicodeString\(fileName\)\)/, 'callback still gets the bare name');
+  assert.doesNotMatch(readFileSync(capUrl, 'utf8'), /EM_ASM/, 'no second download in screencapture.cpp');
 });
