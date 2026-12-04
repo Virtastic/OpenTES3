@@ -11,7 +11,7 @@ Step-2 calls still without a patch. The effort figures are estimates, not measur
 - **OT3-1207 water splashes**: needs new particle emitters, plus hooks for bodies, arrows and wading. About 2-3 days.
 - **OT3-1233 blood on the ground** (setting, default off): needs a decal or projected-quad system with fade-out. About 2-3 days.
 - **OT3-1350 Dwemer steam**: needs a new particle system on the 41 stacks, plus wind. About 1-2 days.
-- **OT3-1359 underwater wobble** (high preset only, with a checkbox): needs a post-process pass on both renderers, plus the WGSL port. About 1-2 days.
+- **OT3-1359 underwater wobble** (high preset only, with a checkbox): one hidden `disable_abovewater` omwfx pass appended like edgeaa; WebGPU gets it from the existing WGSL bake, no hand port. About 1 day. Plan: `look-OT3-1359-plan.md` (pass 150).
 - **OT3-1412 eyeshine**: needs shader work, plus a UV mask measured by hand for each of the 5 creatures. About 3 days.
 - **OT3-1184 (G3)**: depends on G1's glowMap split landing first. About 1 day after G1.
 - **OT3-1351 night horizon lift**: already has `?nightlift=1`, so it needs no new patch. Answer it from the batch stills.

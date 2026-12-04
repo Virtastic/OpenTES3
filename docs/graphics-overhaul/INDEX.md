@@ -219,6 +219,7 @@ ticket carries the item; "comment" = measurement numbers added to that ticket.
 | `water-ripples-wakes-splashes.md` | WR1: OT3-1174 (P1); WR2: OT3-1180 (P1); WR3: OT3-1196 (P2); WR4: OT3-1198 (P2); WR5: OT3-1207 (P2, LOOK CALL); WR6: OT3-1215 (P3); WR7: OT3-1222 (P3) |
 | `water-falls-fountains-mist.md` | WF0: OT3-1242 (P1); WF1: folded OT3-1149; WF2: OT3-1248 (P2); WF3: OT3-1257 (P2); WF4: OT3-1264 (P2); WF5+WF6: OT3-1274 (P3); WF7: OT3-1280 (P3) |
 | `water-absorption-caustics-regions.md` | A1: folded OT3-1147; A2+A4: OT3-1306 (P2, LOOK CALL); A3: OT3-1315 (P2, LOOK CALL); underwater fog by region: in OT3-1335 (U2) |
+| `look-OT3-1359-plan.md` | OT3-1359 underwater wobble implementation plan (files, shader, `?uwwobble=` flag off by default, cost, risks, static test); pass 150 |
 | `underwater-view-diving.md` | U1: OT3-1326 (P1); U2: OT3-1335 (P1); U3: OT3-1348 (P2, LOOK CALL); U4: OT3-1353 (P2, LOOK CALL); U5: OT3-1356 (P3); U6: OT3-1340 (P1); U7: OT3-1359 (P3, LOOK CALL) |
 | `fog-exterior-aerial-weather.md` | E0: OT3-1172 (P1, LOOK CALL); E1: OT3-1186 (P2); E2: OT3-1197 (P2); E3: OT3-1225 (P2, LOOK CALL); E4: folded OT3-1110 |
 | `fog-night-moonlit-haze-mournhold.md` | NH1: OT3-1267 (P2, LOOK CALL); NH2: not a ticket (an idea, not proposed); Q1: OT3-1277 (P2); Q2: OT3-1281 (P3) |
