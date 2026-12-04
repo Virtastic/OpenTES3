@@ -2261,3 +2261,9 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
   tsc rc 0, Lua runner 4347/0 RUNNER COMPLETE. Not baked, not run.
 - Proof after a yes and a bake: s1280 `solstheim-moesring-blizzard` pose (pass 188) with and without the flag,
   plus a short walk: flakes stay put in the world with it, slide with the eye without.
+
+## Pass 191 (2026-12-04): memory budget on low-end devices
+
+- New note `memory-budget.md`. Key finding: `engine.cpp:1037` keeps every decoded texture in the wasm heap after upload
+  (`setUnRefImageDataAfterApply(false)`), and GPUs without S3TC get CPU-decoded RGBA (4-8x). heapMb=1536 is the reservation,
+  not RSS; the memory watch judges it and never fires. Tickets OT3-1653..1656 filed under OT3-1065. Code reading only, no run.
