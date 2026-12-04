@@ -105,6 +105,11 @@
    "run": "client",
    "reason": "OT3-1063 finding 179: the Sandas tomb chest sets the skeleton champions' getimBoy, read by their client-class BILL_GTs_Skeletal_Guardians (StartCombat Player). On the peer the write never reached the readers: the risen guardians never attacked. The opener's client runs it.",
    "textHash": "3de17e6c9fa39c41"
+  },
+  "weatherpowerscript": {
+   "run": "client",
+   "reason": "OT3-1063 finding 182: the Dwemer Coherer in the TR_ShowPower power box (act_dwe_powerbox00) hides itself until act_dwe_powerbox00.PowerOn is 1, a local the client-class powerboxScript sets when the character places the coherer. On the peer PowerOn stayed 0, so the peer kept the coherer disabled over the client's Enable: the placed coherer never showed. The character's client runs it against its own box.",
+   "textHash": "9902f202af64d558"
   }
  }
 }

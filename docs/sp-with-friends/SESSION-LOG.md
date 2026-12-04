@@ -1201,3 +1201,13 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - Not done (next pass): Great Bazaar per-character stock, Plaza Brindisi Dorom fights (MatchMake*,
   SadriFight, karrod*), Godsreach houses; the audit lead of 181 (world scripts reading client-class locals).
 - Next finding 182.
+
+## Pass 127 (2026-12-04): world scripts reading client-class locals
+
+- **Finding 181's lead, done:** retail has four world-class scripts that read a local of an object carrying a
+  client-class script: the fab_cent trio (181, leave) and weatherpowerscript.
+- **Finding 182 (OT3-1664), fixed (tables):** weatherpowerscript is client class; guard test in
+  peermemberwrites.test.ts.
+- Not done (next pass): Great Bazaar per-character stock, Plaza Brindisi Dorom fights (MatchMake*,
+  SadriFight, karrod*), Godsreach houses.
+- Next finding 183.
