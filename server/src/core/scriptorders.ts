@@ -68,8 +68,9 @@
 //     client. Per (holder session, actor or copy, script, stat, |value|) the server keeps the net
 //     sign of what it forwarded; an order is taken only while the net stays 0 or the first order's
 //     sign (a bribe and its restore: -40 then +40, again for the next briber). Anything past that
-//     is dropped ('mod_applied'). The actor's death (resurrect: spriggans) and a new holder session
-//     (fresh actors) forget it.
+//     is dropped ('mod_applied'). Finding 125 widens it to ModCurrent<stat> and the relative AI
+//     settings (ModFight ...); dialogue results stay per line. The actor's death (resurrect:
+//     spriggans) and a new holder session (fresh actors) forget it.
 //   - OT3-900: an order from a script whose effect on other actors the server computes itself
 //     (ashvampire: each ash vampire a character killed weakens THEIR Dagoth Ur, core/deathweakens.ts)
 //     is dropped ('server_computed'): the weakening comes from the character's facts, not a copy of
@@ -342,13 +343,22 @@ export class ScriptOrders {
       || !this.withinRate(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
 
     // Finding 124: a relative stat change is the actor's one-shot, not each client's.
-    if (kind === 'stat' && args.op === 'mod' && typeof args.value === 'number' && args.value !== 0) {
-      const key = `${holder.id}|${vphase ?? ''}|${ref.key}|${(o.script ?? '').toLowerCase()}|${args.stat}|${Math.abs(args.value)}`;
+    // Finding 125: the same for the other relative changes to the actor's own condition: a
+    // ModFight / ModAlarm / ModFlee / ModHello (clientScript's `"Audenian Valius"->ModFight 30`
+    // once its `state` local is set, per client) and a ModCurrent<stat> (PlagueOrdBasement's
+    // `modcurrentfatigue -10000` knockout under its `knockedout` local). A dialogue result is a
+    // line the player chose (an insult's ModFight 10 is repeatable in the single-player game too):
+    // never deduped here.
+    const relative = (kind === 'stat' && (args.op === 'mod' || args.op === 'modcurrent'))
+      || (kind === 'aisetting' && args.op === 'mod');
+    if (relative && typeof args.value === 'number' && args.value !== 0 && !(o.script ?? '').startsWith('@dialogue:')) {
+      const what = kind === 'stat' ? `${args.op}:${String(args.stat)}` : `ai:${String(args.setting)}`;
+      const key = `${holder.id}|${vphase ?? ''}|${ref.key}|${(o.script ?? '').toLowerCase()}|${what}|${Math.abs(args.value)}`;
       const sign = Math.sign(args.value);
       const cur = this.modNet.get(key);
       const next = (cur?.net ?? 0) + sign;
       const first = cur?.first ?? sign;
-      if (next !== 0 && next !== first) return drop('mod_applied', { stat: String(args.stat), value: args.value });
+      if (next !== 0 && next !== first) return drop('mod_applied', { stat: String(args.stat ?? args.setting), value: args.value });
       if (this.modNet.size >= ScriptOrders.MAX_REMEMBERED && !cur) this.modNet.clear();
       this.modNet.set(key, { net: next, first });
     }

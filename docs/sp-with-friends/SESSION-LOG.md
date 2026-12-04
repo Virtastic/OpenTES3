@@ -514,3 +514,10 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   client.
 - Lead: a scenario where two friends enter a clan lair (for example Aundae's) one after the other.
   The peer should log only one `stat restoration` order for each vampire.
+
+## Pass 52 (2026-12-04): which other one-shot orders stack per client
+
+- Audited every order kind and script effect a client-class script sends to the shared world
+  (list in 125). Only relative ones stack: **finding 125** (OT3-1589) widens 124's rule to
+  ModCurrent<stat> and ModFight/ModAlarm/ModFlee/ModHello; dialogue results stay per line.
+- s1557 is new: A then B boot into Ashmelech; one Restoration order per vampire. Not run.

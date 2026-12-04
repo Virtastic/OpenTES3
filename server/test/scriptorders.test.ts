@@ -152,6 +152,35 @@ test('ScriptOrders: finding 124 a clan vampire\'s ModRestoration 75 (Vampire_Aun
   assert.equal(await r.orders.handle(b, g(2000)), 'mod_applied');
 });
 
+test('ScriptOrders: finding 125 ModFight and ModCurrent<stat> from a one-shot script are the actor\'s once; a dialogue line is not deduped', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brin');
+  // clientScript: `"Audenian Valius"->ModFight 30` once each client sees bk_clientlist.
+  const fight = o('aisetting', { op: 'mod', setting: 'fight', value: 30 }, REF, 'clientScript');
+  assert.equal(await r.orders.handle(a, fight), 'forwarded', 'the first friend with the list');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, fight), 'mod_applied', 'a second friend: Audenian is +30 once, not +60');
+  r.tick(3_600_000);
+  assert.equal(await r.orders.handle(a, fight), 'mod_applied', 'a relog');
+  // PlagueOrdBasement: `modcurrentfatigue -10000` under `knockedout`.
+  const ko = o('stat', { op: 'modcurrent', stat: 'fatigue', value: -10000 }, REF2, 'PlagueOrdBasement');
+  assert.equal(await r.orders.handle(a, ko), 'forwarded');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, ko), 'mod_applied');
+  // An insult's ModFight 10 (a dialogue result) is the player's line each time, as in the single-player game.
+  const insult = o('aisetting', { op: 'mod', setting: 'fight', value: 10 }, REF2, '@dialogue:12345');
+  assert.equal(await r.orders.handle(a, insult), 'forwarded');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(a, insult), 'forwarded');
+  // Set forms stay idempotent and outside the rule.
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, o('aisetting', { op: 'set', setting: 'fight', value: 90 }, REF, 'clientScript')), 'forwarded');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(a, o('aisetting', { op: 'set', setting: 'fight', value: 90 }, REF, 'clientScript')), 'forwarded');
+  assert.equal(r.toPeer().length, 6);
+});
+
 test("ScriptOrders: finding 124 a weakening and its restore pair up -- the next briber's bribe and restore reach Karrod, a second concurrent bribe does not stack", async () => {
   const r = rig();
   const a = r.add(7, 'Avis');
