@@ -165,7 +165,9 @@ off path), so the run-wide `HARNESS_SCRIPT_CLASSES=1` would not measure them. `v
   while off stay valid (with the switch on every client-class script is filed that way). Client-class locals the
   peer's dummy wrote into the shared cell snapshot while off are no longer refreshed by anyone; a character's own
   filed value wins over them, and a character who never set one reads the snapshot's, as the peer's run left it
-  (the same value it reads today). Not a blocker; watch `peer_client_locals` counts after the deploy.
+  (the same value it reads today). Not a blocker; watch `peer_client_locals` counts after the deploy. Pass 132
+  (finding 185, OT3-1668): those residue values are now left out of the snapshot for client-class refs
+  (`client-local-refs.json`, a send-time filter, no migration), so a character with no own value starts from the default.
 - The engine pin and the rest of the deploy are unchanged: the switch ships the class table at join, which every
   current engine reads (OT3-282).
 

@@ -541,7 +541,8 @@ export function viewerFree(doc: CellDoc, charId: string | undefined, ownMemberVa
 
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
   charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts,
-  arrivals?: readonly ArrivalRow[], corpse?: (refKey: string) => boolean, ownOverFacts = false): Record<string, JsLike> {
+  arrivals?: readonly ArrivalRow[], corpse?: (refKey: string) => boolean, ownOverFacts = false,
+  staleShared?: (refKey: string) => boolean): Record<string, JsLike> {
   const locks: Record<string, JsLike> = {};
   for (const [key, level] of Object.entries(doc.locks)) locks[key] = level === null ? {} : { lockLevel: level };
   for (const key of unlockedBy(doc, charId)) locks[key] = {}; // OT3-381: what this character opened by hand
@@ -576,6 +577,11 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
   // Bounded like placed/deleted; past the cap the cell simply sends none.
   if (withMemberVars) {
     const mv: Record<string, Record<string, number>> = memberVarEntries(doc) <= MAX_MEMBER_VARS_PER_CELL ? { ...(doc.memberVars ?? {}) } : {};
+    // OT3-1063 (finding 185): a client-class script's locals in the SHARED record are the sim peer's
+    // dummy run from before OT3-792 (live 2026-11-16..28; hircine2Script speech 11 polls a box that
+    // never opens). Nobody writes them any more (scriptClasses on, or peerClientLocals "drop"), so
+    // they are left out; each character's own value (below) and the script's default stand.
+    if (staleShared) for (const ref of Object.keys(mv)) if (staleShared(ref)) delete mv[ref];
     // OT3-113: this character's own NPC locals win over the cell's (their progress, not anyone's).
     for (const [ref, vars] of Object.entries(ownMemberVars ?? {})) mv[ref] = { ...(mv[ref] ?? {}), ...vars };
     body['memberVars'] = mv;
@@ -1193,6 +1199,9 @@ export class WorldState {
   onHolderGained?: (cellKey: string) => void;
   /** OT3-113: a character's own NPC locals in one cell (refKey -> name -> value). */
   charMemberVars?: (charId: string, cellKey: string) => Record<string, Record<string, number>> | undefined;
+  /** OT3-1063 (finding 185): true for a ref whose shared-record locals are stale peer residue (its
+   *  script is client class and peer writes of it are no longer filed). Unset = none. */
+  staleSharedLocal?: (refKey: string) => boolean;
   /** OT3-1063 (finding 046): an actor walked from one cell to another: each character's own
    *  locals of it move with it (quests.ts rehomeCharMemberVars). */
   moveCharMemberVars?: (fromCell: string, toCell: string, refKey: string) => void;
@@ -7105,7 +7114,7 @@ export class WorldState {
       const rows = this.rowsCharOf(player, cellKey); // OT3-1619: their own taken/unlocked/disarmed/copies
       const body = !player.system && this.shareCellBase && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
-        : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseIn(cellKey), rows !== viewer);
+        : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseIn(cellKey), rows !== viewer, this.staleSharedLocal);
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
@@ -7140,7 +7149,7 @@ export class WorldState {
     if (hit && hit.doc === doc && hit.gen === gen && hit.mv === withMv && hit.deaths === deathsKey) {
       this.cellBaseStats.reused++;
       if (this.cellBaseVerifyEvery <= 0 || this.cellBaseStats.reused % this.cellBaseVerifyEvery !== 0) return hit.body;
-      const fresh = cellStateBody(cellKey, doc, deaths, withMv);
+      const fresh = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, false, this.staleSharedLocal);
       if (eventPayload('WorldCellState', fresh).equals(eventPayload('WorldCellState', hit.body))) return hit.body;
       this.cellBaseStats.stale++;
       log('warn', 'world.cell_base_stale', { cellKey });
@@ -7148,7 +7157,7 @@ export class WorldState {
       hit.body = fresh;
       return fresh;
     }
-    const body = cellStateBody(cellKey, doc, deaths, withMv);
+    const body = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, false, this.staleSharedLocal);
     pinPayload(body);
     this.cellBaseStats.built++;
     // Bounded, oldest first: a ring cell nobody stands in is never vacated, and an entry holds its

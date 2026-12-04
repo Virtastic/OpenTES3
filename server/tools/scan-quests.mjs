@@ -340,6 +340,26 @@ export function memberReads(placed, scripts, classes) {
   return out;
 }
 
+/** OT3-1063 (finding 185): client-local-refs.json -- cellKey -> refKey -> script id: every placed ref
+ *  whose attached script is CLIENT class (or a day counter, which personalDayCounters files per
+ *  character). Such a script's locals are each character's own (filed on the character); a value in
+ *  the shared cell record can only be the sim peer's dummy run from before OT3-792 dropped those
+ *  writes (live 2026-11-16..28), and the server leaves it out of the cell snapshot. */
+export function clientLocalRefs(placed, classes) {
+  const scriptOf = new Map(); // object id -> script id
+  for (const [id, row] of Object.entries(classes)) {
+    const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
+    if (row?.run !== 'client' && !dayCounter) continue;
+    for (const obj of row.attachedTo ?? []) if (typeof obj === 'string') scriptOf.set(obj.toLowerCase(), id.toLowerCase());
+  }
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const script = p.cell ? scriptOf.get(String(p.id).toLowerCase()) : undefined;
+    if (script) (out[p.cell] ??= {})[refKey] = script;
+  }
+  return out;
+}
+
 /** Finding 130 (OT3-1594): the other objects' locals a script SETS (`set "odral helvi".replacedDocs
  *  to 1`, `set holmar.elfdeath to 1`), as [object, local] pairs, lowercased, sorted, deduplicated. */
 export function memberWritesOf(text) {
@@ -2376,6 +2396,8 @@ export function scan(files, opts = {}) {
   const memberReadRefs = memberReads(db.placed, db.scripts, classes); // finding 117 (OT3-1580)
   report.memberReads = Object.values(memberReadRefs).reduce((n, c) => n + Object.keys(c).length, 0);
   const memberWriteRefs = memberWrites(db.placed, db.scripts, classes); // finding 130 (OT3-1594)
+  const clientLocals = clientLocalRefs(db.placed, classes); // finding 185
+  report.clientLocalRefs = Object.values(clientLocals).reduce((n, c) => n + Object.keys(c).length, 0);
   report.memberWrites = Object.values(memberWriteRefs).reduce((n, w) => n + Object.values(w).reduce((m, c) => m + Object.keys(c).length, 0), 0);
   const guards = guardRefs(db.placed, fineNpcs(db.dials, db.guardNpcs, db.npcClass, db.npcFaction));
   report.guardRefs = Object.values(guards).reduce((n, c) => n + Object.keys(c).length, 0);
@@ -2399,7 +2421,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, blessings, menuWaits, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, clientLocals, blessings, menuWaits, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -2707,6 +2729,7 @@ export function writeTables(outDir, t) {
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
   if (t.memberReads) w('member-reads.json', t.memberReads); // finding 117, OT3-1580 (optional for the server)
   if (t.memberWrites) w('member-writes.json', t.memberWrites); // finding 130, OT3-1594 (optional for the server)
+  if (t.clientLocals) w('client-local-refs.json', t.clientLocals); // finding 185 (optional for the server)
   if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)
   if (t.menuWaits) w('menu-locals.json', t.menuWaits); // finding 171 (optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)

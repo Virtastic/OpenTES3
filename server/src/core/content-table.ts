@@ -750,6 +750,22 @@ export class ContentTable {
   }
   memberReadsOf(refKey: string): ReadonlySet<string> | undefined { return this.memberReadVars.get(refKey); }
   get memberReadCount(): number { return this.memberReadVars.size; }
+  /** OT3-1063 (finding 185): client-local-refs.json -- cellKey -> refKey -> script id: the refs whose
+   *  attached script is client class (tools/scan-quests.mjs clientLocalRefs). Unset = no table. */
+  private rawClientLocalRefs: Record<string, Record<string, unknown>> | undefined = undefined;
+  private clientLocalScripts = new Map<string, string>();
+  setClientLocalRefs(table: Record<string, Record<string, unknown>>): void {
+    this.rawClientLocalRefs = table;
+    const out = new Map<string, string>();
+    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) if (typeof v === 'string' && v.length > 0 && v.length <= 64) out.set(r, v.toLowerCase());
+    }
+    this.clientLocalScripts = out;
+  }
+  /** The attached script of `refKey` when the table lists it (a client-class or day-counter script). */
+  clientLocalScriptOf(refKey: string): string | undefined { return this.clientLocalScripts.get(refKey); }
+  get clientLocalRefCount(): number { return this.clientLocalScripts.size; }
   /** Finding 130 (OT3-1594): member-writes.json -- writer cellKey -> target cellKey -> refKey ->
    *  [locals]: the cross-cell object locals an attached client-class script writes (tools/scan-
    *  quests.mjs memberWrites). Unset = no table: every out-of-reach write is refused, as before. */
@@ -967,6 +983,7 @@ export class ContentTable {
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
     if (this.rawMemberReads) this.setMemberReads(this.rawMemberReads); // finding 117 (OT3-1580)
     if (this.rawMemberWrites) this.setMemberWrites(this.rawMemberWrites); // finding 130 (OT3-1594)
+    if (this.rawClientLocalRefs) this.setClientLocalRefs(this.rawClientLocalRefs); // finding 185
     if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
     if (this.rawMenuLocals) this.setMenuLocals(this.rawMenuLocals); // finding 171
@@ -1344,6 +1361,13 @@ export class ContentTable {
         log('info', 'content_table.member_reads', { refs: table.memberReadCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_member_reads', { error: String(err) });
+      }
+      // Finding 185: the refs whose attached script is client class. Missing = none.
+      try {
+        table.setClientLocalRefs(JSON.parse(await readFile(join(phaseDir, 'client-local-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.client_local_refs', { refs: table.clientLocalRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_client_local_refs', { error: String(err) });
       }
       // Finding 130 (OT3-1594): the cross-cell object locals a client script writes. Missing = none.
       try {

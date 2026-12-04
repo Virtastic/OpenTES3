@@ -1064,6 +1064,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   moderation.setQuarantinePolicy(DECLARED_STATE_ANOMALIES);
   const isQuarantined = (accountKey: string): boolean => moderation.isQuarantined(accountKey);
   // OT3-113; finding 171: without the menu-wait values (a shrine's open question) filed before the fix.
+  // OT3-1063 (finding 185): a client-class script's locals in a shared cell record are the peer's
+  // pre-OT3-792 residue once its writes are no longer filed (scriptClasses on, or peerClientLocals drop).
+  world.staleSharedLocal = (refKey) => {
+    if (!config.sharing.scriptClasses && config.sharing.peerClientLocals === 'observe') return false;
+    const script = contentTable.clientLocalScriptOf(refKey);
+    return script !== undefined && contentTable.censusClassOf(script) === 'client';
+  };
   world.charMemberVars = (charId, cellKey) => withoutMenuWaits(cellKey, playerStore.getCached(charId)?.memberVars?.[cellKey], contentTable.isMenuWait.bind(contentTable));
   world.setQuarantineCheck(isQuarantined);
   world.setDropEnforcement(config.economy.refuseUnownedDrops);
