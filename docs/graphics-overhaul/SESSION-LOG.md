@@ -2232,3 +2232,10 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
 ## Pass 183 (2026-12-04): WebGL2 program link stalls
 
 - New note `webgl2-program-link-stalls.md`: OSG links synchronously, the parallel-compile extension is unused, and the ICO pre-links only the programs on loaded cells. The shaderlog evidence shows about 30-35 programs a session. Proposes a counter parallel to OT3-1649. Comment posted on OT3-1649. Notes only.
+
+## Pass 184 (2026-12-04): the WebGL2 link counter as a diff
+
+- `webgl2-link-telemetry.diff` (in `~/opentes3-work/gfx-diffs-combined/`): page-side wrap of `linkProgram` and the
+  first `LINK_STATUS` query in `omwGlPerfInstall`; ` programsNew= linkMs= linkMaxMs=` on the WebGL2 `[telemetry]`
+  line when non-zero. New glperf.test.ts case fails before, 13/13 after; applies clean on `8ec2af635`. No OSG
+  rebuild, rides the next engine bake. Comment on OT3-1649. Notes only.

@@ -103,3 +103,27 @@ engine rebake.
 
 Priority: counter P2 (cheap, closes a blind spot on the default renderer); parallel link P2
 pending the counter; prewarm list P3.
+
+## Pass 184: the counter as an exact diff (page only, no OSG rebuild)
+
+- Diff: `~/opentes3-work/gfx-diffs-combined/webgl2-link-telemetry.diff` (play/index.html + server/test/glperf.test.ts).
+  `git apply --check` clean on `8ec2af635`. Not applied.
+- **Where:** not in OSG and not in the engine. The page already wraps the game's WebGL2 context
+  (`omwGlPerfInstall`, OT3-1074) for draws/progs/texb, and emscripten's GL calls go through that object.
+  The diff wraps two more methods there: `linkProgram` (count one `programsNew`, time the call) and
+  `getProgramParameter(p, LINK_STATUS)` (the first query after a link; the wait lands there, OSG asks it on
+  the next line). Both times add up per link into `linkMs`; the slowest link of the window is `linkMaxMs`
+  (reset each window like `gpuMaxNs`). Later queries and other pnames pass through untimed. A WeakMap keys the
+  pending link by program object.
+- **How it reaches the line:** `omwGlPerfWindow` adds window deltas `programsNew`/`linkMs` and `linkMaxMs` to
+  `window.__omwGlPerf`; `omwGlPerfTelemetry` appends ` programsNew=<n> linkMs=<x.x> linkMaxMs=<x.x>` on WebGL2,
+  only when the window made a link (the WebGPU branch and its `pipelinesNew=`/`pipelineMs=` are untouched).
+  `?glperf=0` turns it off with the rest.
+- **Test:** a new glperf.test.ts case (fake context, injected clock): two links, 2+30 and 2+8 ms, a repeat query
+  and another pname, then the window (programsNew=2, linkMs=42, linkMaxMs=32), the exact telemetry fields, and
+  the next window empty with the max reset. Before the diff: fails (`programsNew` undefined). After: 13/13 pass.
+- **Cost:** no OSG/deps rebuild, no wasm relink, no Lua change. `index.html` ships in the engine image, so it
+  rides the next engine bake (or a statics-only image rebuild). Runtime: two `performance.now()` per link
+  (~30 a session) and one pname compare per `getProgramParameter` call. Release-safe (no test hook).
+- Limit: if the engine ever runs GL on a pthread (OffscreenCanvas proxy), the page wrap would see nothing; the
+  same holds for draws=/progs= today, so the counters would go to zero together and be noticed.
