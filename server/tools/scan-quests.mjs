@@ -259,6 +259,51 @@ export function deadCountTally(text) {
   return dead.size ? [...dead].sort() : null;
 }
 
+/** Finding 165 (OT3-1639): A SCRIPT THAT ONLY WATCHES WHETHER THE CHARACTER'S FOLLOWER IS FOLLOWING
+ *  AND NEAR. Drulene Falen's druleneScript sets her own `corkyFollow` to 1 once Corky
+ *  (guar_llovyn_unique) runs AiFollow (`GetCurrentAiPackage == 3`) within 1000 units of her, and her
+ *  "Corky" sale line is gated on that local. Corky follows a character because Llovyn Andus's
+ *  dialogue ordered him to: on the peer that order forks him into a copy only that character's
+ *  phase sees (escort.ts), so the peer's causer-less copy of druleneScript, running on the shared
+ *  Drulene, read the untouched original at Llovyn's farm and nobody could ever sell Corky (and a
+ *  value it did set would have been relayed to everyone in the hut). Each client's puppet of its own
+ *  Corky reports the holder's package (OT3-356), so the character's client is where the question
+ *  has its answer. (On retail data the offer is also shadowed by Drulene's earlier "He's doing fine"
+ *  line, filtered on Corky alive only, so this matters to a data patch that fixes her line order.) Narrow: only if / elseif / else / endif / return, locals declared and set to
+ *  numbers or to `( <local> + GetSecondsPassed )`, conditions on `MenuMode`, its own locals,
+ *  `"X"->GetCurrentAiPackage` or `GetDistance "X"`; no other statement. Returns the watched ids
+ *  (lowercased, sorted, non-empty), or null. The caller requires each to be ordered to follow or
+ *  escort the player by dialogue or by a character's own script. */
+export function followWatch(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(), watched = new Set();
+  const cmp = '(==|>=|<=|!=|>|<|=)\\s*-?\\d+(?:\\.\\d+)?';
+  for (const l of lines) { const m = l.match(/^(short|long|float)\s+([^\s,;]+)/); if (m) locals.add(m[2]); }
+  for (const l of lines) {
+    if (/^(short|long|float|begin|end|endif|else|return)\b/.test(l)) continue;
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+(.*)$/);
+    if (s && locals.has(s[1])) {
+      const v = s[2].trim();
+      if (/^-?\d+(\.\d+)?$/.test(v)) continue;
+      const g = v.match(/^\(\s*([a-z_]\w*)\s*\+\s*getsecondspassed\s*\)$/);
+      if (g && locals.has(g[1])) continue;
+      return null;
+    }
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const cond = c[1].trim();
+    if (/^menumode\s*(==|=)\s*[01]$/.test(cond)) continue;
+    const a = cond.match(new RegExp(`^(?:"([^"]+)"|([a-z_][\\w']*))\\s*->\\s*getcurrentaipackage\\s*${cmp}$`));
+    if (a) { watched.add(a[1] ?? a[2]); continue; }
+    const d = cond.match(new RegExp(`^getdistance\\s*,?\\s*(?:"([^"]+)"|([a-z_][\\w']*))\\s*${cmp}$`));
+    if (d) { if ((d[1] ?? d[2]) === 'player') return null; watched.add(d[1] ?? d[2]); continue; }
+    const v = cond.match(new RegExp(`^([a-z_]\\w*)\\s*${cmp}$`));
+    if (v && locals.has(v[1])) continue;
+    return null;
+  }
+  return watched.size ? [...watched].sort() : null;
+}
+
 /** Finding 117 (OT3-1580): the other objects' locals a script reads in a condition
  *  (`if ( therdon.change == 1 )`), as [object, local] pairs, lowercased, sorted, deduplicated. */
 export function memberReadsOf(text) {
@@ -1493,6 +1538,16 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
     if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length) continue;
     const counted = deadCountTally(text);
     if (counted && counted.every(handled)) a.readsPlayer = [...new Set([...a.readsPlayer, 'dead-tally'])].sort();
+  }
+  // Finding 165 (OT3-1639): a watch of a follower that dialogue or the character's own script orders to follow the player.
+  const followOrder = (obj) => new RegExp(`(^|\\n)\\s*(?:"${esc(obj)}"|${/\s/.test(obj) ? '(?!)' : esc(obj)})\\s*->\\s*ai(?:follow|escort)(?:cell)?\\b[^\\n]*\\bplayer\\b`, 'i');
+  const ordered = (obj) => results.some((r) => followOrder(obj).test(r.text))
+    || [...db.scripts].some(([sid, st]) => mine(sid) && followOrder(obj).test(st));
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length) continue;
+    const watched = followWatch(text);
+    if (watched && watched.every(ordered)) a.readsPlayer = [...new Set([...a.readsPlayer, 'follow-watch'])].sort();
   }
 }
 

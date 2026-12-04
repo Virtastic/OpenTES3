@@ -939,3 +939,24 @@ test('finding 164: a kill tally of actors a client script toggles (IgnatiusScrip
   assert.deepEqual([c.ignatiusscript2.run, c.ignatiusscript2.analysis.readsPlayer], ['client', ['dead-tally']]);
   assert.equal(c.twintally.run, 'world', 'a tally of actors only a world script toggles stays world');
 });
+
+// OT3-1639 (finding 165): Drulene Falen's druleneScript sets her own corkyFollow to 1 once Corky
+// (guar_llovyn_unique) follows within 1000 units, and her "Corky" sale line reads that local.
+// Llovyn Andus's dialogue orders Corky to AiFollow the player, which on the peer forks him into a
+// copy only that character's phase sees, so the peer's causer-less druleneScript on the shared
+// Drulene read the original at the farm and nobody could sell him. The watch is the character's:
+// client class. A twin watching a guar a world script has follow an NPC stays world.
+test('finding 165: a watch of a follower dialogue orders to follow the player (druleneScript) is client class', () => {
+  const watch = (name: string, guar: string) => `Begin ${name}\nshort corkyFollow\nfloat counter\nif ( corkyFollow == 2 )\n\tReturn\nendif\nif ( counter < 3 )\n\tSet counter to ( counter + GetSecondsPassed )\nendif\nSet counter to 0\nif ( "${guar}"->GetCurrentAiPackage == 3 )\n\tif ( GetDistance "${guar}" < 1000 )\n\t\tSet corkyFollow to 1\n\tendif\nendif\nEnd`;
+  const t = run([[
+    scpt('drulenescript', watch('druleneScript', 'guar_llovyn_unique')), npc('drulene falen', 'druleneScript'),
+    scpt('worldherd', 'Begin WorldHerd\nif ( GetSecondsPassed > 0 )\n\t"lone_guar"->AiFollow "herder" 0 0 0 0 0\nendif\nEnd'), npc('herder', 'WorldHerd'),
+    scpt('twinwatch', watch('TwinWatch', 'lone_guar')), npc('twin_npc', 'TwinWatch'),
+    npc('guar_llovyn_unique', ''), npc('lone_guar', ''), npc('llovyn andus', ''),
+    dial('corky', 0), info({ id: '1', actor: 'llovyn andus', text: 'Say hello, Corky!', result: '"guar_llovyn_unique"->AiFollow Player 0 0 0 0 0\nSet corkyFollow to 1' }),
+    cellRefs("Drulene Falen's Hut", [[1, 'drulene falen'], [2, 'guar_llovyn_unique'], [3, 'herder'], [4, 'twin_npc'], [5, 'lone_guar'], [6, 'llovyn andus']]),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.drulenescript.run, c.drulenescript.analysis.readsPlayer], ['client', ['follow-watch']]);
+  assert.equal(c.twinwatch.run, 'world', 'a watch of a guar that follows an NPC, not the player, stays world');
+});

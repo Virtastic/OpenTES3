@@ -886,3 +886,8 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 
 - **Finding 164 (OT3-1638), fixed (tables, peer rebuild):** a scan of every world-class retail script reading a phase ref's state found IgnatiusScript2 (MS_BattleBots2) tallying the character's bots on the world count. The other hits (SothaImperfectDoor, drowned, ResurrectHaunt) are no defect; DruleneScript (Corky's follow gate) is an open lead for a harness run (table in the finding file).
 - **s1569, written, unrun:** finding 163 end to end (two unpartied friends split TR_MHAttack's fabricants in Plaza Brindisi Dorom).
+
+## Pass 102 (2026-12-04): pass 101's DruleneScript lead; dialogue filters
+
+- **Finding 165 (OT3-1639), fixed (tables, peer rebuild):** druleneScript read the original Corky on the peer, never the character's follower copy. The scanner's followWatch rule makes it client class (retail diff: that script only). Low severity: in vanilla, Drulene's "He's doing fine" line shadows the offer too, so no scenario.
+- **Read, no defect:** dialogue filters on per-character refs run on each client against that character's own state. The server judges no INFO filter for credit.
