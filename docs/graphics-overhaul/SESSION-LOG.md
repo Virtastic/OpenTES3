@@ -1299,3 +1299,29 @@ Run-free, code read only.
 - INDEX "also open": OT3-1072 (demo out of openmw.data) is done (link-openmw.sh 342-356 guard), line updated.
 - To adopt s1546: copy into wasm-build/mp-scenarios under a free id; TEST_HOOKS bake with 9f5cc2bc3. Notes only.
 - Queue: unchanged (pending batch); the world map (OT3-1520) has its spec; textures measure-only wait on items 6, 7.
+
+## Pass 78 (2026-12-04): step 2 of look-calls.md in plain words; stills without engine code
+
+- look-calls.md gets two sections: a plain-language paragraph per step-2 call (OT3-1207, 1233, 1237, 1350, 1359,
+  1412, 1273) with a reference image (local frames under `~/opentes3-work/logs/wg-b7c67860-evidence/` or an upstream/mod search), so those yes/no calls
+  can be answered now; and the table of the 65 "batch" rows that can get stills without C++ (7 tickets).
+- Checked in the tree: page QA switches that exist today (index.html): autochargen clamplight clientlog complevel
+  compres glcount glperf hud mipnearest modernfog norefl norefr noshadow nosoft objshadow perfkeys perfstats preload
+  safe shaderlog skipintro terraindiag terrainpasses. None of the 65 tickets' own keys exists. `exponential fog` is
+  an engine setting the page does not write; LightAttenuation fallbacks are read by lightutil.cpp.
+
+**Added by pass 78. Same prefix as the pass-56 batch. 32-34 are runnable now on hbada13b8; 35-37 need page lines
+only (no C++, no peer change; they ride the next engine image build), 38 is runnable now:**
+
+| # | name | env (after the prefix) | out dir | expected output | time | disk |
+|---|---|---|---|---|---|---|
+| 32 | look-shadowslider | `SCENARIOS=s1280 DRAWUP_PLACES=balmora-street,isles-fields DRAWUP_HOURS=noon DRAWUP_KEEP=all DRAWUP_QUERY='&noshadow=1'`, then `'&objshadow=0'`, then `'&objshadow=1'` | `drawup` | three PNG sets = the three slider stops (OT3-1273 look call) | 3 x 20 min | 3 x 300 MB |
+| 33 | look-intshadow-off | `SCENARIOS=s990 MEASURE_LOOK_TICKETS=1178` if s990 has an interior view, else s992's interior frame with `MEASURE_AB_QUERY=noshadow=1` | `look-ab` | PNG pair, interior with and without actor shadows (OT3-1178 first half) | 25 min | 50 MB |
+| 34 | look-norefr | `HARNESS_RENDERER=both SCENARIOS=s1280 DRAWUP_PLACES=seyda-street DRAWUP_HOURS=noon DRAWUP_KEEP=all DRAWUP_QUERY='&norefr=1'`, then `DRAWUP_QUERY=` | `drawup` | waterline PNG pairs (OT3-1529 look call; item 25 is the cost half) | 40 min | 600 MB |
+| 35 | look-expfog | page line `'exponential fog = ' + (/[?&]expfog=1\b/ ? 'true' : 'false')` in the `[Fog]` block; `SCENARIOS=s1280 DRAWUP_PLACES=isles-fields,bitter-rock DRAWUP_HOURS=noon DRAWUP_KEEP=all DRAWUP_QUERY='&expfog=1'` vs base | `drawup` | PNG pairs, clear-weather haze (OT3-1172) | 30 min | 400 MB |
+| 36 | look-lightquad | page lines pushing `fallback=LightAttenuation_UseLinear,0`, `..._UseQuadratic,1`, `..._QuadraticValue,<A or B>` behind `?lightquad=A|B` (verify override order first); `SCENARIOS=s990` interior view, base vs A vs B | `look-ab` | three interior stills: pool edges soften (OT3-1169) | 40 min | 80 MB |
+| 37 | look-nighthorizon | page lines overriding `Weather_Clear_Sky_Night_Color` (+2%) and, for 1267, `Fog_Night_Color` toward the moon tint, behind `?nightlift=1`; `SCENARIOS=s1280 DRAWUP_PLACES=bitter-rock,isles-fields DRAWUP_HOURS=night DRAWUP_KEEP=all` with and without | `drawup` | night PNG pairs: ridge silhouette vs sky (OT3-1351, 1267; approximation) | 40 min | 500 MB |
+| 38 | look-fogcontext | `SCENARIOS=s1280 DRAWUP_PLACES=isles-fields DRAWUP_HOURS=noon,nightfall DRAWUP_KEEP=all DRAWUP_QUERY='&modernfog=0'` vs base | `drawup` | today's haze vs none, the context for OT3-1225/1172 | 30 min | 400 MB |
+
+Order: 32 first (it answers OT3-1273 outright), then 34 with item 25, then 33, 38; 35-37 after their page lines land.
+Notes only; no code in this pass.

@@ -128,6 +128,73 @@ The last row is a reading aid, not a ticket; the lighting count (18) also includ
 | OT3-1409 | The Old Mournhold rockslide raises a lit dust cloud instead of 18 white puffs? | batch |
 | OT3-1410 | The Sotha Sil steam jets spread in a cone and dissolve instead of a 14 m spear? | batch |
 
+## Step 2 in plain words: the seven "the original never had this" calls (pass 78)
+
+Each paragraph says what a player would see if the answer is yes, and what stays if it is no. The reference images
+are existing frames (local paths, from the WebGPU evidence runs of b7c67860; they show today's look, the "no"
+side) or a search the maintainer can run to see the "yes" side in upstream OpenMW or mods. Nothing was copied in.
+None of these needs code to answer in principle; a "no" cancels the ticket.
+
+- **OT3-1207 water splashes.** Today a body that falls into water, an arrow that misses into the sea, or a player
+  wading and swimming makes no splash at all (vanilla had none; only rain rings and the player's own ripples exist).
+  With yes: a small white burst of droplets and a short ring where anything breaks the surface, a faint wake
+  behind a wading or swimming character, a little spray on arrows. Seen by everyone nearby, so in multiplayer a
+  friend swimming beside you leaves a visible trail. No: the water stays silent to the eye, as in 2002.
+  Reference: today's water at `~/opentes3-work/logs/wg-b7c67860-evidence/webgpu-water/webgl2-dock.png` and `webgl2-shore.png`; the "yes" side is
+  what OpenMW mods titled "Splash" / "water splash particles" on Nexus Morrowind show in their screenshots.
+- **OT3-1233 blood on the ground.** Today blood is only the brief spray at the hit (the creature's blood texture).
+  With yes, and only for players who switch the setting on (default off): a few dark drops or a small stain land
+  under a wounded actor and fade within some seconds. Nothing stays on the floor for long, it is never on by
+  default, and Dwemer constructs and ghosts keep their own effects. No: today's look, unchanged.
+  Reference: any combat frame from s990 or a sweep shows the "no" side; the "yes" side is what the classic
+  Morrowind mods named "blood splatter"/"blood decals" show (search Nexus Morrowind).
+- **OT3-1237 the loading-screen paintings.** Today, between cells, the player sees the site's own themed loading
+  screen. With yes: the game's own painted splash screens (the Splash folder of the player's retail data, the ones
+  Morrowind shows on the PC) fill the background behind the progress bar, picked at random, as on the desktop.
+  Only players with their retail data see them (the free demo keeps the site screen). No: the site screen stays.
+  Reference: the site's menu frames at `~/opentes3-work/logs/wg-b7c67860-evidence/s1011/webgl2-gui-main-menu.png` show the current style; any upstream
+  OpenMW loading screenshot (openmw.org gallery, or OpenMW's own loading screen on a desktop install) shows the "yes".
+- **OT3-1350 steam on the Dwemer stacks.** Today the 41 outdoor Dwemer steam stacks (Arkngthand, Mzuleft and the
+  other ruins) stand still and cold: the meshes have no emitter. With yes: a slow, pale column of steam drifts up
+  from each stack, bends with the weather's wind and thins into the air; the ruins read as alive from a distance.
+  It is new content, not a fix, and it costs a small particle system per visible stack. No: the stacks stay still.
+  Reference: the Dwemer ruin exteriors in any sweep frame near Arkngthand; the "yes" side is what Morrowind
+  mods described as "Dwemer steam" / "animated Dwemer pipes" show (search Nexus Morrowind).
+- **OT3-1359 underwater wobble.** Today going under water tints and fogs the view, and the picture stays steady.
+  With yes, on the high preset only: a slow, gentle ripple distorts the whole screen while the camera is under
+  water, as if seen through moving water, plus an Options checkbox to turn it off (for players prone to motion
+  sickness). No: steady view, as now. Reference: `~/opentes3-work/logs/wg-b7c67860-evidence/webgpu-water/webgl2-cabin-down.png` is today's look near
+  the surface; the "yes" side is the "underwater effect" shader in OpenMW post-processing packs (upstream OpenMW
+  0.47+ supports such shaders; search "OpenMW underwater shader").
+- **OT3-1412 eyeshine.** Today a wolf, bear, nix-hound, kagouti or durzog at night is a dark shape. With yes: when
+  the player's torch or a nearby light is behind the viewer, the animal's eyes catch it as two small green-gold
+  points, visible before the body is, and gone in daylight or when the animal looks away. Only those creatures,
+  never NPCs. It adds a hunting cue the original never had. No: dark shapes, as now. Reference: today's night at
+  `~/opentes3-work/logs/wg-b7c67860-evidence/webgpu-sky/webgl2-night-street.png`; the "yes" side is plain wildlife eyeshine (any trail-camera photo).
+- **OT3-1273 a Real-time Shadows slider.** Today the shadow look comes from the Quality preset only. With yes: the
+  Options menu gets a slider in the original's style (vanilla had a "Real-time Shadows" slider for actors) with
+  off / actors / actors and objects, beside the preset, so a player on a weak GPU can drop shadows and keep the
+  rest of high. No: the preset decides. Reference: today's shadows at `~/opentes3-work/logs/wg-b7c67860-evidence/webgpu-shadows/webgl2-street.png`
+  and `webgl2-hill-slope.png`; what each slider stop looks like can be made now without code (SESSION-LOG pass 78,
+  batch item 32: `?noshadow=1`, `?objshadow=0`, `?objshadow=1`).
+
+## Stills without engine code (pass 78)
+
+Of the 65 "batch" rows, these can get frames without a C++ change or a bake. The rest need their feature written.
+
+| ticket | how | kind | batch item |
+|---|---|---|---|
+| OT3-1273 | the three slider stops are existing page switches: `?noshadow=1`, `?objshadow=0`, `?objshadow=1` | runnable now on hbada13b8 | 32 |
+| OT3-1178 | first half only ("turn interior actor shadows off"): `?noshadow=1` in an interior view shows the off look; aiming from the lamp needs code | runnable now | 33 |
+| OT3-1529 | `?norefr=1` (already batch item 25; the look stills ride the same run with `DRAWUP_KEEP=all`) | runnable now | 25 + 34 |
+| OT3-1172 | `[Fog] exponential fog` is an upstream setting already in the engine (`components/settings/categories/fog.hpp:29`); only the page's settings.cfg writer lacks a `?expfog=1` line | one page line, no C++ (rides the next image build) | 35 |
+| OT3-1169 | inverse-square falloff is the `LightAttenuation_UseQuadratic`/`QuadraticValue` fallbacks (read by `components/sceneutil/lightutil.cpp`); the page's openmw.cfg writer (around `cfg.push`, index.html 5054) can push them behind `?lightquad=A|B`. Check first that a later `fallback=` line overrides the bundled one | page lines, no C++ | 36 |
+| OT3-1351, OT3-1267 | approximation only: raise `Weather_<w>_Sky_Night_Color` / `Fog_Night_Color` fallbacks about 2% (1351) or toward the moon colour (1267) behind a page key; the per-pixel versions need code, but the stills answer "wanted at all?" | page lines, no C++ | 37 |
+| OT3-1225 | the "no" side and today's haze: `?modernfog=0` vs base; the per-direction colour itself needs code | runnable now (context only) | 38 |
+
+The other 58 (stars, clouds, caustics, lava, glass, windows, eyeshine, splashes, wobble, steam and the rest) have no
+switch, setting or define to approximate them; their stills wait on code.
+
 ## Suggested order for one sitting
 
 1. The three "exist" rows (minutes).
