@@ -1811,3 +1811,6 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
   the `waterutil.cpp` hunk applies clean (step 1); the `water.cpp` hunk sits on !5501's new DepthSortedBin code and
   applies only on top of step 3. Web: reverse-z is always off, so LESS stays LESS; WebGPU maps Less already.
 - OT3-1541 (RF1) marked superseded-if-OT3-1529-lands in the audit note and on the ticket; not cancelled. Notes only.
+
+## Pass 128 (2026-12-04): rank 7 HU1 as an exact diff (OT3-1521)
+- `rank7-hidpi-hu1.diff`: one `omwCanvasPlan` for boot/resize/SSAA, native canvas under 5.5 MP, `__sceneBudget` -> `PostProcessor::sWebSceneBudget` (createWindow read + `omw_set_scene_budget` export), `?nativeui=0` off. New `server/test/canvasplan.test.ts` (7 fail before, 7 pass after). Clean on 9aff8816a and on the six; tests and tsc green. Added to APPROVE-PATCHES as the seventh patch. Notes only.

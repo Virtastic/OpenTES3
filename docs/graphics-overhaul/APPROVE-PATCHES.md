@@ -12,10 +12,11 @@ profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction withou
 | `rank5-tod.diff` (OT3-1515 TD1+TD3) | Dawn and dusk ease in and out instead of kinking at each key hour; sun disc fades on a curve | 0 | `?todease=0`, `[Game] web ease time of day` | engine rebake | TD2 (linear-light mix) left out: **"Mix sky colours in linear light (TD2), yes or no?"** (separate, not in this patch) | s990 time-lapse `?todease=0` vs on: identical at 7:15, 13:00, 18:30/19:07, 1:00; differ only between |
 | `rank6-parity.diff` (OT3-1194/1326/1269/1171/1188/1312) | The original's look back: interior fog at 7168, classic underwater range, lamps not blinding by day, no over-bright model-less lights or particles, self-lit summon/ghost effects | est. 0 (low tier +0) | `?intfog=16384` `?fogboost=0` `?uwfog=0` `?daycap=0` `?mlclamp=0` `?pclamp=0` `?selflit=0` | engine rebake + WGSL rebake (new uniform/define) | none (vanilla parity) | stills per `?x=0` vs default: Arrille's + cave wall, dives 10/20/35 m, Balmora lamp noon/midnight, Ghostfence, candles + summon, Andrano ghost, Kogoruhn atronach; s989 pair for cost; exteriors with all off = base bake |
 | `rank6b-iw1.diff` (OT3-1517) | Indoor pools lose the fake sun glint and catch the 4 nearest lamps | < 0.1 ms GPU in pool views | `?iwglint=0`, `[Water] web interior lamp glint` | engine rebake + WGSL rebake (vec4[4] arrays) | none | s990 exterior stills = base bake; pool pair NW/SE, torch over a pool |
+| `rank7-hidpi-hu1.diff` (OT3-1521 HU1, pass 128) | Sharp text and HUD on HiDPI laptops (MacBook, 1440x900 at DPR 2: native 2880x1800 canvas, GUI scale 2.00 instead of 1.75 upscaled); no change on DPR-1 screens under 4 MP; resize keeps SSAA | scene pixels unchanged; +1.2 MP final blit and GUI fill: < 0.1 ms A750, ~0.2 ms iGPU; +5 MB framebuffer | `?nativeui=0` | engine rebake | none (vanilla HUD, sharper) | s1285 screenshots 1440x900 DPR 2, default vs `?nativeui=0`; s989 same viewport frame p50 within +0.1 ms; DPR-1 1280x720 s989 = base bake |
 
 ## Recommended order and bakes
 Apply in this order (each step `git apply --check` clean on the one before): **rank1 → rank2 → rank3 → rank5 → rank6 →
-rank6b**. rank3 needs no bake and can run on today's images as soon as the sweep ends. **rank1, rank2, rank5, rank6
+rank6b → rank7**. rank3 needs no bake and can run on today's images as soon as the sweep ends. **rank1, rank2, rank5, rank6
 and rank6b share ONE engine bake** (plus one WGSL rebake and one peer build for rank2's metric). If a bake slot is
 tight, bake rank1 + rank2 first (the perf and the hang), then rank5 + rank6 + rank6b (the look) on the next bake.
 
@@ -68,3 +69,8 @@ patch. The other items still ship on the same bake. Open a ticket for the failed
   after CONFIRMED. Not a patch to approve; it does not change any of the six.
 - **OT3-1604 (e6e85f366, harness only):** run-harness.sh now forwards OMW_* knobs and s90 has `S90_QUERY`, so item 41
   runs as written, with no `HARNESS_DOCKER_ARGS` workaround. Plane: Awaiting Bake/Sweep.
+
+## Pass 128 (2026-12-04): seventh patch, rank7-hidpi-hu1.diff (OT3-1521 HU1)
+- Clean on a fresh `git archive` of 9aff8816a and on top of the six (applied cumulatively). sha256 `daf37de43201`.
+- canvasplan.test.ts fails 7/7 before, passes 7/7 after; neighbour page tests 93/0, stack union 89/0; tsc rc 0; node --check of the page scripts rc 0. Engine files are compiled only by the bake. Details in the diffs README.
+- Shares the engine bake with rank1/2/5/6/6b. HU2 (fonts) and HU4 (GUI mips) are not in it; HU1 alone already makes the GUI scale integer on common laptops.
