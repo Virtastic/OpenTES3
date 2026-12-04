@@ -6691,6 +6691,7 @@ export class WorldState {
     // move, and a quest gift recovered from a ref that has no row.
     const viewerFacts = player.system ? undefined : this.factsFor(player, cellKey);
     if (!isGold && !player.system && lockRefused(docLockFor(doc, ref.key, player.charId), viewerFacts?.[ref.key], this.contentLock?.(cellKey, ref.key))) {
+      log('info', 'world.container_op_locked', { player: player.name, cellKey, key: ref.key, op, itemId }); // OT3-1063 pass 80: never silent
       reply(false, 'locked', cont?.stateSeq ?? 0);
       return;
     }

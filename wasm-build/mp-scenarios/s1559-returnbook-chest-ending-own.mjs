@@ -116,7 +116,14 @@ export default async function run(ctx) {
   await a.cmd(`chesttake::${BOOK}*`);
   await a.waitFor('String(window.omw.state.chestTakeAll||"") !== ""', STEP, 'A: the take ran');
   assert.equal(String(await a.eval('window.omw.state.chestTakeAll')), `${BOOK}=1`, `A: the take did not move the chest's one ${BOOK}`);
-  await a.waitFor(viewHolds(key, 0), STEP, "A: the server never committed the steal from A's view of the chest");
+  // Pass 80: the flaky try's take never reached the server; A's own container lines say why.
+  try {
+    await a.waitFor(viewHolds(key, 0), STEP, "A: the server never committed the steal from A's view of the chest");
+  } catch (e) {
+    const lines = a.logMatches(/\[mp\].*(container|ContainerOp|loot:|OUTBOUND DROPPED|mpChestTake|CONTAINER NOT WATCHED)/i);
+    ctx.log(`  A's [mp] container lines (${lines.length}):\n${lines.slice(-40).join('\n')}`);
+    throw e;
+  }
   assert.equal(await countOf(a, BOOK), 1, `A does not hold the stolen ${BOOK}`);
   ctx.log('ok 1a: A stole the book from the chest');
   await ctx.sleep(3_000);

@@ -22326,6 +22326,68 @@ do
   check('mpTestLocalScript is blanked out of the release bake', gl:find('mpTestLocalScript', 1, true) ~= nil and not strip(gl):find('mpTestLocalScript', 1, true))
 end
 
+-- OT3-1063 pass 80 (s1559's flake lead): A LOCKED FIRST OPEN DOES NOT LEAVE A WATCH THAT SWALLOWS
+-- THE TAKE AFTER THE UNLOCK. The first activation of a locked chest arms a watch (the server
+-- refuses that open: no state); a lockpick or key, then a reopen inside its 15 s keeps that watch
+-- (OT3-611); the reopen's ContainerState rebases it; the take after it must still go out.
+print('objects.lua -- a locked open, an unlock and a reopen: the take after the reopen is still sent')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local store, pack, sent, t = {}, {}, {}, 100
+  local function copy(c) local o = {}; for id, n in pairs(c) do o[id] = n end; return o end
+  local function items(counts)
+    local out = {}
+    for id, n in pairs(counts) do out[#out + 1] = { recordId = id, count = n } end
+    return out
+  end
+  local cw = {}
+  local chest = { id = 'chest', isValid = function() return true end }
+  local names = {
+    frameNo = 0, guard = freshGuard(), dropOut = function() end, containerWatch = cw, openRetries = {}, harvestTaken = {},
+    containerOpenPending = {}, CONTAINER_WATCH_SECONDS = 15, CONTAINER_OPEN_DELAY = 0.2, CONTAINER_OPEN_RETRIES = 5,
+    CONTAINER_POLL = 0.25, EXPECT_FRAMES = 3, print = function() end,
+    deps = { playerFn = function() return { id = 'me' } end },
+    types = { Actor = { inventory = function() return { getAll = function() return items(pack) end } end, objectIsInstance = function() return false end },
+      Container = { objectIsInstance = function() return true end, record = function() return {} end } },
+    core = { getRealTime = function() return t end },
+    snapshotContainer = function() return copy(store) end,
+    packSnapshot = function() return copy(pack) end,
+    countsToItems = function(c) return items(c or {}) end,
+    sendAddressed = function() return true end,
+    objects = { sendContainerOp = function(_, op, id, n) sent[#sent + 1] = op .. ':' .. id .. ':' .. n end },
+  }
+  local dfn = excerpt(OB, 'local function sameCounts(a, b)', 'local function trackContainerData(', nil, 'return diffContainer', names)
+  local ofn = excerpt(OB, 'local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen)', '\n-- BARTER. A merchant', nil,
+    'return openContainerNow', names)
+  check('diffContainer and openContainerNow are where this test expects them', dfn ~= nil and ofn ~= nil)
+  if dfn and ofn then
+    local diff, openNow = dfn(), ofn()
+    local function poll(dt) t = t + (dt or 0.25); names.frameNo = names.frameNo + 1; if cw.chest then diff(chest, cw.chest) end end
+    local BOOK = 'bookskill_mysticism2'
+    for _, serverDiffers in ipairs({ false, true }) do
+      for k in pairs(cw) do cw[k] = nil end
+      sent = {}
+      store, pack = { [BOOK] = 1, misc_com_bottle_01 = 2 }, { gold_001 = 50, pick_apprentice_01 = 1 }
+      openNow(chest, t, nil, copy(pack)) -- the locked activation: armed, the server says nothing
+      for _ = 1, 20 do poll() end -- five seconds of lockpicking (a pick's uses are not a count)
+      openNow(chest, t, nil, copy(pack)) -- the reopen, unlocked: the old watch is kept
+      poll(0.016)
+      -- The reopen's ContainerState (the holder's seed): flushed, then the store rewritten.
+      diff(chest, cw.chest)
+      local srv = serverDiffers and { [BOOK] = 1, misc_com_bottle_01 = 1 } or copy(store)
+      store = copy(srv)
+      local w = cw.chest
+      w.last, w.lastSt, w.rebase, w.nextPoll = nil, nil, true, t + 0.25
+      w.expect, w.expectFrame = copy(srv), names.frameNo + 3
+      for _ = 1, 6 do poll() end -- 1.5 s
+      store[BOOK] = nil; pack[BOOK] = 1 -- the take
+      for _ = 1, 8 do poll() end
+      check('the take after a locked open, an unlock and a reopen is sent' .. (serverDiffers and ' (the server\'s seed differs from our roll)' or ''),
+        #sent == 1 and sent[1] == 'take:' .. BOOK .. ':1', table.concat(sent, ','))
+    end
+  end
+end
+
 -- OT3-617 (s442): TWO PLAYERS BUY THE SHOP'S ONLY ITEM; THE LOSER'S TAKE IS SENT AND REFUSED, NEVER
 -- ABSORBED. Sweep 4 ended with the only Dwemer coin in both packs: the loser's engine had already
 -- taken it when the winner's ContainerUpdate arrived, the -1 removed nothing, the expected store
