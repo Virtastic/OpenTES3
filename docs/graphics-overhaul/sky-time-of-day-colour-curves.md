@@ -101,7 +101,8 @@ Read again on 2026-12-04 (pass 55). Rank 5 has three parts; two already exist in
   `?white=F` (`play/index.html` ~3563). Left: (a) WebGPU mirror (scene format in `wgpu_scene.cpp`'s target and
   the baked adjustments module), (b) the default per tier, which is a LOOK CALL plus s989 cost (budget: mid/high
   only; low stays RGBA8). No new spec needed beyond running s990 A/B `?floatscene=0/1` (coordinator).
-- **OT3-1515 (time-of-day curves): not started. Spec below.**
+- **OT3-1515 (time-of-day curves): TD1 + TD3 are a ready patch (pass 115): `~/opentes3-work/gfx-diffs-combined/rank5-tod.diff`,
+  `[Game] web ease time of day` (default on), `?todease=0`. TD2 stays out (look call). Spec below; TD3 corrected below.**
 
 ### TD1: smoothstep the segments (P2, on by default, zero cost)
 
@@ -157,6 +158,11 @@ Read again on 2026-12-04 (pass 55). Rank 5 has three parts; two already exist in
 - Switch: shares `[Weather] web ease time of day`. Parity: identical outside 5:45-6:15 and 19:45-20:15.
 - Risk: the disc below the horizon during the extra 15 min is hidden by the depth test against terrain/sea only
   where they are drawn; over open sea at the horizon line the fade itself covers it.
+
+**Pass 115 correction (TD3).** The disc already fades in OpenMW's `calculateWeatherResult`: sunrise alpha
+`hour - mNightEnd` (0 to 1 over `mSunriseDuration / 2`), sunset alpha `1 - fade^2` reaching 0 at `mNightStart`. Alpha
+is 0 at the `sunDisable()`/`sunEnable()` hours, so there is no pop and no 15-minute ramp is needed. The patch only
+changes the shape under the TD1 switch: smoothstep for both ramps (no full-slope start at 6:00, no slope-2 end at 20:00).
 
 ### Order and rebake
 
