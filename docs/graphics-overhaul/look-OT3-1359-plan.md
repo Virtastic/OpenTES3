@@ -1,7 +1,7 @@
 # OT3-1359 underwater wobble: implementation plan (pass 150, notes only)
 
 Source item: `archive/underwater-view-diving.md` U7 (P3, LOOK CALL). Look call text: `look-calls.md`
-("OT3-1359 underwater wobble"). This is a plan, not a diff. Nothing here is built until the maintainer
+("OT3-1359 underwater wobble"). This is the plan; the diff is `~/opentes3-work/gfx-diffs-combined/look-OT3-1359.diff` (pass 151, README section there). Nothing here is built until the maintainer
 says yes on the look call.
 
 ## Summary

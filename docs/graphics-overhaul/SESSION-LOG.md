@@ -2037,3 +2037,17 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
   stacked on the eight approval patches + look-OT3-1237 + look-OT3-1273, all eleven `git apply` rc 0 and lampreach +
   lookswitches + look-splash-page + look-shadow-slider 11/0; `node --check` on the six inline scripts passes.
   No C++, so no syn.sh run. Proof after a yes: s1280 Balmora night, no query vs `?lampreach=1.0`. Notes only.
+
+## Pass 151 (2026-12-04): look-OT3-1359.diff, the underwater wobble as an exact diff (LOOK CALL, off by default)
+
+- From pass 150's plan: `~/opentes3-work/gfx-diffs-combined/look-OT3-1359.diff` (sha256 `6c14da1731bd`, 13 files +344):
+  new `underwaterwobble.omwfx` (both trees, CMake list; `hidden, disable_abovewater`, amplitude 0.0015, border fade,
+  simulationTime read in main), `mUnderwaterWobble` / `underwater wobble = false`, loadChain push before edgeaa,
+  `setUnderwaterWobble` + processChangedSettings hook, hidden "Underwater ripple" checkbox shown with `?uwwobble=0|1`,
+  page `?uwwobble=1|0` writes the key for one boot. README section added.
+- Stacked on the eight approval patches + look-OT3-1237 + look-OT3-1273 + look-OT3-1288 (all eleven rc 0, then this rc 0);
+  does not apply on HEAD alone (follows 1273's hunks). Found: look-OT3-1273 left the fsroot layout copy unsynced
+  (edgeaa.test.ts would fail on the stack; a bake is fine since link-openmw.sh copies); this diff syncs it.
+- Checks (ci/capped.sh, scratch tree deleted): new `server/test/underwaterwobble.test.ts` 0 pass / 6 fail / 1 skip before,
+  7/7 after; edgeaa.test.ts on the stack 19 pass / 1 skip. syn.sh postprocessor.cpp, renderingmanager.cpp,
+  settingswindow.cpp rc 0; with `-D__EMSCRIPTEN__` only the pre-existing `emscripten_async_call` stub error. Notes only.
