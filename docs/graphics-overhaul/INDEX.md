@@ -256,7 +256,8 @@ ticket carries the item; "comment" = measurement numbers added to that ticket.
 | `foliage-backlit-leaves-canopy-normals.md` | V1: OT3-1219 (P2); V2: OT3-1224 (P2, LOOK CALL); V3a: OT3-1235 (P3); V3b: OT3-1241 (P3) |
 | `vegetation-wind-sway.md` | V1-V4: OT3-1253 (P2, LOOK CALL) |
 | `terrain-vertex-colour-baked-shade.md` | V1: OT3-1259 (P2); V2: OT3-1275 (P2); V3: OT3-1278 (P2); exposure finding: comment OT3-1110 |
-| `first-person-viewmodel-walls-shadow.md` | FP1: OT3-1185 (P1); FP2: OT3-1211 (P3); FP3: OT3-1212 (P3) |
+| `first-person-viewmodel-walls-shadow.md` | FP1: OT3-1185 (P1; fix NOT on OpenTES3, see OT3-1662); FP2: OT3-1211 (P3); FP3: OT3-1212 (P3) |
+| `first-person-view.md` | FV1: OT3-1662 (P1, land fe7cd01d8); FV2: note (P3); FV3 = OT3-1212; FV4 = OT3-1211 |
 | `loading-first-look.md` | F1: OT3-1231 (P2); F2: OT3-1234 (P2); F3: OT3-1237 (P3, LOOK CALL); F4: OT3-1244 (P2) |
 | `options-quality-preset-vanilla.md` | Q1: OT3-1258 (P2); Q2: OT3-1268 (P3); Q3: OT3-1273 (P3, LOOK CALL) |
 | `aa-release-5-measured.md` | AA1: OT3-1283 (P1, LOOK CALL); AA2: OT3-1289 (P1); AA3: OT3-1295 (P1); AA4: OT3-1300 (P1); AA5: folded OT3-1138; AA6: OT3-1304 (P1, LOOK CALL); measurements: comment OT3-1068 |

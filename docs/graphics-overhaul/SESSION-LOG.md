@@ -2360,3 +2360,14 @@ Audit of every effect that reaches a puppet, against 035b41b31 (player puppets o
   OT3-1649 counters (they are in the engine's WebGPU perf line, wgpu_scene.cpp; read the webgpu pass's client log);
   s1002 shadow shimmer/acne/memory; s1010 every omwfx technique + MSAA and the chain toggled live; s1013 soft
   particles (chimney smoke, fire) on WebGPU's opaque depth copy, single-sample and MSAA.
+
+## Pass 203 (2026-12-04): s1545 in hotfix 11, and the first-person view
+- s1545 (images 4c0a9004, `~/opentes3-work/logs/proof-4c0a9004-lane2.log`): first attempt "invisible A is drawn at
+  opacity 0.779 in B's frame (> 0.25): OT3-1538 not fixed on webgl2" (line 45), the same symptom as the 4af9ae17 and
+  f694ab05 runs: B's puppet of A draws solid. Expected: the root fix (035b41b31, b756c7363, pass 198/199) is not in
+  those images. The retry failed earlier, on the scenario's own control check ("control box moved 6.24 ... (> 6)",
+  line 157): scene drift just past the bar, not a new defect; watch it in hotfix 12 and widen the bar only if it
+  repeats with the fix in. Expected fix: hotfix 12 (rebake carrying OT3-1538).
+- `first-person-view.md`: WebGL2 and WebGPU behave the same (no depth isolation on either; the bridge never sees a
+  depth clear). FV1: the OT3-1185 fix (`fe7cd01d8`/`3196e860d`) never reached OpenTES3 although the ticket says
+  Awaiting Bake/Sweep -> OT3-1662 (high, child of OT3-1065). FV2 post-effects check after it lands; FV3/FV4 = FP3/FP2.
