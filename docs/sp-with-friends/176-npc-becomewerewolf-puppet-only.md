@@ -59,3 +59,16 @@ Proof: scenario s1575 (a hound's claw takes health; Heart-Fang on the peer is a 
   name the holder's werewolf robe). So a friend whose story does not run the turning script, or who came later,
   sees the peer's wolf. Tests: `server/test/actor.test.ts` (non-boolean `ww` dropped; fails before), Lua runner
   OT3-1652 ActorEquip checks. s1575 step 4: a late-joining friend C hears `ww = true` for all seven wolves.
+
+## Proof 16cdd7c5: s1575 ran with the class table off (scenario, not product)
+
+s1575 failed both tries ("no werewolf order reached the peer"; the retry died booting). The server
+log has no `world.script_effect` of kind werewolf, not even an invalid one: no client ever sent the
+order. It also shows the peer running skaalwere1-6Script itself (`script enable note:
+bm_werewolf_skaal1a3 ... script=skaalwere1Script` from the peer), which happens only with
+`[sharing] scriptClasses` off. s1575 exported `serverEnv` (the tables) but no `serverRules`, and the
+switch is off in config.default.toml, so no engine had a class table: `ordersPuppet` and
+`defersOrder` never hold and nothing is ever an order. Production runs with it on. Fix: s1575 sets
+`serverRules = SCRIPT_CLASSES_RULES` and waits for each client's class table; new
+`server/test/scenarioorders.test.ts` requires it of every scenario that judges script orders (fails
+on the old s1575; s212, s213, s965, s1557, s1576 already had it). No rebuild needed for this.

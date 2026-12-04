@@ -23,12 +23,17 @@
 // seven wolves; the wolves attack the avatars standing among them within 60 s (s723 saw them do so).
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, srvEvents, standingExpr } from './_phase.mjs';
+import { BOOT, SCRIPT_CLASSES_RULES, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
 import { LONG, toughen } from './_journey.mjs';
 import { goodbye, stageExpr, talkTo } from './_dialogue.mjs';
 import { goOut, noLuaErrors, pairIn, seamStage, skipWithoutBloodmoon, stageIs, tablesEnv } from './_solstheim.mjs';
 
 export const managedPeer = true;
+// Proof 16cdd7c5 (both tries: "no werewolf order reached the peer"): without [sharing] scriptClasses
+// (off in config.default.toml) no engine has a class table, so MWMP::ordersPuppet / defersOrder never
+// hold and nothing is ever an order -- the peer ran skaalwere1Script itself (its Disable notes are in
+// that log). The production setting is on (DECISIONS-V2 2026-12-01); the scenario must run with it.
+export const serverRules = SCRIPT_CLASSES_RULES;
 export const serverEnv = tablesEnv;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000;
@@ -56,6 +61,7 @@ export default async function run(ctx) {
   if (skipWithoutBloodmoon(ctx)) return;
   if (!ctx.startSimPeer(VILLAGE)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const [a, b] = await pairIn(ctx, HALL, 'ww', MARKS);
+  for (const c of [a, b]) ctx.log(`${c.name}: ${await waitClasses(c)}`);
   await raiseSiege(ctx, a, 0);
   await raiseSiege(ctx, b, Math.PI);
   await toughen(ctx, a, 8);
@@ -96,6 +102,7 @@ export default async function run(ctx) {
   // 4. A late-joining friend: the stream, not only C's own script, carries the form.
   const c = await ctx.launchClient('ww-c', '', { ...BOOT, startCell: HALL });
   await c.waitFor('window.omw.state.journalSynced === "true"', LONG, 'C: journal synced');
+  ctx.log(`${c.name}: ${await waitClasses(c)}`);
   await raiseSiege(ctx, c, Math.PI / 2);
   await goOut(ctx, c, HALL_VIA, { ...IN_VILLAGE, y: IN_VILLAGE.y + 250 }, VILLAGE);
   for (const w of WOLVES) await c.waitFor(standingExpr(w), LONG, `C does not see ${w} at BM_SkaalAttack 10`);
