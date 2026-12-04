@@ -753,6 +753,8 @@ export function load(files) {
   const npcClass = new Map();     // OT3-1063 finding 052: NPC_ id -> class (CNAM), the last record winning
   const npcFaction = new Map();   // ... and its faction (ANAM)
   const spellTypes = new Map();   // OT3-1063 finding 109: SPEL id -> SPDT type (2 disease, 3 blight)
+  const contItems = new Map();    // OT3-1607 (finding 137): CONT id -> its NPCO entries [count, id]
+  const levItems = new Map();     // ... and LEVI id -> { cn, fl, e: [[id, level]] }
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -877,6 +879,21 @@ export function load(files) {
           const fl = sub(rec, 'FLAG');
           if (fl && fl.length >= 4 && (fl.readUInt32LE(0) & 3) !== 0) organic.add(id); else organic.delete(id);
           if (rec.subs.some(([k]) => k === 'NPCO')) emptyConts.delete(id); else emptyConts.add(id); // OT3-179
+          // OT3-1607 (finding 137): what a plant is rolled from (NPCO: int32 count, 32-byte id).
+          contItems.set(id, rec.subs.filter(([k, v]) => k === 'NPCO' && v.length >= 5).map(([, v]) => [v.readInt32LE(0), zstr(v.subarray(4, 36))]));
+        }
+        // OT3-1607 (finding 137): a levelled item list (DATA flags 1 Each / 2 AllLevels, NNAM
+        // chance-none, INAM id + INTV level per entry). A later record replaces an earlier one.
+        if (id && t === 'LEVI') {
+          const d = sub(rec, 'DATA'), nn = sub(rec, 'NNAM');
+          const e = [];
+          for (let i = 0; i < rec.subs.length; i++) {
+            const [k, v] = rec.subs[i];
+            if (k !== 'INAM') continue;
+            const nx = rec.subs[i + 1];
+            e.push([zstr(v), nx?.[0] === 'INTV' && nx[1].length >= 2 ? nx[1].readInt16LE(0) : 1]);
+          }
+          levItems.set(id, { cn: nn && nn.length ? nn[0] : 0, fl: d && d.length >= 4 ? d.readUInt32LE(0) : 0, e });
         }
         if (s && id) {
           const sid = zstr(s).toLowerCase();
@@ -893,7 +910,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction, spellTypes };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction, spellTypes, contItems, levItems };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -914,6 +931,29 @@ export function refPositions(placed, kinds, organic = new Set()) {
     (out[p.cell] ??= {})[refKey] = organic.has(p.id) ? [...at, 1] : at;
   }
   return out;
+}
+
+/** OT3-1607 (finding 137): organic-loot.json -- every organic / respawning container record whose
+ *  entries reach a levelled item list ({ conts: id -> [[count, id]] }), the lists those entries
+ *  reach, nested lists included ({ lists: id -> { cn, fl, e } }), and their placed refs
+ *  ({ refs: cellKey -> refKey -> cont id }). The server rolls each character's own copy of a plant
+ *  from it, as vanilla rolls the plant at each regrowth (core/organic-loot.ts). */
+export function organicLoot(placed, organic, contItems = new Map(), levItems = new Map()) {
+  const lists = {}, conts = {}, refs = {};
+  const reach = (id, depth = 0) => {
+    const l = levItems.get(id.toLowerCase());
+    if (!l || depth > 8 || lists[id.toLowerCase()]) return;
+    lists[id.toLowerCase()] = l;
+    for (const [e] of l.e) reach(e, depth + 1);
+  };
+  for (const id of organic) {
+    const es = contItems.get(id);
+    if (!es || !es.some(([, e]) => levItems.has(e.toLowerCase()))) continue;
+    conts[id] = es;
+    for (const [, e] of es) reach(e);
+  }
+  for (const [refKey, p] of placed) if (conts[p.id]) (refs[p.cell] ??= {})[refKey] = p.id;
+  return { lists, conts, refs };
 }
 
 /** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1 for every placed NPC or
@@ -2049,6 +2089,9 @@ export function scan(files, opts = {}) {
     allLocked: [...db.placed.values()].filter(contentLocked).length };
   const positions = refPositions(db.placed, db.kinds, db.organic);
   report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
+  const loot = organicLoot(db.placed, db.organic, db.contItems, db.levItems); // OT3-1607 (finding 137)
+  report.organicLoot = { conts: Object.keys(loot.conts).length, lists: Object.keys(loot.lists).length,
+    refs: Object.values(loot.refs).reduce((n, c) => n + Object.keys(c).length, 0) };
   const actors = actorHomes(db.placed, db.actorIds); // OT3-1063 (finding 048)
   report.actorHomes = Object.values(actors).reduce((n, c) => n + Object.keys(c).length, 0);
   const evidence = evidenceChests(db.placed); // OT3-574
@@ -2078,7 +2121,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, blessings, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, blessings, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -2381,6 +2424,7 @@ export function writeTables(outDir, t) {
   if (t.positions) writeFileSync(join(outDir, 'ref-positions.json'), JSON.stringify(t.positions) + '\n');
   // OT3-1063 (finding 048): compact too (one line per set; ~10k actors in the retail data).
   if (t.actors) writeFileSync(join(outDir, 'actor-homes.json'), JSON.stringify(t.actors) + '\n');
+  if (t.organicLoot) writeFileSync(join(outDir, 'organic-loot.json'), JSON.stringify(t.organicLoot) + '\n'); // OT3-1607 (optional for the server)
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
   if (t.memberReads) w('member-reads.json', t.memberReads); // finding 117, OT3-1580 (optional for the server)

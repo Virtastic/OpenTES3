@@ -16,6 +16,7 @@ import { logProfileCheck } from './configcheck';
 import { ownersWithoutTotp } from './net/admin/totp-store';
 import { AccountStore, setReservedNpcNames, roleAtLeast, nameHeldInCreation } from './core/accounts';
 import { ContentTable, guildStashMember, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
+import { rollContainer } from './core/organic-loot'; // OT3-1607
 import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
 import { exportDataDir, summariseMetrics } from './net/admin/ops';
@@ -456,6 +457,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     return at !== undefined && Date.now() - at <= UNSTOLEN_GRACE_MS;
   };
   world.contentOrganic = (cellKey, refKey) => contentTable.refOrganic(cellKey, refKey); // OT3-585
+  world.organicRoll = (cellKey, refKey, p) => { // OT3-1607 (finding 137): vanilla rolls a plant at each regrowth
+    const entries = contentTable.organicEntries(cellKey, refKey);
+    if (!entries || !contentTable.organicLoot) return undefined;
+    const level = playerStore.getCached(p.charId)?.stats?.level;
+    return rollContainer(entries, contentTable.organicLoot.lists, typeof level === 'number' && level > 0 ? level : 1, Math.random);
+  };
   world.reachCheck = config.limits.reachCheck;
   world.acceptScriptOrders = config.sharing.scriptClasses === true; // OT3-561
   world.positionClaimCheck = config.limits.positionClaimCheck;

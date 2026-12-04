@@ -698,3 +698,7 @@ records, per-cell fog) against the server's character doc and the join restore:
 - **Lead 3: looting or pickpocketing a friend's body. No defect.** `quests.onNpcActivate` refuses every activation of a player puppet, so no dialogue, pickpocket or loot window opens on it. A downed friend's body only starts the revive hold (OT3-294).
 - **Lead 1: one container, two friends.** Each character gets its own copy of the shared roll. That is the design (OT3-82), and there is no dupe beyond single player per character. **Finding 137 (OT3-1607):** organic and respawning containers (98 retail plant records, about 24k placements) never re-roll. A view expires back to the frozen shared roll. Logged, with a fix plan. Not fixed in this pass.
 - **Lead 2: levelled creatures.** Already covered by OT3-663/664 (reroll at the lowest level, and the loot row dropped on respawn, worldstate liveDeaths). Nothing worse was found.
+
+## Pass 68 (2026-12-04): finding 137 fixed
+
+- **Finding 137 (OT3-1607), fixed.** Each character's copy of a plant is now rolled from the record's levelled entries at the character's level, on the first open and again after each 30-day regrowth, as vanilla rolls a plant at each regrowth. The scanner writes `organic-loot.json` (123 records, 49 lists, 23,959 refs in the retail three). The shared row stays the peer's roll. Tests: `organic-roll.test.ts` and `questscan.test.ts` "finding 137", which fail on the old code. Needs the peer image (tables) rebuilt.

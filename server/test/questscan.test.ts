@@ -69,7 +69,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -864,4 +864,30 @@ test('finding 131: member-writes lists a dialogue-started global script\'s objec
   ]]);
   assert.equal(t.classes.therdoncellcheck.run, 'client');
   assert.deepEqual(t.memberWrites, { 'script:therdoncellcheck': { 'mournhold, the winged guar': { 'c:7:0': ['change'] } } }, JSON.stringify(t.memberWrites));
+});
+
+// OT3-1607 (finding 137): a plant (Organic/Respawn CONT) whose entry is a levelled list is written
+// to organic-loot.json with the lists it reaches (nested too), its entries and its placed refs, so
+// the server can roll each character's own copy. A plain chest and a plant of fixed items are not.
+test('finding 137: organic-loot.json holds each plant record\'s levelled entries and its refs', () => {
+  const npco = (n: number, id: string) => { const b = Buffer.alloc(36); b.writeInt32LE(n, 0); b.write(id, 4, 'latin1'); return b; };
+  const i16 = (v: number) => { const b = Buffer.alloc(2); b.writeInt16LE(v, 0); return b; };
+  const levi = (id: string, cn: number, fl: number, e: [string, number][]) => record('LEVI', [['NAME', z(id)], ['DATA', i32(fl)], ['NNAM', u8(cn)], ['INDX', i32(e.length)],
+    ...e.flatMap(([i, l]): Sub[] => [['INAM', z(i)], ['INTV', i16(l)]])]);
+  const cont = (id: string, flag: number, items: [number, string][]) => record('CONT', [['NAME', z(id)], ['FLAG', i32(flag)], ...items.map(([n, i]): Sub => ['NPCO', npco(n, i)])]);
+  const t = run([[
+    levi('random_pearl', 50, 0, [['ingred_pearl_01', 1]]),
+    levi('random_outer', 10, 2, [['random_pearl', 1], ['ingred_ash_salts_01', 5]]),
+    cont('kollop_01', 3, [[1, 'random_pearl']]),
+    cont('flora_mix', 3, [[2, 'random_outer']]),
+    cont('flora_fixed', 3, [[1, 'ingred_marshmerrow_01']]),
+    cont('chest_lev', 8, [[1, 'random_pearl']]),
+    cellRefs('Bitter Coast', [[1, 'kollop_01'], [2, 'flora_mix'], [3, 'flora_fixed'], [4, 'chest_lev']]),
+  ]]);
+  const l = t.organicLoot!;
+  assert.ok(l, 'organic-loot.json written');
+  assert.deepEqual(l.conts, { kollop_01: [[1, 'random_pearl']], flora_mix: [[2, 'random_outer']] });
+  assert.deepEqual(l.lists.random_pearl, { cn: 50, fl: 0, e: [['ingred_pearl_01', 1]] });
+  assert.deepEqual(l.lists.random_outer, { cn: 10, fl: 2, e: [['random_pearl', 1], ['ingred_ash_salts_01', 5]] });
+  assert.deepEqual(l.refs['bitter coast'], { 'c:1:0': 'kollop_01', 'c:2:0': 'flora_mix' });
 });

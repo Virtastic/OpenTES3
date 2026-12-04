@@ -19,7 +19,7 @@ test('verify-images.sh checks every table build-tables.sh builds, and the stamp'
   const built = /for f in ([^;]+); do\s*\n\s*\[ -s "\$OUT\/\$f" \]/.exec(readFileSync(build, 'utf8'))?.[1]?.trim().split(/\s+/) ?? [];
   assert.ok(built.length >= 10, `parsed the build-tables.sh list (${built.length})`);
   for (const f of [...built, 'tables-stamp.json']) assert.ok(checked.includes(f), `verify-images.sh does not check ${f}`);
-  for (const f of ['door-links.json', 'cell-water.json', 'weather-regions.json', 'actor-homes.json']) assert.ok(built.includes(f), `build-tables.sh builds ${f}`); // actor-homes: OT3-1063 finding 048
+  for (const f of ['door-links.json', 'cell-water.json', 'weather-regions.json', 'actor-homes.json', 'organic-loot.json']) assert.ok(built.includes(f), `build-tables.sh builds ${f}`); // actor-homes: OT3-1063 finding 048
 });
 
 // 2026-12-01: an apostrophe in a comment ("an enchanted item's capacity") inside the single-quoted

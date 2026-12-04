@@ -410,13 +410,17 @@ function isUnseededContainer(c: CellDoc['containers'][string], dead: boolean): b
  *  peer, whose world scripts act on the shared row. The copy is made on the first take/put
  *  (`create`); until then the character sees the shared roll. */
 export function containerView(cont: CellDoc['containers'][string], charId: string | undefined, system: boolean,
-  create: boolean, nowH?: number): { items: ContainerItems; stateSeq: number; atH?: number } {
+  create: boolean, nowH?: number, roll?: ContainerItems): { items: ContainerItems; stateSeq: number; atH?: number; roll?: ContainerItems } {
   if (system || !charId || cont.gold !== undefined) return cont;
   const own = cont.views?.[charId];
   if (own || !create) return own ?? cont;
   cont.views ??= {};
-  return (cont.views[charId] = { items: cont.items.map((i) => ({ ...i })), stateSeq: cont.stateSeq,
-    ...(cont.organic && nowH !== undefined ? { atH: nowH } : {}) });
+  // OT3-1607 (finding 137): a plant's copy made from the character's OWN roll keeps that roll, the
+  // base its deposits are judged against (expireOrganicViews).
+  const organicRoll = cont.organic && roll ? roll : undefined;
+  return (cont.views[charId] = { items: (organicRoll ?? cont.items).map((i) => ({ ...i })), stateSeq: cont.stateSeq,
+    ...(cont.organic && nowH !== undefined ? { atH: nowH } : {}),
+    ...(organicRoll ? { roll: organicRoll.map((i) => ({ ...i })) } : {}) });
 }
 
 /** OT3-380: a plant regrows. A character's view of an organic container older than this many
@@ -435,7 +439,7 @@ export function expireOrganicViews(cont: CellDoc['containers'][string], nowH: nu
     // OT3-322 (review 2026-11-13): `organic` is the opener's claim, so a griefer could flag any
     // chest. A view holding anything the shared roll does not (the character PUT it there) is
     // storage, not a picked plant, and is never dropped: a vanilla plant takes no puts.
-    if (depositsOver(cont.items, v.items).length > 0) continue;
+    if (depositsOver(v.roll ?? cont.items, v.items).length > 0) continue; // OT3-1607: a rolled copy's own base
     if (v.atH === undefined) continue;
     const mine = own !== undefined && own.charId === c;
     const at = mine ? own.nowH : nowH;
@@ -1344,6 +1348,9 @@ export class WorldState {
   /** OT3-585: is this content ref an organic / respawning container (ContentTable.refOrganic)?
    *  undefined = the tables cannot say (no table, or one scanned before the flag was recorded). */
   contentOrganic?: (cellKey: string, refKey: string) => boolean | undefined;
+  /** OT3-1607 (finding 137): this character's own roll of a plant (organic-loot.json at their
+   *  level); undefined = the tables do not know the ref, so the copy is the shared row's. */
+  organicRoll?: (cellKey: string, refKey: string, player: Player) => ContainerItems | undefined;
   /** OT3-278 (wire F3): 'observe' counts a reach miss on a content position and lets it through;
    *  'enforce' refuses one past REACH_FAR; 'off' = the old rule (known positions only). */
   reachCheck: 'observe' | 'enforce' | 'off' = 'observe';
@@ -6208,6 +6215,14 @@ export class WorldState {
       const worldH = absGameHours(this.cells.worldM7().time);
       const own = player.charId ? { charId: player.charId, nowH: worldH + (this.personalOffsetHours?.(player) ?? 0) } : undefined;
       if (expireOrganicViews(cont, worldH, own)) this.cells.markDirty(cellKey);
+      // OT3-1607 (finding 137): a character with no copy of a plant (never opened, or regrown after
+      // 30 days) gets one rolled from the record's levelled entries at their own level, as vanilla
+      // rolls a plant at each regrowth. The shared row stays as the peer rolled it.
+      if (cont.organic && !cont.stash && own && !cont.views?.[own.charId]
+          && (this.viewAs?.(player, cellKey)?.charId ?? player.charId) === own.charId) {
+        const roll = this.organicRoll?.(cellKey, ref.key, player);
+        if (roll) { containerView(cont, own.charId, false, true, own.nowH, roll); this.cells.markDirty(cellKey); }
+      }
     }
     // THE 24h RESTOCK, checked on open because that is when anyone can observe it. Without
     // this a merchant drained on day one stays drained for the life of the world: the engine

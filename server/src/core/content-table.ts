@@ -34,6 +34,7 @@ import type { MagicCosts } from './recordschema';
 import { DoorLinks } from './doorlinks';
 import { isWorldSetupScript } from './worldsetup';
 import { checkSchema, checkStamp, describeProblem, readStamp, type StampProblem, type TablesStamp } from './tables';
+import { parseOrganicLoot, type OrganicLoot } from './organic-loot';
 
 /** OT3-278 (tables): the content-table.json sections this server reads, and what silently
  *  degrades without each one. tools/build-tables.sh generates them; a missing one is logged at
@@ -628,6 +629,25 @@ export class ContentTable {
     const p = this.refPositions[cellKey.toLowerCase()]?.[refKey];
     return Array.isArray(p) && p[3] === 1;
   }
+  /** OT3-1607 (finding 137): organic-loot.json -- the levelled entries of each plant record and its
+   *  placed refs, in the world's key space. undefined = no table (the shared roll stands). */
+  organicLoot?: OrganicLoot;
+  private organicRefs: Record<string, Record<string, string>> = {};
+  private rawOrganicLoot: unknown = undefined;
+  setOrganicLoot(raw: unknown): void {
+    this.rawOrganicLoot = raw;
+    const t = parseOrganicLoot(raw);
+    this.organicLoot = t;
+    this.organicRefs = {};
+    if (!t) return;
+    for (const [cell, refs] of Object.entries(remapTableKeys(t.refs, this.scanIdxMap) ?? {})) this.organicRefs[cell.toLowerCase()] = refs;
+  }
+  /** The levelled entries a character's copy of this plant is rolled from; undefined = not one. */
+  organicEntries(cellKey: string, refKey: string): [number, string][] | undefined {
+    const id = this.organicRefs[cellKey.toLowerCase()]?.[refKey];
+    return id === undefined ? undefined : this.organicLoot?.conts[id];
+  }
+  get organicRefCount(): number { return Object.values(this.organicRefs).reduce((n, c) => n + Object.keys(c).length, 0); }
   refPosition(cellKey: string, refKey: string): { x: number; y: number; z: number } | undefined {
     const p = this.refPositions[cellKey.toLowerCase()]?.[refKey];
     if (!Array.isArray(p) || p.length < 3 || !p.every((n) => typeof n === 'number' && Number.isFinite(n))) return undefined;
@@ -904,6 +924,7 @@ export class ContentTable {
     this.setPhaseRefs(this.rawPhaseRefs);
     this.setPhaseLocks(this.rawPhaseLocks);
     this.setRefPositions(this.rawRefPositions);
+    if (this.rawOrganicLoot !== undefined) this.setOrganicLoot(this.rawOrganicLoot); // OT3-1607
     if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
     if (this.rawMemberReads) this.setMemberReads(this.rawMemberReads); // finding 117 (OT3-1580)
@@ -1242,6 +1263,13 @@ export class ContentTable {
         log('info', 'content_table.ref_positions', { cells: table.refPositionCells });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_positions', { error: String(err) });
+      }
+      // OT3-1607 (finding 137): the plants' levelled entries. Missing = none: the shared roll stands.
+      try {
+        table.setOrganicLoot(JSON.parse(await readFile(join(phaseDir, 'organic-loot.json'), 'utf8')) as unknown);
+        log('info', 'content_table.organic_loot', { refs: table.organicRefCount, lists: Object.keys(table.organicLoot?.lists ?? {}).length });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_organic_loot', { error: String(err) });
       }
       // OT3-179: the rented rooms' stash chests. Missing = none (the operator's list still counts).
       try {
