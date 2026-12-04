@@ -207,6 +207,9 @@ local VIEW_CELLS_PER_TICK = 4
 -- object was never seen. obj.id -> lock level (false = unlocked); doubles as the echo mute.
 local scriptLockWatch = {}
 local lockCauser = {} -- obj.id -> by, from the last scripted Lock / Unlock note on it
+-- OT3-1063 finding 148: the lock as it stood just BEFORE an activation (an I.Activation handler,
+-- which runs ahead of the standard action that turns a key). obj.id -> level (false = unlocked).
+local preActivateLock = {}
 -- OT3-366: the same poll for TRAPS. A probe disarms one and an activation springs one (the engine
 -- clears the trap either way); each engine kept its own, so a disarmed trap was armed again after
 -- a relog and for everyone else. obj.id -> trap spell id (false = none); doubles as the echo mute.
@@ -1022,6 +1025,17 @@ function objects.pollUnackedTakes(now)
     end
 end
 
+-- OT3-1063 finding 148: an I.Activation handler (it runs before the standard action, so before a
+-- key turns): the lock as it stands now, for the player's own activations. Never vetoes.
+function objects.notePreActivateLock(obj, actor)
+    local player = deps and deps.playerFn and deps.playerFn()
+    if not (player and actor and actor.id == player.id and obj and obj:isValid()) then return end
+    local ok, level = pcall(function()
+        return types.Lockable.isLocked(obj) and types.Lockable.getLockLevel(obj) or false
+    end)
+    if ok then preActivateLock[obj.id] = level end
+end
+
 -- GLOBAL onActivate: pickups, doors, locks, containers all start here.
 function objects.onActivate(object, actor)
     local player = deps.playerFn()
@@ -1039,7 +1053,16 @@ function objects.onActivate(object, actor)
     -- below starts from "unlocked" and reports nothing for seconds. The server judges the swing
     -- and the ContainerOpen that follow by the lock it knows, so tell it first. A scripted
     -- unlock (lockCauser) is the poll's to report, with its causer.
-    if types.Lockable.objectIsInstance(object) and scriptLockWatch[object.id]
+    -- OT3-1063 finding 148: and when the cell poll has not read this lock yet (it runs once a
+    -- second; a chest opened with its key within a second of the cell loading), the lock as it
+    -- stood before the activation says it. Before, that key unlock was never sent: lockWatch
+    -- started from "unlocked", the poll's first read took "unlocked" as its baseline, and the
+    -- server kept the chest locked for this character (its contents never served, every take
+    -- refused as 'locked' and undone).
+    local lockBefore = scriptLockWatch[object.id]
+    if lockBefore == nil then lockBefore = preActivateLock[object.id] end
+    preActivateLock[object.id] = nil
+    if types.Lockable.objectIsInstance(object) and lockBefore
         and not lockCauser[object.id] and not types.Lockable.isLocked(object) then
         scriptLockWatch[object.id] = false
         sendAddressed('ObjectLock', object, { lockLevel = nil, hand = true }) -- OT3-381: a key opened it: the character's own
@@ -3802,6 +3825,15 @@ function objects.init(d)
             .. (#missing > 0 and (' (missing: ' .. table.concat(missing, ',') .. ')') or ''))
     else
         print('[mp] WARNING: I.Activation unavailable -- pickups are announced, not requested')
+    end
+    -- OT3-1063 finding 148: what a key is about to open (onActivate reads it after the action).
+    if I and I.Activation and I.Activation.addHandlerForType then
+        for _, t in ipairs({ types.Container, types.Door }) do
+            -- guard.hook: a throw here must not stop the builtin's handler loop (the chest stays shut).
+            I.Activation.addHandlerForType(t, guard.hook('objects.preActivateLock', function(obj, actor)
+                objects.notePreActivateLock(obj, actor)
+            end))
+        end
     end
     deps = d
     scriptfx.init({ -- OT3-307

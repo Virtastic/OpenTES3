@@ -20577,9 +20577,11 @@ do
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('the teleport-door overlay hook runs through guard.hook (a throw there kept the door shut)',
     gl:find("I.Activation.addHandlerForType(types.Door, guard.hook('global.doorCellLoad', function(door, actor)", 1, true) ~= nil)
-  check('interface hooks in mp/*.lua: 12 reviewed sites (5 guarded: skillUsed, weapon-use gate (OT3-447), companion onHit, door overlay, chargen tutorial doors (OT3-742); 7 veto by design: pickup, NPC dialogue lock, talking-creature dialogue lock (OT3-765), ghost x2, PvP veto, puppet hit)',
-    n == 12, n .. ': ' .. table.concat(sites, ' '))
-  hookLine = string.format('\nhooks:    %d handed to builtin interfaces: 5 guarded (guard.hook / pcall body), %d bare on purpose (a throw vetoes: fail closed)', n, n - 5)
+  check('the pre-activation lock note runs through guard.hook (finding 148: never a veto)',
+    io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a'):find("I.Activation.addHandlerForType(t, guard.hook('objects.preActivateLock', function(obj, actor)", 1, true) ~= nil)
+  check('interface hooks in mp/*.lua: 13 reviewed sites (6 guarded: skillUsed, weapon-use gate (OT3-447), companion onHit, door overlay, chargen tutorial doors (OT3-742), pre-activation lock note (finding 148); 7 veto by design: pickup, NPC dialogue lock, talking-creature dialogue lock (OT3-765), ghost x2, PvP veto, puppet hit)',
+    n == 13, n .. ': ' .. table.concat(sites, ' '))
+  hookLine = string.format('\nhooks:    %d handed to builtin interfaces: 6 guarded (guard.hook / pcall body), %d bare on purpose (a throw vetoes: fail closed)', n, n - 6)
   package.loaded['scripts.mp.guard'] = nil
 end
 
@@ -22385,6 +22387,55 @@ do
       check('the take after a locked open, an unlock and a reopen is sent' .. (serverDiffers and ' (the server\'s seed differs from our roll)' or ''),
         #sent == 1 and sent[1] == 'take:' .. BOOK .. ':1', table.concat(sent, ','))
     end
+  end
+end
+
+-- OT3-1063 finding 148: A KEY TURNED WITHIN A SECOND OF THE CELL LOADING IS STILL THE CHARACTER'S
+-- UNLOCK. The key unlocks inside the standard activation action, before onActivate; onActivate's
+-- key branch needed the cell poll's reading (once a second) to know the lock had been shut, and
+-- lockWatch started from "unlocked". Nothing was sent, the poll's first read took "unlocked" as its
+-- baseline, and the server kept the chest locked for this character.
+print('objects.lua -- finding 148: a key unlock before the cell poll has read the lock is still sent')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local locked, level, sent = true, 30, {}
+  local me = { id = 'me' }
+  local chest = { id = 'chest', isValid = function() return true end }
+  local slw, pre = {}, {}
+  local names = {
+    scriptLockWatch = slw, preActivateLock = pre, lockCauser = {}, lockWatch = {}, doorPending = {},
+    containerOpenPending = {}, LOCK_WATCH_SECONDS = 4, CONTAINER_OPEN_DELAY = 0.2,
+    deps = { playerFn = function() return me end },
+    core = { getRealTime = function() return 100 end },
+    isLootable = function() return false end,
+    sendAddressed = function(name, _, body) sent[#sent + 1] = name .. (body.hand and ':hand' or '') .. (body.lockLevel and (':' .. body.lockLevel) or ':open') end,
+    types = {
+      Item = { objectIsInstance = function() return false end },
+      Door = { objectIsInstance = function() return false end },
+      Lockable = { objectIsInstance = function() return true end, isLocked = function() return locked end, getLockLevel = function() return level end },
+    },
+  }
+  local fn, err = excerpt(OB, '-- OT3-1063 finding 148: an I.Activation handler', '-- The deferred half of a container open', 'local objects = {}',
+    'return objects', names)
+  check('notePreActivateLock and onActivate are where this test expects them', fn ~= nil, tostring(err))
+  if fn then
+    local o = fn()
+    -- The chest's cell just loaded: the poll has not read it (slw.chest == nil). The key turns.
+    o.notePreActivateLock(chest, me)
+    locked = false
+    o.onActivate(chest, me)
+    check('the key unlock is sent as the character\'s own', #sent == 1 and sent[1] == 'ObjectLock:hand:open', table.concat(sent, ','))
+    check('...and the poll will not report it again', slw.chest == false and pre.chest == nil)
+    -- An unlocked chest opened the same way says nothing.
+    sent, locked = {}, false
+    slw.chest = nil
+    o.notePreActivateLock(chest, me)
+    o.onActivate(chest, me)
+    check('an unlocked chest opened before the poll read it sends no unlock', #sent == 0, table.concat(sent, ','))
+    -- Someone else's activation is not noted.
+    locked = true
+    o.notePreActivateLock(chest, { id = 'npc' })
+    check('another actor\'s activation is not noted', pre.chest == nil)
   end
 end
 

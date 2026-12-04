@@ -1,0 +1,10 @@
+# 148: a key unlock within a second of the cell loading was never sent (OT3-1617)
+
+- **Where:** `openmw/files/data/scripts/mp/objects.lua` (`objects.onActivate`'s key branch, the lock poll in `objects.enablePoll`, `lockWatch`).
+- **What:** a key turns inside the standard activation action, before the global `onActivate`. The key branch sent the character's hand unlock only when the cell poll had already read the lock as shut (`scriptLockWatch[id]`). That poll runs once a second. `lockWatch`, armed in `onActivate`, starts from the state after the key, "unlocked", so it never sees a change. If the key was used before the poll's first read (within about a second of the cell loading or of arriving), nothing was sent. The poll's first read then took "unlocked" as its baseline and never reported it either.
+- **How to reproduce:** enter an interior with a locked chest beside the door while holding its key, and open it at once. The server logs `world.container_locked_for_viewer` and sends no contents. Every take is refused as `locked` (now logged as `world.container_op_locked`) and undone on the client. The same happens to a door opened with its key: the swing is refused for that character.
+- **Who is affected:** any player who opens a keyed lock right after a load. This happens alone too, not just with friends. Lockpicks and Open spells are not affected: `lockWatch` sees those change during its 4 s window.
+- **Severity:** medium. The window is narrow, but the loot is lost and nothing is shown.
+- **Root cause:** the key branch could not tell "was locked" when the poll had not read the lock yet.
+- **Fix:** an `I.Activation` handler for Container and Door (`objects.notePreActivateLock`, wrapped in guard.hook, never a veto) records the lock before the standard action runs. When the poll has no reading, `onActivate` falls back to that record. Only the player's own activations are noted.
+- **Proof:** Lua runner check `finding 148` (3 checks plus the hook census, now 13 sites); the excerpt does not exist on the old code. Runner 4300/0. Needs an engine rebake.
