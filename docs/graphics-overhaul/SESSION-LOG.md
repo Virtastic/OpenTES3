@@ -2009,3 +2009,17 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
 - Checks: `git apply --check` clean on HEAD and on the eight approval patches + look-OT3-1237 (none touch these
   files); new `server/test/look-shadow-slider.test.ts` 0/2 on HEAD, 2/2 patched (ci/capped.sh). Not compiled (no
   bake allowed); the C++ is 16 lines in the same style as the EM_ASM block at settingswindow.cpp:397. Notes only.
+
+## Pass 147 (2026-12-04): syntax check of look-OT3-1273 and look-OT3-1237 (no harness, no docker)
+
+- Stack: fresh `git archive` of `de0726306` with the eight approval patches, look-OT3-1237 and look-OT3-1273 applied
+  in order: all ten apply with rc 0.
+- look-OT3-1273: host `syn.sh` (g++ -fsyntax-only) on `settingswindow.cpp`: **rc 0** stacked and on HEAD. The file
+  needed stub SDL_video.h, SDL_gamecontroller.h and ICU headers (scratchpad) plus openmw/extern's sol3 includes;
+  syn.sh now takes `$EXTRA` for those. With `-D__EMSCRIPTEN__` (so the EM_ASM_INT gate compiles) the only error is the
+  stub emscripten.h lacking `emscripten_async_call` in pre-existing code, identical on HEAD; nothing in the patch.
+  The layout XML parses (apart from HEAD's own duplicate `name` on ScriptBox) with one WebShadowsBox.
+- look-OT3-1237: `node --check` passes on play/streamfs.js and all six inline scripts of the stacked play/index.html.
+- Stacked tests (ci/capped.sh): look-shadow-slider + look-splash-page 5/5.
+- No error found, so both diffs are unchanged (no .pre147 copy). The bake stays the real compile (EM_ASM JS bodies).
+  Next look-calls step-2 item not started this pass (time box). Notes only.
