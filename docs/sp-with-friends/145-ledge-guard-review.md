@@ -40,3 +40,20 @@
 - **Scenario:** s1563 (unrun) walks an escort over Balmora's Odai bridge and up the west bank's stairs. It fails if the escort stands still for 30 s away from its destination, never crosses, or never climbs.
 - **Proof:** `server/test/ledgeguard.test.ts` 5/0 (3 new pins), 1/4 on a5075a1f7's engine code.
   tsc clean, Lua runner 4291/0. Engine and peer rebuild needed; unbaked.
+- **s1563's first run (hotfix 10 images 4af9ae17, both tries failed): not the guard.** The escort
+  "stood still 30 s" at (-19041,-12957,276) on the bridge deck, and at (-18659,-13501,183) on the
+  east bank on the retry. The peer log shows why: the scenario snapped A 200 u to the side of the
+  guide's heading, which at the Odai is the river. A sank to the bed (`avatar #2 follow-teleport to
+  (-19071,-13148,-150)`, then `avatar #2 submerged ... at (-19071,-13148,-150)`; try 2:
+  `(-18903,-13644,-99)`), and the guide reported its charge at 467 u (402 u on try 2), 3D, every 5 s
+  while it stood. That is AiEscort's out-of-range branch: once the charge falls behind, it waits in
+  `idle3` until the charge comes within 250 u + half extent, as vanilla does. The peer printed no
+  `escort stall on peer` line, and that line fires only while the charge is in range and `pathTo`
+  returns false (a cut leg would produce it). A waited for the guide to move 460 u, and the guide
+  waited for A: a deadlock in the scenario. Vanilla's `pathTo` would have stood the same. **Fix
+  (scenario only):** A now snaps onto the guide's own track one sample behind it, which is ground
+  the guide walked, never off a bridge's side. Unrun.
+- **Still open (not seen in a run):** a partial plan whose extension the guard cuts the same way on
+  every replan leaves the walker at the edge for as long as its target stays unreachable. That is
+  the intended result at Akulakhan, but it has no give-up. If a run shows an escort or traveller
+  logging `escort stall on peer` with a cut leg near a river or cliff, add a bounded fallback then.

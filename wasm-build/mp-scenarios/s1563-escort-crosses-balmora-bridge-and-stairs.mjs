@@ -18,7 +18,8 @@
 //   1. A and B start in -3,-2; the peer holds Balmora. A picks a living NPC both see, on the east
 //      bank, that no quest names (a shared escort, not a fork), as s1562 does.
 //   2. A recruits it in dialogue to escort A to DEST (escort:<rec>:x,y,z), then strides ahead of it
-//      as s123/s1562 do (snapto 200 u beside it on the way, so it always has its charge in reach).
+//      (snapto onto the guide's own track one sample behind it, so it always has its charge in reach
+//      and A never lands off a bridge's side; see the walk loop).
 //   3. Proof of the route: the guide is seen west of the river (x < -19700) after being east of it,
 //      and it climbs (z above 400 at the end).
 //   4. It arrives: within 400 u of DEST on A's and B's screens.
@@ -110,16 +111,16 @@ export default async function run(ctx) {
       track.push({ t: Date.now(), x: g.x, y: g.y, z: g.z });
       if (g.x < WEST_X) crossed = true;
       dA = dist2(g, DEST);
+      // A keeps up by standing where the guide itself stood one sample ago (ground it walked, so
+      // never off a bridge's side or a bank). On 4af9ae17 A was snapped 200 u to the side of the
+      // guide's heading: at the Odai that was the river, A sank to the bed (peer: "avatar #2
+      // submerged ... at (-19071,-13148,-150)"), 400-470 u below and beside the guide, outside
+      // AiEscort's wait range (250 u + half extent once the charge has fallen behind), and the
+      // guide waited on the deck for its charge, as vanilla does, while A waited for the guide.
       const gap = Math.hypot(g.x - stood.x, g.y - stood.y, g.z - stood.z);
-      if (gap >= 460) {
-        const toD = Math.hypot(DEST.x - g.x, DEST.y - g.y) || 1;
-        const ux = (DEST.x - g.x) / toD, uy = (DEST.y - g.y) / toD;
-        let land;
-        for (let f = -60; f <= 200; f += 20) {
-          land = { x: g.x + f * ux - 200 * uy, y: g.y + f * uy + 200 * ux, z: g.z + 8 };
-          if (Math.hypot(land.x - stood.x, land.y - stood.y) >= 520) break;
-        }
-        stood = land;
+      const prev = track.length > 1 ? track[track.length - 2] : null;
+      if (gap >= 260 && prev && Math.hypot(prev.x - g.x, prev.y - g.y) >= 48) {
+        stood = { x: prev.x, y: prev.y, z: prev.z + 8 };
         await a.cmd(`snapto:${Math.round(stood.x)},${Math.round(stood.y)},${Math.round(stood.z)}`);
       }
       const st = stall(track);
