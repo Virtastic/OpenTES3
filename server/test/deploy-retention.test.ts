@@ -40,7 +40,7 @@ function fill(bd: string): void {
 const noDocker = '#!/bin/sh\nexit 1\n';
 
 test('keeps the newest KEEP of each kind, never touches other names', { skip }, () => {
-  const r = run(['3', stamps[5]], fill, noDocker);
+  const r = run(['3', stamps[5]!], fill, noDocker);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(r.left, [
     'data-20261204T120000Z.tar.gz', 'data-20261205T120000Z.tar.gz', 'data-20261206T120000Z.tar.gz',
@@ -51,7 +51,7 @@ test('keeps the newest KEEP of each kind, never touches other names', { skip }, 
 });
 
 test('refuses a KEEP below 2 or a malformed stamp, removing nothing', { skip }, () => {
-  for (const a of [['1', stamps[5]], ['3', 'now']]) {
+  for (const a of [['1', stamps[5]!], ['3', 'now']]) {
     const r = run(a, fill, noDocker);
     assert.equal(r.code, 2);
     assert.equal(r.left.length, 14);
@@ -68,7 +68,7 @@ case "$1 $2" in
   rmi*) exit 0 ;;
 esac
 `;
-  const r = run(['3', stamps[5], 'aaaaaaaaaaaa', 'bbbbbbbbbbbb', 'cccccccccccc', 'dddddddddddd', 'x;rm -rf /'], () => {}, docker);
+  const r = run(['3', stamps[5]!, 'aaaaaaaaaaaa', 'bbbbbbbbbbbb', 'cccccccccccc', 'dddddddddddd', 'x;rm -rf /'], () => {}, docker);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /removed image aaaaaaaaaaaa/);
   assert.match(r.out, /kept image bbbbbbbbbbbb \(still tagged\)/);

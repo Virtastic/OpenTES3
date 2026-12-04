@@ -35,11 +35,11 @@ export function implicitReadsInLoops(src: string): string[] {
   const code = src.replace(/\/\/[^\n]*/g, '');
   const fns = new Map<string, string>();
   for (const m of code.matchAll(/\b(?:float|vec[234]|ivec[234]|int|bool|void|mat[234])\s+(\w+)\s*\([^)]*\)\s*\{/g)) {
-    fns.set(m[1], block(code, m.index! + m[0].length - 1));
+    fns.set(m[1]!, block(code, m.index! + m[0].length - 1));
   }
   const reads = (text: string, seen = new Set<string>()): string | null => {
     for (const m of text.matchAll(/\b(\w+)\s*\(/g)) {
-      const n = m[1];
+      const n = m[1]!;
       if (IMPLICIT.includes(n)) return n;
       if (fns.has(n) && !seen.has(n)) { seen.add(n); const r = reads(fns.get(n)!, seen); if (r) return `${n} -> ${r}`; }
     }
@@ -57,7 +57,7 @@ export function implicitReadsInLoops(src: string): string[] {
 test('OT3-1498: the detector sees the old edgeaa loop (a read through a helper) and passes textureLod', () => {
   const old = 'float eaLumaAt(vec2 uv) { return omw_GetLastShader(uv).r; }\nvoid main() { for (int i = 0; i < 9; ++i) { if (x) break; y += eaLumaAt(uv); } }';
   assert.equal(implicitReadsInLoops(old).length, 1);
-  assert.match(implicitReadsInLoops(old)[0], /eaLumaAt -> omw_GetLastShader/);
+  assert.match(implicitReadsInLoops(old)[0]!, /eaLumaAt -> omw_GetLastShader/);
   assert.deepEqual(implicitReadsInLoops('void main() { for (int i = 0; i < n; ++i) { s += textureLod(t, uv, 0.0).r; } }'), []);
 });
 
