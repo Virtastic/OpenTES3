@@ -66,7 +66,7 @@ The ready patches are on the INDEX ranked list: rank 1 is `rank1-all.diff`, the 
 |---|---|---|---|
 | **Intel Xe-LPG** (Meteor/Arrow Lake iGPU, WebGPU vendor `intel`, arch `xe-lpg`) | `igpu` (fixture row present) | **Yes**: shadows ≤ 2048, vd ≤ 12288 | Rank 2 is the first fix: OT3-1499's device hang was exactly an Intel iGPU at high-tier shadows. Rank 1 (WebGPU side 4.5-6.9 ms/frame CPU) helps second, since these are low-power CPUs too. |
 | **Apple Metal** (M-series, vendor `apple`) | `apple` | **No**: it keeps today's tier | Mostly rank 1. If the lines are GPU-bound (low frameMs) on base M1/M2, the cap does **not** reach them. Either an `apple` → cap rule (needs a look call, M3+/Pro are fine at high) or the first-frames watchdog in rank 2's scope. A multi-second single window on Apple is most likely Metal pipeline compile: the WGSL module cache or prewarm work (renderer notes) is the lever, not the cap. |
-| **AMD RDNA3** | WebGPU vendor `amd` → **`dgpu`**, whatever the part | **No, even for the 780M/760M iGPU** (Phoenix/Hawk Point report `amd` / `rdna-3`) | **Gap in rank 2:** the WebGL branch catches `AMD Radeon(TM) Graphics` as igpu, but the WebGPU branch returns `dgpu` for every `amd`. The fix is a small one: on WebGPU, `amd` plus `adapterDesc` matching `/Radeon(\(TM\))? (Graphics|7[0-9]0M)/` → `igpu` (or use `info.description`). A discrete RX 7000 would be CPU-bound or a pipeline stall (rank 1, prewarm), not a GPU limit. |
+| **AMD RDNA3** | WebGPU vendor `amd` → **`dgpu`**, whatever the part | **Pass 175: yes.** Before pass 175: no, even for the 780M/760M iGPU (Phoenix/Hawk Point report `amd` / `rdna-3`) | **Fixed in rank 2 (pass 175):** `amd` + description matching `AMD Radeon(TM) [NNNM ]Graphics`/`Vega N`, or a known APU PCI id (0x15bf 780M, 0x15c8 760M, 0x1681 680M, 0x1638, ...) → `igpu`; anything else `amd` stays `dgpu`. The gap was: the WebGL branch catches `AMD Radeon(TM) Graphics` as igpu, but the WebGPU branch returns `dgpu` for every `amd`. The fix is a small one: on WebGPU, `amd` plus `adapterDesc` matching `/Radeon(\(TM\))? (Graphics|7[0-9]0M)/` → `igpu` (or use `info.description`). A discrete RX 7000 would be CPU-bound or a pipeline stall (rank 1, prewarm), not a GPU limit. |
 
 Neither patch fixes a **single 45 s window**. That is compile or hang behaviour. The rank 2 watchdog (first frames)
 and a pipeline prewarm during the loading screen are what address it, plus a `gpuStallMs`-style counter: measure
@@ -82,7 +82,7 @@ IP or cell name is printed. Python stdlib, run on the box against the data dir, 
 
 ```
 ssh <box> 'sudo -n python3 - /opt/opentes3-mp/data 24' <<'PY'
-import sys, glob, json, re, time
+import sys, glob, json, re, time, datetime
 from collections import Counter, defaultdict
 d, hrs = sys.argv[1], float(sys.argv[2]); cut = time.time() - hrs * 3600
 f = lambda t, k: (re.search(r'(?:^| )' + k + r'=(\S+)', t) or [None, None])[1]
@@ -94,8 +94,9 @@ for p in glob.glob(d + '/logs/server.log*') + glob.glob(d + '/worlds/*/logs/serv
         if '[telemetry]' not in line: continue
         try: e = json.loads(line)
         except Exception: continue
-        ts = e.get('time') or e.get('t')
-        if isinstance(ts, (int, float)) and ts / (1000 if ts > 1e11 else 1) < cut: continue
+        try: ts = datetime.datetime.fromisoformat(e['ts'].replace('Z', '+00:00')).timestamp()
+        except Exception: continue
+        if ts < cut: continue
         t = e.get('text', '')
         if not t.startswith('[telemetry]'): continue
         a = (f(t, 'renderer') or 'webgl2-default') + ' ' + (f(t, 'adapter') or '-')
@@ -116,8 +117,10 @@ PY
 ```
 
 Notes on the query:
-- The timestamp key is guessed (`time`/`t`). If the log uses another key, every line passes the time filter and the
-  `24` covers the whole log. Check one line first with `grep -m1 '\[telemetry\]'`.
+- The timestamp is the `ts` key, an ISO-8601 UTC string (`new Date().toISOString()` in `log()`,
+  `server/src/log.ts` ~220); the line itself is `client.log` with `{ ip, session, text }` (`server/src/net/http.ts`
+  ~593), so the query reads only `text`. Pass 174 guessed `time`/`t` (neither exists), so every line passed the hours
+  filter; pass 175 parses `ts`, and a line without one is skipped.
 - `.gz` rotations are skipped, to keep it cheap.
 - `webgl2-default -` collects every default WebGL2 session, which carries no adapter (see the table above). Rank 2's
   `gpu=` field (IG4) is what would split those.

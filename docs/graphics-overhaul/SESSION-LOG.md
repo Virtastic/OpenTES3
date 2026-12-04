@@ -2183,3 +2183,6 @@ Notes only: nothing applied to the repo, no bake, no sweep.
 
 ## Pass 172 (2026-12-04)
 Stack re-validated on 1545a7245 with the new `stack-check.sh`: 14 apply rc 0; fixed look-1359 (webgpu-wgsl omwfx list) and look-1237 (tsc) test breaks; 160/150/0/10, tsc rc 0, Lua 4338/0 RUNNER COMPLETE. Notes only.
+
+## Pass 175 (2026-12-04)
+rank2-all.diff: WebGPU AMD APUs now classed igpu (omwGpuClass: `amd` + description `AMD Radeon(TM) [NNNM ]Graphics`/Vega, or APU PCI id list OMW_AMD_IGPU_IDS: Raven..Phoenix 1/2, Hawk Point, Strix, Krackan); unknown/masked amd and RX cards stay dgpu. gpu-class.test.ts +9 cases (780M/760M by description and by device id, RX 7900 XTX and RX 7600M XT dgpu); on the old diff the 780M case fails. Old copy rank2-all.pre175.diff, new sha256 6d8227e6adf5. stack-check.sh on 803e97a2f: 14 apply rc 0, 160 tests/150 pass/0 fail/10 skip, tsc rc 0, Lua 4338/0 RUNNER COMPLETE. live-telemetry query: timestamp is `ts` (ISO string, server/src/log.ts log()), not `time`/`t`; the hours filter now parses it. Notes only.
