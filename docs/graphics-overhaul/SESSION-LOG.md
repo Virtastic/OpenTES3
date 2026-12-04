@@ -980,6 +980,17 @@ Order with the rest: right after 22 (both gate a multi-day engine item).
 
 One bake can carry 11-14 (all engine, no peer change) plus rank 1's first bake (WT1, SG1, BR1, IG1, FX1, pass 53).
 
+**Added by pass 72 (specs in `renderer-web-fixed-function-state-audit.md`). These need the engine commits MC1/RF1/DM1/SC1
+and a TEST bake (they ride the same bake as 11-14; no peer change):**
+
+| # | name | needs | env | expected | time |
+|---|---|---|---|---|---|
+| 29 | look-mcuniform | OT3-1540 MC1 + an s990 plan entry 1540 (two copies of one colour-animated spell VFX 0.5 s apart) | `HARNESS_RENDERER=both SCENARIOS=s990 MEASURE_LOOK_TICKETS=1540` (base vs `?mcuniform=0`) | base: the two VFX centre colours differ by their key phase; `mcuniform=0`: equal within 1/255; every other view bit-identical | 30 min |
+| 30 | look-refrfog | OT3-1541 RF1 + a foggy-coast s990 view (rain or ash, seabed in view) | `HARNESS_RENDERER=both SCENARIOS=s990 MEASURE_LOOK_TICKETS=1541` (base vs `?refrfog=1`) | foggy coast: seabed further from the fog colour with the fix; clear noon still bit-identical | 30 min |
+| 31 | look-defmat-caster | OT3-1542 DM1 (+ SC1 if the BSA scan finds a UV-animated alpha-tested caster) | `HARNESS_RENDERER=both SCENARIOS=s990` with `?defmat=gl`, then `?castertexmat=0`, each vs base | vanilla views bit-identical in both A/Bs (a difference = material-less engine geometry in view, a finding); SC1's caster shadow moves between two frames 1 s apart only with the fix | 45 min |
+| 31-cost | castertexmat-cost | SC1 | `SCENARIOS=s989 MEASURE_AB_QUERY=castertexmat=0` | shadow-pass frame p50 within noise | 45 min |
+
+
 - Queue for next passes: read the batch's outputs as they land (items 6, 7, 5 first); then INDEX rank 9 (actor
   draws, OT3-1108/1114) and rank 10 (CM1, PL1, LM1) specs.
 
@@ -1227,3 +1238,17 @@ Run-free, code read only.
   is fogged) and OT3-1542 (P3: the default material and the shadow-caster texture matrix). OT3-1538 has a comment:
   do not set() the shared uniform; use a per-updater one. BSA scans: no NiFogProperty in vanilla, every geometry NIF
   has a material, and the weather NIFs are particles only. Notes only.
+
+## 2026-12-04: research pass 72 (specs for OT3-1540, 1541, 1542)
+
+- `renderer-web-fixed-function-state-audit.md` gets "Implementation specs (pass 72)": MC1 (OT3-1540: setDefaults adds a
+  per-stateset Uniform named for the target colour, initialised from mBaseMaterial, as UVController does;
+  contract with OT3-1538: each controller pushes the whole Vec4 read back from the shared cloned Material; `?mcuniform=0`),
+  RF1 (OT3-1541: three OVERRIDE osg_Fog_* uniforms on the refraction camera, copied from localmap.cpp 900-913;
+  `?refrfog=1`), DM1 (OT3-1542: default material statics to the scene root's 1/1/0, with a root grep and an
+  opt-out flag for roots without a material; `?defmat=gl`), SC1 (OT3-1542: casting vertex shader built with
+  `textureMatrixUniforms=0` plus an identity `osg_TextureMatrix0` default on the casting stateset, non-OVERRIDE;
+  `?castertexmat=0`). Verified that the material and the composite updater share one stateset (nifloader 846-855, 2899),
+  so MC1 has no inheritance risk. The OT3-1538 AlphaController code is left to its agent.
+- Pending batch: items 29-31 (+31-cost), all on the next TEST bake.
+- Plane: spec comments on OT3-1540, 1541, 1542.
