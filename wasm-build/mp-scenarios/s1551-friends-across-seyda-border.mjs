@@ -20,7 +20,10 @@
 // whose notableItems are the random_pos roll's non-gold items, written before a restart.
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM (unrun at commit time):
-//   - snapto: to (-8250|-8110, -70600) lands both on ground in Seyda Neen (z is dropped from 400);
+//   - snapto: to (-8215|-8110, -70600) lands both on ground in Seyda Neen (z is dropped from 400);
+//     proof run f694ab05 (OT3-1564): A dropped at x -8250 slid down the slope to -8318 (z -85, B
+//     stood at z 115), too far for B to reach the body from x >= -8162. A now drops 23 u from the
+//     border, its settled spot is asserted near the border, and B kneels 10 u inside -1,-9;
 //     the scenario asserts the cells after the settle and says where each stood;
 //   - the per-character barrel copy's roll counts as the container's own items (worldstate.ts
 //     noteLoot is not skipped as a "taking back what you stored");
@@ -40,7 +43,7 @@ export const timeoutMs = 30 * 60_000;
 
 const BORDER_X = -8192;
 const Y = -70600;
-const A_AT = { x: -8250, y: Y, z: 400 }; // -2,-9
+const A_AT = { x: -8215, y: Y, z: 400 }; // -2,-9, 23 u from the border (the ground falls away west)
 const B_AT = { x: -8110, y: Y, z: 400 }; // -1,-9
 const BARREL = 'chargen barrel fatigue';
 const BARREL_AT = { x: -10700, y: -71800, z: 200 }; // s443's spot, in -2,-9
@@ -72,6 +75,7 @@ async function bothAtBorder(ctx, a, b) {
   await snap(ctx, a, A_AT, '-2,-9');
   await snap(ctx, b, B_AT, '-1,-9');
   const pa = await poseOf(a), pb = await poseOf(b);
+  assert.ok(pa && pa.x > BORDER_X - 90, `SCENARIO ASSUMPTION: A settled near the border (x ${pa?.x}, z ${pa?.z}): the ground slid A west`);
   const d = Math.hypot(pa.x - pb.x, pa.y - pb.y);
   ctx.log(`A at ${JSON.stringify(pa)} (-2,-9), B at ${JSON.stringify(pb)} (-1,-9): ${Math.round(d)} u apart`);
   assert.ok(d < 400, `A and B stand together across the border (${Math.round(d)} u)`);
@@ -107,7 +111,7 @@ export default async function run(ctx) {
   assert.ok(mark && typeof mark.x === 'number', `B has A's downed marker (${JSON.stringify(mark ?? null)})`);
   ctx.log(`A's body (the server's spot): ${JSON.stringify(mark)}`);
   // B stays on the -1,-9 side, within reviveRange (150) of the body.
-  const tx = Math.max(Math.round(mark.x + 70), BORDER_X + 30), ty = Math.round(mark.y);
+  const tx = Math.max(Math.round(mark.x + 70), BORDER_X + 10), ty = Math.round(mark.y);
   assert.ok(Math.hypot(tx - mark.x, ty - mark.y) < 140, `SCENARIO ASSUMPTION: A fell close to the border (body x ${mark.x})`);
   await b.cmd(`snapto:${tx},${ty},${Math.round(mark.z + 8)}`);
   await b.waitFor(nearExpr(tx, ty, 40), STEP, 'B stands at the body, across the border');
