@@ -8428,6 +8428,48 @@ do
   check('after a reset (relog) the replay restores again', vars.rent == 1)
 end
 
+print("finding 130 quests.lua -- a client script's write to an object local in another cell is filed under that cell; an older replay never undoes it")
+do
+  local e, q = questEnv()
+  local cell = { isExterior = false, name = 'Vivec, Guild of Mages' }
+  local player = { id = 'player', cell = cell }
+  local edwinna = { id = 'edwinna', recordId = 'edwinna elbert', contentFile = 'morrowind.esm', isValid = function() return true end }
+  local resolved = {}
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'vivec, guild of mages' end,
+    resolveInCellFn = function(cellKey, ref) resolved[#resolved + 1] = cellKey .. '|' .. ref; if ref == 'c:84443:0' then return edwinna end end })
+  cell.getAll = function() return {} end
+  local vars = { bookinbox = 0, nolore = 0 }
+  e.world.mwscript.getLocalScript = function(o) if o.id == 'edwinna' then return { recordId = 'edwinnascript', variables = vars } end end
+  local function sent(name)
+    local out
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then out = c.body end end
+    return out
+  end
+  q.handlers.MP_ScriptClasses({ world = {}, client = { 'sirilonwechest' }, both = {} })
+  q.tick(e.now())
+  vars.bookinbox = 1
+  e.advance(2); q.tick(e.now())
+  check('no member-writes table: the cross-cell write is not watched (the old code)', sent('bookinbox') == nil)
+  q.handlers.MP_MemberWrites({ w = { { from = 'Vivec, Guild of Mages', cellKey = 'ald-ruhn, guild of mages', ref = 'c:84443:0', vars = { 'bookInBox' } },
+    { from = 'balmora, eight plates', cellKey = 'x', ref = 'c:1:0', vars = { 'a' } }, 'junk' } })
+  e.advance(6); q.tick(e.now()) -- arm (baseline 1)
+  check('the target is resolved in its own cell', resolved[1] == 'ald-ruhn, guild of mages|c:84443:0', tostring(resolved[1]))
+  check('a row of another writer cell is not armed', #resolved == 1, tostring(#resolved))
+  vars.bookinbox = 0; vars.nolore = 1
+  e.advance(2); q.tick(e.now())
+  vars.bookinbox = 1
+  e.advance(2); q.tick(e.now())
+  local b = sent('bookinbox')
+  check('the chest\'s write is filed under the target\'s cell, never expendable', b ~= nil and b.value == 1 and b.cellKey == 'ald-ruhn, guild of mages' and b.cross == true,
+    b and (tostring(b.value) .. ' ' .. tostring(b.cellKey)) or 'nothing sent')
+  check('only the locals the table names', sent('nolore') == nil)
+  -- Walking into Ald-ruhn's guild: the cell state's older value (bookInBox 0 from MG_StealBook) must not win.
+  q.handlers.MP_MemberVarUpdate({ ref = edwinna, name = 'bookinbox', value = 0, replay = true })
+  check('an older replay of a local this session wrote across cells is skipped', vars.bookinbox == 1, tostring(vars.bookinbox))
+  q.handlers.MP_MemberVarUpdate({ ref = edwinna, name = 'nolore', value = 5, replay = true })
+  check('a replay of another local still applies', vars.nolore == 5)
+end
+
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
 do
   local e, q = questEnv()

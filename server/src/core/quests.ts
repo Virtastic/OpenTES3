@@ -335,6 +335,11 @@ export interface QuestCtx {
   // keeps (the peer names the script: quests.lua flushMemberVars) -- 'observe' (default): counted
   // and logged, handled as before; 'drop': not filed, attributed or relayed. See memberVar.
   peerClientLocals?(): 'observe' | 'drop';
+  // Finding 130 (OT3-1594): member-writes.json -- a client-class script on a ref in `from` writes
+  // `name` of `refKey` in another cell (core/content-table.ts memberWriteAllowed). Absent = none.
+  memberWriteAllowed?(from: string, cellKey: string, refKey: string, name: string): boolean;
+  // The same table as rows, sent to every human client at join (MemberWrites) so it watches them.
+  memberWriteList?(): readonly { from: string; cellKey: string; refKey: string; vars: string[] }[];
 }
 
 // OT3-282: ids per ScriptClasses frame. Each id is 2 LSER nodes, so 8000 is ~16k of the 65,536
@@ -412,6 +417,8 @@ export function oneKeyPerGlobal(globals: Record<string, number>): void {
 const SCRIPT_START_CREDIT_MS = 60_000;
 // Finding 072: how long after a cell change a member write may still name the cell left.
 const MEMBER_LEFT_GRACE_MS = 5_000;
+// Finding 130 (OT3-1594): rows of member-writes.json sent at join (retail has 12).
+const MAX_MEMBER_WRITE_ROWS = 1024;
 
 export class Quests {
   // refKey -> everyone talking to that NPC right now (OT3-155: a conversation is not a lock;
@@ -2139,6 +2146,7 @@ export class Quests {
       && player.prevCellKey !== undefined && cellsVisible(player.prevCellKey, named)
       && player.cellChangedAt !== undefined && Date.now() - player.cellChangedAt <= MEMBER_LEFT_GRACE_MS;
     if (named !== undefined && player.system !== true && !justLeft && !cellsVisible(player.cellKey, named)) {
+      if (this.crossMemberWrite(player, named, body)) return; // finding 130 (OT3-1594)
       this.drop(player, 'MemberVarUpdate', 'cell out of reach');
       return;
     }
@@ -2275,6 +2283,44 @@ export class Quests {
       return own !== undefined && own !== value;
     };
     this.relayCell(cellKey, player.id, 'MemberVarUpdate', { ...(lToJs(body) as Record<string, JsLike>) }, skip);
+  }
+
+  /**
+   * OT3-1063 (finding 130, OT3-1594): A CLIENT SCRIPT'S WRITE TO AN OBJECT LOCAL IN ANOTHER CELL.
+   * sirilonweChest (Vivec's guild) sets Edwinna's bookInBox (Ald-ruhn's guild), landDeedChest
+   * Odral's replacedDocs, alvisTeriScript Neminda's murderedAlvisTeri, ... The writer runs on the
+   * character's own client, so the value is that character's; refused as out of reach, it lived
+   * only in their engine for the session: lost at relog, and an older value they had filed for
+   * that ref (MG_StealBook's dialogue files bookInBox 0) replayed over it at the target's cell
+   * entry. Accepted exactly when member-writes.json lists (writer cell, target cell, ref, local)
+   * and the player stands in the writer cell (or left it inside MEMBER_LEFT_GRACE_MS). Filed on
+   * the writer's character only: never relayed to the cell, never forwarded to the peer (the
+   * world's copy of that NPC is not this character's), never another character's row.
+   * Returns false (the caller refuses as before) for anything else.
+   */
+  private crossMemberWrite(player: Player, cellKey: string, body: LTable): boolean {
+    if (player.system === true || player.inChargen === true || !this.ctx.memberWriteAllowed) return false;
+    const ref = parseObjRef(body);
+    const name = str(body.get('name'));
+    const value = finite(body.get('value'));
+    if (!ref || ref.kind !== 'ref' || !name || value === undefined) return false;
+    const allowed = (from: string | undefined): boolean => from !== undefined && this.ctx.memberWriteAllowed!(from, cellKey, ref.key, name);
+    const leftRecently = player.cellChangedAt !== undefined && Date.now() - player.cellChangedAt <= MEMBER_LEFT_GRACE_MS;
+    if (!allowed(player.cellKey) && !(leftRecently && allowed(player.prevCellKey))) return false;
+    if (!this.withinRate(player, 'MemberVarUpdate')) return true;
+    metrics.memberVarIsolation.inc({ result: 'own_cross_cell' });
+    log('debug', 'quest.member_cross_cell', { name, ref: ref.key, cellKey, from: player.name, value });
+    if (player.bot !== true) this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
+    return true;
+  }
+
+  /** Finding 130 (OT3-1594): the cross-cell writes this client should watch (member-writes.json). */
+  sendMemberWrites(player: Player): void {
+    if (player.system === true) return;
+    const rows = this.ctx.memberWriteList?.() ?? [];
+    if (rows.length === 0) return;
+    const w = rows.slice(0, MAX_MEMBER_WRITE_ROWS).map((r) => ({ from: r.from, cellKey: r.cellKey, ref: r.refKey, vars: [...r.vars] }));
+    player.peer.sendEvent('MemberWrites', { w } as unknown as JsLike);
   }
 
   private storeCharMemberVar(charId: string, cellKey: string, ref: ObjRef, name: string, value: number, by: string): void {

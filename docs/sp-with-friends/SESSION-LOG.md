@@ -565,3 +565,12 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   (12 retail scripts, listed on the ticket) is never filed. It is lost at relog, and an older own value replays
   over it (MG_ReturnBook: the StealBook dialogue files Edwinna's bookInBox 0). Lead for the next pass: build
   the member-writes.json fix the ticket describes.
+
+## Pass 57 (2026-12-04): finding 130 fixed
+
+- **Finding 130** (OT3-1594): member-writes.json (12 retail rows), the server accepts exactly those
+  cross-cell writes for the writer's character, the client watches the targets from the writer cell,
+  the login restore covers them, and a replay never undoes a value this session wrote. This completes
+  finding 129's MG_ReturnBook chest ending (by reasoning, in the finding's doc). Needs peer rebuild and
+  engine rebake. Lead for the next pass: a scenario for MG_ReturnBook (s1559+), and the
+  dialogue-started global scripts (TherdonCellCheck) that write object locals out of reach.

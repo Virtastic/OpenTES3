@@ -721,6 +721,46 @@ export class ContentTable {
   }
   memberReadsOf(refKey: string): ReadonlySet<string> | undefined { return this.memberReadVars.get(refKey); }
   get memberReadCount(): number { return this.memberReadVars.size; }
+  /** Finding 130 (OT3-1594): member-writes.json -- writer cellKey -> target cellKey -> refKey ->
+   *  [locals]: the cross-cell object locals an attached client-class script writes (tools/scan-
+   *  quests.mjs memberWrites). Unset = no table: every out-of-reach write is refused, as before. */
+  private rawMemberWrites: Record<string, Record<string, Record<string, unknown>>> | undefined = undefined;
+  private memberWriteRows: MemberWriteRow[] = [];
+  private memberWriteIdx = new Map<string, Set<string>>(); // "from|cellKey|refKey" -> locals
+  private memberWriteVars = new Map<string, Set<string>>(); // refKey -> locals (the login restore)
+  setMemberWrites(table: Record<string, Record<string, Record<string, unknown>>>): void {
+    this.rawMemberWrites = table;
+    const rows: MemberWriteRow[] = [];
+    const idx = new Map<string, Set<string>>(), vars = new Map<string, Set<string>>();
+    for (const [from, targets] of Object.entries(table ?? {})) {
+      if (!targets || typeof targets !== 'object') continue;
+      for (const [cellKey, refs] of Object.entries(remapTableKeys(targets as Record<string, Record<string, unknown>>, this.scanIdxMap) ?? {})) {
+        if (!refs || typeof refs !== 'object' || cellKey === from) continue;
+        for (const [refKey, v] of Object.entries(refs)) {
+          if (!Array.isArray(v)) continue;
+          const names = [...new Set(v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64).map((x) => x.toLowerCase()))];
+          if (names.length === 0) continue;
+          rows.push({ from: from.toLowerCase(), cellKey, refKey, vars: names });
+          idx.set(`${from.toLowerCase()}|${cellKey}|${refKey}`, new Set(names));
+          vars.set(refKey, new Set([...(vars.get(refKey) ?? []), ...names]));
+        }
+      }
+    }
+    this.memberWriteRows = rows;
+    this.memberWriteIdx = idx;
+    this.memberWriteVars = vars;
+  }
+  /** True when a client-class script on a ref in `from` writes `name` of `refKey` in `cellKey`. */
+  memberWriteAllowed(from: string, cellKey: string, refKey: string, name: string): boolean {
+    return this.memberWriteIdx.get(`${from.toLowerCase()}|${cellKey}|${refKey}`)?.has(name.toLowerCase()) === true;
+  }
+  get memberWriteList(): readonly MemberWriteRow[] { return this.memberWriteRows; }
+  /** Finding 130: the locals restored at login for `refKey`: member-reads plus member-writes. */
+  memberRestoreOf(refKey: string): ReadonlySet<string> | undefined {
+    const r = this.memberReadVars.get(refKey), w = this.memberWriteVars.get(refKey);
+    if (!r || !w) return r ?? w;
+    return new Set([...r, ...w]);
+  }
   get guardRefCount(): number { return this.guardRefKeys?.size ?? 0; }
 
   /** OT3-945: blessing-refs.json -- cellKey -> refKey -> the spells the placed object's script casts
@@ -867,6 +907,7 @@ export class ContentTable {
     if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
     if (this.rawMemberReads) this.setMemberReads(this.rawMemberReads); // finding 117 (OT3-1580)
+    if (this.rawMemberWrites) this.setMemberWrites(this.rawMemberWrites); // finding 130 (OT3-1594)
     if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
@@ -1237,6 +1278,13 @@ export class ContentTable {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_member_reads', { error: String(err) });
       }
+      // Finding 130 (OT3-1594): the cross-cell object locals a client script writes. Missing = none.
+      try {
+        table.setMemberWrites(JSON.parse(await readFile(join(phaseDir, 'member-writes.json'), 'utf8')) as Record<string, Record<string, Record<string, unknown>>>);
+        log('info', 'content_table.member_writes', { rows: table.memberWriteList.length });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_member_writes', { error: String(err) });
+      }
       // OT3-945: the objects whose scripts cast at the player. Missing = none: a blessing a shrine's
       // script casts on the client is refused as an unknown active spell, as before.
       try {
@@ -1412,6 +1460,9 @@ export function rekeyPhaseTable<T>(table: Record<string, Record<string, T>>, sca
 
 /** A {cellKey: {refKey: row}} table with every "c:" key re-indexed through `map` (undefined =
  *  as is). A key whose file is not in the world's list is dropped: no ref there can be named. */
+/** Finding 130 (OT3-1594): one cross-cell write a client script makes. */
+export interface MemberWriteRow { from: string; cellKey: string; refKey: string; vars: string[] }
+
 function remapTableKeys<T>(table: Record<string, Record<string, T>>, map: Map<number, number> | undefined): Record<string, Record<string, T>> {
   if (!map) return table;
   const out: Record<string, Record<string, T>> = {};

@@ -1586,6 +1586,7 @@ local function start()
         -- by net id on the actor stream (actors.lua actorAddr / actorOf).
         netIdOf = objects.netIdOf,
         objOfNet = objects.objOfNet,
+        resolveInCellFn = objects.resolveInCell, -- finding 130 (OT3-1594): cross-cell member-write targets
         requestNetActor = function(obj, cellKey, phases) objects.requestSpawn(obj, nil, cellKey, false, true, phases) end, -- OT3-805
         phaseHomeFn = objects.phaseHomeOf, -- OT3-1165: the cell whose phase view tagged an actor
         anyPhaseHomeFn = objects.anyPhaseHome,

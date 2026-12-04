@@ -70,7 +70,8 @@ local EXPENDABLE = { MemberVarUpdate = true }
 local function dropOldest()
     local at = 1
     for i, q in ipairs(queue) do
-        if EXPENDABLE[q.name] then at = i; break end
+        -- Finding 130 (OT3-1594): a cross-cell write is said once (no cell entry refiles it).
+        if EXPENDABLE[q.name] and not (type(q.body) == 'table' and q.body.cross == true) then at = i; break end
     end
     local e = table.remove(queue, at)
     bytes = bytes - e.bytes

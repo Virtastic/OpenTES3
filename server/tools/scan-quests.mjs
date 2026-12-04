@@ -235,6 +235,50 @@ export function memberReads(placed, scripts, classes) {
   return out;
 }
 
+/** Finding 130 (OT3-1594): the other objects' locals a script SETS (`set "odral helvi".replacedDocs
+ *  to 1`, `set holmar.elfdeath to 1`), as [object, local] pairs, lowercased, sorted, deduplicated. */
+export function memberWritesOf(text) {
+  const out = new Set();
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim().toLowerCase();
+    const m = l.match(/^set\s+(?:"([^"]+)"|([a-z_][\w']*))\.([a-z_]\w*)\s+to\b/);
+    if (m) out.add(`${m[1] ?? m[2]}\u0000${m[3]}`);
+  }
+  return [...out].sort().map((k) => k.split('\u0000'));
+}
+
+/** Finding 130 (OT3-1594): member-writes.json -- writer cellKey -> target cellKey -> refKey ->
+ *  [locals]: an attached CLIENT-class script whose object stands in the writer cell sets the
+ *  local of a ref placed in ANOTHER cell (sirilonweChest sets Edwinna's bookInBox, landDeedChest
+ *  Odral's replacedDocs, alvisTeriScript Neminda's murderedAlvisTeri, ...). The client's own-cell
+ *  watches never saw such a write and the server refused it as out of reach, so it lived only in
+ *  the engine for the session: lost at relog, and an older value the character had filed replayed
+ *  over it at the target's cell entry. The server accepts exactly these cross-cell writes from a
+ *  character in (or just leaving) the writer cell; the client watches these targets there. */
+export function memberWrites(placed, scripts, classes) {
+  const byObj = new Map(); // object id -> [refKey, cell][]
+  for (const [refKey, p] of placed) if (p.cell) (byObj.get(p.id) ?? byObj.set(p.id, []).get(p.id)).push([refKey, p.cell]);
+  const out = {};
+  for (const [id, text] of scripts) {
+    if (classes[id]?.run !== 'client') continue;
+    const own = classes[id].attachedTo ?? [];
+    if (own.length === 0) continue;
+    const writes = memberWritesOf(text).filter(([obj]) => !own.includes(obj));
+    if (writes.length === 0) continue;
+    const from = new Set(own.flatMap((o) => (byObj.get(o) ?? []).map(([, c]) => c)));
+    for (const w of from) {
+      for (const [obj, v] of writes) {
+        for (const [refKey, cell] of byObj.get(obj) ?? []) {
+          if (cell === w) continue; // the same cell: the own-cell reach covers it
+          const vars = (((out[w] ??= {})[cell] ??= {})[refKey] ??= []);
+          if (!vars.includes(v)) { vars.push(v); vars.sort(); }
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export function memberGatedSelfToggle(text) {
   const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
   const locals = new Set(), set = new Set(), gates = new Set();
@@ -2006,6 +2050,8 @@ export function scan(files, opts = {}) {
   // OT3-780, and the other NPCs whose dialogue lowers a bounty (OT3-1063 finding 052).
   const memberReadRefs = memberReads(db.placed, db.scripts, classes); // finding 117 (OT3-1580)
   report.memberReads = Object.values(memberReadRefs).reduce((n, c) => n + Object.keys(c).length, 0);
+  const memberWriteRefs = memberWrites(db.placed, db.scripts, classes); // finding 130 (OT3-1594)
+  report.memberWrites = Object.values(memberWriteRefs).reduce((n, w) => n + Object.values(w).reduce((m, c) => m + Object.keys(c).length, 0), 0);
   const guards = guardRefs(db.placed, fineNpcs(db.dials, db.guardNpcs, db.npcClass, db.npcFaction));
   report.guardRefs = Object.values(guards).reduce((n, c) => n + Object.keys(c).length, 0);
   const blessings = blessingRefs(db.placed, db.scripts, db.attached, db.kinds); // OT3-945
@@ -2026,7 +2072,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, actors, evidence, guards, memberReads: memberReadRefs, blessings, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, blessings, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -2332,6 +2378,7 @@ export function writeTables(outDir, t) {
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
   if (t.memberReads) w('member-reads.json', t.memberReads); // finding 117, OT3-1580 (optional for the server)
+  if (t.memberWrites) w('member-writes.json', t.memberWrites); // finding 130, OT3-1594 (optional for the server)
   if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)

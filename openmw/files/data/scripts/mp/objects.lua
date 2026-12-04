@@ -3012,6 +3012,18 @@ function objects.viewTick()
 end
 
 -- For the tests and the scenario probe: what the mirror did, and whether refKey is held off by it.
+-- Finding 130 (OT3-1594): a content ref in a cell that may not be loaded (its store is loaded the
+-- way applyViewMembers does), for quests.lua's cross-cell member-write watches.
+function objects.resolveInCell(cellKey, refKey)
+    if type(refKey) ~= 'string' then return nil end
+    local obj = resolveRefKey(refKey)
+    if obj and obj:isValid() then return obj end
+    loadCellStore(cellKey)
+    obj = resolveRefKey(refKey)
+    if obj and obj:isValid() then return obj end
+    return nil
+end
+
 function objects.viewMirror(refKey)
     local s = { full = viewStats.full, deltas = viewStats.deltas, cells = viewStats.cells, off = viewStats.off,
         on = viewStats.on, members = viewStats.members, queued = #viewQueue }

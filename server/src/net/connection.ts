@@ -3161,6 +3161,7 @@ export class Connection implements Peer {
     // OT3-282: the script-class table goes FIRST, ahead of every sync below that can start a
     // script (GlobalScriptsSync) or feed one (JournalSync, GlobalVarSync). See PROTOCOL.md.
     this.ctx.quests.sendScriptClasses(this.player);
+    this.ctx.quests.sendMemberWrites(this.player); // finding 130 (OT3-1594): the cross-cell writes to watch
     metrics.joinLatency.observe({}, (Date.now() - this.openedAt) / 1000);
     this.ctx.combatLinger?.onRejoin(this.player.charId); // OT3-278: the old body leaves first
     this.ctx.roster.joinWorld(this.player);

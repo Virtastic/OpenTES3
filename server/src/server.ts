@@ -1664,7 +1664,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const doc = playerStore.getCached(p.charId);
     const skip = (ck: string): boolean => isChargenCell(ck) || cellsVisible(p.cellKey, ck);
     // Finding 117 (OT3-1580): + the character's own locals a client script reads across cells.
-    const members = memberReplay(doc?.memberVars, (rk) => contentTable.memberReadsOf(rk), skip);
+    const members = memberReplay(doc?.memberVars, (rk) => contentTable.memberRestoreOf(rk), skip); // + finding 130's member-writes
     const nm = Object.keys(members).length;
     if (contentTable.enableTargets().size === 0 && nm === 0) return; // no tables: nothing a script enables
     const cells = contentTable.enableTargets().size === 0 ? {} : mirrorFor(viewMirror, doc?.facts, skip);
@@ -1822,6 +1822,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     globalDefault: (name) => contentTable.globalDefaults?.get(name), // OT3-616
     peerJournalFallback: () => config.sharing.peerJournalFallback, // OT3-319
     memberVarIsolation: () => config.sharing.memberVarIsolation, // OT3-319
+    memberWriteAllowed: (from, cellKey, refKey, name) => contentTable.memberWriteAllowed(from, cellKey, refKey, name), // finding 130 (OT3-1594)
+    memberWriteList: () => contentTable.memberWriteList,
     peerClientLocals: () => config.sharing.peerClientLocals, // OT3-340
   });
   // OT3-557: the talks the previous process's shutdown cut (their replayed ActorDisposition is

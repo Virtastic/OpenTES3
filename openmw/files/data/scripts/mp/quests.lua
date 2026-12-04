@@ -236,6 +236,13 @@ local memberApplied = {} -- "<recordId>.<var>" -> value (inbound MemberVarUpdate
 -- again). ownReplayed: obj.id -> {name} whose cell-state replay this session already applied once.
 local ownKnown = {}
 local ownReplayed = {}
+-- Finding 130 (OT3-1594): member-writes.json rows from the server (MP_MemberWrites): a client-class
+-- script on a ref in `from` sets `vars` of `ref` in `cellKey`. While we stand in `from`, each target
+-- is watched and its changes filed under ITS cell (armCrossWatches). crossSent[obj.id][name]: a
+-- value this session wrote there; the engine's copy is then newer than anything the server can
+-- replay (a cell entry's state, the login restore), so such a replay is skipped.
+local crossRows = {}
+local crossSent = {}
 
 -- Dialogue lock (PROTOCOL.md §M6 DialogueLock/DialogueLockResult).
 local lockPending = nil -- GameObject we asked for and have not heard back about
@@ -858,7 +865,9 @@ end
 local function flushMemberVars(watch)
     local snap = scriptVarSnapshot(watch.script)
     for name, value in pairs(snap) do
-        if watch.last[name] ~= value then
+        if watch.only and not watch.only[string.lower(name)] then
+            -- finding 130: a cross-cell watch files only the locals the table names
+        elseif watch.last[name] ~= value then
             watch.last[name] = value
             if watch.own then watch.own[name] = value end
             -- The OBJECT's cell (1.7.1), which the server validates against our reach: inferred
@@ -872,7 +881,12 @@ local function flushMemberVars(watch)
                 local oks, rid = pcall(function() return watch.script.recordId end)
                 if oks and type(rid) == 'string' then sid = rid end
             end
-            if a then outbox.send('MemberVarUpdate', { ref = a.ref, net = a.net, name = name, value = value, cellKey = (okk and key) or watch.cellKey, script = sid }) end
+            if watch.cross then
+                -- Finding 130 (OT3-1594): the target's own cell (it may not be loaded), and never expendable.
+                crossSent[watch.obj.id] = crossSent[watch.obj.id] or {}
+                crossSent[watch.obj.id][name] = value
+                if a then outbox.send('MemberVarUpdate', { ref = a.ref, name = name, value = value, cellKey = watch.cellKey, cross = true }) end
+            elseif a then outbox.send('MemberVarUpdate', { ref = a.ref, net = a.net, name = name, value = value, cellKey = (okk and key) or watch.cellKey, script = sid }) end
         end
     end
 end
@@ -964,12 +978,47 @@ local function armOwnCellWatches(now)
     end
 end
 
+-- OT3-1063 (finding 130, OT3-1594): A CLIENT SCRIPT HERE WRITES AN OBJECT LOCAL IN ANOTHER CELL.
+-- sirilonweChest (Vivec's guild) sets Edwinna's bookInBox in Ald-ruhn's; landDeedChest Odral's
+-- replacedDocs in Caldera. The own-cell watches above only see objects in our cell, so such a write
+-- lived in the engine alone: lost at relog, and replayed over by an older filed value at the
+-- target's cell entry. While we stand in a row's writer cell, its target is resolved (its store
+-- loaded) and watched; a change goes out under the target's cell, which the server accepts for
+-- exactly these rows. The baseline is the engine's value at arming (what the replays gave it).
+local function armCrossWatches(now)
+    if mp.isSystem() or #crossRows == 0 or not (deps and deps.resolveInCellFn) then return end
+    local player = playerObj()
+    local okp, cell = pcall(function() return player and player.cell end)
+    if not (okp and cell) then return end
+    local here = string.lower(cellKeyOf(cell) or '')
+    for _, row in ipairs(crossRows) do
+        if row.from == here then
+            local obj = deps.resolveInCellFn(row.cellKey, row.ref)
+            local oks, script = false, nil
+            if obj then oks, script = pcall(world.mwscript.getLocalScript, obj) end
+            if oks and script then
+                local watch = memberWatch[obj.id]
+                if not watch or not watch.cross then
+                    memberWatch[obj.id] = {
+                        obj = obj, script = script, last = safeSnapshot(script), cellKey = row.cellKey,
+                        cross = true, only = row.vars, nextPoll = now + HELD_WATCH_POLL, poll = HELD_WATCH_POLL,
+                        until_ = now + 2 * SCRIPTED_SCAN_INTERVAL,
+                    }
+                else
+                    watch.until_ = now + 2 * SCRIPTED_SCAN_INTERVAL
+                end
+            end
+        end
+    end
+end
+
 -- OT3-278: each watch isolated. A flush that threw (script.variables is userdata that throws,
 -- watch.obj a handle gone stale) starved every later watch and mirror() for good; that watch
 -- is dropped now, said once per 5 s.
 local function tickMemberVars(now)
     guard.step('quests.armHeldWatches', armHeldWatches, now)
     guard.step('quests.armOwnCellWatches', armOwnCellWatches, now)
+    guard.step('quests.armCrossWatches', armCrossWatches, now) -- finding 130 (OT3-1594)
     for id, watch in pairs(memberWatch) do
         local okV, valid = pcall(function() return watch.obj:isValid() end)
         if now > watch.until_ or not (okV and valid) then
@@ -1618,6 +1667,21 @@ handlers.MP_GlobalScriptsSync = function(data)
     if n > 0 then print('[mp] started ' .. tostring(n) .. ' campaign global scripts') end
 end
 
+-- Finding 130 (OT3-1594): The server's rows (at join). { w = { { from, cellKey, ref, vars = { ... } }, ... } }
+handlers.MP_MemberWrites = function(data)
+    if mp.isSystem() or type(data) ~= 'table' or type(data.w) ~= 'table' then return end
+    local rows = {}
+    for _, r in ipairs(data.w) do
+        if type(r) == 'table' and type(r.from) == 'string' and type(r.cellKey) == 'string' and type(r.ref) == 'string' and type(r.vars) == 'table' then
+            local only, n = {}, 0
+            for _, v in ipairs(r.vars) do if type(v) == 'string' then only[string.lower(v)] = true; n = n + 1 end end
+            if n > 0 then rows[#rows + 1] = { from = string.lower(r.from), cellKey = r.cellKey, ref = r.ref, vars = only } end
+        end
+    end
+    crossRows = rows
+    print('[mp] member writes: ' .. tostring(#rows) .. ' cross-cell targets')
+end
+
 handlers.MP_MemberVarUpdate = function(data)
     if type(data.name) ~= 'string' or type(data.value) ~= 'number' then return end
     local obj = data.ref
@@ -1640,6 +1704,9 @@ handlers.MP_MemberVarUpdate = function(data)
     -- locals for the whole session, and the server holds only what this client sent. Applied, it
     -- undid what the script did on the entry frame (a publican's end of rental). The first replay
     -- of a session (after a relog) still restores.
+    -- Finding 130 (OT3-1594): this session wrote that local from another cell; the engine's value is
+    -- newer than any replay (the cell state filed before, the login restore still queued).
+    if data.replay and crossSent[obj.id] and crossSent[obj.id][data.name] ~= nil then return end
     local own = ownKnown[obj.id]
     if data.replay then
         local okr, rid = pcall(function() return script.recordId end)

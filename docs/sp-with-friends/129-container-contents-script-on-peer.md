@@ -52,3 +52,5 @@ a cross-cell write was never filed for the character: see finding 130.
 questscan.test.ts "finding 129" fails on the old scanner. A creature's own ammo count
 (replenishammo) and a chest counting another ref stay world class. Needs a peer rebuild (tables).
 No scenario.
+
+Finding 130 (OT3-1594) completes MG_ReturnBook: Edwinna's `bookInBox`, set from Vivec, is now filed and wins over the StealBook 0 (see 130).

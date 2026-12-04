@@ -4,7 +4,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +69,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>> };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -824,4 +824,28 @@ test('finding 129: a container script counting its own contents (landDeedChest, 
   assert.deepEqual([c.landdeedchest.run, c.landdeedchest.why], ['client', ['container-view']]);
   assert.equal(c.replenishammo.run, 'world', 'a creature\'s own inventory is the peer\'s');
   assert.equal(c.otherchest.run, 'world', 'another ref\'s count is not this copy');
+});
+
+// OT3-1594 (finding 130): an attached client-class script that SETS another object's local in
+// another cell (landDeedChest in the Hlaalu records sets Odral Helvi's replacedDocs in Caldera)
+// is listed in member-writes.json, writer cell -> target cell -> ref -> locals, so the server can
+// accept that write for the character and the client can watch it. A world script's write, and a
+// write to an object in the writer's own cell, are not listed.
+test('finding 130: member-writes lists the cross-cell object locals a client-class script sets', () => {
+  const cont = (id: string, script: string) => record('CONT', [['NAME', z(id)], ['SCRI', z(script)], ['FLAG', i32(8)]]);
+  const t = run([[
+    glob('gamehour'),
+    scpt('odralhelviscript', 'begin odralHelviScript\nshort replacedDocs\nshort near\nend odralHelviScript'),
+    npc('odral helvi', 'odralHelviScript'),
+    npc('clerk', 'odralHelviScript'),
+    scpt('landdeedchest', 'Begin landDeedChest\nif ( GetItemCount "bk_landdeedfake_hhrd" > 0 )\n\tif ( "Odral Helvi".replacedDocs == 0 )\n\t\tSet "Odral Helvi".replacedDocs to 1\n\t\tset clerk.near to 1\n\tendif\nelse\n\tSet "Odral Helvi".replacedDocs to 0\nendif\nEnd'),
+    cont('chest_small_02_hhrd', 'landDeedChest'),
+    scpt('worldwriter', 'Begin worldWriter\nif ( GetSecondsPassed > 0 )\n\tset "odral helvi".near to 1\nendif\nEnd'),
+    npc('lone', 'worldWriter'),
+    cellRefs('Records', [[1, 'chest_small_02_hhrd'], [2, 'clerk'], [3, 'lone']]),
+    cellRefs('Caldera', [[4, 'odral helvi']]),
+  ]]);
+  assert.equal(t.classes.landdeedchest.run, 'client');
+  assert.notEqual(t.classes.worldwriter.run, 'client');
+  assert.deepEqual(t.memberWrites, { records: { caldera: { 'c:4:0': ['replaceddocs'] } } }, JSON.stringify(t.memberWrites));
 });
