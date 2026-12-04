@@ -29,9 +29,19 @@
 // than MASK_D (summed |dRGB|): A's body as B sees it. Over that mask, the apparent opacity of a frame X
 // is   op(X) = sum |X - plate| / sum |solid - plate|   (1 = drawn solid, 0 = not drawn). Alpha blending
 // is linear in the pre-gamma colour; the post-gamma frame bends it, so the bounds are loose on purpose.
-// A control box away from A (CONTROL: the upper left quarter) must stay within CONTROL_D of the plate
-// in every frame: a moving NPC, a weather change or a global fade (a shared-uniform leak like the one
-// 9f5cc2bc3 fixed) shows there.
+// A control box away from A (CONTROL: the lower left quarter, street and walls below the horizon) must
+// stay within CONTROL_D of the frame's plate: a moving NPC, a weather change or a global fade (a
+// shared-uniform leak like the one 9f5cc2bc3 fixed) shows there.
+//
+// PLATES (OT3-1538, the flaw pass 131 found in s1546's proof run f694ab05): every frame X has its OWN
+// plate, taken right after X by snapping A away (the effect stays on A; the next step snaps A back), so
+// the plate and X are ~8 s apart, not up to a minute. One plate from before all four frames let the sky
+// drift (clouds scroll even with the clock frozen) into the mask (sky behind A's outline counted as A),
+// into op (|X - plate| over sky pixels reads as a drawn A: an invisible A would look half solid) and
+// into the old control box, the upper left quarter, which at pitch 0 is mostly sky (s1546 read 9.7 to
+// 19.7 there against a bound of 6, growing with wall time). The control box is now below the horizon.
+//   mask   = |solid - plate(solid)| > MASK_D
+//   op(X)  = sum |X - plate(X)| / sum |solid - plate(solid)| over the mask
 //
 // PASS:
 //   - mask >= MIN_MASK pixels (A is in frame and visibly drawn) and the control box steady
@@ -45,7 +55,8 @@
 // OVERRIDE honouring is part of 82dc48752) by S1545_RENDERER=webgpu, or one boot each when the
 // coordinator lifts this into s990's plan.
 //
-// Out, in wasm-build/harness-out/friend-fade/: plate/solid/cham/invis/after.png, mask.png, index.json
+// Out, in wasm-build/harness-out/friend-fade/: solid/cham/invis/after.png and each one's <name>-plate.png,
+// mask.png, index.json
 // (op per frame, mask size, control drift, A's pose read back each time).
 //
 //   SCENARIOS="s1545" [S1545_RENDERER=webgpu] ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
@@ -116,17 +127,21 @@ function maskOf(plate, solid) {
   for (let i = 0; i < n; i++) if (d3(solid, plate, i * 4) > MASK_D) { m[i] = 1; size++; }
   return { m, size };
 }
-function opacity(plate, solid, x, mask) {
+/** Apparent opacity of frame x against its own plate xp, scaled by solid against its own plate sp. */
+export function opacity(sp, solid, xp, x, mask) {
   let num = 0, den = 0;
-  for (let i = 0; i < mask.m.length; i++) if (mask.m[i]) { num += d3(x, plate, i * 4); den += d3(solid, plate, i * 4); }
+  for (let i = 0; i < mask.m.length; i++) if (mask.m[i]) { num += d3(x, xp, i * 4); den += d3(solid, sp, i * 4); }
   return den ? Number((num / den).toFixed(3)) : null;
 }
-/** Mean |dRGB| over the upper-left quarter (away from A, who stands mid-frame). */
-function controlDrift(plate, x) {
+/** Mean |dRGB| over the lower-left quarter: ground and walls below the horizon, away from A (mid-frame),
+ *  never sky (the sky moves with wall time even with the clock frozen: s1546, f694ab05). */
+export function controlDrift(plate, x) {
+  const W = plate.width, H = plate.height;
   let s = 0, k = 0;
-  for (let y = 0; y < plate.height >> 1; y++) for (let xx = 0; xx < plate.width >> 2; xx++) { s += d3(x, plate, (y * plate.width + xx) * 4); k++; }
+  for (let y = H >> 1; y < H; y++) for (let xx = 0; xx < W >> 2; xx++) { s += d3(x, plate, (y * W + xx) * 4); k++; }
   return Number((s / k).toFixed(2));
 }
+export { maskOf };
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -147,44 +162,55 @@ export default async function run(ctx) {
   const bPose = await poseNow(b);
   const n0 = consoleLines(b).length;
 
-  // A faces B (its front to the camera), then the plate with A away.
-  const aAt = await place(ctx, a, A_AT);
-  await a.cmd(faceCommand(aAt, YAW + 180, 0));
-  await place(ctx, a, A_AWAY);
-  const plate = await shot(ctx, b, 'plate');
-  await place(ctx, a, A_AT);
-  await a.cmd(faceCommand(aAt, YAW + 180, 0));
-  const solid = await shot(ctx, b, 'solid');
+  // Each frame, then its own plate with A snapped away; A comes back (facing B) before the next step.
+  const back = async () => { const p = await place(ctx, a, A_AT); await a.cmd(faceCommand(p, YAW + 180, 0)); return p; };
+  const frame = async (name) => {
+    const x = await shot(ctx, b, name);
+    const aPose = await poseNow(a);
+    await place(ctx, a, A_AWAY);
+    const plate = await shot(ctx, b, `${name}-plate`);
+    return { ...x, plate: plate.img, aPose };
+  };
+  await back();
+  const solid = await frame('solid');
 
+  await back();
   await runLine(ctx, a, 'fargoth', 'Player->Cast "skillmephala_sp" Player');
   // No client mirror of active effects exists to wait on; the picture is the check (SETTLE_MS).
-  const cham = await shot(ctx, b, 'cham');
+  const cham = await frame('cham');
 
+  await back();
   await runLine(ctx, a, 'fargoth', 'Player->RemoveEffects 40');
   await runLine(ctx, a, 'fargoth', 'Player->Cast "invisibility" Player');
-  const invis = await shot(ctx, b, 'invis');
+  const invis = await frame('invis');
 
+  await back();
   await runLine(ctx, a, 'fargoth', 'Player->RemoveEffects 39');
   await runLine(ctx, a, 'fargoth', 'Player->RemoveEffects 40');
-  const after = await shot(ctx, b, 'after');
+  const after = await frame('after');
 
-  // A's place and B's camera must not have moved (else the frames compare nothing).
-  const aEnd = await poseNow(a), bEnd = await poseNow(b);
-  const mask = maskOf(plate.img, solid.img);
-  const mimg = { width: plate.img.width, height: plate.img.height, data: Buffer.alloc(plate.img.data.length) };
+  // B's camera must not have moved, and A must have stood on its spot in every frame.
+  const bEnd = await poseNow(b);
+  const mask = maskOf(solid.plate, solid.img);
+  const mimg = { width: solid.img.width, height: solid.img.height, data: Buffer.alloc(solid.img.data.length) };
   for (let i = 0; i < mask.m.length; i++) { const v = mask.m[i] ? 255 : 0; mimg.data.set([v, v, v, 255], i * 4); }
   writeFileSync(join(OUT, `${RENDERER}-mask.png`), encodePng(mimg));
-  const op = { cham: opacity(plate.img, solid.img, cham.img, mask), invis: opacity(plate.img, solid.img, invis.img, mask), after: opacity(plate.img, solid.img, after.img, mask) };
-  const drift = Object.fromEntries(Object.entries({ solid, cham, invis, after }).map(([k, v]) => [k, controlDrift(plate.img, v.img)]));
+  const opOf = (f) => opacity(solid.plate, solid.img, f.plate, f.img, mask);
+  const op = { cham: opOf(cham), invis: opOf(invis), after: opOf(after) };
+  const frames = { solid, cham, invis, after };
+  const drift = Object.fromEntries(Object.entries(frames).map(([k, v]) => [k, controlDrift(v.plate, v.img)]));
+  // The plates against each other: how far the scene itself moved over the run (record only).
+  const plateDrift = Object.fromEntries(Object.entries(frames).map(([k, v]) => [k, controlDrift(solid.plate, v.plate)]));
+  const aPoses = Object.fromEntries(Object.entries(frames).map(([k, v]) => [k, v.aPose]));
   const shaders = shaderErrors(consoleLines(b).slice(n0));
-  const rec = { renderer: RENDERER, maskPx: mask.size, op, drift, shaders, bPose, bEnd, aEnd };
+  const rec = { renderer: RENDERER, maskPx: mask.size, op, drift, plateDrift, shaders, bPose, bEnd, aPoses };
   writeFileSync(join(OUT, `${RENDERER}-index.json`), JSON.stringify(rec, null, 2));
   ctx.log(`friend fade (${RENDERER}): mask ${mask.size} px, opacity cham ${op.cham} invis ${op.invis} after ${op.after}; control drift ${JSON.stringify(drift)}`);
 
   assert.ok(bEnd && bPose && Math.abs(bEnd.x - bPose.x) < 8 && Math.abs(bEnd.y - bPose.y) < 8, `B's camera moved during the frames: ${JSON.stringify({ bPose, bEnd })}`);
-  assert.ok(aEnd && Math.hypot(aEnd.x - A_AT.x, aEnd.y - A_AT.y) <= 16, `A left its spot: ${JSON.stringify(aEnd)}`);
+  for (const [k, p] of Object.entries(aPoses)) assert.ok(p && Math.hypot(p.x - A_AT.x, p.y - A_AT.y) <= 16, `A was not on its spot in ${k}: ${JSON.stringify(p)}`);
   assert.ok(mask.size >= MIN_MASK, `A covers ${mask.size} px in B's frame (< ${MIN_MASK}): A not in view or not drawn`);
-  for (const [k, v] of Object.entries(drift)) assert.ok(v <= CONTROL_D, `the control box moved ${v} in ${k} (> ${CONTROL_D}): the scene changed, or the fade leaked beyond A`);
+  for (const [k, v] of Object.entries(drift)) assert.ok(v <= CONTROL_D, `the control box moved ${v} between ${k} and its plate (> ${CONTROL_D}): the scene changed, or the fade leaked beyond A`);
   assert.equal(shaders.length, 0, `shader errors in B's console: ${shaders.slice(0, 3).join(' | ')}`);
   assert.ok(op.cham !== null && op.cham <= CHAM_MAX, `A at Chameleon 50 is drawn at opacity ${op.cham} in B's frame (> ${CHAM_MAX}): the fade did not reach the ${RENDERER} shaders (OT3-1538)`);
   assert.ok(op.cham >= CHAM_MIN, `A at Chameleon 50 is drawn at opacity ${op.cham} (< ${CHAM_MIN}): a vanish, not a fade`);
