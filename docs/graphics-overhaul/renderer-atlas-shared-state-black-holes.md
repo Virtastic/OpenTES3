@@ -2,7 +2,7 @@
 
 Pass 121, 2026-12-04. Research by code read, the retail data and the existing s992 screenshots; no run. Priority
 **P1** (a visible regression against 88b3e8a1 on both renderers, live since the atlas started building on retail).
-Ready patch: `~/opentes3-work/gfx-diffs-combined/renderer-atlas-shared-state-black.diff` (sha256 `a6a135bbf2a2`),
+**Merged (pass 122):** the coordinator applied it to OpenTES3 as `281a3556c` (OT3-1450, a bug fix, rides hotfix 10; proof s992 on both renderers, then s1283, after the rebake). Was ready patch: `~/opentes3-work/gfx-diffs-combined/renderer-atlas-shared-state-black.diff` (sha256 `a6a135bbf2a2`),
 `git apply --check` clean on OpenTES3 c15bc2b0f alone and on top of the six approval patches.
 
 ## What s992 saw
@@ -53,3 +53,7 @@ neither the images nor their Texture2Ds compare equal; it fails on the old name.
 ## Not explained by this
 OT3-1450's second half, s90 glDraw 253 -> 318: the atlas only removes draws, and this bug would not add any. Still
 open; the ticket's other suspects (1b7203220, 32744b399 alpha blocks, 2167297cd, 6ee20c692) remain.
+
+
+## Pass 122: merged
+Applied as `281a3556c` on OpenTES3. The six approval patches still `git apply --check` clean in order on a fresh `git archive` of that head, and the atlas diff reverse-applies there (it is in). The s90 draw rise is a separate cause: see `perf-s90-draw-attribution.md` (pass 122).

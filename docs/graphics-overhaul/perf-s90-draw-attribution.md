@@ -25,3 +25,34 @@ no run.
 
 Cost of +64 draws on low-end machines: about 0.3-0.6 ms of CPU per frame on WebGL2 at today's measured cost per
 draw (archived `perf-cpu-draw-calls.md`); small, but it is 25% and it compounds with OT3-1114/OT3-1125.
+
+## Pass 122 (2026-12-04): the commit is b342a04af (OT3-1048), from the logs, no run
+
+**s90 history** (`~/opentes3-work/logs/*.log`, line `s90-perf-budget.mjs] measured (gated)`, WebGL2, Arc A750, `?nomw&start=Village`):
+243-251 draws / glTotal 1830-1893 from 2026-11-18 to 2026-11-28, **253 / 1898 on 0ed264dd and 88b3e8a1** (11-30), then
+**317 / 2080 on 2cdbf4ea**, 318 / 2083 on 91d737a5, 317 / 2080 on bada13b8. The ticket puts 0b1ef2a7 on the high side too,
+so the step is inside **88b3e8a1..0b1ef2a7**, not 0b1ef2a7..2cdbf4ea: that clears the ticket's later suspects
+(0c9b9989c atlas, 1f7676196 repair, 1b7203220 BC trees, 32744b399, 2167297cd, 6ee20c692; also 432c23bb8, which is not
+in 0b1ef2a7). It agrees with `?atlas`/`?meshmerge`/`?meshalpha` all leaving 317-318.
+
+**Engine/page commits in 88b3e8a1..0b1ef2a7 that can add draws:**
+- **b342a04af (OT3-1048): two shadow cascades on mid and high**, and the far shadow distance from 1024 to 4096 on high
+  (768 to 3072 on mid; `play/index.html` TIER). Before it, one map covered casters to 1024 units; now cascade 0 covers
+  0-1024 and cascade 1 1024-4096, so every caster within 1024 is drawn twice and casters out to 4096 are drawn once
+  more. In a village street that is tens of draws: the +64 (+340 GL calls, about 5 per draw: bind, uniforms, draw)
+  fits the shadow pass, not new visible meshes, and matches DA2's guess and `?pp=0` (scene geometry, not post).
+- 04a6549b1 (edge AA): a post pass, a handful of draws, inside the `?postaa=0` 1-3.
+- a2309b688 (terrain layers four to a pass): removes draws, not adds.
+- 424ce71c9/ddefbcb03/359b6f5a1/980a6a6b0/9058ab79b (atlas sampling, mips, remaps, light cut, 32 lights): no draw count.
+- The rest of the range is gameplay/Lua/peer.
+
+**Decision proposed (DA3): the new baseline is correct; this is the intended cost of OT3-1048's shadow reach** (14.6 m
+-> ~58 m on high), which the maintainer wanted and which removed the 2026-07 cascade swim. It is not a bug.
+- Confirm with one harness A/B on today's images, no rebake: s90 with `?shadowmaps=1&shadowdist=1024` (the old high
+  setting; both page overrides exist since b342a04af). Expect ~253 draws / ~1900 glTotal. If it stays at ~317, this
+  attribution is wrong and DA1 is next.
+- Then rebaseline s90 (`OMW_PERF_REBASELINE=1`, commit saying "OT3-1048 two cascades, +64 shadow-pass draws, intended").
+  The checked-in baseline (232/1742) is older still than 253 and fails anyway.
+- Cost: ~0.3-0.6 ms CPU per frame on WebGL2 at the measured cost per draw. If it hurts on low-end machines, the lever
+  is caster culling in cascade 1 (skip small casters past 1024: `minimum shadow caster size` per cascade, or no
+  actors/flora in the far cascade), a separate P3 note, not a revert. Low tier (1 map, 512) is unaffected.

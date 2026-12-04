@@ -52,3 +52,7 @@ patch. The other items still ship on the same bake. Open a ticket for the failed
 - **Pass 121 restack on c15bc2b0f** (fresh `git archive` of OpenTES3 HEAD): all six `git apply --check` clean in the
   order above. util.cpp is untouched by the six, so no overlap with OT3-1601.
 - Not checked on the host: GLSL compile and the WGSL bake of the new uniforms (the bake is their check).
+- `renderer-atlas-shared-state-black.diff` (OT3-1450, pass 121) is **merged** as 281a3556c (a bug fix: s992's black wall
+  panels), rides hotfix 10. No approval needed; not one of the six.
+- **Pass 122 restack on 281a3556c** (fresh `git archive` of OpenTES3 HEAD): all six `git apply --check` clean in the order
+  above (applied cumulatively). The atlas fix touches none of their files.
