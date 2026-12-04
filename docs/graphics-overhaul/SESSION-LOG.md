@@ -2298,3 +2298,6 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
   crossing worst p95 (both vs base) may rise <= 15%. Note: `[mem]` lines print only past a budget, so `[telemetry]` is
   the steady source. Checks: `bash -n` on both scripts, `node --check`, fixture `gfx-batch-read-fixture.sh` rc 0 with
   no READER ERROR (item 44 prints K1 -95/-95 ADOPT, K34 -50/-50 ADOPT, hitch OK). Backups `*.bak-p195`.
+
+## Pass 196 (2026-12-04): audio on the web
+- `audio-web.md`: what we have, per-frame cost, memory, music streaming, autoplay; AU5-AU9 ranked. Tickets OT3-1657 (AU5), OT3-1658 (AU6). Estimates are marked; nothing run. Notes only.
