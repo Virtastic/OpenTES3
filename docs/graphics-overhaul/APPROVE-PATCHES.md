@@ -52,6 +52,16 @@ Details per patch (switches, costs, proof runs):
 | `rank7-hidpi-hu1.diff` (OT3-1521 HU1, pass 128) | Sharp text and HUD on HiDPI laptops (MacBook, 1440x900 at DPR 2: native 2880x1800 canvas, GUI scale 2.00 instead of 1.75 upscaled); no change on DPR-1 screens under 4 MP; resize keeps SSAA | scene pixels unchanged; +1.2 MP final blit and GUI fill: < 0.1 ms A750, ~0.2 ms iGPU; +5 MB framebuffer | `?nativeui=0` | engine rebake | none (vanilla HUD, sharper) | s1285 screenshots 1440x900 DPR 2, default vs `?nativeui=0`; s989 same viewport frame p50 within +0.1 ms; DPR-1 1280x720 s989 = base bake |
 | `rank10-localmap.diff` (OT3-1526 LM1+LM4, pass 130) | Same minimap; a cell crossing no longer draws each new map segment 4 times (draw once after a confirmed draw, 30-frame bound) and the map camera loses its MSAA target | est. -1 to -3 ms on the crossing frames (mid), 0 between crossings | `?mapdraw=4` `?mapmsaa=1` | engine rebake (TEST_HOOKS for the counter) | none | s992 both renderers default vs `S992_QUERY='mapdraw=4&mapmsaa=1'`: `__omwLocalMap.draws/segments` 1.0 vs 4.0, minimap crop within 2/255, no black segment; s989 or s1549 crossing p95 with `&mapdraw=4` |
 
+## Stack check (pass 193, fresh `git archive` of OpenTES3 ba3f4fead, after OT3-1655)
+- First run: `rank2-all.diff` FAILED on `play/index.html` (OT3-1655 rewrote the `[mem]` `say()` line, so the
+  hunk adding `gpu=` to it lost its context). Rebased that one hunk onto the new two-line `say()`; the added and
+  removed lines are byte-identical to before (checked with a +/- line diff). New sha256 `f777e718de47`, old copy
+  `rank2-all.pre193.diff`. rank1 and the look diffs that also touch `play/index.html` applied unchanged.
+- After the fix: all 15 `git apply` rc 0 in order; union of 16 named test files **162 tests, 152 pass, 0 fail,
+  10 skip**; `tsc --noEmit` **rc 0**; Lua runner **4347 passed, 0 failed, RUNNER COMPLETE**.
+- `K1-unref-image.diff` (OT3-1653, not part of the 15, not applied) also `git apply --check`s clean on top of the
+  stacked tree and on ba3f4fead alone.
+
 ## Stack check (pass 182, fresh `git archive` of OpenTES3 d5d526757)
 - `stack-check.sh` on d5d526757 (after OT3-1220/1202, OT3-1642, OT3-1644, OT3-1646/1648, OT3-1650, the OT3-1074
   pipeline counter). First run: `rank1-all.diff` FAILED on `wg_perf_test.cpp` (OT3-1074 added `pipelineTotals()`

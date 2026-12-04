@@ -85,6 +85,38 @@ the water RTT (512^2 on low), the framebuffers at device pixel ratio.
 | **K7** | Smaller `INITIAL_MEMORY` on low (page hands a 768 MB `wasmMemory`) | ~0 RSS; only Windows commit charge | M | pthreads + mimalloc growth stalls | yes | P3 (pass 83 M2 stands) |
 | **K8** | Non-S3TC GPUs: transcode at load to ETC2/ASTC instead of RGBA (the KTX2/Basis note, archived `textures-compression-ktx2-basis.md`) | 4-8x on those GPUs | L | new asset pipeline | assets + rebake | P3 until mobile is a target |
 
+**K1 exact diff (pass 193):** `~/opentes3-work/gfx-diffs-combined/K1-unref-image.diff` (sha256 `38599881dd15`,
+NOT applied). Finding while writing it: `SceneManager::mUnRefImageDataAfterApply` is a **dead store**. Nothing
+reads it, so flipping the engine.cpp:1037 line alone would change nothing. The diff:
+- adds `[General] web unref image data` (default `false`, settings-default.cfg + general.hpp);
+- passes `mUnRefImageDataAfterApply` into `SetFilterSettingsVisitor` (scenemanager.cpp, after the atlas, which reads
+  the images, and before the shader visitor), which marks a texture `setUnRefImageDataAfterApply(true)` only when
+  every image has a file name and is not `DYNAMIC` (render targets and code-made images keep theirs);
+- engine.cpp passes the setting, but under `#ifdef OMW_WEBGPU` always `false`;
+- the page writes `web unref image data = true` on the low tier, `?unrefimg=1/0` forces it.
+- Test `server/test/k1-unref-image.test.ts`: 4/4 fail before, 4/4 pass after (skips without openmw/ and play/).
+  `syn-hooks.sh` on scenemanager.cpp, engine.cpp, general.hpp: ok with and without `OMW_TEST_HOOKS` (the script
+  defines `OMW_WEBGPU`, so the GL2 `#else` line, one setting read, is checked only by the bake).
+
+K1 risks:
+- **WebGPU**: the bridge records textures from the CPU copy after the hidden GL upload (`osg_wgpu_bridge.cpp`
+  OT3-248 returns nullptr and counts "missing" for an unref'd texture), so K1 would blank every world texture there.
+  The diff compiles it out of the WebGPU engine; a runtime renderer switch inside one engine would need the same guard.
+- **WebGL context loss**: OSG cannot re-upload a texture whose image is gone; after a lost/restored context those
+  textures stay black until the cell reloads (ImageManager's cache may still hold the image, but the texture no longer
+  points at it). Today a context loss already ends in a rejoin on the web build; confirm that before turning K1 on for
+  mid/high.
+- **State sharing** (upstream's reason): SharedStateManager compares textures by image; a texture loaded after an
+  identical one was uploaded no longer matches it, so the two are not shared (a second GL texture, more VRAM, no
+  wasm cost). Watch the GL texture count in the A/B.
+- **Late readers**: the texture atlas (before the visitor, fine), the OT3-1070 mip builder (in ImageManager, before
+  upload, fine), terrain blend maps and the local map (not file-backed or set their own flag, untouched). Anything
+  that reads `tex->getImage()` after the first draw (screenshots of a texture, Lua texture APIs) gets null.
+- **Savings land late**: the ImageManager cache keeps its own ref to each osg::Image until `cache expiry delay`, so
+  usedMb drops only after the cache expires, not at upload. Measure after a cell change plus the expiry delay.
+- Proof: one A/B on the low tier (`?tier=low` with `?unrefimg=0` vs `=1`), same poses, `[mem] usedMb=` per pose,
+  `[gpu] ... missing` = 0, no black textures in screenshots.
+
 **Priority order:** K1 (biggest, one line plus a flag, every tier benefits), then K5 so the next
 measurement is honest, then K3+K4 together (page-only, one A/B), then K2 (look call). K6-K8 wait for a
 mobile target.

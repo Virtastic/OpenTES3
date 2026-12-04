@@ -2267,3 +2267,11 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
 - New note `memory-budget.md`. Key finding: `engine.cpp:1037` keeps every decoded texture in the wasm heap after upload
   (`setUnRefImageDataAfterApply(false)`), and GPUs without S3TC get CPU-decoded RGBA (4-8x). heapMb=1536 is the reservation,
   not RSS; the memory watch judges it and never fires. Tickets OT3-1653..1656 filed under OT3-1065. Code reading only, no run.
+
+## Pass 193 (2026-12-04): stack after OT3-1655, K1 as an exact diff
+
+- OT3-1655 (coordinator commit ba3f4fead) to Awaiting Bake/Sweep. stack-check on ba3f4fead: rank2 drifted on the
+  `[mem] say()` line in play/index.html; rebased (same content), all 15 apply, 162 tests 0 fail, tsc 0, Lua 4347/0.
+- K1 (OT3-1653) written as `~/opentes3-work/gfx-diffs-combined/K1-unref-image.diff`, not applied. The SceneManager
+  unref flag was a dead store; the diff wires it through SetFilterSettingsVisitor, GL2 only, low tier by default.
+  Risks in memory-budget.md. Notes only.
