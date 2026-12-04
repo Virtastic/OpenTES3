@@ -439,6 +439,7 @@ export const metrics = {
   // an honest explanation could have been (client_credit, gold_hint, gold_fell, none).
   itemRedeclared: reg(new Counter('opentes3_item_redeclared_total', 'Declared gains of an item that recently left the pack by a server-executed transfer (the redeclare dupe), by mode and possible honest basis.', ['mode', 'basis'])),
   itemRedeclaredCount: reg(new Counter('opentes3_item_redeclared_items_total', 'Item count of those redeclared gains (gold in coins), by mode.', ['mode'])),
+  itemRedeclareWithdrawn: reg(new Counter('opentes3_item_redeclare_withdrawn_total', 'Observed redeclares of a dropped or put item withdrawn because its take or pickup landed after the declaration (OT3-1522).', [])),
   // OT3-314: what an `explained` rests on. exact = a credit naming the record id; wildcard = a
   // credit that names none (a content pickup from an older client, a journal entry); class = a
   // benign class (baseline, chargen, bound_*, an engine-minted id, a gold hint). The playtest

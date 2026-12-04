@@ -1093,7 +1093,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // it leaves the pack now, so it is a departure, but the doc must not lose it twice.
     const had = recentlyLeft(player, recordId);
     const fromLeft = spendLeft(player, recordId, total);
-    if (fromLeft > 0) departures.depart(player, recordId, fromLeft);
+    if (fromLeft > 0) departures.depart(player, recordId, fromLeft, Date.now(), true); // OT3-1522: a drop/put
     // OT3-992: ...and its states are the ones that declaration took off the record, not a fresh
     // copy's (a drop's were spent by dropState, which judged its placement by them).
     const awayStates = fromLeft > 0 && !drop ? declaredAway(player, recordId, fromLeft, had, named) : [];
@@ -1113,7 +1113,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-513: what really left the pack (a drop, a put, a sale) is remembered, so declaring it
     // back later is a redeclare (core/departures.ts), not a budget-paid gain.
     const fromDocHeld = Math.min(fromDoc, playerStore.getCached(player.charId)?.inventory?.find((i) => i.id === recordId)?.n ?? 0);
-    departures.depart(player, recordId, fromCredit + Math.max(0, fromDocHeld));
+    departures.depart(player, recordId, fromCredit + Math.max(0, fromDocHeld), Date.now(), true); // OT3-1522: a drop/put
     if (fromDoc <= 0) return awayStates;
     playerStore.update(player.charId, (doc) => {
       const inv = doc.inventory;
@@ -1242,6 +1242,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       departures.arrive(player, credit.id, credit.n); // OT3-513: a server-seen way back
       // OT3-886: a declaration that overtook this take already stored it (takesinflight.ts).
       const ahead = spendDeclaredAhead(player, credit.id, credit.n);
+      if (ahead > 0) departures.overtaken(player, credit.id, ahead); // OT3-1522: the redeclare held for this way back
       const add = credit.n - ahead;
       const states = credit.states;
       // OT3-991: what that declaration stored from a parked state (the stack it judged as one that
@@ -1399,6 +1400,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   progressCheck.spellMode = config.limits.spellCheck; // OT3-383, observe only
   const itemSourceTick = setInterval(() => {
     itemSources.sweep();
+    departures.sweep(); // OT3-1522: held redeclares whose way back never came
     // OT3-668: a service fee the pack was never seen to pay, noted once its window has passed,
     // also for a player who declares nothing more (feepair.ts).
     for (const p of roster.inWorld()) {
@@ -4794,7 +4796,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // OT3-294 follow-up: the same disconnects parked every down; the next process takes them up.
       try { downed?.save(downedFile); } catch (err) { log('warn', 'downed.save_failed', { error: String(err) }); }
       // OT3-547: what left each pack by a server-executed transfer stays outstanding across it.
-      try { if (departures.mode !== 'off') { const n = departures.save(departuresFile, Date.now(), true); if (n > 0) log('info', 'departures.saved', { entries: n }); } }
+      try { if (departures.mode !== 'off') { departures.sweep(Date.now(), true); const n = departures.save(departuresFile, Date.now(), true); if (n > 0) log('info', 'departures.saved', { entries: n }); } }
       catch (err) { log('warn', 'departures.save_failed', { error: String(err) }); }
       try { const n = refusals.save(refusalsFile); if (n > 0) log('info', 'refusals.saved', { flags: n }); }
       catch (err) { log('warn', 'refusals.save_failed', { error: String(err) }); }
