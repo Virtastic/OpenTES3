@@ -881,3 +881,8 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 
 - **Finding 163 (OT3-1637), fixed (server).** Pass 99's open lead is real: the fabricants are phase copies, but two unpartied friends with the same facts share one phase. A kill was every witness's `dead` fact while the tally (OT3-319) was the killer's, so a split stranded both. The copy's death now goes to the kill's owners only. Test fails on the old code.
 - Not done (time-box): generalising finding 162 to other world-classed scripts reading a per-character ref (GetDisabled/GetDeadCount/GetItemCount) via a scanner pass. Next pass.
+
+## Pass 101 (2026-12-04): finding 162 generalised; s1569 for finding 163
+
+- **Finding 164 (OT3-1638), fixed (tables, peer rebuild):** a scan of every world-class retail script reading a phase ref's state found IgnatiusScript2 (MS_BattleBots2) tallying the character's bots on the world count. The other hits (SothaImperfectDoor, drowned, ResurrectHaunt) are no defect; DruleneScript (Corky's follow gate) is an open lead for a harness run (table in the finding file).
+- **s1569, written, unrun:** finding 163 end to end (two unpartied friends split TR_MHAttack's fabricants in Plaza Brindisi Dorom).
