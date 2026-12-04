@@ -7207,6 +7207,14 @@ do
     resolveAt ~= nil and h:find('if types.Container.objectIsInstance(obj) then', 1, true) ~= nil
     and resolveAt < h:find('containerOpenPending[obj.id] = { obj = obj, at = core.getRealTime(), live = live or nil, once = true }', 1, true)
     and resolveAt > h:find('if not mp.isSystem() then return end', 1, true))
+  -- OT3-1063 (finding 159): the server's row is written into a RESOLVED store. Unresolved (a cell
+  -- fresh from its load), the Barter or Container window's first resolve() zeroed it and refilled
+  -- the record's list: a crate's bought item was for sale again after a relog (s1553, 4af9ae17).
+  local sc = o:sub((o:find('local function setContainerContents(obj, items)', 1, true)), (o:find('local function setContainerContents(obj, items)', 1, true)) + 6000)
+  local rAt = sc:find('pcall(function() content:resolve() end)', 1, true)
+  check('a canonical container state resolves the container before writing the row (finding 159)',
+    rAt ~= nil and sc:find('if types.Container.objectIsInstance(obj) then', 1, true) ~= nil
+    and rAt < sc:find('reconcile.reconcileInventory({', 1, true), tostring(rAt))
   local r = o:sub((o:find('handlers.MP_ContainerOpResult', 1, true)))
   check('a refused put moves the object back into the pack', r:find("elseif op.op == 'put' then", 1, true) ~= nil
     and r:find('piece:moveInto(inv)', 1, true) ~= nil)

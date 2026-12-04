@@ -563,6 +563,18 @@ local function setContainerContents(obj, items)
     -- permanently out of step with the server that is arbitrating it.
     local content = lootStore(obj, true)
     if not content then return end
+    -- OT3-1063 (finding 159): RESOLVED BEFORE THE SERVER'S LIST IS WRITTEN. A container fresh from
+    -- a cell load holds its fixed items unresolved (fillNonRandom); the first resolve() -- the
+    -- Container window's, the Barter window's for a merchant's crate (objects.ownedSources), the
+    -- seed read's -- sets every count to 0 and fills the record's list again
+    -- (ContainerStore::resolve). The row a WorldCellState wrote on entry was wiped by it: Arrille's
+    -- crate offered the iron tanto bought from it again after a relog (s1553 on 4af9ae17), and a
+    -- chest looted in an earlier session showed its loot back until the open's own ContainerState
+    -- corrected it. Resolved first, the reconcile below is the last word. A no-op on a resolved
+    -- store; an actor's inventory is not touched.
+    if types.Container.objectIsInstance(obj) then
+        pcall(function() content:resolve() end)
+    end
     -- On a LIVE actor this store is the whole inventory, EQUIPPED ITEMS INCLUDED, and the
     -- rewrite below destroys and recreates every object in it. Without this, applying a
     -- merchant's canonical stock stripped that merchant naked on every other client: the
