@@ -17657,6 +17657,39 @@ do
       check('OT3-839: the holder tracks a corpse it revives so its revive edge answers the server',
         rv:find('trackReviveEdge(data, obj)', 1, true) ~= nil and tre:find('cell.actors[key].dead = true', 1, true) ~= nil
         and ac839:find('trackReviveEdge(p.data, obj)', 1, true) ~= nil)
+      -- OT3-1063 (finding 158): a corpse this client disposed (container.cpp: disabled, marked)
+      -- stands again once a record composed after the disposal no longer lists its death; one
+      -- the record still lists stays hidden, and a record crossing the disposal decides nothing.
+      local cave = { isExterior = false, name = 'Addamasartus' }
+      local d1 = pbody('0x1045160'); d1.cell = cave; d1.enabled = false; deadHere[d1] = true
+      local d2 = pbody('0x1045161'); d2.cell = cave; d2.enabled = false; deadHere[d2] = true
+      local marks = { d1, d2 }
+      envD.mp.takeDisposed = function() local m = marks; marks = {}; return m end
+      envD.mp.undispose = function(o) if o.enabled ~= false then return false end; o.enabled = true; return true end
+      actorsD.drainDisposed()
+      local _, nDisp = actorsD._disposed()
+      check('finding 158: the engine\'s disposal marks are taken', nDisp == 2 and #marks == 0)
+      local r0 = #resurrected
+      now = now + 0.5
+      actorsD.noteCellDeaths('addamasartus', {})
+      check('finding 158: a record crossing the disposal stands nothing up', d1.enabled == false and #resurrected == r0)
+      now = now + 10
+      local coreS, worldS = package.loaded['openmw.core'], package.loaded['openmw.world']
+      local cf0, gf0, gbf0 = coreS.contentFiles, coreS.getFormId, worldS.getObjectByFormId
+      coreS.contentFiles = { list = { 'Morrowind.esm' } }
+      coreS.getFormId = function(_, i) return i end
+      worldS.getObjectByFormId = function(i) if i == 4242 then return d2 end end
+      actorsD.noteCellDeaths('addamasartus', { 'c:4242:0' }) -- d2's death still recorded
+      coreS.contentFiles, coreS.getFormId, worldS.getObjectByFormId = cf0, gf0, gbf0
+      check('finding 158: a disposed corpse whose death the record forgot is enabled and stood up',
+        d1.enabled == true and resurrected[#resurrected] == d1)
+      local _, nLeft = actorsD._disposed()
+      check('finding 158: ...one the record still lists stays hidden (and stays marked)', d2.enabled == false and nLeft == 1)
+      local ac158 = io.open('./openmw/apps/openmw/mwgui/container.cpp'):read('*a')
+      check('finding 158: on a client the Dispose button disables and marks a content actor instead of deleting it',
+        ac158:find('if (MWMP::isClient() && ptr.getCellRef().getRefNum().hasContentFile())', 1, true) ~= nil
+        and ac158:find('MWMP::markDisposed(ptr.getCellRef().getRefNum());', 1, true) ~= nil
+        and ac158:find('MWMP::PlacementScope muted;\n                    MWBase::Environment::get().getWorld()->disable(ptr);', 1, true) ~= nil)
     end
     local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
     local ncd = ac:match('function actors%.noteCellDeaths%(cellKey, keys%)(.-)\nend') or ''

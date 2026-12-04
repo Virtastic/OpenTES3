@@ -3043,6 +3043,47 @@ function actors.puppetAliveOnHolder(data)
     actors.reviveLocal(obj)
     return true
 end
+-- OT3-1063 (finding 158): CORPSES THIS CLIENT DISPOSED. The loot window's "Dispose of Corpse"
+-- hides a content actor here (container.cpp, MP client: disabled, not deleted) and the engine
+-- marks it (mp.takeDisposed). Deleted, it never came back on this engine: when the shared world
+-- forgot the death (a respawn, a paced revive, OT3-641) the disposer saw no actor, while the
+-- holder's copy walked and fought. Once a record of the cell composed after the disposal no
+-- longer lists the death, the body is enabled again and stood up. A disposal the record still
+-- lists stays hidden, as in vanilla. refKey -> { obj, cellKey, at }; bounded.
+local disposed, disposedN, DISPOSED_MAX = {}, 0, 128
+function actors.drainDisposed()
+    if mp.isSystem() or not mp.takeDisposed then return end
+    local ok, list = pcall(mp.takeDisposed)
+    if not ok or type(list) ~= 'table' then return end
+    local now = core.getRealTime()
+    for _, o in ipairs(list) do
+        pcall(function()
+            if not o:isValid() then return end
+            local key = refKeyOf(o)
+            if not disposed[key] then
+                if disposedN >= DISPOSED_MAX then return end
+                disposedN = disposedN + 1
+            end
+            disposed[key] = { obj = o, cellKey = cellKeyOf(o.cell), at = now }
+        end)
+    end
+end
+local function undisposeForgotten(cellKey, listed, recAt)
+    for key, d in pairs(disposed) do
+        if d.cellKey == cellKey and not listed[key] and recAt - d.at > STATS_REVIVE_GUARD_S then
+            disposed[key], disposedN = nil, disposedN - 1
+            pcall(function()
+                if not d.obj:isValid() then return end
+                if not mp.undispose(d.obj) then return end -- a local toggle: no enable note
+                print(string.format('[mp] disposed corpse %s stands again (death forgotten by the record of %s)', tostring(d.obj.recordId), tostring(cellKey)))
+                local okd, dead = pcall(types.Actor.isDead, d.obj)
+                if okd and dead then actors.reviveLocal(d.obj) end
+            end)
+        end
+    end
+end
+actors._disposed = function() return disposed, disposedN end -- test handle
+
 function actors.noteCellDeaths(cellKey, keys)
     -- OT3-781: A RECORD THAT NO LONGER LISTS A DEATH HAS FORGOTTEN IT (respawnpace.ts). The mark
     -- that guards a recorded death against the holder's bars is the server's word; once a state
@@ -3056,6 +3097,8 @@ function actors.noteCellDeaths(cellKey, keys)
             if okv and valid then listed[refKeyOf(o)] = true end
         end
         lastRecord[cellKey] = { listed = listed, at = core.getRealTime() } -- OT3-839
+        actors.drainDisposed() -- finding 158
+        undisposeForgotten(cellKey, listed, lastRecord[cellKey].at)
         for key, p in pairs(puppetActors) do
             if p.cellKey == cellKey and recordedDead[key] and not listed[key] then
                 recordedDead[key], killedAt[key] = nil, nil
@@ -3467,6 +3510,7 @@ function actors.tick(now)
     guard.step('actors.variants.tick', variants.tick, now) -- OT3-268
     guard.step('actors.ghosts.tick', ghosts.tick, now) -- OT3-274: ghost fades
     if pendingRevives[1] then guard.step('actors.reviveRetryTick', actors.reviveRetryTick) end -- OT3-781
+    guard.step('actors.drainDisposed', actors.drainDisposed) -- finding 158: stamped when disposed
     frameNo = frameNo + 1
     -- Non-holder: keep trying to puppet our cell's actors. Attaching ONLY on
     -- MP_ActorAuthorityInfo loses the race — that event lands on our PlayerCellChange,

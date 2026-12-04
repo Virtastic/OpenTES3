@@ -619,6 +619,14 @@ namespace MWMP
      *  hook asks takeScriptPlaced, which answers once per object and forgets it. Bounded. */
     void markScriptPlaced(ESM::RefNum ref);
     bool takeScriptPlaced(ESM::RefNum ref);
+    /** OT3-1063 (finding 158): A CORPSE DISPOSED ON A CLIENT IS HIDDEN, NOT DELETED. The loot
+     *  window's "Dispose of Corpse" deleted the content ref on this engine alone, and a deleted
+     *  ref never comes back (Lua lists no deleted object): when the shared world stood the actor
+     *  up again (a respawn, a paced revive) the disposer never saw it. On a client it is disabled
+     *  and marked here; scripts/mp/actors.lua takes the marks and enables the body when the cell's
+     *  record no longer lists the death. Bounded. */
+    void markDisposed(ESM::RefNum ref);
+    std::vector<ESM::RefNum> takeDisposed();
     std::vector<ScriptNote> takeScriptNotes();
 
     /** Finding 060: A WORLD ITEM PICKED UP WITH A WINDOW OPEN. With the inventory or a container

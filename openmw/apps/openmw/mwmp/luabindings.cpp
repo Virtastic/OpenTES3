@@ -1161,6 +1161,25 @@ namespace MWMP
             const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
             return !ptr.isEmpty() && MWMP::takeScriptPlaced(ptr.getCellRef().getRefNum());
         };
+        // OT3-1063 (finding 158): the corpses this client disposed since the last call (GObjects).
+        api["takeDisposed"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            int i = 1;
+            for (const ESM::RefNum ref : MWMP::takeDisposed())
+                out[i++] = MWLua::GObject(ref);
+            return out;
+        };
+        // Finding 158: shows a disposed corpse again, as a local toggle (no "enable" note).
+        api["undispose"] = [](const sol::object& obj) -> bool {
+            if (!obj.is<MWLua::Object>())
+                return false;
+            const MWWorld::Ptr& ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || ptr.getRefData().isEnabled())
+                return false;
+            MWMP::PlacementScope muted;
+            MWBase::Environment::get().getWorld()->enable(ptr);
+            return true;
+        };
         api["takeFallKnockdown"] = []() -> bool { return MWMP::takeFallKnockdown(); };
         // The peer lays an avatar down when its owner's fall knocked the owner down (hp.kd).
         api["setKnockedDown"] = [](const sol::object& obj) {

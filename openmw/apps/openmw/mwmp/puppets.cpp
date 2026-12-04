@@ -1210,6 +1210,30 @@ namespace MWMP
         v.push_back(ref);
     }
 
+    namespace
+    {
+        std::vector<ESM::RefNum>& disposedRefs()
+        {
+            static std::vector<ESM::RefNum> v;
+            return v;
+        }
+    }
+
+    void markDisposed(ESM::RefNum ref)
+    {
+        auto& v = disposedRefs();
+        if (v.size() >= 64)
+            v.erase(v.begin());
+        v.push_back(ref);
+    }
+
+    std::vector<ESM::RefNum> takeDisposed()
+    {
+        std::vector<ESM::RefNum> out;
+        out.swap(disposedRefs());
+        return out;
+    }
+
     bool takeScriptPlaced(ESM::RefNum ref)
     {
         auto& v = scriptPlaced();

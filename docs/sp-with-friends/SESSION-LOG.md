@@ -834,3 +834,11 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   - Skill books read by two friends at once: the skill bucket and the progress check are per player, and the engine's read flag is per player.
   - Fence and Thieves Guild sales: ordinary merchant barter, judged by the purse checks (OT3-585, OT3-668).
   - Alchemy batch brewing: brewed records are generated or minted ids (`crafted`), well inside the 9000 stack budget. Lead: a brew of a potion id that was given away within the hour is also counted as a redeclare (basis client_credit, observe). The fix needs the ingredients' fall paired with the brew; it is not done.
+
+## Pass 93 (2026-12-04): brewing after a give; respawning creatures and corpses with friends
+
+- **Finding 157 (OT3-1628), fixed (server):** pass 92's lead. A re-brew of a potion given away within the hour (the engine reuses the matching record) was a redeclare. The ingredients that left the pack now explain the brewed units.
+- **Finding 158 (OT3-1629), fixed (engine + client Lua, rebake):** Dispose of Corpse deleted the client's copy of a shared actor for the session, so its respawn was invisible to the disposer.
+- **Read, no defect:**
+  - Corpse loot: one shared death row and a per-character looted copy (DECISIONS OT3-420, finding 069); a friend's loot of the same corpse is their own copy. The row and every copy go when the death is forgotten (liveDeaths), so a respawned actor never stands up with a looter's leftovers.
+  - Respawn: on the shared world clock, paced by traffic (OT3-641), never on top of a killer still in the cell; levelled spawns re-rolled by the holder (OT3-664). Rest moves only the rester's own clock, so a friend's rest does not respawn a dungeon.
