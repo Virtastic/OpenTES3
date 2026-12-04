@@ -21,6 +21,10 @@ import { readRecords } from '../tools/esm-reader.mjs';
 type Any = any;
 
 const MWDATA = process.env['OMW_MWDATA'] ?? fileURLToPath(new URL('../../play/mwdata', import.meta.url));
+// The shipped hand-fix list (outside server/): the survey applies it before the repair pass, and
+// without it one more inverted normal is counted (2437, not 2436). A server-only copy (the peer
+// image's suite) has no openmw/, so the retail test skips there instead of failing.
+const FIXLIST = fileURLToPath(new URL('../../openmw/files/data/meshfixes/meshfixes.yaml', import.meta.url));
 
 const tridata = (verts: number[][], tris: number[], normal?: number[]) => ({
   type: 'NiTriShapeData', kind: 'tridata', nv: verts.length, verts: verts.flat().map(Math.fround),
@@ -82,7 +86,8 @@ test('dxt1HasTransparency: a punch-through block with index 3 is transparent, a 
   assert.equal(dxt1HasTransparency(head, info), undefined);
 });
 
-test('OT3-1131 retail: broken vanilla meshes found and repaired, by class', { skip: !existsSync(join(MWDATA, 'Morrowind.bsa')) && 'no retail data (play/mwdata or OMW_MWDATA)', timeout: 900_000 }, () => {
+test('OT3-1131 retail: broken vanilla meshes found and repaired, by class', { skip: (!existsSync(join(MWDATA, 'Morrowind.bsa')) && 'no retail data (play/mwdata or OMW_MWDATA)')
+  || (!existsSync(FIXLIST) && 'no openmw/files/data/meshfixes/meshfixes.yaml (a server-only copy)'), timeout: 900_000 }, () => {
   function* recs() {
     for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MWDATA, f))) yield r.type === 'TES3' ? { ...r, fileName: f } : r;
   }
