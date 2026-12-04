@@ -26,7 +26,7 @@ profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction withou
   `pipelinesNew=`/`pipelineMs=` fefecc928; WebGL2 `programsNew=`/`linkMs=` fc382d15f; read with `compile-stalls.py`).
 - **When NOT to apply a patch:** its off switch does not give back the base bake's picture or numbers. Hold that one, ship the rest.
 
-## At a glance (pass 132): eight patches, one line each
+## At a glance (pass 132, ninth row pass 194): nine patches, one line each
 
 | # | patch | ticket(s) | one line | needs | maintainer call |
 |---|---|---|---|---|---|
@@ -38,6 +38,7 @@ profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction withou
 | 6 | `rank6b-iw1.diff` | OT3-1517 | indoor pools: no fake sun glint, 4 nearest lamps reflected | engine + WGSL rebake | none |
 | 7 | `rank7-hidpi-hu1.diff` | OT3-1521 HU1 | sharp HUD and text on HiDPI screens; resize keeps SSAA | engine rebake | none |
 | 8 | `rank10-localmap.diff` | OT3-1526 LM1+LM4 | a cell crossing draws each minimap segment once, not 4 times; no MSAA map target | engine rebake | none |
+| 9 | `K34-lowtier-caches.diff` (pass 194, sha256 `ebd062822b6c`, not in the 15) | OT3-1654 K3+K4 | **low tier only:** sound cache 16/24 MB, preload cache 4/8 with no instances, composite maps 256; up to ~80 MB JS late in a session + ~25-60 MB GPU *est.*; `?lowcache=0` off | nothing to bake (page only) | composite 256 is softer distant land on low: approve or drop that line |
 
 Details per patch (switches, costs, proof runs):
 
@@ -51,6 +52,13 @@ Details per patch (switches, costs, proof runs):
 | `rank6b-iw1.diff` (OT3-1517) | Indoor pools lose the fake sun glint and catch the 4 nearest lamps | < 0.1 ms GPU in pool views | `?iwglint=0`, `[Water] web interior lamp glint` | engine rebake + WGSL rebake (vec4[4] arrays) | none | s990 exterior stills = base bake; pool pair NW/SE, torch over a pool |
 | `rank7-hidpi-hu1.diff` (OT3-1521 HU1, pass 128) | Sharp text and HUD on HiDPI laptops (MacBook, 1440x900 at DPR 2: native 2880x1800 canvas, GUI scale 2.00 instead of 1.75 upscaled); no change on DPR-1 screens under 4 MP; resize keeps SSAA | scene pixels unchanged; +1.2 MP final blit and GUI fill: < 0.1 ms A750, ~0.2 ms iGPU; +5 MB framebuffer | `?nativeui=0` | engine rebake | none (vanilla HUD, sharper) | s1285 screenshots 1440x900 DPR 2, default vs `?nativeui=0`; s989 same viewport frame p50 within +0.1 ms; DPR-1 1280x720 s989 = base bake |
 | `rank10-localmap.diff` (OT3-1526 LM1+LM4, pass 130) | Same minimap; a cell crossing no longer draws each new map segment 4 times (draw once after a confirmed draw, 30-frame bound) and the map camera loses its MSAA target | est. -1 to -3 ms on the crossing frames (mid), 0 between crossings | `?mapdraw=4` `?mapmsaa=1` | engine rebake (TEST_HOOKS for the counter) | none | s992 both renderers default vs `S992_QUERY='mapdraw=4&mapmsaa=1'`: `__omwLocalMap.draws/segments` 1.0 vs 4.0, minimap crop within 2/255, no black segment; s989 or s1549 crossing p95 with `&mapdraw=4` |
+
+## K34 (pass 194, OT3-1654): ninth candidate, low tier only
+- `K34-lowtier-caches.diff`: `play/index.html` + `server/test/webgfxsettings.test.ts`, no engine code, no rebake (the page
+  is served, not baked into openmw.data). Figures and sources per setting in memory-budget.md "K3+K4 exact diff".
+- `git apply --check` clean on 172b860b6 alone and on top of the 15 in stack-check.sh order; webgfxsettings + lookab
+  42/42 both ways; the new test fails before. Proof after approval: one low-tier A/B (`?tier=low` vs
+  `?tier=low&lowcache=0`), same poses, `[mem] usedMb/jsMb` per pose after 10+ min of play, plus a far-land still.
 
 ## Stack check (pass 193, fresh `git archive` of OpenTES3 ba3f4fead, after OT3-1655)
 - First run: `rank2-all.diff` FAILED on `play/index.html` (OT3-1655 rewrote the `[mem]` `say()` line, so the

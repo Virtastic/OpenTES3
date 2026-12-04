@@ -78,8 +78,8 @@ the water RTT (512^2 on low), the framebuffers at device pixel ratio.
 |---|---|---|---|---|---|---|
 | **K1** (OT3-1653) | `setUnRefImageDataAfterApply(true)` on low (or every tier), behind `[General] web unref image data` + `?unrefimg=` | 80-200 MB wasm with S3TC; 400 MB+ without | S | state sharing (comment at engine.cpp:1037): images reused by a later StateSet re-upload from nothing; WebGL context loss and the WebGPU backend's upload path must not need the CPU copy after apply; the local map / saves / MyGUI set their own unref already | yes (C++) | **P1** |
 | **K2** (OT3-1656) | Top-mip drop on low: in `ImageManager`, for images over 512 px (or all, with a tier flag), drop the base level when the file has mips (`?mipskip=1`) | 50-75% of the texture bytes on both CPU and GPU, *est.* 40-120 MB vanilla, far more with replacer packs | S-M | look call (softer textures on low); DXT blocks need mips sizes ≥4 | yes | P2 |
-| **K3** (OT3-1654) | Sound buffer cache on low: `buffer cache min = 16`, `max = 24` | up to 40 MB of float32 AudioBuffers (JS) | XS page-only | more first-play misses (streamfs already prefetches common sounds, page 5450) | no | P2 |
-| **K4** (OT3-1654) | Low preload/paging: `preload cell cache max = 8`, `preload instances = false`, `composite map resolution = 256`, `max composite geometry size` default, keep `cache expiry delay` 5 on low | 20-60 MB in exteriors | XS page-only | small extra hitch on crossings (preload already mostly off on this build) | no | P2 |
+| **K3** (OT3-1654) | Sound buffer cache on low: `buffer cache min = 16`, `max = 24` (**exact diff with K4: `K34-lowtier-caches.diff`**, pass 194) | up to 40 MB counted, ~80 MB of float32 AudioBuffers in JS (pass 194) | XS page-only | more first-play misses (streamfs already prefetches common sounds, page 5450) | no | P2 |
+| **K4** (OT3-1654) | Low preload/paging: `preload cell cache max = 8`, `preload instances = false`, `composite map resolution = 256`, `max composite geometry size` default, keep `cache expiry delay` 5 on low | pass 194: ~0 for the preload lines on today's settings (preload doors/grid already off); composite 256 ~25-60 MB **GPU** *est.*; look call on the composite line | XS page-only | small extra hitch on crossings (preload already mostly off on this build) | no | P2 |
 | **K5** (OT3-1655) | Memory watch judges `usedMb + jsMb` (not `heapMb`), budgets low 1100 / mid 1600 / high 2200 MB (provisional); **exact diff ready: `~/opentes3-work/gfx-diffs-combined/fix-OT3-1655.diff`** (page + `clientmemory.test.ts`, new test fails before, 7/7 after). Usage levels are `[mem]` lines only, no note on screen; the rejoin note still shows on a failed growth, as today. Engine without `_mi_process_info`: old heapMb judgement. Dropping K3/K4 caches on `warn` is a later step | a guard, not a saving | S page-only | false warns if `jsMb` is unavailable (Firefox: no `performance.memory`) | no | P2 |
 | **K6** | Free the MEMFS `openmw.data` blobs that are read once at boot (fonts, ICU, shaders after compile) or mount the package lazily | up to ~100-200 MB JS, *est.* | M | anything that rereads a freed file breaks; needs a per-file read audit | link change | P3 |
 | **K7** | Smaller `INITIAL_MEMORY` on low (page hands a 768 MB `wasmMemory`) | ~0 RSS; only Windows commit charge | M | pthreads + mimalloc growth stalls | yes | P3 (pass 83 M2 stands) |
@@ -116,6 +116,31 @@ K1 risks:
   usedMb drops only after the cache expires, not at upload. Measure after a cell change plus the expiry delay.
 - Proof: one A/B on the low tier (`?tier=low` with `?unrefimg=0` vs `=1`), same poses, `[mem] usedMb=` per pose,
   `[gpu] ... missing` = 0, no black textures in screenshots.
+
+**K3+K4 exact diff (pass 194):** `~/opentes3-work/gfx-diffs-combined/K34-lowtier-caches.diff` (sha256 `ebd062822b6c`,
+NOT applied; page + test only, no engine code, no rebake). The low tier (and only it) writes:
+
+| setting (all in `openmw/files/settings-default.cfg`) | engine default | page today | low with K34 | honoured on web? | saving (*est.* unless stated) | source of the figure |
+|---|---|---|---|---|---|---|
+| `[Sound] buffer cache min` / `max` | 56 / 64 MB | not written | 16 / 24 MB | yes: `SoundBufferPool` (soundbuffer.cpp:45-48, evicts above max at :92-97) is the same code on web; the output is OpenAL via emscripten's `library_openal.js` | at most 40 MB *as the engine counts* (64-24); in JS it is **up to ~80 MB**, because `AL_SIZE` reports the 16-bit PCM size while emscripten keeps each buffer as a float32 Web Audio `AudioBuffer` (2x). 0 early in a session: the cache only reaches its cap after many distinct sounds | cap arithmetic from settings-default.cfg; the 2x is from emscripten's library_openal (AL_SIZE = length x bytesPerSample x channels, audio data in an AudioBuffer), **from memory, not re-read this pass**: confirm with `[mem] jsMb` in the A/B |
+| `[Cells] preload cell cache min` / `max` | 12 / 20 | max 18 | 4 / 8 (min written so min <= max) | yes: scene.cpp:1349-1350 | **~0 by default**: the page already writes `preload doors = false` and `preload exterior grid = false` (fast travel is off by default), so the preloader rarely caches a cell; it matters only under `?preload=1` | code reading (page [Cells] block, scene.cpp) |
+| `[Cells] preload instances` | true | not written | false | yes: scene.cpp:1351 -> cellpreloader.cpp:136 | ~0 by default for the same reason; with `?preload=1` it drops the cloned nodes and collision shapes per preloaded cell (settings-default.cfg: "higher memory usage proportional to the number of cells that are preloaded") | settings-default.cfg comment |
+| `[Terrain] composite map resolution` | 512 | not written (`?compres=` only) | 256 (`?compres=N` still wins) | yes: renderingmanager.cpp:1362 -> QuadTreeWorld | **GPU memory, not wasm**: a composite map is an RGBA8 render target, 512^2 = 1 MiB (+1/3 with mips) -> 256^2 = 0.25 MiB, so ~0.75-1 MiB per composite chunk; *est.* 30-60 composite chunks inside low's 8192 view distance -> **~25-60 MB GPU** (and the browser GPU process's copy) | arithmetic; chunk count is a guess, count it with `?terraindiag=1` or an `omw_debug_*` counter |
+
+- Opt-out for the A/B: `?lowcache=0` writes none of them on low (mid/high never write them). `?compres=N` wins over 256.
+- **Look call (new):** 256-texel composite maps make the land from about one cell out blurrier than today's 512, which
+  OT3-917 already calls blurry next to the layered land. On low only, but the maintainer should see a still first;
+  dropping that one line keeps the rest of K34 (sound and preload are invisible).
+- Honest total: K3 is the only sure saving on the wasm/JS side (up to ~80 MB JS late in a session); K4's preload lines
+  are near zero on today's settings (insurance against `?preload=1` or a future threaded WorkQueue that turns preload
+  back on); the composite map line saves GPU memory, not usedMb/jsMb, so the K5 watch will not see it.
+- Test: `server/test/webgfxsettings.test.ts` "OT3-1654 (K3+K4)": each key exists in its settings-default.cfg section;
+  low writes the values (MP and solo), min <= max; mid, high and `?tier=low&lowcache=0` write none of them and keep
+  `preload cell cache max = 18`; `?compres=1024` wins. **Fails before** (1 fail), passes after; the old composite
+  test now exempts low. Whole file + `lookab.test.ts` 42/42 on HEAD + K34 and on the 15-stack + K34; tsc rc 0.
+- Apply: `git apply --check` clean on 172b860b6 alone and after the 15 diffs in stack-check.sh order (first draft put
+  a `var` beside `__vd`, which rank2 moves; the final diff inlines the condition at its three uses, so it also follows
+  rank2's iGPU tier cap).
 
 **Priority order:** K1 (biggest, one line plus a flag, every tier benefits), then K5 so the next
 measurement is honest, then K3+K4 together (page-only, one A/B), then K2 (look call). K6-K8 wait for a

@@ -2275,3 +2275,10 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
 - K1 (OT3-1653) written as `~/opentes3-work/gfx-diffs-combined/K1-unref-image.diff`, not applied. The SceneManager
   unref flag was a dead store; the diff wires it through SetFilterSettingsVisitor, GL2 only, low tier by default.
   Risks in memory-budget.md. Notes only.
+
+## Pass 194 (2026-12-04): K3+K4 (OT3-1654) as an exact page-only diff
+
+- `~/opentes3-work/gfx-diffs-combined/K34-lowtier-caches.diff` (sha256 `ebd062822b6c`, not applied): low tier writes
+  sound cache 16/24, preload cache 4/8, preload instances false, composite map 256; `?lowcache=0` opt-out. All keys in
+  settings-default.cfg and read by the engine (soundbuffer.cpp, scene.cpp, renderingmanager.cpp). Test fails before,
+  42/42 after, alone and on the 15-stack; tsc 0. Preload lines save ~0 today; composite 256 is a low-tier look call.
