@@ -94,7 +94,7 @@ The last row is a reading aid, not a ticket; the lighting count (18) also includ
 
 | ticket | question | stills |
 |---|---|---|
-| OT3-1237 | Morrowind's own splash paintings (the player's data) behind the loading screen, in place of the site-themed screen? | batch |
+| OT3-1237 | Morrowind's own splash paintings (the player's data) behind the loading screen, in place of the site-themed screen? | batch; diff ready off by default (`look-OT3-1237.diff`, `?splash=1`, pass 145) |
 | OT3-1273 | A vanilla-style "Real-time Shadows" slider beside the Quality preset? | batch |
 | OT3-1283, OT3-1304 | (above, under "Decide now") | exist |
 

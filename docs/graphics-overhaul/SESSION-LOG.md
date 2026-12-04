@@ -1985,3 +1985,14 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
 - Plan test `server/test/webgpu-walk.test.ts` "OT3-986: S994_QUERY ..." (commit 9f8e81afb): query normalisation,
   every tier client gets the switches, the switches are logged once, the frames line the reader parses, `framePct`.
   Fails on 6ddd7d5d8^ (12/13), passes on head (13/13), via ci/capped.sh. Nothing run on the harness. Notes only.
+
+## Pass 145 (2026-12-04): the first look-call diff, OT3-1237 splash paintings (off by default)
+
+- Picked from look-calls.md step 2 as the cheapest with no patch: OT3-1237 (loading-first-look.md F3/H3), page only.
+  Eyeshine (OT3-1412) and splashes (OT3-1207) need shader/particle work plus hand-measured UV masks: not 45-minute items.
+- `~/opentes3-work/gfx-diffs-combined/look-OT3-1237.diff` (sha256 `f85d484a6b8f`, 3 files +88): `?splash=1` draws a
+  random hosted `Splash/*.tga` (page-side async fetch, a small TGA decoder, `StreamFS.urlOf`) at 35% behind the loading
+  box, from `creep()` and `show()`. Without the flag nothing changes. README section added.
+- Checks: `git apply --check` clean on a fresh archive of 621fe716b and on top of the eight approval patches; new
+  `server/test/look-splash-page.test.ts` 0/3 on HEAD, 3/3 patched; `play-loading-bar` 5/5; 8/0 on the eight-patch tree
+  (ci/capped.sh). Nothing baked or run on the harness. Notes only.
