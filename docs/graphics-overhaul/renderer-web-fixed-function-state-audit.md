@@ -309,3 +309,6 @@ which naga 30.0.1 turns into `textureSampleBias`, verified in pass 90), never as
 global "sharper textures" bias (a common desktop tweak) would therefore be a define in the object/terrain shaders,
 not a setting on textures; do not file it unless a look check asks for it. Priority P3 (documentation; the only
 real loss is !5689, tracked as P2 above).
+
+
+**Pass 98 (OT3-1538 scope check).** No wearable NIF in the retail BSAs carries a NiAlphaController: 0 of 1698 scanned (all of `meshes\a\`, `b\`, `c\` and every BODY/CLOT/ARMO MODL in the three ESMs); the 51 NIFs that have one are effects, statics and creatures. The AlphaController half of OT3-1538 therefore never changes a body part, clothing or armor, on the inventory doll or the world actor, and web matches desktop for them. Details in `ui-inventory-doll-hidpi-aliasing.md`.

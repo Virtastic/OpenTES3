@@ -1701,3 +1701,5 @@ Light pass, no runs. Every rank 3-10 spec re-read against `84a1a3eba`; each gain
     same value on both sides; s1549's route is the ready path for LM1's crossing measurement.
   - OT3-1549 boot marks, OT3-1555 engine-watch reload: no interaction with ranks 3-10 (the reload fires only on an
     engine hash change, which a pinned harness bake never has).
+
+- Pass 98: wearable NiAlphaController census (retail BSAs, read-only python scan): 0 of 1698 NIFs under a\\ b\\ c\\ plus BODY/CLOT/ARMO MODLs; 51 elsewhere. OT3-1538 AlphaController half never affects the doll or worn items. Notes in the doll and fixed-function audit files.
