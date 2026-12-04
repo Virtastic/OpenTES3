@@ -674,6 +674,14 @@ end
 local function applyContainerDelta(obj, itemId, dn, st)
     local content = lootStore(obj, true)
     if not content then return end
+    -- OT3-1063 (finding 160): RESOLVED BEFORE THE DELTA, like setContainerContents (finding 159).
+    -- A Lua remove or moveInto out of an UNRESOLVED store (a chest nobody here has opened, every
+    -- chest on the peer) zeroes the item, then its delayed removal runs ContainerStore::remove
+    -- with resolve = true: resolve() zeroes every ref and refills the record's list, so the item
+    -- is back. A friend's take never left this copy of the chest. Resolved first, the delta sticks.
+    if types.Container.objectIsInstance(obj) then
+        pcall(function() content:resolve() end)
+    end
     itemId = worldmp.toLocal(itemId)
     -- OT3-975: the delta's stateful stacks (st): a filled gem sold in by another player lands
     -- filled here, and a take removes the stack that was bought (reconcile.applyDelta).

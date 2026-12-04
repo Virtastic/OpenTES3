@@ -853,3 +853,8 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 ## Pass 95 (2026-12-04): s1555's relog step on 4af9ae17 (finding 117 again)
 
 - **Finding 117 (OT3-1580), third fix (client Lua, rebake):** the pre-restore hold stopped the report of Therdon2Script's pre-Welcome Disable, but the engine kept Therdon2 disabled. A's own disable and enable had cancelled out (no fact), so the cell state named him neither way and nothing put him back. A dropped toggle is now undone on the engine unless a network apply already set the ref.
+
+## Pass 96 (2026-12-04): s1564 and s1481 v7 on 4af9ae17
+
+- **Finding 160 (OT3-1633), fixed (client Lua, rebake):** s1564's take was never sent because the seam's moveInto out of an unresolved chest was undone by the engine's delayed resolve(). This is also s1559's flake lead. Product side: a delta applied to a chest nobody here had opened (and on the peer) was undone the same way.
+- **s1481 v7 (OT3-1578), not resolved:** no ScriptEffect reached the server in the whole run (zero world.script_effect or script_order lines), so the cast order died on A's engine or in its note queue. The class (matchmakefons = client), the scope plumbing and the puppet flag all check out by reading. The leg now reports A's mpTestRunResult, Dialogue error and script note lines when it fails.

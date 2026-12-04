@@ -3334,6 +3334,11 @@ local eventHandlers = {
             if not (player and chestObj and chestObj:isValid()) then mp.set('chestTakeAll', 'no-chest'); return end
             local store = types.Actor.objectIsInstance(chestObj) and types.Actor.inventory(chestObj)
                 or types.Container.content(chestObj)
+            -- OT3-1063 (finding 160): the Container window resolves the store before a hand moves
+            -- anything; this seam has no window. A moveInto out of an UNRESOLVED chest is undone
+            -- by the delayed removal's resolve() (the record's list refilled): the item lands in
+            -- the pack AND stays in the chest, and the watch sees no change (s1564, s1559).
+            if types.Container.objectIsInstance(chestObj) then pcall(function() store:resolve() end) end
             local moved, stacks = 0, 0
             for _, item in ipairs(store:getAll()) do
                 if wholeId == '*' or item.recordId == wholeId then

@@ -7215,6 +7215,25 @@ do
   check('a canonical container state resolves the container before writing the row (finding 159)',
     rAt ~= nil and sc:find('if types.Container.objectIsInstance(obj) then', 1, true) ~= nil
     and rAt < sc:find('reconcile.reconcileInventory({', 1, true), tostring(rAt))
+  -- OT3-1063 (finding 160): a delta is applied to a RESOLVED store, and the chesttake seam resolves
+  -- the chest as the Container window does. Lua's remove/moveInto out of an unresolved store is
+  -- undone by the delayed ContainerStore::remove's resolve() (s1564 on 4af9ae17: the 10 gold in
+  -- A's pack and still in the chest, no take sent).
+  local ad = o:sub((o:find('local function applyContainerDelta(obj, itemId, dn, st)', 1, true)), (o:find('local function applyContainerDelta(obj, itemId, dn, st)', 1, true)) + 3000)
+  local adR = ad:find('pcall(function() content:resolve() end)', 1, true)
+  check('a container delta resolves the container before removing or adding (finding 160)',
+    adR ~= nil and adR < ad:find('pcall(reconcile.applyDelta', 1, true), tostring(adR))
+  local glT = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local ctk = glT:sub((glT:find('mpChestTake = function(data)', 1, true)))
+  local ctR = ctk:find('pcall(function() store:resolve() end)', 1, true)
+  check('the chesttake seam resolves the chest before its moveInto, as the window does (finding 160)',
+    ctR ~= nil and ctR < ctk:find('item:moveInto(types.Actor.inventory(player))', 1, true), tostring(ctR))
+  local cs = io.open('./openmw/apps/openmw/mwworld/containerstore.hpp')
+  if cs then
+    local hpp = cs:read('*a'); cs:close()
+    check('engine premise: ContainerStore::remove resolves first by default (why finding 160 resolves)',
+      hpp:find('virtual int remove(const Ptr& item, int count, bool equipReplacement = 0, bool resolve = true);', 1, true) ~= nil)
+  end
   -- OT3-1629 (s1567): `dispose` presses the loot window's Dispose of Corpse through the engine hook.
   do
     local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
