@@ -106,6 +106,19 @@ the table gives each one's exact place, switch and parity so the bundle can be o
   ("free, no new look"); OT3-1194's shorter fog must be checked against OT3-1049 lights in big interiors (Vivec
   cantons). WebGPU: shaders go through `wgsl-bake.mjs`; keep FXC-clean (OT3-1500's checker).
 
+### Ready patch for the clamp bundle (pass 116)
+
+`~/opentes3-work/gfx-diffs-combined/rank6-parity.diff` (README section there) implements the six rows above at
+`2d69abd8b`: 19 files +457, one engine rebake, apply --check clean alone and on ranks 1-3+5. Formulas in a new pure
+header `components/sceneutil/webclamps.hpp`, tested on the host by `server/test/webclamps.test.ts` (fails before,
+7/7 after). Engine switches default true: `[Fog] web classic underwater fog`, `[Fog] web interior fog boost`,
+`[Shaders] web light day cap`, `web modelless light clamp`, `web particle clamp`, `web self-lit particles`; page
+knobs `?intfog=N ?uwfog=0 ?fogboost=0 ?daycap=0 ?mlclamp=0 ?pclamp=0 ?selflit=0`. Deviations from the table:
+OT3-1171 uses the archive note's constant attenuation 1 (not `1 + radius/1.75`) plus the record reach; OT3-1269's
+per-vertex path caps against the unshadowed sun (the per-pixel path uses the shadowed one); OT3-1312 keeps colour
+keys (the fade) and adds emission g instead of switching to colour mode EMISSION, list in the header rather than
+meshfixes.yaml. GLSL and the WGSL corpus are unverified until the bake (new uniform + define). IW1 is not in it.
+
 ### IW1: interior water without the fake sun, with lamp glints (OT3-1517)
 
 - `openmw/apps/openmw/mwrender/water.cpp`:
