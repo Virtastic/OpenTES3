@@ -167,7 +167,7 @@ export interface PhaseFacts {
   clear(charId: string, cellKey: string, refKey: string): boolean;
 }
 import { avatarPhaseEvent } from './phase/peertags';
-import { PartyPhase, SHIFT_DIFF_CAP, type Shift } from './phase/partyphase';
+import { PartyPhase, SHIFT_DIFF_CAP, partyAround, type Shift } from './phase/partyphase';
 import { worldMapFor } from './core/worldmap';
 import { storyConflictOf } from './core/scriptorders';
 import { DeathWeakens, WEAKEN_SCRIPT, weakenCarriers } from './core/deathweakens';
@@ -477,9 +477,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     get: (charId) => playerStore.getCached(charId)?.lootWindows,
     set: (charId, w) => playerStore.update(charId, (doc) => { doc.lootWindows = w; }),
   }, contentTable.rewardArtifacts);
-  world.setBinding(binding, (p) => (socialStore.partyOf(p.accountKey)?.members ?? [])
-    .map((a) => roster.activeForAccount(a))
-    .filter((m): m is Player => m !== undefined && m.inWorld && m.cellKey === p.cellKey)
+  // Finding 105: the party standing WITH the looter (partyNear), not only in their cellKey.
+  world.setBinding(binding, (p) => partyAround(p, socialStore.partyOf(p.accountKey)?.members ?? [], (a) => roster.activeForAccount(a))
     .map((m) => m.charId));
   world.setCharacterKills({
     bump: (charId, refId) => {

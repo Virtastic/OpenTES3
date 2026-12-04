@@ -250,3 +250,18 @@ OT3-1537).
   beneficial one included; only native casts on the peer body reach it, so likely nothing in practice.
 - **Death with a friend near.** No defect by reading: every item is kept (respawn.ts), no corpse to loot; a party member
   can revive (downed.ts).
+
+## 2026-12-04 pass 32: same cell as a proxy for "together" (after finding 103)
+
+Every server and client place that compares cells between players was read.
+- **Already right (cellsVisible / partyNear: the same cell or a neighbouring exterior):** party credit (quests.ts
+  creditEligible), party phase view and follow (partyphase.ts), fact sharers, fork sharers (server.ts defaultForkSharers),
+  escort `near`, combat reach (combat.ts), the server's revive range (downed.ts inRange), say/whisper/stats fan-out
+  (interest.near), helper gold (through creditParty), downed markers (partyui/nameplates, across exteriors).
+- **Found and fixed:** finding 104 (OT3-1560), the revive prompt and hold in downed.lua; finding 105 (OT3-1561), the loot
+  binding's party window in server.ts.
+- **Left as is:** worldstate.ts noteKillers/killerHere (a killer standing by holds a corpse's respawn) is same-cell; a killer
+  just across the border lets the cell's 72 h respawn run, which is vanilla's rule for a player who left. No player harm.
+- **Pass 31's lead (pvp.sweep drops helpful spells):** cannot happen. The avatar never casts (avatar.lua: the owner's
+  client casts and forwards the hit), so the only effects with a player caster on a peer body are on-strike enchantments
+  and summons' blows, and a refused blow is vetoed anyway. Closed.

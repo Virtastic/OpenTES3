@@ -51,6 +51,14 @@ export function partyNear(a: { cellKey?: string }, b: { cellKey?: string }): boo
   return a.cellKey !== undefined && b.cellKey !== undefined && cellsVisible(a.cellKey, b.cellKey);
 }
 
+/** OT3-1063 (finding 105): the party members standing with `p` (p included when online): each
+ *  member account's active character that is in the world and partyNear p. The loot binding's
+ *  party window (OT3-178) took only the looter's own cellKey, so a friend a step across an
+ *  exterior border (Seyda Neen, Balmora, Vivec straddle one) had no share of the item. */
+export function partyAround<P extends Player>(p: P, accounts: readonly string[], active: (acct: string) => P | undefined): P[] {
+  return accounts.map(active).filter((m): m is P => m !== undefined && m.inWorld && partyNear(p, m));
+}
+
 export interface PartyRef { id: number; leader: string; members: string[] }
 
 export type ShiftReason = 'joined' | 'anchor_changed' | 'left_party' | 'anchor_offline' | 'apart' | 'you_anchor';
