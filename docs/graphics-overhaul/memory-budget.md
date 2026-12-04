@@ -61,9 +61,13 @@ the water RTT (512^2 on low), the framebuffers at device pixel ratio.
   wasm limit, sets the ceiling. Background tabs die first; a foreground renderer on a 4 GB phone is
   commonly killed somewhere around 1-1.5 GB. Most Android GPUs have no S3TC (ETC2/ASTC only), so the
   texture decode cost above applies. To verify on a real device before acting.
-- **iOS / iPadOS Safari:** WebGPU shipped in Safari 26. Memory64 support in WebKit is not something we
-  can rely on (verify the current release before any iOS claim); without it the wasm64 build does not
-  start at all, so iOS is out today regardless of memory. When it arrives, iOS kills a tab's web content
+- **iOS / iPadOS Safari:** WebGPU shipped in Safari 26. **Memory64: not shipped in Safari as far as
+  public sources known to this pass show** (pass 192, from memory, no fetch): Chrome/Edge 133 and
+  Firefox 134 shipped it in early 2025 (the Wasm 3.0 set); WebKit's implementation was in progress behind
+  a flag, and no Safari release notes up to Safari 26 list it. *Uncertain:* a Safari 26.x point release
+  may have shipped it since; check webkit.org release notes / caniuse "wasm-memory64" on a real device
+  before any iOS claim. Every iOS browser is WebKit, so Chrome on iOS is the same answer. Without it the
+  wasm64 build does not start at all, so iOS is out today regardless of memory. When it arrives, iOS kills a tab's web content
   process at roughly 1-1.5 GB on most devices, and Apple GPUs before the M-series lack S3TC (BC formats
   are available only on Apple silicon Macs / M-series iPads with `texture-compression-bc`).
 - **Firefox:** reports no `deviceMemory`, so it always lands on mid (page comment at 3426).
@@ -76,7 +80,7 @@ the water RTT (512^2 on low), the framebuffers at device pixel ratio.
 | **K2** (OT3-1656) | Top-mip drop on low: in `ImageManager`, for images over 512 px (or all, with a tier flag), drop the base level when the file has mips (`?mipskip=1`) | 50-75% of the texture bytes on both CPU and GPU, *est.* 40-120 MB vanilla, far more with replacer packs | S-M | look call (softer textures on low); DXT blocks need mips sizes ≥4 | yes | P2 |
 | **K3** (OT3-1654) | Sound buffer cache on low: `buffer cache min = 16`, `max = 24` | up to 40 MB of float32 AudioBuffers (JS) | XS page-only | more first-play misses (streamfs already prefetches common sounds, page 5450) | no | P2 |
 | **K4** (OT3-1654) | Low preload/paging: `preload cell cache max = 8`, `preload instances = false`, `composite map resolution = 256`, `max composite geometry size` default, keep `cache expiry delay` 5 on low | 20-60 MB in exteriors | XS page-only | small extra hitch on crossings (preload already mostly off on this build) | no | P2 |
-| **K5** (OT3-1655) | Memory watch judges `usedMb + jsMb` (not `heapMb`), with low budget ~1100 MB; on `warn` the page drops K3/K4 caches and posts `[mem] warn` | a guard, not a saving | S page-only | false warns if `jsMb` is unavailable (Firefox: no `performance.memory`) | no | P2 |
+| **K5** (OT3-1655) | Memory watch judges `usedMb + jsMb` (not `heapMb`), budgets low 1100 / mid 1600 / high 2200 MB (provisional); **exact diff ready: `~/opentes3-work/gfx-diffs-combined/fix-OT3-1655.diff`** (page + `clientmemory.test.ts`, new test fails before, 7/7 after). Usage levels are `[mem]` lines only, no note on screen; the rejoin note still shows on a failed growth, as today. Engine without `_mi_process_info`: old heapMb judgement. Dropping K3/K4 caches on `warn` is a later step | a guard, not a saving | S page-only | false warns if `jsMb` is unavailable (Firefox: no `performance.memory`) | no | P2 |
 | **K6** | Free the MEMFS `openmw.data` blobs that are read once at boot (fonts, ICU, shaders after compile) or mount the package lazily | up to ~100-200 MB JS, *est.* | M | anything that rereads a freed file breaks; needs a per-file read audit | link change | P3 |
 | **K7** | Smaller `INITIAL_MEMORY` on low (page hands a 768 MB `wasmMemory`) | ~0 RSS; only Windows commit charge | M | pthreads + mimalloc growth stalls | yes | P3 (pass 83 M2 stands) |
 | **K8** | Non-S3TC GPUs: transcode at load to ETC2/ASTC instead of RGBA (the KTX2/Basis note, archived `textures-compression-ktx2-basis.md`) | 4-8x on those GPUs | L | new asset pipeline | assets + rebake | P3 until mobile is a target |
