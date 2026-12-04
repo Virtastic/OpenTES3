@@ -20,10 +20,10 @@
 // whose notableItems are the random_pos roll's non-gold items, written before a restart.
 // RETAIL DATA + the managed sim peer + an engine baked with TEST_HOOKS=1.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM (unrun at commit time):
-//   - snapto: to (-8215|-8110, -70600) lands both on ground in Seyda Neen (z is dropped from 400);
-//     proof run f694ab05 (OT3-1564): A dropped at x -8250 slid down the slope to -8318 (z -85, B
-//     stood at z 115), too far for B to reach the body from x >= -8162. A now drops 23 u from the
-//     border, its settled spot is asserted near the border, and B kneels 10 u inside -1,-9;
+//   - snapto: to (-8250|-8110, -69250) lands both on dry ground (LAND ~570) east of Seyda Neen;
+//     proof runs f694ab05 and 4af9ae17 (OT3-1564): at y -70600 the border is the bay's shore (LAND
+//     below the water line), so A dropped into the water and drifted to x -8298..-8318 (z -85..-93).
+//     A's settled spot is asserted near the border, and B kneels 10 u inside -1,-9;
 //     the scenario asserts the cells after the settle and says where each stood;
 //   - the per-character barrel copy's roll counts as the container's own items (worldstate.ts
 //     noteLoot is not skipped as a "taking back what you stored");
@@ -41,10 +41,14 @@ export const serverRules = DOWNED_RULES.replace('reviveHoldSec = 5', 'reviveHold
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000;
 
-const BORDER_X = -8192;
-const Y = -70600;
-const A_AT = { x: -8215, y: Y, z: 400 }; // -2,-9, 23 u from the border (the ground falls away west)
-const B_AT = { x: -8110, y: Y, z: 400 }; // -1,-9
+export const BORDER_X = -8192;
+// OT3-1564 (proof run 4af9ae17, both tries: A at x -8298, z -93): y -70600 is the shore of the bay. Its
+// LAND (Morrowind.esm VHGT) is -16 to -48 there, under the water at z 0: A dropped into the water and drifted
+// west, and B stood on the rock terrain_rock_bc_18. y -69250 is dry ground on the hill: LAND 552 to 584 from
+// x -8320 to -8064 (no cliff), the nearest reference is terrain_rock_bc_16 ~550 u north. The drop starts above it.
+const Y = -69250;
+export const A_AT = { x: -8250, y: Y, z: 900 }; // -2,-9, 58 u from the border, on dry ground
+export const B_AT = { x: -8110, y: Y, z: 900 }; // -1,-9
 const BARREL = 'chargen barrel fatigue';
 const BARREL_AT = { x: -10700, y: -71800, z: 200 }; // s443's spot, in -2,-9
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
