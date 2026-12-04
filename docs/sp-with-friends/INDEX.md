@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 093.
+The next finding is 094.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -213,3 +213,4 @@ The next finding is 093.
 | 090 | A quest item handed in by dialogue (RemoveItem: the Dwemer puzzle box) came back after a reload inside the 2 s beat: the reward and the stage had already gone out | single player, persistence, duplication, browser (reload) | low | fixed, unbaked (engine: client Lua; OT3-1536) | [090](090-quest-item-handin-reload-keeps-item.md) |
 | 091 | Recall after a relog faced north: the Mark spot lost its facing (getMark/PlayerMark/setMark carried x/y/z only) | magic, persistence (relog) | low | fixed, unbaked (engine C++/Lua + peer; OT3-1537) | [091](091-recall-facing-lost-on-relog.md) |
 | 092 | A spell bought at a spellmaker was lost by a reload inside about 2 s while its fee was kept: the fee went out at once (040), the spell at the 1 s diff after its record's ack | services (spellmaking), persistence, browser (reload) | low | fixed, unbaked (engine: client Lua; OT3-1539) | [092](092-spellmaker-fee-before-spell.md) |
+| 093 | Party credit made or flipped a friend's ending choice: a member who sided with Falco (CO_Choice 40) was moved to Carnius's 50 and ColonySide 2 by a friend's choice, and an undecided member was put on the friend's side | parties, quests (Bloodmoon, Raven Rock), per-character world | medium | fixed, unbaked (peer; OT3-1543) | [093](093-party-credit-flips-ending-choice.md) |

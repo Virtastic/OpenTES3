@@ -137,3 +137,12 @@ OT3-1537).
 - **(c) Companions after their quest.** Read only against findings 044-049 (inventory row, old snapshot, locals,
   restart, stuck copy): no new gap found by reading; not played. Still owed: a companion following across a relog
   while the friend stands next to it.
+
+## 2026-12-04 pass 21: the expansions' choices with friends
+
+- **Raven Rock (Falco or Carnius).** Found: finding 093 (OT3-1543), party credit made or flipped the choice.
+- **The Dark Brotherhood attacks after resting.** Per character (OT3-542 private sleeper attackers, 064's notes): no defect.
+- **Hircine or the Skaal (BM_WolfGiver 110/120).** A member who finished keeps their ending (093's rule); an undecided
+  member can still be credited the friend's ending, since nothing in the tables tells the two apart. Open lead.
+- **Great Houses.** Joins are per character (doc factions); 088's credited joins name only the Blades, the Ashlanders
+  and the Nerevarine, never a House. No defect found by reading. Not read this pass: the museum, Solstheim frost.

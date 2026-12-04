@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -60,6 +60,8 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.topics ? { stageTopics: opts.topics } : {}),
     ...(opts.standing ? { stageStanding: opts.standing, factionRanks: (f: string) => (f === 'blades' ? 9 : 10) } : {}),
     ...(opts.globals ? { stageGlobals: opts.globals } : {}),
+    ...(opts.finishing ? { finishingStage: opts.finishing } : {}),
+    ...(opts.choice ? { choiceStage: opts.choice } : {}),
   });
 
   return {
@@ -434,5 +436,40 @@ test('party credit hands on the story globals the stage sets (finding 087)', asy
   assert.equal(w.events('far', 'GlobalVarUpdate').length, 0, 'a member not credited gets nothing');
   assert.equal(w.players.getCached('far')?.globals, undefined);
   assert.equal(w.events('lead', 'GlobalVarUpdate').length, 0, 'the writer set it in their own dialogue');
+  await w.close();
+});
+
+// OT3-1063 (finding 093): Raven Rock's CO_Choice. Falco's line writes 40 and sets ColonySide 1, Carnius's
+// writes 50 and sets it 2; both are finishing stages. A party member who had already sided with Falco
+// (40) was moved to 50 ("only forward") with ColonySide 2 when their friend sided with Carnius, and a
+// member still at 25 was put on Falco's side by their friend's 40. CO_7's endings all set one value:
+// not a choice, still shared by a friend who was there.
+test('party credit never makes or flips a choice between endings (finding 093)', async () => {
+  const tables = buildEffectTables({}, {
+    co_choice: { stages: [22, 25, 40, 50], branches: [40, 50], globals: { 40: { set: { colonyside: 1 } }, 50: { set: { colonyside: 2 } } } },
+    co_7: { stages: [70, 80, 90], branches: [80, 90], globals: { 80: { set: { colonystate: 11 } }, 90: { set: { colonystate: 11 } } } },
+  });
+  assert.deepEqual([...(tables.choiceStages?.get('co_choice') ?? [])].sort(), [40, 50]);
+  assert.equal(tables.choiceStages?.has('co_7'), false, 'endings that set one value are not a choice');
+  const w = harness({ party: ['lead', 'falco', 'undecided'], rule: 'adjacent',
+    stages: { co_choice: [22, 25, 40, 50], co_7: [70, 80, 90] },
+    globals: (q, i) => tables.stageGlobals?.get(`${q}:${i}`),
+    finishing: (q, i) => tables.questFinishing?.get(q)?.has(i) === true,
+    choice: (q, i) => tables.choiceStages?.get(q)?.has(i) === true });
+  const lead = w.add('lead');
+  for (const a of ['falco', 'undecided']) (w.add(a) as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('lead', 'CO_Choice', 25); w.setJournal('falco', 'CO_Choice', 40); w.setJournal('undecided', 'CO_Choice', 25);
+  w.players.update('falco', (d) => { d.globals = { colonyside: 1 }; }, 'now');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('CO_Choice', 50));
+  assert.equal(w.journalOf('falco').CO_Choice, 40, 'a member who chose Falco keeps Falco');
+  assert.deepEqual(w.players.getCached('falco')?.globals, { colonyside: 1 });
+  assert.equal(w.journalOf('undecided').CO_Choice, 25, 'the choice is never made for a member');
+  assert.equal(w.events('undecided', 'GlobalVarUpdate').length, 0);
+  // Not a choice: a brawl's ending shared by a friend one stage behind, as before; a member already
+  // at another ending keeps theirs.
+  w.setJournal('lead', 'CO_7', 70); w.setJournal('falco', 'CO_7', 70); w.setJournal('undecided', 'CO_7', 90);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('CO_7', 80));
+  assert.equal(w.journalOf('falco').CO_7, 80);
+  assert.equal(w.journalOf('undecided').CO_7, 90, 'an ending already taken stays');
   await w.close();
 });

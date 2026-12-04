@@ -1677,6 +1677,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     stageTopics: (q, i) => contentTable.effectTables?.stageTopics?.get(`${q}:${i}`), // OT3-1063 finding 085
     stageStanding: (q, i) => contentTable.effectTables?.stageStanding?.get(`${q}:${i}`), // OT3-1063 finding 086
     stageGlobals: (q, i) => contentTable.effectTables?.stageGlobals?.get(`${q}:${i}`), // OT3-1063 finding 087
+    finishingStage: (q, i) => contentTable.effectTables?.questFinishing?.get(q)?.has(i) === true, // OT3-1063 finding 093
+    choiceStage: (q, i) => contentTable.effectTables?.choiceStages?.get(q)?.has(i) === true, // OT3-1063 finding 093
     // OT3-676: the enables a stage's own writer makes are written by the server (stageenable.ts).
     // OT3-681: and a local script's enable under a journal-only gate that this journal now holds.
     // OT3-717: or a global script's that runs for the character (their doc's `scripts`).

@@ -232,6 +232,10 @@ export interface QuestCtx {
   stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[]; join?: readonly string[] } | undefined;
   // OT3-1063 (finding 087): the story globals every writer of the stage sets with it (a constant,
   // or an increment of the global's own value); party credit hands them on. Lowercased quest id.
+  /** OT3-1063 (finding 093): is `idx` a finishing stage of the quest / a finishing stage that is a
+   *  choice (two endings set one story global to different values)? Lowercased quest id. */
+  finishingStage?(questId: string, idx: number): boolean;
+  choiceStage?(questId: string, idx: number): boolean;
   stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
@@ -1405,6 +1409,16 @@ export class Quests {
       if (!m || !this.creditEligible(player, m, now)) continue;
       const have = this.ctx.players.getCached(m.charId)?.journal?.[questId];
       if (have === undefined || have >= idx) { this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
+      // OT3-1063 (finding 093): an ending is each character's own. A member who already finished
+      // the quest on one ending is never moved to another ending (CO_Choice 40, Falco, is below 50, Carnius: "only
+      // forward" alone flipped them to the friend's side and set their ColonySide 2), and a stage
+      // that is a choice (CO_Choice 40/50) is never made for a member who has not made it.
+      const ql = questId.toLowerCase();
+      if ((this.ctx.finishingStage?.(ql, have) === true && this.ctx.finishingStage?.(ql, idx) === true) || this.ctx.choiceStage?.(ql, idx) === true) {
+        log('info', 'quest.party_credit_choice', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
       const gap = this.creditGap(questId, have, idx);
       if (gap.length > 0) {
         log('info', 'quest.party_credit_gap', { questId, index: idx, have, skipped: gap, from: player.name, to: m.name });
