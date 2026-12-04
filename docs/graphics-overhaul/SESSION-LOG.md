@@ -1951,3 +1951,8 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
 - Fresh `git archive` of OpenTES3 9e39a9877: all eight patches `git apply --check` clean cumulatively; none changed, no .pre139.
 - Union of 26 named test files on the full stack: 298 tests, 287 pass, 0 fail, 11 skip; tsc rc 0.
 - SUMMARY-2026-12.md now opens with the seven decisions in order (under 15 lines). Nothing baked or swept. Notes only.
+
+## Pass 140 (2026-12-04): disk cleanup, INDEX link check
+- `~/opentes3-work/gfx-diffs-combined/` (456 KB) can lose `rank6-parity.pre118.diff` and `rank6b-iw1.pre118.diff`: superseded by the current rank6/rank6b diffs, referenced by no note, README or gfx-batch.sh. NOT deleted (under ~/opentes3-work, coordinator's call). Keep `rank10-localmap.pre138.diff` (README cites it), `syn.sh`, `emstub/`, `sdlstub/` (referenced).
+- Session scratchpad: deleted the OT3-1065 patch-stack scratch trees from passes 107-139 (r1base r1fresh r3 r6 td iw1 hu1 c base stack stack119 stack125 alone-rank6-parity alone-rank6b-iw1 p107 p108 p130 p138) and pass 46's wasm-objdump output (`prod/`, `dis.txt`, regenerable from `opentes3:prod`). 4.3 GB of files; about 0.75 GB freed on `/` (the rest was on tmpfs or hard links). No note referenced any scratchpad path. Left alone (owner unclear or older sessions): au1, ua1, gfxq, snapfull, oldlua, fog, wgcpu, gfxk, run1, tmp.*.
+- INDEX.md: every `.md` it names resolves (in this folder, `archive/` or the repo), except `perf-budget.md`, which lives in `~/opentes3-work` by design. Nothing run. Notes only.
