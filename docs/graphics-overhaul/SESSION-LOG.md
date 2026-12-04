@@ -2193,3 +2193,13 @@ rank2-all.diff: WebGPU AMD APUs now classed igpu (omwGpuClass: `amd` + descripti
 Wrote `~/opentes3-work/gfx-diffs-combined/webgpu-pipeline-telemetry.diff` (5 files, +66/-1, sha256 `f2866756f8fe`,
 applies to 50833371f, independent of the rank stack): `pipelinesNew= pipelineMs=` on the WebGPU [telemetry] line.
 glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: nothing applied, no bake, no sweep.
+
+## Pass 177 (2026-12-04): WebGPU pipeline telemetry counter applied (OT3-1074)
+
+- Applied pass 176's `webgpu-pipeline-telemetry.diff` (coordinator approved; diagnostics only, no visual change):
+  the WebGPU `[telemetry]` line now carries `pipelinesNew=` and `pipelineMs=` per 5 s window.
+- Checks: glperf.test.ts 12/0, wg_perf_test host 31885/0, `tsc --noEmit` clean, Lua runner 4339/0 RUNNER COMPLETE.
+- Parsers: `deploy/mp-health.py` and `server/src/net/http.ts` read telemetry keys by per-key regex, so the new
+  fields are ignored safely. Needs an engine rebake before a harness or live line shows them.
+
+---

@@ -846,8 +846,25 @@ static void textureBindMemo()
     }
 }
 
+// OT3-1074 follow-up: the window sums pipelines and their create time, not only per-frame means.
+static void pipelineTotals()
+{
+    PerfWindow w(5000.0);
+    FramePerf a, b;
+    a.pipelinesCreated = 40;
+    a.pipelineMs = 2000.0;
+    b.pipelinesCreated = 1;
+    b.pipelineMs = 12.5;
+    w.add(a);
+    w.add(b);
+    w.add(FramePerf{});
+    CHECK(w.sum(&FramePerf::pipelinesCreated) == 41.0);
+    CHECK(std::fabs(w.sumMs(&FramePerf::pipelineMs) - 2012.5) < 1e-9);
+}
+
 int main()
 {
+    pipelineTotals();
     textureBindMemo();
     passCommands();
     findMemo();

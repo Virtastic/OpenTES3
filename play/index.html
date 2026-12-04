@@ -569,7 +569,10 @@ function omwBootResourceMarks(entries){
  }
  function omwGlPerfTelemetry(gl, wgpu, chosen){
    var r = function(v, d){ return typeof v === 'number' && isFinite(v) ? v.toFixed(d) : '-'; };
-   if (chosen === 'webgpu') return wgpu ? ' draws=' + r(wgpu.draws, 0) + ' gpuMs=-' : '';
+   // OT3-1074 follow-up: the 5 s window's new pipelines and the ms spent creating them (an engine
+   // that publishes them; an older one sends the line as before).
+   if (chosen === 'webgpu') return wgpu ? ' draws=' + r(wgpu.draws, 0) + ' gpuMs=-'
+     + (typeof wgpu.pipelinesNew === 'number' ? ' pipelinesNew=' + r(wgpu.pipelinesNew, 0) + ' pipelineMs=' + r(wgpu.pipelineMs, 1) : '') : '';
    if (!gl || !gl.frames) return '';
    return ' draws=' + r(gl.draws, 0) + ' progs=' + r(gl.progs, 0) + ' texb=' + r(gl.texb, 0)
      + ' gpuMs=' + (gl.gpuMs === null ? '-' : r(gl.gpuMs, 2)) + (gl.gpuMs === null ? '' : ' gpuMaxMs=' + r(gl.gpuMaxMs, 1));

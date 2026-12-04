@@ -182,6 +182,32 @@ test('the telemetry fields: the same names on WebGL2 and WebGPU', opts, () => {
   assert.equal(L.omwGlPerfTelemetry(gl, null, 'webgpu'), '');
 });
 
+// OT3-1074 follow-up (OT3-1065 pass 176): a single 2-45 s WebGPU window is likely first-use pipeline
+// compile; the line now names how many pipelines the window created and the ms inside the create calls.
+test('WebGPU telemetry carries pipelinesNew= and pipelineMs=', opts, () => {
+  const L = lib();
+  assert.equal(L.omwGlPerfTelemetry(null, { draws: 1674.2, pipelinesNew: 41, pipelineMs: 2311.46 }, 'webgpu'),
+    ' draws=1674 gpuMs=- pipelinesNew=41 pipelineMs=2311.5');
+  assert.equal(L.omwGlPerfTelemetry(null, { draws: 900, pipelinesNew: 0, pipelineMs: 0 }, 'webgpu'),
+    ' draws=900 gpuMs=- pipelinesNew=0 pipelineMs=0.0');
+});
+
+test('the WebGPU scene times every pipeline and shader-module create and publishes the totals', opts, (t) => {
+  const sceneUrl = new URL('../../wasm-build/webgpu/wgpu_scene.cpp', import.meta.url);
+  if (!existsSync(sceneUrl)) { t.skip('wasm-build/ is not part of the server image'); return; }
+  const src = readFileSync(sceneUrl, 'utf8');
+  const lines = src.split('\n');
+  let n = 0;
+  lines.forEach((l, i) => {
+    if (!/wgpuDeviceCreate(RenderPipeline|ComputePipeline|ShaderModule)\(/.test(l)) return;
+    n++;
+    assert.match(lines[i + 1] ?? '', /pipelineMs \+= emscripten_get_now\(\) - t0/, 'timed: line ' + (i + 1));
+  });
+  assert.equal(n, 3, 'the scene creates render and compute pipelines and shader modules');
+  assert.match(src, /pipelinesNew: \$0, pipelineMs: \$1/);
+  assert.match(src, /w\.sum\(&FramePerf::pipelinesCreated\), w\.sumMs\(&FramePerf::pipelineMs\)/);
+});
+
 test('the page wires it: the game canvas only, around the pump, into the telemetry line', opts, () => {
   assert.match(html, /window\.__omwGlCount = \/\[\?&\]glperf=0\\b\/\.test\(location\.search\) \? null : omwGlPerf\(5000\)/);
   assert.match(html, /this\.id === 'canvas'\) window\.__omwGlCount\.install\(ctx\)/);

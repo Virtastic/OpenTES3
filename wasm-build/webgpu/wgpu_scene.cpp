@@ -1395,7 +1395,9 @@ namespace OmwWgpu
             WGPUShaderModuleDescriptor d = {};
             d.nextInChain = &wgsl.chain;
             d.label = sv(rel);
+            const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
             m->module = wgpuDeviceCreateShaderModule(omw::wg::device(), &d);
+            perf.pipelineMs += emscripten_get_now() - t0;
             m->path = rel;
             m->pathHash = fnv1a64(rel);
             for (const ReflectedUniform& u : m->reflection.uniforms)
@@ -2594,7 +2596,9 @@ namespace OmwWgpu
             d.multisample.mask = 0xFFFFFFFF;
             d.multisample.alphaToCoverageEnabled = s.alphaToCoverage ? 1 : 0;
             d.fragment = &frag;
+            const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
             WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
+            perf.pipelineMs += emscripten_get_now() - t0;
             pipelineStats.onCreate();
             ++perf.pipelinesCreated;
             bucket.emplace_back(scratchKeyBytes, p);
@@ -3843,6 +3847,9 @@ namespace OmwWgpu
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { osgFinds: $0, plans: $1, keyMemo: $2 }); },
                     w.avg(&FramePerf::osgFinds), w.avg(&FramePerf::attributePlansReused),
                     w.avg(&FramePerf::pipelineKeyMemo));
+                // OT3-1074 follow-up: the window's totals, for the [telemetry] line's pipelinesNew= pipelineMs=.
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { pipelinesNew: $0, pipelineMs: $1 }); },
+                    w.sum(&FramePerf::pipelinesCreated), w.sumMs(&FramePerf::pipelineMs));
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { replays: $0, batched: $1, batching: $2 }); },
                     w.avg(&FramePerf::passReplays), w.avg(&FramePerf::passCommands), I.passBatching);
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { arena: $0, arenaDraws: $1, gatherMs: $2, bindMs: $3, replayMs: $4,
@@ -5010,7 +5017,10 @@ namespace OmwWgpu
             d.layout = prog->layout;
             d.compute.module = m->module;
             d.compute.entryPoint = sv(m->reflection.entry);
+            const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
             pipe = wgpuDeviceCreateComputePipeline(omw::wg::device(), &d);
+            I.perf.pipelineMs += emscripten_get_now() - t0;
+            ++I.perf.pipelinesCreated;
             I.pipelineStats.onCreate();
         }
         const bool resume = I.pass != nullptr;

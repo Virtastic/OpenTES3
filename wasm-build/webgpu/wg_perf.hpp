@@ -470,6 +470,10 @@ namespace omw::wg::perf
         double drawMs = 0; // inside Scene::draw (CPU: recording + caches)
         double frameMs = 0; // Scene::beginFrame .. endFrame (the bridge's whole recorded frame)
         double submitMs = 0; // endFrame: ring uploads, finish, submit
+        // OT3-1074 follow-up (OT3-1065 pass 176): wall ms inside wgpuDeviceCreateRenderPipeline,
+        // wgpuDeviceCreateComputePipeline and wgpuDeviceCreateShaderModule (the JS-side call; the
+        // browser may compile later, on the GPU process, so read it with pipelinesCreated).
+        double pipelineMs = 0;
         // OT3-983 (b7c67860 follow-up): OSG state calls (glUniform*, glUseProgram, glBindVertexArray,
         // glEnable/glDisable, blend/depth/cull/mask state) the quiet hidden GL context swallowed this
         // frame (wg_glquiet.hpp QuietExtensions, wg_glquiet.cpp): each would have been a wasm -> JS
@@ -627,6 +631,7 @@ namespace omw::wg::perf
             mSum.drawMs += f.drawMs;
             mSum.frameMs += f.frameMs;
             mSum.submitMs += f.submitMs;
+            mSum.pipelineMs += f.pipelineMs;
             mSum.glSkipped += f.glSkipped;
             mSum.osgFinds += f.osgFinds;
             mSum.attributePlansReused += f.attributePlansReused;
@@ -673,6 +678,10 @@ namespace omw::wg::perf
         double avg(std::uint64_t FramePerf::*field) const { return mFrames ? double(mSum.*field) / double(mFrames) : 0.0; }
         double avgMs(double FramePerf::*field) const { return mFrames ? mSum.*field / double(mFrames) : 0.0; }
         double maxFrameMs() const { return mMaxFrameMs; }
+        // The window's totals (OT3-1074 follow-up): a 45 s stall that created 40 pipelines in one frame
+        // averages to under 1 a frame, so the telemetry line sends the sum.
+        double sum(std::uint64_t FramePerf::*field) const { return double(mSum.*field); }
+        double sumMs(double FramePerf::*field) const { return mSum.*field; }
         // OT3-1029 (round 11): kept-draw misses a frame, every verdict but "no record" (index 1) and the
         // scene's refusals; `verdict` >= 0: that verdict's alone (8: the scene's refusals).
         double keepMissesAvg(int verdict = -1) const
