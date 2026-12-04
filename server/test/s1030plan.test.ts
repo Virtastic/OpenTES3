@@ -40,6 +40,7 @@ interface S1030 {
   managedPeer: boolean; serverRules: string;
   parseStacks: (s: string) => { n: number; condition: number | null; charge: number | null; soul: string | null }[];
   tally: (st: { n?: number; soul?: string | null }[], soul: string) => { filled: number; empty: number; other: number };
+  rechargeRefused: (o: { keptDelta: number; recordCharge: unknown; engineCharge: unknown; allowed: number; claim: number }) => string | null;
   netRows: (rows: { key: string; who: string; n: number; st: unknown[] }[], base: { key: string; who: string; n: number }[] | null) => { key: string; who: string; n: number }[];
   rowStacks: (dataDir: string, cellKey: string, id: string) => Promise<{ key: string; who: string; n: number; st: { n?: number; soul?: string | null; condition?: number }[] }[]>;
 }
@@ -229,4 +230,18 @@ test('s1030 (OT3-1605): leg 2 judges the barrel rows net of its seeded stock, an
   assert.ok(seededAt > 0, 'leg 2 does not read the barrel before it puts');
   assert.ok(seededAt < body.indexOf('await give(ctx, a, GEM, 1)'), 'leg 2 gives the empty gem before it reads what the barrel was seeded with');
   assert.equal((body.match(/, rowBase\)/g) ?? []).length, 2, "leg 2's two row checks of the gem are not judged net of the baseline");
+});
+
+test('s1030 (OT3-1606): leg 4b takes a claim put back before it was declared as refused, nothing else', { skip }, async () => {
+  const s = await load();
+  const o = { keptDelta: 0, recordCharge: 40.67, engineCharge: 40.77, allowed: 75, claim: 150 };
+  assert.equal(s.rechargeRefused({ ...o, keptDelta: 1 }), 'kept_charge');
+  // proof-f694ab05: the avatar's report overtook the declaration; record and engine back at ~40.
+  assert.equal(s.rechargeRefused(o), 'put_back');
+  assert.equal(s.rechargeRefused({ ...o, engineCharge: 150 }), null, 'the forged 150 still on the engine is not refused yet');
+  assert.equal(s.rechargeRefused({ ...o, recordCharge: 150 }), null, 'a record that took the 150 is the cheat kept');
+  assert.equal(s.rechargeRefused({ ...o, recordCharge: 90 }), null, 'a record over the natural allowance');
+  assert.equal(s.rechargeRefused({ ...o, recordCharge: undefined }), null);
+  const body = src();
+  assert.ok(/refusal = rechargeRefused\(/.test(body), 'leg 4b does not judge through rechargeRefused');
 });
