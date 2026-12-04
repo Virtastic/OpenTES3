@@ -1759,3 +1759,12 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
 - Ready patch `renderer-msaa-alpha-test-foliage.diff` (util.cpp + server/test/web-msaa-alpha-test.test.ts), apply-checked
   on a5da1213c, test passes with it, fails without. Independent of the six APPROVE-PATCHES diffs.
 - APPROVE-PATCHES stack check: both pre-existing failures are fixed on the head by the coordinator (2581884ac, a5da1213c).
+
+## 2026-12-04: research pass 121
+
+- OT3-1601 (pass 120's MSAA foliage fix) is merged on OpenTES3 as c15bc2b0f and rides hotfix 10; the note and
+  APPROVE-PATCHES.md say so. The six approval patches restacked on a fresh archive of c15bc2b0f: all clean in order.
+- OT3-1450 (s992 black holes): cause found by code read. The atlas names every atlas "atlas"; OSG's Image::compare
+  treats same-name same-layout images as equal, so the shared state manager swaps atlases between meshes and the
+  remapped UVs read zero (black) areas. Note `renderer-atlas-shared-state-black-holes.md`, ready patch
+  `renderer-atlas-shared-state-black.diff` (clean on c15bc2b0f and on the six). s90's +25% draws still open.
