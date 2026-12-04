@@ -1416,3 +1416,11 @@ Run-free.
     noon-street profile of the same set. The note says "both renderers"; the gap is more likely the WebGL2 run having
     no live sources than a WebGPU cost, but the next paired draw-up should confirm before AU1 is sized.
 Notes only; no engine code.
+
+## 2026-12-04: research pass 83 (worktree gfx1065-12040329), memory, caches, boot time
+
+New note `perf-memory-loading-caches.md`, from live telemetry (no harness run). Findings: heapMb=1536 in every
+live line (the initial memory, never grown), so the per-tier peak is unknown. Filed OT3-1547 for the used-heap
+telemetry. The page leaves `cache expiry delay` at 5 s, and with preloading off this means main-thread reloads at
+crossings. Filed OT3-1548, a page-only A/B to add to the pending batch. Cold boot: the fetch plus compile phase
+is 3.2 s median and 24 s cold, and the rest is about 7 s steady. Filed OT3-1549.
