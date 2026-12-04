@@ -146,5 +146,9 @@
   },
   "pass67": {
     "OT3-1113_comment": "12adcab0-f28d-45f5-89fa-619a4643fd52"
+  },
+  "spec_comments_about": "spec_comments_passNN values are COMMENT ids on the named ticket, never work item ids; the ticket's work item id is in workitem_ids.",
+  "workitem_ids": {
+    "OT3-1526": "07f5cd8f-5280-4171-9233-e68e9475347e"
   }
 }

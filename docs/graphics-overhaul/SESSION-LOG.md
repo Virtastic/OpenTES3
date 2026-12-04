@@ -1832,3 +1832,12 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
   `S992_QUERY` for batch item 20. New `server/test/localmapdraw.test.ts`: 7 fail before, 7 pass after.
 - Clean on 017e4a810 and on the seven approval patches; syn.sh localmap.cpp rc 0 native and web+hooks (SDL and
   emscripten stubs saved beside syn.sh). Eighth patch in APPROVE-PATCHES. Notes only.
+
+## Pass 131 (2026-12-04): s1546 control strip, and the OT3-1526 id
+- s1546 failed in proof run f694ab05 (and its retry) on its own guard: strip drift 9.7/14.3/17.4/19.7 across
+  soloA1/soloA2/soloC/pair, growing with wall time since the plate. The strip is sky; clouds and light move with the
+  clock, and the same drift polluted the masks (A 25918 px) and onsets (stagger 0 ms). Fix (separate `CL (OT3-1538)`
+  commit): each run takes its own reference screenshot just before its press, and masks, curves and drift are judged
+  against it. New `server/test/s1546plan.test.ts` (2/2).
+- `.plane-comments.json`: OT3-1526's value is the pass-57 spec COMMENT (verified on the ticket); its work item id
+  07f5cd8f-... is now under `workitem_ids`, with a note that `spec_comments_*` values are comment ids. Notes only.
