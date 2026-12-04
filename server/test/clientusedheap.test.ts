@@ -1,0 +1,68 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1547: heapMb is the wasm memory's size (pinned at the 1.5 GiB initial memory), so the page also
+// sends usedMb/peakUsedMb, mimalloc's committed bytes now and at peak (mi_process_info, exported by
+// link-openmw.sh). The server files usedMb by tier; heapMb stays.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { observeClientMemory } from '../src/net/http';
+import { metrics, renderMetrics } from '../src/metrics';
+
+const pageUrl = new URL('../../play/index.html', import.meta.url);
+const linkUrl = new URL('../../wasm-build/link-openmw.sh', import.meta.url);
+const page = existsSync(pageUrl) ? readFileSync(pageUrl, 'utf8') : '';
+const link = existsSync(linkUrl) ? readFileSync(linkUrl, 'utf8') : '';
+const pageOpts = page ? {} : { skip: 'play/ is not part of the server image' };
+const linkOpts = link ? {} : { skip: 'wasm-build/ is not part of the server image' };
+
+function helper(): (mod: unknown) => string {
+  const m = /var omwMiBuf = 0;\n function omwUsedHeapTelemetry\(mod\)\{[\s\S]*?\n \}\n/.exec(page);
+  assert.ok(m, 'omwUsedHeapTelemetry is defined');
+  return new Function(m![0] + '; return omwUsedHeapTelemetry;')() as (mod: unknown) => string;
+}
+
+test('page: the telemetry line keeps heapMb and adds usedMb/peakUsedMb', pageOpts, () => {
+  const line = /var line = '\[telemetry\] [\s\S]*?\n\s*\+ omwUsedHeapTelemetry\(window\.Module\)/.exec(page);
+  assert.ok(line, 'the telemetry line appends omwUsedHeapTelemetry(window.Module)');
+  assert.match(line![0], /' heapMb=' \+ heapMb/);
+});
+
+function fakeMod(cur: number, peak: number, bigint: boolean) {
+  const buf = new ArrayBuffer(4096);
+  return {
+    wasmMemory: { buffer: buf },
+    _malloc: () => (bigint ? BigInt(1024) : 1024),
+    _mi_process_info: (...a: unknown[]) => {
+      if (bigint && typeof a[0] !== 'bigint') throw new TypeError('Cannot convert 1024 to a BigInt');
+      const dv = new DataView(buf);
+      dv.setBigUint64(Number(a[5]), BigInt(cur), true);
+      dv.setBigUint64(Number(a[6]), BigInt(peak), true);
+    },
+  };
+}
+
+test('page: usedMb/peakUsedMb come from mi_process_info, Number or BigInt pointers', pageOpts, () => {
+  assert.equal(helper()(fakeMod(700 * 1048576, 900 * 1048576, false)), ' usedMb=700 peakUsedMb=900');
+  assert.equal(helper()(fakeMod(300 * 1048576, 512 * 1048576, true)), ' usedMb=300 peakUsedMb=512');
+  assert.equal(helper()({ wasmMemory: { buffer: new ArrayBuffer(8) }, _malloc: () => 8 }), '', 'older engine: nothing');
+  assert.equal(helper()(undefined), '');
+});
+
+test('link: mi_process_info is exported and the ceiling comment says 16 GiB', linkOpts, () => {
+  assert.match(link, /-sEXPORTED_FUNCTIONS=\[[^\]]*'_mi_process_info'/);
+  assert.doesNotMatch(link, /8GB on wasm64 is a deliberate first step/);
+  assert.match(link, /MAX_MEMORY="\$\{OMW_MAX_MEMORY:-17179869184\}"/);
+});
+
+test('server: usedMb is filed by tier beside heapMb; absent on older engines', () => {
+  metrics.clientHeap.reset();
+  metrics.clientHeapUsed.reset();
+  assert.equal(observeClientMemory('[telemetry] fps=60.0 tier=high heapMb=1536 jsMb=40 taps=0 usedMb=900 peakUsedMb=1100'), 'heap');
+  assert.equal(observeClientMemory('[telemetry] fps=60.0 tier=low heapMb=1536 jsMb=40 taps=0'), 'heap');
+  const out = renderMetrics();
+  assert.match(out, /client_wasm_used_mb_bucket\{tier="high",le="1024"\} 1/);
+  assert.match(out, /client_wasm_used_mb_bucket\{tier="high",le="768"\} 0/);
+  assert.doesNotMatch(out, /client_wasm_used_mb_count\{tier="low"\}/);
+  assert.match(out, /client_wasm_heap_mb_count\{tier="low"\} 1/);
+});

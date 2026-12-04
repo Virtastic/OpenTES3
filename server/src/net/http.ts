@@ -473,6 +473,7 @@ function clientLogAllowed(ip: string): boolean {
 const MEM_TIERS = new Set(['low', 'mid', 'high']);
 const MEM_EVENT_RE = /^\[mem\] (warn|critical|oom)\b/;
 const HEAP_RE = /\btier=(\S+) .*?\bheapMb=(\d+)\b/;
+const USED_RE = /\busedMb=(\d+)\b/;
 export function observeClientMemory(text: string): string | undefined {
   const ev = MEM_EVENT_RE.exec(text);
   if (ev) { metrics.clientMemoryEvents.inc({ kind: ev[1]! }); return ev[1]; }
@@ -481,7 +482,11 @@ export function observeClientMemory(text: string): string | undefined {
   if (!m) return undefined;
   const mb = Math.min(Number(m[2]), 65536);
   if (!(mb > 0)) return undefined;
-  metrics.clientHeap.observe({ tier: MEM_TIERS.has(m[1]!) ? m[1]! : 'unknown' }, mb);
+  const tier = MEM_TIERS.has(m[1]!) ? m[1]! : 'unknown';
+  metrics.clientHeap.observe({ tier }, mb);
+  // OT3-1547: ` usedMb=<n> peakUsedMb=<n>` (allocator in use), absent from older engines.
+  const used = USED_RE.exec(text);
+  if (used) { const u = Math.min(Number(used[1]), 65536); if (u > 0) metrics.clientHeapUsed.observe({ tier }, u); }
   return 'heap';
 }
 

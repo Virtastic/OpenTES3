@@ -504,6 +504,28 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
  }
  // The [telemetry] fields: the same names on both renderers (WebGPU from its recorder's 5 s window;
  // it has no program or texture-bind counts and no GPU timer here). '' when nothing was published.
+ // OT3-1547: memory actually in use in the wasm heap. heapMb is the wasm memory's size, which
+ // never moves off the 1.5 GiB INITIAL_MEMORY, so it says nothing about per-tier use. mimalloc's
+ // mi_process_info (exported by link-openmw.sh) gives the allocator's committed bytes now and at
+ // peak, process-wide (every pthread shares the one allocator). Returns '' before the export exists
+ // (an older engine) or before the runtime is up, else ' usedMb=<n> peakUsedMb=<n>'. Pointers are
+ // i64 on wasm64: the call is tried with Numbers, then BigInts, whichever the export wrapper takes.
+ var omwMiBuf = 0;
+ function omwUsedHeapTelemetry(mod){
+   try {
+     if (!mod || typeof mod._mi_process_info !== 'function' || typeof mod._malloc !== 'function' || !mod.wasmMemory) return '';
+     if (!omwMiBuf) omwMiBuf = Number(mod._malloc(64));
+     if (!omwMiBuf) return '';
+     var b = omwMiBuf, cur = b + 40, peak = b + 48; // 8 size_t out-params; current_commit, peak_commit = 6th, 7th
+     var args = [b, b + 8, b + 16, b + 24, b + 32, cur, peak, b + 56];
+     try { mod._mi_process_info.apply(null, args); }
+     catch (e) { mod._mi_process_info.apply(null, args.map(function(x){ return BigInt(x); })); }
+     var dv = new DataView(mod.wasmMemory.buffer);
+     var used = Number(dv.getBigUint64(cur, true)), top = Number(dv.getBigUint64(peak, true));
+     if (!(used > 0)) return '';
+     return ' usedMb=' + Math.round(used / 1048576) + ' peakUsedMb=' + Math.round(Math.max(top, used) / 1048576);
+   } catch (e) { return ''; }
+ }
  function omwGlPerfTelemetry(gl, wgpu, chosen){
    var r = function(v, d){ return typeof v === 'number' && isFinite(v) ? v.toFixed(d) : '-'; };
    if (chosen === 'webgpu') return wgpu ? ' draws=' + r(wgpu.draws, 0) + ' gpuMs=-' : '';
@@ -1205,6 +1227,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      var mouse = window.__omwMouse; // the pointer-lock filter's counters (see mouseFilter)
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
        + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
+       + omwUsedHeapTelemetry(window.Module) // OT3-1547: allocator in-use and peak MB ('' on an older engine)
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
        // OT3-1074: draws, program switches, texture binds and GPU ms per frame (5 s window).
        + omwGlPerfTelemetry(window.__omwGlPerf, globalThis.__omwWgpuPerf, window.__omwRenderer && window.__omwRenderer.chosen)

@@ -286,11 +286,10 @@ fi
   `# whole reason the wasm64 build exists: 4GB is the ENTIRE 32-bit address space, so there` \
   `# was no headroom left to give a Tamriel Rebuilt load order.` \
   `#` \
-  `# 8GB on wasm64 is a deliberate first step rather than the maximum possible. Chrome caps` \
-  `# wasm memory at 16GB, but play/index.html:1607-1629 already tiers the engine by` \
-  `# navigator.deviceMemory and most players do not have 8GB free -- the ceiling only has to` \
-  `# be above what TR actually needs, and raising it further costs a bigger commit on` \
-  `# machines that cannot pay it. Revisit with a measured TR peak, not on principle.` \
+  `# The wasm64 ceiling is MAX_MEMORY above: 16 GiB, V8's hard maximum (an earlier comment here` \
+  `# said 8GB; that was the first step and is no longer true). Growth is lazy, so the ceiling` \
+  `# costs nothing until used; play/index.html still tiers the engine by navigator.deviceMemory.` \
+  `# What a tier really uses is the telemetry usedMb/peakUsedMb (OT3-1547), not heapMb.` \
   "-sMAXIMUM_MEMORY=$MAX_MEMORY" \
   -sASSERTIONS=0 -sMALLOC=mimalloc \
   -sENVIRONMENT=web,worker \
@@ -337,7 +336,7 @@ fi
   `# device tiering in play/index.html sizes itself against the heap, and on wasm64 the` \
   `# ceiling is no longer a constant that can be assumed -- so it has to be observable.` \
   -sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory'] \
-  -sEXPORTED_FUNCTIONS=['_main','_malloc','_free'] \
+  -sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_mi_process_info'] \
   ${WEBGPU_LINK[@]+"${WEBGPU_LINK[@]}"} \
   `# OT3-1072: openmw.data is the ENGINE's files only (resources, client Lua, shaders, fonts,` \
   `# ICU, openmw.cfg). The free ?nomw demo (fsroot/gamedata, 144 MB) is its own package,` \

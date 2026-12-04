@@ -847,6 +847,9 @@ export const metrics = {
   // the quality tier; its [mem] lines say when a client passed its budget, came close to running
   // out, or failed to grow (play/index.html omwMemory).
   clientHeap: reg(new Histogram('opentes3_client_wasm_heap_mb', 'Per-client 5 s telemetry window: the wasm heap in MB, by quality tier.', ['tier'], [1536, 2048, 2560, 3072, 4096, 5120, 6144, 8192, 12288, 16384])),
+  // OT3-1547: what the allocator really holds (mimalloc committed bytes), since heapMb stays at the
+  // 1.5 GiB initial memory. Older engines send no usedMb and observe nothing here.
+  clientHeapUsed: reg(new Histogram('opentes3_client_wasm_used_mb', 'Per-client 5 s telemetry window: wasm heap memory in use (allocator committed) in MB, by quality tier.', ['tier'], [256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16384])),
   // OT3-1074: the page's draw counter and GPU timer (play/index.html GLPERF): per-frame means over
   // the 5 s telemetry window, so a graphics change is measured on players' machines.
   clientDraws: reg(new Histogram('opentes3_client_draws_per_frame', 'Per-client 5 s telemetry window: draw calls per frame, by renderer and quality tier.', ['renderer', 'tier'], [250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 4000])),
