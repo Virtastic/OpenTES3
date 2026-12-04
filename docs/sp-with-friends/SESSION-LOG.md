@@ -195,3 +195,16 @@ OT3-1537).
 - **Diseases and corprus.** Read only: catches land on the avatar and are relayed (avatars.lua), cures need a
   cause (curecheck, OT3-322), puppets apply their own spells without hit effects (puppet.lua). Corprus's quest is
   per-character journal. No defect found by reading; not played. Open lead: fDispDiseaseMod on peer-run dialogue.
+
+## 2026-12-04 pass 27: fDispDiseaseMod on the peer; other per-character clocks
+
+- **(a) Disease and disposition.** No defect, by reading. Dialogue, barter and persuasion run on the
+  player's own engine (`getDerivedDisposition` with the real player: its own disease). The peer uses
+  disposition toward a player only for the fight term (`combat.cpp getFightTerm`, toward the avatar,
+  OT3-145), and the avatar carries the owner's spellbook, diseases included (avatars.lua). Not played.
+- **(b) Clocks beyond plants.** Found and fixed: finding 100 (OT3-1554), journal dates on the world
+  calendar. Already per character: merchant purses (purseOf), day counters (WaitOneDay, smiths: OT3-777
+  personalDayCounters), client-class GameHour/DaysPassed scripts (rent, faction and Morag Tong timers,
+  vampirism incubation run on the client clock, OT3-1096), recharge (076), plants (099). Shared by
+  design: fixed stock, corpse/unique respawn, cell resets. Vanilla has no bounty decay. Trainer limits
+  are per level, not timed. Not played.

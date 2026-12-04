@@ -417,6 +417,7 @@ export class WorldM7 {
     const personalSky = this.ctx.restSky?.() === 'personal';
     const sky = personalSky ? hours : Math.floor(hours / 24) * 24;
     const split = !personalSky && (this.ctx.restClock?.() ?? 'character') === 'character';
+    // clockOffsetHours (worldtime.ts) is the same rule: the journal's stamps follow it (finding 100).
     return split ? { hours, sky, clock: hours, split: true } : { hours, sky, clock: sky };
   }
 

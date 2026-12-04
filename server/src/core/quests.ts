@@ -22,7 +22,7 @@ import { cellsVisible } from './movement';
 import { partyNear } from '../phase/partyphase';
 import { cellMapFull, type CellStore, type FactionState } from '../persist/cellstore';
 import type { PlayerDoc, PlayerStore } from '../persist/playerstore';
-import { daysPassed } from './worldtime';
+import { calendarAfter, daysPassed } from './worldtime';
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { blessings } from './blessings';
@@ -170,6 +170,9 @@ const SCRIPT_VAR = /^[A-Za-z0-9_]{1,32}$/;
 
 export interface QuestCtx {
   roster: Roster;
+  /** OT3-1063 finding 100: the part of a rest offset the character's clock applies (worldtime.ts
+   *  clockOffsetHours under the configured rules). Absent = the world's calendar (unit tests). */
+  clockOffsetOf?(hours: number): number;
   cells: CellStore;
   players: PlayerStore;
   // Quest ids permitted to regress (operator config, surfaced via the plugin).
@@ -1543,8 +1546,13 @@ export class Quests {
   // Backlog 257: the dated, ordered log behind the questId->index map. One line per entry
   // the engine would keep (Journal::addEntry ignores a repeat of the same stage).
   // OT3-1063 (finding 011): `speaker`, the NPC whose dialogue wrote it (speakerArg), kept as `n`.
-  private logEntry(doc: { journalLog?: JournalLogEntry[] }, q: string, i: number, speaker?: string): void {
-    const t = this.ctx.cells.worldM7().time;
+  // OT3-1063 finding 100: dated on the CHARACTER's calendar (the world's plus the part of their rest
+  // offset their clock applies, as their engine dated it live), not the world's: a relog rebuilt a
+  // friend's journal 30 days earlier than it read before, after the entries earned before the rest.
+  private logEntry(doc: { journalLog?: JournalLogEntry[]; timeOffsetHours?: number }, q: string, i: number, speaker?: string): void {
+    const w = this.ctx.cells.worldM7().time;
+    const off = this.ctx.clockOffsetOf?.(doc.timeOffsetHours ?? 0) ?? 0;
+    const t = off > 0 ? calendarAfter(w, off) : w;
     const logList = (doc.journalLog ??= []);
     if (logList.some((e) => e.q === q && e.i === i)) return;
     logList.push({ q, i, d: daysPassed(t), m: t.month, dm: t.day, ...(speaker ? { n: speaker } : {}) });
