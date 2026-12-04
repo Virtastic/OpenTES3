@@ -85,6 +85,26 @@
    "run": "client",
    "reason": "OT3-1063 finding 178: the Dome of Serlyn's lights/steam read act_sotha_mach_door1/2.state, which only the client-class sotha_machine1/2 write (finding 119): on the peer they read a door that never opens, so the red light and the steam never changed. They run on the character's client with the machine.",
    "textHash": "ca1ae70ab744ed4f"
+  },
+  "frelenecelldoor": {
+   "run": "client",
+   "reason": "OT3-1063 finding 179: Frelene's cell door copies its lock into \"Frelene Acques\".doorLocked, which her client-class freleneAcquesScript and her dialogue (HR_Stronghold 141-144) read. On the peer the write never reached a client: she always spoke as if locked in. The character's client runs it against its own copy of the door.",
+   "textHash": "725ef868b2fc025d"
+  },
+  "bardoor1script": {
+   "run": "client",
+   "reason": "OT3-1063 finding 179: The Mournhold chamber door (in_mh_door_02_bar1_uni) sets \"active_assassin_unique\".doorcheck, read by the client-class barAssScript (the TR_Assassins night attack). On the peer the write never reached the reader. The opener's client runs it.",
+   "textHash": "ad9a2ceaa2186a5b"
+  },
+  "hircinechestscript": {
+   "run": "client",
+   "reason": "OT3-1063 finding 179: Hircine's chest sets \"tharsten heart-fang2\".fangtalk 1, read by the client-class heartfanghuntScript and Heart-Fang's dialogue (BM_WildHunt). On the peer the write never reached a client. The opener's client runs it.",
+   "textHash": "dd999420dc21a0c6"
+  },
+  "bill_gts_cursed_chest": {
+   "run": "client",
+   "reason": "OT3-1063 finding 179: the Sandas tomb chest sets the skeleton champions' getimBoy, read by their client-class BILL_GTs_Skeletal_Guardians (StartCombat Player). On the peer the write never reached the readers: the risen guardians never attacked. The opener's client runs it.",
+   "textHash": "3de17e6c9fa39c41"
   }
  }
 }

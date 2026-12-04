@@ -1137,3 +1137,13 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **New and fixed: 178** (OT3-1660): the Sotha Sil lever-doors and the Dome light/steam scripts are client class.
   Test sothalevers.test.ts (fails before), tsc 0. Needs a peer rebuild (tables).
 - Next finding 179.
+
+## Pass 123 (2026-12-04)
+
+- **s1577 written (unrun)** for 178 (OT3-1660): act_sotha_lever1a (Outer Flooded Halls) opens act_sotha_pre_door1
+  on the puller's engine; the Dome red light (sothalightScript) goes out with machine door 1 open.
+- **Generalised 178 with the scanner:** every world-class script with PlayGroup/LoopGroup or another object's
+  member write. **New and fixed: 179** (OT3-1661): frelenecelldoor, hircinechestscript, bill_gts_cursed_chest,
+  bardoor1script fed client-class readers; now client class. drowned/sprigganeffect cosmetic, left.
+  Test peermemberwrites.test.ts (retail, fails before), tsc 0. Needs a peer rebuild (tables).
+- Next finding 180.
