@@ -2170,3 +2170,13 @@ Deviation: no x4 alpha gain (vertex alpha caps at 1, DXT3 not re-encoded), so so
 Checks: `server/test/blooddecals.test.ts` 6/6 after, 0/6 before; Lua runner case passes (4338/0, RUNNER COMPLETE) and
 fails on the old local.lua; syn.sh rc 0 on the four C++ units. README section added; look-calls.md and INDEX updated.
 Notes only: nothing applied to the repo, no bake, no sweep.
+
+## 2026-12-04: research pass 171 (brief refresh after passes 161-170)
+- APPROVE-PATCHES.md and look-calls.md briefs rewritten (22 and 18 lines): six optional look diffs (1237, 1273, 1288,
+  1359, 1350, 1233; 1233 goes last in the stack and is softer than its plan), and OT3-1220 (5ad255233, 21b579166) plus
+  OT3-1202 (67a3b7e3a, 0a347df90) recorded as applied bug fixes awaiting the next bake/sweep. SUMMARY-2026-12.md's
+  decision list updated to match.
+- Stack check on a fresh `git archive` of OpenTES3 `53d5cde80`: rank1-all.diff failed one `play/index.html` hunk
+  (context moved by OT3-1642, 5d6ad0e54); applied with `-C2` and regenerated against that head (same 2451 lines; old
+  copy `rank1-all.pre171.diff`). After the refresh all 14 diffs `git apply` rc 0 in order: rank1, rank2, rank3, rank5,
+  rank6, rank6b, rank7, rank10, look 1237, 1273, 1288, 1359, 1350, 1233 (79 files, +2561/-272). No tests run, no bake. Notes only.

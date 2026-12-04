@@ -1,16 +1,18 @@
 # Graphics overhaul: summary for the maintainer (December 2026, passes 42-139)
 
-## Decide these, in order (pass 160; all eight patches + five look diffs stack clean on 1adc666bd)
+## Decide these, in order (pass 171; all eight patches + six look diffs stack clean on 53d5cde80)
 1. **Apply rank1 + rank2** (perf est. -5.6..-7.5 ms WebGL2; iGPU boot hang, FXC check). No look change. Yes/no.
 2. **Apply rank5 + rank6 + rank6b** (dawn/dusk ease; vanilla fog, lamps, clamps; indoor pool glint). Same bake as 1. Yes/no.
 3. **Apply rank7 + rank10** (sharp HiDPI HUD; minimap drawn once per crossing). Engine rebake. Yes/no.
 4. **OT3-1283 AA threshold** for rank3 (harness only): fail a view at >3% AND >12 levels (default), or >4% alone?
 5. **TD2:** mix sky colours in linear light, yes or no (not in any patch)?
 6. **Pair verdict and sky (OT3-1450):** (a) drop top fifth, (b) report sky band apart (recommended), (c) as is?
-7. **Five optional look diffs** (off by default, flag each): 1237 splash `?splash=1`, 1273 shadow choice
-   `?shadowslider=1`, 1288 lamp reach `?lampreach=`, 1359 underwater wobble `?uwwobble=1`, 1350 Dwemer steam `?dwsteam=1`.
-   Yes/no each; brief at the top of `look-calls.md`. All 13 diffs stack clean on 1adc666bd (pass 160).
+7. **Six optional look diffs** (off by default, flag each): 1237 splash `?splash=1`, 1273 shadow choice
+   `?shadowslider=1`, 1288 lamp reach `?lampreach=`, 1359 underwater wobble `?uwwobble=1`, 1350 Dwemer steam `?dwsteam=1`,
+   1233 ground blood `?blooddecals=1` (last in the stack, softer than planned). Yes/no each; brief at the top of `look-calls.md`.
+   All 14 diffs stack clean on 53d5cde80 (pass 171; rank1 refreshed for OT3-1642's page edit).
 8. **Bake slot** for 1-3 and any yes in 7 (one engine + WGSL rebake + peer build), then the proof runs and `gfx-batch.sh --post`.
+Already applied as bug fixes (next bake/sweep proves them): OT3-1220 friends' blood, both halves; OT3-1202 blood on the body.
 Every item has an off flag; a failed parity run turns one flag off, never reverts a patch.
 One page per patch: `APPROVE-PATCHES.md`. Everything below is background.
 
