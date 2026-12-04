@@ -807,3 +807,11 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **Rest and wait with two friends, read, no defect:** a rest or wait moves only the rester's own offset (m7.ts personalRest, TimeOffset to the rester alone); the friend's clock and sky do not move. The peer's scripts that read GameHour were audited in finding 128.
 - **Finding 152 (OT3-1623), fixed (client Lua, rebake):** the travel watch's 3 s tail turned an unbought Travel window plus a Recall, door or Propylon into a free party follow.
 - **Propylons, read, no other defect:** index checks are per character, indices are per-character takes and loot, and no follow is offered through a chamber (details in 152).
+
+## Pass 90 (2026-12-04): enchanting and spellmaking, flora, bounty and jail with friends
+
+- **Finding 153 (OT3-1624), fixed (server):** a "Go to jail" taken out of a guard's arrest released the prisoner at the town's PrisonMarker, in the same exterior cell (all seven retail markers are outdoors), more than 5 s after the arrest's only stamp. It was refused as an unexplained same-cell teleport. An accepted bounty drop now explains one such jump within 30 s.
+- **Read, no defect:**
+  - Enchanting and spellmaking services: every one of the seven purse-paying modes is watched, and fees are paired with the payer's gold (OT3-668). Made records are minted per account (mp_spell_N, finding 050), and crafted items are explained as crafted. Soul-gem and Azura's Star emptying is believed as a recharge cause.
+  - Flora: each character gets their own rolled copy of a plant (finding 137), regrowth after 30 days on their own clock (099, vanilla iMonthsToRespawn), and the Organic flag comes from the content (OT3-585).
+  - Bounty: per character. Every retail script or dialogue lowering of PCCrimeLevel is spoken by a guard or a scanned fixer (BILL_MT_redeem_writs is started only from Guard-class infos; TGDiscountScript is commented out). Jail skill changes are at most a few points (Sneak and Security up), well inside the stat bucket, and falls are always accepted.

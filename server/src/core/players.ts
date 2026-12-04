@@ -307,6 +307,11 @@ export interface Player {
   lastDialogueAt?: number;
   // Economy fix 8: an open arrest (the guard's ref key, when), and the NPC last talked to.
   arrestBy?: { key: string; at: number };
+  // OT3-1063 (finding 153): a bounty lowered out of a guard's arrest or conversation (a fine paid
+  // or a sentence taken): the jail screen's release at the closest PrisonMarker, which lands in the
+  // marker's own exterior cell a few seconds AFTER the window closes, may follow. One same-cell
+  // jump within SENTENCE_JUMP_MS of it is explained, once (connection.ts #361).
+  sentenceAt?: number;
   lastTalkKey?: string;
   // When this player last did something a quest script legitimately reacts to OUTSIDE a
   // conversation: a server-validated pickup (OnPCAdd), a container take, a door, a scripted

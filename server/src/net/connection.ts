@@ -51,6 +51,22 @@ const MAX_UNKNOWN_CELLS_PER_ACCOUNT = 256;
 // #361: a same-cell PlayerCellChange further than this from the last pose, with nothing
 // seen that explains a teleport, is refused. A room is smaller; a Recall is explained.
 const SAME_CELL_JUMP = 1024;
+// OT3-1063 (finding 153): A JAIL RELEASE FROM AN ARREST. The guard's arrest window takes no
+// DialogueLock, so it stamps lastDialogueAt only when it opens (PlayerArrest) and nothing when it
+// closes. "Go to jail" then runs the jail screen (a fade and the days' progress bar) and releases
+// the prisoner at the closest PrisonMarker, which stands OUTDOORS in the town's own exterior cell
+// (Seyda Neen -2,-9, Balmora -1,-3, Pelagiad 0,-7, Ebonheart 1,-13, Sadrith Mora 18,3, Gnisis -2,5,
+// Fort Frostmoth -22,17): a same-cell jump that came long after the arrest's 5 s stamp, so every
+// prisoner who read the guard's line for a few seconds was refused (snapped back to the scene of
+// the crime) or, under observe, counted. The bounty drop the server accepted out of that arrest
+// or a guard's conversation (quests.ts crime) explains ONE such jump within this window.
+const SENTENCE_JUMP_MS = 30_000;
+function sentenceExplains(player: Player, now: number): boolean {
+  const at = player.sentenceAt;
+  if (at === undefined || now - at > SENTENCE_JUMP_MS) return false;
+  delete player.sentenceAt; // once: a fine buys no later teleports
+  return true;
+}
 // Units/second no honest client exceeds: vanilla sprint is ~600, Icarian Flight (Jump 1000)
 // measured ~8000 on prod 2026-10-20; beyond this is console speed. Shared by the move envelope.
 const MAX_PLAUSIBLE_SPEED = 12000;
@@ -2093,7 +2109,8 @@ export class Connection implements Peer {
           // open far longer than 5 s: an open one explains the jump too (prod 2026-10-20, 53 ku).
           || recent(player.lastDialogueAt) || this.ctx.quests.holdsDialogue(player.id) || recent(player.resurrectedAt, 15_000) || recent(player.respawnAt, 15_000) || recent(player.joinedWorldAt, 15_000)
           || serverMoveExplains(player.serverMove, cellKey, x, y, z, now) || doorExplains(player.lastTeleportDoorAt, cellKey, x, y, z, now)
-          || scriptJumpExplains(body instanceof Map ? body.get('script') : undefined, this.ctx.world.moveScripts?.(), this.scriptJumps, now); // OT3-349
+          || scriptJumpExplains(body instanceof Map ? body.get('script') : undefined, this.ctx.world.moveScripts?.(), this.scriptJumps, now) // OT3-349
+          || sentenceExplains(player, now); // finding 153
         if (!explained && this.ctx.config.limits.sameCellJump === 'observe') {
           refusals.refuse(player, 'same_cell_jump', 'observed', { client: false, detail: { cellKey, dist: Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz)) } });
         } else if (!explained) {
