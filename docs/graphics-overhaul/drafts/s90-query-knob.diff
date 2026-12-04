@@ -1,0 +1,27 @@
+diff --git a/wasm-build/mp-scenarios/s90-perf-budget.mjs b/wasm-build/mp-scenarios/s90-perf-budget.mjs
+index 8c617d853..806ec045e 100644
+--- a/wasm-build/mp-scenarios/s90-perf-budget.mjs
++++ b/wasm-build/mp-scenarios/s90-perf-budget.mjs
+@@ -57,7 +57,12 @@ export default async function run(ctx) {
+   // leads with '&'. resetcfg=1 matters more than it looks: the settings.cfg index.html writes is
+   // only a DEFAULTS layer, and a profile that has already run keeps its own copy in IDBFS -- so
+   // without it a settings change under test may never be applied and the run measures stale values.
+-  const c = await ctx.launchClient('perf', '&perfstats=1&glcount=1&resetcfg=1');
++  // S90_QUERY (OT3-1065 DA3): extra page switches for an A/B, e.g. '&shadowmaps=1&shadowdist=1024'.
++  // A run with it measures a variant, so it never writes or rewrites the baseline (it still compares).
++  const s90Query = process.env.S90_QUERY ?? '';
++  if (s90Query && !s90Query.startsWith('&')) throw new Error(`S90_QUERY must start with '&': ${s90Query}`);
++  const c = await ctx.launchClient('perf', '&perfstats=1&glcount=1&resetcfg=1' + s90Query);
++  if (s90Query) ctx.log('S90_QUERY:', s90Query);
+ 
+ 
+   const boot = JSON.parse(await c.eval('JSON.stringify(window.__omwBoot||{})'));
+@@ -128,7 +133,7 @@ export default async function run(ctx) {
+   ctx.log('wallclock (informational, machine-dependent):', JSON.stringify(wallclock));
+ 
+   const hadBaseline = existsSync(BASELINE);
+-  if (!hadBaseline || process.env.OMW_PERF_REBASELINE) {
++  if (!s90Query && (!hadBaseline || process.env.OMW_PERF_REBASELINE)) {
+     mkdirSync(dirname(BASELINE), { recursive: true });
+     writeFileSync(BASELINE, JSON.stringify({ ...measured, context }, null, 2) + '\n');
+     ctx.log(hadBaseline ? 'baseline REWRITTEN (OMW_PERF_REBASELINE)' : 'baseline written (first run)');

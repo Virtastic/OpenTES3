@@ -56,3 +56,56 @@ in 0b1ef2a7). It agrees with `?atlas`/`?meshmerge`/`?meshalpha` all leaving 317-
 - Cost: ~0.3-0.6 ms CPU per frame on WebGL2 at the measured cost per draw. If it hurts on low-end machines, the lever
   is caster culling in cascade 1 (skip small casters past 1024: `minimum shadow caster size` per cascade, or no
   actors/flora in the far cascade), a separate P3 note, not a revert. Low tier (1 map, 512) is unaffected.
+
+## Pass 123 (2026-12-04): DA3 ready to run (batch item 41) and the rebaseline drafted, no run
+
+**The confirmation run is batch item 41** (`~/opentes3-work/gfx-batch.sh`, reader `gfx-batch-read.mjs 41`). Two s90 runs
+on the same, newest images (after the hotfix 9 proof), one lane, no retry:
+- `41base`: s90 as is. Expect ~317 draws / ~2080 glTotal. It FAILs against the checked-in 232/1742; that is expected.
+- `41`: s90 with `S90_QUERY=&shadowmaps=1&shadowdist=1024` (the pre-b342a04af high setting). Expect ~253 / ~1900.
+
+```
+git -C <pinned wt> apply <repo>/docs/graphics-overhaul/drafts/s90-query-knob.diff     # harness only, no rebake
+GFX_SWEEP_WT=<pinned wt> GFX_ENGINE_TAG=<newest engine> GFX_PEER_TAG=<newest peer> \
+  bash ~/opentes3-work/gfx-batch.sh 41base 41                                         # ~2 x 6 min
+node ~/opentes3-work/gfx-batch-read.mjs 41
+```
+
+**Why a knob is needed:** s90 launches its client with a fixed query (`&perfstats=1&glcount=1&resetcfg=1`), so no page
+switch can reach it today. `drafts/s90-query-knob.diff` adds `S90_QUERY` (run-harness.sh already forwards every
+`S<id>_*` since OT3-978), logs `S90_QUERY: ...`, and never writes the baseline while it is set (a variant run must not
+become the baseline even with `OMW_PERF_REBASELINE`). The batch refuses item 41 on a worktree without it. It is a
+harness change and can be committed to OpenTES3 as is (`CL (OT3-1450): ...`) once the run has used it.
+
+**Reader verdicts** (fixture-checked in pass 123): **CONFIRMED** when the switch run is <= 270 draws and at least 48 below
+the base; **REJECTED** when the switch moves it by < 16 (then DA1); **PARTIAL** otherwise (then DA1, no rebaseline);
+**INVALID** when the switch run did not log the query (knob not applied).
+
+**Found on the way: `OMW_PERF_REBASELINE` never reaches the container.** run-harness.sh forwards a fixed list plus
+`MEASURE_*`, `PLAYTEST_*`, `DRAWUP_*`, `PERF_MACHINE` and `S<id>_*`; `OMW_PERF_REBASELINE` matches none, so the
+procedure the scenario prints ("re-run with OMW_PERF_REBASELINE=1") silently compares and fails again. Use
+`HARNESS_DOCKER_ARGS="-e OMW_PERF_REBASELINE=1"`, or apply the baseline by hand (below). (A follow-up could rename it
+`S90_REBASELINE`; not worth a ticket alone.)
+
+**The rebaseline, only after CONFIRMED** (`drafts/s90-rebaseline-ot3-1048.diff`, apply-checked on 027f01799). It uses the
+numbers logged on three heads (2cdbf4ea 317/2080, 91d737a5 318/2083, bada13b8 317/2080); if 41base differs, put 41base's
+numbers in instead. `bootPostRuntimeShare` is ungated and left as it is.
+
+```diff
+--- a/wasm-build/mp-scenarios/perf-baseline.json
++++ b/wasm-build/mp-scenarios/perf-baseline.json
+@@ -1,5 +1,5 @@
+ {
+-  "glTotal": 1742,
+-  "glDraw": 232,
++  "glTotal": 2080,
++  "glDraw": 317,
+   "bootPostRuntimeShare": 0.607
+ }
+```
+
+Commit: `CL (OT3-1450): s90 rebaseline 232/1742 -> 317/2080 -- OT3-1048 (b342a04af) two shadow cascades and 4096 reach
+draw casters twice and farther: +64 shadow-pass draws, intended. Proof: gfx-batch item 41 (one cascade at 1024 = <n>).`
+With 1.10 tolerance the gate then fails above 348 draws / 2288 GL calls. Alternative by run: on the pinned worktree,
+`HARNESS_DOCKER_ARGS="-e OMW_PERF_REBASELINE=1" SCENARIOS=s90 ...` rewrites the file there; copy it back (it adds a
+`context` block, which is fine).

@@ -940,6 +940,7 @@ Any head after `c3d03ad86` does. Then make a new pinned worktree `sweep-<sha>` (
 | B2 page-line looks | 35 35base, 36A 36B 36base, 37 37base | about 3 h | about 2 GB |
 | B3 memory and cache | 39-high 39-mid 39-low, 40base 40-30 40-60 40-lru256 | about 2.9 h | about 0.4 GB |
 | **B total** | 2 + 14 runs | **about 7.5 h** | **about 2.6 GB** |
+| B4 s90 DA3 (pass 123) | 41base 41: right after the hotfix 9 proof, newest images; first `git -C <wt> apply docs/graphics-overhaul/drafts/s90-query-knob.diff`; reader `gfx-batch-read.mjs 41` prints CONFIRMED/REJECTED; on CONFIRMED apply `drafts/s90-rebaseline-ot3-1048.diff` (perf-s90-draw-attribution.md) | about 12 min | negligible |
 
 `GFX_BATCH_NEXT=1 bash gfx-batch.sh` with no item names runs the whole of group A first, then group B, on whichever images
 the tags name. **Once the hotfix-9 images exist, that is the simplest route:** one worktree, every page switch
@@ -1768,3 +1769,14 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
   treats same-name same-layout images as equal, so the shared state manager swaps atlases between meshes and the
   remapped UVs read zero (black) areas. Note `renderer-atlas-shared-state-black-holes.md`, ready patch
   `renderer-atlas-shared-state-black.diff` (clean on c15bc2b0f and on the six). s90's +25% draws still open.
+
+## 2026-12-04: research pass 123
+
+- s90 DA3 (OT3-1450's +64 draws = b342a04af?) made runnable: batch item 41 (`41base` s90 as is, `41`
+  `S90_QUERY=&shadowmaps=1&shadowdist=1024`) in `~/opentes3-work/gfx-batch.sh`, reader `gfx-batch-read.mjs 41`
+  (CONFIRMED/REJECTED/PARTIAL/INVALID; bash -n, node --check and a four-case fixture pass). Table row B4 above.
+- s90 had no query knob: `drafts/s90-query-knob.diff` adds `S90_QUERY` (never writes the baseline). The batch refuses
+  item 41 without it.
+- Rebaseline drafted as `drafts/s90-rebaseline-ot3-1048.diff` (232/1742 -> 317/2080), apply only after CONFIRMED.
+  Found: `OMW_PERF_REBASELINE` is not forwarded by run-harness.sh, so the scenario's own rebaseline advice is a no-op
+  (use `HARNESS_DOCKER_ARGS="-e OMW_PERF_REBASELINE=1"` or the diff).
