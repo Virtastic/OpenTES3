@@ -163,6 +163,9 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
         -- the item lands beside the avatars and onItemActive reports it to everyone.
         local n = tonumber(a.count)
         if type(a.item) ~= 'string' or not n or n < 1 or not mp.dropItem then mirror('drop:bad'); return end
+        -- Named first: the item appears for it out of every avatar's report range (S'Vandra stands
+        -- 648 u from the dome's entrance), and objects.onItemActive reports it as the world's.
+        pcall(function() require('scripts.mp.objects').expectOrderDrop(obj, a.item, math.floor(n)) end)
         pcall(mp.dropItem, obj, a.item, math.floor(n))
     elseif kind == 'arm' then
         -- OT3-1665 (finding 183): a client-class script armed the peer's actor (SadriFight: Golena

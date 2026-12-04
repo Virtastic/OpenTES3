@@ -14640,6 +14640,44 @@ do
       and ce:find('MWMP::ScriptNote arm = MWMP::effectNote("arm", ptr);', 1, true) ~= nil
       and pc:find('|| kind == "arm"; // OT3-1665', 1, true) ~= nil)
   end
+  do -- OT3-1659 follow-up (proof 16cdd7c5 s1576): the ordered drop is reported at any distance
+    local saved = package.loaded['scripts.mp.objects']
+    local named = {}
+    package.loaded['scripts.mp.objects'] = { expectOrderDrop = function(o, id, n) named[#named + 1] = { o = o, id = id, n = n } end }
+    H({ ref = 'R', cellKey = '0,0', kind = 'drop', args = { item = 'slave_bracer_right', count = 1 }, by = 7, script = 'slaveScript' })
+    check('OT3-1659: the holder names the drop before making it (objects.expectOrderDrop)',
+      #named == 1 and named[1].o == actorObj and named[1].id == 'slave_bracer_right' and named[1].n == 1 and #drops == 2)
+    package.loaded['scripts.mp.objects'] = nil
+    local envSaved, loadedSaved = env, {}
+    for k, v in pairs(package.loaded) do if type(k) == 'string' and k:sub(1, 6) == 'openmw' then loadedSaved[k] = v end end
+    local oenv = stubs.install({ system = true })
+    local oty = package.loaded['openmw.types']
+    oty.Weapon = oty.Weapon or {}
+    oty.Weapon.TYPE = oty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+    local ob = require('scripts.mp.objects')
+    -- No avatar within DROP_DETECT_RANGE (S'Vandra stands 648 u from the dome's entrance).
+    ob.init({ playerFn = function() return nil end, ownCellKeyFn = function() return 'hlormaren, dome' end,
+      noticeFn = function() end, allAvatarsFn = function() return {} end })
+    local spawned = {}
+    ob.requestSpawn = function(it, _, _, fromInv) spawned[#spawned + 1] = { it = it, fromInv = fromInv } end
+    local stray = { id = 'i1', recordId = 'Slave_Bracer_Right', count = 1 }
+    ob.onItemActive(stray)
+    check('OT3-1659: a runtime item far from every avatar, unordered, stays unreported on the peer', #spawned == 0)
+    ob.expectOrderDrop({ id = 'sv' }, 'slave_bracer_right', 1, 100)
+    ob.onItemActive({ id = 'i2', recordId = 'iron_dagger', count = 1 })
+    check('OT3-1659: another record is not the ordered drop', #spawned == 0)
+    local bracer = { id = 'i3', recordId = 'Slave_Bracer_Right', count = 1 }
+    ob.onItemActive(bracer)
+    check('OT3-1659: the ordered drop is reported as a placement wherever the avatars stand',
+      #spawned == 1 and spawned[1].it == bracer and spawned[1].fromInv == false)
+    ob.onItemActive({ id = 'i4', recordId = 'Slave_Bracer_Right', count = 1 })
+    check('OT3-1659: one order reports one drop', #spawned == 1)
+    ob.expectOrderDrop({ id = 'sv' }, 'slave_bracer_left', 1, 100)
+    check('OT3-1659: a named drop expires', ob.takeOrderDrop({ recordId = 'slave_bracer_left', count = 1 }, 200) == false)
+    package.loaded['scripts.mp.objects'] = saved
+    for k in pairs(package.loaded) do if type(k) == 'string' and k:sub(1, 6) == 'openmw' then package.loaded[k] = loadedSaved[k] end end
+    env = envSaved
+  end
   do
     local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
     local me = io.open('./openmw/apps/openmw/mwscript/miscextensions.cpp'):read('*a')

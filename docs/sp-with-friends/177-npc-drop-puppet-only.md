@@ -42,3 +42,20 @@
 | PlayGroup / LoopGroup on an NPC | not forwarded; mostly activators / end game; cosmetic per client. Irrelevant here |
 | SetLevel, RemoveSpellEffects, RemoveEffects, Set/ModMagicEffect, Equip on an NPC | not forwarded; no retail use on NPCs. Irrelevant |
 | ForceGreeting | local dialogue, per character. Irrelevant |
+
+## Follow-up: the peer dropped it out of every avatar's report range (proof 16cdd7c5)
+
+s1576 failed both tries at step 2 ("sl-a does not see the freed slave's slave_bracer_right on the
+ground"). The order worked: the server forwarded it (`world.script_order` kind drop, to simpeer-world)
+and the peer logged `[mp] script order drop on s'vandra by player 2 (slaveScript)`. Nothing was ever
+reported after it (no `world.spawn`). The peer reports a runtime item only within
+`DROP_DETECT_RANGE` (600 u) of an avatar (`objects.onItemActive`), and the dome's entrance lands at
+(320,-256) while S'Vandra stands at (19,318): 648 u (ESM). Her bracer fell on the peer alone, as in
+any game where the freeing player is not standing next to the slave.
+
+Fix: `scriptorders.lua` names the drop before `mp.dropItem` (`objects.expectOrderDrop`: record,
+count, the actor's cell); on the peer `onItemActive` reports an item of that record in that cell,
+within 10 s, as a placement (`requestSpawn`, not from an inventory) at any distance, once per
+ordered count. Tests: Lua runner OT3-1659 follow-up checks (the far item unreported without an
+order, reported with one, once, another record not, the expectation expires). Engine rebake (client
+Lua baked into openmw.data; the peer reads the same scripts).

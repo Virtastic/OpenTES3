@@ -1862,6 +1862,39 @@ function objects.onBarterClose()
     end
 end
 
+-- OT3-1659 (finding 177 follow-up, proof 16cdd7c5 s1576): AN ITEM THE PEER'S ACTOR DROPPED ON A
+-- SCRIPT ORDER IS THE WORLD'S, WHEREVER THE AVATARS STAND. The peer reports a runtime item only
+-- within DROP_DETECT_RANGE of an avatar (below), and S'Vandra stands 648 u from the Hlormaren
+-- Dome's entrance: her bracer fell on the peer and nobody ever saw it. scriptorders.lua names the
+-- drop it is about to make (record, count, the actor's cell); the item that appears for it in that
+-- cell within ORDER_DROP_S is reported as a placement whatever the distance.
+local ORDER_DROP_S, ORDER_DROP_MAX = 10, 64
+local orderDrops = {} -- { rid = lower record id, n = count left, cellKey, at }
+function objects.expectOrderDrop(actor, recordId, n, now)
+    if type(recordId) ~= 'string' or recordId == '' then return end
+    local ok, ck = pcall(cellKeyOfObj, actor)
+    if #orderDrops >= ORDER_DROP_MAX then table.remove(orderDrops, 1) end
+    orderDrops[#orderDrops + 1] = { rid = string.lower(recordId), n = math.max(1, math.floor(tonumber(n) or 1)),
+        cellKey = ok and ck or nil, at = now or core.getRealTime() }
+end
+function objects.takeOrderDrop(item, now)
+    if #orderDrops == 0 then return false end
+    now = now or core.getRealTime()
+    local okr, rid = pcall(function() return string.lower(tostring(item.recordId)) end)
+    local okc, ck = pcall(cellKeyOfObj, item)
+    for i = #orderDrops, 1, -1 do
+        local e = orderDrops[i]
+        if now - e.at > ORDER_DROP_S then
+            table.remove(orderDrops, i)
+        elseif okr and e.rid == rid and (e.cellKey == nil or (okc and e.cellKey == ck)) then
+            e.n = e.n - (tonumber(item.count) or 1)
+            if e.n <= 0 then table.remove(orderDrops, i) end
+            return true
+        end
+    end
+    return false
+end
+
 -- GLOBAL onItemActive: an item object appeared in the world. Content items fire this on
 -- cell load (contentFile ~= nil -> ignore) and network spawns are pre-marked — what is
 -- left is a runtime item near OUR player = the local player dropped it from inventory.
@@ -1889,6 +1922,10 @@ function objects.onItemActive(item)
     -- stayed on the peer's engine alone -- you could not pick your arrows back up. Named as
     -- a placement (no owner, no conservation debit) when it appears near any avatar.
     if mp.isSystem() then
+        if objects.takeOrderDrop(item) then -- OT3-1659: a script order's drop, at any distance
+            objects.requestSpawn(item, nil, nil, false)
+            return
+        end
         if not (deps.allAvatarsFn and item.cell) then return end
         for _, av in ipairs(deps.allAvatarsFn()) do
             local okd, d = pcall(function() return (item.position - av.position):length() end)
