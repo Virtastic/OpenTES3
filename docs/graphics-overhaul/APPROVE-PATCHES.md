@@ -1,4 +1,4 @@
-# Approve the graphics patches (one page, OT3-1065 pass 118, 2026-12-04)
+# Approve the graphics patches (one page, OT3-1065 pass 118, refreshed pass 125, 2026-12-04)
 
 Six ready patches in `~/opentes3-work/gfx-diffs-combined/` (details: its `README.md`). None is applied. Every engine
 item defaults ON and has a page flag that turns it OFF with no rebuild. Times are est. ms per frame from the 1 Dec A750
@@ -56,3 +56,15 @@ patch. The other items still ship on the same bake. Open a ticket for the failed
   panels), rides hotfix 10. No approval needed; not one of the six.
 - **Pass 122 restack on 281a3556c** (fresh `git archive` of OpenTES3 HEAD): all six `git apply --check` clean in the order
   above (applied cumulatively). The atlas fix touches none of their files.
+
+## Pass 125 refresh (2026-12-04, fresh `git archive` of OpenTES3 dd127b1d3)
+- All six `git apply --check` clean in the order above, applied cumulatively. sha256 prefixes unchanged
+  (rank6-parity `dfbd08651c88`, rank6b-iw1 `b2caa272b9c9`).
+- **Already merged for hotfix 10, not part of this approval:** OT3-1601 MSAA alpha-tested foliage (c15bc2b0f) and
+  OT3-1450 atlas black wall panels (281a3556c). Both are bug fixes and need only the hotfix 10 bake.
+- **s90's +64 draws (OT3-1450 leftover):** attributed to b342a04af (OT3-1048: two shadow cascades, shadow distance
+  1024 -> 4096 on high), see `perf-s90-draw-attribution.md`. Confirmation is batch item 41 (`41base` vs `41` with
+  `S90_QUERY=&shadowmaps=1&shadowdist=1024`); the rebaseline diff `drafts/s90-rebaseline-ot3-1048.diff` applies only
+  after CONFIRMED. Not a patch to approve; it does not change any of the six.
+- **OT3-1604 (e6e85f366, harness only):** run-harness.sh now forwards OMW_* knobs and s90 has `S90_QUERY`, so item 41
+  runs as written, with no `HARNESS_DOCKER_ARGS` workaround. Plane: Awaiting Bake/Sweep.

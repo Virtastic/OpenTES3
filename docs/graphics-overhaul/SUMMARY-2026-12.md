@@ -1,8 +1,18 @@
-# Graphics overhaul: summary for the maintainer (December 2026, passes 42-112)
+# Graphics overhaul: summary for the maintainer (December 2026, passes 42-125)
 
 **Approval sheet for the six ready patches (one page, pass 118): `APPROVE-PATCHES.md`.**
 
 This page is the short version. The details are in the linked notes, in `INDEX.md` (the ranked list) and in `SESSION-LOG.md` (one section per pass). Times are milliseconds per frame (ms). The gains are estimates ("est.") from the frame profiles of 1 December on the A750 laptop; the batch in section 5 measures them. At 60 fps a frame has 16.7 ms, so 1 ms is about 6% of it. This is research only: no engine code was changed by it.
+
+## 0a. New in passes 119-125
+- **Two bug fixes merged for hotfix 10** (no approval needed): OT3-1601, alpha-tested foliage under MSAA on both
+  renderers (c15bc2b0f, `renderer-msaa-alpha-test-foliage.md`); OT3-1450, black wall panels from atlases mistaken for
+  each other (281a3556c, `renderer-atlas-shared-state-black-holes.md`).
+- **s90's +25% draws explained on paper:** the two shadow cascades and 4096 shadow distance of OT3-1048 (b342a04af)
+  draw shadow casters twice and farther. Batch item 41 confirms it; then s90's baseline is updated (draft ready).
+- **Harness fix OT3-1604 (e6e85f366):** scenario knobs like `OMW_PERF_REBASELINE` now reach the container; s90 takes
+  `S90_QUERY` for A/B runs.
+- **The six approval patches still apply cleanly** on today's head (dd127b1d3); `APPROVE-PATCHES.md` is current.
 
 ## 0. New since the last summary (passes 88-112): two patches ready for your yes
 Both patches are files in `~/opentes3-work/gfx-diffs-combined/` (with a README each). They are checked, not applied: nothing changes in the game until you say "apply". Each item can be switched off by a page flag without a rebuild, so one bad item never blocks the rest.

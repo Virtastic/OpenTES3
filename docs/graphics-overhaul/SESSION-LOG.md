@@ -1790,3 +1790,10 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
 - `drafts/s90-query-knob.diff` folded into s90 (S90_QUERY; a run with it never writes the baseline), so
   batch item 41 no longer needs the draft applied. The rebaseline diff still waits for CONFIRMED.
 - server/test/harness-envforward.test.ts: 5/5 pass; the OMW_* test fails on the old script.
+
+## Pass 125 (2026-12-04): housekeeping
+- OT3-1604 moved to Awaiting Bake/Sweep (pass 124 left it in Backlog), comment with e6e85f366.
+- APPROVE-PATCHES.md and SUMMARY-2026-12.md refreshed for passes 119-124 (hotfix 10 fixes c15bc2b0f and 281a3556c,
+  s90 attribution to OT3-1048 and item 41, OT3-1604).
+- Six patches restacked on a fresh archive of dd127b1d3: all `git apply --check` clean in order; diffs unchanged.
+- Plane mirror pointers refreshed via gfx-mirror-stale.py. Notes only.
