@@ -894,6 +894,63 @@ Run-free and read-only. Pass 55 (c3f47b350) cherry-picked first. Pass 55's queue
 
 ### Pending harness runs: one batch for the coordinator (2026-12-04)
 
+#### Run order (pass 93): read this first
+
+Two groups, each on its own pinned worktree and its own images. `gfx-batch.sh --list` prints group A in this order,
+then group B's items marked NEXT-ENGINE (checked in pass 93). Times are wall time at `HARNESS_LANES=1
+HARNESS_RETRY=0` with boots, taken from the item tables below. Disk is the harness output kept per item. Every
+run needs `free -g` > 15 GB and >= 8 GB free on `/` (the script stops below that). On 12-04 04:20 there was 19 GB
+free with the coordinator's full sweep still running. **Neither group runs while a sweep is on the machine.**
+
+**Group A: now, on `morrowind:hbada13b8` / `openmw-mp:hbada13b8`, worktree `sweep-bada13b8`.**
+- **Before the first run:** `git -C .claude/worktrees/sweep-bada13b8 cherry-pick abf31cd43` (OT3-1532, the
+  DRAWUP_* forward; harness and test only, the mp scripts stay as baked). Without it every s1280 item (32-38, 16,
+  18, 23, 1, 2) silently draws s1280's defaults. Since pass 93, `gfx-batch.sh` refuses to start a DRAWUP item on a
+  worktree whose `run-harness.sh` lacks the forward. No scenario files need copying for group A.
+- Command: `bash ~/opentes3-work/gfx-batch.sh` (the default order), or name items to run one sub-group.
+
+| sub-group | items in order | wall time | disk |
+|---|---|---|---|
+| A1 look calls | 32a 32b 32c, 22, 989base, 25, 34 34base, 33 33base, 38 38base | about 5 h | about 2.5 GB |
+| A2 short ones | 6, 7, 5, 8 | about 2.2 h | about 0.35 GB |
+| A3 low-tier cost | 17, 989base-low, 17-low, 26, 27, 989base-low-hd, 26-hd, 27-hd | about 6.3 h | about 0.6 GB |
+| A4 draw-up | 16, 18a 18b, 23, 1, 2 | about 4.5 h | about 8 GB (delete the drawup PNGs once each read is written) |
+| **A total** | 30 runs | **about 18 h** | **about 11 GB** if nothing is deleted between runs |
+
+A1 and A2 can run on the same night. Start A4 only with >= 15 GB free on `/`. `GFX_BATCH_WITH_4=1` adds item 4 (30 min,
+1 GB), and only if 1 and 2 leave findings that shadow does not explain.
+
+**Group B: after hotfix 9's TEST bake.** Bake the engine (`TEST_HOOKS=1`) and the peer from one OpenTES3 head that holds
+82dc48752 + 9f5cc2bc3 (hotfix 9), 370c15962 + 7f7c59cc6 (OT3-1547/1548), OT3-1546's page lines (35-37) and abf31cd43.
+Any head after `c3d03ad86` does. Then make a new pinned worktree `sweep-<sha>` (CLAUDE.md recipe, mwdata hard-linked,
+`npm ci --include=dev`).
+- **Scenario files:** s1545 (`s1545-friend-fade-ab`), s1546 (`s1546-two-fades-one-mesh`) and s1549
+  (`s1549-cache-crossing`) are already in `wasm-build/mp-scenarios` on OpenTES3, so the new worktree has them. Do
+  not use the drafts. **s1550 is a draft:** `cp docs/graphics-overhaul/drafts/s1550-ghost-edge-fade-stills.mjs
+  <wt>/wasm-build/mp-scenarios/` before item 28, or the scenario check stops the batch. `sweep-bada13b8` has none
+  of the four, so group B cannot run there.
+- Command: `GFX_SWEEP_WT=<wt> GFX_ENGINE_TAG=<engine tag> GFX_PEER_TAG=<peer tag> bash ~/opentes3-work/gfx-batch.sh
+  <items>`. Run `SCENARIOS="s1545 s1546"` with the plain sweep command first, because they are the OT3-1538 proof
+  and not batch items. Then run the batch with the item names below.
+
+| sub-group | items in order | wall time | disk |
+|---|---|---|---|
+| B0 hotfix-9 proof | s1545, s1546 (sweep command, both renderers as each scenario sets) | about 50 min | about 0.1 GB |
+| B1 fade stills | 28-webgl2 28-webgpu (s1550 copied in) | about 50 min | about 60 MB |
+| B2 page-line looks | 35 35base, 36A 36B 36base, 37 37base | about 3 h | about 2 GB |
+| B3 memory and cache | 39-high 39-mid 39-low, 40base 40-30 40-60 40-lru256 | about 2.9 h | about 0.4 GB |
+| **B total** | 2 + 14 runs | **about 7.5 h** | **about 2.6 GB** |
+
+`GFX_BATCH_NEXT=1 bash gfx-batch.sh` with no item names runs the whole of group A first, then group B, on whichever images
+the tags name. **Once the hotfix-9 images exist, that is the simplest route:** one worktree, every page switch
+of hbada13b8 is still there, and the total is about 25 h (A + B1-B3), about 14 GB. Keep the per-group split
+above only while hbada13b8 is the newest bake.
+
+Reading: `node ~/opentes3-work/gfx-batch-read.mjs all` after each group (22 and 25 first). Item 6 was started once
+by mistake on 12-04 04:21 (pass 93) and killed while it booted. It produced no output, and the summary line is
+marked ABORTED: rerun it.
+
+
 Common to all: run from the pinned worktree `W=/home/mstavridis/openmw-web/.claude/worktrees/sweep-bada13b8`
 (at `bada13b86`, mwdata hard-linked, `server/node_modules` installed), images `ENGINE_TAG=morrowind:hbada13b8
 PEER_TAG=openmw-mp:hbada13b8` (built from that head, so the mp-script check passes), one lane, no retry, Arc GPU
@@ -1571,4 +1628,15 @@ Run-free, notes only. Plane states read for every ticket in the project (384 ope
 
 Queue for the next agent: unchanged from pass 91, plus: when the coordinator copies s1545/s1546 into a run, ask
 that s1550 ride with them (same engine, one more client boot pair).
+
+## Pass 93 (2026-12-04): run order for the coordinator
+
+- Added "Run order (pass 93)" at the top of the batch section: group A (hbada13b8, about 18 h, about 11 GB, in four
+  sub-groups) and group B (hotfix-9 TEST bake: s1545/s1546 proof, then 28, 35-37, 39, 40; about 7.5 h, about 2.6 GB).
+- Found that `sweep-bada13b8` (bada13b86) lacks abf31cd43, so every DRAWUP item there would run s1280's defaults.
+  `gfx-batch.sh` now refuses to run that combination (guard added; backup `.bak93`). `--list` order checked against
+  the page: it matches.
+- Mistake: I ran `gfx-batch.sh 6` to test the guard, which launched item 6 for real. I killed it during the s1281
+  boot (about 2 min). No container was left, it wrote no output, and the coordinator's sweep was untouched (its own
+  processes). Its logs were renamed `*.ABORTED-pass93.*`, and the summary has an ABORTED line. Notes only.
 
