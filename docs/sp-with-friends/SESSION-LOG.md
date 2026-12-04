@@ -946,3 +946,25 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   is already a dream stage (108).
 - **Not covered (time-box):** the Ashlander camps' per-character disposition after a friend's crime in camp
   (a shared NPC's disposition vs each character's), and Zainab's B3 bride escort (Falura Llervu's cage key).
+
+## Pass 108 (2026-12-04): pass 107's leftovers (Ashlander camp crimes, Zainab's bride) and crime witnesses between friends
+
+- **Ashlander camp, a friend's crime, no defect.** Ashlanders are ordinary witnesses on the peer: an avatar's
+  crime goes through mechanicsmanagerimp.cpp's avatar branch (OT3-504), so the disposition change is kept toward
+  the criminal only (MWMP::noteWitnessCrime / witnessCrimeDisposition, read by getDerivedDisposition), the extra
+  Fight is a per-avatar grudge (MWMP::addAvatarGrudge), never the shared NPC's base Fight, and the remembered
+  crime id is per character (paying settles only that character's). A friend who did nothing keeps the camp's
+  normal disposition and is not attacked. An assault forks the NPC for the attacker and their sharers
+  (fork.ts, OT3-540); a murder is the killer's (097, B8_Failed_Nerevarine).
+- **B3 Zainab bride (Falura Llervu), no defect.** Savile Imayn's results AddItem the cage key and addtopic
+  (per character); the cage is a hand unlock (per character, OT3-420). FaluraScript is a client-run follow
+  watcher (GetCurrentAiPackage / GetAIPackageDone / GetPCCell "Zainab Camp, Ashkhan's Yurt" -> Journal 47 and
+  AiWander): the follow order forks Falura for the escorting character (escort.ts) and the AiWander converts
+  the escort to an at-rest `moved` fact there, so a friend still finds her in the cage and buys their own.
+  "Falura Llervu"->Disable is only the debug "for Ken" script.
+- **Crime witnesses between friends, no defect.** A steals in a shop with B beside: the theft is judged on
+  A's client; the witness's fight is claimed to the holder naming A only (actors.noteCrimeCombat, `combat = me`),
+  the "Thief!" shout is about A (OT3-510), the bounty is A's (crime-law F7), the shopkeeper's disposition change
+  is toward A only (OT3-504), and a guard chasing A never arrests B (015). A forked or moved copy of the witness
+  is the original ref on A's client (variants live only on the peer), so the claim's address holds.
+- Notes only; next finding 168.
