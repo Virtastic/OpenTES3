@@ -701,9 +701,9 @@ build's `openmw.js.symbols` (wasm size 34869993, from `.claude/worktrees/wgbeat1
 callers, plus `wasm-objdump` of that `openmw.wasm` for call graphs, plus the OSG and emscripten glue code.
 
 - `perf-ico-flush-deleted-gl-objects.md` (P2 FL1; P3 FL2, FL3): 0.37-0.46 ms/frame on both renderers. New Backlog
-  ticket OT3-1505.
+  ticket OT3-1505. Comment 65dd8055.
 - `perf-webgl2-glue-per-call-overhead.md` (P2 GG1, GG2; P3 GG3, GG4): WebGL2 glue costs 1.2-1.5 ms/frame, and about
-  0.6-0.8 ms of it is useless. New Backlog ticket OT3-1506.
+  0.6-0.8 ms of it is useless. New Backlog ticket OT3-1506. Comment 104a218e.
 - Lead, no note yet: `__pthread_mutex_lock` + `unlock` take 0.8-1.1 ms/frame of self time, with callers in cull
   (`CullVisitor::reset`, `createOrReuseRenderLeaf`, `pushModelViewMatrix`, `StateGraph::prune`/`~StateGraph`) and in
   `WgRenderLeaf::render`. In the wasm, only 33 functions call it directly (`OpenThreads::Mutex::lock`,
