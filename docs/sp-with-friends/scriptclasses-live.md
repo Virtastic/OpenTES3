@@ -128,3 +128,56 @@ switch on**: on live they are still open.
    for a bundle: by the "ship what is ready" rule the only reason to hold is a regression the proof run shows.
 3. Still never a config-only flip on today's live images: 171-175 widen with the own-cell watch and are not on
    them.
+
+## Pass 131: the proof list and the exact live config change (OT3-1667)
+
+**Proof list.** `~/opentes3-work/scriptclasses-proof.txt` (read by `scriptclasses-proof.sh`, `bash -n` clean) had
+the finding 061 set plus s1481/s1581. Finding 184's quest families were mostly not in it; added (each id matches a
+scenario on `OpenTES3`; 108 ids in all, about 4 to 5 hours at 1 lane):
+
+| family (184) | scenarios added |
+|---|---|
+| Raven Rock / East Empire (`colonyassassin`, `colonytimer`, colonists) | s1142 s1141 s1417 s1460 (s1341, s987, s462, s1220 were in) |
+| Skaal werewolves, Hircine (`skaalwere*`, `ritualtransform`, `wereceremonyscript`) | s1575 s723 s1461 s1465 s725 s726 s459 s621 |
+| Tribunal: Karrod, the Hels assassins / Helseth, Almalexia | s1343 s714 s760 s1450 s1451 s1452 s1453 s716 s717 s1552 |
+| Morag Tong writ targets | s1162 s1163 s1421 s485 (s1340 was in) |
+| escorts' follow / wait lines | s123 s900 s1101 s1411 s1430 s1562 s1563 s715 (s340, s407 were in) |
+| vampire clans | s1557 s728 |
+
+Left out on purpose: s223, s430, s445, s490, s963, s964 write `scriptClasses = false` themselves (they test the
+off path), so the run-wide `HARNESS_SCRIPT_CLASSES=1` would not measure them. `vivecarenascript`, `gaenorscript`,
+`barassscript`, `devalfollow` have no scenario of their own; a FAIL elsewhere in their family is the signal.
+
+**What the switch needs on live (checked in code, nothing else):**
+
+- `server/src/config.ts`: `scriptClasses` is a plain boolean, default false. Turning it on makes
+  `peerClientScripts` and `ownLocalScripts` unused (`server.ts` `peerScriptClasses` / `ownLocalScripts` return
+  undefined: every client-class script is then client-only and its locals are filed per character), turns on the
+  peer's world-only seed (`storyGlobals`) and story-write isolation, and the order path (`acceptScriptOrders`).
+  So the two lists may stay in the file; they are ignored, not wrong. Do **not** remove `peerClientScripts`: if the
+  switch is ever turned back off, the shipped list (OT3-900/901) must still be there or the config check WARNs.
+- The class table comes from the phase tables (`contentTable.scriptClasses`), which `deploy/build-prod.sh` already
+  bakes and `deploy/lib/verify-images.sh` already requires (non-empty tables plus `tables-stamp.json`). Nothing to
+  add there.
+- `server/src/configcheck.ts` already reports the switch: off = WARN (`sharing.script_classes`), on = OK. The
+  deploy's config check passes either way; nothing in deploy/lib needs a change.
+- **No data migration.** No stored row is keyed by the switch. Per-character NPC locals the `pub_*` rule filed
+  while off stay valid (with the switch on every client-class script is filed that way). Client-class locals the
+  peer's dummy wrote into the shared cell snapshot while off are no longer refreshed by anyone; a character's own
+  filed value wins over them, and a character who never set one reads the snapshot's, as the peer's run left it
+  (the same value it reads today). Not a blocker; watch `peer_client_locals` counts after the deploy.
+- The engine pin and the rest of the deploy are unchanged: the switch ships the class table at join, which every
+  current engine reads (OT3-282).
+
+**The exact diff for the live config** (`/opt/opentes3-mp/data/config.toml`, edited with sudo on the box only
+after the proof run passed on the head being shipped, in the same deploy):
+
+```diff
+ [sharing]
++scriptClasses = true
+```
+
+(If the live file already has a `scriptClasses = false` line, change it to `true` instead of adding a second
+key: a TOML duplicate key refuses to load.) Nothing else changes. After the deploy: the config check line
+`sharing.script_classes` reads OK, and the server log at the first join shows the class table sent
+(`content_table.peer_script_classes` no longer logs, since the peer-only list is unused).
