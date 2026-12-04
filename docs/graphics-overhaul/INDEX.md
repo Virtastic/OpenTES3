@@ -95,7 +95,7 @@ openmw/components, settings-default.cfg, play/index.html):
 - **One bake carries all five:** an engine rebake with the relink (`link-openmw.sh` runs in every engine bake, so
   GG1/AU1 need nothing extra) and `OMW_WEBGPU=1` as today; no peer change, no OSG builder rebuild (SG2, UA1-b and
   FL1 stay for the builder bundle). Every item defaults on and has its own off switch: `?wgperf=0|1`, `?wgfastbind=0`,
-  SG1's `[Shaders] stable light statesets` / page switch, `?glglue=0|check`, `?alglue=0`; build-time `OMW_GL_GLUE=0`,
+  SG1's `?lightsets=0` / `[Shaders] web stable light sets = false`, `?glglue=0|check`, `?alglue=0`; build-time `OMW_GL_GLUE=0`,
   `OMW_AL_GLUE=0`.
 - **Parity runs on that bake (before default-on is trusted):** s989/s990 with `?glglue=check` (zero `[gl] glue ibo
   mismatch` lines; load/save, cell change, main menu); the WebGPU visual-parity pair with `?wgfastbind=0` vs default
@@ -122,6 +122,22 @@ UA1 (OT3-1510) steps 1-3 combined (`~/opentes3-work/gfx-diffs-pass108/ua1-step1-
   call, UA1 the number of OSG walks/finds). In one bake, A/B each with its own switch (`?glglue=0`, `?glleaf=0`)
   against both on, or the ms column double counts. UA1's parity uses `?glcount=1`, which GG1's glue does not change.
 - UA1 needs an engine rebake only (no builder rebuild), so it can ride the same bake as the five.
+
+### The combined patch (pass 109): the one artefact to approve
+
+`~/opentes3-work/gfx-diffs-combined/rank1-all.diff` (README beside it: off switches, parity runs) holds all six:
+WT1+BR1, SG1, GG1/GG2, AU1, UA1 steps 1-3, in that order, at `6d5dd4eb3`; 23 files, +1481/-196, `git apply --check`
+clean on a fresh `git archive` copy.
+- **Found on the combined tree:** BR1 left 9 static guards in `webgpu-perf.test.ts` stale (7 perf-line format
+  regexes without BR1's `fastBinds= fastBlocks= fastGroups=` tail; the OT3-1023/1025 block-loop slices, cut short by
+  BR1's `ringBuffer` move and fast-path `++perf.uniformBlocks`; the OT3-1029 leaf regex, broken by BR1's
+  `gLastDrawnLeaf = nullptr`). Pass 104 never ran webgpu-perf on the BR1 tree. The patch carries the guard fixes.
+- **Checks on the applied copy:** webgpu-logic + webgpu-perf + webgpu-wgsl + renderer-select + glleaf-page +
+  webgpu-opaque-depth 143 tests, 135 pass, 0 fail, 8 skip (naga/glslang/host expander not built); wg_perf_test
+  34883/0 and wg_leaf_test 1758562/0 (-O1 -Wall -Wextra -Werror, ASan/UBSan); `bash -n link-openmw.sh` rc 0;
+  `node --check` both glue files rc 0; host `-fsyntax-only` rc 0 on fast_uniforms.cpp, osg_gl_fastleaf.cpp,
+  osg_wgpu_bridge.cpp, wgpu_scene.cpp, wg_glquiet.cpp, lightmanager.cpp. renderingmanager.cpp (SG1's one line) needs
+  SDL headers the host lacks (HEAD fails the same); the bake compiles it.
 
 ## Bake order (from `archive/order-of-work-top10-realism.md`)
 
