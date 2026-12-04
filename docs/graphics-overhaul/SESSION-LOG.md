@@ -1149,3 +1149,24 @@ Run-free. Scripts outside the repo, in `~/opentes3-work/`.
   (`gfx-batch-read-fixture.sh`, with synthetic low/1080p files for 26 and 27) clean: every item prints a decision.
 - Queue: run the batch (coordinator), then record 17/26/27's low verdicts in `perf-low-tier-budget-review.md` and on
   OT3-1394, OT3-1068, OT3-1104.
+
+## Pass 66 (2026-12-04): MEASURE_WINDOW settled; Night Eye and the Light spell
+
+Run-free, code read only.
+
+- **MEASURE_WINDOW drives the render size: yes, pass 65's assumption holds.** Chain:
+  `wasm-build/mp-scenarios/s989-renderer-ab.mjs:125` exports `windowSize = MEASURE_WINDOW || '1280,720'`
+  (also s990:158, s993:81, s1283:96, s874:59); `wasm-build/mp-harness.mjs:1543` stores it as `currentWindowSize`;
+  `mp-harness.mjs:696` launches Chrome (`--headless=new`) with `--window-size=${OMW_HARNESS_WINDOW || currentWindowSize
+  || '640,360'}`; no device-metrics emulation outside `opts.tablet` (`mp-harness.mjs:877-882`), so dpr is 1;
+  `play/index.html:2264-2309` sizes the canvas to `innerWidth x innerHeight x dpr`, capped at 4 MP (`__maxPixels`,
+  1920x1080 = 2.07 MP passes uncapped), times `ss` (1: a fresh profile has no `opentes3_ss`), and the engine's SDL
+  window takes `__renderW/H` (`index.html:3215`); the scene render scale stays 1 unless `?rs=`. `run-harness.sh:177`
+  forwards every `MEASURE_*`. Caveat: `OMW_HARNESS_WINDOW` wins over the scenario, so `gfx-batch.sh` now unsets it
+  (`bash -n` clean). Items 989base-low-hd, 26-hd, 27-hd are **not blocked**; the "screenshots 1920 wide" check in
+  the batch table stays as the run-time confirmation. Only `IGPU_FACTOR` (6) remains an assumption.
+- **New note** `effects-night-eye-light-spell-vision.md` (not in INDEX or archive before; one passing mention in the
+  glow census): NE1 (P2) Night Eye's flat ambient add sits on our gamma 1.2 lift; OT3-1113/1117 must act before the
+  add; optional 1/gamma scaling. LS1 (P3, LOOK CALL) Light spell is ambient-only, a small diffuse share. LS2 (P3)
+  party Light glows vs the stable cut, one s990 still after OT3-1071 is measured.
+- Queue: comment the note on OT3-1065 and the NE1 ordering rule on OT3-1113 (coordinator or next pass); batch as before.
