@@ -610,3 +610,22 @@ test('ScriptOrders: OT3-1652 (finding 176) BecomeWerewolf on a peer NPC reaches 
   assert.equal(await r.orders.handle(b, ww(true)), 'forwarded');
   assert.equal(r.toPeer().length, 5);
 });
+
+test('ScriptOrders: OT3-1659 (finding 177) a freed slave\'s Drop on a peer NPC reaches the holder as a drop order', async () => {
+  assert.equal(orderArgsOk('drop', { item: 'slave_bracer_left', count: 1 }), true);
+  assert.equal(orderArgsOk('drop', { item: 'slave_bracer_left', count: 0 }), false);
+  assert.equal(orderArgsOk('drop', { item: 'slave_bracer_left', count: 1.5 }), false);
+  assert.equal(orderArgsOk('drop', { item: 'slave_bracer_left', count: 101 }), false);
+  assert.equal(orderArgsOk('drop', { item: '', count: 1 }), false);
+  assert.equal(orderArgsOk('drop', { count: 1 }), false);
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const drop = (item: string) => o('drop', { item, count: 1 }, REF, 'slaveScript');
+  assert.equal(await r.orders.handle(a, drop('slave_bracer_left')), 'forwarded');
+  assert.equal(await r.orders.handle(a, drop('slave_bracer_right')), 'forwarded', 'the other bracer is another order');
+  const sent = r.toPeer();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0]!.body.kind, 'drop');
+  assert.deepEqual(sent[0]!.body.args, { item: 'slave_bracer_left', count: 1 });
+  assert.deepEqual(sent[1]!.body.args, { item: 'slave_bracer_right', count: 1 });
+});

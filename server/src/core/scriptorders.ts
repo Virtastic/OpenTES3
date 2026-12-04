@@ -88,9 +88,9 @@ import type { Player } from './players';
 const MAX_RECORD_ID = 64;
 
 /** Every ScriptEffect kind that can arrive as an order. */
-export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf']);
+export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop']);
 /** The kinds that exist ONLY as orders (worldstate.ts SCRIPT_EFFECT_KINDS adds them). */
-export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf'] as const;
+export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop'] as const;
 
 const AI_SETTINGS = new Set(['fight', 'flee', 'alarm', 'hello']);
 const DYNAMIC_STATS = new Set(['health', 'magicka', 'fatigue']);
@@ -102,6 +102,8 @@ export const BASE_STATS = new Set(['strength', 'intelligence', 'willpower', 'agi
   'enchant', 'destruction', 'alteration', 'illusion', 'conjuration', 'mysticism', 'restoration', 'alchemy', 'unarmored',
   'security', 'sneak', 'acrobatics', 'lightarmor', 'shortblade', 'marksman', 'mercantile', 'speechcraft', 'handtohand']);
 const MAX_BASE_STAT = 1_000;
+/** OT3-1659: the most one Drop order may name (retail drops 1). */
+const MAX_DROP = 100;
 
 /** Argument shape of the order-only kinds (objects.lua effectArgs); ai / combat are checked by
  *  worldstate.ts scriptEffectArgsOk. Strict on types and bounds. */
@@ -131,6 +133,8 @@ export function orderArgsOk(kind: string, a: Record<string, JsLike>): boolean {
       return true;
     case 'werewolf': // OT3-1652: BecomeWerewolf / UndoWerewolf
       return typeof a.on === 'boolean';
+    case 'drop': // OT3-1659: Drop from a peer actor's inventory (the holder drops up to what it has)
+      return id(a.item) && fin(a.count) && Number.isInteger(a.count) && a.count >= 1 && a.count <= MAX_DROP;
   }
   return false;
 }

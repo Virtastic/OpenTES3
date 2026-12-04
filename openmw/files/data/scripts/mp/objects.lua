@@ -3260,12 +3260,13 @@ local EFFECT_KINDS = {
     -- OT3-291: order-only kinds (a client-class script on a puppet; never applied here).
     aisetting = true, cast = true, spell = true, stat = true, resurrect = true,
     werewolf = true, -- OT3-1652: BecomeWerewolf / UndoWerewolf on a puppet NPC
+    drop = true, -- OT3-1659: Drop from a puppet's inventory (a freed slave's bracers)
 }
 objects.EFFECT_KINDS = EFFECT_KINDS
 
 local function effectArgs(n)
     local k = n.kind
-    if k == 'additem' or k == 'removeitem' then
+    if k == 'additem' or k == 'removeitem' or k == 'drop' then -- drop: OT3-1659
         return { item = n.recordId, count = math.floor(tonumber(n.count) or 1) }
     elseif k == 'setdelete' then
         return { deleted = n.on == true }

@@ -15,7 +15,7 @@
 -- with a player), so a scripted escort is the same thing on the peer as a recruited one. What
 -- only the actor's own script can write (AI settings, dynamic stats, spells, stopping one fight)
 -- goes to companion.lua as MP_ScriptOrderSelf. A cast uses mp.castSpell, a resurrect
--- mp.resurrect, a werewolf mp.setWerewolf (OT3-1652).
+-- mp.resurrect, a werewolf mp.setWerewolf (OT3-1652), a drop mp.dropItem (OT3-1659).
 local world = require('openmw.world')
 local mp = require('openmw.mp')
 
@@ -156,6 +156,13 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
         -- its claws take health. mp.setWerewolf applies only a change (a repeat is a no-op).
         if type(a.on) ~= 'boolean' or not mp.setWerewolf then mirror('werewolf:bad'); return end
         pcall(mp.setWerewolf, obj, a.on)
+    elseif kind == 'drop' then
+        -- OT3-1659 (finding 177): a client-class script's Drop on the peer's actor (slaveScript,
+        -- eleedalScript: a freed slave's bracers). mp.dropItem drops up to what the actor carries;
+        -- the item lands beside the avatars and onItemActive reports it to everyone.
+        local n = tonumber(a.count)
+        if type(a.item) ~= 'string' or not n or n < 1 or not mp.dropItem then mirror('drop:bad'); return end
+        pcall(mp.dropItem, obj, a.item, math.floor(n))
     else
         mirror(tostring(kind) .. ':unknown')
         return

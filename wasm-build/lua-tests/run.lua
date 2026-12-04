@@ -14535,6 +14535,11 @@ do
   objects.onScriptEffect({ kind = 'werewolf', ref = npc, cellKey = '0,0', on = false, order = true })
   e = effects()
   check('OT3-1652: UndoWerewolf is a new order (another state)', #e == 9 and e[9].args.on == false)
+  -- OT3-1659 (finding 177): a freed slave's Drop on a puppet is a `drop` order with the item and count.
+  objects.onScriptEffect({ kind = 'drop', ref = npc, cellKey = '0,0', recordId = 'slave_bracer_left', count = 1, order = true })
+  e = effects()
+  check('OT3-1659: a drop order carries the item and the count',
+    #e == 10 and e[10].kind == 'drop' and e[10].args.item == 'slave_bracer_left' and e[10].args.count == 1 and e[10].args.order == true)
   local n0 = #effects()
   objects.onScriptEffect({ kind = 'combat', ref = npc, cellKey = '0,0', on = false })
   check('an effect that is not an order carries no flag (today\'s behaviour)', #effects() == n0 + 1 and effects()[n0 + 1].args.order == nil)
@@ -14604,6 +14609,23 @@ do
   check('OT3-1652: a malformed werewolf order is not applied', wolf[actorObj] == true and env.calls.testSet.scriptOrder == 'werewolf:bad')
   H({ ref = 'R', cellKey = '0,0', kind = 'werewolf', args = { on = false }, by = 7 })
   check('OT3-1652: UndoWerewolf turns it back', wolf[actorObj] == false and wolfCalls == 2)
+  -- OT3-1659 (finding 177): the holder's own actor drops the item (mp.dropItem).
+  local drops = {}
+  env.mp.dropItem = function(o, id, n) drops[#drops + 1] = { o = o, id = id, n = n } end
+  H({ ref = 'R', cellKey = '0,0', kind = 'drop', args = { item = 'slave_bracer_left', count = 1 }, by = 7, script = 'slaveScript' })
+  check('OT3-1659: a drop order makes the holder\'s actor drop it',
+    #drops == 1 and drops[1].o == actorObj and drops[1].id == 'slave_bracer_left' and drops[1].n == 1)
+  H({ ref = 'R', cellKey = '0,0', kind = 'drop', args = { item = 'slave_bracer_left', count = 0 }, by = 7 })
+  check('OT3-1659: a malformed drop order is not applied', #drops == 1 and env.calls.testSet.scriptOrder == 'drop:bad')
+  do
+    local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    local me = io.open('./openmw/apps/openmw/mwscript/miscextensions.cpp'):read('*a')
+    local pc = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+    check('OT3-1659: mp.dropItem exists; OpDrop orders a puppet and places nothing here; drop is an effect kind',
+      lb:find('api["dropItem"]', 1, true) ~= nil
+      and me:find('if (noteDropOrder(ptr, item, amount))\n                {\n                    ptr.getClass().getContainerStore(ptr).remove(item, amount);\n                    return;', 1, true) ~= nil
+      and pc:find('|| kind == "drop"; // OT3-1659', 1, true) ~= nil)
+  end
   do
     local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
     local se = io.open('./openmw/apps/openmw/mwscript/statsextensions.cpp'):read('*a')
@@ -14612,7 +14634,7 @@ do
       lb:find('api["setWerewolf"]', 1, true) ~= nil
       and lb:find('if (target.getClass().getNpcStats(target).isWerewolf() == on)\n                        return;', 1, true) ~= nil
       and se:find('noteWerewolfOrder(ptr, set);\n                MWBase::Environment::get().getMechanicsManager()->setWerewolf(ptr, set);', 1, true) ~= nil
-      and pc:find('|| kind == "werewolf"; // OT3-1652', 1, true) ~= nil)
+      and pc:find('|| kind == "werewolf" // OT3-1652', 1, true) ~= nil)
   end
   local vmt = { __sub = function(p, q) local d = { x = p.x - q.x, y = p.y - q.y, z = p.z - q.z }
     return { length = function() return math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z) end } end }

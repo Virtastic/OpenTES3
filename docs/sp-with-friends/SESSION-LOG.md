@@ -1116,3 +1116,13 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   before), Lua runner (4359/0, MP_ActorEquip ww checks). s1575 adds a late-joining friend C. Lua + server only: an
   engine rebake (client Lua) and a peer rebuild (server) carry it; no C++.
 - Next finding 177.
+
+## Pass 121
+
+- **Audit of actor-mutating script ops on peer NPCs** (generalising 176): table in 177's file. Forwarded: items,
+  AI, combat, AI settings, stats, spells, cast, resurrect, werewolf, moves/poses, enable/lock, disposition. Not
+  forwarded and used by retail client-class scripts on NPCs: Drop (fixed), SetScale (spriggans) and
+  ForceSneak/ForceRun (Fargoth, Baslod, Uryn): cosmetic, each client runs them itself, left.
+- **New and fixed: 177** (OT3-1659): a freed slave's Drop of its bracers is a `drop` order; holder `mp.dropItem`.
+  Tests: scriptorders.test.ts (fails before), Lua runner 4363/0, syn-hooks ok. Needs engine rebake + peer rebuild.
+- Next finding 178.

@@ -56,6 +56,8 @@
 #include "../mwworld/cellref.hpp"
 #include "../mwworld/containerstore.hpp"
 #endif
+#include "../mwworld/containerstore.hpp" // OT3-1659: mp.dropItem (every build)
+#include "../mwworld/inventorystore.hpp" // OT3-1659
 #include "../mwclass/creaturelevlist.hpp" // OT3-664: mp.rerollLevelled (peer and every build, not a test hook)
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
@@ -2449,6 +2451,49 @@ namespace MWMP
                     MWBase::Environment::get().getMechanicsManager()->setWerewolf(target, on);
                 },
                 "mp.setWerewolf");
+        };
+        // OT3-1659 (finding 177): a `drop` script order on the holder (scripts/mp/scriptorders.lua):
+        // a client-class script's Drop on the peer's own NPC (slaveScript: a freed slave's bracers).
+        // Dropped as the opcode does (unequipped, on the ground at the actor, no owner), up to what
+        // the actor carries: a repeat from another client finds nothing left and places nothing.
+        // The item then appears beside the avatars and the peer reports it (objects.onItemActive).
+        // NPCs and creatures only, never a player's body.
+        api["dropItem"] = [luaManager = context.mLuaManager](const sol::object& who, std::string_view id, int count) {
+            if (!who.is<MWLua::Object>() || count <= 0)
+                return;
+            const MWWorld::Ptr target = who.as<MWLua::Object>().ptrOrEmpty();
+            if (target.isEmpty() || !target.getClass().isActor() || target == MWMechanics::getPlayer())
+                return;
+            const ESM::RefId item = ESM::RefId::stringRefId(id);
+            luaManager->addAction(
+                [target, item, count] {
+                    // Unequipped first (a restack would invalidate the walk below), as OpDrop does.
+                    if (target.getClass().hasInventoryStore(target))
+                    {
+                        MWWorld::InventoryStore& inv = target.getClass().getInventoryStore(target);
+                        for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+                        {
+                            MWWorld::ContainerStoreIterator worn = inv.getSlot(slot);
+                            if (worn != inv.end() && worn->getCellRef().getRefId() == item)
+                                inv.unequipSlot(slot);
+                        }
+                    }
+                    MWWorld::ContainerStore& store = target.getClass().getContainerStore(target);
+                    int left = count;
+                    for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end() && left > 0; ++it)
+                    {
+                        if (it->getCellRef().getRefId() != item)
+                            continue;
+                        const int removed = store.remove(*it, left);
+                        if (removed <= 0)
+                            continue;
+                        MWWorld::Ptr dropped
+                            = MWBase::Environment::get().getWorld()->dropObjectOnGround(target, *it, removed);
+                        dropped.getCellRef().setOwner(ESM::RefId());
+                        left -= removed;
+                    }
+                },
+                "mp.dropItem");
         };
         // OT3-826: { fresh = true } (actors.lua reviveLocal, the holder's own actor that the server
         // stood up after forgetting its death) stands it up AS THE CONTENT COPY, the way

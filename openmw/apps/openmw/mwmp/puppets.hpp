@@ -471,7 +471,8 @@ namespace MWMP
         // aisetting (mRecordId = "set:fight" | "mod:hello" ..., mCount = value), cast (mRecordId =
         // spell, mTarget = target record, "" = the caster itself), spell (mRecordId = spell, mOn =
         // added), stat (mRecordId = "set:health" | "mod:magicka" | "modcurrent:fatigue" ...,
-        // mValue), resurrect, werewolf (mOn = the state, OT3-1652).
+        // mValue), resurrect, werewolf (mOn = the state, OT3-1652), drop (mRecordId = item, mCount =
+        // amount, OT3-1659).
         bool mOrder = false;
         float mValue = 0.f; // stat; OT3-307 sound*: the volume; OT3-451 disposition: the op's value
         // OT3-307: WHAT A WORLD SCRIPT SHOWED OR PLAYED ON THE SIM PEER, where nobody sees or hears
