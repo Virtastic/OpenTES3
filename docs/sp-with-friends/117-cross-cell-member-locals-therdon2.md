@@ -67,3 +67,26 @@ doonce 1 kept the script from enabling him again.
 - objects.lua: the `members` restore goes to the front of the view queue (first view frame), not
   behind ~150 far cells.
 - Lua runner "OT3-1580 -- login": both fail on the old code. Client Lua only: engine rebake.
+
+## Proof run 4af9ae17: the relog step failed again (both tries), and the third fix
+
+The hold worked: A's relogged client printed `script toggles before the restore: 51 not reported`
+at the first joined frame, and the server filed no Therdon2 capture after the relog (the only
+`c:25689:2` captures in `s1555-...-a1-server.log` are A's disable at 13:29:08 and enable at
+13:29:48; f694ab05 had a third, the bad disable). The client printed no `therdon2 DISABLED via
+cell state` either (f694ab05 printed it three times), and no echo note for Therdon2: the cell state
+named him neither disabled nor enabled.
+
+The cause: the hold stopped the report, not the Disable. The relogged engine ran Therdon2Script
+before the Welcome (change 0, doonceB 0) and Disabled Therdon2 on itself. A's disable (first visit,
+before the talk) and enable (after it) cancel out in capture.ts (`cur.t === 'disabled'` and an
+enable = back to the world's state), so A has no fact on Therdon2: his view is the content default,
+standing, and the cell state lists nothing for him. Nothing turned him back on, and the restored
+doonce 1 keeps the script from enabling him.
+
+- avatars.lua `dropPreRestoreToggles` now also undoes each dropped toggle on the engine
+  (`objects.undoPreRestoreToggle`): the ref goes back to its value before its first pre-restore
+  toggle (a fresh engine's content default), muted like a network apply. A ref a network apply has
+  already set this session (the cell state) is left to it.
+- Lua runner "OT3-1580 -- login: a pre-restore toggle not reported is undone on the engine": the
+  Therdon2 check fails on the old code. Client Lua only: engine rebake.

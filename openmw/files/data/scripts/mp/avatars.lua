@@ -1280,12 +1280,20 @@ function M.preRestoreHeld() return restoreHeldAt ~= nil end
 function M.dropPreRestoreToggles(notes, now)
     if restoreHeldAt == nil or type(notes) ~= 'table' then return notes end
     if (now or core.getRealTime()) - restoreHeldAt >= RESTORE_HOLD_S then restoreHeldAt = nil; return notes end
-    local out, dropped = {}, 0
+    local out, dropped, undone, seen = {}, 0, 0, {}
     for _, note in ipairs(notes) do
-        if type(note) == 'table' and note.kind == 'enable' and note.script ~= nil then dropped = dropped + 1
+        if type(note) == 'table' and note.kind == 'enable' and note.script ~= nil then
+            dropped = dropped + 1
+            -- OT3-1580 (s1555 on 4af9ae17): and undone on this engine, back to the value before
+            -- its first toggle (objects.undoPreRestoreToggle); the cell state decides from there.
+            local id = note.ref and note.ref.id
+            if id ~= nil and not seen[id] then
+                seen[id] = true
+                if objects.undoPreRestoreToggle(note.ref, not (note.on == true)) then undone = undone + 1 end
+            end
         else out[#out + 1] = note end
     end
-    if dropped > 0 then print('[mp] script toggles before the restore: ' .. tostring(dropped) .. ' not reported') end
+    if dropped > 0 then print('[mp] script toggles before the restore: ' .. tostring(dropped) .. ' not reported, ' .. tostring(undone) .. ' undone') end
     return out
 end
 local function scriptNotesTick()

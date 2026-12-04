@@ -23642,6 +23642,59 @@ local okH, errH = pcall(function()
       and g:find("mp.set('simReady', '0')\n            av.holdPreRestoreToggles(false)", 1, true) ~= nil)
 end)
 check('OT3-1580: the pre-restore hold block ran whole', okH, tostring(errH))
+-- OT3-1580 (s1555 on 4af9ae17, both tries): the unreported pre-restore Disable still held Therdon2
+-- off on A's engine; his disable-then-enable cancelled out on the server (no fact), so the cell state
+-- named him neither way and nothing turned him back on. A dropped toggle is undone on the engine;
+-- a ref a network apply has set is left to it.
+print('OT3-1580 -- login: a pre-restore toggle not reported is undone on the engine')
+local okU, errU = pcall(function()
+  fresh()
+  package.loaded['scripts.mp.avatars'] = nil
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  package.loaded['scripts.mp.outbox'] = nil
+  local env = stubs.install({ system = false })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local MP = package.loaded['openmw.mp']
+  MP.isSystem = function() return false end
+  MP.sendEvent = function() end
+  local mk = function(id, en) return { id = id, enabled = en, isValid = function() return true end } end
+  local therdon2 = mk('therdon2', false) -- Disabled by Therdon2Script before the Welcome
+  local ilnori = mk('ilnori', false)     -- Disabled by its script, then the cell state disabled it too
+  local net = mk('net', true)            -- Enabled by a script, but a network apply already set it
+  local W = package.loaded['openmw.world']
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return ({ [25689] = therdon2, [25690] = ilnori, [25700] = net })[index] end
+  W.getCellByName = function() return { getAll = function() return {} end } end
+  W.getExteriorCell = function() return { getAll = function() return {} end } end
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end })
+  objects.handlers.MP_WorldCellState({ cellKey = "mournhold, craftsmen's hall", disabled = { 'c:25690:1' }, enabled = { 'c:25700:1' } })
+  local av = require('scripts.mp.avatars')
+  av.holdPreRestoreToggles(true, 100)
+  local hall = "mournhold, craftsmen's hall"
+  local kept = av.dropPreRestoreToggles({
+    { kind = 'enable', on = false, ref = therdon2, script = 'Therdon2Script', cellKey = hall },
+    { kind = 'enable', on = true, ref = therdon2, script = 'OtherScript', cellKey = hall },
+    { kind = 'enable', on = false, ref = ilnori, script = 'IlnoriScript', cellKey = hall },
+    { kind = 'enable', on = true, ref = net, script = 'X', cellKey = hall },
+  }, 100.1)
+  check('the toggles are still not reported', #kept == 0, tostring(#kept))
+  check('Therdon2 is back on: the value before his first pre-restore toggle', therdon2.enabled == true, tostring(therdon2.enabled))
+  check('a ref the cell state disabled stays disabled', ilnori.enabled == false, tostring(ilnori.enabled))
+  check('a ref a network apply set is left to it', net.enabled == true, tostring(net.enabled))
+  av.holdPreRestoreToggles(false)
+  local live = mk('live', false)
+  av.dropPreRestoreToggles({ { kind = 'enable', on = false, ref = live, script = 'S', cellKey = hall } }, 101)
+  check('after RestoreDone a toggle is reported and stays', live.enabled == false)
+  package.loaded['scripts.mp.avatars'] = nil
+  package.loaded['scripts.mp.objects'] = nil
+end)
+check('OT3-1580: the pre-restore undo block ran whole', okU, tostring(errU))
 do
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('objects.tick applies the phase view a few cells per frame',

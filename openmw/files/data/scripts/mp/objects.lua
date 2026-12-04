@@ -161,11 +161,32 @@ local function takeEcho(obj, on)
     return hit ~= nil
 end
 -- Every network enable/disable goes through here: the mute first, then the (deferred) apply.
+-- OT3-1580: obj.id -> true once a network apply set the ref this session (undoPreRestoreToggle).
+local netApplied = {}
 local function applyEnabled(obj, want)
+    netApplied[obj.id] = true
     noteEcho(obj, want) -- OT3-1027: before the watch moves (it reads the last queued value)
     enableWatch[obj.id] = want
     enablePending[obj.id] = { want = want, polls = 0 }
     pcall(function() obj.enabled = want end)
+end
+-- OT3-1580 (s1555 on 4af9ae17, both tries): A PRE-RESTORE TOGGLE THAT IS NOT REPORTED MUST NOT
+-- STAY ON THIS ENGINE EITHER. A relogged browser boots into its arrival cell and runs that cell's
+-- scripts on default locals before the Welcome: Therdon2Script read therdon.change 0 and Disabled
+-- Therdon2. avatars.lua no longer reports it (8113dcc5d), but the engine still held him disabled,
+-- and nothing put him back: A's disable-then-enable had cancelled out on the server (no fact, the
+-- content default), so the cell state lists him neither disabled nor enabled, and the restored
+-- doonce 1 keeps the script from enabling him. The engine goes back to the value it had before
+-- the toggle (a fresh engine's content default), muted like a network apply; the cell state then
+-- sets the ref as the character's world has it. A ref a network apply already set is left alone.
+function objects.undoPreRestoreToggle(obj, want)
+    if not obj or type(want) ~= 'boolean' then return false end
+    local okV, valid = pcall(function() return obj:isValid() end)
+    if not (okV and valid) or netApplied[obj.id] then return false end
+    local ok, en = pcall(function() return obj.enabled end)
+    if not ok or en == want then return false end
+    applyEnabled(obj, want)
+    return true
 end
 -- OT3-855 (s492): A SCRIPT'S TOGGLE OVERTAKES A NETWORK APPLY STILL IN FLIGHT. A cell state
 -- resent on a re-entry (takeref:'s hop to the ring) queued "ghosts disabled" -- the server's
@@ -3812,6 +3833,7 @@ function objects.reset()
     enableWatch = {}
     enablePending = {} -- OT3-612
     enableEchoes = {} -- OT3-1027
+    netApplied = {} -- OT3-1580
     doorStateWatch = {}
     nextEnablePoll = 0
     containerWatch = {}

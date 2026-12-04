@@ -849,3 +849,7 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - s1551 (Seyda border): a scenario defect. At y -70600 the border is the shore of the bay, with LAND below the water line, so A drifted in the water. The spots moved to dry ground at y -69250, checked against the ESM's LAND.
 - s1553 (barter crate): a real defect, finding 159 (OT3-1630). The server row written on cell entry was wiped by the Barter window's first resolve().
 - s1567: written for finding 158 (dispose of a corpse, then the respawn), with a TEST_HOOKS button hook. Unrun.
+
+## Pass 95 (2026-12-04): s1555's relog step on 4af9ae17 (finding 117 again)
+
+- **Finding 117 (OT3-1580), third fix (client Lua, rebake):** the pre-restore hold stopped the report of Therdon2Script's pre-Welcome Disable, but the engine kept Therdon2 disabled. A's own disable and enable had cancelled out (no fact), so the cell state named him neither way and nothing put him back. A dropped toggle is now undone on the engine unless a network apply already set the ref.
