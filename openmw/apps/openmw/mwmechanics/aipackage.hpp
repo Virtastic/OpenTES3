@@ -187,6 +187,7 @@ namespace MWMechanics
         mutable bool mTargetNotFound = false;
         bool mIsShortcutting = false; // if shortcutting at the moment
         bool mShortcutProhibited = false; // shortcutting may be prohibited after unsuccessful attempt
+        bool mLegCut = false; // OT3-1611: this plan's straight leg was cut at a cliff (the edge is no arrival)
 
         friend class AiSequence;
 

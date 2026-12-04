@@ -102,6 +102,7 @@ void MWMechanics::AiPackage::reset()
     mShortcutProhibited = false;
     mShortcutFailPos = osg::Vec3f();
     mTargetNotFound = false;
+    mLegCut = false;
 
     mPathFinder.clearPath();
     mObstacleCheck.clear();
@@ -173,6 +174,8 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
 
         if (!mIsShortcutting)
         {
+            bool rebuilt = false;
+            bool losStraight = false; // the plan was replaced by a straight leg to a destination in sight
             if (wasShortcutting || doesPathNeedRecalc(dest, actor)) // if need to rebuild path
             {
                 const ESM::Pathgrid* pathgrid
@@ -203,6 +206,8 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                     mPathFinder.buildLimitedPath(actor, position, dest, pathgridGraph, agentBounds, navigatorFlags,
                         areaCosts, endTolerance, pathType);
                 mRotateOnTheRunChecks = 3;
+                rebuilt = true;
+                mLegCut = false;
 
                 // give priority to go directly on target if there is minimal opportunity
                 if (destInLOS && mPathFinder.getPath().size() > 1)
@@ -216,6 +221,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                     {
                         mPathFinder.clearPath();
                         mPathFinder.addPointToPath(dest);
+                        losStraight = true;
                     }
                 }
             }
@@ -228,23 +234,38 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                 // navmesh plan could be made, and the leg added below from a partial plan's end to the
                 // destination) are cut at the first cliff for a walker: Dagoth Ur walked off
                 // Akulakhan's walkway into the lava after a player standing at the Heart.
+                // Review (finding 145): the guard casts up to 64 rays, so it runs once per plan (when
+                // the path was just rebuilt, or the first time a partial plan is extended), never on
+                // every reaction tick of a walker already on its way; and mLegCut makes the edge the
+                // end of the walk, not an arrival (see the completion check below).
+                // The leg straight to a destination in sight (just above) is one too: "in sight" is a
+                // ray at eye height, and a player across a chasm is in sight.
                 const bool straight = mPathFinder.getPath().size() == 1
-                    && std::strcmp(mPathFinder.getLastPathSource(), "straight") == 0;
+                    && (losStraight || std::strcmp(mPathFinder.getLastPathSource(), "straight") == 0);
                 if (straight && !actorCanMoveByZ)
                 {
-                    const osg::Vec3f end = clampWalk(position, lastPos);
-                    mPathFinder.clearPath();
-                    if ((end - position).length() > 1.f)
-                        mPathFinder.addPointToPath(end);
+                    if (rebuilt)
+                    {
+                        const osg::Vec3f end = clampWalk(position, lastPos);
+                        if ((end - lastPos).length() > 1.f)
+                        {
+                            mLegCut = true;
+                            mPathFinder.clearPath();
+                            if ((end - position).length() > 1.f)
+                                mPathFinder.addPointToPath(end);
+                        }
+                    }
                 }
                 else if (distance(dest, lastPos) > 100) // End of the path is far from the destination
                 {
                     // Adds the final destination to the path, to try to get to where you want to go
                     if (actorCanMoveByZ)
                         mPathFinder.addPointToPath(dest);
-                    else
+                    else if (!mLegCut)
                     {
                         const osg::Vec3f end = clampWalk(lastPos, dest);
+                        if ((end - dest).length() > 1.f)
+                            mLegCut = true;
                         if ((end - lastPos).length() > 1.f)
                             mPathFinder.addPointToPath(end);
                     }
@@ -269,6 +290,17 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
 
     mPathFinder.update(position, pointTolerance, DEFAULT_TOLERANCE, updateFlags, agentBounds, getNavigatorFlags(actor));
 
+    // OT3-1611 review (finding 145): a walk cut at a cliff ends at the edge, but the walker has NOT
+    // arrived: reporting it would finish an AiTravel or AiEscort (GetAIPackageDone) or a pursuit at
+    // the brink. It stands there facing its destination and plans again on the next reaction tick.
+    if (!isDestReached && mLegCut && mPathFinder.checkPathCompleted())
+    {
+        actor.getClass().getMovementSettings(actor).mPosition[0] = 0;
+        actor.getClass().getMovementSettings(actor).mPosition[1] = 0;
+        zTurn(actor, getZAngleToPoint(position, dest));
+        world->removeActorPath(actor);
+        return false;
+    }
     if (isDestReached || mPathFinder.checkPathCompleted()) // if path is finished
     {
         // turn to destination point
