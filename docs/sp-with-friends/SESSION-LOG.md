@@ -561,4 +561,7 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   fight scripts (NPC against NPC), replenishammo and barenAlenScript (an NPC's own shared
   inventory) are world effects, as designed.
 - **Finding 129** (OT3-1593): landDeedChest and sirilonweChest count a per-character container on the peer.
-- Cross-cell writes from client-class scripts (12 in retail) are never filed: finding 130.
+- **Finding 130** (OT3-1594, open, not fixed): a client-class script's write to an object local in another cell
+  (12 retail scripts, listed on the ticket) is never filed. It is lost at relog, and an older own value replays
+  over it (MG_ReturnBook: the StealBook dialogue files Edwinna's bookInBox 0). Lead for the next pass: build
+  the member-writes.json fix the ticket describes.
