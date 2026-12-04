@@ -1,11 +1,13 @@
 #include "textureatlas.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <string>
 #include <mutex>
 #include <tuple>
 
@@ -687,7 +689,14 @@ namespace SceneUtil
         osg::ref_ptr<osg::Image> atlas = new AtlasImage(static_cast<std::int64_t>(total));
         atlas->setImage(w, h, 1, format, format, GL_UNSIGNED_BYTE, data, osg::Image::USE_NEW_DELETE);
         atlas->setMipmapLevels(offsets);
-        atlas->setFileName("atlas");
+        // OT3-1450: a name of its own. osg::Image::compare calls two images with the same non-empty
+        // name, size, format, mip offsets and modified count equal without reading their data, and
+        // the shared state manager shares textures by that compare. With one name for every atlas,
+        // two different atlases of one layout (common: 512x512 DXT1 with the same tile sizes) became
+        // one texture across meshes, and the second mesh's remapped UVs sampled the first mesh's
+        // atlas: wrong tiles, or its empty (zero, so black) area -- s992's black wall panels.
+        static std::atomic<unsigned long long> sAtlasSerial{ 0 };
+        atlas->setFileName("atlas#" + std::to_string(++sAtlasSerial));
         result.mImage = atlas;
         result.mBytes = total;
         result.mGutter = gutter;

@@ -270,6 +270,24 @@ namespace
         EXPECT_STREQ(r.mRefused, "inputs");
     }
 
+    // OT3-1450: two atlases of one layout but different tiles must never compare equal, or the shared
+    // state manager (osgDB::SharedStateManager, by StateAttribute::compare -> Image::compare) hands one
+    // mesh the other's atlas. Fails with the old fixed name "atlas".
+    TEST(SceneUtilTextureAtlas, twoAtlasesOfOneLayoutNeverCompareEqual)
+    {
+        auto a = makeDxt(64, 64, 10), b = makeDxt(32, 32, 50);
+        auto c = makeDxt(64, 64, 20), d = makeDxt(32, 32, 60);
+        AtlasResult r1 = buildDxtAtlas({ a.get(), b.get() });
+        AtlasResult r2 = buildDxtAtlas({ c.get(), d.get() });
+        ASSERT_TRUE(r1.mImage);
+        ASSERT_TRUE(r2.mImage);
+        ASSERT_EQ(r1.mImage->s(), r2.mImage->s());
+        ASSERT_EQ(r1.mImage->t(), r2.mImage->t());
+        EXPECT_NE(r1.mImage->compare(*r2.mImage), 0);
+        osg::ref_ptr<osg::Texture2D> t1 = new osg::Texture2D(r1.mImage), t2 = new osg::Texture2D(r2.mImage);
+        EXPECT_NE(t1->compare(*t2), 0);
+    }
+
     TEST(SceneUtilTextureAtlas, copiesTilesExactlyAndKeepsAFullMipChain)
     {
         auto a = makeDxt(64, 64, 10);
