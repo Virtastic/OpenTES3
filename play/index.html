@@ -1847,6 +1847,14 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
 // /mwdata load paths. ?lightquad=A|B: inverse-square light falloff (OT3-1169, batch item 36).
 // ?nightlift=1: clear night sky +2% and its fog toward the moon tint (OT3-1351/1267, item 37).
 // ?expfog=1 (OT3-1172, item 35) is a settings line in the [Fog] block, not here.
+// OT3-1548 (QA, OFF by default): ?cacheexpiry=N writes [Cells] cache expiry delay = N seconds
+// (1..600) for a page-only A/B of the 5 s engine default, which with preloading off reloads meshes at
+// crossings. No query (or a bad value) = no line, so the engine default stands.
+function omwCacheExpiryLine(search){
+  var m = /[?&]cacheexpiry=(\d{1,3})(?:&|#|$)/.exec(String(search || ''));
+  var n = m ? +m[1] : 0;
+  return n >= 1 && n <= 600 ? 'cache expiry delay = ' + n + '\n' : '';
+}
 function omwLookCfgLines(search){
   search = String(search || '');
   var out = [];
@@ -3480,6 +3488,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            (/[?&]preload=1\b/.test(location.search) ? '' :
              ('preload doors = false\n' +
               'preload exterior grid = false\n')) +
+           omwCacheExpiryLine(location.search) + // OT3-1548: ?cacheexpiry=N, nothing by default
            '[Game]\n' +
            // MP: 7168 so a friend stays drawn across a cell (backlog 348); solo keeps 4096 on mid/high.
            'actors processing range = ' + (ENV.OPENMW_MP_URL ? TIER.actors : (TIER.actors === '7168' ? '4096' : TIER.actors)) + '\n' +
