@@ -1061,3 +1061,28 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
     (cell -20,17), replayed by 117's path. ColonyEstateTimer / ColonyReportTimer are client-class global timers on the
     character's own days. Already covered by 056/061/087/093.
 - No new finding. Next finding 176.
+
+## Pass 117
+
+- **Test-hook compile check (lesson of 48cfd86a1, fixed in 4c0a90046).** `~/opentes3-work/bin/syn-hooks.sh <tree> <file>...`
+  (outside the repo, beside syn.sh; its includes are kept in `~/opentes3-work/syn-inc/`: the emscripten stub, the
+  emdawn webgpu headers and SDL 2.30.9's public headers). It runs host `g++ -fsyntax-only` on each file twice, without
+  and with `-DOMW_TEST_HOOKS`; a `.hpp` is compiled alone (a unit that includes only that header), which is what catches
+  an inline body using a type the header only forward-declares. No docker, no build lock. Checked: 48cfd86a1's
+  container.hpp fails exactly as the bake did (`container.hpp:37:78: invalid use of incomplete type 'const class
+  MWWorld::Class'`); every header under openmw/apps/openmw with an `OMW_TEST_HOOKS` block passes both ways on the
+  current head.
+  - **Agent brief note:** an agent that touches engine C++ runs
+    `~/opentes3-work/bin/syn-hooks.sh <worktree> <every .cpp/.hpp it changed>` before committing, and every line must
+    read `ok`. A test-hook body goes in the `.cpp`, never inline in the header.
+- Solstheim, pass 116's open items, read against the retail scripts:
+  - **Skaal village (BM_SkaalAttack).** skaalwere1-6Script's WerewolfDead tally and wereskaalScript's
+    GetDeadCount/Player->AddSpell are the kill-counter and death-state cases already handled (036, 054, 110, 163, and
+    worldstate's OT3-1430 path); the werewolves' journal-gated Disable is effectcheck's base-state case (116). No defect.
+  - **Thirsk (BM_MeadHall, BM_Trial).** ThirskRubble, ThirskBuilder, thirskdudes and meadhallhead are journal-gated
+    Enable/Disable on the reader's own journal (116's member-gated path). No defect found on reading.
+  - **Gandrung Caverns (BM_Smugglers).** smugScript's OnDeath `smugDead + 1` and smugdeadScript's `smugDead >= 5 ->
+    BM_Smugglers 97` are the 036/163 tally (the killer's OnDeath write counts; witnesses are credited by 163);
+    smugcheckScript's GetDistance stage is the reader's own. The smugglers' containers are ordinary per-character loot.
+    Not run in a harness this pass.
+- No new finding. Next finding 176.
