@@ -968,3 +968,14 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   is toward A only (OT3-504), and a guard chasing A never arrests B (015). A forked or moved copy of the witness
   is the original ref on A's client (variants live only on the peer), so the claim's address holds.
 - Notes only; next finding 168.
+
+## Pass 109 (2026-12-04): the browser half, GPU loss and leaving the page
+
+- **Finding 168 (OT3-1642), fixed.** A lost WebGL context or WebGPU device reloaded the page without setting
+  `__omwAllowLeave`, so the page's own "Leave site?" guard asked first; Cancel stranded the player on a dead
+  canvas. `window.__omwGpuReload` now marks the reload deliberate and waits up to 5 s for the save flush.
+- **Read, no defect:** a hidden tab (the server's `vis:` keeps the client idle-not-gone, busy.ts bounds it, the
+  frame pump takes over from rAF); a reload or Back mid-barter (finding 040 settles it), mid-trade (OT3-953
+  suspends it) and mid-dialogue (dialogue locks are released on disconnect); chat and page dialogs take focus
+  only on the player's own action.
+- Next finding 169.
