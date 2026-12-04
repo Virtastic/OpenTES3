@@ -916,3 +916,26 @@ test('finding 162: a self-toggle mirroring a client-toggled ref\'s GetDisabled (
   assert.deepEqual(t.refs['raven rock']?.[key('ex_co_ship_baro')]?.ops, ['disable', 'enable'], JSON.stringify(t.refs));
   assert.equal(t.refs['raven rock']?.[key('twin_ship')], undefined);
 });
+
+// OT3-1638 (finding 164): Tribunal's IgnatiusScript2 sets Ignatius's own DisabledBots once each of
+// his eight bots has GetDeadCount 1, and his reward greeting reads that local. The bots are the
+// character's (IgnatiusBBot2Script, client class, enables and disables them), but the tally script
+// was world class: the peer read the world's count, so one friend's kills paid every friend at the
+// stage, and after two had fought them `== 1` never held again. A twin counting actors only a world
+// script toggles stays world.
+test('finding 164: a kill tally of actors a client script toggles (IgnatiusScript2) is client class', () => {
+  const tally = (name: string, a: string, b: string) => `Begin ${name}\nshort DisabledBots\nshort nolore\nif ( MenuMode == 1 )\n\tReturn\nendif\nif ( DisabledBots == 1 )\n\tReturn\nendif\nif ( GetDeadCount ${a} == 1 )\n\tif ( GetDeadCount "${b}" == 1 )\n\t\tset DisabledBots to 1\n\tendif\nendif\nEnd`;
+  const t = run([[
+    scpt('ignatiusbbot2script', 'begin IgnatiusBBot2Script\nif ( GetJournalIndex MS_BattleBots2 < 1 )\n\tcenturion_spider_bbot3->disable\n\t"centurion_steam_bbot4"->disable\nelse\n\tcenturion_spider_bbot3->enable\n\tcenturion_steam_bbot4->enable\nendif\nend'),
+    npc('script_ignbbot2', 'IgnatiusBBot2Script'),
+    scpt('ignatiusscript2', tally('IgnatiusScript2', 'centurion_spider_bbot3', 'centurion_steam_bbot4')), npc('ignatius_flaccus2', 'IgnatiusScript2'),
+    scpt('worldtoggle', 'Begin WorldToggle\nif ( GetSecondsPassed > 0 )\n\tlone_a->Disable\nendif\nEnd'), npc('toggler', 'WorldToggle'),
+    scpt('twintally', tally('TwinTally', 'lone_a', 'lone_b')), npc('twin_npc', 'TwinTally'),
+    npc('centurion_spider_bbot3', ''), npc('centurion_steam_bbot4', ''), npc('lone_a', ''), npc('lone_b', ''),
+    cellRefs("Mournhold, Ignatius Flaccus' House", [[1, 'script_ignbbot2'], [2, 'ignatius_flaccus2'], [3, 'centurion_spider_bbot3'], [4, 'centurion_steam_bbot4'], [5, 'toggler'], [6, 'twin_npc'], [7, 'lone_a'], [8, 'lone_b']]),
+  ]]);
+  const c = t.classes;
+  assert.equal(c.ignatiusbbot2script.run, 'client');
+  assert.deepEqual([c.ignatiusscript2.run, c.ignatiusscript2.analysis.readsPlayer], ['client', ['dead-tally']]);
+  assert.equal(c.twintally.run, 'world', 'a tally of actors only a world script toggles stays world');
+});

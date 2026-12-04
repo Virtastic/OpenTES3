@@ -226,6 +226,39 @@ export function mirrorGatedSelfToggle(text) {
   return toggles && mirrored.size ? [...mirrored].sort() : null;
 }
 
+/** Finding 164 (OT3-1638): A SCRIPT THAT ONLY TALLIES KILLS OF THE CHARACTER'S ACTORS. Tribunal's
+ *  IgnatiusScript2 (Ignatius Flaccus's second house, MS_BattleBots2) does nothing but set its own
+ *  `DisabledBots` once `GetDeadCount <bot> == 1` holds for all eight bots, and his reward greeting
+ *  is gated on that local. The bots are the character's (IgnatiusScript / IgnatiusBBot2Script,
+ *  client class, enable, disable and start them), and their kills the character's tally (OT3-319),
+ *  but IgnatiusScript2 was world class: the peer read the WORLD's tally, so one friend's kills
+ *  paid every friend at the stage, and once two had fought the bots the count was 2 and `== 1`
+ *  never held again. Its sibling IgnatiusScript (same checks) was already client class. Narrow:
+ *  only if / elseif / else / endif / return, locals declared and set to numbers, conditions on
+ *  `MenuMode`, its own locals or `GetDeadCount <id>`; no other statement. Returns the counted ids
+ *  (lowercased, sorted, non-empty), or null. The caller requires each to be toggled or started by
+ *  a character's own script. */
+export function deadCountTally(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(), dead = new Set();
+  for (const l of lines) { const m = l.match(/^(short|long|float)\s+([^\s,;]+)/); if (m) locals.add(m[2]); }
+  for (const l of lines) {
+    if (/^(short|long|float|begin|end|endif|else|return)\b/.test(l)) continue;
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s && locals.has(s[1])) continue;
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const cond = c[1].trim();
+    if (/^menumode\s*(==|=)\s*[01]$/.test(cond)) continue;
+    const d = cond.match(/^getdeadcount\s*,?\s*(?:"([^"]+)"|(\S+))\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (d) { dead.add(d[1] ?? d[2]); continue; }
+    const v = cond.match(/^([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (v && locals.has(v[1])) continue;
+    return null;
+  }
+  return dead.size ? [...dead].sort() : null;
+}
+
 /** Finding 117 (OT3-1580): the other objects' locals a script reads in a condition
  *  (`if ( therdon.change == 1 )`), as [object, local] pairs, lowercased, sorted, deduplicated. */
 export function memberReadsOf(text) {
@@ -1451,6 +1484,15 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
     if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length) continue;
     const mirrored = mirrorGatedSelfToggle(text);
     if (mirrored && mirrored.every(clientToggled)) a.readsPlayer = [...new Set([...a.readsPlayer, 'mirror-gate'])].sort();
+  }
+  // Finding 164 (OT3-1638): a kill tally of actors that a character's own script toggles or starts.
+  const handled = (obj) => clientToggled(obj) || [...db.scripts].some(([sid, st]) => mine(sid)
+    && new RegExp(`(^|\\n)\\s*(?:"${esc(obj)}"|${/\s/.test(obj) ? '(?!)' : esc(obj)})\\s*->\\s*(enable|disable|startcombat)\\b`, 'i').test(st));
+  for (const [id, text] of db.scripts) {
+    const a = analysis.get(id);
+    if (!(classes[id]?.attachedTo ?? []).length || !a || a.readsPlayer.length) continue;
+    const counted = deadCountTally(text);
+    if (counted && counted.every(handled)) a.readsPlayer = [...new Set([...a.readsPlayer, 'dead-tally'])].sort();
   }
 }
 
