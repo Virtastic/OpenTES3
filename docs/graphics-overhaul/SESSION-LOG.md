@@ -2180,3 +2180,6 @@ Notes only: nothing applied to the repo, no bake, no sweep.
   (context moved by OT3-1642, 5d6ad0e54); applied with `-C2` and regenerated against that head (same 2451 lines; old
   copy `rank1-all.pre171.diff`). After the refresh all 14 diffs `git apply` rc 0 in order: rank1, rank2, rank3, rank5,
   rank6, rank6b, rank7, rank10, look 1237, 1273, 1288, 1359, 1350, 1233 (79 files, +2561/-272). No tests run, no bake. Notes only.
+
+## Pass 172 (2026-12-04)
+Stack re-validated on 1545a7245 with the new `stack-check.sh`: 14 apply rc 0; fixed look-1359 (webgpu-wgsl omwfx list) and look-1237 (tsc) test breaks; 160/150/0/10, tsc rc 0, Lua 4338/0 RUNNER COMPLETE. Notes only.

@@ -51,6 +51,18 @@ Details per patch (switches, costs, proof runs):
 | `rank7-hidpi-hu1.diff` (OT3-1521 HU1, pass 128) | Sharp text and HUD on HiDPI laptops (MacBook, 1440x900 at DPR 2: native 2880x1800 canvas, GUI scale 2.00 instead of 1.75 upscaled); no change on DPR-1 screens under 4 MP; resize keeps SSAA | scene pixels unchanged; +1.2 MP final blit and GUI fill: < 0.1 ms A750, ~0.2 ms iGPU; +5 MB framebuffer | `?nativeui=0` | engine rebake | none (vanilla HUD, sharper) | s1285 screenshots 1440x900 DPR 2, default vs `?nativeui=0`; s989 same viewport frame p50 within +0.1 ms; DPR-1 1280x720 s989 = base bake |
 | `rank10-localmap.diff` (OT3-1526 LM1+LM4, pass 130) | Same minimap; a cell crossing no longer draws each new map segment 4 times (draw once after a confirmed draw, 30-frame bound) and the map camera loses its MSAA target | est. -1 to -3 ms on the crossing frames (mid), 0 between crossings | `?mapdraw=4` `?mapmsaa=1` | engine rebake (TEST_HOOKS for the counter) | none | s992 both renderers default vs `S992_QUERY='mapdraw=4&mapmsaa=1'`: `__omwLocalMap.draws/segments` 1.0 vs 4.0, minimap crop within 2/255, no black segment; s989 or s1549 crossing p95 with `&mapdraw=4` |
 
+## Stack check (pass 172, fresh `git archive` of OpenTES3 1545a7245)
+- One command now: `~/opentes3-work/gfx-diffs-combined/stack-check.sh [repo] [rev]` (archive, apply the 14 in order,
+  union of named server tests + `tsc --noEmit` + Lua runner, all through `ci/capped.sh`; never bakes or sweeps).
+- All 14 `git apply` rc 0 in order (rank1, rank2, rank3, rank5, rank6, rank6b, rank7, rank10, look 1237, 1273, 1288,
+  1359, 1350, 1233).
+- First run found two stack-only breaks (pass 171 checked apply only): `webgpu-wgsl.test.ts` pins the omwfx list and
+  look 1359 adds `underwaterwobble.omwfx` (1 fail); look 1237's new `look-splash-page.test.ts` failed `tsc` (a `.ts`
+  import path, a `string | undefined` tuple). Fixed in the diffs: `look-OT3-1359.diff` gains the test-list hunk
+  (sha256 `ae01d5d79392`), `look-OT3-1237.diff` two test lines (`9d27a013e3ed`); old copies `*.pre172.diff`.
+- After the fix: union of 15 named test files **160 tests, 150 pass, 0 fail, 10 skip** (naga/WGSL bake absent);
+  `tsc --noEmit` **rc 0**; Lua runner **4338 passed, 0 failed, RUNNER COMPLETE**. Engine C++/GLSL/WGSL: bake only.
+
 ## Stack check (pass 139, fresh `git archive` of OpenTES3 9e39a9877, includes cd39fe748)
 - All eight `git apply --check` clean in order rank1 -> rank2 -> rank3 -> rank5 -> rank6 -> rank6b -> rank7 -> rank10,
   applied cumulatively. sha256 prefixes: rank1 `d49a1be66bdd`, rank2 `9eb2b8c788b8`, rank3 `0b3daf0501d2`, rank5
