@@ -463,6 +463,23 @@ namespace MWRender
             stateset->setAttributeAndModes(material, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
             stateset->addUniform(
                 new osg::Uniform("colorMode", 0), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+#ifdef __EMSCRIPTEN__
+            // OT3-1538: on the web the shaders read the flat osg_FrontMaterial_* uniforms that
+            // ShaderVisitor sets once per stateset (shadervisitor.cpp), never the osg::Material
+            // above, so Invisibility/Chameleon/ghost/range fades drew solid. Mirror the override
+            // material as OVERRIDE uniforms (the leaf ones are not PROTECTED, and the WebGPU
+            // bridge's leafUniform honours OVERRIDE too). Same values as desktop GL draws:
+            // colorMode 0 + a fresh osg::Material (emission/specular black, shininess 0).
+            const auto ov = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE;
+            stateset->addUniform(new osg::Uniform("osg_FrontMaterial_diffuse", osg::Vec4f(1, 1, 1, mAlpha)), ov);
+            stateset->addUniform(new osg::Uniform("osg_FrontMaterial_ambient", osg::Vec4f(1, 1, 1, 1)), ov);
+            stateset->addUniform(
+                new osg::Uniform("osg_FrontMaterial_emission", material->getEmission(osg::Material::FRONT)), ov);
+            stateset->addUniform(
+                new osg::Uniform("osg_FrontMaterial_specular", material->getSpecular(osg::Material::FRONT)), ov);
+            stateset->addUniform(
+                new osg::Uniform("osg_FrontMaterial_shininess", material->getShininess(osg::Material::FRONT)), ov);
+#endif
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override
@@ -470,6 +487,10 @@ namespace MWRender
             osg::Material* material
                 = static_cast<osg::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
             material->setAlpha(osg::Material::FRONT_AND_BACK, mAlpha);
+#ifdef __EMSCRIPTEN__
+            if (osg::Uniform* u = stateset->getUniform("osg_FrontMaterial_diffuse"))
+                u->set(osg::Vec4f(1, 1, 1, mAlpha));
+#endif
         }
 
     private:

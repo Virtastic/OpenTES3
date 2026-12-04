@@ -506,6 +506,12 @@ namespace NifOsg
             osg::Vec4f diffuse = mat->getDiffuse(osg::Material::FRONT_AND_BACK);
             diffuse.a() = value;
             mat->setDiffuse(osg::Material::FRONT_AND_BACK, diffuse);
+#ifdef __EMSCRIPTEN__
+            // OT3-1538: the web shaders read osg_FrontMaterial_diffuse (shadervisitor.cpp), not the
+            // material, so push the faded alpha into it as MaterialColorController does.
+            if (osg::Uniform* u = stateset->getUniform("osg_FrontMaterial_diffuse"))
+                u->set(diffuse);
+#endif
         }
     }
 
