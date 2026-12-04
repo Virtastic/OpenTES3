@@ -503,4 +503,19 @@ function shared.abilityRestoreShift(active, recordIds, abilityOf)
     return shift
 end
 
+-- OT3-1613 (finding 142): the first Escort package (with a destination) aimed at `targetId` in an
+-- actor's package stack, walked by `forEach(cb)` (I.AI.forEachPackage). Not the active package: a
+-- fight puts AiCombat on top and keeps the escort under it. Nil when there is none.
+function shared.escortPackageFor(forEach, targetId)
+    local found = nil
+    pcall(forEach, function(p)
+        if found then return end
+        local ok, hit = pcall(function()
+            return p.type == 'Escort' and p.destPosition ~= nil and p.target ~= nil and p.target.id == targetId
+        end)
+        if ok and hit then found = p end
+    end)
+    return found
+end
+
 return shared

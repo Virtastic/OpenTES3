@@ -987,6 +987,27 @@ do
 end
 
 -- OT3-1063 (finding 038): the party's travel fare is the leader's fare per head.
+print('finding 142: an escort under attack is still an escort (the Escort package below AiCombat)')
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local sh = require('scripts.mp.shared')
+  local pl = { id = 'p1' }
+  local dest = { x = 1, y = 2, z = 3 }
+  -- aisequence.cpp stack: AiCombat goes on top and does not cancel the escort beneath it.
+  local stack = { { type = 'Combat', target = { id = 'wolf' } },
+    { type = 'Escort', target = { id = 'p1' }, destPosition = dest, duration = 0 } }
+  local function forEach(cb) for _, p in ipairs(stack) do cb(p) end end
+  local pkg = sh.escortPackageFor(forEach, pl.id)
+  check('finding 142: the escort is found under the fight', pkg ~= nil and pkg.destPosition == dest)
+  check('finding 142: an escort of someone else is not ours', sh.escortPackageFor(forEach, 'p2') == nil)
+  check('finding 142: a stack without an escort answers nil', sh.escortPackageFor(function(cb) cb(stack[1]) end, 'p1') == nil)
+  -- companion.lua's followedPlayer reads the stack, not the active package, for the escort.
+  local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  local fp = cp:match('local function followedPlayer%(%)(.-)\nend\n')
+  check('finding 142: followedPlayer does not take the ACTIVE package for the escort',
+    fp ~= nil and fp:find('getActivePackage', 1, true) == nil and fp:find('escortPackageFor', 1, true) ~= nil)
+end
+
 print('shared.lua -- the party travel fare is per head')
 do
   package.loaded['scripts.mp.shared'] = nil

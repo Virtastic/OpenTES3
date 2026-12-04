@@ -152,8 +152,13 @@ local function followedPlayer()
     if t then return t, nil end
     t = playerAmong('Escort')
     if not t then return nil, nil end
-    local okp, pkg = pcall(function() return I.AI.getActivePackage() end)
-    if not (okp and pkg and pkg.type == 'Escort' and pkg.destPosition) then return nil, nil end
+    -- OT3-1613 (finding 142): the Escort package anywhere in the stack, not the ACTIVE one. A fight
+    -- stacks AiCombat on top and keeps the escort below it (AiCombat does not cancel others,
+    -- aisequence.cpp stack), so an escort attacked on the road read as "follows nobody": the holder
+    -- sent a dismissal, every viewer's puppet dropped its Escort (MP_ActorAI), and the escorting
+    -- player's own client then dismissed it on the server and on the holder for good.
+    local pkg = require('scripts.mp.shared').escortPackageFor(function(cb) I.AI.forEachPackage(cb) end, t.id)
+    if not pkg then return nil, nil end
     local d = pkg.destPosition
     return t, { x = d.x, y = d.y, z = d.z, duration = pkg.duration or 0 }
 end
