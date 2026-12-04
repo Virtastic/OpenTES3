@@ -13,18 +13,24 @@ Priorities: P0 = urgent, P1 = high, P2 = medium, P3 = low.
 
 ## Ranked top 10
 
+Re-ranked by pass 52 (2026-12-04) with everything passes 42-52 found: perf first (the CPU savings and the
+integrated-GPU hang are the largest wins for players today), then the look. Every item fits `perf-budget.md`.
+
 | # | what | tickets |
 |---|---|---|
-| 1 | Post-process AA pass: runs and works since release 5 (31-50% fewer hard steps, cost inside the noise); s1068's FAILs are its own detectors, fixed by the still-pixel flat test, the HUD mask, sparse views and more poses | OT3-1068, OT3-1283, OT3-1289, OT3-1295, OT3-1300, OT3-1214 |
-| 2 | Settle "dark to light": s1280 night-aware detectors and attribution runs (the Bitter Coast rock band folded in), then the stats hooks | OT3-1106, OT3-1105 |
-| 3 | Measure the texture atlas on retail data (builds since release 5; at most 3% of Seyda Neen's draws; s1283 with `MEASURE_ON=1`) | OT3-1069 |
-| 4 | Night posterization and the tone base: dither, then an RGBA16F scene and a filmic curve (the E4 toe rule folded in) | OT3-1104, OT3-1110 |
-| 5 | The original's clamps and distances back (free, no new look): interior fog distance and colour, the exterior lamps' day cap, the sea-glow lights' attenuation and reach, particle lighting clamped, the underwater range, self-lit creature effects | OT3-1194, OT3-1269, OT3-1171, OT3-1188, OT3-1326, OT3-1312 |
-| 6 | The free demo out of openmw.data | OT3-1072 |
-| 7 | Actor draws: count, then one draw per NPC body | OT3-1108, OT3-1114 |
-| 8 | Mipmaps for the world textures without them (31 world textures) | OT3-1070 |
-| 9 | A stable light cut (with the light-list cache fix; glow and negative lights rank last) | OT3-1071, OT3-1049, OT3-1191 |
-| 10 | Measure before GPU-heavy work: telemetry that tells CPU from GPU, a GPU-aware tier (now urgent: OT3-1499's iGPU hang on "high"; cap integrated GPUs at 2048 shadows, `perf-integrated-gpu-shadow-cap.md`), `vd=` on the line, the interior lamp cost; keep every shader FXC-clean (OT3-1500) | OT3-1074, OT3-1134, OT3-1239, OT3-1229, OT3-1500 |
+| 1 | Per-frame CPU savings bundle (table below): atomic OSG ref counts, the WebGL2 uniform walk, stable light StateSets, WebGPU bindResources fast path, GL glue, WebGPU timers off, OpenAL listener, ICO flush. About 5.6-8.5 ms a frame on WebGL2, 4.1-6.9 ms on WebGPU, no look change | OT3-1162, OT3-1507, OT3-1510, OT3-1513, OT3-1514, OT3-1506, OT3-1503, OT3-1502, OT3-1505 |
+| 2 | Integrated GPUs safe: cap them at 2048 shadows and vd 12288 (OT3-1499's device hang), adapter class on the telemetry line, a first-frames watchdog; GPU-aware tier and CPU/GPU telemetry; keep every shader FXC-clean | OT3-1499, OT3-1134, OT3-1074, OT3-1500, OT3-1239 |
+| 3 | Post-process AA pass: runs since release 5 (31-50% fewer hard steps, cost inside the noise); s1068's detector fixes | OT3-1068, OT3-1283, OT3-1289, OT3-1295, OT3-1300, OT3-1214 |
+| 4 | Settle "dark to light": s1280 night-aware detectors and attribution runs, then the stats hooks | OT3-1106, OT3-1105 |
+| 5 | Night posterization and the tone base: dither, then an RGBA16F scene and a filmic curve; dawn/dusk colour curves eased and mixed in linear light (zero frame cost) | OT3-1104, OT3-1110, OT3-1515 |
+| 6 | The original's clamps and distances back (free, no new look): interior fog, the exterior lamps' day cap, sea-glow lights, particle lighting, the underwater range, self-lit creature effects; interior water without the fake sun glint | OT3-1194, OT3-1269, OT3-1171, OT3-1188, OT3-1326, OT3-1312, OT3-1517 |
+| 7 | HiDPI sharpness of the vanilla UI: native canvas with the budget moved to the scene render scale, fonts re-rasterised on a scale change, the inventory doll and race preview at device resolution with AA (zero per-frame cost) | OT3-1521, OT3-1519 |
+| 8 | Textures: mipmaps for the 31 world textures without them; measure the atlas on retail data (s1283 `MEASURE_ON=1`) | OT3-1070, OT3-1069 |
+| 9 | Actor draws and lights: one draw per NPC body; a stable light cut (shares SG1's stable light StateSets) | OT3-1108, OT3-1114, OT3-1071, OT3-1049, OT3-1191 |
+| 10 | Land and distance: composite map level 1 (CM1) with height-blended terrain transitions; distant lamps paged (PL1); the local-map crossing draw once (LM1) | OT3-917, OT3-1073, OT3-1143, OT3-1049 |
+
+Also open, not ranked: the free demo out of openmw.data (OT3-1072, download size), the world map (OT3-1520), the
+bake order and realism track below.
 
 ### Per-frame CPU savings from passes 42-48 (pick an order)
 
@@ -243,3 +249,4 @@ the demo split (OT3-1072).
 | `water-interior-fake-sun-glint-lamps.md` (pass 50) | P2 (IW1), P3 (IW2, IW3) | Interior water: a hard glint from Morrowind's fixed interior "sun" (north-west, 32 degrees up) shows on cave pools facing one way only, lamps never glint on water (`doSpecularLighting` is clustered-only, impossible on the web), and interiors redraw every static into the reflection (clamp 2) unmeasured. No sun on interior water, 4 nearest lamps instead (IW1, under 0.1 ms GPU); measure the interior reflection pass and tier it (IW2) | OT3-1517 (new), OT3-1049 |
 | `ui-inventory-doll-hidpi-aliasing.md` | the inventory doll is a fixed 512x1024 RTT with a fixed aspect, magnified and stretched on HiDPI and never anti-aliased (web MSAA 0, post AA misses the RTT). Size it to widget x scale (ID1), 4x MSAA on this RTT only (ID2), same for the race preview (ID3); zero per-frame cost | OT3-1519 (new) |
 | `ui-world-map-blocky-coast.md` | the world map samples the nearest WNAM vertex (2x2 flat blocks), thresholds the coast hard and has no mips. Bilinear + smoothstep alpha (WM1), CPU mips (WM2), cell size 36 on high (WM3); map-creation CPU only | OT3-1520 (new) |
+| `ui-hidpi-gui-scale-text-icons.md` (pass 52) | P2 (HU1, HU2), P3 (HU3-HU5) | The 4 MP canvas cap makes the browser upscale the whole frame, GUI included, on common HiDPI laptops (MacBook Air: 0.88, GUI scale 1.75); TTF fonts are rasterised once at boot and go soft after an SSAA, monitor or zoom change; GUI textures have no mips below scale 1. Native canvas with the budget as internal render scale (HU1), fonts follow the scale (HU2), pixel-snapped GUI (HU3), GUI mips (HU4), 2x cursor (HU5). Look stays vanilla | OT3-1521 (new), OT3-1519 |

@@ -804,3 +804,15 @@ seams, loading, local map, lava are covered. Two UI-render gaps had no note:
 - `ui-world-map-blocky-coast.md` (P3 WM1-WM3), OT3-1520. Comment 0f67a56c for both.
 - Queue: screenshot evidence for ID1 at DPR 2 when a run opens the inventory; MyGUI texture filtering on HiDPI
   (fonts/skins upscaled) if not already covered.
+
+## 2026-12-04: research pass 52 (worktree gfx1065-12040156)
+
+Run-free and read-only. Pass 51 (c960da00b) cherry-picked first. The remaining UI image paths:
+
+- New note `ui-hidpi-gui-scale-text-icons.md` (P2 HU1, HU2; P3 HU3-HU5), OT3-1521, comment 53e01e82. The 4 MP canvas
+  cap makes the browser upscale the whole frame including the GUI on common HiDPI laptops; TTF fonts (the web has no
+  retail `.fnt`) are rasterised once at boot at ceil(scale) and go soft after an SSAA, monitor or zoom change; GUI
+  textures are LINEAR without mips. Book/scroll fonts, icons, compass and bars, and the cursor folded into it.
+- INDEX ranked top 10 re-ranked with passes 42-52 (CPU savings bundle #1, iGPU safety #2, HiDPI UI #7, dawn/dusk and
+  interior water folded into #5/#6, land and distance #10; demo out of openmw.data moved to "also open").
+- Queue: DPR-2 screenshot evidence for HU1/ID1 when a run can set the viewport; the subsystem sweep is complete.
