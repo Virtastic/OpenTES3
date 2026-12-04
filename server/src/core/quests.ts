@@ -224,6 +224,9 @@ export interface QuestCtx {
   /** OT3-1463: stages `a` and `b` of the quest are written in different arms of one script if/else
    *  (MT_WritSaren 80 seen / 90 unseen): reaching one never passes through the other. */
   alternativeStages?(questId: string, a: number, b: number): boolean;
+  // OT3-1063 (finding 085): the topics the stage's own dialogue adds (AddTopic beside its Journal);
+  // party credit hands them on with the stage. Lowercased quest id.
+  stageTopics?(questId: string, idx: number): readonly string[] | undefined;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
@@ -1342,11 +1345,21 @@ export class Quests {
         m.peer.sendEvent('ChatMessage', serverLine(msg('srv.party.quest_behind', { quest: questId })));
         continue;
       }
+      // OT3-1063 (finding 085): the topics the writer's dialogue added with this stage (EB_Express
+      // 20's "delivery for Llaalam Dredil"). The member did not hear that dialogue, so without them
+      // the journal sends them to someone who has nothing to say about it.
+      const topics = this.ctx.stageTopics?.(questId.toLowerCase(), idx) ?? [];
       this.ctx.players.update(m.charId, (doc) => {
         (doc.journal ??= {})[questId] = idx;
         this.logEntry(doc, questId, idx, speaker);
+        if (topics.length > 0) {
+          const set = new Set(doc.topics ?? []);
+          for (const t of topics) set.add(t);
+          doc.topics = [...set].slice(-MAX_TOPICS);
+        }
       }, 'now');
       m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
+      if (topics.length > 0) m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
   }

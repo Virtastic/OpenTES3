@@ -294,7 +294,7 @@ const OPS = { '==': 'eq', '=': 'eq', '>=': 'ge', '>': 'gt', '<=': 'le', '<': 'lt
 /**
  * Parse a script body into blocks of effects. Returns
  *   { effects: [{ op, ref, args, line, stages: [{quest, index}] }], stagesSet: [{quest,index}],
- *     alternatives: [{quest, a, b}] }
+ *     alternatives: [{quest, a, b}], topics: [{quest, index, topic}] }
  * OT3-1463: `alternatives` are two stages of one quest written in different arms of the same
  * if/elseif/else chain (BILL_MT_WritSaren's OnDeath: "Journal MT_WritSaren 80" if the kill was
  * seen, else 90). One run of the script writes only one of them, so neither is ever a step on the
@@ -362,6 +362,20 @@ export function parseScript(text) {
     all.push(eff);
   });
   const stagesSet = [];
+  // OT3-1063 (finding 085): the topics an AddTopic in the SAME block as a `Journal quest index`
+  // adds (EB_Express 20's "delivery for Llaalam Dredil"). Whoever's journal reaches the stage has
+  // been given them; party credit hands them on with the stage (quests.ts creditParty).
+  const topics = [];
+  const topicSeen = new Set();
+  for (const e of all) {
+    if (e.op !== 'addtopic' || !e.args[0]) continue;
+    for (const j of e.block.journals) {
+      const k = `${j.quest}:${j.index}:${e.args[0]}`;
+      if (topicSeen.has(k)) continue;
+      topicSeen.add(k);
+      topics.push({ quest: j.quest, index: j.index, topic: e.args[0] });
+    }
+  }
   for (const e of all) {
     const st = [...e.block.journals, ...e.block.conds];
     const seen = new Set();
@@ -385,7 +399,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives };
+  return { effects: all, stagesSet, alternatives, topics };
 }
 
 /**
@@ -1090,6 +1104,17 @@ export function scan(files, opts = {}) {
     }
   }
   for (const q of Object.values(quests)) q.alternatives?.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  // OT3-1063 (finding 085): stage -> the topics its writer's same-block AddTopic adds
+  // (phase-quests.json `topics`: { "<index>": [topic, ...] }).
+  for (const s of sources) {
+    for (const t of s.parsed.topics ?? []) {
+      const q = quests[t.quest];
+      if (!q) continue;
+      const v = ((q.topics ??= {})[t.index] ??= []);
+      if (!v.includes(t.topic)) v.push(t.topic);
+    }
+  }
+  for (const q of Object.values(quests)) if (q.topics) for (const v of Object.values(q.topics)) v.sort();
   const stageFor = (s) => {
     const key = `${s.quest}:${s.index}`;
     return (stages[key] ??= { quest: s.quest, index: s.index, text: '', finished: false, effects: [], undeclared: true });

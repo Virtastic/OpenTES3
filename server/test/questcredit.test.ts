@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -57,6 +57,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.rule ? { partyCreditRule: () => opts.rule! } : {}),
     ...(opts.stages ? { questStages: (q: string) => opts.stages![q] } : {}),
     ...(opts.alt ? { alternativeStages: opts.alt } : {}),
+    ...(opts.topics ? { stageTopics: opts.topics } : {}),
   });
 
   return {
@@ -308,5 +309,32 @@ test('party credit copies no stage the quest does not have; a real one still goe
   w.quests.handleEvent(lead, 'JournalEntry', entry('ms_lookout', 100));
   assert.equal(w.journalOf('mate').ms_lookout, 100, 'a real stage is still credited');
   assert.equal(w.events('mate', 'JournalEntry').length, 1);
+  await w.close();
+});
+
+// OT3-1063 (finding 085): EB_Express 20 is written by Dalam Gavyn's dialogue with
+// AddTopic "delivery for Llaalam Dredil" in the same result. A party member credited the stage
+// never heard that dialogue: their journal sent them to Llaalam Dredil, who had nothing to say.
+test('party credit hands on the topics the stage\'s own dialogue adds (finding 085)', async () => {
+  const result = ['Journal "EB_Express" 20', 'AddTopic "delivery for Llaalam Dredil"', 'if ( GetJournalIndex EB_Express >= 30 )',
+    '\tAddTopic "later topic"', 'endif'].join('\n');
+  const parsed = parseScript(result);
+  assert.deepEqual(parsed.topics, [{ quest: 'eb_express', index: 20, topic: 'delivery for llaalam dredil' }],
+    'only the AddTopic in the Journal\'s own block');
+  const tables = buildEffectTables({}, { eb_express: { stages: [10, 20, 30], topics: { 20: ['delivery for llaalam dredil'] } } });
+  assert.deepEqual(tables.stageTopics?.get('eb_express:20'), ['delivery for llaalam dredil']);
+  const w = harness({ party: ['lead', 'mate', 'far'], rule: 'adjacent', stages: { eb_express: [10, 20, 30] },
+    topics: (q, i) => tables.stageTopics?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  (w.add('far', '9,9') as { lastInputAt?: number }).lastInputAt = Date.now();
+  for (const a of ['lead', 'mate', 'far']) w.setJournal(a, 'EB_Express', 10);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('EB_Express', 20));
+  assert.equal(w.journalOf('mate').EB_Express, 20);
+  assert.deepEqual(w.players.getCached('mate')?.topics, ['delivery for llaalam dredil'], 'kept on the member\'s doc');
+  assert.deepEqual(w.events('mate', 'TopicsLearned').map((e) => e.body.topics), [['delivery for llaalam dredil']]);
+  assert.equal(w.events('far', 'TopicsLearned').length, 0, 'a member not credited learns nothing');
+  assert.equal(w.events('lead', 'TopicsLearned').length, 0, 'the writer learned it from their own dialogue');
+  assert.equal(w.players.getCached('far')?.topics, undefined);
   await w.close();
 });
