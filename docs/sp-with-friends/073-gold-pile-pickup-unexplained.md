@@ -32,3 +32,26 @@ copy back out, so no increase would remain). Not found: which path this was. Une
 other loose books on 2026-12-02 (sc_hellfire, sc_telvinscourage, bk_affairsofwizards) and
 2026-12-03 (bk_falljournal_unique) suggest a books-specific gap; a client log of a book take
 (the `[mp] native take refused` line, or its absence) would settle it. Single lead, no fix.
+
+## Pass 4 note: the book lead, narrowed, still not resolved
+
+- **Most loose-book takes are credited.** The live log (12-01 to 12-03) shows many peer
+  `avatar adds 1 x bookskill_unarmored1` / `bk_falljournal_unique` lines with no unexplained
+  increase; the misses are a minority, so no book take path is wholly silent.
+- **Finding 060 was live for the 12-03 misses** (e2443764b is in release 8, 169dd1e1), so the
+  window-pickup gap does not explain them.
+- **Read and found sound this pass:** a book's activation always reaches the Lua handler
+  (Player::activate -> objectActivated; only mwscript `Activate` bypasses Lua, and none of these
+  books has a script except the fall journal's `fallingScript`); the sendEvent serializer needs no
+  live Ptr; the server's take() refusals are logged except `gone`, a phase refusal, `hub_copy`
+  and `guest`, and every refusal makes the client take the copy back out; no
+  `item.pickup_claim_mismatch` exists in the logs.
+- **Still possible:** a silent refusal (`gone`/phase) whose undo lands after a declaration that
+  already showed the gain (net.tick runs before objects.tick in the same onUpdate), which would
+  read as unexplained though nothing was kept. The lighthouse miss of 12-03 kept the book for 4
+  minutes (peer `sheds` at 23:33:31), which argues against it there.
+- **Several misses sit next to container or corpse loots in the same seconds** (Samarys urns,
+  Meldor's, Tarhiel's corpse, the lighthouse's chest): a scroll from a levelled urn the server
+  seeded differently would be refused as `gone`. A client log of one miss (the
+  `[mp] native take refused` or `[mp] loot: ... not ours` lines) is still what settles it.
+- Found on the way: finding 074 (a drop re-picked before its ack), fixed.
