@@ -1261,3 +1261,21 @@ Run-free, code read only.
   every target colour.
 - TransparencyUpdater's OVERRIDE uniforms flatten animated colours on faded actors, as desktop does. Parity.
 - Notes in renderer-web-fixed-function-state-audit.md, "Pass 73". No Plane comment needed.
+
+## Pass 74 (2026-12-04): hotfix-9 visual proof for OT3-1538 (draft scenario)
+
+- Draft `drafts/s1545-friend-fade-ab.mjs` (placeholder id, outside wasm-build so it joins no sweep; written without
+  a run). Two retail clients in Seyda Neen, noon, Clear, frozen clock; A stands 350 u in front of B (first person).
+  B takes plate (A 4000 u away), solid, cham, invis and after frames at one pose. Mask = pixels where solid differs
+  from plate; opacity op(X) = sum|X-plate| / sum|solid-plate| over it. PASS: op(cham) in [0.15, 0.80],
+  op(invis) <= 0.25, op(after) >= 0.85, a control box (upper-left quarter) within 6 of the plate in every frame
+  (catches a shared-uniform leak), no shader errors. Old code: op ~1.0 in all three. `S1545_RENDERER=webgpu` for
+  the WebGPU bridge.
+- Effects come from the mwscript: hook on the local player (`Player->Cast "<spell>" Player`), which reach B's
+  puppet as temporary effects (identity.lua -> avatars.lua VISIBLE_EFFECT). ESM scan: the only fixed-magnitude
+  temporary self Chameleon is `skillmephala_sp` (50, 60 s); `invisibility` gives 30 s. There is no temporary
+  Chameleon 75 in retail (`chameleon_60`, `chameleon_100_unique`, `ghost ability` are abilities, which ride the
+  spellbook rather than the puppet's effects), so the bounds are set for 50.
+- Not covered: the AlphaController per-instance half (9f5cc2bc3). The draft header describes the cheap follow-up
+  (two casts of one spell 1.5 s apart, both cast VFX are one NIF).
+- To adopt: copy into wasm-build/mp-scenarios under a free id. It needs a TEST_HOOKS bake (mwscript:). Notes only.

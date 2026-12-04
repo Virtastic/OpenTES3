@@ -1,0 +1,193 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// DRAFT (OT3-1065 pass 74), NOT IN wasm-build/mp-scenarios: it joins no sweep until the coordinator
+// copies it there under a free id (s1545 is a placeholder: check `ls wasm-build/mp-scenarios | grep ^s1545`
+// first; duplicate ids are fatal). WRITTEN WITHOUT A RUN.
+//
+// s1545 (OT3-1538): THE VISUAL PROOF OF HOTFIX 9'S RUNTIME TRANSPARENCY. Before 82dc48752 the web
+// shaders read osg_FrontMaterial_* uniforms that TransparencyUpdater never wrote, so an invisible or
+// chameleoned actor was drawn SOLID on WebGL2 and WebGPU (desktop: alpha 0.05 / 1 - n/100).
+// 9f5cc2bc3 then made the AlphaController half per instance. This scenario proves the
+// TransparencyUpdater half end to end on the one path players meet: a FRIEND's puppet.
+//
+// Two retail clients, the managed sim peer, noon, Clear, clock frozen (s990's SERVER_RULES). A stands
+// ~350 u in front of B in Seyda Neen, still, B in first person looking at A. B takes four frames at one
+// pose:
+//   plate  A snapped 4000 u away (the background without A)
+//   solid  A back, no effect
+//   cham   A after `Player->Cast "skillmephala_sp" Player` (retail SPEL, Chameleon 50 for 60 s, fixed
+//          magnitude: no roll; a temporary effect, so identity.lua ships it and avatars.lua
+//          VISIBLE_EFFECT puts it on B's puppet of A)
+//   invis  A after `Player->Cast "invisibility" Player` (Invisibility, 30 s), cham dispelled first
+//   after  A after both are gone (`Player->RemoveEffects 39`, `Player->RemoveEffects 40`)
+// No retail SPEL gives a fixed Chameleon 75 as a temporary self effect (pass 74 ESM scan: chameleon_60
+// and chameleon_100_unique are ABILITIES, which ride the spellbook, not the puppet's active effects; the
+// potions top out at 20, quarrablood is 100 for 10 s). 50 is the fixed one, and the threshold below is
+// set for it.
+//
+// THE METRIC (no projection needed): the mask is every pixel where solid differs from plate by more
+// than MASK_D (summed |dRGB|): A's body as B sees it. Over that mask, the apparent opacity of a frame X
+// is   op(X) = sum |X - plate| / sum |solid - plate|   (1 = drawn solid, 0 = not drawn). Alpha blending
+// is linear in the pre-gamma colour; the post-gamma frame bends it, so the bounds are loose on purpose.
+// A control box away from A (CONTROL: the upper left quarter) must stay within CONTROL_D of the plate
+// in every frame: a moving NPC, a weather change or a global fade (a shared-uniform leak like the one
+// 9f5cc2bc3 fixed) shows there.
+//
+// PASS:
+//   - mask >= MIN_MASK pixels (A is in frame and visibly drawn) and the control box steady
+//   - op(cham)  <= CHAM_MAX (0.80)   desktop: 0.5 on a puppet (1 - 50/100)    old code: ~1.0
+//   - op(invis) <= INVIS_MAX (0.25)  desktop: 0.05 on a non-local actor       old code: ~1.0
+//   - op(after) >= AFTER_MIN (0.85)  the fade comes off (no stuck OVERRIDE uniform)
+//   - op(cham)  >= CHAM_MIN (0.15)   Chameleon is a fade, not a vanish (a 0-alpha write would also
+//                                    pass the first assert)
+//   - B's own view: B's console has no shader compile/link errors (look-ab.mjs shaderErrors)
+// Run both renderers: the default (WebGL2) and `?renderer=webgpu` (the WebGPU bridge's leafUniform
+// OVERRIDE honouring is part of 82dc48752) by S1545_RENDERER=webgpu, or one boot each when the
+// coordinator lifts this into s990's plan.
+//
+// Out, in wasm-build/harness-out/friend-fade/: plate/solid/cham/invis/after.png, mask.png, index.json
+// (op per frame, mask size, control drift, A's pose read back each time).
+//
+//   SCENARIOS="s1545" [S1545_RENDERER=webgpu] ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
+//     bash ci/jenkins/run-harness.sh
+//
+// NOT COVERED HERE (AlphaController half, 9f5cc2bc3): two instances of one NIF with a
+// NiAlphaController, one fading while the other holds. Pass 73's BSA scan names the candidates; the
+// cheap form is A and B each casting the same spell 1.5 s apart while B looks at A in third person
+// (both cast VFX are one NIF; on the old code both fade in lockstep). Pick the NIF with an alpha key
+// span >= 0.5 before writing it: a later draft.
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runLine } from './_trib.mjs';
+import { RETAIL } from './_phase.mjs';
+import { decodePng, encodePng } from '../image-diff.mjs';
+import { SERVER_RULES, SPOTS, faceCommand, shaderErrors } from '../look-ab.mjs';
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const OUT = join(ROOT, 'wasm-build', 'harness-out', 'friend-fade');
+const RENDERER = process.env.S1545_RENDERER === 'webgpu' ? 'webgpu' : 'webgl2';
+const QUERY = RENDERER === 'webgpu' ? 'renderer=webgpu' : '';
+const BOOT = { retail: true, joinTimeoutMs: 420_000 };
+
+export const windowSize = '1280,720';
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 25 * 60_000;
+export const serverRules = SERVER_RULES; // clock frozen, personal rest sky (s990)
+
+const MASK_D = 60, MIN_MASK = 1500, CONTROL_D = 6;
+const CHAM_MAX = 0.80, CHAM_MIN = 0.15, INVIS_MAX = 0.25, AFTER_MIN = 0.85;
+const SETTLE_MS = 6_000; // the fade ramps (ghosts.lua steps; TransparencyUpdater applies per frame)
+
+// B at the spawn, A 350 u east-north-east along the street view's yaw (look-ab VIEWS.street).
+const YAW = 78.7, GAP = 350;
+const B_AT = { ...SPOTS.spawn };
+const A_AT = { x: B_AT.x + GAP * Math.sin(YAW * Math.PI / 180), y: B_AT.y + GAP * Math.cos(YAW * Math.PI / 180), z: B_AT.z };
+const A_AWAY = { x: A_AT.x + 4000, y: A_AT.y, z: A_AT.z + 200 };
+const snap = (p) => `snapto:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`;
+const poseNow = async (c) => JSON.parse(String(await c.eval('window.omw.state.pose||"null"').catch(() => 'null')) || 'null');
+const consoleLines = (c) => c.logMatches(/./);
+
+/** Placed at `at`, read back within 16 u. */
+async function place(ctx, c, at) {
+  for (let i = 0; i < 4; i++) {
+    await c.cmd(snap(at));
+    await ctx.sleep(1_500);
+    const p = await poseNow(c);
+    if (p && Math.hypot(p.x - at.x, p.y - at.y) <= 16) return p;
+  }
+  throw new Error(`${c.name}: not at ${JSON.stringify(at)} after 4 snaps (pose ${JSON.stringify(await poseNow(c))})`);
+}
+
+async function shot(ctx, b, name) {
+  await ctx.sleep(SETTLE_MS);
+  const file = join(OUT, `${RENDERER}-${name}.png`);
+  await b.screenshot(file);
+  return { file, img: decodePng(readFileSync(file)) };
+}
+
+const d3 = (a, b, o) => Math.abs(a.data[o] - b.data[o]) + Math.abs(a.data[o + 1] - b.data[o + 1]) + Math.abs(a.data[o + 2] - b.data[o + 2]);
+
+function maskOf(plate, solid) {
+  const n = plate.width * plate.height, m = new Uint8Array(n);
+  let size = 0;
+  for (let i = 0; i < n; i++) if (d3(solid, plate, i * 4) > MASK_D) { m[i] = 1; size++; }
+  return { m, size };
+}
+function opacity(plate, solid, x, mask) {
+  let num = 0, den = 0;
+  for (let i = 0; i < mask.m.length; i++) if (mask.m[i]) { num += d3(x, plate, i * 4); den += d3(solid, plate, i * 4); }
+  return den ? Number((num / den).toFixed(3)) : null;
+}
+/** Mean |dRGB| over the upper-left quarter (away from A, who stands mid-frame). */
+function controlDrift(plate, x) {
+  let s = 0, k = 0;
+  for (let y = 0; y < plate.height >> 1; y++) for (let xx = 0; xx < plate.width >> 2; xx++) { s += d3(x, plate, (y * plate.width + xx) * 4); k++; }
+  return Number((s / k).toFixed(2));
+}
+
+export default async function run(ctx) {
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  mkdirSync(OUT, { recursive: true });
+  const boot = { ...BOOT, startCell: 'Seyda Neen' };
+  const a = await ctx.launchClient('fade-a', QUERY, boot);
+  const b = await ctx.launchClient('fade-b', QUERY, boot);
+  for (const c of [a, b]) await c.waitFor('window.omw.state.journalSynced === "true"', 300_000, `${c.name}: joined`);
+  // Clear sky for both (s990's forced weather, the Bitter Coast region holds Seyda Neen).
+  await runLine(ctx, b, 'fargoth', 'ChangeWeather "Bitter Coast Region" 0');
+  for (const c of [a, b]) { await c.cmd('stance:none').catch(() => {}); await runLine(ctx, c, 'fargoth', 'DisableVanityMode'); }
+  await runLine(ctx, b, 'fargoth', 'PCForce1stPerson');
+
+  // B's camera: at the spawn, facing A's spot, chest height. Fixed for every frame.
+  const bAt = await place(ctx, b, B_AT);
+  await b.cmd(faceCommand(bAt, YAW, 0));
+  await ctx.sleep(1_000);
+  const bPose = await poseNow(b);
+  const n0 = consoleLines(b).length;
+
+  // A faces B (its front to the camera), then the plate with A away.
+  const aAt = await place(ctx, a, A_AT);
+  await a.cmd(faceCommand(aAt, YAW + 180, 0));
+  await place(ctx, a, A_AWAY);
+  const plate = await shot(ctx, b, 'plate');
+  await place(ctx, a, A_AT);
+  await a.cmd(faceCommand(aAt, YAW + 180, 0));
+  const solid = await shot(ctx, b, 'solid');
+
+  await runLine(ctx, a, 'fargoth', 'Player->Cast "skillmephala_sp" Player');
+  // No client mirror of active effects exists to wait on; the picture is the check (SETTLE_MS).
+  const cham = await shot(ctx, b, 'cham');
+
+  await runLine(ctx, a, 'fargoth', 'Player->RemoveEffects 40');
+  await runLine(ctx, a, 'fargoth', 'Player->Cast "invisibility" Player');
+  const invis = await shot(ctx, b, 'invis');
+
+  await runLine(ctx, a, 'fargoth', 'Player->RemoveEffects 39');
+  await runLine(ctx, a, 'fargoth', 'Player->RemoveEffects 40');
+  const after = await shot(ctx, b, 'after');
+
+  // A's place and B's camera must not have moved (else the frames compare nothing).
+  const aEnd = await poseNow(a), bEnd = await poseNow(b);
+  const mask = maskOf(plate.img, solid.img);
+  const mimg = { width: plate.img.width, height: plate.img.height, data: Buffer.alloc(plate.img.data.length) };
+  for (let i = 0; i < mask.m.length; i++) { const v = mask.m[i] ? 255 : 0; mimg.data.set([v, v, v, 255], i * 4); }
+  writeFileSync(join(OUT, `${RENDERER}-mask.png`), encodePng(mimg));
+  const op = { cham: opacity(plate.img, solid.img, cham.img, mask), invis: opacity(plate.img, solid.img, invis.img, mask), after: opacity(plate.img, solid.img, after.img, mask) };
+  const drift = Object.fromEntries(Object.entries({ solid, cham, invis, after }).map(([k, v]) => [k, controlDrift(plate.img, v.img)]));
+  const shaders = shaderErrors(consoleLines(b).slice(n0));
+  const rec = { renderer: RENDERER, maskPx: mask.size, op, drift, shaders, bPose, bEnd, aEnd };
+  writeFileSync(join(OUT, `${RENDERER}-index.json`), JSON.stringify(rec, null, 2));
+  ctx.log(`friend fade (${RENDERER}): mask ${mask.size} px, opacity cham ${op.cham} invis ${op.invis} after ${op.after}; control drift ${JSON.stringify(drift)}`);
+
+  assert.ok(bEnd && bPose && Math.abs(bEnd.x - bPose.x) < 8 && Math.abs(bEnd.y - bPose.y) < 8, `B's camera moved during the frames: ${JSON.stringify({ bPose, bEnd })}`);
+  assert.ok(aEnd && Math.hypot(aEnd.x - A_AT.x, aEnd.y - A_AT.y) <= 16, `A left its spot: ${JSON.stringify(aEnd)}`);
+  assert.ok(mask.size >= MIN_MASK, `A covers ${mask.size} px in B's frame (< ${MIN_MASK}): A not in view or not drawn`);
+  for (const [k, v] of Object.entries(drift)) assert.ok(v <= CONTROL_D, `the control box moved ${v} in ${k} (> ${CONTROL_D}): the scene changed, or the fade leaked beyond A`);
+  assert.equal(shaders.length, 0, `shader errors in B's console: ${shaders.slice(0, 3).join(' | ')}`);
+  assert.ok(op.cham !== null && op.cham <= CHAM_MAX, `A at Chameleon 50 is drawn at opacity ${op.cham} in B's frame (> ${CHAM_MAX}): the fade did not reach the ${RENDERER} shaders (OT3-1538)`);
+  assert.ok(op.cham >= CHAM_MIN, `A at Chameleon 50 is drawn at opacity ${op.cham} (< ${CHAM_MIN}): a vanish, not a fade`);
+  assert.ok(op.invis <= INVIS_MAX, `invisible A is drawn at opacity ${op.invis} in B's frame (> ${INVIS_MAX}): OT3-1538 not fixed on ${RENDERER}`);
+  assert.ok(op.after >= AFTER_MIN, `A with the effects gone is drawn at opacity ${op.after} (< ${AFTER_MIN}): the fade stuck`);
+}
