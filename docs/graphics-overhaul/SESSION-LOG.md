@@ -1956,3 +1956,10 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
 - `~/opentes3-work/gfx-diffs-combined/` (456 KB) can lose `rank6-parity.pre118.diff` and `rank6b-iw1.pre118.diff`: superseded by the current rank6/rank6b diffs, referenced by no note, README or gfx-batch.sh. NOT deleted (under ~/opentes3-work, coordinator's call). Keep `rank10-localmap.pre138.diff` (README cites it), `syn.sh`, `emstub/`, `sdlstub/` (referenced).
 - Session scratchpad: deleted the OT3-1065 patch-stack scratch trees from passes 107-139 (r1base r1fresh r3 r6 td iw1 hu1 c base stack stack119 stack125 alone-rank6-parity alone-rank6b-iw1 p107 p108 p130 p138) and pass 46's wasm-objdump output (`prod/`, `dis.txt`, regenerable from `opentes3:prod`). 4.3 GB of files; about 0.75 GB freed on `/` (the rest was on tmpfs or hard links). No note referenced any scratchpad path. Left alone (owner unclear or older sessions): au1, ua1, gfxq, snapfull, oldlua, fog, wgcpu, gfxk, run1, tmp.*.
 - INDEX.md: every `.md` it names resolves (in this folder, `archive/` or the repo), except `perf-budget.md`, which lives in `~/opentes3-work` by design. Nothing run. Notes only.
+
+## Pass 141 (2026-12-04): s994 far shore on WebGPU (OT3-986)
+- New note `perf-webgpu-s994-far-shore-frame.md`: read every s994 log; the only WebGPU runs (bada13b8, 2 lanes) sat at
+  25.1-25.8 ms (high) and 22.4-24 ms (mid) and the controller judged the steps futile (mid at 8192 still 22.6 ms), so
+  distance (terrain, water extent, far paging) is < 1 ms of the frame; the rest is fixed WebGPU CPU (bindResources,
+  timers, cull churn), ~4 ms over WebGL2 at the same spot. rank1 predicted -2.7 to -4.4 ms, rank6/rank10 ~0. 1-lane idle
+  high after rank1: ~20-22 ms, the 22 ms line reachable (high marginal). Comment on OT3-986. Nothing run. Notes only.
