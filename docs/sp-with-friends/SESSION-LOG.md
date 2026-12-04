@@ -862,3 +862,11 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 ## Pass 97 (2026-12-04): sweep of finding 160's class (unresolved stores)
 
 - **Finding 161 (OT3-1634), fixed (client Lua, rebake):** applyInvDeltas removed from unopened (unresolved) chests without resolving them. Every other remove/moveInto checked: actors are not affected (resolve acts only on containers), adds resolve first in the engine, and the peer has no C++ container apply.
+
+## Pass 98 (2026-12-04): s1568 for the lazily filled container class; summons, bound items, Solstheim
+
+- **s1568 (OT3-1635), written, unrun:** findings 159-161 end to end with two friends in Arrille's Tradehouse (a friend's take from a sack B never opened, a quest's removal from an unopened cupboard across A's relog, a crate sale across a relog and for the friend). Plan test `server/test/s1568plan.test.ts` checks the refs against Morrowind.esm.
+- **Read, no defect (summons and bound items):**
+  - A summon is its summoner's hand on every body (avatar.lua pvp.ownerOf via mp.summonerOf): its blows on a friend are vetoed unless the pair may fight. A party friend's stray blow on it is a friendly hit (finding 018's engine rule: the summon sides with its summoner's avatar). Summons follow through doors (084, 107), take their summoner's phases only for world summoners (OT3-805), and an expired summon (count 0) is pruned (OT3-751).
+  - A conjured bound item never reaches a doc (identity.lua, playerstate isConjuredBound), so a trade or mail offer of one is refused not_held; the engine refuses to drop it or put it in a container; a relog keeps the item under it (133).
+- **Read, no defect (Solstheim):** every Thirsk mead-hall toggle (thirskbuilder, thirskdudes, thirskrubble, meadscript, meadhallhead, svenjaoutside, thirskrepair with its two planks c:19354/19355, thirskfixed, thormoorthirsk) and the Skaal village's attack refs (greathall werewolves, Tharsten, Rigmor's doors) are client-class, journal-read and phase refs in a fresh scan, so each character sees their own Thirsk and their own village. MeadScript's `StopScript MeadScript` from a local script is a vanilla no-op on every engine alike.
