@@ -1255,3 +1255,31 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   - The Skaal's Rite of the Wolf Giver is s1463/s1465 and findings 071/176; the spriggans (ColonySpriggan1-4) are
     124/175/177.
 - No new finding. Next finding 186.
+
+## Pass 133 (2026-12-04): the main quest's middle with friends (B5-B8: the Hortator votes, the Nerevarine trials, Saryoni, Vivec)
+
+- **Read, no defect** (retail scripts and INFOs dumped from the ESMs; classes, story kills and refs from a fresh scan):
+  - **Hortator counting:** All_Hortator / All_Nerevarine are global, client class, started per character by
+    MoonAndStar at A2_6_Incarnate 50 (finding 097 for friends at different points). CountTelvanniHortator (client,
+    started by the Telvanni greetings) counts each councillor by `GetDeadCount` or the character's own B7_*Hort 50:
+    the tally is the fighter's own (OT3-319), and its HortatorVotes global has no world writer, so it is a story
+    global per character. TelvanniDead / RedoranMurdered are written only by client-class OnDeath scripts (aryonScript,
+    telvanniCouncilor, redoranCouncilor, bolvynScript, athynSarethiScript): the killer's (and a forked party's) own
+    values; party credit of an increment counts from the member's own value (finding 087).
+  - **A councillor killed by one friend:** Gothren, Aryon, Dratha, Neloth, Therana, Dram Bero and the Redoran
+    councillors are not operator story actors and have AI Fight < 80, so the first blow forks them: the death, the
+    tally and the vote are the killer's (and partied fighters'); the other friend's councillor still stands and can
+    still be persuaded. Crassius Curio stays unhurtable (OT3-164 product call, pass 104's open lead).
+  - **Bolvyn Venim's duel (B5_VenimHort 30 -> 50):** vivecArenaScript is client class; its PositionCell is the
+    duellist's `moved` fact (relocate copy), its StartCombat an order to that copy; the B5 50 OnDeath arm is gated on
+    the killer's GetPCCell "Vivec, Arena Pit". Arena duels are s496/s1180 (pass 51).
+  - **Nerevarine trials (B1-B4):** the kill-fails (UrshilakuKill, AhemmusaKill, ZainabKill, WarLoverKill, NibaniMaesa,
+    sulMatuulNoLore) are OnDeath journal writes through the kill-effect rule (pass 104/937's read); Sinnammu Mirpal's
+    and Falura Llervu's follows are per-character escorts (OT3-271), MoveSinnammu's PositionCell is a `moved` fact,
+    Falura's startup Disable and her Enable are phase refs; Nibani's localdaysPassed is finding 002's per-character day.
+  - **Saryoni and Vivec:** Danso's B8_MeetVivec 5, Saryoni's keys (player->AddItem, a per-character gift), his
+    `dead "Ordinator_High_Fane"` reproach (the character's own tally), Vivec's Wraithguard (findings 095/098 for a
+    party), the High Fane ordinators' `high_fane_alert` (unreferenced in retail: never runs, as in vanilla).
+  - Note, not filed: Danso's `"ordinator_high fane"->setFight 30 / setDisposition 50` lands on one shared
+    ordinator for everyone (vanilla also touches only the first ref); it only lowers hostility, so no player harm.
+- No new finding. Next finding 186.
