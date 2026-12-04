@@ -77,3 +77,26 @@ and peer from one head), after the 061 proof run on those images:
 If all pass, the deploy adds `scriptClasses = true` under `[sharing]` in the live config (with the maintainer's
 go-ahead for that deploy). If the maintainer wants it sooner, the minimum is run 1 alone on the RC images, still
 together with the 171-175 fixes, never as a config-only flip on today's images.
+
+## Pass 115: the 150 'both' scripts, checked for double effects
+
+With the table on a 'both' script runs on the peer and on every client, so a Journal, AddItem or ModPCFacRep in one
+would land twice. Retail scan (Morrowind + Tribunal + Bloodmoon): the 150 are **122 `unreferenced` + 28 `ambient`**,
+and neither group can double anything:
+
+- **ambient (28):** `outsidebanner` and the `sound_*` loops: cosmetic ops on self only, no global, ref or player write,
+  no StartScript (`isAmbient`). A sound played on two engines is heard only on the one that is a client.
+- **unreferenced (122):** no record in the load order carries them (every SCRI of every version is counted, so the set
+  is if anything too small), no SSCR start, no StartScript from a script or a dialogue result, and `bothReferenceSites`
+  finds no name of them anywhere (`refSites` empty for every one with a quest effect). The quest-relevant sample read:
+  `bill_shrinemaargan` (TT_MaarGan 60), `bill_shrinesanctus` (TT_SanctusShrine 50), `bill_tt_mountkand01..04`,
+  `bill_tt_ministryheathen`, `bulfimscript` (TT_Compassion 50), `azurasstarscript` (AddItem Misc_soulgem_Azura),
+  `ringdrarelsummoning` (PlaceAtPC + HH_GuardMerchant 50), `weredreamscript1..3`, `bearheartscript`,
+  `witchnotescript`, `museum` (AddItem robe_lich_unique), `plaguenerile`, `test_addsanguine`. All are dead
+  Bethesda leftovers: nothing in vanilla runs them, so nothing runs them twice. The live versions of those quests run
+  from other, classed scripts (for example the shrine activators' own scripts and dialogue results).
+- The run-time net is already there: the peer counts causer-less runs and the server files an unreferenced one under
+  census `unreferenced_ran` (OT3-440), which is where a mod that starts one would show.
+
+No finding: no server dedupe is needed for the retail 'both' set. Recheck if a load order adds content that attaches
+or starts one of the 122 (it would leave 'both' at the next scan anyway, since `attachedTo`/`startedBy` would fill).

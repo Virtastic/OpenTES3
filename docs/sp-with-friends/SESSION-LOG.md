@@ -1035,3 +1035,13 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - s1573 (finding 175: the Gnisis secret shrine sinks after a relog) and s1574 (172/173/174: a Bamz-Amschend cave-in
   asks after a relog over an open box, takes one satchel, stays spent). Unrun; s1573plan.test.ts 4/4 on retail.
 - No new finding. Next finding 176.
+
+## Pass 115
+
+- 061's proof run prepared for the coordinator (after the hotfix 11 bake): `~/opentes3-work/scriptclasses-proof.txt`
+  (061's list + s1572-s1574; s170/s241 via run-fresh-install) and `~/opentes3-work/scriptclasses-proof.sh <sha>`
+  (pinned sweep worktree, HARNESS_SCRIPT_CLASSES=1, 1 lane, no retry, GPU intel, logs `logs/sc-proof-<sha>.out`).
+  `bash -n` only; not run.
+- The 150 'both' scripts checked for double effects with the table on: 122 unreferenced (dead content, no record, start
+  or name anywhere) + 28 ambient (sounds, banner). None can run twice. Notes in scriptclasses-live.md. No finding.
+- Next finding 176.
