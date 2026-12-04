@@ -405,7 +405,21 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
 |---|---|---|---|---|
 | 070 invisible enemy | NOT REPRODUCED | OT3-1453's two fixes (the owed OT3-816 restore after a fork dropped behind a load screen; relayed ActorEffects full sets, spells dropped on detach) cover the two plausible causes found; s1481 extended (frames, fork checks, ghost, 6c, Invisibility/Chameleon magnitude) is written | s1481 passing twice on images with both OT3-1453 fixes, WebGL2 and WebGPU; then a live week with no report | exists (s1481, run after the gate). Gap: no leg gives the enemy a peer-side spell effect |
 | 073 book lead | not resolved | most loose-book takes are credited; 060 was live for the misses; every read path sound; left: a silent `gone`/phase refusal whose undo lands after a declaration, or a take beside a container loot | one client log of a miss (`[mp] native take refused` / loot lines) or a clean run of the live shape | **written: s1554** (OT3-1576, 31b3d2cc7), needs no rebake: most valuable, the only open lead with no scenario |
-| 053 the six Mouths | noted, low, not fixed | the Mouth's self-disable reads the peer's world death tally, which never moves for a councillor's killer | a phase-table entry making the Mouth a death-gated self-disable, then a kill of a councillor | no: needs a scanner change first, and a councillor kill is a long scenario |
+| 053 the six Mouths | fixed, unbaked (OT3-1577, pass 44) | scanner: a death-gated self-disable is client class and its ref phase-relevant | a councillor kill on retail with tables on, then the Council House | no (a councillor kill is a long scenario) |
 | 049 / 067 / 068 / 069 / 053 / 113-114 | fixed, scenario not run | s1338, s1344, s1345, s1340, s1553 are written | one run each on the next bake | exist |
 | 114 neighbour-cell gap | accepted | 0 retail cases | none needed | no |
 | 115 old rows | cleaned lazily | rows written before the fix go when their placer's engine replays the ring | none needed (cosmetic) | no |
+
+## Pass 44 (2026-12-04)
+
+- **053 the six Mouths (OT3-1577), fixed, unbaked.** `scan-quests.mjs` `deathGatedSelfDisable`: a script made only of
+  CellChanged / GetDeadCount conditions, its own locals and a bare Disable/SetDelete reads the player (`dead-count`):
+  client class, and its object is a phase ref (the disable listed unattributed, so enforce does not refuse it). Retail
+  diff: exactly the six Mouth scripts world -> client; arara uvulas, felisa ulessen and mallam ryon become phase refs
+  (galos, raven, enar already were); no other table changes. The killer's own engine reads its own tally and hides the
+  Mouth as that character's fact. It also closes the opposite case with the class table off (live): the killer's
+  client Disable of a non-phase ref went to the shared world. questscan.test.ts fails on the old scanner. Peer rebuild.
+- **070's gap (OT3-1578): s1481 leg 7.** No hook could put a spell on a peer-held NPC (mp.testRunResult runs as a
+  dialogue result, which ordersPuppet never orders). Added a TEST_HOOKS-only scope argument and `mwscriptas:`;
+  leg 7 orders tanisie verethi to ExplodeSpell "invisibility" as client-class `matchmakefons`, checks both clients see
+  it, then A leaves 45 s and both must see her drawn normally. Engine rebake; not run.

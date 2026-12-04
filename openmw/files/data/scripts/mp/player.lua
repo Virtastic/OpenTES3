@@ -1926,6 +1926,10 @@ local function dispatch(cmd)
         -- ':'; the line may.
         local msRec, msLine = cmd:match('^mwscript:([^:]+):(.+)$')
         if msRec then core.sendGlobalEvent('mpTestRunScript', { id = msRec, line = msLine }) end
+        -- OT3-1578: mwscriptas:<scriptId>:<recordId>:<line>: the same line run as that script (a
+        -- client-class script's Cast on a puppet is an order for the holder: s1481 leg 7).
+        local asScript, asRec, asLine = cmd:match('^mwscriptas:([^:]+):([^:]+):(.+)$')
+        if asScript then core.sendGlobalEvent('mpTestRunScript', { id = asRec, line = asLine, scope = asScript }) end
         -- OT3-469 (s780): the quick keys and map notes a relog must keep, set through the same
         -- engine bindings the restore uses. quickkey:<1-9>:<item|spell|magicitem|none>[:<id>]
         -- assigns one key (the other eight as the engine holds them); mapnote:<text> adds a

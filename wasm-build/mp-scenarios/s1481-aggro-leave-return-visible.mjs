@@ -37,6 +37,14 @@
 //      is checked for the GHOST of the fight (ghostDump 'g<n>=obj/75') while it runs, its end when
 //      C leaves, and nothing left over. Every check of C's copy is now strict (it follows the
 //      variant's poses), and every frame is first person facing the enemy.
+//   7. (OT3-1578) A SPELL THE PEER PUTS ON THE ENEMY, MISSED WHILE AWAY: A and B in Addamasartus, A
+//      pulls tanisie verethi and orders her (mwscriptas:, a client-class script's ExplodeSpell on a
+//      puppet = a cast ORDER for the holder) to cast Invisibility (retail "invisibility", self, 30 s)
+//      on herself. The peer applies it and relays her effects: both clients must show it (inv > 0).
+//      A leaves at once and stays out 45 s (the effect ends, or breaks on her next blow, while A's
+//      copy is away); A comes back: neither A nor B may still draw her invisible. This is the relay
+//      path OT3-1453 fixed (full ActorEffects sets; spells dropped on detach) driven by a real
+//      peer-side effect, not one the client made. Needs a TEST_HOOKS engine with OT3-1578.
 // All findings are collected and reported at once. RETAIL DATA + the managed sim peer required.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -59,10 +67,14 @@ const CRAB = 'mudcrab';
 const CRAB_AT = { x: -15218, y: -67712, z: 200 };
 const AWAY = { x: 30000, y: -60000, z: 2000 }; // far from both places (3,-8): B's "absent" spot
 const SEE_MS = 30_000;
-// S1481_ONLY=cave,chase,crab,spawn,fork,forkparty (forkparty runs inside fork) (HARNESS_DOCKER_ARGS="-e S1481_ONLY=spawn"): a subset; unset = all.
+// S1481_ONLY=cave,chase,crab,spawn,fork,forkparty,spell (forkparty runs inside fork) (HARNESS_DOCKER_ARGS="-e S1481_ONLY=spawn"): a subset; unset = all.
 const ONLY = process.env.S1481_ONLY ? process.env.S1481_ONLY.split(',') : null;
 const part = (k) => !ONLY || ONLY.includes(k);
 const LIGHTHOUSE = 'Seyda Neen, Lighthouse';
+// Leg 7: a client-class retail script with no server-side special case (the order's `script`), and
+// the retail self-cast Invisibility spell (30 s).
+const ORDER_SCRIPT = 'matchmakefons';
+const INVIS_SPELL = 'invisibility';
 const THAVERE = 'thavere vedrano';
 
 const aggroLines = (ctx, rec) => peerLines(ctx).filter((l) => l.includes(`[mp] aggro `) && l.includes(`: ${rec} ref=`));
@@ -283,6 +295,36 @@ export default async function run(ctx) {
     await chase('friend inside, back after 30 s', 30_000, true);
     for (const x of [a, b]) if (String(await x.eval('String(window.omw.state.cell||"")')).toLowerCase() === CAVE.cell.toLowerCase()) await leaveCave(ctx, x);
     await snap(b, AWAY);
+  }
+
+  if (part('spell')) {
+  // 7. A SPELL THE PEER PUTS ON THE ENEMY, MISSED WHILE AWAY (OT3-1578).
+  const inCave = async (c) => (await cellOf(c)).toLowerCase() === CAVE.cell.toLowerCase();
+  for (const c of [a, b]) if (!(await inCave(c))) await enterCave(ctx, c);
+  await expectVisible(ctx, a, SLAVER, 'v7 before the spell (A)', findings);
+  await pull(ctx, a, SLAVER, pa);
+  const said = a.logMatches(/\[mp\] mpTestRunScript/).length;
+  await a.cmd(`mwscriptas:${ORDER_SCRIPT}:${SLAVER}:ExplodeSpell "${INVIS_SPELL}"`);
+  const invOn = async (c) => Number((await viewOf(c, SLAVER)).row?.inv ?? 0);
+  let seenA = 0, seenB = 0;
+  for (const until = Date.now() + 15_000; Date.now() < until && !(seenA > 0 && seenB > 0); await ctx.sleep(500)) {
+    seenA = Math.max(seenA, await invOn(a)); seenB = Math.max(seenB, await invOn(b));
+  }
+  const ran = a.logMatches(/\[mp\] mpTestRunScript/).slice(said).join(' | ');
+  ctx.log(`  v7 ordered ${SLAVER} to cast ${INVIS_SPELL} on herself (A: ${ran || 'no mpTestRunScript line'}): Invisibility magnitude seen A ${seenA}, B ${seenB}`);
+  if (!(seenA > 0) || !(seenB > 0)) {
+    const peer = peerLines(ctx).filter((l) => /cast|ScriptOrder|script_order/i.test(l)).slice(-8);
+    findings.push(`v7: the peer's Invisibility on ${SLAVER} never showed (A ${seenA}, B ${seenB}): the cast order or the effect relay did not run, so the leg proves nothing`
+      + (peer.length ? `; peer: ${peer.join(' | ')}` : ''));
+  } else {
+    await leaveCave(ctx, a);
+    await ctx.sleep(45_000);
+    await expectVisible(ctx, b, SLAVER, 'v7 the spell ended while A was out (B, inside)', findings);
+    await enterCave(ctx, a);
+    await expectVisible(ctx, a, SLAVER, 'v7 the spell ended while A was out (A, back)', findings);
+  }
+  for (const c of [a, b]) if (await inCave(c)) await leaveCave(ctx, c);
+  await snap(b, AWAY);
   }
 
   if (part('crab')) {

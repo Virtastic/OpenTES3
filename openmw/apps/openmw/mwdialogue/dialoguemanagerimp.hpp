@@ -72,7 +72,9 @@ namespace MWDialogue
 
         std::optional<Interpreter::Program> compile(const std::string& cmd, const MWWorld::Ptr& actor);
 
-        void executeScript(const std::string& script, const MWWorld::Ptr& actor);
+        /// `scope` (test builds only, OT3-1578): the script id the opcodes note as running instead of
+        /// "@dialogue:<record>". Empty = a dialogue result.
+        void executeScript(const std::string& script, const MWWorld::Ptr& actor, const std::string& scope = {});
 
         void executeTopic(const ESM::RefId& topic, ResponseCallback* callback);
 
@@ -87,7 +89,13 @@ namespace MWDialogue
         /// OT3-278 (test builds only, mp.testRunResult): one MWScript line run exactly as `actor`'s
         /// dialogue result (its locals, the "@dialogue:<record>" script scope), so the opcodes record
         /// their real script-effect notes. Release builds do not have it.
-        void testRunResult(const std::string& script, const MWWorld::Ptr& actor) { executeScript(script, actor); }
+        /// OT3-1578: a non-empty `scope` runs the line as that script would (a client-class script's
+        /// Cast / AddSpell on a puppet becomes an ORDER for the holder, MWMP::ordersPuppet), so a
+        /// scenario can put a spell effect on a peer-held NPC (s1481 leg 7).
+        void testRunResult(const std::string& script, const MWWorld::Ptr& actor, const std::string& scope = {})
+        {
+            executeScript(script, actor, scope);
+        }
 #endif
 
         void clear() override;

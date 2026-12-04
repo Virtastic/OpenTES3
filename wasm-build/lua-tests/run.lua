@@ -12938,7 +12938,7 @@ do
   check('every note names the script that was running (ScriptManager::run, dialogue results)',
     pp:find('note.mScript = runningScript();', 1, true) ~= nil
     and sm:find('MWMP::ScriptRunScope runScope(name.getRefIdString());', 1, true) ~= nil
-    and dm:find('MWMP::ScriptRunScope runScope("@dialogue:"', 1, true) ~= nil
+    and dm:find('scope.empty() ? "@dialogue:" + actor.getCellRef().getRefId().toString() : scope', 1, true) ~= nil
     and hp:find('std::string mScript;', 1, true) ~= nil)
   check('a looping effect is one pending note per (kind, ref, item), under its own cap',
     pp:find('if (isEffectKind(note.mKind))', 1, true) ~= nil and pp:find('if (effects >= sMaxEffectNotes)', 1, true) ~= nil

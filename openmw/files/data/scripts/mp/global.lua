@@ -3554,8 +3554,13 @@ local eventHandlers = {
                 if last then print('[mp] mpTestRunScript: no ref of ' .. tostring(data.id)) end
                 return false
             end
-            print(string.format('[mp] mpTestRunScript: %s id=%s line=%s', tostring(best.recordId), tostring(best.id), tostring(data.line)))
-            local ok, err = pcall(mp.testRunResult, best, tostring(data.line))
+            print(string.format('[mp] mpTestRunScript: %s id=%s line=%s%s', tostring(best.recordId), tostring(best.id), tostring(data.line),
+                data.scope and (' as=' .. tostring(data.scope)) or ''))
+            -- OT3-1578: data.scope runs the line as that script (mwscriptas:), so a client-class
+            -- script's Cast / AddSpell on a puppet is ordered to the holder.
+            local ok, err
+            if data.scope then ok, err = pcall(mp.testRunResult, best, tostring(data.line), tostring(data.scope))
+            else ok, err = pcall(mp.testRunResult, best, tostring(data.line)) end
             if not ok then print('[mp] mpTestRunScript failed: ' .. tostring(err)) end
             return true
         end, 3)

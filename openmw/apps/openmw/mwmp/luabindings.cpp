@@ -1762,13 +1762,17 @@ namespace MWMP
         // ref, the same way a dialogue result with `obj` as the speaker runs (DialogueManager::
         // executeScript: obj's locals, the "@dialogue:<record>" script scope), so AddItem /
         // RemoveItem / Lock / Unlock record their real ScriptEffect notes (the mwscript: hook, s209).
-        api["testRunResult"] = [luaManager = context.mLuaManager](const MWLua::GObject& object, std::string_view line) {
+        // OT3-1578: an optional third argument names the script the line runs as (see
+        // DialogueManager::testRunResult): mwscriptas:<script>:<record>:<line>.
+        api["testRunResult"] = [luaManager = context.mLuaManager](const MWLua::GObject& object, std::string_view line,
+                                   sol::optional<std::string_view> as) {
             std::string script(line);
+            std::string scope(as.value_or(std::string_view{}));
             luaManager->addAction(
-                [object, script] {
+                [object, script, scope] {
                     auto* dm = static_cast<MWDialogue::DialogueManager*>(
                         &*MWBase::Environment::get().getDialogueManager());
-                    dm->testRunResult(script, object.ptr());
+                    dm->testRunResult(script, object.ptr(), scope);
                     // OT3-356 (s862): `Set <global> to <expr>` read lines (_mwread.mjs) left the scratch
                     // global at its sentinel with no error anywhere, and nothing said whether this
                     // queued action ran or what it wrote. Say both: the line ran, and the global's

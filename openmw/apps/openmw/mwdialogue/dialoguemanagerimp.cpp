@@ -260,7 +260,7 @@ namespace MWDialogue
         return program;
     }
 
-    void DialogueManager::executeScript(const std::string& script, const MWWorld::Ptr& actor)
+    void DialogueManager::executeScript(const std::string& script, const MWWorld::Ptr& actor, const std::string& scope)
     {
         if (const std::optional<Interpreter::Program> program = compile(script, actor))
         {
@@ -271,7 +271,8 @@ namespace MWDialogue
                 MWScript::installOpcodes(interpreter);
                 // OT3-286: a dialogue result has no script id; its notes name the speaker. toString,
                 // not getRefIdString: an avatar or variant speaker has a Generated id (which throws).
-                MWMP::ScriptRunScope runScope("@dialogue:" + actor.getCellRef().getRefId().toString());
+                MWMP::ScriptRunScope runScope(
+                    scope.empty() ? "@dialogue:" + actor.getCellRef().getRefId().toString() : scope);
                 interpreter.run(*program, interpreterContext);
             }
             catch (const std::exception& error)
