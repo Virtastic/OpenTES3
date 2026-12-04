@@ -2089,3 +2089,12 @@ of 3e9a6b765, in the main checkout, in `~/opentes3-work/snap-test`, and 6 parall
 (peer image view) skips all 38 cleanly. Full `npm test` on the 3e9a6b765 snapshot: 5329 tests, 5134 pass, 0 fail,
 195 skipped. The likeliest past cause is the OT3-1586 page-cut ReferenceError (d7f792618, 07:28 UTC), already fixed:
 every gfx branch before 12040800 lacks it. No test change made. Notes only.
+
+## Pass 161 (2026-12-04): OT3-1350 gtest and the skipped stack shapes
+
+The 3 shapes `fixableShapes` skips in `ex_dwrv_steamstack00.nif` are `RootCollisionNode` collision shapes (max z 712.3,
+1934.4, 1234.8): the drawn top stays 1935.1, the diff's `at` z unchanged. `look-OT3-1350.diff` gains the components-tests
+gtest (attach parse accepts/rejects + applyLeavesAttachesOut, 3/3 native via nif-hosttest run.sh, 65 pass 1 skip of 66;
+WindAffector in a 90-degree-turned local system, an absolute one, additive velocity, syn.sh rc 0): 14 files, +548/-1,
+sha256 `2be0a79b525b` (old `look-OT3-1350.pre161.diff`). All 13 diffs `git apply` rc 0 on a fresh archive of `ac75fc182`.
+README updated. Notes only.

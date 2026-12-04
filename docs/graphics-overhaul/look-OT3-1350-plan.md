@@ -76,6 +76,9 @@ From pass 36's scratch readers over the retail ESMs (session log line ~492; SM7 
    (the other 3 are skipped: animated, shared data or non-TriShape), world-space z spans **-255.3 to 1935.1**, local
    max z 1079.4. So the cap is at about **z = 1935** in the mesh's root space (pass 36's 1,079 + 856 offset holds).
    Caveat: the 3 skipped shapes are not in that max; if one is the cap, re-check with all shapes.
+   **Checked (pass 161):** walking every shape with no filter, the 3 skipped are the unnamed `NiTriShape`s under
+   `RootCollisionNode` (collision only, never drawn), max z 712.3, 1934.4 and 1234.8. The drawn top stays **1935.1**
+   (`Tri ex_dwrv_steamstack00 7`); the diff's `at: [0, 0, 1935]` is unchanged.
 
 2. **Attach at instance time, not in the NIF cache**: `apps/openmw/mwrender/objects.cpp` `insertModel` (where the
    model is instanced for a ref) looks up `MeshFixes::attachesFor(model)`; when non-empty, the setting is on, and the
@@ -182,4 +185,12 @@ nothing ships; this file stays as the plan.
 there). Retail stack hash `764cce0f0b081a08de49b1bbd3b0ad40`. Differences from this plan: the page flag lives in
 `play/streamfs.js` `engineOpts` (with the other `[Models]` switches), and the world wind is a static on
 `NifOsg::WindAffector` rather than a `SceneUtil::WindState` singleton. Static test 6/6 (fails 6/6 before); host
-syntax check rc 0 on the four C++ files. The components-tests gtest is still to write.
+syntax check rc 0 on the four C++ files. **Pass 161** adds the components-tests gtest to the diff (now 14 files,
++548/-1, sha256 `2be0a79b525b`; old kept as `look-OT3-1350.pre161.diff`): `nif/testmeshfixes.cpp` parsesAttachFixes (full
+entry, path normalised, `meshAttaches` by hash, a replaced mesh's hash gets none), attachDefaultsAndRejects (defaults; rejects
+no model, empty model, no setting, another setting, unknown key, scale 0 and 2, rate -1, a 2-number `at`, attach with
+`shape`, a non-map attach), applyLeavesAttachesOut; all 3 pass natively through `wasm-build/nif-hosttest/run.sh` (66
+tests: 65 pass, 1 skip). `nifosg/testwindaffector.cpp` (+CMakeLists): no wind leaves a particle alone; in a system turned
+90 degrees about z, world wind +x 10/s over 0.5 s is local (0, -5, 0) and maps back to world (5, 0, 0); an ABSOLUTE_RF
+system takes it as is; wind adds to the particle's own velocity. syn.sh rc 0 (not run: needs osgParticle linked; the
+engine's components-tests build runs it). Stack: all 13 diffs `git apply` rc 0 on a fresh archive of `ac75fc182`.
