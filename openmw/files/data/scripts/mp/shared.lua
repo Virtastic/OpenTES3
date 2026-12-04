@@ -405,6 +405,18 @@ function shared.perHeadFare(drop, followers)
     return math.floor(drop / (1 + n) + 0.5)
 end
 
+-- Finding 152: A CELL CHANGE IS A BOUGHT TRIP only when gold left the pack (the Travel window never
+-- sells one for less than 1 gold: travelwindow.cpp max(1, price), getBarterOffer max(1, offer)) and
+-- the jump is not a script's PositionCell (a Propylon index, a quest) or a lone teleport (Recall,
+-- Intervention). The watch outlives the window by 3 s, so a leader who closed the Travel window
+-- without buying and then cast Recall, used a door or a Propylon, offered the party a FREE follow
+-- (fare 0) to wherever they went, a Mark or a chamber the member holds no index for.
+function shared.tripBought(drop, scriptCause, alone)
+    drop = tonumber(drop) or 0
+    if drop ~= drop or drop < 1 then return false end
+    return not scriptCause and not alone
+end
+
 -- Finding 082: THE GAME HOURS A TRIP TAKES, as the Travel window spends them
 -- (mwgui/travelwindow.cpp): from an exterior NPC (a strider, a boat) floor(flat distance /
 -- fTravelTimeMult) hours rested and advanced; a guild guide (an interior NPC) none. The leader's

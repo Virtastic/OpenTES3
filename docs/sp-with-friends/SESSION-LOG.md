@@ -800,3 +800,10 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 
 - **Finding 151 (OT3-1622), fixed (server).** A party follow accepted after the leader had moved on landed the member wherever the leader went next, for the first trip's fare. The member now lands at the trip's end unless the leader is still in that cell.
 - **Read, no defect:** a rest interruption's creature is spawned by the holder (waitdialog.cpp asks the peer); a witnessed werewolf transformation sets that character's own PCKnownWerewolf and bounty (OT3-348), and the peer's NPCs read the avatar's flag.
+
+## Pass 89 (2026-12-04): s1565; rest with two friends; the Propylon Chambers
+
+- **s1565 (unrun, OT3-1622):** A takes the strider, B is asked and waits, A walks through the nearest load door; B's yes lands B at the trip's end, not in A's new cell. Plan test `s1565plan.test.ts` 2/0.
+- **Rest and wait with two friends, read, no defect:** a rest or wait moves only the rester's own offset (m7.ts personalRest, TimeOffset to the rester alone); the friend's clock and sky do not move. The peer's scripts that read GameHour were audited in finding 128.
+- **Finding 152 (OT3-1623), fixed (client Lua, rebake):** the travel watch's 3 s tail turned an unbought Travel window plus a Recall, door or Propylon into a free party follow.
+- **Propylons, read, no other defect:** index checks are per character, indices are per-character takes and loot, and no follow is offered through a chamber (details in 152).

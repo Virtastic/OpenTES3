@@ -821,10 +821,14 @@ local function movementTick()
         if alone then selfLoneTeleport = nil end
         mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause, alone = alone })
         if travelWatch and (not travelWatch.until_ or now < travelWatch.until_) then
-            -- OT3-1063 (finding 038): per head -- the drop paid for our followers too.
-            local fare = shared.perHeadFare(travelWatch.gold - goldCount(), travelWatch.followers)
-            local hours = shared.travelHours(travelWatch.from, pos, travelWatch.exterior, core.getGMST('fTravelTimeMult'))
-            core.sendGlobalEvent('mpSocial', { op = 'PartyTravel', state = travelWatch.cell, value = fare, hours = hours })
+            -- Finding 152: only a trip the window SOLD (gold left, no script or lone jump).
+            local drop = travelWatch.gold - goldCount()
+            if shared.tripBought(drop, scriptCause, alone) then
+                -- OT3-1063 (finding 038): per head -- the drop paid for our followers too.
+                local fare = shared.perHeadFare(drop, travelWatch.followers)
+                local hours = shared.travelHours(travelWatch.from, pos, travelWatch.exterior, core.getGMST('fTravelTimeMult'))
+                core.sendGlobalEvent('mpSocial', { op = 'PartyTravel', state = travelWatch.cell, value = fare, hours = hours })
+            end
             travelWatch = nil
         end
     end

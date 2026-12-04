@@ -1022,7 +1022,16 @@ do
   local f = io.open('./openmw/files/data/scripts/mp/player.lua')
   local src = f:read('*a'):gsub('\r\n', '\n'); f:close()
   check('finding 038: PartyTravel sends the per-head fare',
-    src:find("local fare = shared.perHeadFare(travelWatch.gold - goldCount(), travelWatch.followers)", 1, true) ~= nil)
+    src:find("local fare = shared.perHeadFare(drop, travelWatch.followers)", 1, true) ~= nil
+    and src:find("local drop = travelWatch.gold - goldCount()", 1, true) ~= nil)
+  -- Finding 152: only a trip the Travel window sold is offered to the party.
+  check('finding 152: a paid trip is a trip', sh.tripBought(30, nil, nil) == true and sh.tripBought(1, false, false) == true)
+  check('finding 152: no gold left (window closed unbought): no trip',
+    sh.tripBought(0, nil, nil) == false and sh.tripBought(-20, nil, nil) == false and sh.tripBought(nil) == false and sh.tripBought(0/0) == false)
+  check('finding 152: a Propylon or quest PositionCell is no trip', sh.tripBought(30, 'warp_beran', nil) == false)
+  check('finding 152: a Recall or Intervention is no trip', sh.tripBought(30, nil, true) == false)
+  check('finding 152: PartyTravel is sent only for a bought trip',
+    src:find("if shared.tripBought(drop, scriptCause, alone) then", 1, true) ~= nil)
   check('finding 038: the followers are read as the Travel window opens',
     src:find("travelWatch = { cell = here, gold = goldCount(), followers = (okF and type(nF) == 'number') and nF or 0,", 1, true) ~= nil
     and src:find('mp.travelFollowers and mp.travelFollowers()', 1, true) ~= nil)
