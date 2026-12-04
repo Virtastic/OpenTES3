@@ -458,3 +458,37 @@ test('OT3-1450: a failing WebGL2/WebGPU pair keeps both frames, the heat map and
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('OT3-1450: _webgpuab.mjs writeSheet keeps a failing pair\'s frames, heat map and row (s989, s992, s1000, s1001)', opts, async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const ab: Any = await import(join(WB, 'mp-scenarios', '_webgpuab.mjs'));
+  const { encodePng }: Any = await import(join(WB, 'image-diff.mjs'));
+  const tmp = mkdtempSync(join(tmpdir(), 'ot3-1450-ab-'));
+  try {
+    const out = join(tmp, 'harness-out', 's992-webgpu-walk');
+    mkdirSync(out, { recursive: true });
+    const img = (v: number) => { const data = new Uint8Array(32 * 32 * 4); for (let i = 0; i < data.length; i++) data[i] = (i % 4 === 3) ? 255 : (v + (i % 97)) & 255; return encodePng({ width: 32, height: 32, data }); };
+    for (const f of ['gl-bad.png', 'gpu-bad.png', 'gl-ok.png', 'gpu-ok.png']) writeFileSync(join(out, f), img(f.includes('gpu-bad') ? 128 : 0));
+    const views = (r: string) => [
+      { name: 'bad', file: `${r === 'webgl2' ? 'gl' : 'gpu'}-bad.png`, viewDist: r === 'webgl2' ? 24576 : 8192 },
+      { name: 'ok', file: `${r === 'webgl2' ? 'gl' : 'gpu'}-ok.png`, viewDist: 24576 },
+    ];
+    for (const r of ['webgl2', 'webgpu']) writeFileSync(join(out, `${r}.json`), JSON.stringify({ renderer: r, engine: 'e1', at: 't', views: views(r) }));
+    const lines: string[] = [];
+    const ctx = { log: (l: string) => lines.push(l) };
+    const problems = ab.writeSheet(ctx, out, { title: 't', intro: '' });
+    assert.ok(problems.some((p: string) => p.startsWith('pair bad:')), 'the pair with two view distances fails');
+    assert.ok(!problems.some((p: string) => p.startsWith('pair ok:')));
+    const rows = JSON.parse(readFileSync(join(out, 'index.json'), 'utf8')).rows;
+    const bad = rows.find((r: Any) => r.view === 'bad'), ok = rows.find((r: Any) => r.view === 'ok');
+    assert.ok(bad.kept && bad.kept.startsWith(join(tmp, 'harness-out', 'kept-pairs', 's992-webgpu-walk-')), `kept under kept-pairs: ${bad.kept}`);
+    for (const f of ['gl-bad.png', 'gpu-bad.png', 'diff-bad.png', 'row.json']) assert.ok(existsSync(join(bad.kept, f)), `${f} kept`);
+    assert.equal(JSON.parse(readFileSync(join(bad.kept, 'row.json'), 'utf8')).view, 'bad');
+    assert.equal(ok.kept, undefined, 'a passing pair keeps nothing');
+    const again = ab.writeSheet(ctx, out, { title: 't', intro: '', keep: false });
+    assert.deepEqual(again, problems, 'keeping never changes the verdict');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

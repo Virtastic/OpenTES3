@@ -1902,3 +1902,11 @@ Result: no live risk left in a gate or proof-list scenario, so no harness commit
   a verdict; `opts.keep: false` turns it off. Not covered: `_webgpuab.mjs writeSheet` (s989/s992/s1000/s1001).
 - Test: webgpu-accept.test.ts "OT3-1450" (fails on the old `_abrun.mjs`, passes now; file + rendererab 29/29).
   Takes effect on the next harness run, no rebake needed (scenario-side code).
+
+## Pass 136 (2026-12-04): _webgpuab.mjs writeSheet keeps failing pair frames too (OT3-1450, harness-only)
+- Closes pass 135's gap: `_webgpuab.mjs writeSheet` (s989, s992, s1000, s1001; now exported) calls `_abrun.mjs
+  keepPairFrames` for every pair `acceptPairVerdict` fails, copying both frames, the heat map and `row.json` into
+  `wasm-build/harness-out/kept-pairs/<scenario>-<stamp>/<view>/`; `row.kept` names the folder in index.json and
+  the log says where. Never throws, never changes a verdict (`keep: false` returns the same problems).
+- Test: webgpu-accept.test.ts "OT3-1450: _webgpuab.mjs writeSheet ..." (fails on the old file, 21/22; passes now,
+  22/22). No rebake, takes effect on the next harness run.

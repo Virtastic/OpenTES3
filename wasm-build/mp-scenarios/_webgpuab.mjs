@@ -27,6 +27,7 @@ import { SKY_ARRIVE_S, acceptPairVerdict, acceptSheet, isWebgpuBake, pairPasses,
 import { pinViewDistance, poseNow, settleScene, viewDistNow } from './_fixedpose.mjs';
 import { captureFrameProfile, loadSymbols, phaseSummary, profileReport, profileWanted, splitLine } from '../frame-profile.mjs';
 import { cpuLine } from '../gpu-memory.mjs';
+import { keepPairFrames } from './_abrun.mjs';
 
 export const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
@@ -246,8 +247,10 @@ export function openPass(ctx, { dir, title, intro = '', ticket, sampleS = 5, max
   return pass;
 }
 
-/** The diffs and the sheet; returns the pairs that are not the same picture, as failures. */
-function writeSheet(ctx, out, { title, intro, names, whatOf }) {
+/** The diffs and the sheet; returns the pairs that are not the same picture, as failures. A failing
+ *  pair's two frames, heat map and row are kept under kept-pairs/<scenario>-<stamp>/<view>/ beside
+ *  `out` (OT3-1450, _abrun.mjs keepPairFrames; `keepRoot` overrides, `keep: false` skips). */
+export function writeSheet(ctx, out, { title, intro, names, whatOf = () => '', keep = true, keepRoot } = {}) {
   const read = (r) => { try { return JSON.parse(readFileSync(join(out, `${r}.json`), 'utf8')); } catch { return null; } };
   const [gl, gpu] = [read('webgl2'), read('webgpu')];
   const { pairs, reason } = pairPasses(gl, gpu, names);
@@ -271,6 +274,10 @@ function writeSheet(ctx, out, { title, intro, names, whatOf }) {
       Object.assign(row, { ssim: cmp.ssim, diffShare: cmp.diffShare, meanDelta: cmp.meanDelta });
     } catch (e) {
       row.error = errMsg(e);
+    }
+    if (pv.reasons.length && keep) {
+      const kept = keepPairFrames(out, { ...row, name: p.view, webgl2: p.webgl2, webgpu: p.webgpu }, keepRoot);
+      if (kept) { row.kept = kept; ctx.log(`pair ${p.view}: frames kept in ${kept}`); }
     }
     ctx.log(`pair ${p.view}: ${row.error ?? `ssim ${row.ssim}, ${Math.round(row.diffShare * 1000) / 10}% differ`}; frame p50 webgl2 ${row.gl?.p50} / webgpu ${row.gpu?.p50} ms; `
       + `view distance ${row.viewDist.webgl2 ?? '?'}/${row.viewDist.webgpu ?? '?'}${pv.reasons.length ? `; ${pv.reasons.join('; ')}` : ''}`);
