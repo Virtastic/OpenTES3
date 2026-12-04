@@ -89,3 +89,11 @@ test('s1568: every named ref is placed in the shop, unlocked, of a record unique
   }
   assert.ok(m.CUPBOARD.take > 0 && m.CUPBOARD.take < m.CUPBOARD.n);
 });
+
+test('s1568 (proof 16cdd7c5): the facts are read by the runtime refKey (:1), the table row by its :0 key', { skip }, async () => {
+  const m = await import(FILE) as Mod & { CUPBOARD: { key?: string } };
+  assert.equal(m.CUPBOARD.key, m.CUPBOARD.ref.replace(/:0$/, ':1'));
+  const s = readFileSync(FILE, 'utf8');
+  assert.ok(!/factOn\([^)]*CUPBOARD\.ref\)/.test(s), 'factOn must not be given the table key');
+  srcMatch(s, /factOn\(fa, CUPBOARD\.key\)/);
+});

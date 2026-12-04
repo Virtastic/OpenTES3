@@ -53,7 +53,10 @@ export const timeoutMs = 25 * 60_000;
 export const SHOP = "Seyda Neen, Arrille's Tradehouse";
 export const SHOP_KEY = SHOP.toLowerCase();
 export const SACK = { id: 'com_sack_01_saltrice_10', ref: 'c:331570:0', item: 'ingred_saltrice_01', n: 10, at: { x: -231, y: -5604, z: -398 } };
-export const CUPBOARD = { id: 'com_cupboard_01_glasses', ref: 'c:331496:0', item: 'misc_de_glass_green_01', n: 4, take: 2 };
+// ref: the phase table's row key (content refs end :0 there); key: the refKey the per-character
+// facts carry (:1, as VODUNIUS in _phase.mjs). Proof 16cdd7c5 read the facts by ref and missed A's
+// invDelta -2, which was there under c:331496:1 (OT3-1635).
+export const CUPBOARD = { id: 'com_cupboard_01_glasses', ref: 'c:331496:0', key: 'c:331496:1', item: 'misc_de_glass_green_01', n: 4, take: 2 };
 export const CRATE = { id: 'crate_01_iron_weapons2', ref: 'c:331576:0', item: 'iron tanto' };
 export const MERCHANT = 'arrille';
 const SHOP_RE = /^seyda neen, arrille's tradehouse$/i;
@@ -203,11 +206,11 @@ export default async function run(ctx) {
   let fa;
   for (const until = Date.now() + 2 * STEP; Date.now() < until; await ctx.sleep(1_000)) {
     fa = await factsOf(ctx, token, nameA);
-    if (deltaOf(factOn(fa, CUPBOARD.ref), CUPBOARD.item) === -CUPBOARD.take) break;
+    if (deltaOf(factOn(fa, CUPBOARD.key), CUPBOARD.item) === -CUPBOARD.take) break;
   }
-  assert.equal(deltaOf(factOn(fa, CUPBOARD.ref), CUPBOARD.item), -CUPBOARD.take,
+  assert.equal(deltaOf(factOn(fa, CUPBOARD.key), CUPBOARD.item), -CUPBOARD.take,
     `A holds no invDelta -${CUPBOARD.take} on the cupboard (console: ${a.logMatches(/mpTestRunScript|nearestContentRef/).slice(-2).join(' | ')}): ${JSON.stringify(fa).slice(0, 500)}`);
-  assert.equal(factOn(await factsOf(ctx, token, nameB), CUPBOARD.ref), undefined, "B's world holds A's quest removal");
+  assert.equal(factOn(await factsOf(ctx, token, nameB), CUPBOARD.key), undefined, "B's world holds A's quest removal");
   a = await relogFresh(ctx, a, 'uc-a', boot);
   await inShop(a);
   await adopt(a, CUPBOARD.id);
