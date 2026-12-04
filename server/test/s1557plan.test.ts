@@ -23,6 +23,24 @@ test('s1557: one scenario of that id, no party, documented in JOURNEY.md', { ski
   assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1557 \| s1557-clan-vampires-restored-once\.mjs \|/m);
 });
 
+test('s1557 (finding 147): each friend boots outside and walks in after the join, never booted into the lair', { skip }, () => {
+  const s = readFileSync(FILE, 'utf8');
+  assert.match(s, /const boot = \{ \.\.\.BOOT, startCell: OUTSIDE \}/);
+  assert.doesNotMatch(s, /startCell: LAIR/, 'booted in, the lair ran its scripts before the join and the holder');
+  const arrive = s.slice(s.indexOf('const arrive = async'), s.indexOf('const a = await'));
+  assert.ok(arrive.indexOf('waitClasses(c)') >= 0 && arrive.indexOf('waitClasses(c)') < arrive.indexOf("c.cmd('door:enter')"));
+});
+
+test('s1557 on the retail masters: OUTSIDE is the exterior of Ashmelech\'s door', { skip: skip || (MW ? false : 'no retail masters under play/mwdata') }, async () => {
+  const { buildDoorLinks } = await import('../tools/door-links.mjs' as string) as { buildDoorLinks: (f: string[]) => { links: Record<string, string[]> } };
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+  const { OUTSIDE, DOOR } = await import(FILE) as { OUTSIDE: string; DOOR: { x: number; y: number } };
+  const t = buildDoorLinks(defaultContentList(MW!));
+  assert.deepEqual(t.links.ashmelech, [OUTSIDE]);
+  assert.ok((t.links[OUTSIDE] ?? []).includes('ashmelech'));
+  assert.equal(`${Math.floor(DOOR.x / 8192)},${Math.floor(DOOR.y / 8192)}`, OUTSIDE);
+});
+
 test('s1557 on the retail masters: Vampire_Aundae restores once under `done`, ten of its vampires stand in Ashmelech', { skip: skip || (MW ? false : 'no retail masters under play/mwdata') }, async () => {
   const { load } = await import('../tools/scan-quests.mjs' as string) as { load: (files: string[]) => {
     scripts: Map<string, string>; attached: Map<string, string[]>; refsById: Map<string, { refKey: string; cell: string }[]> } };

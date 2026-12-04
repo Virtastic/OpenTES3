@@ -498,6 +498,13 @@ namespace MWMP
      *  records its note with mOrder set and skips applying it to the puppet where the holder's
      *  stream would fight it (AI packages, combat, casts, dynamic stats, resurrect). */
     bool ordersPuppet(const MWWorld::Ptr& target);
+    /** OT3-1063 finding 147 (deferredorders.hpp): would ordersPuppet hold for `target` but for the
+     *  holder's mark not having reached it yet? The caller then still applies the change here and
+     *  hands its note to deferOrder, which records it as an order when setPuppet marks the
+     *  actor (flushDeferredOrders). */
+    bool defersOrder(const MWWorld::Ptr& target);
+    void deferOrder(ScriptNote note);
+    void flushDeferredOrders(ESM::RefNum ref);
     /** Finding 055: a DIALOGUE RESULT that sets one NPC on another ("Therana->StartCombat
      *  \"Ra'Zahr\"", Hlormar's StartCombat "Sosia Caristiana", Sterdecan->StartCombat Tul, the
      *  Sarethi assassins on Athyn Sarethi) runs on the talker's client, where `actor` is an AI-off

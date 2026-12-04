@@ -7,13 +7,19 @@
 // `ModRestoration 75`, then sets its local `done` to 1. The script is client class (it reads the
 // player's spells and the journal), so each client runs its own copy with its own `done`: before
 // 124 every friend's arrival (and every relog) sent the shared vampire +75 again.
-// Asserted (no party; A boots in Ashmelech, B boots there 45 s later, both toughened):
+// Finding 147 (OT3-1063): booted INTO the lair (?start=Ashmelech), the cell's scripts ran before the
+// join (no class table yet: everything runs, nothing is ordered) and before the peer held the
+// cell, so 0 of 10 vampires were ordered on f694ab05 and the run proved nothing. Each friend now
+// boots outside, in Ashmelech's exterior 2,19, and walks through its door after the join, as a
+// player arrives; the engine keeps an order made before the holder's mark for the mark.
+// Asserted (no party; A walks into Ashmelech, B walks in 45 s later, both toughened):
 //   1. A's arrival forwards one Restoration order for at least half the vampires
 //      (world.script_order kind stat, script vampire_aundae, by key).
 //   2. After B's arrival and 45 s more, no vampire has more than one forwarded Restoration order,
 //      and the server dropped at least one of B's as mod_applied.
 //   3. No Lua error on either client.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "Ashmelech" is a valid ?start= cell; the peer holds the
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "2,19" boots outside the door (door:enter finds it
+// from DOOR, ex_velothi_loaddoor_01, read from Morrowind.esm); the peer holds the
 // cell while A is in it (orders go to a holder, never to the reporter); toughen keeps both up.
 // RETAIL DATA + managed peer + the scanner's tables with [sharing] scriptClasses. Needs a peer
 // rebuild with findings 124 and 125. Unrun at commit time (node --check and s1557plan.test.ts only).
@@ -28,6 +34,9 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 10 * 60_000;
 
 export const LAIR = 'Ashmelech';
+export const OUTSIDE = '2,19';
+/** Ashmelech's load door in 2,19 (Morrowind.esm, s1557plan.test.ts pins it). */
+export const DOOR = { x: 18415, y: 158065, z: 988 };
 export const VAMPIRES = 10;
 const SCRIPT = 'vampire_aundae';
 
@@ -44,22 +53,27 @@ const dropped = (ctx, c) => srvEvents(ctx, 'world.script_order_dropped')
 export default async function run(ctx) {
   if (skipped(ctx)) return;
   const f = findings(ctx);
-  const boot = { ...BOOT, startCell: LAIR };
-  const inLair = (c) => c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(LAIR.toLowerCase())}`, 180_000, `${c.name} starts in ${LAIR}`);
+  const boot = { ...BOOT, startCell: OUTSIDE };
+  const inLair = (c) => c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(LAIR.toLowerCase())}`, 60_000, `${c.name} walks into ${LAIR}`);
+  // Joined with the class table first, then through the door: the lair's scripts first run now.
+  const arrive = async (c) => {
+    await waitClasses(c);
+    await toughen(ctx, c, 3);
+    await c.cmd(`snapto:${DOOR.x + 120},${DOOR.y},${DOOR.z + 60}`);
+    await ctx.sleep(2_000);
+    await c.cmd('door:enter');
+    await inLair(c);
+  };
 
   const a = await ctx.launchClient('va-a', '', boot);
-  await inLair(a);
-  await waitClasses(a);
-  await toughen(ctx, a, 3);
+  await arrive(a);
   await ctx.sleep(45_000);
   const afterA = forwarded(ctx);
   if (afterA.size < VAMPIRES / 2) f.add(`A's arrival forwarded Restoration orders for ${afterA.size} of ${VAMPIRES} vampires: the run proves nothing`);
   ctx.log(`A in ${LAIR}: ${afterA.size} vampires restored`);
 
   const b = await ctx.launchClient('va-b', '', boot);
-  await inLair(b);
-  await waitClasses(b);
-  await toughen(ctx, b, 3);
+  await arrive(b);
   await ctx.sleep(45_000);
   for (const [key, n] of forwarded(ctx)) {
     if (n > 1) f.add(`vampire ${key}: ${n} Restoration orders forwarded (finding 124: +75 per friend)`);

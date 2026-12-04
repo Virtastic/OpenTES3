@@ -1,5 +1,6 @@
 #include "puppets.hpp"
 #include "arrestprompt.hpp"
+#include "deferredorders.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -18,6 +19,7 @@
 #include "../mwworld/cell.hpp"
 #include "../mwworld/cellref.hpp"
 #include "../mwworld/cellstore.hpp"
+#include "../mwworld/class.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
 
@@ -95,7 +97,10 @@ namespace MWMP
     void setPuppet(ESM::RefNum ref, bool on)
     {
         if (on)
+        {
             puppets().insert(ref);
+            flushDeferredOrders(ref); // finding 147: what a client script did before the mark
+        }
         else
         {
             puppets().erase(ref);
@@ -1314,6 +1319,53 @@ namespace MWMP
         if (script.empty() || script[0] == '@') // outside a script, a dialogue result, "@activate"
             return false;
         return scriptClassOf(script) == ScriptClass::Client;
+    }
+
+    // OT3-1063 finding 147 (deferredorders.hpp): the orders a client-class script made on an
+    // actor before the holder's stream marked it a puppet, kept for that mark.
+    namespace
+    {
+        DeferredOrders<ESM::RefNum, ScriptNote, RefNumHash, RefNumEq>& deferredOrders()
+        {
+            static DeferredOrders<ESM::RefNum, ScriptNote, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    bool defersOrder(const MWWorld::Ptr& target)
+    {
+        if (target.isEmpty() || !target.isInCell())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        const std::string& script = runningScript();
+        // Outside a script or in a dialogue result ("@..."): never an order (ordersPuppet's rule).
+        const ScriptClass cls
+            = (script.empty() || script[0] == '@') ? ScriptClass::Unclassified : scriptClassOf(script);
+        // An empty table classifies nothing (Unclassified): the class table is off or not here yet.
+        // A content ref only: a runtime actor's RefNum is this engine's own number (a holder's
+        // spawn is marked as it is made), and a later object could reuse it.
+        return defersOrderWhen(isClient(), cls != ScriptClass::Unclassified, cls == ScriptClass::Client, true,
+            ref.hasContentFile() && target.getClass().isActor(), isPuppet(ref), isPlayerPuppet(ref) || isAvatar(ref));
+    }
+
+    void deferOrder(ScriptNote note)
+    {
+        note.mOrder = true;
+        // Stamped now: the flush runs inside whatever Lua call marks the puppet.
+        if (note.mScript.empty())
+            note.mScript = runningScript();
+        if (note.mBy == 0)
+            note.mBy = currentCauser();
+        const ESM::RefNum ref = note.mRef;
+        deferredOrders().add(ref, std::move(note));
+    }
+
+    void flushDeferredOrders(ESM::RefNum ref)
+    {
+        if (deferredOrders().size() == 0)
+            return;
+        for (ScriptNote& note : deferredOrders().take(ref))
+            recordScriptNote(std::move(note));
     }
 
     bool dialogueOrdersFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)

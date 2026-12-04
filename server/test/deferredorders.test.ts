@@ -1,0 +1,101 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 finding 147: a client-class script's AddSpell / Mod<Skill> on an NPC the holder had not
+// marked a puppet yet (the cell's first frame, seconds before the peer takes the cell) was applied
+// to the client's copy and never ordered: Vampire_Aundae's seven vampire spells and ModRestoration 75
+// never reached the shared clan vampire, and its `done` local stops it from trying again (s1557 on
+// f694ab05: 0 of 10 vampires ordered). mwmp/deferredorders.hpp keeps such an order for the mark;
+// puppets.cpp records it when setPuppet marks the actor. Compiled with the host c++; the wiring
+// checks pin puppets.cpp and statsextensions.cpp.
+
+import { tmpDir } from './tmpdirs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const MWMP = join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp');
+const HDR = join(MWMP, 'deferredorders.hpp');
+const PUPPETS = join(MWMP, 'puppets.cpp');
+const STATS = join(ROOT, 'openmw', 'apps', 'openmw', 'mwscript', 'statsextensions.cpp');
+const CXX = process.env.CXX || 'c++';
+const haveCxx = spawnSync(CXX, ['--version'], { encoding: 'utf8' }).status === 0;
+const srcOpts = existsSync(PUPPETS) && existsSync(STATS) ? {} : { skip: 'openmw/ is not part of the server image' };
+const opts = !existsSync(join(ROOT, 'openmw', 'apps'))
+  ? { skip: 'openmw/ is not part of the server image' }
+  : !haveCxx ? { skip: `no host C++ compiler (${CXX})` } : {};
+
+const DRIVER = `
+#include "deferredorders.hpp"
+#include <cstdio>
+#include <functional>
+#include <string>
+static int checks = 0, failed = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++failed; std::printf("FAIL line %d: %s\\n", __LINE__, #c); } } while (0)
+int main()
+{
+    using MWMP::defersOrderWhen;
+    // client, class table, client-class script, in a cell, an actor, not a puppet yet, not a player
+    CHECK(defersOrderWhen(true, true, true, true, true, false, false));
+    CHECK(!defersOrderWhen(false, true, true, true, true, false, false)); // the sim peer applies its own
+    CHECK(!defersOrderWhen(true, false, true, true, true, false, false)); // class table off: runs everywhere
+    CHECK(!defersOrderWhen(true, true, false, true, true, false, false)); // a world / both script
+    CHECK(!defersOrderWhen(true, true, true, false, true, false, false)); // not in a cell
+    CHECK(!defersOrderWhen(true, true, true, true, false, false, false)); // a door, a chest
+    CHECK(!defersOrderWhen(true, true, true, true, true, true, false));  // a puppet: ordered at once
+    CHECK(!defersOrderWhen(true, true, true, true, true, false, true));  // a player's body
+
+    MWMP::DeferredOrders<int, std::string, std::hash<int>, std::equal_to<int>> d(5, 3);
+    CHECK(d.add(7, "spell:vampire blood aundae"));
+    CHECK(d.add(7, "spell:vampire touch"));
+    CHECK(d.add(7, "stat:mod:restoration"));
+    CHECK(!d.add(7, "stat:mod:restoration")); // per actor cap
+    CHECK(d.add(8, "spell:vampire touch"));
+    CHECK(d.size() == 4);
+    auto seven = d.take(7);
+    CHECK(seven.size() == 3 && seven[0] == "spell:vampire blood aundae" && seven[2] == "stat:mod:restoration");
+    CHECK(d.take(7).empty()); // once: a second mark (a new holder session) sends nothing again
+    CHECK(d.size() == 1);
+    CHECK(d.add(9, "a") && d.add(9, "b") && d.add(10, "c") && d.add(10, "d"));
+    CHECK(!d.add(11, "e")); // the store's cap
+    CHECK(d.take(42).empty());
+    std::printf("%d checks, %d failed\\n", checks, failed);
+    return failed == 0 ? 0 : 1;
+}
+`;
+
+test('finding 147: an order on a not-yet-marked actor is kept for the mark, once, capped', opts, () => {
+  const dir = tmpDir('deferredorders-');
+  try {
+    writeFileSync(join(dir, 'main.cpp'), DRIVER);
+    const bin = join(dir, 'a.out');
+    const cc = spawnSync(CXX, ['-std=c++17', '-I', MWMP, join(dir, 'main.cpp'), '-o', bin], { encoding: 'utf8' });
+    assert.equal(cc.status, 0, cc.stderr);
+    const run = spawnSync(bin, [], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('finding 147: setPuppet(on) flushes the kept orders; AddSpell and Set/Mod<Skill|Attribute> defer, dynamic stats do not', srcOpts, () => {
+  const p = readFileSync(PUPPETS, 'utf8');
+  const setPuppet = p.slice(p.indexOf('void setPuppet(ESM::RefNum ref, bool on)'), p.indexOf('void setPuppetAiState('));
+  assert.match(setPuppet, /puppets\(\)\.insert\(ref\);\s*flushDeferredOrders\(ref\);/);
+  const defers = p.slice(p.indexOf('bool defersOrder(const MWWorld::Ptr& target)'), p.indexOf('void deferOrder(ScriptNote note)'));
+  assert.match(defers, /defersOrderWhen\(isClient\(\)/);
+  assert.match(defers, /ref\.hasContentFile\(\) && target\.getClass\(\)\.isActor\(\), isPuppet\(ref\), isPlayerPuppet\(ref\) \|\| isAvatar\(ref\)/);
+  const flush = p.slice(p.indexOf('void flushDeferredOrders(ESM::RefNum ref)'));
+  assert.match(flush.slice(0, 400), /deferredOrders\(\)\.take\(ref\)\)\s*recordScriptNote\(std::move\(note\)\);/);
+
+  const s = readFileSync(STATS, 'utf8');
+  const body = (name: string) => s.slice(s.indexOf(name), s.indexOf('\n    }\n', s.indexOf(name)));
+  for (const fn of ['void orderBaseStat(', 'void noteSpellOrder(']) {
+    const b = body(fn);
+    assert.match(b, /const bool now = MWMP::ordersPuppet\(ptr\);\s*if \(!now && !MWMP::defersOrder\(ptr\)\)\s*return;/, fn);
+    assert.match(b, /if \(now\)\s*MWMP::recordScriptNote\(std::move\(note\)\);\s*else\s*MWMP::deferOrder\(std::move\(note\)\);/, fn);
+  }
+  assert.doesNotMatch(body('bool orderDynamic('), /defersOrder/, 'a per-frame drain must not arrive summed');
+});

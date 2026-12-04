@@ -753,3 +753,8 @@ records, per-cell fog) against the server's character doc and the join restore:
 ## Pass 77 (2026-12-04): s1556 on the hotfix 9 proof (f694ab05)
 
 - **Finding 146 (OT3-1615), fixed (engine).** s1556 failed both tries with no fabricant ask from either friend: PlaceItemCell (sotha_machine1) and PlaceItem (werestatue1/2script) built the actor locally on the client instead of asking the holder like PlaceAt. Now routed through the "spawn" note. Test: `placeitemactor.test.ts` 2/0, 1/1 on the old code. The scenario was right; it needs the engine rebake.
+
+## Pass 78 (2026-12-04): s1557 and the rest of the hotfix 9 proof (f694ab05)
+
+- **Finding 147 (OT3-1616), fixed (engine).** s1557 saw 0 of 10 vampires ordered, and nothing from Vampire_Aundae reached the server. The spell and base-stat orders need the puppet mark, which comes seconds after the cell's first frame, and the vampires' `done == 0` setup runs on that frame. The peer's vampires never had their kit. A change made before the mark is now kept and ordered at the mark (deferredorders.hpp). s1557 also booted into the lair before the join; it now boots in 2,19 and walks in. deferredorders.test.ts 2/0 (1/1 on the old code), s1557plan.test.ts 4/0 with the retail masters.
+- **Other proof failures, not yet explained:** s1552 (both tries: B does not know the topic "delivery for llaalam dredil" after the credited 20, finding 085) and s1545 (A covers 0 px in B's frame, the fade family of s1546). s1559 failed once and passed on the retry (FLAKY).

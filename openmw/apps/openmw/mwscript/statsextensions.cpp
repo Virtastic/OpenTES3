@@ -102,13 +102,20 @@ namespace
     // recordId is "set:<id>" | "mod:<id>" with the Lua stat id (strength, shortblade ...).
     void orderBaseStat(const MWWorld::Ptr& ptr, const char* op, const ESM::RefId& id, float value)
     {
-        if (!MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+        if (!MWMP::notesEffectOn(ptr))
+            return;
+        // Finding 147: an actor the holder has not marked yet gets the order at the mark.
+        const bool now = MWMP::ordersPuppet(ptr);
+        if (!now && !MWMP::defersOrder(ptr))
             return;
         MWMP::ScriptNote note = MWMP::effectNote("stat", ptr);
         note.mOrder = true;
         note.mRecordId = std::string(op) + ":" + id.serializeText();
         note.mValue = value;
-        MWMP::recordScriptNote(std::move(note));
+        if (now)
+            MWMP::recordScriptNote(std::move(note));
+        else
+            MWMP::deferOrder(std::move(note));
     }
 
     // OT3-622: A CLIENT SCRIPT HURTING ITS OWN PLAYER (Player->ModCurrentHealth -X: Keening /
@@ -154,13 +161,20 @@ namespace
     // script reads it), and ordered to the holder, whose actor casts with it.
     void noteSpellOrder(const MWWorld::Ptr& ptr, const ESM::RefId& spell, bool added)
     {
-        if (!MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+        if (!MWMP::notesEffectOn(ptr))
+            return;
+        // Finding 147: an actor the holder has not marked yet gets the order at the mark.
+        const bool now = MWMP::ordersPuppet(ptr);
+        if (!now && !MWMP::defersOrder(ptr))
             return;
         MWMP::ScriptNote note = MWMP::effectNote("spell", ptr);
         note.mOrder = true;
         note.mOn = added;
         note.mRecordId = spell.getRefIdString();
-        MWMP::recordScriptNote(std::move(note));
+        if (now)
+            MWMP::recordScriptNote(std::move(note));
+        else
+            MWMP::deferOrder(std::move(note));
     }
 
     // OT3-451: a CLIENT-class script changed a puppet NPC's disposition outside dialogue
