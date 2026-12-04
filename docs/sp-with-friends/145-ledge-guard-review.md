@@ -57,3 +57,12 @@
   every replan leaves the walker at the edge for as long as its target stays unreachable. That is
   the intended result at Akulakhan, but it has no give-up. If a run shows an escort or traveller
   logging `escort stall on peer` with a cut leg near a river or cliff, add a bounded fallback then.
+- **Observability for the missing give-up (81c714abb):** a peer walker that has stood more than 20 s
+  at a leg the guard cut now says `[mp] cliff stand on peer: <id> stood N s at (x,y,z), target D u,
+  drop H u, package P`, at most once a minute per walker (`LedgeGuard::StandWatch`; the drop comes
+  from one extra 8192 u ray, only at a cut, -1 = no ground). The server counts each line as
+  `opentes3_cliff_stands_total{package}` and logs `peer.cliff_stand`. Behaviour is unchanged. A
+  live non-zero counter outside Akulakhan is the signal to add a bounded fallback.
+- **s1570 (written, unrun):** an AiTravel along Ebonheart's south brink (LAND 1,-13: plateau z 1264,
+  the sea cliff below) in two legs must arrive, never stall 30 s, never drop below z 1000, and
+  never trip the stand line: the guard must not strand ordinary travel along a cliff.

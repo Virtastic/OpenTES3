@@ -891,3 +891,8 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 
 - **Finding 165 (OT3-1639), fixed (tables, peer rebuild):** druleneScript read the original Corky on the peer, never the character's follower copy. The scanner's followWatch rule makes it client class (retail diff: that script only). Low severity: in vanilla, Drulene's "He's doing fine" line shadows the offer too, so no scenario.
 - **Read, no defect:** dialogue filters on per-character refs run on each client against that character's own state. The server judges no INFO filter for credit.
+
+## Pass 103 (2026-12-04): cliff guard observability; s1570
+
+- **No new finding.** The cliff guard's missing give-up (doc 145, still open) is now visible live: a peer walker standing > 20 s at a cut leg logs `cliff stand on peer` (rate limited to one per walker a minute), counted as `opentes3_cliff_stands_total` (81c714abb). Host C++ driver 33/0, ledgeguard + cliffstands 8/0, tsc clean. Needs an engine rebake.
+- **s1570, written, unrun:** AiTravel along Ebonheart's south brink (a real terrain cliff from LAND 1,-13) arrives both ways without a stall, a fall or a stand line.
