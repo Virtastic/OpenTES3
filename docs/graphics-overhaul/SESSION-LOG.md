@@ -1362,3 +1362,19 @@ Notes only; no code in this pass.
   from it on the street; 34 needs both renderers' anchors; 37 also checks the night sky band brightens; 38 compares the far band. Fixture
   extended; all three checks pass.
 Notes only; no engine code.
+
+## Pass 80 (2026-12-04): the page switches for items 35-37 landed (OT3-1546)
+
+- play/index.html now carries them, all OFF by default (no query = no extra line; the shipped look is unchanged):
+  - item 35: `?expfog=1` adds `exponential fog = true` after `radial fog` in the `[Fog]` block (OT3-1172).
+  - item 36: `?lightquad=A|B` pushes `fallback=LightAttenuation_UseLinear,0`, `..._UseQuadratic,1`,
+    `..._QuadraticValue,16.0` (A) or `8.0` (B) (OT3-1169).
+  - item 37: `?nightlift=1` pushes `fallback=Weather_Clear_Sky_Night_Color,014,015,016` (about +2%) and
+    `fallback=Weather_Clear_Fog_Night_Color,012,014,018` (toward the moon tint) (OT3-1351, 1267).
+  - 36/37 come from `omwLookCfgLines(location.search)`, pushed just before `__omwSpFinishCfg` and
+    `FS.writeFile('/openmw.cfg')` on both load paths (local folder and /mwdata), after the bundled lines, so they win
+    (pass 79). The `?nomw` demo path does not get them.
+- Test: server/test/lookswitches.test.ts (4 tests; fails on the old page, passes now).
+- They ride the NEXT engine image (the page is baked into the engine image; hbada13b8 has none). The batch script's
+  NEXT-ENGINE entries 35/36A/36B/37 use exactly these query names; run them with `GFX_BATCH_NEXT=1` once ENGINE_TAG
+  points at an image built from a head that includes OT3-1546.
