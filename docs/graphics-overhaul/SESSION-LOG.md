@@ -675,3 +675,21 @@ shadow maps) and the open OT3-1450. Run-free: the code, the tickets, and a scrat
 - `perf-s90-draw-attribution.md`: DA1, DA2. Comment on OT3-1450 (9bacceb5).
 - OT3-1065 comment e321c4ee lists the three notes. INDEX.md rank 10 now names the iGPU cap and OT3-1500.
 
+
+## 2026-12-04: research pass 43 (worktree gfx1065b, `a5b9758fd`; entry added by pass 44)
+
+- `perf-local-map-rtt-cell-crossing.md` (P2 LM1, LM2; P3 LM3, LM4): each minimap segment camera draws its whole cell
+  four times (blind `mFramesLeft(3)`), small-feature culling off, MSAA intermediate; a crossing makes 12-32 top-down
+  full-cell draws in 4 frames. All cost-saving; measure the crossing frame first. Comment 1664c1b8.
+
+## 2026-12-04: research pass 44 (worktree gfx1065c)
+
+Run-free: the Dec 1 frame profiles (`~/opentes3-work/logs/wg10-2-webgpu-sky/*.cpuprofile`, self time per JS
+function) and the code. Checked GC/allocation per frame first: 0.00-0.05 ms a frame on both renderers, no note.
+
+- `perf-webaudio-listener-fanout.md` (P2 AU1, AU2; P3 AU3, AU4): emscripten AL walks all 256 sources on each of 3
+  `alListenerfv` calls a frame, updating idle PannerNodes: 0.40-0.82 ms/frame on both renderers. New Backlog ticket
+  OT3-1502. Comment 5f4cc095.
+- `perf-webgpu-draw-timers-in-production.md` (P2 WT1; P3 WT2, WT3): OT3-1023's sampled per-draw timers still read
+  `performance.now()` ~1,500 times a frame at ~0.55 us each in Chrome: 0.58-0.84 ms/frame, always on. New Backlog
+  ticket OT3-1503. Comment 73d7e68a.
