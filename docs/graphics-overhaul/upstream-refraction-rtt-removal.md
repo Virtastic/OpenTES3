@@ -52,3 +52,113 @@ zero in the first water normal layer). Port them together.
 - Ticket: OT3-1529 (Backlog, LOOK CALL, child of OT3-1065).
 
 **Re-checked at 84a1a3eba (pass 96).** `water.cpp` (:287 and the RTT setup) and `files/shaders/compatibility/water.frag` untouched since the note; the `?norefr=1` path is pending batch item 25 and still unrun. Tonight's merges: none touch water. OT3-1546's ?expfog=1 changes the fog the waterline blends into, so item 25's A/B must run with no look switch. OT3-1548's ?cacheexpiry is unrelated (mesh cache, not RTT).
+
+## Port plan (pass 126, head `1b3297007`)
+
+Run-free. Source: the MR's own diff (`gitlab.com/OpenMW/openmw/-/merge_requests/5501.diff`, fetched 2026-12-04, 44
+files, about +700/-290), read against our tree. **Batch item 25 decides whether to start at all** (gate below); item 34
+gives the look-call stills. Nothing here is written as code.
+
+### Gate before step 1
+
+Item 25 (`s989`, `MEASURE_AB_QUERY=norefr=1`, both renderers) prices the RTT we would remove. `norefr=1` is an upper
+bound on the saving: it drops the second scene pass and adds nothing, while the port adds one colour+depth copy and
+some sort work. Go if a water view drops >= 1.5 ms (keeps rank 4); park if < 0.8 ms (out of the top 10). Between the
+two, port only steps 1-2 (bug fixes and the copy) and decide again.
+
+### How the MR applies to our tree
+
+`git apply --check --directory=openmw` of the raw MR diff on `1b3297007`: **27 of 44 files apply clean, 17 fail**
+(`water.cpp`, `postprocessor.cpp`, `transparentpass.cpp`, `stateupdater.cpp`, `nifloader.cpp`, `settingswindow.*`,
+`fog.glsl`, `water.frag`, `terrain.frag`, `groundcover.{frag,vert}`, `bs/default.frag`, `bs/nolighting.frag`,
+`lib/core/fragment{,.h,_multiview}.glsl`). Every failure is a web edit in the hunk's context, not a different design.
+Every shader edit must also land in the mirror under `fsroot/resources/shaders/` (it differs only by the two header
+lines), and `wasm-build/webgpu/permutations.mjs` (`WATER(true/false)`, :183, :252) must follow the new define set.
+
+| upstream (MR) | ours today | what to do |
+|---|---|---|
+| `water.cpp`: delete `class Refraction` and every `mRefraction` use | `class Refraction` :287-377 (web clip-plane code :296, :322, :355, OT3-1014); uses :562-574 (cull callback), :590-593, :617-625 (creation), :711-720 and :737-741 (`ShaderWaterStateSetUpdater`), :752, :762 (`waterRefraction` define), :805-806, :824-827, :886-887, :913-914, :973-974; `water.hpp` :47, :67 | Delete the class and the uses. Keep `ClipCullNode` and the web `clipPlane` code: the Reflection (:379-460) still uses them (OT3-1016). `waterRefraction` define reads `Settings::water().mRefraction` |
+| `water.cpp`: the shader water goes to `RenderBin_DepthSorted`/`DepthSortedBin`, blended, depth write off, binds `opaqueColorTex` + `opaqueDepthTex` on reserved global units, `waterSurface` uniform | `setDefaults` :700-725 still branches on `mRefraction` (opaque bin with refraction, `RenderBin_Water` without); `apply` :731-745 binds units 2/3 | Take upstream's version; units come from `ShaderManager::reserveGlobalTextureUnits` like soft particles (`renderingmanager.cpp:345`) |
+| `water.cpp`: `getEyeLocal().z() > 0` becomes `>= 0` (camera exactly at the surface) | :248 | Take as is |
+| `water.cpp`: reflection depth `GL_DEPTH24_STENCIL8` -> `GL_DEPTH32F_STENCIL8` | :390 | Take; WebGL2 core format. WebGPU: check the bridge's format map has `depth32float-stencil8` (it already does for FBO_Primary, OT3-962) |
+| `renderbin.hpp`: `RenderBin_Water = 9` becomes `RenderBin_OpaqueResolve = 9` | :12; also `createSimpleWaterStateSet(..., RenderBin_Water)` at `water.cpp:650` | Rename; the simple (non-shader) water moves to `RenderBin_DepthSorted` as upstream |
+| new `opaqueblit.{hpp,cpp}`: `OpaqueColorBinCallback`, a bin at 9 whose draw callback blits colour+depth from FBO_Primary to FBO_OpaqueDepth | our depth-only blit lives in `TransparentDepthBinCallback::drawImplementation` (`transparentpass.cpp:69-180`): the web raw `::glBlitFramebuffer` (:22-27, :163), the once-checked latch `sWebBlitState` (:90, :175), the WebGPU hand-off `WebGpu::copyOpaqueDepth` (:28-36, :128) | Move all three web pieces into `OpaqueColorBinCallback::resolve`, adding `GL_COLOR_BUFFER_BIT`. The latch then guards colour+depth together; on a latched failure, fall back to `refraction=false` behaviour (the water shader's no-refraction branch), never a black copy |
+| `transparentpass.cpp`: the blit removed; the post-pass skips the water drawable | the web already skips the post-pass (comment :76-84) | Delete the blit (it moved), keep the web early return |
+| `postprocessor.{hpp,cpp}`: `Tex_OpaqueColor` (7th texture), `FBO_OpaqueDepth` gets COLOR0, `setupTransparentBin(water)` installs `WaterAwareTransparentBin` as the `DepthSortedBin` prototype, depth textures NEAREST, the `__APPLE__` dummy colour buffer removed | `TextureArray` 6 (`postprocessor.hpp:62`); `setName("opaqueTexMap")` :684; `FBO_OpaqueDepth` :744; `__APPLE__` block :752; the web forces sized `GL_RGBA8` on colour targets and `RGBA16F` under OT3-1110 (:634 on) | `Tex_OpaqueColor` must be **the same sized format as `Tex_Scene`** (RGBA8, or RGBA16F when the float scene is on), or `glBlitFramebuffer` raises INVALID_OPERATION on WebGL2 and WebGPU's `copyTextureToTexture` refuses it. Render scale: size it with `renderWidth()/renderHeight()` like the rest |
+| new `waterawaretransparentbin.{hpp,cpp}` (+199): sorts the transparent bin into under-water / water / above-water / straddling, draws under, then the water (after a second opaque-colour resolve so the water sees blended things under it), then above; straddlers twice with opposite clip planes | nothing | New files; see the clip-plane conflict below |
+| `stateupdater.{hpp,cpp}`, `renderingmanager.cpp`: underwater fog colour/start/end and `waterHeight`/`waterEnabled` as scene uniforms; `setFogColor` removed; clear colour picks the underwater fog | `isUnderwater` at `renderingmanager.cpp:809`, `setFogColor` :817 and :1342; rank 6's `fogmanager` boost and `webDayCap` uniform touch the same function family | Hand merge after rank 6 lands (see conflicts) |
+| `fog.glsl` (+63): `applyFog` becomes `computeFog` with **per-fragment underwater depth fog** for every object below the water plane seen from above, plus the underwater fog set when the camera is below | `fog.glsl` carries our exp-fog (OT3-1546 `?expfog=1`) and the radial/linear split | Merge by hand; keep exp-fog as an option inside `computeFog` |
+| `water.frag` (+51/-42), `water.vert` (+2), `lib/core/fragment*.glsl`: `sampleRefractionMap`/`sampleRefractionDepthMap` replaced by `opaqueColorTex`/`opaqueDepthTex`; `hasOpaqueGeometry()` 3x3 depth test for the sky; refraction offset suppressed where the distorted sample lands on something nearer than the surface | our `water.frag` :164-262 (refraction), plus web `reflectionBlur` taps (:174), `@sceneDither` (:281), `@useGLES` sun uniforms (:95-97) | Hand merge; keep the web blocks |
+| `objects.frag`, `terrain.frag`, `groundcover.*`, `bs/*.frag`, `particle/soft.glsl`, `nifloader.cpp`, `scenemanager.*`, `shadermanager.*` (`Slot::OpaqueColorTexture`), `quadtreeworld.cpp`, `rtt.cpp` | small, mostly the fog call change | Mechanical |
+| `settingswindow.*`, `settings-default.cfg`, `water.hpp` settings, docs | the refraction scale setting goes | Drop `refraction scale` from the UI; keep the `refraction` bool (`?norefr=1` stays the rollback) |
+
+Follow-ups to take in the same port: **!5678** (strict depth test for the water, #8853) and **!5691** (no division
+by zero in the first normal layer). Neither is fetched yet; both are small.
+
+### Conflicts with our own web work
+
+1. **Water web paths (OT3-1014/1016).** The clip-plane uniform the RTT cameras write (`clipPlane`, reset to 0 on the
+   root in `renderingmanager.cpp` ~:446) stays for the reflection. `WaterAwareTransparentBin` draws straddlers with
+   `osg::ClipPlane`; **GLES has no fixed clip planes** (that is why OT3-1014 exists). The web version must set our
+   `clipPlane` uniform on `mClipStateSet` instead of an `osg::ClipPlane` attribute, both signs, and the scene shaders
+   already discard on it. This is the one real design change against upstream.
+2. **OT3-1517 IW1** (`~/opentes3-work/gfx-diffs-combined/rank6b-iw1.diff`, ready, not merged): it edits
+   `ShaderWaterStateSetUpdater` (`water.cpp` hunks at :727 and :744, the very `setDefaults`/`apply` the MR rewrites)
+   and `water.frag` :106-282. Textual conflict, no design conflict: IW1's `waterInterior`/`waterLights` uniforms are
+   added on the same stateset. **Order: IW1 first** (approved patches go in before an L-sized port), then rebase the
+   port on it.
+3. **Rank 6 clamps** (`rank6-parity.diff`): touches `renderingmanager.cpp` (globalDefines :250, the root uniforms
+   :446, `configureFog` :565), `fogmanager.*` and the light clamp shaders, none of the MR's hunks textually (the MR's
+   `renderingmanager.cpp` applies clean today). The meaning overlaps: rank 6's underwater range clamp
+   (`fogmanager`) feeds `getFogStart/End(true)`, which the port turns into scene uniforms. Re-check the underwater
+   numbers after both; land rank 6 first.
+4. **OT3-1541 F1** (the refraction RTT fogged because its fog-off attribute is inert on the web): **goes away** with
+   the RTT. Close F1 as superseded when step 3 lands; do not port its fix.
+5. **WebGPU bridge pass sequence** (`wasm-build/webgpu/osg/osg_wgpu_bridge.cpp`). Today the bridge copies only the
+   depth, and only when a later draw samples `opaqueDepthTex` (`Recorder::copyOpaqueDepth` :3621,
+   `writeOpaqueDepth` :3607, the look-ahead `binSamplesOpaqueDepth`/`laterBinSamplesOpaqueDepth` :3556-3600,
+   `OpaqueDepthRedirect` :774-782). The port needs: (a) a colour copy beside the depth one (`copyTextureToTexture`,
+   same format, ends and reopens the scene pass with loads like the distortion split does); (b) the look-ahead to
+   also trigger on `opaqueColorTex`, which the water stateset now carries, so every water frame pays one pass split;
+   (c) `WaterAwareTransparentBin`'s second resolve (before the water) is a **second** split inside the transparent
+   bin. Budget two pass ends per water frame. On WebGPU a pass end/reopen is cheap on the CPU but costs tile
+   loads/stores on the GPU; item 25 on WebGPU is the check. The redirect table must hold both textures.
+6. **`?expfog=1` (OT3-1546)** changes the fog the waterline blends into: every A/B in the steps below runs without
+   look switches, as item 25 does.
+7. **Reverse-Z.** `hasOpaqueGeometry()` uses `@reverseZ`; the WebGPU path runs reverse-Z (the OT3-984 comment) and
+   WebGL2 may not. The define exists in our shader manager; check both renderers' sky pixels in step 3's stills.
+
+### Steps (each one testable alone)
+
+| step | content | parity check | measurement |
+|---|---|---|---|
+| 1. Fixes with no structure change | `getEyeLocal >= 0` (:248), `ior` `>=` in `water.frag`, reflection depth to `DEPTH32F_STENCIL8` (:390), !5691's normal-layer division | `?norefr=1` and default stills (item 34 places) match before/after except the surface-height case | none (no cost) |
+| 2. Colour copy, unused | `Tex_OpaqueColor`, `FBO_OpaqueDepth` COLOR0, `OpaqueColorBinCallback` at bin 9 with the web blit, latch and WebGPU colour copy moved from `transparentpass.cpp`; nothing samples the colour yet | soft particles and distortion unchanged (they read the same depth from the new place): s990 water/particle stills identical; WebGPU: the colour copy readback via the existing debug readback matches the scene before the transparent bin | cost of the copy alone: s989 frame p50/p95 vs step 1 on both renderers (expect GPU only, < 0.3 ms at 1080p; HiDPI 4 MP the worst case) |
+| 3. Water reads the copy, RTT gone | `Refraction` deleted; water to `DepthSortedBin` with `opaqueColorTex`/`opaqueDepthTex`; `water.frag`/`fragment*.glsl` changes; plain `DepthSortedBin` (no sandwich yet), so blended things under water draw before the water as plain back-to-front sorting gives; !5678 | look stills: coast, Vivec canals, Bitter Coast, underwater, Seyda Neen street (item 34 set) vs step 2; sky reflected over open sea (`hasOpaqueGeometry`); `?norefr=1` still works | **the saving:** s989 vs step 2, same views as item 25; should be item 25's figure minus step 2's copy |
+| 4. Per-fragment underwater fog | `fog.glsl` `computeFog`, the `StateUpdater` underwater uniforms, `renderingmanager` fog update; the object/terrain/groundcover/bs shader calls | objects seen through the surface are tinted by depth (before step 4 they show untinted, since the RTT's fog is gone): stills of the shallows at Seyda Neen and a deep view at Vivec; interior water (IW1) unchanged | per-fragment cost on every scene shader: s990 GPU time, both renderers, a view with no water (should be noise) |
+| 5. Sandwich sort | `WaterAwareTransparentBin` with the web `clipPlane` uniform for straddlers; the second resolve; WebGPU second split | blended objects crossing the surface (boats' sails no, but kelp, Vivec canal plants, slaughterfish fins, the Mournhold/Vivec sewer edges, spell effects at the surface) drawn once above and once below with no seam; HUD check: no change | CPU cost of the sort (4 lists per frame, a world bound per leaf) on s989's busiest canal view; second split cost on WebGPU |
+
+Steps 1-2 are safe to land at any time (no look change; step 2 costs a copy that buys nothing until step 3, so land
+2 and 3 in the same bake). Steps 3 and 4 must ship together: step 3 alone loses the underwater fog the RTT used to
+give. Step 5 can follow later; without it, blended straddlers look as they do today with refraction off.
+
+### The look question for the maintainer
+
+What changes at the waterline (to be shown with item 34's stills plus step 3-5 stills):
+- **Under-surface objects get depth fog in their own shader** (step 4) instead of the RTT's fog: the colour is a fixed
+  `WATER_COLOR` (0.09, 0.116, 0.127) scaled by the sun's ambient, fading over 2500 units. Shallow water looks more
+  like the bottom tinted blue-grey and less like the old smooth gradient; deep water a little darker. This is the
+  upstream look since August, and it fixes #6359 (refraction on/off looked very different).
+- **No refraction scale.** The RTT squashed the underwater view vertically (`refraction scale`); the copy cannot, so
+  the bottom looks where it is. Hardly visible at the vanilla 1.0 scale the web uses.
+- **Far water** loses the RTT's depth-precision banding (#7853).
+- **Blended things under water** (particles, translucent meshes) show through the surface (#6153); with step 5,
+  half-submerged ones are cut cleanly at the surface instead of drawn wholly in front of or behind the water.
+- **Shore wobble** (`wobblyShores`) now fades into the opaque copy: same look, one frame of the scene instead of a
+  re-render.
+- Edge case: the refraction now shows exactly what was drawn opaque that frame, so **a first-person weapon dipped in
+  water is not refracted** (it draws in bin 12, after the copy). Upstream accepted this.
+
+Question: accept upstream's waterline (one shot of the five places on both renderers, before/after), or keep the RTT
+look and the cost. Recommendation: accept if item 25 shows >= 1.5 ms; the look moves toward vanilla Morrowind's flat
+tinted water, not away from it.

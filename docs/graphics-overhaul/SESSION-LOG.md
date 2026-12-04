@@ -1797,3 +1797,10 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
   s90 attribution to OT3-1048 and item 41, OT3-1604).
 - Six patches restacked on a fresh archive of dd127b1d3: all `git apply --check` clean in order; diffs unchanged.
 - Plane mirror pointers refreshed via gfx-mirror-stale.py. Notes only.
+
+## Pass 126 (2026-12-04): OT3-1529 port plan
+- Fetched the !5501 diff (44 files); `git apply --check` on 1b3297007: 27 clean, 17 fail on web edits in context.
+- `upstream-refraction-rtt-removal.md` gains the port plan: file map with today's line numbers, conflicts (GLES has no
+  ClipPlane for the sandwich bin's straddlers: use our `clipPlane` uniform; IW1 and rank 6 land first; OT3-1541 F1
+  superseded; WebGPU needs a colour copy and two pass splits per water frame), 5 steps with parity and measurement,
+  the look question. Gate: batch item 25. Notes only.
