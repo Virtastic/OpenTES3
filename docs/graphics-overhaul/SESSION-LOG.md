@@ -1081,3 +1081,14 @@ Run-free. Makes the pending-run batch executable; scripts live outside the repo,
   `node --check` clean.
 - Queue: when the coordinator has run the batch, run the reader on 22 and 25 and record the decisions (INDEX ranks 9
   and 4, the two notes, Plane OT3-1108/1114/1529); then 6, 7, 5, 8.
+
+## Pass 63 (2026-12-04): the DRAWUP_* forward fixed (harness only)
+
+- Pass 62's correction (a) is now fixed at the root: `ci/jenkins/run-harness.sh`'s prefix forward adds
+  `DRAWUP_[A-Z0-9_]+`, so s1280's knobs (`_PLACES`, `_HOURS`, `_KEEP`, `_QUERY`, `_VD`, `_TIER`, ...) reach the
+  container. OT3-1532, commit abf31cd43; test `server/test/harness-envforward.test.ts` (runs the forward loop in bash;
+  skips without `ci/`). No other prefix was missing: the batch also uses `MEASURE_*` (already forwarded) and
+  `HARNESS_*` (read on the host).
+- `~/opentes3-work/gfx-batch.sh` drops its `HARNESS_DOCKER_ARGS` workaround (`bash -n` clean). **The batch's sweep
+  worktree (`sweep-bada13b8`) predates abf31cd43:** run it from a worktree that has the fix (or cherry-pick abf31cd43
+  into it; harness-only, no rebake needed), or the drawup items silently run defaults again.
