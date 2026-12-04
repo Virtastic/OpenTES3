@@ -1804,3 +1804,10 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
   ClipPlane for the sandwich bin's straddlers: use our `clipPlane` uniform; IW1 and rank 6 land first; OT3-1541 F1
   superseded; WebGPU needs a colour copy and two pass splits per water frame), 5 steps with parity and measurement,
   the look question. Gate: batch item 25. Notes only.
+
+## Pass 127 (2026-12-04): OT3-1529 follow-ups !5678 and !5691
+- Fetched both diffs; `git apply --check` on 0ea0a29a4. !5691 (`water.frag` first normal layer `vec3(0,0,1)`, no 0/0
+  NaN) applies clean; folded into step 1. !5678 (`AutoDepth(LESS)` so far-clamped water does not draw over the sky):
+  the `waterutil.cpp` hunk applies clean (step 1); the `water.cpp` hunk sits on !5501's new DepthSortedBin code and
+  applies only on top of step 3. Web: reverse-z is always off, so LESS stays LESS; WebGPU maps Less already.
+- OT3-1541 (RF1) marked superseded-if-OT3-1529-lands in the audit note and on the ticket; not cancelled. Notes only.

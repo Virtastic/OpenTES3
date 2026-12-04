@@ -54,7 +54,7 @@ times on two actors, per-instance pulses) all show one colour.
 **This also bears on OT3-1538:** its spec says to push the AlphaController diffuse into `getUniform(...)`. Done
 that way, one fading object would fade every copy. A comment on OT3-1538 says so.
 
-**F1: the water refraction RTT is fogged on the web. P3, OT3-1541, both renderers.** The refraction camera turns fog
+**F1: the water refraction RTT is fogged on the web. P3, OT3-1541, both renderers.** **Superseded if OT3-1529 lands** (pass 127): the upstream !5501 port deletes the refraction RTT and its camera, so there is nothing left to fog; RF1 is needed only if OT3-1529 does not go ahead (see `upstream-refraction-rtt-removal.md`, conflict 4). The ticket stays open until then. The refraction camera turns fog
 off with an `osg::Fog` (start = end = 1e7) set OFF|OVERRIDE. On GLES that attribute does nothing. The camera draws
 sceneRoot, whose StateUpdater sets the `osg_Fog_*` uniforms, so the refraction comes out fogged. water.frag then
 fogs the surface a second time. In fog, rain or ash, water bottoms wash toward the fog colour. Localmap had the same

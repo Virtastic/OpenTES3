@@ -93,7 +93,22 @@ lines), and `wasm-build/webgpu/permutations.mjs` (`WATER(true/false)`, :183, :25
 | `settingswindow.*`, `settings-default.cfg`, `water.hpp` settings, docs | the refraction scale setting goes | Drop `refraction scale` from the UI; keep the `refraction` bool (`?norefr=1` stays the rollback) |
 
 Follow-ups to take in the same port: **!5678** (strict depth test for the water, #8853) and **!5691** (no division
-by zero in the first normal layer). Neither is fetched yet; both are small.
+by zero in the first normal layer). Pass 127 fetched both diffs and ran `git apply --check --directory=openmw` on
+`0ea0a29a4`:
+
+| MR | hunk | result on our tree | why |
+|---|---|---|---|
+| !5691 | `files/shaders/compatibility/water.frag` :110, first `normalCoords` call's previous normal `vec3(0,0,0)` becomes `vec3(0,0,1)` | **clean** (offset +9, at :119) | `normalCoords` normalises the previous layer's normal; a zero vector is 0/0, NaN on strict drivers (ANGLE/Mesa and WGSL after translation may differ from desktop GL). One-line shader change, independent of !5501 |
+| !5678 | `components/sceneutil/waterutil.cpp` :80, `AutoDepth` becomes `AutoDepth(osg::Depth::LESS)` | **clean** (offset +22, at :102) | the simple-water state set (no shaders, the local map's `Water_Map_Alpha` plane via `water.cpp` :540/:648); unchanged by our web work |
+| !5678 | `apps/openmw/mwrender/water.cpp` :546, the same LESS on the shader water's `DepthSortedBin` state set | **fails** | the context is !5501's new code (`waterSurface` uniform, `RenderBin_DepthSorted`). Our tree still has the pre-!5501 shape at :711-724 (refraction on: `RenderBin_Default`, no depth attribute; off: `RenderBin_Water` with `AutoDepth` LEQUAL at :721). Not a web conflict: it applies once step 3's `water.cpp` lands |
+
+Web check for !5678: the fix is about water clamped to the far plane drawing over the sky at equal depth. On the web
+reverse-z is always off (`depth.cpp` :118-133, WebGL2 has no clip_control), so `AutoDepth::setReversed(false)` and
+LESS stays LESS against a far clear of 1.0; the bug and the fix both apply. On WebGPU the bridge must map
+`osg::Depth::LESS` to `"less"`: `wgpu_scene.cpp` :302-320 `toWgpu(CompareFunc)` already maps Less, so confirm in the step 3
+review, item 34 stills over open sea at the horizon on both renderers). If we take the off-path LEQUAL at :721
+before step 3, the same one-word change applies there by hand; it is cheap but adds nothing until a far-clamped
+water case shows on the web, so take it with step 3.
 
 ### Conflicts with our own web work
 
@@ -132,9 +147,9 @@ by zero in the first normal layer). Neither is fetched yet; both are small.
 
 | step | content | parity check | measurement |
 |---|---|---|---|
-| 1. Fixes with no structure change | `getEyeLocal >= 0` (:248), `ior` `>=` in `water.frag`, reflection depth to `DEPTH32F_STENCIL8` (:390), !5691's normal-layer division | `?norefr=1` and default stills (item 34 places) match before/after except the surface-height case | none (no cost) |
+| 1. Fixes with no structure change | `getEyeLocal >= 0` (:248), `ior` `>=` in `water.frag`, reflection depth to `DEPTH32F_STENCIL8` (:390), !5691's normal-layer division (applies clean), !5678's `waterutil.cpp` hunk (applies clean) | `?norefr=1` and default stills (item 34 places) match before/after except the surface-height case | none (no cost) |
 | 2. Colour copy, unused | `Tex_OpaqueColor`, `FBO_OpaqueDepth` COLOR0, `OpaqueColorBinCallback` at bin 9 with the web blit, latch and WebGPU colour copy moved from `transparentpass.cpp`; nothing samples the colour yet | soft particles and distortion unchanged (they read the same depth from the new place): s990 water/particle stills identical; WebGPU: the colour copy readback via the existing debug readback matches the scene before the transparent bin | cost of the copy alone: s989 frame p50/p95 vs step 1 on both renderers (expect GPU only, < 0.3 ms at 1080p; HiDPI 4 MP the worst case) |
-| 3. Water reads the copy, RTT gone | `Refraction` deleted; water to `DepthSortedBin` with `opaqueColorTex`/`opaqueDepthTex`; `water.frag`/`fragment*.glsl` changes; plain `DepthSortedBin` (no sandwich yet), so blended things under water draw before the water as plain back-to-front sorting gives; !5678 | look stills: coast, Vivec canals, Bitter Coast, underwater, Seyda Neen street (item 34 set) vs step 2; sky reflected over open sea (`hasOpaqueGeometry`); `?norefr=1` still works | **the saving:** s989 vs step 2, same views as item 25; should be item 25's figure minus step 2's copy |
+| 3. Water reads the copy, RTT gone | `Refraction` deleted; water to `DepthSortedBin` with `opaqueColorTex`/`opaqueDepthTex`; `water.frag`/`fragment*.glsl` changes; plain `DepthSortedBin` (no sandwich yet), so blended things under water draw before the water as plain back-to-front sorting gives; !5678's `water.cpp` hunk (LESS on the new `DepthSortedBin` state set; applies only on top of this step) | look stills: coast, Vivec canals, Bitter Coast, underwater, Seyda Neen street (item 34 set) vs step 2; sky reflected over open sea (`hasOpaqueGeometry`); `?norefr=1` still works | **the saving:** s989 vs step 2, same views as item 25; should be item 25's figure minus step 2's copy |
 | 4. Per-fragment underwater fog | `fog.glsl` `computeFog`, the `StateUpdater` underwater uniforms, `renderingmanager` fog update; the object/terrain/groundcover/bs shader calls | objects seen through the surface are tinted by depth (before step 4 they show untinted, since the RTT's fog is gone): stills of the shallows at Seyda Neen and a deep view at Vivec; interior water (IW1) unchanged | per-fragment cost on every scene shader: s990 GPU time, both renderers, a view with no water (should be noise) |
 | 5. Sandwich sort | `WaterAwareTransparentBin` with the web `clipPlane` uniform for straddlers; the second resolve; WebGPU second split | blended objects crossing the surface (boats' sails no, but kelp, Vivec canal plants, slaughterfish fins, the Mournhold/Vivec sewer edges, spell effects at the surface) drawn once above and once below with no seam; HUD check: no change | CPU cost of the sort (4 lists per frame, a world bound per leaf) on s989's busiest canal view; second split cost on WebGPU |
 
