@@ -1,20 +1,17 @@
 # Graphics overhaul: summary for the maintainer (December 2026, passes 42-139)
 
-## Decide these, in order (pass 171; all eight patches + six look diffs stack clean on 53d5cde80)
+## Decide these, in order (pass 190; all 15 diffs stack clean on ca2caef63)
 1. **Apply rank1 + rank2** (perf est. -5.6..-7.5 ms WebGL2; iGPU boot hang, FXC check). No look change. Yes/no.
-2. **Apply rank5 + rank6 + rank6b** (dawn/dusk ease; vanilla fog, lamps, clamps; indoor pool glint). Same bake as 1. Yes/no.
+2. **Apply rank5 + rank6 + rank6b** (dawn/dusk ease; vanilla fog, lamps, clamps; indoor pool glint). Same bake. Yes/no.
 3. **Apply rank7 + rank10** (sharp HiDPI HUD; minimap drawn once per crossing). Engine rebake. Yes/no.
-4. **OT3-1283 AA threshold** for rank3 (harness only): fail a view at >3% AND >12 levels (default), or >4% alone?
+4. **OT3-1283 AA threshold** for rank3 (harness only): >3% AND >12 levels (default), or >4% alone?
 5. **TD2:** mix sky colours in linear light, yes or no (not in any patch)?
-6. **Pair verdict and sky (OT3-1450):** (a) drop top fifth, (b) report sky band apart (recommended), (c) as is?
-7. **Six optional look diffs** (off by default, flag each): 1237 splash `?splash=1`, 1273 shadow choice
-   `?shadowslider=1`, 1288 lamp reach `?lampreach=`, 1359 underwater wobble `?uwwobble=1`, 1350 Dwemer steam `?dwsteam=1`,
-   1233 ground blood `?blooddecals=1` (last in the stack, softer than planned). Yes/no each; brief at the top of `look-calls.md`.
-   All 14 diffs stack clean on 53d5cde80 (pass 171; rank1 refreshed for OT3-1642's page edit).
-8. **Bake slot** for 1-3 and any yes in 7 (one engine + WGSL rebake + peer build), then the proof runs and `gfx-batch.sh --post`.
-Already applied as bug fixes (next bake/sweep proves them): OT3-1220 friends' blood, both halves; OT3-1202 blood on the body.
-Every item has an off flag; a failed parity run turns one flag off, never reverts a patch.
-One page per patch: `APPROVE-PATCHES.md`. Everything below is background.
+6. **OT3-1450 pair verdict:** (a) drop top fifth, (b) report sky band apart (recommended), (c) as is?
+7. **Seven optional look diffs** (off by default, yes/no each): 1237 `?splash=1`, 1273 `?shadowslider=1`, 1288
+   `?lampreach=`, 1359 `?uwwobble=1`, 1350 `?dwsteam=1`, 1233 `?blooddecals=1`, 1651 `?blizzardwrap=1`. Brief: `look-calls.md`.
+8. **Bake slot** for 1-3 and any yes in 7 (engine + WGSL rebake + peer build), then proof runs and `gfx-batch.sh --post`.
+Already applied (hotfix 11, next bake/sweep proves them): OT3-1220, OT3-1202 blood fixes; OT3-1649 compile counters.
+Every item has an off flag; a failed parity run turns one flag off, never reverts a patch. Per patch: `APPROVE-PATCHES.md`.
 
 This page is the short version. The details are in the linked notes, in `INDEX.md` (the ranked list) and in `SESSION-LOG.md` (one section per pass). Times are milliseconds per frame (ms). The gains are estimates ("est.") from the frame profiles of 1 December on the A750 laptop; the batch in section 5 measures them. At 60 fps a frame has 16.7 ms, so 1 ms is about 6% of it. This is research only: no engine code was changed by it.
 

@@ -4,25 +4,26 @@ Eight ready patches (pass 130) in `~/opentes3-work/gfx-diffs-combined/` (details
 item defaults ON and has a page flag that turns it OFF with no rebuild. Times are est. ms per frame from the 1 Dec A750
 profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction without the RTT) has no patch yet.
 
-## Maintainer brief (pass 171, 2026-12-04): read this first
-- **For players:** steadier frame rates on both renderers with the same picture; iGPU laptops stop hanging on boot;
-  the original game's look back (interior fog, underwater range, lamps, self-lit effects, indoor pools); easing
-  dawn and dusk; sharp HiDPI HUD; no minimap hitch on cell crossings. Every engine item is ON with a page flag to turn it off.
-- **Est. saving per frame (A750, 16.7 ms = 60 fps):** WebGL2 -5.6 to -7.5 ms, WebGPU -4.5 to -6.9 ms (rank1), plus
-  -1 to -3 ms on crossing frames (rank10). Look and HiDPI items about 0. Estimates until the proof runs.
-- **One bake carries them:** one engine bake with a fresh WGSL rebake, plus one peer build (rank2's metric). rank3 is harness-only.
-- **Stack:** pass 171, fresh `git archive` of OpenTES3 `53d5cde80`: all 14 diffs `git apply` rc 0 in order (rank1, rank2, rank3, rank5, rank6, rank6b, rank7, rank10, look 1237, 1273, 1288, 1359, 1350, 1233). rank1 had drifted (one `play/index.html` hunk, context moved by OT3-1642 5d6ad0e54) and was refreshed; the old copy is `rank1-all.pre171.diff`.
+## Maintainer brief (pass 190, 2026-12-04): read this first
+- **For players:** steadier frames on both renderers, same picture; iGPU laptops stop hanging on boot; vanilla look back
+  (interior fog, underwater range, lamps, self-lit effects, indoor pools); easing dawn/dusk; sharp HiDPI HUD; no minimap
+  hitch on cell crossings. Every engine item defaults ON with a page flag to turn it off.
+- **Est. saving (A750, 16.7 ms = 60 fps):** WebGL2 -5.6 to -7.5 ms, WebGPU -4.5 to -6.9 ms (rank1); -1 to -3 ms on
+  crossing frames (rank10). Estimates until the proof runs.
+- **One bake carries all:** one engine bake with a fresh WGSL rebake, plus one peer build (rank2's metric). rank3 is harness-only.
+- **Stack:** all 15 diffs (8 patches + 7 look diffs) `git apply` rc 0 in order on `ca2caef63` (pass 189: 152 pass/0 fail,
+  tsc 0, Lua 4347/0). Order: rank1, 2, 3, 5, 6, 6b, 7, 10, look 1237, 1273, 1288, 1359, 1350, 1233, 1651.
 - **Three look calls (yours):** (1) OT3-1283 AA judge: >3% AND >12 levels (default), or >4% alone? (2) OT3-1515 TD2:
   linear-light sky mix, yes/no? (3) OT3-1450: (a) drop sky band, (b) report sky/ground apart (recommended), (c) as today?
-- **Six optional look diffs, off by default:** 1237 splash `?splash=1` (page only), 1273 shadow choice `?shadowslider=1`
-  (bake), 1288 lamp reach `?lampreach=` (page only), 1359 underwater wobble `?uwwobble=1` (bake, needs 1273),
-  1350 Dwemer steam `?dwsteam=1` (bake), 1233 ground blood `?blooddecals=1` (bake; must go last in the stack order,
-  and softer than planned: 24 red quads, one down-ray per 100 ms). Cost and proof: top of look-calls.md.
-- **Already applied as bug fixes (no approval needed), awaiting the next bake/sweep:** OT3-1220 friends' blood, both
-  halves (5ad255233 body spray; 21b579166 exact hit position, also needs a peer build) and OT3-1202 blood on the body
-  (67a3b7e3a, 0a347df90).
-- **Measurements after hotfix 10 is proven** (`gfx-batch.sh --post`, 1 lane, idle): P1 s90 draws, P2 s989 refraction,
-  P3 actors' draw share, P4 s992 atlas, P5 rest of group A (details in SESSION-LOG pass 160).
+- **Seven optional look diffs, off by default (yes/no each; flag, cost, bake, proof):**
+  1237 splash `?splash=1` (page only, ~0 ms; proof s1011 on/off); 1273 shadow choice `?shadowslider=1` (bake, 0 while
+  hidden; s1280 per choice); 1288 lamp reach `?lampreach=1.0..3.0` (page only, 1.75x stays default; s1280 Balmora night);
+  1359 underwater wobble `?uwwobble=1` (bake, needs 1273, ~0.05 ms under water; U-series dives); 1350 Dwemer steam
+  `?dwsteam=1` (bake, <0.1 ms; s1280 ruin stills); 1233 ground blood `?blooddecals=1` (bake, 24 quads, one draw; s1280
+  combat on/off); 1651 blizzard wrap-around `?blizzardwrap=1` (bake, 0 ms; s1280 `solstheim-moesring-blizzard` walking on/off).
+- **Already applied, no approval needed (hotfix 11, proven by the next bake/sweep):** OT3-1220 friends' blood (5ad255233;
+  21b579166 also needs a peer build), OT3-1202 blood on the body (67a3b7e3a, 0a347df90), OT3-1649 counters (WebGPU
+  `pipelinesNew=`/`pipelineMs=` fefecc928; WebGL2 `programsNew=`/`linkMs=` fc382d15f; read with `compile-stalls.py`).
 - **When NOT to apply a patch:** its off switch does not give back the base bake's picture or numbers. Hold that one, ship the rest.
 
 ## At a glance (pass 132): eight patches, one line each
