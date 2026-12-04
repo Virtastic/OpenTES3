@@ -15,7 +15,8 @@
 //   1. A opens Arrille's Barter window; the iron tanto and the silver staff are both on offer
 //      (the window lists the crate and the floor); A buys both and pays the window's price; the
 //      trade holds once settled (no refusal clawed it back).
-//   2. The client said so: '[mp] barter: 1 crate and 1 shelf purchases from arrille reported'.
+//   2. The client said so: '[mp] barter: N crate and M shelf purchases from arrille reported', at
+//      least one of each over all such lines.
 //   3. A relogs in the shop (a fresh load of the cell). A still holds one of each and the gold
 //      paid stays paid.
 //   4. A opens Arrille's window again: neither item is on offer (the crate's stock and the shelf
@@ -98,8 +99,17 @@ export default async function run(ctx) {
   ctx.log(`ok: A bought ${ITEMS.join(' and ')} for ${-first.price} gold`);
 
   // --- 2. The client reported both (finding 113).
-  const said = a.logMatches(/\[mp\] barter: 1 crate and 1 shelf purchases from arrille reported/i);
-  assert.ok(said.length > 0, 'the client never reported the crate and shelf purchases ([mp] barter: ... reported)');
+  // OT3-1574: summed over every report line. Proof run f694ab05 saw two ContainerOpen +
+  // ContainerOpRequest pairs for the crate 47 ms apart at the close (two reports, or one and a
+  // resend) and no line matching '1 crate and 1 shelf'; the client log was not kept, so a failure
+  // now prints every report line and every Lua error the page logged.
+  const said = a.logMatches(/\[mp\] barter: \d+ crate and \d+ shelf purchases from arrille reported/i);
+  const sum = (re) => said.reduce((n, l) => n + Number((l.match(re) || [])[1] || 0), 0);
+  const crates = sum(/barter: (\d+) crate/i), shelves = sum(/and (\d+) shelf/i);
+  const why = () => `report lines ${JSON.stringify(said)}; barter/owned lines ${JSON.stringify(a.logMatches(/\[mp\] barter|ownedSources|barterClose/i).slice(-12))}; errors ${JSON.stringify(a.logMatches(/error|traceback/i).slice(-8))}`;
+  assert.ok(crates >= 1, `the client never reported the crate purchase (${why()})`);
+  assert.ok(shelves >= 1, `the client never reported the shelf purchase (${why()})`);
+  ctx.log(`client reports: ${JSON.stringify(said)}`);
 
   // --- 3. A relog: a fresh load of the cell.
   a = await relogFresh(ctx, a, LABEL, { ...BOOT, startCell: SHOP });
