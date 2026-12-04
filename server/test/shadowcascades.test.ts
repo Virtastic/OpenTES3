@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const indexPath = join(root, 'play', 'index.html');
@@ -39,7 +40,7 @@ function shadows(search: string): Map<string, string> {
     ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {},
     StreamFS: { engineOpts: () => [], applySetting: (s: string) => s },
   };
-  vm.runInNewContext(`${html.slice(at, end)}\nthis.__out = settingsCfg;`, ctx);
+  vm.runInNewContext(`${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
   const out = new Map<string, string>();
   let sec = '';
   for (const raw of String(ctx.__out).split('\n')) {

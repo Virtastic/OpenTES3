@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const read = (...p: string[]) => readFileSync(join(ROOT, ...p), 'utf8');
@@ -158,7 +159,7 @@ function pageSettings(search: string): Cfg {
     window: {}, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search }, ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' },
     append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (s: string) => s },
   };
-  vm.runInNewContext(`${html.slice(at, end)}\nthis.__out = settingsCfg;`, ctx);
+  vm.runInNewContext(`${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
   return parseCfg(String(ctx.__out));
 }
 

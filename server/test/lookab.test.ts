@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const WB = join(ROOT, 'wasm-build');
@@ -42,7 +43,7 @@ function pageSettings(search: string): Cfg {
     StreamFS: streamFs(),
   };
   // The engine switches from the URL (OT3-964 ?meshalpha=) go through StreamFS as the page writes them.
-  vm.runInNewContext(`${html.slice(at, end)}\nStreamFS.engineOpts(location.search).forEach(function(o){ settingsCfg = StreamFS.applySetting(settingsCfg, o[0], o[1], o[2]); });\nthis.__out = settingsCfg;`, ctx);
+  vm.runInNewContext(`${withPageFns(html, html.slice(at, end))}\nStreamFS.engineOpts(location.search).forEach(function(o){ settingsCfg = StreamFS.applySetting(settingsCfg, o[0], o[1], o[2]); });\nthis.__out = settingsCfg;`, ctx);
   const out: Cfg = new Map();
   let sec = '';
   for (const raw of String(ctx.__out).split('\n')) {

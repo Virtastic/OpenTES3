@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const indexPath = join(root, 'play', 'index.html');
@@ -51,7 +52,7 @@ function pageSettings(search: string, opts: { mp?: boolean } = {}): Cfg {
     append: () => {},
     StreamFS: { engineOpts: () => [], applySetting: (s: string) => s },
   };
-  vm.runInNewContext(`${src}\nthis.__out = settingsCfg;`, ctx);
+  vm.runInNewContext(`${withPageFns(html, src)}\nthis.__out = settingsCfg;`, ctx);
   return parseCfg(String(ctx.__out));
 }
 

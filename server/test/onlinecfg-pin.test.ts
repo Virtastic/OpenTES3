@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const PAGE = join(import.meta.dirname, '..', '..', 'play', 'index.html');
 const page = existsSync(PAGE) ? readFileSync(PAGE, 'utf8') : '';
@@ -35,7 +36,7 @@ export function onlineCfg(win: Record<string, unknown>, search = ''): { cfg: str
     cfg: ['resources=./resources', 'data=./resources/vfs-mw', 'data-local=/userdata/data', 'user-data=/userdata',
       'data=/mwdata', 'config="/userdata/config/openmw"'],
   };
-  vm.runInNewContext(`${blo}\n${compose}`, ctx);
+  vm.runInNewContext(withPageFns(page, `${blo}\n${compose}`), ctx);
   return { cfg: written, log };
 }
 

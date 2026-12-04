@@ -11,6 +11,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const indexPath = join(root, 'play', 'index.html');
@@ -50,7 +51,7 @@ function pageSettings(search: string, deviceMemory = 8): Cfg {
     append: () => {},
     StreamFS: { engineOpts: () => [], applySetting: (s: string) => s },
   };
-  vm.runInNewContext(`${html.slice(at, end)}\nthis.__out = settingsCfg;`, ctx);
+  vm.runInNewContext(`${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
   return parseCfg(String(ctx.__out));
 }
 
