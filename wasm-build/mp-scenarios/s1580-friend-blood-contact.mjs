@@ -29,7 +29,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodePng } from '../image-diff.mjs';
-import { focus, swingUntil, actorTapOf, bodyTarget, netBodiesInBoth } from './_realfight.mjs';
+import { focus, swingUntil, actorTapOf, bodyTarget, bodyInBoth, netBodiesInBoth } from './_realfight.mjs';
 
 export const managedPeer = true;
 export const RENDERER = process.env.S1580_RENDERER === 'webgpu' ? 'webgpu' : 'webgl2';
@@ -97,6 +97,22 @@ export function contactVerdict(sprays, contacts, near = NEAR) {
   return { d, ok: sprays.length > 0 && d.every((v) => v <= near) };
 }
 
+/** The marks, best first: the peer's netted bodies both clients show as one (s164) AND the placed
+ *  bodies of a PREFER record both probes name by one content key, within `near` of A. Proof
+ *  16cdd7c5 (OT3-1220): the spot's guar is a PLACED ref of -1,-8 (c:..., no net id), and the old
+ *  pick took netted bodies only, so it found nothing at the spot in 60 s on both tries. */
+export function pickMarks(netsA, netsB, probeA, probeB, me, near = 2_000) {
+  const out = netBodiesInBoth(netsA, netsB, probeA, probeB, me);
+  for (const rec of PREFER) {
+    if (out.some((m) => m.rec === rec)) continue;
+    const m = bodyInBoth(probeA, probeB, rec);
+    if (!m || m.key.startsWith('n')) continue;
+    const d = me ? Math.hypot(m.a.x - me.x, m.a.y - me.y) : 0;
+    if (d <= near) out.push({ id: null, rec, key: m.key, alone: m.alone, a: m.a, d });
+  }
+  return out.sort((x, y) => ((PREFER.indexOf(x.rec) + 1 || 99) - (PREFER.indexOf(y.rec) + 1 || 99)) || (x.d - y.d));
+}
+
 const pose = async (c) => JSON.parse(String(await c.eval('window.omw.state.pose||"null"')) || 'null');
 const probe = async (c) => JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}');
 const netObjs = async (c) => JSON.parse(String(await c.eval('window.omw.state.netObjects||"{}"')) || '{}');
@@ -114,8 +130,7 @@ export default async function run(ctx) {
   // The mark: a living netted body both clients show as one (s164), a guar first.
   let marks = [];
   for (const until = Date.now() + 2 * STEP; ; await ctx.sleep(1_000)) {
-    marks = netBodiesInBoth(await netObjs(a), await netObjs(b), await probe(a), await probe(b), await pose(a))
-      .sort((x, y) => ((PREFER.indexOf(x.rec) + 1 || 99) - (PREFER.indexOf(y.rec) + 1 || 99)) || (x.d - y.d));
+    marks = pickMarks(await netObjs(a), await netObjs(b), await probe(a), await probe(b), await pose(a));
     if (marks.length || Date.now() > until) break;
   }
   assert.ok(marks.length, 'no living creature both clients show as one body near ' + SPOT);

@@ -64,3 +64,18 @@ test('s1580: the contact check reads the log points and holds them to 30 u', { s
   assert.ok(!m.contactVerdict([{ x: 140, y: 200, z: 300 }], peer).ok, '40 u off fails');
   assert.ok(!m.contactVerdict([], peer).ok, 'no spray is no proof');
 });
+
+test('s1580 (proof 16cdd7c5): the placed guar at the spot is a mark (no net id), a netted one still is', { skip }, async () => {
+  const m = await import(pathToFileURL(FILE).href) as { pickMarks: (na: object, nb: object, pa: object, pb: object, me: object) => { rec: string; key: string }[] };
+  const guar = { x: -3514, y: -61923, z: 408, id: '0x1000123', dead: false, n: 1 };
+  const me = { x: -3514, y: -61750, z: 520 };
+  const placed = m.pickMarks({}, {}, { guar }, { guar }, me);
+  assert.equal(placed[0]?.rec, 'guar');
+  assert.equal(placed[0]?.key, '1:291');
+  // Far from A, or seen as two bodies: no mark.
+  assert.equal(m.pickMarks({}, {}, { guar: { ...guar, x: 9000 } }, { guar: { ...guar, x: 9000 } }, me).length, 0);
+  assert.equal(m.pickMarks({}, {}, { guar }, { guar: { ...guar, id: '0x1000124' } }, me).length, 0);
+  const crab = { x: -3400, y: -61800, z: 400, net: 31, dead: false, n: 1 };
+  const both = m.pickMarks({ 31: 'mudcrab' }, { 31: 'mudcrab' }, { guar, mudcrab: crab }, { guar, mudcrab: crab }, me);
+  assert.deepEqual(both.map((x) => x.rec), ['guar', 'mudcrab']);
+});
