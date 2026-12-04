@@ -46,3 +46,23 @@ Posted as comment 8f0f4562-bcf8-4423-94f6-833dcbead67a, deleted once this file c
 - **(b)** see finding 085 (OT3-1528). A friend gets no topics or journal lines from dialogue they did not take
   part in except through party credit, which now carries the credited stage's own AddTopic topics.
 - **Finding 084's harness proof** written: s1482 (`s1482-summon-through-door.mjs`), not run.
+
+## 2026-12-04 pass 15: leads (a), (c), (d) checked, no new defect; (b) became finding 087
+
+- **(a) Crime with a friend.** The bounty is the offender's alone: the peer's `PlayerCrime` names the avatar and
+  `raiseBounty` writes that player's record only (connection.ts); a guard's Alarmed reaches only the wanted
+  character's copy (finding 015, `alp`); witness crimes are kept per character (`noteWitnessCrime`) and a fine
+  paid clears only the payer's (`CrimeCleared` by character, actors.cpp `hasWitnessCrimes`). Friends' companions
+  as witnesses (022), stray blows on companions (018), the evidence chest (019) and fines to non-guards (052) were
+  already fixed. No ticket.
+- **(c) Faction expulsion per character.** Expulsion is the expelled character's doc only (quests.ts `faction`,
+  "nobody else's rank moves"), the crime expulsion goes to the offender's own client (PlayerCrime `faction`),
+  dialogue's PC Expelled filter reads the talker's own player, faction chat and titles drop only that member, and
+  party credit gives no standing to an expelled member (086). Rejoining (PCClearExpelled) is the talker's own
+  dialogue and passes the `factionCause` check. No ticket.
+- **(d) Merchants and trainers.** Purses are per character by default (`[economy] merchantPurse = "character"`,
+  refilled on that character's clock); one-of stock is shared with the OT3-640 restock timer; training and
+  service fees are paired by feepair.ts. Nothing new.
+- **(b)** see finding 087 (OT3-1533): the quest-giver's dialogue after a credited stage filters on globals the
+  stage's result sets; credit now carries them. The "quest finished" flag itself is fine: the client applies the
+  credited stage with the engine's own `addEntry`, which sets Finished from the INFO.

@@ -89,6 +89,11 @@ export const DEFAULT_OVERRIDES = join(dirname(fileURLToPath(import.meta.url)), '
 // chargenstate and every quest global -- is per-character story state.
 const TIME_GLOBALS = new Set(['gamehour', 'day', 'month', 'year', 'dayspassed']);
 const WORLD_GLOBALS = new Set(['weather', 'nextweather', 'weatherregion', 'currentweather', 'blightdisease', 'ghostfence', 'gamehourlast']);
+// OT3-1063 (finding 087): globals a stage sets that party credit never hands on: one body's state
+// (quests.ts CHARACTER_GLOBALS, and BM_Ceremony2's WerewolfClawMult, the werewolf form's claws),
+// the engine's own (CLIENT_GLOBALS) and Mournhold's sky (AMBIENT_GLOBALS).
+const NOT_CREDITED_GLOBALS = new Set(['pcvampire', 'vampclan', 'vampkills', 'pcwerewolf', 'pcknownwerewolf', 'pcknownreset',
+  'werewolfclawmult', 'chargenstate', 'random100', 'mournweather']);
 
 // Functions that read or act on the player without naming it. Lowercase. Anything starting
 // pc / getpc / setpc / modpc / onpc is matched by pattern as well (PCRaiseRank, GetPCRank,
@@ -401,6 +406,24 @@ export function parseScript(text) {
     const raise = b.effects.filter((e) => e.op === 'pcraiserank' && !e.ref).map((e) => e.args[0] || null);
     for (const j of b.journals) standing.push({ quest: j.quest, index: j.index, rep: [...rep], raise });
   }
+  // OT3-1063 (finding 087): per stage written in a block, the plain `set` statements (no ref) of
+  // that block: `set g to 1` -> [g, {v: 1}], `set g to g + 1` -> [g, {add: 1}], anything else
+  // -> [g, null] (an expression party credit cannot repeat). Whether g is a global is the
+  // scanner's call below (a script local of the same name is not one).
+  const globalSets = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const sets = [];
+    for (const e of b.effects) {
+      if (e.op !== 'set' || e.ref || !e.args[0]) continue;
+      const [g, ...rhs] = e.args;
+      let how = null;
+      if (rhs.length === 1 && /^-?\d+$/.test(rhs[0])) how = { v: Number(rhs[0]) };
+      else if (rhs.length === 3 && rhs[0] === g && (rhs[1] === '+' || rhs[1] === '-') && /^\d+$/.test(rhs[2])) how = { add: (rhs[1] === '-' ? -1 : 1) * Number(rhs[2]) };
+      sets.push([g, how]);
+    }
+    for (const j of b.journals) globalSets.push({ quest: j.quest, index: j.index, sets });
+  }
   const alternatives = [];
   const altSeen = new Set();
   const writes = blocks.flatMap((b) => b.journals.map((j) => ({ ...j, arms: b.arms })));
@@ -417,7 +440,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives, topics, standing };
+  return { effects: all, stagesSet, alternatives, topics, standing, globalSets };
 }
 
 /**
@@ -1165,6 +1188,35 @@ export function scan(files, opts = {}) {
     const raise = [...new Set(rows[0].raise)].filter((f) => rows.every((r) => r.raise.includes(f))).sort();
     if (Object.keys(rep).length === 0 && raise.length === 0) continue;
     (quests[quest].standing ??= {})[index] = { ...(Object.keys(rep).length ? { rep } : {}), ...(raise.length ? { raise } : {}) };
+  }
+  // OT3-1063 (finding 087): stage -> the story globals its writer sets with it (phase-quests.json
+  // `globals`: { "<index>": { set: { g: n }, add: { g: n } } }). BM_Smugglers 30's LuciusChosen,
+  // TR_Blade 60's BladeFix, TR_Assassins 50's HelAss: the dialogue that follows the stage filters
+  // on them, so a member credited the stage without them met an NPC with nothing to say. Only a
+  // GLOB (not a script local), never a time or world global, and only when EVERY writer of the
+  // stage sets it the same way (one constant, or one increment): two arms setting 1 and 2
+  // (TR_Champion 20's KarrodFightStart) are a choice party credit cannot make.
+  const globalRows = new Map();
+  for (const s of sources) {
+    for (const st of s.parsed.globalSets ?? []) {
+      if (!quests[st.quest]) continue;
+      const key = `${st.quest}:${st.index}`;
+      if (!globalRows.has(key)) globalRows.set(key, []);
+      globalRows.get(key).push(new Map(st.sets.filter(([g]) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && !NOT_CREDITED_GLOBALS.has(g))));
+    }
+  }
+  for (const [key, rows] of globalRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const set = {}, add = {};
+    for (const [g, how] of rows[0]) {
+      if (!how) continue;
+      const same = rows.every((r) => { const h = r.get(g); return h && (h.v ?? null) === (how.v ?? null) && (h.add ?? null) === (how.add ?? null); });
+      if (!same) continue;
+      if (how.v !== undefined) set[g] = how.v; else add[g] = how.add;
+    }
+    if (Object.keys(set).length === 0 && Object.keys(add).length === 0) continue;
+    (quests[quest].globals ??= {})[index] = { ...(Object.keys(set).length ? { set } : {}), ...(Object.keys(add).length ? { add } : {}) };
   }
   const stageFor = (s) => {
     const key = `${s.quest}:${s.index}`;

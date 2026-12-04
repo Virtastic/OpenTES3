@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[] } | undefined } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -59,6 +59,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.alt ? { alternativeStages: opts.alt } : {}),
     ...(opts.topics ? { stageTopics: opts.topics } : {}),
     ...(opts.standing ? { stageStanding: opts.standing, factionRanks: (f: string) => (f === 'blades' ? 9 : 10) } : {}),
+    ...(opts.globals ? { stageGlobals: opts.globals } : {}),
   });
 
   return {
@@ -375,5 +376,36 @@ test('party credit hands on the faction standing the stage gives (finding 086)',
   assert.equal(w.events('mate', 'FactionUpdate').length, 2);
   assert.equal(w.journalOf('out').A1_4_MuzgobInformant, 25);
   assert.equal(w.events('out', 'FactionUpdate').length, 0, 'a rank already at the faction\'s last is not raised');
+  await w.close();
+});
+
+// OT3-1063 (finding 087): BM_Smugglers 30 is written by Lusius's dialogue with
+// "Set LuciusChosen to 1" in the same result; the follow-up lines on "weapons being smuggled"
+// filter on it. A member credited the stage without it met a Lusius with nothing to say, and
+// TR_Blade 60's BladeFix left the smith's "forge the blade" silent the same way.
+test('party credit hands on the story globals the stage sets (finding 087)', async () => {
+  const parsed = parseScript(['Journal BM_Smugglers 30', 'Set LuciusChosen to 1', 'set FreedSlavesCounter to FreedSlavesCounter + 1',
+    'set Other to ( Other * 2 )', 'if ( GetJournalIndex BM_Smugglers >= 40 )', '\tSet Later to 1', 'endif'].join('\n'));
+  assert.deepEqual(parsed.globalSets, [{ quest: 'bm_smugglers', index: 30,
+    sets: [['luciuschosen', { v: 1 }], ['freedslavescounter', { add: 1 }], ['other', null]] }], 'only the Journal\'s own block');
+  const tables = buildEffectTables({}, {
+    bm_smugglers: { stages: [20, 30], globals: { 30: { set: { luciuschosen: 1, pcwerewolf: 1, day: 3 }, add: { freedslavescounter: 1 } } } },
+  });
+  assert.deepEqual(tables.stageGlobals?.get('bm_smugglers:30'), { set: { luciuschosen: 1, pcwerewolf: 1, day: 3 }, add: { freedslavescounter: 1 } });
+  const w = harness({ party: ['lead', 'mate', 'far'], rule: 'adjacent', stages: { bm_smugglers: [20, 30] },
+    globals: (q, i) => tables.stageGlobals?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  (w.add('far', '9,9') as { lastInputAt?: number }).lastInputAt = Date.now();
+  for (const a of ['lead', 'mate', 'far']) w.setJournal(a, 'BM_Smugglers', 20);
+  w.players.update('mate', (d) => { d.globals = { FreedSlavesCounter: 4 }; }, 'now');
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_Smugglers', 30));
+  assert.equal(w.journalOf('mate').BM_Smugglers, 30);
+  assert.deepEqual(w.players.getCached('mate')?.globals, { luciuschosen: 1, freedslavescounter: 5 },
+    'set and counted from the member\'s own value; never a body or time global');
+  assert.deepEqual(w.events('mate', 'GlobalVarUpdate').map((e) => e.body), [{ name: 'luciuschosen', value: 1 }, { name: 'freedslavescounter', value: 5 }]);
+  assert.equal(w.events('far', 'GlobalVarUpdate').length, 0, 'a member not credited gets nothing');
+  assert.equal(w.players.getCached('far')?.globals, undefined);
+  assert.equal(w.events('lead', 'GlobalVarUpdate').length, 0, 'the writer set it in their own dialogue');
   await w.close();
 });

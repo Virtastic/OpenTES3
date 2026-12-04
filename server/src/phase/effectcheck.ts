@@ -53,6 +53,9 @@ export interface EffectTables {
   /** OT3-1063 (finding 086): "quest:index" -> the faction standing the stage's writers always give
    *  with it (phase-quests.json `standing`: ModPCFacRep / PCRaiseRank beside the Journal). */
   stageStanding?: Map<string, StageStanding>;
+  /** OT3-1063 (finding 087): "quest:index" -> the story globals every writer of the stage sets with
+   *  it (phase-quests.json `globals`: a constant, or an increment of the global's own value). */
+  stageGlobals?: Map<string, StageGlobals>;
   /** OT3-607: the scripts (lowercased ids) with an IMPLICIT enable/disable in the scan: they
    *  toggle the object they run on (`implicit: true`; the id is the executing script, from
    *  `site`, so a script started on an object counts as itself). */
@@ -131,7 +134,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -154,6 +157,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageAlternatives = new Map<string, Set<string>>();
   const stageTopics = new Map<string, string[]>();
   const stageStanding = new Map<string, StageStanding>();
+  const stageGlobals = new Map<string, StageGlobals>();
   const gatedEnables = new Map<string, GatedEnable[]>();
   const gatedSeen = new Set<string>();
   const add = (e: Eff, l: Listing) => {
@@ -285,17 +289,33 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         if (Object.keys(rep).length > 0 || raise.length > 0) stageStanding.set(`${q.toLowerCase()}:${Number(i)}`, { rep, raise });
       }
     }
+    if (row?.globals && typeof row.globals === 'object' && !Array.isArray(row.globals)) {
+      const nums = (o: unknown): Record<string, number> => {
+        const out: Record<string, number> = {};
+        if (!o || typeof o !== 'object' || Array.isArray(o)) return out;
+        for (const [g, n] of Object.entries(o as Record<string, unknown>).slice(0, 8)) {
+          if (g.length > 0 && g.length <= 64 && typeof n === 'number' && Number.isInteger(n) && Math.abs(n) <= 100_000) out[g.toLowerCase()] = n;
+        }
+        return out;
+      };
+      for (const [i, v] of Object.entries(row.globals as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !v || typeof v !== 'object') continue;
+        const set = nums((v as { set?: unknown }).set), add = nums((v as { add?: unknown }).add);
+        if (Object.keys(set).length > 0 || Object.keys(add).length > 0) stageGlobals.set(`${q.toLowerCase()}:${Number(i)}`, { set, add });
+      }
+    }
     if (!Array.isArray(row?.stages)) continue;
     let s = stagesSeen.get(q.toLowerCase());
     if (!s) stagesSeen.set(q.toLowerCase(), (s = new Set()));
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 /** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */
 export interface StageStanding { rep: Record<string, number>; raise: string[] }
+export interface StageGlobals { set: Record<string, number>; add: Record<string, number> }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';
 

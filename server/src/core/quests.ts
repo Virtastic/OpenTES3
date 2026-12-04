@@ -230,6 +230,9 @@ export interface QuestCtx {
   // OT3-1063 (finding 086): the faction reputation and rank the stage's writers always give with it
   // (ModPCFacRep / PCRaiseRank beside its Journal); party credit hands them on. Lowercased quest id.
   stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[] } | undefined;
+  // OT3-1063 (finding 087): the story globals every writer of the stage sets with it (a constant,
+  // or an increment of the global's own value); party credit hands them on. Lowercased quest id.
+  stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
@@ -1355,6 +1358,22 @@ export class Quests {
     }
   }
 
+  /** OT3-1063 (finding 087): the [name, value] pairs a credited stage sets in member `m`'s story
+   *  globals. Never a time, client, body (CHARACTER_GLOBALS) or world global; an increment counts
+   *  from the member's own value (stored, else the content's default, else 0). */
+  private creditGlobals(m: Player, questId: string, idx: number): Array<[string, number]> {
+    const st = this.ctx.stageGlobals?.(questId.toLowerCase(), idx);
+    if (!st) return [];
+    const out: Array<[string, number]> = [];
+    const ok = (g: string): boolean => !TIME_GLOBALS.has(g) && !CLIENT_GLOBALS.has(g) && !CHARACTER_GLOBALS.has(g) && !this.isWorldGlobal(g);
+    for (const [g, v] of Object.entries(st.set)) if (ok(g)) out.push([g, v]);
+    for (const [g, n] of Object.entries(st.add)) {
+      if (!ok(g) || st.set[g] !== undefined) continue;
+      out.push([g, (this.storedGlobal(m.charId, g) ?? this.ctx.globalDefault?.(g) ?? 0) + n]);
+    }
+    return out;
+  }
+
   private creditParty(player: Player, questId: string, idx: number, speaker?: string): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
@@ -1383,6 +1402,9 @@ export class Quests {
       // 20's "delivery for Llaalam Dredil"). The member did not hear that dialogue, so without them
       // the journal sends them to someone who has nothing to say about it.
       const topics = this.ctx.stageTopics?.(questId.toLowerCase(), idx) ?? [];
+      // OT3-1063 (finding 087): the story globals the stage's writer sets with it (BM_Smugglers
+      // 30's LuciusChosen, TR_Blade 60's BladeFix): the dialogue after the stage filters on them.
+      const globals = this.creditGlobals(m, questId, idx);
       this.ctx.players.update(m.charId, (doc) => {
         (doc.journal ??= {})[questId] = idx;
         this.logEntry(doc, questId, idx, speaker);
@@ -1391,9 +1413,12 @@ export class Quests {
           for (const t of topics) set.add(t);
           doc.topics = [...set].slice(-MAX_TOPICS);
         }
+        for (const [name, value] of globals) putDocGlobal((doc.globals ??= {}), name, value);
       }, 'now');
       m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
       if (topics.length > 0) m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
+      for (const [name, value] of globals) m.peer.sendEvent('GlobalVarUpdate', { name, value });
+      if (globals.length > 0) log('info', 'quest.party_credit_globals', { questId, index: idx, to: m.name, globals: Object.fromEntries(globals) });
       this.creditStanding(m, questId, idx);
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
