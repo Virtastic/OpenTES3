@@ -767,3 +767,37 @@ test('party credit leaves a stage whose line moves the writer elsewhere to the f
   assert.ok(w.helped.includes('friend'), 'the helper reward still applies');
   await w.close();
 });
+
+// OT3-1063 (finding 112): the consolidation audit of creditParty. The skips (dream 108, body 110,
+// journey 111, ending choice 093) refused the stage itself, but under 'any' the NEXT write jumped
+// a friend straight past it: Almalexia's send (TR_SothaSil 20) was kept for the friend, then the
+// writer's 50 in the Clockwork City put the friend's journal at 50 while they stood in Mournhold.
+test("party credit 'any' never jumps a friend past a stage the skips keep theirs (finding 112)", async () => {
+  const tables = buildEffectTables({}, { tr_sothasil: { stages: [10, 20, 50, 70], journey: [20] },
+    a1_dreams: { stages: [1, 5, 10], dreams: [5] }, mt_writsaren: { stages: [10, 80, 90, 100], alternatives: [[80, 90]] } });
+  const opts = { party: ['nerevarine', 'friend'], rule: 'any' as const,
+    stages: { tr_sothasil: [10, 20, 50, 70], a1_dreams: [1, 5, 10], mt_writsaren: [10, 80, 90, 100] },
+    journey: (q: string, i: number) => tables.journeyStages?.get(q)?.has(i) === true,
+    dream: (q: string, i: number) => tables.dreamStages?.get(q)?.has(i) === true,
+    alt: (q: string, x: number, y: number) => tables.stageAlternatives.get(q)?.has(`${x}:${y}`) === true };
+  const w = harness(opts);
+  const writer = w.add('nerevarine');
+  (w.add('friend') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('nerevarine', 'TR_SothaSil', 10); w.setJournal('friend', 'TR_SothaSil', 10);
+  w.quests.handleEvent(writer, 'JournalEntry', entry('TR_SothaSil', 20));
+  w.quests.handleEvent(writer, 'JournalEntry', entry('TR_SothaSil', 50));
+  assert.equal(w.journalOf('friend').TR_SothaSil, 10, 'not moved past the trip they still have to take');
+  assert.equal(w.events('friend', 'ChatMessage').length, 0, 'no chat line: the HUD stays vanilla');
+  // Once the friend takes the trip themselves, credit picks up again.
+  w.setJournal('friend', 'TR_SothaSil', 20);
+  w.quests.handleEvent(writer, 'JournalEntry', entry('TR_SothaSil', 70));
+  assert.equal(w.journalOf('friend').TR_SothaSil, 70, 'past their own trip: credited as before');
+  // A dream is never jumped either; an ordinary stage in between still is under 'any'.
+  w.setJournal('nerevarine', 'A1_Dreams', 1); w.setJournal('friend', 'A1_Dreams', 1);
+  w.quests.handleEvent(writer, 'JournalEntry', entry('A1_Dreams', 10));
+  assert.equal(w.journalOf('friend').A1_Dreams, 1, 'their own dream (5) still comes');
+  w.setJournal('nerevarine', 'MT_WritSaren', 10); w.setJournal('friend', 'MT_WritSaren', 10);
+  w.quests.handleEvent(writer, 'JournalEntry', entry('MT_WritSaren', 100));
+  assert.equal(w.journalOf('friend').MT_WritSaren, 100, "'any' still copies over an ordinary stage");
+  await w.close();
+});

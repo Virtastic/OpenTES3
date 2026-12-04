@@ -1481,6 +1481,16 @@ export class Quests {
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }
+      // OT3-1063 (finding 112): under 'any', a jump over a stage the friend must take themselves (a
+      // dream, a body-state stage, a journey, an ending choice: the skips above) is refused like that
+      // stage would be. TR_SothaSil 10 -> 50 crossed the Clockwork City trip (20) the rule above keeps
+      // theirs, and they were left in Mournhold past it. 'adjacent' already refuses every jump.
+      const own = this.ownStagesCrossed(ql, have, idx);
+      if (own.length > 0) {
+        log('info', 'quest.party_credit_crosses_own', { questId, index: idx, have, own, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
       const gap = this.creditGap(questId, have, idx);
       if (gap.length > 0) {
         log('info', 'quest.party_credit_gap', { questId, index: idx, have, skipped: gap, from: player.name, to: m.name });
@@ -1567,6 +1577,19 @@ export class Quests {
       }
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
+  }
+
+  /** OT3-1063 (finding 112): the stages strictly between `have` and `idx` that party credit never
+   *  hands a member (dream 108, body 110, journey 111, ending choice 093), whatever the rule. The other
+   *  arm of the same if/else as idx (OT3-1463) is not crossed. Under 'adjacent' creditGap already
+   *  refuses any stage in between; this keeps the skips from being jumped under 'any'. */
+  private ownStagesCrossed(q: string, have: number, idx: number): number[] {
+    if ((this.ctx.partyCreditRule?.() ?? 'any') === 'adjacent') return []; // creditGap refuses it (and says why)
+    const stages = this.ctx.questStages?.(q);
+    if (!stages || stages.length === 0) return [];
+    return stages.filter((s) => s > have && s < idx && this.ctx.alternativeStages?.(q, s, idx) !== true
+      && (this.ctx.dreamStage?.(q, s) === true || this.ctx.bodyStage?.(q, s) === true
+        || this.ctx.journeyStage?.(q, s) === true || this.ctx.choiceStage?.(q, s) === true));
   }
 
   /** OT3-278: the stages strictly between `have` and `idx` the 'adjacent' rule would skip

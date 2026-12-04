@@ -327,3 +327,10 @@ Every client-Lua compare of the player's cell against another player's or a shar
 - **(c) Stages written with a teleport of the writer:** found finding 111 (OT3-1568): TR_SothaSil 20 credited stranded
   the friend outside the Clockwork City. Fixed with `journey` (every writer runs Player->PositionCell, directly or by
   StartScript).
+
+## Pass 38 (2026-12-04): creditParty consolidation audit
+
+- Wrote [party-credit-rules.md](party-credit-rules.md): 10 refusals and 9 pass-ons with their findings and retail counts.
+- **Skipped stage then later stage:** found finding 112 (OT3-1569) under 'any'; 'adjacent' (default) already safe.
+- **Rewards of a skipped stage:** correctly not handed (the member's own line gives them). No defect.
+- **Chains across a skipped stage, mixed-writer lines (12 in retail), alternative arms:** checked, no strand.
