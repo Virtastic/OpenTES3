@@ -132,6 +132,10 @@ export interface Player {
   /** OT3-707: the client's number for the death its last PlayerDeath reports (identity.lua
    *  deathN; a resend repeats it). Undefined from a client that does not number them. */
   deathSeq?: number;
+  /** OT3-1512 (finding 077): the number of the last death this server took (the PlayerDeath it
+   *  passed to onPlayerDeath). Its 5 s resend landing after the respawn healed the body is the
+   *  same death, not a claim the peer contradicts. */
+  deathTakenSeq?: number;
   // Wall-clock of the peer's newest avatar item-state (wear/charge/soul) report; while fresh
   // the client's own itemStates (inside PlayerInventory) are ignored -- counts still land.
   peerItemStatesAt?: number;

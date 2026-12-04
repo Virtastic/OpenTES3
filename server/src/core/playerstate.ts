@@ -3340,6 +3340,13 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
     // hp 0 report (the 5 s resend), and is never accepted on faith.
     {
       const hp = ctx.store.getCached(player.charId)?.stats?.dynamic?.hp?.c;
+      if (hp !== undefined && hp > 0 && player.deathSeq !== undefined && player.deathSeq === player.deathTakenSeq) {
+        // OT3-1512 (finding 077): the resend of a death already taken, landing after the respawn
+        // refilled the body (live: hp 55 one second after respawn.sent). Nothing to confirm, refuse
+        // or stand up: dropped quietly, never counted against the player.
+        log('debug', 'state.death_resend_after_respawn', { from: player.name, n: player.deathSeq, hp });
+        return true;
+      }
       if (hp !== undefined && hp > 0) {
         log('warn', 'state.death_unconfirmed', { from: player.name, hp });
         ctx.noteAnomaly?.(player.accountKey, 'death_unconfirmed');
@@ -3357,6 +3364,7 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
         return true;
       }
     }
+    player.deathTakenSeq = player.deathSeq; // OT3-1512
     ctx.onPlayerDeath(player); // the body carries only the death's number (deathSeq above)
     return true;
   }

@@ -623,6 +623,36 @@ test("a client's PlayerDeath is ignored while the peer reports it alive, honoure
   await a.waitEvent('PlayerResurrect', () => true, 3000);
 });
 
+// OT3-1512 (finding 077): THE RESEND OF A DEATH ALREADY TAKEN. The client resends PlayerDeath
+// every 5 s until it is stood up; one landing just after the respawn refilled the body read as a
+// death the peer contradicts: death_unconfirmed on an honest player (live: hp 55, 1 s after
+// respawn.sent). The same numbered death is dropped quietly; a new number is still judged.
+test('OT3-1512: a death resend landing after the respawn is not an unconfirmed death', async (t) => {
+  const { server, peer, a } = await world(t);
+  let seq = 0;
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  let hp = 0;
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(hp) }] }), 100);
+  t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 0);
+  a.sendEvent('PlayerDeath', { n: 1 });
+  await a.waitEvent('PlayerResurrect', () => true, 3000);
+  hp = 55; // the respawn's refill, on the body
+  await a.waitEvent('SelfStats', (v) => (v as { hp?: { c?: number } })?.hp?.c === 55, 3000);
+  a.inbox.events.length = 0;
+  a.sendEvent('PlayerDeath', { n: 1 });
+  a.sendEvent('PlayerDeath', { n: 1 });
+  await new Promise((r) => setTimeout(r, 400));
+  const anomalies = async () => ((await (await fetch(`http://127.0.0.1:${server.port}/admin/api/overview`, { headers: { authorization: 'Bearer stats-dash' } })).json()) as { players: { account: string; anomalies: Record<string, number> }[] })
+    .players.find((p) => p.account === 'runner')?.anomalies.death_unconfirmed ?? 0;
+  assert.equal(await anomalies(), 0, 'the resend counted as an unconfirmed death');
+  assert.equal(a.inbox.events.filter((e) => e.name === 'PlayerResurrect').length, 0, 'nothing sent for a resend');
+  a.sendEvent('PlayerDeath', { n: 2 }); // a new death the peer does not confirm is still judged
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await anomalies(), 1);
+});
+
 // A CORPSE IS NOT HEALED, AND ITS DEATH IS NOT REFUSED (s22 #172, backlog 520). A raise claimed
 // between the peer's last report (dead) and the client's PlayerDeath -- a regen tick, a restore
 // racing the death -- used to land on the doc, lift it above 0, and get the one death the client
