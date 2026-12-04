@@ -243,6 +243,8 @@ export interface QuestCtx {
   choiceStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 108): is `idx` a stage only the sleeper's own dream writes (A1_Dreams)? */
   dreamStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 110): is `idx` written only while the writer is a vampire or werewolf (or cured)? */
+  bodyStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
    *  (phase-quests.json `choices`)? / does finishing stage `a` go on to finishing stage `b` by its own
    *  effects (`chains`: BM_WolfGiver 110 -> 120, so not two endings)? Lowercased quest id. */
@@ -1455,6 +1457,16 @@ export class Quests {
       // then never came: each is a one-time message the script shows only below that stage.
       if (this.ctx.dreamStage?.(ql, idx) === true) {
         log('info', 'quest.party_credit_dream', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // OT3-1063 (finding 110): a stage written only behind a test of the writer's own body (PCWerewolf,
+      // PCVampire, IsWerewolf: Lycanthropycure's BM_Lycanthropycure 20, Molag Bal's MS_VampireCure 50,
+      // the werewolf dreams, the clan stages) is the writer's own cure or transformation. Credited, the
+      // friend's journal moved on while their own PCWerewolf/PCVampire (never credited) stayed, so their
+      // own cure never came (the scroll runs only below 20).
+      if (this.ctx.bodyStage?.(ql, idx) === true) {
+        log('info', 'quest.party_credit_body', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }

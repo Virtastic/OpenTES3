@@ -812,6 +812,122 @@ export function sleepStages(writers, scripts) {
   return out;
 }
 
+/** OT3-1063 (finding 110): is a script condition (or one comparison of it) a test that the PLAYER
+ *  (the writer) is a vampire or a werewolf, or has been cured of it? `pos` when the comparison holds only
+ *  in a body state (PCWerewolf == 1, PCVampire != 0, Player->IsWerewolf == 1, GetSpell "vampire
+ *  attributes" == 1, PCWerewolf == -1: the cured state), `neg` when it holds for an ordinary player
+ *  (PCVampire == 0, PCWerewolf != 1), else null. A race test (DA_Malacath writes 10 for Orcs and others
+ *  alike) is never body state. */
+const BODY_VAR = /^(?:player\s*->\s*)?(pcvampire|pcwerewolf|iswerewolf|getspell\s*,?\s*"?(?:vampire|werewolf|lycanthrop)[^"]*"?)$/i;
+function bodyPolarity(lhs, op, v) {
+  if (!BODY_VAR.test(lhs.trim())) return null;
+  const ok = (x) => ({ eq: x === v, ne: x !== v, gt: x > v, ge: x >= v, lt: x < v, le: x <= v })[op];
+  return ok(0) ? 'neg' : 'pos';
+}
+function condPolarity(cond) {
+  let pos = false, neg = false;
+  const re = /((?:player\s*->\s*)?[a-z_][\w]*(?:\s*,?\s*"[^"]*")?)\s*(==|>=|<=|!=|>|<|=)\s*(-?\d+)/gi;
+  for (const m of String(cond).matchAll(re)) {
+    const p = bodyPolarity(m[1], OPS[m[2]], Number(m[3]));
+    if (p === 'pos') pos = true; else if (p === 'neg') neg = true;
+  }
+  return pos ? 'pos' : neg ? 'neg' : null;
+}
+
+/** OT3-1063 (finding 110): for each `Journal <q> <i>` (or SetJournalIndex) a script writes, is that
+ *  write reached only while the player is in a body state? True when an enclosing if-arm tests it
+ *  (vampireMolag's `if ( PCVampire != 0 )` around MS_VampireCure 30/50), an earlier arm of the chain
+ *  tested the ordinary state (`if ( PCVampire == 0 ) ... else Journal`), or an earlier early return
+ *  in an enclosing block left only the body state (Lycanthropycure's `if ( PCWerewolf != 1 ) return
+ *  endif`, werechangescript, cattleScript, anoScript). Returns "quest:index" (lowercase quest) ->
+ *  [gated, ...] per write site. */
+export function bodyGatedWrites(text) {
+  const out = new Map();
+  const lines = String(text ?? '').split(/\r?\n/).map((l) => stripComment(l).trim()).filter(Boolean);
+  // frame: { arm: gated by this arm, prevNeg: an earlier arm tested the ordinary state, after: an
+  // early return in this arm left only the body state }
+  const stack = [{ arm: false, prevNeg: false, after: false }];
+  const gated = () => stack.some((f) => f.arm || f.after);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], low = line.toLowerCase();
+    const head = low.match(/^(if|elseif|else|endif)\b/)?.[1];
+    if (head === 'if') {
+      const p = condPolarity(line.slice(2));
+      // `if ( <ordinary state> ) return endif`: the rest of the enclosing arm runs only in the body state.
+      if (p === 'neg' && /^return\b/i.test(lines[i + 1] ?? '') && /^endif\b/i.test(lines[i + 2] ?? '')) {
+        stack[stack.length - 1].after = true; i += 2; continue;
+      }
+      stack.push({ arm: p === 'pos', prevNeg: p === 'neg', after: false });
+    } else if (head === 'elseif' || head === 'else') {
+      const f = stack[stack.length - 1];
+      if (stack.length < 2) continue;
+      const p = head === 'else' ? null : condPolarity(line.slice(6));
+      Object.assign(f, { arm: p === 'pos' || f.prevNeg, prevNeg: f.prevNeg || p === 'neg', after: false });
+    } else if (head === 'endif') {
+      if (stack.length > 1) stack.pop();
+    } else if (/^(begin|end)\b/.test(low)) {
+      stack.length = 1; stack[0].after = false;
+    } else {
+      const m = line.match(/^(?:[^\s>]+\s*->\s*)?(journal|setjournalindex)\s*,?\s*"?([^"\s,]+)"?\s*,?\s*(-?\d+)/i);
+      if (!m) continue;
+      const k = `${m[2].toLowerCase()}:${Number(m[3])}`;
+      const list = out.get(k) ?? [];
+      list.push(gated());
+      out.set(k, list);
+    }
+  }
+  return out;
+}
+
+/** OT3-1063 (finding 110): is a dialogue condition (load()'s INFO `conds`) a test that the player is
+ *  in a body state: the PCVampire/PCWerewolf globals (type 2) or the PC Vampire function (type 1, 60)?
+ *  Function 72 (Werewolf) tests the speaker, not the player. */
+function infoCondBody(c) {
+  const CMP = ['eq', 'ne', 'gt', 'ge', 'lt', 'le'];
+  if (c?.value === null || c?.value === undefined) return null;
+  const op = CMP[Number(c.cmp)];
+  if (!op) return null;
+  if (c.type === '2' && (c.name === 'pcvampire' || c.name === 'pcwerewolf')) return bodyPolarity(c.name, op, c.value);
+  if (c.type === '1' && c.fn === '60') return bodyPolarity('pcvampire', op, c.value);
+  return null;
+}
+
+/** OT3-1063 (finding 110): stages written only while the WRITER is a vampire or a werewolf (or cured
+ *  of it). A stage whose every writer (OT3-717 `writers`) reaches every one of its writes of the stage
+ *  behind such a gate (bodyGatedWrites for scripts and INFO results; an INFO's own PCVampire /
+ *  PCWerewolf filter) is the writer's own transformation or cure: BM_Lycanthropycure 20, MS_VampireCure
+ *  30/50, the werewolf dreams (BM_Ceremony2, BM_BearHunt2, BM_FrostGiant2 10/100, BM_WildHunt 25), the
+ *  vampire clan feeding stages (VA_VampHunter 60/70/110, VA_VampCountess 70, VA_VampAmulet 50),
+ *  BM_SkaalAttack 95/105. Party credit must not hand it to a friend, whose own cure or transformation
+ *  then never happens (PCWerewolf / PCVampire are per character and never credited). `infoOf(key)`
+ *  returns { result, conds } for an `info:` writer. Returns quest (lowercase) -> sorted stage indices. */
+export function bodyStateStages(writers, scripts, infoOf = () => undefined) {
+  const cache = new Map();
+  const gatedIn = (w, k) => {
+    if (!cache.has(w)) {
+      if (w.startsWith('script:')) cache.set(w, { writes: bodyGatedWrites(scripts.get(w.slice(7).toLowerCase())), info: false });
+      else if (w.startsWith('info:')) {
+        const info = infoOf(w);
+        cache.set(w, { writes: bodyGatedWrites(info?.result), info: (info?.conds ?? []).some((c) => infoCondBody(c) === 'pos') });
+      } else cache.set(w, { writes: new Map(), info: false });
+    }
+    const c = cache.get(w);
+    if (c.info) return true;
+    const list = c.writes.get(k);
+    return Array.isArray(list) && list.length > 0 && list.every(Boolean);
+  };
+  const out = {};
+  for (const [k, ws] of Object.entries(writers ?? {})) {
+    const at = k.lastIndexOf(':');
+    const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0) continue;
+    if (!ws.every((w) => typeof w === 'string' && gatedIn(w, `${quest}:${index}`))) continue;
+    (out[quest] ??= []).push(index);
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => a - b);
+  return out;
+}
+
 /** OT3-945: blessing-refs.json -- cellKey -> refKey -> [spell ids] for every placed object a
  *  player can activate (an interactable kind: no NPC or creature) whose local script casts at the
  *  player: the temple shrines, Imperial altars, Tribunal and daedric shrines, Bloodmoon's standing
@@ -1627,6 +1743,15 @@ export function scan(files, opts = {}) {
     if (row) row.dreams = list;
   }
   report.dreamStages = Object.values(dreams).reduce((n, l) => n + l.length, 0);
+  // OT3-1063 (finding 110): the stages only a vampire's or werewolf's own body state writes (`body`).
+  const infoByKey = new Map();
+  for (const dial of db.dials.values()) for (const info of dial.infos.values()) infoByKey.set(`info:${dial.id}:${info.id}`, info);
+  const body = bodyStateStages(refTables.effects?.writers, db.scripts, (k) => infoByKey.get(k));
+  for (const [q, list] of Object.entries(body)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.body = list;
+  }
+  report.bodyStages = Object.values(body).reduce((n, l) => n + l.length, 0);
   // OT3-359: the blind spots, as counts (docs/KNOWN-LIMITS-V2.md lists what each one means in play).
   report.blindSpots = blindSpots(db, sources, report, quests);
   // OT3-272: the content lock of each phase-relevant ref (the server's default for "unlocked by a quest").

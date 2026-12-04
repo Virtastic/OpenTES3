@@ -11,12 +11,12 @@ import { CellStore } from '../src/persist/cellstore';
 import type { Player, Roster } from '../src/core/players';
 import { tmpDataDir } from './helpers';
 // @ts-expect-error -- an untyped .mjs tool
-import { parseScript, choicesAndChains, sleepStages } from '../tools/scan-quests.mjs';
+import { parseScript, choicesAndChains, sleepStages, bodyStateStages } from '../tools/scan-quests.mjs';
 import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -65,6 +65,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.finishing ? { finishingStage: opts.finishing } : {}),
     ...(opts.choice ? { choiceStage: opts.choice } : {}),
     ...(opts.dream ? { dreamStage: opts.dream } : {}),
+    ...(opts.body ? { bodyStage: opts.body } : {}),
     ...(opts.between ? { choiceBetween: opts.between } : {}),
     ...(opts.continues ? { endingContinues: opts.continues } : {}),
     ...(opts.spells ? { stageSpells: opts.spells, creditSpells: (m: Player, a: readonly string[], r: readonly string[]) => void spelled.push([m.accountKey, [...a], [...r]]) } : {}),
@@ -690,5 +691,45 @@ test('party credit hands on the spells the stage\'s line gives and takes (findin
   w.quests.handleEvent(drinker, 'JournalEntry', entry('A2_3_CorprusCure', 50));
   assert.equal(w.journalOf('friend').A2_3_CorprusCure, 50, 'the stage is credited');
   assert.deepEqual(w.spelled, [['friend', ['common disease immunity', 'corprus immunity'], ['corprus']]], 'and the cure with it, to the member only');
+  await w.close();
+});
+
+// OT3-1063 (finding 110): Bloodmoon's cure scroll (Lycanthropycure: `if ( PCWerewolf != 1 ) return`,
+// then Journal BM_Lycanthropycure 20 and the cure). Two werewolf friends: the one who read it was
+// cured; the other was credited 20, so their own scroll (which runs only below 20) never cured them.
+// Molag Bal's cure (vampireMolag: `if ( PCVampire != 0 )` around MS_VampireCure 50) the same. A race
+// test is not body state: DA_Malacath 10 is written for Orcs and others alike.
+test('party credit never hands a friend a stage written only behind the writer\'s own vampirism or lycanthropy (finding 110)', async () => {
+  const scripts = new Map([
+    ['lycanthropycure', 'begin Lycanthropycure\nif ( onground == 1 )\n\treturn\nendif\nif ( PCWerewolf != 1 )\n\treturn\nendif\nif ( GetJournalIndex BM_Lycanthropycure < 20 )\n\tif ( onactivate == 1 )\n\t\tJournal "BM_Lycanthropycure" 20\n\tendif\nendif\nend'],
+    ['vampiremolag', 'begin VampireMolag\nif ( talk == 1 )\n\tif ( GetJournalIndex "MS_VampireCure" == 40 )\n\t\tif ( PCVampire != 0 )\n\t\t\tJournal "MS_VampireCure" 50\n\t\tendif\n\tendif\nendif\nend'],
+    ['malacath', 'begin malacath\nif ( GetRace "Orc" == 1 )\n\tJournal DA_Malacath 10\nelse\n\tJournal DA_Malacath 10\nendif\nend'],
+    ['human', 'begin human\nif ( PCVampire == 0 )\n\tJournal MS_X 10\nendif\nif ( PCVampire == 1 )\n\treturn\nendif\nJournal MS_X 20\nif ( PCVampire == 0 )\n\tJournal MS_X 30\nelse\n\tJournal MS_X 40\nendif\nend'],
+    ['mixed', 'begin mixed\nif ( PCWerewolf == 1 )\n\tJournal MS_Y 10\nendif\nJournal MS_Y 10\nend'],
+  ]);
+  const infos = new Map([
+    ['info:been infected:1', { result: 'Journal BM_SkaalAttack 95', conds: [{ type: '2', fn: 'sX', cmp: '0', name: 'pcwerewolf', value: 1 }] }],
+    ['info:been infected:2', { result: 'Journal BM_SkaalAttack 100', conds: [{ type: '2', fn: 'sX', cmp: '1', name: 'pcwerewolf', value: 1 }] }],
+    ['info:clan:1', { result: 'Journal VA_VampChild 20', conds: [{ type: '1', fn: '60', cmp: '0', name: '', value: 1 }] }],
+  ]);
+  const writers = { 'BM_Lycanthropycure:20': ['script:lycanthropycure'], 'MS_VampireCure:50': ['script:vampiremolag'],
+    'DA_Malacath:10': ['script:malacath'], 'MS_X:10': ['script:human'], 'MS_X:20': ['script:human'], 'MS_X:30': ['script:human'],
+    'MS_X:40': ['script:human'], 'MS_Y:10': ['script:mixed'], 'BM_SkaalAttack:95': ['info:been infected:1'],
+    'BM_SkaalAttack:100': ['info:been infected:2'], 'VA_VampChild:20': ['info:clan:1'], 'MS_VampireCure:30': ['script:vampiremolag', 'info:been infected:2'] };
+  assert.deepEqual(bodyStateStages(writers, scripts, (k: string) => infos.get(k)),
+    { bm_lycanthropycure: [20], ms_vampirecure: [50], ms_x: [40], bm_skaalattack: [95], va_vampchild: [20] },
+    'only stages every write of which is behind a body-state gate; race tests and the ordinary state do not count');
+  const tables = buildEffectTables({}, { bm_lycanthropycure: { stages: [10, 20, 30], body: [20] }, da_malacath: { stages: [10, 20] } });
+  const w = harness({ party: ['cured', 'wolf'], rule: 'any', stages: { bm_lycanthropycure: [10, 20, 30], da_malacath: [10, 20] },
+    body: (q, i) => tables.bodyStages?.get(q)?.has(i) === true });
+  const cured = w.add('cured');
+  (w.add('wolf') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('cured', 'BM_Lycanthropycure', 10); w.setJournal('wolf', 'BM_Lycanthropycure', 10);
+  w.quests.handleEvent(cured, 'JournalEntry', entry('BM_Lycanthropycure', 20));
+  assert.equal(w.journalOf('wolf').BM_Lycanthropycure, 10, 'the friend keeps their own cure to come');
+  assert.ok(w.helped.includes('wolf'), 'the helper reward still applies');
+  w.setJournal('cured', 'DA_Malacath', 10); w.setJournal('wolf', 'DA_Malacath', 10);
+  w.quests.handleEvent(cured, 'JournalEntry', entry('DA_Malacath', 20));
+  assert.equal(w.journalOf('wolf').DA_Malacath, 20, 'any other stage is still credited');
   await w.close();
 });

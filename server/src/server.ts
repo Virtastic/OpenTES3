@@ -1725,6 +1725,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     finishingStage: (q, i) => contentTable.effectTables?.questFinishing?.get(q)?.has(i) === true, // OT3-1063 finding 093
     choiceStage: (q, i) => contentTable.effectTables?.choiceStages?.get(q)?.has(i) === true, // OT3-1063 finding 093
     dreamStage: (q, i) => contentTable.effectTables?.dreamStages?.get(q)?.has(i) === true, // OT3-1063 finding 108
+    bodyStage: (q, i) => contentTable.effectTables?.bodyStages?.get(q)?.has(i) === true, // OT3-1063 finding 110
     choiceBetween: (q, a, b) => contentTable.effectTables?.choiceGroups?.get(q)?.some((g) => g.includes(a) && g.includes(b)) === true, // OT3-1063 finding 094
     endingContinues: (q, a, b) => { // OT3-1063 finding 094: a finishing stage whose effects go on to b (BM_WolfGiver 110 -> 120)
       const m = contentTable.effectTables?.finishChains?.get(q);

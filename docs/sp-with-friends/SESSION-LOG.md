@@ -306,3 +306,10 @@ Every client-Lua compare of the player's cell against another player's or a shar
   without curing them (PCWerewolf is a CHARACTER_GLOBAL and is not credited). MS_VampireCure 50 does the same with
   Molag Bal's `== 40` cure. The fix: skip these the way dreams (108) are skipped, driven by a gate-aware
   parse (a GetRace test must not count, because DA_Malacath writes 10 in both race arms). Not fixed yet.
+
+## 2026-12-04 pass 36: body-state stages
+
+- **Body-state stages:** fixed pass 35's lead as finding 110 (OT3-1567): a gate-aware parse (enclosing arms, earlier
+  arms testing the ordinary state, early returns, INFO PCVampire/PCWerewolf filters) lists 46 retail stages whose
+  every write needs the writer to be a vampire or werewolf; party credit skips them. DA_Malacath (race arms) and
+  BM_SkaalAttack 100 (ordinary state) stay credited.
