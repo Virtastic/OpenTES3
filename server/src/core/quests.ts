@@ -229,7 +229,7 @@ export interface QuestCtx {
   stageTopics?(questId: string, idx: number): readonly string[] | undefined;
   // OT3-1063 (finding 086): the faction reputation and rank the stage's writers always give with it
   // (ModPCFacRep / PCRaiseRank beside its Journal); party credit hands them on. Lowercased quest id.
-  stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[] } | undefined;
+  stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[]; join?: readonly string[] } | undefined;
   // OT3-1063 (finding 087): the story globals every writer of the stage sets with it (a constant,
   // or an increment of the global's own value); party credit hands them on. Lowercased quest id.
   stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
@@ -1338,7 +1338,19 @@ export class Quests {
     const st = this.ctx.stageStanding?.(questId.toLowerCase(), idx);
     if (!st) return;
     const changed: Array<{ factionId: string; rank: number; reputation?: number; expelled?: boolean }> = [];
+    const join = st.join ?? [];
     this.ctx.players.update(m.charId, (doc) => {
+      // OT3-1063 (finding 088): the faction the stage's dialogue joins (A1_1_FindSpymaster 14's
+      // PCJoinFaction "Blades", A2_1_MeetSulMatuul 45's Ashlanders). The member's journal is past
+      // the line that joins, so without this they could never join: no Blades trainers, and every
+      // later PCRaiseRank skipped them. Never a faction that expelled them; a member keeps their rank.
+      for (const f of join) {
+        const had = doc.factions?.[f];
+        if (had && (had.rank >= 1 || had.expelled === true)) continue;
+        const next = { ...(had ?? {}), rank: 1, reputation: had?.reputation ?? 0 };
+        (doc.factions ??= {})[f] = next;
+        changed.push({ factionId: f, ...next });
+      }
       for (const f of new Set([...Object.keys(st.rep), ...st.raise])) {
         const had = doc.factions?.[f];
         if (!had || had.rank < 1 || had.expelled === true) continue;
@@ -1349,6 +1361,8 @@ export class Quests {
         if (rank === had.rank && reputation === had.reputation) continue;
         const next = { ...had, rank, ...(reputation !== undefined ? { reputation } : {}) };
         (doc.factions ??= {})[f] = next;
+        const at = changed.findIndex((c) => c.factionId === f);
+        if (at >= 0) changed.splice(at, 1);
         changed.push({ factionId: f, ...next });
       }
     }, 'now');

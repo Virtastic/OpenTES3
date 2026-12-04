@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -348,7 +348,7 @@ test('party credit hands on the topics the stage\'s own dialogue adds (finding 0
 test('party credit hands on the faction standing the stage gives (finding 086)', async () => {
   const parsed = parseScript(['Journal FG_SilenceMagistrate 100', 'ModPCFacRep 10 "Fighters Guild"', 'ModPCFacRep 2', 'PCRaiseRank',
     'if ( PCRank < 3 )', '\tModPCFacRep 50', 'endif'].join('\n'));
-  assert.deepEqual(parsed.standing, [{ quest: 'fg_silencemagistrate', index: 100, rep: [['fighters guild', 10], [null, 2]], raise: [null] }],
+  assert.deepEqual(parsed.standing, [{ quest: 'fg_silencemagistrate', index: 100, rep: [['fighters guild', 10], [null, 2]], raise: [null], join: [] }],
     'only the block of the Journal');
   const tables = buildEffectTables({}, {
     fg_silencemagistrate: { stages: [10, 100], standing: { 100: { rep: { 'fighters guild': 10 } } } },
@@ -376,6 +376,33 @@ test('party credit hands on the faction standing the stage gives (finding 086)',
   assert.equal(w.events('mate', 'FactionUpdate').length, 2);
   assert.equal(w.journalOf('out').A1_4_MuzgobInformant, 25);
   assert.equal(w.events('out', 'FactionUpdate').length, 0, 'a rank already at the faction\'s last is not raised');
+  await w.close();
+});
+
+// OT3-1063 (finding 088): A1_1_FindSpymaster 14 is written by Caius's "Report to Caius Cosades"
+// with PCJoinFaction "Blades" beside it (A2_1_MeetSulMatuul 45 the same with the Ashlanders). A
+// member credited the stage was never a Blade: that line never shows again, so no Blades trainers
+// and every later PCRaiseRank skipped them (finding 086's good-standing rule).
+test('party credit joins the member to the faction the stage joins (finding 088)', async () => {
+  const parsed = parseScript(['Journal, "A1_1_FindSpymaster", 14', 'PCJoinFaction "Blades"', 'modDisposition 10'].join('\n'));
+  assert.deepEqual(parsed.standing, [{ quest: 'a1_1_findspymaster', index: 14, rep: [], raise: [], join: ['blades'] }]);
+  const tables = buildEffectTables({}, { a1_1_findspymaster: { stages: [10, 14], standing: { 14: { join: ['Blades'] } } } });
+  assert.deepEqual(tables.stageStanding?.get('a1_1_findspymaster:14'), { rep: {}, raise: [], join: ['blades'] });
+  const w = harness({ party: ['lead', 'mate', 'out', 'old'], rule: 'adjacent', stages: { a1_1_findspymaster: [10, 14] },
+    standing: (q, i) => tables.stageStanding?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  for (const a of ['mate', 'out', 'old']) (w.add(a) as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.players.update('out', (d) => { d.factions = { blades: { rank: 1, reputation: 3, expelled: true } }; }, 'now');
+  w.players.update('old', (d) => { d.factions = { blades: { rank: 4, reputation: 12 } }; }, 'now');
+  for (const a of ['lead', 'mate', 'out', 'old']) w.setJournal(a, 'A1_1_FindSpymaster', 10);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('A1_1_FindSpymaster', 14));
+  assert.equal(w.journalOf('mate').A1_1_FindSpymaster, 14);
+  assert.deepEqual(w.players.getCached('mate')?.factions?.blades, { rank: 1, reputation: 0 });
+  assert.deepEqual(w.events('mate', 'FactionUpdate').map((e) => e.body), [{ factionId: 'blades', rank: 1, reputation: 0 }]);
+  assert.equal(w.events('out', 'FactionUpdate').length, 0, 'an expelled member is not rejoined');
+  assert.equal(w.players.getCached('out')?.factions?.blades?.expelled, true);
+  assert.equal(w.events('old', 'FactionUpdate').length, 0, 'a member keeps their rank');
+  assert.deepEqual(w.players.getCached('old')?.factions?.blades, { rank: 4, reputation: 12 });
   await w.close();
 });
 

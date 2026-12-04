@@ -66,3 +66,25 @@ Posted as comment 8f0f4562-bcf8-4423-94f6-833dcbead67a, deleted once this file c
 - **(b)** see finding 087 (OT3-1533): the quest-giver's dialogue after a credited stage filters on globals the
   stage's result sets; credit now carries them. The "quest finished" flag itself is fine: the client applies the
   credited stage with the engine's own `addEntry`, which sets Finished from the INFO.
+
+## 2026-12-04 pass 16: the rest of a credited stage's result script, class by class
+
+Census of retail INFO results that write a Journal (stages per command): ModDisposition 1035, AddItem 1171,
+ModPCFacRep 558, RemoveItem 634, ModReputation 211, StartScript 127, AddTopic 83, SetFight/ModFight 160,
+StartCombat 70, ref Enable/Disable 100, AddSpell 48, AiFollow/AiWander/AiFollowCell/AiTravel ~150,
+SetDisposition 45, PCRaiseRank 30, SetPCCrimeLevel 11, PositionCell 9, PayFineThief 8, PCJoinFaction 7,
+PCExpell 7, ModFactionReaction 7.
+
+- **World changes on shared refs** (Enable/Disable, PositionCell, AI orders, SetFight, StartCombat on refs,
+  StartScript's effects): phase facts. partyphase.ts sharers write an effect to every eligible co-present member
+  whose journal is staged or one step from it, which is exactly the credited member at the moment of the write.
+  Nothing new.
+- **Items and gold** (AddItem/RemoveItem): never credited by decision (inventory is client-declared; a replayed
+  additem is a duplication path; quests.ts note above creditEligible). A quest item handed to the talker stays the
+  party's to pass on by hand. Accepted, not a defect.
+- **Speaker disposition, player reputation (ModReputation), PCExpell, crime level / PayFineThief, spells
+  (Sanguine skills, disease cures)**: the talker's own reward or cost; a member missing them is never stuck (no
+  dialogue filter path blocks progress). Expulsion not copied is in the member's favour, as 086's "least any
+  writer gives". Left out.
+- **PCJoinFaction**: finding 088 (OT3-1534).
+- **ModFactionReaction**: already per character (OT3-278 F7), the talker's.

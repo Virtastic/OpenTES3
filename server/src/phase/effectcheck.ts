@@ -278,7 +278,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     if (row?.standing && typeof row.standing === 'object' && !Array.isArray(row.standing)) {
       for (const [i, v] of Object.entries(row.standing as Record<string, unknown>)) {
         if (!/^-?\d+$/.test(i) || !v || typeof v !== 'object') continue;
-        const o = v as { rep?: unknown; raise?: unknown };
+        const o = v as { rep?: unknown; raise?: unknown; join?: unknown };
         const rep: Record<string, number> = {};
         if (o.rep && typeof o.rep === 'object' && !Array.isArray(o.rep)) {
           for (const [f, n] of Object.entries(o.rep as Record<string, unknown>)) {
@@ -286,7 +286,9 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
           }
         }
         const raise = Array.isArray(o.raise) ? o.raise.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 64).map((f) => f.toLowerCase()).slice(0, 4) : [];
-        if (Object.keys(rep).length > 0 || raise.length > 0) stageStanding.set(`${q.toLowerCase()}:${Number(i)}`, { rep, raise });
+        // OT3-1063 (finding 088): the factions the stage's writers always join (PCJoinFaction).
+        const join = Array.isArray(o.join) ? o.join.filter((f): f is string => typeof f === 'string' && f.length > 0 && f.length <= 64).map((f) => f.toLowerCase()).slice(0, 4) : [];
+        if (Object.keys(rep).length > 0 || raise.length > 0 || join.length > 0) stageStanding.set(`${q.toLowerCase()}:${Number(i)}`, { rep, raise, ...(join.length > 0 ? { join } : {}) });
       }
     }
     if (row?.globals && typeof row.globals === 'object' && !Array.isArray(row.globals)) {
@@ -314,7 +316,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
 }
 
 /** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */
-export interface StageStanding { rep: Record<string, number>; raise: string[] }
+export interface StageStanding { rep: Record<string, number>; raise: string[]; join?: string[] }
 export interface StageGlobals { set: Record<string, number>; add: Record<string, number> }
 
 export type EffectVerdict = 'staged' | 'near' | 'ungated' | 'unexpected';

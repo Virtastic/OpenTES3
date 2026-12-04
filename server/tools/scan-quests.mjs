@@ -404,7 +404,9 @@ export function parseScript(text) {
     const rep = new Map();
     for (const r of b.facreps) rep.set(r.faction, (rep.get(r.faction) ?? 0) + r.delta);
     const raise = b.effects.filter((e) => e.op === 'pcraiserank' && !e.ref).map((e) => e.args[0] || null);
-    for (const j of b.journals) standing.push({ quest: j.quest, index: j.index, rep: [...rep], raise });
+    // OT3-1063 (finding 088): PCJoinFaction beside the stage (A1_1_FindSpymaster 14's Blades).
+    const join = b.effects.filter((e) => e.op === 'pcjoinfaction' && !e.ref).map((e) => e.args[0] || null);
+    for (const j of b.journals) standing.push({ quest: j.quest, index: j.index, rep: [...rep], raise, join });
   }
   // OT3-1063 (finding 087): per stage written in a block, the plain `set` statements (no ref) of
   // that block: `set g to 1` -> [g, {v: 1}], `set g to g + 1` -> [g, {add: 1}], anything else
@@ -1157,7 +1159,7 @@ export function scan(files, opts = {}) {
   }
   for (const q of Object.values(quests)) if (q.topics) for (const v of Object.values(q.topics)) v.sort();
   // OT3-1063 (finding 086): stage -> the faction standing its writer gives with it (phase-quests.json
-  // `standing`: { "<index>": { rep: { faction: n }, raise: [faction] } }). Every writer of the stage
+  // `standing`: { "<index>": { rep: { faction: n }, raise: [faction], join: [faction] } }). Every writer of the stage
   // counts: the reputation is the least any writer gives (a writer giving none makes it 0), and a
   // rank is raised only when every writer raises it, so party credit never hands on more than the
   // stage itself always gave. No faction argument means the speaker's (ONAM's faction, else the
@@ -1172,9 +1174,11 @@ export function scan(files, opts = {}) {
       for (const [f, n] of st.rep) { const fac = f ?? own; if (!fac) { ok = false; break; } rep[fac] = (rep[fac] ?? 0) + n; }
       const raise = [];
       for (const f of st.raise) { const fac = f ?? own; if (!fac) { ok = false; break; } raise.push(fac); }
+      const join = [];
+      for (const f of st.join ?? []) { const fac = f ?? own; if (!fac) { ok = false; break; } join.push(fac); }
       const key = `${st.quest}:${st.index}`;
       if (!standingRows.has(key)) standingRows.set(key, []);
-      standingRows.get(key).push(ok ? { rep, raise } : { rep: {}, raise: [] });
+      standingRows.get(key).push(ok ? { rep, raise, join } : { rep: {}, raise: [], join: [] });
     }
   }
   for (const [key, rows] of standingRows) {
@@ -1186,8 +1190,10 @@ export function scan(files, opts = {}) {
       if (n > 0) rep[f] = n;
     }
     const raise = [...new Set(rows[0].raise)].filter((f) => rows.every((r) => r.raise.includes(f))).sort();
-    if (Object.keys(rep).length === 0 && raise.length === 0) continue;
-    (quests[quest].standing ??= {})[index] = { ...(Object.keys(rep).length ? { rep } : {}), ...(raise.length ? { raise } : {}) };
+    // OT3-1063 (finding 088): a faction joined only when every writer of the stage joins it.
+    const join = [...new Set(rows[0].join)].filter((f) => rows.every((r) => r.join.includes(f))).sort();
+    if (Object.keys(rep).length === 0 && raise.length === 0 && join.length === 0) continue;
+    (quests[quest].standing ??= {})[index] = { ...(Object.keys(rep).length ? { rep } : {}), ...(raise.length ? { raise } : {}), ...(join.length ? { join } : {}) };
   }
   // OT3-1063 (finding 087): stage -> the story globals its writer sets with it (phase-quests.json
   // `globals`: { "<index>": { set: { g: n }, add: { g: n } } }). BM_Smugglers 30's LuciusChosen,
