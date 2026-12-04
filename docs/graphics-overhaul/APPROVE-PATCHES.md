@@ -4,7 +4,7 @@ Eight ready patches (pass 130) in `~/opentes3-work/gfx-diffs-combined/` (details
 item defaults ON and has a page flag that turns it OFF with no rebuild. Times are est. ms per frame from the 1 Dec A750
 profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction without the RTT) has no patch yet.
 
-## Maintainer brief (pass 144, 2026-12-04): read this first
+## Maintainer brief (pass 160, 2026-12-04): read this first
 - **For players:** steadier frame rates on both renderers with the same picture; integrated-GPU laptops stop hanging on
   boot; the original game's look back (interior fog, underwater range, lamps that do not blind by day, self-lit
   effects, no fake sun on indoor pools); dawn and dusk that ease; sharp HUD text on HiDPI screens; no hitch from the
@@ -14,11 +14,13 @@ profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction withou
   ~0.2 ms on an iGPU for HiDPI). Estimates, not measurements, until the proof runs below.
 - **One bake carries them:** a single engine bake with a fresh WGSL rebake, plus one peer build (rank2's gpu metric).
   rank3 is harness-only and needs no bake. Apply order: rank1, rank2, rank3, rank5, rank6, rank6b, rank7, rank10
-  (stack-checked clean on 9e39a9877: 298 tests, 0 fail).
+  (pass 160: all 13 diffs, these eight then looks 1237, 1273, 1288, 1359, 1350, `git apply` rc 0 on a fresh archive of 1adc666bd).
 - **Three look calls (yours):** (1) OT3-1283 AA judge: fail a view at over 3% AND over 12 levels (default), or over 4%
   alone? (2) OT3-1515 TD2: mix sky colours in linear light, yes or no (not in any patch)? (3) OT3-1450 pair verdicts:
   (a) drop the sky band, (b) keep the whole-frame bar and report sky and ground apart (recommended), (c) as today?
-- **Optional, off by default (pass 149):** three look diffs ride on top of the eight patches. With no query they change nothing. `look-OT3-1237` adds the Splash paintings (`?splash=1`, page only). `look-OT3-1273` adds a Real-time Shadows choice (`?shadowslider=1`, C++, needs the engine bake). `look-OT3-1288` adds lamp reach (`?lampreach=1.0..3.0`, page only). The one-line brief for each is at the top of look-calls.md.
+- **Optional, off by default (pass 160), five look diffs:** 1237 splash `?splash=1` (page only), 1273 shadow choice
+  `?shadowslider=1` (engine bake), 1288 lamp reach `?lampreach=` (page only), 1359 underwater wobble `?uwwobble=1` (bake,
+  needs 1273), 1350 Dwemer steam `?dwsteam=1` (bake). No query, no change. Cost and proof: top of look-calls.md.
 - **Measurements after hotfix 9 ships and hotfix 10 is proven** (`gfx-batch.sh --post`, 1 lane, idle machine):
   P1 s90 draws (~12 min): is +64 draws OT3-1048's second cascade -> rebaseline s90 or hunt (DA1).
   P2 s989 refraction (~1.5 h): the RTT's whole cost -> port OT3-1529 (rank 4) or not.

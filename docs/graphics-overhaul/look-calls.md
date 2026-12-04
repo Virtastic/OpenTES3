@@ -1,20 +1,19 @@
 # LOOK CALL decision sheet (OT3-1065)
 
-## LOOK-CALLS brief for the maintainer (pass 149, 2026-12-04): read this first
+## LOOK-CALLS brief for the maintainer (pass 160, 2026-12-04): read this first
 
-Four look diffs are ready (`~/opentes3-work/gfx-diffs-combined/`). Each is off by default, so with no query the game looks exactly as it does now. They apply cleanly on top of the eight approval patches.
+Five look diffs are ready (`~/opentes3-work/gfx-diffs-combined/`). Each is off by default, so with no query the game looks exactly as it does now.
 - **OT3-1237 splash paintings** (`look-OT3-1237.diff`): the painted Splash screens from the player's retail data appear behind the loading box at 35%. Flag `?splash=1`. Cost: one TGA fetch per load, about 0 ms per frame. Page only: needs an engine image rebuild, but no openmw.data or WGSL rebake. Proof after a yes: s1011 loading frames with and without the flag.
 - **OT3-1273 Real-time Shadows choice** (`look-OT3-1273.diff`): Options > Detail gets off / actors / all, saved in settings.cfg. Flag `?shadowslider=1` shows it. Cost: 0 while hidden; shadows cost what the chosen preset costs. C++ change: needs an engine bake (host syntax check rc 0). Proof after a yes: s1280 with each of the three choices.
 - **OT3-1288 lamp reach** (`look-OT3-1288.diff`): `?lampreach=1.0..3.0` sets the engine-wide light radius multiplier. Today's 1.75x stays the default, and `1.0` gives the original game's reach. Cost: 0 at 1.0 or less; above that, more lit pixels per lamp. Page only, no rebake. Proof after a yes: s1280 Balmora at night, with no query and with `?lampreach=1.0`.
 - **OT3-1359 underwater wobble** (`look-OT3-1359.diff`, pass 151): one hidden `disable_abovewater` omwfx pass before edgeaa, off on every tier (`[Post Processing] underwater wobble = false`). Flag `?uwwobble=1` turns it on for one boot and shows an Options checkbox ("Underwater ripple", live). Cost: 0 ms above water; under water about 0.05 ms on the Arc, 0.3-0.5 ms on an old iGPU (estimates). C++ and omwfx: needs an engine bake (host syntax check rc 0). Stacked on look-OT3-1273 (does not apply on HEAD alone). Proof after a yes: the U-series dive pair on both renderers.
+- **OT3-1350 Dwemer steam** (`look-OT3-1350.diff`, pass 158, 11 files): the meshfix `attach:` kind puts the retail volcano steam on top of the 41 exterior Dwemer stacks (z 1935, scale 0.6, 20/s; the 6 interior stacks stay still), with a WindAffector shared with OT3-1337. Flag `[Models] dwemer steam` / `?dwsteam=1`, off on every tier. Cost: 0 when off; when on, one small particle system per visible stack (est. well under 0.1 ms on the Arc, not measured). C++: needs an engine bake. Proof after a yes: s1280 stills at an exterior Dwemer ruin with and without `?dwsteam=1`.
+
+Stack check (pass 160, OpenTES3 `1adc666bd`, fresh `git archive` of HEAD): all 13 diffs apply in order, each `git apply` rc 0: rank1, rank2, rank3, rank5, rank6, rank6b, rank7, rank10, then look 1237, 1273, 1288, 1359, 1350.
 
 Step-2 calls still without a patch. The effort figures are estimates, not measured:
 - **OT3-1207 water splashes**: needs new particle emitters, plus hooks for bodies, arrows and wading. About 2-3 days.
 - **OT3-1233 blood on the ground** (setting, default off): needs a decal or projected-quad system with fade-out. About 2-3 days.
-- **OT3-1350 Dwemer steam**: reuse the retail volcano steam emitter on the 41 exterior stacks (meshfix `attach:`), plus wind. About 1 day (+0.5 if OT3-1337's WindAffector is not in). Plan: `look-OT3-1350-plan.md`.
-  Diff ready (pass 158, `look-OT3-1350.diff`, 11 files): the meshfix `attach:` kind puts the retail volcano steam at
-  the top of each exterior Dwemer stack (z 1935, scale 0.6, 20/s; 41 exterior stacks, 6 interior stay still), with a
-  WindAffector shared with OT3-1337; off unless `[Models] dwemer steam` / `?dwsteam=1`. Needs an engine rebake.
 - **OT3-1412 eyeshine**: needs shader work, plus a UV mask measured by hand for each of the 5 creatures. About 3 days.
 - **OT3-1184 (G3)**: depends on G1's glowMap split landing first. About 1 day after G1.
 - **OT3-1351 night horizon lift**: already has `?nightlift=1`, so it needs no new patch. Answer it from the batch stills.
