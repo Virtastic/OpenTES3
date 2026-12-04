@@ -391,3 +391,21 @@ tables rebuilt from retail with `server/tools/build-tables.sh`.
 Lead for the next pass: whether a placed effect ring's server row outlives its SetDelete (the ScriptEffect is
 counted, the placed row is not removed), so a later visitor's engine builds it again and replays its visual.
 Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
+
+## Pass 43 (2026-12-04): pass 42's ring lead, and the review backlog
+
+- **Pass 42's lead was real: finding 115** (OT3-1575, 87ed3b6a8, server only). A script-placed effect
+  ring's placement stayed in `doc.placed` after its SetDelete (the ScriptEffect was only counted), so
+  every later visitor and the placer after a relog rebuilt it and replayed its visual. The placer's
+  (or the peer's) setdelete now removes the row; a friend's report of it is ignored.
+- **Review backlog** (every finding still open, parked or not reproduced; the many "fixed, unbaked"
+  rows only wait for the bake and are not listed):
+
+| # | state | what is known now | evidence that closes it | cheap scenario? |
+|---|---|---|---|---|
+| 070 invisible enemy | NOT REPRODUCED | OT3-1453's two fixes (the owed OT3-816 restore after a fork dropped behind a load screen; relayed ActorEffects full sets, spells dropped on detach) cover the two plausible causes found; s1481 extended (frames, fork checks, ghost, 6c, Invisibility/Chameleon magnitude) is written | s1481 passing twice on images with both OT3-1453 fixes, WebGL2 and WebGPU; then a live week with no report | exists (s1481, run after the gate). Gap: no leg gives the enemy a peer-side spell effect |
+| 073 book lead | not resolved | most loose-book takes are credited; 060 was live for the misses; every read path sound; left: a silent `gone`/phase refusal whose undo lands after a declaration, or a take beside a container loot | one client log of a miss (`[mp] native take refused` / loot lines) or a clean run of the live shape | **written: s1554** (OT3-1576, 31b3d2cc7), needs no rebake: most valuable, the only open lead with no scenario |
+| 053 the six Mouths | noted, low, not fixed | the Mouth's self-disable reads the peer's world death tally, which never moves for a councillor's killer | a phase-table entry making the Mouth a death-gated self-disable, then a kill of a councillor | no: needs a scanner change first, and a councillor kill is a long scenario |
+| 049 / 067 / 068 / 069 / 053 / 113-114 | fixed, scenario not run | s1338, s1344, s1345, s1340, s1553 are written | one run each on the next bake | exist |
+| 114 neighbour-cell gap | accepted | 0 retail cases | none needed | no |
+| 115 old rows | cleaned lazily | rows written before the fix go when their placer's engine replays the ring | none needed (cosmetic) | no |
