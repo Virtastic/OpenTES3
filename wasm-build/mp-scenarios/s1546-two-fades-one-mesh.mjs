@@ -50,7 +50,7 @@
 // the record. CONTROL_D stays 6: a burst is 2.2 s, and the strip now measures the scene within it.
 //
 // PASS:
-//   - each region's mask >= MIN_MASK px, the control box (upper middle strip) within CONTROL_D of the
+//   - each region's mask >= MIN_MASK px, the control box (the wall right of C, CONTROL_BOX) within CONTROL_D of the
 //     run's reference in every frame, the measured stagger (C onset - A onset) in [250, 900] ms (else the timing
 //     did not happen as planned: a retime, not a verdict)
 //   - noise <= NOISE_MAX (0.10): the burst is repeatable enough to judge
@@ -122,12 +122,31 @@ async function place(ctx, c, at) {
 const d3 = (a, b, o) => Math.abs(a.data[o] - b.data[o]) + Math.abs(a.data[o + 1] - b.data[o + 1]) + Math.abs(a.data[o + 2] - b.data[o + 2]);
 const load = (f) => decodePng(readFileSync(f));
 
-/** The control strip (top eighth, middle quarter): mean RGB distance of img from ref. */
-export function stripDrift(img, ref) {
+// The control box: the stone wall on the right of B's fixed view (the spawn, yaw 78.7), a static
+// surface beyond C. Proof 16cdd7c5 (OT3-1538): the old box, the top-middle strip, was sky and tree
+// leaves, and the clouds scroll: within one 2.2 s burst it read 3.1-3.6 on the first frame and 5.7-8.8
+// on the last in all 8 bursts of both tries, so the bar of 6 failed a still scene. The same frames read
+// 0.05-0.18 on the wall, where a camera move or a weather change still reads tens.
+export const CONTROL_BOX = { x0: 0.72, x1: 0.92, y0: 0.15, y1: 0.6 };
+/** The control box: mean RGB distance of img from ref. */
+export function stripDrift(img, ref, box = CONTROL_BOX) {
   const W = ref.width, H = ref.height;
   let s = 0, k = 0;
-  for (let y = 0; y < H >> 3; y++) for (let x = (W * 3) >> 3; x < (W * 5) >> 3; x++) { s += d3(img, ref, (y * W + x) * 4); k++; }
-  return s / k;
+  for (let y = Math.floor(box.y0 * H); y < Math.ceil(box.y1 * H); y++) for (let x = Math.floor(box.x0 * W); x < Math.ceil(box.x1 * W); x++) { s += d3(img, ref, (y * W + x) * 4); k++; }
+  return k ? s / k : 0;
+}
+
+/** The masks without what moves at rest: a pixel that changes (> d) in any frame of the calm burst
+ *  (casters in place, nothing cast) is no cast's. Proof 16cdd7c5: the canal water in front of A and a
+ *  passer-by on the left were most of mask A (35297 px; the noise between two identical solo casts
+ *  0.307, A's pair error 0.455), while C's clean mask read 0.009. Returns the pixels removed. */
+export function dropCalm(mask, calmFrames, calmRef, d = MASK_D) {
+  const N = calmRef.width * calmRef.height;
+  let dropped = 0;
+  for (const img of calmFrames) for (let i = 0; i < N; i++) {
+    if (d3(img, calmRef, i * 4) > d) for (const m of Object.values(mask)) if (m[i]) { m[i] = 0; dropped++; }
+  }
+  return dropped;
 }
 
 /** Screenshots of B as fast as CDP gives them, for BURST_MS from t0 (ms, Date.now()). */
@@ -191,6 +210,11 @@ export default async function run(ctx) {
   await ctx.sleep(4_000);
 
   const runs = {};
+  // The calm burst: the same 2.2 s with nothing cast, what the scene does on its own (dropCalm).
+  const calmRef = join(OUT, `${RENDERER}-calm-ref.png`);
+  await b.screenshot(calmRef);
+  const calm = { ref: calmRef, frames: await burst(b, 'calm', Date.now()) };
+  await ctx.sleep(1_000);
   const once = async (name, first, second) => {
     const refFile = join(OUT, `${RENDERER}-${name}-ref.png`);
     await b.screenshot(refFile); // this run's reference: casters in place, nothing cast yet
@@ -206,8 +230,8 @@ export default async function run(ctx) {
   await once('soloC', c);
   await once('pair', a, c);
 
-  // Masks: left half for A, right half for C; the control box is the upper middle strip (sky over the
-  // street, between and above the two casters).
+  // Masks: left half for A, right half for C, less what moved in the calm burst; the control box is the wall (CONTROL_BOX;
+  // the sky strip scrolled with the clouds).
   const W = plate.width, H = plate.height, N = W * H;
   const imgs = Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.frames.map((f) => ({ t: f.t, img: load(f.file) }))]));
   const refs = Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, load(r.ref)]));
@@ -215,6 +239,7 @@ export default async function run(ctx) {
   for (const [k, fr] of Object.entries(imgs)) for (const { img } of fr) for (let i = 0; i < N; i++) {
     if (d3(img, refs[k], i * 4) > MASK_D) mask[(i % W) < W / 2 ? 'A' : 'C'][i] = 1;
   }
+  const calmDropped = dropCalm(mask, calm.frames.map((f) => load(f.file)), load(calm.ref));
   const size = { A: mask.A.reduce((s, v) => s + v, 0), C: mask.C.reduce((s, v) => s + v, 0) };
   const mimg = { width: W, height: H, data: Buffer.alloc(N * 4) };
   for (let i = 0; i < N; i++) mimg.data.set([mask.A[i] ? 255 : 0, mask.C[i] ? 255 : 0, 0, 255], i * 4);
@@ -253,7 +278,7 @@ export default async function run(ctx) {
   const bEnd = await poseNow(b);
   const rec = { renderer: RENDERER, mask: size, frames: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, v.frames.length])), stagger, noise, err, drifts, shaders, bPose, bEnd, curves: cur };
   writeFileSync(join(OUT, `${RENDERER}-index.json`), JSON.stringify(rec, null, 2));
-  ctx.log(`two fades (${RENDERER}): masks A ${size.A} C ${size.C} px; stagger ${stagger} ms; noise ${noise}; pair vs solo A ${err.A} C ${err.C}; drift ${JSON.stringify(drifts)}`);
+  ctx.log(`two fades (${RENDERER}): masks A ${size.A} C ${size.C} px (calm burst removed ${calmDropped}); stagger ${stagger} ms; noise ${noise}; pair vs solo A ${err.A} C ${err.C}; drift ${JSON.stringify(drifts)}`);
 
   assert.ok(bEnd && bPose && Math.abs(bEnd.x - bPose.x) < 8 && Math.abs(bEnd.y - bPose.y) < 8, `B's camera moved: ${JSON.stringify({ bPose, bEnd })}`);
   assert.ok(size.A >= MIN_MASK && size.C >= MIN_MASK, `a cast covers too little of B's frame (A ${size.A}, C ${size.C} < ${MIN_MASK} px): not in view or no cast seen`);

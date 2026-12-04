@@ -29,14 +29,29 @@ test('s1546: each run has its own reference, taken before its first press', { sk
   srcMatch(judge, /D\(img, refs\[run\], mask\[region\]\)/);
 });
 
-test('s1546: stripDrift sees the top-middle strip only', { skip }, async () => {
-  const { stripDrift } = await import(pathToFileURL(FILE).href) as { stripDrift: (a: Img, b: Img) => number };
+test('s1546 (proof 16cdd7c5): the control box is the wall, not the cloud-scrolled sky strip', { skip }, async () => {
+  const { stripDrift, CONTROL_BOX } = await import(pathToFileURL(FILE).href) as { stripDrift: (a: Img, b: Img) => number; CONTROL_BOX: { x0: number; x1: number; y0: number; y1: number } };
   const W = 64, H = 32, ref = img(W, H, 100);
   assert.equal(stripDrift(img(W, H, 100), ref), 0);
-  const below = img(W, H, 100); // the casters' half changes: not the strip
-  for (let y = H >> 3; y < H; y++) for (let x = 0; x < W; x++) below.data.fill(200, (y * W + x) * 4, (y * W + x) * 4 + 3);
-  assert.equal(stripDrift(below, ref), 0);
-  assert.equal(stripDrift(img(W, H, 110), ref), 30, 'a sky shift of 10 per channel reads 30');
+  const sky = img(W, H, 100); // the top-middle strip (sky, clouds) changes: not the control
+  for (let y = 0; y < H >> 3; y++) for (let x = (W * 3) >> 3; x < (W * 5) >> 3; x++) sky.data.fill(200, (y * W + x) * 4, (y * W + x) * 4 + 3);
+  assert.equal(stripDrift(sky, ref), 0);
+  const left = img(W, H, 100); // A's half and the casters change: not the control
+  for (let y = 0; y < H; y++) for (let x = 0; x < Math.floor(CONTROL_BOX.x0 * W); x++) left.data.fill(200, (y * W + x) * 4, (y * W + x) * 4 + 3);
+  assert.equal(stripDrift(left, ref), 0);
+  assert.equal(stripDrift(img(W, H, 110), ref), 30, 'a scene shift of 10 per channel reads 30');
+});
+
+test('s1546 (proof 16cdd7c5): pixels that move in the calm burst leave the masks', { skip }, async () => {
+  const { dropCalm } = await import(pathToFileURL(FILE).href) as { dropCalm: (m: Record<string, Uint8Array>, f: Img[], r: Img) => number };
+  const W = 8, H = 2, ref = img(W, H, 100);
+  const water = img(W, H, 100); water.data.fill(220, 0, 3); // pixel 0 shimmers at rest
+  const mask = { A: Uint8Array.from([1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), C: new Uint8Array(W * H) };
+  assert.equal(dropCalm(mask, [water], ref), 1);
+  assert.deepEqual([...mask.A.slice(0, 2)], [0, 1]);
+  const src = readFileSync(FILE, 'utf8');
+  assert.ok(src.indexOf("burst(b, 'calm'") > 0 && src.indexOf("burst(b, 'calm'") < src.indexOf("await once('soloA1'"), 'the calm burst comes before the casts');
+  srcMatch(src, /dropCalm\(mask, calm\.frames/);
 });
 
 // f694ab05: the first-join tour covered the middle of B's frame (s1545: mask 0 and 26 px). Closed before any frame.
