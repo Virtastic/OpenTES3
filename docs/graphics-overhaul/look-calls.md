@@ -95,7 +95,7 @@ The last row is a reading aid, not a ticket; the lighting count (18) also includ
 | ticket | question | stills |
 |---|---|---|
 | OT3-1237 | Morrowind's own splash paintings (the player's data) behind the loading screen, in place of the site-themed screen? | batch; diff ready off by default (`look-OT3-1237.diff`, `?splash=1`, pass 145) |
-| OT3-1273 | A vanilla-style "Real-time Shadows" slider beside the Quality preset? | batch |
+| OT3-1273 | A vanilla-style "Real-time Shadows" slider beside the Quality preset? | batch; diff ready off by default (`look-OT3-1273.diff`, `?shadowslider=1`, pass 146) |
 | OT3-1283, OT3-1304 | (above, under "Decide now") | exist |
 
 ## Terrain and vegetation (5)
@@ -177,6 +177,9 @@ None of these needs code to answer in principle; a "no" cancels the ticket.
   rest of high. No: the preset decides. Reference: today's shadows at `~/opentes3-work/logs/wg-b7c67860-evidence/webgpu-shadows/webgl2-street.png`
   and `webgl2-hill-slope.png`; what each slider stop looks like can be made now without code (SESSION-LOG pass 78,
   batch item 32: `?noshadow=1`, `?objshadow=0`, `?objshadow=1`).
+  Diff ready (pass 146, `look-OT3-1273.diff`): two checkboxes in Options > Video > Detail ("Real-time shadows",
+  "Shadows on buildings and objects", i.e. off / actors / actors and objects), hidden unless `?shadowslider=1`;
+  applies on the next load (shadows are built at startup). Needs an engine rebake (layout + C++).
 
 ## Stills without engine code (pass 78)
 

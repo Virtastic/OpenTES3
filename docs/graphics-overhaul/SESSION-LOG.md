@@ -1996,3 +1996,16 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
 - Checks: `git apply --check` clean on a fresh archive of 621fe716b and on top of the eight approval patches; new
   `server/test/look-splash-page.test.ts` 0/3 on HEAD, 3/3 patched; `play-loading-bar` 5/5; 8/0 on the eight-patch tree
   (ci/capped.sh). Nothing baked or run on the harness. Notes only.
+
+## Pass 146 (2026-12-04): look-call diff two, OT3-1273 Real-time Shadows choice (off by default)
+
+- Picked from look-calls.md step 2 as the cheapest left with no patch: OT3-1273 needs no new rendering, only the
+  Options menu exposing `[Shadows] enable shadows` and `object shadows` (the generic CheckButton path in
+  settingswindow.cpp already reads and writes any registered setting; the user settings.cfg in IDBFS wins over the
+  page's tier default, so the choice persists). OT3-1350, 1233 and 1359 all need new effects code.
+- `~/opentes3-work/gfx-diffs-combined/look-OT3-1273.diff` (sha256 `e2e6162d690c`, 3 files +~95): a hidden
+  `WebShadowsBox` in the Detail tab with the two checkboxes, shown by settingswindow.cpp only when the page URL has
+  `?shadowslider=1` (EM_ASM, guarded). Without the flag nothing changes. Applies on the next load. README section added.
+- Checks: `git apply --check` clean on HEAD and on the eight approval patches + look-OT3-1237 (none touch these
+  files); new `server/test/look-shadow-slider.test.ts` 0/2 on HEAD, 2/2 patched (ci/capped.sh). Not compiled (no
+  bake allowed); the C++ is 16 lines in the same style as the EM_ASM block at settingswindow.cpp:397. Notes only.
