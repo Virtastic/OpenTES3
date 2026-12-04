@@ -119,6 +119,36 @@ per-vertex path caps against the unshadowed sun (the per-pixel path uses the sha
 keys (the fade) and adds emission g instead of switching to colour mode EMISSION, list in the header rather than
 meshfixes.yaml. GLSL and the WGSL corpus are unverified until the bake (new uniform + define). IW1 is not in it.
 
+Pass 117: the OT3-1312 list's four summon/glow paths checked against the retail BSAs (read-only python scan of
+`play/mwdata`): `meshes\\amalexia_summon.nif` (Tribunal.bsa, NiAutoNormalParticles), `meshes\\spriggan_summon.nif` and
+`meshes\\xspriggan_summon.nif` (Bloodmoon.bsa, both NiAutoNormalParticles), `meshes\\smoke_green.nif` (Morrowind.bsa,
+NiRotatingParticles). All four at the mesh root as listed: the list in `rank6-parity.diff` is right, no change.
+
+### Ready patch for IW1 (pass 117)
+
+`~/opentes3-work/gfx-diffs-combined/rank6b-iw1.diff` (README section there), made on a `git archive` copy of
+`904229797` with ranks 1-3+5+6 applied: 8 files +302 (water.cpp, water.hpp, new pure header
+`components/sceneutil/waterlamps.hpp`, settings `water.hpp`, `settings-default.cfg`, `water.frag`, `play/index.html`,
+new `server/test/waterlamps.test.ts`). It applies alone on HEAD as well as on the stack (it touches none of their
+lines).
+- C++: `ShaderWaterStateSetUpdater` adds `waterInterior` (float, not bool: the WebGPU bridge's scalar slots),
+  `waterLightCount`, `waterLights[4]` (view pos, radius) and `waterLightColors[4]`; each cull it walks the node path
+  once for the `LightManager`, takes `getLightsInViewSpace(cv, initialViewMatrix, frame)` (the same per-view list the
+  room is lit with, OT3-1049), rebuilds each lamp's world z through the inverse view and calls
+  `WaterLamps::pick`: off or exterior gives 0; else lamps whose sphere reaches the water plane (`|z - level| <
+  radius`) and are not faded to black, ordered by the light manager's own key (d^2 - r^2), first 4.
+- Shader: `if (waterInterior > 0.5) sunSpec.a = 0.0;` after the visibility fade (kills the glint, its share of
+  `waterTransparency` and the scattering); `pointSpecular` becomes `waterLampSpecular(...)` indoors (Blinn-Phong,
+  hardness 200, `1 - smoothstep(0.75r, r, d)` edge fade, constant bound 4 with a break on the count, no sampling in
+  the loop) and stays `doSpecularLighting` otherwise. Off and exteriors: the same expressions as before.
+- Switch: `[Water] web interior lamp glint = true`, page `?iwglint=0` (one boot, nothing written by default).
+- Checks: `git apply --check` clean alone on HEAD and stacked on ranks 1-3+5+6; host `g++ -fsyntax-only`
+  (`syn.sh`, `-D__EMSCRIPTEN__`) on `water.cpp` rc=0 alone and stacked; `waterlamps.test.ts` 3 fail + 1 skip before,
+  4/0 after (alone and stacked); with webclamps and the three water tests 19/0.
+- Not checked: the GLSL compile (no preprocessed-shader glslang run) and the WGSL bake of the two `vec4[4]` uniform
+  arrays (if `wgsl-bake.mjs` refuses a uniform array, split them into eight vec4s); the look (pool NW/SE pair,
+  torch over water) and the GPU cost (< 0.1 ms target) need IW2's interior s990 view on a bake.
+
 ### IW1: interior water without the fake sun, with lamp glints (OT3-1517)
 
 - `openmw/apps/openmw/mwrender/water.cpp`:
