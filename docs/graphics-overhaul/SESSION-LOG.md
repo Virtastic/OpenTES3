@@ -1703,3 +1703,5 @@ Light pass, no runs. Every rank 3-10 spec re-read against `84a1a3eba`; each gain
     engine hash change, which a pinned harness bake never has).
 
 - Pass 98: wearable NiAlphaController census (retail BSAs, read-only python scan): 0 of 1698 NIFs under a\\ b\\ c\\ plus BODY/CLOT/ARMO MODLs; 51 elsewhere. OT3-1538 AlphaController half never affects the doll or worn items. Notes in the doll and fixed-function audit files.
+
+- Pass 99: WT1 (OT3-1503) ready-to-apply diff drafted in perf-webgpu-draw-timers-in-production.md against f0b2b94a2: DrawTimeSampler.enabled, drawTimersWanted(url, flag, testBuild) beside passBatchingWanted, read once in Scene::beginFrame (?wgperf=0|1, __omwWgpuPerfTimers, OMW_TEST_HOOKS default), __omwWgpuPerf.drawTimers published; wg_perf_test.cpp drawTimersOff() and a webgpu-perf.test.ts static guard. Test bakes keep timing, so no tooling edit. Not applied.
