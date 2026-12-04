@@ -89,9 +89,22 @@ export default async function run(ctx) {
       // flat gap read ~455, under the stride threshold, and it waited for good (#172, a guide
       // starting on a hill). A stride stays over 512 so the avatar always follows the jump.
       const gap = Math.hypot(qa[rec].x - stood.x, qa[rec].y - stood.y, qa[rec].z - stood.z);
+      // OT3-1449: LAND BESIDE THE GUIDE, NEVER ON ITS ROAD. The old stride went max(540, gap-40)
+      // along A->guide, so a gap of 460-580 overshot the guide by up to 80 u and dropped A's
+      // avatar on the guide's line to DEST: the peer's stall lines (OT3-894) read "ahead:
+      // Generated:0x10 at 36-75 u (avatar)", move forward, for the whole 150 s, on 2cdbf4ea and
+      // bada13b8 alike. Now A lands 200 u to one side of the guide's line to DEST, as far back as
+      // the stride allows (still a 520+ u jump, and within the ~316 u a waiting guide asks).
       if (gap >= 460) {
-        const step = Math.max(540, gap - 40);
-        stood = { x: stood.x + (qa[rec].x - stood.x) * step / gap, y: stood.y + (qa[rec].y - stood.y) * step / gap, z: qa[rec].z + 8 };
+        const g = qa[rec];
+        const toD = Math.hypot(DEST.x - g.x, DEST.y - g.y) || 1;
+        const ux = (DEST.x - g.x) / toD, uy = (DEST.y - g.y) / toD;
+        let land;
+        for (let f = -60; f <= 200; f += 20) {
+          land = { x: g.x + f * ux - 200 * uy, y: g.y + f * uy + 200 * ux, z: g.z + 8 };
+          if (Math.hypot(land.x - stood.x, land.y - stood.y) >= 520) break;
+        }
+        stood = land;
         await a.cmd(`snapto:${Math.round(stood.x)},${Math.round(stood.y)},${Math.round(stood.z)}`);
       }
     }

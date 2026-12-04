@@ -644,3 +644,21 @@ records, per-cell fog) against the server's character doc and the join restore:
   get/setCorprusState, PlayerCorprus, doc.corprus, restore once the disease is applied. Needs the
   engine rebake.
 - **s1560** (OT3-1599) written for findings 132 and 133: see the scenario header. Not run (needs the rebake).
+
+## Pass 63 (2026-12-04): the escort freeze (OT3-1449) and the drowning timer
+
+- **OT3-1449 (s123 escort freeze): a harness defect, not a game one.** Every peer stall line
+  (OT3-894 diagnostics) in sweeps 0ed264dd, 2cdbf4ea and bada13b8 reads the same: path built by
+  the navmesh, nav=success, move forward at full speed, no hold, no scripted animation, and
+  `ahead: Generated:0x10 at 36-75 u (avatar)` -- A's own avatar, dead ahead on the guide's line.
+  s123 strode A after the guide by max(540, gap-40) along A->guide, so a gap of 460-580 u
+  overshot the guide by up to 80 u and dropped A in its road, where it stood still for the rest
+  of the 150 s. A real player walks and does not teleport in front of the guide. Fixed in the
+  scenario: A lands 200 u to one side of the guide's line to the destination, 520+ u from the
+  last stand (the avatar's jump threshold) and within a waiting guide's range. Side note, not
+  fixed: the guide's evasion (ObstacleCheck, move (-1,1)) did not free it from an avatar that
+  overlapped it (36 u); vanilla has the same solver, and a player who stands still in a guide's
+  path in single player blocks it too.
+- **Drowning timer on relog** (pass 61's cosmetic list): a relog underwater comes back with full
+  breath. Judged not worth an engine field: a relog costs 15-20 s of loading, about the whole
+  vanilla breath (fHoldBreathTime 20), and surfacing is always cheaper. Left, noted.
