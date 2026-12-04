@@ -292,7 +292,7 @@ export default async function run(ctx) {
   await expectVisible(ctx, a, CRAB, 'v5 exterior, first look', findings);
   await pull(ctx, a, CRAB, pa);
   await snap(a, CAVE.outside);
-  await a.waitFor(`String(window.omw.state.cell||"") === "${CAVE.outsideCell}"`, 60_000, 'A out of the crab\'s cell');
+  await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(CAVE.outsideCell)}`, 60_000, 'A out of the crab\'s cell');
   await ctx.sleep(3_000);
   await snap(a, { x: CRAB_AT.x + 300, y: CRAB_AT.y, z: CRAB_AT.z + 16 });
   await a.waitFor('String(window.omw.state.cell||"") === "-2,-9"', 60_000, 'A back beside the crab');
@@ -300,7 +300,7 @@ export default async function run(ctx) {
   await pull(ctx, a, CRAB, pa);
   const m5 = aggroLines(ctx, CRAB).length;
   await snap(a, CAVE.outside);
-  await a.waitFor(`String(window.omw.state.cell||"") === "${CAVE.outsideCell}"`, 60_000, 'A out again');
+  await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(CAVE.outsideCell)}`, 60_000, 'A out again');
   await waitReset(ctx, CRAB, m5);
   await snap(a, { x: CRAB_AT.x + 300, y: CRAB_AT.y, z: CRAB_AT.z + 16 });
   await a.waitFor('String(window.omw.state.cell||"") === "-2,-9"', 60_000, 'A back after the reset');
@@ -345,7 +345,7 @@ export default async function run(ctx) {
     for (const [label, wait] of [['quick return', 3_000], ['after 30 s', 30_000]]) {
       const at = (await spawnAt(a, sp.id)) ?? sp;
       await snap(a, CAVE.outside);
-      await a.waitFor(`String(window.omw.state.cell||"") === "${CAVE.outsideCell}"`, 60_000, 'A out of the spawn\'s cell');
+      await a.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(CAVE.outsideCell)}`, 60_000, 'A out of the spawn\'s cell');
       await ctx.sleep(wait);
       await snap(a, { x: at.x + 90, y: at.y, z: at.z + 16 });
       await ctx.sleep(3_000);
