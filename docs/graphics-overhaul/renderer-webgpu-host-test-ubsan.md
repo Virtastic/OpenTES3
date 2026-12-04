@@ -40,6 +40,9 @@ flags. Only the path differs. The case is skipped where `wasm-build/` is absent 
 
 The same reasoning probably covers pass 101's other failure: `sun_query_grid_test` needs `openmw/`,
 so it fails on a copy that lacks that directory.
+Confirmed in pass 103: compiled the way `webgpu-logic.test.ts` does (absolute path into the real tree,
+`-std=c++17 -O1 -Wall -Wextra -Werror`, ASan/UBSan, `-fno-sanitize-recover=all`), it builds and runs
+29 checks, 0 failed.
 
 ## Fix (exact diff, test only)
 
