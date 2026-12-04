@@ -59,3 +59,21 @@ test('AlphaController::apply writes the faded diffuse into osg_FrontMaterial_dif
   assert.ok(apply.includes(upd) && webGuarded(apply, upd), 'apply pushes the uniform under the web guard');
   assert.match(apply, /u->set\(diffuse\)/);
 });
+
+// The uniform ShaderVisitor made sits on the template's stateset, shared by every instance of the
+// NIF (SceneUtil::CopyOp copies callbacks, not statesets; StateSetUpdater copies SHALLOW), so the
+// controller must write a uniform of its own, added in setDefaults on its per-instance stateset.
+test('AlphaController gives each instance its own osg_FrontMaterial_diffuse', engine, () => {
+  const src = readFileSync(ctrl, 'utf8');
+  const defaults = body(src, /void AlphaController::setDefaults\(osg::StateSet\* stateset\)\s*\{/);
+  const add = 'new osg::Uniform("osg_FrontMaterial_diffuse"';
+  assert.ok(defaults.includes('stateset->addUniform(') && defaults.includes(add), 'setDefaults adds a fresh uniform');
+  assert.ok(webGuarded(defaults, add), 'under #ifdef __EMSCRIPTEN__');
+});
+
+test('TransparencyUpdater allocates its uniforms per actor stateset', engine, () => {
+  const src = readFileSync(anim, 'utf8');
+  // One updater per Animation, as a cull callback: StateSetUpdater gives each cull visitor a new
+  // osg::StateSet, so the uniforms setDefaults adds there are never shared between actors.
+  assert.match(src, /mTransparencyUpdater = new TransparencyUpdater\(alpha\);\s*mObjectRoot->addCullCallback\(mTransparencyUpdater\);/);
+});

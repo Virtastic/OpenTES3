@@ -495,6 +495,15 @@ namespace NifOsg
     {
         stateset->setAttribute(
             static_cast<osg::Material*>(mBaseMaterial->clone(osg::CopyOp::DEEP_COPY_ALL)), osg::StateAttribute::ON);
+#ifdef __EMSCRIPTEN__
+        // OT3-1538: the web shaders read osg_FrontMaterial_diffuse, not the material. The one
+        // ShaderVisitor made lives on the template's stateset, which every instance of the NIF
+        // shares (SceneUtil::CopyOp copies no statesets, StateSetUpdater copies SHALLOW), so
+        // writing it would fade every copy of the mesh. Give this instance's stateset its own,
+        // as the material clone above and UVController's texture matrix uniforms do.
+        stateset->addUniform(
+            new osg::Uniform("osg_FrontMaterial_diffuse", mBaseMaterial->getDiffuse(osg::Material::FRONT)));
+#endif
     }
 
     void AlphaController::apply(osg::StateSet* stateset, osg::NodeVisitor* nv)
@@ -507,8 +516,7 @@ namespace NifOsg
             diffuse.a() = value;
             mat->setDiffuse(osg::Material::FRONT_AND_BACK, diffuse);
 #ifdef __EMSCRIPTEN__
-            // OT3-1538: the web shaders read osg_FrontMaterial_diffuse (shadervisitor.cpp), not the
-            // material, so push the faded alpha into it as MaterialColorController does.
+            // OT3-1538: the per-instance uniform from setDefaults, never the template's shared one.
             if (osg::Uniform* u = stateset->getUniform("osg_FrontMaterial_diffuse"))
                 u->set(diffuse);
 #endif
