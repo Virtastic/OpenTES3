@@ -39,7 +39,9 @@
     "perf-s90-draw-attribution.md": "8a400073-fbb7-4a99-8cb0-5a86e5ee9070",
     "renderer-fxc-shader-compat.md": "86e33be3-c331-43ca-8ec8-75642fd631e2",
     "upstream-rendering-since-fork.md": "86917bdb-6bf4-454e-a9a9-1b4266306f54",
-    "upstream-refraction-rtt-removal.md": "ec05f103-7c79-4db7-a6f6-fa29557f4c69"
+    "upstream-refraction-rtt-removal.md": "ec05f103-7c79-4db7-a6f6-fa29557f4c69",
+    "effects-night-eye-light-spell-vision.md": "acef48ae-5117-48cf-9a2a-9bfbc7169153",
+    "actors-translucency-invisibility-chameleon-ghosts.md": "e5a65503-5919-4bc7-986d-8fb22b0186d1"
   },
   "spec_comments_pass53": {
     "OT3-1510": "deeca7ff-ff74-44fd-b795-1832cbbc7d07",
@@ -112,10 +114,15 @@
     "water-ashmire-mud-pools-bubbles.md": "f6f70892a54edddcb87bdd3f231e18a1a86765a7",
     "water-interior-fake-sun-glint-lamps.md": "b584923181e9d835fa9e65019deb8acb3f924776",
     "upstream-rendering-since-fork.md": "49dc536b2668410b7aad1aaa71951a902cc3a741",
-    "upstream-refraction-rtt-removal.md": "30c03bd3ce5e6c8f5c42fdbbca135bf4de1afdf3"
+    "upstream-refraction-rtt-removal.md": "30c03bd3ce5e6c8f5c42fdbbca135bf4de1afdf3",
+    "effects-night-eye-light-spell-vision.md": "b4ec5c198b36d6325703ff118e1e92e02ed216b7",
+    "actors-translucency-invisibility-chameleon-ghosts.md": "ba224265b5ad745fe62403e1434137ebd4c27594"
   },
   "mirror_blobs_about": "git blob hash (git hash-object) of each file as its Plane mirror comment reflects it; ~/opentes3-work/gfx-mirror-stale.py compares.",
   "pass61": {
     "OT3-1530_comment": "ee32c059-ca8f-4e6d-865c-ecba5cd6019d"
+  },
+  "pass67": {
+    "OT3-1113_comment": "12adcab0-f28d-45f5-89fa-619a4643fd52"
   }
 }

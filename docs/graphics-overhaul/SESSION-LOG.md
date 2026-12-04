@@ -1170,3 +1170,22 @@ Run-free, code read only.
   add; optional 1/gamma scaling. LS1 (P3, LOOK CALL) Light spell is ambient-only, a small diffuse share. LS2 (P3)
   party Light glows vs the stable cut, one s990 still after OT3-1071 is measured.
 - Queue: comment the note on OT3-1065 and the NE1 ordering rule on OT3-1113 (coordinator or next pass); batch as before.
+
+## Pass 67 (2026-12-04): pass 66's Plane leftovers; translucent actors
+
+Run-free, code read only.
+
+- **Plane:** pointer comment for `effects-night-eye-light-spell-vision.md` on OT3-1065
+  (`acef48ae-5117-48cf-9a2a-9bfbc7169153`); NE1 ordering rule on OT3-1113 (`12adcab0-f28d-45f5-89fa-619a4643fd52`:
+  night multipliers and interior floors apply before the Night Eye add, never to the total; same for OT3-1117);
+  pointer for the new note (`e5a65503-5919-4bc7-986d-8fb22b0186d1`). Ids and blob hashes in `.plane-comments.json`.
+- **Candidates checked first:** underwater view, spell bolts, ash/blight/snow storms are all covered in `archive/`
+  (`underwater-view-diving.md`, `effects-spells-in-depth.md`/`effects-spell-vfx.md`,
+  `storms-ash-blight-particles-veils.md`, `snow-ice-solstheim.md`), so pass 67 took an uncovered one.
+- **New note** `actors-translucency-invisibility-chameleon-ghosts.md`: `TransparencyUpdater` (animation.cpp:439)
+  blends with depth write on and overrides the material (colours lost), shadows snap at alpha 0.5
+  (shadowsbin.cpp:39). TR1 (alpha-only uniform), TR2 (depth pre-pass), TR3 (dithered range fade, LOOK CALL).
+- **Batch item 28 (proposed, not in `gfx-batch.sh`):** s990 before/after stills of a ghost, Chameleon 50 and a
+  half-faded range-edge NPC on both renderers. Blocked on a s990 hook (`MEASURE_CHAMELEON=<npc>,<n>` applying
+  `activeEffects:modify`); add to the batch when the hook lands with TR1/TR2.
+- Queue: run the batch (coordinator); item 28 hook with TR1/TR2's implementation.
