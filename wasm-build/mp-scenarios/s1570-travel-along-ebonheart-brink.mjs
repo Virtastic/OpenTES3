@@ -10,27 +10,33 @@
 // that it arrives, never stands, never falls, and never trips the peer's new observability line
 // ('[mp] cliff stand on peer: ...', aipackage.cpp, counted as opentes3_cliff_stands_total).
 //
-// Route (Morrowind.esm LAND 1,-13, read from VHGT): Ebonheart's plateau is flat at z 1264 for
-// x 8448..9600, y -101760..-100352. Its south brink runs east-west at y about -101800; south of it
-// the ground falls 1280 -> 816 -> 424 -> 144 -> -112 in 128 u rows to the sea (z -800 by
-// y -102800); its west brink at x 8320 falls 1264 -> 832 -> 568. The legs keep about 200 u in from
-// the south brink:
-//   START (9252,-101585,1282): where an Imperial guard of Ebonheart stands on the brink;
-//   WEST  (8576,-101600,1264): the plateau's south-west corner, the brink on two sides;
-//   EAST  (9984,-101632,1152): back east along the brink, where the plateau steps down to 1128.
+// Route. The first version walked the castle plateau (x 8448..9600, z 1264) above the south sea
+// cliff, and proof 16cdd7c5 failed both tries the same way: vilamon and then pilus amatius stood at
+// 10222,-100713,1380, 1305 u short, and the peer's full log of the walk has NO '[mp] cliff yield
+// on peer' / 'cliff stand on peer' line: the guard never touched the leg. That spot is the castle
+// gate (Morrowind.esm 1,-13: ex_imp_kdoorframe_01 at 10218,-100634 holding ex_imp_loaddoor_03 at
+// 10151,-100634, at the end of ex_imp_bridge_01). The plateau is walled (ex_imp_wall_01 /
+// _corner_01 along y -101850, the keeps and towers) and its only way in is that LOAD door, which
+// AiTravel never crosses: the destination was unreachable on foot, in the single-player game too.
+// The legs now run on the castle causeway, the road the walker climbed on both tries (z 729 at
+// x 13300 up to 1332 from x 12800 to the gate, over ex_imp_bridge_01 at 10714 and 10202 with the
+// ground falling away below): A FALSE CUT ON A BRIDGE OR A CAUSEWAY IS THE SAME STRANDING.
+//   START (10450,-100645,1332): the causeway's west end, 230 u short of the gate;
+//   EAST  (12400,-100635,1332): east along it, before the ramp down;
+//   WEST  (10900,-100650,1332): back west, onto the bridge.
 //   1. A and B start in 1,-13; the peer holds it. A picks a living NPC both see that no quest names
 //      (a non-guard first: s124 leaves guards out), recruits it in dialogue to travel to START.
-//   2. At START, two more AiTravel orders: to WEST, then to EAST; each leg runs along the brink.
+//   2. At START, two more AiTravel orders: to EAST, then to WEST; each leg runs along the causeway.
 //   3. Each leg arrives within 200 u on A's and B's screens, inside 3 minutes.
 //   4. Never stuck: no 30 s window away from the leg's end in which it moved less than 64 u.
-//   5. Never fell: on the brink legs its z never goes below 1000 (the plateau is 1128..1296).
+//   5. Never fell: on the causeway legs its z never goes below 1000 (the road is 1332).
 //   6. The peer never said 'cliff stand on peer' for it (needs a peer baked with 81c714abb; an
 //      older peer says nothing, so this check is then vacuous, and the stall check still holds).
 // RETAIL DATA + sim peer; needs the engine and peer baked with the OT3-1611 commits. Unrun at
 // commit time.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a talking NPC stands in 1,-13 at boot; START, WEST and
-// EAST stand on open ground, not inside a building's collision (the castle walls are meshes on the
-// plateau; the spots are terrain heights + 18 at most); AiTravel's navmesh plan reaches each one.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a talking NPC stands in 1,-13 at boot; the three spots are
+// on the walkway the two walkers of 16cdd7c5 followed (A's follow-teleports on their track:
+// 12792..10333 at y -100635..-100674, z 1332..1343), so AiTravel's plan reaches each one.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -39,11 +45,13 @@ import { BOOT, RETAIL, srvEvents, peerLines } from './_phase.mjs';
 
 export const timeoutMs = 25 * 60_000;
 export const CELL = '1,-13';
-export const START = { x: 9252, y: -101585, z: 1282 };
+export const START = { x: 10450, y: -100645, z: 1332 };
 export const LEGS = [
-  { name: 'west along the south brink', to: { x: 8576, y: -101600, z: 1264 } },
-  { name: 'east along the south brink', to: { x: 9984, y: -101632, z: 1152 } },
+  { name: 'east along the causeway', to: { x: 12400, y: -100635, z: 1332 } },
+  { name: 'west along the causeway onto the bridge', to: { x: 10900, y: -100650, z: 1332 } },
 ];
+/** The castle gate (a load door AiTravel cannot cross) and the walled plateau behind it. */
+export const GATE_X = 10151;
 export const STUCK_MS = 30_000, STUCK_U = 64, ARRIVED_U = 200, LEG_MS = 3 * 60_000, FLOOR_Z = 1000;
 const probeOf = async (c) => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'));
 const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -131,7 +139,7 @@ export default async function run(ctx) {
   await ctx.sleep(4_000);
   const peerBefore = peerLines(ctx).length;
 
-  const legs = [{ name: 'to the brink', to: START, brink: false }, ...LEGS.map((l) => ({ ...l, brink: true }))];
+  const legs = [{ name: 'to the causeway', to: START, brink: false }, ...LEGS.map((l) => ({ ...l, brink: true }))];
   for (const leg of legs) {
     // A stands beside the walker for each conversation.
     const g = (await probeOf(a))[rec] ?? start;
@@ -152,5 +160,5 @@ export default async function run(ctx) {
   }
   const anyStand = peerLines(ctx).slice(peerBefore).filter((l) => /cliff stand on peer/.test(l));
   if (anyStand.length) ctx.log(`note: other walkers stood at a cut leg meanwhile: ${anyStand.slice(0, 3).join(' | ')}`);
-  ctx.log(`ok: "${rec}" walked Ebonheart's brink both ways and arrived each time, seen by both; no cliff stand`);
+  ctx.log(`ok: "${rec}" walked Ebonheart's causeway both ways and arrived each time, seen by both; no cliff stand`);
 }

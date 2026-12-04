@@ -66,3 +66,15 @@
 - **s1570 (written, unrun):** an AiTravel along Ebonheart's south brink (LAND 1,-13: plateau z 1264,
   the sea cliff below) in two legs must arrive, never stall 30 s, never drop below z 1000, and
   never trip the stand line: the guard must not strand ordinary travel along a cliff.
+
+## Proof 16cdd7c5: s1570's stop was the castle gate, not the guard
+
+Both tries stood at 10222,-100713,1380 (vilamon, then pilus amatius), 1305 u short of START. The
+peer's log of the whole walk (the SIMPEER LOG tail from 18:18:22, the order at 18:18:40) has no
+'[mp] cliff yield on peer' and no 'cliff stand on peer' line, so 67a6681cf's give-up never had a cut
+to give up on. The spot is Castle Ebonheart's gate: ex_imp_kdoorframe_01 (10218,-100634) holding
+ex_imp_loaddoor_03 (10151,-100634) at the end of ex_imp_bridge_01; the plateau the legs used is
+walled and reached only through that load door, which AiTravel never crosses (vanilla too).
+Scenario, not product: s1570's legs now run on the causeway east of the gate (the road both walkers
+climbed and followed at z 1332, over the bridge), and `server/test/s1570plan.test.ts` keeps every
+destination there (fails on the old plateau legs). No rebuild for this.
