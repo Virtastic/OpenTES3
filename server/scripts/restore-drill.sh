@@ -129,14 +129,18 @@ boot() { # boot <logfile> <world id, or "" for the single-world layout>
       cat "$1" >&2
       fail "server exited during boot"
     fi
-    if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
+    # /healthz answers as soon as the server listens, but server.start (the line check_opened
+    # reads: dataDir, sharedDir) is logged after the rest of startServer's setup. On a loaded box
+    # that gap ran past the check and failed the drill with a healthy server (2026-12-04, full
+    # suite): up means both.
+    if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && grep -q '"event":"server.start"' "$1"; then
       printf 'server up on port %s (pid %s, world %s)\n' "$PORT" "$PID" "${2:-<single layout>}"
       return 0
     fi
     sleep 0.2
   done
   cat "$1" >&2
-  fail "server did not answer /healthz within 30s"
+  fail "server did not answer /healthz and log server.start within 30s"
 }
 
 stop() {
