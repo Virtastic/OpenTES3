@@ -1344,6 +1344,7 @@ function identity.tick(now)
                     if #fresh > 0 then oneShot('PlayerBooksRead', { list = fresh }) end
                 end
             end
+            identity.reportPowers() -- OT3-1596 (finding 132)
             identity.reportStolen() -- OT3-505
             -- Spellbook add/remove diff on the same 1 s cadence.
             identity.spellbookTick()
@@ -1711,6 +1712,46 @@ function identity.applyUi(ui)
     return okKeys, okNotes
 end
 -- The engine's keys and notes to the server, each when it changed. Returns what was sent.
+-- OT3-1596 (finding 132): the used greater powers {id -> at (absolute game hours)}. A save game
+-- kept them (SpellState::mUsedPowers); without a copy in the record every relog recharged every
+-- once-a-day power. Snapshot on change (the 1 s progression tick); the record's copy put back
+-- whole at the restore. Pure list helpers so the Lua runner can test them without an engine.
+function identity.powerList(raw)
+    local list = {}
+    if type(raw) ~= 'table' then return list end
+    for _, e in ipairs(raw) do
+        if type(e) == 'table' and type(e.id) == 'string' and type(e.at) == 'number' and e.at >= 0 then
+            list[#list + 1] = { id = e.id, at = e.at }
+        end
+    end
+    table.sort(list, function(a, b) return a.id < b.id end)
+    return list
+end
+function identity.powersFromRecord(map)
+    local raw = {}
+    if type(map) == 'table' then
+        for id, at in pairs(map) do raw[#raw + 1] = { id = id, at = at } end
+    end
+    return identity.powerList(raw)
+end
+function identity.applyPowers(map)
+    if not mp.setUsedPowers then return false end
+    local list = identity.powersFromRecord(map)
+    local ok = pcall(mp.setUsedPowers, list)
+    if ok then last.powers = fingerprint(list) end
+    return ok
+end
+function identity.reportPowers()
+    if not mp.usedPowers then return false end
+    local ok, raw = pcall(mp.usedPowers)
+    if not ok then return false end
+    local list = identity.powerList(raw)
+    local fp = fingerprint(list)
+    if fp == last.powers then return false end
+    last.powers = fp
+    mp.sendEvent('PlayerPowers', { list = list })
+    return true
+end
 function identity.reportUi()
     if pendingUi or pendingSelection then return false, false end
     local sentKeys, sentNotes = false, false
@@ -1977,6 +2018,9 @@ local function applyPhase2(record)
         -- OT3-505: this character's stolen marks (none = an empty registry: the last
         -- character's marks on this engine are not theirs).
         identity.applyStolen(record.stolen)
+        -- OT3-1596 (finding 132): the greater powers already used today, as a save game kept
+        -- them. Always replaced, so none (nil) clears the last character's on this engine.
+        identity.applyPowers(record.powers)
         -- Skill books already read (OT3-16): flagged again so a re-read teaches nothing.
         if type(record.usedBooks) == 'table' then
             for _, id in ipairs(record.usedBooks) do

@@ -1017,6 +1017,41 @@ namespace MWMP
             const MWWorld::Ptr player = MWMechanics::getPlayer();
             player.getClass().getNpcStats(player).flagAsUsed(ESM::RefId::deserializeText(id));
         };
+        // OT3-1596 (finding 132): the greater powers this character has used, and when (absolute
+        // game hours on its own clock: day * 24 + hour), as a save game kept them. usedPowers
+        // hands out {{id=, at=}, ...}; setUsedPowers replaces the whole set (an empty list clears
+        // the last character's on this engine). An id the content lacks is skipped.
+        api["usedPowers"] = [](sol::this_state state) {
+            sol::table out(state, sol::create);
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            int i = 1;
+            for (const auto& [spell, at] : player.getClass().getCreatureStats(player).getSpells().getUsedPowerHours())
+            {
+                sol::table e(state, sol::create);
+                e["id"] = spell->mId.serializeText();
+                e["at"] = at;
+                out[i++] = e;
+            }
+            return out;
+        };
+        api["setUsedPowers"] = [](const sol::table& list) {
+            const auto& store = MWBase::Environment::get().getESMStore()->get<ESM::Spell>();
+            std::vector<std::pair<const ESM::Spell*, double>> used;
+            for (const auto& [_, v] : list)
+            {
+                if (!v.is<sol::table>())
+                    continue;
+                const sol::table e = v.as<sol::table>();
+                const sol::optional<std::string> id = e["id"];
+                const sol::optional<double> at = e["at"];
+                if (!id || !at)
+                    continue;
+                if (const ESM::Spell* spell = store.search(ESM::RefId::deserializeText(*id)))
+                    used.emplace_back(spell, *at);
+            }
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            player.getClass().getCreatureStats(player).getSpells().setUsedPowerHours(used);
+        };
         // Backlog 312: the shield sound of a block the avatar made on the peer since the last
         // call ('' = none). Drained with the avatar's stats report (global.lua avatarStatsTick).
         api["takeBlock"] = [](const sol::object& obj) -> std::string {

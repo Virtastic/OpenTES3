@@ -591,3 +591,18 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   Plan test s1559plan.test.ts (retail ids and dialogue order). Not run (needs the peer rebuild and rebake).
 - Full server suite with play/mwdata present: 5238 tests, 5215 pass, 0 fail, 23 skipped. Lua runner
   4251 passed, 0 failed. No new finding.
+
+## Pass 60 (2026-12-04): open hunt (rank-gated services, guild beds and chests, strongholds, homes, powers)
+
+- **(1) Rank-gated dialogue and services after a friend's promotion.** No defect by reading: dialogue
+  filters (PCRank, PCExpelled) and the service price/disposition run on each friend's own engine
+  against its own factions (doc.factions, restored by quests.restoreStanding); party credit's
+  promotion path is findings 086/088. A friend's promotion changes nothing on the other's screen.
+- **(2) Guild beds and faction storage chests.** No defect: ownership (faction + rank) is judged by
+  the thief's own engine against its own rank, containers are per character (OT3-82/165), as pass 20.
+- **(3) Stronghold guards and servants.** Not re-read beyond pass 20/24: enabled by the stronghold
+  stages per character (phase tables, finding 097 for party credit). No new lead.
+- **(4) Quest homes and keys.** Covered by pass 20 (b) and pass 42 (2); no new defect.
+- **Found: finding 132** (OT3-1596): used greater powers were not in the record, so every relog
+  recharged them (and a character switch in one tab inherited the last one's). Fixed: engine
+  getter/setter, PlayerPowers, doc.powers, restore at join. Needs the engine rebake.

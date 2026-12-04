@@ -1236,6 +1236,30 @@ function handleBooksRead(ctx: StateCtx, player: Player, body: LTable): boolean {
   return true;
 }
 
+// OT3-1596 (finding 132): the used greater powers, a whole snapshot on change (mp.usedPowers):
+// {list={{id=recordId, at=absolute game hours}, ...}}. An empty list clears the set. Only the
+// owner's engine reads it back; the checks are bounds only (a forged entry can only block the
+// sender's own power).
+export const MAX_USED_POWERS = 64;
+const MAX_POWER_HOURS = 24 * 366 * 1000;
+function handlePowers(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const list = body.get('list');
+  const t = list === undefined ? new Map() : tbl(list);
+  if (!t || t.size > MAX_USED_POWERS) return false;
+  const out: Record<string, number> = {};
+  for (const [, v] of t) {
+    const e = tbl(v);
+    const id = e ? recordId(e.get('id')) : undefined;
+    const at = e ? finite(e.get('at')) : undefined;
+    if (!id || at === undefined || at < 0 || at > MAX_POWER_HOURS) return false;
+    out[id] = at;
+  }
+  ctx.store.update(player.charId, (doc) => {
+    if (Object.keys(out).length > 0) doc.powers = out; else delete doc.powers;
+  });
+  return true;
+}
+
 // OT3-505: the character's stolen-items registry, a whole snapshot on change (stolen.ts).
 function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = parseStolen(body.get('list'));
@@ -3336,6 +3360,7 @@ const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => 
   PlayerTalkedTo: handleTalkedTo,
   PlayerBooksRead: handleBooksRead,
   PlayerStolen: handleStolen, // OT3-505
+  PlayerPowers: handlePowers, // OT3-1596 (finding 132)
   PlayerQuickKeys: handleQuickKeys, // OT3-469
   PlayerMapNotes: handleMapNotes, // OT3-469
   PlayerSpellbook: handleSpellbook,

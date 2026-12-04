@@ -25951,6 +25951,42 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+-- OT3-1596 (finding 132): the used greater powers are reported on change and put back whole at
+-- the restore, so a relog no longer recharges them (and a character switch drops the last one's).
+print('identity.lua -- OT3-1596 used greater powers: reported on change, restored whole at join')
+do
+  fresh()
+  local env = stubs.install({})
+  local mpPkg = package.loaded['openmw.mp']
+  local used = { { id = 'wombburn', at = 10333.5 } }
+  local sets = {}
+  rawset(mpPkg, 'usedPowers', function() return used end)
+  rawset(mpPkg, 'setUsedPowers', function(l) sets[#sets + 1] = l; used = l end)
+  local idn = require('scripts.mp.identity')
+  local function sent()
+    local n, body = 0, nil
+    for _, c in ipairs(env.calls.events) do if c.name == 'PlayerPowers' then n = n + 1; body = c.body end end
+    return n, body
+  end
+  check('finding 132: a used power is reported', idn.reportPowers() == true and select(1, sent()) == 1
+    and select(2, sent()).list[1].id == 'wombburn' and select(2, sent()).list[1].at == 10333.5)
+  check('finding 132: unchanged, nothing again', idn.reportPowers() == false and select(1, sent()) == 1)
+  check('finding 132: the record is put back whole and seeds the diff (no echo)',
+    idn.applyPowers({ vivec_s_mercy = 10298, wombburn = 10333.5 }) == true and #sets[1] == 2
+    and sets[1][1].id == 'vivec_s_mercy' and sets[1][2].at == 10333.5 and idn.reportPowers() == false)
+  check('finding 132: a record with none clears the last character\'s set',
+    idn.applyPowers(nil) == true and #sets[2] == 0)
+  rawset(mpPkg, 'usedPowers', false); rawset(mpPkg, 'setUsedPowers', false)
+  check('finding 132: an engine without the bindings does nothing', idn.reportPowers() == false and idn.applyPowers({}) == false)
+  rawset(mpPkg, 'usedPowers', nil); rawset(mpPkg, 'setUsedPowers', nil)
+  local idSrc = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('finding 132: wired (progression tick reports, restore applies, engine has both bindings)',
+    idSrc:find('identity.reportPowers() -- OT3-1596', 1, true) ~= nil and idSrc:find('identity.applyPowers(record.powers)', 1, true) ~= nil
+    and lb:find('api["usedPowers"]', 1, true) ~= nil and lb:find('api["setUsedPowers"]', 1, true) ~= nil)
+  package.loaded['scripts.mp.identity'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

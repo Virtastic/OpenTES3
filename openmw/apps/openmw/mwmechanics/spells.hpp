@@ -62,6 +62,13 @@ namespace MWMechanics
         bool canUsePower(const ESM::Spell* spell) const;
         void usePower(const ESM::Spell* spell);
 
+        /// OT3-1596 (finding 132): the used powers as absolute game hours (day * 24 + hour), and
+        /// the whole set put back. A save game carried them (writeState); the browser's relog
+        /// restores a character from its server record instead, which had no copy, so every
+        /// relog recharged every greater power.
+        std::vector<std::pair<const ESM::Spell*, double>> getUsedPowerHours() const;
+        void setUsedPowerHours(const std::vector<std::pair<const ESM::Spell*, double>>& used);
+
         void purgeCommonDisease();
         void purgeBlightDisease();
         void purgeCorprusDisease();

@@ -1,5 +1,7 @@
 #include "spells.hpp"
 
+#include <cmath>
+
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadspel.hpp>
 #include <components/esm3/spellstate.hpp>
@@ -206,6 +208,35 @@ namespace MWMechanics
             mUsedPowers.emplace_back(spell, timestamp);
         else
             it->second = timestamp;
+    }
+
+    std::vector<std::pair<const ESM::Spell*, double>> Spells::getUsedPowerHours() const
+    {
+        std::vector<std::pair<const ESM::Spell*, double>> out;
+        out.reserve(mUsedPowers.size());
+        for (const auto& [spell, stamp] : mUsedPowers)
+            out.emplace_back(spell, stamp.getDay() * 24.0 + stamp.getHour());
+        return out;
+    }
+
+    void Spells::setUsedPowerHours(const std::vector<std::pair<const ESM::Spell*, double>>& used)
+    {
+        mUsedPowers.clear();
+        for (const auto& [spell, hours] : used)
+        {
+            if (spell == nullptr || !std::isfinite(hours) || hours < 0)
+                continue;
+            int day = static_cast<int>(std::floor(hours / 24.0));
+            float hour = static_cast<float>(hours - day * 24.0);
+            if (!(hour >= 0.f))
+                hour = 0.f;
+            if (hour >= 24.f)
+            {
+                hour = 0.f;
+                ++day;
+            }
+            mUsedPowers.emplace_back(spell, MWWorld::TimeStamp(hour, day));
+        }
     }
 
     void Spells::readState(const ESM::SpellState& state, CreatureStats* creatureStats)

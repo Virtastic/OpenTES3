@@ -342,6 +342,10 @@ export interface PlayerDoc {
   talkedTo?: string[];
   // OT3-16: skill books read (NpcStats used ids), flagged again at join so none teaches twice.
   usedBooks?: string[];
+  // OT3-1596 (finding 132): the greater powers this character has used, record id -> when (absolute
+  // game hours on its own clock, day * 24 + hour). A save game kept them; without this every relog
+  // recharged every once-a-day power. Restored at join with mp.setUsedPowers. Capped (MAX_USED_POWERS).
+  powers?: Record<string, number>;
   // OT3-1063 (finding 096): the stage items party credit already gave this character, as
   // "<writer>|<item>" (writer: the stage's `info:`/`script:` source): one line's item is credited once,
   // whichever of the stages it writes credits it, and never again after a journal moved back. Capped.
