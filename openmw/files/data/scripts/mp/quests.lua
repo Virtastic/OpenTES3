@@ -1039,6 +1039,21 @@ local function tickMemberVars(now)
     guard.step('quests.armHeldWatches', armHeldWatches, now)
     guard.step('quests.armOwnCellWatches', armOwnCellWatches, now)
     guard.step('quests.armCrossWatches', armCrossWatches, now) -- finding 130 (OT3-1594)
+    -- Finding 172: NO LOCAL IS FILED WHILE A SCRIPT'S MESSAGE BOX WAITS FOR ITS ANSWER. An activator
+    -- that asks (WolfDoorScript's riddle at Hrothmund's Barrow, cavein_script's satchel, a crawl
+    -- space, the ice wall) sets its "asked" local before the answer: filed and replayed after a
+    -- relog with no box on screen, GetButtonPressed reads -1 for good and the activator never asks
+    -- again (the wolf door: controlvar 1 is neither "ask" nor "open"). Vanilla cannot save over
+    -- such a box either. The diff waits (its watch kept alive) and goes out once the box is answered.
+    if not mp.isSystem() and mp.messageBox then
+        local okB, box = pcall(mp.messageBox)
+        if okB and box ~= nil then
+            for _, watch in pairs(memberWatch) do
+                if watch.until_ ~= math.huge then watch.until_ = math.max(watch.until_, now + 2 * (watch.poll or MEMBER_POLL)) end
+            end
+            return
+        end
+    end
     for id, watch in pairs(memberWatch) do
         local okV, valid = pcall(function() return watch.obj:isValid() end)
         if now > watch.until_ or not (okV and valid) then

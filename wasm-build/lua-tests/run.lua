@@ -8579,6 +8579,41 @@ do
   check('after a reset (relog) the replay restores again', vars.rent == 1)
 end
 
+print("finding 172 quests.lua -- an activator's 'asked' local is not filed while its message box waits; the answer is")
+do
+  local e, q = questEnv()
+  local mpPkg = package.loaded['openmw.mp']
+  local box = nil
+  mpPkg.messageBox = function() return box end
+  local cell = { isExterior = true, name = '', gridX = -21, gridY = 23 }
+  local player = { id = 'player', cell = cell }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return '-21,23' end })
+  local door = { id = 'wolfdoor', recordId = 'bm_wolfdoor', contentFile = 'bloodmoon.esm', isValid = function() return true end, cell = cell }
+  cell.getAll = function() return { door } end
+  local vars = { controlvar = 0, button = 0, timer = 0 }
+  e.world.mwscript.getLocalScript = function(o) if o.id == 'wolfdoor' then return { recordId = 'WolfDoorScript', variables = vars } end end
+  q.handlers.MP_ScriptClasses({ world = {}, client = { 'wolfdoorscript' }, both = {} })
+  local function sent(name)
+    local out
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then out = c.body end end
+    return out
+  end
+  q.tick(e.now()) -- the scan arms the door's watch (baseline: controlvar 0)
+  -- Activated: the riddle is asked and controlvar set to 1, the box waits for the answer.
+  vars.controlvar = 1
+  box = { text = 'What is my name?', buttons = { 'Dyrisblod', 'Rasendande', 'Ondjage', 'Hvitdomme', 'Say nothing' } }
+  for _ = 1, 40 do e.advance(1); q.tick(e.now()) end
+  check('controlvar 1 is not filed while the riddle waits (a relog would replay a dead door)', sent('controlvar') == nil,
+    sent('controlvar') and tostring(sent('controlvar').value) or 'nothing')
+  -- Answered: the script settles the door (2 = open) and that goes out.
+  box = nil
+  vars.controlvar = 2
+  e.advance(1); q.tick(e.now())
+  local r = sent('controlvar')
+  check('the answered state is filed once the box is gone', r ~= nil and r.value == 2, r and tostring(r.value) or 'nothing')
+  mpPkg.messageBox = nil
+end
+
 print("finding 130 quests.lua -- a client script's write to an object local in another cell is filed under that cell; an older replay never undoes it")
 do
   local e, q = questEnv()

@@ -994,3 +994,13 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   resumed on the first gesture and by a 2-min pump after interaction; a context made later is resumed
   by the next gesture or pointer lock.
 - Next finding 171.
+
+## Pass 111
+
+- Review of pass 110 (OT3-1644): the screenshot hook got a bare file name, so it did nothing (the
+  older screencapture.cpp block made the download and never unlinked). Full path now, one download
+  path; emasm-args scans MAIN_THREAD_(ASYNC_)EM_ASM. Threading checked (sync proxy to the browser
+  main thread; main-thread waits run the proxy queue). Finding 170 updated.
+- Finding 172 (OT3-1646): mid-MessageBox locals of asking activators were filed. Read with no other
+  defect: passage/ice wall/power box re-ask on activation. Propylon indices and guild teleport pads
+  use no MessageBox menu. Shrines left to finding 171's agent.
