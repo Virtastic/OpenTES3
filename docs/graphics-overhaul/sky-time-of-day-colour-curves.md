@@ -87,3 +87,79 @@ All four are free at run time (a few float operations once a frame on the CPU, n
 - Rebake: the engine. No peer change, no assets.
 
 Ticket: OT3-1515 (Backlog, child of OT3-1065).
+
+## Implementation spec (pass 55, INDEX rank 5)
+
+Read again on 2026-12-04 (pass 55). Rank 5 has three parts; two already exist in code:
+
+- **OT3-1104 (dither): shipped.** `2167297cd`: `lib/util/dither.glsl` (`omw_dither`, half an 8-bit step) is added
+  before the scene write in objects/terrain/groundcover/bs default/water/sky `.frag` and in the gamma pass; on by
+  default, `?dither=0` is the A/B base (`play/index.html` ~3443, `[Shaders] web scene dither`). Only proof is left:
+  s1280 run D (pass 54) reads it.
+- **OT3-1110 (RGBA16F + shoulder): first step in, OFF.** `6ee20c692`: `postprocessor.cpp:639-648` switches
+  `Tex_Scene` to `GL_RGBA16F_ARB`/`GL_HALF_FLOAT` when `WebScene::floatSceneActive()`; page knobs `?floatscene=1`,
+  `?white=F` (`play/index.html` ~3563). Left: (a) WebGPU mirror (scene format in `wgpu_scene.cpp`'s target and
+  the baked adjustments module), (b) the default per tier, which is a LOOK CALL plus s989 cost (budget: mid/high
+  only; low stays RGBA8). No new spec needed beyond running s990 A/B `?floatscene=0/1` (coordinator).
+- **OT3-1515 (time-of-day curves): not started. Spec below.**
+
+### TD1: smoothstep the segments (P2, on by default, zero cost)
+
+- File: `openmw/apps/openmw/mwworld/weather.cpp`.
+  - Anonymous namespace (`:36-45`): add `float ease(float f) { f = std::clamp(f, 0.f, 1.f); return f * f * (3.f - 2.f * f); }`
+    and a file-static `bool sEaseTimeOfDay` (set once from the setting below in `WeatherManager`'s constructor, `:~600`).
+  - `TimeOfDayInterpolator<T>::getValue` (`:65-133`): the four `return lerp(..., factor)` calls (`:89, :98, :120, :129`)
+    become `lerp(..., sEaseTimeOfDay ? ease(factor) : factor)`. Keys stay exact (ease(0)=0, ease(1)=1); slope at
+    every edge and peak becomes 0. This covers sky, fog, ambient, sun colours, the land fog depth and the underwater
+    fog (all go through `getValue`).
+  - Do **not** ease `calculateTransitionResult` (`:1354`): weather transitions are a different clock (real seconds).
+- Rollback switch: `[Weather] web ease time of day = true` (new `SettingValue<bool>` in
+  `components/settings/categories/game.hpp` or a `weather` block, plus `files/settings-default.cfg`); page knob
+  `?todease=0` in the `play/index.html` settings block next to `?dither=`. Default true on every tier (zero cost by
+  `~/opentes3-work/perf-budget.md`).
+- Test: `openmw/apps/openmw_tests/mwworld/testweather.cpp` (exists, moon tests only). Add
+  `TimeOfDayInterpolatorEase`: a `TimeOfDaySettings` with the vanilla hours (6/8/18/20, Clear's pre/post values),
+  keys 0/1/0.5/0.25 as floats; assert the value at each key hour equals the key, the value at window edges equals the
+  neighbour key, and the finite-difference slope within 0.01 h of each edge and peak is < 1e-2 (linear gives ~0.5).
+  Runs in the engine unit build; no harness.
+- Parity: midpoints unchanged (ease(0.5)=0.5); at a quarter of a segment the value moves 15.6% instead of 25%.
+  s990 time-lapse stills (pass 49's ten hours at Seyda Neen and Balmora, same bake, `?todease=0` vs default):
+  identical at 7:15 / 18:30 / 13:00 / 1:00 (keys), differ only in between. Mean-abs pixel difference at keys
+  must be 0 (within dither noise, so compare with `?dither=0` on both).
+- Measurement target: none on the GPU; CPU < 0.001 ms (a few multiplies per call, ~12 calls a frame).
+- Risks: (1) MP clock corrections: easing lowers the slope near keys, so a few-minute correction steps less
+  there and slightly more mid-segment (max slope 1.5x linear); still sub-percent for a 5-minute correction at
+  timescale 30. (2) Lua weather overrides (`weatherbindings.cpp`) set keys only, unaffected. (3) The glare fade
+  (`:899-907`) stays linear, which is fine (it is a separate triangle).
+
+### TD2: linear-light blend (P3, LOOK CALL, off by default)
+
+- Same file. Add `osg::Vec4f lerpLinear(const osg::Vec4f& a, const osg::Vec4f& b, float f)` beside `lerp`
+  (`:42`): per rgb channel `toSRGB(mix(toLinear(a), toLinear(b), f))` with the exact sRGB piecewise (or `pow 2.2`,
+  cheaper and indistinguishable here), alpha linear.
+- `getValue` is a template used for `float` too (fog depth): specialise only the `osg::Vec4f` instantiation
+  (`:135-136`) to call `lerpLinear` when `sLinearTimeOfDay`; floats stay linear.
+- In `calculateTransitionResult` (`:1368-1373`) use `lerpLinear` for FogColor, SunColor, SkyColor, AmbientColor,
+  SunDiscColor under the same flag.
+- Switch: `[Weather] web linear colour blend = false`; page knob `?todlinear=1`. Stays off until the maintainer
+  judges the s990 pairs (pass 49's table: Clear dusk fog 132,100,84 -> 188,138,115). Offer it beside OT3-1110's
+  `?floatscene=1` A/B, since both change the same frames.
+- Test: same test file: midpoint of (157→0) in linear blend gives 115 ± 1 (sRGB), not 78; keys exact.
+- Risk: it makes every dusk window brighter mid-way, so night arrives later in the window; that is the look call.
+
+### TD3: fade the sun disc (P3)
+
+- `weather.cpp:857-861` calls `sunDisable()/sunEnable()` at `mNightStart`/`mSunriseTime`. Replace with an alpha
+  ramp: keep enabled from `mSunriseTime - 0.25` to `mNightStart + 0.25`, and pass a fade
+  `clamp(min(h - (mSunriseTime - 0.25), (mNightStart + 0.25) - h) / 0.25, 0, 1)` to the sky manager
+  (`SkyManager::setSunglare`/sun disc material alpha in `mwrender/sky.cpp`, the same uniform the sun's
+  `mSunDiscColor` alpha goes through; check the sunglare work approved 2026-11-30 does not already own it).
+- Switch: shares `[Weather] web ease time of day`. Parity: identical outside 5:45-6:15 and 19:45-20:15.
+- Risk: the disc below the horizon during the extra 15 min is hidden by the depth test against terrain/sea only
+  where they are drawn; over open sea at the horizon line the fade itself covers it.
+
+### Order and rebake
+
+TD1 + TD3 in one engine commit (one rebake, no peer change, no assets); TD2 in the same commit behind its off
+switch so the look call needs no new bake. The proof run (s990 stills, `?todease=0` vs default and `?todlinear=1`)
+is the coordinator's.

@@ -81,3 +81,63 @@ lighting (vanilla look) by mistake.
 
 New Backlog ticket OT3-1517 for IW1 + IW2 (child of OT3-1065, module "22 Built-in performance"); related OT3-1049 (light-list
 cache key), OT3-1156 (exterior reflections), OT3-1500 (FXC-clean shaders).
+
+## Implementation spec (pass 55, INDEX rank 6)
+
+Rank 6 is "the original's clamps and distances back" (OT3-1194, OT3-1269, OT3-1171, OT3-1188, OT3-1326, OT3-1312)
+plus this note's interior water (OT3-1517). Those six tickets already carry full write-ups from their archived notes;
+the table gives each one's exact place, switch and parity so the bundle can be one engine commit and one bake.
+
+### The clamp/distance bundle
+
+| ticket | change (file:line) | switch (page knob) | parity check |
+|---|---|---|---|
+| OT3-1194 F1+F2 interior fog | `files/settings-default.cfg:147` `distant interior fog end` 16384 -> 7168 (or write it from the `play/index.html` fog block ~3360 so desktop stays upstream); F2: in `FogManager::configure(viewDistance, cell)` (`mwrender/fogmanager.cpp:34-50`) scale the interior fog colour by the same factor `configureAmbient` (`renderingmanager.cpp:561-580`) applies for `minimum interior brightness = 0.25` (`play/index.html:3502`) | `?intfog=16384` restores | s990 interior stills (Arrille's, a cave): far wall fog % matches the archive note's table within 5% |
+| OT3-1326 U1 underwater range | `fogmanager.cpp:45-46` and `:70-71`: on the web use the classic `min(vd, 7168) * (1 - f)` .. `min(vd, 7168)` with `underwaterFog` (already passed into `configure`, `:53`) instead of `distant underwater fog start/end` (`settings-default.cfg:141-143`) | `[Fog] web classic underwater fog = true`, `?uwfog=0` | dive stills at day/night: fog % at 10/20/35 m matches U1's table (64/68/74% day) |
+| OT3-1269 MD3+LE1+LE3 lamp day cap | soft knee on the point-light sum by the sun's headroom in `objects.vert:163-190` / `objects.frag` and `terrain.frag` (per pixel path, `lib/light/lighting.glsl`): `pt *= kneeCap(1 - luma(sun*NdotL + amb))`; uniform from `setSunColour` | `[Shaders] web light day cap = true`, `?daycap=0` | noon vs midnight Balmora streetlight footprint (archive note's 23.0 -> ~0.4 cells² at noon); night identical |
+| OT3-1171 SG1+SG2+MD4 model-less lights | `components/sceneutil/lightutil.cpp:60-91` (`configureLight`): for model-less lights (no mesh) set constant attenuation `1 + radius / 1.75` (the ticket's formula; `:69-70` set `constantAttenuation` today) so a light is never brighter than its texture, and reach back to the record radius (the ticket's SG2) | `[Shaders] web modelless light clamp = true`, `?mlclamp=0` | coast-ref floor brightness p50 <= 1.0 (from 1.95); ghostgate glow footprint near the original's |
+| OT3-1188 FL1 particle clamp | `shadervisitor.cpp:780` already forces per-vertex for particles: add a `@clampParticles` define so `clampLighting` (`lib/light/clamp.glsl:5-7`) does `min(x, 1)` for particle drawables only | `?pclamp=0` | candle/torch close-ups: flame pixels equal texture colour (not white); spell school colours kept |
+| OT3-1312 GL1 self-lit creature effects | `animation.cpp` (`:462` pattern, the white ambient override used for spell effects): apply the same `material->setAmbient(1,1,1,1)`+emission to the 65 listed self-lit systems (by NIF list in the note, or "additive and source ignore") | `?selflit=0` | atronach/ghost stills in their tombs: particle luma >= 0.8 of texture (from 0.04-0.22) |
+
+- All are shader/C++ + settings: one engine rebake, no peer, no assets, zero or negative frame cost (on for every
+  tier by `perf-budget.md`; verify with one s989 pair, budget for low is +0).
+- `clamp lighting = false` (`play/index.html:3514`) stays: these are targeted clamps, not the global one.
+- Risks: LOOK of each is vanilla's, but OT3-1269 and OT3-1171 were tagged as the original's look already approved
+  ("free, no new look"); OT3-1194's shorter fog must be checked against OT3-1049 lights in big interiors (Vivec
+  cantons). WebGPU: shaders go through `wgsl-bake.mjs`; keep FXC-clean (OT3-1500's checker).
+
+### IW1: interior water without the fake sun, with lamp glints (OT3-1517)
+
+- `openmw/apps/openmw/mwrender/water.cpp`:
+  - `ShaderWaterStateSetUpdater` (`:689-720`): add `osg::Uniform("isInterior", false)` and a
+    `osg::Uniform(osg::Uniform::FLOAT_VEC4, "waterLights", 4)` + `"waterLightColors"` (vec4 x4: pos.xyz/radius,
+    rgb/attenuation), and `int waterLightCount`.
+  - `Water::changeCell` (`:855-872`): set `isInterior` from `mInterior`.
+  - Per frame (the updater's `apply`): when interior, take the light manager's sorted light list
+    (`SceneUtil::LightManager::getLightsInViewSpace`, `lightmanager.cpp`), keep the 4 nearest the camera with
+    `|z - waterLevel| < radius`, write their view-space positions and colours. Exterior: count 0.
+- `openmw/files/shaders/compatibility/water.frag`:
+  - `:191-202`: `if (isInterior) sunSpec.a = 0.0;` before the specular term (kills the sun spot and, via
+    `sunSpec.a`, the scattering at `:242`).
+  - `:255`: replace `doSpecularLighting(...)` (clustered-only, `lighting_fragment_impl.glsl:57-76`) with a local
+    `waterLampSpecular(viewPos, viewNormal)` looping `waterLightCount` (const bound 4, unrolled, WebGL2 and FXC
+    safe): `specularIntensity(n, v, 200.0, l) * colour * calcAttenuation-like falloff`.
+- Switch: `[Water] web interior lamp glint = true` (`components/settings/categories/water.hpp` +
+  `settings-default.cfg`), page knob `?iwglint=0` in the `[Water]` block (`play/index.html:3320-3327`); off restores
+  the current shader path exactly (uniform false, count 0).
+- Parity: exteriors bit-identical (count 0, `isInterior` false): s990 exterior stills must match the base bake.
+  Interior: the NW/SE screenshot pair over a pool (no glint either way), a torch held over the water (a lamp-coloured
+  highlight).
+- Measurement: GPU < 0.1 ms on the Arc at 1080p in the pool view; CPU pick < 0.01 ms. Needs IW2's interior view in
+  s990 (below) to read it.
+- Risks: 4 lights per frame flicker in and out when the nearest set changes: fade each by
+  `1 - smoothstep(0.75r, r, d)` (the same fade the light manager uses). WebGPU: `waterLights` arrays go through the
+  bridge's uniform slot path (check `wgsl-bake.mjs` handles a uniform array; if not, four vec4 uniforms).
+
+### IW2: measure the interior reflection pass
+
+- s990 gains one view (Vivec Arena Canton Underworks or a Bitter Coast pool cave); scenario-only change in
+  `wasm-build/mp-scenarios/s990-*.mjs` view list. `water.cpp:466` clamps interior reflection detail to >= 2; add
+  `[Water] web interior reflection detail` (default 2) read there, page knob `?irefl=0` for the A/B.
+- Target: if the pass costs > 0 ms p50 on low, low ships `web interior reflection detail = 0`; mid/high keep 2.
+  Do OT3-1049 first. The run is the coordinator's.

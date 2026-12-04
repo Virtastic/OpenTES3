@@ -853,3 +853,21 @@ Run-free and read-only. Pass 53 (3bb88024b) cherry-picked first. Pass 53's queue
   (keep the 12-04 `cf9663efbbce` as `:1-prev`) -> engine bake; the peer uses Ubuntu's OSG and is untouched.
   Pointer sections in the three source notes. Comment on OT3-1505; summary 71922563 on OT3-1065.
 - Queue: specs for ranks 5-6 (dither + RGBA16F tone base; the free "original clamps" bundle); read s1280 A-D once run.
+
+## 2026-12-04: research pass 55 (worktree gfx1065-12040210)
+
+Run-free and read-only. Pass 54 (ff2366845) cherry-picked first. Pass 54's queue, ranks 5 and 6:
+
+- **Rank 5:** "Implementation spec (pass 55)" in `sky-time-of-day-colour-curves.md`. Found OT3-1104 (dither) already
+  shipped (2167297cd, on by default, `?dither=0`) and OT3-1110's RGBA16F step in but off (6ee20c692,
+  `?floatscene=1`, `?white=`); left there: the WebGPU mirror and the per-tier look call. OT3-1515 specced: TD1
+  smoothstep in `TimeOfDayInterpolator::getValue` (weather.cpp :89/:98/:120/:129) behind `[Weather] web ease time
+  of day` / `?todease=0` with a testweather.cpp unit test; TD2 `lerpLinear` off behind `?todlinear=1` (LOOK CALL);
+  TD3 sun disc alpha ramp replacing sunDisable/sunEnable (:857-861). Comment ea5fcbc3 on OT3-1515.
+- **Rank 6:** "Implementation spec (pass 55)" in `water-interior-fake-sun-glint-lamps.md`: a table placing the six
+  clamp/distance tickets (OT3-1194, 1326, 1269, 1171, 1188, 1312) at their files/lines with a page switch and
+  parity check each, as one engine commit; IW1 (isInterior + 4 nearest lamps on the water updater, sun spec off
+  indoors, bounded loop replacing the clustered-only `doSpecularLighting`) and IW2 (interior s990 view, setting read
+  at water.cpp:466). Comment d5cb3f98 on OT3-1517.
+- Queue: rank 7 (HiDPI UI, OT3-1521/1519) and rank 8 (mips for 31 world textures, OT3-1070) specs; read s1280 A-D
+  and the s990 A/Bs (`?todease`, `?floatscene`, `?iwglint`) once the coordinator runs them.
