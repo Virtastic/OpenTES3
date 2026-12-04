@@ -1920,6 +1920,8 @@ local function dispatch(cmd)
         if enRec then core.sendGlobalEvent('mpTestSetEnabled', { id = enRec, on = enOn == '1' }) end
         -- activate:<recordId>: the hand's Activate on the nearest content object of that record
         -- (a lever, a crank, a chest), through the engine's own activation (s211).
+        -- OT3-1629 (s1567): dispose: presses the open loot window's Dispose of Corpse (test builds).
+        if cmd == 'dispose' then core.sendGlobalEvent('mpTestDisposeCorpse', {}) end
         local actRec = cmd:match('^activate:(.+)$')
         if actRec then core.sendGlobalEvent('mpTestActivate', { id = actRec }) end
         -- objpose:<recordId>: publish objPose for the nearest ref of that record (s225, OT3-307).

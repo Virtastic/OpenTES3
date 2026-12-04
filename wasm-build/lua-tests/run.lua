@@ -7215,6 +7215,16 @@ do
   check('a canonical container state resolves the container before writing the row (finding 159)',
     rAt ~= nil and sc:find('if types.Container.objectIsInstance(obj) then', 1, true) ~= nil
     and rAt < sc:find('reconcile.reconcileInventory({', 1, true), tostring(rAt))
+  -- OT3-1629 (s1567): `dispose` presses the loot window's Dispose of Corpse through the engine hook.
+  do
+    local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+    local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    check('s1567 hook: dispose -> mpTestDisposeCorpse -> mp.testDisposeCorpse (the button handler, TEST_HOOKS)',
+      pl:find("if cmd == 'dispose' then core.sendGlobalEvent('mpTestDisposeCorpse', {}) end", 1, true) ~= nil
+      and gl:find('mpTestDisposeCorpse = function()', 1, true) ~= nil and gl:find('mp.testDisposeCorpse()', 1, true) ~= nil
+      and lb:find('api["testDisposeCorpse"]', 1, true) ~= nil and lb:find('cw->testDisposeCorpse();', 1, true) ~= nil)
+  end
   local r = o:sub((o:find('handlers.MP_ContainerOpResult', 1, true)))
   check('a refused put moves the object back into the pack', r:find("elseif op.op == 'put' then", 1, true) ~= nil
     and r:find('piece:moveInto(inv)', 1, true) ~= nil)

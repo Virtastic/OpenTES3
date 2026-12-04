@@ -3533,6 +3533,12 @@ local eventHandlers = {
     -- script then takes the ScriptActivate route exactly as a click does (s211).
     -- OT3-878: a ref mid-teleport (count 0) is invisible to the search for that frame: looked for
     -- again each frame for HOOK_REF_WAIT seconds before the miss is said (retry.again).
+    -- OT3-1629 (s1567): the loot window's Dispose of Corpse, through its own handler (TEST_HOOKS).
+    mpTestDisposeCorpse = function()
+        if not mp.testDisposeCorpse then print('[mp] mpTestDisposeCorpse: engine built without OMW_TEST_HOOKS'); return end
+        mp.testDisposeCorpse()
+        print('[mp] mpTestDisposeCorpse: pressed')
+    end,
     mpTestActivate = function(data)
         retry.again(function(last)
             local player = playerScript()

@@ -842,3 +842,10 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **Read, no defect:**
   - Corpse loot: one shared death row and a per-character looted copy (DECISIONS OT3-420, finding 069); a friend's loot of the same corpse is their own copy. The row and every copy go when the death is forgotten (liveDeaths), so a respawned actor never stands up with a looter's leftovers.
   - Respawn: on the shared world clock, paced by traffic (OT3-641), never on top of a killer still in the cell; levelled spawns re-rolled by the holder (OT3-664). Rest moves only the rester's own clock, so a friend's rest does not respawn a dungeon.
+
+## Pass 94 (2026-12-04): the hotfix 10 proof run (4af9ae17): s1545, s1551, s1553; s1567
+
+- s1545 (friend fade): a scenario defect. `Player->Cast "<spell>" Player` only selects the spell on the player (OpCast), so no frame ever had an effect. A now casts minted Chameleon and Invisibility spells, and B's puppet must carry each one before its frame. The mask is now A's box only, because the swaying tree tops put a solid A at 0.726.
+- s1551 (Seyda border): a scenario defect. At y -70600 the border is the shore of the bay, with LAND below the water line, so A drifted in the water. The spots moved to dry ground at y -69250, checked against the ESM's LAND.
+- s1553 (barter crate): a real defect, finding 159 (OT3-1630). The server row written on cell entry was wiped by the Barter window's first resolve().
+- s1567: written for finding 158 (dispose of a corpse, then the respawn), with a TEST_HOOKS button hook. Unrun.

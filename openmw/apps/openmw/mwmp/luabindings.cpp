@@ -42,6 +42,7 @@
 #include <components/esm3/loadskil.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include "../mwgui/bookwindow.hpp"
+#include "../mwgui/container.hpp"
 #include "../mwgui/countdialog.hpp"
 #include "../mwgui/dialogue.hpp"
 #include "../mwgui/enchantingdialog.hpp"
@@ -1838,6 +1839,27 @@ namespace MWMP
         // RemoveItem / Lock / Unlock record their real ScriptEffect notes (the mwscript: hook, s209).
         // OT3-1578: an optional third argument names the script the line runs as (see
         // DialogueManager::testRunResult): mwscriptas:<script>:<record>:<line>.
+        // OT3-1629 (test builds only, s1567): the open loot window's Dispose of Corpse button, through
+        // its own click handler (ContainerWindow::onDisposeCorpseButtonClicked: take all, then the MP
+        // disable-and-mark of finding 158). Queued like a click; a no-op unless a corpse's window is up.
+        api["testDisposeCorpse"] = [luaManager = context.mLuaManager]() {
+            luaManager->addAction(
+                [] {
+                    MWBase::WindowManager* base = &*MWBase::Environment::get().getWindowManager();
+                    if (base->getMode() != MWGui::GM_Container)
+                        return;
+                    for (MWGui::WindowBase* w : base->getGuiModeWindows(MWGui::GM_Container))
+                    {
+                        auto* cw = dynamic_cast<MWGui::ContainerWindow*>(w);
+                        if (cw != nullptr && cw->testCanDispose())
+                        {
+                            cw->testDisposeCorpse();
+                            return;
+                        }
+                    }
+                },
+                "mpTestDisposeCorpse");
+        };
         api["testRunResult"] = [luaManager = context.mLuaManager](const MWLua::GObject& object, std::string_view line,
                                    sol::optional<std::string_view> as) {
             std::string script(line);
