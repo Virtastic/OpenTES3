@@ -17917,6 +17917,85 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- Finding 074: a drop of ours picked up again before the server named it (ObjectSpawnAck). The
+-- activation is held (nothing could name the take); a window pickup that already happened is
+-- asked for by its net id once the ack names it, instead of a silent native take that left the
+-- server's placement standing (the item back in the world for everyone while we held it).
+print('objects.lua -- a drop picked up again before its ack is asked for by its net id (finding 074)')
+do
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+  local env = stubs.install({})
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  ty.Item.isCarriable = function() return true end
+  ty.Book = { objectIsInstance = function() return false end }
+  ty.Miscellaneous = { objectIsInstance = function() return true end }
+  ty.Actor.objectIsInstance = ty.Actor.objectIsInstance or function() return false end
+  local handlers = {}
+  package.loaded['openmw.interfaces'].Activation = { addHandlerForType = function(t, fn) handlers[#handlers + 1] = fn end }
+  local picks = {}
+  package.loaded['openmw.mp'].takeWindowPickups = function() local out = picks; picks = {}; return out end
+  local objects = require('scripts.mp.objects')
+  local me = { id = 'me' }
+  objects.init({ playerFn = function() return me end, ownIdFn = function() return 1 end,
+    ownCellKeyFn = function() return '-2,-10' end, noticeFn = function() end })
+  local function item(id)
+    local o = { id = id, recordId = 'misc_com_bucket_01', count = 1, position = { x = 0, y = 0, z = 0 } }
+    o.rotation = { getYaw = function() return 0 end }
+    function o:isValid() return true end
+    return o
+  end
+  local function lastTemp()
+    local t
+    for _, c in ipairs(env.calls.events) do if c.name == 'ObjectSpawnRequest' then t = c.body.tempId end end
+    return t
+  end
+  local function takes()
+    local out = {}
+    for _, e in ipairs(env.calls.events) do if e.name == 'ObjectTakeRequest' then out[#out + 1] = e.body end end
+    return out
+  end
+  -- (1) activated before the ack: held, nothing asked (nothing could name it)
+  local b1 = item('drop1')
+  objects.requestSpawn(b1, { x = 0, y = 0, z = 0 }, '-2,-10', true)
+  local t1 = lastTemp()
+  check('an unnamed drop of ours is held on activation', handlers[1](b1, me) == false)
+  check('...and nothing is asked yet', #takes() == 0)
+  objects.handlers.MP_ObjectSpawnAck({ tempId = t1, netId = 701 })
+  check('named: the activation asks for it by its net id', handlers[1](b1, me) == false and #takes() == 1
+    and takes()[1].net == 701, tostring(#takes()))
+  -- (2) picked up with a window open before the ack: asked for when the ack names it
+  local b2 = item('drop2')
+  objects.requestSpawn(b2, { x = 0, y = 0, z = 0 }, '-2,-10', true)
+  local t2 = lastTemp()
+  b2.count = 0
+  picks = { { ref = b2, content = false, recordId = 'misc_com_bucket_01', count = 1, cellKey = '-2,-10' } }
+  objects.pollWindowPickups(1)
+  objects.pollUnackedTakes(1)
+  check('a window pickup of an unnamed drop waits for its name', #takes() == 1)
+  objects.handlers.MP_ObjectSpawnAck({ tempId = t2, netId = 702 })
+  local t = takes()[2]
+  check('the ack asks for the take by its net id', t ~= nil and t.net == 702 and t.itemId == 'misc_com_bucket_01'
+    and t.n == 1 and t.cellKey == '-2,-10')
+  objects.handlers.MP_ObjectTakeResult({ opId = t and t.opId, ok = true })
+  objects.pollUnackedTakes(2)
+  check('...once', #takes() == 2)
+  -- (3) a drop the server refused: the pickup already put it back where it belongs, nothing asked
+  local b3 = item('drop3')
+  objects.requestSpawn(b3, { x = 0, y = 0, z = 0 }, '-2,-10', true)
+  local t3 = lastTemp()
+  b3.count = 0
+  picks = { { ref = b3, content = false, recordId = 'misc_com_bucket_01', count = 1, cellKey = '-2,-10' } }
+  objects.pollWindowPickups(3)
+  objects.handlers.MP_ObjectSpawnRefused({ tempId = t3, reason = 'rate' })
+  objects.pollUnackedTakes(4)
+  check('a refused drop picked up again asks nothing', #takes() == 2)
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.world'] = nil
+end
+
 -- OT3-314: a completed barter is reported once, at the close, with the player's side whole.
 print('objects.lua -- BarterDone at the close of a Barter window (OT3-314)')
 do

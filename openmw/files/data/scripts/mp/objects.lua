@@ -84,6 +84,10 @@ local pendingOps = {} -- opId -> {op=, itemId=, n=, key=, obj=}
 local pendingTakes = {} -- opId -> {obj=, at=}: pickups awaiting the server's answer
 local bookReads = {} -- obj.id -> {obj=, ck=, addr=, rec=, before=, at=}: a placed book open to read (OT3-600)
 local BOOK_READ_WATCH_S = 600 -- how long an open book is watched for its window's Take
+-- Finding 074: takes made natively of our own drop before the server named it (ObjectSpawnAck):
+-- obj.id -> {obj=, ck=, rec=, n=, at=}; asked for by its net id once the ack maps one.
+local unackedTakes = {}
+local UNACKED_TAKE_S = 10
 local recentPickups = {} -- obj.id -> time (belt+braces beside the byId echo skip)
 local doorPending = {} -- obj.id -> {obj=, at=}
 local containerOpenPending = {} -- obj.id -> {obj=, at=}: deferred first read, see above
@@ -880,6 +884,12 @@ local function onItemActivate(object, actor)
     local ck = cellKeyOfObj(object)
     if isChargenCell(ck) then return nil end -- tutorial cells are local-only, by design
     local addr = addrOf(object)
+    -- Finding 074: OUR OWN DROP, NOT NAMED YET. A drop is placed at once and named by the
+    -- server's ObjectSpawnAck a round trip later; picked up again in between, nothing could name
+    -- it, the take ran natively unreported, and the server's placement stood: the item was back
+    -- in the world for everyone (and for us on the next load) while we held it too. The take
+    -- waits for the name: held here, and a click a moment later asks for it by its net id.
+    if not addr and objects.isUnackedDrop(object) then return false end
     if not addr then
         -- Nothing on the wire can name this object, so there is nothing to ask about. Native,
         -- and unreported -- the same outcome the old announce path had for it.
@@ -951,7 +961,11 @@ function objects.pollWindowPickups(now)
             bookReads[obj.id] = nil -- a book read earlier and picked up now: asked for once, here
             local netId = objIdToNet[obj.id]
             local addr = netId and { net = netId } or (pk.content and { ref = obj }) or nil
-            if addr then
+            if not addr and objects.isUnackedDrop(obj) then
+                -- Finding 074: our own drop, not named yet: asked for once the ack names it.
+                unackedTakes[obj.id] = { obj = obj, ck = pk.cellKey, rec = pk.recordId,
+                    n = math.max(1, math.floor(tonumber(pk.count) or 1)), at = now }
+            elseif addr then
                 local n = math.max(1, math.floor(tonumber(pk.count) or 1))
                 opCounter = opCounter + 1
                 pendingTakes[opCounter] = { obj = obj, at = now, taken = { rec = pk.recordId, n = n } }
@@ -961,6 +975,40 @@ function objects.pollWindowPickups(now)
                 body.n = n
                 mp.sendEvent('ObjectTakeRequest', body)
             end
+        end
+    end
+end
+
+-- Finding 074: is this object a drop of ours the server has not named yet (ObjectSpawnAck)?
+function objects.isUnackedDrop(obj)
+    if not obj then return false end
+    for _, o in pairs(pendingSpawns) do
+        if o == obj or o.id == obj.id then return true end
+    end
+    return false
+end
+
+-- Finding 074: a native take of an unnamed drop of ours, asked for once the ack names it. One
+-- the server refused to place (ObjectSpawnRefused) or never answered is our pack's already: the
+-- placement never stood, so there is nothing to ask.
+local function askUnackedTake(u, netId)
+    opCounter = opCounter + 1
+    pendingTakes[opCounter] = { obj = u.obj, at = core.getRealTime(), taken = { rec = u.rec, n = u.n } }
+    mp.sendEvent('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId,
+        itemId = worldmp.toNet(u.rec), n = u.n })
+end
+
+function objects.pollUnackedTakes(now)
+    for id, u in pairs(unackedTakes) do
+        local netId = objIdToNet[id]
+        if netId then
+            unackedTakes[id] = nil
+            netToObj[netId] = nil
+            objIdToNet[id] = nil
+            recentTakes[netId] = now
+            askUnackedTake(u, netId)
+        elseif not objects.isUnackedDrop(u.obj) or now - u.at > UNACKED_TAKE_S then
+            unackedTakes[id] = nil
         end
     end
 end
@@ -1732,6 +1780,14 @@ handlers.MP_ObjectSpawnAck = function(data)
     local obj = pendingSpawns[data.tempId]
     pendingSpawns[data.tempId] = nil
     pendingDrops[data.tempId] = nil
+    -- Finding 074: picked up again before this ack named it: the take is asked for now.
+    local u = obj and data.netId and unackedTakes[obj.id]
+    if u then
+        unackedTakes[obj.id] = nil
+        recentTakes[data.netId] = core.getRealTime()
+        askUnackedTake(u, data.netId)
+        return
+    end
     if not (obj and obj:isValid() and data.netId) then return end
     -- Own-Place-echo decision: keep OUR local object as the net object (no flicker);
     -- the Place broadcast that follows finds the netId mapped and skips.
@@ -3318,6 +3374,7 @@ function objects.tick(now)
     end
     guard.step('objects.windowPickups', function() objects.pollWindowPickups(now) end) -- finding 060, before the book reads
     guard.step('objects.bookReads', function() objects.pollBookReads(now) end) -- OT3-600
+    guard.step('objects.unackedTakes', function() objects.pollUnackedTakes(now) end) -- finding 074
     -- OT3-278: a spawn whose answer never came and whose object is gone: the ack and the refusal
     -- both do nothing for an invalid object, and the row was kept for the life of the session.
     for tempId, obj in pairs(pendingSpawns) do
@@ -3486,6 +3543,7 @@ function objects.reset()
     recentPickups = {}
     pendingTakes = {}
     bookReads = {} -- OT3-600
+    unackedTakes = {} -- finding 074
     doorPending = {}
     containerOpenPending = {}
     scriptItemOps = {}
