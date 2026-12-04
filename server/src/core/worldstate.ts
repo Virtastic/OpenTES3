@@ -3997,6 +3997,8 @@ export class WorldState {
     // crossing the record never followed: an older row, a missed ActorCellChange) is re-filed here
     // first, so its death and its row share one cell doc (see rehomeNet).
     if (ref.kind === 'net') await this.netHomeHere(cellKey, ref.key);
+    // Finding 124: its next life (a spriggan's resurrect, a reset) takes its scripts' changes again.
+    this.scriptOrders.forgetActor(ref.key);
     const doc = await this.cells.get(cellKey);
     const nowH = absGameHours(this.cells.worldM7().time);
     const deaths = this.deathsOf(doc, nowH);

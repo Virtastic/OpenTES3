@@ -129,6 +129,46 @@ test("ScriptOrders: finding 065 (s1343) Ra'tesh's bribe and the duel's restore -
   assert.equal(results2.at(-1), 'rate', 'one stat ordered past its own bound');
 });
 
+test('ScriptOrders: finding 124 a clan vampire\'s ModRestoration 75 (Vampire_Aundae `done`) is the actor\'s one-shot, not each client\'s', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brin');
+  const res = o('stat', { op: 'mod', stat: 'restoration', value: 75 }, REF, 'Vampire_Aundae');
+  assert.equal(await r.orders.handle(a, res), 'forwarded', 'the first client to see her');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, res), 'mod_applied', 'a friend\'s client arriving later: its local `done` was 0');
+  r.tick(3_600_000);
+  assert.equal(await r.orders.handle(a, res), 'mod_applied', 'A\'s relog (a fresh client, `done` 0 again)');
+  assert.equal(r.toPeer().length, 1, '+75 once, as in the single-player game');
+  assert.equal(await r.orders.handle(a, o('stat', { op: 'mod', stat: 'restoration', value: 75 }, REF2, 'Vampire_Aundae')), 'forwarded', 'another vampire');
+  // Her death forgets it: a respawned or resurrected actor takes it again.
+  r.orders.forgetActor(REF.key);
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, res), 'forwarded', 'her next life');
+  // Gedna Relvel (Plague_Gedna): two friends of one level arriving minutes apart boost her once.
+  const g = (v: number) => o('stat', { op: 'mod', stat: 'health', value: v }, REF2, 'Plague_Gedna');
+  assert.equal(await r.orders.handle(a, g(2000)), 'forwarded');
+  r.tick(120_000);
+  assert.equal(await r.orders.handle(b, g(2000)), 'mod_applied');
+});
+
+test("ScriptOrders: finding 124 a weakening and its restore pair up -- the next briber's bribe and restore reach Karrod, a second concurrent bribe does not stack", async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brin');
+  const k = (v: number) => o('stat', { op: 'mod', stat: 'strength', value: v }, REF, 'karrodScript');
+  assert.equal(await r.orders.handle(a, k(-40)), 'forwarded', 'A\'s bribe');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, k(-40)), 'mod_applied', 'B\'s bribe while A\'s holds: Karrod is weakened once, not -80');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(a, k(40)), 'forwarded', 'A\'s restore after the duel');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, k(40)), 'mod_applied', 'B\'s restore: never above the record');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, k(-40)), 'forwarded', 'a later bribe works again');
+  assert.equal(await r.orders.handle(b, k(40)), 'forwarded', 'and its restore');
+});
+
 test('ScriptOrders: a per-frame order is one order; repeats come back after the window; rate per ref per kind', async () => {
   const r = rig();
   const a = r.add(7, 'Avis');

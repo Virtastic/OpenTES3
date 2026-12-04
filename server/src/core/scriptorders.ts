@@ -59,6 +59,17 @@
 //     ('story_mismatch'). The same rule as the class table off (quests.ts OT3-670: the peer's copy
 //     of the script runs on the fighter's value). A fighter's own copy is always taken, and with
 //     nobody fighting it, nothing changes.
+//   - Finding 124: a RELATIVE stat order (ModHealth, ModRestoration ...) on one actor is a one-shot
+//     of that actor, not of each client. The scripts issuing them gate the change on a local of the
+//     actor (Vampire_Aundae/_Berne/_Quarra's `done`, Plague_Gedna's `doonce`, the spriggans'
+//     `playonce`), and on a client that local is the client's: every friend whose client first sees
+//     a clan vampire, and every relog or page reload, ran `ModRestoration 75` again, so the one
+//     shared vampire climbed +75 per visit; Gedna Relvel gained level*800 health per arriving
+//     client. Per (holder session, actor or copy, script, stat, |value|) the server keeps the net
+//     sign of what it forwarded; an order is taken only while the net stays 0 or the first order's
+//     sign (a bribe and its restore: -40 then +40, again for the next briber). Anything past that
+//     is dropped ('mod_applied'). The actor's death (resurrect: spriggans) and a new holder session
+//     (fresh actors) forget it.
 //   - OT3-900: an order from a script whose effect on other actors the server computes itself
 //     (ashvampire: each ash vampire a character killed weakens THEIR Dagoth Ur, core/deathweakens.ts)
 //     is dropped ('server_computed'): the weakening comes from the character's facts, not a copy of
@@ -131,7 +142,7 @@ export type OrderResult =
   | 'forwarded' | 'peer' | 'unknown' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
   | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap'
   | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended' | 'fork_refused'
-  | 'relocated' | 'deferred' | 'story_mismatch' | 'server_computed';
+  | 'relocated' | 'deferred' | 'story_mismatch' | 'server_computed' | 'mod_applied';
 
 /** OT3-902: the order kinds that change the ordered actor's own condition. */
 export const SELF_KINDS = new Set(['stat', 'spell', 'aisetting', 'resurrect']);
@@ -210,6 +221,8 @@ export class ScriptOrders {
   private static readonly MAX_REMEMBERED = 4096;
 
   private readonly recent = new Map<string, number>(); // dedupe key -> at
+  /** Finding 124: one-shot relative stat orders, key -> { net, first } (see the header). */
+  private readonly modNet = new Map<string, { net: number; first: number }>();
   private readonly rates = new Map<string, number[]>(); // rate key -> times
   /** OT3-357: refKey -> the travel / wander order waiting for another player's conversation. */
   private readonly deferred = new Map<string, { timer: NodeJS.Timeout; since: number }>();
@@ -328,6 +341,18 @@ export class ScriptOrders {
     if (!this.withinRate(`k|${player.charId}|${ref.key}|${rateKind}`, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, at)
       || !this.withinRate(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
 
+    // Finding 124: a relative stat change is the actor's one-shot, not each client's.
+    if (kind === 'stat' && args.op === 'mod' && typeof args.value === 'number' && args.value !== 0) {
+      const key = `${holder.id}|${vphase ?? ''}|${ref.key}|${(o.script ?? '').toLowerCase()}|${args.stat}|${Math.abs(args.value)}`;
+      const sign = Math.sign(args.value);
+      const cur = this.modNet.get(key);
+      const next = (cur?.net ?? 0) + sign;
+      const first = cur?.first ?? sign;
+      if (next !== 0 && next !== first) return drop('mod_applied', { stat: String(args.stat), value: args.value });
+      if (this.modNet.size >= ScriptOrders.MAX_REMEMBERED && !cur) this.modNet.clear();
+      this.modNet.set(key, { net: next, first });
+    }
+
     // A follower / escort of THIS character: one owner per actor (the recruit's arbitration).
     if (kind === 'ai' && toPlayer && (args.package === 'follow' || args.package === 'escort')) {
       const escort = args.package === 'escort'
@@ -427,6 +452,12 @@ export class ScriptOrders {
     const t = setTimeout(step, ScriptOrders.ORDER_DEFER_STEP_MS);
     t.unref?.();
     this.deferred.set(o.ref.key, { timer: t, since });
+  }
+
+  /** Finding 124: the actor died (or was reset): its next life takes its scripts' changes again. */
+  forgetActor(refKey: string): void {
+    const tag = `|${refKey}|`;
+    for (const k of this.modNet.keys()) if (k.includes(tag)) this.modNet.delete(k);
   }
 
   /** Clears waiting orders (shutdown, tests). */

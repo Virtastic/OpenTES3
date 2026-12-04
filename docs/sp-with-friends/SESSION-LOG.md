@@ -501,3 +501,16 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   privatespawn, questscan, sothamachine), with retail data: 250 of 250 pass.
 - Lead: run the worktree suite (with play/ and mwdata) at least once per pass. The snapshot alone
   hides every test that reads the page.
+
+## Pass 51 (2026-12-04): open hunt (Arena, Thirsk, books, one-shot NPC scripts)
+
+- **Vivec Arena:** the duels are s496/s1180. HR_CowardDisgrace (Rothis against Brethas, with no
+  player fighting) is client-class. Its stage 70 only runs for characters at stage 10 or later who
+  share the phase. No defect found.
+- **Thirsk mead hall:** every chieftain and rubble toggle is a client-class journal gate, so it is
+  per character (finding 053's rule). No defect found.
+- **Books that teach spells:** these were covered in pass 34.
+- **Found finding 124** (OT3-1588): relative stat orders from one-shot NPC scripts stacked once per
+  client.
+- Lead: a scenario where two friends enter a clan lair (for example Aundae's) one after the other.
+  The peer should log only one `stat restoration` order for each vampire.
