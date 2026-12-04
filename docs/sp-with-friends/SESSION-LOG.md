@@ -1226,3 +1226,13 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **Finding 183 (OT3-1665), fixed:** a client-class AddItem of a weapon/ammo on a living puppet is also an
   `arm` order; the holder's `mp.armItem` tops the peer actor up to the count, never above. Needs an engine
   rebake and a peer rebuild.
+- **Read, no defect: Godsreach and the Mournhold manors** (scripts on refs in `Mournhold, Godsreach` and the
+  House/Manor cells, classes from a fresh scan-quests run): enoScript, DrothCopy, Alen_note (journal-gated
+  enable/disable: per-character `disabled` facts), DrothGeon, SalasDead, WarlordOren, velnyaWalkScript's
+  OnDeath (client OnDeath journal on a peer actor, the kill-credit path), SadriDoor / SadriTadera (OnActivate
+  journal, per character), GavisScript (client class: the summons' Enable/Disable and the door Lock are
+  per-character ref facts, the MS_Summoner fight runs on the peer's enabled creatures for that phase),
+  velnyaWalkScript reading `"taren andoren".walkstate` (both client class: same engine, no split),
+  ThendasTravel (world class, walking only). Ignatius, Thrud and High Pockets already have findings
+  (119, 130, 118).
+- Next finding 184.
