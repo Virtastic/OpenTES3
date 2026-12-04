@@ -141,3 +141,24 @@ Notes on the query:
 Cost: none for the query. The AMD rule is a 1-2 line page change to `rank2-all.diff` (no rebake of C++, it rides a page
 deploy). Risk: misclassifying a discrete AMD part as igpu caps its shadows at 2048, which is a visible but harmless
 change.
+
+## Compile/link stalls after hotfix 11 (pass 186)
+
+Hotfix 11 carries both counters: WebGPU `pipelinesNew=`/`pipelineMs=` (OT3-1074 follow-up) and WebGL2
+`programsNew=`/`linkMs=`/`linkMaxMs=` (OT3-1649, fc382d15f; printed only when non-zero). The read-only script
+`docs/graphics-overhaul/tools/compile-stalls.py` (stdlib, no writes, prints no session/account/IP/cell) buckets them
+per renderer + adapter class (nvidia, amd, intel, apple, mobile, software, other, unknown = default WebGL2 with no
+adapter) and splits windows with `worstFrameMs >= 250` into: with a compile in the same window, compile-explained
+(`linkMaxMs` or `pipelineMs` >= half the worst frame), streaming (`sfsStallMs` >= 60%), and other. It prints at most
+10 lines: two summary lines, then one row per class with p50/p95 of the counts and ms. `oldEngine=` counts WebGPU
+windows with no `pipelinesNew` field (pre-hotfix clients).
+
+Coordinator only, after hotfix 11 ships, with the usual ok for ssh:
+
+```
+ssh <box> 'sudo -n python3 - /opt/opentes3-mp/data --hours 24' < docs/graphics-overhaul/tools/compile-stalls.py
+```
+
+Tested only on a synthetic 400-line log (scratch, not committed). Reading it: a high compile-explained share on a
+class means a pipeline prewarm (WebGPU) or the COMPLETION_STATUS parallel link (`webgl2-program-link-stalls.md`) is
+the fix; a high `other` share means the stalls are not compile and the hang/streaming notes apply.
