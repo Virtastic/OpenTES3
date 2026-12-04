@@ -59,6 +59,17 @@ export const CREDIT_BACK_MS = 30_000; // the same window economy.ts gives a gold
  *  effect that made it, so it is never a possession -- not in the pack, not a credit, not a stored
  *  equipment slot. Retail names every one bound_* (the sMagicBound*ID GMSTs). */
 export function isConjuredBound(id: string): boolean { return id.toLowerCase().startsWith('bound_'); }
+/** Finding 073: A GOLD PILE IS gold_001 IN THE PACK. The world's gold refs are gold_005, gold_010,
+ *  gold_025 and gold_100; a take of one (ActionTake, InventoryWindow::pickUpObject: Class::isGold,
+ *  count *= value) adds count x value of gold_001 to the inventory, and gold_005..gold_100 never
+ *  appear there. A pickup credit named the ref's record and one unit, so it never matched the gold
+ *  the declaration showed (live 2026-12-03: two gold_025 piles in Seyda Neen, 50 gold unexplained,
+ *  both credits left unspent). Every credit is therefore kept in pack units. Retail's pile values
+ *  are their suffixes (Gold_005 = 5 ... Gold_100 = 100). */
+export function goldUnits(id: string | undefined, n: number): { id: string | undefined; n: number } {
+  const m = id === undefined ? null : /^gold_(005|010|025|100)$/i.exec(id);
+  return m ? { id: 'gold_001', n: n * Number(m[1]) } : { id, n };
+}
 export const PENDING_MS = 10_000;     // a credit may land this long after the declaration
 export const RING = 32;               // credits kept per character
 export const MAX_PENDING = 16;        // unmatched increases held per character
@@ -124,6 +135,7 @@ export class ItemSources {
   credit(p: Player, kind: CreditKind, id: string | undefined, n: number, cellKey?: string, now = Date.now(), client = false): void {
     if (this.mode === 'off' || p.system === true || !p.charId) return;
     const s = this.state(p.charId, p.accountKey);
+    ({ id, n } = goldUnits(id, n));
     const lid = id?.toLowerCase();
     const uses = lid === undefined ? (WILDCARD_USES[kind] ?? 1) : Math.max(1, Math.floor(n));
     // A credit that arrives after the declaration settles what is waiting for it first.
@@ -163,8 +175,10 @@ export class ItemSources {
     if (p.system === true || !p.charId || n <= 0) return 0;
     const s = this.chars.get(p.charId);
     if (!s) return 0;
-    const lid = id.toLowerCase();
-    let need = Math.floor(n);
+    const g = goldUnits(id, n);
+    const lid = g.id!.toLowerCase();
+    const scale = Math.floor(g.n) / Math.max(1, Math.floor(n)); // spent units are reported in the caller's units
+    let need = Math.floor(g.n);
     for (let k = 1; k <= RING && need > 0; k++) {
       const c = s.ring[(s.head - k + RING) % RING];
       if (!c || c.client || c.id !== lid || c.n <= 0 || now - c.at > CREDIT_BACK_MS) continue;
@@ -173,7 +187,7 @@ export class ItemSources {
       c.n -= t;
       need -= t;
     }
-    return Math.floor(n) - need;
+    return Math.floor((Math.floor(g.n) - need) / scale);
   }
 
   /**

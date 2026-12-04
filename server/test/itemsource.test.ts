@@ -465,3 +465,22 @@ test('finding 058: loot taken in a chargen cell (reported nowhere) is likely, ne
   s.sweep(5000 + CREDIT_BACK_MS + 1 + PENDING_MS + 1);
   assert.equal(got('unexplained', 'none'), 1);
 });
+
+// Finding 073: a gold pile's take adds count x value of gold_001 to the pack (Class::isGold); the
+// pickup credit names the ref's record (gold_025, one unit). Live 2026-12-03: two gold_025 piles,
+// 50 gold unexplained, both credits left unspent.
+test('finding 073: a gold_025 pickup credit explains 25 gold_001 in the pack', () => {
+  const s = fresh(); const p = P();
+  s.reportCredits(p, 'pickup', [{ id: 'gold_025', n: 1 }], '-2,-8', 1000);
+  s.reportCredits(p, 'pickup', [{ id: 'Gold_025', n: 1 }], '-2,-8', 1200);
+  s.observe(p, before({ ...BASE, gold_001: 10 }), inv({ ...BASE, gold_001: 60 }), 1500);
+  s.sweep(1500 + PENDING_MS + 1);
+  assert.equal(got('unexplained', 'none'), 0, 'the two piles explain the 50 gold');
+  assert.equal(got('explained', 'pickup'), 1);
+  // a credit that lands after the declaration settles it the same way
+  const s2 = fresh(); const p2 = P('c2');
+  s2.observe(p2, before({ ...BASE, gold_001: 0 }), inv({ ...BASE, gold_001: 100 }), 1000);
+  s2.credit(p2, 'pickup', 'gold_100', 1, '-2,-8', 1100);
+  s2.sweep(1000 + PENDING_MS + 1);
+  assert.equal(got('unexplained', 'none'), 0);
+});

@@ -185,6 +185,7 @@ States as they were at that conversion; Plane has the current ones.
 
 The next finding is 072.
 The next finding is 073.
+The next finding is 074.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -194,3 +195,4 @@ The next finding is 073.
 | 070 | An enemy aggroed, left and returned to is invisible (player report, live hotfix 3) | combat, cell loading, phases/ghosts, rendering | high if real | NOT REPRODUCED (s1481 on WebGL2 and WebGPU). Ghost/variant pass (OT3-1453): a private fight dropped while its fighter is behind a load screen (the normal end: the copy retires 2 s after the door) never sent them the OT3-816 restore; now owed and paid on their next cell state (phasereturn1453.test.ts). Phased leave/return stream checked server-side: fine. s1481 extended (first-person frames, strict fork checks, D's ghost, 6c party-kept fork); runs after the gate | [070](070-invisible-aggro-reentry.md) |
 | 071 | A killed actor some script Enables (s1221's skaal hunter) stood up again in the session: the unanswered fork-body hide and a view-shift hide were what the script waited for | per-character world, kill effects, quests | medium | fixed, unbaked (peer). OT3-1501 | [071](071-killed-actor-script-reenabled-in-session.md) |
 | 072 | A scripted door's local written as it teleports (Cavern of the Incarnate's state 10 -> 0) was dropped as out of reach: the door replays its countdown and pulls the player back in (live: the census doors' drops) | scripts, persistence, doors | medium | fixed, unbaked (peer; OT3-1504) | [072](072-door-local-lost-on-teleport.md) |
+| 073 | A gold pile (gold_005/010/025/100) picked up was logged as unexplained gold: the credit named the pile, the pack holds gold_001 x value (live: 50 gold in Seyda Neen) | anti-cheat false positive (observe), items | low-medium (operations) | fixed, unbaked (peer). The lighthouse book lead is in the file, not resolved | [073](073-gold-pile-pickup-unexplained.md) |
