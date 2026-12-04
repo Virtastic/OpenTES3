@@ -2139,3 +2139,12 @@ on the collision box's plane (BL1 unfixed). So OT3-1202 is not done, but is now 
 striker and watchers together (engine + peer ship together). `look-OT3-1233-plan.md` gained a re-checked
 dependency section (BL3 satisfied in code, BL1 open, keep BL1 before BL6); `look-OT3-1220-plan.md` gained a
 two-client harness scenario outline (WebGL2 + WebGPU) for proving OT3-1220 after the bake. Comments on OT3-1202/1220.
+
+## Pass 168 (2026-12-04): OT3-1202 engine fix written
+
+`fix-OT3-1202.diff` (in `~/opentes3-work/gfx-diffs-combined/`, base `f4b6d68af`, applies clean): new
+`mwmp/hitcontact.hpp` puts the melee contact on an ellipse of the victim's half extents turned by its yaw
+(inset 0.85, height 25-85%) and pulls `projectileHit`'s physics point onto it. No extra ray. Host test
+`mwmp/test/hitcontact_test.cpp` 45/45 pass, 37 fail against the old formula; `syn.sh` combat.cpp rc=0.
+Plan in `look-OT3-1202-plan.md`. Needs engine rebake + peer rebuild; then BL6 (OT3-1233) can follow.
+Notes only; the coordinator applies the diff.
