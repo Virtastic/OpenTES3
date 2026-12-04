@@ -578,3 +578,35 @@ test('ScriptOrders: finding 054 an NPC-on-NPC StartCombat names its orderer (kil
   await r.orders.handle(r.add(11, 'Far', '20,20'), o('combat', { on: true, target: "ra'zahr" }));
   assert.equal(noted.length, 2, 'not a fight on the player, a StopCombat or an order out of reach');
 });
+
+test('ScriptOrders: OT3-1652 (finding 176) BecomeWerewolf on a peer NPC reaches the holder once per change; a respawn takes it again', async () => {
+  assert.equal(orderArgsOk('werewolf', { on: true }), true);
+  assert.equal(orderArgsOk('werewolf', { on: false }), true);
+  assert.equal(orderArgsOk('werewolf', {}), false);
+  assert.equal(orderArgsOk('werewolf', { on: 1 }), false);
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brin');
+  const ww = (on: boolean, ref = REF) => o('werewolf', { on }, ref, 'skaalwere1Script');
+  assert.equal(await r.orders.handle(a, ww(true)), 'forwarded', 'the first client to see the siege werewolf');
+  const sent = r.toPeer();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.body.kind, 'werewolf');
+  assert.deepEqual(sent[0]!.body.args, { on: true });
+  // wildwereScript calls BecomeWerewolf every frame, on every client that sees a hound.
+  for (let i = 0; i < 30; i++) {
+    r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+    assert.equal(await r.orders.handle(i % 2 ? a : b, ww(true)), 'idempotent');
+  }
+  assert.equal(r.toPeer().length, 1, 'one form change, not one per frame or per client');
+  assert.equal(await r.orders.handle(a, ww(true, REF2)), 'forwarded', 'another hound');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(a, ww(false)), 'forwarded', 'UndoWerewolf is a change');
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, ww(true)), 'forwarded', 'and turning again is one');
+  // The actor died and respawned a man: its script's next BecomeWerewolf turns it again.
+  r.orders.forgetActor(REF.key);
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, ww(true)), 'forwarded');
+  assert.equal(r.toPeer().length, 5);
+});

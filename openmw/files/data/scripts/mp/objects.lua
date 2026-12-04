@@ -3259,6 +3259,7 @@ local EFFECT_KINDS = {
     kill = true, move = true, ai = true, combat = true,
     -- OT3-291: order-only kinds (a client-class script on a puppet; never applied here).
     aisetting = true, cast = true, spell = true, stat = true, resurrect = true,
+    werewolf = true, -- OT3-1652: BecomeWerewolf / UndoWerewolf on a puppet NPC
 }
 objects.EFFECT_KINDS = EFFECT_KINDS
 
@@ -3286,6 +3287,8 @@ local function effectArgs(n)
         return { spell = n.recordId, target = n.target }
     elseif k == 'spell' then
         return { spell = n.recordId, added = n.on == true }
+    elseif k == 'werewolf' then -- OT3-1652
+        return { on = n.on == true }
     elseif k == 'stat' then -- recordId "set:health" | "mod:magicka" | "modcurrent:fatigue"
         local op, name = tostring(n.recordId or ''):match('^(%a+):(%a+)$')
         return { op = op, stat = name, value = tonumber(n.value) or 0 }

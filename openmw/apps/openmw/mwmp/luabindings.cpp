@@ -2432,6 +2432,24 @@ namespace MWMP
         // there is no vanilla Lua API to revive the player.
         // With an object (#293): revive THAT actor instead -- the peer's scripted Resurrect
         // reaches every other engine as ActorRevive, and there is no Lua API to stand an NPC up.
+        // OT3-1652 (finding 176): a `werewolf` script order on the holder (scripts/mp/scriptorders.lua):
+        // BecomeWerewolf / UndoWerewolf from a client-class script, on the peer's own NPC. Applied
+        // only when the state differs (wildwereScript orders it every frame; setWerewolf unequips and
+        // re-equips on each call). NPCs only, never a player's body (an avatar's form is its own path).
+        api["setWerewolf"] = [luaManager = context.mLuaManager](const sol::object& who, bool on) {
+            if (!who.is<MWLua::Object>())
+                return;
+            const MWWorld::Ptr target = who.as<MWLua::Object>().ptrOrEmpty();
+            if (target.isEmpty() || !target.getClass().isNpc() || target == MWMechanics::getPlayer())
+                return;
+            luaManager->addAction(
+                [target, on] {
+                    if (target.getClass().getNpcStats(target).isWerewolf() == on)
+                        return;
+                    MWBase::Environment::get().getMechanicsManager()->setWerewolf(target, on);
+                },
+                "mp.setWerewolf");
+        };
         // OT3-826: { fresh = true } (actors.lua reviveLocal, the holder's own actor that the server
         // stood up after forgetting its death) stands it up AS THE CONTENT COPY, the way
         // CellStore::respawn would hand back a new reference: the AI settings from its record

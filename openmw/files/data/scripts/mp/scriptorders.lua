@@ -15,7 +15,7 @@
 -- with a player), so a scripted escort is the same thing on the peer as a recruited one. What
 -- only the actor's own script can write (AI settings, dynamic stats, spells, stopping one fight)
 -- goes to companion.lua as MP_ScriptOrderSelf. A cast uses mp.castSpell, a resurrect
--- mp.resurrect.
+-- mp.resurrect, a werewolf mp.setWerewolf (OT3-1652).
 local world = require('openmw.world')
 local mp = require('openmw.mp')
 
@@ -150,6 +150,12 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
         pcall(mp.castSpell, obj, a.spell, target)
     elseif kind == 'resurrect' then
         pcall(mp.resurrect, obj)
+    elseif kind == 'werewolf' then
+        -- OT3-1652 (finding 176): BecomeWerewolf / UndoWerewolf from a client-class script
+        -- (Hircine's hounds, the Skaal siege, Heart-Fang): the peer's actor takes the form, so
+        -- its claws take health. mp.setWerewolf applies only a change (a repeat is a no-op).
+        if type(a.on) ~= 'boolean' or not mp.setWerewolf then mirror('werewolf:bad'); return end
+        pcall(mp.setWerewolf, obj, a.on)
     else
         mirror(tostring(kind) .. ':unknown')
         return

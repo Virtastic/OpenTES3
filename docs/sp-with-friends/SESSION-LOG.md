@@ -1098,3 +1098,11 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   tally), bloodmoonScript's moon (per character): no new defect. **New: 176** (OT3-1652): NPC BecomeWerewolf from
   client-class scripts never reaches the peer. Not fixed this pass (time-box); plan in the file.
 - Next finding 177.
+
+## Pass 119
+
+- **Fixed 176** (OT3-1652): BecomeWerewolf / UndoWerewolf from a client-class script on a peer NPC is now a
+  `werewolf` script order (engine note, objects.lua, server scriptorders.ts once per change, holder mp.setWerewolf).
+  Tests: scriptorders.test.ts, Lua runner (4352/0), syn-hooks ok. Scenario s1575 written, unrun. Needs an engine
+  rebake (C++ + client Lua) and a peer rebuild (peer C++ binding + server).
+- Next finding 177.

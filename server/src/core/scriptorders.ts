@@ -88,9 +88,9 @@ import type { Player } from './players';
 const MAX_RECORD_ID = 64;
 
 /** Every ScriptEffect kind that can arrive as an order. */
-export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect']);
+export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf']);
 /** The kinds that exist ONLY as orders (worldstate.ts SCRIPT_EFFECT_KINDS adds them). */
-export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect'] as const;
+export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf'] as const;
 
 const AI_SETTINGS = new Set(['fight', 'flee', 'alarm', 'hello']);
 const DYNAMIC_STATS = new Set(['health', 'magicka', 'fatigue']);
@@ -129,6 +129,8 @@ export function orderArgsOk(kind: string, a: Record<string, JsLike>): boolean {
         && !(a.op === 'set' && a.value < 0);
     case 'resurrect':
       return true;
+    case 'werewolf': // OT3-1652: BecomeWerewolf / UndoWerewolf
+      return typeof a.on === 'boolean';
   }
   return false;
 }
@@ -146,7 +148,7 @@ export type OrderResult =
   | 'relocated' | 'deferred' | 'story_mismatch' | 'server_computed' | 'mod_applied';
 
 /** OT3-902: the order kinds that change the ordered actor's own condition. */
-export const SELF_KINDS = new Set(['stat', 'spell', 'aisetting', 'resurrect']);
+export const SELF_KINDS = new Set(['stat', 'spell', 'aisetting', 'resurrect', 'werewolf']);
 
 /** OT3-902: the first story global (of the order's script) on which `reporter` disagrees with a
  *  fighter of the actor, and that fighter; undefined = the reporter fights it, nobody does, or
@@ -225,6 +227,8 @@ export class ScriptOrders {
   /** Finding 124: one-shot relative stat orders, key -> { net, first } (see the header). */
   private readonly modNet = new Map<string, { net: number; first: number }>();
   private readonly rates = new Map<string, number[]>(); // rate key -> times
+  /** OT3-1652: (holder session, phase copy, actor) -> the werewolf state last forwarded. */
+  private readonly werewolf = new Map<string, boolean>();
   /** OT3-357: refKey -> the travel / wander order waiting for another player's conversation. */
   private readonly deferred = new Map<string, { timer: NodeJS.Timeout; since: number }>();
 
@@ -329,6 +333,11 @@ export class ScriptOrders {
 
     // Repeats and rate. A player-relative order (it names or means the reporter) is per
     // character; any other is the same order whoever sends it.
+    // OT3-1652 (finding 176): the werewolf form is a STATE of the actor: wildwereScript orders
+    // BecomeWerewolf every frame on every client that sees a hound. Only a change is relayed (per
+    // holder session, so a restarted peer's fresh actor takes it again).
+    const wkey = kind === 'werewolf' ? `${holder.id}|${vphase ?? ''}|${ref.key}` : undefined;
+    if (wkey !== undefined && this.werewolf.get(wkey) === args.on) return drop('idempotent');
     const at = this.now();
     const playerRelative = toPlayer || (kind === 'combat' && args.on !== true);
     const sig = argSig(args);
@@ -341,6 +350,10 @@ export class ScriptOrders {
     const rateKind = kind === 'stat' && typeof args.stat === 'string' ? `stat:${args.stat}` : kind;
     if (!this.withinRate(`k|${player.charId}|${ref.key}|${rateKind}`, ScriptOrders.MAX_PER_REF_KIND_PER_MIN, at)
       || !this.withinRate(`p|${player.charId}`, ScriptOrders.MAX_PER_CHAR_PER_MIN, at)) return drop('rate');
+    if (wkey !== undefined) {
+      if (this.werewolf.size >= ScriptOrders.MAX_REMEMBERED && !this.werewolf.has(wkey)) this.werewolf.clear();
+      this.werewolf.set(wkey, args.on === true);
+    }
 
     // Finding 124: a relative stat change is the actor's one-shot, not each client's.
     // Finding 125: the same for the other relative changes to the actor's own condition: a
@@ -468,6 +481,8 @@ export class ScriptOrders {
   forgetActor(refKey: string): void {
     const tag = `|${refKey}|`;
     for (const k of this.modNet.keys()) if (k.includes(tag)) this.modNet.delete(k);
+    // OT3-1652: a respawned actor is a man again; its next BecomeWerewolf is a change.
+    for (const k of this.werewolf.keys()) if (k.endsWith(`|${refKey}`)) this.werewolf.delete(k);
   }
 
   /** Clears waiting orders (shutdown, tests). */

@@ -177,6 +177,24 @@ namespace
             MWMP::deferOrder(std::move(note));
     }
 
+    // OT3-1652 (finding 176): BecomeWerewolf / UndoWerewolf on a puppet NPC, ordered to the holder
+    // as a `werewolf` order (mOn = the state). Same deferral as a spell order (finding 147).
+    void noteWerewolfOrder(const MWWorld::Ptr& ptr, bool on)
+    {
+        if (!MWMP::notesEffectOn(ptr))
+            return;
+        const bool now = MWMP::ordersPuppet(ptr);
+        if (!now && !MWMP::defersOrder(ptr))
+            return;
+        MWMP::ScriptNote note = MWMP::effectNote("werewolf", ptr);
+        note.mOrder = true;
+        note.mOn = on;
+        if (now)
+            MWMP::recordScriptNote(std::move(note));
+        else
+            MWMP::deferOrder(std::move(note));
+    }
+
     // OT3-451: a CLIENT-class script changed a puppet NPC's disposition outside dialogue
     // (SetDisposition / ModDisposition: vivecArenaScript, the Follow scripts, the vampire
     // clans...). Applied here as before; noted so the change becomes this character's own
@@ -1425,8 +1443,16 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
-                if (ptr.getClass().isNpc())
-                    MWBase::Environment::get().getMechanicsManager()->setWerewolf(ptr, set);
+                if (!ptr.getClass().isNpc())
+                    return;
+                // OT3-1652 (finding 176): still applied here (the puppet's look, the script's own
+                // IsWerewolf), and ORDERED to the holder when this is a client-class script on a
+                // puppet (wildwereScript, skaalwere1-6Script, werebearhuntScript,
+                // heartfanghuntScript): the sim peer's actor is the one that fights, and as a man
+                // its unarmed blows drained fatigue only. Every frame's call coalesces into one
+                // pending note; objects.lua and the server drop the repeats.
+                noteWerewolfOrder(ptr, set);
+                MWBase::Environment::get().getMechanicsManager()->setWerewolf(ptr, set);
             }
         };
 

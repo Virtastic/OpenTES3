@@ -1329,7 +1329,8 @@ namespace MWMP
         return kind == "additem" || kind == "removeitem" || kind == "setdelete" || kind == "lock" || kind == "unlock"
             || kind == "kill" || kind == "move" || kind == "ai" || kind == "combat"
             // OT3-291: order-only kinds (ordersPuppet)
-            || kind == "aisetting" || kind == "cast" || kind == "spell" || kind == "stat" || kind == "resurrect";
+            || kind == "aisetting" || kind == "cast" || kind == "spell" || kind == "stat" || kind == "resurrect"
+            || kind == "werewolf"; // OT3-1652
     }
 
     bool ordersPuppet(const MWWorld::Ptr& target)

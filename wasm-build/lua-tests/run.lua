@@ -14525,6 +14525,16 @@ do
   objects.onScriptEffect({ kind = 'cast', ref = npc, cellKey = '0,0', recordId = 'fireball', target = 'player', order = true })
   e = effects()
   check('SetFight and Cast orders', e[6].args.setting == 'fight' and e[6].args.value == 90 and e[7].args.spell == 'fireball' and e[7].args.target == 'player')
+  -- OT3-1652 (finding 176): BecomeWerewolf on a puppet is a `werewolf` order; wildwereScript's
+  -- every-frame call goes out once.
+  objects.onScriptEffect({ kind = 'werewolf', ref = npc, cellKey = '0,0', on = true, order = true })
+  objects.onScriptEffect({ kind = 'werewolf', ref = npc, cellKey = '0,0', on = true, order = true })
+  e = effects()
+  check('OT3-1652: a werewolf order is sent with its state, and its every-frame repeat is dropped',
+    #e == 8 and e[8].kind == 'werewolf' and e[8].args.on == true and e[8].args.order == true)
+  objects.onScriptEffect({ kind = 'werewolf', ref = npc, cellKey = '0,0', on = false, order = true })
+  e = effects()
+  check('OT3-1652: UndoWerewolf is a new order (another state)', #e == 9 and e[9].args.on == false)
   local n0 = #effects()
   objects.onScriptEffect({ kind = 'combat', ref = npc, cellKey = '0,0', on = false })
   check('an effect that is not an order carries no flag (today\'s behaviour)', #effects() == n0 + 1 and effects()[n0 + 1].args.order == nil)
@@ -14583,6 +14593,27 @@ do
     and selfEv[#selfEv].data.range == 256)
   H({ ref = 'R', cellKey = '0,0', kind = 'resurrect', args = {}, by = 7 })
   check('Resurrect stands the holder\'s actor up', #revived == 1 and revived[1] == actorObj)
+  -- OT3-1652 (finding 176): the holder's own actor takes the werewolf form (mp.setWerewolf, which
+  -- applies only a change: a repeat leaves it as it is).
+  local wolfCalls, wolf = 0, {}
+  env.mp.setWerewolf = function(o, on) if wolf[o] ~= on then wolfCalls = wolfCalls + 1 end; wolf[o] = on end
+  H({ ref = 'R', cellKey = '0,0', kind = 'werewolf', args = { on = true }, by = 7, script = 'skaalwere1Script' })
+  H({ ref = 'R', cellKey = '0,0', kind = 'werewolf', args = { on = true }, by = 8, script = 'skaalwere1Script' })
+  check('OT3-1652: a werewolf order turns the holder\'s actor; a repeat changes nothing', wolf[actorObj] == true and wolfCalls == 1)
+  H({ ref = 'R', cellKey = '0,0', kind = 'werewolf', args = { on = 'yes' }, by = 7 })
+  check('OT3-1652: a malformed werewolf order is not applied', wolf[actorObj] == true and env.calls.testSet.scriptOrder == 'werewolf:bad')
+  H({ ref = 'R', cellKey = '0,0', kind = 'werewolf', args = { on = false }, by = 7 })
+  check('OT3-1652: UndoWerewolf turns it back', wolf[actorObj] == false and wolfCalls == 2)
+  do
+    local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    local se = io.open('./openmw/apps/openmw/mwscript/statsextensions.cpp'):read('*a')
+    local pc = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+    check('OT3-1652: mp.setWerewolf applies only a change, NPCs only; OpSetWerewolf orders the puppet; werewolf is an effect kind',
+      lb:find('api["setWerewolf"]', 1, true) ~= nil
+      and lb:find('if (target.getClass().getNpcStats(target).isWerewolf() == on)\n                        return;', 1, true) ~= nil
+      and se:find('noteWerewolfOrder(ptr, set);\n                MWBase::Environment::get().getMechanicsManager()->setWerewolf(ptr, set);', 1, true) ~= nil
+      and pc:find('|| kind == "werewolf"; // OT3-1652', 1, true) ~= nil)
+  end
   local vmt = { __sub = function(p, q) local d = { x = p.x - q.x, y = p.y - q.y, z = p.z - q.z }
     return { length = function() return math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z) end } end }
   setmetatable(actorObj.position, vmt)
