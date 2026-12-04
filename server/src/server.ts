@@ -2062,7 +2062,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       denyCells: config.social?.summonDenyCells ?? [],
     },
     inCombat: (p) => busy.inCombat(p.id),
-    jailed: (p) => m7.isJailed(p.id),
     downed: (p) => downed?.isDowned(p.id) ?? false,
     // OT3-450: the group travel fare comes off the server's copy of the pack (trades is built
     // below; this runs only on a PartyFollow, long after both exist).
@@ -2242,7 +2241,6 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     byId: (id) => roster.get(id),
     inCombat: (p) => busy.inCombat(p.id),
     downed: (p) => downed?.isDowned(p.id) ?? false,
-    jailed: (p) => m7.isJailed(p.id),
     inDuel: (p) => pvpConsent.inDuel(p.id),
     talking: (p) => quests.talkingOrJustTalked(p.id),
     savedDoor: (p) => playerStore.getCached(p.charId)?.lastDoor,

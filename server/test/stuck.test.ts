@@ -24,7 +24,7 @@ const DOOR: Point = { cellKey: '-2,-9', x: -11_000, y: -70_000, z: 300 }; // out
 const LANDING: Point = { cellKey: CAVE, x: 100, y: 200, z: 50 }; // just inside it
 
 type P = Player & { pose: NonNullable<Player['pose']> };
-type Flag = 'combat' | 'downed' | 'jailed' | 'duel' | 'talking';
+type Flag = 'combat' | 'downed' | 'duel' | 'talking';
 
 function rig(over: Partial<StuckRules> = {}) {
   let now = 1_000_000;
@@ -44,7 +44,6 @@ function rig(over: Partial<StuckRules> = {}) {
     byId: (id) => players.get(id),
     inCombat: (p) => has(p, 'combat'),
     downed: (p) => has(p, 'downed'),
-    jailed: (p) => has(p, 'jailed'),
     inDuel: (p) => has(p, 'duel'),
     talking: (p) => has(p, 'talking'),
     savedDoor: (p) => saved.get(p.charId),
@@ -126,7 +125,6 @@ test('a jitter or a fall does not cancel the channel; a walk or a cell change do
 test('each refusal: said to the player, counted, and nothing moves', () => {
   const cases: [Flag, string, RegExp][] = [
     ['downed', 'downed', /while you are down/],
-    ['jailed', 'jailed', /serve a sentence/],
     ['duel', 'duel', /during a duel/],
     ['combat', 'in_combat', /in a fight/],
     ['talking', 'talking', /in a conversation/],

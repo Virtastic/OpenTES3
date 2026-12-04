@@ -445,16 +445,19 @@ test('restClock = sky keeps the OT3-278 clock (whole days only)', async (t) => {
   await a.closed;
 });
 
-// OT3-112: a jail sentence is a server timer; it releases the player and never moves the clock.
-test('a jailed player is released by a server timer and the world clock does not move', async (t) => {
+// Finding 127: OT3-112's server jail timer is gone. A 'jail' request (no client sends one; jail days
+// arrive as a rest) is an unknown reason: it moves neither the shared clock nor the sender's own.
+// On the old code it put 48 h on the sender's offset, past [rules] timeSkip and the cure and
+// time-skip bookkeeping.
+test('a hand-made jail time request moves no clock', async (t) => {
   const { server } = await boot(t);
   const { c: a } = await join(server, 'Convict');
   await a.waitEvent('WorldTime');
   const before = server.api.world.time();
   a.sendEvent('WorldTimeRequest', { advanceHours: 48, reason: 'jail' });
-  await a.waitEvent('ChatMessage', (v) => /served your sentence/.test((v as { text?: string }).text ?? ''));
-  assert.deepEqual(server.api.world.time(), before, 'a jail sentence moved the shared clock');
-  assert.equal(((await a.waitEvent('TimeOffset')).value as { hours: number }).hours, 48, 'the sentence is on the personal clock');
+  a.sendEvent('WorldTimeRequest', { advanceHours: 2, reason: 'rest' });
+  assert.equal(((await a.waitEvent('TimeOffset')).value as { hours: number }).hours, 2, 'the jail request moved the personal clock');
+  assert.deepEqual(server.api.world.time(), before, 'a jail request moved the shared clock');
   a.close();
   await a.closed;
 });

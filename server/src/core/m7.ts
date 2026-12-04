@@ -292,31 +292,10 @@ export class WorldM7 {
     fanOut(body, (b) => { for (const p of this.ctx.roster.inWorld()) p.peer.sendEvent(name, b); });
   }
 
-  // OT3-112: JAIL IS A SERVER TIMER, NOT A REST. One player's sentence never moves the shared
-  // clock: the server holds it for the sentence's game hours at the world's time scale (scale 0
-  // = served at once), then tells the player they are free. Skill loss stays on the client.
-  // ponytail: release is a server chat line until the client has a JailRelease handler.
-  private readonly sentences = new Map<number, NodeJS.Timeout>();
-  /** OT3-450: serving a sentence right now (summon refuses either end). */
-  isJailed(playerId: number): boolean { return this.sentences.has(playerId); }
-
-  private jail(player: Player, hours: LValue | undefined): void {
-    if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0 || hours > 30 * 24 || this.sentences.has(player.id)) {
-      log('warn', 'time.jail_dropped', { from: player.name, hours: String(hours) });
-      return;
-    }
-    const scale = this.ctx.cells.worldM7().time.timeScale;
-    const ms = scale > 0 ? (hours * 3600 / scale) * 1000 : 0;
-    log('info', 'time.jailed', { from: player.name, hours, ms });
-    const timer = setTimeout(() => {
-      this.sentences.delete(player.id);
-      if (this.ctx.roster.get(player.id)) serverWhisper(player, msg('srv.jail.served'));
-    }, ms);
-    timer.unref();
-    this.sentences.set(player.id, timer);
-    // The sentence costs the prisoner game time too, on their own clock (polish OT3-449 list).
-    this.personalRest(player, hours);
-  }
+  // OT3-112's server jail timer (jail()/isJailed) is gone (finding 127): no client ever sent
+  // reason = 'jail'. Jail is instant in the engine and its days arrive as a rest from the
+  // client's jump detector (world.lua), onto the prisoner's own offset. A hand-made 'jail'
+  // request is now an unknown reason: worldtime.ts drops it.
 
   // Router, mirroring Quests/WorldState: returns true when `name` belongs to M7.
   handleEvent(player: Player, name: string, value: LValue | undefined): boolean {
@@ -328,7 +307,6 @@ export class WorldM7 {
     }
     switch (name) {
       case 'WorldTimeRequest': {
-        if (body.get('reason') === 'jail') { this.jail(player, body.get('advanceHours')); break; }
         // Phase 2.5: who may move the shared clock is a world rule ([rules] timeSkip; the one
         // world has no owning player). Refusals are TOLD to the player — a Rest that silently
         // does nothing gets pressed again and then reported as a bug.

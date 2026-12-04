@@ -5,7 +5,7 @@
 // saves, and /unstick, /send and /respawn are staff tools. This is the player's own exit.
 //
 // THE CLIENT ASKS (StuckRequest {}: the page's /stuck and its Stuck? button), THE SERVER DECIDES:
-//   1. refused at once: off, in character creation, downed, jailed, in a duel, in combat (hit, or
+//   1. refused at once: off, in character creation, downed, in a duel, in combat (hit, or
 //      attacked or cast, within [presence] recentCombatSec -- any health drop counts, the server
 //      cannot tell a blow from drowning), in a conversation (an arrest is one), inside the
 //      cooldown (the answer says how long is left), or with nowhere known to go;
@@ -57,7 +57,7 @@ export interface StuckRules {
   cooldownMs: number;
 }
 
-export type StuckRefusal = 'disabled' | 'not_in_world' | 'chargen' | 'downed' | 'jailed' | 'duel'
+export type StuckRefusal = 'disabled' | 'not_in_world' | 'chargen' | 'downed' | 'duel'
   | 'in_combat' | 'talking' | 'cooldown' | 'channelling' | 'no_destination';
 export type StuckCancel = Exclude<StuckRefusal, 'disabled' | 'cooldown' | 'channelling' | 'no_destination'> | 'moved';
 
@@ -66,7 +66,6 @@ export interface StuckDeps {
   byId(id: number): Player | undefined;
   inCombat(p: Player): boolean;
   downed(p: Player): boolean;
-  jailed(p: Player): boolean;
   inDuel(p: Player): boolean;
   talking(p: Player): boolean;
   /** The outdoor side of the last door this character used, from an earlier session (doc.lastDoor). */
@@ -98,7 +97,6 @@ const REFUSAL_TEXT: Record<Exclude<StuckRefusal, 'cooldown' | 'channelling'>, Ms
   not_in_world: 'srv.stuck.refuse.not_in_world',
   chargen: 'srv.stuck.refuse.chargen',
   downed: 'srv.stuck.refuse.downed',
-  jailed: 'srv.stuck.refuse.jailed',
   duel: 'srv.stuck.refuse.duel',
   in_combat: 'srv.stuck.refuse.in_combat',
   talking: 'srv.stuck.refuse.talking',
@@ -108,7 +106,6 @@ const CANCEL_TEXT: Record<StuckCancel, MsgCode> = {
   moved: 'srv.stuck.cancel.moved',
   in_combat: 'srv.stuck.cancel.in_combat',
   downed: 'srv.stuck.cancel.downed',
-  jailed: 'srv.stuck.cancel.jailed',
   duel: 'srv.stuck.cancel.duel',
   talking: 'srv.stuck.cancel.talking',
   chargen: 'srv.stuck.cancel.plain',
@@ -155,7 +152,6 @@ export class Stuck {
     if (!p.inWorld || !where(p)) return 'not_in_world';
     if (p.inChargen === true) return 'chargen';
     if (this.d.downed(p)) return 'downed';
-    if (this.d.jailed(p)) return 'jailed';
     if (this.d.inDuel(p)) return 'duel';
     if (this.d.inCombat(p)) return 'in_combat';
     if (this.d.talking(p)) return 'talking';

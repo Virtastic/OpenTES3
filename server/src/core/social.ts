@@ -91,7 +91,6 @@ type SocialFailure =
   | 'not_allowed'
   | 'cooldown'
   | 'in_combat'
-  | 'jailed'
   | 'no_teleport'
   // OT3-503 (layers): the party plays in a layer that is at its hard cap.
   | 'layer_full'
@@ -191,7 +190,6 @@ interface SocialDeps {
   summon?: SummonRules;
   /** OT3-450: a player who may not be moved or move someone right now (summon). */
   inCombat?(player: Player): boolean;
-  jailed?(player: Player): boolean;
   downed?(player: Player): boolean;
   /** OT3-450: take `gold` from this player's pack on the server (Trades.charge): the group
    *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
@@ -1208,7 +1206,7 @@ export class Social {
     const host = this.onlinePlayer(fromAcct);
     if (!host || !host.cellKey || !host.pose) return { ok: false, reason: 'not_online' };
     // OT3-579: an accepted invite is a teleport to the host, so it obeys the summon rules: neither
-    // end in chargen, combat, jail or downed, and the host's cell must take arrivals.
+    // end in chargen, combat or downed, and the host's cell must take arrivals.
     const why = this.summonBlocked(player) ?? this.summonBlocked(host);
     if (why) return { ok: false, reason: why };
     if (this.summonDenied(host.cellKey)) return { ok: false, reason: 'no_teleport' };
@@ -1627,7 +1625,7 @@ export class Social {
    *  gets the follow prompt (PartyFollowPrompt, summon: true) and, on yes, the server takes the
    *  fare from THEM (they travel) and moves them to the summoner's live spot, exactly as a
    *  group-travel follow. Refused: off, not in your party, offline, either side in combat,
-   *  jailed, downed or in character creation, the summoner in a chargen or [social] summonDenyCells cell, and within
+   *  downed or in character creation, the summoner in a chargen or [social] summonDenyCells cell, and within
    *  the summoner's cooldown. All of it is checked again when the answer arrives. */
   summonRequest(player: Player, targetAcct: AccountKey | undefined): SocialFailure | 'ok' {
     const rules = this.d.summon;
@@ -1659,7 +1657,6 @@ export class Social {
     // a new character out of chargen, or into it.
     if (p.inChargen === true || (p.cellKey !== undefined && isChargenCell(p.cellKey))) return 'not_allowed';
     if (this.d.inCombat?.(p)) return 'in_combat';
-    if (this.d.jailed?.(p)) return 'jailed';
     if (this.d.downed?.(p)) return 'in_combat';
     return undefined;
   }

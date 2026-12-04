@@ -225,12 +225,11 @@ test('summon a friend (OT3-450): off by default; party only; the target pays and
 
   let now = 1_700_000_000_000;
   const purse = new Map<string, number>([['b', 100], ['c', 10]]);
-  const fighting = new Set<string>(); const jailed = new Set<string>();
+  const fighting = new Set<string>();
   const w = world(new SocialStore(':memory:'), {
     now: () => now,
     summon: { enabled: true, fareGold: 50, cooldownMs: 300_000, denyCells: ['Dagoth Ur'] },
     inCombat: (p) => fighting.has(p.accountKey),
-    jailed: (p) => jailed.has(p.accountKey),
     chargeGold: (p, gold) => {
       const have = purse.get(p.accountKey) ?? 0;
       if (have < gold) return false;
@@ -245,9 +244,7 @@ test('summon a friend (OT3-450): off by default; party only; the target pays and
   assert.equal(w.social.summonRequest(a, 'a'), 'self');
   fighting.add('b');
   assert.equal(w.social.summonRequest(a, 'b'), 'in_combat', 'the target is fighting');
-  fighting.delete('b'); jailed.add('a');
-  assert.equal(w.social.summonRequest(a, 'b'), 'jailed', 'the summoner is in jail');
-  jailed.delete('a');
+  fighting.delete('b');
   (a as { cellKey: string }).cellKey = 'Dagoth Ur, Outer Facility';
   assert.equal(w.social.summonRequest(a, 'b'), 'no_teleport');
   (a as { cellKey: string }).cellKey = 'Balmora, Guild of Mages';
