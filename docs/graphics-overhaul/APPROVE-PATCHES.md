@@ -73,4 +73,10 @@ patch. The other items still ship on the same bake. Open a ticket for the failed
 ## Pass 128 (2026-12-04): seventh patch, rank7-hidpi-hu1.diff (OT3-1521 HU1)
 - Clean on a fresh `git archive` of 9aff8816a and on top of the six (applied cumulatively). sha256 `daf37de43201`.
 - canvasplan.test.ts fails 7/7 before, passes 7/7 after; neighbour page tests 93/0, stack union 89/0; tsc rc 0; node --check of the page scripts rc 0. Engine files are compiled only by the bake. Details in the diffs README.
+- **Behaviour change to know (all players, also with `?nativeui=0`):** a window resize now keeps the SSAA factor the
+  player chose (`__ssaaWanted`). Today a resize re-plans at the budget scale only, so SSAA silently drops to 1x until the
+  setting is touched again. HU1 fixes that, but it means a player on 2x SSAA keeps paying for 2x after a resize (still
+  capped by the 5.5 MP ceiling). `?nativeui=0` restores the old canvas plan, not the old resize drop.
+- WebGPU audited in pass 129: the split (native surface, scene at `renderWidth/Height`, linear upscale in the final
+  pass or `encodeBlit`) needs no extra change; the diff is unchanged.
 - Shares the engine bake with rank1/2/5/6/6b. HU2 (fonts) and HU4 (GUI mips) are not in it; HU1 alone already makes the GUI scale integer on common laptops.

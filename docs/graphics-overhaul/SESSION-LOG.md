@@ -1814,3 +1814,13 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
 
 ## Pass 128 (2026-12-04): rank 7 HU1 as an exact diff (OT3-1521)
 - `rank7-hidpi-hu1.diff`: one `omwCanvasPlan` for boot/resize/SSAA, native canvas under 5.5 MP, `__sceneBudget` -> `PostProcessor::sWebSceneBudget` (createWindow read + `omw_set_scene_budget` export), `?nativeui=0` off. New `server/test/canvasplan.test.ts` (7 fail before, 7 pass after). Clean on 9aff8816a and on the six; tests and tsc green. Added to APPROVE-PATCHES as the seventh patch. Notes only.
+
+## Pass 129 (2026-12-04): rank 7 HU1 WebGPU audit (OT3-1521)
+- Traced the WebGPU swapchain vs scene size on fdd482ff1: the surface follows the visible `#canvas` (reconfigured
+  per frame on a size change), the scene and its post/MSAA targets come from `PostProcessor::renderWidth/Height`
+  (`postSceneConfig`), and the final omwfx pass or `encodeBlit` upscales with a linear sampler to the full surface.
+  HU1 is correct on WebGPU as written; `rank7-hidpi-hu1.diff` is unchanged (no .pre129 needed).
+- Extra WebGPU cost: larger swapchain textures and a native-size warm canvas grab (every 120 frames, only once
+  something read pixels). Recorded in the HiDPI note.
+- APPROVE-PATCHES.md: the resize-keeps-SSAA behaviour change (also under `?nativeui=0`) is listed for the maintainer.
+  Notes only.

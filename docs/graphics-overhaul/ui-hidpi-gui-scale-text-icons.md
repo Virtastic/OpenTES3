@@ -124,6 +124,26 @@ harness-only commit (the s1285 screenshot scenario). HU3 and HU5 stay P3 and are
   (`omw_debug_screenshot`, harness shots) now returns larger PNGs; picking/cursor maths that assume
   canvas == scene size (grep `__renderW` users in index.html: the HUD layout at :9029 uses `__guiScale`, fine).
 
+- **WebGPU audit (pass 129): HU1's split is correct on WebGPU, no extra change.** Traced on fdd482ff1:
+  - Surface = the visible `#canvas` (`omw_webgpu.cpp` `kSurfaceSelector`); each frame `canvasSize()` reads its drawing
+    buffer and `configure(w, h)` reconfigures on a change (:189, :509). SDL sets that buffer on resize
+    (`omwRouteGlContext` only moves the WebGL context to the hidden canvas), so the surface and `mWidth` both follow
+    HU1's native `rw x rh`.
+  - Scene size: the bridge's `postSceneConfig` (`osg_wgpu_bridge.cpp` :3709) takes `pp.renderWidth()/renderHeight()`,
+    which include `sWebSceneBudget`; `beginPostScenePass` builds the post targets (`ensurePostTargets(cfg)`) and the
+    pass viewport from that, and MSAA (`planMsaa`) applies to those targets only. omwfx render targets are sized from
+    the same `cfg` (`recordPostCanvas`, dirty attachments).
+  - Scene to surface: the last omwfx pass targets the surface (`t.surface = true`, no viewport, so the full
+    `surfaceWidth x surfaceHeight`) with a fullscreen triangle in normalised UVs; with post off or a missing module,
+    `presentPostScene` -> `wg_post encodeBlit`, a fullscreen triangle with a linear sampler. Both upscale the budgeted
+    scene to the native surface, as GL's final pass does. The GUI pass is the surface at full size.
+  - The only scene-on-surface path is a camera without a PostProcessor (`beginPostScene` returns false); the engine's
+    main camera always carries one, and GL has the same rule, so parity holds.
+  - Cost on WebGPU beyond pass 128's: the browser's swapchain textures at 5.2 MP (about +5 MB each, 2-3 of them), and
+    the warm canvas grab (`wg_readback.cpp`, at most every 120 frames, only after a first `glReadPixels`) copies the
+    native canvas (2880x1800: 20.7 MB instead of 16 MB). Screenshots and save thumbnails are native size, as on GL.
+    No per-frame change beyond the larger blit and GUI fill.
+
 ### HU2: fonts rasterised for the largest scale the session can reach
 
 - **Today.** `FontLoader` gets `mScalingFactor` once (`windowmanagerimp.cpp:268`); TTF resolution is
