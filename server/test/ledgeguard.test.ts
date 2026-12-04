@@ -47,9 +47,9 @@ test('OT3-1611: AiPackage::pathTo cuts both straight legs for a walker (the fall
   assert.match(s, /MWMP::LedgeGuard::clampLeg\(/, 'clampWalk uses the guard');
   assert.match(s, /getDistToNearestRayHit\([^;]*depth, true\)/, 'the water surface is a floor (a walker still wades after its target)');
   // The straight fallback (a single-point "straight" plan) is cut from the walker's position.
-  assert.match(s, /getLastPathSource\(\), "straight"\) == 0\);\s*if \(straight && !actorCanMoveByZ\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(position, lastPos, mLegDrop\);/);
+  assert.match(s, /getLastPathSource\(\), "straight"\) == 0\);\s*if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(position, lastPos, mLegDrop\);/);
   // The leg added from a partial plan's end to the destination is cut, except for flyers and swimmers.
-  assert.match(s, /if \(actorCanMoveByZ\)\s*mPathFinder\.addPointToPath\(dest\);\s*else if \(!mLegCut\)\s*\{\s*const osg::Vec3f end = clampWalk\(lastPos, dest, mLegDrop\);/);
+  assert.match(s, /if \(actorCanMoveByZ\)\s*mPathFinder\.addPointToPath\(dest\);\s*else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(lastPos, dest, mLegDrop\);/);
   // And the old unguarded append is gone.
   assert.doesNotMatch(s, /if \(distance\(dest, lastPos\) > 100\)[^\n]*\n\s*mPathFinder\.addPointToPath\(\s*dest\)/);
 });
@@ -67,7 +67,7 @@ const HPP = join(ROOT, 'openmw', 'apps', 'openmw', 'mwmechanics', 'aipackage.hpp
 test('OT3-1611 review: a walk cut at a cliff is never reported as an arrival', src, () => {
   const s = readFileSync(PKG, 'utf8');
   assert.match(readFileSync(HPP, 'utf8'), /bool mLegCut = false;/);
-  const hold = s.indexOf('if (!isDestReached && mLegCut && mPathFinder.checkPathCompleted())');
+  const hold = s.indexOf('if (!isDestReached && mLegCut && mPathFinder.getPath().empty())');
   const done = s.indexOf('if (isDestReached || mPathFinder.checkPathCompleted())');
   assert.ok(hold > 0 && hold < done, 'the cut-leg hold must come before the arrival check');
   assert.match(s.slice(hold, done), /return false;/, 'standing at the edge is not "arrived"');
@@ -77,11 +77,11 @@ test('OT3-1611 review: a walk cut at a cliff is never reported as an arrival', s
 test('OT3-1611 review: the guard casts its rays once per plan, not on every reaction tick', src, () => {
   const s = readFileSync(PKG, 'utf8');
   assert.match(s, /mRotateOnTheRunChecks = 3;\s*rebuilt = true;\s*mLegCut = false;/, 'a rebuild marks the plan new');
-  assert.match(s, /if \(straight && !actorCanMoveByZ\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(position, lastPos, mLegDrop\);/);
+  assert.match(s, /if \(straight && !actorCanMoveByZ && !mLegYield\)\s*\{\s*if \(rebuilt\)\s*\{\s*const osg::Vec3f end = clampWalk\(position, lastPos, mLegDrop\);/);
   // The straight leg to a destination in sight is guarded as well (a player across a chasm is in sight).
   assert.match(s, /mPathFinder\.addPointToPath\(dest\);\s*losStraight = true;/);
   assert.match(s, /\(losStraight \|\| std::strcmp\(mPathFinder\.getLastPathSource\(\), "straight"\) == 0\)/);
-  assert.match(s, /else if \(!mLegCut\)\s*\{\s*const osg::Vec3f end = clampWalk\(lastPos, dest, mLegDrop\);/);
+  assert.match(s, /else if \(!mLegCut && !mLegYield\)\s*\{\s*const osg::Vec3f end = clampWalk\(lastPos, dest, mLegDrop\);/);
 });
 
 test('OT3-1611 review: AiCombat never side-steps a walker off a cliff', src, () => {
@@ -90,4 +90,22 @@ test('OT3-1611 review: AiCombat never side-steps a walker off a cliff', src, () 
   assert.match(s, /if \(isCliffToSide\(actor, side\)\)\s*side = isCliffToSide\(actor, -side\) \? 0\.f : -side;/);
   assert.match(s, /if \(side != 0\.f\)\s*\{\s*mMovement\.mPosition\[0\] = side;/);
   assert.doesNotMatch(s, /mMovement\.mPosition\[0\] = Misc::Rng::rollProbability\(prng\) < 0\.5 \? 1\.0f : -1\.0f;/);
+});
+
+// OT3-1611 give-up (hotfix 11 proof, s1570 failed twice on 4c0a9004): an AiTravel NPC in Ebonheart
+// stood 30 s 1317 u short of its destination and the peer never said 'cliff stand': a straight leg
+// cut at the walker's own feet clears the path (mConstructed false), so checkPathCompleted() missed
+// the stand, and the guard had no give-up at all.
+test('OT3-1611 give-up: a walker stood at a cut edge gets the vanilla leg back, except over the void or a deep drop', src, () => {
+  const s = readFileSync(PKG, 'utf8');
+  const h = readFileSync(HPP, 'utf8');
+  assert.match(h, /MWMP::LedgeGuard::CutWait mCutWait;/);
+  assert.match(h, /bool mLegYield = false;/);
+  assert.doesNotMatch(s, /mLegCut && mPathFinder\.checkPathCompleted\(\)/, 'an empty, unconstructed path is a stand too');
+  assert.match(s, /if \(straight && !actorCanMoveByZ && !mLegYield\)/);
+  assert.match(s, /else if \(!mLegCut && !mLegYield\)/);
+  assert.match(s, /if \(mCutWait\.update\(\{ position\.x\(\), position\.y\(\), position\.z\(\) \}, duration, mLegDrop\)\)\s*\{[\s\S]{0,600}mLegYield = true;\s*mLegCut = false;/);
+  assert.match(s, /mCutStand\.clear\(\);\s*mCutWait\.clear\(\);\s*mLegYield = false;/, 'reset() forgets the yield');
+  const g = readFileSync(HDR, 'utf8');
+  assert.match(g, /bool mayYield\(float drop\) const \{ return drop >= 0\.f && drop <= maxYieldDrop; \}/);
 });

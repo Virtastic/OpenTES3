@@ -184,6 +184,35 @@ int main()
             afterClear += c.update(edge, 0.05f) ? 1 : 0;
         CHECK(afterClear == 0);
     }
+    {
+        // OT3-1611 give-up (s1570, hotfix 11): a walker stood at a cut edge goes back to the vanilla
+        // leg after giveUpSecs when the drop is one vanilla may take, never over the void or a deep
+        // fall (Akulakhan's lava, 3000 u: Dagoth Ur stays on the walkway).
+        const Point edge{ 10203, -100674, 1380 };
+        auto standFor = [&](CutWait& w, float secs, float drop) {
+            bool yielded = false;
+            for (float t = 0.f; t < secs; t += 0.05f)
+                yielded = w.update(edge, 0.05f, drop) || yielded;
+            return yielded;
+        };
+        CutWait a;
+        CHECK(!standFor(a, 9.f, 400.f)); // not before 10 s
+        CHECK(standFor(a, 1.5f, 400.f)); // an ordinary step down: yields
+        CutWait dagoth;
+        CHECK(!standFor(dagoth, 600.f, 3000.f)); // the lava: never, however long
+        CutWait voidEdge;
+        CHECK(!standFor(voidEdge, 600.f, -1.f)); // no ground at all: never
+        CutWait moving;
+        bool y = false;
+        for (int i = 0; i < 20 * 60; ++i) // walking along (64 u a second): never "stood"
+            y = moving.update(Point{ static_cast<float>(i) * 3.2f, 0, 0 }, 0.05f, 400.f) || y;
+        CHECK(!y);
+        CutWait c;
+        standFor(c, 8.f, 400.f);
+        c.clear();
+        CHECK(!standFor(c, 8.f, 400.f)); // clear() restarts the wait
+        CHECK(c.mayYield(1000.f) && !c.mayYield(1001.f) && !c.mayYield(-1.f));
+    }
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

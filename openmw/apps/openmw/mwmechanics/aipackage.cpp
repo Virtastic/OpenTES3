@@ -106,6 +106,8 @@ void MWMechanics::AiPackage::reset()
     mLegCut = false;
     mLegDrop = 0.f;
     mCutStand.clear();
+    mCutWait.clear();
+    mLegYield = false;
 
     mPathFinder.clearPath();
     mObstacleCheck.clear();
@@ -245,7 +247,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                 // ray at eye height, and a player across a chasm is in sight.
                 const bool straight = mPathFinder.getPath().size() == 1
                     && (losStraight || std::strcmp(mPathFinder.getLastPathSource(), "straight") == 0);
-                if (straight && !actorCanMoveByZ)
+                if (straight && !actorCanMoveByZ && !mLegYield)
                 {
                     if (rebuilt)
                     {
@@ -264,7 +266,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                     // Adds the final destination to the path, to try to get to where you want to go
                     if (actorCanMoveByZ)
                         mPathFinder.addPointToPath(dest);
-                    else if (!mLegCut)
+                    else if (!mLegCut && !mLegYield)
                     {
                         const osg::Vec3f end = clampWalk(lastPos, dest, mLegDrop);
                         if ((end - dest).length() > 1.f)
@@ -296,12 +298,31 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
     // OT3-1611 review (finding 145): a walk cut at a cliff ends at the edge, but the walker has NOT
     // arrived: reporting it would finish an AiTravel or AiEscort (GetAIPackageDone) or a pursuit at
     // the brink. It stands there facing its destination and plans again on the next reaction tick.
-    if (!isDestReached && mLegCut && mPathFinder.checkPathCompleted())
+    // OT3-1611 give-up: a straight leg cut at the walker's own feet leaves the path empty and never
+    // "constructed", so checkPathCompleted() missed that stand (no line, no give-up): an empty path
+    // is the stand too.
+    if (!isDestReached && mLegCut && mPathFinder.getPath().empty())
     {
         actor.getClass().getMovementSettings(actor).mPosition[0] = 0;
         actor.getClass().getMovementSettings(actor).mPosition[1] = 0;
         zTurn(actor, getZAngleToPoint(position, dest));
         world->removeActorPath(actor);
+        // OT3-1611 give-up (s1570): after giveUpSecs at the edge, a drop vanilla may take (ground found,
+        // at most maxYieldDrop below) gets the vanilla leg back; the void and a deep fall (Akulakhan's
+        // lava, 3000 u) never do.
+        if (mCutWait.update({ position.x(), position.y(), position.z() }, duration, mLegDrop))
+        {
+            if (MWMP::isSimPeer())
+                Log(Debug::Info) << "[mp] cliff yield on peer: " << actor.getCellRef().getRefId().toDebugString()
+                                 << " stood " << static_cast<int>(mCutWait.stood) << " s, drop "
+                                 << static_cast<int>(mLegDrop) << " u, package " << static_cast<int>(getTypeId());
+            mLegYield = true;
+            mLegCut = false;
+            mCutWait.clear();
+            mCutStand.clear();
+            mPathFinder.clearPath();
+            return false;
+        }
         // OT3-1611 observability: the guard has no give-up, so a walker whose last leg is cut the
         // same way on every replan stands here as long as its target is out of reach. Say so on the
         // peer after 20 s, at most once a minute per walker (server: opentes3_cliff_stands_total).
@@ -315,6 +336,9 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
         return false;
     }
     mCutStand.clear();
+    mCutWait.clear();
+    if (isDestReached)
+        mLegYield = false;
     if (isDestReached || mPathFinder.checkPathCompleted()) // if path is finished
     {
         // turn to destination point

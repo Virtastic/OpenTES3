@@ -159,6 +159,45 @@ namespace MWMP::LedgeGuard
 
         void clear() { standing = false; stood = 0.f; }
     };
+
+    /** OT3-1611 give-up (hotfix 11, s1570). The guard alone has no give-up, so an AiTravel walker
+     *  whose last leg is cut the same way on every replan stood at the edge for good, where vanilla
+     *  would have walked (or stepped down) and arrived: s1570's traveller in Ebonheart stood 30 s
+     *  1317 u short. A walker that has stood `giveUpSecs` at a cut edge goes back to the vanilla leg,
+     *  unless the drop that cut it is one no walker should take: no ground at all (the void, an
+     *  unloaded cell: drop < 0) or deeper than `maxYieldDrop` (Akulakhan's lava is 3000 u down:
+     *  Dagoth Ur stays on the walkway). Feed it every frame the walker stands at the cut edge. */
+    struct CutWait
+    {
+        float giveUpSecs = 10.f;
+        float moveTol = 32.f;
+        float maxYieldDrop = 1000.f;
+
+        bool standing = false;
+        Point at;
+        float stood = 0.f;
+
+        /** True once the walker has stood long enough AND the drop is one vanilla may take. */
+        bool update(const Point& pos, float dt, float drop)
+        {
+            if (!(dt > 0.f))
+                dt = 0.f;
+            const float dx = pos.x - at.x, dy = pos.y - at.y, dz = pos.z - at.z;
+            if (!standing || dx * dx + dy * dy + dz * dz > moveTol * moveTol)
+            {
+                standing = true;
+                at = pos;
+                stood = 0.f;
+                return false;
+            }
+            stood += dt;
+            return stood >= giveUpSecs && mayYield(drop);
+        }
+
+        bool mayYield(float drop) const { return drop >= 0.f && drop <= maxYieldDrop; }
+
+        void clear() { standing = false; stood = 0.f; }
+    };
 }
 
 #endif

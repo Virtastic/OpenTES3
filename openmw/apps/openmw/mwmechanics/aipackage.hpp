@@ -192,6 +192,8 @@ namespace MWMechanics
         bool mLegCut = false; // OT3-1611: this plan's straight leg was cut at a cliff (the edge is no arrival)
         float mLegDrop = 0.f; // OT3-1611: the depth of the drop that cut it (-1: no ground found), log only
         MWMP::LedgeGuard::StandWatch mCutStand; // OT3-1611: how long it has stood at the cut edge (log only)
+        MWMP::LedgeGuard::CutWait mCutWait; // OT3-1611 give-up: how long it has stood at the cut edge
+        bool mLegYield = false; // OT3-1611 give-up: the guard yielded, the vanilla leg until reset or arrival
 
         friend class AiSequence;
 
