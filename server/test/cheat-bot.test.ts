@@ -25,7 +25,7 @@ import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 import { refusals } from '../src/core/refusals';
 import { itemSources } from '../src/core/itemsource';
 import { metrics } from '../src/metrics';
-import { departures } from '../src/core/departures';
+import { departures, OVERTAKE_MS } from '../src/core/departures';
 
 const PEER_PASS = 'peer-secret-cheat';
 const ITEMS = ['gold_001', 'arrow_iron', 'silver_sword', 'iron_dagger', 'daedric_cuirass', 'glass_dagger', 'quest_note_m', 'art_relic_m'];
@@ -327,6 +327,10 @@ test('the redeclare dupe after a drop and after a put (enforce); picking the dro
   w.cheat.sendEvent('PlayerInventory', { items: START.cheat });
   await new Promise((r) => setTimeout(r, 150));
   assert.equal((await pack(w, w.cheatChar)).get('arrow_iron'), 3, 'the dropped and stored arrows came back');
+  // OT3-1523: a drop/put's way back may still be on the cell's lane, so the gain is withheld, and
+  // flagged only once no take or pickup has come within OVERTAKE_MS.
+  assert.ok(!refusals.flags(acct(w, 'Mallory')).some((f) => f.check === 'inventory_redeclare'), 'not flagged while its way back may land');
+  departures.sweep(Date.now() + OVERTAKE_MS + 1);
   assert.ok(refusals.flags(acct(w, 'Mallory')).some((f) => f.check === 'inventory_redeclare'));
   // Taking the stored arrows back is a server-seen way back: declaring them is honest.
   assert.equal((await op(w.cheat, CHEST, 'take', 'arrow_iron', 3)).ok, true);

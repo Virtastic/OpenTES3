@@ -75,11 +75,13 @@ test('finding 080: a trade give declared back is counted at once (no lagging way
   assert.equal(d.heldBack(P, KATANA), 0);
 });
 
-test('finding 080: enforce is unchanged: refused and counted at the declaration', () => {
+test('finding 080/081: enforce refuses a traded redeclare at the declaration (counted at once)', () => {
   const d = new Departures();
   d.mode = 'enforce';
   const e0 = n0(metrics.itemRedeclared.get({ mode: 'enforce', basis: 'none' }));
-  d.depart(P, KATANA, 1, 4_000_000, true);
-  assert.equal(d.judge(P, KATANA, 1, 'none', 4_001_000), 1);
+  d.depart(P, KATANA, 1, 4_000_000); // a trade give
+  const o = { withheld: 0 };
+  assert.equal(d.judge(P, KATANA, 1, 'none', 4_001_000, o), 1);
+  assert.equal(o.withheld, 0);
   assert.equal(n0(metrics.itemRedeclared.get({ mode: 'enforce', basis: 'none' })), e0 + 1);
 });

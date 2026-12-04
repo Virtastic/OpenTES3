@@ -59,6 +59,9 @@ export class Departures {
   mode: RedeclareMode = 'observe';
   private chars = new Map<string, CharLedger>();
 
+  /** OT3-1523: enforce's held redeclare whose way back never came: the server flags it then. */
+  onLate?: (r: { charId: string; account?: string; id: string; n: number; basis: RedeclareBasis }) => void;
+
   reset(): void { this.chars.clear(); this.mode = 'observe'; }
 
   /** What of `id` an observed redeclare holds back for its way back (OT3-1522). Read-only. */
@@ -128,6 +131,7 @@ export class Departures {
         if (!all && now - h.at < OVERTAKE_MS) continue;
         l.held.delete(id);
         this.count(charId, l, id, h.n, h.out, h.basis, h.account, h.name, now, true);
+        if (this.mode === 'enforce') this.onLate?.({ charId, account: h.account, id, n: h.n, basis: h.basis });
       }
       if (l.held.size === 0) delete l.held;
     }
@@ -155,26 +159,38 @@ export class Departures {
    * One declaration gains `unexplained` of `id` beyond every server-seen credit. Returns how much
    * of it to REFUSE (always 0 unless enforce). Counts every redeclare in every mode but off.
    */
-  judge(p: Player, id: string, unexplained: number, basis: RedeclareBasis, now = Date.now()): number {
+  judge(p: Player, id: string, unexplained: number, basis: RedeclareBasis, now = Date.now(),
+    out?: { withheld: number }): number {
+    if (out) out.withheld = 0;
     if (this.mode === 'off' || p.system === true || !p.charId || !(unexplained > 0)) return 0;
-    const out = this.outstanding(p, id, now);
-    if (out <= 0) return 0;
-    const suspect = Math.min(out, unexplained);
+    const outN = this.outstanding(p, id, now);
+    if (outN <= 0) return 0;
+    const suspect = Math.min(outN, unexplained);
     const l = this.chars.get(p.charId)!;
     this.sweep(now);
-    if (this.mode === 'enforce') {
-      this.count(p.charId, l, id, suspect, out, basis, p.accountKey, p.name, now);
-      return suspect;
-    }
-    // Observe: what a drop/put departure covers is held for its way back (OT3-1522); the rest
-    // (a trade's) is counted now.
+    // What a drop/put departure covers is held for its way back (OT3-1522); the rest (a trade's)
+    // is counted now.
     const lid = id.toLowerCase();
     const hold = Math.min(suspect, l.ids.get(lid)?.moved ?? 0);
-    if (suspect - hold > 0) this.count(p.charId, l, id, suspect - hold, out, basis, p.accountKey, p.name, now);
+    if (suspect - hold > 0) this.count(p.charId, l, id, suspect - hold, outN, basis, p.accountKey, p.name, now);
+    if (this.mode === 'enforce') {
+      // OT3-1523 (finding 081): enforce WITHHOLDS the held part -- not stored, not refused to the
+      // client, not flagged -- like a take in flight (playerstate OT3-736): the take or pickup
+      // that lands credits the doc itself (valueMoved) and withdraws the hold; one that never comes
+      // is counted and flagged late (onLate). The departure stays outstanding, so every later
+      // snapshot of the same gain is withheld again: the hold is the snapshot's (max), not a sum.
+      if (hold > 0) {
+        const held = (l.held ??= new Map());
+        const h = held.get(lid);
+        held.set(lid, h ? { ...h, n: Math.max(h.n, hold) } : { n: hold, at: now, out: outN, basis, account: p.accountKey, name: p.name });
+        if (out) out.withheld = hold;
+      }
+      return suspect;
+    }
     if (hold > 0) {
       const held = (l.held ??= new Map());
       const h = held.get(lid);
-      held.set(lid, h ? { ...h, n: h.n + hold } : { n: hold, at: now, out, basis, account: p.accountKey, name: p.name });
+      held.set(lid, h ? { ...h, n: h.n + hold } : { n: hold, at: now, out: outN, basis, account: p.accountKey, name: p.name });
     }
     // It landed, so this departure is spent (a later honest gain is not counted twice).
     this.arrive(p, id, suspect);

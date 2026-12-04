@@ -1734,12 +1734,16 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
     const basis: RedeclareBasis = itemSources.clientCredit(player, id, nowMs) ? 'client_credit'
       : id === GOLD ? (player.goldHint && nowMs - player.goldHint.at <= CREDIT_BACK_MS ? 'gold_hint' : 'none')
       : goldFell ? 'gold_fell' : 'none';
-    const refused = departures.judge(player, id, unexplained, basis, nowMs);
+    const judged = { withheld: 0 };
+    const refused = departures.judge(player, id, unexplained, basis, nowMs, judged);
     const want = n - refused - deferred;
     if (refused > 0) {
       unexplained -= refused;
       allow.set(id, had + credit);
-      redeclared.push({ item: id, from: had, declared: n, credit, refused, basis });
+      // OT3-1523: a put/drop taken back whose take is still on the cell's lane is withheld, not
+      // refused or flagged (departures.judge): its take credits the doc when it lands.
+      if (judged.withheld > 0) deferredLog.push({ item: id, n: judged.withheld });
+      if (refused > judged.withheld) redeclared.push({ item: id, from: had, declared: n, credit, refused: refused - judged.withheld, basis });
       if (unexplained <= 0) continue;
     }
     if (id === GOLD ? unexplained > 20_000 : unexplained >= IMPLAUSIBLE_STACK) {

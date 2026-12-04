@@ -1243,6 +1243,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // OT3-886: a declaration that overtook this take already stored it (takesinflight.ts).
       const ahead = spendDeclaredAhead(player, credit.id, credit.n);
       if (ahead > 0) departures.overtaken(player, credit.id, ahead); // OT3-1522: the redeclare held for this way back
+      // OT3-1523: enforce stored nothing of the held gain (it was withheld, not refused): any take
+      // or pickup of the id is its way back.
+      else if (departures.mode === 'enforce') departures.overtaken(player, credit.id, credit.n);
       const add = credit.n - ahead;
       const states = credit.states;
       // OT3-991: what that declaration stored from a parked state (the stack it judged as one that
@@ -1341,6 +1344,15 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // OT3-278: observe-only item-source attribution (core/itemsource.ts).
   itemSources.mode = config.limits.itemSourceCheck;
   departures.mode = config.economy.redeclareCheck; // OT3-513
+  // OT3-1523: an enforce-withheld put/drop redeclare whose take or pickup never came is flagged now.
+  departures.onLate = (r) => {
+    const online = roster.inWorld().find((q) => q.charId === r.charId);
+    const who = online ?? ({ accountKey: r.account ?? '', charId: r.charId, peer: { sendEvent() {} } } as unknown as Player);
+    if (!who.accountKey) return;
+    refusals.refuse(who, 'inventory_redeclare', 'departed_item_declared_back', {
+      flag: true, client: false, detail: { items: [{ item: r.id, refused: r.n, basis: r.basis, late: true }], ids: 1 },
+    });
+  };
   // OT3-547: the departures the previous process held at a graceful shutdown, read once.
   const departuresFile = join(opts.dataDir, 'departures.json');
   // OT3-556: the staff flags and recent refusals the previous process held, read once.
