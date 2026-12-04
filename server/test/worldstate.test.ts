@@ -997,6 +997,51 @@ test('a talk to an NPC in a fight: its opponent is refused busy_combat, another 
   assert.equal(((await carol.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted)).value as { granted: boolean }).granted, true, '...and talks once the fight is over');
 });
 
+// OT3-1063 (finding 083): A FOLLOW CLAIM ON THE PLAYER'S OWN COPY (a variant: the escort copy, or
+// the copy an earlier escort left at rest in another cell) was dropped ("follow claim on a
+// variant"): a dialogue "follow me" to the relocated copy did nothing, and "wait here" to a running
+// escort copy left it following. It now goes to escort.ts, and never to the shared original.
+test('a follow claim on a variant the player sees starts or ends their escort copy, never the original (finding 083)', async (t) => {
+  const { server, peer, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  const w = server.world as unknown as { variantRouteFor: (...a: unknown[]) => string | undefined };
+  w.variantRouteFor = () => 'k1';
+  const orders: Array<[number, string, boolean]> = [];
+  const ends: number[] = [];
+  let outcome: 'forked' | 'already' | 'refused' = 'forked';
+  server.world.onEscortOrder = (p, _home, _cell, _ref, escort) => { orders.push([p.id, _ref, escort !== undefined]); return outcome; };
+  server.world.onEscortOrderEnd = (p) => { ends.push(p.id); return true; };
+  const fence = async (tag: string) => {
+    alice.sendEvent('ChatSend', { text: tag });
+    await alice.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === tag);
+  };
+  peer.inbox.events.length = 0;
+
+  // Without the conversation (the copy's own re-report): nothing, and no moderation.
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId });
+  await fence('v0');
+  assert.deepEqual(orders, [], 'no order without the conversation');
+
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  await alice.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted);
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId, escort: { x: 1, y: 2, z: 3, duration: 0 } });
+  await fence('v1');
+  assert.deepEqual(orders, [[aliceId, 'c:300:0', true]], '"follow me" to the copy starts her escort there');
+
+  // escort.ts cannot (say the copy is dead): refused out loud so her puppet drops the package.
+  outcome = 'refused';
+  alice.inbox.events.length = 0;
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: aliceId });
+  assert.equal(((await alice.waitEvent('ScriptOrderRefused')).value as { why?: string }).why, 'follower_owned');
+
+  // "Wait here": the escort ends where the copy stands.
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC });
+  await fence('v2');
+  assert.deepEqual(ends, [aliceId], 'the dismissal ends her escort');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && 'follow' in (e.value as object)).length, 0,
+    'the shared original was never ordered');
+});
+
 // OT3-278 (dialogue F5): A SECOND PLAYER ON THE SAME ESCORT is never refused in silence. A
 // phase-relevant NPC forks for them (escort.ts); otherwise they are told, their client drops its
 // package (ScriptOrderRefused), and they hear when the NPC is free.

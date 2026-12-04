@@ -3045,6 +3045,37 @@ export class WorldState {
   // The four non-holder claims below accept a content ref OR the net id of a runtime actor
   // the holder named: a quest NPC placed by a script is a net actor, and it can be talked
   // to, recruited, taunted and sent walking like any other.
+  /** OT3-1063 (finding 083): a follow claim about a VARIANT the claimant sees (variantRouteFor set
+   *  `vphase`). A dialogue result runs on the talker's client, on the copy's puppet, and only the
+   *  claim (companion.lua -> ActorAI) tells the server. The copy is their escort's (escort.ts):
+   *  "follow me" starts or re-orders it there (escort.start: a running escort answers `already`, a
+   *  copy at rest in another cell walks on from there), "wait here" ends it where it stands
+   *  (orderOnEscorted). Never the shared one-owner claim: the original stays at its post. */
+  private variantFollowClaim(player: Player, cellKey: string, ref: ObjRef, follow: number | undefined, body: LTable): void {
+    if (follow === undefined) {
+      const ended = this.onEscortOrderEnd?.(player, ref.key) === true;
+      log('info', 'actor.variant_follow_end', { from: player.name, cellKey, key: ref.key, ended });
+      return;
+    }
+    if (!this.talkingTo?.(ref.key, player.id)) {
+      // The copy's own report again (a door crossed, a reload): its escort already stands.
+      log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'variant follow claim without the conversation', key: ref.key });
+      return;
+    }
+    const rawEscort = body.get('escort');
+    const t = rawEscort instanceof Map ? rawEscort as LTable : undefined;
+    const ex = t ? finite(t.get('x')) : undefined, ey = t ? finite(t.get('y')) : undefined;
+    const ez = t ? finite(t.get('z')) : undefined, ed = t ? finite(t.get('duration')) : undefined;
+    const escort = ex !== undefined && ey !== undefined && ez !== undefined && ed !== undefined && ed >= 0
+      && Math.abs(ex) <= MAX_ABS_COORD && Math.abs(ey) <= MAX_ABS_COORD && Math.abs(ez) <= MAX_ABS_COORD
+      ? { x: ex, y: ey, z: ez, duration: ed } : undefined;
+    const forked = this.onEscortOrder?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, cellKey, ref.key, escort) ?? 'not_relevant';
+    log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow, escort: escort !== undefined, by: 'variant', fork: forked });
+    if (forked !== 'forked' && forked !== 'already') { // their client takes its puppet's package back off
+      player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: forked === 'capped' ? 'escort_capped' : 'follower_owned' });
+    }
+  }
+
   private async followClaim(player: Player, body: LTable): Promise<void> {
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     const ref = parseObjRef(body);
@@ -3068,6 +3099,7 @@ export class WorldState {
     // and a chargen escort claim relayed to the peer would walk the shared guard for everyone.
     if (player.inChargen === true) return;
     await this.expireFollows();
+    if (body.has(VARIANT_FIELD)) { this.variantFollowClaim(player, cellKey, ref, follow, body); return; }
     // #363: RECRUITING IS A CONVERSATION, like travel: the player who holds (or just held,
     // 5 s) this NPC's dialogue lock may say it follows them. A claim already theirs may be
     // updated or dismissed without one (a scripted escort ends by script, not by talking).
@@ -3396,10 +3428,10 @@ export class WorldState {
         decide(0);
         return;
       }
-      if (body.has(VARIANT_FIELD)) { // TODO(P9): a variant that follows or escorts someone
-        log('warn', 'actor.dropped', { from: player.name, name, why: 'follow claim on a variant' });
-        return;
-      }
+      // OT3-1063 (finding 083): a follow claim on a variant (the player's escort copy, or the copy an
+      // earlier escort left at rest in another cell) is that copy's, never the original's: see
+      // followClaim. It used to be dropped here, so a dialogue "follow me" to a relocated copy did
+      // nothing and a dialogue "wait here" to a running escort copy left it following.
       await this.followClaim(player, body);
       return;
     }
