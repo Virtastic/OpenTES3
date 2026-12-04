@@ -314,6 +314,11 @@ export default async function run(ctx) {
   ctx.log(`  v7 ordered ${SLAVER} to cast ${INVIS_SPELL} on herself (A: ${ran || 'no mpTestRunScript line'}): Invisibility magnitude seen A ${seenA}, B ${seenB}`);
   if (!(seenA > 0) || !(seenB > 0)) {
     const peer = peerLines(ctx).filter((l) => /cast|ScriptOrder|script_order/i.test(l)).slice(-8);
+    // OT3-1578 (proof 4af9ae17, hotfix 9 too): no ScriptEffect reached the server at all, so the
+    // order died on A's engine or in its note queue. A's own lines say which: the line ran or did
+    // not compile, the note was refused or dropped.
+    const mine = a.logMatches(/mpTestRunResult|Dialogue error|script note|script order|OUTBOUND DROPPED: ScriptEffect|spellcasting failed/i).slice(-8);
+    if (mine.length) findings.push(`v7 diagnosis, A's lines: ${mine.join(' | ')}`);
     findings.push(`v7: the peer's Invisibility on ${SLAVER} never showed (A ${seenA}, B ${seenB}): the cast order or the effect relay did not run, so the leg proves nothing`
       + (peer.length ? `; peer: ${peer.join(' | ')}` : ''));
   } else {
