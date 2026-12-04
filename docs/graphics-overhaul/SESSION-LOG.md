@@ -1884,3 +1884,12 @@ gfx-batch.sh, chain17.sh.
   changed now: changing a parity threshold is the maintainer's gate.
 - Not visual despite matching "plate": s1066/s871 (nameplates), s102/s132/s153/s1161/s1030/s183/s172/s222.
 Result: no live risk left in a gate or proof-list scenario, so no harness commit. Notes only.
+
+## Pass 134 (2026-12-04): the pair sky-band decision prepared (OT3-1450)
+- New `renderer-pair-sky-band-decision.md`: options (a) judge pairs without the top fifth, (b) report sky and
+  ground bands apart and keep the whole-frame bar, (c) nothing. Ready diff for `_abrun.mjs pairRow` +
+  `webgpu-accept.mjs` (`SKY_BAND` 0.2, `PAIR_JUDGE` whole|ground), checked clean on 2e3147ceb, not applied.
+- Fixture on the kept s1010 wg-b7c67860 frames (read-only): sky band 9.5-12.8% differ, ground 2.8-8.1%; masking moves
+  a pair by <= 1.4 points. The 17.1% fail (sweep bada13b8, frames not kept) would need a 45.5% sky band to pass
+  under (a), so sky drift is unlikely to be its cause. Recommended (b) + keep failing pair frames.
+- APPROVE-PATCHES.md: new "Look calls" section with the exact question. Notes only.

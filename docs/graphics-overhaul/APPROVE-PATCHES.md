@@ -30,6 +30,15 @@ Details per patch (switches, costs, proof runs):
 | `rank7-hidpi-hu1.diff` (OT3-1521 HU1, pass 128) | Sharp text and HUD on HiDPI laptops (MacBook, 1440x900 at DPR 2: native 2880x1800 canvas, GUI scale 2.00 instead of 1.75 upscaled); no change on DPR-1 screens under 4 MP; resize keeps SSAA | scene pixels unchanged; +1.2 MP final blit and GUI fill: < 0.1 ms A750, ~0.2 ms iGPU; +5 MB framebuffer | `?nativeui=0` | engine rebake | none (vanilla HUD, sharper) | s1285 screenshots 1440x900 DPR 2, default vs `?nativeui=0`; s989 same viewport frame p50 within +0.1 ms; DPR-1 1280x720 s989 = base bake |
 | `rank10-localmap.diff` (OT3-1526 LM1+LM4, pass 130) | Same minimap; a cell crossing no longer draws each new map segment 4 times (draw once after a confirmed draw, 30-frame bound) and the map camera loses its MSAA target | est. -1 to -3 ms on the crossing frames (mid), 0 between crossings | `?mapdraw=4` `?mapmsaa=1` | engine rebake (TEST_HOOKS for the counter) | none | s992 both renderers default vs `S992_QUERY='mapdraw=4&mapmsaa=1'`: `__omwLocalMap.draws/segments` 1.0 vs 4.0, minimap crop within 2/255, no black segment; s989 or s1549 crossing p95 with `&mapdraw=4` |
 
+## Look calls: the maintainer's questions (pass 134)
+- **Pair verdicts and the sky (OT3-1450), `renderer-pair-sky-band-decision.md`:** "WebGL2-vs-WebGPU pairs are
+  shot minutes apart and judged over the whole frame, sky included. Should the pair verdict (a) leave the top fifth
+  out, (b) keep today's whole-frame bar and report the sky band and the ground apart on every pair, or (c) stay as
+  it is?" Recommended (b), plus keeping a failing run's pair frames. Fixture on the kept s1010 frames: the sky band
+  differs 9.5-12.8% against 2.8-8.1% below it, and leaving it out moves a pair by at most 1.4 points, so (a) would
+  not have saved the 17.1% s1010 msaa-bloom-inland fail (it needed a sky band over 45%). Ready diff in the note
+  (harness only, no rebake, verdicts unchanged under (b)).
+
 ## Recommended order and bakes
 Apply in this order (each step `git apply --check` clean on the one before): **rank1 → rank2 → rank3 → rank5 → rank6 →
 rank6b → rank7 → rank10**. rank3 needs no bake and can run on today's images as soon as the sweep ends. **rank1, rank2, rank5, rank6
