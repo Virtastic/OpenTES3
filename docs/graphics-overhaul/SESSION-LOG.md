@@ -2110,3 +2110,15 @@ OT3-1220 blood from friends' hits: `look-OT3-1220-plan.md`. The watcher only get
 ## Pass 164 (2026-12-04): OT3-1220 applied
 
 Coordinator-approved code pass. `fix-OT3-1220.diff` applied to `openmw/files/data/scripts/mp/puppet.lua` (+17/-1): a health drop on a puppet that is not from our own recent swing sprays blood at the body, except on the first MP_Stats after a spawn and within 1 s of a relayed burst or while a relayed glow is live. Five runner cases in `wasm-build/lua-tests/run.lua` (static: puppet.lua needs the engine to load, and the runner has no behavioural puppet mock): 5 FAIL on the old puppet.lua, 5 ok after. Host lua5.1 runner: 3523 ok / 0 FAIL (baseline 3518/0); the run still ends at the pre-existing `chesttake` crash (`objectIsInstance` nil, unrelated) before its summary line. No luac5.4 on the host, so the 5.4 compile was not checked here. Needs an engine rebake.
+
+## Pass 165 (2026-12-04): OT3-1220b, the exact hit position from the peer
+
+Notes only. Traced where the peer applies a blow (companion.lua's peer-only onHit handler has
+`attack.hitPos` for native avatar and NPC blows; relayed CombatHit carries it too) and how a watcher
+learns of it (only the holder's `ActorStatsDynamic` -> `MP_Stats`). Proposed: the peer keeps the last
+contact point per actor and the next bar report that drops health carries `hit = {x,y,z}`; the server
+bounds it (`boundHitPos`, in-world finite ints, else stripped); puppet.lua sprays there, the body point
+stays the fallback. No new message, ~20 bytes per landed blow per watcher, cosmetic, holder-only.
+`~/opentes3-work/gfx-diffs-combined/fix-OT3-1220b.diff` (6 files, +94/-2) with
+`server/test/actorhitpos.test.ts` (fails before, passes after; tsc clean; actor.test.ts 26/26).
+Write-up appended to `look-OT3-1220-plan.md`.

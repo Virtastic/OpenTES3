@@ -61,3 +61,46 @@ engine already draws for your own blows); one `getBoundingBox` call per such dro
 When the diff is applied, fold the checks into `wasm-build/lua-tests/run.lua` (beside the "puppet.lua
 words the cast" checks). Proof in game: two clients, A hits an NPC, B's screen shows the spray (a
 scenario screenshot, after the rebake). The diff applies with `git apply --check` on 673752847.
+
+## Follow-up (pass 165): the exact hit position from the peer (`fix-OT3-1220b.diff`)
+
+The client-only fix above (committed 5ad255233) sprays at a fixed body point. The ticket also asks for
+the real contact point. Research of the peer side:
+
+- **Where the blow is applied.** Under Phase 4C a player's melee is not relayed: their avatar swings
+  natively on the sim peer, and NPC-vs-NPC blows are native there too. Every blow an actor the peer holds
+  takes passes through `companion.lua`'s peer-only `I.Combat.addOnHitHandler` (the "[mp] hit on peer"
+  line, OT3-164 licence check, kill credit). `attack.hitPos` is set there for melee and projectiles. The
+  relayed `CombatHit` (`server/src/core/combat.ts` `hit()`/`borderHit()`, harness and degraded mode only)
+  already carries `hitPos` to the peer (`combat.lua attackInfoFrom`), and it ends in the same handler.
+- **How the watcher learns of it.** Only by the holder's bar report: `actors.lua` stats diff ->
+  `ActorStatsDynamic` -> `worldstate.ts actorEvent` (holder- and epoch-checked, relayed verbatim to the
+  cell) -> `actors.lua MP_ActorStatsDynamic` -> puppet `MP_Stats`. No combat message reaches watchers.
+- **Smallest change: ride the bar report**, no new wire message.
+  1. `companion.lua` (peer): on a successful blow with health damage and a `hitPos`, a global event
+     `mpActorHitPos {actor, x, y, z}`; `global.lua` hands it to `actors.noteHitPos`.
+  2. `actors.lua` (peer): keep the last point per actor (rounded, 0.5 s, consumed once, table capped at
+     2048); the next `ActorStatsDynamic` whose health dropped carries `hit = {x,y,z}`.
+  3. `worldstate.ts`: `boundHitPos` on `ActorStatsDynamic` (shared and variant paths): only a finite
+     in-world x/y/z (`MAX_ABS_COORD`) in whole units travels; anything else is stripped and the bars
+     still relay.
+  4. `actors.lua` (watcher) forwards `hit` into `MP_Stats`; `puppet.lua` sprays at `data.hit` when it is
+     there (not our own recent swing, not a resync), and falls back to the body point otherwise (spells,
+     traps, a report without a point).
+- **Bandwidth.** About 20 bytes (three small ints) on only the bar reports that follow a landed blow, per
+  watcher in the cell; bar reports are already diffed and capped at 4/s per actor. Nothing on misses.
+- **Ordering.** The handler runs before the engine applies the damage; the global event lands at the next
+  Lua update, before the global tick reads the bars, so the point is noted before the report that shows
+  the drop. Two blows inside one 0.25 s stats window send one point (the last). A report that shows no
+  drop keeps a fresh point for the next one.
+- **Anti-cheat.** Cosmetic only, never applied to state. Only the cell's holder (the peer) can send it
+  (`authCheck`), and the server bounds it. A modified client cannot send it at all.
+- **Not covered.** Friends' puppets (PvP) get their bars from the player-state path (`global.lua` 675),
+  not `ActorStatsDynamic`, and `variants.lua` sends its own bar reports: both keep the body point. Same
+  pattern would extend to them if wanted.
+- **Test.** `server/test/actorhitpos.test.ts`: a holder's report with a hit point relays rounded; out of
+  the world, not a vec3, or extra fields are stripped or trimmed, and the bars still relay. Fails before
+  (the raw `{x:10.4,...}` relays verbatim), passes after; `actor.test.ts` 26/26 and `tsc --noEmit` clean
+  with the diff (run on a scratch copy through `ci/capped.sh`). The four Lua files parse with `luac5.1 -p`;
+  the Lua runner was not run (under repair). Needs an engine rebake (client Lua) and a peer rebuild.
+  `git apply --check` passes on 5ad255233.
