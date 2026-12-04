@@ -185,10 +185,10 @@ Of the 65 "batch" rows, these can get frames without a C++ change or a bake. The
 | ticket | how | kind | batch item |
 |---|---|---|---|
 | OT3-1273 | the three slider stops are existing page switches: `?noshadow=1`, `?objshadow=0`, `?objshadow=1` | runnable now on hbada13b8 | 32 |
-| OT3-1178 | first half only ("turn interior actor shadows off"): `?noshadow=1` in an interior view shows the off look; aiming from the lamp needs code | runnable now | 33 |
+| OT3-1178 | first half only ("turn interior actor shadows off"): `?noshadow=1` in an s1280 interior place (balmora-mages, vivec-waistworks; s990 has no interior view, pass 79) shows the off look; aiming from the lamp needs code | runnable now | 33 |
 | OT3-1529 | `?norefr=1` (already batch item 25; the look stills ride the same run with `DRAWUP_KEEP=all`) | runnable now | 25 + 34 |
 | OT3-1172 | `[Fog] exponential fog` is an upstream setting already in the engine (`components/settings/categories/fog.hpp:29`); only the page's settings.cfg writer lacks a `?expfog=1` line | one page line, no C++ (rides the next image build) | 35 |
-| OT3-1169 | inverse-square falloff is the `LightAttenuation_UseQuadratic`/`QuadraticValue` fallbacks (read by `components/sceneutil/lightutil.cpp`); the page's openmw.cfg writer (around `cfg.push`, index.html 5054) can push them behind `?lightquad=A|B`. Check first that a later `fallback=` line overrides the bundled one | page lines, no C++ | 36 |
+| OT3-1169 | inverse-square falloff is the `LightAttenuation_UseQuadratic`/`QuadraticValue` fallbacks (read by `components/sceneutil/lightutil.cpp`); the page's openmw.cfg writer (around `cfg.push`, index.html 5054) can push them behind `?lightquad=A|B`; a later `fallback=` line does override the bundled one (pass 79: validate.cpp assigns in file order) | page lines, no C++ | 36 |
 | OT3-1351, OT3-1267 | approximation only: raise `Weather_<w>_Sky_Night_Color` / `Fog_Night_Color` fallbacks about 2% (1351) or toward the moon colour (1267) behind a page key; the per-pixel versions need code, but the stills answer "wanted at all?" | page lines, no C++ | 37 |
 | OT3-1225 | the "no" side and today's haze: `?modernfog=0` vs base; the per-direction colour itself needs code | runnable now (context only) | 38 |
 

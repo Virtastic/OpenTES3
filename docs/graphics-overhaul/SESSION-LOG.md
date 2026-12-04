@@ -1316,12 +1316,49 @@ only (no C++, no peer change; they ride the next engine image build), 38 is runn
 | # | name | env (after the prefix) | out dir | expected output | time | disk |
 |---|---|---|---|---|---|---|
 | 32 | look-shadowslider | `SCENARIOS=s1280 DRAWUP_PLACES=balmora-street,isles-fields DRAWUP_HOURS=noon DRAWUP_KEEP=all DRAWUP_QUERY='&noshadow=1'`, then `'&objshadow=0'`, then `'&objshadow=1'` | `drawup` | three PNG sets = the three slider stops (OT3-1273 look call) | 3 x 20 min | 3 x 300 MB |
-| 33 | look-intshadow-off | `SCENARIOS=s990 MEASURE_LOOK_TICKETS=1178` if s990 has an interior view, else s992's interior frame with `MEASURE_AB_QUERY=noshadow=1` | `look-ab` | PNG pair, interior with and without actor shadows (OT3-1178 first half) | 25 min | 50 MB |
+| 33 | look-intshadow-off | `SCENARIOS=s1280 DRAWUP_PLACES=balmora-mages,vivec-waistworks DRAWUP_HOURS=noon DRAWUP_QUERY='&noshadow=1'` vs the same with `DRAWUP_QUERY=` (pass 79: s990 has no interior view, s992 takes no page query; s1280's interior places do both, and `enable indoor shadows` is the engine default `true`, the page never writes it) | `drawup` | anchor PNG pairs, interior with and without actor shadows (OT3-1178 first half) | 2 x 15 min | 2 x 40 MB |
 | 34 | look-norefr | `HARNESS_RENDERER=both SCENARIOS=s1280 DRAWUP_PLACES=seyda-street DRAWUP_HOURS=noon DRAWUP_KEEP=all DRAWUP_QUERY='&norefr=1'`, then `DRAWUP_QUERY=` | `drawup` | waterline PNG pairs (OT3-1529 look call; item 25 is the cost half) | 40 min | 600 MB |
 | 35 | look-expfog | page line `'exponential fog = ' + (/[?&]expfog=1\b/ ? 'true' : 'false')` in the `[Fog]` block; `SCENARIOS=s1280 DRAWUP_PLACES=isles-fields,bitter-rock DRAWUP_HOURS=noon DRAWUP_KEEP=all DRAWUP_QUERY='&expfog=1'` vs base | `drawup` | PNG pairs, clear-weather haze (OT3-1172) | 30 min | 400 MB |
-| 36 | look-lightquad | page lines pushing `fallback=LightAttenuation_UseLinear,0`, `..._UseQuadratic,1`, `..._QuadraticValue,<A or B>` behind `?lightquad=A|B` (verify override order first); `SCENARIOS=s990` interior view, base vs A vs B | `look-ab` | three interior stills: pool edges soften (OT3-1169) | 40 min | 80 MB |
+| 36 | look-lightquad | page lines pushing `fallback=LightAttenuation_UseLinear,0`, `..._UseQuadratic,1`, `..._QuadraticValue,<A or B>` behind `?lightquad=A|B`, pushed onto `cfg` AFTER the bundled lines (pass 79: a later `fallback=` line wins, see below); `SCENARIOS=s1280 DRAWUP_PLACES=balmora-mages,vivec-waistworks DRAWUP_HOURS=noon DRAWUP_QUERY='&lightquad=A'`, then `B`, then none | `drawup` | three interior stills per place: pool edges soften (OT3-1169) | 3 x 15 min | 3 x 40 MB |
 | 37 | look-nighthorizon | page lines overriding `Weather_Clear_Sky_Night_Color` (+2%) and, for 1267, `Fog_Night_Color` toward the moon tint, behind `?nightlift=1`; `SCENARIOS=s1280 DRAWUP_PLACES=bitter-rock,isles-fields DRAWUP_HOURS=night DRAWUP_KEEP=all` with and without | `drawup` | night PNG pairs: ridge silhouette vs sky (OT3-1351, 1267; approximation) | 40 min | 500 MB |
 | 38 | look-fogcontext | `SCENARIOS=s1280 DRAWUP_PLACES=isles-fields DRAWUP_HOURS=noon,nightfall DRAWUP_KEEP=all DRAWUP_QUERY='&modernfog=0'` vs base | `drawup` | today's haze vs none, the context for OT3-1225/1172 | 30 min | 400 MB |
 
 Order: 32 first (it answers OT3-1273 outright), then 34 with item 25, then 33, 38; 35-37 after their page lines land.
 Notes only; no code in this pass.
+
+## Pass 79 (2026-12-04): pass 78's two unchecked assumptions settled; items 32-38 in the batch script
+
+- **Item 36, override order (settled: a later `fallback=` line wins).** `fallback` is one composing option
+  (apps/openmw/options.cpp 84) whose value is a `Fallback::FallbackMap`; `Fallback::validate`
+  (components/fallback/validate.cpp) does `map->mMap[key] = value` for every token in file order, so within one
+  openmw.cfg the LAST line for a key wins. Across config dirs, `ConfigurationManager::readConfiguration` walks the
+  parsed configs from the last-loaded back and `mergeComposingVariables` builds `tempMap(higher); tempMap.merge(lower)`
+  (std::map::merge keeps existing keys), so a later config dir wins too. The page (play/index.html, the /mwdata path
+  around 5178-5222 and the local-folder path around 5044-5058) reads the bundled /openmw.cfg, keeps its `fallback=`
+  lines (fsroot/openmw.cfg carries the LightAttenuation and Weather keys), pushes onto `cfg` and rewrites the file; a
+  line pushed there sits after the bundled ones and wins. The user config dir (`config="/userdata/config/openmw"`,
+  a marker file with no `fallback=`) loads later and cannot undo it. So 36 and 37 need only `cfg.push(...)` before
+  `FS.writeFile('/openmw.cfg', ...)` on both paths (and in `__omwSpFinishCfg`'s demo path if the demo should get them).
+  The `fallback=Movies_` filter there is about dropping the movies when `__noMovies` is set, not about duplicates.
+  All three LightAttenuation keys and both night colour keys (`Weather_Clear_Sky_Night_Color`,
+  `Weather_Clear_Fog_Night_Color`) are in validate.cpp's allowed lists; a misspelt key is not fatal, `Fallback::Map::init`
+  logs "Ignoring unknown fallback" and drops it, so the readers check the still differs from base.
+- **Item 33, interior view (settled: s990 has none).** Every s990 view (wasm-build/look-ab.mjs VIEWS) stands on an
+  exterior spot (Seyda Neen, the hill, the Isles, the Bitter Coast, the Gash, Balmora street, Raven Rock, the
+  Ashlands), and look-ab has no OT3-1178 ticket entry. The pass-78 fallback does not run either: s992's interior
+  (Caius Cosades' house) launches its clients with a fixed empty query (s992-webgpu-walk.mjs 336-337) and reads no
+  `MEASURE_AB_QUERY`. s1280 does both: drawup.mjs PLACES has interiors (`balmora-mages`, `vivec-waistworks`,
+  `arkngthand`; present in the pinned sweep worktree too) and takes `DRAWUP_QUERY`. Item 33 is now an s1280 pair,
+  runnable on hbada13b8. Indoor shadows are on today: the page never writes `enable indoor shadows`, the engine
+  default is `true` (settings-default.cfg 1111). Item 36 moves to the same interior places (s990 had none).
+- **Batch script** (~/opentes3-work/gfx-batch.sh): items 32a/32b/32c, 33/33base, 34/34base, 38/38base are in the run
+  list in pass 78's order (32 first; 34 right after item 25; then 33, 38). 35/35base, 36A/36B/36base, 37/37base are
+  defined but held out of the default order (`--list` marks them NEXT-ENGINE): they need the page lines and the next
+  engine image; `GFX_BATCH_NEXT=1` adds them once ENGINE_TAG points at that image.
+- **Readers** (~/opentes3-work/gfx-batch-read.mjs 32 33 34 35 36 37 38): each checks every run carried its query,
+  pairs the anchor stills by file name, prints ssim / differing share / median luminance shift per pair, flags a
+  pair that is bit-identical where it should differ (the switch did not take), and ends with the LOOK CALL line and
+  the ticket. Item-specific checks: 32 (base = the objshadow=1 run) wants shadows-off brighter in the lower band, and objshadow=0 to differ
+  from it on the street; 34 needs both renderers' anchors; 37 also checks the night sky band brightens; 38 compares the far band. Fixture
+  extended; all three checks pass.
+Notes only; no engine code.
