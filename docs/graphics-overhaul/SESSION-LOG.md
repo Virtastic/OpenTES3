@@ -793,3 +793,14 @@ Run-free and read-only. Pass 49 (76b7937f0) cherry-picked first. The three look 
 - **Moons as night light**: no new note. `archive/night-sky-moons-stars.md` N1/N2 (OT3-1142, OT3-1331) covers it;
   nothing implemented yet (no moon term in `mwrender`/`mwworld`).
 - Queue for next passes (look): an evidence pass for IW1 (screenshot pair in a pool interior) when a run goes indoors.
+
+## 2026-12-04: research pass 51 (worktree gfx1065-12040154)
+
+Run-free and read-only. Pass 50 (f99db68aa) cherry-picked first; its `.plane-comments.json` conflict resolved, valid JSON.
+Swept mwrender subsystems against INDEX + archive/: blood, enchant glow, spell VFX, first-person, eyes/hair, terrain
+seams, loading, local map, lava are covered. Two UI-render gaps had no note:
+
+- `ui-inventory-doll-hidpi-aliasing.md` (P2 ID1/ID2, P3 ID3), OT3-1519.
+- `ui-world-map-blocky-coast.md` (P3 WM1-WM3), OT3-1520. Comment 0f67a56c for both.
+- Queue: screenshot evidence for ID1 at DPR 2 when a run opens the inventory; MyGUI texture filtering on HiDPI
+  (fonts/skins upscaled) if not already covered.
