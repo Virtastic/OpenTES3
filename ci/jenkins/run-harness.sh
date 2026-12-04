@@ -172,7 +172,9 @@ done
 # _SEQUENTIAL, _DOWNED, _TIMEOUT_MIN, _OUT; docs/MEASUREMENTS.md).
 # OT3-978: and a scenario's own knobs (S<id>_*: S994_CAPACITY_OK, S994_TIERS, S177_BOTS, ...), which
 # reached no container before: s994's documented S994_CAPACITY_OK=1 was never seen by it.
-for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|PERF_MACHINE|S[0-9]+_[A-Z0-9_]+)$' || true); do
+# DRAWUP_* (s1280's draw-up knobs: _PLACES, _HOURS, _KEEP, _QUERY, _VD, _TIER, ...) likewise: they
+# were dropped, so every s1280 A/B silently ran its defaults (found by OT3-1065 pass 62).
+for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|DRAWUP_[A-Z0-9_]+|PERF_MACHINE|S[0-9]+_[A-Z0-9_]+)$' || true); do
   case " $PASS_ENV " in *" -e $v "*) ;; *) PASS_ENV="$PASS_ENV -e $v" ;; esac
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs
