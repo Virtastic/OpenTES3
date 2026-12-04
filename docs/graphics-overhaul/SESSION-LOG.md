@@ -775,3 +775,21 @@ resolved and the file is valid JSON again (pass 47 had left a missing comma).
   peak, a brown dusk midpoint, and a sun-disc pop at 6:00/20:00. New Backlog ticket OT3-1515. Comment 01ec10c3.
 - Queue for next passes (look): specular/gloss handling of vanilla assets without maps; interior water
   reflections (cave pools, Vivec canals under cantons); the moons as light sources at night.
+
+## 2026-12-04: research pass 50 (worktree gfx1065-12040151)
+
+Run-free and read-only. Pass 49 (76b7937f0) cherry-picked first. The three look topics pass 49 queued:
+
+- **Interior water**: new note `water-interior-fake-sun-glint-lamps.md` (P2 IW1; P3 IW2, IW3). The interior
+  "sun" (`configureAmbient`, fixed direction, visibility 1) gives cave pools a hard sun highlight and scattering;
+  `doSpecularLighting` returns 0 without clustered lighting, so lamps never glint on water; interiors clamp
+  reflection detail to 2 while the web uses 0 outdoors, an unmeasured second static pass. New Backlog ticket
+  OT3-1517. Comment 73819d75.
+- **Shine on vanilla assets**: no new note. The code still zeroes specular for Morrowind NIFs
+  (`nifloader.cpp:2855`), retail has no `_spec` maps, only env-mapped gear shines (lit since
+  `apply lighting to environment maps = true`). The look-preserving improvement is already written and ticketed:
+  `archive/materials-pbr-lite.md`, `materials-glass-metal-classes.md`, `materials-painted-highlights-by-class.md`
+  (OT3-1181, 1199, 1208, 1216, 1227, 1243...).
+- **Moons as night light**: no new note. `archive/night-sky-moons-stars.md` N1/N2 (OT3-1142, OT3-1331) covers it;
+  nothing implemented yet (no moon term in `mwrender`/`mwworld`).
+- Queue for next passes (look): an evidence pass for IW1 (screenshot pair in a pool interior) when a run goes indoors.
