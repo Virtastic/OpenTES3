@@ -88,3 +88,13 @@ PCExpell 7, ModFactionReaction 7.
   writer gives". Left out.
 - **PCJoinFaction**: finding 088 (OT3-1534).
 - **ModFactionReaction**: already per character (OT3-278 F7), the talker's.
+
+## 2026-12-04 pass 17: open hunt away from party credit
+
+Checked, no defect: skill books read by two characters (per character: `mp.usedIds` -> PlayerBooksRead,
+OT3-16); torches burning down (a light's condition is the player's own wear, `own`, #233); a
+backgrounded tab (finding 028, pagevis.lua); two sessions of one account (SUPERSEDED, presence
+rows); rest with enemies near (puppets carry MP_ActorAI) and the sleep ambush (OT3-505, the
+peer spawns it). Found: finding 089, a single-player save that the store refused was lost silently.
+Not looked at yet: a reload mid-dialogue, high RTT during container transfers, one-shot scripted
+objects activated by a friend.

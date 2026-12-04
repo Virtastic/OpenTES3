@@ -94,3 +94,36 @@ test('s304 leaves the game page only once IndexedDB holds the quicksave', opts, 
   assert.match(s304, /listSaves\('demo'\)/, 'the store read is spsaves.js listSaves');
   assert.match(s304, /the save survived the reboot[\s\S]{0,200}catch \(e\)[\s\S]{0,300}IndexedDB \/omwsp\/demo holds/, 'a reboot that finds no save says what the store holds');
 });
+
+// OT3-1063 finding 089: a flush that failed (a full store) was said only in the page log, so a
+// single-player game kept "saving" into memory and the next reload had none of the saves.
+test('a failed flush is handed to the page (__omwSyncFailed), a good one too', opts, () => {
+  const { win, pending } = page();
+  const seen: unknown[] = [];
+  (win as unknown as { __omwSyncFailed: (e: unknown) => void }).__omwSyncFailed = (e) => seen.push(e);
+  win.__omwSyncfs();
+  pending.shift()!(new Error('QuotaExceededError'));
+  win.__omwSyncfs();
+  pending.shift()!();
+  assert.equal(seen.length, 2);
+  assert.match(String(seen[0]), /QuotaExceeded/);
+  assert.equal(seen[1], null, 'a flush that landed says so (ends the failing run)');
+});
+
+test('single player tells the player once per failing run of flushes, naming a full store', opts, () => {
+  const m = /\/\*SPSYNCFAIL\*\/([\s\S]*?)\/\*END SPSYNCFAIL\*\//.exec(html);
+  assert.ok(m, 'SPSYNCFAIL block present in play/index.html');
+  const make = new Function(m[1]! + '\nreturn __spSyncFailedHandler;')() as (t: (s: string) => void) => (e: unknown) => void;
+  const toasts: string[] = [];
+  const h = make((s) => toasts.push(s));
+  const quota = Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' });
+  h(quota); h(quota); h(quota);
+  assert.equal(toasts.length, 1, 'said once, not on every flush');
+  assert.match(toasts[0]!, /no space left/);
+  assert.match(toasts[0]!, /not stored/);
+  h(null);
+  h(new Error('UnknownError'));
+  assert.equal(toasts.length, 2, 'a new failing run after a good flush is said again');
+  assert.match(toasts[1]!, /could not be stored/);
+  assert.ok(/window\.__omwSyncFailed = __spSyncFailedHandler\(__spToast\)/.test(html), 'wired in the single-player boot');
+});

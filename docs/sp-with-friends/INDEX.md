@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 089.
+The next finding is 090.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -209,3 +209,4 @@ The next finding is 089.
 | 086 | A party member credited a guild quest's last stage got no faction reputation or rank the turn-in gives (FG_SilenceMagistrate 100's +10, the Blades' PCRaiseRank; 379 retail stages): the quest closed and the reward was lost for good | parties, quests, factions | medium | fixed, unbaked (peer; OT3-1531) | [086](086-party-credit-without-faction-standing.md) |
 | 087 | A party member credited a quest stage did not get the story globals its dialogue sets (BM_Smugglers 30's LuciusChosen, TR_Blade 60's BladeFix, the strongholds' Stronghold; 112 retail stages): the follow-up dialogue filtered on them had nothing for the member | parties, quests, per-character world | medium | fixed, unbaked (peer; OT3-1533) | [087](087-party-credit-without-stage-globals.md) |
 | 088 | A party member credited a stage did not join the faction its dialogue joins (A1_1_FindSpymaster 14's Blades, A2_1 45's Ashlanders): never a Blade, no Blades trainers, every later rank skipped | parties, quests (main quest), factions | medium | fixed, unbaked (peer; OT3-1534) | [088](088-party-credit-without-faction-join.md) |
+| 089 | A single-player save that never reached IndexedDB (storage full: QuotaExceededError, every later flush too) was lost on reload with only a page-log line | single player, browser storage, persistence | medium | fixed, unbaked (engine: index.html; OT3-1535) | [089](089-sp-save-not-stored-silently.md) |

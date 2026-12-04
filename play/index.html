@@ -2610,6 +2610,11 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
      FS.syncfs(false, function(err){
        st.done++; st.lastMs = Date.now() - t0; if (err) st.errors++;
        if (err) append('[syncfs] ' + err, 'err'); // a save that did not reach IDBFS (410)
+       // OT3-1063 finding 089: the page log was the only word. A full store (QuotaExceededError)
+       // fails every later flush too, so a single-player game kept saving into memory and lost
+       // every save on the next reload. The single-player page says it (__omwSyncFailed, below;
+       // not for a closed connection that is reopened and retried now).
+       var retrying = false;
        // The browser can close an IndexedDB connection under us (storage pressure, another tab
        // upgrading the db). Emscripten caches the handle in IDBFS.dbs and reuses the dead one on
        // every later sync, so one close meant no save reached disk for the rest of the session
@@ -2617,8 +2622,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
        // handle so the next sync reopens it, and retry once now.
        if (err && /closing|InvalidStateError/i.test(String(err)) && !window.__omwSyncReopened){
          try { var dbs = FS.filesystems.IDBFS.dbs; for (var k in dbs) delete dbs[k]; } catch(e){}
-         window.__omwSyncReopened = true; window.__omwSyncAgain = true;
+         window.__omwSyncReopened = true; window.__omwSyncAgain = true; retrying = true;
        } else if (!err) window.__omwSyncReopened = false;
+       if (!retrying) try { if (window.__omwSyncFailed) window.__omwSyncFailed(err || null); } catch(e){}
        window.__omwSyncing = false;
        if (window.__omwSyncAgain) { window.__omwSyncAgain = false; window.__omwSyncfs(); }
      });
@@ -3668,6 +3674,12 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          // DURABLE STORAGE ON THE FIRST SAVE. The engine's save hook syncs through __omwSyncfs;
          // the first sync that finds a save asks the browser to keep this site's storage, once,
          // and says what it answered (a non-persistent store can be evicted under pressure).
+         // OT3-1063 finding 089: A SAVE THAT NEVER REACHED THE STORE IS SAID. A flush that fails
+         // (the site's storage is full: QuotaExceededError, every later flush fails the same way)
+         // left the save in memory only, and the next reload had none of them. Vanilla tells a
+         // player whose save failed ("Failed to save game"); this tells them once per failing run
+         // of flushes (a success ends the run), and where to keep a copy.
+         window.__omwSyncFailed = __spSyncFailedHandler(__spToast);
          var __spSync0 = window.__omwSyncfs, __spAsked = false;
          try { __spAsked = !!localStorage.getItem('opentes3.sp.persistAsked'); } catch(e){}
          window.__omwSyncfs = function(){
@@ -3795,6 +3807,20 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
          } catch(e){}
        }
        // ---- OT3-293 SP MODS (end) ----
+       /*SPSYNCFAIL*/
+       function __spSyncFailedHandler(toast){
+         var told = false;
+         return function(err){
+           if (!err) { told = false; return; }
+           if (told) return;
+           told = true;
+           var full = /quota|space|full/i.test(String((err && (err.name || err.message)) || err));
+           toast((full ? 'This browser has no space left for this site, so your last save was not stored and will be gone after a reload.'
+                       : 'Your last save could not be stored in this browser and may be gone after a reload.')
+             + ' Download your save (Esc) or free some space, then save again.');
+         };
+       }
+       /*END SPSYNCFAIL*/
        function __spToast(msg){
          try {
            var t = document.createElement('div');
