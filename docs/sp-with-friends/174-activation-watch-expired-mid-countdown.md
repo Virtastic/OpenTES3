@@ -18,5 +18,15 @@
   forward too. A script at rest still runs out after 6 s, so there is no unbounded traffic.
 - **Proof:** Lua runner "finding 174" ("the rest state 4 is filed" fails before), RUNNER COMPLETE.
   Engine rebake (client Lua).
+- **Which mode live runs (pass 113):** the server default is `scriptClasses = false`
+  (`server/src/config.ts`, `optBool(..., 'scriptClasses', false)`), but the shipped template
+  `deploy/config.playtest.example.toml` sets `scriptClasses = true`, and DECISIONS-V2 2026-12-01 makes
+  ON the production setting (`configcheck` reports OFF as a WARN). The live value has to be read from
+  the live `config.toml` (the coordinator confirms; not read here). The two modes:
+  - **ON (the decided production mode):** `cavein_script` is client class (script-classes.json:
+    `run: client`, reads-player), so `armOwnCellWatches` gives the cave-in a 1 s poll for as long as
+    the player is in the cell. State 3/4 was filed there before this fix too; 174's re-arm only matters
+    after the player leaves the cell mid-countdown (the script stops with the cell either way).
+  - **OFF (server default):** the activation watch is the only one, and 174 is what files state 4.
 - **Not covered:** a script that moves on after more than 60 s with nothing in between (no retail
   case found among the asking scripts).
