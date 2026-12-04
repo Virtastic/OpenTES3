@@ -1,5 +1,7 @@
 # Graphics overhaul (OT3-1065): ranked list of tickets
 
+- **Maintainer summary (Dec 2026, passes 42-75): `SUMMARY-2026-12.md`**
+
 The research notes were converted into Plane tickets twice on 2026-12-01, both times on the maintainer's word
 (`STANDING-INSTRUCTIONS.md`): the first batch (OT3-1104 to OT3-1161, 28 notes) and the second batch (OT3-1169 to
 OT3-1359, 163 new tickets from 46 notes). Each ticket is a child of OT3-1065 in Backlog and carries its item's
