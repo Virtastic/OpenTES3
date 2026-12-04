@@ -7,6 +7,9 @@ then read), and upstream `CHANGELOG.md` (now headed 0.53.0) diffed against ours.
 **Correction to `archive/upstream-openmw-community.md`:** it lists #6359, #7176, #8853, #9252, #9301, #9357,
 #9398, #9422 as "0.52, we already have". They are in upstream's **0.53.0** section and **not** in our tree
 (our CHANGELOG stops at #9157; code checked for !5470, !5501, !5678, !5689). Clustered lighting (#6900) we do have.
+Pass 61 corrected the archive note with a per-issue table: #9252, #9357, #9398, #9422 go in OT3-1530's bundle
+(!5470, !5636, !5689, !5608); #6359 and #8853 ride OT3-1529 (!5501, !5678); #7176 skipped (pass normals off);
+#9301 stays P3 (!5442).
 
 Every link is `https://gitlab.com/OpenMW/openmw/-/merge_requests/<n>`. Effort: S < half a day, M 1-2 days, L more.
 All are engine rebakes (C++ and/or shaders in `openmw.data`); none touches multiplayer state.

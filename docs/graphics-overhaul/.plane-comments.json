@@ -79,9 +79,9 @@
     "terrain-composite-map-lod-border.md": "7fb1b9bd-4c3f-4221-8656-ecd98d790401 (403: other author, left in place)"
   },
   "mirror_blobs": {
-    "INDEX.md": "30c247f65155f6aca28ef9b3222f333ae6cabeed",
+    "INDEX.md": "36a7496cfcbdf161d7f108dd100cf93ebcd37bd9",
     "SESSION-LOG-ARCHIVE.md": "cd3924ded9f668d4b7d194c4dccec4ae1d5e3708",
-    "SESSION-LOG.md": "4c86d8684981e768f8090f7bd12d6d0eeeafa6c9",
+    "SESSION-LOG.md": "cf82973ad932c09516bbe37452abfc0975682dcb",
     "STANDING-INSTRUCTIONS.md": "37984ee4ee6a91198e7f5370264499de681856c9",
     "actors-low-tier-pop-in.md": "c9e28dbf525508f0f5c0958a42704d784fb70875",
     "animation-smooth-transitions-blending.md": "862790d34346ae7fb3bf4ccacfa8cdfbfd021f7e",
@@ -111,8 +111,11 @@
     "ui-world-map-blocky-coast.md": "f8b4011ad43f25b9ddf3ac56f77ae7ab110659b0",
     "water-ashmire-mud-pools-bubbles.md": "f6f70892a54edddcb87bdd3f231e18a1a86765a7",
     "water-interior-fake-sun-glint-lamps.md": "b584923181e9d835fa9e65019deb8acb3f924776",
-    "upstream-rendering-since-fork.md": "955c215e170f49e4bde2f717772a5ba741f7c2ae",
+    "upstream-rendering-since-fork.md": "49dc536b2668410b7aad1aaa71951a902cc3a741",
     "upstream-refraction-rtt-removal.md": "30c03bd3ce5e6c8f5c42fdbbca135bf4de1afdf3"
   },
-  "mirror_blobs_about": "git blob hash (git hash-object) of each file as its Plane mirror comment reflects it; ~/opentes3-work/gfx-mirror-stale.py compares."
+  "mirror_blobs_about": "git blob hash (git hash-object) of each file as its Plane mirror comment reflects it; ~/opentes3-work/gfx-mirror-stale.py compares.",
+  "pass61": {
+    "OT3-1530_comment": "ee32c059-ca8f-4e6d-865c-ecba5cd6019d"
+  }
 }

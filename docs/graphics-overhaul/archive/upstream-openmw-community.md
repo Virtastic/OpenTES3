@@ -8,17 +8,32 @@ pages: re-read each live page before acting on it.**
 
 ## Where our engine stands against upstream
 
-- The fork's base is OpenMW **0.52** (`openmw/CMakeLists.txt:86-87`; upstream 0.52.0 has been at
+- The fork's base is OpenMW **0.52-dev** as of 2026-07-02 (`openmw/CMakeLists.txt:86-87`; upstream 0.52.0 has been at
   RC since 2026-11-02, master already has a 0.53 heading). So we already have, from upstream:
   - 0.49: shader water ripples, depth-based refraction, point-light specular, two-channel normal maps;
   - 0.50: post-processing render-target mipmaps, terrain NormalDX;
   - 0.51: OMWFX sunlight direction, sunrays able to disable the built-in glare, fixed-function
     removal, BC6H/BC7 DDS (needs the OSG fork: check our deps/wasm64 OSG);
   - 0.52: clustered lighting (#6900, compute + SSBO: not on WebGL2, see
-    `lighting-light-limits.md`), in-game shadow settings (#9301), water refraction/depth fixes,
-    underwater fog and "wobbly shores" with refraction off (#6359), sun glare not cut at the horizon
-    (#8853), night sky/moon fixes (#9357, #9398, #9422), post normals RGB16 (#7176), object paging
-    LOD selection (#9252).
+    `lighting-light-limits.md`).
+  - **Corrected by pass 61 (2026-12-04): NOT in our tree.** This note first listed #6359, #7176, #8853,
+    #9252, #9301, #9357, #9398 and #9422 here as "0.52, we already have". They sit in upstream's
+    **0.53.0** CHANGELOG section, were fixed after our 2026-07-02 import (our CHANGELOG stops at #9157),
+    and none is in `openmw/`. What each is and where it goes now (closing dates from the GitLab API):
+
+    | issue | what (fixing MR) | for the web? | where |
+    |---|---|---|---|
+    | #6359 | refraction and non-refraction water look very different (!5501, closed 08-25) | yes, but only through the refraction RTT removal | OT3-1529, not the small bundle |
+    | #7176 | post-processing normals 8:8:8, banding in reflection shaders (closed 08-21) | no: pass normals are off on the web, no shipped omwfx reads them | skip (revisit with SSR/SSAO in bake F) |
+    | #8853 | sun glare cut at the horizon (!5678, strict water depth test, closed 10-11) | no today: the bug needs `GL_DEPTH_CLAMP`, which WebGL2 lacks (`DepthClampCallback` off) | ride OT3-1529 only (same water code) |
+    | #9252 | poor LOD range for active-grid object paging (!5470, closed 08-03) | yes: wrong LOD pops near the player | **OT3-1530 bundle** |
+    | #9301 | in-game shadow settings (!5442 + !5549, closed 08-25) | partly: our shadows are tier/URL driven; a settings UI touches the vanilla menu | not in the bundle, P3 |
+    | #9357 | night sky rotation inconsistent, about 80 deg off Morrowind.exe (!5636, closed 09-25) | yes: also makes friends see the same sky for the same game time | **OT3-1530 bundle** (sky) |
+    | #9398 | moon texture softer than Morrowind.exe (!5689 LOD bias, closed 10-16) | yes, look; one sampler setting | **OT3-1530 bundle** (sky) |
+    | #9422 | more moon movement/phase inconsistencies (!5608, closed 10-22) | yes, look | **OT3-1530 bundle** (sky) |
+
+    Full ranking: `../upstream-rendering-since-fork.md`. Water refraction/depth and underwater fixes are
+    likewise 0.53 (!5501, `../upstream-refraction-rtt-removal.md`).
 - **Settings differ deliberately** from upstream defaults (web values in
   `play/index.html`): distant terrain on (upstream off), 16384 view distance (7168), fog 24576
   (40960), one shadow cascade (3), max lights 32 (16), water shader + refraction on (off) with

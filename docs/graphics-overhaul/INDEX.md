@@ -13,26 +13,33 @@ Priorities: P0 = urgent, P1 = high, P2 = medium, P3 = low.
 
 ## Ranked top 10
 
-Re-ranked by pass 52 (2026-12-04) with everything passes 42-52 found: perf first (the CPU savings and the
-integrated-GPU hang are the largest wins for players today), then the look. Every item fits `perf-budget.md`.
+Re-ranked by pass 61 (2026-12-04) to place pass 60's upstream ports; ranks 1-3 and the order of the rest from pass 52
+stand (perf first, then the look; every item fits `perf-budget.md`). Reasoning:
+- **OT3-1529 at 4:** its estimated saving (1.5-4 ms on water views) is as large as any single rank-1 item and helps
+  every tier, but it is effort L with a waterline look call, so it goes after the cheap no-look-change savings
+  (1), the integrated-GPU hang (2) and the AA pass already running (3), and ahead of the look-only work. Item 25
+  sizes it: under 0.8 ms it drops out of the top 10.
+- **OT3-1530 split:** !5509 rides rank 1 with UA1 (same uniform walk, do it first or together); the S bundle joins
+  rank 10 (mostly LOD/paging/sky/NIF look fixes, no measured cost, all S, one bake).
+- **Textures (old 8) leave the top 10:** OT3-1070/1069 are live; only their runs (pending items 6, 7) are left.
 
 | # | what | tickets |
 |---|---|---|
-| 1 | Per-frame CPU savings bundle (table below): atomic OSG ref counts, the WebGL2 uniform walk, stable light StateSets, WebGPU bindResources fast path, GL glue, WebGPU timers off, OpenAL listener, ICO flush. About 5.6-8.5 ms a frame on WebGL2, 4.1-6.9 ms on WebGPU, no look change | OT3-1162, OT3-1507, OT3-1510, OT3-1513, OT3-1514, OT3-1506, OT3-1503, OT3-1502, OT3-1505 |
+| 1 | Per-frame CPU savings bundle (table below): atomic OSG ref counts, the WebGL2 uniform walk, stable light StateSets, WebGPU bindResources fast path, GL glue, WebGPU timers off, OpenAL listener, ICO flush. About 5.6-8.5 ms a frame on WebGL2, 4.1-6.9 ms on WebGPU, no look change (plus upstream !5509, samplers set once per program, ported with UA1: OT3-1530 part 2) | OT3-1530, OT3-1162, OT3-1507, OT3-1510, OT3-1513, OT3-1514, OT3-1506, OT3-1503, OT3-1502, OT3-1505 |
 | 2 | Integrated GPUs safe: cap them at 2048 shadows and vd 12288 (OT3-1499's device hang), adapter class on the telemetry line, a first-frames watchdog; GPU-aware tier and CPU/GPU telemetry; keep every shader FXC-clean | OT3-1499, OT3-1134, OT3-1074, OT3-1500, OT3-1239 |
 | 3 | Post-process AA pass: runs since release 5 (31-50% fewer hard steps, cost inside the noise); s1068's detector fixes (spec: pass 54, `archive/aa-release-5-measured.md`) | OT3-1068, OT3-1283, OT3-1289, OT3-1295, OT3-1300, OT3-1214 |
-| 4 | Settle "dark to light": detectors and hooks are in hbada13b8; what is left is s1280 runs A-D and their read (spec: pass 54, `archive/lighting-dark-to-light-s1280.md`) | OT3-1106, OT3-1105 |
-| 5 | Night posterization and the tone base: dither (shipped, 2167297cd), then an RGBA16F scene and a filmic curve (in, off: 6ee20c692); dawn/dusk colour curves eased and mixed in linear light (zero frame cost; spec pass 55 in `sky-time-of-day-colour-curves.md`) | OT3-1104, OT3-1110, OT3-1515 |
-| 6 | The original's clamps and distances back (free, no new look): interior fog, the exterior lamps' day cap, sea-glow lights, particle lighting, the underwater range, self-lit creature effects; interior water without the fake sun glint (spec pass 55, bundle table in `water-interior-fake-sun-glint-lamps.md`) | OT3-1194, OT3-1269, OT3-1171, OT3-1188, OT3-1326, OT3-1312, OT3-1517 |
-| 7 | HiDPI sharpness of the vanilla UI: native canvas with the budget moved to the scene render scale, fonts re-rasterised on a scale change, the inventory doll and race preview at device resolution with AA (zero per-frame cost); spec pass 56 in both UI notes, screenshots by the new s1285 | OT3-1521, OT3-1519 |
-| 8 | Textures: mipmaps for the 31 world textures without them (in and live since release 2c, `ddefbcb03`) and the atlas fix (live since release 5): neither ever measured; spec pass 56 = s1281 and s1283 runs and their read | OT3-1070, OT3-1069 |
+| 4 | Water refraction without the RTT (upstream !5501 + !5678, !5691): one whole scene cull+draw less wherever water is in view, est. 1.5-4 ms on coasts and in Vivec; effort L, LOOK CALL at the waterline; sized by pending item 25 (`?norefr=1`). Spec: `upstream-refraction-rtt-removal.md` | OT3-1529 |
+| 5 | Settle "dark to light": detectors and hooks are in hbada13b8; what is left is s1280 runs A-D and their read (spec: pass 54, `archive/lighting-dark-to-light-s1280.md`) | OT3-1106, OT3-1105 |
+| 6 | Night posterization and the tone base: dither (shipped, 2167297cd), then an RGBA16F scene and a filmic curve (in, off: 6ee20c692); dawn/dusk colour curves eased and mixed in linear light (zero frame cost; spec pass 55 in `sky-time-of-day-colour-curves.md`) | OT3-1104, OT3-1110, OT3-1515 |
+| 7 | The original's clamps and distances back (free, no new look): interior fog, the exterior lamps' day cap, sea-glow lights, particle lighting, the underwater range, self-lit creature effects; interior water without the fake sun glint (spec pass 55, bundle table in `water-interior-fake-sun-glint-lamps.md`) | OT3-1194, OT3-1269, OT3-1171, OT3-1188, OT3-1326, OT3-1312, OT3-1517 |
+| 8 | HiDPI sharpness of the vanilla UI: native canvas with the budget moved to the scene render scale, fonts re-rasterised on a scale change, the inventory doll and race preview at device resolution with AA (zero per-frame cost); spec pass 56 in both UI notes, screenshots by the new s1285 | OT3-1521, OT3-1519 |
 | 9 | Actor draws and lights: the counter (OT3-1108) and the stable cut (OT3-1071/1049) are in, never measured; run look-ab 1108 and decide one draw per NPC body (OT3-1114) on it; cut classes so water and negative lights lose first (OT3-1191). Spec: pass 57 in `archive/actors-npc-draws-skinning.md` and `archive/lights-sea-glow-blue-coast-refs.md` | OT3-1108, OT3-1114, OT3-1071, OT3-1049, OT3-1191 |
-| 10 | Land and distance: composite map level 1 (CM1, a page default, A/B runnable now) with height-blended terrain transitions; distant lamps paged (PL1); the local-map crossing draw once (LM1+LM4). Spec: pass 57 in `terrain-composite-map-lod-border.md`, `paging-lamps-banners-beyond-active-grid.md`, `perf-local-map-rtt-cell-crossing.md` | OT3-1394, OT3-1406, OT3-1526, OT3-1391, OT3-917 |
+| 10 | Land and distance: composite map level 1 (CM1, a page default, A/B runnable now) with height-blended terrain transitions; distant lamps paged (PL1); the local-map crossing draw once (LM1+LM4). Spec: pass 57 in `terrain-composite-map-lod-border.md`, `paging-lamps-banners-beyond-active-grid.md`, `perf-local-map-rtt-cell-crossing.md`; plus upstream's small fixes (OT3-1530 S bundle: paging LOD !5470/#9252, NiLODNode overlap !5401, terrain preload !5532/!5554, sky !5636/!5608/!5689, NIF bundle, fog !5739, !5536), one bake, each S effort. Spec: `upstream-rendering-since-fork.md` | OT3-1530, OT3-1394, OT3-1406, OT3-1526, OT3-1391, OT3-917 |
 
-**Pending runs:** every harness run ranks 1-8 ask for (s1280 A-D, s990 A/Bs, s1281, s1283, s1068 gate, s1285 HiDPI)
+**Pending runs:** every harness run the top 10 asks for (s1280 A-D, s990 A/Bs, s1281, s1283, s1068 gate, s1285 HiDPI, s989 `?norefr=1` item 25)
 is one batch with commands, images, expected output and disk in `SESSION-LOG.md`, pass 56.
 
-Also open, not ranked: the free demo out of openmw.data (OT3-1072, download size), the world map (OT3-1520), the
+Also open, not ranked: textures measure-only (OT3-1070, OT3-1069: pending items 6, 7), the free demo out of openmw.data (OT3-1072, download size), the world map (OT3-1520), the
 bake order and realism track below.
 
 ### Per-frame CPU savings from passes 42-48 (pick an order)

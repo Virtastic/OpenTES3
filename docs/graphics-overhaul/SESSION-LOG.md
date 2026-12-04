@@ -964,6 +964,15 @@ Order with the rest: 22 first (it gates two weeks of OT3-1114), then 17, 16, 18,
 | 24 | cutclass | OT3-1191 (pass 57 spec in `archive/lights-sea-glow-blue-coast-refs.md`) | item 23 again, plus `&cutclass=0` | at 8 lights no lamp lost to a coast ref or negative light; at 32 (`s1284`) `changed`/`overflow` equal to `?cutclass=0` | 1 h |
 
 
+**Added by pass 61 (sizes OT3-1529, upstream !5501). Runnable now on hbada13b8 (`?norefr=1` is a page switch in
+that bake, `play/index.html` ~3328), same prefix:**
+
+| # | name | env (after the prefix) | out dir | expected output | time | disk |
+|---|---|---|---|---|---|---|
+| 25 | norefr-cost | `HARNESS_RENDERER=both SCENARIOS=s989 MEASURE_AB_QUERY=norefr=1` | `s989` | frame p50/p95 per view base vs `norefr=1` on both renderers: the refraction RTT's whole cost. Coast and Vivec views (water in view) should drop 1.5-4 ms; views with no water within noise (else the RTT is not culled when water is off-screen: a finding of its own). >= 1.5 ms on a water view keeps OT3-1529 at INDEX rank 4; < 0.8 ms drops it below the top 10 | 45 min | 50 MB |
+
+Order with the rest: right after 22 (both gate a multi-day engine item).
+
 One bake can carry 11-14 (all engine, no peer change) plus rank 1's first bake (WT1, SG1, BR1, IG1, FX1, pass 53).
 
 - Queue for next passes: read the batch's outputs as they land (items 6, 7, 5 first); then INDEX rank 9 (actor
@@ -1029,3 +1038,18 @@ merged MRs into master since 2026-06-25 (359) filtered by rendering titles and r
   cache (OT3-1049); !5678's horizon bug needs depth clamp, which WebGL2 lacks.
 - Queue: unchanged (read the pending batch as it lands); next, time the refraction pass alone (`?norefr=1` A/B in
   the batch) to size !5501.
+
+
+## 2026-12-04: research pass 61 (worktree gfx1065-12040232)
+
+Run-free. Follow-up to pass 60.
+
+- `archive/upstream-openmw-community.md` corrected: the eight issues it claimed (#6359, #7176, #8853, #9252, #9301,
+  #9357, #9398, #9422) are upstream 0.53, not ours; a table (titles and close dates from the GitLab API) says what each
+  is, whether it matters on the web and where it goes: #9252/#9357/#9398/#9422 (!5470, !5636, !5689, !5608) in
+  OT3-1530's bundle; #6359/#8853 ride OT3-1529; #7176 skipped (post normals off on the web); #9301 P3 (!5442).
+  OT3-1530's description updated to match.
+- Pending batch item 25: `?norefr=1` cost A/B on s989, both renderers (sizes OT3-1529).
+- INDEX top 10 re-ranked: OT3-1529 enters at 4, OT3-1530 joins rank 10 (its S bundle) and rank 1 (!5509 with UA1);
+  textures (old 8) leave the top 10 as measure-only (code live, runs 6/7 pending). Reasoning in INDEX.
+- Queue: read item 25 first when it lands; it decides OT3-1529's rank.
