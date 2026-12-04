@@ -100,3 +100,31 @@ and neither group can double anything:
 
 No finding: no server dedupe is needed for the retail 'both' set. Recheck if a load order adds content that attaches
 or starts one of the 122 (it would leave 'both' at the next scan anyway, since `attachedTo`/`startedBy` would fill).
+
+## Pass 130: what live loses today with the switch off (finding 184, hotfix 12 triage)
+
+**New fact:** with the switch off, a client script's NPC line on a peer actor is never an order. Two gates close
+it: the client gets no class table, so the engine never turns a puppet effect into an order
+(`ordersPuppet`); and the server refuses orders (`acceptScriptOrders` = `scriptClasses`,
+`worldstate.ts`), except a dialogue-result fight (055) and a content calm (056). The peer runs the same script,
+but against its dummy (journal index 0), so a journal-gated line runs nowhere that matters. Proof `16cdd7c5`:
+s1581's `matchmakefons` ExplodeSpell never cast (fixed in the scenario, b66130755); s1481 leg 7 is the same.
+
+**Size (retail, static):** 212 of the 911 client-class scripts carry an order-kind line on an NPC or creature;
+172 of them are journal-gated (combat 103, AI setting 99, AI package 84, stat 45, spell 16, werewolf 12,
+resurrect 9, additem 5, cast 3, drop 3). Quest families hit: Raven Rock (`colonyassassin` = finding 061, the
+colonists' fights, `colonytimer`), the Skaal werewolves and Hircine ritual (`skaalwere1..6`, `ritualtransform`,
+`wereskaalscript`), Karrod's duel, Almalexia / Sotha Sil, the Hels assassins, the Morag Tong writs' targets, the
+escorts' own follow lines, the vampire clans. List and script: finding 184,
+`~/opentes3-work/scriptclasses/impact.tsv`. Findings 053-056, 061, 176, 177 and 183 are fixed **only with the
+switch on**: on live they are still open.
+
+**Sharpened recommendation:** the switch is now the single largest open gameplay gap on live, not a tidy-up.
+
+1. Run the 061 proof (`~/opentes3-work/scriptclasses-proof.sh <sha>`) on the **next** baked head that carries
+   171-175, 176/177 and 183 (they are all on `OpenTES3`). Add s1481 and s1581 to its list (both now switch it
+   on themselves and pass the class-table wait).
+2. If it passes, ship that head with `scriptClasses = true` in the live config in the same deploy. Do not wait
+   for a bundle: by the "ship what is ready" rule the only reason to hold is a regression the proof run shows.
+3. Still never a config-only flip on today's live images: 171-175 widen with the own-cell watch and are not on
+   them.
