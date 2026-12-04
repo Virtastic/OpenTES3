@@ -102,3 +102,134 @@ the manifest's fragment modules (skips without a local bake). Parity: on the mai
 (165 modules) it flags exactly the predicted 3; the scan only reads, no output hash changes. All 14 local bakes
 are pre-fix (stale); prototype bakes add ssao +3, volfog +1, hdr +2, intgfx +6 hits. FX3 (count FXC clients) is
 not in this patch.
+
+## Where the shipped WGSL comes from (pass 111): no bake regenerates it
+
+**Answer: neither the TEST bake (`~/opentes3-work/bake-tag.sh`) nor `deploy/build-prod.sh` regenerates the WGSL.
+Both ship whatever `wasm-build/webgpu/wgsl/out/` holds in the checkout's working tree at build time, so both can
+ship stale WGSL, and today they would.**
+
+The path, step by step:
+
+1. `wasm-build/webgpu/wgsl/out/` is **gitignored** (`.gitignore:190`). It is written only by a manual host run of
+   `node wasm-build/webgpu/permutations.mjs && node wasm-build/webgpu/wgsl-bake.mjs` (`DEFAULT_OUT`,
+   `wgsl-bake.mjs:68`); the bake's own header says "the default build never runs this".
+2. `.dockerignore:50-60` keeps `wgsl-bake.mjs`, `wgsl-prep.mjs`, `.tools/` and `corpus.host.json` **out** of the
+   build context and keeps `wgsl/{out,templates}` **in**. So the image cannot run the bake even if it wanted to.
+3. `Dockerfile:37` `COPY wasm-build /build/wasm-build` copies the host's `out/` as it is.
+4. `wasm-build/link-openmw.sh:255-263`: only when `OMW_WEBGPU=1` (`Dockerfile:68`, default 0) is `out/` preloaded
+   into `openmw.data` at `/resources/shaders/wgsl`. If `out/` is missing it only prints a line and links anyway
+   (the scene logs `[gpu] wgsl miss` and draws nothing).
+5. `bake-tag.sh` `cd`s to the **main checkout** (`/home/mstavridis/openmw-web`) and runs `docker build` with
+   `OMW_WEBGPU` passed through. `build-prod.sh:82` does the same for `$REPO`. Neither touches `wgsl/out`.
+
+**State today (2026-12-04).** The main checkout's `out/` dates from 2026-12-01 22:59 (605 files). The FXC fix
+`a349d66a8` (OT3-1498) changed `fsroot/resources/vfs/shaders/{edgeaa,bloomlinear}.omwfx` on 2026-12-03 23:08,
+after it. `out/` still holds the three FXC-rejected fragment modules `a9de44123e3cb1ff` (edge-AA),
+`6054c91f3902cb9e` and `2100c3a104479851` (bloomlinear). The module key is the hash of the expanded GLSL
+(`hashSource`, `wgsl-bake.mjs:94`), so the fixed sources have new hashes that `out/` does not have. A WebGPU bake
+from this tree therefore ships the old modules (dead weight) and **misses** edge-AA and bloomlinear: on every client
+they log `wgsl miss` and draw nothing, and edge-AA is in every default chain (OT3-1068). The fix only reaches
+WebGPU players after a host rebake of the WGSL. A bake with `OMW_WEBGPU=0` is unaffected: it ships no WGSL.
+
+### Fix 1: bake-tag.sh (outside the repo, proposed lines only)
+
+Insert before `laneA() {`:
+
+```bash
+# OT3-1500: wgsl/out is gitignored and the image cannot regenerate it (.dockerignore drops the
+# bake tools), so a WebGPU bake ships whatever the host last baked. Rebake it from this HEAD.
+if [ "${OMW_WEBGPU:-0}" = 1 ]; then
+  echo "WGSL rebake start $(date -Is)"
+  bash wasm-build/webgpu/fetch-shader-tools.sh > $L/bake-wgsl.log 2>&1 \
+    && node wasm-build/webgpu/permutations.mjs >> $L/bake-wgsl.log 2>&1 \
+    && node wasm-build/webgpu/wgsl-bake.mjs >> $L/bake-wgsl.log 2>&1 \
+    || { echo "WGSL rebake FAILED"; tail -40 $L/bake-wgsl.log; exit 1; }
+  echo "WGSL rebake OK $(date -Is) ($(ls wasm-build/webgpu/wgsl/out | wc -l) files)"
+fi
+```
+
+It runs before both lanes, so the engine's `COPY wasm-build` sees the fresh `out/`. With FX1 (rank-2 patch) applied,
+`wgsl-bake.mjs` also exits 1 on an implicit sample in a loop, so this step is the FXC gate too.
+
+### Fix 2: deploy/build-prod.sh (exact diff, applied only in this note)
+
+```diff
+--- a/deploy/build-prod.sh
++++ b/deploy/build-prod.sh
+@@ build_engine() {
+ build_engine() {
+   check_memory
++  # OT3-1500: wasm-build/webgpu/wgsl/out is gitignored and the image cannot bake it (.dockerignore
++  # drops the bake tools), so a WebGPU engine ships whatever the host last baked. Rebake from HEAD.
++  if [ "${OMW_WEBGPU:-0}" = 1 ]; then
++    run bash "$REPO/wasm-build/webgpu/fetch-shader-tools.sh"
++    run node "$REPO/wasm-build/webgpu/permutations.mjs"
++    run node "$REPO/wasm-build/webgpu/wgsl-bake.mjs"
++  fi
+   run env DOCKER_BUILDKIT=1 docker build --network=host --build-arg CCACHE=1 ${OMW_WEBGPU:+--build-arg OMW_WEBGPU=$OMW_WEBGPU} \
+     --build-arg TEST_HOOKS=0 -t "$ENGINE_TAG" -f "$REPO/Dockerfile" "$REPO"
+ }
+```
+
+`run` prints the commands under `--dry-run`; `set -e` (top of the script) stops the build on a failed bake.
+
+### Fix 3: guards (exact diffs, applied only in this note)
+
+(a) `deploy/lib/verify-images.sh`, inside `verify_engine_image`'s `sh -c`, after the ICU checks. The preload
+manifest in `openmw.js` lists each WGSL file by name, so a stale bake is visible without unpacking the data:
+
+```diff
+     if grep -q "\"/icudt68l.dat\"" "$d/openmw.js"; then echo "FAIL openmw.data carries the ICU data twice (/icudt68l.dat)"; exit 1; fi
++    # OT3-1500: FXC (Windows D3D12) rejects these modules (implicit sample in a loop, OT3-1498).
++    # Their presence means the WGSL was not rebaked after a349d66a8; the fixed shaders would miss.
++    for h in a9de44123e3cb1ff 6054c91f3902cb9e 2100c3a104479851; do
++      if grep -q "/resources/shaders/wgsl/$h\." "$d/openmw.js"; then echo "FAIL openmw.data carries FXC-rejected WGSL $h (stale wgsl/out: rerun wgsl-bake.mjs)"; exit 1; fi
++    done
+     echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua, the demo in its own package ($d)"'
+```
+
+(b) New `server/test/wgsl-out-fresh.test.ts` (skips in the peer image, where `wasm-build/` is absent; runs in a
+host `npm test`):
+
+```ts
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1500: wasm-build/webgpu/wgsl/out is gitignored and every engine bake ships it as it is
+// (link-openmw.sh, OMW_WEBGPU=1). It must not predate the shaders it was baked from, and it must
+// not hold the modules FXC rejects (OT3-1498).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const OUT = join(ROOT, 'wasm-build', 'webgpu', 'wgsl', 'out');
+const MANIFEST = join(OUT, 'manifest.json');
+const opts = existsSync(MANIFEST) ? {} : { skip: 'no local WGSL bake (wasm-build/webgpu/wgsl/out)' };
+const FXC_REJECTED = ['a9de44123e3cb1ff', '6054c91f3902cb9e', '2100c3a104479851'];
+
+test('the baked WGSL holds no FXC-rejected module', opts, () => {
+  const hits = readdirSync(OUT).filter((f) => FXC_REJECTED.some((h) => f.startsWith(h + '.')));
+  assert.deepEqual(hits, [], 'stale wgsl/out: rerun permutations.mjs and wgsl-bake.mjs');
+});
+
+test('the baked WGSL is newer than the last shader commit', opts, (t) => {
+  let last;
+  try {
+    last = Number(execFileSync('git', ['-C', ROOT, 'log', '-1', '--format=%ct', '--',
+      'fsroot/resources/shaders', 'fsroot/resources/vfs/shaders'], { encoding: 'utf8' }).trim());
+  } catch { return t.skip('no git history'); }
+  const baked = Math.floor(statSync(MANIFEST).mtimeMs / 1000);
+  assert.ok(baked >= last, `wgsl/out baked ${new Date(baked * 1000).toISOString()} predates the shader commit ${new Date(last * 1000).toISOString()}`);
+});
+```
+
+The first test fails on the main checkout today (all three hashes present); the second fails too (12-01 bake,
+12-03 shader commit). The mtime check is only a host heuristic (a fresh `git checkout` can make old shaders look
+new, which errs toward a rebake); the verify-images grep is the hard gate on what actually ships. With FX1 applied,
+its corpus case over the manifest also fails on this `out/`, so (b) is mostly the readable message.
+
+**Priority P1**, part of OT3-1500: without Fix 1/2 the OT3-1498 fix never reaches WebGPU players, and the first
+WebGPU bake after it ships edge-AA and bloomlinear as misses.
