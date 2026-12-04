@@ -43,15 +43,33 @@ export const HULKIN = 'fabricant_hulkin_attack';
 export const VERM = 'fabricant_verm_attack';
 export const QUEST = 'tr_mhattack';
 
-/** Blows at the nearest living `rec` until `c`'s own tally of it reads `want`. */
+/** The next blow at `rec`: at the probe's own body (hitnet:) while it stands, else hitn:'s nearest
+ *  living one. */
+export function blowFor(rec, row, dmg = 80) {
+  return row && row.dead !== true && row.net ? `hitnet:${row.net}:${dmg}` : `hitn:${rec}:${dmg}`;
+}
+/** Blows at `rec` until `c`'s own tally of it reads `want`, ONE BLOW IN FLIGHT AT A TIME: after each
+ *  blow it waits for the kill's tally (or for the body to show it still stands) before the next.
+ *  Proof 16cdd7c5 (OT3-1637): a blow every 1.5 s against a tally that lags the kill killed past the
+ *  target (A's hulkin tally read 4 after a "kill to 2"), the late WorldKillCounts flipped
+ *  killCountOf back to the hulkin, and the overkilled verm left no living body for hitn:. */
 async function killTo(ctx, c, rec, want, budgetMs = 120_000) {
   const until = Date.now() + budgetMs;
+  const probe = async () => JSON.parse(await c.eval('window.omw.state.actorProbe||"{}"'))[rec];
   for (;;) {
     const t = await killTally(c);
     if (t && t.rec === rec && t.n >= want) return t.n;
     if (Date.now() > until) throw new Error(`${c.name}: tally of ${rec} never reached ${want} (killCountOf ${JSON.stringify(t)})`);
-    await c.cmd(`hitn:${rec}:80`);
-    await ctx.sleep(1_500);
+    const n0 = t && t.rec === rec ? t.n : -1;
+    const row = await probe();
+    await c.cmd(blowFor(rec, row));
+    await ctx.sleep(800);
+    for (const by = Date.now() + 8_000; Date.now() < by; await ctx.sleep(500)) {
+      const r = await probe();
+      const t2 = await killTally(c);
+      if (t2 && t2.rec === rec && t2.n > n0) break;
+      if (r && r.dead !== true && (!row || r.net === row.net) && (r.hp ?? 0) > 0 && (r.hp !== row?.hp || !row)) break; // it stood the blow
+    }
   }
 }
 
