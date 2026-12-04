@@ -1211,3 +1211,12 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - Not done (next pass): Great Bazaar per-character stock, Plaza Brindisi Dorom fights (MatchMake*,
   SadriFight, karrod*), Godsreach houses.
 - Next finding 183.
+
+## Pass 128 (2026-12-04): Mournhold carried items
+
+- **Finding 183 (OT3-1665), open, verdict only:** SadriFight (client class) arms Golena Sadri with 50 arrows on
+  the clients only; the peer's fighting copy keeps 1. Retail audit: the only such site.
+- **Read, no defect:** Great Bazaar stock (shared by decision), MatchMaker suitors (per-character moves),
+  Karrod duel (s714). See 183's doc.
+- Not done (next pass): Godsreach houses; a fix for 183 if wanted.
+- Next finding 184.
