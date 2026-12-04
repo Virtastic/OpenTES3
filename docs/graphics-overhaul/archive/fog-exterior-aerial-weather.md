@@ -1,4 +1,4 @@
-> Superseded in part (pass 81): E1's ticket OT3-1119 (aerial perspective) is Cancelled in Plane; the height-fog and exponential-fog path continues under OT3-1115/OT3-1172 (page switch ?expfog=1, OT3-1546).
+> Superseded in part (pass 82): OT3-1119 (aerial perspective) was Cancelled as a duplicate of OT3-1186 (coordinator decision 2026-12-01): the far-vista tint and desaturation is built once there, as the height-aware exponential haze. E1's goal stands under OT3-1186; the exponential-fog path continues under OT3-1115/OT3-1172 (page switch ?expfog=1, OT3-1546).
 
 # Exterior fog: clear weather has no aerial perspective left, storms are a wall at 17 m, and the tone curve must spare the horizon
 

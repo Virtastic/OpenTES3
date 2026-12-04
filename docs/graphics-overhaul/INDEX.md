@@ -120,7 +120,7 @@ ticket carries the item; "comment" = measurement numbers added to that ticket.
 | `smoke-steam-plumes-lit-wind-distance.md` | SM1+SM2: OT3-1296 (P1); SM3: OT3-1337 (P2); SM4: OT3-1342 (P2); SM5: OT3-1346 (P2); SM6: folded OT3-1149; SM7: OT3-1350 (P3, LOOK CALL) |
 | `effects-enchant-glow-lit-or-emissive.md` | G1: OT3-1170 (P1); G2: OT3-1177 (P2); G3: OT3-1184 (P3, LOOK CALL) |
 | `effects-blood-hit-splats.md` | BL1: OT3-1202 (P1); BL2: OT3-1210 (P2); BL3: OT3-1220 (P1); BL4: OT3-1226 (P2, LOOK CALL); BL5 (with S4): OT3-1262 (P3, LOOK CALL); BL6: OT3-1233 (P3, LOOK CALL) |
-| `effects-spells-in-depth.md` | S2: OT3-1246 (P2, LOOK CALL); S3: OT3-1255 (P2); S4 (+BL5): OT3-1262 (P3, LOOK CALL); S5 bolt contact: OT3-1270 (Cancelled); S5 mirrored effects, shield loops: OT3-1286 (Cancelled); S6: folded OT3-1149; S7: OT3-1301 (P3, LOOK CALL); S8: folded OT3-1158; vfx_restore_glow02 no mips: comment OT3-1070 |
+| `effects-spells-in-depth.md` | S2: OT3-1246 (P2, LOOK CALL); S3: OT3-1255 (P2); S4 (+BL5): OT3-1262 (P3, LOOK CALL); S5 bolt contact: OT3-1270 (dup of OT3-1285, shipped rel. 6); S5 mirrored effects, shield loops: OT3-1286 (dup of OT3-1285, shipped rel. 6 via effectfx.lua); S6: folded OT3-1149; S7: OT3-1301 (P3, LOOK CALL); S8: folded OT3-1158; vfx_restore_glow02 no mips: comment OT3-1070 |
 | `lava-molten-glow-heat.md` | L1: OT3-1314 (P2, LOOK CALL); L2: OT3-1322 (P2, LOOK CALL); L3: OT3-1334 (P3, LOOK CALL); L4: OT3-1336 (P3, LOOK CALL) |
 | `water-ripples-wakes-splashes.md` | WR1: OT3-1174 (P1); WR2: OT3-1180 (P1); WR3: OT3-1196 (P2); WR4: OT3-1198 (P2); WR5: OT3-1207 (P2, LOOK CALL); WR6: OT3-1215 (P3); WR7: OT3-1222 (P3) |
 | `water-falls-fountains-mist.md` | WF0: OT3-1242 (P1); WF1: folded OT3-1149; WF2: OT3-1248 (P2); WF3: OT3-1257 (P2); WF4: OT3-1264 (P2); WF5+WF6: OT3-1274 (P3); WF7: OT3-1280 (P3) |
@@ -187,13 +187,13 @@ rule, quoted in OT3-1127 and OT3-1156), and `order-of-work-top10-realism.md` (a 
 | OT3-1115 | P2 | Height fog and screen-space god rays | realism-track.md |
 | OT3-1117 | P2 | Interiors: a lower brightness floor with the tone curve, for contrast | lighting-ambient-interiors-night.md |
 | OT3-1118 | P2 | Content-addressed packages that survive releases (ICU, fonts, demo) | loading-boot-and-streaming.md |
-| OT3-1119 | P2, Cancelled | Aerial perspective: desaturate and tint the far vista toward the horizon | lighting-fog-view-distance.md, realism-track.md |
+| OT3-1119 | P2, Cancelled (dup of OT3-1186) | Aerial perspective: desaturate and tint the far vista toward the horizon | lighting-fog-view-distance.md, realism-track.md |
 | OT3-1121 | P2 | Clustered lighting on the WebGPU renderer | lighting-light-limits.md, renderer-webgpu-webgl2.md |
 | OT3-1124 | P2 | Loading hitches: pack voice lines, NIF parse off the main thread | loading-boot-and-streaming.md, perf-cpu-draw-calls.md |
 | OT3-1125 | P2 | Instanced statics for the most placed meshes (kelp, menhirs, cave plants) | meshes-alpha-atlas-drawcalls.md |
 | OT3-1127 | P2 | Dynamic resolution driven by GPU load | perf-low-tier-laptops.md |
 | OT3-1128 | P2 | LOD meshes for distant objects, generated at load (meshoptimizer) | meshes-distant-land-objects.md |
-| OT3-1130 | P2, Cancelled | Next mesh hand-fix batches, guided by MOP's defect list | meshes-fixes-smoothing.md |
+| OT3-1130 | P2, Cancelled (dup of OT3-1131) | Next mesh hand-fix batches, guided by MOP's defect list | meshes-fixes-smoothing.md |
 | OT3-1132 | P2 | Small-feature culling per tier | perf-cpu-draw-calls.md |
 | OT3-1133 | P2 | Ambient occlusion (depth-only SSAO/GTAO) and contact shadows | post-ssao-sharpen.md, realism-track.md |
 | OT3-1134 | P2 | A GPU-aware quality tier (integrated GPUs capped at mid shadows) | perf-low-tier-laptops.md |
@@ -248,7 +248,7 @@ the demo split (OT3-1072).
 | `effects-forcefields-ghostfence-akulakhan-crater.md` (pass 39) | P2 (FF1, FF2, AK1), P3 (AK2, RC1) | The Ghostfence and other force-field sheets: an emissive, edge-dense membrane material (FF1) and a shader-time scroll that survives paging (FF2); Akulakhan's Death1 bursts capped per tier (AK1, about 18 screens of fill down to 6 on low); occluding chamber smoke (AK2, look call); no frozen alpha-controlled shapes in paged copies, the crater cloud's still cylinders (RC1) | OT3-1110 |
 | `terrain-composite-map-lod-border.md` (pass 39) | P2 (CM1), P3 (CM2, CM3) | The first composite ring is 8 times coarser (16 units a texel) and keeps the linear crossfade: `composite map level = 1` on every tier takes it out of view on low and mid (CM1), composites rendered with the near land's shader where they stay (CM2), normal maps faded out before any LOD border (CM3) | OT3-917, OT3-955, OT3-1116, OT3-1157 |
 | `water-ashmire-mud-pools-bubbles.md` (pass 39) | P3 (MP1-MP4) | The ashmire mud flows one way, matte and with winking bubbles: a heave instead of a scroll (MP1), wet gloss (MP2), bubbles that swell and burst with a ring (MP3), half self-lit grotto bubbles and the marker box dropped (MP4) | OT3-1157 |
-| `effects-on-strike-enchantment-hits.md` (pass 41) | P2 (OS1, OS4), P3 (OS2, OS3) | Cast-on-strike enchantments: stacked hit bursts, no mark where the blade lands, unseen by friends (OT3-1270/1286 it cites are Cancelled). |
+| `effects-on-strike-enchantment-hits.md` (pass 41) | P2 (OS1, OS4), P3 (OS2, OS3) | Cast-on-strike enchantments: stacked hit bursts, no mark where the blade lands, unseen by friends (OT3-1270/1286 it cites are duplicates of OT3-1285, shipped in release 6). |
 | `paging-lamps-banners-beyond-active-grid.md` (pass 40) | P2 (PL1, PL2), P3 (PL3, PL4) | Distant drawing never shows lamps: all 731 outdoor lamp meshes vanish beyond the 3x3 cells, and 246 banners and 9 animated striders freeze. Page the lamp meshes (PL1), night glints for distant lamps (PL2), banners past the grid (PL3), the striders' swap (PL4) | OT3-1110 |
 | `effects-rockslide-sotha-sil-steam-jets.md` (pass 40) | P3 (RS1-RS3, SJ1-SJ3, MB1) | The rockslide trap's dust is self-lit (emission 0.94) and too small: lit dust, a cloud at the impacts, darkening behind (RS1-RS3); the Sotha Sil steam jets fly as a 14 m spear at 600 u/s: a cone, drag, a fade at the end (SJ1-SJ3); hide the visible marker boxes (MB1, check first) | |
 | `creatures-eyes-eyeshine-night.md` (pass 40) | P3 (EY1-EY3) | 80 of 89 creatures have painted eyes and only the durzogs glow: an eye mask (EY1), wet specular (EY2), eyeshine at night (EY3) | OT3-1110, OT3-1150 |

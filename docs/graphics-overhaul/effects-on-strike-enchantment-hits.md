@@ -1,4 +1,4 @@
-> Status (pass 81): OT3-1270 and OT3-1286, cited below as the remote-hit relays OS work would share, are Cancelled in Plane; read those references as history. The rest stands.
+> Status (pass 82): OT3-1270 and OT3-1286 were Cancelled as duplicates of OT3-1285, not dropped. The relays they describe exist and shipped in release 6: a mirrored bolt that touches something plays the hit static, sound and area burst (f5728f3ca, ProjectileManager::showCosmeticBoltHit, mwmp/cosmetichit.hpp), and relayed effects play their burst once plus mpglow loops for shields (450b60157, client Lua effectfx.lua, no engine Flag_LuaVfx). So the 'remote-hit relay OS would share' is live, not pending: OS3 (friends see the strike) should build on effectfx.lua / cosmetichit, not on the old tickets. OS1, OS2 and OS4 stand.
 
 # On-strike enchantments: stacked hit bursts, no mark where the blade lands, unseen by friends (OT3-1065, pass 41)
 

@@ -1,4 +1,4 @@
-> Superseded in part (pass 81): S5's tickets OT3-1270 (bolt contact) and OT3-1286 (mirrored effects, shield loops) are Cancelled in Plane.
+> Superseded in part (pass 82): S5 is done, not dropped. OT3-1270 (bolt contact) and OT3-1286 (mirrored effects, shield loops) were Cancelled as duplicates of OT3-1285, fixed for OT3-1063 finding 012 and shipped in release 6: f5728f3ca (cosmetic bolt hit, a696185c0) and 450b60157 (effectfx.lua burst once + mpglow loops, c8fc846bc). The engine Flag_LuaVfx how-to in S5 is superseded by the Lua route. The other sections stand.
 
 # Spell effects in depth: what a cast looks like, what it costs, and how to make it read as light
 

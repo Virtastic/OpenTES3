@@ -1,4 +1,4 @@
-> Superseded in part (pass 81): OT3-1130 (next mesh hand-fix batches) is Cancelled in Plane.
+> Superseded in part (pass 82): OT3-1130 was Cancelled as a duplicate of OT3-1131, which the maintainer re-scoped on 2026-12-01 to 'rebuild the Optimization Patch ourselves'. The hand-fix batches this note proposes continue there (parts 1-2 committed: alpha pass, flora collision, cross-parent merge, broken-mesh detector with repair, foliage normals, tree-collision report). The note stands as background for OT3-1131.
 
 # Meshes: broken vanilla meshes, the hand fixes, and smoothing
 

@@ -1388,3 +1388,31 @@ pass 48), `effects-on-strike-enchantment-hits.md` and `archive/effects-spells-in
 `archive/fog-exterior-aerial-weather.md` (OT3-1119 Cancelled), `archive/meshes-fixes-smoothing.md` (OT3-1130
 Cancelled), `archive/actors-npc-draws-skinning.md` (OT3-1108 Shipped). INDEX rows for OT3-1108/1119/1130/1270/1286
 and the stale-builder note updated. Notes only.
+
+## 2026-12-04: research pass 82 (worktree gfx1065-12040328), Cancelled marks explained, WebGPU profile gap check
+
+Run-free.
+- **Pass 81's bare "Cancelled" marks now carry the reason** (read from each ticket's Plane comment, dedup pass
+  2026-12-01). None of the four was dropped; all are duplicates:
+  - OT3-1270 (bolt contact) and OT3-1286 (mirrored effects, shield loops): duplicates of OT3-1285, fixed for OT3-1063
+    finding 012 and shipped in release 6 (f5728f3ca cosmetic bolt hit; 450b60157 effectfx.lua burst once + mpglow
+    loops, by Lua, so S5's engine Flag_LuaVfx how-to is superseded). `effects-on-strike-enchantment-hits.md` OS3
+    should build on those relays; OS1/2/4 stand.
+  - OT3-1119 (aerial perspective): duplicate of OT3-1186 (height-aware exponential haze, coordinator decision);
+    E1's goal stands there.
+  - OT3-1130 (mesh hand-fix batches): duplicate of OT3-1131, re-scoped by the maintainer to "rebuild the
+    Optimization Patch ourselves"; the note stands as background for it.
+  Status lines in the four notes and the INDEX rows updated.
+- **WebGPU per-frame costs above 0.3 ms with no note: none left.** Newest WebGPU frame profiles are still
+  `~/opentes3-work/logs/wg10-2-webgpu-sky` (2026-12-01; the reg-rest-s782-prof* runs are rest-regression logs, no
+  renderer profile). Every item above 0.3 ms in noon-street / noon-east-up maps to a note:
+  cull 7.8/10.9 and draw 14.5/17.8 (perf-* cull and draw notes), gatherMs 2.4/3.2, replayMs 0.8/1.0, submitMs
+  0.3/0.7 and `_emscripten_get_now` (about 0.5 ms/frame, called from wasm-to-js and clock_time_get) in
+  `perf-webgpu-draw-timers-in-production.md`; bindMs 4.3/5.5 and setBindGroup in
+  `perf-webgpu-bindresources-same-graph.md`; sound 1.1/1.0 with updateSourceSpace and writeBuffer in
+  `perf-webaudio-listener-fanout.md`. Renderer-neutral phases mechanics (~1.0-1.2), lua (0.7-0.96) and script
+  (0.30-0.37) are the same order on WebGL2 and are game CPU, outside OT3-1065.
+  - One observation for the audio note's owner: the sound phase is 1.13 ms on WebGPU but 0.055 ms in the WebGL2
+    noon-street profile of the same set. The note says "both renderers"; the gap is more likely the WebGL2 run having
+    no live sources than a WebGPU cost, but the next paired draw-up should confirm before AU1 is sized.
+Notes only; no engine code.
