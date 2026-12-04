@@ -1780,3 +1780,13 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
 - Rebaseline drafted as `drafts/s90-rebaseline-ot3-1048.diff` (232/1742 -> 317/2080), apply only after CONFIRMED.
   Found: `OMW_PERF_REBASELINE` is not forwarded by run-harness.sh, so the scenario's own rebaseline advice is a no-op
   (use `HARNESS_DOCKER_ARGS="-e OMW_PERF_REBASELINE=1"` or the diff).
+
+## Pass 124 (2026-12-04): OT3-1604, harness-only repo fix
+
+- run-harness.sh now forwards OMW_PERF_REBASELINE, OMW_ALLOW_SKIP, OMW_HARNESS_WINDOW, OMW_CHAT_BUDGET_MS,
+  OMW_STEP_TIMEOUT_MS and OMW_S<id>_* (s171, s1313) into the container (grep of process.env.OMW_ in
+  mp-harness.mjs and mp-scenarios against the forward list). OMW_SIM_PEER_BIN / OMW_FRESH_DATA stay out
+  (container paths). The `HARNESS_DOCKER_ARGS` workaround of pass 123 is no longer needed.
+- `drafts/s90-query-knob.diff` folded into s90 (S90_QUERY; a run with it never writes the baseline), so
+  batch item 41 no longer needs the draft applied. The rebaseline diff still waits for CONFIRMED.
+- server/test/harness-envforward.test.ts: 5/5 pass; the OMW_* test fails on the old script.

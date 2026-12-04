@@ -33,3 +33,24 @@ test('the prefix forward leaves unrelated host variables behind', opts, () => {
   const got = forwarded({ DRAWUPX: '1', HOME_SECRET: 'x', SOMETHING_ELSE: '1' });
   assert.deepEqual(got, []);
 });
+
+test('the forward reaches the OMW_* knobs scenarios read (OMW_PERF_REBASELINE, OT3-1065 pass 123)', opts, () => {
+  const keys = ['OMW_PERF_REBASELINE', 'OMW_ALLOW_SKIP', 'OMW_HARNESS_WINDOW', 'OMW_CHAT_BUDGET_MS',
+    'OMW_STEP_TIMEOUT_MS', 'OMW_S171_SPOT', 'OMW_S1313_SWINGS', 'S90_QUERY'];
+  const got = forwarded(Object.fromEntries(keys.map((k) => [k, '1'])));
+  for (const k of keys) assert.ok(got.includes(k), `${k} is forwarded`);
+});
+
+test('host OMW_SIM_PEER_BIN / OMW_FRESH_DATA / other OMW_* stay behind (container paths)', opts, () => {
+  const got = forwarded({ OMW_SIM_PEER_BIN: '/host/bin', OMW_FRESH_DATA: '/host/d', OMW_WEBGPU: '1' });
+  assert.deepEqual(got, []);
+});
+
+// OT3-1604: s90's S90_QUERY measures a variant, so a run with it must never write the baseline.
+const S90 = join(import.meta.dirname, '..', '..', 'wasm-build', 'mp-scenarios', 's90-perf-budget.mjs');
+test('s90 takes S90_QUERY and never writes the baseline with it', existsSync(S90) ? {} : { skip: 'no wasm-build/' }, () => {
+  const src = readFileSync(S90, 'utf8');
+  assert.match(src, /process\.env\.S90_QUERY/);
+  assert.match(src, /launchClient\('perf', '[^']*' \+ s90Query\)/);
+  assert.match(src, /if \(!s90Query && \(!hadBaseline \|\| process\.env\.OMW_PERF_REBASELINE\)\)/);
+});
