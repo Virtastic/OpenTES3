@@ -63,6 +63,39 @@ export function stall(track, dest = DEST) {
   return null;
 }
 
+/** Where A stands next, or null to stay. The guide is AiEscort: it waits, as vanilla does, while its
+ *  charge is out of reach (about 250 u). Two moves keep A in reach:
+ *  - it walks on: A takes the spot the guide itself stood one sample ago (ground it walked, never a
+ *    bridge's side or the river);
+ *  - it holds while A is out of reach (OT3-1611, proof 16cdd7c5: A was snapped beside the guide's
+ *    pre-dialogue spot, Dralosa Athren had wandered 510 u on by the time the escort began, and the
+ *    peer showed "leader ... at 521" for 30 s while the old rule only moved A after a guide step):
+ *    A rejoins it at REJOIN_U, on the last track point that near it, or beside it. */
+export const REACH_U = 200, REJOIN_U = 96;
+export function nextStand(track, stood) {
+  const g = track[track.length - 1];
+  if (!g) return null;
+  const prev = track.length > 1 ? track[track.length - 2] : null;
+  const gap = Math.hypot(g.x - stood.x, g.y - stood.y, g.z - stood.z);
+  if (gap >= 260 && prev && Math.hypot(prev.x - g.x, prev.y - g.y) >= 48) return { x: prev.x, y: prev.y, z: prev.z + 8 };
+  if (gap <= REACH_U) return null;
+  for (let i = track.length - 2; i >= 0; i--) {
+    const d = Math.hypot(track[i].x - g.x, track[i].y - g.y);
+    if (d >= 48 && d <= REACH_U) return { x: track[i].x, y: track[i].y, z: track[i].z + 8 };
+  }
+  return { x: g.x + REJOIN_U, y: g.y, z: g.z + 8 };
+}
+
+// A named, non-quest NPC on the east bank, asked for first (proof 16cdd7c5: the generic pick found
+// nobody in one run): Dralosa Athren (Morrowind.esm, -3,-2) wanders the east bank's lower town by
+// the bridge. The generic pick stays as the fallback.
+export const PREFER = ['dralosa athren'];
+export function pickGuide(pa, pb, forks) {
+  const ok = (r) => r !== 'player' && pa[r] && pb[r] && !pa[r].dead && !pa[r].guard && !forks.has(r.toLowerCase())
+    && !/guard|rat|scrib|cliff|kwama|mudcrab/.test(r) && pa[r].x > EAST_X && dist2(pa[r], DEST) > 3_000;
+  return PREFER.find(ok) ?? Object.keys(pa).find(ok);
+}
+
 function phaseRecords(ctx) {
   const ids = new Set();
   const dir = ctx.phaseTablesEnv?.OMW_PHASE_TABLES;
@@ -80,8 +113,7 @@ export default async function run(ctx) {
   for (const c of [a, b]) await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppeted the cell actors`);
 
   const forks = phaseRecords(ctx);
-  const { found: rec, probes: [pa] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard
-    && !forks.has(r.toLowerCase()) && !/guard|rat|scrib|cliff|kwama|mudcrab/.test(r) && pa[r].x > EAST_X && dist2(pa[r], DEST) > 3_000));
+  const { found: rec, probes: [pa] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (pa, pb) => pickGuide(pa, pb, forks), 120_000);
   assert.ok(rec, `need a living NPC both see on Balmora's east bank (x > ${EAST_X}) that no quest names (${forks.size} phase-relevant records left out)`);
   const start = pa[rec];
   await a.cmd(`snapto:${Math.round(start.x + 80)},${Math.round(start.y)},${Math.round(start.z + 8)}`);
@@ -117,10 +149,9 @@ export default async function run(ctx) {
       // submerged ... at (-19071,-13148,-150)"), 400-470 u below and beside the guide, outside
       // AiEscort's wait range (250 u + half extent once the charge has fallen behind), and the
       // guide waited on the deck for its charge, as vanilla does, while A waited for the guide.
-      const gap = Math.hypot(g.x - stood.x, g.y - stood.y, g.z - stood.z);
-      const prev = track.length > 1 ? track[track.length - 2] : null;
-      if (gap >= 260 && prev && Math.hypot(prev.x - g.x, prev.y - g.y) >= 48) {
-        stood = { x: prev.x, y: prev.y, z: prev.z + 8 };
+      const next = nextStand(track, stood);
+      if (next) {
+        stood = next;
         await a.cmd(`snapto:${Math.round(stood.x)},${Math.round(stood.y)},${Math.round(stood.z)}`);
       }
       const st = stall(track);

@@ -40,3 +40,28 @@ test('s1563: the stall detector flags a walker held 30 s at an edge, not one wal
   const arrived = Array.from({ length: 30 }, (_, i) => ({ t: i * 2000, x: DEST.x + 50, y: DEST.y, z: DEST.z }));
   assert.equal(stall(arrived), null);
 });
+
+type Stand = { x: number; y: number; z: number } | null;
+type Mod2 = { nextStand: (t: Pt[], s: { x: number; y: number; z: number }) => Stand; pickGuide: (a: Record<string, any>, b: Record<string, any>, f: Set<string>) => string | undefined; REACH_U: number };
+
+test('s1563 (proof 16cdd7c5): A rejoins a guide that holds out of its reach, and keeps the old step rule', { skip }, async () => {
+  const { nextStand, REACH_U } = await import(FILE) as unknown as Mod2;
+  // The proof's deadlock: A at the pre-dialogue spot, the guide 510 u on and still, AiEscort waiting.
+  const held = Array.from({ length: 5 }, (_, i) => ({ t: i * 2000, x: -18686, y: -13476, z: 183 }));
+  const n = nextStand(held, { x: -18583, y: -12965, z: 191 });
+  assert.ok(n && Math.hypot(n.x - -18686, n.y - -13476) <= REACH_U, JSON.stringify(n));
+  // In reach and the guide still: stay.
+  assert.equal(nextStand(held, { x: -18686 + 100, y: -13476, z: 191 }), null);
+  // Walking on: the guide's previous sample.
+  const walk = [{ t: 0, x: -18900, y: -12960, z: 20 }, { t: 2000, x: -19100, y: -12960, z: 20 }];
+  assert.deepEqual(nextStand(walk, { x: -18600, y: -12960, z: 28 }), { x: -18900, y: -12960, z: 28 });
+});
+
+test('s1563 (proof 16cdd7c5): the named east-bank guide is asked first, quest NPCs and the west bank never', { skip }, async () => {
+  const { pickGuide } = await import(FILE) as unknown as Mod2;
+  const at = (x: number) => ({ x, y: -13000, z: 183, dead: false });
+  const pa = { 'a citizen': at(-18000), 'dralosa athren': at(-18600), player: at(-18000) };
+  assert.equal(pickGuide(pa, pa, new Set()), 'dralosa athren');
+  assert.equal(pickGuide(pa, pa, new Set(['dralosa athren'])), 'a citizen');
+  assert.equal(pickGuide({ 'dralosa athren': at(-20000) }, { 'dralosa athren': at(-20000) }, new Set()), undefined);
+});
