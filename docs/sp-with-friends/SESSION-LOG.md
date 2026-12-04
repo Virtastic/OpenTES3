@@ -121,3 +121,19 @@ Pass 19 (2026-12-04): party map markers (partymap.lua, partymarkers.cpp: interio
 compared case-blind, exteriors by grid) read, no defect; torches on a friend's puppet (s148) and
 werewolf form relay already covered. Mark/Recall across relogs: the facing was dropped (finding 091,
 OT3-1537).
+
+## 2026-12-04 pass 20: enchanting and spellmaking, a friend's home, companions after their quest
+
+- **(a) Enchanting and spellmaking.** Found: finding 092, a spellmaker's fee went out at once and the spell it bought
+  a 1 s diff after its record's ack, so a reload in between kept the payment and lost the spell. Enchanting at an
+  enchanter: the fee's declaration carries the whole pack and the new item is credited at its ack (folded at logout);
+  self-enchanting loses nothing a single-player game would keep. Made spells and items are per character (only the
+  maker's book and pack). No other defect.
+- **(b) A friend's home.** Containers are per character (OT3-82, OT3-165): taking from a friend's home takes from your
+  own copy of it, judged theft by the ESM owner as in single player, once per character; nothing a friend owns moves.
+  The three House strongholds have the OT3-198 guest view (the owner's copy, read only). Other player homes (Raven
+  Rock's house, the quest homes) have no guest view: a friend sees their own vanilla copy, not your trophies. A
+  product question (extending OT3-198's list), not a defect; noted on OT3-1063.
+- **(c) Companions after their quest.** Read only against findings 044-049 (inventory row, old snapshot, locals,
+  restart, stuck copy): no new gap found by reading; not played. Still owed: a companion following across a relog
+  while the friend stands next to it.

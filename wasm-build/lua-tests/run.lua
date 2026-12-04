@@ -511,6 +511,36 @@ do
   check('finding 090: once', #decls() == d1 + 1, (#decls() - d1) .. ' declarations')
 end
 
+-- OT3-1063 (finding 092): a spellmaker's fee went out from the next acquisition pass (finding 040)
+-- while the spell it bought waited for the 1 s spellbook diff, then its record's ack and one more
+-- diff: a reload in between kept the payment and lost the spell. The book goes out with the fee.
+print('identity.lua -- a spell bought at a spellmaker goes out with its fee (finding 092)')
+do
+  fresh()
+  env = stubs.install({})
+  local ids = require('scripts.mp.identity')
+  local function books()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpSpellbookOut' then out[#out + 1] = c.body end end
+    return out
+  end
+  env.setInventory({ { recordId = 'gold_001', count = 500 } })
+  env.spellbook:add('fireball')
+  ids.markBaselineReady()
+  ids.tick(500.0)
+  ids.tick(501.1) -- the spellbook is seeded by its first diff
+  local b0 = #books()
+  env.spellbook:add('Generated:0x9')
+  env.setInventory({ { recordId = 'gold_001', count = 380 } })
+  ids.tick(501.4)
+  local bs = books()
+  local added = bs[#bs] and bs[#bs].add or {}
+  check('finding 092: the made spell goes out in the pass that declares the fee', #bs == b0 + 1
+    and #added == 1 and added[1] == 'Generated:0x9', (#bs - b0) .. ' spellbook sends by 501.4 (the diff is 502.1)')
+  ids.tick(502.2)
+  check('finding 092: once', #books() == b0 + 1, (#books() - b0) .. ' spellbook sends')
+end
+
 -- OT3-834 (s428 on 0eac52f8): a potion handed over and drunk between two acquisition passes
 -- (0.25 s) left the pack as the last pass saw it: no credit, no declaration. Its effect reached
 -- the server with no source (active_spell_unknown: consumed, never saved) and the relog lost it.
@@ -1994,6 +2024,39 @@ do
     check('a refused record credits nothing', #sent('PlayerItemAcquired') == 1)
   end
   types.Armor = savedArmor
+  package.loaded['scripts.mp.world'] = nil
+end
+
+-- Finding 092: a just-made spell's add goes out at its record's ack, not a spellbook diff later.
+print('world.lua -- a spell added before its record had a net id is added at the ack (finding 092)')
+do
+  package.loaded['scripts.mp.world'] = nil
+  local env3 = stubs.install({})
+  local magic = package.loaded['openmw.core'].magic
+  magic.spells.records['Generated:0x7'] = { name = 'My fire', effects = {} }
+  local okLoad, worldmp = pcall(require, 'scripts.mp.world')
+  check('world.lua loads under the stubs (spell ack test)', okLoad, tostring(worldmp))
+  if okLoad then
+    local function sent(name)
+      local out = {}
+      for _, c in ipairs(env3.calls.events) do if c.name == name then out[#out + 1] = c.body end end
+      return out
+    end
+    check('the spell is still local before its ack', worldmp.toNet('Generated:0x7') == 'Generated:0x7')
+    worldmp.spellOnRegister('Generated:0x7')
+    local create = sent('RecordCreate')[1]
+    check('finding 092: the spell record went out', create ~= nil and create.kind == 'spell', tostring(create and create.kind))
+    check('finding 092: no add before the net id', #sent('PlayerSpellbook') == 0)
+    worldmp.handlers.MP_RecordCreateAck({ tempId = create and create.tempId, recordNetId = 'mp_spell_4' })
+    local sb = sent('PlayerSpellbook')
+    check('finding 092: the ack adds the spell under its net id', #sb == 1 and sb[1].add[1] == 'mp_spell_4',
+      '#sb=' .. #sb)
+    worldmp.handlers.MP_RecordCreateAck({ tempId = create and create.tempId, recordNetId = 'mp_spell_4' })
+    check('finding 092: a repeated ack adds nothing twice', #sent('PlayerSpellbook') == 1)
+    worldmp.spellOnRegister('Generated:0x99') -- nothing in flight: ignored
+    check('finding 092: an id not in flight is not held', #sent('PlayerSpellbook') == 1)
+  end
+  magic.spells.records['Generated:0x7'] = nil
   package.loaded['scripts.mp.world'] = nil
 end
 

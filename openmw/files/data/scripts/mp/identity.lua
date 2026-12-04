@@ -621,6 +621,32 @@ local function snapSpells()
     return set
 end
 
+-- Spellbook add/remove diff (the 1 s progression cadence; also from the acquisition pass when a
+-- fee is paid, finding 092). Routed through global for the same reason equipment is
+-- (mpEquipmentOut): toNet lives in the global-only record registry, and a raw local dynamic id
+-- on the wire is the bug M7 exists to close.
+function identity.spellbookTick()
+    local spells = snapSpells()
+    if last.spells then
+        local add, remove = {}, {}
+        for id in pairs(spells) do
+            if not last.spells[id] then add[#add + 1] = id end
+        end
+        for id in pairs(last.spells) do
+            if not spells[id] then remove[#remove + 1] = id end
+        end
+        if #add > 0 or #remove > 0 then
+            core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = remove })
+        end
+    else
+        local add = {}
+        for id in pairs(spells) do add[#add + 1] = id end
+        table.sort(add)
+        if #add > 0 then core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = {} }) end
+    end
+    last.spells = spells
+end
+
 -- ACTIVE EFFECTS, for the avatar. Levitate, Water Walking, Fortify Speed, Chameleon, a potion,
 -- a scroll -- cast or drunk on this client and applied to THIS body only, while the peer's
 -- avatar is what physics and NPC awareness actually run against. An avatar that does not
@@ -1320,28 +1346,7 @@ function identity.tick(now)
             end
             identity.reportStolen() -- OT3-505
             -- Spellbook add/remove diff on the same 1 s cadence.
-            local spells = snapSpells()
-            if last.spells then
-                local add, remove = {}, {}
-                for id in pairs(spells) do
-                    if not last.spells[id] then add[#add + 1] = id end
-                end
-                for id in pairs(last.spells) do
-                    if not spells[id] then remove[#remove + 1] = id end
-                end
-                if #add > 0 or #remove > 0 then
-                    -- Routed through global for the same reason equipment is (mpEquipmentOut):
-                    -- toNet lives in the global-only record registry, and a raw local dynamic id
-                    -- on the wire is the bug M7 exists to close.
-                    core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = remove })
-                end
-            else
-                local add = {}
-                for id in pairs(spells) do add[#add + 1] = id end
-                table.sort(add)
-                if #add > 0 then core.sendGlobalEvent('mpSpellbookOut', { add = add, remove = {} }) end
-            end
-            last.spells = spells
+            identity.spellbookTick()
         end
     end)
 
@@ -1451,6 +1456,10 @@ function identity.tick(now)
             if usedNow and (usedAt == nil or now - usedAt >= USED_MIN_GAP or now < usedAt) then
                 nextAt.inventory = 0
                 usedAt, usedNow = now, false
+                -- Finding 092: a spellmaker's fee went out here while the spell it bought waited for
+                -- the 1 s spellbook diff (and then its record's ack and one more diff): a reload in
+                -- between kept the payment and lost the spell. The book goes out with the fee.
+                if last.spells and not restoring then identity.spellbookTick() end
             end
             if next(creditedUndeclared) ~= nil and now >= nextAt.inventory then last.inventory = nil end
             diffSend('inventory', 'PlayerInventory', snapInventory, now, function(_, snap)

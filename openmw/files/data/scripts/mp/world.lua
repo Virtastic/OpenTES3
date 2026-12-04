@@ -118,6 +118,9 @@ local pendingRecords = {} -- tempId -> local record id
 -- mpItemAcquiredOut and credited the moment the ack names it (see MP_RecordCreateAck).
 local pendingAcquired = {} -- local record id -> count gained before the ack
 local MAX_PENDING_ACQUIRED = 64
+-- Finding 092: a just-made spell added to the book before its record had a net id. Its add goes
+-- out in the ack handler itself, not a spellbook diff (1 s) later.
+local pendingSpellAdds = {} -- local record id -> true
 -- localId -> {dep=<local id it references>, until_=} : a record whose RecordCreate must
 -- WAIT for another record's ack (see registerRecord).
 local pendingDeps = {}
@@ -610,6 +613,11 @@ function worldmp.isDynamicId(id) return isDynamicId(id) end
 -- it only after the ack, so a drop in between was refused as unowned (s108: equiptest, drop
 -- 1.1 s later, `object.unowned_drop_refused held 0`). Credit it at the ack instead -- in the
 -- ack handler itself, so it still precedes the first declaration that names the net id.
+function worldmp.spellOnRegister(localId)
+    if type(localId) ~= 'string' or not inFlight(localId) then return end
+    pendingSpellAdds[localId] = true
+end
+
 function worldmp.creditOnRegister(localId, n)
     if type(localId) ~= 'string' or type(n) ~= 'number' or n < 1 then return end
     if pendingAcquired[localId] == nil then
@@ -859,6 +867,10 @@ handlers.MP_RecordCreateAck = function(data)
     local gained = pendingAcquired[localId]
     pendingAcquired[localId] = nil
     if gained then outbox.send('PlayerItemAcquired', { id = data.recordNetId, n = gained }) end
+    if pendingSpellAdds[localId] then
+        pendingSpellAdds[localId] = nil
+        outbox.send('PlayerSpellbook', { add = { data.recordNetId }, remove = {} })
+    end
 end
 
 -- The server would not mint the record (caps or ceiling, backlog 323): forget the pending
@@ -866,7 +878,7 @@ end
 handlers.MP_RecordCreateRefused = function(data)
     if data.tempId ~= nil then
         local localId = pendingRecords[data.tempId]
-        if localId then pendingAcquired[localId] = nil end
+        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil end
         pendingRecords[data.tempId] = nil
     end
     print('[mp] record refused: ' .. tostring(data.reason))

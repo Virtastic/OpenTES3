@@ -4101,7 +4101,10 @@ local eventHandlers = {
             end
             return out
         end
-        net.outbox.send('PlayerSpellbook', { add = mapped(data.add), remove = mapped(data.remove) }) -- OT3-278
+        local add = mapped(data.add)
+        -- Finding 092: a just-made spell's add goes out at its record's ack (world.lua).
+        if worldmp.spellOnRegister then for _, id in ipairs(pending) do worldmp.spellOnRegister(id) end end
+        net.outbox.send('PlayerSpellbook', { add = add, remove = mapped(data.remove) }) -- OT3-278
         if #pending > 0 then toPlayer('MP_ForgetSpells', { ids = pending }) end
     end,
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
