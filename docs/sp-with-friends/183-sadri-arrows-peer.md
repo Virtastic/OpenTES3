@@ -14,9 +14,18 @@
   and the death result run on the clients as before).
 - **Audit:** retail client-class scripts on actors with a bare AddItem: only SadriFight adds combat gear
   (the rest are rewards or loot: Eno Hlaalu, Giras, the vampire dust, Uryn Maren ...).
-- **Status:** open, verdict only (OT3-1665). A fix splits the arming part off to the peer (a both-class or
-  world-class helper for the top-up), keeping the greeting and OnDeath on the client. Not done this pass:
-  one retail site, low severity.
+- **Fix (OT3-1665, pass 129):** OpAddItem keeps the `additem` phase fact and, when a client-class script
+  gives a LIVING puppet a weapon or ammunition (`ordersPuppet`, or deferred per finding 147), also records an
+  `arm` order (`{ item, count }`). Server `scriptorders.ts` accepts `arm` (integer count 1..100); the usual
+  per-character `duplicate` and cross-character `idempotent` windows make two friends' copies one order. The
+  holder's `scriptorders.lua` calls the new `mp.armItem`, which TOPS UP the peer actor to the count and never
+  above (a repeat, or an order while she still has arrows, adds nothing; weapons only, never a dead actor or
+  a player). Rewards to the player and loot on corpses are untouched (player target / dead actor / not a
+  weapon). Not carried over: the bow withdrawn while the player is paralysed stays on the clients (the peer's
+  Golena keeps her bow during the paralysis; the fight is no easier than retail).
+- **Tests:** `server/test/scriptorders.test.ts` (OT3-1665 case; fails before: `orderArgsOk('arm')` false),
+  Lua runner 4367/0 (effect kind, holder handler, bounds, source checks), syn-hooks ok, tsc 0.
+- **Status:** fixed (OT3-1665), awaiting an engine rebake (C++ and client Lua) and a peer rebuild (C++).
 
 Read, no defect (pass 128):
 - **Great Bazaar / Mournhold merchant stock:** one shared shop by decision (DECISIONS-V2 restock section,

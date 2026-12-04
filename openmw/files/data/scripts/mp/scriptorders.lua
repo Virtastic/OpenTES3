@@ -15,7 +15,8 @@
 -- with a player), so a scripted escort is the same thing on the peer as a recruited one. What
 -- only the actor's own script can write (AI settings, dynamic stats, spells, stopping one fight)
 -- goes to companion.lua as MP_ScriptOrderSelf. A cast uses mp.castSpell, a resurrect
--- mp.resurrect, a werewolf mp.setWerewolf (OT3-1652), a drop mp.dropItem (OT3-1659).
+-- mp.resurrect, a werewolf mp.setWerewolf (OT3-1652), a drop mp.dropItem (OT3-1659),
+-- an arm mp.armItem (OT3-1665).
 local world = require('openmw.world')
 local mp = require('openmw.mp')
 
@@ -163,6 +164,12 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
         local n = tonumber(a.count)
         if type(a.item) ~= 'string' or not n or n < 1 or not mp.dropItem then mirror('drop:bad'); return end
         pcall(mp.dropItem, obj, a.item, math.floor(n))
+    elseif kind == 'arm' then
+        -- OT3-1665 (finding 183): a client-class script armed the peer's actor (SadriFight: Golena
+        -- Sadri's paralysis arrows). mp.armItem tops it up to the count, never above.
+        local n = tonumber(a.count)
+        if type(a.item) ~= 'string' or not n or n < 1 or n > 100 or not mp.armItem then mirror('arm:bad'); return end
+        pcall(mp.armItem, obj, a.item, math.floor(n))
     else
         mirror(tostring(kind) .. ':unknown')
         return

@@ -629,3 +629,22 @@ test('ScriptOrders: OT3-1659 (finding 177) a freed slave\'s Drop on a peer NPC r
   assert.deepEqual(sent[0]!.body.args, { item: 'slave_bracer_left', count: 1 });
   assert.deepEqual(sent[1]!.body.args, { item: 'slave_bracer_right', count: 1 });
 });
+
+test('ScriptOrders: OT3-1665 (finding 183) SadriFight arming Golena Sadri on a peer NPC reaches the holder as an arm order', async () => {
+  assert.equal(orderArgsOk('arm', { item: 'ebony arrow_sadri', count: 50 }), true);
+  assert.equal(orderArgsOk('arm', { item: 'ebony arrow_sadri', count: 0 }), false);
+  assert.equal(orderArgsOk('arm', { item: 'ebony arrow_sadri', count: 101 }), false);
+  assert.equal(orderArgsOk('arm', { item: 'ebony arrow_sadri', count: 2.5 }), false);
+  assert.equal(orderArgsOk('arm', { count: 50 }), false);
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const b = r.add(8, 'Brutus');
+  const arm = () => o('arm', { item: 'ebony arrow_sadri', count: 50 }, REF, 'SadriFight');
+  assert.equal(await r.orders.handle(a, arm()), 'forwarded');
+  assert.equal(await r.orders.handle(a, arm()), 'duplicate', 'the same character\'s repeat is deduped');
+  assert.equal(await r.orders.handle(b, arm()), 'idempotent', 'a friend\'s copy of the same top-up is one order');
+  const sent = r.toPeer();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.body.kind, 'arm');
+  assert.deepEqual(sent[0]!.body.args, { item: 'ebony arrow_sadri', count: 50 });
+});

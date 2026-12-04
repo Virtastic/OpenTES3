@@ -88,9 +88,9 @@ import type { Player } from './players';
 const MAX_RECORD_ID = 64;
 
 /** Every ScriptEffect kind that can arrive as an order. */
-export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop']);
+export const ORDER_KINDS = new Set(['ai', 'combat', 'aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm']);
 /** The kinds that exist ONLY as orders (worldstate.ts SCRIPT_EFFECT_KINDS adds them). */
-export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop'] as const;
+export const ORDER_ONLY_KINDS = ['aisetting', 'cast', 'spell', 'stat', 'resurrect', 'werewolf', 'drop', 'arm'] as const;
 
 const AI_SETTINGS = new Set(['fight', 'flee', 'alarm', 'hello']);
 const DYNAMIC_STATS = new Set(['health', 'magicka', 'fatigue']);
@@ -134,6 +134,8 @@ export function orderArgsOk(kind: string, a: Record<string, JsLike>): boolean {
     case 'werewolf': // OT3-1652: BecomeWerewolf / UndoWerewolf
       return typeof a.on === 'boolean';
     case 'drop': // OT3-1659: Drop from a peer actor's inventory (the holder drops up to what it has)
+      return id(a.item) && fin(a.count) && Number.isInteger(a.count) && a.count >= 1 && a.count <= MAX_DROP;
+    case 'arm': // OT3-1665: AddItem of a weapon/ammo on a peer actor (the holder tops up to count, never above)
       return id(a.item) && fin(a.count) && Number.isInteger(a.count) && a.count >= 1 && a.count <= MAX_DROP;
   }
   return false;

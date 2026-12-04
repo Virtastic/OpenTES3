@@ -58,6 +58,7 @@
 #endif
 #include "../mwworld/containerstore.hpp" // OT3-1659: mp.dropItem (every build)
 #include "../mwworld/inventorystore.hpp" // OT3-1659
+#include <components/esm3/loadweap.hpp> // OT3-1665: mp.armItem
 #include "../mwclass/creaturelevlist.hpp" // OT3-664: mp.rerollLevelled (peer and every build, not a test hook)
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
@@ -2509,6 +2510,32 @@ namespace MWMP
                     }
                 },
                 "mp.dropItem");
+        };
+        // OT3-1665 (finding 183): an `arm` script order on the holder (scripts/mp/scriptorders.lua):
+        // a client-class script gave the peer's living NPC a weapon or ammunition (SadriFight:
+        // Golena Sadri's paralysis arrows). Tops the actor up to `count` of the item, never above:
+        // a repeat from another client, or one sent while she still has arrows, adds nothing.
+        // Weapons only (the order kind's bound), NPCs and creatures only, never a player's body.
+        api["armItem"] = [luaManager = context.mLuaManager](const sol::object& who, std::string_view id, int count) {
+            if (!who.is<MWLua::Object>() || count <= 0 || count > 100)
+                return;
+            const MWWorld::Ptr target = who.as<MWLua::Object>().ptrOrEmpty();
+            if (target.isEmpty() || !target.getClass().isActor() || target == MWMechanics::getPlayer())
+                return;
+            const ESM::RefId item = ESM::RefId::stringRefId(id);
+            if (MWBase::Environment::get().getESMStore()->get<ESM::Weapon>().search(item) == nullptr)
+                return;
+            luaManager->addAction(
+                [target, item, count] {
+                    if (target.getClass().getCreatureStats(target).isDead())
+                        return;
+                    MWWorld::ContainerStore& store = target.getClass().getContainerStore(target);
+                    const int have = store.count(item);
+                    if (have >= count)
+                        return;
+                    store.add(item, count - have);
+                },
+                "mp.armItem");
         };
         // OT3-826: { fresh = true } (actors.lua reviveLocal, the holder's own actor that the server
         // stood up after forgetting its death) stands it up AS THE CONTENT COPY, the way

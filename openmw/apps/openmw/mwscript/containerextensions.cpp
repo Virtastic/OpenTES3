@@ -18,6 +18,7 @@
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadlevlist.hpp>
 #include <components/esm3/loadskil.hpp>
+#include <components/esm3/loadweap.hpp> // OT3-1665
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/windowmanager.hpp"
@@ -31,6 +32,7 @@
 #include "../mwworld/manualref.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
+#include "../mwmechanics/creaturestats.hpp" // OT3-1665
 #include "../mwmechanics/levelledlist.hpp"
 
 #include "../mwmp/puppets.hpp"
@@ -135,6 +137,28 @@ namespace MWScript
                     note.mRecordId = item.getRefIdString();
                     note.mCount = count;
                     MWMP::recordScriptNote(std::move(note));
+                    // OT3-1665 (finding 183): a client-class script arming a living PUPPET with a
+                    // weapon or ammunition (SadriFight: Golena Sadri's 50 paralysis arrows) is also an
+                    // `arm` ORDER for the holder: the sim peer's actor is the one that fights, and the
+                    // additem fact above never reaches it. The holder tops its actor up to the count
+                    // (never above), so a repeat from a friend adds nothing. Rewards (to the player)
+                    // and loot on a corpse are untouched.
+                    if (ptr.getClass().isActor() && !ptr.getClass().getCreatureStats(ptr).isDead()
+                        && MWBase::Environment::get().getESMStore()->get<ESM::Weapon>().search(item) != nullptr)
+                    {
+                        const bool now = MWMP::ordersPuppet(ptr);
+                        if (now || MWMP::defersOrder(ptr))
+                        {
+                            MWMP::ScriptNote arm = MWMP::effectNote("arm", ptr);
+                            arm.mOrder = true;
+                            arm.mRecordId = item.getRefIdString();
+                            arm.mCount = count;
+                            if (now)
+                                MWMP::recordScriptNote(std::move(arm));
+                            else
+                                MWMP::deferOrder(std::move(arm));
+                        }
+                    }
                 }
 
                 // Check if "item" can be placed in a container

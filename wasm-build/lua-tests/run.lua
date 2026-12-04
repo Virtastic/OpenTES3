@@ -14540,6 +14540,11 @@ do
   e = effects()
   check('OT3-1659: a drop order carries the item and the count',
     #e == 10 and e[10].kind == 'drop' and e[10].args.item == 'slave_bracer_left' and e[10].args.count == 1 and e[10].args.order == true)
+  -- OT3-1665 (finding 183): SadriFight arming Golena on a puppet is an `arm` order with the item and count.
+  objects.onScriptEffect({ kind = 'arm', ref = npc, cellKey = '0,0', recordId = 'ebony arrow_sadri', count = 50, order = true })
+  e = effects()
+  check('OT3-1665: an arm order carries the item and the count',
+    #e == 11 and e[11].kind == 'arm' and e[11].args.item == 'ebony arrow_sadri' and e[11].args.count == 50 and e[11].args.order == true)
   local n0 = #effects()
   objects.onScriptEffect({ kind = 'combat', ref = npc, cellKey = '0,0', on = false })
   check('an effect that is not an order carries no flag (today\'s behaviour)', #effects() == n0 + 1 and effects()[n0 + 1].args.order == nil)
@@ -14617,6 +14622,24 @@ do
     #drops == 1 and drops[1].o == actorObj and drops[1].id == 'slave_bracer_left' and drops[1].n == 1)
   H({ ref = 'R', cellKey = '0,0', kind = 'drop', args = { item = 'slave_bracer_left', count = 0 }, by = 7 })
   check('OT3-1659: a malformed drop order is not applied', #drops == 1 and env.calls.testSet.scriptOrder == 'drop:bad')
+  -- OT3-1665 (finding 183): the holder's own actor is topped up (mp.armItem).
+  local arms = {}
+  env.mp.armItem = function(o, id, n) arms[#arms + 1] = { o = o, id = id, n = n } end
+  H({ ref = 'R', cellKey = '0,0', kind = 'arm', args = { item = 'ebony arrow_sadri', count = 50 }, by = 7, script = 'SadriFight' })
+  check('OT3-1665: an arm order tops up the holder\'s actor',
+    #arms == 1 and arms[1].o == actorObj and arms[1].id == 'ebony arrow_sadri' and arms[1].n == 50)
+  H({ ref = 'R', cellKey = '0,0', kind = 'arm', args = { item = 'ebony arrow_sadri', count = 500 }, by = 7 })
+  check('OT3-1665: an out-of-bounds arm order is not applied', #arms == 1 and env.calls.testSet.scriptOrder == 'arm:bad')
+  do
+    local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+    local ce = io.open('./openmw/apps/openmw/mwscript/containerextensions.cpp'):read('*a')
+    local pc = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+    check('OT3-1665: mp.armItem tops up (never above); OpAddItem orders a living puppet\'s weapon; arm is an effect kind',
+      lb:find('api["armItem"]', 1, true) ~= nil
+      and lb:find('if (have >= count)\n                        return;', 1, true) ~= nil
+      and ce:find('MWMP::ScriptNote arm = MWMP::effectNote("arm", ptr);', 1, true) ~= nil
+      and pc:find('|| kind == "arm"; // OT3-1665', 1, true) ~= nil)
+  end
   do
     local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
     local me = io.open('./openmw/apps/openmw/mwscript/miscextensions.cpp'):read('*a')
@@ -14624,7 +14647,7 @@ do
     check('OT3-1659: mp.dropItem exists; OpDrop orders a puppet and places nothing here; drop is an effect kind',
       lb:find('api["dropItem"]', 1, true) ~= nil
       and me:find('if (noteDropOrder(ptr, item, amount))\n                {\n                    ptr.getClass().getContainerStore(ptr).remove(item, amount);\n                    return;', 1, true) ~= nil
-      and pc:find('|| kind == "drop"; // OT3-1659', 1, true) ~= nil)
+      and pc:find('|| kind == "drop" // OT3-1659', 1, true) ~= nil)
   end
   do
     local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')

@@ -1336,7 +1336,8 @@ namespace MWMP
             // OT3-291: order-only kinds (ordersPuppet)
             || kind == "aisetting" || kind == "cast" || kind == "spell" || kind == "stat" || kind == "resurrect"
             || kind == "werewolf" // OT3-1652
-            || kind == "drop"; // OT3-1659
+            || kind == "drop" // OT3-1659
+            || kind == "arm"; // OT3-1665
     }
 
     bool ordersPuppet(const MWWorld::Ptr& target)

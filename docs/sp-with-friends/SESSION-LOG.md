@@ -1220,3 +1220,9 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   Karrod duel (s714). See 183's doc.
 - Not done (next pass): Godsreach houses; a fix for 183 if wanted.
 - Next finding 184.
+
+## Pass 129 (2026-12-04): Golena's arrows, Godsreach houses
+
+- **Finding 183 (OT3-1665), fixed:** a client-class AddItem of a weapon/ammo on a living puppet is also an
+  `arm` order; the holder's `mp.armItem` tops the peer actor up to the count, never above. Needs an engine
+  rebake and a peer rebuild.
