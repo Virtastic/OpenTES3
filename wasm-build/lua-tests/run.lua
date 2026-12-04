@@ -934,8 +934,30 @@ do
   check('finding 038: PartyTravel sends the per-head fare',
     src:find("local fare = shared.perHeadFare(travelWatch.gold - goldCount(), travelWatch.followers)", 1, true) ~= nil)
   check('finding 038: the followers are read as the Travel window opens',
-    src:find("travelWatch = { cell = cellKey(), gold = goldCount(), followers = (okF and type(nF) == 'number') and nF or 0 }", 1, true) ~= nil
+    src:find("travelWatch = { cell = here, gold = goldCount(), followers = (okF and type(nF) == 'number') and nF or 0,", 1, true) ~= nil
     and src:find('mp.travelFollowers and mp.travelFollowers()', 1, true) ~= nil)
+  -- Finding 082: the trip's hours ride PartyTravel, and a member who follows spends them.
+  local M = 16000 -- retail fTravelTimeMult
+  check('finding 082: Seyda Neen -> Balmora strider (~54 kU) is 3 h',
+    sh.travelHours({ x = -11000, y = -71000 }, { x = -21300, y = -17600 }, true, M) == 3,
+    tostring(sh.travelHours({ x = -11000, y = -71000 }, { x = -21300, y = -17600 }, true, M)))
+  check('finding 082: a guild guide (interior) takes no hours',
+    sh.travelHours({ x = 0, y = 0 }, { x = 90000, y = 0 }, false, M) == 0)
+  check('finding 082: a short hop truncates to 0', sh.travelHours({ x = 0, y = 0 }, { x = 15999, y = 0 }, true, M) == 0)
+  check('finding 082: bounded at 24 h, and a bad GMST is 0',
+    sh.travelHours({ x = 0, y = 0 }, { x = 1e9, y = 0 }, true, M) == 24
+    and sh.travelHours({ x = 0, y = 0 }, { x = 50000, y = 0 }, true, 0) == 0
+    and sh.travelHours(nil, { x = 1, y = 1 }, true, M) == 0)
+  check('finding 082: PartyTravel carries the hours',
+    src:find("op = 'PartyTravel', state = travelWatch.cell, value = fare, hours = hours", 1, true) ~= nil)
+  check('finding 082: the player script rests the trip and banks the heal',
+    src:find('MP_TravelRest = function(data)', 1, true) ~= nil
+    and src:find("local ok, healed = pcall(mp.restHours, hours, true)", 1, true) ~= nil)
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua')
+  local gsrc = g:read('*a'):gsub('\r\n', '\n'); g:close()
+  check('finding 082: mpSocial forwards the hours, PartyFollowGo hands them to the player script',
+    gsrc:find('state = data.state, hours = data.hours', 1, true) ~= nil
+    and gsrc:find("if hours > 0 then toPlayer('MP_TravelRest', { hours = hours }) end", 1, true) ~= nil)
 end
 
 -- OT3-1063 (finding 035): the Social key the player bound reaches the page (state.socialKey).

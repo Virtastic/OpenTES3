@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 080.
+The next finding is 083.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -202,3 +202,4 @@ The next finding is 080.
 | 079 | A new character's boot outfit, worn in chargen before any inventory declaration, was stripped from viewers and logged equipment_not_held against a stored pack that lacked it | chargen, anti-cheat false positive, rendering for friends | low | fixed, unbaked (peer; OT3-1518) | [079](079-chargen-outfit-stripped.md) |
 | 080 | An honest put or drop taken back was counted as a redeclare when the inventory declaration overtook the take (live: a katana put in a lighthouse barrel and taken back; the 5 `item.redeclared` warns explained, none a dupe). Lead (b): no 066/069-type refusals since 12-01 18:04 | anti-cheat false positive (observe), items | low | fixed, unbaked (peer; OT3-1522) | [080](080-put-taken-back-counted-as-redeclare.md) |
 | 081 | In enforce, an honest put or drop taken back was refused and staff-flagged when the inventory declaration overtook the take (finding 080 fixed observe only) | anti-cheat false positive (enforce), items | medium once enforce is on (latent: observe live) | fixed, unbaked (peer; OT3-1523) | [081](081-enforce-flags-put-taken-back.md) |
+| 082 | A party member who followed the leader's strider or boat trip spent none of its hours: their clock stayed hours behind the leader's and the journey did not heal them | parties, travel, per-character clock | low | fixed, unbaked (engine Lua + peer; OT3-1524) | [082](082-party-follow-travel-hours.md) |

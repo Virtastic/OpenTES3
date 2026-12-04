@@ -71,7 +71,7 @@ export interface Player {
   cellChangedAt?: number;
   // OT3-667: a PartyTravel that arrived BEFORE the cell change it reports (the engine's travel
   // announces a same-cell jump first), waiting for that change (social.ts partyTravel).
-  travelClaim?: { from: string; fare: number; at: number };
+  travelClaim?: { from: string; fare: number; at: number; hours?: number };
   // Declared at Hello. Only a client that can actually simulate a cell's actors is eligible
   // to hold authority for one; see Authority.bestCandidate.
   simulatesActors?: boolean;

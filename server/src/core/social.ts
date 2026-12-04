@@ -142,6 +142,15 @@ const FINDER_MAX = 10;
 export const FOLLOW_TTL_MS = 60_000;
 /** OT3-579: a PartyTravel is believed only this soon after the leader's accepted cell change. */
 export const PARTY_TRAVEL_WINDOW_MS = 15_000;
+/** Finding 082: the most game hours one trip takes. Vvardenfell's longest strider or boat leg is
+ *  well under 12 h at the retail fTravelTimeMult (16000 u per hour); a claim beyond is clamped. */
+export const MAX_TRAVEL_HOURS = 24;
+/** Finding 082: a claimed trip's hours as a whole number in [0, MAX_TRAVEL_HOURS] (the engine
+ *  truncates: travelwindow.cpp `int hours = d / fTravelTimeMult`). */
+export function travelHours(h: unknown): number {
+  const n = typeof h === 'number' && Number.isFinite(h) ? Math.floor(h) : 0;
+  return Math.max(0, Math.min(n, MAX_TRAVEL_HOURS));
+}
 
 /** How long a presence row stays believable without a refresh. Comfortably longer than the
  *  heartbeat, so a hiccup does not blink everyone offline, and short enough that a world which
@@ -1086,8 +1095,11 @@ export class Social {
         return true;
       case 'PartyTravel': {
         // OT3-79: the leader's client saw itself travel. state = the cell it left, value = fare.
+        // Finding 082: `hours` = the trip's game hours (an exterior strider or boat: distance /
+        // fTravelTimeMult; a guild guide: 0), which a member who follows spends as the leader did.
         const fare = body?.get('value');
-        this.partyTravel(player, str('state'), typeof fare === 'number' ? fare : 0);
+        const hours = body?.get('hours');
+        this.partyTravel(player, str('state'), typeof fare === 'number' ? fare : 0, typeof hours === 'number' ? hours : 0);
         return true;
       }
       case 'PartyFollow': {
@@ -1438,7 +1450,7 @@ export class Social {
       const party = this.d.store.partyOf(player.accountKey);
       if (from !== undefined && claim.from.toLowerCase() === from.toLowerCase()
           && this.d.now() - claim.at <= PARTY_TRAVEL_WINDOW_MS && party?.leader === player.accountKey) {
-        this.offerFollow(player, party.members, claim.from, claim.fare);
+        this.offerFollow(player, party.members, claim.from, claim.fare, claim.hours ?? 0);
       }
     }
     if (player.system || player.bot) return;
@@ -1524,13 +1536,13 @@ export class Social {
   }
 
   // ------------------------------------------------------------ group travel (OT3-79)
-  private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true }>();
+  private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true; hours?: number }>();
   private readonly lastSummonAt = new Map<AccountKey, number>();
 
   /** The leader took a travel service out of `from`. Members standing in that cell (or one
    *  visible from it) are offered to follow; each pays the fare the leader paid, out of
    *  their own purse, on their own client (a member who cannot pay stays). */
-  partyTravel(player: Player, from: string, fare: number): void {
+  partyTravel(player: Player, from: string, fare: number, hours = 0): void {
     const me = player.accountKey;
     const party = this.d.store.partyOf(me);
     if (!party || party.leader !== me || !from) return;
@@ -1548,16 +1560,17 @@ export class Social {
       // party was ever offered a real strider, boat or guide trip (release sweep 5, s407). A
       // claim made while the leader still stands in `from` is kept for that cell change
       // (onCellChange): still only a real, accepted change out of that very cell is believed.
-      if (player.cellKey?.toLowerCase() === from.toLowerCase()) player.travelClaim = { from, fare, at: this.d.now() };
+      if (player.cellKey?.toLowerCase() === from.toLowerCase()) player.travelClaim = { from, fare, at: this.d.now(), hours };
       return;
     }
-    this.offerFollow(player, party.members, from, fare);
+    this.offerFollow(player, party.members, from, fare, hours);
   }
 
   /** The follow offer itself, once the leader's travel out of `from` is the server's own record. */
-  private offerFollow(player: Player, members: readonly AccountKey[], from: string, fare: number): void {
+  private offerFollow(player: Player, members: readonly AccountKey[], from: string, fare: number, hours = 0): void {
     const me = player.accountKey;
     fare = Math.max(0, Math.min(Math.round(fare), 100_000));
+    hours = travelHours(hours);
     const expires = this.d.now() + FOLLOW_TTL_MS;
     for (const m of members) {
       if (m === me) continue;
@@ -1567,7 +1580,7 @@ export class Social {
       const near = there === from
         || (parseExterior(there) !== null && parseExterior(from) !== null && cellsVisible(there, from));
       if (!near) continue;
-      this.follows.set(m, { leader: me, fare, expires });
+      this.follows.set(m, { leader: me, fare, expires, ...(hours > 0 ? { hours } : {}) });
       p.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(me), leaderName: player.name, fare });
     }
   }
@@ -1602,6 +1615,9 @@ export class Social {
     player.peer.sendEvent('PartyFollowGo', {
       cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z, fare,
       ...(paid > 0 ? { paid } : {}),
+      // Finding 082: the trip's hours, which the member's client rests and advances as the
+      // Travel window does for the leader (a summon is no trip: none).
+      ...(offer.hours && !offer.summon ? { hours: offer.hours } : {}),
     });
     return 'ok';
   }

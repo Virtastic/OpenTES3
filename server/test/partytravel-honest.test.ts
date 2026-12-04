@@ -111,7 +111,7 @@ async function boot(t: TestContext, from: Spot) {
 
 let opSeq = 0;
 /** The talk, the Travel window, the click. `order`: how the client's reports of the click arrive. */
-async function leaderTravels(lead: Who, from: Spot, to: Spot, order: 'jump-first' | 'fare-before-cell' | 'cell-first') {
+async function leaderTravels(lead: Who, from: Spot, to: Spot, order: 'jump-first' | 'fare-before-cell' | 'cell-first', hours?: number) {
   // The conversation the Travel window is opened from, and the purse the window mirrors.
   lead.c.sendEvent('DialogueLock', { ref: NPC, cellKey: from.cellKey, want: true });
   const lock = (await lead.c.waitEvent('DialogueLockResult')).value as { granted: boolean };
@@ -125,7 +125,7 @@ async function leaderTravels(lead: Who, from: Spot, to: Spot, order: 'jump-first
   const jump = () => lead.c.sendCellChange(from.cellKey, to.x, to.y, to.z); // the old key, the new spot
   const cell = () => lead.c.sendCellChange(to.cellKey, to.x, to.y, to.z);
   const closed = () => lead.c.sendEvent('DialogueLock', { ref: NPC, cellKey: from.cellKey, want: false });
-  const claim = () => lead.c.sendEvent('PartyTravel', { state: from.cellKey, value: FARE });
+  const claim = () => lead.c.sendEvent('PartyTravel', { state: from.cellKey, value: FARE, ...(hours !== undefined ? { hours } : {}) });
   const fare = () => lead.c.sendEvent('ContainerOpRequest', { ref: NPC, cellKey: from.cellKey, opId, op: 'gold', goldDelta: FARE });
   if (order === 'jump-first') { jump(); closed(); claim(); cell(); fare(); }
   else if (order === 'fare-before-cell') { jump(); closed(); fare(); claim(); cell(); }
@@ -205,3 +205,22 @@ test('a leader who claims a trip and never leaves offers nothing (OT3-579 holds 
   await sleep(200);
   assert.equal(mate.c.inbox.events.filter((e) => e.name === 'PartyFollowPrompt').length, 0, 'still in the cell: no offer');
 });
+
+// Finding 082: a member who follows a strider or boat trip spends its hours, as the leader's
+// Travel window did (travelwindow.cpp rest + advanceTime), instead of arriving hours "early" on a
+// clock that never moved and unhealed by the journey. A guide's trip (0 h) and a summon carry none.
+for (const [what, from, to, order, claimed, want] of [
+  ['silt strider, 3 h', SEYDA, BALMORA, 'jump-first', 3, 3],
+  ['a claim beyond a day is clamped', SEYDA, BALMORA, 'jump-first', 500, 24],
+  ['guild guide, 0 h', GUILD_A, GUILD_B, 'cell-first', 0, undefined],
+  ['an older client (no hours)', SEYDA, BALMORA, 'jump-first', undefined, undefined],
+] as const) {
+  test(`finding 082: ${what}: PartyFollowGo hands the member the trip's hours`, async (t) => {
+    const { lead, mate } = await boot(t, from);
+    await leaderTravels(lead, from, to, order, claimed);
+    const prompt = (await mate.c.waitEvent('PartyFollowPrompt')).value as Prompt;
+    mate.c.sendEvent('PartyFollow', { acct: prompt.leaderAcct });
+    const go = (await mate.c.waitEvent('PartyFollowGo')).value as { hours?: number };
+    assert.equal(go.hours, want);
+  });
+}

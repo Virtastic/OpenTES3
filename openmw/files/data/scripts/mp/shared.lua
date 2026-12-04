@@ -392,6 +392,22 @@ function shared.perHeadFare(drop, followers)
     return math.floor(drop / (1 + n) + 0.5)
 end
 
+-- Finding 082: THE GAME HOURS A TRIP TAKES, as the Travel window spends them
+-- (mwgui/travelwindow.cpp): from an exterior NPC (a strider, a boat) floor(flat distance /
+-- fTravelTimeMult) hours rested and advanced; a guild guide (an interior NPC) none. The leader's
+-- client sends it with PartyTravel, so a member who follows the trip spends the same hours: their
+-- clock reaches the leader's and the journey's rest heals them, instead of arriving hours "early".
+-- `from`/`to`: positions (x, y); `exterior`: the NPC's cell was an exterior; `mult`: the GMST.
+function shared.travelHours(from, to, exterior, mult)
+    if not exterior or type(from) ~= 'table' and type(from) ~= 'userdata' then return 0 end
+    if type(to) ~= 'table' and type(to) ~= 'userdata' then return 0 end
+    local fx, fy, tx, ty = tonumber(from.x), tonumber(from.y), tonumber(to.x), tonumber(to.y)
+    mult = tonumber(mult)
+    if not (fx and fy and tx and ty and mult) or mult <= 0 then return 0 end
+    local h = math.floor(math.sqrt((tx - fx) ^ 2 + (ty - fy) ^ 2) / mult)
+    if h ~= h or h < 0 then return 0 end
+    return math.min(h, 24)
+end
 
 -- Finding 064: does an ordered StopCombat KEEP this AI package? It ends the Combat package aimed
 -- at the reporter's body (`target`) and, with `npcs`, every Combat package aimed at an NPC or a

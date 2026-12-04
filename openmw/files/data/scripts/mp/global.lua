@@ -2505,7 +2505,12 @@ local eventHandlers = {
         if not ok then
             print('[mp] party follow teleport failed: ' .. tostring(err))
             notice(l10n.msg('cl.travel.follow_failed'))
+            return
         end
+        -- Finding 082: the trip's hours, rested and advanced as the Travel window does for the
+        -- leader (the player script banks what they heal, as the sleep: hook does).
+        local hours = math.max(0, math.min(math.floor(tonumber(data.hours) or 0), 24))
+        if hours > 0 then toPlayer('MP_TravelRest', { hours = hours }) end
     end,
 
     MP_ChatMessage = function(data)
@@ -3738,7 +3743,7 @@ local eventHandlers = {
             name = data.name, acct = data.acct, mode = data.mode, id = data.id,
             target = data.target, kind = data.kind, payload = data.payload,
             reason = data.reason, value = data.value,
-            state = data.state,
+            state = data.state, hours = data.hours, -- finding 082: PartyTravel's trip hours
         })
     end,
 

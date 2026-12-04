@@ -823,7 +823,8 @@ local function movementTick()
         if travelWatch and (not travelWatch.until_ or now < travelWatch.until_) then
             -- OT3-1063 (finding 038): per head -- the drop paid for our followers too.
             local fare = shared.perHeadFare(travelWatch.gold - goldCount(), travelWatch.followers)
-            core.sendGlobalEvent('mpSocial', { op = 'PartyTravel', state = travelWatch.cell, value = fare })
+            local hours = shared.travelHours(travelWatch.from, pos, travelWatch.exterior, core.getGMST('fTravelTimeMult'))
+            core.sendGlobalEvent('mpSocial', { op = 'PartyTravel', state = travelWatch.cell, value = fare, hours = hours })
             travelWatch = nil
         end
     end
@@ -2381,6 +2382,16 @@ local script = {
         end)(),
     },
     eventHandlers = {
+        -- Finding 082: a member who followed the leader's strider or boat spends the trip's hours
+        -- as the Travel window spent them for the leader (travelwindow.cpp: rest(hours, true) and
+        -- advanceTime(hours)). The clock's jump reaches the server as our rest (world.lua), and
+        -- what the rest healed is banked into the claim, as the sleep: hook's hours are.
+        MP_TravelRest = function(data)
+            local hours = math.max(0, math.min(math.floor(tonumber(data and data.hours) or 0), 24))
+            if hours <= 0 or not mp.restHours then return end
+            local ok, healed = pcall(mp.restHours, hours, true)
+            if ok and type(healed) == 'table' then identity.bankGain(healed) end
+        end,
         -- OT3-278: COMBAT VOICES COME FROM THE HOLDER. The peer's engine runs the real AI, which
         -- rolls iVoiceAttackOdds per swing and picks the line (DialogueManager::say) -- to a
         -- headless engine. It tells Lua which info it picked (luamanagerimp onDialogueResponse);
@@ -2703,7 +2714,11 @@ local script = {
             if data.newMode == 'Travel' then
                 -- finding 038: the followers the window counted in its prices, read as it opens.
                 local okF, nF = pcall(function() return mp.travelFollowers and mp.travelFollowers() end)
-                travelWatch = { cell = cellKey(), gold = goldCount(), followers = (okF and type(nF) == 'number') and nF or 0 }
+                -- Finding 082: where the trip starts and whether from an exterior (hours are spent).
+            local here = cellKey()
+            travelWatch = { cell = here, gold = goldCount(), followers = (okF and type(nF) == 'number') and nF or 0,
+                from = { x = self.position.x, y = self.position.y },
+                exterior = type(here) == 'string' and string.match(here, '^%-?%d+,%-?%d+$') ~= nil }
             elseif data.oldMode == 'Travel' and travelWatch then
                 travelWatch.until_ = core.getRealTime() + 3
             end
