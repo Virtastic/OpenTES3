@@ -7,7 +7,7 @@
   NPC puppets; scenarios s1545, s1581), OT3-1655 page memory watch judges usedMb + jsMb against tier budgets
   (`ba3f4fead`), OT3-1649 WebGPU `pipelinesNew=`/`pipelineMs=` counters (`fefecc928`). Earlier and still
   unproven: OT3-1202/1220 blood contact point and friends' hits (s1580). Proof list:
-  `~/opentes3-work/hotfix12-graphics-proof.txt`.
+  `~/opentes3-work/hotfix12-graphics-proof.txt` (plus the optional s1280 Solstheim poses from pass 188).
 - **Waiting on the maintainer:** 8 ready patches plus K34 (low-tier caches) and K1 (unref image), and 7 look
   diffs (one page: `APPROVE-PATCHES.md`; look calls are the tickets named "LOOK CALL:").
 - **Plans only (no diff applied):** OT3-1412 eyeshine (`look-OT3-1412-plan.md`), OT3-1649 part 2, the

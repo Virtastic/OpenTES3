@@ -2347,5 +2347,16 @@ Audit of every effect that reaches a puppet, against 035b41b31 (player puppets o
 - Waiting on the maintainer: 8 patches + K34 + K1, 7 look diffs (`APPROVE-PATCHES.md`). Plans only: OT3-1412,
   OT3-1649 part 2, pipeline prewarm.
 - Proof list written to `~/opentes3-work/hotfix12-graphics-proof.txt` for the coordinator to merge into
-  `hotfix12-proof.txt`: s1545, s1580, s1581, s992, s1002, s1010, s1013. s1280 has no Solstheim pose today, so a
-  Solstheim draw-up is not cheap (it needs a new pose); left out, listed as optional.
+  `hotfix12-proof.txt`: s1545, s1580, s1581, s992, s1002, s1010, s1013. Optional and cheap
+  (pass 202 correction: pass 188, a8b6de56d, added the opt-in s1280 poses solstheim-ravenrock-shore,
+  solstheim-moesring-blizzard, solstheim-skaal): after the bake, `MEASURE_ON=1 SCENARIOS="s1280"
+  DRAWUP_PLACES=solstheim-ravenrock-shore,solstheim-moesring-blizzard,solstheim-skaal HARNESS_RENDERER=both
+  ... bash ci/jenkins/run-harness.sh`.
+
+### Pass 202 (2026-12-04): corrections to pass 200/201
+- s1280 does have Solstheim poses (pass 188); the proof file now lists the exact command for just those three.
+- The s992/s1002/s1010/s1013 lines in the proof file were written from filenames; rewritten from each header:
+  s992 is the two-player night walk (region line, strider, door) on both renderers and does not itself read the
+  OT3-1649 counters (they are in the engine's WebGPU perf line, wgpu_scene.cpp; read the webgpu pass's client log);
+  s1002 shadow shimmer/acne/memory; s1010 every omwfx technique + MSAA and the chain toggled live; s1013 soft
+  particles (chimney smoke, fire) on WebGPU's opaque depth copy, single-sample and MSAA.
