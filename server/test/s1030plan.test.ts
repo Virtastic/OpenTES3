@@ -40,6 +40,7 @@ interface S1030 {
   managedPeer: boolean; serverRules: string;
   parseStacks: (s: string) => { n: number; condition: number | null; charge: number | null; soul: string | null }[];
   tally: (st: { n?: number; soul?: string | null }[], soul: string) => { filled: number; empty: number; other: number };
+  netRows: (rows: { key: string; who: string; n: number; st: unknown[] }[], base: { key: string; who: string; n: number }[] | null) => { key: string; who: string; n: number }[];
   rowStacks: (dataDir: string, cellKey: string, id: string) => Promise<{ key: string; who: string; n: number; st: { n?: number; soul?: string | null; condition?: number }[] }[]>;
 }
 const load = async (): Promise<S1030> => await import(pathToFileURL(S1030).href) as S1030;
@@ -212,4 +213,20 @@ test('s1030: the scanner writes the ref-souls.json row leg 6 checks for (retail)
   };
   const table = refSouls(loadEsm([MW]).placed);
   assert.deepEqual(table[s.CONTENT_GEM.cell.toLowerCase()]?.[s.CONTENT_GEM.ref], { id: s.CONTENT_GEM.id, soul: s.CONTENT_GEM.soul });
+});
+
+test('s1030 (OT3-1605): leg 2 judges the barrel rows net of its seeded stock, and takes a seeded gem before the give', { skip }, async () => {
+  const s = await load();
+  const st: unknown[] = [];
+  // The barrel's random_pos list rolled one empty petty gem into the shared row; another barrel of the cell holds two.
+  const base = [{ key: 'b1', who: 'row', n: 1, st }, { key: 'b2', who: 'row', n: 2, st }];
+  assert.deepEqual(s.netRows([{ key: 'b1', who: 'row', n: 2, st }, { key: 'b2', who: 'row', n: 2, st }], base), [{ key: 'b1', who: 'row', n: 1, st }]);
+  // A's put landed in A's view: the shared row's seeded gem is not A's.
+  assert.deepEqual(s.netRows([{ key: 'b1', who: 'row', n: 1, st }, { key: 'b1', who: 'view:a', n: 1, st }], base), [{ key: 'b1', who: 'view:a', n: 1, st }]);
+  assert.deepEqual(s.netRows([{ key: 'b1', who: 'row', n: 1, st }], null), [{ key: 'b1', who: 'row', n: 1, st }]);
+  const body = src();
+  const seededAt = body.indexOf("'leg 2: the barrel as seeded'");
+  assert.ok(seededAt > 0, 'leg 2 does not read the barrel before it puts');
+  assert.ok(seededAt < body.indexOf('await give(ctx, a, GEM, 1)'), 'leg 2 gives the empty gem before it reads what the barrel was seeded with');
+  assert.equal((body.match(/, rowBase\)/g) ?? []).length, 2, "leg 2's two row checks of the gem are not judged net of the baseline");
 });

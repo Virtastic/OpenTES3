@@ -193,10 +193,25 @@ export async function rowStacks(dataDir, cellKey, id) {
     return out;
   } finally { db.close(); }
 }
-async function rowUntil(ctx, cellKey, id, pred, what, ms = 75_000) {
+/** `rows` net of a baseline read before the leg (OT3-1605): a container's seeded stock (the census
+ *  barrel's random_pos list can roll a petty soul gem) and other containers of the cell are not the
+ *  leg's; each key/who row loses the baseline's count, and rows left at 0 drop out. */
+export function netRows(rows, base) {
+  const left = new Map();
+  for (const r of base ?? []) left.set(`${r.key}|${r.who}`, (left.get(`${r.key}|${r.who}`) ?? 0) + Number(r.n));
+  const out = [];
+  for (const r of rows) {
+    const k = `${r.key}|${r.who}`, take = Math.min(left.get(k) ?? 0, r.n);
+    left.set(k, (left.get(k) ?? 0) - take);
+    if (r.n - take > 0) out.push({ ...r, n: r.n - take });
+  }
+  return out;
+}
+async function rowUntil(ctx, cellKey, id, pred, what, ms = 75_000, base = null) {
   let last = null;
   for (const until = Date.now() + ms; Date.now() < until; await ctx.sleep(3_000)) {
     last = await rowStacks(ctx.serverDataDir, cellKey, id).catch((e) => ({ error: String(e?.message ?? e) }));
+    if (Array.isArray(last) && base) last = netRows(last, base);
     if (Array.isArray(last) && pred(last)) return last;
   }
   assert.fail(`${what}: world.db's rows of ${id} in "${cellKey}" never agreed within ${ms / 1000} s: ${JSON.stringify(last)}`);
@@ -311,9 +326,6 @@ export default async function run(ctx) {
   ctx.log('ok 1 (OT3-965): the filled gem dropped and picked up keeps its soul; judged by the record, not forged');
 
   // ================================================================ 2. the barrel (969, 972)
-  await give(ctx, a, GEM, 1); // an EMPTY petty gem: the client's own new stack
-  await drained(a);
-  await gemsAre(a, MARKS[0], { filled: 1, empty: 1 }, 'leg 2: after the empty gem was given');
   await a.eval('window.omw.state.chestAdopted = ""; 1');
   await a.cmd(`chest:adopt:${BARREL.id}`);
   await a.waitFor('String(window.omw.state.chestAdopted||"") !== ""', STEP, 'A: chest:adopt ran');
@@ -342,6 +354,21 @@ export default async function run(ctx) {
     assert.equal(String(await a.eval('window.omw.state.chestTakeAll')), `${id}=${n}`, `${why}: the native take did not move the ${n} ${id} the barrel holds`);
     await a.waitFor(viewHolds(key, id, 0), STEP, `${why}: the server never committed the take from A's view of the barrel`);
   };
+  // OT3-1605: the barrel's random_pos list can roll a petty soul gem (empty), so the barrel may hold
+  // one before A puts anything. A takes the seeded gems first and keeps one as the leg's empty gem
+  // (the give is only for a barrel that rolled none); the rows are judged net of what is left.
+  await openBarrel(a, 'leg 2: the barrel as seeded');
+  const seeded = Number(await a.eval(`(function(){var v=JSON.parse(window.omw.state.containerItems||"{}")[${JSON.stringify(key)}]||{};var t=0;for(var k in v)if(k.toLowerCase()===${JSON.stringify(GEM)})t+=Number(v[k]||0);return t;})()`));
+  assert.ok(seeded <= 1, `leg 2: the barrel was seeded with ${seeded} ${GEM}; a random_pos roll gives one, the leg handles 0 or 1`);
+  if (seeded > 0) {
+    await takeAll(GEM, seeded, 'leg 2: the seeded gem out of the barrel');
+    ctx.log(`  leg 2: the barrel rolled ${seeded} empty ${GEM}; A took it as the leg's empty gem`);
+  } else {
+    await give(ctx, a, GEM, 1); // an EMPTY petty gem: the client's own new stack
+  }
+  await drained(a);
+  await gemsAre(a, MARKS[0], { filled: 1, empty: 1 }, 'leg 2: after the empty gem was given or taken from the barrel');
+  const rowBase = await rowStacks(ctx.serverDataDir, BARREL.cellKey, GEM);
   const named0 = { put: await m('opentes3_container_named_stacks_total', /op="put".*result="matched"|result="matched".*op="put"/),
     take: await m('opentes3_container_named_stacks_total', /op="take".*result="matched"|result="matched".*op="take"/) };
   const moved = new Set();
@@ -354,7 +381,7 @@ export default async function run(ctx) {
     await gemsAre(a, MARKS[0], kind === 'filled' ? { filled: 0, empty: 1 } : { filled: 1, empty: 0 }, `${why}: after A put the ${kind} gem into the barrel`);
     // The one that went in is in the barrel's row, with its soul if it had one (OT3-969).
     await rowUntil(ctx, BARREL.cellKey, GEM, (rows) => rows.length === 1 && rows[0].n === 1 && tally(rows[0].st, SOUL).filled === (kind === 'filled' ? 1 : 0) && tally(rows[0].st, SOUL).other === 0,
-      `${why}: the barrel's row should hold the ${kind} gem`);
+      `${why}: the barrel's row should hold the ${kind} gem`, undefined, rowBase);
     await takeAll(GEM, 1, why);
     await gemsAre(a, MARKS[0], { filled: 1, empty: 1 }, `${why}: after A took the ${kind} gem back`);
     moved.add(kind);
@@ -369,7 +396,7 @@ export default async function run(ctx) {
   await a.waitFor(viewHolds(key, GEM, 2), STEP, 'leg 2: the second of both gems never reached the barrel');
   await recordUntil(ctx, MARKS[0], GEM, (r) => r.n === 0 && r.states.length === 0, "leg 2: with both gems in the barrel, A's record still holds a petty gem or its state");
   await rowUntil(ctx, BARREL.cellKey, GEM, (rows) => rows.length === 1 && rows[0].n === 2 && tally(rows[0].st, SOUL).filled === 1,
-    "leg 2: the barrel's row should hold both gems, one with the soul");
+    "leg 2: the barrel's row should hold both gems, one with the soul", undefined, rowBase);
   await drained(a);
   await ctx.sleep(3_000);
   a = await relogFresh(ctx, a, 'is-a', BOOT);
