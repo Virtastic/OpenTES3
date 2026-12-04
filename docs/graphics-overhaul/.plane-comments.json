@@ -19,5 +19,8 @@
     "perf-osg-refcount-mutex-stale-builder.md": "fdc31192-8146-4329-b917-4256a109f5bc",
     "perf-ico-flush-deleted-gl-objects.md": "65dd8055-6a43-4b23-bb46-a90227877889",
     "perf-webgl2-glue-per-call-overhead.md": "104a218e-2de8-4e53-a0ee-00500d191a97"
+    "perf-webgl2-uniform-apply-walk.md": "6be4b723-b404-420a-a927-918dc44c1f23",
+    "perf-ico-flush-deleted-gl-objects.md": "65dd8055",
+    "perf-webgl2-glue-per-call-overhead.md": "104a218e"
   }
 }

@@ -86,3 +86,33 @@ The fix will not clear the `pthread_mutex` row completely. These locks stay:
 - Multiplayer: none. The client renders only.
 - The peer is native and not affected.
 - Rebake: yes, engine only, after the builder image rebuild. No new assets and no licence question.
+
+## Audit: what else differs between the builder and the host deps (pass 47)
+
+Pass 47 (2026-12-04) compared the image with the host copy, read-only. It ran `md5sum` over every file of
+`/build/deps/wasm64` (16,839 files), `/build/deps/src/bullet3/src` and `/build/deps/src/boost_1_85_0/boost`
+(16,492 files) inside `openmw-builder64:1`, and over the same trees on the host.
+
+- **The only difference is OT3-1162.** 34 files differ:
+  - `include/OpenThreads/Config`: `_OPENTHREADS_ATOMIC_USE_MUTEX` in the image, `GCC_BUILTINS` on the host.
+  - the 33 OSG and OpenThreads archives (`libosg*.a`, `libosgdb_*.a`, `libOpenThreads.a`), all rebuilt on the
+    host on 2026-12-01 07:31.
+  - Nothing else. Every other archive on the host (Bullet, Boost, Lua, MyGUI, FFmpeg, Recast, LZ4) is still
+    dated 2026-10-30, so it is in the image too. The cmake and pkgconfig files match after the builder's path
+    rewrite. The Bullet and Boost sources match.
+- **No other build fix is waiting.** Since the image was built, the only commits that touch the dependency
+  recipe (`build-deps.sh`, `build-osg.sh`, `fetch-deps.sh`, `wasm-build/patches`, `Dockerfile.builder64`) are:
+  - OT3-1162 itself;
+  - the OT3-675 rename, which changes comments and paths only.
+  - Older recipe changes were already in the 2026-10-30 libs. OT3-213's `OMW_BULLET_MT` is off by default, and
+    the host Bullet is the default build.
+- **The toolchain is the same.** Both use `emscripten/emsdk:6.0.1` (emcc `25e4e8d6`). The image's sysroot cache
+  holds the ports warmed at build time (ICU, SDL2, FreeType, HarfBuzz, libpng, libjpeg, zlib, Ogg, Vorbis).
+- **Build-time cost only: `emdawnwebgpu` is not in the image.** Every WebGPU bake downloads
+  `emdawnwebgpu_pkg-v20260423.175430.zip` from GitHub and compiles it again. That takes about 27 s
+  (`bake-webgpu-01d9ab9.log`, 35.4 s to 62.0 s), and a bake cannot run while GitHub is down. The engine it
+  produces is not affected.
+  - Fix (P3, together with RC1): warm the port in `Dockerfile.builder64` with
+    `emcc -m64 -pthread --use-port=emdawnwebgpu /tmp/p.c`, next to the existing ICU/GL/ports warm-up.
+- So RC1 (rebuild the builder from today's `deps/wasm64`) brings in exactly OT3-1162 and nothing else. The
+  risk of the rebuild is limited to that one change, and its layout break is already described above.

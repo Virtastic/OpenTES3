@@ -723,3 +723,21 @@ SESSION-LOG.md comments (f8857464, ef206483) were refreshed.
   `_OPENTHREADS_ATOMIC_USE_MUTEX`, and production's `CullVisitor::reset` still does a virtual lock/unlock for each
   unref. Fix: rebuild the builder image, rebake, and add a guard. It also lists the mutexes left on the cull/draw
   path, with a call-counter measurement plan. New Backlog ticket OT3-1507, and a comment on OT3-1162 (1c31d405).
+
+## 2026-12-04: research pass 47 (worktree gfx1065f)
+
+Run-free and read-only. Inputs: `openmw-builder64:1` read with `docker run --rm` (md5 of every file under
+`deps/wasm64` and `deps/src`, compared with the host copy), the Dec 1 frame profiles, and the OSG source.
+
+- **Builder audit**, appended to `perf-osg-refcount-mutex-stale-builder.md`. OT3-1162 (the OpenThreads `Config`
+  and the 33 OSG/OpenThreads archives) is the **only** host-deps fix that never reached an image. Nothing else in
+  the deps, the sources or the toolchain differs. As a side finding, every WebGPU bake downloads and compiles
+  `emdawnwebgpu` again (~27 s, and it needs GitHub up); warming the port in the builder fixes that (P3). Comment
+  on OT3-1507.
+- `perf-webgl2-uniform-apply-walk.md` (P1 UA1, P2 UA2, P3 UA3): on WebGL2, OSG's per-leaf uniform walk and its map
+  searches cost 3.6-4.4 ms/frame, against 0.9-1.2 ms on WebGPU, which has OT3-1029's slot path. New Backlog
+  ticket OT3-1510. Comment 6be4b723; audit comment on OT3-1507 12030089. The full-content INDEX/SESSION-LOG and stale-builder 📎 comments were not refreshed in this pass (they are 30-60 KB).
+- Remaining leads from the same profiles, not yet notes:
+  - `StateGraph::find_or_insert` + `StateGraph::clean`: 1.0-1.1 ms on both renderers.
+  - `Polytope::setAndTransformProvidingInverse`: 0.3 ms.
+  - On WebGPU, `Scene::Impl::bindResources`: 1.7 ms self.
