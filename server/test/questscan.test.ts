@@ -605,6 +605,34 @@ test('phase-relevant refs: a ref a script shows or hides by the player\'s factio
   assert.equal(t.refs.manor?.[key('cellread')], undefined, 'a GetPCCell read stays shared');
 });
 
+// OT3-1577 (finding 053): the six Telvanni Mouths hide themselves on `GetDeadCount "<councillor>" > 0`.
+// The tally is the character's own (a councillor's death is the killer's fork); on the peer the
+// script read the world's tally, which never moves, so the Mouth never vanished, even for the
+// killer. araraUvulasScript word for word; Ilnori's (a `change` another script sets) and an arena
+// fighter's (a StartCombat) stay world, and so do their refs.
+test('finding 053: a death-gated self-disable (the Telvanni Mouths) is client class and its ref is phase-relevant', () => {
+  const room = ['arara uvulas', 'ilnori_faustus', 'fighter'];
+  const t = run([[
+    glob('gamehour'),
+    scpt('ararauvulasscript', 'Begin araraUvulasScript\n\nshort noLore\n\nif ( CellChanged == 0 )\n\treturn\nendif\n\nif ( GetDeadCount "Neloth" > 0 )\n\tDisable\nendif\n\nEnd'),
+    npc('arara uvulas', 'araraUvulasScript'),
+    scpt('ilnoriscript', 'Begin IlnoriScript\nshort change\nshort doonce\nif ( doonce = 0 )\n\tif ( change == 1 )\n\t\tDisable\n\t\tset doonce to 1\n\tendif\nendif\nif ( getdeadcount ilnori_faustus >= 1 )\n\tdisable\nendif\nEnd'),
+    npc('ilnori_faustus', 'IlnoriScript'),
+    scpt('fightscript', 'Begin FightScript\nif ( GetDeadCount "fore" > 0 )\n\tStartCombat "fore"\nendif\nEnd'),
+    npc('fighter', 'FightScript'),
+    cellRefs('Council', room.map((id, i): [number, string] => [i + 1, id])),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.ararauvulasscript.run, c.ararauvulasscript.why, c.ararauvulasscript.analysis.readsPlayer], ['client', ['reads-player'], ['dead-count']]);
+  assert.equal(c.ilnoriscript.run, 'world', 'a local another script sets is not a death gate');
+  assert.equal(c.fightscript.run, 'world', 'a death-gated fight is not a self-disable');
+  const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
+  assert.deepEqual(t.refs.council?.[key('arara uvulas')], { id: 'arara uvulas', ops: ['disable'], stages: [] }, JSON.stringify(t.refs));
+  assert.equal(t.refs.council?.[key('ilnori_faustus')], undefined);
+  assert.ok((t.refEffects.unattributed as Eff[]).some((e) => e.target === 'arara uvulas' && e.op === 'disable'),
+    'listed for the effect check, so enforce does not refuse the killer');
+});
+
 test('OT3-717: phase-ref-effects.json names each stage\'s writers (a dialogue result, a script, a StartScript chain\'s last script)', () => {
   const t = run([[
     dial('hh_guard', 4), info({ id: 's50', index: 50, text: 'Drarel' }),

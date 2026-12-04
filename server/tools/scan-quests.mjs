@@ -136,6 +136,47 @@ const AMBIENT_WORDS = new Set([...COSMETIC_OPS, 'if', 'elseif', 'else', 'endif',
   'return', 'and', 'or', 'menumode', 'cellchanged', 'getsoundplaying', 'getsecondspassed', 'random',
   'getcurrentweather', 'getdisabled', 'idle', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']);
 
+/*
+ * Finding 053 (OT3-1577): A DEATH-GATED SELF-DISABLE. The six Telvanni Mouths
+ * (araraUvulasScript and its five siblings) read nothing but `CellChanged` and
+ * `GetDeadCount "<councillor>"`, and `Disable` their own object once the councillor is dead.
+ * GetDeadCount is the character's own kill tally (a councillor's death is that character's
+ * fork, OT3-269/270; each engine is sent its character's tallies), so on the peer the script read
+ * the world's tally, which never moves: the Mouth never vanished, not even for the killer. Such a
+ * script reads the player (run class client) and its Disable is a per-character fact (the ref is
+ * phase-relevant, see refEffects). Deliberately narrow: every statement must be one of if /
+ * elseif / else / endif / return, a CellChanged or GetDeadCount condition, a read or `Set` of a
+ * local the script sets itself, or a bare Disable / SetDelete. Returns the actors whose death it
+ * reads, or null.
+ */
+export function deathGatedSelfDisable(text) {
+  const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
+  const locals = new Set(), set = new Set(), dead = new Set();
+  let disables = false;
+  for (const l of lines) {
+    const m = l.match(/^(short|long|float)\s+([^\s,;]+)/);
+    if (m) locals.add(m[2]);
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s) set.add(s[1]);
+  }
+  for (const l of lines) {
+    if (/^(short|long|float|begin|end|endif|else|return)\b/.test(l)) continue;
+    if (/^(disable|setdelete(\s+1)?)$/.test(l)) { disables = true; continue; }
+    const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
+    if (s && locals.has(s[1])) continue;
+    const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
+    if (!c) return null;
+    const cond = c[1].trim();
+    if (/^cellchanged\s*(==|=)\s*[01]$/.test(cond)) continue;
+    const d = cond.match(/^getdeadcount\s*,?\s*(?:"([^"]+)"|(\S+))\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (d) { dead.add(d[1] ?? d[2]); continue; }
+    const v = cond.match(/^([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
+    if (v && locals.has(v[1]) && set.has(v[1])) continue;
+    return null;
+  }
+  return disables && dead.size ? [...dead].sort() : null;
+}
+
 /**
  * OT3-279: a full-text pass over one script body. Every statement and condition, comments
  * stripped, string literals kept apart from bare words (a quoted id is never a global read,
@@ -208,6 +249,8 @@ export function analyzeScript(text, globalNames) {
       else if (isPlayerFunc(w)) player.add(`pc-func:${w}`);
     });
   }
+  // Finding 053 (OT3-1577): a self-disable gated by GetDeadCount reads the character's own tally.
+  if (deathGatedSelfDisable(text)) player.add('dead-count');
   const sorted = (s) => [...s].sort();
   return { readsPlayer: sorted(player), globalsRead: sorted(gRead), globalsWritten: sorted(gWrite), refWrites: sorted(writes), onActivate, onDeath, addsTopic, starts: sorted(starts),
     cosmetic: sorted(cosmetic), selfOnly: !other, playerSpells: sorted(playerSpells), ...(otherRef ? { otherRef: true } : {}) };
@@ -1923,7 +1966,8 @@ function refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames
   // per character like a quest global, but no global or journal reached them: the ref was no phase
   // ref, and the first toggle (a Redoran's) became the shared row, so a Telvanni friend found
   // Indarys Manor's lord gone. Faction reads count as quest state for the effects of that script.
-  const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction']);
+  const FACTION_READS = new Set(['pc-func:getpcrank', 'pc-func:pcexpelled', 'pc-func:getpcfacrep', 'pc-func:pcjoinfaction',
+    'dead-count']); // finding 053 (OT3-1577): a death-gated self-disable (the Telvanni Mouths) is per character too
   const factionScripts = [...analysis].filter(([, a]) => a.readsPlayer.some((r) => FACTION_READS.has(r))).map(([id]) => id);
   reach.questGlobal = close([...reach.journal, ...touches((g) => questGlobals.has(g)), ...factionScripts]);
   reach.storyGlobal = close([...reach.questGlobal, ...touches(isStoryGlobal)]);

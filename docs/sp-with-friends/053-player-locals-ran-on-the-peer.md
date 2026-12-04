@@ -69,6 +69,9 @@ scriptclasstable pass. A retail scan before and after: only those four classes c
   (the opposite, a world tally bump, would have removed it for everyone). Making it vanish for the killer only would
   need the Mouth in the phase tables as a death-gated self-disable; reclassing the scripts to client alone would be
   WORSE (a client Disable of a non-phase ref is the shared world's). Not fixed; noted.
+  **Pass 44: fixed (OT3-1577).** The scanner's `deathGatedSelfDisable` makes these six scripts client class AND their
+  Mouths phase refs, so the killer's engine reads its own tally and its Disable is that character's fact. See
+  SESSION-LOG pass 44.
 - **Tel Vos's teleport lights** (`TelVosTeleport1`, world, OnActivate + Position): covered by OT3-349.
 - **Therana's own script** (`BILL_MT_WritTherana`), Neloth's, Aryon's and every other councillor script are client
   class (journal, story globals); two players run their own copies. No defect.
