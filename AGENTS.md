@@ -387,3 +387,6 @@ The standing goal for these loops is in `docs/GOAL-V2.md`.
   start; the deploy gates check for `simpeer.ready_to_spawn`.
 - A test that reads files outside `server/` must `skip` when they are absent, or the peer image
   build fails.
+- Engine C++: before committing, run `~/opentes3-work/bin/syn-hooks.sh <tree> <changed .cpp/.hpp>`. It
+  syntax-checks each file with and without `-DOMW_TEST_HOOKS`; every line must say `ok`. Test-hook
+  bodies go in the `.cpp`, never inline in a header (48cfd86a1 broke every test bake that way).
