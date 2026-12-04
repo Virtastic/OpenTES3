@@ -705,12 +705,21 @@ end
 -- then lets the body touch only base refs and that phase's (mwphysics/phasefilter.hpp). No key
 -- -- every unphased cell -- leaves the avatar untagged, colliding with everything as before.
 local avatarPhase = {} -- playerId -> phase key for the cell they are in
+-- Finding 120 (OT3-1584): A PRIVATE SPAWN IS MET BY ITS OWN WORLD ONLY. A character's script actor
+-- (the Dome of Serlyn fabricant, a sleeper's assassin) is shown only to the players who see that
+-- character's world, but it stood on this engine untagged (or in a phase friends share), so a
+-- friend's avatar fought a body their client was never shown. The server tags the spawn
+-- `own:<world>` (mpQuestSpawn) and, while that world has one, names the same key for every avatar
+-- that sees it (AvatarOwn); the engine lets only those two meet (mwmp/phases.hpp).
+local avatarOwn = {} -- playerId -> 'own:<charId>' while their world has a private spawn
 local function applyAvatarPhase(id)
     if not (mp.isSystem() and mp.setRefPhases) then return end
     local p = puppets[id]
     if not (p and p.obj:isValid()) then return end
     local key = avatarPhase[id]
-    pcall(mp.setRefPhases, p.obj, key and { key } or {})
+    local keys = key and { key } or {}
+    if avatarOwn[id] then keys[#keys + 1] = avatarOwn[id] end
+    pcall(mp.setRefPhases, p.obj, keys)
 end
 local function noteAvatarPhase(id, key)
     if not mp.isSystem() then return end
@@ -2042,6 +2051,12 @@ local eventHandlers = {
     MP_AvatarPhase = function(data)
         if data and data.id then noteAvatarPhase(data.id, data.phase) end
     end,
+    -- Finding 120: the private-spawn key of the world this avatar sees ('' = none).
+    MP_AvatarOwn = function(data)
+        if not (mp.isSystem() and data and data.id) then return end
+        avatarOwn[data.id] = (type(data.own) == 'string' and data.own ~= '') and data.own or nil
+        applyAvatarPhase(data.id)
+    end,
 
     MP_AvatarResurrect = function(data)
         if not (mp.isSystem()) or not data or not data.id then return end
@@ -2599,6 +2614,7 @@ local eventHandlers = {
         av.lastInputSeq[data.id] = nil
         -- OT3-278: and the rest keyed by player id.
         avatarPhase[data.id] = nil
+        avatarOwn[data.id] = nil
         av.forgetPlayer(data.id)
         mirrorRoster()
     end,

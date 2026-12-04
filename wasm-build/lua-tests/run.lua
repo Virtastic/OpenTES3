@@ -25807,6 +25807,20 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+-- Finding 120 (OT3-1584): an avatar carries its world's private-spawn key next to its phase.
+print('global.lua -- AvatarOwn tags the avatar with its world\'s own key (finding 120)')
+do
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local apply = g:match('local function applyAvatarPhase%(id%)(.-)\nend') or ''
+  check('finding 120: applyAvatarPhase tags the phase key AND the own key',
+    apply:find('avatarOwn[id]', 1, true) ~= nil and apply:find('pcall(mp.setRefPhases, p.obj, keys)', 1, true) ~= nil, apply)
+  local h = g:match('MP_AvatarOwn = function%(data%)(.-)\n    end,') or ''
+  check('finding 120: MP_AvatarOwn is peer-only, stores the key and re-tags',
+    h:find('mp.isSystem()', 1, true) ~= nil and h:find('applyAvatarPhase(data.id)', 1, true) ~= nil, h)
+  check('finding 120: a leaving player\'s own key is forgotten',
+    g:find('avatarPhase[data.id] = nil\n        avatarOwn[data.id] = nil', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

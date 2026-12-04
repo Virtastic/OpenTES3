@@ -460,3 +460,18 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   Dome; with two friends there, check that each sees the right number (private QuestSpawn per
   runner, or doubled).
 
+## Pass 48 (2026-12-04): pass 47's lead (fabricants with two friends)
+
+- Not doubled on screen. Each friend's sotha_machine1 asks for its own private fabricant, shown only
+  to their own world.
+- **Finding 120** (OT3-1584): on the peer those private spawns met every avatar (an untagged or
+  shared phase key), so friends fought fabricants they could not see. A party follower's spawn was
+  shown to nobody. Fix: own:<world> tags on the spawn and on that world's avatars (AvatarOwn).
+- Audit of all 70 retail placement sites in client/both scripts:
+  - actors: covered by 120;
+  - activators (projectile mine, were and spriggan effects): never reported, so they stay local;
+  - effect rings: a possible doubled one-off visual, cosmetic.
+- Not run: needs an engine rebake (peer Lua) and a peer rebuild.
+- Lead for the next pass: a scenario with two clients in the Dome. B is never damaged by A's
+  fabricant, and each sees one fabricant per cycle.
+

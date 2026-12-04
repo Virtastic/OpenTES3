@@ -91,3 +91,33 @@ test('a holder naming an actor nobody asked for (forId spoofed or stale) gets an
   const netId = ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 903)).value as { netId: number }).netId;
   await x.c.waitEvent('ObjectPlace', (v) => (v as { netId: number }).netId === netId);
 });
+
+// Finding 120 (OT3-1584): the Dome of Serlyn fabricant machine (sotha_machine1, client class)
+// places a fabricant on EVERY friend's engine; each is private to its character's world. On the
+// peer they stood untagged (an unphased cell), so a friend's avatar fought fabricants their client
+// was never shown. Each is now tagged with its world's own key, and only that world's avatars carry it.
+test('finding 120: two friends at the fabricant machine: each fabricant meets only its own world on the peer', async (t) => {
+  const { a, b, x, peer } = await rig(t);
+  const fab = { ...sleepSpawn, recordId: 'fabricant_machine_1' };
+  a.c.sendEvent('ObjectSpawnRequest', fab);
+  b.c.sendEvent('ObjectSpawnRequest', fab);
+  await peer.waitUntil(() => peer.inbox.events.filter((e) => e.name === 'QuestSpawn').length >= 2, 'two asks');
+  const asks = peer.inbox.events.filter((e) => e.name === 'QuestSpawn').map((e) => e.value as Record<string, unknown>);
+  const keyOf = (forId: number) => asks.find((s) => s['forId'] === forId)?.['phase'];
+  assert.ok(typeof keyOf(a.id) === 'string' && String(keyOf(a.id)).startsWith('own:'), 'Ann\'s fabricant is tagged with her world');
+  assert.ok(typeof keyOf(b.id) === 'string' && keyOf(b.id) !== keyOf(a.id), 'Ben\'s with his, not Ann\'s');
+
+  const own = () => new Map(peer.inbox.events.filter((e) => e.name === 'AvatarOwn')
+    .map((e) => e.value as { id: number; own: string }).map((v) => [v.id, v.own]));
+  assert.equal(own().size, 0, 'no avatar is tagged before a spawn is named');
+  peer.sendEvent('ObjectSpawnRequest', { ...fab, tempId: 911, forId: a.id });
+  await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 911);
+  await peer.waitUntil(() => own().get(a.id) === keyOf(a.id), 'Ann\'s avatar carries her key');
+  assert.equal(own().get(b.id), undefined, 'Ben\'s avatar does not meet Ann\'s fabricant');
+  assert.equal(own().get(x.id), undefined, 'nor the bystander\'s');
+  peer.sendEvent('ObjectSpawnRequest', { ...fab, tempId: 912, forId: b.id });
+  await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 912);
+  await peer.waitUntil(() => own().get(b.id) === keyOf(b.id), 'Ben\'s avatar carries his own key');
+  assert.equal(own().get(a.id), keyOf(a.id));
+  assert.equal(own().get(x.id), undefined);
+});

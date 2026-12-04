@@ -2873,11 +2873,39 @@ export class WorldState {
   private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number }>();
   /** OT3-278: the private asks forwarded to a holder and not named yet: cellKey|recordId -> asks. */
   private privateAsks = new Map<string, { id: number; charId: string; left: number; at: number }[]>();
+  /** Finding 120 (OT3-1584): the peer tag a private spawn of `world` stands under; the avatars
+   *  that see that world carry it too while it has one (reconcileOwnTags), and nobody else. */
+  static ownKey(world: string): string { return `own:${world}`; }
+  private ownSent = new Map<number, string>(); // playerId -> the own key last sent to the peers
+  private ownPeers = '';
+  /** Finding 120: every human whose world (viewerOf, in their cell) has a live private spawn is
+   *  tagged with that world's own key on the sim peer; the rest are untagged. Only changes go out. */
+  reconcileOwnTags(): void {
+    const worlds = new Set([...this.privateSpawns.values()].map((s) => s.charId));
+    const all = this.roster.inWorld();
+    const peers = all.filter((p) => p.system === true);
+    // A peer that (re)joined has no tags: everything is told again.
+    const peerIds = peers.map((p) => p.id).sort().join(',');
+    if (peerIds !== this.ownPeers) { this.ownPeers = peerIds; this.ownSent.clear(); }
+    const seen = new Set<number>();
+    for (const p of all) {
+      if (p.system === true) continue;
+      seen.add(p.id);
+      const w = p.cellKey ? this.viewerOf(p, p.cellKey) : undefined;
+      const want = w !== undefined && worlds.has(w) ? WorldState.ownKey(w) : '';
+      if ((this.ownSent.get(p.id) ?? '') === want) continue;
+      if (want) this.ownSent.set(p.id, want); else this.ownSent.delete(p.id);
+      for (const peer of peers) peer.peer.sendEvent('AvatarOwn', { id: p.id, own: want });
+    }
+    for (const id of [...this.ownSent.keys()]) if (!seen.has(id)) this.ownSent.delete(id);
+  }
   private notePrivateAsk(player: Player, cellKey: string, recordId: string, count: number): void {
     const k = `${cellKey}|${recordId.toLowerCase()}`;
     const now = Date.now();
     const list = (this.privateAsks.get(k) ?? []).filter((a) => now - a.at < 60_000);
-    list.push({ id: player.id, charId: player.charId, left: Math.max(1, Math.min(count, MAX_HUMAN_ACTOR_SPAWN_COUNT)), at: now });
+    // Finding 120: the spawn belongs to the WORLD the asker sees (a party follower: the anchor's),
+    // the one it is shown in; owned by the follower's own character it was shown to nobody.
+    list.push({ id: player.id, charId: this.viewerOf(player, cellKey) ?? player.charId, left: Math.max(1, Math.min(count, MAX_HUMAN_ACTOR_SPAWN_COUNT)), at: now });
     this.privateAsks.set(k, list.slice(-16));
   }
   private takePrivateAsk(forId: number | undefined, cellKey: string, recordId: string): { id: number; charId: string } | undefined {
@@ -2897,6 +2925,11 @@ export class WorldState {
    *  (the peer's object with them: the ObjectDelete reaches the holder). `gone`: a character
    *  that just left; called on the sim-peer pass with none. */
   sweepPrivateSpawns(gone?: string): number {
+    const n = this.sweepPrivateSpawnsOnly(gone);
+    this.reconcileOwnTags(); // finding 120: also follows party and cell changes, within a pass
+    return n;
+  }
+  private sweepPrivateSpawnsOnly(gone?: string): number {
     if (this.privateSpawns.size === 0) return 0;
     const now = Date.now();
     const online = new Set(this.roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId));
@@ -4440,7 +4473,7 @@ export class WorldState {
       // OT3-278: a private spawn is one per requesting CHARACTER: no cross-player dedupe (two
       // sleepers in one inn get an assassin each), only the same client's double report.
       const isPrivate = this.privateScriptSpawns && player.system !== true;
-      const dupKey = isPrivate ? `${player.charId}|${cellKey}|${recordId}` : `${cellKey}|${recordId}`;
+      const dupKey = isPrivate ? `${this.viewerOf(player, cellKey) ?? player.charId}|${cellKey}|${recordId}` : `${cellKey}|${recordId}`;
       for (const [k, v] of this.recentScriptSpawns) if (now - v.at > WorldState.SCRIPT_SPAWN_DEDUPE_MS) this.recentScriptSpawns.delete(k);
       const first = this.recentScriptSpawns.get(dupKey);
       if (first && first.by !== player.id) {
@@ -4465,8 +4498,10 @@ export class WorldState {
       if (isPrivate && to.system === true) {
         // OT3-278: the holder names it back with `forId`; only an ask we forwarded is honoured.
         this.notePrivateAsk(player, cellKey, recordId, count);
-        const phase = this.viewerPhaseKey(player, cellKey);
-        to.peer.sendEvent('QuestSpawn', { recordId, cellKey, x, y, z, count, forId: player.id, private: true, ...(phase ? { phase } : {}) });
+        // Finding 120: tagged with its world's own key, not the phase key friends may share (or
+        // none in an unphased cell, which met every avatar): only the avatars shown it meet it.
+        const phase = WorldState.ownKey(this.viewerOf(player, cellKey) ?? player.charId);
+        to.peer.sendEvent('QuestSpawn', { recordId, cellKey, x, y, z, count, forId: player.id, private: true, phase });
         log('info', 'world.actor_spawn_private_forwarded', { recordId, cellKey, by: player.name, to: to.name, phase: phase ?? null });
         return;
       }
@@ -4604,6 +4639,7 @@ export class WorldState {
     if (owner) {
       this.privateSpawns.set(netRefKey(netId), { cellKey, charId: owner.charId, ownerId: owner.id, at: Date.now() });
       metrics.privateSpawns.inc({ result: 'placed' });
+      this.reconcileOwnTags(); // finding 120: its world's avatars meet it from now
     }
     if (fromInventory && !player.system) this.valueMoved?.(player, cellKey); // OT3-278: debited above
     // Ack first: the requester is in the cell-scoped broadcast set, and per-connection
