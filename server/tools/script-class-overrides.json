@@ -15,6 +15,11 @@
    "run": "client",
    "reason": "OT3-1063 finding 119: the Dome of Serlyn fabricant machine is one interlock split over two lever scripts. sotha_machine1 (lever 1, door 1, the fabricant timer) is client class (GetStandingPC) and reads \"act_sotha_mach_door2\".state; sotha_machine2 (lever 2, door 2) ran on the sim peer, so its door2.state never reached any client's engine: lever 1 was never locked by an open door 2 and the machine kept making fabricants with door 2 open, and lever 2 judged door 1 by the peer's copy, not the character's. Both levers run on the character's own client, like the water levers (OT3-943).",
    "textHash": "39422648d28c0aa2"
+  },
+  "holamayancover": {
+   "run": "client",
+   "reason": "OT3-1063 finding 128: the Holamayan monastery cover opens only at dawn (6-8) and dusk (18-20) GameHour. As a world script it ran on the sim peer's world clock, so a character who waited to dawn on their own clock (OT3-1096) still found it shut, and the main-quest entrance needed a real-time wait. Each character's own client turns its own cover, like the water levers (OT3-943). The cover is collision only, and no NPC or peer logic reads it (MoveMehra names the cell, not the cover).",
+   "textHash": "d5e66f8babc58e76"
   }
  }
 }

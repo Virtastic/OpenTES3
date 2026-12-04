@@ -529,3 +529,18 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   dead code (no `reason = 'jail'` sender), harmless.
 - A term over 30 days was dropped by the detector's per-request cap: **finding 126** (OT3-1590).
 - Weather overrides were already per character (OT3-278); not re-audited.
+
+## Pass 54 (2026-12-04): hour-dependent world scripts, two wanted friends, the dead jail timer
+
+- **(c) The dead jail timer is removed:** **finding 127** (OT3-1591). It was not harmless: a
+  hand-made 'jail' request moved the sender's own clock past `[rules] timeSkip`.
+- **(a) Hour-dependent behaviour.** Vanilla AI packages have no hour schedules (AiWander's
+  time-of-day field is unused). Only these non-client scripts read GameHour: the Holamayan cover
+  (**finding 128**, OT3-1592, now client class), the wilderness werewolves (shared, world night,
+  matches the sky) and unattached test or torch scripts. Client-class GameHour scripts already
+  follow the own clock (OT3-1096).
+- **(b) Two wanted friends and a guard.** No new defect, by reading. Each greeting is on the
+  talker's own engine, with its own bounty (%PCCrimeLevel). Paying clears only the payer, as in
+  vanilla. Finding 015's fix keeps the guard's Alarmed flag per player, so one friend's arrest
+  never drags the other in. Not played.
+- Lead: s1096-style scenario for Holamayan (A waits to 07:00, the cover opens for A only).
