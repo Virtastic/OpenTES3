@@ -334,3 +334,10 @@ Every client-Lua compare of the player's cell against another player's or a shar
 - **Skipped stage then later stage:** found finding 112 (OT3-1569) under 'any'; 'adjacent' (default) already safe.
 - **Rewards of a skipped stage:** correctly not handed (the member's own line gives them). No defect.
 - **Chains across a skipped stage, mixed-writer lines (12 in retail), alternative arms:** checked, no strand.
+
+## Pass 39 (2026-12-04): party credit in play (s1552, OT3-1571)
+
+- Wrote harness scenario s1552 (`wasm-build/mp-scenarios/s1552-party-credit-journey-and-delivery.mjs`, plan test
+  `server/test/s1552plan.test.ts`): in a party, B credited EB_Express 20 must get Llaalam's letter and the topic
+  (085, 095); A's Almalexia send (TR_SothaSil 20, journey) must leave B at 10 in the High Chapel with helper gold,
+  and B then takes the line themselves (111). Unrun at commit time; needs the peer rebuild with 03e91c463.
