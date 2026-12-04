@@ -1475,3 +1475,14 @@ Notes and batch tooling only; nothing run.
   the 3 s after (in-page rAF recorder), StreamFS miss/stall delta, usedMb, wall time; `measure-cache-crossing.json`
   with a per-leg, per-wait summary. Asserts only that every crossing happened. Pinned by `server/test/s1549plan.test.ts`.
 - Not run (no bake, no harness). Reader 40 still reads the `[telemetry]` lines; the JSON is the finer cut for later.
+
+## Pass 87 (2026-12-04): OT3-1549 boot-split marks written (page only)
+
+- Pass 85's spec, implemented in `play/index.html` (no engine C++): `wasmCompiled` from an always-on wrapper around
+  `WebAssembly.instantiateStreaming`/`instantiate` (first call with a wasm source, on resolve; installed in the head
+  script, before `openmw.js`); `dataFetched` in `Module.setStatus` when the `(x/y)` preload count reaches x === y;
+  `wasmFetched`/`dataEnd` plus `wasmKB`/`dataKB` (`transferSize >> 10`, 0 = cached) from resource timing at
+  `runtimeInit` (`omwBootResourceMarks`). All land in `__omwBoot`, so the existing `[boot]` line carries them.
+- Pinned by `server/test/bootsplit.test.ts` (fails 3/3 on the old page). Needs an engine rebake (page). Read with
+  n >= 20 cold boots (`wasmKB > 0`): compile tail = wasmCompiled - wasmFetched, data wait = dataFetched - wasmCompiled.
+- Plane: OT3-1556's description corrected to s1549 / S1549_QUERY.

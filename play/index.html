@@ -400,6 +400,47 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
   </div>
 </div>
 <script>
+ // OT3-1549: boot split -- when the wasm finished compiling (wasmCompiled), always on. The glue uses
+ // instantiateStreaming (fallback instantiate on a buffer); only the first call with a wasm source
+ // is marked, when its promise resolves. __omwMark is defined further down; it exists by then.
+ (function(){
+   var done = false;
+   function wrap(name){
+     var o = WebAssembly[name] && WebAssembly[name].bind(WebAssembly);
+     if (!o) return;
+     WebAssembly[name] = function(src, imports){
+       var p = o(src, imports);
+       try {
+         if (!done && omwIsWasmSource(src)) { done = true;
+           p.then(function(){ if (window.__omwMark) window.__omwMark('wasmCompiled'); }, function(){}); }
+       } catch(e){}
+       return p;
+     };
+   }
+   wrap('instantiateStreaming'); wrap('instantiate');
+ })();
+function omwIsWasmSource(src){
+  if (!src) return false;
+  if (src instanceof ArrayBuffer || ArrayBuffer.isView(src)) return true;
+  if (typeof Response !== 'undefined' && src instanceof Response) return /\.wasm(\?|$)/.test(src.url || '');
+  if (typeof src.then === 'function') return true;   // a fetch() promise handed to instantiateStreaming
+  return false;
+}
+// OT3-1549: from resource timing, when openmw.wasm / openmw.data finished arriving (responseEnd)
+// and how many KB crossed the wire (0 = served from cache: tells a cold boot from a warm one).
+function omwBootResourceMarks(entries){
+  var out = {};
+  (entries || []).forEach(function(e){
+    var n = String(e && e.name || '').split('?')[0], k = /openmw\.wasm$/.test(n) ? 'wasm' : /openmw\.data$/.test(n) ? 'data' : '';
+    if (!k || out[k + 'End'] !== undefined) return;
+    out[k + 'End'] = Math.round(e.responseEnd || 0);
+    out[k + 'KB'] = (e.transferSize || 0) >> 10;
+  });
+  var r = {};
+  if (out.wasmEnd !== undefined) { r.wasmFetched = out.wasmEnd; r.wasmKB = out.wasmKB; }
+  if (out.dataEnd !== undefined) { r.dataEnd = out.dataEnd; r.dataKB = out.dataKB; }
+  return r;
+}
  // ?wasmdbg: introspect what the glue passes to WebAssembly.instantiate (debug the env-import error)
  if (/[?&]wasmdbg\b/.test(location.search)) (function(){
    var oi = WebAssembly.instantiate.bind(WebAssembly);
@@ -5439,6 +5480,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      // Emscripten reports the wasm/.data preload as "Downloading data... (x/y)" — feed the bar.
      try {
        var m = /\((\d+)\s*\/\s*(\d+)\)/.exec(t);
+       // OT3-1549: every preload byte is in (x === y): the data side of the boot split.
+       if (m && +m[2] > 0 && +m[1] === +m[2] && window.__omwMark) window.__omwMark('dataFetched');
        if (window.__omwLoading){
          // The total emscripten reports is not the whole download (it read "195 of 32 MB"), so
          // the bar moves only while it is believable and the detail counts what has arrived.
@@ -5461,6 +5504,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      // wasm compiled, instantiated and the runtime is up. Everything before this is download +
      // WebAssembly.compile; everything after is game data, the ESM store and engine init.
      if (window.__omwMark) window.__omwMark('runtimeInit');
+    // OT3-1549: wasmFetched/dataEnd (+ wasmKB/dataKB) from resource timing, before the [boot] line.
+    try { var RM = omwBootResourceMarks(performance.getEntriesByType ? performance.getEntriesByType('resource') : []);
+      Object.keys(RM).forEach(function(k){ if (window.__omwBoot && window.__omwBoot[k] === undefined) window.__omwBoot[k] = RM[k]; }); } catch (e) {}
      // OT3-255: an opted-in WebGPU boot starts the engine's WebGPU device here, before main()
      // creates the GL context (no-op for WebGL2, the default).
      try { if (window.omwRendererEngineReady) window.omwRendererEngineReady(Module); } catch (e) { append('[gpu] ' + e, 'err'); }
