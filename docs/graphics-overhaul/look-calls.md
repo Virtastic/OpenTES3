@@ -1,0 +1,137 @@
+# LOOK CALL decision sheet (OT3-1065)
+
+Every open OpenTES3 ticket whose title starts with `LOOK CALL`, checked in Plane on 2026-12-04 (project OT3, state
+group Backlog/Unstarted/Started, filter `title ~ "LOOK CALL"`). **Exact count: 68.** The figure of "about 40" in the
+December summary was low. The filter returns 69 items, but one of them, OT3-1515 (dawn/dusk curves, whose TD2 part is
+a look call), only mentions the phrase and its title does not start with it, so it is not counted here.
+
+How to use this sheet: each row is one question the maintainer answers with yes, no or a pick. "Stills" says whether
+the frames to judge already exist:
+- **exist**: the frames are already on disk, so the call can be made now;
+- **batch**: the code is not written yet (none of the tickets' A/B keys, such as `?pbrlite=`, `?caustics=` or
+  `?stars=`, exists in the tree on 2026-12-04, and none is in `gfx-batch.sh` or `look-ab.mjs`). The stills come from
+  the s990/s1280 run in the ticket's own "Frames"/"Test" line, after it is implemented behind its key. These can
+  still be answered **in principle** now (is the idea wanted at all?), and judged on frames later.
+
+Counts by area: sky 13, water 11, lighting 18, actors 2, UI and post-process 4, terrain and vegetation 5, effects 15
+(total 68). Stills exist for 3 of them (OT3-1283, OT3-1288, OT3-1304); the other 65 wait on the batch.
+
+## Decide now (stills exist)
+
+| ticket | question | stills |
+|---|---|---|
+| OT3-1283 | Does s1068's "texture softened" check count only still pixels, so motion stops failing it, and which flat-change line (3%) is acceptable? | exist (release-5 s1068 table, `archive/aa-release-5-measured.md`) |
+| OT3-1304 | Is the edge AA too soft? If yes, tune it to FXAA's defaults (EA_SUBPIX 0.375, EA_REL 0.166) | exist (same s1068 frames) |
+| OT3-1288 | Keep the 1.75x reach for exterior lamps (lit Balmora streets, 2.9x the original's lit land)? Add a `?lampreach=` key or not? | exist (this is today's live look) |
+
+## Sky, fog and night (13)
+
+| ticket | question | stills |
+|---|---|---|
+| OT3-1172 | A/B the upstream exponential fog (`?expfog=1`): more aerial haze in clear weather? | batch |
+| OT3-1205 | Cloud shadows drifting over the land in Cloudy weather? | batch |
+| OT3-1209 | A per-pixel horizon-to-zenith sky curve from the weather's colours, instead of the two-colour cylinder? | batch |
+| OT3-1218 | Silver linings on thin cloud edges toward a low sun? | batch |
+| OT3-1225 | Fog and haze take the sky's horizon colour per view direction? | batch |
+| OT3-1267 | Moonlit nights: the night horizon takes a share of the moonlight so far ridges fade into it? | batch |
+| OT3-1302 | Rolling ash veils at mid distance in storms? | batch |
+| OT3-1307 | A dim red sun disc through thin ash in storms (default off)? | batch |
+| OT3-1321 | Sharper overhead clouds: bicubic alpha and noise-eroded edges on high? | batch |
+| OT3-1338 | Stars as sharp 1-2 px points instead of 2-4 px blobs? | batch |
+| OT3-1343 | Stars near the horizon twinkle on high? | batch |
+| OT3-1347 | Moon halos, plus a brighter cloud ring near the moon when Cloudy? | batch |
+| OT3-1351 | Lift the night horizon about 2% so the land's silhouette separates from the sky? | batch |
+
+## Water (11)
+
+| ticket | question | stills |
+|---|---|---|
+| OT3-1200 | A softer sea-glow pulse on high once the caustics land? | batch |
+| OT3-1207 | Splashes from bodies, arrows, wading and swimming (small and white; vanilla had none)? | batch |
+| OT3-1250 | Puddles with rain rings on flat roads in rain? | batch |
+| OT3-1306 | A water colour per place (swamp only in enclosed Bitter Coast water) and sun scatter in that colour? | batch |
+| OT3-1315 | Sun caustics on the shallow sea floor, seen from above? | batch |
+| OT3-1348 | Underwater absorption by colour (reds go first, deep floors turn blue-green)? | batch |
+| OT3-1353 | Caustics on everything under water on high? | batch |
+| OT3-1359 | A gentle underwater screen wobble on high, with an Options checkbox to turn it off? | batch |
+| OT3-1396 | The 78 ashmire mud pools heave in place instead of flowing like a river? | batch |
+| OT3-1397 | Ashmire mud looks wet with a soft highlight instead of matte black? | batch |
+| OT3-1529 | Port upstream !5501 (refraction from an opaque copy, no RTT): is the waterline look acceptable? | batch (`?norefr=1` frames, batch item 25) |
+
+## Lighting and materials (18)
+
+| ticket | question | stills |
+|---|---|---|
+| OT3-1169 | Lamps fall off inverse-square (option A, or the darker B) instead of linearly, so pools lose their disc edge? | batch (today's look only: s992 interior frame) |
+| OT3-1178 | Interior actor shadows: turn them off, or aim them from the dominant lamp? | batch |
+| OT3-1179 | One bounce of lamp light indoors on high (BadSSIL port)? | batch |
+| OT3-1199 | PBR-lite specular (Dwemer metal catches lamps, cloth stays matte)? | batch |
+| OT3-1201 | A glow halo around lamps in foggy interiors on high? | batch |
+| OT3-1204 | A small occluded glare halo around fire lights? | batch |
+| OT3-1208 | Ambient specular from a sky/ground hemisphere, with a sky rim on glass outdoors? | batch |
+| OT3-1216 | Wet surfaces in rain (darker, glossier stone, wood and cloth)? | batch |
+| OT3-1217 | Interior window panes glow with the hour's daylight? | batch |
+| OT3-1223 | A daylight point light at each interior window cluster, dark at night? | batch |
+| OT3-1236 | Light shafts with dust through interior windows on high? | batch |
+| OT3-1243 | Light through glass: bottles and lantern glass glow in their own colour? | batch |
+| OT3-1245 | Town windows lit at night, about 70% at dusk, going out one by one? | batch |
+| OT3-1252 | See-through pale glass vessels on high only (dark bottles stay opaque)? | batch |
+| OT3-1282 | Egg mine and cave glow lights scale with the raised interior floor, to keep the original's contrast? | batch |
+| OT3-1313 | Make Bethesda's sphere-map shine visible (envMapColor x2.5 on the 34 'enviro 01' NIFs)? | batch |
+| OT3-1407 | Distant town lamps as 1-3 px warm glints at night on high? | batch |
+| OT3-1236 / OT3-1217 / OT3-1223 / OT3-1245 | (the window family: one call can settle all four together) | batch |
+
+The last row is a reading aid, not a ticket; the lighting count (18) also includes OT3-1288 above.
+
+## Actors (2)
+
+| ticket | question | stills |
+|---|---|---|
+| OT3-1182 | Rounder heads and hair up close by PN-triangle refinement at load? | batch |
+| OT3-1412 | Eyeshine at night: wolves, bears, nix-hounds, kagouti and durzogs reflect the player's torch? | batch |
+
+## UI and post-process (4)
+
+| ticket | question | stills |
+|---|---|---|
+| OT3-1237 | Morrowind's own splash paintings (the player's data) behind the loading screen, in place of the site-themed screen? | batch |
+| OT3-1273 | A vanilla-style "Real-time Shadows" slider beside the Quality preset? | batch |
+| OT3-1283, OT3-1304 | (above, under "Decide now") | exist |
+
+## Terrain and vegetation (5)
+
+| ticket | question | stills |
+|---|---|---|
+| OT3-1224 | Tree leaf normals bent away from the canopy centre so trees shade as volumes? | batch |
+| OT3-1253 | Wind sway for trees, grass, reeds and kelp, driven by the weather's wind? | batch |
+| OT3-1336 | The red cracks of the MA_lava04 land texture glow faintly at night on Red Mountain? | batch |
+| OT3-1391 | Terrain textures meet by height instead of a 3.6 m crossfade? | batch |
+| OT3-1392 | Texture borders stop following the 7.3 m grid staircase (noise warp)? | batch |
+
+## Effects (15)
+
+| ticket | question | stills |
+|---|---|---|
+| OT3-1184 | Enchant glow gain 1.25 on high, so it reaches the bloom? | batch |
+| OT3-1226 | Dwemer centurions' "metal sparks" blood glows instead of dim brown flecks? | batch |
+| OT3-1233 | Short-lived blood drops on the ground, behind a setting, off by default? | batch |
+| OT3-1246 | A short flash of light where a spell lands? | batch |
+| OT3-1262 | HDR emissive gain on magic effects (2.0 mid, 2.5 high), never on blood? | batch |
+| OT3-1276 | A Ghostfence glow halo at night and in Ashstorm/Blight on high? | batch |
+| OT3-1301 | Heat haze behind fire spell hits on high? | batch |
+| OT3-1314 | Molten lava glows past white (a "molten" material class)? | batch |
+| OT3-1322 | A point light for each of the 294 lava pools with no light nearby? | batch |
+| OT3-1334 | Heat shimmer over molten lava on high? | batch |
+| OT3-1350 | Steam on the 41 outdoor Dwemer steam stacks (content the original lacked)? | batch |
+| OT3-1401 | The Ghostfence and other force fields glow as thin membranes, the same from both sides? | batch |
+| OT3-1404 | Akulakhan's chamber smoke darkens what is behind it, keeping its red glow? | batch |
+| OT3-1409 | The Old Mournhold rockslide raises a lit dust cloud instead of 18 white puffs? | batch |
+| OT3-1410 | The Sotha Sil steam jets spread in a cone and dissolve instead of a 14 m spear? | batch |
+
+## Suggested order for one sitting
+
+1. The three "exist" rows (minutes).
+2. The yes/no-in-principle calls on the "content the original did not have" tickets: OT3-1207, OT3-1233, OT3-1237,
+   OT3-1350, OT3-1359, OT3-1412, OT3-1273. A "no" here cancels the ticket and saves its implementation.
+3. The rest, as families (windows, stars and night, water under/over, lava, glass), on the batch's stills once they
+   land.
