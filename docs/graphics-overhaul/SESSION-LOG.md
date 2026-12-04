@@ -1219,3 +1219,11 @@ Run-free, code read only.
   (animation.cpp 439-477) push none; the WebGPU bridge reads uniforms only (leafUniform), never MATERIAL.
 - Verdict: W3 is real on WebGL2 and WebGPU. setAlpha and NiAlphaController alpha never get drawn; the mesh draws at NIF alpha (solid).
 - Filed OT3-1538 (P1/high) with a fix spec and a one-frame s990 proof. Part 3 written in actors-invisible-after-cell-reload-ot3-1453.md.
+
+## 2026-12-04: research pass 71 (web fixed-function state audit)
+
+- New note `renderer-web-fixed-function-state-audit.md`: it follows pass 70 (OT3-1538) across every runtime
+  fixed-function state. Filed OT3-1540 (P2: MaterialColorController's shared uniform), OT3-1541 (P3: the refraction RTT
+  is fogged) and OT3-1542 (P3: the default material and the shadow-caster texture matrix). OT3-1538 has a comment:
+  do not set() the shared uniform; use a per-updater one. BSA scans: no NiFogProperty in vanilla, every geometry NIF
+  has a material, and the weather NIFs are particles only. Notes only.
