@@ -544,3 +544,13 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   vanilla. Finding 015's fix keeps the guard's Alarmed flag per player, so one friend's arrest
   never drags the other in. Not played.
 - Lead: s1096-style scenario for Holamayan (A waits to 07:00, the cover opens for A only).
+
+## Pass 55 (2026-12-04): the Holamayan scenario, and the clock audit widened to the calendar
+
+- **s1558** written for finding 128 (OT3-1592): A waits to 07:00 by the Holamayan cover, which opens on A's
+  engine only; B's stays shut at the world's 09:00; A goes in. Plan test s1558plan.test.ts. Not run.
+- Audit of every non-client script that reads GameHour, Day, Month, Year or DaysPassed (scanner classes,
+  retail masters): the day counters are client by personalDayCounters (OT3-777); the rest are unattached,
+  dead, or the werewolves (world night, as designed). The other overrides read no clock. No new defect
+  (details in 128).
+
