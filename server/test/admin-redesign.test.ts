@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
@@ -61,9 +62,9 @@ test('the front door: / sends you to setup until it is done, then serves the sig
     const body = await r.text();
     // Anchored on what makes it the sign-in page, not on a sentence: this used to match a
     // subtitle, so deleting a line of copy failed a test about routing.
-    assert.match(body, /id="options"/, 'it is the sign-in page');
-    assert.match(body, /src="\/admin\/static\/play\.js\?v=[0-9a-f]{12}"/, 'and it loads the sign-in script');
-    assert.doesNotMatch(body, /<script>/, 'no inline script: the page runs under script-src self');
+    srcMatch(body, /id="options"/, 'it is the sign-in page');
+    srcMatch(body, /src="\/admin\/static\/play\.js\?v=[0-9a-f]{12}"/, 'and it loads the sign-in script');
+    srcNoMatch(body, /<script>/, 'no inline script: the page runs under script-src self');
   }
 });
 
@@ -74,20 +75,20 @@ test('SEO: the sign-in page names play.opentes3.com and robots.txt/sitemap.xml a
   const robots = await fetch(`${base}/robots.txt`, { redirect: 'manual' });
   assert.equal(robots.status, 200);
   const rtxt = await robots.text();
-  assert.match(rtxt, /Disallow: \/admin/, 'the dashboard is kept out of the index');
-  assert.match(rtxt, /Sitemap: https:\/\/play\.opentes3\.com\/sitemap\.xml/);
+  srcMatch(rtxt, /Disallow: \/admin/, 'the dashboard is kept out of the index');
+  srcMatch(rtxt, /Sitemap: https:\/\/play\.opentes3\.com\/sitemap\.xml/);
   const sm = await fetch(`${base}/sitemap.xml`, { redirect: 'manual' });
   assert.equal(sm.status, 200);
-  assert.match(sm.headers.get('content-type') ?? '', /xml/);
-  assert.match(await sm.text(), /<loc>https:\/\/play\.opentes3\.com\/<\/loc>/);
+  srcMatch(sm.headers.get('content-type') ?? '', /xml/);
+  srcMatch(await sm.text(), /<loc>https:\/\/play\.opentes3\.com\/<\/loc>/);
 
   assert.equal((await call('/setup', { method: 'POST', token, body: {
     deploymentMode: 'multiplayer', loginMethods: ['password'], completed: true,
   } })).status, 200);
   const body = await (await fetch(`${base}/`)).text();
-  assert.match(body, /<link rel="canonical" href="https:\/\/play\.opentes3\.com\/">/);
-  assert.match(body, /<meta property="og:url" content="https:\/\/play\.opentes3\.com\/">/);
-  assert.doesNotMatch(body, /virtastic\.app\/"?>?\s*<\/?(link|meta)/, 'no old-domain canonical');
+  srcMatch(body, /<link rel="canonical" href="https:\/\/play\.opentes3\.com\/">/);
+  srcMatch(body, /<meta property="og:url" content="https:\/\/play\.opentes3\.com\/">/);
+  srcNoMatch(body, /virtastic\.app\/"?>?\s*<\/?(link|meta)/, 'no old-domain canonical');
 });
 
 test('accounts/create makes a working dashboard login in one step, owner only', async (t) => {
@@ -117,7 +118,7 @@ test('accounts/create makes a working dashboard login in one step, owner only', 
     method: 'POST', token, body: { name: 'Mod', password: 'another-long-passphrase', role: 'viewer' },
   });
   assert.equal(dup.status, 400);
-  assert.match((await dup.json() as { error: string }).error, /taken/);
+  srcMatch((await dup.json() as { error: string }).error, /taken/);
 });
 
 test('wizard answers persist whole, and /state carries the setup record', async (t) => {
@@ -171,7 +172,7 @@ test('wizard answers persist whole, and /state carries the setup record', async 
   // Refused for the RIGHT reason. A 4xx alone would also be satisfied by a mistyped path
   // 404ing, which would prove nothing about the guard.
   const why = await refused.json() as { error?: string };
-  assert.match(String(why.error), /setup\.deploymentMode/,
+  srcMatch(String(why.error), /setup\.deploymentMode/,
     `the refusal must name the field: ${JSON.stringify(why)}`);
   // And a field the wizard does not own still saves through the same endpoint.
   const ok = await call('/settings/server', { token, method: 'PUT', body: { name: 'Renamed' } });
@@ -279,15 +280,15 @@ test('the owner signs in with an email, and a refused name says what is wrong wi
   // password recovery works without a shell on the box.
   const plain = await setup('admin');
   assert.equal(plain.status, 400);
-  assert.match((await plain.json() as { error: string }).error, /email/i);
+  srcMatch((await plain.json() as { error: string }).error, /email/i);
 
   // And the refusal names the actual problem rather than reciting the rule. The old message
   // ("2-24 characters: letters, numbers...") is what someone typing an email reads right
   // past, which is exactly how this was reported.
   const noDomain = await setup('me@localhost');
-  assert.match((await noDomain.json() as { error: string }).error, /domain after the @/);
+  srcMatch((await noDomain.json() as { error: string }).error, /domain after the @/);
   const doubleDot = await setup('me..you@example.com');
-  assert.match((await doubleDot.json() as { error: string }).error, /two dots in a row/);
+  srcMatch((await doubleDot.json() as { error: string }).error, /two dots in a row/);
 
   // The real thing works, and the address is kept as contact data so a reset can be sent.
   const ok = await setup('Owner.Person+mp@example.co.uk');
@@ -303,7 +304,7 @@ test('account names: emails allowed, 32-char plain names allowed, paths still im
   // Longer than the old 24-character cap, which was the other half of the report.
   assert.equal(validAccountName('a'.repeat(32)), true);
   assert.equal(validAccountName('a'.repeat(33)), false);
-  assert.match(accountNameProblem('a'.repeat(33)) ?? '', /33 characters, and the limit is 32/);
+  srcMatch(accountNameProblem('a'.repeat(33)) ?? '', /33 characters, and the limit is 32/);
 
   // Ordinary email shapes.
   for (const good of ['a@b.co', 'first.last@example.com', 'x+tag@sub.domain.org']) {
@@ -318,7 +319,7 @@ test('account names: emails allowed, 32-char plain names allowed, paths still im
   }
 
   // And the message points at the offending character rather than reciting the rule.
-  assert.match(accountNameProblem('bob!') ?? '', /cannot contain "!"/);
+  srcMatch(accountNameProblem('bob!') ?? '', /cannot contain "!"/);
 });
 
 test('a Data Files folder can be uploaded without tripping the request budget', async (t) => {
@@ -381,8 +382,8 @@ test('the wizard configures HTTPS itself instead of naming a file to edit', asyn
   const atBoot = readFileSync(caddyfile, 'utf8');
   // Plain HTTP front door before anyone has answered — first contact must not be a
   // certificate warning — with https://localhost still answering for browsers that insist.
-  assert.match(atBoot, /^:80 \{/m, 'no answers yet: plain HTTP on 80');
-  assert.match(atBoot, /tls internal/, 'https keeps answering, self-signed');
+  srcMatch(atBoot, /^:80 \{/m, 'no answers yet: plain HTTP on 80');
+  srcMatch(atBoot, /tls internal/, 'https keeps answering, self-signed');
 
   // Answering the hosting question applies it.
   assert.equal((await fetch(`${base}/admin/api/setup`, {
@@ -391,12 +392,12 @@ test('the wizard configures HTTPS itself instead of naming a file to edit', asyn
     body: JSON.stringify({ hosting: 'public', domain: 'mp.example.com', completed: true }),
   })).status, 200);
   const withDomain = readFileSync(caddyfile, 'utf8');
-  assert.match(withDomain, /^mp\.example\.com \{/m, 'the domain gets its own site block');
-  assert.doesNotMatch(withDomain.split('localhost {')[0]!, /tls internal/,
+  srcMatch(withDomain, /^mp\.example\.com \{/m, 'the domain gets its own site block');
+  srcNoMatch(withDomain.split('localhost {')[0]!, /tls internal/,
     'and NO tls directive, which is how Caddy is told to fetch a public certificate');
   // localhost survives alongside it: a mistyped domain must never take the dashboard away,
   // because the operator's own machine is how they would fix it.
-  assert.match(withDomain, /^localhost \{/m);
+  srcMatch(withDomain, /^localhost \{/m);
 
   // Going internal-only clears the domain rather than leaving a stale name being served.
   assert.equal((await fetch(`${base}/admin/api/setup`, {
@@ -404,7 +405,7 @@ test('the wizard configures HTTPS itself instead of naming a file to edit', asyn
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body: JSON.stringify({ hosting: 'internal', completed: true }),
   })).status, 200);
-  assert.doesNotMatch(readFileSync(caddyfile, 'utf8'), /mp\.example\.com/);
+  srcNoMatch(readFileSync(caddyfile, 'utf8'), /mp\.example\.com/);
 });
 
 test('registration is its own answer', async (t) => {
@@ -424,7 +425,7 @@ test('registration is its own answer', async (t) => {
   } });
   assert.equal(inv.status, 200);
   const { inviteCode } = await inv.json() as { inviteCode?: string };
-  assert.match(inviteCode ?? '', /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/, 'generated, not the typed one');
+  srcMatch(inviteCode ?? '', /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/, 'generated, not the typed one');
   written = readDashboardTree(dataDir) as { login?: Record<string, unknown> };
   assert.equal(written.login?.allowRegistration, true);
   assert.equal(written.login?.requireInvite, true);
@@ -448,14 +449,14 @@ test('registration is its own answer', async (t) => {
 test('the invite code: owner-only on the overview, rotated by the server, never a settings field', async (t) => {
   const { call, token } = await boot(t, { login: { requireInvite: true } });
   const ov = await (await call('/overview', { token })).json() as { inviteCode?: string };
-  assert.match(ov.inviteCode ?? '', /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/, 'generated at boot, shown to the owner');
+  srcMatch(ov.inviteCode ?? '', /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/, 'generated at boot, shown to the owner');
 
   assert.equal((await call('/accounts/create', {
     method: 'POST', token, body: { name: 'Watcher', password: 'a-long-enough-passphrase', role: 'moderator' },
   })).status, 200);
   const mod = await (await call('/login', { method: 'POST', body: { name: 'Watcher', password: 'a-long-enough-passphrase' } })).json() as { token: string };
   const modView = await (await call('/overview', { token: mod.token })).text();
-  assert.doesNotMatch(modView, /inviteCode/, 'a moderator never sees the code');
+  srcNoMatch(modView, /inviteCode/, 'a moderator never sees the code');
   assert.equal((await call('/invite/rotate', { method: 'POST', token: mod.token })).status, 403);
 
   const rot = await call('/invite/rotate', { method: 'POST', token });
@@ -542,7 +543,7 @@ test('re-running Setup does not blank what it does not re-ask', async (t) => {
     '/state must never carry the secret itself');
 
   // And the proxy config still names the domain, which is what the blanking broke.
-  assert.match(readFileSync(join(dataDir, 'caddy', 'Caddyfile'), 'utf8'), /^mp\.example\.com \{/m);
+  srcMatch(readFileSync(join(dataDir, 'caddy', 'Caddyfile'), 'utf8'), /^mp\.example\.com \{/m);
 });
 
 test('a domain pasted out of the address bar is understood, not refused', async (t) => {
@@ -571,8 +572,8 @@ test('a domain pasted out of the address bar is understood, not refused', async 
   assert.equal((readDashboardTree(dataDir) as { setup?: Record<string, unknown> })
     .setup?.domain, 'mp.example.com');
   const caddyfile = readFileSync(join(dataDir, 'caddy', 'Caddyfile'), 'utf8');
-  assert.match(caddyfile, /^mp\.example\.com \{/m);
-  assert.doesNotMatch(caddyfile, /https:\/\/mp/, 'no scheme in the site address');
+  srcMatch(caddyfile, /^mp\.example\.com \{/m);
+  srcNoMatch(caddyfile, /https:\/\/mp/, 'no scheme in the site address');
 });
 
 test('a sign-in provider with no keys is reported, not silently ignored', async (t) => {
@@ -608,7 +609,7 @@ test('the reachability nonce is served, and is the only thing at that path', asy
   const r = await fetch(`${base}/.well-known/openmw-web-verify`);
   assert.equal(r.status, 200, 'unauthenticated on purpose: the probe arrives from outside');
   const nonce = (await r.text()).trim();
-  assert.match(nonce, /^[0-9a-f]{32}$/, 'a random value, not a guessable constant');
+  srcMatch(nonce, /^[0-9a-f]{32}$/, 'a random value, not a guessable constant');
   // Stable within the process, so a probe issued now matches the answer given later.
   assert.equal((await (await fetch(`${base}/.well-known/openmw-web-verify`)).text()).trim(), nonce);
 });

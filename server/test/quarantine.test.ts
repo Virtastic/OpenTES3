@@ -4,6 +4,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,21 +51,21 @@ test('/quarantine lists and lifts; /flags clear lifts too', async () => {
   const staff = { id: 9, name: 'Mod', accountKey: 'mod', rank: 1 } as Player;
 
   const list = String(await admin.exec(staff, 'quarantine', []));
-  assert.match(list, /2 quarantined/);
-  assert.match(list, /cheat \(level_jump\)/);
-  assert.match(String(await admin.exec(staff, 'quarantine', ['lift', 'Cheat'])), /Lifted the quarantine of Cheat/);
+  srcMatch(list, /2 quarantined/);
+  srcMatch(list, /cheat \(level_jump\)/);
+  srcMatch(String(await admin.exec(staff, 'quarantine', ['lift', 'Cheat'])), /Lifted the quarantine of Cheat/);
   assert.equal(moderation.isQuarantined('cheat'), false);
   assert.equal(told.length, 1, 'the player online is told');
-  assert.match(String(await admin.exec(staff, 'quarantine', ['lift', 'Cheat'])), /not quarantined/);
+  srcMatch(String(await admin.exec(staff, 'quarantine', ['lift', 'Cheat'])), /not quarantined/);
 
-  assert.match(String(await admin.exec(staff, 'flags', ['Other'])), /QUARANTINED \(level_jump\)/);
-  assert.match(String(await admin.exec(staff, 'flags', ['Other', 'clear'])), /lifted the quarantine/);
+  srcMatch(String(await admin.exec(staff, 'flags', ['Other'])), /QUARANTINED \(level_jump\)/);
+  srcMatch(String(await admin.exec(staff, 'flags', ['Other', 'clear'])), /lifted the quarantine/);
   assert.equal(moderation.isQuarantined('other'), false);
-  assert.match(String(await admin.exec(staff, 'quarantine', ['list'])), /No account is quarantined/);
+  srcMatch(String(await admin.exec(staff, 'quarantine', ['list'])), /No account is quarantined/);
 });
 
 test('StateRefused reasons a player can act on have a sentence; a malformed body does not', () => {
-  assert.match(stateRefusalTell('PlayerSkills', 'raise_rate')!.text, /your skills/);
-  assert.match(stateRefusalTell('PlayerInventory', 'too_many_items')!.text, /inventory/);
+  srcMatch(stateRefusalTell('PlayerSkills', 'raise_rate')!.text, /your skills/);
+  srcMatch(stateRefusalTell('PlayerInventory', 'too_many_items')!.text, /inventory/);
   assert.equal(stateRefusalTell('PlayerSkills', 'shape'), undefined);
 });

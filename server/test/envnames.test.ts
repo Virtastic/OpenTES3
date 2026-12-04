@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { ALIASED_ENV, envAliasReport, envValue } from '../src/envnames';
 import { resolveTablesDir } from '../src/core/tables';
 import { checkConfig } from '../src/configcheck';
@@ -45,7 +46,7 @@ test('envAliasReport: old names in use and conflicts, never values', () => {
   });
   assert.deepEqual(r.old, ['OMW_ENGINE_PIN', 'OMW_OIDC_TWITCH_SECRET']);
   assert.deepEqual(r.conflicts, ['DATA']);
-  assert.doesNotMatch(JSON.stringify(r), /s3cret|abc/);
+  srcNoMatch(JSON.stringify(r), /s3cret|abc/);
 });
 
 test('envAliasReport: the image-baked OMW_HEAP_MB / OMW_RUN_AS are neither old names in use nor conflicts', () => {
@@ -93,8 +94,8 @@ test('checkConfig: a name set twice to different values is an ERROR; an old name
   const f1 = checkConfig(cfg, { profile: 'production', env: { OPENTES3_ENGINE_PIN: 'pinvalue111', OMW_ENGINE_PIN: 'pinvalue222' } });
   const c = f1.find((f) => f.rule === 'env.alias_conflict');
   assert.equal(c?.severity, 'ERROR');
-  assert.match(c!.reason, /OPENTES3_ENGINE_PIN and OMW_ENGINE_PIN/);
-  assert.doesNotMatch(JSON.stringify(f1), /pinvalue/, 'no values in any finding');
+  srcMatch(c!.reason, /OPENTES3_ENGINE_PIN and OMW_ENGINE_PIN/);
+  srcNoMatch(JSON.stringify(f1), /pinvalue/, 'no values in any finding');
   const f2 = checkConfig(cfg, { profile: 'production', env: { OMW_ENGINE_PIN: 'b' } });
   assert.equal(f2.find((f) => f.rule === 'env.alias_conflict'), undefined);
   assert.equal(f2.find((f) => f.rule === 'env.alias_old')?.severity, 'INFO');

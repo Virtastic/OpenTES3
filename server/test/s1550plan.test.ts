@@ -6,6 +6,7 @@
 // modules relative to wasm-build/mp-scenarios/, so it cannot be loaded from drafts/.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -15,17 +16,17 @@ const skip = existsSync(FILE) ? false : 'docs/ is not in this build context';
 test('s1550 draft: control box below the horizon', { skip }, () => {
   const src = readFileSync(FILE, 'utf8');
   const fn = src.slice(src.indexOf('export function controlDrift'), src.indexOf('export function rebase'));
-  assert.match(fn, /for \(let y = H >> 1; y < H; y\+\+\)/, 'the lower half');
-  assert.match(fn, /xx < W >> 2/, 'the left quarter');
+  srcMatch(fn, /for \(let y = H >> 1; y < H; y\+\+\)/, 'the lower half');
+  srcMatch(fn, /xx < W >> 2/, 'the left quarter');
 });
 
 test('s1550 draft: ghost frames each have their own plate, rebased onto the solid pair', { skip }, () => {
   const src = readFileSync(FILE, 'utf8');
   const wp = src.slice(src.indexOf('const withPlate = async'), src.indexOf("const sol = await withPlate('solid')"));
   assert.ok(wp.indexOf('shot(ctx, b, name)') < wp.indexOf("'Disable'") && wp.indexOf("'Disable'") < wp.indexOf('-plate`)'), 'frame, then Disable, then its plate');
-  for (const k of ['ghost', 'after']) assert.match(src, new RegExp(`const ${k} = await withPlate\\('${k}'\\)`));
-  assert.match(src, /measure\(sol\.xp, sol\.x, rebase\(f\.x, f\.xp, sol\.xp\), mask\)/);
-  assert.doesNotMatch(src, /measure\(best\.plate/, 'no frame judged against the search loop plate');
+  for (const k of ['ghost', 'after']) srcMatch(src, new RegExp(`const ${k} = await withPlate\\('${k}'\\)`));
+  srcMatch(src, /measure\(sol\.xp, sol\.x, rebase\(f\.x, f\.xp, sol\.xp\), mask\)/);
+  srcNoMatch(src, /measure\(best\.plate/, 'no frame judged against the search loop plate');
 });
 
 test('s1550 draft: the low-tier plate comes right after the fade frame', { skip }, () => {

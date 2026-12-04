@@ -10,6 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { STRINGS } from '../src/l10n';
 
@@ -24,9 +25,9 @@ test('OT3-1033: no corner key reminder on the page (the "Enter chat · O social"
     assert.ok(!html.includes(s), `the page still has ${s}`);
   }
   // Whatever it is called next time: no fixed element is put bottom left above the HUD bars.
-  assert.doesNotMatch(html, /left:\s*\d+px;\s*bottom:\s*calc\([^)]*--omw-hud-reserve-b/, 'a fixed element above the HUD bars, bottom left');
+  srcNoMatch(html, /left:\s*\d+px;\s*bottom:\s*calc\([^)]*--omw-hud-reserve-b/, 'a fixed element above the HUD bars, bottom left');
   // And no page code writes the two keys side by side as a reminder.
-  assert.doesNotMatch(html, /keyCap\('Enter'\)[^\n]*(chat|hint)[^\n]*keyCap\('O'\)[^\n]*social/i, 'Enter and O named together outside the creation toast');
+  srcNoMatch(html, /keyCap\('Enter'\)[^\n]*(chat|hint)[^\n]*keyCap\('O'\)[^\n]*social/i, 'Enter and O named together outside the creation toast');
   const enter = [...html.matchAll(/keyCap\('Enter'\)/g)].length;
   assert.equal(enter, 1, 'the creation toast is the only place the page draws an Enter key cap');
 });
@@ -40,22 +41,22 @@ test('OT3-1033: no Controls button in Social and no Controls window', opts, () =
   assert.ok(hd, "Social's header");
   const buttons = [...hd[1]!.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
   assert.equal(buttons.length, 1, `one button in Social's header: ${buttons.join(' ')}`);
-  assert.match(buttons[0]!, /id="omw-social-close"/);
-  assert.doesNotMatch(hd[1]!, />\s*Controls\s*</);
+  srcMatch(buttons[0]!, /id="omw-social-close"/);
+  srcNoMatch(hd[1]!, />\s*Controls\s*</);
   // Escape, the Tab trap and the click shield list no keys window.
-  assert.match(html, /var order = \['tour', 'chat', 'social'\];/);
-  assert.match(html, /var ids = \['omw-ask', 'omw-tour', 'omw-social'\];/);
-  assert.match(html, /var OVERLAYS = '#omw-social, #omw-chat, #omw-uname, #omw-tour, #omw-ask';/);
+  srcMatch(html, /var order = \['tour', 'chat', 'social'\];/);
+  srcMatch(html, /var ids = \['omw-ask', 'omw-tour', 'omw-social'\];/);
+  srcMatch(html, /var OVERLAYS = '#omw-social, #omw-chat, #omw-uname, #omw-tour, #omw-ask';/);
 });
 
 test('OT3-1033: the string table and the client Lua carry neither', luaOpts, () => {
   const en = STRINGS.en as Record<string, string>;
   const keys = Object.keys(en).filter((k) => k.startsWith('page.keys.'));
   assert.deepEqual(keys, ['page.keys.cg_line'], 'only the creation toast\'s line is left of page.keys.*');
-  for (const v of Object.values(en)) assert.doesNotMatch(v, /Enter chat|O social|Show the tour again/, v);
+  for (const v of Object.values(en)) srcNoMatch(v, /Enter chat|O social|Show the tour again/, v);
   for (const f of readdirSync(luaDir).filter((n) => n.endsWith('.lua'))) {
     const src = readFileSync(new URL(f, luaDir), 'utf8');
-    assert.doesNotMatch(src, /hudPartyBox|page\.keys\.(?!cg_line)|Enter chat|O social/, `${f} draws or feeds a key reminder`);
+    srcNoMatch(src, /hudPartyBox|page\.keys\.(?!cg_line)|Enter chat|O social/, `${f} draws or feeds a key reminder`);
   }
 });
 
@@ -72,27 +73,27 @@ test('the creation toast: in the world before the character exists; its line nam
   assert.equal(b.due({ ready: false, joined: false }), false, 'not over the boot screen');
   assert.equal(b.due({ ready: true, joined: true }), false);
   const line = STRINGS.en['page.keys.cg_line'] as string;
-  assert.match(line, /\{chat\}/); assert.match(line, /\{social\}/); assert.match(line, /Census office/);
+  srcMatch(line, /\{chat\}/); srcMatch(line, /\{social\}/); srcMatch(line, /Census office/);
   // finding 035: the Social key named is the one bound (O when unchanged or not yet mirrored).
-  assert.match(html, /pageT\('page\.keys\.cg_line', \{ chat: keyCap\('Enter'\), social: keyCap\(omwKeyLabel\(omwSdlKeyCode\(\(mpState\(\) \|\| \{\}\)\.socialKey\)\) \|\| 'O'\) \}\)/);
-  assert.match(html, /cgNoteTick\(ready, \(m\.state \|\| ''\) === 'Joined'\); \/\/ OT3-763/, 'the mirror poll drives it');
-  assert.match(html, /<div id="omw-cgnote" role="status" aria-live="polite"><\/div>/);
-  assert.match(html, /if \(act === 'locked'\)\{ showCgNote\(\); return; \}/, 'Enter or O before the unlock says why');
+  srcMatch(html, /pageT\('page\.keys\.cg_line', \{ chat: keyCap\('Enter'\), social: keyCap\(omwKeyLabel\(omwSdlKeyCode\(\(mpState\(\) \|\| \{\}\)\.socialKey\)\) \|\| 'O'\) \}\)/);
+  srcMatch(html, /cgNoteTick\(ready, \(m\.state \|\| ''\) === 'Joined'\); \/\/ OT3-763/, 'the mirror poll drives it');
+  srcMatch(html, /<div id="omw-cgnote" role="status" aria-live="polite"><\/div>/);
+  srcMatch(html, /if \(act === 'locked'\)\{ showCgNote\(\); return; \}/, 'Enter or O before the unlock says why');
 });
 
 test('nothing of the page in the top-right corner (maintainer, OT3-763; the indicator there is gone, OT3-1036)', opts, () => {
-  assert.doesNotMatch(html, /cgBtn/, 'the Friends button is gone');
-  assert.doesNotMatch(html, /'Friends and whispers'/);
+  srcNoMatch(html, /cgBtn/, 'the Friends button is gone');
+  srcNoMatch(html, /'Friends and whispers'/);
   // The single-player Download save button is the only page element pinned top right, and
   // multiplayer never shows it (window.__omwSpSource).
   const pinned = [...html.matchAll(/position:\s*fixed;\s*top:\s*\d+px;\s*right:\s*\d+px/g)].map((m) => html.slice(Math.max(0, m.index! - 400), m.index!));
   assert.equal(pinned.length, 1, 'one fixed top-right element in the page');
-  assert.match(pinned[0]!, /sp-dl-save/);
+  srcMatch(pinned[0]!, /sp-dl-save/);
   const toast = /#omw-cgnote\{[^}]*\}/.exec(html)?.[0] ?? '';
-  assert.match(toast, /left:12px; top:12px;/, 'the creation toast sits top left');
-  assert.doesNotMatch(toast, /gradient/, 'flat: no gradients');
+  srcMatch(toast, /left:12px; top:12px;/, 'the creation toast sits top left');
+  srcNoMatch(toast, /gradient/, 'flat: no gradients');
   // A whisper a friend sends in creation still comes on screen.
-  assert.match(html, /var show = \(chatReady \|\| chatOpen \|\| whisperIn\(\)\) && !chatHidden\(\);/);
+  srcMatch(html, /var show = \(chatReady \|\| chatOpen \|\| whisperIn\(\)\) && !chatHidden\(\);/);
 });
 
 // OT3-860 (s910 failed both tries in a sweep on a client at about 1 fps).
@@ -102,8 +103,8 @@ test('a key the page handles never reaches the engine: no late openSocial echo t
   // 800 ms window, toggles Social again.
   const m = /if \(act !== 'chat' && act !== 'social'\) return;([\s\S]*?)if \(act === 'chat'\)\{/.exec(html);
   assert.ok(m, 'the chat/social branch of the key handler');
-  assert.match(m[1] ?? '', /e\.preventDefault\(\); e\.stopImmediatePropagation\(\); suppressSignals\(\);/);
-  assert.doesNotMatch(m[1] ?? '', /e\.stopPropagation\(\)/, 'stopPropagation alone lets SDL on the same node see the key');
+  srcMatch(m[1] ?? '', /e\.preventDefault\(\); e\.stopImmediatePropagation\(\); suppressSignals\(\);/);
+  srcNoMatch(m[1] ?? '', /e\.stopPropagation\(\)/, 'stopPropagation alone lets SDL on the same node see the key');
 });
 
 test('a dialog\'s deferred first focus does not scroll it (a late timer moved a button from under the click)', opts, () => {
@@ -124,6 +125,6 @@ test('a dialog\'s deferred first focus does not scroll it (a late timer moved a 
 
 test('OT3-932: a duel challenge says where to accept it', () => {
   const en = STRINGS.en as Record<string, string>;
-  assert.match(en['srv.pvp.challenged_by']!, /Social \(O\)/, 'the challenge says the row is in Social');
-  assert.match(en['srv.pvp.challenged_by']!, /challenges you to a duel/, 'the words s370/s650 wait for are kept');
+  srcMatch(en['srv.pvp.challenged_by']!, /Social \(O\)/, 'the challenge says the row is in Social');
+  srcMatch(en['srv.pvp.challenged_by']!, /challenges you to a duel/, 'the words s370/s650 wait for are kept');
 });

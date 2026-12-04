@@ -13,6 +13,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -57,14 +58,14 @@ test('s874 finds B as a row of the healthy frame, and C\'s wrapped paused line',
 test('s874 expects what the HUD draws: the paused line, the frame rows', opts, () => {
   // The texts the wrapped regexes stand for are the HUD's own strings.
   const strings = readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'strings.lua'), 'utf8');
-  assert.match(strings, /\["cl\.hud\.down\.bleed_paused"\] = "[^"]*\(paused while you are being revived\)"/);
-  assert.match(strings, /\["cl\.hud\.down\.reviving_you"\] = "[^"]*is reviving you"/);
+  srcMatch(strings, /\["cl\.hud\.down\.bleed_paused"\] = "[^"]*\(paused while you are being revived\)"/);
+  srcMatch(strings, /\["cl\.hud\.down\.reviving_you"\] = "[^"]*is reviving you"/);
   // reviveui wraps a line wider than the panel onto more lines (so a match must allow the wrap).
-  assert.match(readFileSync(REVIVEUI, 'utf8'), /local wrap = require\('scripts\.mp\.partyui'\)\.wrap/);
+  srcMatch(readFileSync(REVIVEUI, 'utf8'), /local wrap = require\('scripts\.mp\.partyui'\)\.wrap/);
   // The page still tells the engine when the give-up hold starts and stops.
   const html = readFileSync(INDEX, 'utf8');
-  assert.match(html, /function dnGiveSend\(on\)\{ if \(on !== !!dn\.giveSent\)\{ dn\.giveSent = on; cmd\('hud:giveup:' \+ \(on \? 'on' : 'off'\)\); \} \}/);
-  assert.match(html, /dnGiveSend\(!!dn\.give\.at && !dn\.give\.fired\)/);
+  srcMatch(html, /function dnGiveSend\(on\)\{ if \(on !== !!dn\.giveSent\)\{ dn\.giveSent = on; cmd\('hud:giveup:' \+ \(on \? 'on' : 'off'\)\); \} \}/);
+  srcMatch(html, /dnGiveSend\(!!dn\.give\.at && !dn\.give\.fired\)/);
 });
 
 test('s874 takes the give-up shot while G is still down', opts, async () => {

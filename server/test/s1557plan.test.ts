@@ -5,6 +5,7 @@
 // the script line it counts and the ten vampires it stands on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -17,16 +18,16 @@ const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => !!
 test('s1557: one scenario of that id, no party, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1557-/.test(f)), ['s1557-clan-vampires-restored-once.mjs']);
   const s = readFileSync(FILE, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /export const serverRules = SCRIPT_CLASSES_RULES/);
-  assert.doesNotMatch(s, /social:|partyUp/, 'no party');
-  assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1557 \| s1557-clan-vampires-restored-once\.mjs \|/m);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /export const serverRules = SCRIPT_CLASSES_RULES/);
+  srcNoMatch(s, /social:|partyUp/, 'no party');
+  srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1557 \| s1557-clan-vampires-restored-once\.mjs \|/m);
 });
 
 test('s1557 (finding 147): each friend boots outside and walks in after the join, never booted into the lair', { skip }, () => {
   const s = readFileSync(FILE, 'utf8');
-  assert.match(s, /const boot = \{ \.\.\.BOOT, startCell: OUTSIDE \}/);
-  assert.doesNotMatch(s, /startCell: LAIR/, 'booted in, the lair ran its scripts before the join and the holder');
+  srcMatch(s, /const boot = \{ \.\.\.BOOT, startCell: OUTSIDE \}/);
+  srcNoMatch(s, /startCell: LAIR/, 'booted in, the lair ran its scripts before the join and the holder');
   const arrive = s.slice(s.indexOf('const arrive = async'), s.indexOf('const a = await'));
   assert.ok(arrive.indexOf('waitClasses(c)') >= 0 && arrive.indexOf('waitClasses(c)') < arrive.indexOf("c.cmd('door:enter')"));
 });
@@ -47,7 +48,7 @@ test('s1557 on the retail masters: Vampire_Aundae restores once under `done`, te
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
   const db = load(defaultContentList(MW!));
   const s = String(db.scripts.get('vampire_aundae'));
-  assert.match(s, /if \( done == 0 \)[\s\S]*?ModRestoration 75\s+set done to 1/i);
+  srcMatch(s, /if \( done == 0 \)[\s\S]*?ModRestoration 75\s+set done to 1/i);
   const inLair = (db.attached.get('vampire_aundae') ?? [])
     .filter((id) => (db.refsById.get(id) ?? []).some((r) => r.cell === 'ashmelech'));
   assert.equal(inLair.length, 10, inLair.join(','));

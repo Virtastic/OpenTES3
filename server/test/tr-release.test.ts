@@ -10,6 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,7 +28,7 @@ test('the recorded releases are real hashes of real archives', () => {
   // it would put the wrong version number on somebody's install. Every key here was taken from
   // an actual download with sha256sum.
   for (const [hash, label] of Object.entries(TR_RELEASES)) {
-    assert.match(hash, /^[0-9a-f]{64}$/, `${label} has a key that is not a sha256`);
+    srcMatch(hash, /^[0-9a-f]{64}$/, `${label} has a key that is not a sha256`);
     assert.equal(hash, hash.toLowerCase());
   }
   // The three we have, hashed from the downloads themselves.
@@ -191,7 +192,7 @@ test('the missing assets half is caught by the master list, not by a name', () =
   const step = /async function stepTamriel\(\)[\s\S]*?\n\}/.exec(app)!;
   assert.ok(step[0].includes('const lacking = mods?.missingMasters || [];'));
   assert.ok(step[0].includes('needs ${n.master}, which is not installed.'));
-  assert.doesNotMatch(app, /isTamrielData/, 'the name heuristic must be gone, not shadowed');
+  srcNoMatch(app, /isTamrielData/, 'the name heuristic must be gone, not shadowed');
   // And the drop zone it points at must be open, not folded behind a summary.
   assert.ok(step[0].includes("<details class=\"mb-2\" ${raw(lacking.length ? 'open' : '')}>"));
 });

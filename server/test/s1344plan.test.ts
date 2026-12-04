@@ -5,6 +5,7 @@
 // huntsman's hall to run a PositionCell on"). The line runs on a static ref of the hall instead.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { join } from 'node:path';
 import { MW, shape, skipRetail, skipUnless } from './tmaplan';
 
@@ -12,8 +13,8 @@ const FILE = 's1344-hircine-aspect-friend-helps.mjs';
 
 test('s1344: both moves out of the hall run on the hall\'s own ref, not on a standing actor (OT3-1466)', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /goTo\(ctx, a, CAIUS_HOUSE, [^)]*\{ via: HALL_VIA \}\)/);
-  assert.match(s, /goTo\(ctx, b, CAIUS_HOUSE, [^)]*\{ via: HALL_VIA, i: 1 \}\)/);
+  srcMatch(s, /goTo\(ctx, a, CAIUS_HOUSE, [^)]*\{ via: HALL_VIA \}\)/);
+  srcMatch(s, /goTo\(ctx, b, CAIUS_HOUSE, [^)]*\{ via: HALL_VIA, i: 1 \}\)/);
 });
 
 test('s1344 on the retail masters: HALL_VIA is one ref of the hall', { skip: skipRetail(FILE) }, async () => {

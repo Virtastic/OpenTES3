@@ -8,6 +8,7 @@
 // it because readiness was signalled at HELLO, before auth.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -28,7 +29,7 @@ test('a system peer is admitted with the server password, and refused without it
   await bad.waitJson('SessionHelloOk');
   bad.sendJson({ t: 'SessionLoginRequest', account: 'simpeer-world', password: PASS });
   const refused = await bad.waitJson('SessionDisconnect');
-  assert.match(String((refused as { detail?: string }).detail ?? ''), /server password/);
+  srcMatch(String((refused as { detail?: string }).detail ?? ''), /server password/);
 
   // With it: admitted.
   const good = await TestClient.connect(server.port);

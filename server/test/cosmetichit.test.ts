@@ -10,6 +10,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -67,12 +68,12 @@ test('OT3-1063 finding 012: a mirrored bolt\'s contact shows vanilla\'s hit, are
 test('OT3-1063 finding 012: the contact plays the plan, and a cosmetic bolt is still never inflicted', srcOpts, () => {
   const pm = readFileSync(PM, 'utf8');
   const branch = pm.slice(pm.indexOf('if (magicBoltState.mCosmetic)'), pm.indexOf('const Ptr caster = magicBoltState.getCaster();'));
-  assert.match(branch, /showCosmeticBoltHit\(magicBoltState, projectile->getTarget\(\),/);
-  assert.match(branch, /continue;/);
-  assert.doesNotMatch(branch, /inflict|CastSpell/, 'no effect is applied on an observer\'s screen');
+  srcMatch(branch, /showCosmeticBoltHit\(magicBoltState, projectile->getTarget\(\),/);
+  srcMatch(branch, /continue;/);
+  srcNoMatch(branch, /inflict|CastSpell/, 'no effect is applied on an observer\'s screen');
   const fn = pm.slice(pm.indexOf('void ProjectileManager::showCosmeticBoltHit('), pm.indexOf('void ProjectileManager::launchCosmeticMagicBolt('));
-  assert.match(fn, /MWMP::cosmeticHitPlan\(info\.mData\.mRange, info\.mData\.mArea, onActor\)/);
-  assert.match(fn, /MWMechanics::playEffects\(target, \*effect, true\)/);
-  assert.match(fn, /world->spawnEffect\(/);
-  assert.doesNotMatch(fn, /inflict|applyMagicEffect|onHit/);
+  srcMatch(fn, /MWMP::cosmeticHitPlan\(info\.mData\.mRange, info\.mData\.mArea, onActor\)/);
+  srcMatch(fn, /MWMechanics::playEffects\(target, \*effect, true\)/);
+  srcMatch(fn, /world->spawnEffect\(/);
+  srcNoMatch(fn, /inflict|applyMagicEffect|onHit/);
 });

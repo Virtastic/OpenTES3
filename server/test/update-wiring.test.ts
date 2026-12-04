@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -30,13 +31,13 @@ test('compose: every bind source honours REPO_DIR, and game data is mounted read
 
 test('compose: the two v2 containers from locally built images, no published image or wizard', (t) => {
   if (!rootPresent) { t.skip('repo root not in this build context'); return; }
-  assert.match(compose, /^ {2}opentes3:$/m, 'the engine container');
-  assert.match(compose, /^ {2}opentes3-mp:$/m, 'the gateway + sim peer container');
+  srcMatch(compose, /^ {2}opentes3:$/m, 'the engine container');
+  srcMatch(compose, /^ {2}opentes3-mp:$/m, 'the gateway + sim peer container');
   assert.ok(compose.includes('MP_UPSTREAM=opentes3-mp:8080'), 'the engine proxies to the gateway by name');
   // OT3-713: and without the variable, the engine image falls back to v2's gateway, never to
   // openmw-mp (v1's gateway container, on the same shared host).
   const caddy = read('deploy/Caddyfile');
-  assert.match(caddy, /reverse_proxy @gateway \{\$MP_UPSTREAM:opentes3-mp:8080\}/);
+  srcMatch(caddy, /reverse_proxy @gateway \{\$MP_UPSTREAM:opentes3-mp:8080\}/);
   assert.ok(!caddy.includes('openmw-mp:8080'), 'no fallback to v1');
   assert.ok(compose.includes('image: ${ENGINE_TAG:-'), 'engine image by local tag');
   assert.ok(compose.includes('image: ${PEER_TAG:-'), 'peer image by local tag');
@@ -67,7 +68,7 @@ test('the dashboard drives the client update through the real routes', (t) => {
     assert.ok(app.includes(needle), `app.js is missing: ${needle}`);
   }
   assert.ok(app.includes('confirmAction'), 'updates confirm before acting');
-  assert.match(app, /never touches your data/i, 'the data-safety promise is stated to the operator');
+  srcMatch(app, /never touches your data/i, 'the data-safety promise is stated to the operator');
 });
 
 test('there is no server updater (OT3-228, follows CL12)', (t) => {

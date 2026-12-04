@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { Stuck, noteArrival, HOP_COOLDOWN_MS, MOVE_UNITS, type Point, type StuckRules } from '../src/core/stuck';
 import { sendTeleport } from '../src/core/admin';
 import { serverMoveExplains } from '../src/net/connection';
@@ -82,7 +83,7 @@ test('the happy path: hold still for the channel, then the staff move to where t
   const r = rig();
   const p = entered(r.mk());
   assert.equal(r.s.request(p), 'ok');
-  assert.match(r.last(p), /Hold still for 10 s/);
+  srcMatch(r.last(p), /Hold still for 10 s/);
   r.tick(9000);
   assert.equal(r.moves(p).length, 0, 'moved before the channel was over');
   assert.equal(r.s.channelling(p.id), true);
@@ -92,7 +93,7 @@ test('the happy path: hold still for the channel, then the staff move to where t
   // The explained-teleport path: the position check takes a landing there, and only there.
   assert.equal(serverMoveExplains(p.serverMove, CAVE, 100, 200, 50, Date.now()), true);
   assert.equal(serverMoveExplains(p.serverMove, CAVE, 9000, 9000, 50, Date.now()), false);
-  assert.match(r.last(p), /Moved you to where you came into this place/);
+  srcMatch(r.last(p), /Moved you to where you came into this place/);
   assert.deepEqual(r.counts, { started: 1, moved: 1 });
 });
 
@@ -110,7 +111,7 @@ test('a jitter or a fall does not cancel the channel; a walk or a cell change do
   r.tick(3000);
   q.pose.y += MOVE_UNITS + 1;
   r.tick(1000);
-  assert.match(r.last(q), /You moved: \/stuck cancelled/);
+  srcMatch(r.last(q), /You moved: \/stuck cancelled/);
   r.tick(20_000);
   assert.equal(r.moves(q).length, 0);
   assert.equal(r.counts.cancelled_moved, 1);
@@ -118,7 +119,7 @@ test('a jitter or a fall does not cancel the channel; a walk or a cell change do
   assert.equal(r.s.request(q), 'ok');
   q.cellKey = '0,0';
   r.tick(1000);
-  assert.match(r.last(q), /You moved/);
+  srcMatch(r.last(q), /You moved/);
   assert.equal(r.moves(q).length, 0);
 });
 
@@ -134,7 +135,7 @@ test('each refusal: said to the player, counted, and nothing moves', () => {
     const p = entered(r.mk());
     r.flags.get(p.id)!.add(flag);
     assert.equal(r.s.request(p), why);
-    assert.match(r.last(p), text, why);
+    srcMatch(r.last(p), text, why);
     assert.equal(r.counts[`refused_${why}`], 1, why);
     r.tick(30_000);
     assert.equal(r.moves(p).length, 0, why);
@@ -147,7 +148,7 @@ test('each refusal: said to the player, counted, and nothing moves', () => {
     r.tick(8000);
     assert.equal(r.moves(p).length, 0, `${why} during the channel`);
     assert.equal(r.counts[`cancelled_${why}`], 1, why);
-    assert.match(r.last(p), /\/stuck cancelled/, why);
+    srcMatch(r.last(p), /\/stuck cancelled/, why);
   }
 });
 
@@ -156,12 +157,12 @@ test('refused in character creation, when off, with no cell, and while one is al
   const p = entered(r.mk());
   p.inChargen = true;
   assert.equal(r.s.request(p), 'chargen');
-  assert.match(r.last(p), /character creation/);
+  srcMatch(r.last(p), /character creation/);
   p.inChargen = false;
   assert.equal(r.s.request(p), 'ok');
   r.tick(4000);
   assert.equal(r.s.request(p), 'channelling');
-  assert.match(r.last(p), /Hold still: 6 s to go/);
+  srcMatch(r.last(p), /Hold still: 6 s to go/);
   r.tick(6000);
   assert.equal(r.moves(p).length, 1, 'asking again must not restart or lose the channel');
 
@@ -172,7 +173,7 @@ test('refused in character creation, when off, with no cell, and while one is al
   const off = rig({ enabled: false });
   const q = entered(off.mk());
   assert.equal(off.s.request(q), 'disabled');
-  assert.match(off.last(q), /off on this world/);
+  srcMatch(off.last(q), /off on this world/);
   off.tick(30_000);
   assert.equal(off.moves(q).length, 0);
 });
@@ -184,12 +185,12 @@ test('the cooldown: a second use is refused with the time left, per character, a
   assert.equal(r.s.request(p), 'ok');
   r.tick(10_000);
   assert.deepEqual(r.moves(p).at(-1)?.body, { cellKey: DOOR.cellKey, x: DOOR.x, y: DOOR.y, z: DOOR.z });
-  assert.match(r.last(p), /works again in 15 min/);
+  srcMatch(r.last(p), /works again in 15 min/);
   // The client arrives; they walk off and get stuck again.
   p.cellKey = '5,5'; p.pose.x = 40_000; p.pose.y = 40_000;
   r.skip(5 * 60_000);
   assert.equal(r.s.request(p), 'cooldown');
-  assert.match(r.last(p), /works again in 10 min/);
+  srcMatch(r.last(p), /works again in 10 min/);
   assert.equal(r.counts.refused_cooldown, 1);
   // A relog is a new session of the same character.
   r.s.forget(p);
@@ -199,7 +200,7 @@ test('the cooldown: a second use is refused with the time left, per character, a
   r.saved.set(again.charId, DOOR);
   r.skip(9 * 60_000);
   assert.equal(r.s.request(again), 'cooldown');
-  assert.match(r.last(again), /works again in 60 s/);
+  srcMatch(r.last(again), /works again in 60 s/);
   r.skip(61_000);
   assert.equal(r.s.request(again), 'ok');
   // Another character is not held by it.
@@ -218,12 +219,12 @@ test('a hop inside the cell costs a short cooldown, and the next use goes furthe
   p.pose.x = LANDING.x; p.pose.y = LANDING.y; p.pose.z = LANDING.z;
   r.skip(HOP_COOLDOWN_MS - 5000);
   assert.equal(r.s.request(p), 'cooldown');
-  assert.match(r.last(p), /works again in 5 s/);
+  srcMatch(r.last(p), /works again in 5 s/);
   r.skip(5000);
   assert.equal(r.s.request(p), 'ok', 'the landing they stand on is no way out: the door outside is');
   r.tick(10_000);
   assert.deepEqual(r.moves(p).at(-1)?.body, { cellKey: DOOR.cellKey, x: DOOR.x, y: DOOR.y, z: DOOR.z });
-  assert.match(r.last(p), /works again in 15 min/);
+  srcMatch(r.last(p), /works again in 15 min/);
 });
 
 test('where to: the arrival, then the last door, then respawn\'s places; never a chargen cell, never under water', () => {
@@ -231,7 +232,7 @@ test('where to: the arrival, then the last door, then respawn\'s places; never a
   const p = r.mk();
   assert.equal(r.s.destination(p), undefined);
   assert.equal(r.s.request(p), 'no_destination');
-  assert.match(r.last(p), /No safe place is known/);
+  srcMatch(r.last(p), /No safe place is known/);
 
   r.fallbacks.push({ via: 'settlement:balmora', at: { cellKey: '-3,-2', x: 1, y: 2, z: 3 } }, { via: 'shrine', at: { cellKey: 'Balmora, Temple', x: 4, y: 5, z: 6 } });
   assert.equal(r.s.destination(p)?.via, 'settlement:balmora');

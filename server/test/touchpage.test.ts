@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -37,27 +38,27 @@ function math() {
 test('touch: one markup, one CSS and one JS block; every id the JS reads exists', opts, () => {
   const mk = block('MARKUP'), js = block('JS');
   for (const id of ['omw-touch', 'omw-tc-move', 'omw-tc-look', 'omw-tc-knob', 'omw-touch-offer', 'omw-tc-yes', 'omw-tc-no']) {
-    assert.match(mk, new RegExp(`id="${id}"`), `#${id}`);
+    srcMatch(mk, new RegExp(`id="${id}"`), `#${id}`);
   }
-  for (const m of js.matchAll(/getElementById\('([\w-]+)'\)/g)) assert.match(mk, new RegExp(`id="${m[1]}"`), `#${m[1]} exists`);
+  for (const m of js.matchAll(/getElementById\('([\w-]+)'\)/g)) srcMatch(mk, new RegExp(`id="${m[1]}"`), `#${m[1]} exists`);
   const ops = [...mk.matchAll(/<button type="button" data-tc="(\w+)" aria-label="[^"]+"/g)].map((m) => m[1]).sort();
   assert.deepEqual(ops, ['activate', 'back', 'chat', 'inv', 'journal', 'jump', 'menu', 'sneak', 'social', 'spell', 'use', 'weapon'], 'every control is a named button');
-  assert.match(mk, /data-tc="sneak" aria-label="Sneak" aria-pressed="false"/, 'sneak is a toggle button');
-  assert.match(mk, /<div id="omw-touch" data-mode="none"/, 'hidden until the JS says otherwise');
-  assert.match(html, /tcSettingsRow\(sec\); \/\/ OT3-296/, 'a Settings row');
+  srcMatch(mk, /data-tc="sneak" aria-label="Sneak" aria-pressed="false"/, 'sneak is a toggle button');
+  srcMatch(mk, /<div id="omw-touch" data-mode="none"/, 'hidden until the JS says otherwise');
+  srcMatch(html, /tcSettingsRow\(sec\); \/\/ OT3-296/, 'a Settings row');
 });
 
 test('touch CSS: off by default, touch-action none, safe areas, 44 px targets', opts, () => {
   const css = block('CSS');
-  assert.match(css, /#omw-touch\{ position:fixed; inset:0; z-index:35; display:none; pointer-events:none; touch-action:none;/);
-  assert.match(css, /#omw-touch\[data-mode="game"\], #omw-touch\[data-mode="menu"\]\{ display:block; \}/);
-  assert.match(css, /#omw-touch\[data-mode="menu"\] \.zone, #omw-touch\[data-mode="menu"\] \.btns\{ display:none; \}/, 'menus: taps reach the engine UI');
-  assert.match(css, /#omw-touch\[data-mode="menu"\] \.top button:not\(\[data-tc="back"\]\)\{ display:none; \}/, 'menus: only Back');
-  assert.match(css, /env\(safe-area-inset-bottom\)/);
-  assert.match(css, /env\(safe-area-inset-right\)/);
-  assert.match(css, /env\(safe-area-inset-top\)/);
-  assert.match(css, /min-width:44px; min-height:44px;/);
-  assert.match(css, /width:min\(420px, calc\(100vw - 32px\)\)/, 'the offer fits a phone with a 16px gutter');
+  srcMatch(css, /#omw-touch\{ position:fixed; inset:0; z-index:35; display:none; pointer-events:none; touch-action:none;/);
+  srcMatch(css, /#omw-touch\[data-mode="game"\], #omw-touch\[data-mode="menu"\]\{ display:block; \}/);
+  srcMatch(css, /#omw-touch\[data-mode="menu"\] \.zone, #omw-touch\[data-mode="menu"\] \.btns\{ display:none; \}/, 'menus: taps reach the engine UI');
+  srcMatch(css, /#omw-touch\[data-mode="menu"\] \.top button:not\(\[data-tc="back"\]\)\{ display:none; \}/, 'menus: only Back');
+  srcMatch(css, /env\(safe-area-inset-bottom\)/);
+  srcMatch(css, /env\(safe-area-inset-right\)/);
+  srcMatch(css, /env\(safe-area-inset-top\)/);
+  srcMatch(css, /min-width:44px; min-height:44px;/);
+  srcMatch(css, /width:min\(420px, calc\(100vw - 32px\)\)/, 'the offer fits a phone with a 16px gutter');
   assert.ok(Number(/#omw-touch\{[^}]*z-index:(\d+)/.exec(css)![1]) < 44, 'below the revive button (z 44) and the party frame');
 });
 
@@ -107,34 +108,34 @@ test('touch keys: Activate and Menu press the default bindings (bindingsmanager.
   const cpp = new URL('../../openmw/apps/openmw/mwinput/bindingsmanager.cpp', import.meta.url);
   if (existsSync(cpp)) {
     const src = readFileSync(cpp, 'utf8');
-    assert.match(src, /defaultKeyBindings\[A_Activate\] = SDL_SCANCODE_SPACE;/);
-    assert.match(src, /defaultKeyBindings\[A_GameMenu\] = SDL_SCANCODE_ESCAPE;/);
+    srcMatch(src, /defaultKeyBindings\[A_Activate\] = SDL_SCANCODE_SPACE;/);
+    srcMatch(src, /defaultKeyBindings\[A_GameMenu\] = SDL_SCANCODE_ESCAPE;/);
   }
 });
 
 test('touch JS: independent pointers, holds release on every path, bridge commands', opts, () => {
   const js = block('JS');
-  assert.match(js, /if \(tc\.stick \|\| tc\.mode !== 'game'\) return;/, 'one stick finger');
-  assert.match(js, /if \(tc\.look \|\| tc\.mode !== 'game'\) return;/, 'one look finger');
-  assert.match(js, /if \(!tc\.stick \|\| e\.pointerId !== tc\.stick\.id\) return;/, 'the stick follows its own finger only');
-  assert.match(js, /if \(!tc\.look \|\| e\.pointerId !== tc\.look\.id\) return;/, 'the look follows its own finger only');
-  assert.match(js, /if \(tc\.held\[op\] !== undefined\) return; \/\/ a second finger on the same button/);
-  assert.match(js, /var up = function\(e\)\{ if \(tc\.held\[op\] === e\.pointerId\) tcUp\(op\); \};/);
-  assert.match(js, /b\.addEventListener\('pointerup', up\); b\.addEventListener\('pointercancel', up\);/);
-  assert.match(js, /mv\.addEventListener\('pointerup', stickUp\); mv\.addEventListener\('pointercancel', stickUp\);/);
-  assert.match(js, /if \(document\.hidden\) tcReleaseAll\(\);/);
-  assert.match(js, /window\.addEventListener\('blur', tcReleaseAll\);/);
-  assert.match(js, /if \(mode !== tc\.mode\)\{ if \(tc\.mode === 'game'\) tcReleaseAll\(\);/, 'leaving play lets go');
-  assert.match(js, /if \(tc\.stick && tc\.last\) cmd\(tc\.last\);/, 'the stick is refreshed (touch.lua lets an unrefreshed one go)');
-  assert.match(js, /cmd\('touch:use:1'\)/);
-  assert.match(js, /cmd\('touch:use:0'\)/);
-  assert.match(js, /cmd\('touch:sneak'\)/);
-  assert.match(js, /else cmd\('touch:' \+ op\); \/\/ jump, weapon, spell, inv, journal/);
+  srcMatch(js, /if \(tc\.stick \|\| tc\.mode !== 'game'\) return;/, 'one stick finger');
+  srcMatch(js, /if \(tc\.look \|\| tc\.mode !== 'game'\) return;/, 'one look finger');
+  srcMatch(js, /if \(!tc\.stick \|\| e\.pointerId !== tc\.stick\.id\) return;/, 'the stick follows its own finger only');
+  srcMatch(js, /if \(!tc\.look \|\| e\.pointerId !== tc\.look\.id\) return;/, 'the look follows its own finger only');
+  srcMatch(js, /if \(tc\.held\[op\] !== undefined\) return; \/\/ a second finger on the same button/);
+  srcMatch(js, /var up = function\(e\)\{ if \(tc\.held\[op\] === e\.pointerId\) tcUp\(op\); \};/);
+  srcMatch(js, /b\.addEventListener\('pointerup', up\); b\.addEventListener\('pointercancel', up\);/);
+  srcMatch(js, /mv\.addEventListener\('pointerup', stickUp\); mv\.addEventListener\('pointercancel', stickUp\);/);
+  srcMatch(js, /if \(document\.hidden\) tcReleaseAll\(\);/);
+  srcMatch(js, /window\.addEventListener\('blur', tcReleaseAll\);/);
+  srcMatch(js, /if \(mode !== tc\.mode\)\{ if \(tc\.mode === 'game'\) tcReleaseAll\(\);/, 'leaving play lets go');
+  srcMatch(js, /if \(tc\.stick && tc\.last\) cmd\(tc\.last\);/, 'the stick is refreshed (touch.lua lets an unrefreshed one go)');
+  srcMatch(js, /cmd\('touch:use:1'\)/);
+  srcMatch(js, /cmd\('touch:use:0'\)/);
+  srcMatch(js, /cmd\('touch:sneak'\)/);
+  srcMatch(js, /else cmd\('touch:' \+ op\); \/\/ jump, weapon, spell, inv, journal/);
   // OT3-321: a finger never takes the pointer lock (a tap's compatibility mouseup ran SDL's deferred
   // request, and a granted lock hid every touch control); a mouse still does.
-  assert.match(js, /window\.__omwTouchNoLock = function\(\)\{ return !!tc\.lastType && tc\.lastType !== 'mouse'; \};/);
-  assert.match(html, /Element\.prototype\.requestPointerLock = function\(opts\)\{\n\s+if \(window\.__omwUiHold\) return Promise\.resolve\(\);\n(\s+\/\/.*\n)+\s+if \(typeof window\.__omwTouchNoLock === 'function' && window\.__omwTouchNoLock\(\)\) return Promise\.resolve\(\);/);
-  assert.match(js, /window\.addEventListener\('pointerdown', function\(e\)\{ tc\.lastType = e\.pointerType; \}, true\);/, 'lastType is set at capture, before any mousedown');
+  srcMatch(js, /window\.__omwTouchNoLock = function\(\)\{ return !!tc\.lastType && tc\.lastType !== 'mouse'; \};/);
+  srcMatch(html, /Element\.prototype\.requestPointerLock = function\(opts\)\{\n\s+if \(window\.__omwUiHold\) return Promise\.resolve\(\);\n(\s+\/\/.*\n)+\s+if \(typeof window\.__omwTouchNoLock === 'function' && window\.__omwTouchNoLock\(\)\) return Promise\.resolve\(\);/);
+  srcMatch(js, /window\.addEventListener\('pointerdown', function\(e\)\{ tc\.lastType = e\.pointerType; \}, true\);/, 'lastType is set at capture, before any mousedown');
   const noLockSrc = /window\.__omwTouchNoLock = (function\(\)\{[^\n]*?\});/.exec(js)![1]!;
   const noLock = (lastType?: string) => new Function('tc', `return (${noLockSrc})();`)({ lastType }) as boolean;
   assert.equal(noLock(undefined), false, 'no pointer used yet (a keyboard player): the lock is the game\'s');
@@ -142,20 +143,20 @@ test('touch JS: independent pointers, holds release on every path, bridge comman
   assert.equal(noLock('touch'), true, 'a finger does not');
   assert.equal(noLock('pen'), true, 'nor a pen');
   // OT3-321: a tablet has no O key, so Social is a button; it opens the page's panel, never a touch: command.
-  assert.match(js, /else if \(op === 'social'\)\{ if \(typeof openSocial === 'function'\) openSocial\(\); \}\n/);
-  assert.match(js, /if \(document\.pointerLockElement \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/);
+  srcMatch(js, /else if \(op === 'social'\)\{ if \(typeof openSocial === 'function'\) openSocial\(\); \}\n/);
+  srcMatch(js, /if \(document\.pointerLockElement \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/);
   // OT3-505: with mp.executeAction (the touchActions mirror) Activate and Menu are bridge
   // commands; without it the page still presses the keys.
-  assert.match(js, /function tcActions\(\)\{ try \{ return String\(window\.omw\.state\.touchActions \|\| ''\) === '1'; \}/);
-  assert.match(js, /if \(tcActions\(\)\)\{ tc\.actHeld = true; cmd\('touch:activate'\); cmd\('revive:press'\); \} else tcKey\('keydown', TC_KEYS\.activate\);/);
-  assert.match(js, /if \(tc\.actHeld\)\{ tc\.actHeld = false; cmd\('revive:release:released'\); \} else tcKey\('keyup', TC_KEYS\.activate\);/);
-  assert.match(js, /if \(tcActions\(\)\) cmd\('touch:menu'\); else \{ tcKey\('keydown', TC_KEYS\.menu\); tcKey\('keyup', TC_KEYS\.menu\); \}/);
-  assert.match(readFileSync(new URL('../../openmw/files/data/scripts/mp/touch.lua', import.meta.url), 'utf8'), /op == 'activate' or op == 'menu'/);
+  srcMatch(js, /function tcActions\(\)\{ try \{ return String\(window\.omw\.state\.touchActions \|\| ''\) === '1'; \}/);
+  srcMatch(js, /if \(tcActions\(\)\)\{ tc\.actHeld = true; cmd\('touch:activate'\); cmd\('revive:press'\); \} else tcKey\('keydown', TC_KEYS\.activate\);/);
+  srcMatch(js, /if \(tc\.actHeld\)\{ tc\.actHeld = false; cmd\('revive:release:released'\); \} else tcKey\('keyup', TC_KEYS\.activate\);/);
+  srcMatch(js, /if \(tcActions\(\)\) cmd\('touch:menu'\); else \{ tcKey\('keydown', TC_KEYS\.menu\); tcKey\('keyup', TC_KEYS\.menu\); \}/);
+  srcMatch(readFileSync(new URL('../../openmw/files/data/scripts/mp/touch.lua', import.meta.url), 'utf8'), /op == 'activate' or op == 'menu'/);
   // every op the page sends is one touch.lua understands
   const lua = readFileSync(new URL('../../openmw/files/data/scripts/mp/touch.lua', import.meta.url), 'utf8');
-  for (const op of ['jump', 'weapon', 'spell', 'inv', 'journal']) assert.match(lua, new RegExp(`${op} = '`), `touch.lua maps ${op}`);
+  for (const op of ['jump', 'weapon', 'spell', 'inv', 'journal']) srcMatch(lua, new RegExp(`${op} = '`), `touch.lua maps ${op}`);
   const pl = readFileSync(new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url), 'utf8');
-  assert.match(pl, /PAGE_COMMANDS = \{[^}]*\btouch = true\b/, 'touch is allowed in a release build');
+  srcMatch(pl, /PAGE_COMMANDS = \{[^}]*\btouch = true\b/, 'touch is allowed in a release build');
 });
 
 // OT3-995: s991 on 644b6c49 -- the tablet player walked past the CharGenJournalMessage activator by
@@ -179,26 +180,26 @@ test('touch: a script message box gets page answer buttons; Back hides under it 
   assert.equal(tcMsgBoxView({ mirror: undefined, uiMode: 'Dialogue', actions: true }), null);
 
   const mk = block('MARKUP'), css = block('CSS'), js = block('JS');
-  assert.match(mk, /<div class="msgbox" id="omw-tc-msgbox" role="group" aria-label="Answer the message"><\/div>\n<\/div>/, 'inside #omw-touch');
-  assert.match(css, /#omw-touch\[data-mode="menu"\]\[data-msgbox="on"\] \.msgbox\{ display:flex; \}/, 'shown in a window while a box is up');
-  assert.match(css, /#omw-touch\[data-msgbox="on"\] \.top button\[data-tc="back"\]\{ display:none; \}/, 'Back, which cannot close a box, hides');
-  assert.match(css, /#omw-touch \.msgbox button\{ width:auto; min-width:96px; height:auto; min-height:48px;/, 'a finger-sized target');
-  assert.match(css, /#omw-touch \.msgbox\{[^}]*pointer-events:none; \}/, 'only the buttons take touches');
-  assert.match(js, /tcMsgBoxDraw\(mode === 'menu' \? tcMsgBoxView\(\{ mirror: m\.msgBox, uiMode: m\.uiMode, actions: tcActions\(\) \}\) : null\);/);
-  assert.match(js, /if \(c\) cmd\(c\); else \{ tcKey\('keydown', TC_KEYS\.activate\); tcKey\('keyup', TC_KEYS\.activate\); \}/);
-  assert.match(js, /if \(!b \|\| tc\.mode !== 'menu' \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/);
+  srcMatch(mk, /<div class="msgbox" id="omw-tc-msgbox" role="group" aria-label="Answer the message"><\/div>\n<\/div>/, 'inside #omw-touch');
+  srcMatch(css, /#omw-touch\[data-mode="menu"\]\[data-msgbox="on"\] \.msgbox\{ display:flex; \}/, 'shown in a window while a box is up');
+  srcMatch(css, /#omw-touch\[data-msgbox="on"\] \.top button\[data-tc="back"\]\{ display:none; \}/, 'Back, which cannot close a box, hides');
+  srcMatch(css, /#omw-touch \.msgbox button\{ width:auto; min-width:96px; height:auto; min-height:48px;/, 'a finger-sized target');
+  srcMatch(css, /#omw-touch \.msgbox\{[^}]*pointer-events:none; \}/, 'only the buttons take touches');
+  srcMatch(js, /tcMsgBoxDraw\(mode === 'menu' \? tcMsgBoxView\(\{ mirror: m\.msgBox, uiMode: m\.uiMode, actions: tcActions\(\) \}\) : null\);/);
+  srcMatch(js, /if \(c\) cmd\(c\); else \{ tcKey\('keydown', TC_KEYS\.activate\); tcKey\('keyup', TC_KEYS\.activate\); \}/);
+  srcMatch(js, /if \(!b \|\| tc\.mode !== 'menu' \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/);
   // The Lua half answers what the page sends.
   const lua = readFileSync(new URL('../../openmw/files/data/scripts/mp/touch.lua', import.meta.url), 'utf8');
-  assert.match(lua, /elseif op == 'msgbox' then/);
+  srcMatch(lua, /elseif op == 'msgbox' then/);
   const pl = readFileSync(new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url), 'utf8');
-  assert.match(pl, /mp\.set\('msgBox', said\)/, 'player.lua mirrors the box');
-  assert.match(pl, /answerMessageBox = mp\.answerMessageBox and function\(i\) return mp\.answerMessageBox\(i\) end or nil,/);
+  srcMatch(pl, /mp\.set\('msgBox', said\)/, 'player.lua mirrors the box');
+  srcMatch(pl, /answerMessageBox = mp\.answerMessageBox and function\(i\) return mp\.answerMessageBox\(i\) end or nil,/);
   const cpp = new URL('../../openmw/apps/openmw/mwmp/luabindings.cpp', import.meta.url);
   if (existsSync(cpp)) {
     const src = readFileSync(cpp, 'utf8');
-    assert.match(src, /api\["messageBox"\] = /, 'mp.messageBox in every build');
-    assert.match(src, /api\["answerMessageBox"\] = /);
+    srcMatch(src, /api\["messageBox"\] = /, 'mp.messageBox in every build');
+    srcMatch(src, /api\["answerMessageBox"\] = /);
     const testHooks = [...src.matchAll(/#ifdef OMW_TEST_HOOKS[\s\S]*?#endif/g)].map((m) => m[0]).join('\n');
-    assert.doesNotMatch(testHooks, /api\["(messageBox|answerMessageBox)"\]/, 'not a test hook: a release engine needs it');
+    srcNoMatch(testHooks, /api\["(messageBox|answerMessageBox)"\]/, 'not a test hook: a release engine needs it');
   }
 });

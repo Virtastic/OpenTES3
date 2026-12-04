@@ -2,6 +2,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,15 +41,15 @@ test('/triage claims, closes and reopens; the dashboard row keeps the context', 
   const staff = { id: 9, name: 'Mod', accountKey: 'mod', rank: 1 } as Player;
   const id = (await moderation.reports.list(1))[0]!.id;
 
-  assert.match(String(await admin.exec(staff, 'reports', [])), new RegExp(`#${id} \\[open\\][\\s\\S]*you suck`));
-  assert.match(String(await admin.exec(staff, 'triage', [`#${id}`, 'claim'])), /assigned \(Mod\)/);
+  srcMatch(String(await admin.exec(staff, 'reports', [])), new RegExp(`#${id} \\[open\\][\\s\\S]*you suck`));
+  srcMatch(String(await admin.exec(staff, 'triage', [`#${id}`, 'claim'])), /assigned \(Mod\)/);
   assert.equal((await moderation.reports.list(1, 'assigned')).length, 1);
   await admin.exec(staff, 'triage', [String(id), 'close']);
   const [closed] = await moderation.reports.list(1);
   assert.equal(closed!.status, 'closed');
   assert.equal(closed!.assignee, 'Mod');
   assert.equal(audit.recent()[0]!.cmd, 'triage');
-  assert.match(String(await admin.exec(staff, 'triage', ['999', 'close'])), /No report #999/);
+  srcMatch(String(await admin.exec(staff, 'triage', ['999', 'close'])), /No report #999/);
 
   const view = reportView(closed!);
   assert.equal(view.status, 'closed');

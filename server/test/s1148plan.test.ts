@@ -9,15 +9,16 @@
 // Frald, Codus and Salyn stand.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkBeside, checkLines, checkShape, choiceCond, firstLine, journalCond, skipRetail, skipShape, source, type Line } from './fullgameplan';
 
 const ID = 's1148', FILE = 's1148-imperial-legion-courtesy.mjs';
 
 test('s1148: one scenario, IL_Courtesy both ways, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /QUEST = 'il_courtesy', FACTION = 'imperial legion'/);
-  assert.match(s, /setStat\(ctx, c, 'skill', 'speechcraft', 10/);
-  assert.match(s, /f\.add\(`Codus told B "I already gave you my copy"/, "Codus's local answering B is a finding");
+  srcMatch(s, /QUEST = 'il_courtesy', FACTION = 'imperial legion'/);
+  srcMatch(s, /setStat\(ctx, c, 'skill', 'speechcraft', 10/);
+  srcMatch(s, /f\.add\(`Codus told B "I already gave you my copy"/, "Codus's local answering B is a finding");
 });
 
 const loc = (n: string, cmp: string, v: number) => (c: { type: string; name: string; cmp: string; value: number | null }[]) => c.some((x) => x.type === '3' && x.name === n && x.cmp === cmp && x.value === v);

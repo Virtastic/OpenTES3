@@ -4,6 +4,7 @@
 // the characters' facts (tools/migrate-quest-facts.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -126,17 +127,17 @@ test('dry run writes nothing and lists every change with its attribution', () =>
   assert.deepEqual(find(r.changes, 'c:11:1')!.attributed.map((a) => a.charId), ['ann']);
   assert.deepEqual(find(r.changes, 'c:10:1')!.attributed.map((a) => a.charId).sort(), ['ann', 'bob']);
   assert.equal(find(r.changes, 'c:18:1')!.outcome, 'unattributable-keep');
-  assert.match(find(r.changes, 'c:18:1')!.reason!, /no character has reached/);
+  srcMatch(find(r.changes, 'c:18:1')!.reason!, /no character has reached/);
   // Stage order: Cat is at q4:10 (enable), so the disable at q4:50 is Ann's alone.
   assert.deepEqual(find(r.changes, 'c:14:1')!.attributed.map((a) => a.charId), ['ann']);
   // An `lt`-only gate proves nothing; a global gate does (Cat's globals).
   assert.equal(find(r.changes, 'c:15:1')!.outcome, 'unattributable-keep');
   assert.deepEqual(find(r.changes, 'c:19:1')!.attributed.map((a) => [a.charId, a.via]), [['cat', 'when g_done eq 1']]);
-  assert.match(find(r.changes, 'c:17:1')!.attributed[0]!.via, /story-kill q7:100/);
+  srcMatch(find(r.changes, 'c:17:1')!.attributed[0]!.via, /story-kill q7:100/);
   const text = formatReport(r);
-  assert.match(text, /\[0,0\]/);
-  assert.match(text, /"Ann"/);
-  assert.match(text, /dry-run \(nothing written\)/);
+  srcMatch(text, /\[0,0\]/);
+  srcMatch(text, /"Ann"/);
+  srcMatch(text, /dry-run \(nothing written\)/);
   assert.equal(r.totals['atDefault'], 0);
   // Non-phase refs (c:9x) are not even mentioned.
   assert.ok(!r.changes.some((c) => c.refKey.startsWith('c:9')));
@@ -201,7 +202,7 @@ test('a fact cap is reported and the shared change kept, never silently trimmed'
   assert.equal(r.capHits.length, 1);
   assert.equal(find(r.changes, 'c:10:1')!.outcome, 'cap-blocked');
   assert.deepEqual((readAll(dir).cells[CELL] as Doc)['enabled'], { 'c:10:1': false });
-  assert.match(formatReport(r), /fact caps hit/);
+  srcMatch(formatReport(r), /fact caps hit/);
 });
 
 test('refuses while the stores are open in another process (a live server)', async () => {
@@ -223,7 +224,7 @@ test('--apply needs --backup-dir; --restore-drill backs up and verifies without 
   const r = migrate({ data: dir, tables: TABLES, restoreDrill: true, backupDir: bk });
   assert.equal(r.drill!.ok, true);
   assert.ok(r.drill!.rows >= 4);
-  assert.match(r.backup!.restore, /cp .*players\.db/);
+  srcMatch(r.backup!.restore, /cp .*players\.db/);
   assert.deepEqual(readAll(dir), before);
   assert.deepEqual(readdirSync(bk).filter((f) => f.endsWith('.drill')), [], 'the scratch restore is removed');
   // The backup holds the pre-migration world.
@@ -378,7 +379,7 @@ test('OT3-305: a character doc stamped with another content list is reported and
   const r = migrate({ data: dir, tables: TABLES });
   assert.deepEqual(r.skippedStamped, ['eve']);
   assert.deepEqual(find(r.changes, 'c:10:1')!.attributed.map((a) => a.charId), ['ann']);
-  assert.match(formatReport(r), /NOT READ .*eve/);
+  srcMatch(formatReport(r), /NOT READ .*eve/);
   assert.throws(() => migrate({ data: dir, tables: TABLES, apply: true, backupDir: join(dir, 'bk') }), /stamped with another content list/);
   assert.deepEqual(readAll(dir), before, 'nothing migrated');
 });

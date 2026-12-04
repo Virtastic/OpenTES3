@@ -10,6 +10,7 @@
 // overlays fails here, with a short allowlist for the few technical literals that look like words.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { STRINGS, format } from '../src/l10n';
@@ -187,10 +188,10 @@ test('partyui.lua: the frame\'s words are cl.hud.party.* codes through a transla
   const bad = ['headline', 'rows'].flatMap((n) => literals(body(n), true)
     .filter((s) => /[A-Za-z]{2,}/.test(s) && !isCode(s) && !LUA_ALLOW.has(s)).map((s) => `M.${n}: ${JSON.stringify(s)}`));
   assert.deepEqual(bad, [], 'a frame word in partyui.lua: give it a cl.hud.party.* code');
-  assert.match(body('headline'), /^function M\.headline\(w, T\)\n {4}T = T or defaultT/);
-  assert.match(body('rows'), /^function M\.rows\(members, downed, w, myCell, now, T\)/);
-  assert.match(lua, /local T = env\.text or defaultT\n/, 'the controller uses the injected translator');
+  srcMatch(body('headline'), /^function M\.headline\(w, T\)\n {4}T = T or defaultT/);
+  srcMatch(body('rows'), /^function M\.rows\(members, downed, w, myCell, now, T\)/);
+  srcMatch(lua, /local T = env\.text or defaultT\n/, 'the controller uses the injected translator');
   const player = readFileSync(ROOT + 'openmw/files/data/scripts/mp/player.lua', 'utf8');
   const hud = /partyUi = partyui\.newHud\(\{[\s\S]*?\n {4}\}, /.exec(player)?.[0] ?? '';
-  assert.match(hud, /text = function\(code, args\) return l10n\.text\(code, args\) end/, 'player.lua passes l10n.text, as it does to reviveui');
+  srcMatch(hud, /text = function\(code, args\) return l10n\.text\(code, args\) end/, 'player.lua passes l10n.text, as it does to reviveui');
 });

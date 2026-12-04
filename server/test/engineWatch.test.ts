@@ -5,6 +5,7 @@
 // reads the engine the site serves and reloads once per new version.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -30,10 +31,10 @@ test('engine watch: a new served engine reloads once, the same one never', opts,
 });
 
 test('engine watch: the served page still carries the stamp it reads, and a rejoin triggers it', opts, () => {
-  assert.match(html, /var __ENGINE_VER = "__ENGINE_VERSION__";/, 'the regex reads the line the build stamps');
-  assert.match(html, /if \(wasJoined && dropped\) omwEngineWatch\(\)/, 'a rejoin after a drop checks the engine');
-  assert.doesNotMatch(block(), /\.then\(function\(t\){[^}]*location\.reload\(\);\s*\}\)\.catch/, 'the fetch answer no longer reloads at once');
-  assert.match(block(), /omwEngineWatchReloadWhenSafe\(nv\)/, 'it hands the reload to the settle wait');
+  srcMatch(html, /var __ENGINE_VER = "__ENGINE_VERSION__";/, 'the regex reads the line the build stamps');
+  srcMatch(html, /if \(wasJoined && dropped\) omwEngineWatch\(\)/, 'a rejoin after a drop checks the engine');
+  srcNoMatch(block(), /\.then\(function\(t\){[^}]*location\.reload\(\);\s*\}\)\.catch/, 'the fetch answer no longer reloads at once');
+  srcMatch(block(), /omwEngineWatchReloadWhenSafe\(nv\)/, 'it hands the reload to the settle wait');
 });
 
 // OT3-1063 finding 101: the reload came ~0.1 s after Joined and took the client's memory with it

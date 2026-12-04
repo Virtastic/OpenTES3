@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { fsStorageFrom, lockerPublicBase } from '../src/data/fsstorage';
 import { Locker, LOCKER_ACCOUNT_MAX_BYTES } from '../src/data/locker';
 import { tmpDataDir } from './helpers';
@@ -47,7 +48,7 @@ test('no bytes are accepted before an attestation is recorded', async () => {
 
   const att = await locker.attest('alice', [FILE], '203.0.113.1');
   assert.equal(att.statement, Locker.statement, 'the exact words shown are what is stored');
-  assert.match(att.manifestHash, /^[0-9a-f]{64}$/);
+  srcMatch(att.manifestHash, /^[0-9a-f]{64}$/);
 
   const ok = await locker.authorizeUpload('alice', FILE);
   assert.equal(ok.ok, true);

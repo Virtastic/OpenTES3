@@ -8,6 +8,7 @@
 // trainers stand; the planner's steps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkBeside, checkLines, checkShape, firstLine, journalCond, plannerSteps, skipRetail, skipShape, source, type Line } from './fullgameplan';
 
 const ID = 's1146', FILE = 's1146-blades-trainers.mjs';
@@ -19,10 +20,10 @@ const T = [
 
 test('s1146: one scenario, the Blades trainers, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /seamRank\(ctx, c, 'blades', 1/);
-  assert.match(s, /stageByHook\(ctx, c, 'a1_1_findspymaster', 14/);
+  srcMatch(s, /seamRank\(ctx, c, 'blades', 1/);
+  srcMatch(s, /stageByHook\(ctx, c, 'a1_1_findspymaster', 14/);
   // OT3-1461: the record read waits for the gifts too (inventory is write-behind; journals are not).
-  assert.match(s, /storedStage\(d, t\.quest\) === 1 && t\.gifts\.every\(\(\[id\]\) => storedHas\(d, id\)\)\)\) break;/, 'the record read waits for the gifts, not only the journals');
+  srcMatch(s, /storedStage\(d, t\.quest\) === 1 && t\.gifts\.every\(\(\[id\]\) => storedHas\(d, id\)\)\)\) break;/, 'the record read waits for the gifts, not only the journals');
   for (const t of T) assert.ok(s.includes(`{ npc: '${t.npc}', topic: '${t.topic}', told: ['${t.told[0]}', '${t.told[1]}'], quest: '${t.quest}', welcome: '${t.welcome}', again: '${t.again}'`), `the scenario's row for ${t.npc}`);
 });
 

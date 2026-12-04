@@ -6,6 +6,7 @@
 // Pinned without a browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,11 +28,11 @@ test('s1545: every frame has its own plate, taken right after it', { skip }, () 
   const frame = src.slice(src.indexOf('const frame = async'), src.indexOf("const solid = await frame('solid')"));
   assert.ok(frame.indexOf('shot(ctx, b, name)') >= 0 && frame.indexOf('shot(ctx, b, name)') < frame.indexOf('place(ctx, a, A_AWAY)'), 'the frame comes first');
   assert.ok(frame.indexOf('place(ctx, a, A_AWAY)') < frame.indexOf('-plate`)'), 'then A away, then the plate');
-  for (const k of ['solid', 'cham', 'invis', 'after']) assert.match(src, new RegExp(`const ${k} = await frame\\('${k}'\\)`));
+  for (const k of ['solid', 'cham', 'invis', 'after']) srcMatch(src, new RegExp(`const ${k} = await frame\\('${k}'\\)`));
   const judge = src.slice(src.indexOf("const after = await frame('after')"));
-  assert.match(judge, /opacity\(solid\.plate, solid\.img, f\.plate, f\.img, mask\)/);
-  assert.match(judge, /controlDrift\(v\.plate, v\.img\)/);
-  assert.doesNotMatch(src, /shot\(ctx, b, 'plate'\)/, 'no single shared plate');
+  srcMatch(judge, /opacity\(solid\.plate, solid\.img, f\.plate, f\.img, mask\)/);
+  srcMatch(judge, /controlDrift\(v\.plate, v\.img\)/);
+  srcNoMatch(src, /shot\(ctx, b, 'plate'\)/, 'no single shared plate');
 });
 
 test('s1545: controlDrift reads the lower-left quarter only (not the sky)', { skip }, async () => {
@@ -73,7 +74,7 @@ test('s1545: every client closes the first-join tour before the first frame', { 
 // no frame ever had an effect on A. A now casts for real (s156's castSelf) and B's puppet must carry it.
 test('s1545: A casts each effect for real and B\'s puppet carries it before the frame', { skip }, () => {
   const src = readFileSync(FILE, 'utf8');
-  assert.doesNotMatch(src, /runLine\([^)]*Player->Cast/, 'Player->Cast on the player selects, never casts');
+  srcNoMatch(src, /runLine\([^)]*Player->Cast/, 'Player->Cast on the player selects, never casts');
   const body = src.slice(src.indexOf("const solid = await frame('solid')"));
   for (const [cast, fr] of <[string, string][]>[["castSelf(ctx, a, 'chameleon'", "frame('cham')"], ["castSelf(ctx, a, 'invisibility'", "frame('invis')"]]) {
     const at = body.indexOf(cast), carry = body.indexOf('puppetCarries(ctx, b, idA, 1', at), f = body.indexOf(fr);

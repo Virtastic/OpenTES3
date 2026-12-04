@@ -9,6 +9,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -65,8 +66,8 @@ test('OT3-1454: isAggressive spares an avatar carrying its clan\'s Specials, aft
   const inCombat = fn.indexOf('isInCombat(target)');
   const clan = fn.indexOf('MWMP::clanSpecialsFor(');
   assert.ok(inCombat > 0 && clan > inCombat, 'the clan check follows the already-in-combat check');
-  assert.match(fn, /target != getPlayer\(\) && MWMP::isAvatar\(target\.getCellRef\(\)\.getRefNum\(\)\)/);
-  assert.match(fn, /script\.is<ESM::StringRefId>\(\) \? MWMP::clanSpecialsFor\(script\.getRefIdString\(\)\)/);
-  assert.match(fn, /getSpells\(\)\.hasSpell\(\s*ESM::RefId::stringRefId\(specials\)\)\)\s*return false;/);
+  srcMatch(fn, /target != getPlayer\(\) && MWMP::isAvatar\(target\.getCellRef\(\)\.getRefNum\(\)\)/);
+  srcMatch(fn, /script\.is<ESM::StringRefId>\(\) \? MWMP::clanSpecialsFor\(script\.getRefIdString\(\)\)/);
+  srcMatch(fn, /getSpells\(\)\.hasSpell\(\s*ESM::RefId::stringRefId\(specials\)\)\)\s*return false;/);
   assert.ok(clan < fn.indexOf('getFightTerm(actor, target)'));
 });

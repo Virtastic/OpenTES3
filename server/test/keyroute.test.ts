@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -61,21 +62,21 @@ test('key route while downed: G gives up, H calls for help, by physical key', op
 });
 
 test('no page key handler still takes T, and the Lua side no longer opens chat on it', opts, () => {
-  assert.doesNotMatch(html, /k === 't'/, 'the old T branch is gone');
-  assert.match(html, /var act = omwKeyRoute\(e, \{/, 'the world handler goes through the route');
-  assert.match(html, /omwKeyRoute\(e, \{ downed: true \}\)/, 'so does the downed one');
-  assert.match(html, /Press <span class="key">Enter<\/span> to talk/, 'the tour names Enter');
+  srcNoMatch(html, /k === 't'/, 'the old T branch is gone');
+  srcMatch(html, /var act = omwKeyRoute\(e, \{/, 'the world handler goes through the route');
+  srcMatch(html, /omwKeyRoute\(e, \{ downed: true \}\)/, 'so does the downed one');
+  srcMatch(html, /Press <span class="key">Enter<\/span> to talk/, 'the tour names Enter');
   const lua = new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url);
-  if (existsSync(lua)) assert.doesNotMatch(readFileSync(lua, 'utf8'), /key\.symbol == 't'/);
+  if (existsSync(lua)) srcNoMatch(readFileSync(lua, 'utf8'), /key\.symbol == 't'/);
 });
 
 test('gamepad: the page says honestly what a controller cannot reach', opts, () => {
   const m = /\/\*PADNOTE\*\/([\s\S]*?)\/\*END PADNOTE\*\//.exec(html);
   assert.ok(m, 'note block present');
   const note = new Function(`${m[1]}; return PAD_NOTE;`)() as string;
-  assert.match(note, /Chat, the Social window and the page's pop-ups still need the keyboard and mouse/);
-  assert.match(html, /addEventListener\('gamepadconnected'/);
-  assert.match(html, /n\.id = 'omw-pad-note'; n\.setAttribute\('role', 'status'\)/);
+  srcMatch(note, /Chat, the Social window and the page's pop-ups still need the keyboard and mouse/);
+  srcMatch(html, /addEventListener\('gamepadconnected'/);
+  srcMatch(html, /n\.id = 'omw-pad-note'; n\.setAttribute\('role', 'status'\)/);
 });
 
 test('OT3-278: a live trade toast answers to Y/N in the world, never inside an engine window or a panel', opts, () => {
@@ -93,17 +94,17 @@ test('OT3-278: server prompts never open the Social panel by themselves', opts, 
   // The one allowed opener: a trade the player accepted (phase 'open') brings its card up. Since
   // OT3-952 that decision is omwTradeCardStep's (act 'open' only for phase 'open' with the panel
   // shut; tradebusy.test.ts runs it), dispatched here.
-  assert.doesNotMatch(poll.replace(/else if \(tstep\.act === 'open'\)\{ sTab = 'friends'; openSocial\(\); \}/, ''), /openSocial\(\)/);
-  assert.match(html, /if \(tro\.phase === 'open'\) return socialOpen \? \{ act: null, byTrade: byTrade \} : \{ act: 'open', byTrade: true \};/);
-  assert.match(poll, /omwPromptShow\(\{ kind: 'trade'/);
+  srcNoMatch(poll.replace(/else if \(tstep\.act === 'open'\)\{ sTab = 'friends'; openSocial\(\); \}/, ''), /openSocial\(\)/);
+  srcMatch(html, /if \(tro\.phase === 'open'\) return socialOpen \? \{ act: null, byTrade: byTrade \} : \{ act: 'open', byTrade: true \};/);
+  srcMatch(poll, /omwPromptShow\(\{ kind: 'trade'/);
 });
 
 test('OT3-278: a session reset closes the page overlays that held the Interface mode and drops a stale prompt', opts, () => {
   const i = html.indexOf("if ((m.sessionReset || '') !== seenSessionReset)");
   assert.ok(i > 0);
   const blk = html.slice(i, i + 300);
-  assert.match(blk, /omwPromptClear\(\); if \(socialOpen\) closeSocial\(\); if \(chatOpen\) closeChat\(\);/);
-  assert.match(blk, /var first = seenSessionReset === null/, 'the first poll after load is not a reset');
+  srcMatch(blk, /omwPromptClear\(\); if \(socialOpen\) closeSocial\(\); if \(chatOpen\) closeChat\(\);/);
+  srcMatch(blk, /var first = seenSessionReset === null/, 'the first poll after load is not a reset');
 });
 
 test('OT3-278: Enter opens chat over shopping/looting/inventory/journal, never over dialogue, books, name fields or a message box', opts, () => {
@@ -135,25 +136,25 @@ test('OT3-278 layout contract: overlays yield to engine windows, not to our own 
   assert.equal(l({ uiMode: 'none', guiScale: 100, pageScale: 1 }).scale, 4, 'clamped');
   // the CSS reads the reserve and fades the closed chat feed in an engine window (the party frame
   // and compass are the engine's own HUD since OT3-296)
-  assert.match(html, /bottom:calc\(14px \+ var\(--omw-hud-reserve-b, 84px\)\)/);
-  assert.match(html, /body\.omw-engine-window #omw-chat:not\(\.active\) \.feed\{ opacity:0;/);
+  srcMatch(html, /bottom:calc\(14px \+ var\(--omw-hud-reserve-b, 84px\)\)/);
+  srcMatch(html, /body\.omw-engine-window #omw-chat:not\(\.active\) \.feed\{ opacity:0;/);
   // 1366x768: the feed stays inside 42vw and 24vh
-  assert.match(html, /width:min\(440px, 42vw\)/);
-  assert.match(html, /height:min\(190px, 24vh\)/);
+  srcMatch(html, /width:min\(440px, 42vw\)/);
+  srcMatch(html, /height:min\(190px, 24vh\)/);
 });
 
 test('OT3-278: the harness login switches (mpauto, pass) are honoured on loopback pages only', opts, () => {
-  assert.match(html, /var harnessHost = \/\^\(127\\\.0\\\.0\\\.1\|localhost/);
-  assert.match(html, /var mpPass = harnessHost \? /);
-  assert.match(html, /if \(harnessHost && \/\[\?&\]mpauto=1/);
+  srcMatch(html, /var harnessHost = \/\^\(127\\\.0\\\.0\\\.1\|localhost/);
+  srcMatch(html, /var mpPass = harnessHost \? /);
+  srcMatch(html, /if \(harnessHost && \/\[\?&\]mpauto=1/);
 });
 
 test('OT3-278: online, a lowered actors processing range is raised to the page\'s online floor', opts, () => {
   const i = html.indexOf('ONLINE, THE ACTORS PROCESSING RANGE HAS A FLOOR');
   assert.ok(i > 0);
   const blk = html.slice(i, i + 1400);
-  assert.match(blk, /if \(ENV\.OPENMW_MP_URL && FS\.analyzePath\(ucfg2\)\.exists\)/);
-  assert.match(blk, /Number\(mR\[1\]\) < floorR/);
+  srcMatch(blk, /if \(ENV\.OPENMW_MP_URL && FS\.analyzePath\(ucfg2\)\.exists\)/);
+  srcMatch(blk, /Number\(mR\[1\]\) < floorR/);
 });
 
 test('OT3-763: in character creation Enter and O say they unlock later; Enter answers a whisper', opts, () => {
@@ -168,7 +169,7 @@ test('OT3-763: in character creation Enter and O say they unlock later; Enter an
   assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: false, netHold: true }), null, 'nothing behind Reconnecting');
   assert.equal(r({ code: 'Enter', key: 'Enter' }, { ready: false, whisperIn: true, engineWindow: true }), null, 'an engine window keeps Enter');
   // the page shows the toast and lets the key reach the game
-  assert.match(html, /if \(act === 'locked'\)\{ showCgNote\(\); return; \}/);
+  srcMatch(html, /if \(act === 'locked'\)\{ showCgNote\(\); return; \}/);
 });
 
 // OT3-1063 (finding 035): the Social key is the one bound in Options > Controls. Binding O to
@@ -212,16 +213,16 @@ test('finding 035: SDL scancodes name the physical keys the page sees (e.code)',
 });
 
 test('finding 035: the binding reaches the page: engine getter, mp.actionKey, social.lua mirror, the route call', opts, () => {
-  assert.match(html, /socialKey: \(mpState\(\) \|\| \{\}\)\.socialKey \}\);/, 'the keydown handler hands the mirror to the route');
+  srcMatch(html, /socialKey: \(mpState\(\) \|\| \{\}\)\.socialKey \}\);/, 'the keydown handler hands the mirror to the route');
   const root = new URL('../../', import.meta.url);
   const lua = new URL('openmw/files/data/scripts/mp/social.lua', root);
   const cpp = new URL('openmw/apps/openmw/mwmp/luabindings.cpp', root);
   if (!existsSync(lua) || !existsSync(cpp)) return;
   const l = readFileSync(lua, 'utf8');
-  assert.match(l, /mp\.actionKey\('social'\)/);
-  assert.match(l, /set\('socialKey', v\)/);
-  assert.match(l, /onFrame = function\(\)\s*mirrorSocialKey\(/);
+  srcMatch(l, /mp\.actionKey\('social'\)/);
+  srcMatch(l, /set\('socialKey', v\)/);
+  srcMatch(l, /onFrame = function\(\)\s*mirrorSocialKey\(/);
   const c = readFileSync(cpp, 'utf8');
-  assert.match(c, /api\["actionKey"\]/);
-  assert.match(c, /getActionKeyScancode\(MWInput::A_Social\)/);
+  srcMatch(c, /api\["actionKey"\]/);
+  srcMatch(c, /getActionKeyScancode\(MWInput::A_Social\)/);
 });

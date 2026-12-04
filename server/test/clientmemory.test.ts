@@ -6,6 +6,7 @@
 // Executes the page's MEMWATCH block against a fake heap.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { observeClientMemory } from '../src/net/http';
 import { metrics, renderMetrics } from '../src/metrics';
@@ -26,10 +27,10 @@ test('server: the telemetry heapMb is filed by tier; [mem] lines are counted by 
   assert.equal(observeClientMemory('[mem] something else'), undefined);
   assert.equal(observeClientMemory('chat: [mem] oom'), undefined, 'only a line that starts with it');
   const out = renderMetrics();
-  assert.match(out, /omwmp_client_wasm_heap_mb_bucket\{tier="high",le="3072"\} 1/);
-  assert.match(out, /omwmp_client_wasm_heap_mb_bucket\{tier="high",le="2560"\} 0/);
-  assert.match(out, /omwmp_client_wasm_heap_mb_count\{tier="unknown"\} 1/, 'an unknown tier is one label, not the client\'s text');
-  for (const k of ['warn', 'critical', 'oom']) assert.match(out, new RegExp(`omwmp_client_memory_events_total\\{kind="${k}"\\} 1`));
+  srcMatch(out, /omwmp_client_wasm_heap_mb_bucket\{tier="high",le="3072"\} 1/);
+  srcMatch(out, /omwmp_client_wasm_heap_mb_bucket\{tier="high",le="2560"\} 0/);
+  srcMatch(out, /omwmp_client_wasm_heap_mb_count\{tier="unknown"\} 1/, 'an unknown tier is one label, not the client\'s text');
+  for (const k of ['warn', 'critical', 'oom']) srcMatch(out, new RegExp(`omwmp_client_memory_events_total\\{kind="${k}"\\} 1`));
 });
 
 type El = { id: string; className: string; textContent: string; style: Record<string, string>; children: El[];
@@ -75,15 +76,15 @@ test('page: heap measured; past the tier budget a note and one [mem] warn; past 
   assert.equal(p.logs.length, 0);
   p.heap.bytes = 4200 * 1048576; p.M.sample();
   assert.equal(p.M.level, 'warn');
-  assert.match(p.logs[0]![0], /^\[mem\] warn heapMb=4200 budgetMb=4096 tier=high jsMb=50 puppets=3 growFailed=0/);
-  assert.match(p.note()!.textContent, /using a lot of memory \(4\.1 GB\)/);
+  srcMatch(p.logs[0]![0], /^\[mem\] warn heapMb=4200 budgetMb=4096 tier=high jsMb=50 puppets=3 growFailed=0/);
+  srcMatch(p.note()!.textContent, /using a lot of memory \(4\.1 GB\)/);
   p.M.sample();
   assert.equal(p.logs.length, 1, 'said once');
   p.heap.bytes = 6200 * 1048576; p.M.sample();
   assert.equal(p.M.level, 'critical');
   assert.deepEqual([p.logs[1]![0].slice(0, 14), p.logs[1]![1]], ['[mem] critical', 'err'], 'critical ships as an error line');
   const n = p.note()!;
-  assert.match(n.textContent, /close to running out of memory .*Rejoin at a safe moment/);
+  srcMatch(n.textContent, /close to running out of memory .*Rejoin at a safe moment/);
   assert.equal(n.children.length, 1, 'the note carries the rejoin button');
   assert.equal(n.children[0]!.textContent, 'Rejoin now');
   n.children[0]!.click!();
@@ -99,7 +100,7 @@ test('page: ?memcap makes growth fail like a full machine; ?membudget overrides 
   assert.equal(p.M.grows, 1);
   assert.throws(() => p.mem.wasmMemory.grow(8192), /Maximum memory size exceeded \(memcap 2000 MB\)/);
   assert.equal(p.M.growFailed, 1);
-  assert.match(p.logs.find(([t]) => t.startsWith('[mem] oom'))![0], /growth refused at 2304 MB \(memcap test hook\)/);
+  srcMatch(p.logs.find(([t]) => t.startsWith('[mem] oom'))![0], /growth refused at 2304 MB \(memcap test hook\)/);
   p.M.sample();
   assert.equal(p.M.level, 'critical', 'a failed growth is critical whatever the size');
 });
@@ -118,12 +119,12 @@ test('page: an out-of-memory abort says so and offers a rejoin; other aborts unc
   const at = html.indexOf('onAbort: function(w){');
   assert.ok(at > 0);
   const fn = html.slice(at, html.indexOf('setStatus:', at));
-  assert.match(fn, /\/memory\|\\bOOM\\b\|enlarge\|bad_alloc\/i\.test/);
-  assert.match(fn, /mem && mem\.growFailed > 0/);
-  assert.match(fn, /'The game ran out of memory'/);
-  assert.match(fn, /actionLabel: window\.__omwMPEnabled \? 'Rejoin' : 'Reload'/);
-  assert.match(fn, /append\('\[mem\] oom heapMb=/);
-  assert.match(fn, /'The game hit a fatal error'/);
+  srcMatch(fn, /\/memory\|\\bOOM\\b\|enlarge\|bad_alloc\/i\.test/);
+  srcMatch(fn, /mem && mem\.growFailed > 0/);
+  srcMatch(fn, /'The game ran out of memory'/);
+  srcMatch(fn, /actionLabel: window\.__omwMPEnabled \? 'Rejoin' : 'Reload'/);
+  srcMatch(fn, /append\('\[mem\] oom heapMb=/);
+  srcMatch(fn, /'The game hit a fatal error'/);
 });
 
 // OT3-1655: the old judgement read heapMb, the fixed 1.5 GiB reservation, so a low-tier tab holding
@@ -138,7 +139,7 @@ test('page: usedMb + jsMb is judged against the tier budget; usage alone puts no
   assert.equal(p.M.level, 'ok', '500 + 50 is inside the low budget');
   used.mb = 1250; p.M.sample();
   assert.equal(p.M.level, 'warn', 'heapMb is still 1536 (under the old 2048) but 1250 + 50 is over 1100');
-  assert.match(p.logs[0]![0], /^\[mem\] warn heapMb=1536 usedMb=1250 judgedMb=1300 budgetMb=1100 tier=low jsMb=50/);
+  srcMatch(p.logs[0]![0], /^\[mem\] warn heapMb=1536 usedMb=1250 judgedMb=1300 budgetMb=1100 tier=low jsMb=50/);
   assert.equal(p.note(), undefined, 'no note for usage');
   used.mb = 1700; p.M.sample();
   assert.equal(p.M.level, 'critical');
@@ -155,5 +156,5 @@ test('page: with the allocator export a failed growth still shows the rejoin not
   assert.throws(() => p.mem.wasmMemory.grow(8192));
   p.M.sample();
   assert.equal(p.M.level, 'critical');
-  assert.match(p.note()!.textContent, /close to running out of memory/);
+  srcMatch(p.note()!.textContent, /close to running out of memory/);
 });

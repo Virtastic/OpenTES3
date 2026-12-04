@@ -9,6 +9,7 @@
 // the matrix planner plays both contracts with the same lines and seams.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -22,16 +23,16 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s495: one scenario of that id, a Fighter and a Thief, the pay asked before B\'s own kill, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s495-/.test(f)), ['s495-hard-heart-two-guilds.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /await member\(ctx, a, FG\);\s+await member\(ctx, b, TG\);/, 'A is the Fighter, B the Thief');
-  assert.match(s, /seam\(ctx, c, `\$\{g\.faction\} rank/, 'the rank and the contract before are logged seams');
-  assert.match(s, /seam\(ctx, c, `from "\$\{from\.name\}" to "\$\{to\.name\}" by PositionCell/, 'the trips are logged seams');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /await member\(ctx, a, FG\);\s+await member\(ctx, b, TG\);/, 'A is the Fighter, B the Thief');
+  srcMatch(s, /seam\(ctx, c, `\$\{g\.faction\} rank/, 'the rank and the contract before are logged seams');
+  srcMatch(s, /seam\(ctx, c, `from "\$\{from\.name\}" to "\$\{to\.name\}" by PositionCell/, 'the trips are logged seams');
   // Step 3 comes before B's kill: B asks Stacey with only A's kill behind it.
   const ask = s.indexOf('// --- 3. B asks Stacey'), killB = s.indexOf('killUntil(ctx, b, SJORING');
   assert.ok(ask > 0 && killB > ask, 'B asks Stacey before its own kill');
-  assert.match(s, /heard\.includes\(INFO\.tgPay\) \|\| heard\.includes\(INFO\.tgPayUnasked\)/);
+  srcMatch(s, /heard\.includes\(INFO\.tgPay\) \|\| heard\.includes\(INFO\.tgPayUnasked\)/);
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s495 \| s495-hard-heart-two-guilds\.mjs \|/m, 'JOURNEY.md has the s495 row');
+  srcMatch(journey, /^\| s495 \| s495-hard-heart-two-guilds\.mjs \|/m, 'JOURNEY.md has the s495 row');
 });
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
@@ -60,7 +61,7 @@ test('s495 on the retail masters: the INFOs, the halls and the planner agree wit
     assert.ok(info, `INFO ${id(k)} (${k}) is in the topic "sjoring hard-heart"`);
     assert.equal(info.actor, actor, `${k} is ${actor}'s`);
     assert.ok(cond(info.conds), `${k}: its filter ${JSON.stringify(info.conds)}`);
-    for (const re of result) assert.match(info.result, re, `${k}: ${JSON.stringify(info.result)}`);
+    for (const re of result) srcMatch(info.result, re, `${k}: ${JSON.stringify(info.result)}`);
   }
   // The halls: each trip's door stands in the hall it leaves; Sjoring stands near the arrival spot.
   const halls: Record<string, { name: string; at: number[]; via: string }> = {};
@@ -82,5 +83,5 @@ test('s495 on the retail masters: the INFOs, the halls and the planner agree wit
   assert.deepEqual(step('fg_killhardheart', 10)?.seams?.filter((x) => x.k === 'faction'), [{ k: 'faction', id: 'fighters guild', rank: 8 }]);
   assert.deepEqual(step('tg_killhardheart', 10)?.seams?.filter((x) => x.k === 'faction'), [{ k: 'faction', id: 'thieves guild', rank: 1 }]);
   assert.ok(step('tg_killhardheart', 100)?.seams?.some((x) => x.k === 'dead' && x.npc === 'sjoring hard-heart'), 'the planner kills the same Sjoring');
-  for (const [g, rank] of [['FG', 8], ['TG', 1]] as const) assert.match(s, new RegExp(`${g} = \\{ faction: '[a-z ]+', rank: ${rank},`), `${g}'s rank is the planner's`);
+  for (const [g, rank] of [['FG', 8], ['TG', 1]] as const) srcMatch(s, new RegExp(`${g} = \\{ faction: '[a-z ]+', rank: ${rank},`), `${g}'s rank is the planner's`);
 });

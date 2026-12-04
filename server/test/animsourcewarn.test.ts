@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -15,8 +16,8 @@ test('OT3-1493: the missing-bone warning is gated by a once-per-(mesh, kf, bone)
   const at = s.indexOf("can't find bone");
   assert.ok(at > 0);
   const block = s.slice(s.lastIndexOf('if (found == nodeMap.end())', at), at);
-  assert.match(block, /sWarned\.insert\(baseModel \+ '\|' \+ std::string\(kfname\.value\(\)\) \+ '\|' \+ bonename\)\.second/);
-  assert.match(block, /if \(first\)\s*\n\s*Log\(Debug::Warning\)/);
-  assert.match(s, /#include <set>/);
-  assert.match(s, /#include <mutex>/);
+  srcMatch(block, /sWarned\.insert\(baseModel \+ '\|' \+ std::string\(kfname\.value\(\)\) \+ '\|' \+ bonename\)\.second/);
+  srcMatch(block, /if \(first\)\s*\n\s*Log\(Debug::Warning\)/);
+  srcMatch(s, /#include <set>/);
+  srcMatch(s, /#include <mutex>/);
 });

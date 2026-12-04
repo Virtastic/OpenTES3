@@ -9,6 +9,7 @@
 // halls' doors and placements.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -22,11 +23,11 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1185: one scenario of that id, one Great House each, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1185-/.test(f)), ['s1185-one-great-house-each.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /join\(ctx, a, HALL\.redoran, 'redoran'[\s\S]*join\(ctx, b, HALL\.telvanni, 'telvanni'/, 'A joins Redoran, then B Telvanni');
-  assert.match(s, /WARN: \$\{c\.name\}: the real join did not make/, 'a refused real join falls back to the hook, logged');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /join\(ctx, a, HALL\.redoran, 'redoran'[\s\S]*join\(ctx, b, HALL\.telvanni, 'telvanni'/, 'A joins Redoran, then B Telvanni');
+  srcMatch(s, /WARN: \$\{c\.name\}: the real join did not make/, 'a refused real join falls back to the hook, logged');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1185 \| s1185-one-great-house-each\.mjs \|/m, 'JOURNEY.md has the s1185 row');
+  srcMatch(journey, /^\| s1185 \| s1185-one-great-house-each\.mjs \|/m, 'JOURNEY.md has the s1185 row');
 });
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
@@ -69,7 +70,7 @@ test('s1185 on the retail masters: the join and refusal lines, their order, Band
     assert.equal(info.pcFaction, pcf, `INFO ${k}'s PC faction`);
     const ch = info.conds.find((c) => c.fn === '50');
     assert.equal(ch ? ch.value : null, choice, `INFO ${k}'s Choice filter`);
-    if (result) assert.match(info.result, result, `INFO ${k}: result ${JSON.stringify(info.result)}`);
+    if (result) srcMatch(info.result, result, `INFO ${k}: result ${JSON.stringify(info.result)}`);
     else if (pcf) assert.ok(!/PCJoinFaction/i.test(info.result), `INFO ${k} (a refusal) joins nobody`);
   }
   // Each "already in another House" refusal answers before the join menu.
@@ -84,7 +85,7 @@ test('s1185 on the retail masters: the join and refusal lines, their order, Band
   }
   // Banden Indarys: there for a non-Redoran only; placed once, in Indarys Manor.
   assert.deepEqual(db.attached.get('bandenindarysscript'), ['banden indarys']);
-  assert.match(String(db.scripts.get('bandenindarysscript')), /if \( CellChanged == 0 \)\s+Return[\s\S]*if \( GetPCRank "Redoran" == -1 \)\s+Enable\s+else\s+Disable/i);
+  srcMatch(String(db.scripts.get('bandenindarysscript')), /if \( CellChanged == 0 \)\s+Return[\s\S]*if \( GetPCRank "Redoran" == -1 \)\s+Enable\s+else\s+Disable/i);
   assert.deepEqual((db.refsById.get('banden indarys') ?? []).map((r) => r.cell), ['indarys manor']);
   // Halls: the doors the script lines run on, the joiners where the scenario looks for them.
   const halls = [...s.matchAll(/name: '([^']+)', at: \[[^\]]+\], via: '([^']+)'(?:, npc: '([^']+)')?/g)];

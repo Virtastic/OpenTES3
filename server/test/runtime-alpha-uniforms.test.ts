@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -46,10 +47,10 @@ test('TransparencyUpdater overrides and updates osg_FrontMaterial_diffuse on the
   const add = 'new osg::Uniform("osg_FrontMaterial_diffuse", osg::Vec4f(1, 1, 1, mAlpha)), ov)';
   assert.ok(defaults.includes(add), 'setDefaults adds the diffuse uniform with OVERRIDE');
   assert.ok(webGuarded(defaults, add), 'under #ifdef __EMSCRIPTEN__');
-  assert.match(defaults, /osg::StateAttribute::ON \| osg::StateAttribute::OVERRIDE;/);
+  srcMatch(defaults, /osg::StateAttribute::ON \| osg::StateAttribute::OVERRIDE;/);
   const upd = 'stateset->getUniform("osg_FrontMaterial_diffuse")';
   assert.ok(apply.includes(upd) && webGuarded(apply, upd), 'apply writes the alpha into the uniform');
-  assert.match(apply, /u->set\(osg::Vec4f\(1, 1, 1, mAlpha\)\)/);
+  srcMatch(apply, /u->set\(osg::Vec4f\(1, 1, 1, mAlpha\)\)/);
 });
 
 test('AlphaController::apply writes the faded diffuse into osg_FrontMaterial_diffuse on the web', engine, () => {
@@ -57,7 +58,7 @@ test('AlphaController::apply writes the faded diffuse into osg_FrontMaterial_dif
   const apply = body(src, /void AlphaController::apply\(osg::StateSet\* stateset, osg::NodeVisitor\* nv\)\s*\{/);
   const upd = 'stateset->getUniform("osg_FrontMaterial_diffuse")';
   assert.ok(apply.includes(upd) && webGuarded(apply, upd), 'apply pushes the uniform under the web guard');
-  assert.match(apply, /u->set\(diffuse\)/);
+  srcMatch(apply, /u->set\(diffuse\)/);
 });
 
 // The uniform ShaderVisitor made sits on the template's stateset, shared by every instance of the
@@ -75,5 +76,5 @@ test('TransparencyUpdater allocates its uniforms per actor stateset', engine, ()
   const src = readFileSync(anim, 'utf8');
   // One updater per Animation, as a cull callback: StateSetUpdater gives each cull visitor a new
   // osg::StateSet, so the uniforms setDefaults adds there are never shared between actors.
-  assert.match(src, /mTransparencyUpdater = new TransparencyUpdater\(alpha\);\s*mObjectRoot->addCullCallback\(mTransparencyUpdater\);/);
+  srcMatch(src, /mTransparencyUpdater = new TransparencyUpdater\(alpha\);\s*mObjectRoot->addCullCallback\(mTransparencyUpdater\);/);
 });

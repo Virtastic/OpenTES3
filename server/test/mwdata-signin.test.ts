@@ -11,6 +11,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer, type Server } from 'node:http';
@@ -77,7 +78,7 @@ test('OT3-1413: nothing is served to a request that is not signed in (every rout
   try {
     for (const [why, headers] of NOT_SIGNED_IN) {
       for (const line of await statuses(h.base, headers))
-        assert.match(line, / 404 no-store$/, `${why}: ${line}`);
+        srcMatch(line, / 404 no-store$/, `${why}: ${line}`);
     }
   } finally { await h.stop(); }
 });
@@ -87,7 +88,7 @@ test('OT3-1413: a signed-in invited session gets the data (Bearer and the omw_mw
   try {
     for (const headers of [{ authorization: 'Bearer tok-invited' }, { cookie: `${MWDATA_COOKIE}=tok-invited` }] as Record<string, string>[]) {
       for (const line of await statuses(h.base, headers))
-        assert.match(line, / (200|206)$/, `invited ${JSON.stringify(headers)}: ${line}`);
+        srcMatch(line, / (200|206)$/, `invited ${JSON.stringify(headers)}: ${line}`);
     }
     const r = await fetch(h.base + '/mwdata/Morrowind.esm', { headers: { authorization: 'Bearer tok-invited', range: 'bytes=2-4' } });
     assert.equal(r.status, 206);
@@ -100,11 +101,11 @@ test('OT3-1413: signed in is not enough on its own: not invited, not an owner, o
   try {
     for (const tok of ['tok-plain', 'tok-banned']) {
       for (const line of await statuses(h.base, { authorization: `Bearer ${tok}` }))
-        assert.match(line, / 404 no-store$/, `${tok}: ${line}`);
+        srcMatch(line, / 404 no-store$/, `${tok}: ${line}`);
     }
     // A verified owner still reads it (the upload path the online game uses).
     for (const line of await statuses(h.base, { authorization: 'Bearer tok-owner' }))
-      assert.match(line, / (200|206)$/, `owner: ${line}`);
+      srcMatch(line, / (200|206)$/, `owner: ${line}`);
   } finally { await h.stop(); }
 });
 

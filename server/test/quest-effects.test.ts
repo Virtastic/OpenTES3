@@ -5,6 +5,7 @@
 // stages, reports and audits both, and leaves out what the tables cannot say safely.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
@@ -49,22 +50,22 @@ test('pure: stages up to n, one fact per ref in rank order; ambiguous, unknown a
   assert.deepEqual(p.changes.map((c) => [c.refKey, c.fact]), [
     ['c:12:1', { t: 'lock', level: 0 }], ['c:10:1', { t: 'dead' }], ['c:11:1', { t: 'disabled' }]]);
   const why = Object.fromEntries(p.skipped.map((s) => [`${s.op} ${s.target}`, s.why]));
-  assert.match(why['kill guard']!, /ambiguous: 2 refs/);
-  assert.match(why['additem gold_001']!, /not a world fact/);
-  assert.match(why['lock door_a']!, /lock level/);
-  assert.match(why['move npc_a']!, /destination/);
+  srcMatch(why['kill guard']!, /ambiguous: 2 refs/);
+  srcMatch(why['additem gold_001']!, /not a world fact/);
+  srcMatch(why['lock door_a']!, /lock level/);
+  srcMatch(why['move npc_a']!, /destination/);
   assert.ok(!p.skipped.some((s) => s.target === 'npc_b' && s.op === 'kill'), 'unattributed effects are never considered');
 
   // Stage 40: enabling npc_b undoes the disable (no fact left); enabling the dead npc_a contradicts.
   p = planQuestEffects(t, refsById, undefined, 'q_a', 40);
   assert.deepEqual(p.changes.map((c) => c.refKey).sort(), ['c:10:1', 'c:12:1']);
-  assert.match(p.skipped.find((s) => s.op === 'enable' && s.target === 'npc_a')!.why, /no phase-relevant ref|contradicts/);
+  srcMatch(p.skipped.find((s) => s.op === 'enable' && s.target === 'npc_a')!.why, /no phase-relevant ref|contradicts/);
 
   // A fact the character already has that outranks the effect stays (capture.ts rule).
   const facts: Record<string, CellFacts> = { [CELL]: { 'c:12:1': { t: 'dead' } } };
   p = planQuestEffects(t, refsById, facts, 'q_a', 10);
   assert.deepEqual(p.changes, []);
-  assert.match(p.skipped.find((s) => s.op === 'unlock')!.why, /dead fact outranks/);
+  srcMatch(p.skipped.find((s) => s.op === 'unlock')!.why, /dead fact outranks/);
   // Nothing at or below the first stage: nothing to do.
   assert.deepEqual(planQuestEffects(t, refsById, undefined, 'q_a', 5).changes, []);
 });
@@ -97,22 +98,22 @@ test('/quest set with and without effects, offline: facts set, later stages clea
   // Default OFF: today's behaviour, the journal moves and no fact appears.
   let out = await server.admin.exec(staff, 'quest', ['set', 'Avis', 'q_a', '30']);
   assert.ok(out.startsWith(`Set ${label}'s q_a to 30`), out);
-  assert.doesNotMatch(out, /World changes/);
+  srcNoMatch(out, /World changes/);
   assert.deepEqual(facts(), {});
 
   out = await server.admin.exec(staff, 'quest', ['set', 'Avis', 'q_a', '30', 'effects']);
-  assert.match(out, /World changes applied for .*, on disk for their next login: 3 set, 0 cleared/);
-  assert.match(out, /set 0,0 c:10:1 \(npc_a\): dead \[q_a:20 kill\]/);
-  assert.match(out, /Skipped .*ambiguous/);
+  srcMatch(out, /World changes applied for .*, on disk for their next login: 3 set, 0 cleared/);
+  srcMatch(out, /set 0,0 c:10:1 \(npc_a\): dead \[q_a:20 kill\]/);
+  srcMatch(out, /Skipped .*ambiguous/);
   assert.deepEqual(facts()[CELL], { 'c:10:1': { t: 'dead' }, 'c:11:1': { t: 'disabled' }, 'c:12:1': { t: 'lock', level: 0 } });
   assert.equal((readPlayerDoc(dataDir, charId)?.journal as Record<string, number>).q_a, 30);
 
   // Back to 20 with effects: the stage-30 fact is cleared (factadmin's quest clear), the rest stays.
   out = await server.admin.exec(staff, 'quest', ['set', 'Avis', 'q_a', '20', 'effects']);
-  assert.match(out, /Cleared 1 fact \(quest q_a\)/);
+  srcMatch(out, /Cleared 1 fact \(quest q_a\)/);
   assert.deepEqual(facts()[CELL], { 'c:10:1': { t: 'dead' }, 'c:12:1': { t: 'lock', level: 0 } });
 
-  assert.match(await server.admin.exec(staff, 'quest', ['set', 'Avis', 'q_a', '20', 'bogus']), /usage: \/quest set/);
+  srcMatch(await server.admin.exec(staff, 'quest', ['set', 'Avis', 'q_a', '20', 'bogus']), /usage: \/quest set/);
   const rows = new AdminAudit(dataDir).recent(10).filter((r) => r.cmd === 'quest');
   assert.deepEqual(rows.map((r) => r.outcome), ['error', 'ok', 'ok', 'ok']);
   const withEffects = rows[2]!;

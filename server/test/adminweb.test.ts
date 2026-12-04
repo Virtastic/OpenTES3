@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { SocialStore } from '../src/core/socialstore';
 import { TestClient, tmpDataDir } from './helpers';
@@ -27,7 +28,7 @@ test('dashboard: page is public, api needs the bearer, unknown action refused', 
 
   const page = await fetch(`${base}/admin`);
   assert.equal(page.status, 200, 'the page itself does nothing without a token, so it is servable');
-  assert.match(await page.text(), /OpenTES3 admin/);
+  srcMatch(await page.text(), /OpenTES3 admin/);
 
   assert.equal((await fetch(`${base}/admin/api/overview`)).status, 401, 'no token');
   assert.equal((await fetch(`${base}/admin/api/overview`, {
@@ -97,7 +98,7 @@ test('dashboard kick and ban act on a live player; anomalies surface per account
   // names an existing account (the same /ban the console runs).
   const banned = await act('ban', 'alice', 'spam');
   assert.equal(banned.status, 400);
-  assert.match(((await banned.json()) as { message: string }).message, /requires rank 2/);
+  srcMatch(((await banned.json()) as { message: string }).message, /requires rank 2/);
 });
 
 test('mutes persist and are enforced at delivery, including moderator mutes', async () => {
@@ -158,7 +159,7 @@ test('the shipped harness password is refused unless the operator opts in', asyn
   await c.waitJson('SessionHelloOk');
   c.register('Someone', 'harness-pass-1');
   const refusal = await c.waitDisconnect('AUTH_FAILED');
-  assert.match(String(refusal['detail']), /harness/i);
+  srcMatch(String(refusal['detail']), /harness/i);
 
   // With the opt-in it works — which is what the browser harness relies on.
   const dataDir2 = tmpDataDir();

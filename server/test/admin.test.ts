@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { DatabaseSync } from 'node:sqlite';
 import { startServer, type RunningServer } from '../src/server';
 import type { DeepPartial, Config } from '../src/config';
@@ -66,60 +67,60 @@ test('rank gating', async (t) => {
   const { c: victim } = await join(server, 'Victim');
 
   await t.test('rank 0 may run open commands and is refused privileged ones', async () => {
-    assert.match(await slash(player, '/list', /Player/), /Player/);
-    assert.match(await slash(player, '/motd', /^MOTD: /), /^MOTD: /);
+    srcMatch(await slash(player, '/list', /Player/), /Player/);
+    srcMatch(await slash(player, '/motd', /^MOTD: /), /^MOTD: /);
     for (const [cmd, need] of [['kick Victim', 1], ['tp Victim', 1], ['tpto Victim', 1],
       ['ban Victim', 2], ['unban Victim', 2], ['ipban Victim', 2], ['give Victim gold_001', 2],
       ['motd hijacked', 2], ['setrank Victim 3', 3], ['console Victim print(1)', 3]] as const) {
       const answer = await slash(player, `/${cmd}`, new RegExp(`requires rank ${need}`));
-      assert.match(answer, new RegExp(`requires rank ${need}`), `/${cmd} must be refused at rank 0: ${answer}`);
+      srcMatch(answer, new RegExp(`requires rank ${need}`), `/${cmd} must be refused at rank 0: ${answer}`);
     }
     // A refusal must not have had an effect.
-    assert.match(await slash(player, '/motd', /^MOTD: /), /^MOTD: (?!hijacked)/);
+    srcMatch(await slash(player, '/motd', /^MOTD: /), /^MOTD: (?!hijacked)/);
   });
 
   await t.test('rank 1 unlocks crowd control but nothing above it', async () => {
-    assert.match(await slash(owner, '/setrank Player 1', /moderator/), /moderator/);
-    assert.match(await slash(player, '/tpto Victim', /not in a cell yet/), /not in a cell yet/); // gate passed
-    assert.match(await slash(player, '/ban Victim', /requires rank 2/), /requires rank 2/);
-    assert.match(await slash(player, '/setrank Victim 2', /requires rank 3/), /requires rank 3/);
+    srcMatch(await slash(owner, '/setrank Player 1', /moderator/), /moderator/);
+    srcMatch(await slash(player, '/tpto Victim', /not in a cell yet/), /not in a cell yet/); // gate passed
+    srcMatch(await slash(player, '/ban Victim', /requires rank 2/), /requires rank 2/);
+    srcMatch(await slash(player, '/setrank Victim 2', /requires rank 3/), /requires rank 3/);
   });
 
   await t.test('rank 2 unlocks state changes but not escalation or console', async () => {
-    assert.match(await slash(owner, '/setrank Player 2', /admin/), /admin/);
-    assert.match(await slash(player, '/give Victim gold_001 5 event prize', /Gave 5x gold_001 to Victim/), /Gave 5x gold_001 to Victim/);
+    srcMatch(await slash(owner, '/setrank Player 2', /admin/), /admin/);
+    srcMatch(await slash(player, '/give Victim gold_001 5 event prize', /Gave 5x gold_001 to Victim/), /Gave 5x gold_001 to Victim/);
     assert.deepEqual((await victim.waitEvent('AdminGive')).value, { recordId: 'gold_001', count: 5 });
-    assert.match(await slash(player, '/motd from an admin', /MOTD set to: from an admin/), /MOTD set to: from an admin/);
-    assert.match(await slash(player, '/console Victim print(1)', /requires rank 3/), /requires rank 3/);
-    assert.match(await slash(player, '/setrank Victim 1', /requires rank 3/), /requires rank 3/);
+    srcMatch(await slash(player, '/motd from an admin', /MOTD set to: from an admin/), /MOTD set to: from an admin/);
+    srcMatch(await slash(player, '/console Victim print(1)', /requires rank 3/), /requires rank 3/);
+    srcMatch(await slash(player, '/setrank Victim 1', /requires rank 3/), /requires rank 3/);
   });
 
   await t.test('staff act only on ranks below their own (OT3-191: equal rank is refused too)', async () => {
     for (const r of ['2', '3']) {
-      assert.match(await slash(owner, `/setrank Victim ${r}`, /is now/), /is now/);
+      srcMatch(await slash(owner, `/setrank Victim ${r}`, /is now/), /is now/);
       for (const cmd of ['kick', 'ban', 'ipban', 'mute']) {
         const answer = await slash(player, `/${cmd} Victim${cmd === 'mute' ? ' perm' : ' griefing'}`, /not below your rank|usage|not available/);
-        assert.match(answer, /not below your rank|not available/, `/${cmd} on rank ${r}: ${answer}`);
+        srcMatch(answer, /not below your rank|not available/, `/${cmd} on rank ${r}: ${answer}`);
       }
     }
-    assert.match(await slash(player, '/give Victim gold_001 5', /usage: \/give/), /usage: \/give/, 'give needs a reason');
-    assert.match(await slash(owner, '/setrank Victim 0', /player/), /player/);
+    srcMatch(await slash(player, '/give Victim gold_001 5', /usage: \/give/), /usage: \/give/, 'give needs a reason');
+    srcMatch(await slash(owner, '/setrank Victim 0', /player/), /player/);
   });
 
   await t.test('unknown commands and bad arguments answer clearly', async () => {
-    assert.match(await slash(owner, '/nonsense', /Unknown command/), /Unknown command/);
-    assert.match(await slash(owner, '/kick', /usage: \/kick/), /usage: \/kick/);
-    assert.match(await slash(owner, '/kick Nobody', /No player named "Nobody"/), /No player named "Nobody"/);
-    assert.match(await slash(owner, '/give Victim gold_001 0 oops', /count must be an integer/), /count must be an integer/);
-    assert.match(await slash(owner, '/setrank Victim 9', /usage: \/setrank/), /usage: \/setrank/);
-    assert.match(await slash(owner, '/ban Nobody griefing', /No account named/), /No account named/);
+    srcMatch(await slash(owner, '/nonsense', /Unknown command/), /Unknown command/);
+    srcMatch(await slash(owner, '/kick', /usage: \/kick/), /usage: \/kick/);
+    srcMatch(await slash(owner, '/kick Nobody', /No player named "Nobody"/), /No player named "Nobody"/);
+    srcMatch(await slash(owner, '/give Victim gold_001 0 oops', /count must be an integer/), /count must be an integer/);
+    srcMatch(await slash(owner, '/setrank Victim 9', /usage: \/setrank/), /usage: \/setrank/);
+    srcMatch(await slash(owner, '/ban Nobody griefing', /No account named/), /No account named/);
   });
 
   await t.test('/console is owner-only, delivered, and disable-able', async () => {
-    assert.match(await slash(owner, '/console Victim print("hi there")', /Sent to Victim/), /Sent to Victim/);
+    srcMatch(await slash(owner, '/console Victim print("hi there")', /Sent to Victim/), /Sent to Victim/);
     assert.deepEqual((await victim.waitEvent('ConsoleCommand')).value, { script: 'print("hi there")' });
     // OT3-295: an unknown target is named as such (it was the usage line).
-    assert.match(await slash(owner, '/console Nobody print(1)', /No player named "Nobody"/), /No player named "Nobody"/);
+    srcMatch(await slash(owner, '/console Nobody print(1)', /No player named "Nobody"/), /No player named "Nobody"/);
   });
 
   owner.close(); player.close(); victim.close();
@@ -131,7 +132,7 @@ test('/console can be disabled entirely', async (t) => {
   const { c: owner } = await join(server, 'Owner');
   await server.api.world.promoteOwner('Owner');
   const { c: victim } = await join(server, 'Victim');
-  assert.match(await slash(owner, '/console Victim print(1)', /not permitted|disabled/), /not permitted|disabled/);
+  srcMatch(await slash(owner, '/console Victim print(1)', /not permitted|disabled/), /not permitted|disabled/);
   victim.sendEvent('ChatSend', { text: 'still here' });
   await victim.waitEvent('ChatMessage', (v) => (v as { text: string }).text === 'still here');
   assert.equal(victim.inbox.events.filter((e) => e.name === 'ConsoleCommand').length, 0);
@@ -147,11 +148,11 @@ test('bans', async (t) => {
 
   await t.test('a banned account is kicked and refused on reconnect', async () => {
     const { c: bad } = await join(server, 'Griefer');
-    assert.match(await slash(owner, '/ban Griefer', /usage/), /usage: \/ban/, 'OT3-187: a ban needs a reason');
-    assert.match(await slash(owner, '/ban Griefer 1h', /usage/), /usage: \/ban/, 'a span is not a reason');
-    assert.match(await slash(owner, '/ban Griefer spawn camping', /Banned Griefer: spawn camping/), /Banned Griefer: spawn camping/);
+    srcMatch(await slash(owner, '/ban Griefer', /usage/), /usage: \/ban/, 'OT3-187: a ban needs a reason');
+    srcMatch(await slash(owner, '/ban Griefer 1h', /usage/), /usage: \/ban/, 'a span is not a reason');
+    srcMatch(await slash(owner, '/ban Griefer spawn camping', /Banned Griefer: spawn camping/), /Banned Griefer: spawn camping/);
     const kicked = await bad.waitDisconnect('BANNED');
-    assert.match(String(kicked['detail']), /spawn camping/);
+    srcMatch(String(kicked['detail']), /spawn camping/);
     await bad.closed;
 
     const again = await TestClient.connect(server.port);
@@ -183,7 +184,7 @@ test('bans', async (t) => {
     // And unbanning lets them back in.
     const { c: owner2 } = await join(restarted, 'Owner2');
     await restarted.api.world.promoteOwner('Owner2');
-    assert.match(await slash(owner2, '/unban Griefer', /Unbanned Griefer/), /Unbanned Griefer/);
+    srcMatch(await slash(owner2, '/unban Griefer', /Unbanned Griefer/), /Unbanned Griefer/);
     const back = await TestClient.connect(restarted.port);
     back.hello();
     await back.waitJson('SessionHelloOk');
@@ -316,7 +317,7 @@ test('session resume', async (t) => {
     back.hello(); await back.waitJson('SessionHelloOk');
     back.sendJson({ t: 'SessionResume', token });
     const msg = await back.waitDisconnect('AUTH_FAILED');
-    assert.match(String(msg['detail']), /expired or unknown/, 'the old ticket is gone');
+    srcMatch(String(msg['detail']), /expired or unknown/, 'the old ticket is gone');
     await back.closed;
     assert.ok(!fresh.isClosed, 'the fresh session was not superseded');
     fresh.close(); await fresh.closed;
@@ -365,7 +366,7 @@ test('resume outside the window is refused', async (t) => {
   await back.waitJson('SessionHelloOk');
   back.sendJson({ t: 'SessionResume', token });
   const msg = await back.waitDisconnect('AUTH_FAILED');
-  assert.match(String(msg['detail']), /expired or unknown/);
+  srcMatch(String(msg['detail']), /expired or unknown/);
   back.close();
   await back.closed;
 
@@ -385,7 +386,7 @@ test('resume disabled by config', async (t) => {
   await back.waitJson('SessionHelloOk');
   back.sendJson({ t: 'SessionResume', token });
   const msg = await back.waitDisconnect('AUTH_FAILED');
-  assert.match(String(msg['detail']), /disabled/);
+  srcMatch(String(msg['detail']), /disabled/);
   back.close();
   await back.closed;
 });
@@ -412,11 +413,11 @@ test('the /status lobby payload', async (t) => {
 
   // Nothing sensitive may leak into a public endpoint.
   const raw = JSON.stringify(busy);
-  assert.doesNotMatch(raw, /127\.0\.0\.1|\bip\b|pwHash|argon2|rank|banned/i);
+  srcNoMatch(raw, /127\.0\.0\.1|\bip\b|pwHash|argon2|rank|banned/i);
 
   // /motd is reflected live.
   await server.api.world.promoteOwner('Lister');
-  assert.match(await slash(c, '/motd fresh news', /MOTD set to/), /MOTD set to/);
+  srcMatch(await slash(c, '/motd fresh news', /MOTD set to/), /MOTD set to/);
   assert.equal((await status(server))['motd'], 'fresh news');
   c.close();
   await c.closed;
@@ -483,7 +484,7 @@ test('the teleport commands move the player they name', async (t) => {
   await victim.waitEvent('PlayerCellChange');
 
   // /tp brings THEM to ME: the victim is told to go where the owner is standing.
-  assert.match(await slash(owner, '/tp Victim'), /Teleported Victim/);
+  srcMatch(await slash(owner, '/tp Victim'), /Teleported Victim/);
   const pulled = await victim.waitEvent('AdminTeleport');
   const at = pulled.value as { cellKey: string; x: number; y: number; z: number };
   assert.equal(at.cellKey, '5,5', `sent to ${at.cellKey}, but the owner is in 5,5`);
@@ -492,7 +493,7 @@ test('the teleport commands move the player they name', async (t) => {
   // /tpto sends ME to THEM, which is the opposite direction through the same code.
   victim.sendCellChange('7,7', 11, 22, 33);
   await victim.waitEvent('PlayerCellChange');
-  assert.match(await slash(owner, '/tpto Victim'), /Teleporting you/);
+  srcMatch(await slash(owner, '/tpto Victim'), /Teleporting you/);
   const went = await owner.waitEvent('AdminTeleport');
   const to = went.value as { cellKey: string; x: number; y: number; z: number };
   assert.equal(to.cellKey, '7,7', 'the operator was sent somewhere other than the target');
@@ -516,7 +517,7 @@ test('a staff /tp inside the same cell lands and is not an anomaly', async (t) =
   const me = server.roster.get(playerId)!;
   me.joinedWorldAt = Date.now() - 60_000;
   me.lastDeclared = { x: 4000, y: 4000, z: 300, at: Date.now() - 60_000 };
-  assert.match(await slash(owner, '/tp Victim'), /Teleported Victim/);
+  srcMatch(await slash(owner, '/tp Victim'), /Teleported Victim/);
   const pulled = (await victim.waitEvent('AdminTeleport')).value as { cellKey: string; x: number; y: number; z: number };
   victim.sendCellChange(pulled.cellKey, pulled.x, pulled.y, pulled.z);
   await owner.waitEvent('PlayerCellChange', (v) => (v as { id?: number; x?: number }).id === playerId && (v as { x?: number }).x === 100);

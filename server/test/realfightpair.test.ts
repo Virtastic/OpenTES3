@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -102,19 +103,19 @@ test('OT3-1003: selfDown: a body being built (0/0) is no death and no jump', { s
 
 test('OT3-1003: s434 picks by net id, goes beside a lone creature, aims with markTarget; swingUntil reads a respawn', { skip }, () => {
   const src = readFileSync(S434, 'utf8');
-  assert.match(src, /import \{[^}]*\bmarkInBoth\b[^}]*\bmarkTarget\b[^}]*\buniqueForBoth\b[^}]*\} from '\.\/_realfight\.mjs'/);
-  assert.doesNotMatch(src, /probeOf as probeRec/, 'the record-only aim is gone');
+  srcMatch(src, /import \{[^}]*\bmarkInBoth\b[^}]*\bmarkTarget\b[^}]*\buniqueForBoth\b[^}]*\} from '\.\/_realfight\.mjs'/);
+  srcNoMatch(src, /probeOf as probeRec/, 'the record-only aim is gone');
   const pick = src.slice(src.indexOf('async function pickMark'), src.indexOf('// WHAT HIT THE PLAYER'));
-  assert.match(pick, /const marks = markInBoth\(oa, ob, pa, pb, me\);/);
-  assert.match(pick, /uniqueForBoth\(oa, ob, tap\.last, me,/);
-  assert.match(pick, /besideInCell\(c, 200\), besideInCell\(c, 200, 90\)/);
-  assert.match(pick, /a\.cmd\(`snapto:\$\{sa\.x\},\$\{sa\.y\},\$\{sa\.z\}`\)[\s\S]*b\.cmd\(`snapto:\$\{sb\.x\},\$\{sb\.y\},\$\{sb\.z\}`\)/);
-  assert.match(src, /const \{ rec: victim, id: markId \} = await pickMark\(ctx, a, b\);/);
-  assert.match(src, /String\(r\.net\) === \$\{JSON\.stringify\(String\(markId\)\)\} && r\.dead === true/, 'dead is the mark\'s own row');
-  assert.match(src, /markTarget\(p, tap\.last, victim, markId, \{ now: tap\.now \}\)/);
+  srcMatch(pick, /const marks = markInBoth\(oa, ob, pa, pb, me\);/);
+  srcMatch(pick, /uniqueForBoth\(oa, ob, tap\.last, me,/);
+  srcMatch(pick, /besideInCell\(c, 200\), besideInCell\(c, 200, 90\)/);
+  srcMatch(pick, /a\.cmd\(`snapto:\$\{sa\.x\},\$\{sa\.y\},\$\{sa\.z\}`\)[\s\S]*b\.cmd\(`snapto:\$\{sb\.x\},\$\{sb\.y\},\$\{sb\.z\}`\)/);
+  srcMatch(src, /const \{ rec: victim, id: markId \} = await pickMark\(ctx, a, b\);/);
+  srcMatch(src, /String\(r\.net\) === \$\{JSON\.stringify\(String\(markId\)\)\} && r\.dead === true/, 'dead is the mark\'s own row');
+  srcMatch(src, /markTarget\(p, tap\.last, victim, markId, \{ now: tap\.now \}\)/);
   const lib = readFileSync(LIB, 'utf8');
   const su = lib.slice(lib.indexOf('export async function swingUntil'));
   const jump = su.search(/if \(lastBars && Number\(bars\.split\('\/'\)\[0\]\) > 0 && selfDown\(lastBars, bars\)\)/);
   assert.ok(jump > 0 && jump < su.indexOf('const barsOf'), 'swingUntil reads the respawn jump before its zero check');
-  assert.match(su.slice(jump, jump + 400), /died: true/);
+  srcMatch(su.slice(jump, jump + 400), /died: true/);
 });

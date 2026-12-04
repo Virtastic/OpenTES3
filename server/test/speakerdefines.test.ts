@@ -11,6 +11,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,7 +69,7 @@ test("OT3-1088: a replayed topic entry names the speaker's faction, rank, class,
     assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
     const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}`);
-    assert.match(run.stdout, /\d+ checks, 0 failed/);
+    srcMatch(run.stdout, /\d+ checks, 0 failed/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -78,9 +79,9 @@ test('OT3-1088: Journal::addTopicEntry fills the speaker first and builds no act
   const src = readFileSync(JOURNAL, 'utf8');
   const fn = src.slice(src.indexOf('void Journal::addTopicEntry('), src.indexOf('void Journal::addTopicEntry(') + 6000);
   const body = fn.slice(0, fn.indexOf('\n    }\n') + 6);
-  assert.match(src, /#include "\.\.\/mwmp\/speakerdefines\.hpp"/);
-  assert.match(body, /MWMP::fillSpeakerDefines\(info->mResponse, facts\)/);
-  assert.match(body, /Interpreter::fixDefinesDialog\(MWMP::fillSpeakerDefines/);
+  srcMatch(src, /#include "\.\.\/mwmp\/speakerdefines\.hpp"/);
+  srcMatch(body, /MWMP::fillSpeakerDefines\(info->mResponse, facts\)/);
+  srcMatch(body, /Interpreter::fixDefinesDialog\(MWMP::fillSpeakerDefines/);
   // The old path: an entry built with an empty Ptr runs fixDefinesDialog with no actor first.
-  assert.doesNotMatch(body, /JournalEntry entry\(topicId, infoId, MWWorld::Ptr\(\)\)/);
+  srcNoMatch(body, /JournalEntry entry\(topicId, infoId, MWWorld::Ptr\(\)\)/);
 });

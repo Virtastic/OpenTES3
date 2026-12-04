@@ -5,6 +5,7 @@
 // This pins, without a browser, its shape and its stall detector.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -19,9 +20,9 @@ type Mod = { stall: (t: Pt[], d?: { x: number; y: number; z: number }) => Pt | n
 test('s1563: one scenario of that id, Balmora, a route over the Odai, in JOURNEY.md', { skip }, async () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1563-/.test(f)), ['s1563-escort-crosses-balmora-bridge-and-stairs.mjs']);
   const s = readFileSync(FILE, 'utf8');
-  assert.match(s, /escort:\$\{rec\}:\$\{DEST\.x\},\$\{DEST\.y\},\$\{DEST\.z\}/);
-  assert.match(s, /e\.follow === null/);
-  assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1563 \| s1563-escort-crosses-balmora-bridge-and-stairs\.mjs \|/m);
+  srcMatch(s, /escort:\$\{rec\}:\$\{DEST\.x\},\$\{DEST\.y\},\$\{DEST\.z\}/);
+  srcMatch(s, /e\.follow === null/);
+  srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1563 \| s1563-escort-crosses-balmora-bridge-and-stairs\.mjs \|/m);
   const m = await import(FILE) as Mod;
   assert.equal(m.CELL, '-3,-2');
   // The Odai bridges (y -12960, x -19680..-18912) lie between the two bank thresholds.

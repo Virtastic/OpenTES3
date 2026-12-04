@@ -5,6 +5,7 @@
 import { unwire } from './helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { Social } from '../src/core/social';
 import { SocialStore } from '../src/core/socialstore';
@@ -106,5 +107,5 @@ test('the server ticks pushPartyUpdates every 2 s with the sim-peer pass', () =>
   // sweep loop), so match to the end of the line rather than to the first '}'.
   const tick = /setInterval\(\(\) => \{([^\n]*)\}, 2_000\)/.exec(src.slice(src.indexOf('const simPeerTick = ')));
   assert.ok(tick, 'the 2 s sim-peer tick is not where it was');
-  assert.match(tick[1]!, /simPeerPass\(\); pushStoryLicence\(\); social\.pushPartyUpdates\(\);/);
+  srcMatch(tick[1]!, /simPeerPass\(\); pushStoryLicence\(\); social\.pushPartyUpdates\(\);/);
 });

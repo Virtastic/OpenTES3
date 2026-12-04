@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { join as pjoin } from 'node:path';
@@ -245,7 +246,7 @@ test('/report writes a well-formed report with context', async (t) => {
   const filed = listReports(dataDir);
   assert.equal(filed.length, 1);
   // The id keeps the old filename shape so an operator still has a readable handle per report.
-  assert.match(filed[0]!.file, /^\d{4}-\d{2}-\d{2}T[\d-]+Z-Reporter\.json$/, `unexpected report id ${filed[0]!.file}`);
+  srcMatch(filed[0]!.file, /^\d{4}-\d{2}-\d{2}T[\d-]+Z-Reporter\.json$/, `unexpected report id ${filed[0]!.file}`);
   const doc = filed[0]!.doc;
   assert.equal(doc.reporter.name, 'Reporter');
   assert.equal(doc.reporter.account, 'reporter');
@@ -295,29 +296,29 @@ test('/reports and /chatlog are rank-gated and work at rank 1', async (t) => {
   assert.equal(await fileReport(mod, 'Loud', 'being loud'), 'ok');
 
   await t.test('rank 0 is refused at the gate', async () => {
-    assert.match(await slash(mod, '/reports', /requires rank 1/), /requires rank 1/);
-    assert.match(await slash(mod, '/chatlog Loud', /requires rank 1/), /requires rank 1/);
+    srcMatch(await slash(mod, '/reports', /requires rank 1/), /requires rank 1/);
+    srcMatch(await slash(mod, '/chatlog Loud', /requires rank 1/), /requires rank 1/);
   });
 
   await t.test('rank 1 may list reports and read chat', async () => {
-    assert.match(await slash(owner, '/setrank Mod 1', /moderator/), /moderator/);
+    srcMatch(await slash(owner, '/setrank Mod 1', /moderator/), /moderator/);
     const listed = await slash(mod, '/reports', /Mod -> Loud/);
-    assert.match(listed, /being loud/);
+    srcMatch(listed, /being loud/);
     // The gate answers the whole reply at once, one line per chat line.
     const chat = (await slash(mod, '/chatlog Loud 60')).split('\n');
-    assert.match(chat[0]!, /\[say\] Loud: first offensive thing/);
-    assert.match(chat[1]!, /\[say\] Loud: second offensive thing/);
+    srcMatch(chat[0]!, /\[say\] Loud: first offensive thing/);
+    srcMatch(chat[1]!, /\[say\] Loud: second offensive thing/);
     // Only the named player's lines come back.
     assert.ok(chat.every((l) => !/Owner:|Mod:/.test(l)), `other players leaked: ${chat.join(' | ')}`);
   });
 
   await t.test('arguments are validated rather than trusted', async () => {
-    assert.match(await slash(mod, '/chatlog', /usage: \/chatlog/), /usage: \/chatlog/);
-    assert.match(await slash(mod, '/chatlog Loud 0', /minutes must be an integer/), /minutes must be an integer/);
-    assert.match(await slash(mod, '/chatlog Loud 99999999', /minutes must be an integer/), /minutes must be an integer/);
-    assert.match(await slash(mod, '/chatlog Nobody 5', /No chat from "Nobody"/), /No chat from "Nobody"/);
-    assert.match(await slash(mod, '/reports 0', /usage: \/reports/), /usage: \/reports/);
-    assert.match(await slash(mod, '/reports notanumber', /usage: \/reports/), /usage: \/reports/);
+    srcMatch(await slash(mod, '/chatlog', /usage: \/chatlog/), /usage: \/chatlog/);
+    srcMatch(await slash(mod, '/chatlog Loud 0', /minutes must be an integer/), /minutes must be an integer/);
+    srcMatch(await slash(mod, '/chatlog Loud 99999999', /minutes must be an integer/), /minutes must be an integer/);
+    srcMatch(await slash(mod, '/chatlog Nobody 5', /No chat from "Nobody"/), /No chat from "Nobody"/);
+    srcMatch(await slash(mod, '/reports 0', /usage: \/reports/), /usage: \/reports/);
+    srcMatch(await slash(mod, '/reports notanumber', /usage: \/reports/), /usage: \/reports/);
   });
 
   owner.close(); mod.close(); loud.close();
@@ -328,7 +329,7 @@ test('/reports says so plainly when there is nothing on file', async (t) => {
   const { server } = await boot(t, { admin: { owners: ['Owner'] } });
   const { c: owner } = await join(server, 'Owner');
   await server.api.world.promoteOwner('Owner');
-  assert.match(await slash(owner, '/reports', /No reports on file/), /No reports on file/);
+  srcMatch(await slash(owner, '/reports', /No reports on file/), /No reports on file/);
   owner.close();
   await owner.closed;
 });

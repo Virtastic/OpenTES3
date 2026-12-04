@@ -4,6 +4,7 @@
 // with --apply (after a backup), rewrites them; a fact valid as-is is never touched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -78,7 +79,7 @@ test('dry run reports, writes nothing; findings are conservative', () => {
   ]);
   assert.deepEqual(r.skippedStamped, ['other']);
   assert.deepEqual(Object.keys(facts(dir, 'legacy')[CELL]!), ['c:10:0', 'c:12:1'], 'dry run wrote nothing');
-  assert.match(formatRepairReport(r), /rewrite 1, duplicate 1, conflict 1, ambiguous 2, unresolved 2, skipped 1/);
+  srcMatch(formatRepairReport(r), /rewrite 1, duplicate 1, conflict 1, ambiguous 2, unresolved 2, skipped 1/);
 });
 
 test('--apply needs a backup dir, writes a verified backup, rewrites only the legacy keys, and is idempotent', () => {

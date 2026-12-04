@@ -7,6 +7,7 @@
 // on the character's client now (tools/script-class-overrides.json).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error plain ESM tool, no types
@@ -38,9 +39,9 @@ test('finding 178 on retail: the texts match the overrides; the levers play thei
   assert.deepEqual(Object.keys(text).filter((k) => /^sothalever\d+$/.test(k)).sort(), [...LEVERS].sort());
   for (const id of [...LEVERS, ...READERS]) assert.equal(scriptTextHash(text[id]), ov.overrides[id]?.textHash, `${id} text hash`);
   for (const id of LEVERS) {
-    assert.match(text[id]!, /onactivate/i, id);
-    assert.match(text[id]!, /"act_sotha_[a-z0-9_]+"->playgroup/i, `${id} animates its door`);
-    assert.match(text[id]!, /set\s+"act_sotha_[a-z0-9_]+"\.state/i, `${id} writes its door state`);
+    srcMatch(text[id]!, /onactivate/i, id);
+    srcMatch(text[id]!, /"act_sotha_[a-z0-9_]+"->playgroup/i, `${id} animates its door`);
+    srcMatch(text[id]!, /set\s+"act_sotha_[a-z0-9_]+"\.state/i, `${id} writes its door state`);
   }
-  for (const id of READERS) assert.match(text[id]!, /act_sotha_mach_door[12]\.state/i, id);
+  for (const id of READERS) srcMatch(text[id]!, /act_sotha_mach_door[12]\.state/i, id);
 });

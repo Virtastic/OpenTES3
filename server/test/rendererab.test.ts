@@ -12,6 +12,7 @@
 // Skips when wasm-build/ is absent (the peer image's npm test sees server/ only).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -29,7 +30,7 @@ test('OT3-257 s989 pose plan: fixed absolute views per scene, contiguous per spo
   assert.deepEqual(plan.map((p: Any) => p.scene), ['Seyda Neen', 'Balmora', 'Vivec']);
   for (const sc of plan) {
     assert.ok(sc.views.length >= 3, `${sc.scene}: at least three views`);
-    assert.match(sc.ref, /^\S/, `${sc.scene}: a record for the mwscript: hook`);
+    srcMatch(sc.ref, /^\S/, `${sc.scene}: a record for the mwscript: hook`);
     assert.ok(sc.regions.length >= 1 && sc.regions.every((x: string) => / Region$/.test(x)), `${sc.scene}: the regions its weather is forced in`);
     const names = new Set<string>();
     const seen: string[] = [];
@@ -68,24 +69,24 @@ test('OT3-257 s989 pose plan: fixed absolute views per scene, contiguous per spo
 
 test('OT3-257 s989 wiring: noon, Clear on the scene\'s ref, first person, the pose read back before the shot', opts, () => {
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
-  assert.match(s, /export const serverRules = SERVER_RULES;/);
-  assert.match(s, /let PLAN = null, PLAN_ERROR = null;\ntry \{ PLAN = abPlan\(SCENES, ONLY\); \}/);
+  srcMatch(s, /export const serverRules = SERVER_RULES;/);
+  srcMatch(s, /let PLAN = null, PLAN_ERROR = null;\ntry \{ PLAN = abPlan\(SCENES, ONLY\); \}/);
   for (const re of [/await pinHour\(ctx, c, HOUR\)/, /await forceWeather\(ctx, c, sc\.regions, AB_WEATHER, sc\.ref\)/, /await setupCamera\(ctx, c, sc\.ref\)/,
-    /await ctx\.sleep\(WEATHER_S \* 1000\)/, /reachPose\(ctx, c, v, \{ snap: firstAtSpot, rec: sc\.ref \}\)/, /hourStill\(c, run\.clock, HOUR\)/]) assert.match(s, re);
+    /await ctx\.sleep\(WEATHER_S \* 1000\)/, /reachPose\(ctx, c, v, \{ snap: firstAtSpot, rec: sc\.ref \}\)/, /hourStill\(c, run\.clock, HOUR\)/]) srcMatch(s, re);
   // The order inside a view: pose, settle, the pose again, then the shot.
   const at = (x: string) => { const i = s.indexOf(x); assert.ok(i >= 0, x); return i; };
   assert.ok(at('reachPose(ctx, c, v, { snap: firstAtSpot') < at('await settleScene(ctx, c,'));
   assert.ok(at('await settleScene(ctx, c,') < at('let chk = poseCheck(v, await poseNow(c));'));
   assert.ok(at('let chk = poseCheck(v, await poseNow(c));') < at('await c.screenshot(png);'));
   // The old compass turns from the joined pose are gone.
-  assert.doesNotMatch(s, /pose\.x \+ s\.dx/);
-  assert.doesNotMatch(s, /ALL_SPOTS/);
+  srcNoMatch(s, /pose\.x \+ s\.dx/);
+  srcNoMatch(s, /ALL_SPOTS/);
   // A dead client: probed after the boot, and every view's sample judged.
-  assert.match(s, /const dead0 = deadClient\(probe\);/);
-  assert.match(s, /const dead = deadClient\(w\);/);
+  srcMatch(s, /const dead0 = deadClient\(probe\);/);
+  srcMatch(s, /const dead = deadClient\(w\);/);
   const fp = readFileSync(join(WB, 'mp-scenarios', '_fixedpose.mjs'), 'utf8');
-  assert.match(fp, /export async function setupCamera\(ctx, c, rec = 'fargoth'\)/);
-  assert.match(fp, /await runLine\(ctx, c, rec, `ChangeWeather "\$\{region\}" \$\{weather\}`\)/);
+  srcMatch(fp, /export async function setupCamera\(ctx, c, rec = 'fargoth'\)/);
+  srcMatch(fp, /await runLine\(ctx, c, rec, `ChangeWeather "\$\{region\}" \$\{weather\}`\)/);
 });
 
 test('OT3-257 safe reductions: 200,000 frame times summarise, merge and judge without a stack overflow', opts, async () => {
@@ -111,7 +112,7 @@ test('OT3-257 safe reductions: 200,000 frame times summarise, merge and judge wi
   // perf-ab.mjs (its CLI computes min/max inline), look-ab, shadow-swim: same rule.
   const pt: Any = await import(join(WB, 'look-ab.mjs'));
   const many = Array.from({ length: N }, (_, i) => ({ t: i * 10, misses: 0, bytes: 0, pagingGroups: 1, pagingInstances: 1, inFlight: i === N - 1 ? 2 : 0, frameMs: 20 }));
-  assert.match(pt.settleVerdict(many, { minMs: 0, quietMs: 4000, capMs: 1e12 }).reason, /2 read\(s\) in flight/);
+  srcMatch(pt.settleVerdict(many, { minMs: 0, quietMs: 4000, capMs: 1e12 }).reason, /2 read\(s\) in flight/);
   const ss: Any = await import(join(WB, 'shadow-swim.mjs'));
   assert.equal(ss.shareStats(Array.from({ length: N }, (_, i) => (i === 7 ? 0.9 : 0.1))).max, 0.9);
 });
@@ -125,9 +126,9 @@ test('OT3-257 no spread call over a measured array in the measurement code', opt
     if (!existsSync(p)) continue;
     readFileSync(p, 'utf8').split('\n').forEach((line, i) => {
       const code = line.replace(/\/\/.*$/, '').replace(/^\s*\*.*$/, '');
-      assert.doesNotMatch(code, /Math\.(max|min)\(\s*\.\.\./, `${f}:${i + 1}: Math.max/min over a spread`);
-      assert.doesNotMatch(code, /\.(push|unshift)\(\s*\.\.\./, `${f}:${i + 1}: push(...) of an array`);
-      assert.doesNotMatch(code, /\.apply\(\s*(null|Math)\s*,/, `${f}:${i + 1}: apply over an array`);
+      srcNoMatch(code, /Math\.(max|min)\(\s*\.\.\./, `${f}:${i + 1}: Math.max/min over a spread`);
+      srcNoMatch(code, /\.(push|unshift)\(\s*\.\.\./, `${f}:${i + 1}: push(...) of an array`);
+      srcNoMatch(code, /\.apply\(\s*(null|Math)\s*,/, `${f}:${i + 1}: apply over an array`);
     });
   }
 });
@@ -137,11 +138,11 @@ test('OT3-257 dead client: an empty requestAnimationFrame is "the engine is not 
   // s989 Seyda Neen webgpu north on 6ad759d4: p50 0.15 ms over 65408 frames, engine p50 null.
   const deadFrame = r.frameSummary(Array.from({ length: 65_408 }, (_, i) => (i % 3 ? 0.15 : 0.14)));
   const dead = r.deadClient({ frame: deadFrame, engine: r.frameSummary([]) });
-  assert.match(dead, /^the engine is not drawing: displayed frames p50 0\.15 ms over 65408 frames \(an empty requestAnimationFrame\), engine p50 none/);
+  srcMatch(dead, /^the engine is not drawing: displayed frames p50 0\.15 ms over 65408 frames \(an empty requestAnimationFrame\), engine p50 none/);
   // Balmora ground: one engine mean of 0.01 ms got through; still dead.
-  assert.match(r.deadClient({ frame: deadFrame, engine: r.frameSummary([0.01]) }), /engine p50 0\.01 ms/);
+  srcMatch(r.deadClient({ frame: deadFrame, engine: r.frameSummary([0.01]) }), /engine p50 0\.01 ms/);
   // A WebGPU client that presented nothing, whatever its rAF says.
-  assert.match(r.deadClient({ frame: r.frameSummary(Array(300).fill(16.7)), engine: r.frameSummary([16]), presented: 0 }), /0 WebGPU frames presented over 300 displayed frames/);
+  srcMatch(r.deadClient({ frame: r.frameSummary(Array(300).fill(16.7)), engine: r.frameSummary([16]), presented: 0 }), /0 WebGPU frames presented over 300 displayed frames/);
   // Live clients: the WebGL2 runs of the same evening, a fast uncapped one, WebGL2 (presented null).
   assert.equal(r.deadClient({ frame: r.frameSummary(Array(325).fill(25.08)), engine: r.frameSummary([27.37]) }), null);
   assert.equal(r.deadClient({ frame: r.frameSummary(Array(5000).fill(0.9)), engine: r.frameSummary([2.5]) }), null);
@@ -169,7 +170,7 @@ test('s989 counts presented WebGPU frames only on a client the page put on WebGP
   const src = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
   const probe = (src.match(/const sampleFrames = [\s\S]*?requestAnimationFrame\(f\);\}\)'/) ?? [''])[0];
   assert.ok(probe, 'sampleFrames not found in s989');
-  assert.match(probe, /_omw_webgpu_frames&&R&&R\.chosen===\\'webgpu\\'/, 'the presented counter is read on a WebGL2 client');
+  srcMatch(probe, /_omw_webgpu_frames&&R&&R\.chosen===\\'webgpu\\'/, 'the presented counter is read on a WebGL2 client');
 });
 
 // OT3-1008: s989 on webgpu-b7c6786 failed Balmora east-bank (ssim 0.81, 16.7% differ) and rooftops
@@ -190,7 +191,7 @@ test('OT3-1008 s989: the view-distance mirror, the pin, and a pair taken at two 
   assert.equal(r.pinLanded(r.viewDistOf('12288', 'pinned 20.0ms c12288 d0 u0'), 20000), true, 'a pin over the ceiling is the ceiling');
   assert.equal(r.pinLanded(r.viewDistOf('', ''), 'max'), false, 'an engine without the mirror');
   assert.equal(r.viewDistOf('', '').vd, null);
-  assert.match(r.viewDistOf('', '').raw, /no mirror/);
+  srcMatch(r.viewDistOf('', '').raw, /no mirror/);
 
   // b7c6786's two pairs, as they would now be recorded: the shots' distances differ.
   const shot = (spot: string, vd: number) => ({ spot, viewDist: vd, scene: { scene: true, colours: 350, dominant: 0.2, meanLum: 110 } });
@@ -217,17 +218,17 @@ test('OT3-1008 wiring: s989 pins the ceiling after the sky wait, reads each shot
   const at = (x: string) => { const i = s.indexOf(x); assert.ok(i >= 0, x); return i; };
   assert.ok(at('await ctx.sleep(WEATHER_S * 1000);') < at("await pinViewDistance(ctx, c, { to: 'max' })"), 'the pin comes after the sky wait');
   assert.ok(at("await pinViewDistance(ctx, c, { to: 'max' })") < at('for (const v of sc.views) {'), 'the pin comes before the first view');
-  assert.match(s, /if \(!pin\.ok\) run\.problems\.push\(pin\.problem\);/);
-  assert.match(s, /run\.viewDistFree = \{ vd: pin\.free\.vd, why: pin\.free\.raw, ceiling: pin\.free\.ceiling \};/);
+  srcMatch(s, /if \(!pin\.ok\) run\.problems\.push\(pin\.problem\);/);
+  srcMatch(s, /run\.viewDistFree = \{ vd: pin\.free\.vd, why: pin\.free\.raw, ceiling: pin\.free\.ceiling \};/);
   assert.ok(at('const vdShot = await viewDistNow(c);') < at('await c.screenshot(png);'));
-  assert.match(s, /viewDist: \{ webgl2: sa\.viewDist \?\? null, webgpu: sb\.viewDist \?\? null \}/);
+  srcMatch(s, /viewDist: \{ webgl2: sa\.viewDist \?\? null, webgpu: sb\.viewDist \?\? null \}/);
   const fp = readFileSync(join(WB, 'mp-scenarios', '_fixedpose.mjs'), 'utf8');
-  assert.match(fp, /await c\.cmd\(`vdpin:\$\{to\}`\)/);
-  assert.match(fp, /if \(pinLanded\(v, to\)\) return \{ ok: true/);
+  srcMatch(fp, /await c\.cmd\(`vdpin:\$\{to\}`\)/);
+  srcMatch(fp, /if \(pinLanded\(v, to\)\) return \{ ok: true/);
   const ab = readFileSync(join(WB, 'mp-scenarios', '_abrun.mjs'), 'utf8');
   const sw = (ab.match(/export async function sameWorld[\s\S]*?\n\}/) ?? [''])[0];
-  assert.match(sw, /await pinViewDistance\(ctx, c, \{ to: 'max' \}\)/);
-  assert.match(sw, /if \(!pin\.ok\) problems\.push\(pin\.problem\);/);
+  srcMatch(sw, /await pinViewDistance\(ctx, c, \{ to: 'max' \}\)/);
+  srcMatch(sw, /if \(!pin\.ok\) problems\.push\(pin\.problem\);/);
   // The engine half: the hook is a test hook, and the controller holds a pin (Lua runner: OT3-1008).
   const plPath = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'player.lua');
   if (!existsSync(plPath)) return;

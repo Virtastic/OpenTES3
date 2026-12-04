@@ -10,6 +10,7 @@
 // trips, and the planner's steps and seams for both quests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -23,14 +24,14 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1180: one scenario of that id, A Redoran and B Hlaalu in one pit, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1180-/.test(f)), ['s1180-redoran-hlaalu-arena-line-ends.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /from '\.\/s496-arena-duels-two-lines\.mjs'/, 'the pit and its door are s496\'s');
-  assert.match(s, /await lineEnd\(ctx, a, REDORAN\);\s+await lineEnd\(ctx, b, HLAALU\);/);
-  assert.match(s, /killUntil\(ctx, a, REDORAN\.npc[\s\S]*hitUntil\(ctx, b, HLAALU\.npc/, 'A duels first, B second');
-  assert.match(s, /seam\(ctx, c, `\$\{npc\} fetched into the pit/, 'a fetch is a logged seam, after a finding');
-  assert.match(s, /const want = gardingDead \? INFO\.killedGarding : INFO\.sparedGarding;/, 'Dram Bero\'s line follows B\'s own Garding');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /from '\.\/s496-arena-duels-two-lines\.mjs'/, 'the pit and its door are s496\'s');
+  srcMatch(s, /await lineEnd\(ctx, a, REDORAN\);\s+await lineEnd\(ctx, b, HLAALU\);/);
+  srcMatch(s, /killUntil\(ctx, a, REDORAN\.npc[\s\S]*hitUntil\(ctx, b, HLAALU\.npc/, 'A duels first, B second');
+  srcMatch(s, /seam\(ctx, c, `\$\{npc\} fetched into the pit/, 'a fetch is a logged seam, after a finding');
+  srcMatch(s, /const want = gardingDead \? INFO\.killedGarding : INFO\.sparedGarding;/, 'Dram Bero\'s line follows B\'s own Garding');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1180 \| s1180-redoran-hlaalu-arena-line-ends\.mjs \|/m, 'JOURNEY.md has the s1180 row');
+  srcMatch(journey, /^\| s1180 \| s1180-redoran-hlaalu-arena-line-ends\.mjs \|/m, 'JOURNEY.md has the s1180 row');
 });
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
@@ -68,29 +69,29 @@ test('s1180 on the retail masters: the INFOs, the arena scripts, the halls and t
     const info = db.dials.get(want.topic)?.infos.get(id(want.key));
     assert.ok(info, `INFO ${k} (${id(want.key)}) is not in "${want.topic}"`);
     assert.equal(info.actor, want.actor, `INFO ${k} is said by ${info.actor}`);
-    for (const r of want.result) assert.match(info.result, r, `INFO ${k}: result ${JSON.stringify(info.result)}`);
+    for (const r of want.result) srcMatch(info.result, r, `INFO ${k}: result ${JSON.stringify(info.result)}`);
     if (want.cond) assert.ok(want.cond(info.conds), `INFO ${k} lacks its filter: ${JSON.stringify(info.conds)}`);
   }
   // Bolvyn's challenge: a Redoran of 0-based rank 8, the scenario's faction: rank 9 (1-based).
   const arch = db.dials.get('greeting 5')!.infos.get(id('archmaster'))!;
   assert.equal(arch.pcFaction, 'redoran');
   assert.equal(loadExtras(files).infos.get(id('archmaster'))?.pcRank, 8);
-  assert.match(s, /faction: 'redoran', rank: 9,/);
+  srcMatch(s, /faction: 'redoran', rank: 9,/);
   // The ring brings each opponent in at the stage the scenario reaches.
   assert.deepEqual((db.refsById.get('common_ring_01_arena') ?? []).map((r) => r.cell), ['vivec, arena pit']);
   const arena = String(db.scripts.get('vivecarenascript'));
   for (const [q, npc] of [['HR_Archmaster', 'bolvyn venim'], ['HH_BeroSupport', 'Garding']] as const) {
-    assert.match(arena, new RegExp(`GetJournalIndex ${q} == 50 \\)\\s+if \\( GetDeadCount "${npc}" == 0 \\)\\s+"${npc}"->PositionCell 1 1 -325 270 "Vivec, Arena Pit"`, 'i'), `the ring brings ${npc} in at ${q} 50`);
+    srcMatch(arena, new RegExp(`GetJournalIndex ${q} == 50 \\)\\s+if \\( GetDeadCount "${npc}" == 0 \\)\\s+"${npc}"->PositionCell 1 1 -325 270 "Vivec, Arena Pit"`, 'i'), `the ring brings ${npc} in at ${q} 50`);
   }
   // The line ends: Bolvyn's OnDeath in the pit (rank and 70), and outside it RedoranMurdered.
   const bolvyn = String(db.scripts.get('bolvynscript'));
-  assert.match(bolvyn, /if \( OnDeath == 1 \)\s+Set DuelActive to 0\s+Set doOnce to 1\s+if \( GetJournalIndex HR_Archmaster >= 50 \)\s+PCRaiseRank "Redoran"\s+Journal HR_Archmaster 70/i);
-  assert.match(bolvyn, /Set RedoranMurdered to 1/i);
-  assert.match(s, /end: 70, npc: 'bolvyn venim'/);
+  srcMatch(bolvyn, /if \( OnDeath == 1 \)\s+Set DuelActive to 0\s+Set doOnce to 1\s+if \( GetJournalIndex HR_Archmaster >= 50 \)\s+PCRaiseRank "Redoran"\s+Journal HR_Archmaster 70/i);
+  srcMatch(bolvyn, /Set RedoranMurdered to 1/i);
+  srcMatch(s, /end: 70, npc: 'bolvyn venim'/);
   const garding = String(db.scripts.get('gardingscript'));
-  assert.match(garding, /if \( OnDeath == 1 \)\s+Set DuelActive to 0\s+Journal HH_BeroSupport 70/i, 'his death in the pit ends the duel');
-  assert.match(garding, /if \( GetHealth < 70 \)\s+Set DuelActive to 0\s+Journal HH_BeroSupport 70/i, 'so does his yield');
-  assert.match(s, /end: 70, npc: 'garding'/);
+  srcMatch(garding, /if \( OnDeath == 1 \)\s+Set DuelActive to 0\s+Journal HH_BeroSupport 70/i, 'his death in the pit ends the duel');
+  srcMatch(garding, /if \( GetHealth < 70 \)\s+Set DuelActive to 0\s+Journal HH_BeroSupport 70/i, 'so does his yield');
+  srcMatch(s, /end: 70, npc: 'garding'/);
   // Each hall's door for the trips, and the speakers in the halls the scenario puts them in.
   for (const m of s.matchAll(/name: '([^']+)', at: \[[^\]]+\], via: '([^']+)'/g)) {
     assert.ok((db.refsById.get(m[2]!) ?? []).some((r) => r.cell === m[1]!.toLowerCase()), `${m[2]} has a ref in "${m[1]}" for the trip's script line`);

@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -71,7 +72,7 @@ test('backup -> change everything -> restore: the data dir equals the backup poi
     assert.ok(existsSync(join(data, 'players.db-wal')), 'rows are only in the -wal: the backup reads a live database');
     const bk = tool('backup-sqlite.mjs', '--data', data, '--out', out);
     assert.equal(bk.status, 0, bk.stderr);
-    assert.match(bk.stdout, /backup ok: 4 dbs/);
+    srcMatch(bk.stdout, /backup ok: 4 dbs/);
     const archive = join(out, readdirSync(out).find((f) => f.endsWith('.tar.gz'))!);
 
     // The backup point: what the data dir held at that moment (read through the live -wal).
@@ -98,7 +99,7 @@ test('backup -> change everything -> restore: the data dir equals the backup poi
     const before = snapshot(data);
     const dry = tool('restore-sqlite.mjs', '--archive', archive, '--data', data);
     assert.equal(dry.status, 0, dry.stderr);
-    assert.match(dry.stdout, /archive ok: 4 dbs, 8 files/);
+    srcMatch(dry.stdout, /archive ok: 4 dbs, 8 files/);
     assert.deepEqual(snapshot(data), before);
     assert.deepEqual(readdirSync(data).filter((n) => /^([.]restore-|pre-restore-)/.test(n)), []);
 
@@ -110,7 +111,7 @@ test('backup -> change everything -> restore: the data dir equals the backup poi
 
     const rs = tool('restore-sqlite.mjs', '--archive', archive, '--data', data, '--apply');
     assert.equal(rs.status, 0, rs.stderr);
-    assert.match(rs.stdout, /restore ok: 4 dbs, 8 files/);
+    srcMatch(rs.stdout, /restore ok: 4 dbs, 8 files/);
 
     // No old -wal/-shm next to a restored database (it would be replayed over it or shadow it).
     const left: string[] = [];
@@ -140,7 +141,7 @@ test('backup -> change everything -> restore: the data dir equals the backup poi
     // The next backup does not carry the moved-aside copy.
     const again = tool('backup-sqlite.mjs', '--data', data, '--out', out);
     assert.equal(again.status, 0, again.stderr);
-    assert.match(again.stdout, /backup ok: 4 dbs/);
+    srcMatch(again.stdout, /backup ok: 4 dbs/);
   } finally { for (const db of open.values()) db.close(); rmSync(base, { recursive: true, force: true }); }
 });
 
@@ -165,13 +166,13 @@ test('a damaged archive, or one that is not a backup, is refused and the data di
     const torn = pack('torn', (d) => { writeFileSync(join(d, 'players.db'), 'x'.repeat(8192)); });
     let r = tool('restore-sqlite.mjs', '--archive', torn, '--data', data, '--apply');
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /restore FAIL/);
+    srcMatch(r.stderr, /restore FAIL/);
     untouched();
     // No database at all.
     const empty = pack('empty', (d) => { writeFileSync(join(d, 'notes.txt'), 'hello\n'); });
     r = tool('restore-sqlite.mjs', '--archive', empty, '--data', data, '--apply');
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /holds no \.db/);
+    srcMatch(r.stderr, /holds no \.db/);
     untouched();
     // A symbolic link inside the archive.
     const linked = pack('linked', (d) => {
@@ -182,7 +183,7 @@ test('a damaged archive, or one that is not a backup, is refused and the data di
     });
     r = tool('restore-sqlite.mjs', '--archive', linked, '--data', data, '--apply');
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /not a plain file/);
+    srcMatch(r.stderr, /not a plain file/);
     untouched();
     // A truncated archive.
     writeFileSync(join(base, 'cut.tar.gz'), readFileSync(linked).subarray(0, 40));
@@ -203,14 +204,14 @@ test('--verify-ship: the newest archive name in the off-box listing must be rece
     const listing = (lines: string[]): string => { const f = join(base, 'listing.txt'); writeFileSync(f, lines.join('\n') + '\n'); return `cat ${JSON.stringify(f)}`; };
     let r = tool('backup-sqlite.mjs', '--verify-ship', listing([name(30 * HOUR), name(0.5 * HOUR), name(5 * HOUR)]));
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /verify-ship ok: newest of 3 off-box archive\(s\)/);
+    srcMatch(r.stdout, /verify-ship ok: newest of 3 off-box archive\(s\)/);
     r = tool('backup-sqlite.mjs', '--verify-ship', listing([name(30 * HOUR), name(5 * HOUR)]));
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /verify-ship FAIL: newest of 2/);
+    srcMatch(r.stderr, /verify-ship FAIL: newest of 2/);
     assert.equal(tool('backup-sqlite.mjs', '--verify-ship', listing([name(30 * HOUR), name(5 * HOUR)]), '--max-age-hours', '6').status, 0);
     r = tool('backup-sqlite.mjs', '--verify-ship', listing(['readme.txt']));
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /names no sqlite-/);
+    srcMatch(r.stderr, /names no sqlite-/);
     assert.equal(tool('backup-sqlite.mjs', '--verify-ship', 'exit 3').status, 1, 'a failed listing is not a pass');
     assert.equal(tool('backup-sqlite.mjs', '--verify-ship').status, 2);
   } finally { rmSync(base, { recursive: true, force: true }); }

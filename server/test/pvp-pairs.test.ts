@@ -5,6 +5,7 @@
 // parties exactly as relayed spells do; and it is re-sent the moment a duel or flag changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { PvpConsent } from '../src/core/pvp-consent';
 import { partyTable, pvpPairs, PVP_POLICY_EVENT } from '../src/core/pvp-pairs';
 import { join } from 'node:path';
@@ -127,8 +128,8 @@ test('a busy or arriving victim is left out of the table; an edge pushes it', ()
   now += 60_000;
   assert.deepEqual(table(), { 1: [2, 3], 2: [1, 3], 3: [1, 2] });
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  assert.match(srv, /shielded: \(id\) => busy\.pvpShielded\(id\),/);
-  assert.match(srv, /pushPvpPairsSoon\(\); \/\/ integration: the peers' PvP table follows the shield/);
+  srcMatch(srv, /shielded: \(id\) => busy\.pvpShielded\(id\),/);
+  srcMatch(srv, /pushPvpPairsSoon\(\); \/\/ integration: the peers' PvP table follows the shield/);
 });
 
 // OT3-525: a cell change re-asks only the mover's pairs; the table must equal a full rebuild.

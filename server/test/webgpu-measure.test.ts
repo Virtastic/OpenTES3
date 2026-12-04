@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -195,8 +196,8 @@ test('gpu-memory: DRM fdinfo per client (i915/xe regions, amdgpu legacy keys), t
     assert.equal(r.pid, 103); assert.equal(r.rssMb, 300); assert.equal(r.source, 'drm-fdinfo');
     assert.equal(r.drm.driver, 'i915'); assert.equal(r.drm.clients, 1); assert.equal(r.drm.localMb, 1024);
     assert.equal(r.drm.regions.local0.residentMb, 512);
-    assert.match(g.gpuProcessMemory(102, { procRoot: proc }).error, /no --type=gpu-process below pid 102/);
-    assert.match(g.gpuProcessMemory(1, { procRoot: join(proc, 'nope') }).error, /ENOENT/);
+    srcMatch(g.gpuProcessMemory(102, { procRoot: proc }).error, /no --type=gpu-process below pid 102/);
+    srcMatch(g.gpuProcessMemory(1, { procRoot: join(proc, 'nope') }).error, /ENOENT/);
   } finally { rmSync(proc, { recursive: true, force: true }); }
 });
 
@@ -219,7 +220,7 @@ test('renderer-ab: frame and boot summaries, perf-ab rows for perf-table, and th
   assert.equal(v.pass, true, v.failures.join('; '));
   assert.equal(v.rows.length, 2);
   assert.deepEqual(v.rows.map((x: Any) => [x.machine, x.scene, x.renderer, x.frameMsMedian, x.firstFrameS]), [['arc', 'Seyda Neen', 'webgl2', 10, 20], ['arc', 'Seyda Neen', 'webgpu', 9, 20]]);
-  assert.match(v.perf.verdict, /no worse on all 1/);
+  srcMatch(v.perf.verdict, /no worse on all 1/);
   assert.deepEqual(v.parity, { pairs: 1, passed: 1, worst: { scene: 'Seyda Neen', spot: 'north', ssim: 0.93, diffShare: 0.01 } });
 
   const bad = [
@@ -250,16 +251,16 @@ test('renderer-ab: frame and boot summaries, perf-ab rows for perf-table, and th
 
 test('s989 is wired: a MEASURE_ON scenario on both renderers per client, documented, its knobs reach the container', opts, () => {
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
-  assert.match(s, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
-  assert.match(s, /startCell: scene, renderer,/, 'each run asks launchClient for its renderer');
-  assert.match(s, /from '\.\.\/image-diff\.mjs'/); assert.match(s, /from '\.\.\/gpu-memory\.mjs'/); assert.match(s, /from '\.\.\/renderer-ab\.mjs'/);
-  assert.match(s, /writeResult\(`measure-renderer-ab-\$\{TIER\}`/);
-  assert.match(s, /export const serverRules = SERVER_RULES;/, 'the clock is frozen (look-ab.mjs SERVER_RULES) so both runs see the same sky');
+  srcMatch(s, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
+  srcMatch(s, /startCell: scene, renderer,/, 'each run asks launchClient for its renderer');
+  srcMatch(s, /from '\.\.\/image-diff\.mjs'/); srcMatch(s, /from '\.\.\/gpu-memory\.mjs'/); srcMatch(s, /from '\.\.\/renderer-ab\.mjs'/);
+  srcMatch(s, /writeResult\(`measure-renderer-ab-\$\{TIER\}`/);
+  srcMatch(s, /export const serverRules = SERVER_RULES;/, 'the clock is frozen (look-ab.mjs SERVER_RULES) so both runs see the same sky');
   const h = readFileSync(join(WB, 'mp-harness.mjs'), 'utf8');
-  assert.match(h, /chromePid: chrome\.pid,/);
-  assert.match(h, /'--headless=new', \.\.\.glArgs, \.\.\.\(Array\.isArray\(opts\.chromeArgs\) \? opts\.chromeArgs : \[\]\),/);
-  assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /\| s989 \| s989-renderer-ab\.mjs \| MEASUREMENT/);
-  assert.match(readFileSync(join(ROOT, 'docs', 'MEASUREMENTS.md'), 'utf8'), /\| OT3-257 [^\n]*SCENARIOS="s989"[^\n]*measure-renderer-ab-<tier>\.json/);
+  srcMatch(h, /chromePid: chrome\.pid,/);
+  srcMatch(h, /'--headless=new', \.\.\.glArgs, \.\.\.\(Array\.isArray\(opts\.chromeArgs\) \? opts\.chromeArgs : \[\]\),/);
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /\| s989 \| s989-renderer-ab\.mjs \| MEASUREMENT/);
+  srcMatch(readFileSync(join(ROOT, 'docs', 'MEASUREMENTS.md'), 'utf8'), /\| OT3-257 [^\n]*SCENARIOS="s989"[^\n]*measure-renderer-ab-<tier>\.json/);
   const ids = execFileSync('ls', [join(WB, 'mp-scenarios')], { encoding: 'utf8' }).split('\n').filter((f) => /^s989[-.]/.test(f));
   assert.deepEqual(ids, ['s989-renderer-ab.mjs'], 'the id is unique');
 
@@ -328,10 +329,10 @@ test('OT3-960 gpu-memory: CPU time per Chrome process type and thread, GPU engin
       { type: 'renderer', comm: 'DedicatedWorker', cores: 0.2 }]);
     assert.deepEqual(u.gpuBusy, { render: 0.4 });
     assert.equal(g.cpuLine(u), 'cpu: gpu-process 0.3 cores (CrGpuMain 0.25), renderer 1.15 (CrRendererMain 0.95), browser 0.01; GPU busy render 0.4');
-    assert.match(g.cpuUsage(a, { error: 'x' }).error, /x/);
-    assert.match(g.cpuUsage(b, a).error, /no time/);
-    assert.match(g.cpuLine({ error: 'no Chrome pid' }), /not available \(no Chrome pid\)/);
-    assert.match(g.chromeCpuSnapshot(0).error, /no Chrome pid/);
+    srcMatch(g.cpuUsage(a, { error: 'x' }).error, /x/);
+    srcMatch(g.cpuUsage(b, a).error, /no time/);
+    srcMatch(g.cpuLine({ error: 'no Chrome pid' }), /not available \(no Chrome pid\)/);
+    srcMatch(g.chromeCpuSnapshot(0).error, /no Chrome pid/);
     // xe: busy share from the cycle counters
     const xa = { at: 0, hz: 100, procs: [], gpuEngines: {}, gpuCycles: { rcs: { busy: 100, total: 1000 } } };
     const xb = { at: 1000, hz: 100, procs: [], gpuEngines: {}, gpuCycles: { rcs: { busy: 700, total: 2000 } } };
@@ -351,9 +352,9 @@ test('OT3-960 gpu-memory: CPU time per Chrome process type and thread, GPU engin
 
   // s989 samples it per spot and per run, logs it and puts the table in the report
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
-  assert.match(s, /const cpu0 = chromeCpuSnapshot\(c\.chromePid\);\s*const w = await sampleWindow\(ctx, c, SAMPLE_S \* 1000\);/);
-  assert.match(s, /const cpu = cpuUsage\(cpu0, chromeCpuSnapshot\(c\.chromePid\)\);/);
-  assert.match(s, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, frame: w\.frame, engine: w\.engine, presented: w\.presented, cpu, wgpuPerf, dead,/);
-  assert.match(s, /return \{ \.\.\.run, frame: frameSummary\(run\.frameMs\), engine: frameSummary\(engineMs\), memory, cpu \};/);
-  assert.match(s, /perf: verdict\.perf, cpu, parity:/);
+  srcMatch(s, /const cpu0 = chromeCpuSnapshot\(c\.chromePid\);\s*const w = await sampleWindow\(ctx, c, SAMPLE_S \* 1000\);/);
+  srcMatch(s, /const cpu = cpuUsage\(cpu0, chromeCpuSnapshot\(c\.chromePid\)\);/);
+  srcMatch(s, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, frame: w\.frame, engine: w\.engine, presented: w\.presented, cpu, wgpuPerf, dead,/);
+  srcMatch(s, /return \{ \.\.\.run, frame: frameSummary\(run\.frameMs\), engine: frameSummary\(engineMs\), memory, cpu \};/);
+  srcMatch(s, /perf: verdict\.perf, cpu, parity:/);
 });

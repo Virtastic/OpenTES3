@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { clientLogLevel, knownClientQuirk } from '../src/core/clientquirks';
@@ -60,7 +61,7 @@ test('OT3-1063: a line the engine tagged E is an error, W a warning, whatever it
 
 test('OT3-1091: /clientlog takes its level from clientLogLevel', () => {
   const src = readFileSync(join(process.cwd(), 'src', 'net', 'http.ts'), 'utf8');
-  assert.match(src, /const level = clientLogLevel\(text\);/);
+  srcMatch(src, /const level = clientLogLevel\(text\);/);
 });
 
 // OT3-1497: live 2026-12-03, iOS Chrome's injected script and a boot download the page recovers from.
@@ -73,7 +74,7 @@ test('OT3-1497: __gCrWeb page errors at debug, a handled boot network rejection 
   const html = join(import.meta.dirname, '..', '..', 'play', 'index.html');
   try {
     const s = readFileSync(html, 'utf8');
-    assert.match(s, /if \(\/__gCrWeb\/\.test\(String\(e\.message\)\)\) return;/);
-    assert.match(s, /append\('unhandled rejection: '\+__rj, __netBoot \? 'warn' : 'err'\);/);
+    srcMatch(s, /if \(\/__gCrWeb\/\.test\(String\(e\.message\)\)\) return;/);
+    srcMatch(s, /append\('unhandled rejection: '\+__rj, __netBoot \? 'warn' : 'err'\);/);
   } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
 });

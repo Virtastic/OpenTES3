@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -33,15 +34,15 @@ test('lock hint: shown when the mouse is released in the world, nowhere else', o
 });
 
 test('lock hint: announced, says what to do, and Esc is left to the engine', opts, () => {
-  assert.match(html, /hint\.setAttribute\('role', 'status'\)/);
-  assert.match(html, /Click the game to continue, or press Esc for the menu\./);
-  assert.match(html, /kb\.lock\(\['Escape'\]\)/, 'keyboard lock in fullscreen, progressive');
+  srcMatch(html, /hint\.setAttribute\('role', 'status'\)/);
+  srcMatch(html, /Click the game to continue, or press Esc for the menu\./);
+  srcMatch(html, /kb\.lock\(\['Escape'\]\)/, 'keyboard lock in fullscreen, progressive');
   // The world key handler acts on Esc only for a page overlay, and returns otherwise.
   const m = /if \(e\.key === 'Escape'\)\{\n([\s\S]*?)\n\s*return;\n\s*\}/.exec(html);
   assert.ok(m, 'Esc branch found');
   // OT3-775: the overlay is picked by omwEscTop (the one opened last); each branch names one.
-  for (const line of m[1]!.split('\n')) assert.match(line, /tourEl|chatOpen|socialOpen|escTop === '(tour|chat|social)'/, 'only for a page overlay: ' + line.trim());
-  assert.match(html, /function omwEscTop\(stack, open\)\{[\s\S]*?return null;\n\s*\}/, 'no overlay open: Esc is not handled');
+  for (const line of m[1]!.split('\n')) srcMatch(line, /tourEl|chatOpen|socialOpen|escTop === '(tour|chat|social)'/, 'only for a page overlay: ' + line.trim());
+  srcMatch(html, /function omwEscTop\(stack, open\)\{[\s\S]*?return null;\n\s*\}/, 'no overlay open: Esc is not handled');
 });
 
 // OT3-594: the OT3-326 Escape forwarder pressed Escape for every lock the ENGINE gave back (SDL
@@ -76,11 +77,11 @@ test('esc forward: only a release no script asked for presses Escape for the gam
 });
 
 test('esc forward: every exitPointerLock is stamped, and both checks use the predicate', opts, () => {
-  assert.match(html, /document\.exitPointerLock = function\(\)\{ scriptExitAt = Date\.now\(\); if \(document\.pointerLockElement\) exitPending = true;/);
+  srcMatch(html, /document\.exitPointerLock = function\(\)\{ scriptExitAt = Date\.now\(\); if \(document\.pointerLockElement\) exitPending = true;/);
   const i = html.indexOf('/*END ESCFWD*/');
   const tail = html.slice(i, i + 3000);
-  assert.match(tail, /if \(wasLocked && escForwardNow\(locked, asked\)\)/, 'the change event asks the predicate');
-  assert.match(tail, /if \(!escForwardNow\(!!document\.pointerLockElement, asked\)\) return;/, 'and the 250 ms re-check asks it again');
+  srcMatch(tail, /if \(wasLocked && escForwardNow\(locked, asked\)\)/, 'the change event asks the predicate');
+  srcMatch(tail, /if \(!escForwardNow\(!!document\.pointerLockElement, asked\)\) return;/, 'and the 250 ms re-check asks it again');
 });
 
 // OT3-687: a loading screen gives the lock back at its start, but the main thread is busy with the

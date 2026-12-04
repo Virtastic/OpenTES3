@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CombatStats, whiffReason } from '../src/core/combatstats';
@@ -62,8 +63,8 @@ test('OT3-1081: the slack line is said where getHitContact picks a body, with it
   const at = combat.indexOf(' within the lag slack: dist=');
   assert.ok(at > 0, 'combat.cpp says the slack line');
   const line = combat.slice(combat.lastIndexOf('Log(Debug::Info)', at), combat.indexOf(';', at));
-  assert.match(line, /"\[mp\] avatar swing met "/);
-  assert.match(line, /" by=#" << MWMP::avatarPlayer\(actor\.getCellRef\(\)\.getRefNum\(\)\)/);
+  srcMatch(line, /"\[mp\] avatar swing met "/);
+  srcMatch(line, /" by=#" << MWMP::avatarPlayer\(actor\.getCellRef\(\)\.getRefNum\(\)\)/);
 });
 
 test('OT3-1086: a whiff is the nearest rejected body\'s reason', () => {
@@ -75,12 +76,12 @@ test('OT3-1086: the peer names the player on every combat line, and the server c
   const npc = readFileSync(NPC, 'utf8');
   const combat = readFileSync(COMBAT, 'utf8');
   const roll = npc.slice(npc.indexOf('[mp] avatar hit roll: chance='), npc.indexOf(';', npc.indexOf('[mp] avatar hit roll: chance=')));
-  assert.match(roll, /" by=#" << MWMP::avatarPlayer\(ptr\.getCellRef\(\)\.getRefNum\(\)\)/, 'the roll');
+  srcMatch(roll, /" by=#" << MWMP::avatarPlayer\(ptr\.getCellRef\(\)\.getRefNum\(\)\)/, 'the roll');
   const blow = npc.slice(npc.indexOf('[mp] avatar blow: strength='), npc.indexOf(';', npc.indexOf('[mp] avatar blow: strength=')));
-  assert.match(blow, /" by=#" << MWMP::avatarPlayer\(ptr\.getCellRef\(\)\.getRefNum\(\)\)/, 'the blow');
+  srcMatch(blow, /" by=#" << MWMP::avatarPlayer\(ptr\.getCellRef\(\)\.getRefNum\(\)\)/, 'the blow');
   const none = combat.slice(combat.indexOf('[mp] avatar swing found nothing: '), combat.indexOf(';', combat.indexOf('[mp] avatar swing found nothing: ')));
-  assert.match(none, /" by=#" << MWMP::avatarPlayer\(actor\.getCellRef\(\)\.getRefNum\(\)\)/, 'the empty swing');
+  srcMatch(none, /" by=#" << MWMP::avatarPlayer\(actor\.getCellRef\(\)\.getRefNum\(\)\)/, 'the empty swing');
   const server = readFileSync(join(process.cwd(), 'src', 'server.ts'), 'utf8');
-  assert.match(server, /onLine: \(text\) => \{ combatStats\.note\(text\); \}/);
-  assert.match(server, /log\('info', 'combat\.summary'/);
+  srcMatch(server, /onLine: \(text\) => \{\s*if \(combatStats\.note\(text\)\) return;/);
+  srcMatch(server, /log\('info', 'combat\.summary'/);
 });

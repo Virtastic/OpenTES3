@@ -12,6 +12,7 @@
 // Skipped without the retail ESMs (play/mwdata or OMW_MWDATA) or the wasm-build tree.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -85,7 +86,7 @@ interface S1341 { LINES: Line[]; serverRules: string; RUG: { x: number; y: numbe
 test('s1341: the CO_12a / CO_12 lines it clicks are the lines the ESMs give for that state', { skip }, async () => {
   const s = await load<S1341>('s1341');
   await checkLines('s1341', s.LINES);
-  assert.match(s.serverRules, /scriptClasses\s*=\s*true/, 's1341 is the class table ON proof (finding 061)');
+  srcMatch(s.serverRules, /scriptClasses\s*=\s*true/, 's1341 is the class table ON proof (finding 061)');
   const rugRef = { x: -201762, y: 160794 }; // Bloodmoon.esm ac_furn_rug_colony2 (ref 29434) in -25,19
   assert.ok(Math.hypot(s.RUG.x - rugRef.x, s.RUG.y - rugRef.y) < 40, 's1341 stands A on the tower rug ColonyAssassin reads');
   // OT3-1471 (91d737a5 x2, 2cdbf4ea: co_12a 10, not 20): the rug is an activator whose own script
@@ -106,12 +107,12 @@ test('s1341: the CO_12a / CO_12 lines it clicks are the lines the ESMs give for 
   const gate = /GetJournalIndex\s+"?CO_11"?\s*\)?\s*>=\s*(\d+)/i.exec(guards), at = /ColonyState\s*==\s*(\d+)/i.exec(guards);
   assert.ok(gate && at && /aferguard\s*==\s*1[\s\S]*"Afer Flaccus_guard"->Enable/i.test(guards), `ColonyGuards changed: ${guards.slice(0, 200)}`);
   const assassin = (db as unknown as { scripts: Map<string, string> }).scripts.get('colonyassassin') ?? '';
-  assert.match(assassin, /"Afer Flaccus_guard"->GetAiPackageDone == 1/, 'ColonyAssassin 100 still waits on Afer');
+  srcMatch(assassin, /"Afer Flaccus_guard"->GetAiPackageDone == 1/, 'ColonyAssassin 100 still waits on Afer');
   const A = s.START['a']!;
   assert.equal(A.globals?.['aferguard'], 1, "s1341's A has not hired Afer: CO_12a cannot leave 30 by the guards");
   assert.ok(Number(A.journal?.['co_11'] ?? 0) >= Number(gate![1]), `s1341's A has CO_11 ${A.journal?.['co_11']}, ColonyGuards wants >= ${gate![1]}`);
   assert.equal(A.globals?.['colonystate'], Number(at![1]), 'ColonyGuards enables the guards only at its ColonyState');
-  assert.match(readFileSync(join(SCEN, 's1341-raven-rock-falco-attack.mjs'), 'utf8'), /mwscript:\$\{CARNIUS\}:StartScript ColonyGuards/, 's1341 starts ColonyGuards');
+  srcMatch(readFileSync(join(SCEN, 's1341-raven-rock-falco-attack.mjs'), 'utf8'), /mwscript:\$\{CARNIUS\}:StartScript ColonyGuards/, 's1341 starts ColonyGuards');
 });
 
 // ---------------------------------------------------------------- s1220: Raven Rock's two choices
@@ -125,7 +126,7 @@ test('s1220: every Falco/Carnius line it clicks is the line the ESMs give for th
   assert.deepEqual([sets('a').colonyside, sets('a').colonyservice, sets('a').co_4], [1, 5, 100]);
   assert.deepEqual([sets('b').colonyside, sets('b').colonyservice, sets('b').co_4], [2, 6, 110]);
   assert.equal(s.managedPeer, true);
-  assert.match(s.serverRules, /restSky\s*=\s*"personal"/, 's1220 sleeps each character its own days');
+  srcMatch(s.serverRules, /restSky\s*=\s*"personal"/, 's1220 sleeps each character its own days');
 });
 
 test('s1220: the colony refs it reads are placed in Raven Rock, and layoutAfter follows the ColonyServ scripts', { skip }, async () => {
@@ -149,13 +150,13 @@ test('s1220: the colony refs it reads are placed in Raven Rock, and layoutAfter 
   // layoutAfter against the script texts: each threshold it encodes appears in the script.
   const { db } = await dialogue();
   const txt = (id: string) => String(db.scripts.get(id) ?? '').replace(/\s+/g, ' ').toLowerCase();
-  assert.match(txt('colonyservsmith'), /colonyservice < 5 .*disable.*colonyservice == 5 .*enable/);
-  assert.match(txt('colonyservtrader'), /colonyservice < 6 .*disable.*colonyservice == 6 .*enable/);
-  assert.match(txt('colonyservsmithconst'), /colonyservice < 3 .*disable.*colonyservice == 3 .*enable.*colonyservice >= 5 .*disable/);
-  assert.match(txt('colonyservtraderconst'), /colonyservice < 4 .*disable.*colonyservice == 4 .*enable.*colonyservice >= ?6 ?\).*disable/);
-  assert.match(txt('colonyservsmithdisable'), /colonyservice == 3 .*disable.*colonyservice == 5 .*disable/);
-  assert.match(txt('colonyservtraderdisable'), /colonyservice == 4 .*disable.*colonyservice == 6 .*disable/);
-  assert.match(txt('colonyservtimer'), /colonyservice == 1 .*set colonyservice to 3.*colonyservice == 2 .*set colonyservice to 4.*journal co_4 80.*journal co_4 90/);
+  srcMatch(txt('colonyservsmith'), /colonyservice < 5 .*disable.*colonyservice == 5 .*enable/);
+  srcMatch(txt('colonyservtrader'), /colonyservice < 6 .*disable.*colonyservice == 6 .*enable/);
+  srcMatch(txt('colonyservsmithconst'), /colonyservice < 3 .*disable.*colonyservice == 3 .*enable.*colonyservice >= 5 .*disable/);
+  srcMatch(txt('colonyservtraderconst'), /colonyservice < 4 .*disable.*colonyservice == 4 .*enable.*colonyservice >= ?6 ?\).*disable/);
+  srcMatch(txt('colonyservsmithdisable'), /colonyservice == 3 .*disable.*colonyservice == 5 .*disable/);
+  srcMatch(txt('colonyservtraderdisable'), /colonyservice == 4 .*disable.*colonyservice == 6 .*disable/);
+  srcMatch(txt('colonyservtimer'), /colonyservice == 1 .*set colonyservice to 3.*colonyservice == 2 .*set colonyservice to 4.*journal co_4 80.*journal co_4 90/);
   const fa = s.layoutAfter(s.PATH.a), fb = s.layoutAfter(s.PATH.b);
   assert.deepEqual(fa, { smith: true, trader: false, smithSite: false, traderSite: false, smithTrees: false, traderTrees: true });
   assert.deepEqual(fb, { smith: false, trader: true, smithSite: false, traderSite: false, smithTrees: true, traderTrees: false });
@@ -189,12 +190,12 @@ test('s1221: the tomb holds both paths (the wolves, the hunters, the chest with 
   const scriptOn = (obj: string) => [...esm.attached].find(([, objs]) => objs.includes(obj))?.[0];
   const { db } = await dialogue();
   const txt = (obj: string) => String(db.scripts.get(scriptOn(obj) ?? '') ?? '').replace(/\s+/g, ' ').toLowerCase();
-  assert.match(txt(s.WOLVES), /getjournalindex bm_ceremony1 < 10 \) disable.*getjournalindex bm_ceremony1 >= 10 \).*enable/, 'the wolves stand from BM_Ceremony1 10');
-  assert.match(txt(s.HUNTERS[0]!), /getjournalindex bm_ceremony2 < 10 \) disable.*getjournalindex bm_ceremony2 >= 10 \) enable.*ondeath == 1 \) set huntersdead to \( huntersdead \+ 1 \)/, 'the placed hunters stand from BM_Ceremony2 10 and count their deaths');
-  assert.match(txt('active_bm_huntercentral'), /huntersdead >= 12 \) return.*huntersdead < 4 \) return.*placeatme skaal_hunter/, 'the pop centre places hunters from 4 deaths to 12');
-  assert.match(txt(s.HUNTERS[1]!), /huntersdead >= 12 \) if \( huntercount == 0 \).*journal bm_ceremony2 50.*journal bm_ceremony2 105/, 'a placed hunter writes 50 at 12 dead, 105 out of the door');
-  assert.match(txt(s.CHEST), /pcwerewolf == 1 \) messagebox.*else activate/, 'the chest refuses a werewolf');
-  assert.match(txt(s.CHEST) + txt(s.TOTEM), /getjournalindex bm_ceremony1 == 20 \) if \( player->getitemcount misc_bm_clawfang_unique > 0 \) journal bm_ceremony1 30/, 'the totem in the pack writes 30');
+  srcMatch(txt(s.WOLVES), /getjournalindex bm_ceremony1 < 10 \) disable.*getjournalindex bm_ceremony1 >= 10 \).*enable/, 'the wolves stand from BM_Ceremony1 10');
+  srcMatch(txt(s.HUNTERS[0]!), /getjournalindex bm_ceremony2 < 10 \) disable.*getjournalindex bm_ceremony2 >= 10 \) enable.*ondeath == 1 \) set huntersdead to \( huntersdead \+ 1 \)/, 'the placed hunters stand from BM_Ceremony2 10 and count their deaths');
+  srcMatch(txt('active_bm_huntercentral'), /huntersdead >= 12 \) return.*huntersdead < 4 \) return.*placeatme skaal_hunter/, 'the pop centre places hunters from 4 deaths to 12');
+  srcMatch(txt(s.HUNTERS[1]!), /huntersdead >= 12 \) if \( huntercount == 0 \).*journal bm_ceremony2 50.*journal bm_ceremony2 105/, 'a placed hunter writes 50 at 12 dead, 105 out of the door');
+  srcMatch(txt(s.CHEST), /pcwerewolf == 1 \) messagebox.*else activate/, 'the chest refuses a werewolf');
+  srcMatch(txt(s.CHEST) + txt(s.TOTEM), /getjournalindex bm_ceremony1 == 20 \) if \( player->getitemcount misc_bm_clawfang_unique > 0 \) journal bm_ceremony1 30/, 'the totem in the pack writes 30');
   const classes = tools.scan(files).scriptClasses;
   for (const obj of [s.WOLVES, ...s.HUNTERS, s.CHEST, 'active_bm_huntercentral']) assert.equal(classes[scriptOn(obj)!]?.run, 'client', `${obj}'s script is not client class: the path would not be the character's`);
   // The chest holds the totem (CONT NPCO).
@@ -237,9 +238,9 @@ test('s1222: cariushuntScript and the ring\'s geometry are what the scenario sta
   assert.equal(sid, 'cariushuntscript');
   const { db } = await dialogue();
   const t = String(db.scripts.get(sid!) ?? '').replace(/\s+/g, ' ').toLowerCase();
-  assert.match(t, /ondeath == 1 \) journal bm_wildhunt 49/);
-  assert.match(t, /getjournalindex bm_wildhunt == 30 \) if \( player->iswerewolf == 0 \) if \( getdistance player <= 512 \).*forcegreeting/);
-  assert.match(t, /getcurrentaipackage == 3 \) if \( getdistance active_bm_carius <= 512 \) if \( player->getdistance bm_mazegate_01 <= 800 \) if \( getdistance player <= 512 \) set cariustalk to 1 .*forcegreeting/);
+  srcMatch(t, /ondeath == 1 \) journal bm_wildhunt 49/);
+  srcMatch(t, /getjournalindex bm_wildhunt == 30 \) if \( player->iswerewolf == 0 \) if \( getdistance player <= 512 \).*forcegreeting/);
+  srcMatch(t, /getcurrentaipackage == 3 \) if \( getdistance active_bm_carius <= 512 \) if \( player->getdistance bm_mazegate_01 <= 800 \) if \( getdistance player <= 512 \) set cariustalk to 1 .*forcegreeting/);
   assert.equal(tools.scan(files).scriptClasses[sid!]?.run, 'client', 'cariushuntScript is not client class: his choice would not be the character\'s');
 });
 

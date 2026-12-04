@@ -8,6 +8,7 @@
 // and that ColonySide is a story global (no world- or both-class script writes it).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDataDir } from './helpers';
@@ -19,11 +20,11 @@ const skipBm = skipRetail(FILE, 'Bloodmoon.esm');
 
 test('s1141: one scenario, CO_Choice + ColonySide, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /QUEST = 'co_choice', SIDE = 'ColonySide', FACTION = 'east empire company'/);
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /Bloodmoon\.esm/, 'skips without Bloodmoon');
-  assert.match(s, /assert\.deepEqual\(sa, \{ stage: 40, side: 1, member: true \}/, "A's record: Falco's side");
-  assert.match(s, /assert\.deepEqual\(sb, \{ stage: 50, side: 2, member: true \}/, "B's record: Carnius's side");
+  srcMatch(s, /QUEST = 'co_choice', SIDE = 'ColonySide', FACTION = 'east empire company'/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /Bloodmoon\.esm/, 'skips without Bloodmoon');
+  srcMatch(s, /assert\.deepEqual\(sa, \{ stage: 40, side: 1, member: true \}/, "A's record: Falco's side");
+  srcMatch(s, /assert\.deepEqual\(sb, \{ stage: 50, side: 2, member: true \}/, "B's record: Carnius's side");
 });
 
 const glob = (name: string, cmp: number, v: number) => (cs: Cond[]) => cs.some((c) => c.type === '2' && c.name === name && c.cmp === String(cmp) && c.value === v);

@@ -9,6 +9,7 @@
 // matrix plans DA_MolagBal in its misc slice (the `fullgame` preset).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { arrivalsInto, code, dist, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -17,16 +18,16 @@ const skip = skipWithout(FILE);
 
 test('s1260: one scenario of that id, both characters through the whole quest, documented in JOURNEY.md', { skip }, () => {
   const s = readFileSync(FILE!, 'utf8');
-  assert.match(s, /export const managedPeer = true/, 'Menta Na is the sim peer\'s');
-  assert.match(s, /QUEST = 'da_molagbal'/);
+  srcMatch(s, /export const managedPeer = true/, 'Menta Na is the sim peer\'s');
+  srcMatch(s, /QUEST = 'da_molagbal'/);
   for (const c of ['a', 'b']) {
-    assert.match(s, new RegExp(`atStatue\\(ctx, ${c}, STATUE, QUEST, 10,`), `${c}: the charge`);
-    assert.match(s, new RegExp(`atStatue\\(ctx, ${c}, STATUE, QUEST, 30,`), `${c}: the reward`);
-    assert.match(s, new RegExp(`slay\\(ctx, ${c}, MENTA\\)`), `${c} kills its own Menta Na`);
+    srcMatch(s, new RegExp(`atStatue\\(ctx, ${c}, STATUE, QUEST, 10,`), `${c}: the charge`);
+    srcMatch(s, new RegExp(`atStatue\\(ctx, ${c}, STATUE, QUEST, 30,`), `${c}: the reward`);
+    srcMatch(s, new RegExp(`slay\\(ctx, ${c}, MENTA\\)`), `${c} kills its own Menta Na`);
   }
-  assert.match(s, /f\.add\(`B \(no \$\{QUEST\}\) sees Menta Na standing/, 'the Enable must not leak to B');
-  assert.match(s, /closeOut\(ctx, f, a, b, 'dmb', boot, \{ quest: QUEST, stage: 30, artifact: MACE \}\)/);
-  assert.match(journeyText(), journeyRow('s1260'), 'JOURNEY.md has the s1260 row');
+  srcMatch(s, /f\.add\(`B \(no \$\{QUEST\}\) sees Menta Na standing/, 'the Enable must not leak to B');
+  srcMatch(s, /closeOut\(ctx, f, a, b, 'dmb', boot, \{ quest: QUEST, stage: 30, artifact: MACE \}\)/);
+  srcMatch(journeyText(), journeyRow('s1260'), 'JOURNEY.md has the s1260 row');
 });
 
 test('s1260 on the retail masters: the statue, Menta Na, the anchors and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
@@ -36,16 +37,16 @@ test('s1260 on the retail masters: the statue, Menta Na, the anchors and the pla
   const statue = scriptOn(db, m.STATUE);
   assert.equal(statue.name, 'daedramolagbal');
   const st = code(statue.text);
-  assert.match(st, /Journal "DA_MolagBal", 10\s+Player->AddItem "key_menta_na" 1[\s\S]*?"daedroth_menta_unique"->Enable/i, 'the charge: 10, the key, the Enable');
-  assert.match(st, /GetJournalIndex "DA_MolagBal" == 20 \)[\s\S]*?player->AddItem "mace of molag bal_unique" 1[\s\S]*?Journal "DA_MolagBal" 30/i, 'the reward at 20');
-  assert.match(st, /if \( OnActivate == 1 \)\s+set talk to 1/i, 'woken by an Activate');
+  srcMatch(st, /Journal "DA_MolagBal", 10\s+Player->AddItem "key_menta_na" 1[\s\S]*?"daedroth_menta_unique"->Enable/i, 'the charge: 10, the key, the Enable');
+  srcMatch(st, /GetJournalIndex "DA_MolagBal" == 20 \)[\s\S]*?player->AddItem "mace of molag bal_unique" 1[\s\S]*?Journal "DA_MolagBal" 30/i, 'the reward at 20');
+  srcMatch(st, /if \( OnActivate == 1 \)\s+set talk to 1/i, 'woken by an Activate');
   assert.equal(m.KEY, 'key_menta_na');
   assert.equal(m.MACE, 'mace of molag bal_unique');
   const menta = placesOf(db, m.MENTA);
   assert.deepEqual(menta.map((p) => p.cell), [m.CAVE.toLowerCase()], 'Menta Na is placed once, in Kora-Dur');
   const ms = scriptOn(db, m.MENTA);
   assert.equal(ms.name, 'mentanascript');
-  assert.match(code(ms.text), /GetJournalIndex "DA_MolagBal" < 10 \)\s+return[\s\S]*OnDeath == 1 \)\s+Journal "DA_MolagBal", 20/i, 'his death writes 20 once the charge is taken');
+  srcMatch(code(ms.text), /GetJournalIndex "DA_MolagBal" < 10 \)\s+return[\s\S]*OnDeath == 1 \)\s+Journal "DA_MolagBal", 20/i, 'his death writes 20 once the charge is taken');
   assert.ok(dist(menta[0]!.pos!, m.AT.cave!) < 250, `the cave arrival is beside Menta Na (${JSON.stringify(menta[0]!.pos)})`);
   assert.ok(arrivalsInto(doors, m.SHRINE).some((p) => dist(p, m.AT.shrine!) < 2), `the shrine arrival is its load door's (${JSON.stringify(arrivalsInto(doors, m.SHRINE))})`);
   for (const [cell, rec] of Object.entries(m.ANCHOR)) assert.deepEqual(placesOf(db, rec).filter((p) => p.cell === cell).length, 1, `anchor ${rec} is placed once in "${cell}"`);

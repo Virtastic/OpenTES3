@@ -8,6 +8,7 @@
 // with the same lines in its misc slice (the `fullgame` preset).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { dist, holdersOf, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, skipWithout } from './sideplan';
 
@@ -17,13 +18,13 @@ type Pt = { x: number; y: number; z: number };
 
 test('s1267: one scenario of that id, two duels, the question of B\'s Umbra, documented in JOURNEY.md', { skip }, () => {
   const s = readFileSync(FILE!, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /QUEST = 'ms_umbra'/);
-  assert.match(s, /stageByHook\(ctx, c, 'bm_rumors', BM_HEARD,[\s\S]*converse\(ctx, a, HELVIANE, \[\{ topic: 'latest rumors'/, 'Bloodmoon\'s rumour is past before Helviane is asked');
-  assert.match(s, /\{ topic: 'die like a warrior', expectInfo: INFO\.warrior \},\s+\{ choice: 1, expectInfo: INFO\.fight \}/);
-  assert.match(s, /await challenge\(ctx, f, a, 0\);[\s\S]*slay\(ctx, a, UMBRA,[\s\S]*await challenge\(ctx, f, b, Math\.PI\);[\s\S]*slay\(ctx, b, UMBRA,/);
-  assert.match(s, /f\.add\(`Umbra is dead or gone on B's screen after A's duel/, 'a shared death is a finding');
-  assert.match(journeyText(), journeyRow('s1267'), 'JOURNEY.md has the s1267 row');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /QUEST = 'ms_umbra'/);
+  srcMatch(s, /stageByHook\(ctx, c, 'bm_rumors', BM_HEARD,[\s\S]*converse\(ctx, a, HELVIANE, \[\{ topic: 'latest rumors'/, 'Bloodmoon\'s rumour is past before Helviane is asked');
+  srcMatch(s, /\{ topic: 'die like a warrior', expectInfo: INFO\.warrior \},\s+\{ choice: 1, expectInfo: INFO\.fight \}/);
+  srcMatch(s, /await challenge\(ctx, f, a, 0\);[\s\S]*slay\(ctx, a, UMBRA,[\s\S]*await challenge\(ctx, f, b, Math\.PI\);[\s\S]*slay\(ctx, b, UMBRA,/);
+  srcMatch(s, /f\.add\(`Umbra is dead or gone on B's screen after A's duel/, 'a shared death is a finding');
+  srcMatch(journeyText(), journeyRow('s1267'), 'JOURNEY.md has the s1267 row');
 });
 
 test('s1267 on the retail masters: the INFOs, Umbra and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
@@ -40,7 +41,7 @@ test('s1267 on the retail masters: the INFOs, Umbra and the planner agree with t
     const info = infoOf(db, w.topic, m.INFO[k]!);
     assert.ok(info, `INFO ${m.INFO[k]} (${k}) is in "${w.topic}"`);
     assert.equal(info.actor, w.actor, `${k}: the speaker`);
-    assert.match(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
+    srcMatch(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
   }
   assert.ok(infoOf(db, 'latest rumors', m.INFO.rumour!)!.conds.some((c) => c.name === 'ms_umbra' && c.cmp === '0' && c.value === 0), 'the rumour is for a character at 0');
   // OT3-1030: Bloodmoon's Frostmoth rumour (no speaker) shadows Helviane's while BM_Rumors < BM_HEARD.

@@ -11,6 +11,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { STRINGS, format } from '../src/l10n';
 
@@ -61,9 +62,9 @@ test('party live region: what it says between two looks', opts, () => {
 });
 
 test('party live region: the markup, the poll and the strings', opts, () => {
-  assert.match(html, /<div class="omw-sr" id="omw-party-live" role="status" aria-live="polite" aria-atomic="true"><\/div>/);
-  assert.match(html, /var facts = omwPartyFacts\(pj\(m\.partyFrame\), d && d\.on \? d\.others : \[\]\)/, 'the same Lua state the engine frame draws');
-  assert.match(html, /setInterval\(partyLiveTick, 500\);/);
+  srcMatch(html, /<div class="omw-sr" id="omw-party-live" role="status" aria-live="polite" aria-atomic="true"><\/div>/);
+  srcMatch(html, /var facts = omwPartyFacts\(pj\(m\.partyFrame\), d && d\.on \? d\.others : \[\]\)/, 'the same Lua state the engine frame draws');
+  srcMatch(html, /setInterval\(partyLiveTick, 500\);/);
   for (const c of ['with', 'joined', 'left', 'none', 'offline', 'online', 'down', 'held', 'up']) {
     assert.ok(STRINGS.en[`page.party.live_${c}`], `page.party.live_${c} is in the table`);
   }
@@ -71,37 +72,37 @@ test('party live region: the markup, the poll and the strings', opts, () => {
 
 test('the HTML HUD is gone: no frame, no compass, no rings, no protection pill, no page switch', opts, () => {
   for (const id of ['omw-party', 'omw-compass', 'omw-protect', 'omw-rv-ring', 'omw-rv-msg', 'omw-dn-hold', 'omw-dn-who', 'omw-dn-why']) {
-    assert.doesNotMatch(html, new RegExp(`id="${id}"`), `#${id} removed`);
+    srcNoMatch(html, new RegExp(`id="${id}"`), `#${id} removed`);
   }
-  assert.doesNotMatch(html, /omw-hud-(party|compass|revive)/, 'no body class for a page twin');
-  assert.doesNotMatch(html, /opentes3\.hud(Party|Compass|Revive)/, 'no saved switch');
-  assert.doesNotMatch(html, /hud-' \+ h\[0\] \+ '-toggle|page\.set\.hud_/, 'no Settings rows for them');
+  srcNoMatch(html, /omw-hud-(party|compass|revive)/, 'no body class for a page twin');
+  srcNoMatch(html, /opentes3\.hud(Party|Compass|Revive)/, 'no saved switch');
+  srcNoMatch(html, /hud-' \+ h\[0\] \+ '-toggle|page\.set\.hud_/, 'no Settings rows for them');
   // OT3-1036: and the connection indicator's switch went with the indicator.
-  assert.doesNotMatch(html, /HUD_KEYS|opentes3\.hudNet|hud-net-toggle|applyHud\(|page\.set\.net|omw\.state\.netview/, 'no page HUD switch at all');
-  assert.doesNotMatch(html, /function renderParty|PARTYCOMPASS|compassLayout|dnCompassMarks/);
+  srcNoMatch(html, /HUD_KEYS|opentes3\.hudNet|hud-net-toggle|applyHud\(|page\.set\.net|omw\.state\.netview/, 'no page HUD switch at all');
+  srcNoMatch(html, /function renderParty|PARTYCOMPASS|compassLayout|dnCompassMarks/);
 });
 
 test('touch and gamepad still give up, call for help and start a revive', opts, () => {
   // The engine GUI takes no touch in the browser build (#omw-touch owns the canvas), so the page's
   // controls stay, on screen where the pointer is coarse and in the accessibility tree otherwise.
-  assert.match(html, /@media not all and \(any-pointer:coarse\)\{\s*html body #omw-downed \.panel, html body #omw-revive\{ position:fixed;[^}]*clip-path:inset\(50%\);/);
+  srcMatch(html, /@media not all and \(any-pointer:coarse\)\{\s*html body #omw-downed \.panel, html body #omw-revive\{ position:fixed;[^}]*clip-path:inset\(50%\);/);
   // The hidden rule must outrank the later layout rules of #omw-downed .panel / #omw-revive (same
   // specificity, later wins: s873 measured a 420x26 box on 6ad759d4). html body adds two type selectors.
-  for (const later of [/\n#omw-downed \.panel\{ position:absolute;/, /\n#omw-revive\{ position:fixed; left:50%;/]) assert.match(html, later);
-  assert.match(html, /<button type="button" id="omw-dn-giveup"/);
-  assert.match(html, /<button type="button" id="omw-dn-help"/);
-  assert.match(html, /<button type="button" id="omw-rv-btn" hidden>/);
-  assert.match(html, /navigator\.getGamepads/, 'gamepad: Y held gives up, X calls for help');
-  assert.match(html, /cmd\('hud:giveup:' \+ \(on \? 'on' : 'off'\)\)/, "the engine panel's give-up bar is fed from every hold");
-  assert.match(html, /var k = omwKeyRoute\(e, \{ downed: true \}\);/, 'G and H are the page\'s keys');
+  for (const later of [/\n#omw-downed \.panel\{ position:absolute;/, /\n#omw-revive\{ position:fixed; left:50%;/]) srcMatch(html, later);
+  srcMatch(html, /<button type="button" id="omw-dn-giveup"/);
+  srcMatch(html, /<button type="button" id="omw-dn-help"/);
+  srcMatch(html, /<button type="button" id="omw-rv-btn" hidden>/);
+  srcMatch(html, /navigator\.getGamepads/, 'gamepad: Y held gives up, X calls for help');
+  srcMatch(html, /cmd\('hud:giveup:' \+ \(on \? 'on' : 'off'\)\)/, "the engine panel's give-up bar is fed from every hold");
+  srcMatch(html, /var k = omwKeyRoute\(e, \{ downed: true \}\);/, 'G and H are the page\'s keys');
 });
 
 test('the engine pieces are on by default and mirror their switch', luaOpts, () => {
   const pu = readFileSync(new URL('partyui.lua', mpUrl), 'utf8');
   const ru = readFileSync(new URL('reviveui.lua', mpUrl), 'utf8');
   const pl = readFileSync(new URL('player.lua', mpUrl), 'utf8');
-  assert.match(pu, /function M\.new\(env\)\n    local self = \{ enabled = true,/, 'the frame');
-  assert.match(pu, /function M\.newCompass\(env\)\n    local self = \{ enabled = true,/, 'the compass');
-  assert.match(ru, /function M\.new\(env\)\n    local self = \{ enabled = true,/, 'the revive HUD');
-  assert.match(pl, /pcall\(mp\.set, 'hud_' \.\. w, piece and piece\.enabled and 'on' or 'off'\)/);
+  srcMatch(pu, /function M\.new\(env\)\n    local self = \{ enabled = true,/, 'the frame');
+  srcMatch(pu, /function M\.newCompass\(env\)\n    local self = \{ enabled = true,/, 'the compass');
+  srcMatch(ru, /function M\.new\(env\)\n    local self = \{ enabled = true,/, 'the revive HUD');
+  srcMatch(pl, /pcall\(mp\.set, 'hud_' \.\. w, piece and piece\.enabled and 'on' or 'off'\)/);
 });

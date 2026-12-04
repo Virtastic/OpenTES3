@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -17,7 +18,7 @@ const skip = existsSync(PAGE) ? false : 'play/ is not in this copy of server/ (t
 function boot(): Record<string, any> {
   const html = readFileSync(PAGE, 'utf8');
   const m = /<script>([\s\S]*?)<\/script>/.exec(html)!;
-  assert.match(m[1]!, /^\s*\/\/ THE PAGE<->GAME BRIDGE/, 'the first inline script is the bridge');
+  srcMatch(m[1]!, /^\s*\/\/ THE PAGE<->GAME BRIDGE/, 'the first inline script is the bridge');
   const ctx: Record<string, any> = { setTimeout, clearTimeout, Promise };
   ctx.window = ctx;
   vm.runInNewContext(m[1]!, ctx);

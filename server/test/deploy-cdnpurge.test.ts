@@ -5,6 +5,7 @@
 // (it lists the engine image's page files) and check what it would do: never a network call.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,33 +45,33 @@ test('the CDN purge runs after the health wait and before the gates', { skip }, 
   const gates = s.indexOf('say "8/8 gates');
   assert.ok(health > 0 && purge > 0 && gates > 0, 'all three steps present');
   assert.ok(health < purge && purge < gates, `order health ${health} < purge ${purge} < gates ${gates}`);
-  assert.match(s, /^\. "\$REPO\/deploy\/lib\/cdn-purge\.sh"$/m, 'the step is the shared lib');
-  assert.match(s, /--no-cdn-purge\) CDN_PURGE=0/);
+  srcMatch(s, /^\. "\$REPO\/deploy\/lib\/cdn-purge\.sh"$/m, 'the step is the shared lib');
+  srcMatch(s, /--no-cdn-purge\) CDN_PURGE=0/);
 });
 
 test('the purge names stable page files only and carries no secret', { skip }, () => {
   const s = readFileSync(lib, 'utf8');
-  assert.match(s, /"files": urls\[i:i\+30\]/, 'purges by URL in batches of 30');
-  assert.doesNotMatch(s, /purge_everything|"hosts"|"prefixes"/);
-  assert.doesNotMatch(s, /\/e\//, 'content-hashed engine files stay cached');
-  assert.match(s, /grep -v "\\\.br\$"/, 'precompressed siblings are not page URLs');
-  assert.match(s, /CF_API_TOKEN_FILE:-\$HOME\/\.config\/opentes3\/cf-purge-token/, 'token comes from outside the repo');
-  for (const f of [s, readFileSync(deploy, 'utf8')]) assert.doesNotMatch(f, /Bearer [A-Za-z0-9_-]{20,}/, 'no literal token');
+  srcMatch(s, /"files": urls\[i:i\+30\]/, 'purges by URL in batches of 30');
+  srcNoMatch(s, /purge_everything|"hosts"|"prefixes"/);
+  srcNoMatch(s, /\/e\//, 'content-hashed engine files stay cached');
+  srcMatch(s, /grep -v "\\\.br\$"/, 'precompressed siblings are not page URLs');
+  srcMatch(s, /CF_API_TOKEN_FILE:-\$HOME\/\.config\/opentes3\/cf-purge-token/, 'token comes from outside the repo');
+  for (const f of [s, readFileSync(deploy, 'utf8')]) srcNoMatch(f, /Bearer [A-Za-z0-9_-]{20,}/, 'no literal token');
 });
 
 test('no token: warns, lists the URLs to purge by hand, and the deploy goes on', { skip }, () => {
   const r = purge({ DRY: '0' });
   assert.equal(r.code, 0);
-  assert.match(r.out, /7b\/8 CDN purge of 8 stable-named page URLs on play\.example\.test/);
-  assert.match(r.err, /WARN: no CDN purge token \(CF_API_TOKEN \/ CLOUDFLARE_API_TOKEN/);
-  assert.match(r.err, /must purge these by hand/);
+  srcMatch(r.out, /7b\/8 CDN purge of 8 stable-named page URLs on play\.example\.test/);
+  srcMatch(r.err, /WARN: no CDN purge token \(CF_API_TOKEN \/ CLOUDFLARE_API_TOKEN/);
+  srcMatch(r.err, /must purge these by hand/);
   for (const u of ['/', '/index.html', '/launcher.html', '/ui/menu.css', '/play', '/play.js', '/join', '/import-save'])
     assert.ok(r.err.includes(`https://play.example.test${u}\n`), `lists ${u}`);
 });
 
 test('--no-cdn-purge and no --public-host skip the step', { skip }, () => {
-  assert.match(purge({ CDN_PURGE: '0', CLOUDFLARE_API_TOKEN: 'x' }).out, /CDN purge: skipped \(--no-cdn-purge\)/);
-  assert.match(purge({ PUBLIC_HOST: '' }).out, /no --public-host, nothing to purge/);
+  srcMatch(purge({ CDN_PURGE: '0', CLOUDFLARE_API_TOKEN: 'x' }).out, /CDN purge: skipped \(--no-cdn-purge\)/);
+  srcMatch(purge({ PUBLIC_HOST: '' }).out, /no --public-host, nothing to purge/);
 });
 
 test('dry run with CLOUDFLARE_API_TOKEN and a zone id: prints the exact request, sends nothing, hides the token', { skip: skip || (!hasPython && 'no python3') }, () => {
@@ -88,16 +89,16 @@ test('dry run with CLOUDFLARE_API_TOKEN and a zone id: prints the exact request,
     'https://play.example.test/launcher.html', 'https://play.example.test/ui/menu.css',
     'https://play.example.test/play', 'https://play.example.test/play.js',
     'https://play.example.test/join', 'https://play.example.test/import-save']);
-  assert.match(r.out, /dry run: would purge 8 URLs/);
+  srcMatch(r.out, /dry run: would purge 8 URLs/);
   assert.ok(!r.out.includes(token) && !r.err.includes(token), 'the token is never printed');
-  assert.doesNotMatch(r.out, /GET/, 'a given zone id needs no lookup');
+  srcNoMatch(r.out, /GET/, 'a given zone id needs no lookup');
 });
 
 test('dry run with CF_API_TOKEN and no zone id: prints the zone lookup by registrable name', { skip: skip || (!hasPython && 'no python3') }, () => {
   const r = purge({ DRY: '1', CF_API_TOKEN: 'abc' });
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /\+ GET https:\/\/api\.cloudflare\.com\/client\/v4\/zones\?name=example\.test/);
-  assert.match(r.out, /\+ POST \S+\/zones\/<zone id of example\.test>\/purge_cache/);
+  srcMatch(r.out, /\+ GET https:\/\/api\.cloudflare\.com\/client\/v4\/zones\?name=example\.test/);
+  srcMatch(r.out, /\+ POST \S+\/zones\/<zone id of example\.test>\/purge_cache/);
 });
 
 test('a failing purge (API unreachable, refused, no python3) is a WARN and the deploy goes on', { skip }, () => {
@@ -108,11 +109,11 @@ test('a failing purge (API unreachable, refused, no python3) is a WARN and the d
   ] as const) {
     const r = purge({ DRY: '0', CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ZONE_ID: 'zone123' }, py);
     assert.equal(r.code, 0, `${why}: ${r.err}`);
-    assert.match(r.err, /WARN: CDN purge failed/, why);
-    assert.match(r.out, /AFTER-PURGE/, `${why}: the caller carries on under set -e`);
-    assert.doesNotMatch(r.out, /CALLER-WARN/, `${why}: cdn_purge itself returns 0`);
+    srcMatch(r.err, /WARN: CDN purge failed/, why);
+    srcMatch(r.out, /AFTER-PURGE/, `${why}: the caller carries on under set -e`);
+    srcNoMatch(r.out, /CALLER-WARN/, `${why}: cdn_purge itself returns 0`);
     assert.ok(!r.out.includes(token) && !r.err.includes(token), 'the token is never printed');
   }
   // The API errors are caught in the purge's own code: one line, never a traceback.
-  assert.match(readFileSync(lib, 'utf8'), /except Exception as e:.*\n\s+sys\.exit\(/);
+  srcMatch(readFileSync(lib, 'utf8'), /except Exception as e:.*\n\s+sys\.exit\(/);
 });

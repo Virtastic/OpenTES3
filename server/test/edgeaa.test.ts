@@ -11,6 +11,7 @@
 // s1068's pure half (wasm-build/edge-aa.mjs). Skips what the server image does not carry.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -50,75 +51,75 @@ test('OT3-1068: edgeaa.omwfx ships in both trees (the engine loads the fsroot co
   assert.ok(existsSync(UP), 'openmw/files/data/shaders/edgeaa.omwfx');
   assert.ok(existsSync(COPY), 'fsroot/resources/vfs/shaders/edgeaa.omwfx (link-openmw.sh preloads fsroot: this is what openmw.data carries)');
   assert.equal(readFileSync(COPY, 'utf8'), readFileSync(UP, 'utf8'));
-  assert.match(read('openmw', 'files', 'data', 'CMakeLists.txt'), /^\s*shaders\/edgeaa\.omwfx$/m, 'installed with the other techniques');
+  srcMatch(read('openmw', 'files', 'data', 'CMakeLists.txt'), /^\s*shaders\/edgeaa\.omwfx$/m, 'installed with the other techniques');
 });
 
 test('OT3-1068: the pass is one fragment pass on the finished picture, cheap and web-safe', engine, () => {
   const fx = readFileSync(UP, 'utf8');
-  assert.match(fx, /^fragment main \{/m);
-  assert.match(fx, /technique \{[\s\S]*passes = main;[\s\S]*\}/);
+  srcMatch(fx, /^fragment main \{/m);
+  srcMatch(fx, /technique \{[\s\S]*passes = main;[\s\S]*\}/);
   assert.equal((fx.match(/^(fragment|vertex|compute)\s+\w+/gm) ?? []).length, 1, 'one pass, no extra targets');
   // GLSL ES 3.00 on the web: a technique asking for a higher glsl_version is skipped there
   // (dirtyTechniques: getGLSLVersion() > mGLSLVersion), so it must not ask.
-  assert.doesNotMatch(fx, /^\s*glsl_version\s*=/m);
-  assert.doesNotMatch(fx, /\b(hdr|pass_normals|pass_lights)\s*=\s*true/, 'no HDR targets, no normals (off on the web), no lights');
-  assert.doesNotMatch(fx, /render_target|uniform_sampler|rt1\s*=/, 'no extra targets or lookup textures');
-  assert.doesNotMatch(fx, /omw_GetDepth|omw_GetNormals|omw_GetLinearDepth|omw_SamplerDepth/, 'colour only: no depth');
-  assert.match(fx, /textureLod\(omw_SamplerLastShader, uv, 0\.0\)/, 'reads the chain\'s output, level 0 (OT3-1498: FXC)');
-  assert.match(fx, /vec4 centre = eaRead\(omw_TexCoord\);/);
-  assert.match(fx, /omw\.rcpResolution/, 'one texel at the scene\'s render size (postprocessor.cpp setResolution: renderWidth/renderHeight)');
+  srcNoMatch(fx, /^\s*glsl_version\s*=/m);
+  srcNoMatch(fx, /\b(hdr|pass_normals|pass_lights)\s*=\s*true/, 'no HDR targets, no normals (off on the web), no lights');
+  srcNoMatch(fx, /render_target|uniform_sampler|rt1\s*=/, 'no extra targets or lookup textures');
+  srcNoMatch(fx, /omw_GetDepth|omw_GetNormals|omw_GetLinearDepth|omw_SamplerDepth/, 'colour only: no depth');
+  srcMatch(fx, /textureLod\(omw_SamplerLastShader, uv, 0\.0\)/, 'reads the chain\'s output, level 0 (OT3-1498: FXC)');
+  srcMatch(fx, /vec4 centre = eaRead\(omw_TexCoord\);/);
+  srcMatch(fx, /omw\.rcpResolution/, 'one texel at the scene\'s render size (postprocessor.cpp setResolution: renderWidth/renderHeight)');
   // The work per pixel is bounded: an early out below the contrast threshold, a fixed search.
-  assert.match(fx, /if \(range < max\(EA_ABS, lMax \* EA_REL\)\)\s*\{\s*omw_FragColor = centre;\s*return;/);
-  assert.match(fx, /const int EA_STEPS = 10;/);
-  assert.match(fx, /for \(int i = 1; i < EA_STEPS; \+\+i\)/);
+  srcMatch(fx, /if \(range < max\(EA_ABS, lMax \* EA_REL\)\)\s*\{\s*omw_FragColor = centre;\s*return;/);
+  srcMatch(fx, /const int EA_STEPS = 10;/);
+  srcMatch(fx, /for \(int i = 1; i < EA_STEPS; \+\+i\)/);
   // Morrowind's textures stay sharp: the sub-pixel blend is capped at half.
-  assert.match(fx, /const float EA_SUBPIX = 0\.5;/);
-  assert.match(fx, /omw_FragColor = vec4\(eaRead\(uv\)\.rgb, centre\.a\);/, 'alpha kept');
+  srcMatch(fx, /const float EA_SUBPIX = 0\.5;/);
+  srcMatch(fx, /omw_FragColor = vec4\(eaRead\(uv\)\.rgb, centre\.a\);/, 'alpha kept');
   // Licence: written from the published algorithm, no NVIDIA source.
-  assert.match(fx, /SPDX-License-Identifier: GPL-3\.0-or-later/);
-  assert.match(fx, /no NVIDIA source is copied/);
-  assert.doesNotMatch(fx, /FXAA_QUALITY__P|FxaaPixelShader|NVIDIA CORPORATION/, 'none of FXAA 3.11\'s own identifiers');
+  srcMatch(fx, /SPDX-License-Identifier: GPL-3\.0-or-later/);
+  srcMatch(fx, /no NVIDIA source is copied/);
+  srcNoMatch(fx, /FXAA_QUALITY__P|FxaaPixelShader|NVIDIA CORPORATION/, 'none of FXAA 3.11\'s own identifiers');
 });
 
 // ---- the engine ----------------------------------------------------------------------------
 
 test('OT3-1068: [Post Processing] edge antialiasing exists and is on by default', engine, () => {
-  assert.match(read('openmw', 'components', 'settings', 'categories', 'postprocessing.hpp'),
+  srcMatch(read('openmw', 'components', 'settings', 'categories', 'postprocessing.hpp'),
     /SettingValue<bool> mEdgeAntialiasing\{ mIndex, "Post Processing", "edge antialiasing" \};/);
   const cfg = read('openmw', 'files', 'settings-default.cfg');
   const sec = cfg.slice(cfg.indexOf('[Post Processing]'));
-  assert.match(sec.slice(0, sec.indexOf('\n[', 1) > 0 ? sec.indexOf('\n[', 1) : undefined), /^edge antialiasing = true$/m);
+  srcMatch(sec.slice(0, sec.indexOf('\n[', 1) > 0 ? sec.indexOf('\n[', 1) : undefined), /^edge antialiasing = true$/m);
 });
 
 test('OT3-1068: loadChain appends the pass after the user chain, internal, kept last, toggled live', engine, () => {
   const pp = read('openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp');
   const hpp = read('openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.hpp');
-  assert.match(hpp, /static constexpr std::string_view sEdgeAntialiasingTechnique = "edgeaa";/);
-  assert.match(hpp, /void setEdgeAntialiasing\(bool enabled\);/);
+  srcMatch(hpp, /static constexpr std::string_view sEdgeAntialiasingTechnique = "edgeaa";/);
+  srcMatch(hpp, /void setEdgeAntialiasing\(bool enabled\);/);
   const load = body(pp, 'void PostProcessor::loadChain()');
   const user = load.indexOf('Settings::postProcessing().mChain.get()');
   const aa = load.indexOf('if (Settings::postProcessing().mEdgeAntialiasing)');
   assert.ok(user > 0 && aa > user, 'after the user chain');
-  assert.match(load, /std::erase\(mTechniques, edgeAA\);\s*mTechniques\.push_back\(std::move\(edgeAA\)\);/, 'once, last');
+  srcMatch(load, /std::erase\(mTechniques, edgeAA\);\s*mTechniques\.push_back\(std::move\(edgeAA\)\);/, 'once, last');
   assert.ok(load.indexOf('dirtyTechniques();') > aa, 'before the chain is built');
-  assert.match(load, /\[pp\] edge antialiasing /, 'the line s1068 reads');
+  srcMatch(load, /\[pp\] edge antialiasing /, 'the line s1068 reads');
   // Internal: not in Lua's getChain or the HUD's list, never saved into 'chain'.
-  assert.match(body(pp, 'std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()'), /loadTechnique\(sEdgeAntialiasingTechnique\);\s*technique->setInternal\(true\);/);
-  assert.match(body(pp, 'void PostProcessor::saveChain()'), /technique->getDynamic\(\) \|\| technique->getInternal\(\)/);
+  srcMatch(body(pp, 'std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()'), /loadTechnique\(sEdgeAntialiasingTechnique\);\s*technique->setInternal\(true\);/);
+  srcMatch(body(pp, 'void PostProcessor::saveChain()'), /technique->getDynamic\(\) \|\| technique->getInternal\(\)/);
   // A technique the HUD or Lua enables goes before it.
   const en = body(pp, 'PostProcessor::Status PostProcessor::enableTechnique(');
-  assert.match(en, /mTechniques\.back\(\)->getName\(\) == sEdgeAntialiasingTechnique[\s\S]*--pos;[\s\S]*mTechniques\.insert\(mTechniques\.begin\(\) \+ pos, technique\);/);
+  srcMatch(en, /mTechniques\.back\(\)->getName\(\) == sEdgeAntialiasingTechnique[\s\S]*--pos;[\s\S]*mTechniques\.insert\(mTechniques\.begin\(\) \+ pos, technique\);/);
   const live = body(pp, 'void PostProcessor::setEdgeAntialiasing(bool enabled)');
-  assert.match(live, /enableTechnique\(technique\)/);
-  assert.match(live, /disableTechnique\(technique\)/);
-  assert.match(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'),
+  srcMatch(live, /enableTechnique\(technique\)/);
+  srcMatch(live, /disableTechnique\(technique\)/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'),
     /it->first == "Post Processing" && it->second == "edge antialiasing"\)\s*\{[\s\S]*?mPostProcessor->setEdgeAntialiasing\(Settings::postProcessing\(\)\.mEdgeAntialiasing\);/);
 });
 
 test('OT3-1068: the GUI is drawn outside the chain (the pass never blurs text), and the web scene is single-sample under post', engine, () => {
   const pp = read('openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp');
-  assert.match(pp, /The GUI is drawn outside this chain at native canvas\s*\/\/ resolution/);
-  assert.match(pp, /const int effectiveSamples = 1;|effectiveSamples = 1/);
+  srcMatch(pp, /The GUI is drawn outside this chain at native canvas\s*\/\/ resolution/);
+  srcMatch(pp, /const int effectiveSamples = 1;|effectiveSamples = 1/);
 });
 
 test('OT3-1068: Options > Video > Detail has the checkbox, in both layout copies (link-openmw.sh refuses unsynced ones)', engine, () => {
@@ -128,7 +129,7 @@ test('OT3-1068: Options > Video > Detail has the checkbox, in both layout copies
     const at = l.indexOf('name="AntialiasingButton"');
     assert.ok(at > 0, p.join('/'));
     const box = l.slice(at, at + 2000);
-    assert.match(box, /name="EdgeAntialiasingButton">\s*<UserString key="SettingCategory" value="Post Processing"\/>\s*<UserString key="SettingName" value="edge antialiasing"\/>\s*<UserString key="SettingType" value="CheckButton"\/>/);
+    srcMatch(box, /name="EdgeAntialiasingButton">\s*<UserString key="SettingCategory" value="Post Processing"\/>\s*<UserString key="SettingName" value="edge antialiasing"\/>\s*<UserString key="SettingType" value="CheckButton"\/>/);
   }
   assert.equal(read('openmw', 'files', 'data', 'mygui', 'openmw_settings_window.layout'), read('fsroot', 'resources', 'vfs', 'mygui', 'openmw_settings_window.layout'));
 });
@@ -190,12 +191,12 @@ test('OT3-1068: the WGSL bake re-assembles the pass like every technique (WebGPU
   assert.deepEqual(t.passes.map((p: Any) => p.name), ['main']);
   const frag = t.passes[0].frag;
   assert.ok(frag.startsWith('#version 300 es\nprecision highp float;\nprecision highp int;\n'));
-  assert.doesNotMatch(frag, /@[a-zA-Z]+\b(?![^\n]*")/, 'no placeholder left');
-  assert.match(frag, /omw_rcpResolution/);
-  assert.doesNotMatch(frag, /\bomw\./);
-  assert.match(frag, /#define OMW_HDR 0\n/);
+  srcNoMatch(frag, /@[a-zA-Z]+\b(?![^\n]*")/, 'no placeholder left');
+  srcMatch(frag, /omw_rcpResolution/);
+  srcNoMatch(frag, /\bomw\./);
+  srcMatch(frag, /#define OMW_HDR 0\n/);
   // The bridge's miss rule (osg_wgpu_bridge.cpp): any pass without a module drops the whole chain.
-  assert.match(read('wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp'), /\[gpu\] post: an omwfx pass has no WGSL module: the scene is shown without post-processing/);
+  srcMatch(read('wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp'), /\[gpu\] post: an omwfx pass has no WGSL module: the scene is shown without post-processing/);
 });
 
 test('OT3-1068: with the pinned tools, the pass translates to WGSL and validates (glslang -> naga)', wb, async (t) => {
@@ -214,8 +215,8 @@ test('OT3-1068: with the pinned tools, the pass translates to WGSL and validates
       const r = b.translate(entry, tools, work);
       assert.ok(r.wgsl, `${stage}: ${r.step}: ${String(r.error).slice(0, 600)}`);
       if (stage === 'frag') {
-        assert.match(r.wgsl, /omw_SamplerLastShader/);
-        assert.match(r.wgsl, /loop \{/, 'the edge search');
+        srcMatch(r.wgsl, /omw_SamplerLastShader/);
+        srcMatch(r.wgsl, /loop \{/, 'the edge search');
       }
     }
   } finally {
@@ -289,14 +290,14 @@ test('s1068 frames: the aliased roof line has more hard steps than the smoothed 
   // Nothing changed: the toggle did not reach the frame.
   const none = m.viewVerdict({ off: a, on: a, change: m.edgeChange(off, off) });
   assert.equal(none.ok, false);
-  assert.match(none.reasons[0], /did not change the frame/);
+  srcMatch(none.reasons[0], /did not change the frame/);
   // More steps on: a failure; a blur of flat texture: the gate.
-  assert.match(m.viewVerdict({ off: b, on: a, change: ch }).reasons.join(';'), /more hard steps/);
+  srcMatch(m.viewVerdict({ off: b, on: a, change: ch }).reasons.join(';'), /more hard steps/);
   const tex = img(160, 90, (x, y) => 96 + ((x + y) % 2) * 16); // fine texture: a checker, no gradient across two pixels
   const blurred = img(160, 90, () => 104); // every pixel 8 levels off
   const tch = m.edgeChange(tex, blurred);
   assert.ok(tch.flatShare > 0.4);
-  assert.match(m.viewVerdict({ off: a, on: b, change: tch }).gate.join(';'), /flat pixels changed/);
+  srcMatch(m.viewVerdict({ off: a, on: b, change: tch }).gate.join(';'), /flat pixels changed/);
   assert.throws(() => m.edgeChange(jagged(10, 10), jagged(12, 10)), /size/);
 });
 
@@ -324,10 +325,10 @@ test('s1068 HUD check: HUD pixels that change with the pass fail it; a pixel-exa
   assert.ok(ok.maskPx > 500);
   const bad = m.hudCheck({ hudOff: withHud(bareOff, false), hudOn: withHud(bareOn, true), bareOff, bareOn }, { ...m.HUD_CHECK, minMask: 100 });
   assert.equal(bad.ok, false);
-  assert.match(bad.reason, /the GUI is anti-aliased/);
+  srcMatch(bad.reason, /the GUI is anti-aliased/);
   const hidden = m.hudCheck({ hudOff: bareOff, hudOn: bareOn, bareOff, bareOn });
   assert.equal(hidden.ok, false);
-  assert.match(hidden.reason, /HUD pixels found/);
+  srcMatch(hidden.reason, /HUD pixels found/);
 });
 
 test('s1068 zoom and cost: the crop lands on the edge; the cost is on (both windows) against off', wb, async () => {
@@ -345,21 +346,21 @@ test('s1068 zoom and cost: the crop lands on the edge; the cost is on (both wind
   const s = m.costSummary([{ tier: 'high', cost: c }, { tier: 'high', cost: { ...c, dP50: 3 } }, { tier: 'low', cost: c }, { tier: 'low', error: 'x' }]);
   assert.deepEqual(s.map((x: Any) => [x.tier, x.views, x.dP50]), [['high', 2, 1], ['low', 1, 1]]);
   const html = m.edgeAaSheet({ renderer: 'webgl2', rows: [{ tier: 'high', key: 'seyda-street', what: 'w', look: 'l', off: { steps: 2 }, on: { steps: 1 }, verdict: { drop: 0.5, reasons: [], gate: [] }, cost: c }], costs: s, hud: { ok: true, changedPx: 0, maskPx: 900 } });
-  assert.match(html, /<title>s1068 edge AA webgl2<\/title>/);
-  assert.match(html, /50% fewer/);
+  srcMatch(html, /<title>s1068 edge AA webgl2<\/title>/);
+  srcMatch(html, /50% fewer/);
 });
 
 test('s1068 scenario: toggles the pass live through pp:, checks the HUD with ToggleMenus, is a measurement, is documented', wb, () => {
   const dir = join(ROOT, 'wasm-build', 'mp-scenarios');
   assert.deepEqual(readdirSync(dir).filter((f) => /^s1068-/.test(f)), ['s1068-edge-aa.mjs'], 'one scenario with the id');
   const s = readFileSync(join(dir, 's1068-edge-aa.mjs'), 'utf8');
-  assert.match(s, /if \(!measuring\(\)\)/);
-  assert.match(s, /openPass\(ctx, \{ dir: 'edge-aa'/);
-  assert.match(s, /await toggle\(c, PP_OFF\)/);
-  assert.match(s, /await toggle\(c, PP_ON\)/);
-  assert.match(s, /runLine\(ctx, c, 'fargoth', 'ToggleMenus'\)/);
-  assert.match(s, /&postaa=0/);
-  assert.match(s, /POST_NO_MODULE_RE/);
-  assert.match(read('wasm-build', 'mp-scenarios', 'JOURNEY.md'), /^\| s1068 \| s1068-edge-aa\.mjs \|/m);
-  assert.match(read('openmw', 'files', 'data', 'scripts', 'mp', 'pptoggle.lua'), /c\.op == 'off' then load\(c\.name\):disable\(\)/, 'the pp: hook s1068 drives');
+  srcMatch(s, /if \(!measuring\(\)\)/);
+  srcMatch(s, /openPass\(ctx, \{ dir: 'edge-aa'/);
+  srcMatch(s, /await toggle\(c, PP_OFF\)/);
+  srcMatch(s, /await toggle\(c, PP_ON\)/);
+  srcMatch(s, /runLine\(ctx, c, 'fargoth', 'ToggleMenus'\)/);
+  srcMatch(s, /&postaa=0/);
+  srcMatch(s, /POST_NO_MODULE_RE/);
+  srcMatch(read('wasm-build', 'mp-scenarios', 'JOURNEY.md'), /^\| s1068 \| s1068-edge-aa\.mjs \|/m);
+  srcMatch(read('openmw', 'files', 'data', 'scripts', 'mp', 'pptoggle.lua'), /c\.op == 'off' then load\(c\.name\):disable\(\)/, 'the pp: hook s1068 drives');
 });

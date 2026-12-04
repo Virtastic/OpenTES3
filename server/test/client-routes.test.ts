@@ -5,6 +5,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,7 +107,7 @@ test('the brotli sibling is used when accepted and not older than the file', asy
     const br = await fetch(`${s.base}/e/abc123/openmw.wasm`, { headers: { 'accept-encoding': 'br' } });
     assert.equal(br.headers.get('content-encoding'), 'br');
     assert.equal(br.headers.get('content-type'), 'application/wasm');
-    assert.match(br.headers.get('cache-control') ?? '', /immutable/);
+    srcMatch(br.headers.get('cache-control') ?? '', /immutable/);
     await br.body?.cancel();
     const plain = await fetch(`${s.base}/e/abc123/openmw.wasm`, { headers: { 'accept-encoding': 'identity' } });
     assert.equal(plain.headers.get('content-encoding'), null);
@@ -165,7 +166,7 @@ test('OT3-1072: the demo package under demo/<hash>/ is immutable like e/<hash>/;
     for (const p of ['/demo/def456/openmw-demo.js', '/demo/def456/openmw-demo.data']) {
       const r = await fetch(`${s.base}${p}`);
       assert.equal(r.status, 200, p);
-      assert.match(r.headers.get('cache-control') ?? '', /immutable/, p);
+      srcMatch(r.headers.get('cache-control') ?? '', /immutable/, p);
       await r.body?.cancel();
     }
     const ranged = await fetch(`${s.base}/demo/def456/openmw-demo.data`, { headers: { range: 'bytes=0-3' } });

@@ -8,6 +8,7 @@
 // and that the engine side mirrors what that check reads.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -33,7 +34,7 @@ test('s871: the 88b3e8a1 measurement on a starved client is reported, not failed
   assert.equal(j.per15.toFixed(3), '1.116');
   assert.equal(j.realtime, false);
   assert.deepEqual(j.fails, []);
-  assert.match(j.note ?? '', /^NOT JUDGED here: nameplates cost 1\.488 ms a frame with 20\.0 in range, 1\.116 ms per 15 plates \(budget 1\).*18\.6 fps with plates off \(< 20\)/);
+  srcMatch(j.note ?? '', /^NOT JUDGED here: nameplates cost 1\.488 ms a frame with 20\.0 in range, 1\.116 ms per 15 plates \(budget 1\).*18\.6 fps with plates off \(< 20\)/);
 });
 
 test('s871: the same cost on a client at full rate fails with the old line', { skip }, async () => {
@@ -52,7 +53,7 @@ test('s871: an idle-box cost passes; a gross cost fails at any frame rate', { sk
   const j = judgePlates(crowd(Array(10).fill(gross)), 12);
   assert.equal(j.realtime, false);
   assert.equal(j.fails.length, 1);
-  assert.match(j.fails[0] ?? '', /^nameplates cost /);
+  srcMatch(j.fails[0] ?? '', /^nameplates cost /);
 });
 
 test('s871: the work check is timing-free and judged at any frame rate', { skip }, async () => {
@@ -61,27 +62,27 @@ test('s871: the work check is timing-free and judged at any frame rate', { skip 
   // The old update measured every drawn plate's box every frame (~11 a frame in this crowd).
   const old = judgePlates(crowd([0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8], 11), 10);
   assert.equal(old.fails.length, 1);
-  assert.match(old.fails[0] ?? '', /measure 11\.00 plate boxes a frame/);
+  srcMatch(old.fails[0] ?? '', /measure 11\.00 plate boxes a frame/);
   // An engine without the mirror cannot pass.
   const unbaked = judgePlates(crowd([0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8], Number.NaN), 25);
-  assert.match(unbaked.fails.join('\n'), /does not mirror platesBoxesPerFrame/);
+  srcMatch(unbaked.fails.join('\n'), /does not mirror platesBoxesPerFrame/);
   // Fewer than 15 in range is still a failure.
   const thin = crowd([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]).map((x, i) => ({ ...x, sel: i === 3 ? 12 : 20 }));
-  assert.match(judgePlates(thin, 25).fails.join('\n'), /fewer than 15 players/);
+  srcMatch(judgePlates(thin, 25).fails.join('\n'), /fewer than 15 players/);
 });
 
 test('s871: the scenario judges with the plates-off frame rate and reads the work mirror', { skip }, () => {
   const src = readFileSync(FILE, 'utf8');
-  assert.match(src, /await a\.cmd\('plates:off'\);\s*await ctx\.sleep\(2_000\);\s*const fpsOff = await fpsOf\(a\);/);
-  assert.match(src, /const j = judgePlates\(samples, fpsOff\);/);
-  assert.match(src, /platesBoxesPerFrame/);
+  srcMatch(src, /await a\.cmd\('plates:off'\);\s*await ctx\.sleep\(2_000\);\s*const fpsOff = await fpsOf\(a\);/);
+  srcMatch(src, /const j = judgePlates\(samples, fpsOff\);/);
+  srcMatch(src, /platesBoxesPerFrame/);
   const row = readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').split('\n').find((l) => l.startsWith('| s871 | '));
   assert.ok(row, 'JOURNEY.md has the s871 row');
-  assert.match(row, /OT3-1040/);
+  srcMatch(row, /OT3-1040/);
 });
 
 test('s871: nameplates.lua mirrors platesBoxesPerFrame and platesShowsPerFrame', { skip: existsSync(PLATES) ? false : 'openmw/ is not in this build context' }, () => {
   const lua = readFileSync(PLATES, 'utf8');
-  assert.match(lua, /set\('platesBoxesPerFrame', /);
-  assert.match(lua, /set\('platesShowsPerFrame', /);
+  srcMatch(lua, /set\('platesBoxesPerFrame', /);
+  srcMatch(lua, /set\('platesShowsPerFrame', /);
 });

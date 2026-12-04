@@ -5,6 +5,7 @@
 // English text, which an older client shows as it always did.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { LANGS, STRINGS, coded, format, msg, placeholders, render, type MsgCode } from '../src/l10n';
@@ -37,7 +38,7 @@ test('render(): the language\'s table, else English, else the carried text', () 
     assert.equal(render(msg('srv.chat.no_party'), 'fr'), "Vous n'êtes pas dans un groupe.");
     assert.equal(render(msg('srv.chat.rate'), 'fr'), 'You are sending messages too quickly.', 'untranslated: English');
     const nested = msg('srv.state.not_saved', { what: msg('srv.state.kind.skills'), why: msg('srv.state.why.level_jump') });
-    assert.match(render(nested, 'fr'), /your compétences:/, 'a nested argument renders in the same language');
+    srcMatch(render(nested, 'fr'), /your compétences:/, 'a nested argument renders in the same language');
   } finally {
     delete fr['srv.chat.no_party'];
     delete fr['srv.state.kind.skills'];
@@ -107,5 +108,5 @@ test('every page.* code is used by a page', existsSync(indexHtml) ? {} : { skip:
 test('finding 023: every containment refusal names its reason', () => {
   const keys = Object.keys(STRINGS.en).filter((k) => k.endsWith('.contained'));
   assert.ok(keys.includes('cl.container.contained') && keys.includes('cl.drop.contained') && keys.includes('cl.mail.fail.contained'));
-  for (const k of keys) assert.match(STRINGS.en[k as MsgCode]!, /a new account's first day, or a moderator review/, k);
+  for (const k of keys) srcMatch(STRINGS.en[k as MsgCode]!, /a new account's first day, or a moderator review/, k);
 });

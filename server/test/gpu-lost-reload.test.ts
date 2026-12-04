@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -42,9 +43,9 @@ test('GPU-lost reload still reloads without the sync helper', opts, () => {
 
 test('both GPU-lost paths use the guarded reload', opts, () => {
   const lost = html.slice(html.indexOf("canvas.addEventListener('webglcontextlost'"));
-  assert.match(lost.slice(0, 900), /__omwGpuReload\(\)/);
+  srcMatch(lost.slice(0, 900), /__omwGpuReload\(\)/);
   const fail = html.slice(html.indexOf('window.omwWebGpuFail = function'));
   const body = fail.slice(0, fail.indexOf('\n   };'));
-  assert.match(body, /__omwGpuReload\(\)/);
-  assert.match(body, /if \(window\.__omwGpuReload\) window\.__omwGpuReload\(\)/);
+  srcMatch(body, /__omwGpuReload\(\)/);
+  srcMatch(body, /if \(window\.__omwGpuReload\) window\.__omwGpuReload\(\)/);
 });

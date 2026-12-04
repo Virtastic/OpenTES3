@@ -12,6 +12,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,11 +138,11 @@ test('every scene shader, in both trees, dithers its final colour after the fog 
   for (const dir of shaderRoots) {
     const lib = readFileSync(join(dir, 'lib', 'util', 'dither.glsl'), 'utf8');
     // The noise is the model's: IGN of gl_FragCoord, centred, half a step.
-    assert.match(lib, /fract\(52\.9829189 \* fract\(dot\(fragCoord, vec2\(0\.06711056, 0\.00583715\)\)\)\)/);
-    assert.match(lib, /vec3\(\(omw_ditherNoise\(fragCoord\) - 0\.5\) \/ 255\.0\)/);
+    srcMatch(lib, /fract\(52\.9829189 \* fract\(dot\(fragCoord, vec2\(0\.06711056, 0\.00583715\)\)\)\)/);
+    srcMatch(lib, /vec3\(\(omw_ditherNoise\(fragCoord\) - 0\.5\) \/ 255\.0\)/);
     for (const { file, after } of SCENE_SHADERS) {
       const src = readFileSync(join(dir, file), 'utf8');
-      assert.match(src, /#include "lib\/util\/dither\.glsl"/, `${dir} ${file}: includes the dither`);
+      srcMatch(src, /#include "lib\/util\/dither\.glsl"/, `${dir} ${file}: includes the dither`);
       const call = CALL.exec(src);
       assert.ok(call, `${dir} ${file}: dithers under @sceneDither`);
       const fog = after.exec(src);
@@ -151,36 +152,36 @@ test('every scene shader, in both trees, dithers its final colour after the fog 
       assert.ok(!/\.a \+= omw_dither|gl_FragData\[0\] \+= omw_dither/.test(src), `${dir} ${file}: alpha untouched`);
     }
     const sky = readFileSync(join(dir, 'compatibility', 'sky.frag'), 'utf8');
-    assert.match(sky, /#include "lib\/util\/dither\.glsl"/);
-    assert.match(sky, /#if @sceneDither\n(?:\s*\/\/[^\n]*\n)*\s*color\.rgb \+= omw_dither\(gl_FragCoord\.xy\);\n#endif\n\n\s*gl_FragData\[0\] = color;\n\}/, `${dir} sky.frag: the sky's colour is dithered`);
+    srcMatch(sky, /#include "lib\/util\/dither\.glsl"/);
+    srcMatch(sky, /#if @sceneDither\n(?:\s*\/\/[^\n]*\n)*\s*color\.rgb \+= omw_dither\(gl_FragCoord\.xy\);\n#endif\n\n\s*gl_FragData\[0\] = color;\n\}/, `${dir} sky.frag: the sky's colour is dithered`);
   }
-  assert.match(read('openmw', 'files', 'shaders', 'CMakeLists.txt'), /\n\s*lib\/util\/dither\.glsl\n/, 'installed with the other shaders');
+  srcMatch(read('openmw', 'files', 'shaders', 'CMakeLists.txt'), /\n\s*lib\/util\/dither\.glsl\n/, 'installed with the other shaders');
 });
 
 test('the adjustments pass dithers its own 8-bit output after the gamma lift, in both copies; the engine drives it', { ...shaders, ...engine }, () => {
   for (const dir of fxRoots) {
     const fx = readFileSync(join(dir, 'adjustments.omwfx'), 'utf8');
-    assert.match(fx, /uniform_float uDither \{\s*default = 0\.0;\s*static = false;/, `${dir}: uDither, off unless the engine sets it`);
+    srcMatch(fx, /uniform_float uDither \{\s*default = 0\.0;\s*static = false;/, `${dir}: uDither, off unless the engine sets it`);
     const lift = fx.indexOf('color.rgb = pow(color.rgb, vec3(1.0 / uGamma));');
     const add = fx.indexOf('color.rgb += vec3(uDither * (adjDitherNoise(gl_FragCoord.xy) - 0.5) / 255.0);');
     assert.ok(lift > 0 && add > lift, `${dir}: the noise goes on after the gamma lift`);
-    assert.match(fx, /fract\(52\.9829189 \* fract\(dot\(fragCoord \+ vec2\(47\.0, 17\.0\), vec2\(0\.06711056, 0\.00583715\)\)\)\)/, `${dir}: the model's output noise`);
+    srcMatch(fx, /fract\(52\.9829189 \* fract\(dot\(fragCoord \+ vec2\(47\.0, 17\.0\), vec2\(0\.06711056, 0\.00583715\)\)\)\)/, `${dir}: the model's output noise`);
   }
   const pp = read('openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp');
-  assert.match(pp, /setUniform\(technique, "uGamma", gamma\);\s*(?:\/\/[^\n]*\n\s*)*setUniform\(technique, "uDither", Settings::shaders\(\)\.mWebSceneDither\.get\(\) \? 1\.0f : 0\.0f\);/);
+  srcMatch(pp, /setUniform\(technique, "uGamma", gamma\);\s*(?:\/\/[^\n]*\n\s*)*setUniform\(technique, "uDither", Settings::shaders\(\)\.mWebSceneDither\.get\(\) \? 1\.0f : 0\.0f\);/);
 });
 
 test('[Shaders] web scene dither: declared, on by default, the sceneDither define on the web only', engine, () => {
-  assert.match(read('openmw', 'components', 'settings', 'categories', 'shaders.hpp'), /SettingValue<bool> mWebSceneDither\{ mIndex, "Shaders", "web scene dither" \};/);
+  srcMatch(read('openmw', 'components', 'settings', 'categories', 'shaders.hpp'), /SettingValue<bool> mWebSceneDither\{ mIndex, "Shaders", "web scene dither" \};/);
   const cfg = read('openmw', 'files', 'settings-default.cfg');
   const sec = cfg.slice(cfg.indexOf('[Shaders]'), cfg.indexOf('\n[', cfg.indexOf('[Shaders]') + 1));
-  assert.match(sec, /\nweb scene dither = true\n/);
-  assert.match(read('openmw', 'components', 'shader', 'shadermanager.cpp'), /\{ "sceneDither", "0" \}/, 'getDefaultDefines: off');
+  srcMatch(sec, /\nweb scene dither = true\n/);
+  srcMatch(read('openmw', 'components', 'shader', 'shadermanager.cpp'), /\{ "sceneDither", "0" \}/, 'getDefaultDefines: off');
   const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
   const web = rm.slice(rm.indexOf('globalDefines["useGLES"] = "1";'), rm.indexOf('globalDefines["useGLES"] = "0";'));
   // OT3-1110: through webscene.hpp, which turns it off under the float scene target (off by default).
-  assert.match(web, /globalDefines\["sceneDither"\]\s*= WebScene::sceneDither\(Settings::shaders\(\)\.mWebSceneDither, WebScene::floatSceneActive\(\)\) \? "1" : "0";/);
-  assert.match(rm, /globalDefines\["useGLES"\] = "0";\s*globalDefines\["sceneDither"\] = "0";/, 'desktop: off');
+  srcMatch(web, /globalDefines\["sceneDither"\]\s*= WebScene::sceneDither\(Settings::shaders\(\)\.mWebSceneDither, WebScene::floatSceneActive\(\)\) \? "1" : "0";/);
+  srcMatch(rm, /globalDefines\["useGLES"\] = "0";\s*globalDefines\["sceneDither"\] = "0";/, 'desktop: off');
 });
 
 /** The page's settings block (webgfxsettings.test.ts does the same). */
@@ -219,5 +220,5 @@ test('the WebGPU corpus is expanded with the dither on (the engine default), get
   if (!existsSync(permPath)) { t.skip('wasm-build/ is not part of the server image'); return; }
   const m = await import(permPath);
   assert.equal(m.GLOBAL_DEFINES.sceneDither, '1');
-  assert.match(readFileSync(permPath, 'utf8'), /useGLES: '0', sceneDither: '0',/);
+  srcMatch(readFileSync(permPath, 'utf8'), /useGLES: '0', sceneDither: '0',/);
 });

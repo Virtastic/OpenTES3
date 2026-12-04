@@ -9,6 +9,7 @@
 //   - where the scenario moves a player beside an NPC, that the NPC stands there in the masters.
 // Not a test file (no .test.ts): imported by the sNNNNplan.test.ts files.
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -61,9 +62,9 @@ export async function checkLines(src: string, lines: Record<string, Line>): Prom
     const info = db.dials.get(want.topic)?.infos.get(id);
     assert.ok(info, `INFO ${id} (${want.why}) is not in the topic "${want.topic}"`);
     assert.equal(info.actor ?? null, want.actor, `INFO ${id} (${want.why}) is said by ${info.actor}, not ${want.actor}`);
-    for (const re of want.result ?? []) assert.match(info.result, re, `INFO ${id} (${want.why}): result ${JSON.stringify(info.result)}`);
+    for (const re of want.result ?? []) srcMatch(info.result, re, `INFO ${id} (${want.why}): result ${JSON.stringify(info.result)}`);
     if (want.cond) assert.ok(want.cond(info.conds), `INFO ${id} (${want.why}) lacks its filter: ${JSON.stringify(info.conds)}`);
-    if (want.text) assert.match(info.text, want.text, `INFO ${id} (${want.why}): text ${JSON.stringify(info.text.slice(0, 160))}`);
+    if (want.text) srcMatch(info.text, want.text, `INFO ${id} (${want.why}): text ${JSON.stringify(info.text.slice(0, 160))}`);
   }
 }
 

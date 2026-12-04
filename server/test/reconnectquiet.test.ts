@@ -7,6 +7,7 @@
 // line from net.lua / global.lua) is pinned by wasm-build/lua-tests/run.lua.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -67,11 +68,11 @@ test('OT3-1034: nothing before the first join, and an announced restart keeps it
 
 test('OT3-1034: the page says nothing else about a drop or a rejoin', { skip }, () => {
   const src = readFileSync(PAGE, 'utf8');
-  assert.doesNotMatch(src, /setStatus\(\s*'Reconnected\.?'\s*\)/, 'no "Reconnected." status line');
-  assert.doesNotMatch(src, /__omwLoading\.show\(\s*'Connection lost'/, 'no immediate "Connection lost" screen');
+  srcNoMatch(src, /setStatus\(\s*'Reconnected\.?'\s*\)/, 'no "Reconnected." status line');
+  srcNoMatch(src, /__omwLoading\.show\(\s*'Connection lost'/, 'no immediate "Connection lost" screen');
   const shows = [...src.matchAll(/__omwLoading\.show\(\s*'Reconnecting'/g)];
   assert.equal(shows.length, 1, 'the Reconnecting screen has one owner (netLostWatch)');
   const owner = src.slice(src.indexOf('function netLostWatch(ns){'));
   assert.ok(owner.indexOf("__omwLoading.show('Reconnecting'") < owner.indexOf('\n  }\n'), 'and it is inside netLostWatch');
-  assert.match(src, /function noticeWatch\(m\)\{\n    var ns = [^\n]+\n    netLostWatch\(ns\);/, 'the mirror poll drives it');
+  srcMatch(src, /function noticeWatch\(m\)\{\n    var ns = [^\n]+\n    netLostWatch\(ns\);/, 'the mirror poll drives it');
 });

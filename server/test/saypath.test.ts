@@ -10,6 +10,7 @@
 // other ActorSay source and already carries the full path.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,16 +32,16 @@ function block(src: string, from: string, to: string): string {
 
 test('a scripted Say is relayed with the sound path it played from, and played as relayed', { skip }, () => {
   const opSay = block(readFileSync(SAY, 'utf8'), 'class OpSay : public Interpreter::Opcode0', 'class OpSayDone');
-  assert.match(opSay, /const VFS::Path::Normalized soundPath = Misc::ResourceHelpers::correctSoundPath\(file\);/);
-  assert.match(opSay, /getSoundManager\(\)->say\(ptr, soundPath\);/, 'the local line plays from the corrected path');
-  assert.match(opSay, /recordScriptNote\(\{ "say", [^}]*std::string\(soundPath\.value\(\)\)/, 'the relayed note carries the same path');
-  assert.doesNotMatch(opSay, /std::string\(file\.value\(\)\)/, 'never the bare script literal');
+  srcMatch(opSay, /const VFS::Path::Normalized soundPath = Misc::ResourceHelpers::correctSoundPath\(file\);/);
+  srcMatch(opSay, /getSoundManager\(\)->say\(ptr, soundPath\);/, 'the local line plays from the corrected path');
+  srcMatch(opSay, /recordScriptNote\(\{ "say", [^}]*std::string\(soundPath\.value\(\)\)/, 'the relayed note carries the same path');
+  srcNoMatch(opSay, /std::string\(file\.value\(\)\)/, 'never the bare script literal');
   // The receiving side does not prefix again: core.sound.say plays the path as given, and
   // actors.lua hands it the relayed `file` untouched (a second "sound/" would break the line).
   const luaSnd = readFileSync(LUA_SND, 'utf8');
-  assert.match(luaSnd, /api\["say"\] = \[luaManager = context\.mLuaManager\]\(\s*std::string_view fileName, const sol::object& object[\s\S]*?say\(ptr, VFS::Path::Normalized\(fileName\)\)/);
+  srcMatch(luaSnd, /api\["say"\] = \[luaManager = context\.mLuaManager\]\(\s*std::string_view fileName, const sol::object& object[\s\S]*?say\(ptr, VFS::Path::Normalized\(fileName\)\)/);
   const recv = block(readFileSync(ACTORS, 'utf8'), 'actors.handlers.MP_ActorSay = function(data)', '\nend\n');
-  assert.match(recv, /pcall\(core\.sound\.say, data\.file, obj,/);
+  srcMatch(recv, /pcall\(core\.sound\.say, data\.file, obj,/);
   // The other ActorSay source, a dialogue line's `sound`, is already the corrected path.
-  assert.match(readFileSync(DIAL, 'utf8'), /return Misc::ResourceHelpers::correctSoundPath\(VFS::Path::Normalized\(rec\.mSound\)\)\.value\(\);/);
+  srcMatch(readFileSync(DIAL, 'utf8'), /return Misc::ResourceHelpers::correctSoundPath\(VFS::Path::Normalized\(rec\.mSound\)\)\.value\(\);/);
 });

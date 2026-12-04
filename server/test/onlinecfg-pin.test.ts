@@ -7,6 +7,7 @@
 // every line it writes. Written before single player's mod wiring touched the page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -74,5 +75,5 @@ test('online: the single-player cfg hook is absent, so nothing rewrites the pinn
   const plain = onlineCfg({ ...base }).cfg;
   const hooked = onlineCfg({ ...base, __omwSpFinishCfg: (l: string[]) => l.concat('# sp') }).cfg;
   assert.equal(hooked, `${plain}\n# sp`, 'the cut includes the guarded hook, and only it differs');
-  assert.doesNotMatch(plain, /omwsp|# sp/);
+  srcNoMatch(plain, /omwsp|# sp/);
 });

@@ -7,6 +7,7 @@
 // and the static each PositionCell line runs on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -20,14 +21,14 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1555: one scenario of that id, B never talks, A relogs, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1555-/.test(f)), ['s1555-jobhunt-apprentices-per-character.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /export const serverEnv = scriptClassesEnv/);
-  assert.match(s, /export const serverRules = SCRIPT_CLASSES_RULES/);
-  assert.doesNotMatch(s, /converse\(ctx, b,/, 'B never talks');
-  assert.match(s, /relogFresh\(ctx, a, /, 'A relogs');
-  assert.doesNotMatch(s, /social:/, 'no party');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /export const serverEnv = scriptClassesEnv/);
+  srcMatch(s, /export const serverRules = SCRIPT_CLASSES_RULES/);
+  srcNoMatch(s, /converse\(ctx, b,/, 'B never talks');
+  srcMatch(s, /relogFresh\(ctx, a, /, 'A relogs');
+  srcNoMatch(s, /social:/, 'no party');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1555 \| s1555-jobhunt-apprentices-per-character\.mjs \|/m);
+  srcMatch(journey, /^\| s1555 \| s1555-jobhunt-apprentices-per-character\.mjs \|/m);
 });
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
@@ -44,19 +45,19 @@ test('s1555 on the retail masters: the INFOs, the scripts and the placements agr
   const info = (topic: string, k: string) => db.dials.get(topic)!.infos.get(id(k))!;
   const il = info('become an adventurer', 'ilnori');
   assert.equal(il.actor, 'ilnori_faustus');
-  assert.match(il.result, /Journal "MS_JobHunt" 1\s+StartScript IlnoriCellCheck/i);
+  srcMatch(il.result, /Journal "MS_JobHunt" 1\s+StartScript IlnoriCellCheck/i);
   assert.equal(info('drink away', 'drink').actor, 'therdon');
-  assert.match(info('drink away', 'drink').result, /Choice "Continue" 1/);
+  srcMatch(info('drink away', 'drink').result, /Choice "Continue" 1/);
   assert.ok(info('drink away', 'drink1').conds.some((c) => c.fn === '50' && c.value === 1));
-  assert.match(info('drink away', 'drink1').result, /Choice "Continue" 2/);
+  srcMatch(info('drink away', 'drink1').result, /Choice "Continue" 2/);
   const d2 = info('drink away', 'drink2');
   assert.ok(d2.conds.some((c) => c.fn === '50' && c.value === 2));
-  assert.match(d2.result, /Journal "MS_JobHunt" 20[\s\S]*StartScript TherdonCellCheck/i);
-  assert.match(String(db.scripts.get('ilnoricellcheck')), /CellChanged == 1 \)\s+set ilnori_faustus\.change to 1/i);
-  assert.match(String(db.scripts.get('therdoncellcheck')), /CellChanged == 1 \)\s+set therdon\.change to 1/i);
-  assert.match(String(db.scripts.get('ilnoriscript')), /if \( change == 1 \)\s+Disable/i);
-  assert.match(String(db.scripts.get('therdonscript')), /if \( change == 1 \)\s+Disable/i);
-  assert.match(String(db.scripts.get('therdon2script')), /if \( therdon\.change == 1 \)[\s\S]*Enable[\s\S]*elseif[\s\S]*Disable/i);
+  srcMatch(d2.result, /Journal "MS_JobHunt" 20[\s\S]*StartScript TherdonCellCheck/i);
+  srcMatch(String(db.scripts.get('ilnoricellcheck')), /CellChanged == 1 \)\s+set ilnori_faustus\.change to 1/i);
+  srcMatch(String(db.scripts.get('therdoncellcheck')), /CellChanged == 1 \)\s+set therdon\.change to 1/i);
+  srcMatch(String(db.scripts.get('ilnoriscript')), /if \( change == 1 \)\s+Disable/i);
+  srcMatch(String(db.scripts.get('therdonscript')), /if \( change == 1 \)\s+Disable/i);
+  srcMatch(String(db.scripts.get('therdon2script')), /if \( therdon\.change == 1 \)[\s\S]*Enable[\s\S]*elseif[\s\S]*Disable/i);
   const hall = "mournhold, craftsmen's hall", guar = 'mournhold, the winged guar';
   const cells = (rec: string) => (db.refsById.get(rec) ?? []).map((r) => r.cell);
   assert.deepEqual(cells('ilnori_faustus'), [hall]);
@@ -64,6 +65,6 @@ test('s1555 on the retail masters: the INFOs, the scripts and the placements agr
   assert.deepEqual(cells('therdon'), [guar]);
   assert.ok(cells('in_mh_int_center_01').includes(hall), 'the hall has the static its PositionCell runs on');
   assert.ok(cells('furn_de_bar_01').includes(guar), 'the tavern has the static its PositionCell runs on');
-  assert.match(s, /via: 'in_mh_int_center_01'/);
-  assert.match(s, /via: 'furn_de_bar_01'/);
+  srcMatch(s, /via: 'in_mh_int_center_01'/);
+  srcMatch(s, /via: 'furn_de_bar_01'/);
 });

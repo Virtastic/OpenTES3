@@ -5,6 +5,7 @@
 // (skipped without them), the plant record, its levelled list and its one placed ref in -2,-9.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -17,14 +18,14 @@ const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => !!
 test('s1561: one scenario of that id, a frozen clock, a 30-day rest in parts under the cap, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1561-/.test(f)), ['s1561-plant-rolled-per-friend.mjs']);
   const s = readFileSync(FILE, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /scale = 0/);
-  assert.match(s, /container\.organic_roll/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /scale = 0/);
+  srcMatch(s, /container\.organic_roll/);
   const parts = JSON.parse(/REST_PARTS = (\[[^\]]*\])/.exec(s)![1]!) as number[];
   assert.ok(parts.reduce((n, h) => n + h, 0) >= 720 && parts.every((h) => h <= 720), JSON.stringify(parts));
-  assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1561 \| s1561-plant-rolled-per-friend\.mjs \|/m);
+  srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1561 \| s1561-plant-rolled-per-friend\.mjs \|/m);
   // The server logs the line the scenario reads.
-  assert.match(readFileSync(join(process.cwd(), 'src', 'core', 'worldstate.ts'), 'utf8'), /'container\.organic_roll'/);
+  srcMatch(readFileSync(join(process.cwd(), 'src', 'core', 'worldstate.ts'), 'utf8'), /'container\.organic_roll'/);
 });
 
 test('s1561: the roll filter matches the plant under the re-keyed content index (c:266721:1 live, :0 in the tables)', { skip }, async () => {

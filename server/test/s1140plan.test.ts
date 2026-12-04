@@ -6,22 +6,23 @@
 // placed beside, and that the matrix planner answers each stage with the same line.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { both, checkBeside, checkLines, checkShape, choiceCond, journalCond, plannerSteps, skipRetail, skipShape, source, type Line } from './fullgameplan';
 
 const ID = 's1140', FILE = 's1140-imperial-cult-skull-crusher.mjs';
 
 test('s1140: one scenario, on the skeleton, Imperial Cult + IC29_Crusher, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /from '\.\/_contract\.mjs'/);
-  assert.match(s, /FACTION = 'imperial cult'/);
-  assert.match(s, /QUEST = 'ic29_crusher'/);
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /stage: 50, gets: \[\[REWARD, 1\]\]/, 'the hand-in is IC29 50 and pays foe-grinder');
-  assert.match(s, /REWARD = 'foe-grinder'/);
+  srcMatch(s, /from '\.\/_contract\.mjs'/);
+  srcMatch(s, /FACTION = 'imperial cult'/);
+  srcMatch(s, /QUEST = 'ic29_crusher'/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /stage: 50, gets: \[\[REWARD, 1\]\]/, 'the hand-in is IC29 50 and pays foe-grinder');
+  srcMatch(s, /REWARD = 'foe-grinder'/);
   // The seams are logged: the hammer, the gold, the Blunt Weapon that picks the reward.
-  assert.match(s, /handOver\(ctx, c, HAMMER, 1/);
-  assert.match(s, /setStat\(ctx, c, 'skill', 'bluntweapon', 10/);
-  assert.match(s, /storedStanding\(ctx, MARKS\[1\], FACTION\)\)\?\.reputation \?\? 0, was\.other/, "B's stored reputation is checked beside A");
+  srcMatch(s, /handOver\(ctx, c, HAMMER, 1/);
+  srcMatch(s, /setStat\(ctx, c, 'skill', 'bluntweapon', 10/);
+  srcMatch(s, /storedStanding\(ctx, MARKS\[1\], FACTION\)\)\?\.reputation \?\? 0, was\.other/, "B's stored reputation is checked beside A");
 });
 
 // 'skull-crusher' menu values: 20440... offers Continue 1, 22803... Continue 2, 19306... Continue 3.

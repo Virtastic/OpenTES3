@@ -5,6 +5,7 @@
 // summary the batch reader uses, and that the scenario takes the S1549_QUERY knob.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { shape, skipUnless } from './tmaplan';
 
 const FILE = 's1549-cache-crossing.mjs';
@@ -29,8 +30,8 @@ test('s1549: the plan straddles the expiry delays and the page query is applied'
   const d = sum.find((g) => g.leg === 'door')!;
   assert.equal(d.crossed, 0); assert.equal(d.worstFrameMsMax, null);
   const s = shape(FILE);
-  assert.match(s, /S1549_QUERY/);
-  assert.match(s, /launchClient\('crosser', `&tier=\$\{TIER\}\$\{QUERY\}`/);
-  assert.match(s, /writeResult\('measure-cache-crossing'/);
-  assert.match(s, /if \(!measuring\(\)\)/);
+  srcMatch(s, /S1549_QUERY/);
+  srcMatch(s, /launchClient\('crosser', `&tier=\$\{TIER\}\$\{QUERY\}`/);
+  srcMatch(s, /writeResult\('measure-cache-crossing'/);
+  srcMatch(s, /if \(!measuring\(\)\)/);
 });

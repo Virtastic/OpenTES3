@@ -5,6 +5,7 @@
 // script, its one placed ref in 19,-4, the load door it stands A by, and Gilvas in the monastery.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -17,10 +18,10 @@ const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => !!
 test('s1558: one scenario of that id, script classes on, a frozen clock, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1558-/.test(f)), ['s1558-holamayan-cover-own-dawn.mjs']);
   const s = readFileSync(FILE, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /export const serverRules = SCRIPT_CLASSES_RULES \+ .*scale = 0/);
-  assert.match(s, /rest:\$\{by\}/);
-  assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1558 \| s1558-holamayan-cover-own-dawn\.mjs \|/m);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /export const serverRules = SCRIPT_CLASSES_RULES \+ .*scale = 0/);
+  srcMatch(s, /rest:\$\{by\}/);
+  srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1558 \| s1558-holamayan-cover-own-dawn\.mjs \|/m);
 });
 
 test('s1558 on the retail masters: the cover script gates on dawn, one cover in 19,-4, Gilvas in the monastery', { skip: skip || (MW ? false : 'no retail masters under play/mwdata') }, async () => {
@@ -29,8 +30,8 @@ test('s1558 on the retail masters: the cover script gates on dawn, one cover in 
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
   const db = load(defaultContentList(MW!));
   const s = String(db.scripts.get('holamayancover'));
-  assert.match(s, /Gamehour > 6 \)\s+if \( Gamehour < 8 \)\s+set BeOpen to 1/i);
-  assert.match(s, /set open to 1/i);
+  srcMatch(s, /Gamehour > 6 \)\s+if \( Gamehour < 8 \)\s+set BeOpen to 1/i);
+  srcMatch(s, /set open to 1/i);
   assert.deepEqual(db.attached.get('holamayancover'), ['ex_holamayan_cover_01']);
   assert.deepEqual((db.refsById.get('ex_holamayan_cover_01') ?? []).map((r) => r.cell), ['19,-4']);
   assert.ok((db.refsById.get('gilvas barelo') ?? []).some((r) => r.cell === 'holamayan monastery'), JSON.stringify(db.refsById.get('gilvas barelo')));

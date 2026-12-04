@@ -4,6 +4,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,7 +28,7 @@ test('a peer at its cell budget refuses an entry into an unheld cell, admits one
   assert.equal(v.admit({ cellKey: '5,5', held: false, rank: 0, region: 'world', loads: [load('world', 71)] }).ok, true);
   const r = v.admit({ cellKey: '5,5', held: false, rank: 0, region: 'world', loads: [load('world', 72)] });
   assert.equal(r.ok, false);
-  if (!r.ok) { assert.equal(r.why, 'cells'); assert.equal(r.region, 'world'); assert.match(r.detail, /queue/); }
+  if (!r.ok) { assert.equal(r.why, 'cells'); assert.equal(r.region, 'world'); srcMatch(r.detail, /queue/); }
   // A reconnect / an entry beside other players: the peer already holds the cell.
   assert.equal(v.admit({ cellKey: '-3,-2', held: true, rank: 0, region: 'world', loads: [load('world', 80)] }).ok, true);
   // Unknown cell (a new character) is judged like an unheld one.
@@ -150,7 +151,7 @@ test('on the wire: at its cell budget a new entry gets the transient SERVER_FULL
   await second.joinAsNew('Latecomer');
   second.sendCellChange('20,20', 20 * 8192 + 4096, 20 * 8192 + 4096, 0);
   const dc = await second.waitDisconnect('SERVER_FULL', 10_000);
-  assert.match(String(dc['reason'] ?? dc['detail'] ?? ''), /busy/);
+  srcMatch(String(dc['reason'] ?? dc['detail'] ?? ''), /busy/);
   // ...and one whose first placement is a chargen room (never simulated by the peer) gets in.
   const third = await TestClient.connect(server.port);
   t.after(() => third.close());

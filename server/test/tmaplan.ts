@@ -6,6 +6,7 @@
 // retail masters (play/mwdata or OMW_MWDATA; every test using them skips without) through the
 // same tools the scanner and the matrix planner use. Not a test file itself.
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -23,7 +24,7 @@ export function shape(file: string) {
   const id = file.split('-')[0]!;
   assert.deepEqual(readdirSync(DIR).filter((f) => f.split('-')[0] === id), [file], `the id ${id} is used by exactly one scenario`);
   const s = src(file);
-  assert.match(s, /export const managedPeer = true/, 'the quest NPCs are the sim peer\'s');
+  srcMatch(s, /export const managedPeer = true/, 'the quest NPCs are the sim peer\'s');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
   assert.ok(journey.split('\n').some((l) => l.startsWith(`| ${id} | ${file} |`)), `JOURNEY.md has the ${id} row`);
   return s;
@@ -66,7 +67,7 @@ export function infoOf(db: Db, topic: string, id: string, actor?: string): Info 
 }
 /** Each regex matches the INFO's result script. */
 export function resultHas(info: Info, ...res: RegExp[]) {
-  for (const re of res) assert.match(info.result, re, `INFO ${info.id}: result ${JSON.stringify(info.result)}`);
+  for (const re of res) srcMatch(info.result, re, `INFO ${info.id}: result ${JSON.stringify(info.result)}`);
 }
 /** The INFO filters on `name` (a journal, item, local, dead count ...) with `value` (any value when undefined). */
 export function filters(info: Info, name: string, value?: number) {

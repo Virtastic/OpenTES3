@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Downed, type DownedRules } from '../src/core/downed';
@@ -123,13 +124,13 @@ test('no peers dependency: nothing reaches a peer (the part-1 wiring, unchanged)
 
 test('[rules] downed = false: no state machine, so no peer routing or replay (server.ts wiring)', () => {
   const src = readFileSync(join(process.cwd(), 'src', 'server.ts'), 'utf8');
-  assert.match(src, /const downed = dr\.downed === true \? new Downed\(/, 'built only when on');
-  assert.match(src, /peers: \(\) => allPeersImpl\(\)/);
-  assert.match(src, /downed\?\.syncTo\(chosen\)/, 'the region-flip replay is a no-op when off');
+  srcMatch(src, /const downed = dr\.downed === true \? new Downed\(/, 'built only when on');
+  srcMatch(src, /peers: \(\) => allPeersImpl\(\)/);
+  srcMatch(src, /downed\?\.syncTo\(chosen\)/, 'the region-flip replay is a no-op when off');
   const conn = readFileSync(join(process.cwd(), 'src', 'net', 'connection.ts'), 'utf8');
-  assert.match(conn, /this\.ctx\.downed\?\.syncTo\(player\)/, 'the join replay is a no-op when off');
-  assert.match(conn, /rules\.downed === true \? \{ downed: \{/, 'the session flag (with bleedMaxMs) only when on');
-  assert.match(conn, /bleedMaxMs:/);
+  srcMatch(conn, /this\.ctx\.downed\?\.syncTo\(player\)/, 'the join replay is a no-op when off');
+  srcMatch(conn, /rules\.downed === true \? \{ downed: \{/, 'the session flag (with bleedMaxMs) only when on');
+  srcMatch(conn, /bleedMaxMs:/);
 });
 
 test('combat: a protected (just revived) player deals no harm through the server; heals still go', () => {
@@ -220,5 +221,5 @@ test('protectionEnded: a window lifted early by staff says so once; a disconnect
 
 test('OT3-904 wiring: server.ts pushes the PvpPairs table when a protection window ends', () => {
   const src = readFileSync(join(process.cwd(), 'src', 'server.ts'), 'utf8');
-  assert.match(src, /protectionEnded: \(\) => pushPvpPairs\(\)/);
+  srcMatch(src, /protectionEnded: \(\) => pushPvpPairs\(\)/);
 });

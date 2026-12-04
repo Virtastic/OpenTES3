@@ -12,6 +12,7 @@
 // that a death now fails by name before B's view of A is waited on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,22 +30,22 @@ test('the avatar\'s form change leaves its health maximum to the owner\'s claim'
   const i = cpp.indexOf('MWMP::isAvatar(actor.getCellRef().getRefNum()))');
   assert.ok(i >= 0, 'the avatar branch of setWerewolf is where this test expects it');
   const branch = cpp.slice(i, cpp.indexOf('if (actor == player->getPlayer())', i));
-  assert.match(branch, /applyWerewolfStats\(actor, false\);/, 'the avatar\'s change into the wolf does not scale its health');
-  assert.match(branch, /restoreWerewolfStats\(actor, false\);/, 'nor does its change back');
+  srcMatch(branch, /applyWerewolfStats\(actor, false\);/, 'the avatar\'s change into the wolf does not scale its health');
+  srcMatch(branch, /restoreWerewolfStats\(actor, false\);/, 'nor does its change back');
   // The owner's own engine still scales (its claim is what reaches the avatar).
   const own = cpp.slice(cpp.indexOf('if (actor == player->getPlayer())', i));
-  assert.match(own, /applyWerewolfStats\(actor\);/);
-  assert.match(own, /restoreWerewolfStats\(actor\);/);
+  srcMatch(own, /applyWerewolfStats\(actor\);/);
+  srcMatch(own, /restoreWerewolfStats\(actor\);/);
   const util = readFileSync(UTIL, 'utf8');
   for (const [fn, op] of [['applyWerewolfStats', '*'], ['restoreWerewolfStats', '/']] as const) {
     const body = util.slice(util.indexOf(`void ${fn}(const MWWorld::Ptr& actor, bool scaleHealth)`));
     assert.ok(body.length < util.length, `${fn} takes scaleHealth`);
     const scale = body.slice(0, body.indexOf('fWereWolfHealth') + 40);
-    assert.match(scale, new RegExp(`if \\(scaleHealth\\)\\s*creatureStats\\.setHealth\\(health\\.getBase\\(\\) \\${op} gmst`), `${fn} scales health only when asked`);
+    srcMatch(scale, new RegExp(`if \\(scaleHealth\\)\\s*creatureStats\\.setHealth\\(health\\.getBase\\(\\) \\${op} gmst`), `${fn} scales health only when asked`);
   }
   const hpp = readFileSync(UTILH, 'utf8');
-  assert.match(hpp, /void applyWerewolfStats\(const MWWorld::Ptr& actor, bool scaleHealth = true\);/);
-  assert.match(hpp, /void restoreWerewolfStats\(const MWWorld::Ptr& actor, bool scaleHealth = true\);/);
+  srcMatch(hpp, /void applyWerewolfStats\(const MWWorld::Ptr& actor, bool scaleHealth = true\);/);
+  srcMatch(hpp, /void restoreWerewolfStats\(const MWWorld::Ptr& actor, bool scaleHealth = true\);/);
 });
 
 test('s724 fails a wolf-night death by name before it waits on B\'s view of A', { skip: noScenario }, () => {
@@ -58,6 +59,6 @@ test('s724 fails a wolf-night death by name before it waits on B\'s view of A', 
   assert.ok(second > 0, 'the second morning waits on B\'s view of A');
   const lastRest = s.lastIndexOf('await restTo(ctx, a, 8);', second);
   const deaths = s.slice(lastRest, second);
-  assert.match(deaths, /noDeath\(ctx, a\.name, 'during the wolf nights'\);/, 'A\'s deaths are checked before B\'s view of A');
-  assert.match(deaths, /noDeath\(ctx, b\.name, 'during the wolf nights'\);/, 'and B\'s');
+  srcMatch(deaths, /noDeath\(ctx, a\.name, 'during the wolf nights'\);/, 'A\'s deaths are checked before B\'s view of A');
+  srcMatch(deaths, /noDeath\(ctx, b\.name, 'during the wolf nights'\);/, 'and B\'s');
 });

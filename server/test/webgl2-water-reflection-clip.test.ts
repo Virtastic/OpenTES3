@@ -16,6 +16,7 @@
 // Skips the source checks when openmw/ is absent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -54,18 +55,18 @@ test('OT3-1016: the web reflection publishes the clip node\'s plane; the old wor
   const water = read(join(MWRENDER, 'water.cpp'));
   const reflection = water.slice(water.indexOf('class Reflection : public SceneUtil::RTTNode'), water.indexOf('class DepthClampCallback'));
   assert.ok(webBlocks(reflection).some((b) => /mClipCullNode->setPublishWebClip\(true\);/.test(b)), 'web-only publish');
-  assert.doesNotMatch(reflection, /mClipPlane/, 'no fixed (0,0,1,-wl) plane any more');
-  assert.doesNotMatch(reflection, /clip->set\(/, 'apply() no longer overwrites the published plane');
+  srcNoMatch(reflection, /mClipPlane/, 'no fixed (0,0,1,-wl) plane any more');
+  srcNoMatch(reflection, /clip->set\(/, 'apply() no longer overwrites the published plane');
   // The uniform still exists on the camera (FlipCallback writes it; WebGPU flags the clip pass by it).
   assert.ok(webBlocks(reflection).some((b) => /addUniform\(new osg::Uniform\("clipPlane"/.test(b)));
   // The frame the maths below assumes: a RELATIVE_RF camera with the mirror view, the desktop plane
   // (0,0,1) at the water level, and the shaders' passClipDist on osg_ViewMatrixInverse * viewPos.
-  assert.match(reflection, /camera->setReferenceFrame\(osg::Camera::RELATIVE_RF\);/);
-  assert.match(reflection, /mViewMatrix = osg::Matrix::scale\(1, 1, -1\) \* osg::Matrix::translate\(0, 0, 2 \* waterLevel\);/);
-  assert.match(reflection, /mClipCullNode->setPlane\(osg::Plane\(osg::Vec3d\(0, 0, 1\), osg::Vec3d\(0, 0, waterLevel\)\)\);/);
+  srcMatch(reflection, /camera->setReferenceFrame\(osg::Camera::RELATIVE_RF\);/);
+  srcMatch(reflection, /mViewMatrix = osg::Matrix::scale\(1, 1, -1\) \* osg::Matrix::translate\(0, 0, 2 \* waterLevel\);/);
+  srcMatch(reflection, /mClipCullNode->setPlane\(osg::Plane\(osg::Vec3d\(0, 0, 1\), osg::Vec3d\(0, 0, waterLevel\)\)\);/);
   for (const f of ['objects.vert', 'terrain.vert', join('bs', 'default.vert'), join('bs', 'nolighting.vert')])
-    assert.match(read(join(SHADERS, f)), /passClipDist = dot\(\(osg_ViewMatrixInverse \* viewPos\)\.xyz, clipPlane\.xyz\) \+ clipPlane\.w;/, f);
-  assert.match(read(join(SHADERS, 'groundcover.vert')), /vec4 worldPos = osg_ViewMatrixInverse \* gl_ModelViewMatrix \* displacedVertex;/);
+    srcMatch(read(join(SHADERS, f)), /passClipDist = dot\(\(osg_ViewMatrixInverse \* viewPos\)\.xyz, clipPlane\.xyz\) \+ clipPlane\.w;/, f);
+  srcMatch(read(join(SHADERS, 'groundcover.vert')), /vec4 worldPos = osg_ViewMatrixInverse \* gl_ModelViewMatrix \* displacedVertex;/);
 });
 
 test('OT3-1016: the published reflection plane keeps exactly what desktop\'s ClipNode keeps; the old plane kept the other side', () => {

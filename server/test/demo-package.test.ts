@@ -17,6 +17,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -82,9 +83,9 @@ test('package-demo.sh: openmw-demo.{data,js} from fsroot/gamedata only, at /game
   const args = log.filter((l) => l.startsWith('arg=')).map((l) => l.slice(4));
   assert.deepEqual(args, ['openmw-demo.data', '--preload', `${f.root}/fsroot/gamedata@/gamedata`, '--js-output=openmw-demo.js', '--no-node', '--quiet']);
   const js = readFileSync(join(f.out, 'openmw-demo.js'), 'utf8');
-  assert.match(js, /"\/gamedata\/Land\.esp"/);
-  assert.match(js, /"\/gamedata\/meshes\/a\.nif"/);
-  assert.doesNotMatch(js, /resources/);
+  srcMatch(js, /"\/gamedata\/Land\.esp"/);
+  srcMatch(js, /"\/gamedata\/meshes\/a\.nif"/);
+  srcNoMatch(js, /resources/);
   assert.ok(readFileSync(join(f.out, 'openmw-demo.data'), 'utf8').includes('demo esp'));
 });
 
@@ -92,10 +93,10 @@ test('package-demo.sh: an empty demo is fatal for an image build, a warning (and
   const f = packFixture({ demo: false });
   const req = pack(f, { OMW_DEMO_REQUIRED: '1' });
   assert.equal(req.status, 1);
-  assert.match(req.stderr, /FATAL: .*fsroot\/gamedata is missing or empty/);
+  srcMatch(req.stderr, /FATAL: .*fsroot\/gamedata is missing or empty/);
   const opt = pack(f);
   assert.equal(opt.status, 0);
-  assert.match(opt.stderr, /WARN: .*no openmw-demo package/);
+  srcMatch(opt.stderr, /WARN: .*no openmw-demo package/);
   assert.equal(existsSync(join(f.out, 'openmw-demo.data')) || existsSync(join(f.out, 'openmw-demo.js')), false);
   assert.equal(existsSync(f.log), false, 'the packager is not run on an empty demo');
 });
@@ -103,7 +104,7 @@ test('package-demo.sh: an empty demo is fatal for an image build, a warning (and
 test('package-demo.sh: a loader that names engine files is refused (the split must hold both ways)', wasmOpts, () => {
   const r = pack(packFixture({ leak: true }));
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /carries engine files/);
+  srcMatch(r.stderr, /carries engine files/);
 });
 
 // --- link-openmw.sh ---------------------------------------------------------------------------
@@ -112,7 +113,7 @@ test('link-openmw.sh: openmw.data is fsroot minus gamedata*, then the demo packa
   const s = read('wasm-build', 'link-openmw.sh');
   const preload = s.match(/--preload-file "\$ROOT\/fsroot@\/"[^\n]*/g) ?? [];
   assert.equal(preload.length, 1, 'one fsroot preload');
-  assert.match(preload[0]!, / --exclude-file "\$ROOT\/fsroot\/gamedata\*"( |$)/);
+  srcMatch(preload[0]!, / --exclude-file "\$ROOT\/fsroot\/gamedata\*"( |$)/);
   const link = s.indexOf('--preload-file "$ROOT/fsroot@/"');
   const guard = s.indexOf("if grep -q '/gamedata' openmw.js; then");
   const demo = s.indexOf('bash "$ROOT/wasm-build/package-demo.sh"');
@@ -153,11 +154,11 @@ function version(play: string) {
 test('version-engine.sh: the demo goes to demo/<its own hash>/ and the page is stamped with it', wasmOpts, () => {
   const play = playTree('v1');
   const v = version(play);
-  assert.match(v.demo, /^[0-9a-f]{12}$/);
+  srcMatch(v.demo, /^[0-9a-f]{12}$/);
   assert.deepEqual(readdirSync(join(play, 'demo', v.demo)).sort(), ['openmw-demo.data', 'openmw-demo.data.br', 'openmw-demo.js', 'openmw-demo.js.br']);
   assert.deepEqual(readdirSync(join(play, 'e', v.engine)).sort(), ['openmw.data', 'openmw.data.br', 'openmw.js', 'openmw.js.br', 'openmw.wasm', 'openmw.wasm.br', 'streamfs.js']);
   assert.ok(!readdirSync(play).some((f) => f.startsWith('openmw')), 'nothing left at the root (the CDN purge lists root files)');
-  assert.match(v.html, new RegExp(`src="e/${v.engine}/streamfs\\.js"`));
+  srcMatch(v.html, new RegExp(`src="e/${v.engine}/streamfs\\.js"`));
 });
 
 test('version-engine.sh: the demo hash and the engine hash are independent', wasmOpts, () => {
@@ -171,8 +172,8 @@ test('version-engine.sh: no demo package leaves the page unstamped for it and th
   const play = playTree(null);
   const v = version(play);
   assert.equal(v.demo, '__DEMO_VERSION__');
-  assert.match(v.engine, /^[0-9a-f]{12}$/);
-  assert.match(v.r.stderr, /no openmw-demo/);
+  srcMatch(v.engine, /^[0-9a-f]{12}$/);
+  srcMatch(v.r.stderr, /no openmw-demo/);
   assert.equal(existsSync(join(play, 'demo')), false);
 });
 
@@ -180,23 +181,23 @@ test('version-engine.sh: no demo package leaves the page unstamped for it and th
 
 test('Dockerfile, make_br.sh, run-harness.sh: the demo package is built, compressed, shipped and staged', wasmOpts, () => {
   const d = read('Dockerfile');
-  assert.match(d, /OMW_DEMO_REQUIRED=1 bash wasm-build\/link-openmw\.sh/);
-  assert.match(d, /cp "\$BUILD_DIR"\/openmw-demo\.js "\$BUILD_DIR"\/openmw-demo\.data play\//);
-  assert.match(d, /COPY --from=builder \/build\/play\/openmw-demo\.js \/build\/play\/openmw-demo\.js\.br \/build\/play\/openmw-demo\.data \/build\/play\/openmw-demo\.data\.br \/srv\//);
+  srcMatch(d, /OMW_DEMO_REQUIRED=1 bash wasm-build\/link-openmw\.sh/);
+  srcMatch(d, /cp "\$BUILD_DIR"\/openmw-demo\.js "\$BUILD_DIR"\/openmw-demo\.data play\//);
+  srcMatch(d, /COPY --from=builder \/build\/play\/openmw-demo\.js \/build\/play\/openmw-demo\.js\.br \/build\/play\/openmw-demo\.data \/build\/play\/openmw-demo\.data\.br \/srv\//);
   assert.ok(d.indexOf('openmw-demo.data.br /srv/') < d.indexOf('sh /tmp/version-engine.sh'), 'in /srv before version-engine.sh moves it');
   const br = read('wasm-build', 'make_br.sh');
-  assert.match(br, /"\$ROOT"\/play\/openmw-demo\.js "\$ROOT"\/play\/openmw-demo\.data/);
-  assert.match(br, /openmw-demo\.js\|openmw-demo\.data\) q="\$ENGINE_Q"/);
+  srcMatch(br, /"\$ROOT"\/play\/openmw-demo\.js "\$ROOT"\/play\/openmw-demo\.data/);
+  srcMatch(br, /openmw-demo\.js\|openmw-demo\.data\) q="\$ENGINE_Q"/);
   const h = read('ci', 'jenkins', 'run-harness.sh');
-  assert.match(h, /ls \/srv\/demo/);
-  assert.match(h, /for f in openmw-demo\.js openmw-demo\.data openmw-demo\.js\.br openmw-demo\.data\.br; do\n\s*docker cp "\$cid:\/srv\/demo\/\$dhash\/\$f"/);
-  assert.match(read('.dockerignore'), /^play\/openmw-demo\.\*$/m, 'the staged demo stays out of the build context');
-  assert.match(read('deploy', 'lib', 'verify-images.sh'), /grep -q "\/gamedata" "\$d\/openmw\.js"/, 'a prod image with the demo back in openmw.data is refused');
+  srcMatch(h, /ls \/srv\/demo/);
+  srcMatch(h, /for f in openmw-demo\.js openmw-demo\.data openmw-demo\.js\.br openmw-demo\.data\.br; do\n\s*docker cp "\$cid:\/srv\/demo\/\$dhash\/\$f"/);
+  srcMatch(read('.dockerignore'), /^play\/openmw-demo\.\*$/m, 'the staged demo stays out of the build context');
+  srcMatch(read('deploy', 'lib', 'verify-images.sh'), /grep -q "\/gamedata" "\$d\/openmw\.js"/, 'a prod image with the demo back in openmw.data is refused');
 });
 
 test('the CDN purge needs no demo entry: it lists root files and /ui only, and the demo is content-addressed', wasmOpts, () => {
   const s = read('deploy', 'lib', 'cdn-purge.sh');
-  assert.match(s, /find \. -maxdepth 1 -type f; find \.\/ui -type f;/);
+  srcMatch(s, /find \. -maxdepth 1 -type f; find \.\/ui -type f;/);
 });
 
 // --- play/index.html ------------------------------------------------------------------------
@@ -269,7 +270,7 @@ test('index.html: locateFile sends the demo package to demo/<hash>/ and the engi
   assert.equal(locate('openmw.wasm'), 'e/aaaaaaaaaaaa/openmw.wasm');
   assert.equal(locate('openmw-demo.data'), 'demo/bbbbbbbbbbbb/openmw-demo.data');
   // The stamp and its unstamped fallback, as the engine's own.
-  assert.match(html, /var __DEMO_VER = "__DEMO_VERSION__";\n\s*var __DEMO_DIR = \(__DEMO_VER\.charAt\(0\) === "_"\) \? "" : \("demo\/" \+ __DEMO_VER \+ "\/"\);/);
+  srcMatch(html, /var __DEMO_VER = "__DEMO_VERSION__";\n\s*var __DEMO_DIR = \(__DEMO_VER\.charAt\(0\) === "_"\) \? "" : \("demo\/" \+ __DEMO_VER \+ "\/"\);/);
   const db = /window\.__omwDemoBoot = ([^;\n]+);/.exec(html);
   assert.ok(db);
   const isDemo = (search: string) => vm.runInNewContext(db[1]!, { location: { search } }) as boolean;

@@ -14,6 +14,7 @@
 // Skips when openmw/ is absent (the server image).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -48,22 +49,22 @@ test('OT3-962: the web no longer skips the opaque depth copy before the transpar
   // early return (the 87923fef shape: draw the bin, return) must not come back.
   for (const block of webBlocks(draw.slice(0, blit))) {
     if (!/\breturn;/.test(block)) continue;
-    assert.match(block, /if \(sWebBlitState < 0\)\s*\{\s*bin->drawImplementation\(renderInfo, previous\);\s*return;\s*\}/,
+    srcMatch(block, /if \(sWebBlitState < 0\)\s*\{\s*bin->drawImplementation\(renderInfo, previous\);\s*return;\s*\}/,
       'the only web return before the blit is the latched fallback');
-    assert.doesNotMatch(block.replace(/if \(sWebBlitState < 0\)\s*\{[\s\S]*?return;\s*\}/, ''), /\breturn;/);
+    srcNoMatch(block.replace(/if \(sWebBlitState < 0\)\s*\{[\s\S]*?return;\s*\}/, ''), /\breturn;/);
   }
-  assert.match(draw, /static int sWebBlitState = 0;/);
+  srcMatch(draw, /static int sWebBlitState = 0;/);
 });
 
 test('OT3-962: the web binds the scene FBO as the blit READ side, checks the first copy once, latches a failure', opts, () => {
   const draw = body(read('transparentpass.cpp'), 'void TransparentDepthBinCallback::drawImplementation(');
   const blit = draw.indexOf('::glBlitFramebuffer('); // the web blit (raw WebGL2 symbol)
   const before = draw.slice(draw.lastIndexOf('#ifdef __EMSCRIPTEN__', blit), blit);
-  assert.match(before, /\(msaaFbo \? msaaFbo : fbo\)->apply\(state, osg::FrameBufferObject::READ_FRAMEBUFFER\);/);
+  srcMatch(before, /\(msaaFbo \? msaaFbo : fbo\)->apply\(state, osg::FrameBufferObject::READ_FRAMEBUFFER\);/);
   // Stale errors drained only on the checked frame (glGetError is a sync round trip on WebGL).
-  assert.match(before, /if \(sWebBlitState == 0\)\s*for \(int i = 0; i < 16 && glGetError\(\) != GL_NO_ERROR; \+\+i\)/);
+  srcMatch(before, /if \(sWebBlitState == 0\)\s*for \(int i = 0; i < 16 && glGetError\(\) != GL_NO_ERROR; \+\+i\)/);
   const after = draw.slice(blit, draw.indexOf('#endif', draw.indexOf('#endif', blit) + 1)); // past the native #else arm
-  assert.match(after, /if \(sWebBlitState == 0\)\s*\{\s*\/\/[^\n]*\n\s*const GLenum err = glGetError\(\);\s*sWebBlitState = err == GL_NO_ERROR \? 1 : -1;/);
+  srcMatch(after, /if \(sWebBlitState == 0\)\s*\{\s*\/\/[^\n]*\n\s*const GLenum err = glGetError\(\);\s*sWebBlitState = err == GL_NO_ERROR \? 1 : -1;/);
   // glGetError appears nowhere else in the callback: no per-frame sync.
   assert.equal((draw.match(/glGetError\(\)/g) ?? []).length, 2);
 });
@@ -73,7 +74,7 @@ test('OT3-962: no transparent post-pass on the web (post reads Tex_Depth; WebGPU
   const binDraw = draw.indexOf('// draws scene into primary attachments');
   const postPass = draw.indexOf('if (!mPostPass)');
   assert.ok(binDraw > 0 && postPass > binDraw);
-  assert.match(draw.slice(binDraw, postPass), /#ifdef __EMSCRIPTEN__\s*return;[^\n]*\n#endif/);
+  srcMatch(draw.slice(binDraw, postPass), /#ifdef __EMSCRIPTEN__\s*return;[^\n]*\n#endif/);
 });
 
 test('OT3-962: WebGL2 depth targets sample NEAREST (a LINEAR depth texture is incomplete and reads 0)', opts, () => {
@@ -81,8 +82,8 @@ test('OT3-962: WebGL2 depth targets sample NEAREST (a LINEAR depth texture is in
   const lambda = create.slice(create.indexOf('auto setupDepth = [](osg::Texture* tex) {'));
   const setup = lambda.slice(0, lambda.indexOf('};') + 2);
   const web = webBlocks(setup).join('\n');
-  assert.match(web, /tex->setFilter\(osg::Texture::MIN_FILTER, osg::Texture::NEAREST\);/);
-  assert.match(web, /tex->setFilter\(osg::Texture::MAG_FILTER, osg::Texture::NEAREST\);/);
+  srcMatch(web, /tex->setFilter\(osg::Texture::MIN_FILTER, osg::Texture::NEAREST\);/);
+  srcMatch(web, /tex->setFilter\(osg::Texture::MAG_FILTER, osg::Texture::NEAREST\);/);
   // Both depth targets go through it, after the colour loop that sets LINEAR on every target.
   const loop = create.indexOf('texture->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture::LINEAR);');
   assert.ok(loop > 0 && create.indexOf('setupDepth(textures[Tex_Depth]);') > loop);
@@ -91,19 +92,19 @@ test('OT3-962: WebGL2 depth targets sample NEAREST (a LINEAR depth texture is in
 
 test('OT3-962: on the web omwfx depth is Tex_Depth (the scene depth WebGPU binds), Tex_OpaqueDepth elsewhere', opts, () => {
   const cull = body(read('postprocessor.cpp'), 'void PostProcessor::cull(unsigned frameId, osgUtil::CullVisitor* cv)');
-  assert.match(cull,
+  srcMatch(cull,
     /#ifdef __EMSCRIPTEN__[\s\S]*?mCanvases\[frameId\]->setTextureDepth\(getTexture\(Tex_Depth, frameId\)\);\s*#else\s*mCanvases\[frameId\]->setTextureDepth\(getTexture\(Tex_OpaqueDepth, frameId\)\);\s*#endif/);
   // The in-scene readers keep the copy: soft particles' and the distortion bin's opaqueDepthTex.
   const rm = readFileSync(join(DIR, 'renderingmanager.cpp'), 'utf8');
-  assert.match(rm, /setOpaqueDepthTex\(\s*mPostProcessor->getTexture\(PostProcessor::Tex_OpaqueDepth, 0\),\s*mPostProcessor->getTexture\(PostProcessor::Tex_OpaqueDepth, 1\)\);/);
+  srcMatch(rm, /setOpaqueDepthTex\(\s*mPostProcessor->getTexture\(PostProcessor::Tex_OpaqueDepth, 0\),\s*mPostProcessor->getTexture\(PostProcessor::Tex_OpaqueDepth, 1\)\);/);
   // And the WebGPU side it now matches: the post chain's depth unit is the scene depth.
   const wgPost = join(ROOT, 'wasm-build', 'webgpu', 'wg_post.hpp');
-  if (existsSync(wgPost)) assert.match(readFileSync(wgPost, 'utf8'), /case kUnitDepth:[\s\S]*?return UnitSource::Depth;/);
+  if (existsSync(wgPost)) srcMatch(readFileSync(wgPost, 'utf8'), /case kUnitDepth:[\s\S]*?return UnitSource::Depth;/);
 });
 
 test('OT3-962: the web blit calls the raw glBlitFramebuffer, never ext->glBlitFramebuffer (null on the web: "RuntimeError: null function" on 3c67c25d)', opts, () => {
   const src = read('transparentpass.cpp');
-  assert.match(src, /extern "C" void glBlitFramebuffer\(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum\);/,
+  srcMatch(src, /extern "C" void glBlitFramebuffer\(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum\);/,
     'the raw WebGL2 symbol is declared, as osg-emscripten.patch does for RenderStage');
   const fn = body(src, 'void TransparentDepthBinCallback::drawImplementation');
   // Every ext->glBlitFramebuffer in the function sits in the #else (native) arm of a web/native pair.

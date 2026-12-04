@@ -4,6 +4,7 @@
 // member where the trip ended. This pins, without a browser, its shape and its landing verdict.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -21,7 +22,7 @@ test('s1565: one scenario of that id, door walk before the yes, in JOURNEY.md, T
   const s = readFileSync(FILE, 'utf8');
   // the leader goes on (door:enter) before the member answers (social:PartyFollow)
   assert.ok(s.indexOf("a.cmd('door:enter')") > 0 && s.indexOf("a.cmd('door:enter')") < s.indexOf('social:PartyFollow:'));
-  assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1565 \| s1565-party-follow-lands-at-trip-end\.mjs \|/m);
+  srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1565 \| s1565-party-follow-lands-at-trip-end\.mjs \|/m);
   const m = await import(FILE) as Mod;
   const social = readFileSync(join(process.cwd(), 'src', 'core', 'social.ts'), 'utf8');
   const ttl = /FOLLOW_TTL_MS\s*=\s*([\d_]+)/.exec(social);
@@ -33,7 +34,7 @@ test("s1565: the verdict fails a landing in the leader's next cell, passes one a
   const { landedAtTrip, NEAR } = await import(FILE) as Mod;
   const trip = { cell: '-3,-2', pose: { x: -21000, y: -13000, z: 400 } };
   assert.equal(landedAtTrip(trip, 'Balmora, Guild of Mages', '-3,-2', { x: -21100, y: -13050, z: 400 }), null);
-  assert.match(String(landedAtTrip(trip, 'Balmora, Guild of Mages', 'balmora, guild of mages', { x: 0, y: 0, z: 0 })), /finding 151/);
-  assert.match(String(landedAtTrip(trip, 'Balmora, Guild of Mages', '-2,-9', trip.pose)), /not the trip's cell/);
-  assert.match(String(landedAtTrip(trip, 'x', '-3,-2', { ...trip.pose, x: trip.pose.x + NEAR + 1 })), /u from/);
+  srcMatch(String(landedAtTrip(trip, 'Balmora, Guild of Mages', 'balmora, guild of mages', { x: 0, y: 0, z: 0 })), /finding 151/);
+  srcMatch(String(landedAtTrip(trip, 'Balmora, Guild of Mages', '-2,-9', trip.pose)), /not the trip's cell/);
+  srcMatch(String(landedAtTrip(trip, 'x', '-3,-2', { ...trip.pose, x: trip.pose.x + NEAR + 1 })), /u from/);
 });

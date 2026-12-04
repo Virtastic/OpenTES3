@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -17,7 +18,7 @@ test('VERSION is package.json, not a copy of it', async () => {
     { version: string };
   const { VERSION } = await import('../src/server');
   assert.equal(VERSION, pkg.version);
-  assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+  srcMatch(pkg.version, /^\d+\.\d+\.\d+$/);
 });
 
 test('the release workflow refuses a tag that does not match the version', (t) => {
@@ -29,7 +30,7 @@ test('the release workflow refuses a tag that does not match the version', (t) =
     return;
   }
   const wf = readFileSync(path, 'utf8');
-  assert.match(wf, /Version guard/);
+  srcMatch(wf, /Version guard/);
   // The guard must not need node: the self-hosted release runner does not have it.
   assert.ok(wf.includes(`json.load(open('server/package.json'))['version']`));
   assert.ok(!wf.includes('node -p'), 'the runner has no node; the guard must stay python3');

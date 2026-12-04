@@ -10,6 +10,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -101,7 +102,7 @@ test('the limit clears the largest mod anyone actually installs', skip ?? {}, as
   // that installs from a .zip is refused from a .7z.
   const z = make7z([{ name: 'a.txt', data: 'x' }]);
   const src = readFileSync(join(process.cwd(), 'src', 'core', 'sevenzip.ts'), 'utf8');
-  assert.match(src, /listSevenZip\(path: string, maxEntries = 100_000\)/);
+  srcMatch(src, /listSevenZip\(path: string, maxEntries = 100_000\)/);
   assert.equal((await listSevenZip(z)).length, 1);
 });
 
@@ -112,8 +113,8 @@ test('a listing too big to capture fails instead of coming back short', () => {
   // last. Asserted on the source because provoking 128MB of 7z output in a unit test costs
   // more than it proves.
   const src = readFileSync(join(process.cwd(), 'src', 'core', 'sevenzip.ts'), 'utf8');
-  assert.match(src, /else truncated = true;/);
-  assert.match(src, /if \(r\.truncated\) \{/);
+  srcMatch(src, /else truncated = true;/);
+  srcMatch(src, /if \(r\.truncated\) \{/);
   assert.ok(src.indexOf('if (r.truncated) {') < src.indexOf('const out: ZipEntry[] = [];'),
     'the check must come before any entry is parsed out of a partial listing');
 });

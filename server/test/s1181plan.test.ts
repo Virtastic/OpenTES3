@@ -11,6 +11,7 @@
 // planner's first step for HT_Archmagister.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -24,11 +25,11 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1181: one scenario of that id, the two Telvanni endings, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1181-/.test(f)), ['s1181-telvanni-archmagister-two-endings.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /killUntil\(ctx, a, TELVANNI\.target[\s\S]*converse\(ctx, b, TELVANNI\.speaker, \[\{ topic: TELVANNI\.topic \}\]/, 'B asks Aryon only after A\'s kill');
-  assert.match(s, /if \(said\.includes\(INFO\.deadLeak\)\) f\.add/, 'the dead-count leak is a finding');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /killUntil\(ctx, a, TELVANNI\.target[\s\S]*converse\(ctx, b, TELVANNI\.speaker, \[\{ topic: TELVANNI\.topic \}\]/, 'B asks Aryon only after A\'s kill');
+  srcMatch(s, /if \(said\.includes\(INFO\.deadLeak\)\) f\.add/, 'the dead-count leak is a finding');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1181 \| s1181-telvanni-archmagister-two-endings\.mjs \|/m, 'JOURNEY.md has the s1181 row');
+  srcMatch(journey, /^\| s1181 \| s1181-telvanni-archmagister-two-endings\.mjs \|/m, 'JOURNEY.md has the s1181 row');
 });
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
@@ -69,7 +70,7 @@ test('s1181 on the retail masters: Aryon\'s "magister" lines, their order, the h
     assert.equal(info.conds.some((c) => c.type === '6' && c.name === 'gothren' && c.cmp === '2' && c.value === 0), dead, `INFO ${k}'s Gothren Dead > 0 filter`);
     const ch = info.conds.find((c) => c.fn === '50');
     assert.equal(ch ? ch.value : null, choice, `INFO ${k}'s Choice filter`);
-    for (const r of result) assert.match(info.result.replace(/\r?\n/g, ' | ').trim(), r, `INFO ${k}: result ${JSON.stringify(info.result)}`);
+    for (const r of result) srcMatch(info.result.replace(/\r?\n/g, ' | ').trim(), r, `INFO ${k}: result ${JSON.stringify(info.result)}`);
   }
   // The engine answers with the first match: the dead lines come before the lines they shadow.
   const order = ex.order.get('magister')!.list;
@@ -77,7 +78,7 @@ test('s1181 on the retail masters: Aryon\'s "magister" lines, their order, the h
   assert.ok(at('archmagister') < at('killed') && at('killed') < at('notYet'), 'rank 9 first, then the Magister\'s dead line, then his not-yet line');
   assert.ok(at('deadLeak') < at('menu'), 'the Gothren-is-dead line comes before the menu: a leaked dead count would answer B');
   // The scenario's ranks: 7 (1-based) is the menu's pcRank 6; two raises, one more, a Master's one.
-  assert.match(s, /faction: 'telvanni', rank: 7,/);
+  srcMatch(s, /faction: 'telvanni', rank: 7,/);
   const halls = [...s.matchAll(/name: (?:"([^"]+)"|'([^']+)'), at: \[[^\]]+\], via: '([^']+)'/g)].map((m) => [m[1] ?? m[2]!, m[3]!] as const);
   assert.equal(halls.length, 2, 'both halls are read');
   for (const [name, via] of halls) {

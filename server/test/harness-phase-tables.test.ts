@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -88,8 +89,8 @@ test('only scenarios that boot retail get the run-level phase tables', copts, as
 // ctx.phaseTablesEnv; every such spawn must pass it on.
 test('every scenario-spawned gateway gets the harness world\'s phase tables', copts, () => {
   const harness = readFileSync(join(import.meta.dirname, '..', '..', 'wasm-build', 'mp-harness.mjs'), 'utf8');
-  assert.match(harness, /phaseTablesEnv: server\.phaseTables \? \{ OMW_PHASE_TABLES: server\.phaseTables \} : \{\}/);
-  assert.match(harness, /phaseTables: extraEnv\.OMW_PHASE_TABLES/);
+  srcMatch(harness, /phaseTablesEnv: server\.phaseTables \? \{ OMW_PHASE_TABLES: server\.phaseTables \} : \{\}/);
+  srcMatch(harness, /phaseTables: extraEnv\.OMW_PHASE_TABLES/);
   const spawners: string[] = [];
   for (const f of readdirSync(SCENARIOS).filter((n) => n.endsWith('.mjs'))) {
     const text = readFileSync(join(SCENARIOS, f), 'utf8');
@@ -98,7 +99,7 @@ test('every scenario-spawned gateway gets the harness world\'s phase tables', co
       const args = m[1] ?? '';
       if (!/gateway\.mjs'|docker-entrypoint\.sh'/.test(args)) continue;
       spawners.push(f);
-      assert.match(args, /env: \{ \.\.\.process\.env, \.\.\.\(ctx\.phaseTablesEnv \?\? \{\}\)/, `${f}: its gateway spawn passes ctx.phaseTablesEnv`);
+      srcMatch(args, /env: \{ \.\.\.process\.env, \.\.\.\(ctx\.phaseTablesEnv \?\? \{\}\)/, `${f}: its gateway spawn passes ctx.phaseTablesEnv`);
     }
   }
   for (const f of ['_gateway.mjs', 's170-fresh-install.mjs', 's241-new-player-to-friend.mjs']) {

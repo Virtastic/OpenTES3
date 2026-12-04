@@ -4,6 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { HelperRewards, HELPER_GOLD, MENTOR_BONUS_GOLD, HELPER_DAILY_CAP } from '../src/core/helperrewards';
 import { Quests } from '../src/core/quests';
@@ -39,7 +40,7 @@ test('a helper is paid the flat amount, once per helped stage, and it is in the 
   assert.equal(r.ledger.length, 2);
   assert.equal(r.ledger[0]!.b.char, 'helper');
   assert.deepEqual(r.ledger[0]!.a.gave, [{ id: 'gold_001', n: HELPER_GOLD }]);
-  assert.match(r.ledger[0]!.reason!, /helper reward: a1_1@10/);
+  srcMatch(r.ledger[0]!.reason!, /helper reward: a1_1@10/);
 });
 
 test('a mentor (L10+, not revoked) helping a sprout (below L5) gets the bonus; peers and revoked mentors do not', () => {
@@ -47,7 +48,7 @@ test('a mentor (L10+, not revoked) helping a sprout (below L5) gets the bonus; p
   assert.equal(r.hr.reward(pl(1, 'sprout'), pl(2, 'mentor'), 'q', 1), HELPER_GOLD + MENTOR_BONUS_GOLD);
   assert.equal(r.hr.reward(pl(1, 'sprout'), pl(3, 'bad'), 'q', 1), HELPER_GOLD, 'revoked');
   assert.equal(r.hr.reward(pl(9, 'peer'), pl(2, 'mentor'), 'q', 1), HELPER_GOLD, 'writer is not a sprout');
-  assert.match(r.gave[0]!.note, /mentor bonus/);
+  srcMatch(r.gave[0]!.note, /mentor bonus/);
 });
 
 test('the daily cap stops farming and resets after a day', () => {
@@ -93,9 +94,9 @@ const luaUrl = new URL('../../openmw/files/data/scripts/mp/admin.lua', import.me
 test('wiring: the server pays through AdminGive with a note and the Lua shows it',
   existsSync(luaUrl) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  assert.match(srv, /sendEvent\('AdminGive', \{ recordId: GOLD_ID, count: gold, \.\.\.coded\('note', note\) \}\)/);
+  srcMatch(srv, /sendEvent\('AdminGive', \{ recordId: GOLD_ID, count: gold, \.\.\.coded\('note', note\) \}\)/);
   const lua = readFileSync(luaUrl, 'utf8');
-  assert.match(lua, /data\.note/);
+  srcMatch(lua, /data\.note/);
 });
 
 test('helper caps, paid stages and revive pairs survive a restart (rebuilt from the ledger)', () => {

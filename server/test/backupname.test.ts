@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { PassThrough } from 'node:stream';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,5 +22,5 @@ test('the backup download is named opentes3-backup-<date>.tar.gz', async () => {
   res.writeHead = (code, h) => { assert.equal(code, 200); res.headers = h; res.headersSent = true; };
   res.resume(); // drain the archive
   await exportDataDir(data, res as unknown as ServerResponse);
-  assert.match(res.headers!['content-disposition']!, /^attachment; filename="opentes3-backup-\d{4}-\d{2}-\d{2}\.tar\.gz"$/);
+  srcMatch(res.headers!['content-disposition']!, /^attachment; filename="opentes3-backup-\d{4}-\d{2}-\d{2}\.tar\.gz"$/);
 });

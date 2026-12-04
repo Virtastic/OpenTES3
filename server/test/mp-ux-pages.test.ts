@@ -6,6 +6,7 @@
 import { STRINGS } from '../src/l10n';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -18,7 +19,7 @@ const index = pages ? readFileSync(join(PLAY, 'index.html'), 'utf8') : '';
 test('#88: BAD_CONTENT reloads once automatically, then shows the remedy and a Reload button', opts, () => {
   // OT3-721: the sentences are message codes in the string table (l10n.js).
   assert.ok(index.includes("BAD_CONTENT_REMEDY = T('page.mperr.bad_content_remedy')"), 'no remedy sentence');
-  assert.match(STRINGS.en['page.mperr.bad_content_remedy'] ?? '', /^The world’s mod list changed since this page loaded/);
+  srcMatch(STRINGS.en['page.mperr.bad_content_remedy'] ?? '', /^The world’s mod list changed since this page loaded/);
   // The auto-reload is guarded by sessionStorage and cleared once a join succeeds.
   assert.ok(index.includes("sessionStorage.getItem(BAD_CONTENT_RELOADED) === '1'"), 'no loop guard');
   assert.ok(index.includes("sessionStorage.setItem(BAD_CONTENT_RELOADED, '1')"), 'guard never set');

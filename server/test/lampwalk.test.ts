@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -43,16 +44,16 @@ const L = (lists: number, overflow: number, changed: number, maxCand = 20) => ({
 test('s1284 lights: no counters is a stale bake; standing still, any cut change fails; moving, it is reported', opts, async () => {
   const m = await lib();
   assert.equal(m.lightDelta([{ lights: null }, {}]), null);
-  assert.match(m.lightVerdict('walk', null).problems[0], /before OT3-1071/);
+  srcMatch(m.lightVerdict('walk', null).problems[0], /before OT3-1071/);
   const still = m.lightDelta([L(100, 10, 5), L(160, 16, 5), L(220, 22, 5)]);
   assert.deepEqual([still.lists, still.overflow, still.changed], [120, 12, 0]);
   assert.deepEqual(m.lightVerdict('still', still).problems, []);
   const popped = m.lightDelta([L(100, 10, 5), L(220, 22, 7, 40)]);
-  assert.match(m.lightVerdict('still', popped).problems[0], /standing still, 2 object light lists changed/);
+  srcMatch(m.lightVerdict('still', popped).problems[0], /standing still, 2 object light lists changed/);
   const walk = m.lightVerdict('walk', popped);
   assert.deepEqual(walk.problems, []);
-  assert.match(walk.notes.join(), /2 light-list cut changes of 12 overflowing picks/);
-  assert.match(walk.notes.join(), /40 candidate lights for 32 slots/);
+  srcMatch(walk.notes.join(), /2 light-list cut changes of 12 overflowing picks/);
+  srcMatch(walk.notes.join(), /40 candidate lights for 32 slots/);
 });
 
 const S = (cascades: number, split: number, far = 4000) => ({ shadows: { cascades, split, near: 5, far, maxDistance: 4096 } });
@@ -64,11 +65,11 @@ test('s1284 shadows: the page\'s cascade count, a split that never moves, the ex
   assert.equal(m.expectedSplit(512, 1), 0);
   const cfg = { maps: 2, split: 1024 };
   assert.deepEqual(m.shadowVerdict([S(2, 1024), S(2, 1024)], cfg).problems, []);
-  assert.match(m.shadowVerdict([{}, {}], cfg).problems[0], /before OT3-1048/);
-  assert.match(m.shadowVerdict([S(1, 0), S(1, 0)], cfg).problems[0], /cascades 1, the page asked for 2/);
+  srcMatch(m.shadowVerdict([{}, {}], cfg).problems[0], /before OT3-1048/);
+  srcMatch(m.shadowVerdict([S(1, 0), S(1, 0)], cfg).problems[0], /cascades 1, the page asked for 2/);
   // upstream's split followed the scene's near/far: it moved as the camera turned
-  assert.match(m.shadowVerdict([S(2, 1024), S(2, 1460), S(2, 900)], cfg).problems.join(), /the cascade split moved: 900\.\.1460/);
-  assert.match(m.shadowVerdict([S(2, 1500), S(2, 1500)], cfg).problems.join(), /is 1500, not 1024/);
+  srcMatch(m.shadowVerdict([S(2, 1024), S(2, 1460), S(2, 900)], cfg).problems.join(), /the cascade split moved: 900\.\.1460/);
+  srcMatch(m.shadowVerdict([S(2, 1500), S(2, 1500)], cfg).problems.join(), /is 1500, not 1024/);
   // a short view clamps it (far below the split): not a problem; interiors are not judged
   assert.deepEqual(m.shadowVerdict([S(2, 600, 600), S(2, 600, 600)], cfg).problems, []);
   assert.deepEqual(m.shadowVerdict([], { ...cfg, interior: true }).problems, []);
@@ -77,12 +78,12 @@ test('s1284 shadows: the page\'s cascade count, a split that never moves, the ex
 
 test('s1284 exists, is a measurement on the drawup and lampwalk modules, and has its JOURNEY and MEASUREMENTS rows', opts, () => {
   const scen = readFileSync(join(WB, 'mp-scenarios', 's1284-lamp-shadow-walk.mjs'), 'utf8');
-  assert.match(scen, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
-  assert.match(scen, /from '\.\.\/drawup\.mjs'/);
-  assert.match(scen, /from '\.\.\/lampwalk\.mjs'/);
-  assert.match(scen, /for \(const p of \[\.\.\.q\.lightVerdict\.problems, \.\.\.q\.shadowVerdict\.problems\]\) fail\(/);
-  assert.match(scen, /export const managedPeer = true/);
-  assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s1284 \| s1284-lamp-shadow-walk\.mjs \|/m);
+  srcMatch(scen, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
+  srcMatch(scen, /from '\.\.\/drawup\.mjs'/);
+  srcMatch(scen, /from '\.\.\/lampwalk\.mjs'/);
+  srcMatch(scen, /for \(const p of \[\.\.\.q\.lightVerdict\.problems, \.\.\.q\.shadowVerdict\.problems\]\) fail\(/);
+  srcMatch(scen, /export const managedPeer = true/);
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s1284 \| s1284-lamp-shadow-walk\.mjs \|/m);
   const meas = join(ROOT, 'docs', 'MEASUREMENTS.md');
-  if (existsSync(meas)) assert.match(readFileSync(meas, 'utf8'), /SCENARIOS="s1284"/);
+  if (existsSync(meas)) srcMatch(readFileSync(meas, 'utf8'), /SCENARIOS="s1284"/);
 });

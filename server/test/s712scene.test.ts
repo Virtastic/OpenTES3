@@ -8,6 +8,7 @@
 // characters are also kept full from the first second to the relog.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -35,8 +36,8 @@ test('OT3-915: s712 stands A and B only on the spots that stayed dry, in reach o
 
 test('OT3-915: no literal +150 Manor District spot is left in s712, and every stand goes through STAND', { skip }, () => {
   const src = readFileSync(S712, 'utf8');
-  assert.doesNotMatch(src, /walkUpToHideout\(ctx, [ab], \d+\)/, 'walkUpToHideout takes STAND, not a literal offset');
-  assert.doesNotMatch(src, /x: HIDEOUT\.at\.x \+ \d+, y: HIDEOUT\.at\.y - 200/, 'the walk back out uses STAND, not a literal offset');
+  srcNoMatch(src, /walkUpToHideout\(ctx, [ab], \d+\)/, 'walkUpToHideout takes STAND, not a literal offset');
+  srcNoMatch(src, /x: HIDEOUT\.at\.x \+ \d+, y: HIDEOUT\.at\.y - 200/, 'the walk back out uses STAND, not a literal offset');
   assert.equal((src.match(/walkUpToHideout\(ctx, [ab], STAND\.[ab]\)/g) ?? []).length, 3);
   assert.equal((src.match(/x: HIDEOUT\.at\.x \+ STAND\.[ab], y: HIDEOUT\.at\.y - 200/g) ?? []).length, 2);
 });
@@ -52,9 +53,9 @@ test('OT3-915: s712 keeps both characters full from before the toughen until the
   assert.ok(keepAt > 0, 'both are kept full (keepFull for a and b)');
   assert.ok(keepAt < toughenAt, 'the keep-alive starts before the toughen ladder');
   assert.ok(stopAt > toughenAt && stopAt < relogAt, 'the keep-alive stops (in a finally) before the relog');
-  assert.match(body.slice(stopAt - 200, stopAt), /finally \{/, 'stopped in a finally');
+  srcMatch(body.slice(stopAt - 200, stopAt), /finally \{/, 'stopped in a finally');
   // Before toughen sets the target, refill reads the live maximum.
-  assert.match(src, /maxHp\[c\.name\] \?\? \(await barsOf\(c\)/);
+  srcMatch(src, /maxHp\[c\.name\] \?\? \(await barsOf\(c\)/);
   // What s712 asserts is unchanged.
   for (const s of ["before the relog", "his forced greeting (INFO 2736297202775214789)", "the bystander's greeting ran", 'stored ${HUNT}']) {
     assert.ok(src.includes(s), `s712 still checks: ${s}`);

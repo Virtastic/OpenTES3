@@ -8,6 +8,7 @@
 // in an exterior cell (walkedOut, _phase.mjs) and A is kept alive (keepAliveHp) -- tested here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -49,10 +50,10 @@ test('OT3-908: walkedOut: 5 s straight in an exterior cell is a walk out; anothe
 
 test('OT3-908: s654 keeps A alive and waits for a settled walk out before looking for a guard', { skip }, () => {
   const src = readFileSync(S654, 'utf8');
-  assert.match(src, /walkedOut\(/, 's654 uses walkedOut');
-  assert.match(src, /keepAliveHp\(/, 's654 refills A (keepAliveHp)');
+  srcMatch(src, /walkedOut\(/, 's654 uses walkedOut');
+  srcMatch(src, /keepAliveHp\(/, 's654 refills A (keepAliveHp)');
   // The one-reading check is gone.
-  assert.doesNotMatch(src, /waitFor\(`String\(window\.omw\.state\.cell\|\|""\) !== /);
+  srcNoMatch(src, /waitFor\(`String\(window\.omw\.state\.cell\|\|""\) !== /);
   // The guard is looked for only after the walk out is asserted.
   const outAt = src.indexOf('assert.ok(out,');
   const guardAt = src.indexOf('is near`');

@@ -8,17 +8,18 @@
 // ask for; the planner's steps; where Varus stands (the start cell).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkLines, checkShape, choiceCond, firstLine, journalCond, placedAt, plannerSteps, skipRetail, skipShape, source, type Line } from './fullgameplan';
 
 const ID = 's1145', FILE = 's1145-imperial-legion-knight-shield.mjs';
 
 test('s1145: one scenario, on the skeleton, Imperial Legion + IL_KnightShield, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /from '\.\/_contract\.mjs'/);
-  assert.match(s, /QUEST = 'il_knightshield', FACTION = 'imperial legion'/);
-  assert.match(s, /export const RANK = 8;/);
-  assert.match(s, /join: \{ npc: VARUS, seam: RANK/);
-  assert.match(s, /hand: \{ npc: VARUS, stage: 100, takes: \[\[BLADE, 1\]\]/);
+  srcMatch(s, /from '\.\/_contract\.mjs'/);
+  srcMatch(s, /QUEST = 'il_knightshield', FACTION = 'imperial legion'/);
+  srcMatch(s, /export const RANK = 8;/);
+  srcMatch(s, /join: \{ npc: VARUS, seam: RANK/);
+  srcMatch(s, /hand: \{ npc: VARUS, stage: 100, takes: \[\[BLADE, 1\]\]/);
 });
 
 const holds = (item: string) => (c: { type: string; name: string }[]) => c.some((x) => x.type === '5' && x.name === item);

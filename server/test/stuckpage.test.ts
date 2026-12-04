@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -31,13 +32,13 @@ test('sendChat sends the command and never the literal line; Settings has the sa
   const e = html.indexOf("sec.appendChild(el('h3',null,pageT('page.set.privacy')));", s);
   assert.ok(e > s, 'the Settings tab reaches its Privacy heading');
   const settings = html.slice(s, e);
-  assert.match(settings, /stBtn\.setAttribute\('data-t','stuck'\);/);
-  assert.match(settings, /stBtn\.onclick = function\(\)\{ cmd\('stuck'\);/);
-  assert.match(html, /\/stuck if trapped/, 'the chat hint names it');
+  srcMatch(settings, /stBtn\.setAttribute\('data-t','stuck'\);/);
+  srcMatch(settings, /stBtn\.onclick = function\(\)\{ cmd\('stuck'\);/);
+  srcMatch(html, /\/stuck if trapped/, 'the chat hint names it');
 });
 
 test('player.lua answers the stuck command in a release build', { skip: !existsSync(new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url)) && 'openmw/ is not part of the server image' }, () => {
   const lua = readFileSync(new URL('../../openmw/files/data/scripts/mp/player.lua', import.meta.url), 'utf8');
-  assert.match(/local PAGE_COMMANDS = \{[\s\S]*?\}/.exec(lua)?.[0] ?? '', /stuck = true/);
-  assert.match(lua, /if cmd == 'stuck' then pcall\(function\(\) mp\.sendEvent\('StuckRequest', \{\}\) end\); return end/);
+  srcMatch(/local PAGE_COMMANDS = \{[\s\S]*?\}/.exec(lua)?.[0] ?? '', /stuck = true/);
+  srcMatch(lua, /if cmd == 'stuck' then pcall\(function\(\) mp\.sendEvent\('StuckRequest', \{\}\) end\); return end/);
 });

@@ -6,6 +6,7 @@
 // page tests pin play/index.html.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -57,9 +58,9 @@ test('single-player URLs carry no multiplayer parameter, for every source', opts
   assert.equal(urls.hostedVerify, 'index.html?src=hosted#locker=https%3A%2F%2Fexample.test&mplocker=tok');
   for (const [k, u] of Object.entries(urls)) {
     assert.ok(u, k);
-    assert.doesNotMatch(u, MP_KEYS, `${k} must not boot multiplayer`);
+    srcNoMatch(u, MP_KEYS, `${k} must not boot multiplayer`);
     // index.html sends a bare /index.html (no query) back to "/": every boot names a query.
-    assert.match(u, /^index\.html\?[^#]/, `${k} must carry a query`);
+    srcMatch(u, /^index\.html\?[^#]/, `${k} must carry a query`);
   }
   assert.equal(C.singleUrl('hosted'), null, 'no hosted copy without a session');
   assert.equal(C.singleUrl('nonsense'), null);
@@ -82,15 +83,15 @@ test('the hosted copy is offered only to a verified owner; others get the check 
   assert.equal(C.hostedOption(true, false), 'verify');
   assert.equal(C.hostedOption(false, false), 'signin');
   // And the page wires exactly those three: hidden by default, never a wall.
-  assert.match(html, /<button class="ch-opt" id="src-hosted" type="button" hidden>/);
-  assert.match(html, /<button class="ch-opt" id="src-verify" type="button" hidden>/);
+  srcMatch(html, /<button class="ch-opt" id="src-hosted" type="button" hidden>/);
+  srcMatch(html, /<button class="ch-opt" id="src-verify" type="button" hidden>/);
   // OT3-1413: the wording says the server's copy needs a sign-in (with an invite).
-  assert.match(html, /<a class="ch-link" id="src-signin" href="\/play" hidden>Have an invite\? Sign in to play the server’s copy on any device<\/a>/);
-  assert.match(/id="src-hosted"[^]*?<\/button>/.exec(html)![0], /signed in/);
-  assert.match(/id="src-verify"[^]*?<\/button>/.exec(html)![0], /signed in/);
+  srcMatch(html, /<a class="ch-link" id="src-signin" href="\/play" hidden>Have an invite\? Sign in to play the server’s copy on any device<\/a>/);
+  srcMatch(/id="src-hosted"[^]*?<\/button>/.exec(html)![0], /signed in/);
+  srcMatch(/id="src-verify"[^]*?<\/button>/.exec(html)![0], /signed in/);
   // The demo and the player's own files never wait on an account.
-  assert.doesNotMatch(/<button class="ch-opt" id="src-local"[^>]*>/.exec(html)![0], /hidden|disabled/);
-  assert.doesNotMatch(/<button class="ch-opt" id="src-demo"[^>]*>/.exec(html)![0], /hidden|disabled/);
+  srcNoMatch(/<button class="ch-opt" id="src-local"[^>]*>/.exec(html)![0], /hidden|disabled/);
+  srcNoMatch(/<button class="ch-opt" id="src-demo"[^>]*>/.exec(html)![0], /hidden|disabled/);
 });
 
 test('the Online card status: up, restarting, recovering, maintenance, full and unreachable', opts, () => {
@@ -119,8 +120,8 @@ test('gateway down: the Morrowind card still shows and still works', opts, () =>
   // only change the status line or hide the card on an explicit false.
   const wiring = html.slice(html.indexOf("THE CHOOSER'S PAGE WIRING"));
   assert.ok(wiring.indexOf('showChooser();') < wiring.indexOf("fetch('/worlds'"), 'cards first, status after');
-  assert.match(wiring, /\.catch\(\(\) => null\)/, 'a failed status fetch is an answer, not a dead end');
-  assert.doesNotMatch(wiring, /launcherError\(/, 'no error dialog on the chooser path');
+  srcMatch(wiring, /\.catch\(\(\) => null\)/, 'a failed status fetch is an answer, not a dead end');
+  srcNoMatch(wiring, /launcherError\(/, 'no error dialog on the chooser path');
 });
 
 test('the remembered choice survives a reload and a blocked storage never breaks the page', opts, () => {
@@ -139,53 +140,53 @@ test('the remembered choice survives a reload and a blocked storage never breaks
 test('the chooser never auto-launches; /join stays the online door, unchanged', opts, () => {
   const wiring = html.slice(html.indexOf("THE CHOOSER'S PAGE WIRING"));
   // A remembered choice only focuses a card.
-  assert.match(wiring, /const last = C\.recall\(\);[\s\S]*?if \(target\) target\.focus\(\);/);
-  assert.doesNotMatch(wiring.slice(0, wiring.indexOf('const deep')), /bootSingle\([^)]*\);\s*\n\s*\}\s*\n/, 'no boot outside a click');
+  srcMatch(wiring, /const last = C\.recall\(\);[\s\S]*?if \(target\) target\.focus\(\);/);
+  srcNoMatch(wiring.slice(0, wiring.indexOf('const deep')), /bootSingle\([^)]*\);\s*\n\s*\}\s*\n/, 'no boot outside a click');
   // Chooser mode is the bare root only; the door keeps its redirect and its two entry points.
-  assert.match(html, /window\.__omwChooserMode = location\.pathname === '\/';/);
-  assert.match(html, /\} else if \(!\/\[#&\]\(mpticket\|mperror\|characters\)\\b\/\.test\(location\.hash\)\) location\.replace\('\/'\);/);
-  assert.match(html, /\(async function charactersReentry\(\)\{\n\s*if \(window\.__omwChooserMode\) return;/);
-  assert.match(html, /\(async function handleSsoReturn\(\)\{\n\s*if \(window\.__omwChooserMode\) return;/);
+  srcMatch(html, /window\.__omwChooserMode = location\.pathname === '\/';/);
+  srcMatch(html, /\} else if \(!\/\[#&\]\(mpticket\|mperror\|characters\)\\b\/\.test\(location\.hash\)\) location\.replace\('\/'\);/);
+  srcMatch(html, /\(async function charactersReentry\(\)\{\n\s*if \(window\.__omwChooserMode\) return;/);
+  srcMatch(html, /\(async function handleSsoReturn\(\)\{\n\s*if \(window\.__omwChooserMode\) return;/);
   // A sign-in that returns to "/" is handed on to /join (online), unless it was started from the
   // Morrowind card.
-  assert.match(html, /location\.replace\('\/join' \+ h\);/);
+  srcMatch(html, /location\.replace\('\/join' \+ h\);/);
 });
 
 test('bootSingle sits beside bootGame and never builds a multiplayer fragment', opts, () => {
   const fn = /function bootSingle\(source, opts\)\{[\s\S]*?\n \}/.exec(html);
   assert.ok(fn, 'bootSingle not found');
-  assert.match(fn[0], /window\.OmwChooser\.singleUrl\(source, opts \|\| \{\}\)/);
-  assert.doesNotMatch(fn[0], /mpticket|mphome|'&mp=|#mp=|\/worlds|\/auth\/ticket/);
+  srcMatch(fn[0], /window\.OmwChooser\.singleUrl\(source, opts \|\| \{\}\)/);
+  srcNoMatch(fn[0], /mpticket|mphome|'&mp=|#mp=|\/worlds|\/auth\/ticket/);
   assert.ok(html.indexOf('function bootSingle(') < html.indexOf('async function bootGame('));
 });
 
 test('the cards are real buttons with labels, a live status and visible focus', opts, () => {
   for (const id of ['card-sp', 'card-online', 'src-demo', 'src-local', 'src-hosted', 'src-verify', 'sp-back']) {
-    assert.match(html, new RegExp(`<button[^>]*id="${id}"[^>]*type="button"`), id);
+    srcMatch(html, new RegExp(`<button[^>]*id="${id}"[^>]*type="button"`), id);
   }
-  assert.match(html, /<span class="nm">Morrowind<\/span>\s*<span class="desc" id="sp-desc">Single player\. Your own saves and mods\.<\/span>/);
-  assert.match(html, /<span class="nm">Morrowind Online<\/span>\s*<span class="desc" id="online-desc">One shared world with other players\.[^<]*<\/span>/);
-  assert.match(html, /id="online-st" role="status" aria-live="polite"/);
-  assert.match(html, /\.ch-card:focus-visible, \.ch-opt:focus-visible, \.ch-link:focus-visible\{outline:2px solid var\(--gold\)/);
-  assert.match(html, /Characters are separate/, 'the one line about separate characters');
-  assert.doesNotMatch(html, /id="src-mods"/, 'no mod manager in this part');
+  srcMatch(html, /<span class="nm">Morrowind<\/span>\s*<span class="desc" id="sp-desc">Single player\. Your own saves and mods\.<\/span>/);
+  srcMatch(html, /<span class="nm">Morrowind Online<\/span>\s*<span class="desc" id="online-desc">One shared world with other players\.[^<]*<\/span>/);
+  srcMatch(html, /id="online-st" role="status" aria-live="polite"/);
+  srcMatch(html, /\.ch-card:focus-visible, \.ch-opt:focus-visible, \.ch-link:focus-visible\{outline:2px solid var\(--gold\)/);
+  srcMatch(html, /Characters are separate/, 'the one line about separate characters');
+  srcNoMatch(html, /id="src-mods"/, 'no mod manager in this part');
 });
 
 test('index.html: the own-disk route is single player only and boots no hosted data', opts, () => {
   const index = readFileSync(join(PLAY, 'index.html'), 'utf8');
-  assert.match(index, /var __srcLocal = !window\.__omwMPEnabled && \/\[\?&\]src=local\\b\/\.test\(location\.search\);/);
+  srcMatch(index, /var __srcLocal = !window\.__omwMPEnabled && \/\[\?&\]src=local\\b\/\.test\(location\.search\);/);
   assert.ok(index.includes('if (!__mpLocker && !__srcLocal) try {'), 'the hosted fetch stays out of a local boot');
   const fn = /function mountLocalMorrowind\(\)\{[\s\S]*?\n       \}\n/.exec(index);
   assert.ok(fn, 'mountLocalMorrowind not found');
-  assert.doesNotMatch(fn[0], /fetch\(|mp\.omwscripts|\/locker\//, 'nothing leaves the browser, no MP content');
-  assert.match(fn[0], /StreamFS\.mountLocal\(/);
-  assert.match(fn[0], /StreamFS\.mountBlob\(/, 'the webkitdirectory fallback (Firefox)');
+  srcNoMatch(fn[0], /fetch\(|mp\.omwscripts|\/locker\//, 'nothing leaves the browser, no MP content');
+  srcMatch(fn[0], /StreamFS\.mountLocal\(/);
+  srcMatch(fn[0], /StreamFS\.mountBlob\(/, 'the webkitdirectory fallback (Firefox)');
   // The multiplayer content file is appended only for a multiplayer boot, on every path.
   for (const m of index.matchAll(/cfg\.push\('content=mp\.omwscripts'\)|content=mp\.omwscripts'\)/g)) {
     const before = index.slice(Math.max(0, m.index! - 200), m.index!);
     // The /mwdata path tests __omwMPEnabled inline; the ?nomw append lives inside the `if (mpRaw)`
     // block, where it works on mpCfg.
-    assert.match(before, /__omwMPEnabled|mpCfg/, 'mp.omwscripts must be gated on multiplayer');
+    srcMatch(before, /__omwMPEnabled|mpCfg/, 'mp.omwscripts must be gated on multiplayer');
   }
 });
 
@@ -194,7 +195,7 @@ test('safe mode rides in the query, beside any fragment, once (OT3-293 part 2)',
   assert.equal(C.withSafe('index.html?nomw'), 'index.html?nomw&safe=1');
   assert.equal(C.withSafe('index.html?src=hosted#mwdata=1'), 'index.html?src=hosted&safe=1#mwdata=1');
   assert.equal(C.withSafe('index.html?nomw&safe=1'), 'index.html?nomw&safe=1');
-  assert.doesNotMatch(C.withSafe(C.singleUrl('local')!), MP_KEYS);
+  srcNoMatch(C.withSafe(C.singleUrl('local')!), MP_KEYS);
 });
 
 test('/?play=sp&safe=1 opens the Morrowind step with safe mode ticked; nothing else does', opts, () => {
@@ -205,7 +206,7 @@ test('/?play=sp&safe=1 opens the Morrowind step with safe mode ticked; nothing e
   assert.equal(C.deepSafe('?play=online&safe=1'), false, 'online has no player mods to leave out');
   assert.equal(C.deepSafe('?play=sp&safe=10'), false);
   const html = readFileSync(join(import.meta.dirname, '..', '..', 'play', 'launcher.html'), 'utf8');
-  assert.match(html, /if \(C\.deepSafe\(location\.search\)\) \{ const sf = \$\('sp-safe'\); if \(sf\) sf\.checked = true; \}/);
+  srcMatch(html, /if \(C\.deepSafe\(location\.search\)\) \{ const sf = \$\('sp-safe'\); if \(sf\) sf\.checked = true; \}/);
 });
 
 test('OT3-258: the chooser keeps the server\'s WebGPU rollout for the game page', opts, () => {
@@ -218,7 +219,7 @@ test('OT3-258: the chooser keeps the server\'s WebGPU rollout for the game page'
   C.keepRenderer({ ok: true, body: { worlds: [] } });
   assert.equal('opentes3.rendererPolicy' in ls, false, 'a server that publishes none: the page falls back to its baked default');
   loadChooser('throws').keepRenderer({ ok: true, body: { renderer: { webgpu: 'off' } } }); // storage blocked: no throw
-  assert.match(html, /worldsRes = res;\s*C\.keepRenderer\(res\);/, 'wired to the one GET /worlds the chooser makes');
+  srcMatch(html, /worldsRes = res;\s*C\.keepRenderer\(res\);/, 'wired to the one GET /worlds the chooser makes');
 });
 
 // OT3-1011: the arrivals notice's "Your papers" is the server's answer (/auth/providers): the open
@@ -227,26 +228,26 @@ test('OT3-1011: the arrivals notice says no invite on an open server, bring your
   const C = loadChooser();
   assert.equal(C.papers(null), null, 'no answer: the page default stays');
   const open = C.papers({ allowRegistration: true, inviteRequired: false, hostedFiles: 'all' })!;
-  assert.match(open, /no invite and nothing to upload/);
-  assert.doesNotMatch(open, /bring your invite/);
-  assert.match(C.papers({ allowRegistration: true, inviteRequired: true, hostedFiles: 'invited' })!, /bring your invite\. The whole game/);
-  assert.match(C.papers({ allowRegistration: true, inviteRequired: true, hostedFiles: 'none' })!, /bring your invite and your own Morrowind/);
+  srcMatch(open, /no invite and nothing to upload/);
+  srcNoMatch(open, /bring your invite/);
+  srcMatch(C.papers({ allowRegistration: true, inviteRequired: true, hostedFiles: 'invited' })!, /bring your invite\. The whole game/);
+  srcMatch(C.papers({ allowRegistration: true, inviteRequired: true, hostedFiles: 'none' })!, /bring your invite and your own Morrowind/);
   const upload = C.papers({ allowRegistration: true, inviteRequired: false, hostedFiles: 'none' })!;
-  assert.match(upload, /your own Morrowind/);
-  assert.doesNotMatch(upload, /invite/);
-  assert.match(C.papers({ allowRegistration: false })!, /no new arrivals/);
+  srcMatch(upload, /your own Morrowind/);
+  srcNoMatch(upload, /invite/);
+  srcMatch(C.papers({ allowRegistration: false })!, /no new arrivals/);
   // The static text claims neither, and the notice fetches the answer.
-  assert.doesNotMatch(html, /For the shared world, bring your invite\. The whole game/, 'no hard-coded invite in the page');
-  assert.match(html, /<p id="nt-papers">/);
-  assert.match(html, /fetch\('\/auth\/providers'[\s\S]{0,200}C\.papers\(auth\)[\s\S]{0,80}\$\('nt-papers'\)\.innerHTML = t/);
+  srcNoMatch(html, /For the shared world, bring your invite\. The whole game/, 'no hard-coded invite in the page');
+  srcMatch(html, /<p id="nt-papers">/);
+  srcMatch(html, /fetch\('\/auth\/providers'[\s\S]{0,200}C\.papers\(auth\)[\s\S]{0,80}\$\('nt-papers'\)\.innerHTML = t/);
 });
 
 test('OT3-1413: the game page tells a single player refused the server\'s copy to sign in, not "no data"', opts, () => {
   const page = readFileSync(join(PLAY, 'index.html'), 'utf8');
   const fn = /function noGameData\(why, status\)\{[^]*?\n         \}/.exec(page);
   assert.ok(fn, 'noGameData takes the manifest status');
-  assert.match(fn![0], /status === 404 && !window\.__omwMPEnabled/);
-  assert.match(fn![0], /only for signed-in players with an invite/);
-  assert.match(fn![0], /your own Morrowind files or the free demo/);
-  assert.match(page, /noGameData\('no manifest \(HTTP '\+r\.status\+'\)', r\.status\)/);
+  srcMatch(fn![0], /status === 404 && !window\.__omwMPEnabled/);
+  srcMatch(fn![0], /only for signed-in players with an invite/);
+  srcMatch(fn![0], /your own Morrowind files or the free demo/);
+  srcMatch(page, /noGameData\('no manifest \(HTTP '\+r\.status\+'\)', r\.status\)/);
 });

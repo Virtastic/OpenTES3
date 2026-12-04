@@ -5,6 +5,7 @@
 // a dead peer's clusters and the rebalance plan. Off by default.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import { ClusterMap, parseClusterSettings, CLUSTER_DEFAULTS, isSpareKey, spareKey, type ClusterSettings, type ClusterStats, type StepInput, type ClusterAction } from '../src/peers/cluster';
@@ -508,7 +509,7 @@ test('a slot that streams nothing is not a slow slot: the scheduler weighs measu
   assert.equal(load.measured('never-seen', now), undefined);
   // And that is what server.ts hands the scheduler.
   const src = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  assert.match(src, /simReal: \(s\) => peerLoad\.measured\(s, now\)/);
+  srcMatch(src, /simReal: \(s\) => peerLoad\.measured\(s, now\)/);
   // What the difference does: two slots with three equal clusters each, one of them silent.
   const world = (simReal: (s: string) => number | undefined) => {
     const m = new ClusterMap(S({ clusterCells: 4, peers: 2, rebalanceSec: 1 }), 0);

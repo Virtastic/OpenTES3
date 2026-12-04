@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -119,9 +120,9 @@ test('OT3-1085: a roll at numbers that are not the character\'s, or not vanilla\
   const r = parseHitRoll(NEW)!;
   assert.deepEqual(rollFaults(r, { agility: 40, luck: 40, skills: { handtohand: 10 } }), []);
   assert.deepEqual(rollFaults(r, { agility: 40, luck: 40, skills: { handtohand: [9, 11] } }), [], 'a skill trained mid-fight');
-  assert.match(rollFaults(r, { agility: 40, luck: 40, skills: { handtohand: 30 } }).join(), /HandToHand 10 rolled, the character holds 30/);
-  assert.match(rollFaults(r, { agility: 55, luck: 40, skills: {} }).join(), /Agility 40 rolled, the character holds 55/);
-  assert.match(rollFaults(parseHitRoll(GUARD)!, { agility: 40, luck: 40, skills: {} }).join(), /chance 12 rolled, vanilla from the same inputs is 6/);
+  srcMatch(rollFaults(r, { agility: 40, luck: 40, skills: { handtohand: 30 } }).join(), /HandToHand 10 rolled, the character holds 30/);
+  srcMatch(rollFaults(r, { agility: 55, luck: 40, skills: {} }).join(), /Agility 40 rolled, the character holds 55/);
+  srcMatch(rollFaults(parseHitRoll(GUARD)!, { agility: 40, luck: 40, skills: {} }).join(), /chance 12 rolled, vanilla from the same inputs is 6/);
 });
 
 test('OT3-1085: the peer logs every input of the roll, from getHitChance\'s own terms', { skip: skipCpp }, () => {
@@ -133,9 +134,9 @@ test('OT3-1085: the peer logs every input of the roll, from getHitChance\'s own 
   for (const f of ['" agi="', '" luck="', '" fterm="', '" fortify="', '" blind="', '" vagi="', '" vluck="', '" vfterm="', '" vfatigue="', '" attack="', '" defense="', '" defended="'])
     assert.ok(line.includes(f), `the hit-roll line carries ${f.replace(/[" =]/g, '')}=`);
   // The terms are the ones the roll used, not recomputed: awarenessCheck rolls dice of its own.
-  assert.match(npc, /getHitChance\(ptr, victim, static_cast<int>\(getSkill\(ptr, weapskill\)\), &terms\)/);
-  assert.match(combat, /terms->mAttack = attackTerm;/);
-  assert.match(combat, /terms->mDefended = true;/);
+  srcMatch(npc, /getHitChance\(ptr, victim, static_cast<int>\(getSkill\(ptr, weapskill\)\), &terms\)/);
+  srcMatch(combat, /terms->mAttack = attackTerm;/);
+  srcMatch(combat, /terms->mDefended = true;/);
 });
 
 test('OT3-1086: two avatars swinging at once: each roll pairs with its own player\'s blow (by=#n)', { skip: skipLib }, async () => {

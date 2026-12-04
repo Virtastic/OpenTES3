@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -63,5 +64,5 @@ test('POST /clientlog on the gateway is recorded as client.log', async (t) => {
     method: 'OPTIONS', headers: { origin: 'http://localhost:8910', 'access-control-request-method': 'PUT' },
   });
   assert.equal(pre.status, 204);
-  assert.match(pre.headers.get('access-control-allow-methods') ?? '', /\bPUT\b/);
+  srcMatch(pre.headers.get('access-control-allow-methods') ?? '', /\bPUT\b/);
 });

@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Quests } from '../src/core/quests';
@@ -50,13 +51,13 @@ test('OT3-1063 finding 011: the party credit carries the speaker to the member, 
 
 test('OT3-1063 finding 011: the engine keeps the speaker and rebuilds the entry with it; the client sends and replays it', { skip: skipSrc }, () => {
   const cpp = readFileSync(JOURNAL, 'utf8');
-  assert.match(cpp, /entry\.mActorName = actor\.getClass\(\)\.getName\(actor\);/, 'addEntry keeps a dialogue entry\'s speaker');
-  assert.match(cpp, /void Journal::addEntryNamed\(/);
+  srcMatch(cpp, /entry\.mActorName = actor\.getClass\(\)\.getName\(actor\);/, 'addEntry keeps a dialogue entry\'s speaker');
+  srcMatch(cpp, /void Journal::addEntryNamed\(/);
   const named = cpp.slice(cpp.indexOf('void Journal::addEntryNamed('), cpp.indexOf('void Journal::addTopicEntry('));
-  assert.match(named, /MWMP::fillSpeakerDefines\(info->mResponse, facts\)/, 'the speaker\'s escapes from the record');
-  assert.match(named, /InterpreterContext interpreterContext\(nullptr, MWWorld::Ptr\(\)\)/, 'no actor: the player\'s escapes from the player');
+  srcMatch(named, /MWMP::fillSpeakerDefines\(info->mResponse, facts\)/, 'the speaker\'s escapes from the record');
+  srcMatch(named, /InterpreterContext interpreterContext\(nullptr, MWWorld::Ptr\(\)\)/, 'no actor: the player\'s escapes from the player');
   const lua = readFileSync(QUESTS_LUA, 'utf8');
-  assert.match(lua, /outbox\.send\('JournalEntry', \{ questId = questId, index = stage, by = causerArg\(by\), actor = quests\.entrySpeaker\(questId, stage\) \}\)/);
-  assert.match(lua, /n = type\(e\.n\) == 'string' and e\.n or nil/, 'the replay passes the stored speaker');
-  assert.match(lua, /mp\.addJournalEntryAt\(questId, index, stamp\.d, stamp\.m, stamp\.dm, named\)/);
+  srcMatch(lua, /outbox\.send\('JournalEntry', \{ questId = questId, index = stage, by = causerArg\(by\), actor = quests\.entrySpeaker\(questId, stage\) \}\)/);
+  srcMatch(lua, /n = type\(e\.n\) == 'string' and e\.n or nil/, 'the replay passes the stored speaker');
+  srcMatch(lua, /mp\.addJournalEntryAt\(questId, index, stamp\.d, stamp\.m, stamp\.dm, named\)/);
 });

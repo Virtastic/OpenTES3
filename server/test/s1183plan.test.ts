@@ -9,6 +9,7 @@
 // Position lands in), Galsa's house door, and the planner's steps and seams.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -22,13 +23,13 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1183: one scenario of that id, the stronghold built for A only, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1183-/.test(f)), ['s1183-redoran-stronghold-built-for-one.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /export const serverEnv = scriptClassesEnv/, 'the scanner\'s tables: the fort refs are phase refs');
-  assert.match(s, /await a\.cmd\('rest:24'\)/, 'the days are A\'s own rests');
-  assert.doesNotMatch(s, /b\.cmd\('rest:/, 'B never rests');
-  assert.match(s, /seam\(ctx, a, `\$\{CONTRACT\} by give:/, 'the contract is a logged seam');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /export const serverEnv = scriptClassesEnv/, 'the scanner\'s tables: the fort refs are phase refs');
+  srcMatch(s, /await a\.cmd\('rest:24'\)/, 'the days are A\'s own rests');
+  srcNoMatch(s, /b\.cmd\('rest:/, 'B never rests');
+  srcMatch(s, /seam\(ctx, a, `\$\{CONTRACT\} by give:/, 'the contract is a logged seam');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1183 \| s1183-redoran-stronghold-built-for-one\.mjs \|/m, 'JOURNEY.md has the s1183 row');
+  srcMatch(journey, /^\| s1183 \| s1183-redoran-stronghold-built-for-one\.mjs \|/m, 'JOURNEY.md has the s1183 row');
 });
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
@@ -53,35 +54,35 @@ test('s1183 on the retail masters: the INFOs, the build and site scripts, the pl
   assert.equal(take.actor, 'galsa gindu');
   assert.equal(take.pcFaction, 'redoran');
   assert.equal(ex.infos.get(take.id)?.pcRank, 4, 'Kinsman: the scenario\'s faction: rank 5');
-  assert.match(s, /faction: 'redoran', rank: 5,/);
-  assert.match(take.result, /^Journal HR_Stronghold 10$/i);
+  srcMatch(s, /faction: 'redoran', rank: 5,/);
+  srcMatch(take.result, /^Journal HR_Stronghold 10$/i);
   const menu = galsa.infos.get(id('payMenu'))!;
-  assert.match(menu.result, /Choice "Yes, here they are\." 1/i);
+  srcMatch(menu.result, /Choice "Yes, here they are\." 1/i);
   assert.ok(menu.conds.some((c) => c.name === 'hr_stronghold' && c.value === 10));
   const paid = galsa.infos.get(id('paid'))!;
   assert.equal(paid.actor, 'galsa gindu');
-  for (const re of [/Journal HR_Stronghold 50/i, /RemoveItem bk_stronghold_c_hlaalu 1/i, /RemoveItem Gold_001 5000/i, /StartScript Strong_Build_Start_R/i]) assert.match(paid.result, re);
+  for (const re of [/Journal HR_Stronghold 50/i, /RemoveItem bk_stronghold_c_hlaalu 1/i, /RemoveItem Gold_001 5000/i, /StartScript Strong_Build_Start_R/i]) srcMatch(paid.result, re);
   assert.ok(paid.conds.some((c) => c.name === 'bk_stronghold_c_hlaalu') && paid.conds.some((c) => c.name === 'gold_001' && c.value === 5000), 'paid needs the contract and 5000 drakes');
   const check = galsa.infos.get(id('check'))!;
-  assert.match(check.result, /Journal HR_Stronghold 60/i);
+  srcMatch(check.result, /Journal HR_Stronghold 60/i);
   assert.ok(check.conds.some((c) => c.name === 'hr_stronghold' && c.value === 55));
   const foreman = db.dials.get('greeting 1')!.infos.get(id('foreman'))!;
   assert.equal(foreman.actor, 'bugdul gro-kharbush');
-  assert.match(foreman.result, /Journal HR_Stronghold 70/i);
+  srcMatch(foreman.result, /Journal HR_Stronghold 70/i);
   // The build script: more than five of the days it sees, away from Bal Isra, then 55 and Stronghold 1.
   const build = String(db.scripts.get('strong_build_start_r'));
-  assert.match(build, /if \( myDay != Day \)/i);
-  assert.match(build, /if \( GetPCCell "Bal Isra" == 0 \)\s+if \( daysPassed > 5 \)\s+Journal HR_Stronghold 55\s+set Stronghold to 1/i);
-  assert.match(s, /days < 8/, 'the scenario rests up to eight days (the script needs six day changes)');
+  srcMatch(build, /if \( myDay != Day \)/i);
+  srcMatch(build, /if \( GetPCCell "Bal Isra" == 0 \)\s+if \( daysPassed > 5 \)\s+Journal HR_Stronghold 55\s+set Stronghold to 1/i);
+  srcMatch(s, /days < 8/, 'the scenario rests up to eight days (the script needs six day changes)');
   // The site: the first wall stands while Stronghold > 0, the foreman at Stronghold 1 only.
   assert.ok((db.attached.get('strong1') ?? []).includes('ex_r_pcfort_01'));
-  assert.match(String(db.scripts.get('strong1')), /if \( Stronghold > 0 \)\s+if \( GetDisabled == 1 \)\s+enable/i);
+  srcMatch(String(db.scripts.get('strong1')), /if \( Stronghold > 0 \)\s+if \( GetDisabled == 1 \)\s+enable/i);
   assert.ok((db.attached.get('strong_foreman') ?? []).includes('bugdul gro-kharbush'));
-  assert.match(String(db.scripts.get('strong_foreman')), /if \( Stronghold <= 0 \)\s+Disable[\s\S]*if \( Stronghold == 1 \)\s+Enable/i);
+  srcMatch(String(db.scripts.get('strong_foreman')), /if \( Stronghold <= 0 \)\s+Disable[\s\S]*if \( Stronghold == 1 \)\s+Enable/i);
   for (const rec of ['ex_r_pcfort_01', 'bugdul gro-kharbush']) assert.deepEqual((db.refsById.get(rec) ?? []).map((r) => r.cell), ['-5,9'], `${rec} stands once, at the Redoran site`);
   const [x, y] = /Player->Position (-?\d+) (-?\d+) /.exec(s)!.slice(1).map(Number) as [number, number];
   assert.equal(`${Math.floor(x / 8192)},${Math.floor(y / 8192)}`, '-5,9', 'the scenario\'s Position lands in the site\'s cell');
-  assert.match(s, /cell: '-5,9'/);
+  srcMatch(s, /cell: '-5,9'/);
   assert.ok((db.refsById.get('in_r_s_door_01') ?? []).some((r) => r.cell === "ald-ruhn, galsa gindu's house"), 'Galsa\'s house has the door the script line runs on');
   assert.deepEqual((db.refsById.get('galsa gindu') ?? []).map((r) => r.cell), ["ald-ruhn, galsa gindu's house"]);
   // The planner: the same lines, the same seams, the build script's stage.

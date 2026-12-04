@@ -5,6 +5,7 @@
 // pin the arithmetic and the names it keys on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -58,7 +59,7 @@ test('OT3-1029: profileSplit splits the main thread by phase (cull, draw, engine
   const pf = splitPerFrame(s, 2);
   assert.equal(pf.ms, 5.5);
   assert.equal(pf.byPhase.draw['js-webgpu'], 1.5);
-  assert.match(splitLine(pf), /^main thread per frame \(2 frames\) 5\.5 ms: cull 1 \(wasm 1\); draw 2\.5 \(js-webgpu 1\.5, wasm 0\.5, js-gl 0\.5\); engine 0\.5/);
+  srcMatch(splitLine(pf), /^main thread per frame \(2 frames\) 5\.5 ms: cull 1 \(wasm 1\); draw 2\.5 \(js-webgpu 1\.5, wasm 0\.5, js-gl 0\.5\); engine 0\.5/);
   // Without the symbol map the phases are unknown (everything outside), never wrong.
   assert.equal(profileSplit(profile(), null).byPhase.outside.ms, 11);
 });
@@ -98,6 +99,6 @@ test('OT3-1029: HARNESS_WG_PROFILE picks the views, boots them with ?perfstats=1
   const sample = ab.indexOf('const frame = frameSummary(s.d);'), cap = ab.indexOf('captureFrameProfile(c,');
   assert.ok(sample > 0 && cap > sample, 'the profile comes after the frame sample: the p50 is never profiled');
   const harness = readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8');
-  assert.match(harness, /handle\.browserCdp = \(method, params = \{\}\) => bsend\(method, params\);/);
-  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /HARNESS_WG_PROFILE HARNESS_WG_PROFILE_S/);
+  srcMatch(harness, /handle\.browserCdp = \(method, params = \{\}\) => bsend\(method, params\);/);
+  srcMatch(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8'), /HARNESS_WG_PROFILE HARNESS_WG_PROFILE_S/);
 });

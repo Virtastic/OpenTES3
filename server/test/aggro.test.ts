@@ -10,6 +10,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,7 +35,7 @@ test('OT3-1077: the threat table switches, holds, decays, drops and credits owne
     assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
     const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}`);
-    assert.match(run.stdout, /\d+ checks, 0 failed/);
+    srcMatch(run.stdout, /\d+ checks, 0 failed/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -47,30 +48,30 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     const read = (...p: string[]) => readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', ...p), 'utf8');
     for (const f of ['npc.cpp', 'creature.cpp']) {
       const s = read('mwclass', f);
-      assert.match(s, /Threat::notePull\(ptr, attacker\)/, `${f}: a hit attempt pulls`);
-      assert.match(s, /Threat::noteDamage\(\s*ptr, attacker, healthDamage/, `${f}: health damage adds threat`);
+      srcMatch(s, /Threat::notePull\(ptr, attacker\)/, `${f}: a hit attempt pulls`);
+      srcMatch(s, /Threat::noteDamage\(\s*ptr, attacker, healthDamage/, `${f}: health damage adds threat`);
     }
-    assert.match(read('mwmechanics', 'spelleffects.cpp'), /Threat::noteMagic\(target, caster, stats\.getHealth\(\)\.getCurrent\(\) - healthBefore/);
-    assert.match(read('mwmp', 'luabindings.cpp'), /Threat::notePull\(v, a\)/);
+    srcMatch(read('mwmechanics', 'spelleffects.cpp'), /Threat::noteMagic\(target, caster, stats\.getHealth\(\)\.getCurrent\(\) - healthBefore/);
+    srcMatch(read('mwmp', 'luabindings.cpp'), /Threat::notePull\(v, a\)/);
     const seq = read('mwmechanics', 'aisequence.cpp');
-    assert.match(seq, /Threat::chooseTarget\(actor, \*this, targets, vanilla, duration\)/);
-    assert.match(seq, /Threat::idle\(actor, \*this\)/);
+    srcMatch(seq, /Threat::chooseTarget\(actor, \*this, targets, vanilla, duration\)/);
+    srcMatch(seq, /Threat::idle\(actor, \*this\)/);
     // The fight that ends under the table (its last target vanished) resets the actor too.
     assert.ok((seq.match(/Threat::idle\(actor, \*this\)/g) ?? []).length >= 3, 'idle on an empty sequence, after the vanilla loop emptied it, and out of combat');
     const glue = readFileSync(join(MECH, 'threat.cpp'), 'utf8');
     // Vanilla stands for guards, pursuit and crime fights; a fork's copy is its own table.
-    assert.match(glue, /isInPursuit\(\) \|\| actor\.getClass\(\)\.isClass\(actor, "Guard"\)/);
-    assert.match(glue, /!victim\.getClass\(\)\.isClass\(victim, "Guard"\)/, 'no table is kept for a guard');
-    assert.match(glue, /avatarBounty\(front\.getCellRef\(\)\.getRefNum\(\)\) > 0/);
-    assert.match(glue, /phasesMeet\(actor\.getCellRef\(\)\.getRefNum\(\), body\.getCellRef\(\)\.getRefNum\(\)\)/);
+    srcMatch(glue, /isInPursuit\(\) \|\| actor\.getClass\(\)\.isClass\(actor, "Guard"\)/);
+    srcMatch(glue, /!victim\.getClass\(\)\.isClass\(victim, "Guard"\)/, 'no table is kept for a guard');
+    srcMatch(glue, /avatarBounty\(front\.getCellRef\(\)\.getRefNum\(\)\) > 0/);
+    srcMatch(glue, /phasesMeet\(actor\.getCellRef\(\)\.getRefNum\(\), body\.getCellRef\(\)\.getRefNum\(\)\)/);
     // A disconnect (the avatar registry lets the body go a frame before the table's tick): the drop
     // names the player by the id seen while the body was there, and stops the fight with the gone
     // body by its key, so the reset forgives and heals (s1310 on fb7ea79e: pid=0, fights=1 healed=0).
-    assert.match(glue, /registry\(\)\.playerOf\(k, MWMP::avatarPlayer\(refOf\(k\)\)\)/, 'pidOf remembers the id');
-    assert.match(glue, /if \(!p\.exists\)\s+return p;\s+pidOf\(k\);/, 'the presence check refreshes the id while the body is here');
-    assert.match(glue, /if \(onSide\(target, k\)\)\s+stop\.push_back\(target\);/, 'a drop stops the fight with the gone body');
-    assert.match(glue, /keyOf\(target\) == k \|\| ownerKeyOf\(target\) == k/);
+    srcMatch(glue, /registry\(\)\.playerOf\(k, MWMP::avatarPlayer\(refOf\(k\)\)\)/, 'pidOf remembers the id');
+    srcMatch(glue, /if \(!p\.exists\)\s+return p;\s+pidOf\(k\);/, 'the presence check refreshes the id while the body is here');
+    srcMatch(glue, /if \(onSide\(target, k\)\)\s+stop\.push_back\(target\);/, 'a drop stops the fight with the gone body');
+    srcMatch(glue, /keyOf\(target\) == k \|\| ownerKeyOf\(target\) == k/);
     const cmake = read('CMakeLists.txt');
-    assert.match(cmake, /inbounddecode aggro/);
-    assert.match(cmake, /summoning\s+threat/);
+    srcMatch(cmake, /inbounddecode aggro/);
+    srcMatch(cmake, /summoning\s+threat/);
   });

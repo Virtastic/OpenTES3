@@ -11,6 +11,7 @@
 // door leads in. Pinned here: the release source, and that no void spot is a release spot.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,14 +34,14 @@ function method(text: string, sig: string): string {
 
 test('the jail screen releases at the closest prison marker\'s own position, never its door destination', { skip: haveEngine ? false : 'engine sources absent (server-only copy)' }, () => {
   const jail = src('mwgui/jailscreen.cpp');
-  assert.match(jail, /teleportToClosestMarker\(\s*player, ESM::RefId::stringRefId\("prisonmarker"\)\)/, 'the release is teleportToClosestMarker(prisonmarker)');
+  srcMatch(jail, /teleportToClosestMarker\(\s*player, ESM::RefId::stringRefId\("prisonmarker"\)\)/, 'the release is teleportToClosestMarker(prisonmarker)');
   const w = src('mwworld/worldimp.cpp');
   const tp = method(w, 'void World::teleportToClosestMarker(');
-  assert.match(tp, /closestMarker\.mCell->getCell\(\)->getId\(\)/, 'the marker\'s own cell');
-  assert.match(tp, /ActionTeleport action\(cellId, closestMarker\.getRefData\(\)\.getPosition\(\), false\)/, 'the marker\'s own position');
+  srcMatch(tp, /closestMarker\.mCell->getCell\(\)->getId\(\)/, 'the marker\'s own cell');
+  srcMatch(tp, /ActionTeleport action\(cellId, closestMarker\.getRefData\(\)\.getPosition\(\), false\)/, 'the marker\'s own position');
   assert.ok(!/getDoorDest|getDestCell/.test(tp), 'the release must not read the marker\'s door destination (the void in the Census office)');
   // OT3-519: the one reader of a marker's destination as a place to stand.
-  assert.match(w, /if \(!Misc::ResourceHelpers::isHiddenMarker\(destDoor\.mBase->mId\)\)\s*return doorDest;/, 'findInteriorPosition skips a hidden marker while a real door leads in');
+  srcMatch(w, /if \(!Misc::ResourceHelpers::isHiddenMarker\(destDoor\.mBase->mId\)\)\s*return doorDest;/, 'findInteriorPosition skips a hidden marker while a real door leads in');
 });
 
 // The repo's play/mwdata (gitignored: your own install), or OMW_MWDATA; skipped without either.

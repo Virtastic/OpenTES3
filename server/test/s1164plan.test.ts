@@ -8,20 +8,21 @@
 // reads and in the ref's cell, and the matrix planner's lines.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { filters, gridOf, infoOf, placesOf, plansOf, resultHas, retail, scriptOn, shape, skipRetail, skipUnless } from './tmaplan';
 
 const FILE = 's1164-ashlander-white-guar.mjs';
 
 test('s1164: one scenario of that id, both quests in full, the findings, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /QUEST = 'ms_whiteguar'/);
-  assert.match(s, /await quest\(ctx, a, f, null\)/); assert.match(s, /await quest\(ctx, b, f, 'A'\)/);
+  srcMatch(s, /QUEST = 'ms_whiteguar'/);
+  srcMatch(s, /await quest\(ctx, a, f, null\)/); srcMatch(s, /await quest\(ctx, b, f, 'A'\)/);
   // OT3-1464: Ashamanu is a corpse by her record: found dead and looted, never killed or expected standing.
-  assert.match(s, /waitFor\(deadExpr\(ASHAMANU\)/);
-  assert.match(s, /takeFrom\(ctx, c, ASHAMANU, AMULET\)/);
-  assert.doesNotMatch(s, /killUntil\(ctx, c, ASHAMANU,/);
-  assert.doesNotMatch(s, /waitFor\(standingExpr\(ASHAMANU\)/);
-  assert.match(s, /f\.add\(`\$\{GUAR\} is not standing on/);
+  srcMatch(s, /waitFor\(deadExpr\(ASHAMANU\)/);
+  srcMatch(s, /takeFrom\(ctx, c, ASHAMANU, AMULET\)/);
+  srcNoMatch(s, /killUntil\(ctx, c, ASHAMANU,/);
+  srcNoMatch(s, /waitFor\(standingExpr\(ASHAMANU\)/);
+  srcMatch(s, /f\.add\(`\$\{GUAR\} is not standing on/);
 });
 
 test('s1164 on the retail masters: the lines, the scripts, the amulet, the spots and the planner agree', { skip: skipRetail(FILE) }, async () => {

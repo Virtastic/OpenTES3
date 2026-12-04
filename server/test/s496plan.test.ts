@@ -9,6 +9,7 @@
 // steps for both quests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -22,16 +23,16 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s496: one scenario of that id, A the Legion and B the Mages in one pit, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s496-/.test(f)), ['s496-arena-duels-two-lines.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /await lineEnd\(ctx, a, LEGION\);\s+await lineEnd\(ctx, b, MAGES\);/);
-  assert.match(s, /await duel\(ctx, a, LEGION, f\);[\s\S]*await duel\(ctx, b, MAGES, f\);/, 'A duels first, B second');
-  assert.match(s, /seam\(ctx, c, `\$\{npc\} fetched into the pit/, 'a fetch is a logged seam, after a finding');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /await lineEnd\(ctx, a, LEGION\);\s+await lineEnd\(ctx, b, MAGES\);/);
+  srcMatch(s, /await duel\(ctx, a, LEGION, f\);[\s\S]*await duel\(ctx, b, MAGES, f\);/, 'A duels first, B second');
+  srcMatch(s, /seam\(ctx, c, `\$\{npc\} fetched into the pit/, 'a fetch is a logged seam, after a finding');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s496 \| s496-arena-duels-two-lines\.mjs \|/m, 'JOURNEY.md has the s496 row');
+  srcMatch(journey, /^\| s496 \| s496-arena-duels-two-lines\.mjs \|/m, 'JOURNEY.md has the s496 row');
   // OT3-1474: Varus turns away a Legion member out of uniform (greeting 1, Goodbye), so A is
   // dressed (WearingLegionUni 1) before the "duel" talk (the 91d737a5 sweep: goodbye-only).
-  assert.match(s, /await dress\(ctx, a\);\s+await converse\(ctx, a, LEGION\.npc/, 'A puts on the uniform before Varus');
-  assert.match(s, /equip:imperial_chain_cuirass:1[\s\S]*WearingLegionUni/, 'dress equips the cuirass and waits for WearingLegionUni');
+  srcMatch(s, /await dress\(ctx, a\);\s+await converse\(ctx, a, LEGION\.npc/, 'A puts on the uniform before Varus');
+  srcMatch(s, /equip:imperial_chain_cuirass:1[\s\S]*WearingLegionUni/, 'dress equips the cuirass and waits for WearingLegionUni');
 });
 
 test('s496 on the retail masters: Varus answers a rank 9 Legion member out of uniform with Goodbye, in uniform with a talk (OT3-1474)', { skip: skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata') }, async () => {
@@ -44,7 +45,7 @@ test('s496 on the retail masters: Varus answers a rank 9 Legion member out of un
     state: { factions: { 'imperial legion': 9 }, globals: { wearinglegionuni: uni }, funcs: { '47': 0, '60': 0 } } });
   const out = greet(0);
   assert.equal(out.info, '2350315055279237208', 'out of uniform: "You\'re out of uniform."');
-  assert.match(out.result, /^\s*goodbye\s*$/im);
+  srcMatch(out.result, /^\s*goodbye\s*$/im);
   assert.notEqual(greet(1).info, '2350315055279237208', 'in uniform: the out-of-uniform greeting stays away');
 });
 
@@ -62,20 +63,20 @@ test('s496 on the retail masters: the INFOs, the arena scripts, the halls and th
   const id = (k: string) => new RegExp(`${k}: '(\\d+)'`).exec(s)![1]!;
   const duel = db.dials.get('duel')!.infos.get(id('duel'))!;
   assert.equal(duel.actor, 'varus vatinius');
-  assert.match(duel.result, /Journal IL_Grandmaster 10/i);
+  srcMatch(duel.result, /Journal IL_Grandmaster 10/i);
   const offer = db.dials.get('arch-mage')!.infos.get(id('archmage'))!;
   assert.equal(offer.actor, 'trebonius artorius');
   assert.equal(offer.pcFaction, 'mages guild');
-  assert.match(offer.result, /Choice "I will meet you in the Arena\." 1/i);
-  assert.match(db.dials.get('arch-mage')!.infos.get(id('meet'))!.result, /Journal MG_Guildmaster 50/i);
+  srcMatch(offer.result, /Choice "I will meet you in the Arena\." 1/i);
+  srcMatch(db.dials.get('arch-mage')!.infos.get(id('meet'))!.result, /Journal MG_Guildmaster 50/i);
   assert.deepEqual(db.attached.get('vivecarenascript'), ['common_ring_01_arena']);
   assert.deepEqual((db.refsById.get('common_ring_01_arena') ?? []).map((r) => r.cell), ['vivec, arena pit'], 'the ring stands in the pit');
   const arena = String(db.scripts.get('vivecarenascript'));
   for (const [q, st, npc] of [['IL_Grandmaster', 10, 'Varus Vatinius'], ['MG_Guildmaster', 50, 'trebonius artorius']] as const) {
-    assert.match(arena, new RegExp(`GetJournalIndex ${q} == ${st} \\)\\s+if \\( GetDeadCount "${npc}" == 0 \\)\\s+"${npc}"->PositionCell 1 1 -325 270 "Vivec, Arena Pit"`, 'i'), `the ring brings ${npc} in at ${q} ${st}`);
+    srcMatch(arena, new RegExp(`GetJournalIndex ${q} == ${st} \\)\\s+if \\( GetDeadCount "${npc}" == 0 \\)\\s+"${npc}"->PositionCell 1 1 -325 270 "Vivec, Arena Pit"`, 'i'), `the ring brings ${npc} in at ${q} ${st}`);
   }
-  assert.match(String(db.scripts.get('varusvantiniusscript')), /if \( OnDeath == 1 \)[\s\S]*PCRaiseRank "Imperial Legion"\s+Journal IL_Grandmaster 100/i);
-  assert.match(String(db.scripts.get('treboniusscript')), /if \( OnDeath == 1 \)[\s\S]*PCRaiseRank "Mages Guild"\s+PCRaiseRank "Mages Guild"\s+Journal MG_Guildmaster 100/i);
+  srcMatch(String(db.scripts.get('varusvantiniusscript')), /if \( OnDeath == 1 \)[\s\S]*PCRaiseRank "Imperial Legion"\s+Journal IL_Grandmaster 100/i);
+  srcMatch(String(db.scripts.get('treboniusscript')), /if \( OnDeath == 1 \)[\s\S]*PCRaiseRank "Mages Guild"\s+PCRaiseRank "Mages Guild"\s+Journal MG_Guildmaster 100/i);
   for (const m of s.matchAll(/name: '([^']+)', at: \[[^\]]+\], via: '([^']+)'/g)) {
     assert.ok((db.refsById.get(m[2]!) ?? []).some((r) => r.cell === m[1]!.toLowerCase()), `${m[2]} has a ref in "${m[1]}" for the trip's script line`);
   }

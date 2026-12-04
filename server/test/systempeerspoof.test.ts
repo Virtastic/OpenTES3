@@ -7,6 +7,7 @@
 // An unset password is not permission: it means no peer can authenticate here at all.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -25,7 +26,7 @@ test('a client cannot declare itself a system peer when no server password is se
   spoof.register('Impostor', 'hunter22');
   const refused = await spoof.waitJson('SessionDisconnect');
   assert.equal((refused as { code?: string }).code, 'AUTH_FAILED');
-  assert.match(String((refused as { detail?: string }).detail ?? ''), /password/);
+  srcMatch(String((refused as { detail?: string }).detail ?? ''), /password/);
 });
 
 test('a real peer still authenticates when a password IS set', async (t) => {

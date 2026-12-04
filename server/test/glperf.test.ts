@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -201,22 +202,22 @@ test('the WebGPU scene times every pipeline and shader-module create and publish
   lines.forEach((l, i) => {
     if (!/wgpuDeviceCreate(RenderPipeline|ComputePipeline|ShaderModule)\(/.test(l)) return;
     n++;
-    assert.match(lines[i + 1] ?? '', /pipelineMs \+= emscripten_get_now\(\) - t0/, 'timed: line ' + (i + 1));
+    srcMatch(lines[i + 1] ?? '', /pipelineMs \+= emscripten_get_now\(\) - t0/, 'timed: line ' + (i + 1));
   });
   assert.equal(n, 3, 'the scene creates render and compute pipelines and shader modules');
-  assert.match(src, /pipelinesNew: \$0, pipelineMs: \$1/);
-  assert.match(src, /w\.sum\(&FramePerf::pipelinesCreated\), w\.sumMs\(&FramePerf::pipelineMs\)/);
+  srcMatch(src, /pipelinesNew: \$0, pipelineMs: \$1/);
+  srcMatch(src, /w\.sum\(&FramePerf::pipelinesCreated\), w\.sumMs\(&FramePerf::pipelineMs\)/);
 });
 
 test('the page wires it: the game canvas only, around the pump, into the telemetry line', opts, () => {
-  assert.match(html, /window\.__omwGlCount = \/\[\?&\]glperf=0\\b\/\.test\(location\.search\) \? null : omwGlPerf\(5000\)/);
-  assert.match(html, /this\.id === 'canvas'\) window\.__omwGlCount\.install\(ctx\)/);
+  srcMatch(html, /window\.__omwGlCount = \/\[\?&\]glperf=0\\b\/\.test\(location\.search\) \? null : omwGlPerf\(5000\)/);
+  srcMatch(html, /this\.id === 'canvas'\) window\.__omwGlCount\.install\(ctx\)/);
   const pump = /function pumpFrame\(e\)\{[\s\S]*?scheduleNext\(\);\n {7}\}/.exec(html)?.[0] ?? '';
   assert.ok(pump, 'pumpFrame found');
   const begin = pump.indexOf('glp.frameBegin(glTimed)'), call = pump.indexOf('Module._omw_pump_frame()'), end = pump.indexOf('glp.frameEnd(b)');
   assert.ok(begin > 0 && call > begin && end > call, 'frameBegin, the engine frame, frameEnd in that order');
-  assert.match(pump, /window\.__omwGlPerf = glw/);
-  assert.match(html, /\+ omwGlPerfTelemetry\(window\.__omwGlPerf, globalThis\.__omwWgpuPerf, window\.__omwRenderer && window\.__omwRenderer\.chosen\)/);
+  srcMatch(pump, /window\.__omwGlPerf = glw/);
+  srcMatch(html, /\+ omwGlPerfTelemetry\(window\.__omwGlPerf, globalThis\.__omwWgpuPerf, window\.__omwRenderer && window\.__omwRenderer\.chosen\)/);
 });
 
 const atlasLib = (): Any => new Function(`${block('GLPERF')}; return { omwAtlasTelemetry };`)();
@@ -247,7 +248,7 @@ test('program links: counted, timed across linkProgram + its first LINK_STATUS, 
   const w2 = P.frameEnd(400);
   assert.equal(w2.programsNew, 0);
   assert.equal(w2.linkMaxMs, 0, 'the max resets each window');
-  assert.doesNotMatch(L.omwGlPerfTelemetry(w2, null, 'webgl2'), /programsNew/, 'no links: no fields');
+  srcNoMatch(L.omwGlPerfTelemetry(w2, null, 'webgl2'), /programsNew/, 'no links: no fields');
 });
 
 test('OT3-1069 the atlas fields: on/off, packed meshes, merged states, live and peak memory, refusals', opts, () => {
@@ -257,12 +258,12 @@ test('OT3-1069 the atlas fields: on/off, packed meshes, merged states, live and 
   assert.equal(omwAtlasTelemetry({ on: 1 }), ' atlas=1 atlasMeshes=0 atlasMerged=0 atlasMb=0.0 atlasPeakMb=0.0 atlasMs=0', 'on, nothing loaded yet');
   assert.equal(omwAtlasTelemetry({ on: 1, meshes: 312, merged: 941, liveMb: 87.25, peakMb: 91.04, buildMs: 1834.6, refusedFit: 0, refusedWaste: 12, refusedBudget: 0 }),
     ' atlas=1 atlasMeshes=312 atlasMerged=941 atlasMb=87.3 atlasPeakMb=91.0 atlasMs=1835 atlasRefused=0/12/0');
-  assert.match(html, /\+ omwAtlasTelemetry\(globalThis\.__omwAtlas\)/);
+  srcMatch(html, /\+ omwAtlasTelemetry\(globalThis\.__omwAtlas\)/);
   // OT3-1069: nothing packed says why (the three largest reasons); once something is, it does not.
   const why = { units: 3, controllers: 40, texMat: 0, rigMorph: 12, uvRange: 2210, notDxt: 93, mipsShort: 5084, single: 40, stateDiffers: 7 };
   assert.equal(omwAtlasTelemetry({ on: 1, meshes: 0, why }),
     ' atlas=1 atlasMeshes=0 atlasMerged=0 atlasMb=0.0 atlasPeakMb=0.0 atlasMs=0 atlasWhy=mipsShort:5084,uvRange:2210,notDxt:93');
   assert.equal(omwAtlasTelemetry({ on: 1, meshes: 0, why: { single: 4, controllers: 4 } }).replace(/.* atlasWhy=/, ''), 'controllers:4,single:4', 'ties by name');
   assert.equal(omwAtlasTelemetry({ on: 1, meshes: 0, why: { single: 0 } }), ' atlas=1 atlasMeshes=0 atlasMerged=0 atlasMb=0.0 atlasPeakMb=0.0 atlasMs=0', 'nothing looked at yet');
-  assert.doesNotMatch(omwAtlasTelemetry({ on: 1, meshes: 5, why }), /atlasWhy/);
+  srcNoMatch(omwAtlasTelemetry({ on: 1, meshes: 5, why }), /atlasWhy/);
 });

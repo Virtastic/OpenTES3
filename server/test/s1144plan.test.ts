@@ -7,18 +7,19 @@
 // token stage (engine order); and that the seams meet the cult's rank 1 and rank 2 requirements.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkLines, checkShape, firstLine, journalCond, skipRetail, skipShape, source, MW, type Line } from './fullgameplan';
 
 const ID = 's1144', FILE = 's1144-imperial-cult-ranks-and-tokens.mjs';
 
 test('s1144: one scenario, the cult ranks and the Maran Amulet, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /FACTION = 'imperial cult', TOKEN = 'ic0_maran_token', AMULET = 'maran amulet'/);
-  assert.match(s, /export const managedPeer = true/);
+  srcMatch(s, /FACTION = 'imperial cult', TOKEN = 'ic0_maran_token', AMULET = 'maran amulet'/);
+  srcMatch(s, /export const managedPeer = true/);
   for (const [k, v] of [['personality', 40], ['willpower', 40], ['speechcraft', 30], ['unarmored', 15]] as const) {
-    assert.match(s, new RegExp(`setStat\\(ctx, c, '(attr|skill)', '${k}', ${v}, why\\)`), `the ${k} seam`);
+    srcMatch(s, new RegExp(`setStat\\(ctx, c, '(attr|skill)', '${k}', ${v}, why\\)`), `the ${k} seam`);
   }
-  assert.match(s, /ModPCFacRep 10 "Imperial Cult"/);
+  srcMatch(s, /ModPCFacRep 10 "Imperial Cult"/);
 });
 
 const fn = (n: number, v: number) => (c: { type: string; fn: string; value: number | null }[]) => c.some((x) => x.type === '1' && Number(x.fn) === n && x.value === v);

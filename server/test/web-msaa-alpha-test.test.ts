@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -22,6 +23,6 @@ test('the web engine never converts alpha test to alpha-to-coverage (OT3-1601)',
   const web = /#if defined\(__EMSCRIPTEN__\)\s*\n([\s\S]*?)#else/.exec(body);
   assert.ok(web, 'no plain __EMSCRIPTEN__ branch (an OMW_WEBGPU exception brings OT3-1601 back)');
   const branch = web[1] ?? '';
-  assert.match(branch, /^\s*return false;\s*$/m);
-  assert.doesNotMatch(branch, /shouldAddMSAAIntermediateTarget/);
+  srcMatch(branch, /^\s*return false;\s*$/m);
+  srcNoMatch(branch, /shouldAddMSAAIntermediateTarget/);
 });

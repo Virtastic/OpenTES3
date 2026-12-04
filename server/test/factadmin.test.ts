@@ -6,6 +6,7 @@
 // reached quest shares), restore carrying facts, and a party follower's OWN facts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, join as pathJoin } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -161,7 +162,7 @@ test('list: authorised, grouped by cell with ids, stages, names, totals, caps an
   ]);
   assert.deepEqual(l.quests, [{ id: 'q_a', name: 'Quest A' }, { id: 'q_b', name: 'Quest B' }]);
   // The console form of the same read.
-  assert.match(await server.admin.exec(staff, 'facts', ['Avis']), /Avis: 2 facts in 1 cell[\s\S]*c:10:1 \(npc_a\): dead \[q_a:20\]/);
+  srcMatch(await server.admin.exec(staff, 'facts', ['Avis']), /Avis: 2 facts in 1 cell[\s\S]*c:10:1 \(npc_a\): dead \[q_a:20\]/);
 });
 
 test('rank and outrank: a player cannot, a moderator cannot act on an admin, a reason is required', async (t) => {
@@ -170,13 +171,13 @@ test('rank and outrank: a player cannot, a moderator cannot act on an admin, a r
   const B = await join('Brannoc');
   server.phaseFacts.set(B.charId, CELL, NPC_A, { t: 'dead' });
   const player = { ...staff, name: 'Pleb', accountKey: 'pleb', rank: 0 } as Player;
-  assert.match(await server.admin.exec(player, 'facts', ['Brannoc', 'clearall', '--', 'x']), /requires rank 1/);
+  srcMatch(await server.admin.exec(player, 'facts', ['Brannoc', 'clearall', '--', 'x']), /requires rank 1/);
   server.accounts.setRank('Brannoc', 2);
   B.me.rank = 2;
   const helper = { ...staff, name: 'Helper', accountKey: 'helper', rank: 1 } as Player;
-  assert.match(await server.admin.exec(helper, 'facts', ['Brannoc', 'clearall', '--', 'x']), /not below your rank/);
-  assert.match(await server.admin.exec(staff, 'facts', ['Brannoc', 'clearall', '--', 'x']), /not below your rank/, 'equal rank is refused too');
-  assert.match(await server.admin.exec(staff, 'facts', ['Avis', 'clearall']), /A reason is required/);
+  srcMatch(await server.admin.exec(helper, 'facts', ['Brannoc', 'clearall', '--', 'x']), /not below your rank/);
+  srcMatch(await server.admin.exec(staff, 'facts', ['Brannoc', 'clearall', '--', 'x']), /not below your rank/, 'equal rank is refused too');
+  srcMatch(await server.admin.exec(staff, 'facts', ['Avis', 'clearall']), /A reason is required/);
   assert.deepEqual(server.world.viewerFacts?.(B.charId, CELL), { [NPC_A]: { t: 'dead' } }, 'nothing was cleared');
   const rows = audit().filter((r) => r.cmd === 'facts');
   // OT3-295: the outrank refusals are `refused` and the missing reason an `error` (they were 'ok').
@@ -199,8 +200,8 @@ test('clear one (HTTP), a cell and all, online: live delta to that player only, 
   const bad = await http('/facts', { method: 'POST', body: { who: 'Avis', scope: 'one', cellKey: CELL, refKey: NPC_A } });
   assert.equal(bad.status, 400, 'no reason');
   const r = await (await http('/facts', { method: 'POST', body: { who: 'Avis', scope: 'one', cellKey: CELL, refKey: NPC_A, reason: 'never killed him' } })).json() as { ok: boolean; message: string };
-  assert.match(r.message, /Cleared 1 fact .* for Avis, live on their screen/);
-  assert.match(r.message, /undo: \[\["0,0","c:10:1",\{"t":"dead"\}\]\]/);
+  srcMatch(r.message, /Cleared 1 fact .* for Avis, live on their screen/);
+  srcMatch(r.message, /undo: \[\["0,0","c:10:1",\{"t":"dead"\}\]\]/);
   const back = await A.c.waitEvent('ObjectEnabled');
   assert.equal((back.value as { enabled: boolean }).enabled, true);
   assert.equal((back.value as { revive?: boolean }).revive, true, 'OT3-277: a cleared death also stands a local corpse back up');
@@ -209,9 +210,9 @@ test('clear one (HTTP), a cell and all, online: live delta to that player only, 
   assert.ok(!(await cellBody(A.c)).disabled.includes(NPC_A), 'the NPC is back in A\'s next WorldCellState');
   assert.ok((await cellBody(B.c)).disabled.includes(NPC_A), 'B\'s world is untouched');
 
-  assert.match(await server.admin.exec(staff, 'facts', ['Avis', 'clearcell', CELL, '--', 'stuck', 'cell']), /Cleared 1 fact \(cell 0,0\)/);
+  srcMatch(await server.admin.exec(staff, 'facts', ['Avis', 'clearcell', CELL, '--', 'stuck', 'cell']), /Cleared 1 fact \(cell 0,0\)/);
   assert.ok(!(await cellBody(A.c)).disabled.includes(NPC_B));
-  assert.match(await server.admin.exec(staff, 'facts', ['Avis', 'clearall', '--', 'full', 'reset']), /Cleared 1 fact \(all cells\)/);
+  srcMatch(await server.admin.exec(staff, 'facts', ['Avis', 'clearall', '--', 'full', 'reset']), /Cleared 1 fact \(all cells\)/);
   assert.equal(server.world.viewerFacts?.(A.charId, 'Balmora'), undefined);
   assert.equal(server.phases.wantedKeyOf(A.charId, CELL), undefined, 'the phase index follows');
   assert.deepEqual(server.world.viewerFacts?.(B.charId, CELL), { [NPC_A]: { t: 'dead' } });
@@ -221,7 +222,7 @@ test('clear one (HTTP), a cell and all, online: live delta to that player only, 
   const one = rows.find((x) => /never killed him/.test(x.reason))!;
   assert.equal(one.actorName, '(shared-token)');
   assert.equal(one.target, 'Avis');
-  assert.match(one.result, /c:10:1/, 'the row keeps what was removed');
+  srcMatch(one.result, /c:10:1/, 'the row keeps what was removed');
   assert.ok(rows.some((x) => /full reset/.test(x.reason) && /Balmora/.test(x.result)));
 });
 
@@ -240,11 +241,11 @@ test('clearquest: one quest\'s facts, online and live; a fact a reached quest sh
   await settle();
   A.c.inbox.events.length = B.c.inbox.events.length = 0;
 
-  assert.match(await server.admin.exec(staff, 'facts', ['Avis', 'clearquest', 'q_a']), /A reason is required/);
+  srcMatch(await server.admin.exec(staff, 'facts', ['Avis', 'clearquest', 'q_a']), /A reason is required/);
   const r = await server.admin.exec(staff, 'facts', ['Avis', 'clearquest', 'Q_A', '--', 'quest', 'reset']);
-  assert.match(r, /Cleared 1 fact \(quest q_a\) for Avis, live on their screen/);
-  assert.match(r, /c:10:1: dead/);
-  assert.match(r, /Kept 1 another reached quest also produces: 0,0 c:11:1/);
+  srcMatch(r, /Cleared 1 fact \(quest q_a\) for Avis, live on their screen/);
+  srcMatch(r, /c:10:1: dead/);
+  srcMatch(r, /Kept 1 another reached quest also produces: 0,0 c:11:1/);
   const back = await A.c.waitEvent('ObjectEnabled');
   assert.equal((back.value as { enabled: boolean }).enabled, true);
   await settle();
@@ -254,7 +255,7 @@ test('clearquest: one quest\'s facts, online and live; a fact a reached quest sh
   assert.deepEqual(server.world.viewerFacts?.(B.charId, CELL), { [NPC_A]: { t: 'dead' } }, 'B\'s world is untouched');
   const row = audit().find((x) => x.cmd === 'facts' && x.outcome === 'ok' && /quest reset/.test(x.reason));
   assert.ok(row, 'the clear is audited');
-  assert.match(row.result, /c:10:1/);
+  srcMatch(row.result, /c:10:1/);
 });
 
 test('offline: clear lands on disk and is right on the next login', async (t) => {
@@ -265,9 +266,9 @@ test('offline: clear lands on disk and is right on the next login', async (t) =>
   await settle();
   await leave(A.c, 'Avis');
   const l = await server.admin.exec(staff, 'facts', ['Avis']);
-  assert.match(l, /offline/);
+  srcMatch(l, /offline/);
   const r = await server.admin.exec(staff, 'facts', ['Avis', 'clear', CELL, NPC_A, '--', 'support', 'ticket']);
-  assert.match(r, /Cleared 1 fact .* on disk for their next login/);
+  srcMatch(r, /Cleared 1 fact .* on disk for their next login/);
   const doc = readPlayerDoc(dataDir, A.charId) as { facts?: Record<string, CellFacts> };
   assert.deepEqual(doc.facts, { [CELL]: { [CHEST]: { t: 'lock', level: 50 } } }, 'written now');
   const A2 = await rejoin('Avis');
@@ -290,12 +291,12 @@ test('acceptance: resetting a quest brings back the NPC it killed for that chara
   }
   await settle();
   const r = await server.admin.exec(staff, 'quest', ['clear', 'Avis', 'q_a']);
-  assert.match(r, /Cleared Avis's q_a/);
-  assert.match(r, /Cleared 1 fact \(quest q_a\)[\s\S]*c:10:1: dead/);
-  assert.match(r, /Kept 1 another reached quest also produces: 0,0 c:11:1/);
+  srcMatch(r, /Cleared Avis's q_a/);
+  srcMatch(r, /Cleared 1 fact \(quest q_a\)[\s\S]*c:10:1: dead/);
+  srcMatch(r, /Kept 1 another reached quest also produces: 0,0 c:11:1/);
   const row = audit().find((x) => x.cmd === 'quest')!;
   assert.equal(row.outcome, 'ok');
-  assert.match(row.result, /undo: .*c:10:1/);
+  srcMatch(row.result, /undo: .*c:10:1/);
   // A (kicked by the quest tool, as before) logs back in: npc_a is back, npc_b stays gone.
   await settle(300);
   const A2 = await rejoin('Avis');
@@ -306,7 +307,7 @@ test('acceptance: resetting a quest brings back the NPC it killed for that chara
   assert.ok((await cellBody(B.c)).disabled.includes(NPC_A), 'for that character only');
   assert.deepEqual(server.world.viewerFacts?.(B.charId, CELL), { [NPC_A]: { t: 'dead' }, [NPC_B]: { t: 'disabled' } });
   // /quest set back to 20 on B: the stage-20 kill stays, the stage-30 disable goes.
-  assert.match(await server.admin.exec(staff, 'quest', ['set', 'Brannoc', 'q_a', '20']), /Cleared 1 fact \(quest q_a\)[\s\S]*c:11:1/);
+  srcMatch(await server.admin.exec(staff, 'quest', ['set', 'Brannoc', 'q_a', '20']), /Cleared 1 fact \(quest q_a\)[\s\S]*c:11:1/);
   await settle(300);
   const B2 = await rejoin('Brannoc');
   const bb = await cellBody(B2.c);
@@ -326,7 +327,7 @@ test('restore: the snapshot\'s facts come back, the phase index re-derives at on
   db.prepare('INSERT OR REPLACE INTO snapshots (key, ts, doc) VALUES (?, ?, ?)').run(A.charId, Date.now() - 2 * 3_600_000, JSON.stringify(cur));
   db.close();
   assert.equal(server.phases.wantedKeyOf(A.charId, CELL), peerKeyOf({ [NPC_A]: { t: 'dead' } }, CELL));
-  assert.match(await server.admin.exec(staff, 'restore', ['Avis', '60', 'rollback']), /Restored Avis/);
+  srcMatch(await server.admin.exec(staff, 'restore', ['Avis', '60', 'rollback']), /Restored Avis/);
   assert.deepEqual(server.world.viewerFacts?.(A.charId, CELL), old[CELL], 'the doc carries the snapshot\'s facts');
   assert.equal(server.phases.wantedKeyOf(A.charId, CELL), peerKeyOf(old[CELL], CELL), 'derived entries dropped and recomputed');
   await settle(300);
@@ -353,8 +354,8 @@ test('party: staff see and edit a follower\'s OWN facts, and are told whose worl
   assert.deepEqual(l.cells.flatMap((c) => c.facts.map((f) => f.refKey)), [CHEST], 'B\'s own facts, not the anchor\'s');
   A.c.inbox.events.length = B.c.inbox.events.length = 0;
   const r = await server.admin.exec(staff, 'facts', ['Brannoc', 'clear', CELL, CHEST, '--', 'stuck', 'chest']);
-  assert.match(r, /Cleared 1 fact/);
-  assert.match(r, /Brannoc is viewing Avis's world in 0,0/);
+  srcMatch(r, /Cleared 1 fact/);
+  srcMatch(r, /Brannoc is viewing Avis's world in 0,0/);
   await settle();
   assert.deepEqual(objEvents(B.c), [], 'B sees A\'s world: their own change waits for their own world');
   assert.deepEqual(objEvents(A.c), [], 'the anchor gets nothing');
@@ -370,21 +371,21 @@ test('party: staff see and edit a follower\'s OWN facts, and are told whose worl
 test('dashboard: the World facts panel on the Players page lists, filters and clears with a reason', () => {
   const app = readFileSync(join(process.cwd(), 'web', 'app.js'), 'utf8');
   const console_ = /async function pageConsole\(\) \{[\s\S]*?\n\}/.exec(app)![0];
-  assert.match(console_, /factsPanel\(\)/);
-  assert.match(console_, /wireFacts\(\)/);
+  srcMatch(console_, /factsPanel\(\)/);
+  srcMatch(console_, /wireFacts\(\)/);
   const panel = /function factsPanel\(\) \{[\s\S]*?\n\}/.exec(app)![0];
-  assert.match(panel, /World facts/);
-  assert.match(panel, /<form[^>]*id="factsForm"/, 'a form: Enter looks up (keyboard)');
-  assert.match(panel, /aria-live="polite"/);
+  srcMatch(panel, /World facts/);
+  srcMatch(panel, /<form[^>]*id="factsForm"/, 'a form: Enter looks up (keyboard)');
+  srcMatch(panel, /aria-live="polite"/);
   const render = /function renderFacts\([\s\S]*?\n\}/.exec(app)![0];
-  assert.match(render, /id="factsCell"/);
-  assert.match(render, /id="factsQuest"/);
-  assert.match(render, /l\.viewing/, 'says whose world they see');
-  for (const scope of ['one', 'cell', 'quest', 'all']) assert.match(render, new RegExp(`data-fclear="${scope}"`));
+  srcMatch(render, /id="factsCell"/);
+  srcMatch(render, /id="factsQuest"/);
+  srcMatch(render, /l\.viewing/, 'says whose world they see');
+  for (const scope of ['one', 'cell', 'quest', 'all']) srcMatch(render, new RegExp(`data-fclear="${scope}"`));
   const wire = /function wireFacts\(\) \{[\s\S]*?\n\}/.exec(app)![0];
-  assert.match(wire, /worldApi\(`\/facts\?who=/);
-  assert.match(wire, /worldApi\('\/facts', \{ method: 'POST'/);
-  assert.match(wire, /confirmAction\(/);
-  assert.match(wire, /factReason/);
-  assert.match(wire, /A reason is required/);
+  srcMatch(wire, /worldApi\(`\/facts\?who=/);
+  srcMatch(wire, /worldApi\('\/facts', \{ method: 'POST'/);
+  srcMatch(wire, /confirmAction\(/);
+  srcMatch(wire, /factReason/);
+  srcMatch(wire, /A reason is required/);
 });

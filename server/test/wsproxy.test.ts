@@ -9,6 +9,7 @@
 // port. A raw socket pipe, so this test drives it with a real WebSocket.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { WebSocket } from 'ws';
 import { startDirectory } from '../src/gateway/directory';
 import { WorldSupervisor } from '../src/gateway/worlds';
@@ -48,7 +49,7 @@ test('a world is reachable through the gateway port, and a missing one fails fas
     ws.on('error', reject);
     setTimeout(() => reject(new Error('no reply through the proxy')), 8000);
   });
-  assert.match(hello, /SessionHelloOk|SessionDisconnect|serverName/i,
+  srcMatch(hello, /SessionHelloOk|SessionDisconnect|serverName/i,
     'the world did not answer through the gateway: ' + hello.slice(0, 200));
   ws.close();
 

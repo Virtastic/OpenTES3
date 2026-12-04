@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -119,7 +120,7 @@ for (const [label, o, env, want, re] of cases) {
     try {
       const r = await run('bash', [SP_GATE, s.base], env);
       assert.equal(r.code, want, r.out);
-      assert.match(r.out, re, r.out);
+      srcMatch(r.out, re, r.out);
     } finally { await s.stop(); }
   });
 }
@@ -129,22 +130,22 @@ test('mp-health.py --probe reports single player and multiplayer separately', { 
   const down = await serve({ gateway: 'down' });
   try {
     const r = await run('python3', ['-I', HEALTH, '--probe', down.base, '--data', tmpDir('nologs-')]);
-    assert.match(r.out, /multiplayer DOWN, single player UP/, r.out);
-    assert.match(r.out, /\/worlds answered 502/);
+    srcMatch(r.out, /multiplayer DOWN, single player UP/, r.out);
+    srcMatch(r.out, /\/worlds answered 502/);
     assert.equal(r.code, 1, 'something is down');
   } finally { await down.stop(); }
   const up = await serve({ gateway: 'up' });
   try {
     const r = await run('python3', ['-I', HEALTH, '--probe', up.base, '--data', tmpDir('nologs-')]);
-    assert.match(r.out, /multiplayer UP, single player UP/, r.out);
+    srcMatch(r.out, /multiplayer UP, single player UP/, r.out);
     assert.equal(r.code, 0);
   } finally { await up.stop(); }
   const broken = await serve({ gateway: 'up', mwdata: true, wasmType: 'text/plain' });
   try {
     const r = await run('python3', ['-I', HEALTH, '--probe', broken.base, '--data', tmpDir('nologs-')]);
-    assert.match(r.out, /multiplayer UP, single player DOWN/, r.out);
-    assert.match(r.out, /openmw\.wasm content-type/);
-    assert.match(r.out, /served to an anonymous visitor/);
+    srcMatch(r.out, /multiplayer UP, single player DOWN/, r.out);
+    srcMatch(r.out, /openmw\.wasm content-type/);
+    srcMatch(r.out, /served to an anonymous visitor/);
   } finally { await broken.stop(); }
 });
 
@@ -157,21 +158,21 @@ test('deploy scripts: syntax, where the single-player gates sit, rollback unchan
   const d = readFileSync(deployTest, 'utf8');
   // Pre-swap: inside gate_candidate (engine), behind the live gateway and then with none.
   const gc = d.slice(d.indexOf('gate_candidate() {'), d.indexOf('drop_candidate() {'));
-  assert.match(gc, /sp_gate "http:\/\/localhost:\$\{port\}" \|\| failed=1\n\s*gate_nogw \|\| failed=1/);
-  assert.match(d, /MP_UPSTREAM=127\.0\.0\.1:9/, 'the no-gateway copy proxies to a closed port');
-  assert.match(d, /SP_GATEWAY=down SP_EXPECT=on/);
+  srcMatch(gc, /sp_gate "http:\/\/localhost:\$\{port\}" \|\| failed=1\n\s*gate_nogw \|\| failed=1/);
+  srcMatch(d, /MP_UPSTREAM=127\.0\.0\.1:9/, 'the no-gateway copy proxies to a closed port');
+  srcMatch(d, /SP_GATEWAY=down SP_EXPECT=on/);
   // Post-swap: a failure is a rollback like the others, and comes before the host gate.
   const post = d.indexOf('rollback "the single-player gate failed');
   assert.ok(post > d.indexOf('echo "==> swapping $NAME to $TAG"') && post < d.indexOf('host-gate.sh" "$PUBLIC_HOST"'));
   // Rollback semantics, verbatim: exit 1 = previous image back, exit 3 = site down.
   const rb = d.slice(d.indexOf('rollback() {'), d.indexOf('echo "==> swapping'));
-  assert.match(rb, /start_container "\$NAME" "\$PREV_TAG" "\$RUN_ARGS"/);
-  assert.match(rb, /ROLLBACK: OK\. \$NAME is back on \$PREV_TAG and healthy; \$TAG was NOT deployed\."\n\s*exit 1/);
-  assert.match(rb, /THE SITE IS DOWN\."\n[^\n]*\n\s*exit 3/);
-  assert.match(d, /docker rm -f \$NOGW/, 'drop_candidate also removes the no-gateway copy');
+  srcMatch(rb, /start_container "\$NAME" "\$PREV_TAG" "\$RUN_ARGS"/);
+  srcMatch(rb, /ROLLBACK: OK\. \$NAME is back on \$PREV_TAG and healthy; \$TAG was NOT deployed\."\n\s*exit 1/);
+  srcMatch(rb, /THE SITE IS DOWN\."\n[^\n]*\n\s*exit 3/);
+  srcMatch(d, /docker rm -f \$NOGW/, 'drop_candidate also removes the no-gateway copy');
   // The optional browser gate is off unless asked for, and runs before anything ships.
   assert.ok(d.indexOf('SP_BROWSER_GATE:-0') < d.indexOf('docker save "$TAG"'));
   const h = readFileSync(hostGate, 'utf8');
-  assert.match(h, /bash "\$\(dirname "\$0"\)\/sp-gate\.sh" "https:\/\/\$HOST" \|\| FAILED=/);
-  assert.match(h, /https:\/\/\$HOST\/play/);
+  srcMatch(h, /bash "\$\(dirname "\$0"\)\/sp-gate\.sh" "https:\/\/\$HOST" \|\| FAILED=/);
+  srcMatch(h, /https:\/\/\$HOST\/play/);
 });

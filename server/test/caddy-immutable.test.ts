@@ -7,6 +7,7 @@
 // a name never changes meaning, so a 404 there is as permanent as the file would have been.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -72,7 +73,7 @@ test('OT3-1072: the demo package under /demo/<hash>/ keeps the year-long cache, 
     assert.equal(h.paths.some((g) => glob(g, p)) && !h.nots.some((g) => glob(g, p)), false, `${p} must not get @html's no-cache`);
   }
   // .data answers keep their content type (the single-player gate checks it).
-  assert.match(text, /@data path \*\.data \*\.data\.br\n\s*header @data Content-Type application\/octet-stream/);
+  srcMatch(text, /@data path \*\.data \*\.data\.br\n\s*header @data Content-Type application\/octet-stream/);
 });
 
 test('the check catches the pre-2026-11-12 rule (path *.wasm *.data *.js ...)', () => {

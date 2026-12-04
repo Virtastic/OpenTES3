@@ -5,6 +5,7 @@
 // harness world, so hook-made state is never stored as normal play. An honesty flag only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { parseSessionMessage } from '../src/proto/session';
 import { metrics } from '../src/metrics';
@@ -37,7 +38,7 @@ test('a production world refuses a test-hook client with TEST_BUILD, and counts 
   t.after(() => c.close());
   helloWithHooks(c);
   const msg = await c.waitDisconnect('TEST_BUILD');
-  assert.match(String(msg['detail']), /this client is a test build/);
+  srcMatch(String(msg['detail']), /this client is a test build/);
   await c.closed;
   assert.equal((metrics.testBuildsRefused.get() ?? 0), before + 1);
 });

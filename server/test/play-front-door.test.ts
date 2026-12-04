@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -15,13 +16,13 @@ import vm from 'node:vm';
 const play = readFileSync(join(process.cwd(), 'web', 'play.js'), 'utf8');
 
 test('one mode: no single-player branch, no password form', () => {
-  assert.doesNotMatch(play, /singlePlayer|deploymentMode|cloud=1|pwForm|\/auth\/password/);
+  srcNoMatch(play, /singlePlayer|deploymentMode|cloud=1|pwForm|\/auth\/password/);
   // play/ is not part of the server image (the tier2 build runs this suite), so the launcher half
   // only runs where the checkout is whole.
   const launcherPath = join(process.cwd(), '..', 'play', 'launcher.html');
   if (existsSync(launcherPath)) {
     const launcher = readFileSync(launcherPath, 'utf8');
-    assert.doesNotMatch(launcher, /registration_disabled/, 'the error map lives in play.js only');
+    srcNoMatch(launcher, /registration_disabled/, 'the error map lives in play.js only');
     // OT3-293: "/" is the chooser now; the sign-in page (and its error map) is /play.
     assert.ok(launcher.includes("location.replace('/play#mperror=' + err[1])"), '/join forwards its errors to the sign-in page');
   }
@@ -33,8 +34,8 @@ test('multiplayer hands the ticket to the launcher, never dials /ws itself', () 
   // booting #mp=wss://host/ws was a 502 forever. The launcher is what picks the world; it
   // reads the same #mpticket fragment an SSO round trip returns with.
   // Through /join: the launcher's multiplayer steps in door mode, never its demo chooser.
-  assert.match(play, /'\/join'\s*\+\s*`#mpticket=\$\{encodeURIComponent\(res\.ticket\)\}`/);
-  assert.doesNotMatch(play, /[#&]mp=\$\{/, 'nothing on this page may dial the gateway socket');
+  srcMatch(play, /'\/join'\s*\+\s*`#mpticket=\$\{encodeURIComponent\(res\.ticket\)\}`/);
+  srcNoMatch(play, /[#&]mp=\$\{/, 'nothing on this page may dial the gateway socket');
 });
 
 // --- the credential must not be left in the address bar ------------------------------------
@@ -60,13 +61,13 @@ test('one online data path: the locker gate, then /mwdata (?nomw for tests)', cl
   // CL5: no cloud door, no locker download, no backup toolbar, no folder saves. OT3-293 brings
   // back ONE single-player source, the player's own folder (?src=local), which never runs in
   // multiplayer (chooser.test.ts pins that).
-  assert.doesNotMatch(index, /cloud=1|setupFolderSaves|savetools|uploadMediaPack|\/locker\/download|__FORCE_NOMW/);
-  assert.doesNotMatch(index, /'launcher\.html/, 'launcher.html is /join now');
+  srcNoMatch(index, /cloud=1|setupFolderSaves|savetools|uploadMediaPack|\/locker\/download|__FORCE_NOMW/);
+  srcNoMatch(index, /'launcher\.html/, 'launcher.html is /join now');
   assert.ok(index.includes("hf.push('mplocker=' + encodeURIComponent(TOKEN), 'mwdata=1');"), 'the gate reboots onto /mwdata');
 });
 
 test('the multiplayer scrub is still in place', clientOpts, () => {
-  assert.match(index, /window\.__omwBootFrag = String\(location\.hash \|\| ''\)\.replace\(\/\^#\/, ''\);/);
+  srcMatch(index, /window\.__omwBootFrag = String\(location\.hash \|\| ''\)\.replace\(\/\^#\/, ''\);/);
 });
 
 // --- the boot path (backlog 405/406/409/410) --------------------------------------------------
@@ -79,7 +80,7 @@ test('the F5 fragment keeps mpnew until chargen is done, then drops it', clientO
   const dropped = String(stash[1]).split('|');
   assert.ok(!dropped.includes('mpnew'), 'mpnew must survive into the stash');
   assert.ok(dropped.includes('mpticket'), 'the ticket must not');
-  assert.match(index, /if \(ready\) try \{[\s\S]*?filter\(function\(kv\)\{ return !\/\^mpnew=\/\.test\(kv\); \}\)/,
+  srcMatch(index, /if \(ready\) try \{[\s\S]*?filter\(function\(kv\)\{ return !\/\^mpnew=\/\.test\(kv\); \}\)/,
     'chargenDone must strip mpnew from the stash');
 });
 
@@ -88,9 +89,9 @@ test('chargenDone drops mpnew from the address bar too: the ownership reboot lea
   // no ticket in that fragment, so nothing scrubs it, and it carries mpnew=1. The boot arguments
   // read mpnew from the LIVE fragment, so dropping it from sessionStorage alone left F5 after
   // creation booting --skip-menu --new-game on a finished character.
-  assert.match(index, /hf\.push\('mplocker=' \+ encodeURIComponent\(TOKEN\), 'mwdata=1'\);[\s\S]{0,400}?history\.replaceState\(null, '', location\.pathname \+ location\.search \+ '#' \+ hf\);\s*location\.reload\(\);/,
+  srcMatch(index, /hf\.push\('mplocker=' \+ encodeURIComponent\(TOKEN\), 'mwdata=1'\);[\s\S]{0,400}?history\.replaceState\(null, '', location\.pathname \+ location\.search \+ '#' \+ hf\);\s*location\.reload\(\);/,
     'the ownership reboot no longer leaves its fragment in the address bar: this guard may be moot');
-  assert.match(index, /if \(\/\[#&\]mpnew=1\/\.test\(location\.hash \|\| ''\)\) \{ window\.__omwNewGame = true; return \['--skip-menu', '--new-game'\]; \}/,
+  srcMatch(index, /if \(\/\[#&\]mpnew=1\/\.test\(location\.hash \|\| ''\)\) \{ window\.__omwNewGame = true; return \['--skip-menu', '--new-game'\]; \}/,
     'the boot arguments no longer read mpnew from location.hash');
   const m = /OT3-688 MPNEW-HASH: BEGIN([\s\S]*?)OT3-688 MPNEW-HASH: END/.exec(index);
   assert.ok(m, 'one delimited block');
@@ -106,7 +107,7 @@ test('chargenDone drops mpnew from the address bar too: the ownership reboot lea
   const after = run('#mphome=ws%3A%2F%2Fh%2Fw%2Fv&mp=ws%3A%2F%2Fh%2Fw%2Fv&mpchar=c1&mpcharname=Nels&mpnew=1&mplocker=L&mwdata=1');
   assert.equal(after.changed, true);
   assert.deepEqual(after.calls, ['/index.html#mphome=ws%3A%2F%2Fh%2Fw%2Fv&mp=ws%3A%2F%2Fh%2Fw%2Fv&mpchar=c1&mpcharname=Nels&mplocker=L&mwdata=1']);
-  assert.doesNotMatch(after.calls[0]!, /[#&]mpnew=1/, 'what the next boot tests for --new-game');
+  srcNoMatch(after.calls[0]!, /[#&]mpnew=1/, 'what the next boot tests for --new-game');
   // Wherever it sits, and the query is kept.
   assert.deepEqual(run('#mpnew=1&mp=x', '?novid').calls, ['/index.html?novid#mp=x']);
   assert.deepEqual(run('#mp=x&mpnew=1').calls, ['/index.html#mp=x']);
@@ -118,7 +119,7 @@ test('chargenDone drops mpnew from the address bar too: the ownership reboot lea
     assert.equal(r.calls.length, 0, h);
   }
   // Called where creation ends, after the stash is cleaned, and only then.
-  assert.match(index, /if \(ready\) try \{\s*var bf = sessionStorage\.getItem\('opentes3:bootfrag'\);[\s\S]{0,300}?\} catch \(e\) \{\}\s*(?:\/\/[^\n]*\n\s*)*if \(ready\) try \{ window\.__omwDropMpnewFromHash\(location, history\); \} catch \(e\) \{\}/);
+  srcMatch(index, /if \(ready\) try \{\s*var bf = sessionStorage\.getItem\('opentes3:bootfrag'\);[\s\S]{0,300}?\} catch \(e\) \{\}\s*(?:\/\/[^\n]*\n\s*)*if \(ready\) try \{ window\.__omwDropMpnewFromHash\(location, history\); \} catch \(e\) \{\}/);
 });
 
 test('a rescue reboot mid-creation keeps mpnew, a character switch still drops it', clientOpts, () => {
@@ -127,9 +128,9 @@ test('a rescue reboot mid-creation keeps mpnew, a character switch still drops i
   // opening was skipped and the server stored a character with no race, class or sign.
   const fn = /async function rebootIntoWorld\(wsUrl\)\{[\s\S]*?\r?\n  \}/.exec(index);
   assert.ok(fn, 'rebootIntoWorld not found');
-  assert.match(fn[0], /var stillCreating = !swChar && String\(window\.omw\.state\.chargenDone \|\| ''\) !== '1';/);
-  assert.match(fn[0], /if \(k === 'mpnew'\) return stillCreating;/);
-  assert.doesNotMatch(fn[0], /k !== 'mpnew'/, 'an unconditional mpnew drop is the bug');
+  srcMatch(fn[0], /var stillCreating = !swChar && String\(window\.omw\.state\.chargenDone \|\| ''\) !== '1';/);
+  srcMatch(fn[0], /if \(k === 'mpnew'\) return stillCreating;/);
+  srcNoMatch(fn[0], /k !== 'mpnew'/, 'an unconditional mpnew drop is the bug');
 });
 
 test('an F5 into a deleted character goes to the character screen, not a dead world', clientOpts, () => {
@@ -137,28 +138,28 @@ test('an F5 into a deleted character goes to the character screen, not a dead wo
   // dialled that character's discarded world forever (404 each time).
   const block = /var mchS = [\s\S]*?location\.replace\('\/join#characters'\);/.exec(index);
   assert.ok(block, 'no stale-character check on the restored fragment');
-  assert.match(block[0], /fetch\('\/auth\/characters'/);
-  assert.match(block[0], /!\/\(\^\|&\)mpnew=\/\.test\(savedFrag\)/, 'a character in creation must be exempt');
-  assert.match(block[0], /sessionStorage\.removeItem\('opentes3:bootfrag'\)/);
+  srcMatch(block[0], /fetch\('\/auth\/characters'/);
+  srcMatch(block[0], /!\/\(\^\|&\)mpnew=\/\.test\(savedFrag\)/, 'a character in creation must be exempt');
+  srcMatch(block[0], /sessionStorage\.removeItem\('opentes3:bootfrag'\)/);
 });
 
 test('the launcher no longer emits mpstart and index.html no longer boots with --start', clientOpts, () => {
   // 406: an unknown --start cell dies in the engine's own "Failed to start new game" box, so the
   // reboot-once retry in fatalOverlay was unreachable; __omwAwaitRestore holds the screen instead.
   const launcher = readFileSync(join(process.cwd(), '..', 'play', 'launcher.html'), 'utf8');
-  assert.doesNotMatch(launcher, /['&]mpstart=/);
-  assert.doesNotMatch(index, /\[#&\]mpstart=/, 'index.html must not read mpstart from the fragment');
-  assert.doesNotMatch(index, /omw-mpstart-retried/);
+  srcNoMatch(launcher, /['&]mpstart=/);
+  srcNoMatch(index, /\[#&\]mpstart=/, 'index.html must not read mpstart from the fragment');
+  srcNoMatch(index, /omw-mpstart-retried/);
 });
 
 test('a failed openmw.data download and a failed syncfs both say so', clientOpts, () => {
   // 409: emscripten's loadPackage rejects with the package path and nothing else fires.
   // OT3-1072: the free demo's own package (openmw-demo.data) fails the same way and is named.
-  assert.match(index, /if \(\/openmw\(-demo\)\?\\\.data\/\.test\(String\(e\.reason && e\.reason\.message \|\| e\.reason\)\)\) \{\r?\n[^\n]*__pkgDemo[^\n]*\r?\n\s*fatalOverlay\('Could not download the game'/);
-  assert.match(index, /__pkgDemo \? 'The free demo \(openmw-demo\.data\)' : 'The game data \(openmw\.data\)'/);
+  srcMatch(index, /if \(\/openmw\(-demo\)\?\\\.data\/\.test\(String\(e\.reason && e\.reason\.message \|\| e\.reason\)\)\) \{\r?\n[^\n]*__pkgDemo[^\n]*\r?\n\s*fatalOverlay\('Could not download the game'/);
+  srcMatch(index, /__pkgDemo \? 'The free demo \(openmw-demo\.data\)' : 'The game data \(openmw\.data\)'/);
   // 410: FS.syncfs reports failure through its callback's err, which was ignored.
   // OT3-999 counts the flush first (__omwSyncStats); the err report must still be in the callback's opening lines.
-  assert.match(index, /FS\.syncfs\(false, function\(err\)\{(?:\r?\n[^\n]*){0,3}?\r?\n\s*if \(err\) append\(/);
+  srcMatch(index, /FS\.syncfs\(false, function\(err\)\{(?:\r?\n[^\n]*){0,3}?\r?\n\s*if \(err\) append\(/);
 });
 
 // --- the browser loading the operator's mods ---------------------------------------------------
@@ -171,14 +172,14 @@ test('a failed openmw.data download and a failed syncfs both say so', clientOpts
 test('mods come from the server list, not from guessing at file names', clientOpts, () => {
   // buildLoadOrder only ever sees the TOP level of /mwdata, so a mod in its own folder would
   // mount and contribute nothing at all. The server knows which plugin belongs to which mod.
-  assert.match(index, /async function mountServerMods\(\)/);
-  assert.match(index, /fetch\('mwdata-mods\.json'\)/);
+  srcMatch(index, /async function mountServerMods\(\)/);
+  srcMatch(index, /fetch\('mwdata-mods\.json'\)/);
 });
 
 test('a mod whose plugin did not arrive is dropped whole, not half-loaded', clientOpts, () => {
   const fn = /async function mountServerMods\(\)\{[\s\S]*?\n       \}/.exec(index);
   assert.ok(fn, 'mountServerMods not found');
-  assert.match(fn[0], /did not arrive/);
+  srcMatch(fn[0], /did not arrive/);
   // The drop must happen BEFORE anything is pushed into the emitted lists.
   assert.ok(fn[0].indexOf('continue;') < fn[0].indexOf('out.dirs.push(root)'));
 });
@@ -186,8 +187,8 @@ test('a mod whose plugin did not arrive is dropped whole, not half-loaded', clie
 test('no mods, or an unreadable list, is an ordinary answer', clientOpts, () => {
   // 404 means this server has no mods. It must never be a reason to refuse the game.
   const fn = /async function mountServerMods\(\)\{[\s\S]*?\n       \}/.exec(index)!;
-  assert.match(fn[0], /if \(!r\.ok\) return out;/);
-  assert.match(fn[0], /catch \(e\) \{ return out; \}/);
+  srcMatch(fn[0], /if \(!r\.ok\) return out;/);
+  srcMatch(fn[0], /catch \(e\) \{ return out; \}/);
 });
 
 test('two mods shipping one archive name are renamed apart on mount', clientOpts, () => {
@@ -195,8 +196,8 @@ test('two mods shipping one archive name are renamed apart on mount', clientOpts
   // and one of them would silently vanish. We own the filesystem path, and only openmw.cfg
   // refers to a BSA by name, so renaming on the way in costs nothing and removes the ambiguity.
   const fn = /async function mountServerMods\(\)\{[\s\S]*?\n       \}/.exec(index)!;
-  assert.match(fn[0], /claimed\[/);
-  assert.match(fn[0], /mod\.slug \+ '-' \+ base/);
+  srcMatch(fn[0], /claimed\[/);
+  srcMatch(fn[0], /mod\.slug \+ '-' \+ base/);
 });
 
 test('mod data= lines come after the asset pack so a mod wins', clientOpts, () => {
@@ -213,7 +214,7 @@ test('a renamed archive is still emitted, under its new name', clientOpts, () =>
   // server declared, so the renamed one missed and was dropped — the exact outcome the rename
   // was there to prevent, and invisible because the first mod's archive still worked.
   const fn = /async function mountServerMods\(\)\{[\s\S]*?\n       \}/.exec(index)!;
-  assert.match(fn[0], /mounted\[f\.p\.toLowerCase\(\)\] = keep;/,
+  srcMatch(fn[0], /mounted\[f\.p\.toLowerCase\(\)\] = keep;/,
     'the lookup key must be what the server declared, not what we renamed it to');
 });
 
@@ -255,8 +256,8 @@ test('the persistent key survives presigned-URL renewal and rejects expiring URL
 test('buildLoadOrder accepts every content extension the peer does', clientOpts, () => {
   const fn = /function buildLoadOrder\(rootFiles\)\{[\s\S]*?\n       \}/.exec(index);
   assert.ok(fn, 'buildLoadOrder not found');
-  assert.match(fn[0], /\/\\\.\(esp\|omwaddon\|omwgame\|omwscripts\)\$\//);
-  assert.match(fn[0], /\/\\\.esm\$\/\.test\(lower\)\) modEsm/);
+  srcMatch(fn[0], /\/\\\.\(esp\|omwaddon\|omwgame\|omwscripts\)\$\//);
+  srcMatch(fn[0], /\/\\\.esm\$\/\.test\(lower\)\) modEsm/);
 });
 
 // Backlog 299: net.lua puts any page-supplied sha256 on the manifest entry. CL5: every v2
@@ -291,17 +292,17 @@ test('pages name their /admin/static assets by content hash (an edge cache canno
 test('a refused invite says where to get one', () => {
   // The refusal note REPLACES the invite form's note (note() sets innerHTML), so the help link the
   // form showed vanished exactly when a player needed it (v1 prod 2026-10-19: 36 refusals).
-  assert.match(play, /note\(said \? esc\(said\) \+ \(code === 'invite_required' \? helpLink : ''\)/,
+  srcMatch(play, /note\(said \? esc\(said\) \+ \(code === 'invite_required' \? helpLink : ''\)/,
     'the invite_required refusal must carry the invite help link');
   assert.ok(play.indexOf('const helpLink') < play.indexOf("const err = /[#&]mperror="),
     'helpLink is defined before the refusal note uses it');
 });
 
 test('the invite link pre-fills the code, a typed one rides every provider link, and the field wears the theme', () => {
-  assert.match(play, /new URLSearchParams\(location\.search\)\.get\('invite'\)/, '/play?invite=CODE is read');
-  assert.match(play, /u\.searchParams\.set\('invite', code\)/, 'the code rides /auth/<provider>/start?invite=');
-  assert.match(play, /class="mw-input" id="inviteCode"/, 'the field is a theme input');
-  assert.match(play, /auth\.inviteRequired && !invited/, 'asked only on an invite-only server and only without a link');
+  srcMatch(play, /new URLSearchParams\(location\.search\)\.get\('invite'\)/, '/play?invite=CODE is read');
+  srcMatch(play, /u\.searchParams\.set\('invite', code\)/, 'the code rides /auth/<provider>/start?invite=');
+  srcMatch(play, /class="mw-input" id="inviteCode"/, 'the field is a theme input');
+  srcMatch(play, /auth\.inviteRequired && !invited/, 'asked only on an invite-only server and only without a link');
   // A stale code is forgotten before the links are drawn (v1 s176).
   assert.ok(play.indexOf("sessionStorage.removeItem('opentes3:invite')") < play.indexOf('const carry'),
     'a refused code is dropped before the links are built');
@@ -320,37 +321,37 @@ function loadNeedPapers(): (a: unknown) => string {
 test('the front door says no invite and no upload on an open server, and bring your invite on an invite-only one', () => {
   const need = loadNeedPapers();
   const open = need({ allowRegistration: true, inviteRequired: false, hostedFiles: 'all' });
-  assert.match(open, /No invite code and no upload/);
-  assert.doesNotMatch(open, /Morrowind\.esm/);
+  srcMatch(open, /No invite code and no upload/);
+  srcNoMatch(open, /Morrowind\.esm/);
   const invite = need({ allowRegistration: true, inviteRequired: true, hostedFiles: 'invited' });
-  assert.match(invite, /Your invite code/);
-  assert.match(invite, /Nothing to install or upload/);
+  srcMatch(invite, /Your invite code/);
+  srcMatch(invite, /Nothing to install or upload/);
   const inviteUpload = need({ allowRegistration: true, inviteRequired: true, hostedFiles: 'none' });
-  assert.match(inviteUpload, /Your invite code/);
-  assert.match(inviteUpload, /Morrowind\.esm, Tribunal\.esm and Bloodmoon\.esm/);
+  srcMatch(inviteUpload, /Your invite code/);
+  srcMatch(inviteUpload, /Morrowind\.esm, Tribunal\.esm and Bloodmoon\.esm/);
   const upload = need({ allowRegistration: true, inviteRequired: false, hostedFiles: 'none' });
-  assert.doesNotMatch(upload, /invite/i);
-  assert.match(upload, /Your own Morrowind/);
-  assert.match(need({ allowRegistration: true, inviteRequired: false, hostedFiles: 'invited' }), /invite link from this server skips/);
-  assert.match(need({ allowRegistration: false, inviteRequired: false, hostedFiles: 'all' }), /not taking new players/);
+  srcNoMatch(upload, /invite/i);
+  srcMatch(upload, /Your own Morrowind/);
+  srcMatch(need({ allowRegistration: true, inviteRequired: false, hostedFiles: 'invited' }), /invite link from this server skips/);
+  srcMatch(need({ allowRegistration: false, inviteRequired: false, hostedFiles: 'all' }), /not taking new players/);
   // An older server that advertises no hostedFiles: never claims the files are free.
-  assert.match(need({ allowRegistration: true, inviteRequired: false }), /Your own Morrowind/);
+  srcMatch(need({ allowRegistration: true, inviteRequired: false }), /Your own Morrowind/);
   // Wired: the page fills the step from /auth/providers, and says it beside the buttons too.
-  assert.match(play, /papers\.innerHTML = needPapers\(auth\)/);
-  assert.match(play, /auth\.hostedFiles === 'all' && self\.isSecureContext/);
+  srcMatch(play, /papers\.innerHTML = needPapers\(auth\)/);
+  srcMatch(play, /auth\.hostedFiles === 'all' && self\.isSecureContext/);
   const html = readFileSync(join(process.cwd(), 'web', 'play.html'), 'utf8');
-  assert.match(html, /<li id="needPapers">/);
-  assert.doesNotMatch(html, /Your invite code\.<\/b> Enter it/, 'the static page no longer assumes an invite');
+  srcMatch(html, /<li id="needPapers">/);
+  srcNoMatch(html, /Your invite code\.<\/b> Enter it/, 'the static page no longer assumes an invite');
   // The stated minimum age (DECISIONS-V2 OT3-425) is untouched by any of it.
-  assert.match(html, /You must be 13 or older to play\./);
+  srcMatch(html, /You must be 13 or older to play\./);
 });
 
 test('the front door: sign-in buttons are never greyed, a lost state cookie retries once, Chromium only', () => {
-  assert.doesNotMatch(play, /aria-disabled|classList\.toggle\('off'/, 'returning players are never locked out of the buttons');
-  assert.match(play, /localStorage\.setItem\('opentes3:returning', '1'\)/, 'a sign-in that worked is remembered');
-  assert.match(play, /if \(code === 'state'\) \{[\s\S]*?opentes3:stateRetry[\s\S]*?location\.href = again/, 'state is retried');
+  srcNoMatch(play, /aria-disabled|classList\.toggle\('off'/, 'returning players are never locked out of the buttons');
+  srcMatch(play, /localStorage\.setItem\('opentes3:returning', '1'\)/, 'a sign-in that worked is remembered');
+  srcMatch(play, /if \(code === 'state'\) \{[\s\S]*?opentes3:stateRetry[\s\S]*?location\.href = again/, 'state is retried');
   assert.ok(play.indexOf("if (code === 'state')") < play.indexOf('const said = {'), 'retried before it is said');
-  assert.match(play, /b\.brand === 'Chromium'/, 'the browser gate names the brand');
+  srcMatch(play, /b\.brand === 'Chromium'/, 'the browser gate names the brand');
 });
 
 test('a boot that cannot get its memory yet retries, then says so', clientOpts, () => {
@@ -364,7 +365,7 @@ test('a boot that cannot get its memory yet retries, then says so', clientOpts, 
 test('boot survives a cut download and an early resize, and preloads the most-missed files', clientOpts, () => {
   assert.ok(index.includes("var NKEY = 'opentes3-net-retry'"), 'a dropped download reloads once per tab');
   assert.ok(index.includes("fatalOverlay('The download was interrupted'"), 'then says so');
-  assert.match(index, /Module\._omw_set_resolution && Module\.__omwRunning !== undefined\)\)\{\s*window\.__omwResizePending = true/,
+  srcMatch(index, /Module\._omw_set_resolution && Module\.__omwRunning !== undefined\)\)\{\s*window\.__omwResizePending = true/,
     'no resize reaches the engine before its first frame');
   assert.ok(index.includes("window.__omwResizePending = false; window.dispatchEvent(new Event('resize'))"), 'the held resize is replayed');
   assert.ok(index.includes('drcreak_opn|') && index.includes('menu_background\\.bik$/i'), 'the most-missed files are preloaded');
@@ -373,7 +374,7 @@ test('boot survives a cut download and an early resize, and preloads the most-mi
 test('OT3-1058: a Discord invite help link reads "Need an invite code? Join our Discord", any other link "Get an invite code here."', () => {
   const i = play.indexOf('const helpLink');
   const block = play.slice(i, play.indexOf("const help = ", i));
-  assert.match(block, /discord\\.gg\|\(www\\.\)\?discord\(app\)\?\\.com/, 'Discord links are recognised');
-  assert.match(block, /Need an invite code\? <a href="\$\{esc\(auth\.inviteHelpUrl\)\}" rel="noopener">Join our Discord<\/a>/);
-  assert.match(block, /Get an invite code here\./, 'other https links keep the generic wording');
+  srcMatch(block, /discord\\.gg\|\(www\\.\)\?discord\(app\)\?\\.com/, 'Discord links are recognised');
+  srcMatch(block, /Need an invite code\? <a href="\$\{esc\(auth\.inviteHelpUrl\)\}" rel="noopener">Join our Discord<\/a>/);
+  srcMatch(block, /Get an invite code here\./, 'other https links keep the generic wording');
 });

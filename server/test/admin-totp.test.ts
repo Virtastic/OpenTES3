@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -58,7 +59,7 @@ test('a code is good one step either side of now and no further', () => {
   assert.equal(verifyTotp(secret, code, at(step)), true);
   assert.equal(verifyTotp(secret, '12345', at(step)), false, 'five digits');
   assert.equal(verifyTotp('', code, at(step)), false, 'an empty secret never verifies');
-  assert.match(totpUri(secret, 'owner@example.com', 'A Server'),
+  srcMatch(totpUri(secret, 'owner@example.com', 'A Server'),
     /^otpauth:\/\/totp\/A%20Server%3Aowner%40example\.com\?secret=[A-Z2-7]{32}&issuer=A%20Server&algorithm=SHA1&digits=6&period=30$/);
 });
 
@@ -104,7 +105,7 @@ test('recovery codes: eight, each good once, hashed at rest; the file is owner-o
   assert.equal(codes.length, RECOVERY_CODE_COUNT);
   assert.equal(RECOVERY_CODE_COUNT, 8);
   assert.equal(new Set(codes).size, 8, 'all different');
-  for (const c of codes) assert.match(c, /^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/);
+  for (const c of codes) srcMatch(c, /^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/);
 
   const file = join(dir, TOTP_FILE);
   assert.equal(statSync(file).mode & 0o777, 0o600, 'readable by the server user only');
@@ -209,7 +210,7 @@ test('sign-in: an enrolled account needs its code; no code, a wrong one and a re
   assert.equal((await rig.login('owner', code)).ok, true);
   const again = await rig.login('owner', code);
   assert.equal(again.ok, false, 'the same code signed in twice');
-  assert.match(!again.ok ? again.error : '', /already used/);
+  srcMatch(!again.ok ? again.error : '', /already used/);
 
   // The second factor is not a substitute for the first.
   const badPass = await rig.login('owner', rig.fresh('owner'), '198.51.100.1', 'not-the-passphrase-at-all');
@@ -273,7 +274,7 @@ test('sign-in under requireTotp: no second factor, no session; off, the password
   await strict.accounts.setDashboardRole('owner', 'owner');
   const refused = await strict.login('owner', '');
   assert.equal(!refused.ok && refused.status, 403);
-  assert.match(!refused.ok ? refused.error : '', /requireTotp/);
+  srcMatch(!refused.ok ? refused.error : '', /requireTotp/);
 
   const lax = await loginRig([], false);
   t.after(lax.close);
@@ -321,7 +322,7 @@ test('--admin-totp-reset clears one account\'s second factor from the shell and 
 
   const r = cli('Owner');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /two-factor cleared for "Owner"\. The password is unchanged\./);
+  srcMatch(r.stdout, /two-factor cleared for "Owner"\. The password is unchanged\./);
   assert.equal(rig.totp.enrolled('owner'), false);
   assert.equal(rig.totp.enrolled('other'), true, 'another account lost its second factor');
   assert.equal(statSync(join(rig.dir, TOTP_FILE)).mode & 0o777, 0o600);
@@ -384,7 +385,7 @@ test('HTTP: enrol, then the password alone no longer signs in; code, replay and 
   assert.equal((await b.call('/login', { method: 'POST', body: OWNER })).status, 200, 'before enrolment the password is enough');
 
   const e = await enrol(b);
-  assert.match(e.uri, /^otpauth:\/\/totp\/.*secret=[A-Z2-7]{32}&/);
+  srcMatch(e.uri, /^otpauth:\/\/totp\/.*secret=[A-Z2-7]{32}&/);
   assert.equal(e.recoveryCodes.length, 8);
   const file = join(b.dataDir, TOTP_FILE);
   assert.equal(statSync(file).mode & 0o777, 0o600);

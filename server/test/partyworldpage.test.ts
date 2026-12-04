@@ -5,6 +5,7 @@
 // scope resolution for the whole page is pagescope.test.ts's job.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { STRINGS, format } from '../src/l10n';
 
@@ -37,53 +38,53 @@ function helpers(): PW {
 
 test('party world: one markup, CSS and JS block; toasts and the frame line are announced politely', opts, () => {
   const mk = block('MARKUP');
-  assert.match(mk, /id="omw-pw-toast" role="status" aria-live="polite"/);
-  assert.match(mk, /id="omw-pw-live" role="status" aria-live="polite"/);
-  assert.match(mk, /id="omw-pw-hint" role="status" aria-live="polite"/);
-  assert.match(mk, /<button type="button" id="omw-pw-why"[ >]/, 'the hint opens Stories with a real button');
-  assert.match(mk, /id="omw-pw-fade" aria-hidden="true"/);
+  srcMatch(mk, /id="omw-pw-toast" role="status" aria-live="polite"/);
+  srcMatch(mk, /id="omw-pw-live" role="status" aria-live="polite"/);
+  srcMatch(mk, /id="omw-pw-hint" role="status" aria-live="polite"/);
+  srcMatch(mk, /<button type="button" id="omw-pw-why"[ >]/, 'the hint opens Stories with a real button');
+  srcMatch(mk, /id="omw-pw-fade" aria-hidden="true"/);
   for (const m of block('JS').matchAll(/getElementById\('([\w-]+)'\)/g)) {
     if (m[1] === 'omw-pw-stories') continue; // built by pwStoriesSection
-    assert.match(mk, new RegExp(`id="${m[1]}"`), `#${m[1]} exists`);
+    srcMatch(mk, new RegExp(`id="${m[1]}"`), `#${m[1]} exists`);
   }
 });
 
 test('party world CSS: reduced motion drops the fade, phone width, visible focus, ~250 ms', opts, () => {
   const css = block('CSS');
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{ #omw-pw-fade\{ display:none !important; \}/);
-  assert.match(css, /transition:opacity 250ms/);
-  assert.match(css, /calc\(100vw - 32px\)/, 'fits a phone with a 16px gutter');
-  assert.match(css, /@media \(max-width:480px\)/);
-  assert.match(css, /:focus-visible\{ outline:2px solid/);
-  assert.doesNotMatch(css, /@keyframes/);
+  srcMatch(css, /@media \(prefers-reduced-motion: reduce\)\{ #omw-pw-fade\{ display:none !important; \}/);
+  srcMatch(css, /transition:opacity 250ms/);
+  srcMatch(css, /calc\(100vw - 32px\)/, 'fits a phone with a 16px gutter');
+  srcMatch(css, /@media \(max-width:480px\)/);
+  srcMatch(css, /:focus-visible\{ outline:2px solid/);
+  srcNoMatch(css, /@keyframes/);
   const js = block('JS');
-  assert.match(js, /if \(!f \|\| pwReduced\(\)\) return;/, 'no fade under reduced motion (toast only)');
-  assert.doesNotMatch(js, /showNotice|omw-loading/, 'never a modal or a loading screen');
+  srcMatch(js, /if \(!f \|\| pwReduced\(\)\) return;/, 'no fade under reduced motion (toast only)');
+  srcNoMatch(js, /showNotice|omw-loading/, 'never a modal or a loading screen');
 });
 
 test('party world JS: one bridge value, toast on a new seq, leader-only switch, ask in party chat', opts, () => {
   const js = block('JS');
-  assert.match(js, /raw = m\.partyWorld \|\| ''/, 'reads window.omw.state.partyWorld');
-  assert.match(js, /w\.seq !== pw\.seq\)\{\s*pw\.seq = w\.seq; pw\.hinted = \{\};\s*pwFade\(\); pwToast\(pwToastText\(w\)\);/);
-  assert.match(js, /if \(!pw\.hinted\[r\.target\]\)/, 'the hint fires once per target');
+  srcMatch(js, /raw = m\.partyWorld \|\| ''/, 'reads window.omw.state.partyWorld');
+  srcMatch(js, /w\.seq !== pw\.seq\)\{\s*pw\.seq = w\.seq; pw\.hinted = \{\};\s*pwFade\(\); pwToast\(pwToastText\(w\)\);/);
+  srcMatch(js, /if \(!pw\.hinted\[r\.target\]\)/, 'the hint fires once per target');
   const sec = /function pwStoriesSection[\s\S]*$/.exec(js)![0];
   const lead = sec.indexOf("if (party.youLead === true){"), other = sec.indexOf('} else if (!youAnchor){', lead);
   assert.ok(lead > 0 && other > lead);
   const leaderPart = sec.slice(lead, other), memberPart = sec.slice(other);
-  assert.match(leaderPart, /pwBtn\(pageT\('page\.pw\.play_in', \{ name: pm\.name \}\)/);
-  assert.match(leaderPart, /pwBtn\(pageT\('page\.pw\.back_mine'\)/);
-  assert.match(leaderPart, /cmd\('social:PartySync:' \+ acct\)/);
-  assert.match(leaderPart, /askConfirm\(/, 'the switch is confirmed first');
-  assert.doesNotMatch(memberPart, /PartySync/, 'non-leaders never get the switch');
-  assert.match(memberPart, /pwBtn\(pageT\(ln \? 'page\.pw\.ask_named' : 'page\.pw\.ask_leader', \{ name: ln \}\)/);
-  assert.match(memberPart, /cmd\('chatx:party::/, 'the ask is a party-chat line, no new server message');
-  assert.match(sec, /if \(!n \|\| !anchor\) return;/, 'no story facts from the server: no section');
+  srcMatch(leaderPart, /pwBtn\(pageT\('page\.pw\.play_in', \{ name: pm\.name \}\)/);
+  srcMatch(leaderPart, /pwBtn\(pageT\('page\.pw\.back_mine'\)/);
+  srcMatch(leaderPart, /cmd\('social:PartySync:' \+ acct\)/);
+  srcMatch(leaderPart, /askConfirm\(/, 'the switch is confirmed first');
+  srcNoMatch(memberPart, /PartySync/, 'non-leaders never get the switch');
+  srcMatch(memberPart, /pwBtn\(pageT\(ln \? 'page\.pw\.ask_named' : 'page\.pw\.ask_leader', \{ name: ln \}\)/);
+  srcMatch(memberPart, /cmd\('chatx:party::/, 'the ask is a party-chat line, no new server message');
+  srcMatch(sec, /if \(!n \|\| !anchor\) return;/, 'no story facts from the server: no section');
   // hooks outside the block, one call each
-  assert.match(html, /pwStoriesSection\(sec, party, partyMembers\); \/\/ OT3-273/);
+  srcMatch(html, /pwStoriesSection\(sec, party, partyMembers\); \/\/ OT3-273/);
   // OT3-296: the frame's story line and row tags are the engine frame's (partyui.lua), not the page's.
-  assert.doesNotMatch(html, /function pwFrameLine|function pwRowTag|function pwNear/);
-  assert.match(html, /answeredTradeSeq, m\.partyWorld[,\]]/);
-  assert.doesNotMatch(html, /\['sync to',/, 'the old per-row sync button moved into Stories');
+  srcNoMatch(html, /function pwFrameLine|function pwRowTag|function pwNear/);
+  srcMatch(html, /answeredTradeSeq, m\.partyWorld[,\]]/);
+  srcNoMatch(html, /\['sync to',/, 'the old per-row sync button moved into Stories');
 });
 
 test('party world text: the four situations, literally', opts, () => {

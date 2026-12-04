@@ -10,6 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -89,19 +90,19 @@ test('the new origin shows the restart sheet, not a sign-in form that errors', (
 test('the delivery question is gone from the wizard, not merely gated', () => {
   // The server always supplies the game files; per-player cloud copies belong to the game
   // launcher. A greyed tile would still be a question, so there is no tile at all.
-  assert.doesNotMatch(app, /stepDelivery/, 'the delivery step must not exist');
-  assert.doesNotMatch(app, /playerUploads/, 'no trace of the removed flag in the page');
-  assert.doesNotMatch(app, /'delivery',/, 'no delivery entry in the step list');
+  srcNoMatch(app, /stepDelivery/, 'the delivery step must not exist');
+  srcNoMatch(app, /playerUploads/, 'no trace of the removed flag in the page');
+  srcNoMatch(app, /'delivery',/, 'no delivery entry in the step list');
   // The answer still travels, as the one value v2 runs (OT3-148).
-  assert.match(app, /deliveryModel: 'esm'/);
-  assert.doesNotMatch(app, /deliveryModel: '(serve|verify)'/);
+  srcMatch(app, /deliveryModel: 'esm'/);
+  srcNoMatch(app, /deliveryModel: '(serve|verify)'/);
 });
 
 test('the server no longer forces serve', () => {
   const routes = readFileSync(join(process.cwd(), 'src', 'net', 'admin', 'routes.ts'), 'utf8');
   const handler = /if \(method === 'POST' && path === '\/admin\/api\/setup'\) \{[\s\S]*?\n    \}/.exec(routes)!;
-  assert.doesNotMatch(handler[0], /body\.deliveryModel = 'serve';/);
-  assert.doesNotMatch(handler[0], /playerUploads/);
+  srcNoMatch(handler[0], /body\.deliveryModel = 'serve';/);
+  srcNoMatch(handler[0], /playerUploads/);
 });
 
 test('the dashboard offers no delivery control either', () => {
@@ -110,15 +111,15 @@ test('the dashboard offers no delivery control either', () => {
   const api = readFileSync(join(process.cwd(), 'src', 'net', 'admin', 'api-settings.ts'), 'utf8');
   assert.ok(api.includes("'setup.deliveryModel',"), 'the field must be in the not-offered list');
   const help = readFileSync(join(process.cwd(), 'src', 'net', 'admin', 'help.ts'), 'utf8');
-  assert.doesNotMatch(help, /setup\.deliveryModel/, 'no help for a control that does not exist');
+  srcNoMatch(help, /setup\.deliveryModel/, 'no help for a control that does not exist');
 });
 
 test('multiplayer is offered without any environment flag', () => {
   // It was gated behind OMW_EXPERIMENTAL while it was half-finished. It is finished; a wizard
   // that greys the tile and a route that refuses the answer would leave the operator unable
   // to set up the one thing the multiplayer server exists for.
-  assert.doesNotMatch(app, /OMW_EXPERIMENTAL|expLock|GATED_ANSWERS|state\.experimental/);
-  assert.doesNotMatch(app, /Multiplayer \(experimental\)/);
+  srcNoMatch(app, /OMW_EXPERIMENTAL|expLock|GATED_ANSWERS|state\.experimental/);
+  srcNoMatch(app, /Multiplayer \(experimental\)/);
   const routes = readFileSync(join(process.cwd(), 'src', 'net', 'admin', 'routes.ts'), 'utf8');
-  assert.doesNotMatch(routes, /experimental/i);
+  srcNoMatch(routes, /experimental/i);
 });

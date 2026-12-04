@@ -11,6 +11,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -145,28 +146,28 @@ test('a passing deploy serves the new images and keeps the old ones as :prev', s
   assert.equal(host('run/peer'), NEW_PEER);
   assert.equal(host('tags/opentes3_prev'), OLD_ENGINE, 'the running engine image was tagged :prev before the swap');
   assert.equal(host('tags/opentes3-mp_prev'), OLD_PEER, 'the running peer image was tagged :prev before the swap');
-  assert.match(out, /deployed opentes3:prod \+ opentes3-mp:prod/);
+  srcMatch(out, /deployed opentes3:prod \+ opentes3-mp:prod/);
 });
 
 test('a failed host gate after the swap: the previous images serve again and the run fails', skip, () => {
   const { r, out, host, calls } = setup('fail');
   assert.equal(r.status, 1, out);
-  assert.match(out, /FAILED: host-gate\.sh failed for play\.example\.org/);
-  assert.match(out, /ROLLBACK: previous images healthy/);
+  srcMatch(out, /FAILED: host-gate\.sh failed for play\.example\.org/);
+  srcMatch(out, /ROLLBACK: previous images healthy/);
   assert.equal(host('run/engine'), OLD_ENGINE, 'the previous engine image serves');
   assert.equal(host('run/peer'), OLD_PEER, 'the previous peer image serves');
   assert.equal(host('tags/opentes3_prod'), OLD_ENGINE, ':prev is back under the live engine tag');
   assert.equal(host('tags/opentes3-mp_prod'), OLD_PEER, ':prev is back under the live peer tag');
   // The new build did go live first (the gate ran against it), then was rolled back.
-  assert.match(calls, /host-gate play\.example\.org/);
-  assert.doesNotMatch(out, /deployed opentes3:prod/);
+  srcMatch(calls, /host-gate play\.example\.org/);
+  srcNoMatch(out, /deployed opentes3:prod/);
 });
 
 test('a failed mp-health probe rolls back the same way', skip, () => {
   const { r, out, host } = setup('pass', 'fail');
   assert.equal(r.status, 1, out);
-  assert.match(out, /FAILED: mp-health\.py --probe failed/);
-  assert.match(out, /ROLLBACK: previous images healthy/);
+  srcMatch(out, /FAILED: mp-health\.py --probe failed/);
+  srcMatch(out, /ROLLBACK: previous images healthy/);
   assert.equal(host('run/engine'), OLD_ENGINE);
   assert.equal(host('run/peer'), OLD_PEER);
 });
@@ -174,27 +175,27 @@ test('a failed mp-health probe rolls back the same way', skip, () => {
 test('new containers that never get healthy roll back before any gate runs', skip, () => {
   const { r, out, host, calls } = setup('pass', 'pass', [NEW_PEER]);
   assert.equal(r.status, 1, out);
-  assert.match(out, /FAILED: the new containers did not become healthy/);
-  assert.match(out, /ROLLBACK: previous images healthy/);
+  srcMatch(out, /FAILED: the new containers did not become healthy/);
+  srcMatch(out, /ROLLBACK: previous images healthy/);
   assert.equal(host('run/peer'), OLD_PEER);
-  assert.doesNotMatch(calls, /host-gate/);
+  srcNoMatch(calls, /host-gate/);
 });
 
 test('a rollback whose previous images are unhealthy too says the site is down (exit 3)', skip, () => {
   const { r, out } = setup('fail', 'pass', [OLD_PEER]);
   assert.equal(r.status, 3, out);
-  assert.match(out, /THE SITE IS DOWN/);
+  srcMatch(out, /THE SITE IS DOWN/);
 });
 
 test('OT3-694: a CDN purge that fails after the swap does not roll back a good deploy', skip, () => {
   const { r, out, host, calls } = setup('pass', 'pass', [], true);
   assert.equal(r.status, 0, out);
-  assert.match(out, /7b\/8 CDN purge of/);
-  assert.match(out, /WARN: CDN purge failed/);
-  assert.doesNotMatch(out, /ROLLBACK/);
-  assert.match(calls, /host-gate play\.example\.org/, 'the gates still ran');
+  srcMatch(out, /7b\/8 CDN purge of/);
+  srcMatch(out, /WARN: CDN purge failed/);
+  srcNoMatch(out, /ROLLBACK/);
+  srcMatch(calls, /host-gate play\.example\.org/, 'the gates still ran');
   assert.equal(host('run/engine'), NEW_ENGINE, 'the new engine serves');
   assert.equal(host('run/peer'), NEW_PEER, 'the new peer serves');
-  assert.match(out, /deployed opentes3:prod \+ opentes3-mp:prod/);
+  srcMatch(out, /deployed opentes3:prod \+ opentes3-mp:prod/);
   assert.ok(!out.includes('tok_fake_never_sent'), 'the token is never printed');
 });

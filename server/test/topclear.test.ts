@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -43,7 +44,7 @@ function hintTop(clear: number): number {
   assert.ok(m, 'hint style found');
   const decl = m[1]!;
   if (/^\d+px$/.test(decl)) return parseFloat(decl); // the old fixed slot
-  assert.match(decl, /var\(--omw-top-clear, 40px\)/, 'the hint starts at --omw-top-clear');
+  srcMatch(decl, /var\(--omw-top-clear, 40px\)/, 'the hint starts at --omw-top-clear');
   return Math.max(clear, 12);
 }
 
@@ -74,14 +75,14 @@ test('top clear: no strip (hidden, no party, no mirror) keeps the old 40px slot'
 });
 
 test('top clear: the poll sets it from the engine strip, and the hint, the pad note and the story toast use it', opts, () => {
-  assert.match(html, /rs\.setProperty\('--omw-top-clear', omwTopClear\(\{ box: m\.hudCompassBox, scale: hl\.scale \}\) \+ 'px'\)/);
-  assert.match(html, /hint\.style\.cssText = 'position:fixed;left:50%;top:max\(var\(--omw-top-clear, 40px\), calc\(env\(safe-area-inset-top, 0px\) \+ 12px\)\);'/);
-  assert.match(html, /n\.style\.top = 'calc\(var\(--omw-top-clear, 40px\) \+ 44px\)'/, 'the controller note, under the hint');
-  assert.match(html, /#omw-pw-toast\{ position:fixed; left:50%; top:var\(--omw-top-clear, 40px\);/, 'the party story toast');
-  assert.doesNotMatch(html, /hint\.style\.cssText = 'position:fixed;left:50%;top:40px/);
+  srcMatch(html, /rs\.setProperty\('--omw-top-clear', omwTopClear\(\{ box: m\.hudCompassBox, scale: hl\.scale \}\) \+ 'px'\)/);
+  srcMatch(html, /hint\.style\.cssText = 'position:fixed;left:50%;top:max\(var\(--omw-top-clear, 40px\), calc\(env\(safe-area-inset-top, 0px\) \+ 12px\)\);'/);
+  srcMatch(html, /n\.style\.top = 'calc\(var\(--omw-top-clear, 40px\) \+ 44px\)'/, 'the controller note, under the hint');
+  srcMatch(html, /#omw-pw-toast\{ position:fixed; left:50%; top:var\(--omw-top-clear, 40px\);/, 'the party story toast');
+  srcNoMatch(html, /hint\.style\.cssText = 'position:fixed;left:50%;top:40px/);
   // The engine side: partyui.compassBox is the drawn strip's box, and player.lua mirrors it.
-  assert.match(pu, /function M\.compassBox\(marks\)\n\s*return \{ x = -M\.C_W \/ 2, y = M\.C_TOP, w = M\.C_W, h = M\.compassH\(marks\) \}/);
-  assert.match(pu, /local h = M\.compassH\(marks\)/, 'the drawn strip uses the same height');
-  assert.match(pl, /mp\.set\('hudCompassBox', json\.encode\(partyui\.compassBox\(marks\)\)\)/);
-  assert.match(pl, /mp\.set\('hudCompassDrawn', '\[\]'\); mp\.set\('hudCompassBox', ''\)/, 'cleared when the strip hides');
+  srcMatch(pu, /function M\.compassBox\(marks\)\n\s*return \{ x = -M\.C_W \/ 2, y = M\.C_TOP, w = M\.C_W, h = M\.compassH\(marks\) \}/);
+  srcMatch(pu, /local h = M\.compassH\(marks\)/, 'the drawn strip uses the same height');
+  srcMatch(pl, /mp\.set\('hudCompassBox', json\.encode\(partyui\.compassBox\(marks\)\)\)/);
+  srcMatch(pl, /mp\.set\('hudCompassDrawn', '\[\]'\); mp\.set\('hudCompassBox', ''\)/, 'cleared when the strip hides');
 });

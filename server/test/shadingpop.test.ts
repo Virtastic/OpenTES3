@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,8 +90,8 @@ test('OT3-1032: every shadow-fade caller passes the radial distance, in the engi
       const src = read(join(dir, file));
       const calls = src.match(/unshadowedLightRatio\([^;]*\);/g) ?? [];
       assert.equal(calls.length, 1, `${dir}/${file}: one shadow fade call`);
-      assert.match(src, arg, `${dir}/${file}: the fade takes the distance from the eye, not the view depth`);
-      assert.doesNotMatch(calls[0]!, /linearDepth|-passViewPos\.z/, `${dir}/${file}: no depth-based fade`);
+      srcMatch(src, arg, `${dir}/${file}: the fade takes the distance from the eye, not the view depth`);
+      srcNoMatch(calls[0]!, /linearDepth|-passViewPos\.z/, `${dir}/${file}: no depth-based fade`);
     }
   }
 });
@@ -107,8 +108,8 @@ test('OT3-1032: no other shader feeds the shadow fade (a new caller must take th
 test('OT3-1032: the fade function is the one the callers feed (distance against maximumShadowMapDistance)', shaders, () => {
   for (const dir of shaderRoots) {
     const src = read(join(dir, 'compatibility', 'shadows_fragment.glsl'));
-    assert.match(src, /float unshadowedLightRatio\(float distance\)/);
-    assert.match(src, /float fade = clamp\(\(distance - shadowFadeStart\) \/ \(maximumShadowMapDistance - shadowFadeStart\), 0\.0, 1\.0\);/);
+    srcMatch(src, /float unshadowedLightRatio\(float distance\)/);
+    srcMatch(src, /float fade = clamp\(\(distance - shadowFadeStart\) \/ \(maximumShadowMapDistance - shadowFadeStart\), 0\.0, 1\.0\);/);
   }
 });
 

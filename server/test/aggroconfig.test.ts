@@ -6,6 +6,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
@@ -62,10 +63,10 @@ test('[aggro]: overrides parse; out-of-range numbers and ranged < melee are refu
 test('sim peer: [aggro] reaches the spawner as OPENMW_MP_AGGRO, every key, always set', () => {
   const dflt = spawnEnv().OPENMW_MP_AGGRO;
   assert.equal(dflt, aggroSpec(AGGRO_DEFAULTS), 'absent = the defaults, stated');
-  assert.match(dflt!, /^enabled=1;damage=1;magic=1;heal=0\.5;buff=4;first=5;near=5;pull=1;melee=1\.1;ranged=1\.3;meleeRange=320;leash=4096;decay=0\.25;forget=10;resetHeal=1$/);
+  srcMatch(dflt!, /^enabled=1;damage=1;magic=1;heal=0\.5;buff=4;first=5;near=5;pull=1;melee=1\.1;ranged=1\.3;meleeRange=320;leash=4096;decay=0\.25;forget=10;resetHeal=1$/);
   const off = spawnEnv({ ...AGGRO_DEFAULTS, enabled: false, heal: 0.75 }).OPENMW_MP_AGGRO!;
-  assert.match(off, /(^|;)enabled=0(;|$)/);
-  assert.match(off, /(^|;)heal=0\.75(;|$)/);
+  srcMatch(off, /(^|;)enabled=0(;|$)/);
+  srcMatch(off, /(^|;)heal=0\.75(;|$)/);
 });
 
 test('OT3-1077: the per-blow "aggro hit:" line is triage-only; switches, drops and resets are not', () => {

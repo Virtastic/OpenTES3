@@ -11,6 +11,7 @@
 // the rule's arithmetic is mirrored below.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,24 +35,24 @@ function body(src: string, sig: string): string {
 test('say on a suspended web output: SayDone ends on the line\'s length, the page names the contexts', { skip }, () => {
   const cpp = readFileSync(CPP, 'utf8');
   const html = readFileSync(HTML, 'utf8');
-  assert.match(html, /const audioCtxs = window\.__omwAudioCtxs = \[\];/, 'the page tracks every AudioContext the engine makes');
+  srcMatch(html, /const audioCtxs = window\.__omwAudioCtxs = \[\];/, 'the page tracks every AudioContext the engine makes');
   const upd = body(cpp, 'void SoundManager::update(float duration)');
-  assert.match(upd, /mOutputSuspended = EM_ASM_INT\(\{[\s\S]*window\.__omwAudioCtxs[\s\S]*state === 'running'[\s\S]*\}\) != 0;/,
+  srcMatch(upd, /mOutputSuspended = EM_ASM_INT\(\{[\s\S]*window\.__omwAudioCtxs[\s\S]*state === 'running'[\s\S]*\}\) != 0;/,
     'update reads the page\'s contexts once per frame');
   const em = /#ifdef __EMSCRIPTEN__\s*\/\/ OT3-682[\s\S]*?#endif/.exec(upd);
   assert.ok(em, 'the read is web-only');
   // EM_ASM splits its code on top-level commas: the JS block must have none.
   const js = /EM_ASM_INT\(\{([\s\S]*?)\}\) != 0/.exec(upd)![1]!;
-  assert.doesNotMatch(js.replace(/\([^()]*\)/g, ''), /,/, 'no top-level comma in the EM_ASM block');
-  assert.match(body(cpp, 'bool SoundManager::sayDone('), /if \(sayExpired\(snditer->second\)\)\s*return true;/, 'SayDone is true for an expired line');
-  assert.match(body(cpp, 'bool SoundManager::sayActive('), /if \(sayExpired\(snditer->second\)\)\s*return false;/, 'and it is no longer active');
+  srcNoMatch(js.replace(/\([^()]*\)/g, ''), /,/, 'no top-level comma in the EM_ASM block');
+  srcMatch(body(cpp, 'bool SoundManager::sayDone('), /if \(sayExpired\(snditer->second\)\)\s*return true;/, 'SayDone is true for an expired line');
+  srcMatch(body(cpp, 'bool SoundManager::sayActive('), /if \(sayExpired\(snditer->second\)\)\s*return false;/, 'and it is no longer active');
   const us = body(cpp, 'void SoundManager::updateSounds(float duration)');
-  assert.match(us, /sayiter->second\.mAge \+= duration;/, 'each line ages with the frames');
-  assert.match(us, /!mOutput->isStreamPlaying\(sound\) \|\| sayExpired\(sayiter->second\)\)\s*\{\s*mOutput->finishStream\(sound\);/,
+  srcMatch(us, /sayiter->second\.mAge \+= duration;/, 'each line ages with the frames');
+  srcMatch(us, /!mOutput->isStreamPlaying\(sound\) \|\| sayExpired\(sayiter->second\)\)\s*\{\s*mOutput->finishStream\(sound\);/,
     'an expired line is finished, so it does not start late over the next ones once audio resumes');
   const ex = body(cpp, 'bool SoundManager::sayExpired(const SaySound& say) const');
-  assert.match(ex, /if \(!mOutputSuspended\)\s*return false;/, 'only while suspended: a playing line ends when its sound does');
-  assert.match(ex, /say\.mLength > 0\.0 \? say\.mLength : 8\.0/, 'unknown length: 8 s');
+  srcMatch(ex, /if \(!mOutputSuspended\)\s*return false;/, 'only while suspended: a playing line ends when its sound does');
+  srcMatch(ex, /say\.mLength > 0\.0 \? say\.mLength : 8\.0/, 'unknown length: 8 s');
   // Both say() overloads record the length before the decoder is handed to the output.
   const n = cpp.match(/const double length = voiceLength\(decoder\);[\s\S]{0,400}?say\.mLength = length;/g) ?? [];
   assert.equal(n.length, 2, 'both say() overloads keep the line\'s length');
@@ -77,27 +78,27 @@ test('OT3-786: with no audio output a voice line still lasts its length, so SayD
   const hpp = readFileSync(CPP.replace(/\.cpp$/, '.hpp'), 'utf8');
   for (const sig of ['void SoundManager::say(const MWWorld::ConstPtr& ptr, VFS::Path::NormalizedView filename)',
     'void SoundManager::say(VFS::Path::NormalizedView filename)']) {
-    assert.match(body(cpp, sig), /^\{\s*if \(!mOutput->isInitialized\(\)\)\s*\{\s*saySilently\((ptr\.mRef|nullptr), filename\);[^}]*return;\s*\}/,
+    srcMatch(body(cpp, sig), /^\{\s*if \(!mOutput->isInitialized\(\)\)\s*\{\s*saySilently\((ptr\.mRef|nullptr), filename\);[^}]*return;\s*\}/,
       `${sig}: no output -> the line is recorded, not dropped`);
   }
   const silent = body(cpp, 'void SoundManager::saySilently(');
-  assert.match(silent, /DecoderPtr decoder = loadVoice\(filename\);\s*if \(!decoder\)\s*return;/, 'an unloadable line is done at once, as with sound');
-  assert.match(silent, /line\.mLength = voiceLength\(decoder\);[\s\S]*steady_clock::now\(\)/, 'its length and start are kept');
+  srcMatch(silent, /DecoderPtr decoder = loadVoice\(filename\);\s*if \(!decoder\)\s*return;/, 'an unloadable line is done at once, as with sound');
+  srcMatch(silent, /line\.mLength = voiceLength\(decoder\);[\s\S]*steady_clock::now\(\)/, 'its length and start are kept');
   const running = body(cpp, 'bool SoundManager::silentSayRunning(');
-  assert.match(running, /mLength > 0\.0 \? it->second\.mLength : 8\.0/, 'unknown length: 8 s, as OT3-682');
-  assert.match(running, /return age < length \+ 0\.25;/);
-  assert.match(body(cpp, 'bool SoundManager::sayDone('), /^\{\s*if \(!mOutput->isInitialized\(\)\)\s*return !silentSayRunning\(ptr\.mRef\);/, 'SayDone reads it first');
-  assert.match(body(cpp, 'bool SoundManager::sayActive('), /^\{\s*if \(!mOutput->isInitialized\(\)\)\s*return silentSayRunning\(ptr\.mRef\);/);
-  assert.match(body(cpp, 'void SoundManager::stopSay('), /mSilentSays\.erase\(ptr\.mRef\);/, 'StopSay ends it');
-  assert.match(body(cpp, 'void SoundManager::clear()'), /mSilentSays\.clear\(\);/);
+  srcMatch(running, /mLength > 0\.0 \? it->second\.mLength : 8\.0/, 'unknown length: 8 s, as OT3-682');
+  srcMatch(running, /return age < length \+ 0\.25;/);
+  srcMatch(body(cpp, 'bool SoundManager::sayDone('), /^\{\s*if \(!mOutput->isInitialized\(\)\)\s*return !silentSayRunning\(ptr\.mRef\);/, 'SayDone reads it first');
+  srcMatch(body(cpp, 'bool SoundManager::sayActive('), /^\{\s*if \(!mOutput->isInitialized\(\)\)\s*return silentSayRunning\(ptr\.mRef\);/);
+  srcMatch(body(cpp, 'void SoundManager::stopSay('), /mSilentSays\.erase\(ptr\.mRef\);/, 'StopSay ends it');
+  srcMatch(body(cpp, 'void SoundManager::clear()'), /mSilentSays\.clear\(\);/);
   // voiceLength is now built everywhere, not only for the web.
   const vl = cpp.indexOf('double SoundManager::voiceLength(const DecoderPtr& decoder)');
   const before = cpp.slice(0, vl);
   assert.ok(before.lastIndexOf('#ifdef __EMSCRIPTEN__') < before.lastIndexOf('#endif'), 'voiceLength is outside any web-only block');
-  assert.match(hpp, /static double voiceLength\(const DecoderPtr& decoder\);\s*bool sayExpired/, 'declared outside the web-only block');
-  assert.match(hpp, /#include <chrono>/);
+  srcMatch(hpp, /static double voiceLength\(const DecoderPtr& decoder\);\s*bool sayExpired/, 'declared outside the web-only block');
+  srcMatch(hpp, /#include <chrono>/);
   // The web path is unchanged: with an output, the OT3-682 rule still decides.
-  assert.match(body(cpp, 'bool SoundManager::sayDone('), /if \(sayExpired\(snditer->second\)\)\s*return true;/);
+  srcMatch(body(cpp, 'bool SoundManager::sayDone('), /if \(sayExpired\(snditer->second\)\)\s*return true;/);
 });
 
 test('OT3-786 rule: without an output a line runs for its length (+0.25 s), 8 s when unknown', () => {

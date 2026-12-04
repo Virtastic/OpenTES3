@@ -4,6 +4,7 @@
 // assignment, and the cross-character leak detector the quest read-back is judged by.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { assignGroups, cellDistance, detectLeaks, GROUP_PRESETS, inBatches, isHubBot, liveLeak, mixedShape, parseFraction, parseGroups,
   peerRegions, questPlan, SOAK_QUEST_IDS } from '../bots/soak-plan';
 
@@ -61,11 +62,11 @@ test("leak detector: another character's stage, global or NPC local is a leak, a
   assert.equal(me.questId, other.questId);
   const r = detectLeaks(4, plans, { journal: { [me.questId]: other.target }, globals: { [me.globalName]: other.globalValue }, member: other.memberValue });
   assert.equal(r.leaks.length, 3, r.leaks.join('\n'));
-  for (const l of r.leaks) assert.match(l, /bot 1/);
+  for (const l of r.leaks) srcMatch(l, /bot 1/);
   // A quest this bot never touched showing up at all is a leak.
   const r2 = detectLeaks(4, plans, { journal: { [me.questId]: me.target, [plans[0]!.questId]: plans[0]!.target }, globals: { [me.globalName]: me.globalValue }, member: me.memberValue });
   assert.equal(r2.leaks.length, 1);
-  assert.match(r2.leaks[0]!, /bot 0/);
+  srcMatch(r2.leaks[0]!, /bot 0/);
 });
 
 test('leak detector: lost or unattributable values are mismatches, world globals are excluded', () => {
@@ -147,7 +148,7 @@ test('groups: exact totals, every prefix in proportion, stable, group-local roun
 
 test('placement presets: real exterior keys, 25 spread areas, every area a separate 3x3 grid from every other and from the towns', () => {
   const all = Object.values(GROUP_PRESETS).flat();
-  for (const k of all) assert.match(k, /^-?\d+,-?\d+$/);
+  for (const k of all) srcMatch(k, /^-?\d+,-?\d+$/);
   assert.equal(new Set(GROUP_PRESETS['spread25']).size, 25);
   assert.equal(new Set(all).size, all.length, 'no key twice');
   for (let i = 0; i < all.length; i++) {

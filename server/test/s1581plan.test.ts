@@ -4,6 +4,7 @@
 // (MagicEffects and the drawn alpha). The verdicts and the order of the steps, pinned without a browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,15 +19,15 @@ type Checks = Record<'before' | 'invis' | 'expired' | 'light', (r: Row) => strin
 test('s1581: the verdicts read the puppet state, not the relay', { skip }, async () => {
   const { CHECKS } = await import(pathToFileURL(FILE).href) as { CHECKS: Checks };
   assert.equal(CHECKS.before({ inv: 0, alpha: 1 }), null);
-  assert.match(String(CHECKS.invis(null)), /no row/);
+  srcMatch(String(CHECKS.invis(null)), /no row/);
   // The bug b756c7363 fixed: nothing in the NPC puppet's MagicEffects, drawn solid.
-  assert.match(String(CHECKS.invis({ inv: 0, alpha: 1 })), /never reached/);
-  assert.match(String(CHECKS.invis({ inv: 100 })), /no alpha/);
-  assert.match(String(CHECKS.invis({ inv: 100, alpha: 1 })), /not drawn faded/);
+  srcMatch(String(CHECKS.invis({ inv: 0, alpha: 1 })), /never reached/);
+  srcMatch(String(CHECKS.invis({ inv: 100 })), /no alpha/);
+  srcMatch(String(CHECKS.invis({ inv: 100, alpha: 1 })), /not drawn faded/);
   assert.equal(CHECKS.invis({ inv: 100, alpha: 0.05 }), null);
   assert.equal(CHECKS.expired({ inv: 0, alpha: 1 }), null);
-  assert.match(String(CHECKS.expired({ inv: 0, alpha: 0.05 })), /stuck/);
-  assert.match(String(CHECKS.light({ light: 0 })), /never reached/);
+  srcMatch(String(CHECKS.expired({ inv: 0, alpha: 0.05 })), /stuck/);
+  srcMatch(String(CHECKS.light({ light: 0 })), /never reached/);
   assert.equal(CHECKS.light({ light: 20 }), null);
 });
 
@@ -36,14 +37,14 @@ test('s1581: both watchers are checked after each order, invisibility before lig
   const oi = body.indexOf('order(ctx, a, SPELLS.invis)'), si = body.indexOf("see(ctx, c, 'invis'");
   const ol = body.indexOf('order(ctx, a, SPELLS.light)'), sl = body.indexOf("see(ctx, c, 'light'");
   assert.ok(oi > 0 && si > oi && ol > si && sl > ol, 'order, then both rows, for each spell');
-  assert.match(body, /for \(const c of \[a, b\]\) await see\(ctx, c, 'invis'/);
-  assert.match(src, /ExplodeSpell/);
+  srcMatch(body, /for \(const c of \[a, b\]\) await see\(ctx, c, 'invis'/);
+  srcMatch(src, /ExplodeSpell/);
 });
 
 test('s1581: the probe row carries light and the drawn alpha (test hooks only)', { skip }, () => {
   const lua = readFileSync(LUA, 'utf8');
   const hook = lua.slice(lua.indexOf('OT3-1453: what draws it see-through'), lua.indexOf('-- @testhook end', lua.indexOf('OT3-1453: what draws it see-through')));
-  assert.match(hook, /row\.light = /);
-  assert.match(hook, /mp\.testActorFade\(obj\)/);
-  assert.match(hook, /row\.alpha = /);
+  srcMatch(hook, /row\.light = /);
+  srcMatch(hook, /mp\.testActorFade\(obj\)/);
+  srcMatch(hook, /row\.alpha = /);
 });

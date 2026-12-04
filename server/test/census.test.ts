@@ -5,6 +5,7 @@
 // (top N ids, the rest "other"); tools/census-export.mjs ranks a scrape or a log.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -66,7 +67,7 @@ test('Census: a counter per id, lowercased and cut; ids beyond the top are summe
   assert.equal(c.get('e', 'cell', 'bad'), undefined);
   const total = (text: string) => text.split('\n').filter((l) => l.startsWith('t_census_total{')).length;
   assert.equal(total(c.toText()), 4 + 2, 'series: (top 3 + other) for script, 2 for cell');
-  assert.match(c.toText(), /t_census_total\{by="script",event="e",id="thirskrubble"\} 4/);
+  srcMatch(c.toText(), /t_census_total\{by="script",event="e",id="thirskrubble"\} 4/);
 });
 
 test('Census: the registered metric never renders more than 200 ids + "other" per (event, by)', () => {
@@ -200,8 +201,8 @@ test('export: a scrape is ranked most first, ties by id, "other" last; a baselin
 
   const table = formatTable('script', rank(rows, 'script'));
   const lines = table.trimEnd().split('\n');
-  assert.match(lines[0]!, /^#\s+script\s+total\s+effect_unexpected\s+peer_dropped\s+peer_world$/);
-  assert.match(lines[2]!, /^1\s+thirskrubble\s+7\s+0\s+5\s+2$/);
+  srcMatch(lines[0]!, /^#\s+script\s+total\s+effect_unexpected\s+peer_dropped\s+peer_world$/);
+  srcMatch(lines[2]!, /^1\s+thirskrubble\s+7\s+0\s+5\s+2$/);
   assert.equal(censusId('  ThirskRubble '), 'thirskrubble');
 });
 
@@ -233,8 +234,8 @@ test('export: a log file gives the same ranking; the CLI prints it', () => {
   const out = execFileSync(process.execPath, ['tools/census-export.mjs', '--by', 'script', '--top', '2', file], { encoding: 'utf8' });
   const lines = out.trimEnd().split('\n');
   assert.equal(lines.length, 5, 'header, rule, 2 ranked rows, other');
-  assert.match(lines[2]!, /^1\s+thirskrubble\s+2\b/);
-  assert.match(lines[4]!, /^\s+other\s+2\b/);
+  srcMatch(lines[2]!, /^1\s+thirskrubble\s+2\b/);
+  srcMatch(lines[4]!, /^\s+other\s+2\b/);
   const json = JSON.parse(execFileSync(process.execPath, ['tools/census-export.mjs', '--json', '--event', 'fork_refused', file], { encoding: 'utf8' }));
   assert.deepEqual(json.why, [{ rank: 1, id: 'budget', total: 1, events: { fork_refused: 1 } }]);
   assert.deepEqual(json.script, []);

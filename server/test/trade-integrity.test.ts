@@ -16,6 +16,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -256,7 +257,7 @@ test(`${TRADES} randomized trades over the wire: no duplication, no loss, bound 
         const e = await nextTrade(s.who.c);
         if (o.expect) {
           assert.equal(e.name, 'TradeEnd', fail(`${s.who.name}: a ${o.expect} offer ${JSON.stringify(o.items)} must be refused`));
-          assert.match(String(e.value.why), new RegExp(`^${o.expect}:`), fail('refusal reason'));
+          srcMatch(String(e.value.why), new RegExp(`^${o.expect}:`), fail('refusal reason'));
           if (o.expect === 'bound') stats.refusedBound++; else stats.refusedShort++;
           s.who.c.sendEvent('TradeCancel', {}); // the window closes
           for (const x of [a, b]) {

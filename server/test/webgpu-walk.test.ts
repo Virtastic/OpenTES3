@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -88,17 +89,17 @@ test('OT3-966: the console patterns match the lines the WebGPU code prints, and 
   }
   if (scene) assert.ok(scene.includes('"[gpu] frame %llu: draws=%llu skipped=%llu'), 'wgpu_scene.cpp prints the counters line');
   // The printed forms.
-  assert.match('[gpu] error type=2: Invalid BindGroup', GPU_ERROR_RE);
-  assert.match('[gpu] device lost reason=1: destroyed', GPU_LOST_RE);
+  srcMatch('[gpu] error type=2: Invalid BindGroup', GPU_ERROR_RE);
+  srcMatch('[gpu] device lost reason=1: destroyed', GPU_LOST_RE);
   for (const l of ['[gpu] not recorded: N7Terrain20CompositeMapRendererE', '[gpu] texture class not recorded: osg::Texture3D',
     '[gpu] particle shape not recorded (POINT/LINE): 1', '[gpu] terrain composite map without a render target texture: not recorded',
-    "[gpu] post: a PingPongCanvas without the viewer's PostProcessor: not recorded"]) assert.match(l, GPU_NOT_RECORDED_RE, l);
-  assert.match('[gpu] frame 600: draws=812 skipped=0 passes=5 missingModules=0', GPU_COUNTERS_RE);
+    "[gpu] post: a PingPongCanvas without the viewer's PostProcessor: not recorded"]) srcMatch(l, GPU_NOT_RECORDED_RE, l);
+  srcMatch('[gpu] frame 600: draws=812 skipped=0 passes=5 missingModules=0', GPU_COUNTERS_RE);
   // Lines that are not faults.
   for (const l of ['[gpu] first frame presented', '[gpu] pipelines created after warm-up: 1 (total 3)', '[gpu] uniform ring grown to 4194304 bytes',
     '[gpu] frame 600: draws=812 skipped=0 passes=5', 'GL error: not recorded anywhere']) {
-    assert.doesNotMatch(l, GPU_ERROR_RE, l); assert.doesNotMatch(l, GPU_LOST_RE, l);
-    if (!l.startsWith('[gpu] frame')) assert.doesNotMatch(l, GPU_NOT_RECORDED_RE, l);
+    srcNoMatch(l, GPU_ERROR_RE, l); srcNoMatch(l, GPU_LOST_RE, l);
+    if (!l.startsWith('[gpu] frame')) srcNoMatch(l, GPU_NOT_RECORDED_RE, l);
   }
   const f = gpuFaults(['[gpu] error type=2: x', '  [gpu] error type=2: x  ', '[gpu] not recorded: Foo', '[gpu] first frame presented', '[gpu] device lost reason=2: y']);
   assert.deepEqual(f, { errors: ['[gpu] error type=2: x'], notRecorded: ['[gpu] not recorded: Foo'], lost: ['[gpu] device lost reason=2: y'] }, 'distinct, trimmed');
@@ -112,12 +113,12 @@ test('OT3-966: frames dropped = the device not running or too few presented fram
   const bad = dropVerdict({ ticks: 300, presented: 200, state: 2 });
   assert.equal(bad.ok, false);
   assert.equal(bad.share, 0.333);
-  assert.match(bad.reason, /100 of 300 frames presented nothing/);
+  srcMatch(bad.reason, /100 of 300 frames presented nothing/);
   assert.equal(dropVerdict({ ticks: 300, presented: 280, state: 2 }, 0.05).ok, false, 'the threshold is the caller\'s');
   assert.equal(dropVerdict({ ticks: 300, presented: 310, state: 2 }).share, 0, 'more presents than ticks is not a drop');
-  assert.match(dropVerdict({ ticks: 300, presented: 300, state: 4 }).reason, /not running \(state 4/);
-  assert.match(dropVerdict({ ticks: 300, presented: null, state: 2 }).reason, /no WebGPU frame count/);
-  assert.match(dropVerdict({ ticks: 0, presented: 0, state: 2 }).reason, /no animation frame/);
+  srcMatch(dropVerdict({ ticks: 300, presented: 300, state: 4 }).reason, /not running \(state 4/);
+  srcMatch(dropVerdict({ ticks: 300, presented: null, state: 2 }).reason, /no WebGPU frame count/);
+  srcMatch(dropVerdict({ ticks: 0, presented: 0, state: 2 }).reason, /no animation frame/);
 });
 
 test('OT3-966: a night exterior may be darker than s989\'s rendered-scene test, a black frame never passes', opts, async () => {
@@ -165,17 +166,17 @@ test('OT3-966: a dark night view is a scene by its 5-bit one-colour share; a voi
   assert.equal(isScene({ colours: NIGHT_MIN_COLOURS, dominant: 0.3, fineDominant: 0.2, meanLum: 20 }, { night: true }), false);
   // s992 reports both shares when it fails a view.
   const src = readFileSync(SCEN, 'utf8');
-  assert.match(src, /% one colour at 4 bits, \$\{Math\.round\(stats\.fineDominant \* 100\)\}% at 5 bits/);
+  srcMatch(src, /% one colour at 4 bits, \$\{Math\.round\(stats\.fineDominant \* 100\)\}% at 5 bits/);
 });
 
 test('OT3-966: the two passes pair only on one engine, view by view, and the sheet shows every pair', opts, async () => {
   const { pairManifests, contactSheet } = await lib();
   const m = (renderer: string, engine: string | null, views: string[]) => ({ renderer, engine, views: views.map((name) => ({ name, file: `${renderer}-${name}.png` })) });
-  assert.match(pairManifests(null, m('webgpu', 'e1', ['interior'])).reason, /no webgl2 pass/);
-  assert.match(pairManifests(m('webgl2', 'e1', ['interior']), null).reason, /no webgpu pass/);
-  assert.match(pairManifests(m('webgl2', 'e1', ['interior']), m('webgpu', 'e2', ['interior'])).reason, /different engines/, 'a stale set from another bake is never compared');
-  assert.match(pairManifests(m('webgl2', null, ['interior']), m('webgpu', null, ['interior'])).reason, /different engines/, 'an unknown engine never pairs');
-  assert.match(pairManifests(m('webgpu', 'e1', []), m('webgpu', 'e1', [])).reason, /name webgpu and webgpu/);
+  srcMatch(pairManifests(null, m('webgpu', 'e1', ['interior'])).reason, /no webgl2 pass/);
+  srcMatch(pairManifests(m('webgl2', 'e1', ['interior']), null).reason, /no webgpu pass/);
+  srcMatch(pairManifests(m('webgl2', 'e1', ['interior']), m('webgpu', 'e2', ['interior'])).reason, /different engines/, 'a stale set from another bake is never compared');
+  srcMatch(pairManifests(m('webgl2', null, ['interior']), m('webgpu', null, ['interior'])).reason, /different engines/, 'an unknown engine never pairs');
+  srcMatch(pairManifests(m('webgpu', 'e1', []), m('webgpu', 'e1', [])).reason, /name webgpu and webgpu/);
   const { pairs, reason } = pairManifests(m('webgl2', 'e1', ['balmora-port', 'interior', 'seyda-street']), m('webgpu', 'e1', ['interior', 'seyda-street', 'nope']));
   assert.equal(reason, null);
   assert.deepEqual(pairs, [
@@ -204,13 +205,13 @@ test('OT3-966: a pair is one picture only under one drawn sky and one view dista
   const rain = pairVerdict(view(RAIN), view(CLEAR));
   assert.equal(rain.comparable, false);
   assert.equal(rain.ok, false);
-  assert.match(rain.reasons.join(), /different skies \(webgl2 drew weather 4, webgpu 0\): not the same picture/);
+  srcMatch(rain.reasons.join(), /different skies \(webgl2 drew weather 4, webgpu 0\): not the same picture/);
   // A sky still turning is not the settled one.
   assert.equal(pairVerdict(view({ current: 0, next: 4, transition: 0.3 }), view(CLEAR)).comparable, false);
   // OT3-1008: the free view distance (WebGPU at the floor) is two pictures too.
   const vd = pairVerdict(view(CLEAR, 16384), view(CLEAR, 8192));
   assert.equal(vd.comparable, false);
-  assert.match(vd.reasons.join(), /different view distances \(webgl2 16384, webgpu 8192\)/);
+  srcMatch(vd.reasons.join(), /different view distances \(webgl2 16384, webgpu 8192\)/);
   // The same sky and distance: comparable and ok; indoors (no sky) and an engine without the
   // mirror (null) compare on the rest.
   assert.deepEqual(pairVerdict(view(CLEAR), view(CLEAR)), { comparable: true, ok: true, reasons: [] });
@@ -220,7 +221,7 @@ test('OT3-966: a pair is one picture only under one drawn sky and one view dista
   const mag = pairVerdict(view(CLEAR, 16384, 0), view(CLEAR, 16384, MAX_EXTRA_MAGENTA * 5));
   assert.equal(mag.comparable, true);
   assert.equal(mag.ok, false);
-  assert.match(mag.reasons.join(), /WebGPU draws missing-texture magenta on 0\.5% of the frame, WebGL2 on 0%/);
+  srcMatch(mag.reasons.join(), /WebGPU draws missing-texture magenta on 0\.5% of the frame, WebGL2 on 0%/);
   assert.equal(pairVerdict(view(CLEAR, 16384, 0.01), view(CLEAR, 16384, 0.01)).ok, true);
   assert.equal(pairVerdict(view(CLEAR, 16384, 0), view(CLEAR, 16384, MAX_EXTRA_MAGENTA / 2)).ok, true, 'a few stray pixels are not a texture');
   // The sheet prints the reasons.
@@ -255,87 +256,87 @@ test('OT3-966: missing-texture magenta is OpenMW\'s warning image lit or fogged,
 test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts, async () => {
   const s = readFileSync(SCEN, 'utf8');
   // One scenario, run once per renderer pass: the pass is the container's SMOKE_GL.
-  assert.match(s, /const mode = webgpuMode\(process\.env\.SMOKE_GL\);/);
-  assert.match(s, /const renderer = mode \? 'webgpu' : 'webgl2';/);
-  assert.match(s, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s992"/, 'the command is documented');
-  assert.match(s, /ENGINE_TAG=morrowind:webgpu-<tag>/);
+  srcMatch(s, /const mode = webgpuMode\(process\.env\.SMOKE_GL\);/);
+  srcMatch(s, /const renderer = mode \? 'webgpu' : 'webgl2';/);
+  srcMatch(s, /HARNESS_RENDERER=both HARNESS_GPU=intel SCENARIOS="s992"/, 'the command is documented');
+  srcMatch(s, /ENGINE_TAG=morrowind:webgpu-<tag>/);
   // The probes it calls are the engine's exports.
   const webgpu = existsSync(join(WB, 'webgpu', 'omw_webgpu.cpp')) ? readFileSync(join(WB, 'webgpu', 'omw_webgpu.cpp'), 'utf8') : '';
   for (const fn of ['omw_webgpu_frames', 'omw_webgpu_state']) {
     assert.ok(s.includes(`M._${fn}`), `s992 reads _${fn}`);
-    if (webgpu) assert.match(webgpu, new RegExp(`EMSCRIPTEN_KEEPALIVE \\w+ ${fn}\\(\\)`), `${fn} is exported`);
+    if (webgpu) srcMatch(webgpu, new RegExp(`EMSCRIPTEN_KEEPALIVE \\w+ ${fn}\\(\\)`), `${fn} is exported`);
   }
   // The WebGPU-only failures.
   for (const re of [/gpuFaults\(c\.logMatches\(\/\\\[gpu\\\]\/\)\)/, /rendererVerdict\(mode, d, \{ vendor: requiredVendor\(\) \}\)/, /dropVerdict\(\{ ticks: s\.d\.length \+ 1, presented: s\.presented, state: s\.state \}, MAX_DROP\)/,
-    /if \(f\.errors\.length\) failures\.push/, /if \(f\.notRecorded\.length\) failures\.push/, /if \(f\.lost\.length\) failures\.push/]) assert.match(s, re);
+    /if \(f\.errors\.length\) failures\.push/, /if \(f\.notRecorded\.length\) failures\.push/, /if \(f\.lost\.length\) failures\.push/]) srcMatch(s, re);
   // The movement facts, on both passes.
   for (const re of [/serverCellChange\(ctx, idA, F\.toCell/, /serverCellChange\(ctx, idA, PLACES\.strider\.toCell/, /serverCellChange\(ctx, idB, PLACES\.strider\.toCell/,
     /serverCellChange\(ctx, idA, \/caius cosades\/i/, /puppetConverges\(ctx, b, a, idA, 'after the line'\)/, /puppetConverges\(ctx, b, a, idA, 'indoors'\)/,
-    /enterDoor\(ctx, a, H\)/, /enterDoor\(ctx, b, H\)/, /social:PartyFollow:/, /'walk:0,1,3000:run'/]) assert.match(s, re);
+    /enterDoor\(ctx, a, H\)/, /enterDoor\(ctx, b, H\)/, /social:PartyFollow:/, /'walk:0,1,3000:run'/]) srcMatch(s, re);
   // Every view is shot, under harness-out/webgpu-walk/<renderer>-<view>.png.
-  assert.match(s, /join\(ROOT, 'wasm-build', 'harness-out', 'webgpu-walk'\)/);
-  assert.match(s, /const file = shotFile\(renderer, v\.name\);/);
+  srcMatch(s, /join\(ROOT, 'wasm-build', 'harness-out', 'webgpu-walk'\)/);
+  srcMatch(s, /const file = shotFile\(renderer, v\.name\);/);
   for (const name of ['seyda-street', 'region-watch', 'region-south', 'balmora-port', 'balmora-watch', 'interior', 'interior-watch', 'balmora-street']) {
     assert.ok(s.includes(`await shoot('${name}')`), `s992 shoots ${name}`);
   }
   // The clock frozen and a rest kept whole (OT3-979's rule: B read hour 9.02 after rest:14 on 833e1eaf).
-  assert.match(s, /export const serverRules = SERVER_RULES;/);
+  srcMatch(s, /export const serverRules = SERVER_RULES;/);
   const { SERVER_RULES } = await import(join(WB, 'look-ab.mjs'));
-  assert.match(SERVER_RULES, /restSky = "personal"/);
-  assert.match(SERVER_RULES, /\[time\]\nscale = 0/);
+  srcMatch(SERVER_RULES, /restSky = "personal"/);
+  srcMatch(SERVER_RULES, /\[time\]\nscale = 0/);
   // Fixed absolute cameras, read back (s990's helpers): first person and the vanity orbit off,
   // the subject snapped and converged, the pose reached and checked again before the shot.
   for (const re of [/await setupCamera\(ctx, c\)/, /await snapToSpot\(ctx, other, v\.subject, 32\)/, /await reachPose\(ctx, c, v\.shooter, \{ snap: !v\.interior \}\)/,
-    /poseCheck\(v\.shooter, await poseNow\(c\)\)/, /if \(!atShot\.ok\) failures\.push/]) assert.match(s, re);
-  assert.doesNotMatch(s, /aimTarget/);
+    /poseCheck\(v\.shooter, await poseNow\(c\)\)/, /if \(!atShot\.ok\) failures\.push/]) srcMatch(s, re);
+  srcNoMatch(s, /aimTarget/);
   const fp = readFileSync(join(WB, 'mp-scenarios', '_fixedpose.mjs'), 'utf8');
-  for (const re of [/DisableVanityMode/, /PCForce1stPerson/, /faceCommand\(at, want\.yaw, want\.pitch\)/, /chk = poseCheck\(want, await poseNow\(c\)\)/, /snapCommand\(spot\)/]) assert.match(fp, re);
+  for (const re of [/DisableVanityMode/, /PCForce1stPerson/, /faceCommand\(at, want\.yaw, want\.pitch\)/, /chk = poseCheck\(want, await poseNow\(c\)\)/, /snapCommand\(spot\)/]) srcMatch(fp, re);
   // The indoor walk: A shot alone at the arrival spot before B arrives on it, and the watched
   // walk tries headings (back the way it came first) instead of going straight into a wall.
   assert.ok(s.indexOf("await shoot('interior')") < s.indexOf('await enterDoor(ctx, b, H)'), 'interior is shot before B comes in');
-  assert.match(s, /walkWatched\(ctx, a, b, idA, 1200, 'indoors', \{ headings: \[/);
-  assert.match(s, /back towards the door/);
-  assert.match(s, /assert\.fail\(`\$\{what\}: the walk barely moved \$\{mover\.name\} in any direction/);
+  srcMatch(s, /walkWatched\(ctx, a, b, idA, 1200, 'indoors', \{ headings: \[/);
+  srcMatch(s, /back towards the door/);
+  srcMatch(s, /assert\.fail\(`\$\{what\}: the walk barely moved \$\{mover\.name\} in any direction/);
   // OT3-966 (webgpu-b7c6786: rain on one pass, stars on the other): the sky is waited for as
   // drawn, at the start and before every exterior view, never a bare fixed wait on a mirror engine;
   // both clients shoot at the pinned ceiling view distance (OT3-1008); each shot records the sky,
   // the distance and the magenta; the page's notes are hidden; the pair verdict fails the pass.
-  assert.match(s, /import \{ awaitSky \} from '\.\/_webgpuab\.mjs';/);
+  srcMatch(s, /import \{ awaitSky \} from '\.\/_webgpuab\.mjs';/);
   // OT3-1021 (88b3e8a1: walk-a drew Cloudy, settled, for six minutes with Clear filed): every wait
   // re-forces Clear in the region the client stands in when its engine heads for another weather.
-  assert.match(s, /const skyWait = \(ctx, c\) => awaitSky\(ctx, c, CLEAR, \{ timeoutS: SKY_S, reforce: \(sky\) => reforceClear\(ctx, c, sky\) \}\);/);
-  assert.match(s, /async function reforceClear\(ctx, c, sky\) \{\n\s+const here = await regionOf\(c\);[\s\S]*?await runLine\(ctx, c, 'fargoth', `ChangeWeather "\$\{region \?\? here\}" \$\{CLEAR\}`\);/);
-  assert.match(s, /const sky = await skyWait\(ctx, c\);\n\s+mirror = mirror && sky\.mirror;/);
-  assert.match(s, /if \(!mirror\) \{\n\s+ctx\.log\([^\n]*\n\s+await ctx\.sleep\(WEATHER_S \* 1000\);/);
+  srcMatch(s, /const skyWait = \(ctx, c\) => awaitSky\(ctx, c, CLEAR, \{ timeoutS: SKY_S, reforce: \(sky\) => reforceClear\(ctx, c, sky\) \}\);/);
+  srcMatch(s, /async function reforceClear\(ctx, c, sky\) \{\n\s+const here = await regionOf\(c\);[\s\S]*?await runLine\(ctx, c, 'fargoth', `ChangeWeather "\$\{region \?\? here\}" \$\{CLEAR\}`\);/);
+  srcMatch(s, /const sky = await skyWait\(ctx, c\);\n\s+mirror = mirror && sky\.mirror;/);
+  srcMatch(s, /if \(!mirror\) \{\n\s+ctx\.log\([^\n]*\n\s+await ctx\.sleep\(WEATHER_S \* 1000\);/);
   const shoot = s.slice(s.indexOf('const shoot = async (name) => {'), s.indexOf('shots.push(shot);'));
   assert.ok(shoot.indexOf('if (WEATHER_ON && !v.interior) {') > 0 && shoot.indexOf('sky = await skyWait(ctx, c);') < shoot.indexOf('if (v.subject) {'), 'each exterior view waits for its sky first');
-  assert.match(shoot, /if \(sky\.mirror && !sky\.arrived\) failures\.push/);
+  srcMatch(shoot, /if \(sky\.mirror && !sky\.arrived\) failures\.push/);
   assert.ok(shoot.indexOf('const vd = await viewDistNow(c);') < shoot.indexOf('await c.screenshot(png);'));
   assert.ok(shoot.indexOf('await c.eval(HIDE_PAGE_NOTES)') < shoot.indexOf('await c.screenshot(png);'));
-  assert.match(shoot, /const magenta = warningMagenta\(shotImg\);/);
-  assert.match(shoot, /sky: sky\?\.mirror \? sky\.sky : null, skyArrived: sky\?\.mirror \? sky\.arrived : null,\n\s+viewDist: vd\.vd,/);
-  assert.match(s, /const pin = await pinViewDistance\(ctx, c, \{ to: 'max' \}\);\n[^\n]*\n\s+if \(!pin\.ok\) failures\.push/);
-  assert.match(s, /writeSheet\(ctx, failures\)/);
+  srcMatch(shoot, /const magenta = warningMagenta\(shotImg\);/);
+  srcMatch(shoot, /sky: sky\?\.mirror \? sky\.sky : null, skyArrived: sky\?\.mirror \? sky\.arrived : null,\n\s+viewDist: vd\.vd,/);
+  srcMatch(s, /const pin = await pinViewDistance\(ctx, c, \{ to: 'max' \}\);\n[^\n]*\n\s+if \(!pin\.ok\) failures\.push/);
+  srcMatch(s, /writeSheet\(ctx, failures\)/);
   const sheet = s.slice(s.indexOf('function writeSheet(ctx, failures = [])'));
-  assert.match(sheet, /const pv = pairVerdict\(va, vb\);/);
-  assert.match(sheet, /for \(const r of pv\.reasons\) failures\.push\(`pair \$\{p\.view\}: \$\{r\}`\);/);
-  assert.match(sheet, /if \(PARITY_GATE && pv\.comparable && !parity\.pass\) failures\.push/);
+  srcMatch(sheet, /const pv = pairVerdict\(va, vb\);/);
+  srcMatch(sheet, /for \(const r of pv\.reasons\) failures\.push\(`pair \$\{p\.view\}: \$\{r\}`\);/);
+  srcMatch(sheet, /if \(PARITY_GATE && pv\.comparable && !parity\.pass\) failures\.push/);
   // The notes the shots hide are the page's: the lock hint's id, and its tick toggles display only.
   const { HIDE_PAGE_NOTES } = await lib();
   const page = join(ROOT, 'play', 'index.html');
   if (existsSync(page)) {
     const html = readFileSync(page, 'utf8');
-    assert.match(html, /hint\.id = 'omw-lock-hint';/);
-    assert.match(html, /hint\.style\.display = on \? '' : 'none';/);
-    assert.doesNotMatch(html, /hint\.style\.visibility/);
+    srcMatch(html, /hint\.id = 'omw-lock-hint';/);
+    srcMatch(html, /hint\.style\.display = on \? '' : 'none';/);
+    srcNoMatch(html, /hint\.style\.visibility/);
     assert.ok(HIDE_PAGE_NOTES.includes('#omw-lock-hint,#omw-pad-note{visibility:hidden !important}'));
-    assert.match(html, /n\.id = 'omw-pad-note';/);
+    srcMatch(html, /n\.id = 'omw-pad-note';/);
   }
   // Documented beside its neighbours.
   const journey = readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s992 \| s992-webgpu-walk\.mjs \|/m);
-  assert.match(journey, /\| s992 \|[^\n]*awaitSky[^\n]*vdpin:max[^\n]*warningMagenta/m);
-  assert.match(journey, /\| s992 \|[^\n]*OT3-1021[^\n]*forced again/m);
+  srcMatch(journey, /^\| s992 \| s992-webgpu-walk\.mjs \|/m);
+  srcMatch(journey, /\| s992 \|[^\n]*awaitSky[^\n]*vdpin:max[^\n]*warningMagenta/m);
+  srcMatch(journey, /\| s992 \|[^\n]*OT3-1021[^\n]*forced again/m);
 });
 
 test('OT3-1006: the mover steps off the watcher\'s own spot before its copy is judged (0ed264dd: B landed on A\'s spot at the Balmora port)', opts, async () => {
@@ -366,13 +367,13 @@ test('OT3-1006: the mover steps off the watcher\'s own spot before its copy is j
   assert.ok(conv.indexOf('await stepOffWatcher(ctx, watcher, mover, id, what);') > 0
     && conv.indexOf('await stepOffWatcher(ctx, watcher, mover, id, what);') < conv.indexOf('const until = Date.now() + timeoutMs;'), 'the step comes before the measure');
   const step = s.slice(s.indexOf('async function stepOffWatcher('), s.indexOf('async function puppetConverges('));
-  for (const re of [/if \(!onOwnSpot\(pw, pm\)\) return k;/, /stepOffPoint\(pw, pm, pp, k\)/, /window\.omw\.send\('face:\$\{to\.x\},\$\{to\.y\}/, /await mover\.cmd\('walk:0,1,1200'\)/]) assert.match(step, re);
+  for (const re of [/if \(!onOwnSpot\(pw, pm\)\) return k;/, /stepOffPoint\(pw, pm, pp, k\)/, /window\.omw\.send\('face:\$\{to\.x\},\$\{to\.y\}/, /await mover\.cmd\('walk:0,1,1200'\)/]) srcMatch(step, re);
   // ...and the client side: a still friend on our own spot is held beside us, never wedge-snapped into us.
   const pup = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'puppet.lua');
   if (existsSync(pup)) {
     const p = readFileSync(pup, 'utf8');
-    assert.match(p, /if actorKey == nil and tgtV < 20 and dist2d <= BESIDE_ME and dist2d > STEER_STOP and onMySpot\(target\) then\n\s+steering = false/);
-    assert.match(p, /nearby\.players and nearby\.players\[1\]/);
+    srcMatch(p, /if actorKey == nil and tgtV < 20 and dist2d <= BESIDE_ME and dist2d > STEER_STOP and onMySpot\(target\) then\n\s+steering = false/);
+    srcMatch(p, /nearby\.players and nearby\.players\[1\]/);
   }
 });
 
@@ -385,16 +386,16 @@ test('OT3-1006: the watched walk reads the puppet before puppetConverges steps t
   const conv = body.indexOf('await puppetConverges(ctx, watcher, mover, id, what)');
   assert.ok(read > 0 && conv > 0, 'walkWatched reads the puppet and converges');
   assert.ok(read < conv, 'the puppet is read for the walk before the step-off and convergence');
-  assert.doesNotMatch(body.slice(conv, conv + 200), /const q1 = await puppetOf/, 'no puppet read after the step-off is judged');
+  srcNoMatch(body.slice(conv, conv + 200), /const q1 = await puppetOf/, 'no puppet read after the step-off is judged');
 });
 
 test('OT3-1450: S992_QUERY reaches both clients, is logged and is recorded in <renderer>.json (batch items 20 and 42)', opts, () => {
   const s = readFileSync(SCEN, 'utf8');
-  assert.match(s, /process\.env\.S992_QUERY/);
-  assert.match(s, /launchClient\('walk-a', QUERY,/);
-  assert.match(s, /launchClient\('walk-b', QUERY,/);
-  assert.match(s, /page switches \$\{QUERY \|\| 'none'\}/, 'the pass line logs the switches');
-  assert.match(s, /const manifest = \{ renderer, query: QUERY,/, 'the manifest records them');
+  srcMatch(s, /process\.env\.S992_QUERY/);
+  srcMatch(s, /launchClient\('walk-a', QUERY,/);
+  srcMatch(s, /launchClient\('walk-b', QUERY,/);
+  srcMatch(s, /page switches \$\{QUERY \|\| 'none'\}/, 'the pass line logs the switches');
+  srcMatch(s, /const manifest = \{ renderer, query: QUERY,/, 'the manifest records them');
   // The normalisation: '&atlas=0', '?atlas=0' and 'atlas=0' all become '&atlas=0'; empty stays empty.
   const line = s.match(/const RAW_Q = (.*);\n/);
   assert.ok(line, 'RAW_Q is defined');
@@ -418,9 +419,9 @@ test('OT3-986: S994_QUERY reaches every tier client, is logged, and each tier lo
   for (const v of ['&wgfastbind=0', '?wgfastbind=0', 'wgfastbind=0', '&&wgfastbind=0']) assert.equal(norm(v), 'wgfastbind=0', v);
   assert.equal(norm(undefined), '');
   assert.equal(norm(''), '');
-  assert.match(s, /launchClient\(`far-\$\{tier\}`, `&tier=\$\{tier\}\$\{QUERY \? `&\$\{QUERY\}` : ''\}`, BOOT\)/, 'every tier client gets the switches');
-  assert.match(s, /ctx\.log\(`S994_QUERY: \$\{QUERY \? `&\$\{QUERY\}` : '\(none\)'\}`\)/, 'the switches are logged once');
-  assert.match(s, /frames p50 \$\{framePct\(frameMs, 0\.5\)\} ms p95 \$\{framePct\(frameMs, 0\.95\)\} ms/, 'the frames line the reader parses');
+  srcMatch(s, /launchClient\(`far-\$\{tier\}`, `&tier=\$\{tier\}\$\{QUERY \? `&\$\{QUERY\}` : ''\}`, BOOT\)/, 'every tier client gets the switches');
+  srcMatch(s, /ctx\.log\(`S994_QUERY: \$\{QUERY \? `&\$\{QUERY\}` : '\(none\)'\}`\)/, 'the switches are logged once');
+  srcMatch(s, /frames p50 \$\{framePct\(frameMs, 0\.5\)\} ms p95 \$\{framePct\(frameMs, 0\.95\)\} ms/, 'the frames line the reader parses');
   const fp = s.match(/export function framePct\(xs, q\) \{(.*)\}\n/);
   assert.ok(fp, 'framePct is defined');
   const framePct = new Function('xs', 'q', fp![1]!) as (xs: number[], q: number) => number;

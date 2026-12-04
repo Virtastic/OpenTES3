@@ -4,6 +4,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,14 +50,14 @@ test('offline /unstick, /restoreitem and /quest land on disk for the next login'
   });
   await store.flushAll();
 
-  assert.match(String(await admin.exec(staff, 'unstick', ['Bob', 'fell', 'through', 'floor'])), /Moved Bob to Seyda Neen/);
-  assert.match(String(await admin.exec(staff, 'restoreitem', ['Bob', 'Iron_Dagger', '2', 'lost', 'to', 'a', 'crash'])), /Restored 2x iron_dagger/);
-  assert.match(String(await admin.exec(staff, 'restoreitem', ['bob#1', 'gold_001', '50', 'refund'])), /Restored 50x gold_001/);
+  srcMatch(String(await admin.exec(staff, 'unstick', ['Bob', 'fell', 'through', 'floor'])), /Moved Bob to Seyda Neen/);
+  srcMatch(String(await admin.exec(staff, 'restoreitem', ['Bob', 'Iron_Dagger', '2', 'lost', 'to', 'a', 'crash'])), /Restored 2x iron_dagger/);
+  srcMatch(String(await admin.exec(staff, 'restoreitem', ['bob#1', 'gold_001', '50', 'refund'])), /Restored 50x gold_001/);
   // Economy fix 3: a restored soul gem keeps its soul, a sword its wear.
-  assert.match(String(await admin.exec(staff, 'restoreitem', ['Bob', 'misc_soulgem_grand', '1', 'soul=golden_saint', 'condition=5', 'lost'])), /Restored 1x misc_soulgem_grand/);
-  assert.match(String(await admin.exec(staff, 'quest', ['set', 'Bob', 'A1_1_FindSpymaster', '30'])), /Set Bob's a1_1_findspymaster to 30/);
-  assert.match(String(await admin.exec(staff, 'quest', ['clear', 'Bob', 'ms_fargoth_ring'])), /Cleared/);
-  assert.match(String(await admin.exec(staff, 'unstick', ['nobody', 'x'])), /No character/);
+  srcMatch(String(await admin.exec(staff, 'restoreitem', ['Bob', 'misc_soulgem_grand', '1', 'soul=golden_saint', 'condition=5', 'lost'])), /Restored 1x misc_soulgem_grand/);
+  srcMatch(String(await admin.exec(staff, 'quest', ['set', 'Bob', 'A1_1_FindSpymaster', '30'])), /Set Bob's a1_1_findspymaster to 30/);
+  srcMatch(String(await admin.exec(staff, 'quest', ['clear', 'Bob', 'ms_fargoth_ring'])), /Cleared/);
+  srcMatch(String(await admin.exec(staff, 'unstick', ['nobody', 'x'])), /No character/);
   await store.close();
 
   // The next login reads a fresh store.
@@ -73,7 +74,7 @@ test('offline /unstick, /restoreitem and /quest land on disk for the next login'
   assert.equal(ledger.length, 3);
   assert.equal(ledger[0]!.a.name, 'Admin');
   assert.deepEqual(ledger[0]!.b, { char: 'bob#1', name: 'Bob', gave: [] });
-  assert.match(ledger[0]!.reason!, /lost to a crash/);
+  srcMatch(ledger[0]!.reason!, /lost to a crash/);
   const cmds = audit.recent().map((r) => r.cmd).sort();
   assert.deepEqual(cmds, ['quest', 'quest', 'restoreitem', 'restoreitem', 'restoreitem', 'unstick', 'unstick']);
 });
@@ -87,7 +88,7 @@ test('an online target is disconnected before the edit; ranks are respected', as
   assert.deepEqual(order, ['disconnect']);
   assert.deepEqual(store.getCached('bob#1')?.position, SAFE);
   const mod = { ...staff, rank: 1 } as Player;
-  assert.doesNotMatch(String(await admin.exec(mod, 'restoreitem', ['Bob', 'gold_001', '5', 'x'])), /Restored/);
-  assert.match(String(await admin.exec(staff, 'restoreitem', ['Bob', 'gold_001', '0', 'x'])), /count must be/);
+  srcNoMatch(String(await admin.exec(mod, 'restoreitem', ['Bob', 'gold_001', '5', 'x'])), /Restored/);
+  srcMatch(String(await admin.exec(staff, 'restoreitem', ['Bob', 'gold_001', '0', 'x'])), /count must be/);
   await store.close();
 });

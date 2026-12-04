@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -63,26 +64,26 @@ test('OT3-994: the body aim lands mid-body at every reach and slope moveNear lea
 
 test('OT3-994: s991 aims at the body before every Use tap, re-taps Weapon, and every in-play wait says why it failed', { skip }, () => {
   const src = readFileSync(S991, 'utf8');
-  assert.match(src, /import \{[^}]*\bbodyAim\b[^}]*\} from '\.\/_dialogue\.mjs'/);
+  srcMatch(src, /import \{[^}]*\bbodyAim\b[^}]*\} from '\.\/_dialogue\.mjs'/);
   const loop = /for \(let i = 0; i < 4 && !talked; i\+\+\) \{([\s\S]*?)\n {2}\}/.exec(src);
   assert.ok(loop, 'the Use loop');
   const body = loop[1]!;
   const aimAt = body.indexOf('aimAtBody('), tapAt = body.indexOf("t.tap(BTN('activate')");
   assert.ok(aimAt >= 0 && tapAt > aimAt, 'the crosshair is put on him right before the Use tap');
   assert.ok(body.indexOf('moveNear(') < aimAt, 'after the approach, not before it (moveNear faces level)');
-  assert.match(body, /i > 0 && await t\.eval\(DIALOGUE\)/, 'a conversation that opened late counts');
-  assert.match(src, /tapUntil\(ctx, t, BTN\('weapon'\), `window\.omw\.state\.stance !== "weapon"`/, 'Weapon is tapped again when a swing ate the first tap');
-  assert.doesNotMatch(src, /t\.waitFor\(MODE\('game'\), 15_000/, 'every in-play wait goes through inPlay (it reports touchWhy)');
+  srcMatch(body, /i > 0 && await t\.eval\(DIALOGUE\)/, 'a conversation that opened late counts');
+  srcMatch(src, /tapUntil\(ctx, t, BTN\('weapon'\), `window\.omw\.state\.stance !== "weapon"`/, 'Weapon is tapped again when a swing ate the first tap');
+  srcNoMatch(src, /t\.waitFor\(MODE\('game'\), 15_000/, 'every in-play wait goes through inPlay (it reports touchWhy)');
   for (const k of ['uiMode', 'uiHold', 'locked', 'lastPointer', 'pref', 'chargenDone', 'tour', 'ask', 'social', 'chat']) {
-    assert.match(src, new RegExp(`\\b${k}:`), `touchWhy reports ${k}`);
+    srcMatch(src, new RegExp(`\\b${k}:`), `touchWhy reports ${k}`);
   }
-  assert.match(src, /window\.__s991ptr = e\.pointerType/, 'the last pointer type is recorded (tcMode hides on a mouse)');
+  srcMatch(src, /window\.__s991ptr = e\.pointerType/, 'the last pointer type is recorded (tcMode hides on a mouse)');
 });
 
 test('OT3-994: every element touchWhy reads exists on the page, and tcMode reads no input touchWhy leaves out', { skip: skipPage }, () => {
   const html = readFileSync(PAGE, 'utf8');
   for (const id of ['omw-touch', 'omw-tour', 'omw-ask', 'omw-social', 'omw-chat', 'omw-touch-offer']) {
-    assert.match(html, new RegExp(`id="${id}"`), `#${id}`);
+    srcMatch(html, new RegExp(`id="${id}"`), `#${id}`);
   }
   const m = /function tcMode\(o\)\{([\s\S]*?)\n {2}\}/.exec(html);
   assert.ok(m, 'tcMode');
@@ -98,23 +99,23 @@ test('OT3-995: s991 answers a script message box with a finger on the page row, 
   const src = readFileSync(S991, 'utf8');
   const fn = /async function inPlay\(ctx, t, what, ms = 15_000\) \{([\s\S]*?)\n\}/.exec(src);
   assert.ok(fn, 'inPlay(ctx, ...)');
-  assert.match(fn[1]!, /await answerBoxByTouch\(ctx, t, what\)/, 'inPlay answers a box on the way');
-  assert.match(fn[1]!, /throw new Error\(`\$\{what\}: the touch controls stayed out of play \$\{JSON\.stringify\(await touchWhy\(t\)\)\}`\)/);
+  srcMatch(fn[1]!, /await answerBoxByTouch\(ctx, t, what\)/, 'inPlay answers a box on the way');
+  srcMatch(fn[1]!, /throw new Error\(`\$\{what\}: the touch controls stayed out of play \$\{JSON\.stringify\(await touchWhy\(t\)\)\}`\)/);
   const ans = /async function answerBoxByTouch\(ctx, t, what\) \{([\s\S]*?)\n\}/.exec(src);
   assert.ok(ans, 'answerBoxByTouch');
-  assert.match(ans[1]!, /await t\.tap\('#omw-tc-msgbox button', 120\)/, 'a finger on the page answer button');
-  assert.doesNotMatch(ans[1]!, /t\.key\(|t\.cmd\(|testDialogue|clickAt/, 'no key, bridge command or test hook answers it');
-  assert.match(ans[1]!, /Back shows under a message box it cannot close/);
+  srcMatch(ans[1]!, /await t\.tap\('#omw-tc-msgbox button', 120\)/, 'a finger on the page answer button');
+  srcNoMatch(ans[1]!, /t\.key\(|t\.cmd\(|testDialogue|clickAt/, 'no key, bridge command or test hook answers it');
+  srcMatch(ans[1]!, /Back shows under a message box it cannot close/);
   assert.equal([...src.matchAll(/await inPlay\(t,/g)].length, 0, 'every call passes ctx');
-  assert.match(src, /\bmsgBox: s\.msgBox === undefined \? 'no mirror'/, 'touchWhy reports the box');
+  srcMatch(src, /\bmsgBox: s\.msgBox === undefined \? 'no mirror'/, 'touchWhy reports the box');
 });
 
 test('OT3-995: what s991 reads of the answer row exists on the page', { skip: skipPage }, () => {
   const html = readFileSync(PAGE, 'utf8');
-  assert.match(html, /id="omw-tc-msgbox"/);
-  assert.match(html, /root\.setAttribute\('data-msgbox', 'on'\)/);
-  assert.match(html, /root\.removeAttribute\('data-msgbox'\)/);
-  assert.match(html, /mirror: m\.msgBox/, 'the row reads the msgBox mirror s991 reads');
+  srcMatch(html, /id="omw-tc-msgbox"/);
+  srcMatch(html, /root\.setAttribute\('data-msgbox', 'on'\)/);
+  srcMatch(html, /root\.removeAttribute\('data-msgbox'\)/);
+  srcMatch(html, /mirror: m\.msgBox/, 'the row reads the msgBox mirror s991 reads');
 });
 
 // OT3-1007: on 0ed264dd s991's Use 1 (aimed at Fargoth, 59 u) opened a Dialogue window, and the
@@ -136,19 +137,19 @@ test('OT3-1007: talkPartner reads whom the granted conversation is with from the
 
 test('OT3-1007: s991 checks whom each opened conversation is with, closes one with anybody else by Back and tries again', { skip }, () => {
   const src = readFileSync(S991, 'utf8');
-  assert.match(src, /import \{[^}]*\btalkPartner\b[^}]*\} from '\.\/_dialogue\.mjs'/);
+  srcMatch(src, /import \{[^}]*\btalkPartner\b[^}]*\} from '\.\/_dialogue\.mjs'/);
   const fn = /const withHim = async \(what\) => \{([\s\S]*?)\n {2}\};/.exec(src);
   assert.ok(fn, 'withHim');
   const w = fn[1]!;
-  assert.match(w, /talkPartner\(lock, 'fargoth'\)/, 'the grant decides whom');
+  srcMatch(w, /talkPartner\(lock, 'fargoth'\)/, 'the grant decides whom');
   const other = w.indexOf("who !== 'other'"), back = w.indexOf("t.tap(BTN('back'))"), closed = w.indexOf("=== 'none'");
   assert.ok(other >= 0 && back > other && closed > back, 'a talk with someone else is closed with the touch Back, and the close is waited for');
-  assert.match(w, /return false;\s*$/, 'and is not the talk');
+  srcMatch(w, /return false;\s*$/, 'and is not the talk');
   const loop = /for \(let i = 0; i < 4 && !talked; i\+\+\) \{([\s\S]*?)\n {2}\}/.exec(src);
   assert.ok(loop, 'the Use loop');
   const body = loop[1]!;
-  assert.match(body, /i > 0 && await t\.eval\(DIALOGUE\)\) \{\s*if \(\(talked = await withHim\(/, 'a late window is checked too');
-  assert.match(body, /else talked = await withHim\(`Use \$\{i \+ 1\}/, 'a window the tap opened counts only when it is with him');
-  assert.doesNotMatch(body, /talked = await t\.waitFor\(DIALOGUE/, 'an open Dialogue window alone is never the talk');
-  assert.doesNotMatch(body, /\{ talked = true;/, 'nor a late one');
+  srcMatch(body, /i > 0 && await t\.eval\(DIALOGUE\)\) \{\s*if \(\(talked = await withHim\(/, 'a late window is checked too');
+  srcMatch(body, /else talked = await withHim\(`Use \$\{i \+ 1\}/, 'a window the tap opened counts only when it is with him');
+  srcNoMatch(body, /talked = await t\.waitFor\(DIALOGUE/, 'an open Dialogue window alone is never the talk');
+  srcNoMatch(body, /\{ talked = true;/, 'nor a late one');
 });

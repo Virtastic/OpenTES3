@@ -16,6 +16,7 @@
 import { tmpDir } from './tmpdirs';
 import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -333,7 +334,7 @@ test('C: repair-fact-keys dry run reports exactly the planted keys; --apply rewr
   ].sort();
   assert.deepEqual(got, want);
   const text = tool('repair-fact-keys', args);
-  assert.match(text.stdout, /dry run: nothing written/);
+  srcMatch(text.stdout, /dry run: nothing written/);
   const mid = players(fx.root);
   sameBig([...mid.values()].map(withoutKeyspace), [...before.values()], 'the dry run wrote nothing');
 

@@ -5,6 +5,7 @@
 import { unwire } from './helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { Social, PARTY_MAX } from '../src/core/social';
 import { SocialStore } from '../src/core/socialstore';
 import type { Player, Roster } from '../src/core/players';
@@ -503,8 +504,8 @@ test('OT3-392: a stranger who is not in this world, a friend or LFG-listed canno
 
 test('OT3-336: a ban message names the appeal path', async () => {
   const { banDetail } = await import('../src/net/connection.js');
-  assert.match(banDetail('this account is banned', 'appeals@example.org'), /appeal.*appeals@example\.org/);
-  assert.match(banDetail('x'), /appeal to the server operators\.$/);
+  srcMatch(banDetail('this account is banned', 'appeals@example.org'), /appeal.*appeals@example\.org/);
+  srcMatch(banDetail('x'), /appeal to the server operators\.$/);
 });
 
 test('group travel trusts only a real cell change; a follow obeys the summon rules and explains only the landing (OT3-579)', () => {

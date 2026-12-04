@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -21,18 +22,18 @@ test('modlib sources import nothing outside src/modlib', () => {
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts'))) {
     const src = readFileSync(join(dir, f), 'utf8').replace(/^\s*(\/\/|\*|\/\*\*).*$/gm, '');
     for (const m of src.matchAll(/(?:from|import)\s*\(?\s*'([^']+)'/g)) {
-      assert.match(m[1]!, /^\.\/[a-z-]+$/, `${f} imports ${m[1]}`);
+      srcMatch(m[1]!, /^\.\/[a-z-]+$/, `${f} imports ${m[1]}`);
     }
-    assert.doesNotMatch(src, /\bBuffer\b|\bprocess\.|\brequire\(/, `${f} uses a Node global`);
+    srcNoMatch(src, /\bBuffer\b|\bprocess\.|\brequire\(/, `${f} uses a Node global`);
   }
 });
 
 test('the ESM bundle has no node: imports or require()', async () => {
   const r = await build({ ...opts, format: 'esm' });
   const code = r.outputFiles![0]!.text;
-  assert.doesNotMatch(code, /node:/);
-  assert.doesNotMatch(code, /\brequire\(/);
-  assert.match(code, /export \{/);
+  srcNoMatch(code, /node:/);
+  srcNoMatch(code, /\brequire\(/);
+  srcMatch(code, /export \{/);
 });
 
 test('the bundle evaluates and works in an empty V8 context', async () => {

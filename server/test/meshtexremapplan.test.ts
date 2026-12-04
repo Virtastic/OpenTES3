@@ -10,6 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,7 +76,7 @@ test('the remap table: one row per missing name, a .dds target, every row in doc
     const doc = readFileSync(DOC, 'utf8');
     for (const [from, { to, why }] of TEXTURE_REMAP as Map<string, { to: string; why: string }>) {
       assert.equal(from, from.toLowerCase(), from);
-      assert.match(to, /^[a-z0-9_\\]+\.dds$/, `${from} -> ${to}`);
+      srcMatch(to, /^[a-z0-9_\\]+\.dds$/, `${from} -> ${to}`);
       assert.ok(why.length > 0, from);
       assert.ok(doc.includes(`| \`${from}\` | \`${to}\` |`), `docs/MESH-FIXES.md lists ${from} -> ${to}`);
     }
@@ -83,7 +84,7 @@ test('the remap table: one row per missing name, a .dds target, every row in doc
     assert.equal(entries.length, 58);
     const used = new Set<string>();
     for (const e of entries) {
-      assert.match(e.hash, /^[0-9a-f]{32}$/, e.mesh);
+      srcMatch(e.hash, /^[0-9a-f]{32}$/, e.mesh);
       assert.ok(e.fixes.length > 0, e.mesh);
       for (const f of e.fixes) {
         const row = TEXTURE_REMAP.get(f.from.toLowerCase());

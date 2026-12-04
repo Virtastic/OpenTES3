@@ -8,6 +8,7 @@
 // door puts a player instead. Pinned here on the shape and, on the retail masters, on the ESM.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { join } from 'node:path';
 import { MW, shape, skipRetail, skipUnless } from './tmaplan';
 
@@ -16,11 +17,11 @@ type Ref = { id: string; pos: number[]; destCell?: string; dest?: number[] };
 
 test('s1222: never boots into the ring; arrives by PositionCell from the hut, the relogs too', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.doesNotMatch(s, /pairIn\(ctx, RING\b/, 'pairIn into the ring lands on the engine\'s fallback spot');
-  assert.doesNotMatch(s, /startCell: RING\b/, 'a relog booted into the ring lands on the fallback spot too');
-  assert.match(s, /pairIn\(ctx, HUT, 'cx', MARKS\)/);
-  assert.match(s, /goInto\(ctx, c, HUT_VIA, RING, \{ \.\.\.ARRIVE/);
-  assert.match(s, /noDeath\(ctx, c\.name, 'arriving in the ring'\)/);
+  srcNoMatch(s, /pairIn\(ctx, RING\b/, 'pairIn into the ring lands on the engine\'s fallback spot');
+  srcNoMatch(s, /startCell: RING\b/, 'a relog booted into the ring lands on the fallback spot too');
+  srcMatch(s, /pairIn\(ctx, HUT, 'cx', MARKS\)/);
+  srcMatch(s, /goInto\(ctx, c, HUT_VIA, RING, \{ \.\.\.ARRIVE/);
+  srcMatch(s, /noDeath\(ctx, c\.name, 'arriving in the ring'\)/);
 });
 
 test('s1222 on the retail masters: the ring\'s --start is the fallback; ARRIVE is the Entry door\'s destination', { skip: skipRetail(FILE) }, async () => {
@@ -68,7 +69,7 @@ test('s1222 on the retail masters: the ring\'s --start is the fallback; ARRIVE i
 test('s1222: B\'s hostile Carius is read from the peer\'s fork, not B\'s puppet\'s Fight (OT3-1466)', { skip: skipUnless(FILE) }, async () => {
   const s = shape(FILE);
   // 59a34a14: B's puppet read fight 30 (the shared base) while the peer's forked variant struck B.
-  assert.doesNotMatch(s, /\[\$\{JSON\.stringify\(CARIUS\)\}\]\|\|\{\}\)\.fight >= 100/, 'B\'s puppet carries the shared Fight, never the variant\'s');
+  srcNoMatch(s, /\[\$\{JSON\.stringify\(CARIUS\)\}\]\|\|\{\}\)\.fight >= 100/, 'B\'s puppet carries the shared Fight, never the variant\'s');
   const m = await import(`../../wasm-build/mp-scenarios/${FILE}` as string) as { hostileFork: (ctx: unknown, who: string, key: string) => unknown };
   const line = (o: object) => `{"ts":"x","level":"info",${JSON.stringify(o).slice(1)}`;
   const ctx = { serverLogTail: () => [

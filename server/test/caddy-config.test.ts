@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 
 import { renderCaddyfile } from '../src/net/admin/caddy-config';
 
@@ -19,7 +20,7 @@ test('every site block hands everything to the server and serves nothing from di
     assert.equal(out.split('reverse_proxy openmw-web:8080').length - 1, blocks, JSON.stringify(opts));
     // A second set of rules here is how the two drifted: the server answered :8080 without the
     // player app while the proxy served it on :80.
-    assert.doesNotMatch(out, /^\s*(file_server|root|rewrite|redir|handle|@\w+)\b/m, JSON.stringify(opts));
+    srcNoMatch(out, /^\s*(file_server|root|rewrite|redir|handle|@\w+)\b/m, JSON.stringify(opts));
   }
 });
 
@@ -29,17 +30,17 @@ test('a server nobody configured serves plain HTTP, not a certificate warning', 
   // anyway, and an unconfigured server refuses players. The wizard's hosting answer is
   // what sets the real posture.
   const out = renderCaddyfile({ domain: '' });
-  assert.match(out, /^:80 \{$/m, 'the fresh default must answer on plain :80');
+  srcMatch(out, /^:80 \{$/m, 'the fresh default must answer on plain :80');
   // And https://localhost still answers, self-signed: a browser that remembers or auto-tries
   // https would otherwise show "site can't be reached", which reads as the server being down.
-  assert.match(out, /^localhost \{$/m, 'https must keep answering for browsers that insist');
-  assert.match(out, /tls internal/);
+  srcMatch(out, /^localhost \{$/m, 'https must keep answering for browsers that insist');
+  srcMatch(out, /tls internal/);
 });
 
 test('localhost keeps a site block even with a domain, so a typo cannot lock the operator out', () => {
   const out = renderCaddyfile({ domain: 'mp.example.test' });
-  assert.match(out, /^localhost \{$/m);
-  assert.match(out, /^mp\.example\.test \{$/m);
+  srcMatch(out, /^localhost \{$/m);
+  srcMatch(out, /^mp\.example\.test \{$/m);
 });
 
 // --- internal hosting is plain HTTP on a chosen port --------------------------------------------
@@ -51,25 +52,25 @@ test('localhost keeps a site block even with a domain, so a typo cannot lock the
 
 test('internal hosting serves plain HTTP, with no certificate anywhere', () => {
   const out = renderCaddyfile({ domain: '', internal: true, port: 8123 });
-  assert.match(out, /^:8123 \{$/m, 'should listen on the chosen port');
-  assert.doesNotMatch(out, /tls internal/, 'no self-signed certificate in this mode');
-  assert.doesNotMatch(out, /^localhost \{$/m, 'no second HTTPS site');
+  srcMatch(out, /^:8123 \{$/m, 'should listen on the chosen port');
+  srcNoMatch(out, /tls internal/, 'no self-signed certificate in this mode');
+  srcNoMatch(out, /^localhost \{$/m, 'no second HTTPS site');
   // Without this Caddy provisions a certificate for the site address and bounces plain
   // requests, which is exactly what a proxy or a LAN client must not meet.
-  assert.match(out, /auto_https off/);
+  srcMatch(out, /auto_https off/);
 });
 
 test('the port is honoured, and a fractional one cannot produce a broken address', () => {
-  assert.match(renderCaddyfile({ domain: '', internal: true, port: 80 }), /^:80 \{$/m);
-  assert.match(renderCaddyfile({ domain: '', internal: true, port: 8080.9 }), /^:8080 \{$/m);
+  srcMatch(renderCaddyfile({ domain: '', internal: true, port: 80 }), /^:80 \{$/m);
+  srcMatch(renderCaddyfile({ domain: '', internal: true, port: 8080.9 }), /^:8080 \{$/m);
 });
 
 test('public hosting is unchanged: a real certificate, and localhost as a way back in', () => {
   const out = renderCaddyfile({ domain: 'mp.example.test' });
-  assert.match(out, /^mp\.example\.test \{$/m);
-  assert.match(out, /^localhost \{$/m);
-  assert.match(out, /tls internal/);
-  assert.doesNotMatch(out, /auto_https off/, 'the public path must still provision certificates');
+  srcMatch(out, /^mp\.example\.test \{$/m);
+  srcMatch(out, /^localhost \{$/m);
+  srcMatch(out, /tls internal/);
+  srcNoMatch(out, /auto_https off/, 'the public path must still provision certificates');
 });
 
 test('OT3-322 L1: the self-host template strips the gateway\'s client-address stamp on every proxy block', () => {

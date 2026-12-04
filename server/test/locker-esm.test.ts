@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -98,11 +99,11 @@ test('esm: a genuine hash is authorized; wrong hash, wrong name and oversize are
     const wrong = await locker.authorizeUpload('alice', { ...rec('Morrowind.esm'), sha256: 'f'.repeat(64) });
     assert.equal(wrong.ok, false);
     assert.equal(!wrong.ok && wrong.reason, 'not-recognized');
-    assert.match(String(!wrong.ok && wrong.detail), /^Morrowind\.esm: yours is a \d+-byte copy .*accepts English Game of the Year .*79837557 bytes/);
+    srcMatch(String(!wrong.ok && wrong.detail), /^Morrowind\.esm: yours is a \d+-byte copy .*accepts English Game of the Year .*79837557 bytes/);
     // A genuine hash is genuine for ITS file only.
     const swapped = await locker.authorizeUpload('alice', { ...rec('Morrowind.esm'), name: 'Tribunal.esm' });
     assert.equal(!swapped.ok && swapped.reason, 'not-recognized');
-    assert.match(String(!swapped.ok && swapped.detail), /^Tribunal\.esm: .*4554200 bytes/);
+    srcMatch(String(!swapped.ok && swapped.detail), /^Tribunal\.esm: .*4554200 bytes/);
     // Not one of the three, even when the server knows the file: esm mode asks for nothing else.
     assert.deepEqual(await locker.authorizeUpload('alice', { name: 'Morrowind.bsa', size: 5, sha256: sha('bsa') }),
       { ok: false, reason: 'not-recognized' });
@@ -138,7 +139,7 @@ test('esm: a genuine claim over foreign bytes is refused and records nothing', a
     const r = await upload(locker, storage, 'mallory', 'Morrowind.esm', 'not the game');
     assert.equal(r.ok, false);
     assert.equal((r as { reason?: string }).reason, 'not-recognized');
-    assert.match(String((r as { detail?: string }).detail), /^Morrowind\.esm: yours is a 12-byte copy/);
+    srcMatch(String((r as { detail?: string }).detail), /^Morrowind\.esm: yours is a 12-byte copy/);
     assert.deepEqual(await locker.filesOf('mallory'), []);
     assert.equal(storage.blobs.size, 0, 'refused bytes are deleted');
     // Confirming an upload that never happened is refused the same way.
@@ -202,7 +203,7 @@ test('esm: hosted files go only to a verified owner, never cached by a shared ca
     const owner = await fetch(`${base}/mwdata/Morrowind.esm`, { headers: { cookie: `${MWDATA_COOKIE}=tok-alice` } });
     assert.equal(owner.status, 200);
     assert.equal(await owner.text(), 'ABCDEFGHIJ');
-    assert.match(owner.headers.get('cache-control') ?? '', /^private,/);
+    srcMatch(owner.headers.get('cache-control') ?? '', /^private,/);
     const viaBearer = await fetch(`${base}/mwdata-manifest.json`, { headers: { authorization: 'Bearer tok-alice' } });
     assert.equal(viaBearer.status, 200);
     assert.equal(viaBearer.headers.get('cache-control'), 'private, no-cache');
@@ -349,8 +350,8 @@ test('the game page skips the upload wizard for any hosted-files grant', (t) => 
   const page = join(process.cwd(), '..', 'play', 'index.html');
   if (!existsSync(page)) { t.skip('play/index.html is not in this tree'); return; }
   const html = readFileSync(page, 'utf8');
-  assert.match(html, /lkInvited = nj\.owned === true && typeof nj\.grant === 'string' && nj\.grant !== '';/);
-  assert.doesNotMatch(html, /nj\.grant === 'invited'/, "a grant of 'all' must not fall through to the upload wizard");
+  srcMatch(html, /lkInvited = nj\.owned === true && typeof nj\.grant === 'string' && nj\.grant !== '';/);
+  srcNoMatch(html, /nj\.grant === 'invited'/, "a grant of 'all' must not fall through to the upload wizard");
   const at = html.indexOf('if (lkInvited){');
   assert.ok(at > 0 && at < html.indexOf("append('[locker] first visit"), 'checked before the first-visit wizard');
 });
@@ -411,7 +412,7 @@ test('editions: the catalogued French and German masters are accepted by default
     assert.equal((await locker.recordUploaded('jean', fr)).ok, false);
     const names = locker.acceptedEditions().map((e) => e.name);
     assert.deepEqual(names.map((n) => n.split(' ')[0]), ['English', 'English', 'French', 'German'], names.join(' | '));
-    assert.match(locker.acceptedEditionsText(), /^Any genuine English, French or German Game of the Year copy proves you own the game\. .*in English/);
+    srcMatch(locker.acceptedEditionsText(), /^Any genuine English, French or German Game of the Year copy proves you own the game\. .*in English/);
     // Switched off: only this server's own copies and esmHashes.
     locker.configureAccepted(vanilla, { esmHashes: [], acceptKnownEditions: false });
     assert.equal((await locker.authorizeUpload('jean', fr)).ok, false);
@@ -427,9 +428,9 @@ test('editions: an unknown edition is refused with a message naming every accept
     const r = await locker.authorizeUpload('olaf', { name: 'Morrowind.esm', size: 78000000, sha256: 'd'.repeat(64) });
     assert.equal(r.ok, false);
     const detail = String(!r.ok && r.detail);
-    assert.match(detail, /^Morrowind\.esm: yours is a 78000000-byte copy \(an edition this server does not know\); this server accepts /);
+    srcMatch(detail, /^Morrowind\.esm: yours is a 78000000-byte copy \(an edition this server does not know\); this server accepts /);
     for (const want of [/English Game of the Year \(1\.6\.1820\), 79837557 bytes/, /French Game of the Year \(1\.6\.1820, GOG\), 80681814 bytes/,
-      /German Game of the Year \(1\.6\.1820, GOG\), 80640776 bytes/]) assert.match(detail, want);
+      /German Game of the Year \(1\.6\.1820, GOG\), 80640776 bytes/]) srcMatch(detail, want);
     assert.ok(!/[0-9a-f]{32}/.test(detail), 'no hash in a refusal');
   } finally { await storage.stop(); }
 });
@@ -445,7 +446,7 @@ test('editions: /locker/needed tells the wizard which copies count; the page sho
     const body = await (await fetch(`http://127.0.0.1:${(srv.address() as { port: number }).port}/locker/needed`,
       { headers: { authorization: 'Bearer tok' } })).json() as { editions?: string };
     assert.equal(body.editions, locker.acceptedEditionsText());
-    assert.match(String(body.editions), /French/);
+    srcMatch(String(body.editions), /French/);
   } finally {
     await new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); });
     await storage.stop();
@@ -453,8 +454,8 @@ test('editions: /locker/needed tells the wizard which copies count; the page sho
   const page = join(process.cwd(), '..', 'play', 'index.html');
   if (!existsSync(page)) { t.skip('play/index.html is not in this tree'); return; }
   const html = readFileSync(page, 'utf8');
-  assert.match(html, /<p class="wz-p" id="lkwiz-editions" hidden><\/p>/);
-  assert.match(html, /typeof nj\.editions === 'string' && nj\.editions\) \{ edEl\.textContent = nj\.editions; edEl\.hidden = false; \}/);
+  srcMatch(html, /<p class="wz-p" id="lkwiz-editions" hidden><\/p>/);
+  srcMatch(html, /typeof nj\.editions === 'string' && nj\.editions\) \{ edEl\.textContent = nj\.editions; edEl\.hidden = false; \}/);
 });
 
 test('editions: the catalogue is consistent (three masters each, sizes match data-edition.json for the harness edition)', (t) => {
@@ -462,8 +463,8 @@ test('editions: the catalogue is consistent (three masters each, sizes match dat
     assert.deepEqual(Object.keys(e.sizes).sort(), ['bloodmoon.esm', 'morrowind.esm', 'tribunal.esm'], e.name);
     for (const [n, h] of Object.entries(e.hashes ?? {})) {
       assert.ok(e.sizes[n] !== undefined, `${e.name}: a hash for ${n} with no size`);
-      if (h.md5) assert.match(h.md5, /^[0-9a-f]{32}$/);
-      if (h.sha256) assert.match(h.sha256, /^[0-9a-f]{64}$/);
+      if (h.md5) srcMatch(h.md5, /^[0-9a-f]{32}$/);
+      if (h.sha256) srcMatch(h.sha256, /^[0-9a-f]{64}$/);
     }
   }
   const de = join(process.cwd(), '..', 'wasm-build', 'data-edition.json');

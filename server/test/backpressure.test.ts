@@ -7,6 +7,7 @@
 import test from 'node:test';
 const PEER_PASS = 'peer-secret-1'; // only the sim peer can hold a cell and stream actors
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { Connection } from '../src/net/connection';
 import { metrics, resetMetrics } from '../src/metrics';
@@ -123,7 +124,7 @@ test('the message budget still disconnects', async (t) => {
   // OT3-278 (false-positives F5): one burst is handled; an overrun SUSTAINED for 3 s kicks.
   for (let i = 0; i < 400 && !c.isClosed; i++) { c.sendEvent('ChatSend', { text: `spam ${i}` }); await new Promise((r) => setTimeout(r, 10)); }
   const msg = await c.waitDisconnect('RATE');
-  assert.match(String(msg['detail']), /message rate limit/);
+  srcMatch(String(msg['detail']), /message rate limit/);
   await c.closed;
 });
 
@@ -149,7 +150,7 @@ test('the byte budget still disconnects, even on a movement frame', async (t) =>
   // OT3-278 (F5): sustained for 3 s, not one spike.
   for (let i = 0; i < 6000 && !c.isClosed; i++) { c.sendMove({ x: i }); if (i % 20 === 0) await new Promise((r) => setTimeout(r, 30)); }
   const msg = await c.waitDisconnect('RATE');
-  assert.match(String(msg['detail']), /byte rate limit/);
+  srcMatch(String(msg['detail']), /byte rate limit/);
   await c.closed;
 });
 
@@ -230,7 +231,7 @@ test('a stalled reader is shed, then dropped, without touching its neighbours', 
     // BACKLOG, not RATE: a discarded background tab is the usual culprit, and it comes back
     // to a parked resume ticket -- net.lua treats BACKLOG as transient, RATE as terminal.
     const msg = await bob.waitDisconnect('BACKLOG');
-    assert.match(String(msg['detail']), /outbound buffer/);
+    srcMatch(String(msg['detail']), /outbound buffer/);
     await bob.closed;
 
     // The point of the whole exercise: the cell keeps running for everyone else.
@@ -244,8 +245,8 @@ test('a stalled reader is shed, then dropped, without touching its neighbours', 
   await t.test('buffered bytes are exposed as a gauge', () => {
     stalledBytes = 0;
     const text = metrics.outboundBuffered.toText();
-    assert.match(text, /# TYPE opentes3_outbound_buffered_bytes gauge/);
-    assert.match(text, /^opentes3_outbound_buffered_bytes \d+$/m);
+    srcMatch(text, /# TYPE opentes3_outbound_buffered_bytes gauge/);
+    srcMatch(text, /^opentes3_outbound_buffered_bytes \d+$/m);
   });
 
   alice.close();

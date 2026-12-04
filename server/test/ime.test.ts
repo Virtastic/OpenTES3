@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -49,7 +50,7 @@ test('the window shield checks composition first and still keeps the engine out'
   assert.ok(i > 0 && !html.slice(h, i).replace(/if \(window\.__omwAsk\)\{[\s\S]*?return;\n    \}\n/, '').includes('if ('),
     'composition is the first thing the overlay key handler looks at, after an open confirmation');
   const body = html.slice(i, i + 400);
-  assert.match(body, /if \(\(chatOpen \|\| socialOpen\) && typing\(e\)\) e\.stopImmediatePropagation\(\);\n\s*return;/);
-  assert.doesNotMatch(html, /addEventListener\('composition(start|update|end)'[^)]*stop(Immediate)?Propagation/, 'composition events are never intercepted');
-  assert.match(html, /function omwAskKey\(e\)\{\n\s*if \(!e \|\| e\.isComposing \|\| e\.keyCode === 229\) return null;/, 'the confirm dialog too (OT3-929)');
+  srcMatch(body, /if \(\(chatOpen \|\| socialOpen\) && typing\(e\)\) e\.stopImmediatePropagation\(\);\n\s*return;/);
+  srcNoMatch(html, /addEventListener\('composition(start|update|end)'[^)]*stop(Immediate)?Propagation/, 'composition events are never intercepted');
+  srcMatch(html, /function omwAskKey\(e\)\{\n\s*if \(!e \|\| e\.isComposing \|\| e\.keyCode === 229\) return null;/, 'the confirm dialog too (OT3-929)');
 });

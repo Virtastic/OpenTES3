@@ -6,6 +6,7 @@
 // Both now run on the character's client (tools/script-class-overrides.json).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error plain ESM tool, no types
@@ -34,5 +35,5 @@ test('finding 119 on retail: the override names the text, and the two levers rea
   const reads = (id: string) => (memberReadsOf(text[id]) as string[][]).map((p) => p.join('.'));
   assert.ok(reads('sotha_machine1').includes('act_sotha_mach_door2.state'));
   assert.ok(reads('sotha_machine2').includes('act_sotha_mach_door1.state'));
-  assert.match(text['sotha_machine2']!, /set\s+"act_sotha_mach_door2"\.state to 1/i);
+  srcMatch(text['sotha_machine2']!, /set\s+"act_sotha_mach_door2"\.state to 1/i);
 });

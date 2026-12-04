@@ -2,6 +2,7 @@
 // kind. No script, no retail enchantment, no NaN; stored bodies from before are cleaned at load.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { RecordStore } from '../src/persist/recordstore';
 import { validateRecord, sanitiseStoredRecord } from '../src/core/recordschema';
@@ -25,13 +26,13 @@ test('schema: honest shapes pass, scripts / retail enchantments / NaN / bad path
   assert.equal(validateRecord('clothing', ring('mp_enchantment_1')), undefined);
   assert.equal(validateRecord('misc', {}), undefined);
   assert.equal(validateRecord('misc', []), undefined, 'an empty LSER table decodes as []');
-  assert.match(validateRecord('misc', { name: 'x', mwscript: 'MainQuestScript' })!.why, /mwscript/);
-  assert.match(validateRecord('clothing', ring('ring_artifact_enchant'))!.why, /enchant/);
-  assert.match(validateRecord('weapon', { chopMaxDamage: NaN })!.why, /finite/);
-  assert.match(validateRecord('armor', { model: '../../etc/passwd.nif' })!.why, /model/);
-  assert.match(validateRecord('spell', { name: 's', alwaysSucceedFlag: true })!.why, /flag/);
-  assert.match(validateRecord('spell', { name: 's', type: 1 })!.why, /type/, 'an ability is not spellmaker output');
-  assert.match(validateRecord('potion', { effects: [{ id: 'x', script: 'y' }] })!.why, /unknown effect field/);
+  srcMatch(validateRecord('misc', { name: 'x', mwscript: 'MainQuestScript' })!.why, /mwscript/);
+  srcMatch(validateRecord('clothing', ring('ring_artifact_enchant'))!.why, /enchant/);
+  srcMatch(validateRecord('weapon', { chopMaxDamage: NaN })!.why, /finite/);
+  srcMatch(validateRecord('armor', { model: '../../etc/passwd.nif' })!.why, /model/);
+  srcMatch(validateRecord('spell', { name: 's', alwaysSucceedFlag: true })!.why, /flag/);
+  srcMatch(validateRecord('spell', { name: 's', type: 1 })!.why, /type/, 'an ability is not spellmaker output');
+  srcMatch(validateRecord('potion', { effects: [{ id: 'x', script: 'y' }] })!.why, /unknown effect field/);
   assert.equal(validateRecord('weapon', { chopMaxDamage: 9999 })!.beyondCaps, true);
   const s = sanitiseStoredRecord('misc', { name: 'x', mwscript: 'evil', value: 3 });
   assert.deepEqual(s, { data: { name: 'x', value: 3 }, dropped: ['mwscript'], quarantine: false });
@@ -188,5 +189,5 @@ test('schema: the engine\'s no-icon spelling ("icons/") passes, a directory-ish 
   const helmet = (icon: string) => ({ name: 'MP Test Helmet', model: 'meshes/marker_error.osgt', icon, type: 0,
     weight: 1, value: 1, health: 100, baseArmor: 5, enchantCapacity: 0 });
   for (const icon of ['', 'icons/', 'icons\\', 'icons', 'Icons/']) assert.equal(validateRecord('armor', helmet(icon)), undefined, icon);
-  for (const icon of ['icons/x', 'icons//', '../icons/', 'icons/../']) assert.match(validateRecord('armor', helmet(icon))!.why, /icon/, icon);
+  for (const icon of ['icons/x', 'icons//', '../icons/', 'icons/../']) srcMatch(validateRecord('armor', helmet(icon))!.why, /icon/, icon);
 });

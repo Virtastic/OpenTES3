@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -166,8 +167,8 @@ test('look-ab helpers: rest hours, the settings read back, the contact sheet', o
   const rows = p.shots.map((s: Any, i: number) => ({ ...s, frameP50: 10 + i, ssim: 0.9, diffShare: 0.05, ...(i === 0 ? { error: 'not at the hill' } : {}) }));
   const html = m.contactSheet(p, rows);
   assert.equal((html.match(/<img /g) ?? []).length, p.shots.length - 1);
-  assert.match(html, /<h2>OT3-957: /);
-  assert.match(html, /class="e">not at the hill</);
+  srcMatch(html, /<h2>OT3-957: /);
+  srcMatch(html, /class="e">not at the hill</);
   assert.ok(!/<h2>OT3-955/.test(html), 'only the tickets in the plan');
 });
 
@@ -201,14 +202,14 @@ test('look-ab clock: s990 rests under restSky = personal on a frozen clock, and 
   assert.equal(rules.get('time')?.get('scale'), '0', 'the world clock is frozen');
   // The 17eabffd readings, a clock left at the start hour, nothing read: all problems.
   for (const hour of [9.16, 9.11, 9.21, 9.02, 9, NaN]) {
-    assert.match(String(m.hourCheck({ h0: 9, rest: 3, hour, want: 12 })), /want 12; rest:3 from 9/, `hour ${hour}`);
+    srcMatch(String(m.hourCheck({ h0: 9, rest: 3, hour, want: 12 })), /want 12; rest:3 from 9/, `hour ${hour}`);
   }
-  assert.match(m.hourCheck({ h0: 9, rest: 3, hour: 9.02, want: 12, when: 'after the last shot' }), /after the last shot/);
+  srcMatch(m.hourCheck({ h0: 9, rest: 3, hour: 9.02, want: 12, when: 'after the last shot' }), /after the last shot/);
   assert.equal(m.hourCheck({ h0: 9, rest: 3, hour: 12, want: 12 }), null);
   assert.equal(m.hourCheck({ h0: 9, rest: 3, hour: 11.9, want: 12 }), null);
   assert.equal(m.hourCheck({ h0: 11.9, rest: 0, hour: 11.9, want: 12 }), null, 'already there: no rest, no problem');
   assert.equal(m.hourCheck({ h0: 20, rest: 4, hour: 0.1, want: 0 }), null, 'across midnight');
-  assert.match(m.hourCheck({ h0: 20, rest: 4, hour: 23.5, want: 0 }), /no rest|rest:4/);
+  srcMatch(m.hourCheck({ h0: 20, rest: 4, hour: 23.5, want: 0 }), /no rest|rest:4/);
   assert.equal(m.hourOff(23.9, 0.1), 0.2);
   assert.equal(m.hourOff(12, 0), 12);
   assert.ok(Number.isNaN(m.hourOff(NaN, 12)));
@@ -254,26 +255,26 @@ test('look-ab variants through the page: each switch writes its engine key, and 
 
 test('s990 is wired: a MEASURE_ON scenario over the look-ab plan, its id unique, documented', opts, () => {
   const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
-  assert.match(s, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
-  assert.match(s, /from '\.\.\/look-ab\.mjs'/);
-  assert.match(s, /from '\.\.\/image-diff\.mjs'/);
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /export const serverRules = SERVER_RULES;/);
-  assert.match(s, /hourCheck\(\{ h0, rest, hour: out\.hour, want \}\)/);
-  assert.match(s, /hourCheck\(\{ h0, rest, hour: out\.hourEnd, want, when: 'after the last shot' \}\)/);
-  assert.match(s, /harness-out', 'look-ab'/);
+  srcMatch(s, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
+  srcMatch(s, /from '\.\.\/look-ab\.mjs'/);
+  srcMatch(s, /from '\.\.\/image-diff\.mjs'/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /export const serverRules = SERVER_RULES;/);
+  srcMatch(s, /hourCheck\(\{ h0, rest, hour: out\.hour, want \}\)/);
+  srcMatch(s, /hourCheck\(\{ h0, rest, hour: out\.hourEnd, want, when: 'after the last shot' \}\)/);
+  srcMatch(s, /harness-out', 'look-ab'/);
   // The camera is set up and every pose read back and settled (OT3-955..958 after 17eabffd).
-  assert.match(s, /runLine\(ctx, c, 'fargoth', 'DisableVanityMode'\)/);
-  assert.match(s, /runLine\(ctx, c, 'fargoth', 'PCForce1stPerson'\)/);
-  assert.match(s, /poseCheck\(want, await poseNow\(c\)\)/);
-  assert.match(s, /settleVerdict\(samples, /);
-  assert.match(s, /for \(const view of run\.path\)/);
-  assert.match(s, /poseSpread\(/);
+  srcMatch(s, /runLine\(ctx, c, 'fargoth', 'DisableVanityMode'\)/);
+  srcMatch(s, /runLine\(ctx, c, 'fargoth', 'PCForce1stPerson'\)/);
+  srcMatch(s, /poseCheck\(want, await poseNow\(c\)\)/);
+  srcMatch(s, /settleVerdict\(samples, /);
+  srcMatch(s, /for \(const view of run\.path\)/);
+  srcMatch(s, /poseSpread\(/);
   assert.ok(!/faceTarget|snapTo\(/.test(s), 'no relative aim, no loose snap');
   const ids = readdirSync(join(WB, 'mp-scenarios')).filter((f) => /^s990[-.]/.test(f));
   assert.deepEqual(ids, ['s990-look-ab.mjs'], 'the id is unique');
-  assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /\| s990 \| s990-look-ab\.mjs \| MEASUREMENT/);
-  assert.match(readFileSync(join(ROOT, 'docs', 'MEASUREMENTS.md'), 'utf8'), /\| OT3-955[^\n]*SCENARIOS="s990"[^\n]*look-ab\/index\.json/);
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /\| s990 \| s990-look-ab\.mjs \| MEASUREMENT/);
+  srcMatch(readFileSync(join(ROOT, 'docs', 'MEASUREMENTS.md'), 'utf8'), /\| OT3-955[^\n]*SCENARIOS="s990"[^\n]*look-ab\/index\.json/);
 });
 
 /** player.lua's face: handler, as written (the eye at z + 100, yaw atan2(dx, dy), pitch -asin(dz / len)). */
@@ -309,7 +310,7 @@ test('look-ab poses: every view an absolute pose, face: turns to its yaw/pitch f
   assert.equal(m.snapCommand(m.poseOf('hill-coast')), 'snapto:-7737,-59620,6000');
   assert.equal(m.angleDiff(179, -179), -2);
   assert.equal(m.angleDiff(-170, 170), 20);
-  assert.match(m.faceCommand({ x: 0, y: 0, z: 0 }, 90, 0), /^face:100000\.0,0\.0,100\.0$/, 'no exponent, no -0');
+  srcMatch(m.faceCommand({ x: 0, y: 0, z: 0 }, 90, 0), /^face:100000\.0,0\.0,100\.0$/, 'no exponent, no -0');
 });
 
 test('look-ab pose check: position, body and camera read back within tolerance, or a reason', opts, async () => {
@@ -325,7 +326,7 @@ test('look-ab pose check: position, body and camera read back within tolerance, 
   assert.equal(orbit.ok, false);
   assert.equal(orbit.camera, true);
   assert.equal(orbit.turned, false);
-  assert.match(orbit.off.join('; '), /camera mode Vanity \(wanted FirstPerson\); camera yaw -101/);
+  srcMatch(orbit.off.join('; '), /camera mode Vanity \(wanted FirstPerson\); camera yaw -101/);
   const moved = m.poseCheck(want, mirror({ x: want.x + 40 }));
   assert.deepEqual([moved.ok, moved.moved, moved.turned], [false, true, false]);
   const turned = m.poseCheck(want, mirror({ yaw: rad(81), cam: { mode: 'FirstPerson', yaw: rad(81), pitch: rad(3.5) } }));
@@ -336,7 +337,7 @@ test('look-ab pose check: position, body and camera read back within tolerance, 
   // An engine baked before the mirror had pitch and cam: never a pass, and says to rebake.
   const stale = m.poseCheck(want, { x: want.x, y: want.y, z: 87, yaw: rad(78.7) });
   assert.equal(stale.ok, false);
-  assert.match(stale.off.join('; '), /no pitch .*rebake.*no camera .*rebake/);
+  srcMatch(stale.off.join('; '), /no pitch .*rebake.*no camera .*rebake/);
   assert.equal(m.poseCheck(want, null).ok, false);
 });
 
@@ -361,7 +362,7 @@ test('look-ab settle: waits for the streamed loads and the paging to stop and th
   // Never quiet: gives up at the cap and says what kept moving.
   const cap = run((t) => s(t, { pagingGroups: t }));
   assert.deepEqual([cap.done, cap.settled, cap.atMs], [true, false, 30000]);
-  assert.match(cap.reason, /^cap 30000 ms: pagingGroups \d+ -> \d+/);
+  srcMatch(cap.reason, /^cap 30000 ms: pagingGroups \d+ -> \d+/);
   // An engine with no paging counter (null) is judged on the rest.
   assert.equal(run((t) => s(t, { pagingGroups: null, pagingInstances: null })).settled, true);
   assert.deepEqual(m.settleVerdict([], o), { done: false, settled: false, atMs: 0, reason: 'no sample yet' });
@@ -411,8 +412,8 @@ test('OT3-958: a thick weather frame that is mostly fog is still a scene for s99
   assert.equal(sceneStats(img).scene, false, 'the clear-weather rule still flags it');
   assert.equal(sceneStats(img, { maxDominant: 0.8 }).scene, true, 'the thick-weather rule takes it');
   const src = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
-  assert.match(src, /export const THICK = new Set\(\['foggy'/);
-  assert.match(src, /sceneStats\(img, \{ maxDominant: THICK\.has\(run\.weather\) \|\| VIEWS\[view\]\.sky \? 0\.8 : 0\.5 \}\)/);
+  srcMatch(src, /export const THICK = new Set\(\['foggy'/);
+  srcMatch(src, /sceneStats\(img, \{ maxDominant: THICK\.has\(run\.weather\) \|\| VIEWS\[view\]\.sky \? 0\.8 : 0\.5 \}\)/);
 });
 
 // OT3-925 (b14215c9): [Video] web sun glare draws the sun flash and the glare on WebGL2, on by
@@ -435,7 +436,7 @@ test('OT3-925: the sun model is the engine\'s, and hill-sun faces the sun inside
   assert.ok(rm.includes('osg::Vec3f position = -direction;') && rm.includes('position.z() = 400.f - std::abs(position.x());'), 'renderingmanager.cpp sun position');
   const cfg = readFileSync(engineSrc('files/openmw.cfg'), 'utf8');
   for (const [k, v] of [['Sunrise_Time', 6], ['Sunset_Time', 18], ['Sunset_Duration', 2], ['Sun_Glare_Fader_Angle_Max', 30]] as const) {
-    assert.match(cfg, new RegExp(`^fallback=Weather_${k},${v}(\\.0)?$`, 'm'), k);
+    srcMatch(cfg, new RegExp(`^fallback=Weather_${k},${v}(\\.0)?$`, 'm'), k);
   }
   // Noon: 75 deg up, south-east (the s990 hour is no hour to face the sun at); peak 13: due south.
   const noon = m.sunPosition(12);
@@ -465,7 +466,7 @@ test('OT3-925: the sun model is the engine\'s, and hill-sun faces the sun inside
     assert.ok(ang < 12, `hour ${h}: ${ang} deg from the sun, well inside the cone and the frame`);
   }
   const settings = readFileSync(engineSrc('files/settings-default.cfg'), 'utf8');
-  assert.match(settings, /^field of view = 60\.0$/m, 'the vertical field of view SUN_ABOVE_DEG is chosen for');
+  srcMatch(settings, /^field of view = 60\.0$/m, 'the vertical field of view SUN_ABOVE_DEG is chosen for');
   // The glare's colour and alpha as SunGlareCallback draws them (skyutil.cpp), which glareVerdict's thresholds assume.
   const sky = readFileSync(engineSrc('apps/openmw/mwrender/skyutil.cpp'), 'utf8');
   assert.ok(sky.includes('float fade = value * mSunGlareFaderMax;') && sky.includes('fade *= mTimeOfDayFade * mGlareView * visibleRatio;'));
@@ -512,11 +513,11 @@ test('OT3-925: glareVerdict passes the wash the engine adds and nothing else', o
   // Nothing drawn (the pre-b14215c9 WebGL2): the frames alike but for a cloud.
   const same = m.glareVerdict(base, { ...base, r: base.r + 1, lum: base.lum + 0.5 });
   assert.equal(same.ok, false);
-  assert.match(same.reason, /^no sun glare against the base: luminance \+0\.5 \(wanted >= \+6\), red - blue \+1 \(wanted >= \+4\)$/);
+  srcMatch(same.reason, /^no sun glare against the base: luminance \+0\.5 \(wanted >= \+6\), red - blue \+1 \(wanted >= \+4\)$/);
   // Brighter but white (a cloud bank moved in front of the base's sun): not the glare.
   const white = m.glareVerdict(base, { r: base.r + 20, g: base.g + 20, b: base.b + 20, lum: base.lum + 20 });
   assert.equal(white.ok, false);
-  assert.match(white.reason, /red - blue \+0/);
+  srcMatch(white.reason, /red - blue \+0/);
   assert.equal(m.glareVerdict(null, lit).ok, false);
   // channelMeans over a decoded image (what s990 hands it).
   const img = { width: 2, height: 1, data: new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]) };
@@ -529,17 +530,17 @@ test('OT3-925: s990 rests each boot to its own hour, judges the clocks per hour,
   assert.equal(m.hourSpreadOf([{ want: 12, hour: 12 }, { want: 12, hour: 9.1 }]), 2.9);
   assert.equal(m.hourSpreadOf([{ want: 0, hour: 23.9 }, { want: 0, hour: 0.1 }]), 0.2, 'across midnight');
   const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
-  assert.match(s, /const want = run\.hour \?\? HOUR;/);
-  assert.match(s, /restHoursTo\(h0, want\)/);
-  assert.match(s, /hourSpreadOf\(runs\.map\(\(r\) => \(\{ want: r\.wantHour, hour: r\.hour \}\)\)\)/);
-  assert.match(s, /if \(p\.asserts\.includes\('glare'\)\) \{[\s\S]*?row\.glare = glareVerdict\(baseRow\?\.means, row\.means\);/);
-  assert.match(s, /\.concat\(glareFails\)/);
-  assert.match(s, /maxDominant: THICK\.has\(run\.weather\) \|\| VIEWS\[view\]\.sky \? 0\.8 : 0\.5/);
+  srcMatch(s, /const want = run\.hour \?\? HOUR;/);
+  srcMatch(s, /restHoursTo\(h0, want\)/);
+  srcMatch(s, /hourSpreadOf\(runs\.map\(\(r\) => \(\{ want: r\.wantHour, hour: r\.hour \}\)\)\)/);
+  srcMatch(s, /if \(p\.asserts\.includes\('glare'\)\) \{[\s\S]*?row\.glare = glareVerdict\(baseRow\?\.means, row\.means\);/);
+  srcMatch(s, /\.concat\(glareFails\)/);
+  srcMatch(s, /maxDominant: THICK\.has\(run\.weather\) \|\| VIEWS\[view\]\.sky \? 0\.8 : 0\.5/);
   const html = m.contactSheet(m.buildPlan({ tickets: ['925'] }), [
     { ticket: 'OT3-925', variant: 'high-nosunglare', view: 'hill-sun', file: 'a.png', frameP50: 16 },
     { ticket: 'OT3-925', variant: 'high-base', view: 'hill-sun', file: 'b.png', frameP50: 17, ssim: 0.7, diffShare: 0.9, glare: { ok: false, dLum: 0.2, dWarm: 0 } },
   ]);
-  assert.match(html, /glare: luminance 0\.2, red - blue 0 \(NOT DRAWN\)/);
+  srcMatch(html, /glare: luminance 0\.2, red - blue 0 \(NOT DRAWN\)/);
 });
 
 test('OT3-925: a boot whose frame threw names the exception, not the timeout of the next command', opts, async () => {
@@ -553,8 +554,8 @@ test('OT3-925: a boot whose frame threw names the exception, not the timeout of 
   assert.ok(m.engineStopped(['[pump] frame threw: ' + 'x'.repeat(1000)])!.length <= 300);
   // s990 reports it in the boot's error and fails a boot whose frame threw even when its steps passed.
   const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
-  assert.match(s, /const stopped = engineStopped\(c\?\.jsErrors\?\.\(\)\);\n\s+const msg = stopped \? `the engine stopped \(\$\{stopped\}\); then: \$\{errMsg\(e\)\}` : errMsg\(e\);/);
-  assert.match(s, /if \(stopped\) \{ out\.engineStopped = stopped; out\.problems\.push\(`the engine stopped: \$\{stopped\}`\);/);
+  srcMatch(s, /const stopped = engineStopped\(c\?\.jsErrors\?\.\(\)\);\n\s+const msg = stopped \? `the engine stopped \(\$\{stopped\}\); then: \$\{errMsg\(e\)\}` : errMsg\(e\);/);
+  srcMatch(s, /if \(stopped\) \{ out\.engineStopped = stopped; out\.problems\.push\(`the engine stopped: \$\{stopped\}`\);/);
 });
 
 // OT3-918 (53e84629): bloomlinear.omwfx's `sample` locals became `texel`; the proof is a WebGL2
@@ -603,8 +604,8 @@ test('OT3-1131: ?meshalpha=0 against the default page, both counting GL calls, o
   assert.ok(after.asserts.includes('nif'));
   // s1350 is s990 with this ticket by default.
   const s1350 = readFileSync(join(WB, 'mp-scenarios', 's1350-mop-flora.mjs'), 'utf8');
-  assert.match(s1350, /process\.env\.MEASURE_LOOK_TICKETS \?\?= 'OT3-1131'/);
-  assert.match(s1350, /await import\('\.\/s990-look-ab\.mjs'\)/);
+  srcMatch(s1350, /process\.env\.MEASURE_LOOK_TICKETS \?\?= 'OT3-1131'/);
+  srcMatch(s1350, /await import\('\.\/s990-look-ab\.mjs'\)/);
 });
 
 test('OT3-1131: nifErrors reads NIF load failures and mesh fix mismatches, and nothing else', opts, async () => {
@@ -625,8 +626,8 @@ test('OT3-1131: nifErrors reads NIF load failures and mesh fix mismatches, and n
   assert.deepEqual(m.nifErrors(ok), []);
   assert.deepEqual(m.nifErrors(undefined), []);
   const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
-  assert.match(s, /out\.nifErrors = nifErrors\(c\?\.logMatches\?\.\(NIF_ERROR_RE\) \?\? \[\]\);/);
-  assert.match(s, /if \(run\.asserts\?\.includes\('nif'\)\) \{[\s\S]*?else if \(out\.nifErrors\.length\) out\.problems\.push\(/);
+  srcMatch(s, /out\.nifErrors = nifErrors\(c\?\.logMatches\?\.\(NIF_ERROR_RE\) \?\? \[\]\);/);
+  srcMatch(s, /if \(run\.asserts\?\.includes\('nif'\)\) \{[\s\S]*?else if \(out\.nifErrors\.length\) out\.problems\.push\(/);
 });
 
 test('OT3-918: shaderErrors reads OSG\'s compile/link failures, the compilers\' reserved-word errors and the fx errors, and nothing else', opts, async () => {
@@ -654,8 +655,8 @@ test('OT3-918: shaderErrors reads OSG\'s compile/link failures, the compilers\' 
   for (const l of bad) assert.ok(m.SHADER_ERROR_RE.test(l), l);
   // s990 reads the whole boot's console with it, records it per boot and fails the asserting run.
   const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
-  assert.match(s, /out\.shaderErrors = shaderErrors\(c\?\.logMatches\?\.\(SHADER_ERROR_RE\) \?\? \[\]\);/);
-  assert.match(s, /if \(run\.asserts\?\.includes\('shaders'\)\) \{[\s\S]*?else if \(out\.shaderErrors\.length\) out\.problems\.push\(/);
+  srcMatch(s, /out\.shaderErrors = shaderErrors\(c\?\.logMatches\?\.\(SHADER_ERROR_RE\) \?\? \[\]\);/);
+  srcMatch(s, /if \(run\.asserts\?\.includes\('shaders'\)\) \{[\s\S]*?else if \(out\.shaderErrors\.length\) out\.problems\.push\(/);
   // The page writes the chain from ?ppchain= (decoded) unless ?pp=0.
   const html = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : '';
   if (html) assert.ok(html.includes("var m=/[?&]ppchain=([^&]*)/.exec(location.search);") && html.includes('decodeURIComponent(m[1])'), 'the page\'s ?ppchain= switch');
@@ -704,9 +705,9 @@ test('OT3-1108: the engine actor counter read per frame, and the share of the dr
 
 test('OT3-1108: s990 reads the counter on every shot and fails a ?noactors=1 boot whose actors still draw', opts, () => {
   const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
-  assert.match(s, /actorDrawsOf\(ad0, JSON\.parse\(String\(await c\.eval\(ACTOR_SAMPLE\)/);
-  assert.match(s, /if \(run\.params\.noactors && !\(actorDraws && actorDraws\.main === 0\)\)/);
-  assert.match(s, /row\.actorShare = actorShare\(baseRow\?\.glDraws, row\.glDraws\)/);
+  srcMatch(s, /actorDrawsOf\(ad0, JSON\.parse\(String\(await c\.eval\(ACTOR_SAMPLE\)/);
+  srcMatch(s, /if \(run\.params\.noactors && !\(actorDraws && actorDraws\.main === 0\)\)/);
+  srcMatch(s, /row\.actorShare = actorShare\(baseRow\?\.glDraws, row\.glDraws\)/);
 });
 
 test('OT3-1108: the page -- ?noactors=1 calls the engine hook every frame when it exists, and the telemetry carries actorDraws=', page, () => {
@@ -726,8 +727,8 @@ test('OT3-1108: the page -- ?noactors=1 calls the engine hook every frame when i
   assert.equal(L.omwActorDrawsTelemetry(null, { main: 1, frame: 4 }), '');
   assert.equal(L.omwActorDrawsTelemetry({ main: 1, frame: 4 }, { main: 1, frame: 4 }), '');
   // Wired: the pump re-applies it each frame, the telemetry line takes the window's growth.
-  assert.match(html, /window\.__omwNoActors = omwNoActors\(location\.search, Module\)/);
-  assert.match(html, /\+ omwActorDrawsTelemetry\(lastActorDraws, \(lastActorDraws = globalThis\.__omwActorDraws \|\| null\)\)/);
+  srcMatch(html, /window\.__omwNoActors = omwNoActors\(location\.search, Module\)/);
+  srcMatch(html, /\+ omwActorDrawsTelemetry\(lastActorDraws, \(lastActorDraws = globalThis\.__omwActorDraws \|\| null\)\)/);
 });
 
 test('OT3-1104: two night boots (?dither=0 and the default), the default asserted to have every dark level', opts, async () => {
@@ -746,14 +747,14 @@ test('OT3-1104: two night boots (?dither=0 and the default), the default asserte
   // The verdict: gaps fail, a full range passes, a shot with nothing in the range says so.
   assert.deepEqual([m.LEVELS_FROM, m.LEVELS_TO], [3, 30]);
   assert.equal(m.levelsVerdict({ gaps: [5, 7, 9], pixels: 900, empty: false }).ok, false);
-  assert.match(m.levelsVerdict({ gaps: [5, 7, 9], pixels: 900, empty: false }).reason, /5, 7, 9/);
+  srcMatch(m.levelsVerdict({ gaps: [5, 7, 9], pixels: 900, empty: false }).reason, /5, 7, 9/);
   assert.equal(m.levelsVerdict({ gaps: [], pixels: 900, empty: false }).ok, true);
   assert.equal(m.levelsVerdict({ gaps: [3, 4], pixels: 0, empty: true }).ok, true);
   assert.equal(m.levelsVerdict(null).ok, false);
   // s990 judges the pair with it and fails the run on a posterized default shot.
   const s = readFileSync(join(WB, 'mp-scenarios', 's990-look-ab.mjs'), 'utf8');
-  assert.match(s, /if \(p\.asserts\.includes\('levels'\)\) \{[\s\S]*?levelsVerdict\(gb\)/);
-  assert.match(s, /rows\.filter\(\(r\) => r\.levels && !r\.levels\.ok\)/);
+  srcMatch(s, /if \(p\.asserts\.includes\('levels'\)\) \{[\s\S]*?levelsVerdict\(gb\)/);
+  srcMatch(s, /rows\.filter\(\(r\) => r\.levels && !r\.levels\.ok\)/);
 });
 
 test('OT3-1126: the Bitter Coast tree views ride the OT3-964 boots (?meshalpha=0 before, the default after), aimed at the tree', opts, async () => {

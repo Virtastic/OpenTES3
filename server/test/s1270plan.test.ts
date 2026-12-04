@@ -9,6 +9,7 @@
 // plans MV_ParalyzedBarbarian in its misc slice (the `fullgame` preset).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { code, holdersOf, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -17,12 +18,12 @@ const skip = skipWithout(FILE);
 
 test('s1270: one scenario of that id, two cures, the leak check, documented in JOURNEY.md', { skip }, () => {
   const s = readFileSync(FILE!, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /QUEST = 'mv_paralyzedbarbarian'/);
-  assert.match(s, /\{ topic: 'enchantment', expectInfo: INFO\.enchant \}, \{ choice: 1, expectInfo: INFO\.potionPath \}/);
-  assert.match(s, /\{ topic: 'potion of cure common disease', expectInfo: INFO\.cure \}/);
-  assert.match(s, /await cure\(ctx, f, a, 0\);[\s\S]*leaked[\s\S]*await cure\(ctx, f, b, Math\.PI\);/);
-  assert.match(journeyText(), journeyRow('s1270'), 'JOURNEY.md has the s1270 row');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /QUEST = 'mv_paralyzedbarbarian'/);
+  srcMatch(s, /\{ topic: 'enchantment', expectInfo: INFO\.enchant \}, \{ choice: 1, expectInfo: INFO\.potionPath \}/);
+  srcMatch(s, /\{ topic: 'potion of cure common disease', expectInfo: INFO\.cure \}/);
+  srcMatch(s, /await cure\(ctx, f, a, 0\);[\s\S]*leaked[\s\S]*await cure\(ctx, f, b, Math\.PI\);/);
+  srcMatch(journeyText(), journeyRow('s1270'), 'JOURNEY.md has the s1270 row');
 });
 
 test('s1270 on the retail masters: the INFOs, hisin_deep_raed, the Icecap and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
@@ -40,7 +41,7 @@ test('s1270 on the retail masters: the INFOs, hisin_deep_raed, the Icecap and th
     const info = infoOf(db, w.topic, m.INFO[k]!);
     assert.ok(info, `INFO ${m.INFO[k]} (${k}) is in "${w.topic}"`);
     assert.equal(info.actor, m.HISIN, `${k}: the speaker`);
-    assert.match(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
+    srcMatch(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
     if (w.choice) assert.ok(info.conds.some((c) => c.fn === '50' && c.value === w.choice), `${k} answers choice ${w.choice}`);
   }
   const cure = infoOf(db, 'potion of cure common disease', m.INFO.cure!)!;
@@ -48,7 +49,7 @@ test('s1270 on the retail masters: the INFOs, hisin_deep_raed, the Icecap and th
   assert.ok(infoOf(db, 'spell to cure disease', m.INFO.spellCure!)!.conds.some((c) => c.name === 'mv_paralyzedbarbarian' && c.value === 65), 'the spell credit is for 65');
   const hs = scriptOn(db, m.HISIN);
   assert.equal(hs.name, 'hisin_deep_raed');
-  assert.match(code(hs.text), /GetJournalIndex "MV_ParalyzedBarbarian" < 100 \)\s+if \( GetSpell "WitchWither" == 0 \)\s+Journal "MV_ParalyzedBarbarian" 65\s+ForceGreeting/i, 'his script credits a cure it did not see');
+  srcMatch(code(hs.text), /GetJournalIndex "MV_ParalyzedBarbarian" < 100 \)\s+if \( GetSpell "WitchWither" == 0 \)\s+Journal "MV_ParalyzedBarbarian" 65\s+ForceGreeting/i, 'his script credits a cure it did not see');
   assert.deepEqual(holdersOf(items, m.ICECAP), [m.HISIN], 'the Icecap is his alone');
   assert.deepEqual(placesOf(db, m.HISIN).map((p) => p.cell), [m.ROAD]);
   const p = plan('mv_paralyzedbarbarian');

@@ -5,6 +5,7 @@
 // list what an account typed (moderation.db record_texts, /records).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { makeChatFilter } from '../src/core/chat';
 import { screenRecordTexts } from '../src/core/m7';
@@ -48,7 +49,7 @@ test('RecordCreate over the wire: the name others see is masked, the author is t
   c.sendEvent('RecordCreate', { tempId: 1, kind: 'potion', data: POTION('Grief Brew') });
   const told = (await c.waitEvent('ChatMessage', (v) => /word filter/.test(String((v as { text?: unknown }).text)))).value as { channel: string; text: string };
   assert.equal(told.channel, 'server');
-  assert.match(told.text, /name of your potion .* masked \("\*\*\*\*\* Brew"\)/);
+  srcMatch(told.text, /name of your potion .* masked \("\*\*\*\*\* Brew"\)/);
   const ack = (await c.waitEvent('RecordCreateAck')).value as { tempId: number; recordNetId: string };
   assert.equal(ack.tempId, 1, 'masked, not refused: the author keeps the item');
   c.sendEvent('RecordCreate', { tempId: 2, kind: 'potion', data: POTION('Restore Brew') });
@@ -76,12 +77,12 @@ test('RecordCreate over the wire: the name others see is masked, the author is t
   const admin = new Admin({ audit: new AdminAudit(dataDir), allow: () => true, motd: () => '', setMotd: () => {}, moderation, accounts, roster } as never);
   const staff = { id: 9, name: 'Mod', accountKey: 'mod', rank: 1 } as Player;
   const out = String(await admin.exec(staff, 'records', ['Brewer']));
-  assert.match(out, /Brewer: 2 custom record text\(s\)/);
-  assert.match(out, new RegExp(`${ack.recordNetId} \\(Brewer\\) name: "Grief Brew" \\[masked\\]`));
-  assert.match(out, new RegExp(`${honest} \\(Brewer\\) name: "Restore Brew"$`, 'm'));
-  assert.match(String(await admin.exec(staff, 'records', [])), /usage/i);
-  assert.match(String(await admin.exec(staff, 'records', ['Nobody'])), /No account named/);
-  assert.match(String(await admin.exec({ ...staff, rank: 0 } as Player, 'records', ['Brewer'])), /rank|permission|staff/i);
+  srcMatch(out, /Brewer: 2 custom record text\(s\)/);
+  srcMatch(out, new RegExp(`${ack.recordNetId} \\(Brewer\\) name: "Grief Brew" \\[masked\\]`));
+  srcMatch(out, new RegExp(`${honest} \\(Brewer\\) name: "Restore Brew"$`, 'm'));
+  srcMatch(String(await admin.exec(staff, 'records', [])), /usage/i);
+  srcMatch(String(await admin.exec(staff, 'records', ['Nobody'])), /No account named/);
+  srcMatch(String(await admin.exec({ ...staff, rank: 0 } as Player, 'records', ['Brewer'])), /rank|permission|staff/i);
   c.close(); d.close();
   await c.closed; await d.closed;
 });

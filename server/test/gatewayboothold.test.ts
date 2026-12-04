@@ -9,6 +9,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { mkdtempSync } from 'node:fs';
@@ -87,7 +88,7 @@ test('a dial to a booting world is held, then spliced once the world is up', asy
     const pending = dial(h.dir.port, `/w/${h.id}`);
     setTimeout(h.goUp, 600);
     const { got, ms } = await pending;
-    assert.match(got, /101 Switching Protocols/, `the held dial must reach the world, got ${JSON.stringify(got)}`);
+    srcMatch(got, /101 Switching Protocols/, `the held dial must reach the world, got ${JSON.stringify(got)}`);
     assert.ok(ms >= 500, `answered after ${ms} ms, before the world was up`);
   } finally {
     upstream.close();
@@ -99,7 +100,7 @@ test('a world that never comes up still fails the dial, after the hold', async (
   const h = await harness(400);
   try {
     const { got } = await dial(h.dir.port, `/w/${h.id}`);
-    assert.match(got, /502/, 'the client retry ladder can only run if the dial fails');
+    srcMatch(got, /502/, 'the client retry ladder can only run if the dial fails');
   } finally {
     await h.cleanup();
   }
@@ -109,7 +110,7 @@ test('an unknown world is still refused at once', async () => {
   const h = await harness(5000);
   try {
     const { got, ms } = await dial(h.dir.port, '/w/priv-nobody-00000000');
-    assert.match(got, /502/);
+    srcMatch(got, /502/);
     // "At once" = well inside the 5 s hold, not a wall-clock budget a loaded machine can miss.
     assert.ok(ms < 2500, `took ${ms} ms: an unknown world was held`);
   } finally {

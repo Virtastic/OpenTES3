@@ -11,6 +11,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -92,18 +93,18 @@ test('OT3-1081: an avatar\'s swing forgives the lag it was aimed through, within
 test('OT3-1081: getHitContact and the hit\'s reach recheck use the slack for avatars only', srcOpts, () => {
   const cc = readFileSync(COMBAT, 'utf8');
   const slackFn = cc.slice(cc.indexOf('float avatarMeleeSlack('), cc.indexOf('bool isInMeleeReach('));
-  assert.match(slackFn, /attacker == getPlayer\(\)\s*\|\| !MWMP::isAvatar\(attacker\.getCellRef\(\)\.getRefNum\(\)\)\)\s*return 0\.f;/);
-  assert.match(slackFn, /MWMP::meleeLagSlack\(target\.getClass\(\)\.getCurrentSpeed\(target\)\)/);
+  srcMatch(slackFn, /attacker == getPlayer\(\)\s*\|\| !MWMP::isAvatar\(attacker\.getCellRef\(\)\.getRefNum\(\)\)\)\s*return 0\.f;/);
+  srcMatch(slackFn, /MWMP::meleeLagSlack\(target\.getClass\(\)\.getCurrentSpeed\(target\)\)/);
   const contact = cc.slice(cc.indexOf('std::pair<MWWorld::Ptr, osg::Vec3f> getHitContact('), cc.indexOf('bool friendlyHit('));
-  assert.match(contact, /const float slack = whyNot \? avatarMeleeSlack\(actor, target\) : 0\.f;/);
-  assert.match(contact, /!isInMeleeReach\(actor, target, reach \+ slack\)/);
-  assert.match(contact, /MWMP::inMeleeArc\(actorToTargetRaw\.x\(\), actorToTargetRaw\.y\(\), actorDirXY\.x\(\), actorDirXY\.y\(\),\s*fCombatAngleXY, slack\)/);
+  srcMatch(contact, /const float slack = whyNot \? avatarMeleeSlack\(actor, target\) : 0\.f;/);
+  srcMatch(contact, /!isInMeleeReach\(actor, target, reach \+ slack\)/);
+  srcMatch(contact, /MWMP::inMeleeArc\(actorToTargetRaw\.x\(\), actorToTargetRaw\.y\(\), actorDirXY\.x\(\), actorDirXY\.y\(\),\s*fCombatAngleXY, slack\)/);
   // OT3-1416: the contact is ranked vanilla-first, so the slack never steals a blow from a body in plain reach.
-  assert.match(contact, /const bool inVanilla = !behind && !wide && isInMeleeReach\(actor, target, reach\);/);
-  assert.match(contact, /MWMP::meleeContactBetter\(inVanilla, dist, !result\.isEmpty\(\), !lagged, minDist\)/);
-  assert.doesNotMatch(contact, /dist >= minDist \|\|/);
+  srcMatch(contact, /const bool inVanilla = !behind && !wide && isInMeleeReach\(actor, target, reach\);/);
+  srcMatch(contact, /MWMP::meleeContactBetter\(inVanilla, dist, !result\.isEmpty\(\), !lagged, minDist\)/);
+  srcNoMatch(contact, /dist >= minDist \|\|/);
   // whyNot is the avatar test (an NPC's swing keeps slack 0 and vanilla's checks).
-  assert.match(contact, /const bool whyNot = actor != getPlayer\(\) && MWMP::isAvatar\(actor\.getCellRef\(\)\.getRefNum\(\)\);/);
+  srcMatch(contact, /const bool whyNot = actor != getPlayer\(\) && MWMP::isAvatar\(actor\.getCellRef\(\)\.getRefNum\(\)\);/);
   const npc = readFileSync(NPC, 'utf8');
-  assert.match(npc, /MWMechanics::getMeleeWeaponReach\(ptr, weapon\) \+ MWMechanics::avatarMeleeSlack\(ptr, victim\)\)\)\s*\{\s*say\("out of reach"\);/);
+  srcMatch(npc, /MWMechanics::getMeleeWeaponReach\(ptr, weapon\) \+ MWMechanics::avatarMeleeSlack\(ptr, victim\)\)\)\s*\{\s*say\("out of reach"\);/);
 });

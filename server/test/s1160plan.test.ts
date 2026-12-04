@@ -10,22 +10,23 @@
 // same lines.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { expectedIds, filters, infoOf, landingOf, loadedAt, plansOf, resultHas, retail, scriptOn, shape, skipRetail, skipUnless, src } from './tmaplan';
 
 const FILE = 's1160-temple-seven-graces.mjs';
 
 test('s1160: one scenario of that id, the shrines library, the leak check, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /from '\.\/_pilgrimage\.mjs'/);
-  assert.match(s, /QUEST = 'tt_sevengraces'/);
-  assert.match(s, /TULS = 'tuls valen'/);
-  assert.match(s, /seam\(ctx, c, 'a Temple member by the faction: hook/);
-  assert.match(s, /walk\(ctx, b, ORDER\.filter\(\(k\) => k !== LAST\)\)/, 'B walks six graces before asking');
-  assert.match(s, /f\.add\(`B, with six graces of seven/, 'a finished answer to B is a finding');
+  srcMatch(s, /from '\.\/_pilgrimage\.mjs'/);
+  srcMatch(s, /QUEST = 'tt_sevengraces'/);
+  srcMatch(s, /TULS = 'tuls valen'/);
+  srcMatch(s, /seam\(ctx, c, 'a Temple member by the faction: hook/);
+  srcMatch(s, /walk\(ctx, b, ORDER\.filter\(\(k\) => k !== LAST\)\)/, 'B walks six graces before asking');
+  srcMatch(s, /f\.add\(`B, with six graces of seven/, 'a finished answer to B is a finding');
   const lib = src('_pilgrimage.mjs');
-  assert.match(lib, /seam\(ctx, c, `the walk to /);
-  assert.match(lib, /seam\(ctx, c, `the offering /);
-  assert.match(lib, /bot\(c, `msgbox:\$\{n\}`/, 'the box is answered by its own button');
+  srcMatch(lib, /seam\(ctx, c, `the walk to /);
+  srcMatch(lib, /seam\(ctx, c, `the offering /);
+  srcMatch(lib, /bot\(c, `msgbox:\$\{n\}`/, 'the box is answered by its own button');
 });
 
 test('s1160 on the retail masters: the lines, the steward, the shrines and the planner agree', { skip: skipRetail(FILE) }, async () => {

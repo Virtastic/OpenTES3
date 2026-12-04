@@ -11,6 +11,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -83,19 +84,19 @@ test('finding 147: an order on a not-yet-marked actor is kept for the mark, once
 test('finding 147: setPuppet(on) flushes the kept orders; AddSpell and Set/Mod<Skill|Attribute> defer, dynamic stats do not', srcOpts, () => {
   const p = readFileSync(PUPPETS, 'utf8');
   const setPuppet = p.slice(p.indexOf('void setPuppet(ESM::RefNum ref, bool on)'), p.indexOf('void setPuppetAiState('));
-  assert.match(setPuppet, /puppets\(\)\.insert\(ref\);\s*flushDeferredOrders\(ref\);/);
+  srcMatch(setPuppet, /puppets\(\)\.insert\(ref\);\s*flushDeferredOrders\(ref\);/);
   const defers = p.slice(p.indexOf('bool defersOrder(const MWWorld::Ptr& target)'), p.indexOf('void deferOrder(ScriptNote note)'));
-  assert.match(defers, /defersOrderWhen\(isClient\(\)/);
-  assert.match(defers, /ref\.hasContentFile\(\) && target\.getClass\(\)\.isActor\(\), isPuppet\(ref\), isPlayerPuppet\(ref\) \|\| isAvatar\(ref\)/);
+  srcMatch(defers, /defersOrderWhen\(isClient\(\)/);
+  srcMatch(defers, /ref\.hasContentFile\(\) && target\.getClass\(\)\.isActor\(\), isPuppet\(ref\), isPlayerPuppet\(ref\) \|\| isAvatar\(ref\)/);
   const flush = p.slice(p.indexOf('void flushDeferredOrders(ESM::RefNum ref)'));
-  assert.match(flush.slice(0, 400), /deferredOrders\(\)\.take\(ref\)\)\s*recordScriptNote\(std::move\(note\)\);/);
+  srcMatch(flush.slice(0, 400), /deferredOrders\(\)\.take\(ref\)\)\s*recordScriptNote\(std::move\(note\)\);/);
 
   const s = readFileSync(STATS, 'utf8');
   const body = (name: string) => s.slice(s.indexOf(name), s.indexOf('\n    }\n', s.indexOf(name)));
   for (const fn of ['void orderBaseStat(', 'void noteSpellOrder(']) {
     const b = body(fn);
-    assert.match(b, /const bool now = MWMP::ordersPuppet\(ptr\);\s*if \(!now && !MWMP::defersOrder\(ptr\)\)\s*return;/, fn);
-    assert.match(b, /if \(now\)\s*MWMP::recordScriptNote\(std::move\(note\)\);\s*else\s*MWMP::deferOrder\(std::move\(note\)\);/, fn);
+    srcMatch(b, /const bool now = MWMP::ordersPuppet\(ptr\);\s*if \(!now && !MWMP::defersOrder\(ptr\)\)\s*return;/, fn);
+    srcMatch(b, /if \(now\)\s*MWMP::recordScriptNote\(std::move\(note\)\);\s*else\s*MWMP::deferOrder\(std::move\(note\)\);/, fn);
   }
-  assert.doesNotMatch(body('bool orderDynamic('), /defersOrder/, 'a per-frame drain must not arrive summed');
+  srcNoMatch(body('bool orderDynamic('), /defersOrder/, 'a per-frame drain must not arrive summed');
 });

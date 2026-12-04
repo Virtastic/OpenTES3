@@ -8,6 +8,7 @@
 // misc slice (the `fullgame` preset).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { code, holdersOf, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -16,12 +17,12 @@ const skip = skipWithout(FILE);
 
 test('s1269: one scenario of that id, both endings, documented in JOURNEY.md', { skip }, () => {
   const s = readFileSync(FILE!, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /QUEST = 'ms_arenimtomb'/);
-  assert.match(s, /answer\(ctx, f, a, 1, INFO\.give, 0\)/, 'A hands the amulet over');
-  assert.match(s, /answer\(ctx, f, b, 2, INFO\.keep, Math\.PI\)/, 'B keeps it');
-  assert.match(s, /c\.cmd\(`loot:\$\{REMAINS\}:\$\{AMULET\}`\)/);
-  assert.match(journeyText(), journeyRow('s1269'), 'JOURNEY.md has the s1269 row');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /QUEST = 'ms_arenimtomb'/);
+  srcMatch(s, /answer\(ctx, f, a, 1, INFO\.give, 0\)/, 'A hands the amulet over');
+  srcMatch(s, /answer\(ctx, f, b, 2, INFO\.keep, Math\.PI\)/, 'B keeps it');
+  srcMatch(s, /c\.cmd\(`loot:\$\{REMAINS\}:\$\{AMULET\}`\)/);
+  srcMatch(journeyText(), journeyRow('s1269'), 'JOURNEY.md has the s1269 row');
 });
 
 test('s1269 on the retail masters: the INFOs, the amulet, satyanaScript and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
@@ -40,7 +41,7 @@ test('s1269 on the retail masters: the INFOs, the amulet, satyanaScript and the 
     const info = infoOf(db, w.topic, m.INFO[k]!);
     assert.ok(info, `INFO ${m.INFO[k]} (${k}) is in "${w.topic}"`);
     assert.equal(info.actor, m.SATYANA, `${k}: the speaker`);
-    assert.match(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
+    srcMatch(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
     if (w.choice) assert.ok(info.conds.some((c) => c.fn === '50' && c.value === w.choice), `${k} answers choice ${w.choice}`);
   }
   assert.ok(infoOf(db, greeting(m.INFO.found!)!, m.INFO.found!)!.conds.some((c) => c.name === m.AMULET && c.cmp === '2' && c.value === 0), 'her question wants the amulet held');
@@ -50,8 +51,8 @@ test('s1269 on the retail masters: the INFOs, the amulet, satyanaScript and the 
   const ss = scriptOn(db, m.SATYANA);
   assert.equal(ss.name, 'satyanascript');
   const t = code(ss.text);
-  assert.match(t, /GetJournalIndex MS_ArenimTomb >= 100 \)\s+if \( CellChanged == 1 \)\s+Disable/i, 'gone from 100 on a cell change');
-  assert.match(t, /Player->GetItemCount "amulet_Agustas_unique" > 0 \)[\s\S]*?GetDistance Player <= 256 \)[\s\S]*?ForceGreeting/i, 'the ForceGreeting with the amulet');
+  srcMatch(t, /GetJournalIndex MS_ArenimTomb >= 100 \)\s+if \( CellChanged == 1 \)\s+Disable/i, 'gone from 100 on a cell change');
+  srcMatch(t, /Player->GetItemCount "amulet_Agustas_unique" > 0 \)[\s\S]*?GetDistance Player <= 256 \)[\s\S]*?ForceGreeting/i, 'the ForceGreeting with the amulet');
   const p = plan('ms_arenimtomb');
   assert.ok(p, 'the planner plans ms_arenimtomb');
   assert.equal(p.steps.find((x) => x.stage === 50)?.expectInfo, m.INFO.amulet);

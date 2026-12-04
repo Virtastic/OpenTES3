@@ -9,6 +9,7 @@
 // placements, and the planner's steps for both quests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -22,12 +23,12 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1182: one scenario of that id, the two Hlaalu endings, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1182-/.test(f)), ['s1182-hlaalu-grandmaster-two-endings.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /killUntil\(ctx, a, HLAALU\.target[\s\S]*converse\(ctx, b, HLAALU\.duke, \[\{ topic: 'camonna tong' \}\]/, 'B asks Vedam only after A\'s kill');
-  assert.match(s, /if \(saidB\.includes\(INFO\.killedOrvas\)\) f\.add/, 'the dead-count leak is a finding');
-  assert.match(s, /handOver\(ctx, a, ROBE, 1/, 'the robe is a logged seam');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /killUntil\(ctx, a, HLAALU\.target[\s\S]*converse\(ctx, b, HLAALU\.duke, \[\{ topic: 'camonna tong' \}\]/, 'B asks Vedam only after A\'s kill');
+  srcMatch(s, /if \(saidB\.includes\(INFO\.killedOrvas\)\) f\.add/, 'the dead-count leak is a finding');
+  srcMatch(s, /handOver\(ctx, a, ROBE, 1/, 'the robe is a logged seam');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1182 \| s1182-hlaalu-grandmaster-two-endings\.mjs \|/m, 'JOURNEY.md has the s1182 row');
+  srcMatch(journey, /^\| s1182 \| s1182-hlaalu-grandmaster-two-endings\.mjs \|/m, 'JOURNEY.md has the s1182 row');
 });
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
@@ -66,14 +67,14 @@ test('s1182 on the retail masters: the INFOs, Vedam\'s order, the halls and the 
     const info = db.dials.get(topic)?.infos.get(id(k));
     assert.ok(info, `INFO ${k} (${id(k)}) is not in "${topic}"`);
     assert.equal(info.actor, actor, `INFO ${k} is said by ${info.actor}`);
-    for (const r of result) assert.match(info.result.replace(/\r?\n/g, ' | ').trim(), r, `INFO ${k}: result ${JSON.stringify(info.result)}`);
+    for (const r of result) srcMatch(info.result.replace(/\r?\n/g, ' | ').trim(), r, `INFO ${k}: result ${JSON.stringify(info.result)}`);
     assert.ok(filter(info.conds), `INFO ${k}'s filter: ${JSON.stringify(info.conds)}`);
   }
   // The Hlaalu rank lines: pcRank 7 (the scenario's 8, 1-based) for the take and Tholer's first line;
   // the Orvas-is-dead line is for Hlaalu members.
   for (const k of ['saryoniTake', 'failed']) assert.equal(ex.infos.get(id(k))?.pcRank, 7, `INFO ${k}'s PC rank`);
   assert.equal(db.dials.get('camonna tong')!.infos.get(id('killedOrvas'))!.pcFaction, 'hlaalu');
-  assert.match(s, /faction: 'hlaalu', rank: 8,/);
+  srcMatch(s, /faction: 'hlaalu', rank: 8,/);
   // Vedam's order: the dead line answers before the deal line and the go-and-see line, and the take
   // line comes last.
   const order = ex.order.get('camonna tong')!.list;

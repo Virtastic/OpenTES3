@@ -6,15 +6,16 @@
 // the scenario reaches (engine order); where they stand; the planner's steps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { checkBeside, checkLines, checkShape, choiceCond, firstLine, journalCond, plannerSteps, skipRetail, skipShape, source, type Line } from './fullgameplan';
 
 const ID = 's1147', FILE = 's1147-east-empire-courier.mjs';
 
 test('s1147: one scenario, EB_Express, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /QUEST = 'eb_express', LLAALAM = 'llaalam dredil', JZHIRR = "j'zhirr"/);
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /g0 \+ 75/, "Llaalam's 75 gold");
+  srcMatch(s, /QUEST = 'eb_express', LLAALAM = 'llaalam dredil', JZHIRR = "j'zhirr"/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /g0 \+ 75/, "Llaalam's 75 gold");
 });
 
 const holds = (item: string, cmp: string) => (c: { type: string; name: string; cmp: string }[]) => c.some((x) => x.type === '5' && x.name === item && x.cmp === cmp);

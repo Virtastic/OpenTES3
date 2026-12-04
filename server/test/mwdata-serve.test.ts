@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -268,7 +269,7 @@ test('a mod file revalidates by ETag; retail stays immutable; ranges survive', a
   const s = await serve(dir, 'serve');
   try {
     const retail = await fetch(`${s.base}/mwdata/Morrowind.esm`);
-    assert.match(retail.headers.get('cache-control') ?? '', /immutable/);
+    srcMatch(retail.headers.get('cache-control') ?? '', /immutable/);
 
     const v1 = await fetch(`${s.base}/mwdata/mods/a-mod/A.esp`);
     assert.equal(v1.headers.get('cache-control'), 'private, no-cache');
@@ -345,7 +346,7 @@ test('OT3-523: a whole GET of a content file is compressed (br, else gzip); a Ra
     assert.equal(br.status, 200);
     assert.equal(br.h['content-encoding'], 'br');
     assert.equal(br.h.vary, 'accept-encoding');
-    assert.match(String(br.h['cache-control']), /^private/, 'never in a shared cache');
+    srcMatch(String(br.h['cache-control']), /^private/, 'never in a shared cache');
     assert.ok(br.body.length < esm.length / 10, 'smaller on the wire');
     assert.ok(brotliDecompressSync(br.body).equals(esm), 'decodes to the file');
     assert.equal((await get(s.base, { 'accept-encoding': 'br', 'if-none-match': String(br.h.etag) })).status, 304);

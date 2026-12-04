@@ -13,6 +13,7 @@
 // guard. Fails on 1d545cd5 at the last check.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,15 +40,15 @@ const code = (s: string): string => s.replace(/\/\/[^\n]*/g, '');
 test('the ?start= boot arms the auto-chargen, which closes the name window past the OK button', { skip }, () => {
   const html = readFileSync(HTML, 'utf8');
   // OT3-253 (e12785bf): &autochargen=0 opts a ?start= boot out (s1011); every other ?start= boot keeps it.
-  assert.match(html, /if \(\/\[\?&\]start=\/\.test\(location\.search\)(?: && !\/\[\?&\]autochargen=0\(\?:&\|\$\)\/\.test\(location\.search\))?\) ENV\.OPENMW_QA_AUTOCHARGEN='1';/,
+  srcMatch(html, /if \(\/\[\?&\]start=\/\.test\(location\.search\)(?: && !\/\[\?&\]autochargen=0\(\?:&\|\$\)\/\.test\(location\.search\))?\) ENV\.OPENMW_QA_AUTOCHARGEN='1';/,
     'a ?start= boot (every harness relog) runs with the auto-chargen on');
   const cpp = readFileSync(CPP, 'utf8');
   const frame = code(body(cpp, 'void CharacterCreation::onFrame(float duration)'));
-  assert.match(frame, /getenv\("OPENMW_QA_AUTOCHARGEN"\)[\s\S]*if \(mNameDialog\) \{ onNameDialogDone\(mNameDialog\.get\(\)\); return; \}/,
+  srcMatch(frame, /getenv\("OPENMW_QA_AUTOCHARGEN"\)[\s\S]*if \(mNameDialog\) \{ onNameDialogDone\(mNameDialog\.get\(\)\); return; \}/,
     'the auto-chargen calls the name window\'s done handler directly (no OK button, no empty check)');
   const ok = code(body(readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwgui', 'textinput.cpp'), 'utf8'),
     'void TextInputDialog::onOkClicked'));
-  assert.match(ok, /getCaption\(\)\.empty\(\)/, 'the OK button refuses an empty name (the only check on that path)');
+  srcMatch(ok, /getCaption\(\)\.empty\(\)/, 'the OK button refuses an empty name (the only check on that path)');
 });
 
 test('the name window\'s done handler never writes an empty name over the record', { skip }, () => {
@@ -56,9 +57,9 @@ test('the name window\'s done handler never writes an empty name over the record
   assert.equal(calls, 1, 'one setPlayerName in the handler');
   // The one call sits in the branch taken only when something was typed.
   const guarded = /const std::string (\w+) = mNameDialog->getTextInput\(\);\s*if \(!\1\.empty\(\)\)\s*\{[^}]*setPlayerName\(mPlayerName\);[^}]*\}/;
-  assert.match(done, guarded, 'setPlayerName runs only for a non-empty input (an empty one keeps the record\'s name)');
-  assert.doesNotMatch(done, /mPlayerName = mNameDialog->getTextInput\(\);\s*MWBase::Environment::get\(\)\.getMechanicsManager\(\)->setPlayerName/,
+  srcMatch(done, guarded, 'setPlayerName runs only for a non-empty input (an empty one keeps the record\'s name)');
+  srcNoMatch(done, /mPlayerName = mNameDialog->getTextInput\(\);\s*MWBase::Environment::get\(\)\.getMechanicsManager\(\)->setPlayerName/,
     'the input is not written unconditionally');
   // And the empty branch remembers the record's own name, so a later window (or the review) shows it.
-  assert.match(done, /else\s*mPlayerName = MWBase::Environment::get\(\)\.getWorld\(\)->getPlayerPtr\(\)\.get<ESM::NPC>\(\)->mBase->mName;/);
+  srcMatch(done, /else\s*mPlayerName = MWBase::Environment::get\(\)\.getWorld\(\)->getPlayerPtr\(\)\.get<ESM::NPC>\(\)->mBase->mName;/);
 });

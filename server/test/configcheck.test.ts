@@ -6,6 +6,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -109,14 +110,14 @@ test('engine pin empty and enforce not refuse are WARNs', () => {
 test('trustedProxies empty is an ERROR for the playtest and a WARN for production; it says how to verify from the log', () => {
   const f = run({ limits: { trustedProxies: '[]' } }).findings.find((x) => x.rule === 'proxy.trusted')!;
   assert.equal(f.severity, 'ERROR');
-  assert.match(f.fix!, /conn\.open/);
+  srcMatch(f.fix!, /conn\.open/);
   assert.deepEqual(sev(run({ limits: { trustedProxies: '[]' } }, 'production').findings, 'proxy.trusted'), ['WARN']);
 });
 
 test('cdnClientIpHeader without cdnRanges is an ERROR (boot refuses it too)', () => {
   const r = run({ limits: { cdnClientIpHeader: '"cf-connecting-ip"' } });
   assert.deepEqual(sev(r.findings, 'proxy.invalid'), ['ERROR']);
-  assert.match(r.findings.find((x) => x.rule === 'proxy.invalid')!.reason, /needs \[limits\]\.cdnRanges/);
+  srcMatch(r.findings.find((x) => x.rule === 'proxy.invalid')!.reason, /needs \[limits\]\.cdnRanges/);
   assert.deepEqual(sev(run({ limits: { cdnClientIpHeader: '"cf-connecting-ip"', cdnRanges: '["198.51.100.0/24"]' } }).findings, 'proxy.invalid'), []);
 });
 
@@ -152,15 +153,15 @@ test('publicBase / returnUrl / redirectUri not https: ERROR for production, WARN
 test('probationHours > 0 is INFO for a playtest and says what testers experience', () => {
   const f = run({ limits: { probationHours: '24' } }).findings.find((x) => x.rule === 'limits.probation')!;
   assert.equal(f.severity, 'INFO');
-  assert.match(f.reason, /no global chat/);
-  assert.match(f.reason, /may drop and sell \(OT3-1102\)/); // probation no longer contains
+  srcMatch(f.reason, /no global chat/);
+  srcMatch(f.reason, /may drop and sell \(OT3-1102\)/); // probation no longer contains
 });
 
 test('finding 061: scriptClasses off is a WARN (the decided production setting is on), on is OK', () => {
   assert.deepEqual(sev(run({ sharing: { scriptClasses: 'true' } }).findings, 'sharing.script_classes'), ['OK']);
   const off = run({ sharing: { scriptClasses: 'false' } }).findings.find((x) => x.rule === 'sharing.script_classes')!;
   assert.equal(off.severity, 'WARN');
-  assert.match(off.reason, /061/);
+  srcMatch(off.reason, /061/);
 });
 
 test('questEffectCheck enforce, killEffectCheck enforce: WARN', () => {
@@ -177,7 +178,7 @@ test('notifications configured without the two outage events: WARN', () => {
   const r = run({ notifications: { events: '["server.crash"]' } });
   const f = r.findings.find((x) => x.rule === 'notify.outage')!;
   assert.equal(f.severity, 'WARN');
-  assert.match(f.reason, /sim\.outage_alert and sim\.outage_recovered/);
+  srcMatch(f.reason, /sim\.outage_alert and sim\.outage_recovered/);
 });
 
 test('OT3-308: the admission valve off is a WARN; either knob on is OK (release decision 9)', () => {
@@ -215,12 +216,12 @@ test('a test-only environment switch is reported', () => {
 test('a file the loader refuses exits 2 with the loader message', () => {
   const r = checkText('[engine]\nenforce = "nope"\n', { profile: 'playtest', env: {} });
   assert.equal(r.code, 2);
-  assert.match(r.text, /server would not boot/);
+  srcMatch(r.text, /server would not boot/);
 });
 
 test('the report never prints a secret value', () => {
   const r = run({ admin: { dashboardToken: '"s3cr3t-dashboard-value-xyz-123456"' } });
-  assert.doesNotMatch(r.text, /s3cr3t|0123456789abcdef0123456789abcdef|hooks\.example/);
+  srcNoMatch(r.text, /s3cr3t|0123456789abcdef0123456789abcdef|hooks\.example/);
 });
 
 test('the boot summary is one line with rule ids and no values', () => {
@@ -362,7 +363,7 @@ test('the pin is judged against the engine being served: refuse + stale = ERROR,
   const stale = served({}, 'fedcba987654');
   assert.deepEqual(sev(stale.findings, 'engine.pin_served'), ['ERROR']);
   assert.equal(stale.code, 1, 'refuses the deploy: every player would get BAD_ENGINE');
-  assert.match(stale.findings.find((f) => f.rule === 'engine.pin_served')!.fix ?? '', /pin = "fedcba987654"/);
+  srcMatch(stale.findings.find((f) => f.rule === 'engine.pin_served')!.fix ?? '', /pin = "fedcba987654"/);
   assert.deepEqual(sev(served({ engine: { enforce: '"warn"' } }, 'fedcba987654').findings, 'engine.pin_served'), ['WARN']);
   assert.deepEqual(sev(served({ engine: { enforce: '"off"' } }, 'fedcba987654').findings, 'engine.pin_served'), ['INFO']);
   assert.deepEqual(sev(served({}, '0123456789AB').findings, 'engine.pin_served'), ['OK'], 'case-insensitive');
@@ -391,12 +392,12 @@ test('a peerClientScripts override that drops the OT3-900/901 scripts is a WARN'
   assert.deepEqual(sev(ok.findings, 'sharing.peer_client_scripts'), [], 'the default has them');
   const old = run({ sharing: { scriptClasses: 'false', peerClientScripts: '["strong*"]' } });
   assert.deepEqual(sev(old.findings, 'sharing.peer_client_scripts'), ['WARN']);
-  assert.match(old.findings.find((f) => f.rule === 'sharing.peer_client_scripts')!.reason, /dagothdoordetector, endgame, ashvampire/);
+  srcMatch(old.findings.find((f) => f.rule === 'sharing.peer_client_scripts')!.reason, /dagothdoordetector, endgame, ashvampire/);
   assert.deepEqual(sev(run({ sharing: { scriptClasses: 'false', peerClientScripts: '["Strong*", "DagothDoorDetector", "EndGame", "AshVampire", "DreamerWorkerScript", "mine"]' } }).findings, 'sharing.peer_client_scripts'), []);
   // finding 037: a list written before dreamerworkerscript joined the default is told so.
   const four = run({ sharing: { scriptClasses: 'false', peerClientScripts: '["strong*", "dagothdoordetector", "endgame", "ashvampire"]' } });
   assert.deepEqual(sev(four.findings, 'sharing.peer_client_scripts'), ['WARN']);
-  assert.match(four.findings.find((f) => f.rule === 'sharing.peer_client_scripts')!.reason, /lacks dreamerworkerscript /);
+  srcMatch(four.findings.find((f) => f.rule === 'sharing.peer_client_scripts')!.reason, /lacks dreamerworkerscript /);
   assert.deepEqual(sev(run({ sharing: { peerClientScripts: '["strong*"]', scriptClasses: 'true' } }).findings, 'sharing.peer_client_scripts'), [], 'ignored with scriptClasses on');
 });
 
@@ -418,8 +419,8 @@ test('open sign-up without serveToAll is a WARN; with it, INFO; invite-only or c
     assert.deepEqual(sev(run({ content: { serveToAll: 'false' } }, profile).findings, 'content.serve_all'), ['WARN'], profile);
     const both = run({ content: { serveToAll: 'false', serveToInvited: 'true' } }, profile).findings.find((f) => f.rule === 'content.serve_all')!;
     assert.equal(both.severity, 'WARN', 'serveToInvited alone does not cover open sign-up');
-    assert.match(both.reason, /serveToInvited does not reach it/);
-    assert.match(both.fix!, /serveToAll = true/);
+    srcMatch(both.reason, /serveToInvited does not reach it/);
+    srcMatch(both.fix!, /serveToAll = true/);
     assert.deepEqual(sev(run({}, profile).findings, 'content.serve_all'), ['INFO'], `${profile}: on`);
     assert.deepEqual(sev(run({ content: { serveToAll: 'false' }, login: { requireInvite: 'true' } }, profile).findings, 'content.serve_all'), [], 'invite-only');
     assert.deepEqual(sev(run({ content: { serveToAll: 'false' }, login: { allowRegistration: 'false' } }, profile).findings, 'content.serve_all'), [], 'closed');

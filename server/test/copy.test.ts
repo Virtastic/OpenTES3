@@ -4,6 +4,7 @@
 // or switching worlds: there is one shared world.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -18,9 +19,9 @@ test('tour and launcher copy describe one shared world', opts, () => {
   assert.equal(FORBIDDEN.test(tours), false, 'tour text');
   const launcher = readFileSync(join(root, 'play', 'launcher.html'), 'utf8');
   for (const m of launcher.matchAll(/<p class="cs-sub">([^<]*)<\/p>/g)) assert.equal(FORBIDDEN.test(m[1]!), false, m[1]);
-  assert.match(tours, /same world/);
+  srcMatch(tours, /same world/);
   // OT3-452: the first-session tasks the tour must teach.
-  assert.match(tours, /Invite and follow/);
-  assert.match(tours, /If you fall/);
-  assert.match(tours, /alone/);
+  srcMatch(tours, /Invite and follow/);
+  srcMatch(tours, /If you fall/);
+  srcMatch(tours, /alone/);
 });

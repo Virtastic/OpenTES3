@@ -5,6 +5,7 @@
 // are tested by the host C++ driver (mwmp/test/ledgeguard_test.cpp, via ledgeguard.test.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseCliffStand, packageLabel } from '../src/core/cliffstands';
@@ -27,17 +28,17 @@ test('OT3-1611: a peer cliff-stand line parses into actor, spot, target distance
 
 test('OT3-1611: the server counts every cliff-stand line from the peer', () => {
   const s = readFileSync(join(import.meta.dirname, '..', 'src', 'server.ts'), 'utf8');
-  assert.match(s, /const stand = parseCliffStand\(text\);\s*if \(stand\) \{\s*metrics\.cliffStands\.inc\(\{ package: packageLabel\(stand\.pkg\) \}\);/);
+  srcMatch(s, /const stand = parseCliffStand\(text\);\s*if \(stand\) \{\s*metrics\.cliffStands\.inc\(\{ package: packageLabel\(stand\.pkg\) \}\);/);
   const m = readFileSync(join(import.meta.dirname, '..', 'src', 'metrics.ts'), 'utf8');
-  assert.match(m, /cliffStands: reg\(new Counter\('opentes3_cliff_stands_total'/);
+  srcMatch(m, /cliffStands: reg\(new Counter\('opentes3_cliff_stands_total'/);
 });
 
 test('OT3-1611: the engine says the line the server parses, after 20 s, rate limited per walker', existsSync(PKG) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
   const s = readFileSync(PKG, 'utf8');
-  assert.match(s, /if \(MWMP::isSimPeer\(\) && mCutStand\.update\(\{ position\.x\(\), position\.y\(\), position\.z\(\) \}, duration\)\)\s*Log\(Debug::Info\) << "\[mp\] cliff stand on peer: "/);
+  srcMatch(s, /if \(MWMP::isSimPeer\(\) && mCutStand\.update\(\{ position\.x\(\), position\.y\(\), position\.z\(\) \}, duration\)\)\s*Log\(Debug::Info\) << "\[mp\] cliff stand on peer: "/);
   for (const piece of ['" stood "', '" s at ("', '"), target "', '" u, drop "', '" u, package "']) assert.ok(s.includes(piece), piece);
   // Only at the cut edge: any other outcome restarts the stand.
-  assert.match(s, /return false;\s*\}\s*mCutStand\.clear\(\);\s*if \(isDestReached \|\| mPathFinder\.checkPathCompleted\(\)\)/);
+  srcMatch(s, /return false;\s*\}\s*mCutStand\.clear\(\);\s*mCutWait\.clear\(\);\s*if \(isDestReached\)\s*mLegYield = false;\s*if \(isDestReached \|\| mPathFinder\.checkPathCompleted\(\)\)/);
   const hdr = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp', 'ledgeguard.hpp'), 'utf8');
-  assert.match(hdr, /float minSecs = 20\.f;\s*float every = 60\.f;/);
+  srcMatch(hdr, /float minSecs = 20\.f;\s*float every = 60\.f;/);
 });

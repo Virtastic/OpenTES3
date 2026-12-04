@@ -3,6 +3,7 @@
 // OT3-199: daily guild contracts, party-shared.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { bountyBoard, contractFor, dayOf, GUILDS, inTown, POOLS } from '../src/plugins/builtin/bounty-board';
 import type { PluginApi } from '../src/plugins/api';
 import type { Config } from '../src/config';
@@ -102,7 +103,7 @@ test('arrival tells a member their guilds\' boards', () => {
   const { api, chats } = fakeApi({ members: { 1: ['morag tong'] } });
   bountyBoard.onPlayerJoinWorld!(api, { id: 1, name: 'P1', rank: 0 });
   assert.equal(chats.length, 1);
-  assert.match(chats[0]!.text, /Morag Tong contract today/);
+  srcMatch(chats[0]!.text, /Morag Tong contract today/);
 });
 
 // THE WIRING: a peer-reported death reaches the plugin with the human as witness, and the

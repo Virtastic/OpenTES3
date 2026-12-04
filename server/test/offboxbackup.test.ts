@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,10 +40,10 @@ function run(backupLine: string, withErasures: boolean): { code: number | null; 
 test('ships the archive the backup tool names, and erasures.jsonl when present', { skip }, () => {
   const r = run('backup ok: 9 dbs -> /data/backups/sqlite-2026-11-17T03-17-00-123Z.tar.gz (123456 bytes)', true);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.calls[0] ?? '', /^exec opentes3-mp node tools\/backup-sqlite\.mjs --data \/data --keep 48$/);
-  assert.match(r.calls[1] ?? '', /rclone\/rclone:1\.68\.2 copy \/data\/backups\/sqlite-2026-11-17T03-17-00-123Z\.tar\.gz off:bucket\/sqlite\/$/);
-  assert.match(r.calls[2] ?? '', / copy \/data\/erasures\.jsonl off:bucket\/sqlite\/$/);
-  assert.match(r.calls[1] ?? '', /:\/data:ro /, 'the rclone container mounts the data read-only');
+  srcMatch(r.calls[0] ?? '', /^exec opentes3-mp node tools\/backup-sqlite\.mjs --data \/data --keep 48$/);
+  srcMatch(r.calls[1] ?? '', /rclone\/rclone:1\.68\.2 copy \/data\/backups\/sqlite-2026-11-17T03-17-00-123Z\.tar\.gz off:bucket\/sqlite\/$/);
+  srcMatch(r.calls[2] ?? '', / copy \/data\/erasures\.jsonl off:bucket\/sqlite\/$/);
+  srcMatch(r.calls[1] ?? '', /:\/data:ro /, 'the rclone container mounts the data read-only');
 });
 
 test('no erasures.jsonl: only the archive is shipped', { skip }, () => {
@@ -54,6 +55,6 @@ test('no erasures.jsonl: only the archive is shipped', { skip }, () => {
 test('fails, and ships nothing, when the backup output names no archive', { skip }, () => {
   const r = run('backup FAILED: integrity_check', false);
   assert.notEqual(r.code, 0);
-  assert.match(r.out, /no archive path/);
+  srcMatch(r.out, /no archive path/);
   assert.equal(r.calls.length, 1, 'only the docker exec ran');
 });

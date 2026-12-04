@@ -11,6 +11,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -158,6 +159,6 @@ test('s198: C joins the party beside the mark, never on the bodies already stand
   const [sx = NaN, sy = NaN] = spot, [cx = NaN, cy = NaN] = c;
   assert.ok(Math.hypot(cx - sx, cy - sy) >= 128, `C_SPOT ${s.C_SPOT} is within 128 u of the mark`);
   assert.equal(Math.floor(cx / 8192) + ',' + Math.floor(cy / 8192), '-2,-7', 'C_SPOT left cell -2,-7');
-  assert.match(src, /c\.cmd\('snapto:' \+ C_SPOT\)/, "C's step-3 snap is not C_SPOT");
-  assert.doesNotMatch(src, /c\.cmd\('snapto:' \+ SPOT\)/, 'C still snaps onto the mark');
+  srcMatch(src, /c\.cmd\('snapto:' \+ C_SPOT\)/, "C's step-3 snap is not C_SPOT");
+  srcNoMatch(src, /c\.cmd\('snapto:' \+ SPOT\)/, 'C still snaps onto the mark');
 });

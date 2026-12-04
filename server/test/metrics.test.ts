@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 const PEER_PASS = 'peer-secret-1'; // grants only ever go to the sim peer
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { Counter, Histogram, Gauge, metrics, renderMetrics, resetMetrics } from '../src/metrics';
 import { TestClient, tmpDataDir } from './helpers';
@@ -56,7 +57,7 @@ test('metrics: Prometheus renderer output shape', async (t) => {
     h.observe({ store: 'x' }, 0.5);
     h.observe({ store: 'x' }, 30);
     const text = h.toText();
-    assert.match(text, /^# TYPE test_dur_seconds histogram$/m);
+    srcMatch(text, /^# TYPE test_dur_seconds histogram$/m);
     assert.equal(sample(text, 'test_dur_seconds_bucket{store="x",le="0.1"}'), 1);
     assert.equal(sample(text, 'test_dur_seconds_bucket{store="x",le="1"}'), 2); // cumulative
     assert.equal(sample(text, 'test_dur_seconds_bucket{store="x",le="+Inf"}'), 3);
@@ -225,11 +226,11 @@ test('metrics: /metrics endpoint access control', async (t) => {
 
     const ok = await fetch(`${base}/metrics`, { headers: { authorization: `Bearer ${TOKEN}` } });
     assert.equal(ok.status, 200);
-    assert.match(ok.headers.get('content-type') ?? '', /^text\/plain/);
+    srcMatch(ok.headers.get('content-type') ?? '', /^text\/plain/);
     assert.equal(ok.headers.get('access-control-allow-origin'), null); // scraper endpoint, not a browser one
     const body = await ok.text();
-    assert.match(body, /^# HELP omwmp_connections_opened_total /m);
-    assert.match(body, /^# TYPE omwmp_sessions_in_world gauge$/m);
+    srcMatch(body, /^# HELP omwmp_connections_opened_total /m);
+    srcMatch(body, /^# TYPE omwmp_sessions_in_world gauge$/m);
   });
 
   await t.test('/status stays public and unauthenticated', async () => {
@@ -252,8 +253,8 @@ test('metrics: /metrics endpoint access control', async (t) => {
 test('metrics: every registered metric renders a HELP and TYPE line', () => {
   const text = renderMetrics();
   for (const name of Object.values(metrics).map((m) => m.name)) {
-    assert.match(text, new RegExp(`^# HELP ${name} `, 'm'), `${name} HELP`);
-    assert.match(text, new RegExp(`^# TYPE ${name} `, 'm'), `${name} TYPE`);
+    srcMatch(text, new RegExp(`^# HELP ${name} `, 'm'), `${name} HELP`);
+    srcMatch(text, new RegExp(`^# TYPE ${name} `, 'm'), `${name} TYPE`);
   }
 });
 
@@ -271,8 +272,8 @@ test('metrics: no series carries a world label', () => {
     un1(); un2();
     assert.ok(!text.includes('world='), 'no world label anywhere');
     assert.ok(!/omwmp_worlds_/.test(text), 'no worlds gauges');
-    assert.match(text, /omwmp_sessions_in_region\{region="vvardenfell"\} 3/);
-    assert.match(text, /omwmp_peer_up\{region="vvardenfell"\} 1/);
+    srcMatch(text, /omwmp_sessions_in_region\{region="vvardenfell"\} 3/);
+    srcMatch(text, /omwmp_peer_up\{region="vvardenfell"\} 1/);
   } finally {
     if (prev === undefined) delete process.env['OMW_WORLD_ID'];
     else process.env['OMW_WORLD_ID'] = prev;
@@ -293,9 +294,9 @@ test('OT3-713: /metrics carries every family under the new and the old prefix, s
   const oldSet = new Set(old);
   const missing = fresh.filter((l) => !oldSet.has(`omwmp_${l.slice('opentes3_'.length)}`));
   assert.deepEqual(missing.slice(0, 3), [], 'each sample has its old twin with the same labels and value');
-  assert.match(text, /^# TYPE opentes3_connections_opened_total counter$/m);
-  assert.match(text, /^# TYPE omwmp_connections_opened_total counter$/m, 'the old name keeps its TYPE');
-  assert.match(text, /^# HELP omwmp_connections_opened_total /m);
+  srcMatch(text, /^# TYPE opentes3_connections_opened_total counter$/m);
+  srcMatch(text, /^# TYPE omwmp_connections_opened_total counter$/m, 'the old name keeps its TYPE');
+  srcMatch(text, /^# HELP omwmp_connections_opened_total /m);
   // No family is split: every old-prefix line comes after every new-prefix line.
   const lastNew = lines.reduce((at, l, i) => (l.includes('opentes3_') && !l.includes('omwmp_') ? i : at), -1);
   const firstOld = lines.findIndex((l) => /^(# (HELP|TYPE) )?omwmp_/.test(l));
@@ -305,6 +306,6 @@ test('OT3-713: /metrics carries every family under the new and the old prefix, s
 
 test('OT3-713: renderMetrics({ legacy: false }) is the new names only (the admin summary)', () => {
   const text = renderMetrics({ legacy: false });
-  assert.doesNotMatch(text, /^(# (HELP|TYPE) )?omwmp_/m);
-  assert.match(text, /^opentes3_connections_opened_total /m);
+  srcNoMatch(text, /^(# (HELP|TYPE) )?omwmp_/m);
+  srcMatch(text, /^opentes3_connections_opened_total /m);
 });

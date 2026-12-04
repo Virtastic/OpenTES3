@@ -8,6 +8,7 @@
 // browser; what Chrome does with them was measured on Chromium 157 (the module's comments).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -92,8 +93,8 @@ test('letterKey / imeTyping: one update per letter, with its preedit', opts, asy
 
 test('the harness sends each step\'s calls on the client\'s page session', opts, () => {
   const h = readFileSync(HARNESS, 'utf8');
-  assert.match(h, /import \{ imeStep[^}]*\} from '\.\/harness-input\.mjs';/);
-  assert.match(h, /handle\.imeCompose = async \(steps, gapMs = 60\) => \{\n\s+for \(const step of steps\) \{\n\s+for \(const \{ method, params \} of imeStep\(step\)\) await bsend\(method, params, sessionId\);/);
+  srcMatch(h, /import \{ imeStep[^}]*\} from '\.\/harness-input\.mjs';/);
+  srcMatch(h, /handle\.imeCompose = async \(steps, gapMs = 60\) => \{\n\s+for \(const step of steps\) \{\n\s+for \(const \{ method, params \} of imeStep\(step\)\) await bsend\(method, params, sessionId\);/);
 });
 
 test('tabletEmulation: an iPad-class landscape viewport, touch on with no mouse, mouse turned into touches', opts, async () => {
@@ -137,12 +138,12 @@ test('touchTracker: each call lists only the finger that changes; a lift ends th
 
 test('the harness: a tablet is emulated BEFORE the page loads; fingers go through the tracker on the page session', opts, () => {
   const h = readFileSync(HARNESS, 'utf8');
-  assert.match(h, /import \{ imeStep, tabletEmulation, touchTracker \} from '\.\/harness-input\.mjs';/);
+  srcMatch(h, /import \{ imeStep, tabletEmulation, touchTracker \} from '\.\/harness-input\.mjs';/);
   const tab = h.indexOf('for (const { method, params } of tabletEmulation(tab)) await bsend(method, params, sessionId);');
   const nav = h.indexOf("await bsend('Page.navigate', { url }, sessionId);");
   assert.ok(tab > 0 && nav > tab, 'opts.tablet is applied before Page.navigate (index.html decides touch-only at boot)');
-  assert.match(h, /source: `window\.__maxPixels = \$\{Math\.round\(Number\(tab\.maxPixels\)\)\};`/, 'the render cap is the page\'s own knob, set before its first line');
-  assert.match(h, /const fingers = touchTracker\(\);/);
-  for (const fn of ['touchDown', 'touchMove', 'touchUp', 'touchUpAll', 'touchPoint', 'tap', 'touchDrag']) assert.match(h, new RegExp(`handle\\.${fn} = `), fn);
-  assert.match(h, /if \(!r\.hit\) throw new Error\(`\[\$\{name\}\] touch\(\$\{selector\}\): covered by/, 'a covered target is not touched for real');
+  srcMatch(h, /source: `window\.__maxPixels = \$\{Math\.round\(Number\(tab\.maxPixels\)\)\};`/, 'the render cap is the page\'s own knob, set before its first line');
+  srcMatch(h, /const fingers = touchTracker\(\);/);
+  for (const fn of ['touchDown', 'touchMove', 'touchUp', 'touchUpAll', 'touchPoint', 'tap', 'touchDrag']) srcMatch(h, new RegExp(`handle\\.${fn} = `), fn);
+  srcMatch(h, /if \(!r\.hit\) throw new Error\(`\[\$\{name\}\] touch\(\$\{selector\}\): covered by/, 'a covered target is not touched for real');
 });

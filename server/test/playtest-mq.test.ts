@@ -16,6 +16,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -255,15 +256,15 @@ test('s996 plan: the INFOs are Morrowind.esm\'s', existsSync(join(MWDATA, 'Morro
     assert.ok(info, `${name}: no INFO ${t.info} under "${t.topic}"`);
     assert.equal(info.actor, t.npc, `${name}: INFO ${t.info} is spoken by ${info.actor}`);
     const res = flat(info.result);
-    assert.match(res, new RegExp(`journal ${t.writes[0]} ${t.writes[1]}( |$)`), `${name}: INFO ${t.info} does not write ${t.writes.join(' ')}: ${info.result}`);
-    for (const [item, n] of Object.entries(t.adds ?? {})) assert.match(res, new RegExp(`additem ${String(item).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} ${n}( |$)`), `${name}: INFO ${t.info} does not add ${n} ${item}: ${info.result}`);
-    if (t.joins) assert.match(res, new RegExp(`pcjoinfaction ${t.joins}`), `${name}: INFO ${t.info} does not join ${t.joins}`);
-    if (t.rep) assert.match(res, new RegExp(`modpcfacrep ${t.rep.by} ${t.rep.faction}`), `${name}: INFO ${t.info} does not move ${t.rep.faction} by ${t.rep.by}`);
+    srcMatch(res, new RegExp(`journal ${t.writes[0]} ${t.writes[1]}( |$)`), `${name}: INFO ${t.info} does not write ${t.writes.join(' ')}: ${info.result}`);
+    for (const [item, n] of Object.entries(t.adds ?? {})) srcMatch(res, new RegExp(`additem ${String(item).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} ${n}( |$)`), `${name}: INFO ${t.info} does not add ${n} ${item}: ${info.result}`);
+    if (t.joins) srcMatch(res, new RegExp(`pcjoinfaction ${t.joins}`), `${name}: INFO ${t.info} does not join ${t.joins}`);
+    if (t.rep) srcMatch(res, new RegExp(`modpcfacrep ${t.rep.by} ${t.rep.faction}`), `${name}: INFO ${t.info} does not move ${t.rep.faction} by ${t.rep.by}`);
     for (const s of t.steps) if (s.expectInfo) assert.ok(db.dials.get(s.topic ?? t.topic)?.infos.has(s.expectInfo), `${name}: the step INFO ${s.expectInfo} is not under "${s.topic ?? t.topic}"`);
   }
   // Caius takes the package in the choice-1 INFO, before the join (the leader's pack loses it).
   const take = db.dials.get('report to caius cosades')!.infos.get(TALK.report.removedBefore.info)!;
-  assert.match(flat(take.result), new RegExp(`removeitem ${ITEMS.package} 1`));
+  srcMatch(flat(take.result), new RegExp(`removeitem ${ITEMS.package} 1`));
 });
 
 test('s996: skips without PLAYTEST_ON, retail world, its own ceiling, a handler for every beat; the id is unique', existsSync(SCENARIO) ? {} : { skip: 'wasm-build/ is not part of the server image' }, async () => {

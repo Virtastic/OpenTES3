@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -51,7 +52,7 @@ test('OT3-864: a journal or purse that moves across the step is still a leak, in
 test('OT3-864: s710 checks the pair through the delta helper, not against B\'s own row stage', { skip }, async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /from '\.\/_isolation\.mjs'/);
+  srcMatch(src, /from '\.\/_isolation\.mjs'/);
   assert.equal((src.match(/stepLeaks\(/g) ?? []).length, 2, 'A->B and B->A');
-  assert.doesNotMatch(src, /!== rowB\.stage/, 'the 349d6da7 check: B\'s journal against B\'s row stage');
+  srcNoMatch(src, /!== rowB\.stage/, 'the 349d6da7 check: B\'s journal against B\'s row stage');
 });

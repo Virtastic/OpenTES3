@@ -17,6 +17,7 @@
 // not by truth.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
@@ -44,7 +45,7 @@ test('an absurd declared hoard is recorded and refused', async (t) => {
     return m ? Number(m[1]) : 0;
   };
   const quiet = await scrape();
-  assert.match(quiet, /omwmp_implausible_gains_total/,
+  srcMatch(quiet, /omwmp_implausible_gains_total/,
     'the counter must be registered, or the assertion below proves nothing');
   assert.equal(gains(quiet), 0, 'a legitimate haul must not be flagged');
 
@@ -93,7 +94,7 @@ test('in your OWN world an unowned drop is counted, not refused', async (t) => {
     const m = /omwmp_unowned_drops_total\s+(\d+)/.exec(t2);
     return m ? Number(m[1]) : 0;
   };
-  assert.match(await scrape(), /omwmp_unowned_drops_total/, 'counter must be registered');
+  srcMatch(await scrape(), /omwmp_unowned_drops_total/, 'counter must be registered');
 
   // Declare a modest inventory, then drop what it contains: must NOT flag.
   c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 2 }] });
@@ -208,7 +209,7 @@ test('a quarantined account cannot put anything into the shared world', async (t
 
   const text = await (await fetch(`http://127.0.0.1:${server.port}/metrics`,
     { headers: { authorization: 'Bearer tok' } })).text();
-  assert.match(text, /omwmp_contained_actions_total\{action="drop"\}\s+1/,
+  srcMatch(text, /omwmp_contained_actions_total\{action="drop"\}\s+1/,
     'the refusal must be counted: ' + (/omwmp_contained_actions_total.*/.exec(text)?.[0] ?? 'absent'));
   c.close();
 });

@@ -9,6 +9,7 @@
 // jump(), everything else token by token), plus comments in the places the parser meets them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -132,12 +133,12 @@ test('finding 026: line and block comments before, between and inside the blocks
     '}',
     'technique { passes = main; } // trailing, no newline at the end',
   ].join('\n');
-  assert.match(lexText('ok.omwfx', fx), /^OK /);
+  srcMatch(lexText('ok.omwfx', fx), /^OK /);
 });
 
 test('finding 026: a slash that is not a comment is still an error, and lines after a block comment count', opts, () => {
-  assert.match(lexText('slash.omwfx', 'uniform_float uX / {}'), /unexpected token <\/>/);
-  assert.match(lexText('unterminated.omwfx', 'uniform_float uX { /* never closed'), /unterminated comment/);
+  srcMatch(lexText('slash.omwfx', 'uniform_float uX / {}'), /unexpected token <\/>/);
+  srcMatch(lexText('unterminated.omwfx', 'uniform_float uX { /* never closed'), /unterminated comment/);
   // The error is on line 4: the three lines of the comment are counted.
-  assert.match(lexText('line.omwfx', '/* one\ntwo\nthree */\n@'), /Line 4 Col \d+\. unexpected token <@>/);
+  srcMatch(lexText('line.omwfx', '/* one\ntwo\nthree */\n@'), /Line 4 Col \d+\. unexpected token <@>/);
 });

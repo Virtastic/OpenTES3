@@ -8,6 +8,7 @@
 // without them) every retail PlaceItem/PlaceItemCell of an actor record is one of the known rows.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -30,15 +31,15 @@ test('finding 146: PlaceItemCell and PlaceItem route an actor to the holder on a
     const src = readFileSync(SRC, 'utf8');
     const helper = src.slice(src.indexOf('static bool placeActorThroughHolder'));
     assert.ok(src.includes('static bool placeActorThroughHolder'), 'no actor routing helper');
-    assert.match(helper.slice(0, 800), /holderActorRecord\(ptr, itemID\);\s*if \(!actorId\)\s*return false;/);
-    assert.match(helper.slice(0, 800), /recordScriptNote\(\{\s*"spawn"/);
+    srcMatch(helper.slice(0, 800), /holderActorRecord\(ptr, itemID\);\s*if \(!actorId\)\s*return false;/);
+    srcMatch(helper.slice(0, 800), /recordScriptNote\(\{\s*"spawn"/);
     for (const op of ['OpPlaceItemCell', 'OpPlaceItem']) {
       const body = classBody(src, op);
       const route = body.indexOf('placeActorThroughHolder(');
       const place = body.indexOf('placeObject(');
       assert.ok(route > 0, `${op} never routes an actor to the holder`);
       assert.ok(route < place, `${op} places locally before routing`);
-      assert.match(body.slice(route, place), /return;/, `${op} still places after routing`);
+      srcMatch(body.slice(route, place), /return;/, `${op} still places after routing`);
     }
   });
 
@@ -69,12 +70,12 @@ test('finding 180: a levelled creature list placed by a script is rolled and rou
     const at = src.indexOf('static std::optional<ESM::RefId> holderActorRecord');
     assert.ok(at >= 0, 'no holderActorRecord');
     const helper = src.slice(at, at + 900);
-    assert.match(helper, /localSpawnsEnabled\(\)\)\s*return std::nullopt;/);
-    assert.match(helper, /isActor\(\)\)\s*return itemID;/);
-    assert.match(helper, /ESM::CreatureLevList::sRecordId/);
-    assert.match(helper, /getLevelledItem\(/);
+    srcMatch(helper, /localSpawnsEnabled\(\)\)\s*return std::nullopt;/);
+    srcMatch(helper, /isActor\(\)\)\s*return itemID;/);
+    srcMatch(helper, /ESM::CreatureLevList::sRecordId/);
+    srcMatch(helper, /getLevelledItem\(/);
     const placeAt = classBody(src, 'OpPlaceAt');
-    assert.match(placeAt, /holderActorRecord\(ref\.getPtr\(\), itemID\)/, 'PlaceAt* still asks isActor() alone');
+    srcMatch(placeAt, /holderActorRecord\(ref\.getPtr\(\), itemID\)/, 'PlaceAt* still asks isActor() alone');
   });
 
 test('finding 180 on the retail masters: the only levelled-list placement is the Bamz-Amschend fight',

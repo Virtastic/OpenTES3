@@ -5,6 +5,7 @@
 // forward loop is cut out of the script and run with bash, so the test needs no docker.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -50,7 +51,7 @@ test('host OMW_SIM_PEER_BIN / OMW_FRESH_DATA / other OMW_* stay behind (containe
 const S90 = join(import.meta.dirname, '..', '..', 'wasm-build', 'mp-scenarios', 's90-perf-budget.mjs');
 test('s90 takes S90_QUERY and never writes the baseline with it', existsSync(S90) ? {} : { skip: 'no wasm-build/' }, () => {
   const src = readFileSync(S90, 'utf8');
-  assert.match(src, /process\.env\.S90_QUERY/);
-  assert.match(src, /launchClient\('perf', '[^']*' \+ s90Query\)/);
-  assert.match(src, /if \(!s90Query && \(!hadBaseline \|\| process\.env\.OMW_PERF_REBASELINE\)\)/);
+  srcMatch(src, /process\.env\.S90_QUERY/);
+  srcMatch(src, /launchClient\('perf', '[^']*' \+ s90Query\)/);
+  srcMatch(src, /if \(!s90Query && \(!hadBaseline \|\| process\.env\.OMW_PERF_REBASELINE\)\)/);
 });

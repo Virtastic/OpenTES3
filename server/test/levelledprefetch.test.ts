@@ -12,6 +12,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -91,7 +92,7 @@ test('OT3-1089: every creature a levelled list can roll is named, sublists inclu
     assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
     const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}`);
-    assert.match(run.stdout, /\d+ checks, 0 failed/);
+    srcMatch(run.stdout, /\d+ checks, 0 failed/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -102,13 +103,13 @@ test('OT3-1089: collectCellFiles names a levelled creature ref\'s creatures and 
   const body = scene.slice(scene.indexOf('void Scene::collectCellFiles('));
   const end = body.indexOf('#endif');
   const fn = body.slice(0, end);
-  assert.match(scene, /#include "\.\.\/mwmp\/levelledprefetch\.hpp"/);
-  assert.match(fn, /ptr\.getType\(\) == ESM::CreatureLevList::sRecordId/);
-  assert.match(fn, /MWMP::forEachLevelledLeaf\(/);
-  assert.match(fn, /store\.get<ESM::Creature>\(\)/);
-  assert.match(fn, /creature->mModel\.getOriginal\(\)/);
-  assert.match(fn, /kf \+= "\.kf"/);
-  assert.match(fn, /vfs->exists\(/);
+  srcMatch(scene, /#include "\.\.\/mwmp\/levelledprefetch\.hpp"/);
+  srcMatch(fn, /ptr\.getType\(\) == ESM::CreatureLevList::sRecordId/);
+  srcMatch(fn, /MWMP::forEachLevelledLeaf\(/);
+  srcMatch(fn, /store\.get<ESM::Creature>\(\)/);
+  srcMatch(fn, /creature->mModel\.getOriginal\(\)/);
+  srcMatch(fn, /kf \+= "\.kf"/);
+  srcMatch(fn, /vfs->exists\(/);
   // The levelled expansion is after the paged-only return: a ring cell names no actors.
   assert.ok(fn.indexOf('if (pagedOnly') < fn.indexOf('ESM::CreatureLevList::sRecordId'));
 });

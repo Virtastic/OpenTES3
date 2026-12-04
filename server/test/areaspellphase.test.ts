@@ -7,6 +7,7 @@
 // source (skipped in a server-only copy, e.g. the peer image's built-in npm test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,7 @@ function explodeBody(text: string): string {
 
 test('an area blast reaches only the bodies that share a phase with its caster', { skip: have ? false : 'engine sources absent (server-only copy)' }, () => {
   const text = readFileSync(FILE, 'utf8');
-  assert.match(text, /#include "\.\.\/mwmp\/phases\.hpp"/, 'spellcasting.cpp must include mwmp/phases.hpp for MWMP::phasesMeet');
+  srcMatch(text, /#include "\.\.\/mwmp\/phases\.hpp"/, 'spellcasting.cpp must include mwmp/phases.hpp for MWMP::phasesMeet');
   const body = explodeBody(text);
   const range = body.indexOf('getObjectsInRange(');
   const guard = body.indexOf('MWMP::phasesMeet(mCaster.getCellRef().getRefNum(), affected.getCellRef().getRefNum())');
@@ -32,5 +33,5 @@ test('an area blast reaches only the bodies that share a phase with its caster',
   assert.ok(range >= 0 && push > range, 'explodeSpell no longer collects objects in range, then queues their effects: re-check OT3-825');
   assert.ok(guard > range && guard < push, 'explodeSpell must skip an object whose phase does not meet the caster\'s before queueing the effect (OT3-825)');
   // An empty caster (a scripted ExplodeSpell with no source) keeps the old behaviour, not a crash.
-  assert.match(body.slice(range, push), /!mCaster\.isEmpty\(\)\s*&&\s*!MWMP::phasesMeet/, 'the phase check must be guarded by !mCaster.isEmpty()');
+  srcMatch(body.slice(range, push), /!mCaster\.isEmpty\(\)\s*&&\s*!MWMP::phasesMeet/, 'the phase check must be guarded by !mCaster.isEmpty()');
 });

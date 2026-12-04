@@ -12,6 +12,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,13 +54,13 @@ test('the engine and the page are wired: [General] build missing mipmaps default
   { skip: !existsSync(join(ROOT, 'openmw/files/settings-default.cfg')) && 'no openmw/ beside server/' }, () => {
     const cfg = readFileSync(join(ROOT, 'openmw/files/settings-default.cfg'), 'utf8');
     const general = cfg.slice(cfg.indexOf('[General]'), cfg.indexOf('[', cfg.indexOf('[General]') + 1));
-    assert.match(general, /^build missing mipmaps = true$/m);
-    assert.match(readFileSync(join(ROOT, 'openmw/components/settings/categories/general.hpp'), 'utf8'), /"General", "build missing mipmaps"/);
-    assert.match(readFileSync(join(ROOT, 'openmw/apps/openmw/engine.cpp'), 'utf8'), /ImageManager::setBuildMissingMips\(\s*Settings::general\(\)\.mBuildMissingMipmaps/);
+    srcMatch(general, /^build missing mipmaps = true$/m);
+    srcMatch(readFileSync(join(ROOT, 'openmw/components/settings/categories/general.hpp'), 'utf8'), /"General", "build missing mipmaps"/);
+    srcMatch(readFileSync(join(ROOT, 'openmw/apps/openmw/engine.cpp'), 'utf8'), /ImageManager::setBuildMissingMips\(\s*Settings::general\(\)\.mBuildMissingMipmaps/);
     const im = readFileSync(join(ROOT, 'openmw/components/resource/imagemanager.cpp'), 'utf8');
-    assert.match(im, /decodeForMips\(\*image, path\.value\(\)\)/);
-    assert.match(im, /s\.mipsBuilt = \$3;/);
-    assert.match(readFileSync(join(ROOT, 'play/streamfs.js'), 'utf8'), /\['General', 'build missing mipmaps'/);
+    srcMatch(im, /decodeForMips\(\*image, path\.value\(\)\)/);
+    srcMatch(im, /s\.mipsBuilt = \$3;/);
+    srcMatch(readFileSync(join(ROOT, 'play/streamfs.js'), 'utf8'), /\['General', 'build missing mipmaps'/);
   });
 
 test('retail plan: 271 single-level DXT textures; the engine builds mips for the 31 world ones, the other 240 are GUI',
@@ -90,6 +91,6 @@ test('retail plan: 271 single-level DXT textures; the engine builds mips for the
       for (const t of gui) counts[kind(t.name)] = (counts[kind(t.name)] ?? 0) + 1;
       assert.deepEqual(counts, { menu: 97, icons: 142, bookart: 1 });
       for (const t of gui.filter((x) => kind(x.name) === 'menu'))
-        assert.match(t.name, /^textures\\(menu_|tx_menu|target\.dds$|tx_scroll_bar\.dds$)/, t.name);
+        srcMatch(t.name, /^textures\\(menu_|tx_menu|target\.dds$|tx_scroll_bar\.dds$)/, t.name);
     } finally { vfs.close(); }
   });

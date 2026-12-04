@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,7 +43,7 @@ test('treeFit: a box around the trunk fits; one pushed into the canopy strays; o
   assert.equal(treeFit({ collision: box(0, 0, 12, 0, 300), trunk, leaves: [], hasRcn: true }).outlier, false);
   const stray = treeFit({ collision: [...box(0, 0, 12, 0, 300), ...box(150, 0, 40, 250, 350)], trunk, leaves: [], hasRcn: true });
   assert.equal(stray.outlier, true);
-  assert.match(stray.why[0], /from any trunk/);
+  srcMatch(stray.why[0], /from any trunk/);
   const bare = treeFit({ collision: box(0, 0, 12, 200, 300), trunk, leaves: [], hasRcn: true });
   assert.ok(bare.bare > 0.5 && bare.outlier);
   assert.ok(isTree('meshes\\f\\flora_tree_wg_01.nif') && isTree('meshes\\f\\flora_emp_parasol_02.nif') && !isTree('meshes\\f\\flora_kelp_01.nif'));

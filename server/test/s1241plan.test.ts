@@ -8,6 +8,7 @@
 // that a guard greeting offers "Pay Gold." as choice 1, and that imperial guards stand in Seyda Neen.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -31,16 +32,16 @@ test('s1241: one scenario of that id, managed peer, relog / restart / pay / relo
   // The row alone (a failed match on the whole file would print all of it).
   const row = readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').split('\n').find((l) => l.startsWith('| s1241 | '));
   assert.ok(row, 'JOURNEY.md has the s1241 row naming OT3-1030');
-  assert.match(row, /^\| s1241 \| s1241-bounty-relog-restart-fine\.mjs \|.*OT3-1030/);
+  srcMatch(row, /^\| s1241 \| s1241-bounty-relog-restart-fine\.mjs \|.*OT3-1030/);
 });
 
 test('s1241: the hooks it sends are parsed and the events it reads are written', { skip }, () => {
   const player = readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'player.lua'), 'utf8');
   for (const h of ['bounty', 'give', 'gvar', 'bot']) assert.ok(player.includes(`'^${h}`), `player.lua parses no ${h}:`);
   const quests = readFileSync(join(ROOT, 'server', 'src', 'core', 'quests.ts'), 'utf8');
-  assert.match(quests, /'quest\.crime_drop_refused'/);
-  assert.match(quests, /doc\.bounty = bounty/, 'the bounty is the character\'s stored record');
-  assert.match(quests, /sendEvent\('CrimeCleared'/, 'a paid fine is told to the peers');
+  srcMatch(quests, /'quest\.crime_drop_refused'/);
+  srcMatch(quests, /doc\.bounty = bounty/, 'the bounty is the character\'s stored record');
+  srcMatch(quests, /sendEvent\('CrimeCleared'/, 'a paid fine is told to the peers');
 });
 
 test('s1241 on the retail master: "Pay Gold." is choice 1 and both accepted answers take the gold and clear the crime', { skip: skip || (MW ? false : 'no retail Morrowind.esm') }, async () => {
@@ -51,9 +52,9 @@ test('s1241 on the retail master: "Pay Gold." is choice 1 and both accepted answ
   for (const id of s.PAY_INFOS) {
     const i = guardGreet.find((x) => x.id === id);
     assert.ok(i, `INFO ${id} is not a guard Greeting 0 line`);
-    assert.match(i.result, /RemoveItem\s+Gold_001/i, `INFO ${id} takes no gold`);
-    assert.match(i.result, /SetPCCrimeLevel\s+0/i, `INFO ${id} does not clear the crime`);
-    assert.match(i.result, /\bPayFine\b/i, `INFO ${id} does not PayFine`);
+    srcMatch(i.result, /RemoveItem\s+Gold_001/i, `INFO ${id} takes no gold`);
+    srcMatch(i.result, /SetPCCrimeLevel\s+0/i, `INFO ${id} does not clear the crime`);
+    srcMatch(i.result, /\bPayFine\b/i, `INFO ${id} does not PayFine`);
   }
   const guards = f.refs.filter((r) => r.id === s.GUARD && r.cell === '-2,-9');
   assert.ok(guards.length >= 1, `no ${s.GUARD} placed in Seyda Neen (-2,-9)`);
@@ -80,9 +81,9 @@ test('s1241 on the retail master: the not-alarmed guard greeting offers "Pay Gol
   const guardGreet = f.infos.filter((i) => i.topic === 'greeting 0' && i.cls.toLowerCase() === 'guard');
   const turnIn = guardGreet.find((i) => i.id === '28453202671042816107');
   assert.ok(turnIn, 'the turn-in greeting is a guard Greeting 0 line');
-  assert.match(turnIn.result, new RegExp(`"Pay Gold\\.",\\s*${s.PAY_TURNIN}\\b`));
-  assert.match(turnIn.text, /CrimeGoldTurnIn/);
+  srcMatch(turnIn.result, new RegExp(`"Pay Gold\\.",\\s*${s.PAY_TURNIN}\\b`));
+  srcMatch(turnIn.text, /CrimeGoldTurnIn/);
   const answer = guardGreet.find((i) => i.id === '1553958902285827759');
   assert.ok(answer && s.PAY_INFOS.includes(answer.id), 'the turn-in answer is accepted');
-  assert.match(answer.result, /RemoveItem\s+Gold_001\s+CrimeGoldTurnIn/i);
+  srcMatch(answer.result, /RemoveItem\s+Gold_001\s+CrimeGoldTurnIn/i);
 });

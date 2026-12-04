@@ -10,6 +10,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -178,7 +179,7 @@ test('a slug that tries to escape is regenerated, not honoured', () => {
   return commitInstall(dataDir, gameDataDir, TOKEN,
     [{ path: '', slug: '../../escape', name: 'x' }]).then((res) => {
     assert.ok(res.ok);
-    assert.match(res.value[0]!.slug, /^[a-z0-9-]+$/);
+    srcMatch(res.value[0]!.slug, /^[a-z0-9-]+$/);
     assert.ok(existsSync(join(gameDataDir, 'mods', res.value[0]!.slug)));
   });
 });
@@ -193,7 +194,7 @@ test('an expired or malformed token installs nothing', () => {
     })
     .then((res) => {
       assert.equal(res.ok, false);
-      assert.match((res as { error: string }).error, /expired/);
+      srcMatch((res as { error: string }).error, /expired/);
     });
 });
 
@@ -290,10 +291,10 @@ test('naming a mod that does not exist is refused, not ignored', () => {
   twoMods(d);
   const r = saveModOrder(d, [{ slug: 'ghost' }]);
   assert.equal(r.ok, false);
-  assert.match((r as { error: string }).error, /no such mod: ghost/);
+  srcMatch((r as { error: string }).error, /no such mod: ghost/);
   const dup = saveModOrder(d, [{ slug: 'a' }, { slug: 'a' }]);
   assert.equal(dup.ok, false);
-  assert.match((dup as { error: string }).error, /listed twice/);
+  srcMatch((dup as { error: string }).error, /listed twice/);
 });
 
 // --- over real HTTP ---------------------------------------------------------------------------
@@ -378,7 +379,7 @@ test('a RAR body is refused with advice, not a stack trace', async (t) => {
   assert.equal(r.status, 400);
   // p7zip in this image is built without the non-free RAR codec, so this is a real limit and
   // the message has to name the way out rather than the internals.
-  assert.match((await r.json() as { error: string }).error, /RAR archives are not supported/);
+  srcMatch((await r.json() as { error: string }).error, /RAR archives are not supported/);
 });
 
 test('a failure part-way leaves NO folders from that request behind', async () => {

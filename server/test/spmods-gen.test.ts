@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -136,7 +137,7 @@ test('luaMod + parseProbe: the script names every global and file, the probe lin
   const lua = set.lua.files[1].bytes.toString('latin1');
   for (const id of set.globals) assert.ok(lua.includes(JSON.stringify(id)), id);
   for (const f of set.files) assert.ok(lua.includes(JSON.stringify(f)), f);
-  assert.match(set.lua.files[0].bytes.toString('latin1'), /^GLOBAL: scripts\/s303\/probe\.lua$/m);
+  srcMatch(set.lua.files[0].bytes.toString('latin1'), /^GLOBAL: scripts\/s303\/probe\.lua$/m);
   const line = `[log] [scripts/s303/probe.lua]:\t${G.PROBE_TAG} g.s303_a=11 g.s303_b=nil g.s303_order=2 f.s303/loose.txt=${set.expect['s303/loose.txt']} f.s303/inbsa.txt=missing`;
   assert.deepEqual(G.parseProbe(line), { g: { s303_a: '11', s303_b: 'nil', s303_order: '2' },
     f: { 's303/loose.txt': set.expect['s303/loose.txt'], 's303/inbsa.txt': 'missing' } });

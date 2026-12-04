@@ -13,6 +13,7 @@
 // same vectors as below); this file pins the rule and where the engine applies it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -80,15 +81,15 @@ test('the rule: a held exterior keeps the plane; otherwise the deciding cell, as
 
 test('waterplane.hpp is that rule', { skip: skipEngine }, () => {
   const h = src('openmw/mwworld/waterplane.hpp');
-  assert.match(block(h, 'inline WaterPlane cellWaterPlane('), /WaterPlane\{ cell\.mHasWater \|\| cell\.mExterior, cell\.mLevel \}/);
+  srcMatch(block(h, 'inline WaterPlane cellWaterPlane('), /WaterPlane\{ cell\.mHasWater \|\| cell\.mExterior, cell\.mLevel \}/);
   const peer = block(h, 'inline std::optional<WaterPlane> simPeerWaterPlane(');
   const ext = peer.indexOf('if (heldExteriorLevel.has_value())');
   const dec = peer.indexOf('if (deciding != nullptr)');
   assert.ok(ext > 0 && dec > ext, 'a held exterior wins over the deciding cell');
-  assert.match(peer, /return WaterPlane\{ true, \*heldExteriorLevel \};/);
-  assert.match(peer, /return cellWaterPlane\(\*deciding\);/);
-  assert.match(peer, /return std::nullopt;/);
-  assert.match(src('openmw_tests/CMakeLists.txt'), /mwworld\/testwaterplane\.cpp/, 'the gtest is built with the unit tests');
+  srcMatch(peer, /return WaterPlane\{ true, \*heldExteriorLevel \};/);
+  srcMatch(peer, /return cellWaterPlane\(\*deciding\);/);
+  srcMatch(peer, /return std::nullopt;/);
+  srcMatch(src('openmw_tests/CMakeLists.txt'), /mwworld\/testwaterplane\.cpp/, 'the gtest is built with the unit tests');
 });
 
 test('the scene applies it on the peer only: each load (before insertCell), each unload, SetWaterLevel', { skip: skipEngine }, () => {
@@ -97,10 +98,10 @@ test('the scene applies it on the peer only: each load (before insertCell), each
   const sync = load.indexOf('syncSimPeerWater(&cell)');
   assert.ok(sync > load.indexOf('mActiveCells.insert(&cell)'), 'after the cell counts as held');
   assert.ok(sync < load.indexOf('insertCell(cell, loadingListener'), 'before addObject\'s door rays cast against CollisionType_Water');
-  assert.match(load, /const bool simPeerWater = MWMP::isSimPeer\(\);\s*if \(simPeerWater\)\s*syncSimPeerWater\(&cell\);/);
+  srcMatch(load, /const bool simPeerWater = MWMP::isSimPeer\(\);\s*if \(simPeerWater\)\s*syncSimPeerWater\(&cell\);/);
   // Vanilla's own toggle stays, for a client and single player only.
-  assert.match(load, /if \(!simPeerWater\)\s*mPhysics->enableWater\(waterLevel\);/);
-  assert.match(load, /else if \(!simPeerWater\)\s*mPhysics->disableWater\(\);/);
+  srcMatch(load, /if \(!simPeerWater\)\s*mPhysics->enableWater\(waterLevel\);/);
+  srcMatch(load, /else if \(!simPeerWater\)\s*mPhysics->disableWater\(\);/);
   assert.equal((load.match(/mPhysics->(enable|disable)Water\(/g) ?? []).length, 2, 'no other physics water toggle in loadCell');
 
   const unload = block(s, 'void Scene::unloadCell(CellStore* cell');
@@ -109,13 +110,13 @@ test('the scene applies it on the peer only: each load (before insertCell), each
   assert.ok(erase > 0 && resync > erase, 'the last exterior gone hands the plane to the current cell, after the erase');
 
   const fn = block(s, 'void Scene::syncSimPeerWater(const CellStore* deciding)');
-  assert.match(fn, /deciding = mCurrentCell;/, 'nullptr: the current cell decides');
-  assert.match(fn, /mActiveCells\.find\(const_cast<CellStore\*>\(deciding\)\) == mActiveCells\.end\(\)\)\s*deciding = nullptr;/, 'a cell no longer held never decides');
-  assert.match(fn, /if \(held->getCell\(\)->isExterior\(\)\)\s*\{\s*heldExteriorLevel = held->getWaterLevel\(\);/);
-  assert.match(fn, /simPeerWaterPlane\(heldExteriorLevel, deciding != nullptr \? &info : nullptr\)/);
+  srcMatch(fn, /deciding = mCurrentCell;/, 'nullptr: the current cell decides');
+  srcMatch(fn, /mActiveCells\.find\(const_cast<CellStore\*>\(deciding\)\) == mActiveCells\.end\(\)\)\s*deciding = nullptr;/, 'a cell no longer held never decides');
+  srcMatch(fn, /if \(held->getCell\(\)->isExterior\(\)\)\s*\{\s*heldExteriorLevel = held->getWaterLevel\(\);/);
+  srcMatch(fn, /simPeerWaterPlane\(heldExteriorLevel, deciding != nullptr \? &info : nullptr\)/);
 
   const w = block(src('openmw/mwworld/worldimp.cpp'), 'void World::setWaterHeight(const float height)');
-  assert.match(w, /if \(MWMP::isSimPeer\(\)\)\s*mWorldScene->syncSimPeerWater\(\);\s*else\s*mPhysics->setWaterHeight\(height\);/,
+  srcMatch(w, /if \(MWMP::isSimPeer\(\)\)\s*mWorldScene->syncSimPeerWater\(\);\s*else\s*mPhysics->setWaterHeight\(height\);/,
     'SetWaterLevel in the peer\'s interior does not move the exteriors\' plane');
 });
 
@@ -157,12 +158,12 @@ test('s912 reads the line the peer says (the C++ test\'s strings)', { skip: skip
 
 test('the peer says it on a change of the level-free key, with "[mp]" (simpeer.ts logs only those at info)', { skip: skipEngine }, () => {
   const fn = block(src('openmw/mwworld/scene.cpp'), 'void Scene::syncSimPeerWater(const CellStore* deciding)');
-  assert.match(fn, /std::string key = describeSimPeerWater\(plane, fromExterior, rooms, dry, false\);/);
-  assert.match(fn, /if \(key != saidKey\)/);
-  assert.match(fn, /Log\(Debug::Info\) << "\[mp\] " << describeSimPeerWater\(plane, fromExterior, rooms, dry, true\);/);
+  srcMatch(fn, /std::string key = describeSimPeerWater\(plane, fromExterior, rooms, dry, false\);/);
+  srcMatch(fn, /if \(key != saidKey\)/);
+  srcMatch(fn, /Log\(Debug::Info\) << "\[mp\] " << describeSimPeerWater\(plane, fromExterior, rooms, dry, true\);/);
   assert.ok(fn.indexOf('describeSimPeerWater') < fn.indexOf('if (!plane.has_value())'), 'said before the unchanged-plane return');
   const h = block(src('openmw/mwworld/waterplane.hpp'), 'inline std::string describeSimPeerWater(');
   for (const lit of ['"water planes: shared "', '"unchanged (nothing decides)"', '" (an exterior is held)"', '" (the deciding cell)"', '" | rooms:"', '" | dry:"', '" none"'])
     assert.ok(h.includes(lit), `describeSimPeerWater says ${lit} (_waterplanes.mjs parses it)`);
-  assert.match(src('openmw_tests/mwworld/testwaterplane.cpp'), /peerSaysItsPlanesSortedAndKeyedWithoutLevels/);
+  srcMatch(src('openmw_tests/mwworld/testwaterplane.cpp'), /peerSaysItsPlanesSortedAndKeyedWithoutLevels/);
 });

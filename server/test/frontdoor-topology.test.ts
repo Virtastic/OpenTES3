@@ -10,6 +10,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -57,11 +58,11 @@ async function check(base: string, want: Expect, label: string): Promise<void> {
     assert.equal(body, CHOOSER, `${label}: / is the chooser`);
     assert.equal(root.headers.get('cross-origin-opener-policy'), 'same-origin', `${label}: the chooser is isolated like the game`);
   } else {
-    assert.match(body, /id="options"/, `${label}: / is the sign-in page`);
+    srcMatch(body, /id="options"/, `${label}: / is the sign-in page`);
   }
   const play = await fetch(`${base}/play`, { redirect: 'manual' });
   assert.equal(play.status, 200, `${label}: /play`);
-  assert.match(await play.text(), /id="options"/, `${label}: /play is always the sign-in page`);
+  srcMatch(await play.text(), /id="options"/, `${label}: /play is always the sign-in page`);
   const join_ = await fetch(`${base}/join`, { redirect: 'manual' });
   if (want.join === 404) assert.equal(join_.status, 404, `${label}: /join`);
   else assert.equal(await join_.text(), CHOOSER, `${label}: /join is launcher.html (door mode reads the path)`);
@@ -153,15 +154,15 @@ test('a player app without index.html is no chooser (the Morrowind card would ha
   rmSync(join(dir, 'index.html'));
   const base = await gateway(t, { client: dir, singlePlayer: true });
   await finishSetup(base);
-  assert.match(await (await fetch(`${base}/`)).text(), /id="options"/);
+  srcMatch(await (await fetch(`${base}/`)).text(), /id="options"/);
 });
 
 const repo = join(import.meta.dirname, '..', '..');
 const caddyfile = join(repo, 'deploy', 'Caddyfile');
 test('engine container Caddy: "/" is the chooser, served statically; the gateway paths are proxied', { skip: !existsSync(caddyfile) && 'deploy/ is not in this image' }, () => {
   const c = readFileSync(caddyfile, 'utf8');
-  assert.match(c, /@root path \/\n\s*rewrite @root \/launcher\.html/);
-  assert.match(c, /@door path \/join\n\s*rewrite @door \/launcher\.html/);
+  srcMatch(c, /@root path \/\n\s*rewrite @root \/launcher\.html/);
+  srcMatch(c, /@door path \/join\n\s*rewrite @door \/launcher\.html/);
   const gw = /@gateway path ([^\n]+)/.exec(c)![1]!.split(/\s+/);
   for (const p of ['/play', '/auth/*', '/worlds', '/ws', '/w/*', '/locker/*', '/mwdata/*', '/mwdata-manifest.json', '/mwdata-mods.json']) {
     assert.ok(gw.includes(p), `${p} goes to the gateway`);
@@ -170,20 +171,20 @@ test('engine container Caddy: "/" is the chooser, served statically; the gateway
   for (const p of ['/join', '/index.html', '/launcher.html']) assert.ok(!gw.includes(p), `${p} is static`);
   // Only the content-hashed engine dir, the demo package's dir (OT3-1072) and the data archives
   // are immutable; root scripts revalidate.
-  assert.match(c, /@immutable \{\n\s*path \/e\/\* \/demo\/\* \*\.bsa \*\.esm \*\.tar\n/);
-  assert.match(c, /@html \{\n\s*path \/ \/join \/import-save \*\.html \*\.js \*\.mjs \/ui\/\*\n\s*not path \/e\/\* \/demo\/\* \/admin\/\* \/mwdata\/\*/, 'pages, stable-named scripts and the shared theme (/ui/*, OT3-689) revalidate');
+  srcMatch(c, /@immutable \{\n\s*path \/e\/\* \/demo\/\* \*\.bsa \*\.esm \*\.tar\n/);
+  srcMatch(c, /@html \{\n\s*path \/ \/join \/import-save \*\.html \*\.js \*\.mjs \/ui\/\*\n\s*not path \/e\/\* \/demo\/\* \/admin\/\* \/mwdata\/\*/, 'pages, stable-named scripts and the shared theme (/ui/*, OT3-689) revalidate');
 });
 
 const serverPy = join(repo, 'play', 'server.py');
 test('local dev (play/server.py): "/" is the launcher in chooser mode', { skip: !existsSync(serverPy) && 'play/ is not in this image' }, () => {
-  assert.match(readFileSync(serverPy, 'utf8'), /if LAUNCHER and self\.path\.split\('\?', 1\)\[0\] == '\/':\n\s*self\.path = '\/launcher\.html'/);
+  srcMatch(readFileSync(serverPy, 'utf8'), /if LAUNCHER and self\.path\.split\('\?', 1\)\[0\] == '\/':\n\s*self\.path = '\/launcher\.html'/);
 });
 
 test('OT3-636/637 local dev (play/server.py) matches Caddy: /join is the door, /play and the locker upload PUT reach the gateway', { skip: !existsSync(serverPy) && 'play/ is not in this image' }, () => {
   const t = readFileSync(serverPy, 'utf8');
-  assert.match(t, /if self\.path\.split\('\?', 1\)\[0\] == '\/join':\n\s*self\.path = '\/launcher\.html'/, '/join serves launcher.html (Caddy @door)');
-  assert.match(t, /or p in \([^)]*'\/play'[^)]*\)/, '/play is proxied to the gateway (Caddy @gateway)');
-  assert.match(t, /def do_PUT\(self\):\n\s*if _is_gateway_path\(self\.path\):\n\s*return self\._relay_to_gateway\(\)/, 'PUT /locker/blob/... (the ownership upload) is relayed');
+  srcMatch(t, /if self\.path\.split\('\?', 1\)\[0\] == '\/join':\n\s*self\.path = '\/launcher\.html'/, '/join serves launcher.html (Caddy @door)');
+  srcMatch(t, /or p in \([^)]*'\/play'[^)]*\)/, '/play is proxied to the gateway (Caddy @gateway)');
+  srcMatch(t, /def do_PUT\(self\):\n\s*if _is_gateway_path\(self\.path\):\n\s*return self\._relay_to_gateway\(\)/, 'PUT /locker/blob/... (the ownership upload) is relayed');
 });
 
 test('OT3-322 M4: the engine page CSP (Caddy, dev server) lets it connect to its own origin only', { skip: !existsSync(caddyfile) && 'deploy/ is not in this image' }, () => {
@@ -191,10 +192,10 @@ test('OT3-322 M4: the engine page CSP (Caddy, dev server) lets it connect to its
   const m = /Content-Security-Policy\s+"([^"]+)"/.exec(c);
   assert.ok(m, 'the Caddy header block sets a CSP');
   assert.equal(m![1], "connect-src 'self' wss://{http.request.hostport} blob: data:");
-  assert.doesNotMatch(m![1]!, /script-src|default-src|worker-src/, 'connect-src only: wasm, eval and blob workers keep working');
+  srcNoMatch(m![1]!, /script-src|default-src|worker-src/, 'connect-src only: wasm, eval and blob workers keep working');
   const py = join(repo, 'play', 'server.py');
   if (existsSync(py)) {
     const t = readFileSync(py, 'utf8');
-    assert.match(t, /Content-Security-Policy', "connect-src 'self' ws:\/\/127\.0\.0\.1:\* ws:\/\/localhost:\* "/);
+    srcMatch(t, /Content-Security-Policy', "connect-src 'self' ws:\/\/127\.0\.0\.1:\* ws:\/\/localhost:\* "/);
   }
 });

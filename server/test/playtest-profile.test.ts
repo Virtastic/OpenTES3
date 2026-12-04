@@ -10,6 +10,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,7 +82,7 @@ const check = (toml: string) => withEnv(() => checkText(toml, { profile: 'playte
 /** Replace one `key = value` line that is not a comment. Fails when the example has no such line. */
 function setLine(toml: string, key: string, value: string): string {
   const re = new RegExp(`^${key} = .*$`, 'm');
-  assert.match(toml, re, `the example has no live "${key} = " line`);
+  srcMatch(toml, re, `the example has no live "${key} = " line`);
   return toml.replace(re, `${key} = ${value}`);
 }
 

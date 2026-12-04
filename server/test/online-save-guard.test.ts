@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const root = new URL('../../openmw/apps/openmw/', import.meta.url);
@@ -26,7 +27,7 @@ function body(src: string, sig: string): string {
 
 test('save, load and the death prompt refuse for the whole online session', opts, () => {
   const s = read('mwstate/statemanagerimp.cpp');
-  assert.match(body(s, 'bool isOnlineSession()'), /getenv\("OPENMW_MP_URL"\) != nullptr/);
+  srcMatch(body(s, 'bool isOnlineSession()'), /getenv\("OPENMW_MP_URL"\) != nullptr/);
   for (const sig of [
     'void MWState::StateManager::saveGame(',
     'void MWState::StateManager::loadGame(const Character* character',
@@ -35,15 +36,15 @@ test('save, load and the death prompt refuse for the whole online session', opts
     const b = body(s, sig);
     const guard = b.indexOf('if (isOnlineSession())');
     assert.ok(guard >= 0, sig + ' guards on the online session');
-    assert.doesNotMatch(b.slice(0, guard), /cleanup\(\)|writer\.|pushGuiMode/, sig + ' guards first');
-    assert.doesNotMatch(b, /State::Joined/, sig + ' no longer keys on the socket state');
+    srcNoMatch(b.slice(0, guard), /cleanup\(\)|writer\.|pushGuiMode/, sig + ' guards first');
+    srcNoMatch(b, /State::Joined/, sig + ' no longer keys on the socket state');
   }
 });
 
 test('the main menu drops New Game, Save and Load for the whole online session', opts, () => {
   const m = read('mwgui/mainmenu.cpp');
-  assert.match(m, /const bool mpJoined = std::getenv\("OPENMW_MP_URL"\) != nullptr;/);
-  assert.doesNotMatch(m, /mpJoined = MWMP::NetManager::instance\(\)\.state\(\) == MWMP::NetManager::State::Joined/);
+  srcMatch(m, /const bool mpJoined = std::getenv\("OPENMW_MP_URL"\) != nullptr;/);
+  srcNoMatch(m, /mpJoined = MWMP::NetManager::instance\(\)\.state\(\) == MWMP::NetManager::State::Joined/);
   for (const id of ['newgame', 'savegame', 'loadgame'])
-    assert.match(m, new RegExp('!mpJoined[\\s\\S]{0,400}buttons\\.emplace_back\\("' + id + '"\\)'), id);
+    srcMatch(m, new RegExp('!mpJoined[\\s\\S]{0,400}buttons\\.emplace_back\\("' + id + '"\\)'), id);
 });

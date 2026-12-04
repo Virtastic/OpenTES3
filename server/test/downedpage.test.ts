@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { STRINGS, format } from '../src/l10n';
 
@@ -27,39 +28,39 @@ test('downed overlay: one markup, one CSS and one JS block, each delimited', opt
   for (const k of ['MARKUP', 'CSS', 'JS']) block(k);
   const mk = block('MARKUP');
   for (const id of ['omw-revive', 'omw-rv-btn', 'omw-rv-txt', 'omw-downed', 'omw-dn-bleed', 'omw-dn-giveup', 'omw-dn-help', 'omw-dn-live']) {
-    assert.match(mk, new RegExp(`id="${id}"`), `#${id} present`);
+    srcMatch(mk, new RegExp(`id="${id}"`), `#${id} present`);
   }
   // OT3-296: the visual HUD is the engine's; none of the page's own copy of it is left.
   for (const id of ['omw-rv-ring', 'omw-rv-msg', 'omw-dn-hold', 'omw-dn-who', 'omw-dn-why', 'omw-protect']) {
-    assert.doesNotMatch(html, new RegExp(`id="${id}"`), `#${id} removed`);
+    srcNoMatch(html, new RegExp(`id="${id}"`), `#${id} removed`);
   }
-  assert.doesNotMatch(mk, /<svg|<h2/, 'no rings and no visible title');
-  assert.match(mk, /<span class="omw-sr" id="omw-downed-title"/, 'the title is for screen readers only');
-  assert.match(mk, /<span class="omw-sr" id="omw-dn-bleed" role="timer"/, 'and the bleed-out timer');
-  assert.match(mk, /id="omw-dn-live" role="status" aria-live="polite"/, 'state changes are announced politely');
-  assert.match(mk, /<button type="button" id="omw-dn-giveup"/, 'give up is a real (focusable) button');
-  assert.match(mk, /<button type="button" id="omw-dn-help"/, 'help is a real (focusable) button');
-  assert.match(mk, /You are down/);
+  srcNoMatch(mk, /<svg|<h2/, 'no rings and no visible title');
+  srcMatch(mk, /<span class="omw-sr" id="omw-downed-title"/, 'the title is for screen readers only');
+  srcMatch(mk, /<span class="omw-sr" id="omw-dn-bleed" role="timer"/, 'and the bleed-out timer');
+  srcMatch(mk, /id="omw-dn-live" role="status" aria-live="polite"/, 'state changes are announced politely');
+  srcMatch(mk, /<button type="button" id="omw-dn-giveup"/, 'give up is a real (focusable) button');
+  srcMatch(mk, /<button type="button" id="omw-dn-help"/, 'help is a real (focusable) button');
+  srcMatch(mk, /You are down/);
   // every id the JS block looks up exists in the markup block
-  for (const m of block('JS').matchAll(/dnEl\('([\w-]+)'\)/g)) assert.match(mk, new RegExp(`id="${m[1]}"`), `#${m[1]} exists`);
+  for (const m of block('JS').matchAll(/dnEl\('([\w-]+)'\)/g)) srcMatch(mk, new RegExp(`id="${m[1]}"`), `#${m[1]} exists`);
 });
 
 test('downed overlay CSS: reduced motion, phone width, no colour-only cue', opts, () => {
   const css = block('CSS');
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\s*#omw-downed, #omw-downed \*, #omw-revive, #omw-revive \*\{ animation:none !important; transition:none !important; \}/);
-  assert.match(css, /width:min\(420px, calc\(100vw - 32px\)\)/, 'fits a phone with a 16px gutter');
-  assert.match(css, /grayscale\(1\) brightness\(\.7\)/, 'edges are desaturated and darkened');
-  assert.doesNotMatch(css, /@keyframes/, 'nothing pulses');
-  assert.match(css, /min-height:44px/, 'touch-sized buttons');
+  srcMatch(css, /@media \(prefers-reduced-motion: reduce\)\{\s*#omw-downed, #omw-downed \*, #omw-revive, #omw-revive \*\{ animation:none !important; transition:none !important; \}/);
+  srcMatch(css, /width:min\(420px, calc\(100vw - 32px\)\)/, 'fits a phone with a 16px gutter');
+  srcMatch(css, /grayscale\(1\) brightness\(\.7\)/, 'edges are desaturated and darkened');
+  srcNoMatch(css, /@keyframes/, 'nothing pulses');
+  srcMatch(css, /min-height:44px/, 'touch-sized buttons');
 });
 
 test('downed overlay JS: fed by the downed mirror, commands through the bridge', opts, () => {
   const js = block('JS');
-  assert.match(js, /raw = m\.downed \|\| ''/, 'reads window.omw.state.downed (the existing bridge)');
-  assert.match(js, /cmd\('downed:giveup'\)/);
-  assert.match(js, /cmd\('downed:help'\)/);
-  assert.match(js, /root\.classList\.toggle\('on', !!s\)/, 'no self in the snapshot = no overlay');
-  assert.match(js, /navigator\.getGamepads/, 'gamepad: hold Y gives up, X calls for help');
+  srcMatch(js, /raw = m\.downed \|\| ''/, 'reads window.omw.state.downed (the existing bridge)');
+  srcMatch(js, /cmd\('downed:giveup'\)/);
+  srcMatch(js, /cmd\('downed:help'\)/);
+  srcMatch(js, /root\.classList\.toggle\('on', !!s\)/, 'no self in the snapshot = no overlay');
+  srcMatch(js, /navigator\.getGamepads/, 'gamepad: hold Y gives up, X calls for help');
 });
 
 test('downed overlay math: timers animate from the snapshot, holds fire once', opts, () => {
@@ -111,25 +112,25 @@ test('OT3-278 give-up hold: timed by the key/button events, not by how often a f
   dnHoldPress(h, 15000);
   assert.equal(dnHoldRelease(h, 16000, 2000), 'fire', 'timed from the first press');
   const js = block('JS');
-  assert.match(js, /dn\.keyG = true; dnHoldPress\(dn\.give, performance\.now\(\)\);/, 'G down starts the clock');
-  assert.match(js, /=== 'g'\)\{ if \(dn\.keyG\) dnGiveRelease\(\); dn\.keyG = false; \}/, 'G up may fire');
-  assert.match(js, /gb\.addEventListener\('pointerup', function\(e\)\{ if \(e\.pointerId !== dn\.gPtr\) return; dn\.gPtr = null; if \(dn\.btnG\) dnGiveRelease\(\); dn\.btnG = false; \}\);/, 'the button too, for its own pointer only');
+  srcMatch(js, /dn\.keyG = true; dnHoldPress\(dn\.give, performance\.now\(\)\);/, 'G down starts the clock');
+  srcMatch(js, /=== 'g'\)\{ if \(dn\.keyG\) dnGiveRelease\(\); dn\.keyG = false; \}/, 'G up may fire');
+  srcMatch(js, /gb\.addEventListener\('pointerup', function\(e\)\{ if \(e\.pointerId !== dn\.gPtr\) return; dn\.gPtr = null; if \(dn\.btnG\) dnGiveRelease\(\); dn\.btnG = false; \}\);/, 'the button too, for its own pointer only');
 });
 
 test('revivers: the button\'s words and the live region from the server, settings', opts, () => {
   const js = block('JS');
-  assert.match(js, /pageT\(dn\.snap\.mode === 'toggle' \? 'page\.rv\.prompt_press' : 'page\.rv\.prompt_hold', \{ name: esc\(pr\.name\) \}\)/, 'the prompt names the downed player');
+  srcMatch(js, /pageT\(dn\.snap\.mode === 'toggle' \? 'page\.rv\.prompt_press' : 'page\.rv\.prompt_hold', \{ name: esc\(pr\.name\) \}\)/, 'the prompt names the downed player');
   // OT3-944: the English is the string table's, word for word what the page said before.
   assert.equal(format(STRINGS.en['page.rv.prompt_hold']!, { name: 'Ann' }), 'Hold <kbd>Activate</kbd> to revive Ann<span class="tap"> (or hold here)</span>');
   assert.equal(format(STRINGS.en['page.rv.prompt_press']!, { name: 'Ann' }), 'Press <kbd>Activate</kbd> to revive Ann<span class="tap"> (or tap here)</span>');
-  assert.match(js, /if \(rv && rv\.state === 'holding'\) t = /, '"Reviving" only once the server said the hold started');
+  srcMatch(js, /if \(rv && rv\.state === 'holding'\) t = /, '"Reviving" only once the server said the hold started');
   // The body markers moved into the engine UI (nameplates.lua): no HTML marker layer, no bridge value.
-  assert.doesNotMatch(html, /omw-dn-marks|downedMarks/, 'no HTML body markers left on the page');
-  assert.match(js, /localStorage\.getItem\('opentes3\.reviveMode'\)/);
-  assert.match(js, /cmd\('revive:' \+ m\)/);
+  srcNoMatch(html, /omw-dn-marks|downedMarks/, 'no HTML body markers left on the page');
+  srcMatch(js, /localStorage\.getItem\('opentes3\.reviveMode'\)/);
+  srcMatch(js, /cmd\('revive:' \+ m\)/);
   // the hook outside the block is one call (OT3-296: the party frame and compass hooks went with them)
-  assert.match(html, /dnSettingsRow\(sec\); \/\/ OT3-294/);
-  assert.doesNotMatch(html, /dnPartySig|dnPartyTag|dnIsDown|dnCompassMarks/);
+  srcMatch(html, /dnSettingsRow\(sec\); \/\/ OT3-294/);
+  srcNoMatch(html, /dnPartySig|dnPartyTag|dnIsDown|dnCompassMarks/);
 });
 
 // OT3-294 touch (OT3-296): the revive prompt is a real button driven by pointer events.
@@ -144,20 +145,20 @@ function rvMath() {
 
 test('touch revive: the prompt is a button of at least 44x44 that the locked mouse never hits', opts, () => {
   const mk = block('MARKUP'), css = block('CSS');
-  assert.match(mk, /<div id="omw-revive" aria-hidden="true">\s*<button type="button" id="omw-rv-btn" hidden>/, 'a real button, hidden until there is a prompt');
-  assert.match(mk, /<span class="txt" id="omw-rv-txt" aria-hidden="true">/, 'its name comes from aria-label, not the kbd text');
-  assert.match(css, /#omw-rv-btn\{ pointer-events:auto;[^}]*min-width:44px; min-height:44px;[^}]*touch-action:none;/);
-  assert.match(css, /#omw-revive\{[^}]*pointer-events:none;/, 'only the button takes input, not the whole prompt area');
+  srcMatch(mk, /<div id="omw-revive" aria-hidden="true">\s*<button type="button" id="omw-rv-btn" hidden>/, 'a real button, hidden until there is a prompt');
+  srcMatch(mk, /<span class="txt" id="omw-rv-txt" aria-hidden="true">/, 'its name comes from aria-label, not the kbd text');
+  srcMatch(css, /#omw-rv-btn\{ pointer-events:auto;[^}]*min-width:44px; min-height:44px;[^}]*touch-action:none;/);
+  srcMatch(css, /#omw-revive\{[^}]*pointer-events:none;/, 'only the button takes input, not the whole prompt area');
   const js = block('JS');
-  assert.match(js, /if \(document\.pointerLockElement \|\| dnRv\.ptr !== null \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/, 'mouse-look and a second finger are ignored');
-  assert.match(js, /releasePointerCapture\(e\.pointerId\)/, 'sliding off is a pointerleave');
+  srcMatch(js, /if \(document\.pointerLockElement \|\| dnRv\.ptr !== null \|\| \(e\.pointerType === 'mouse' && e\.button !== 0\)\) return;/, 'mouse-look and a second finger are ignored');
+  srcMatch(js, /releasePointerCapture\(e\.pointerId\)/, 'sliding off is a pointerleave');
   for (const [ev, cause] of [['pointerup', 'released'], ['pointerleave', 'left'], ['pointercancel', 'pointercancel']]) {
-    assert.match(js, new RegExp(`b\\.addEventListener\\('${ev}', up\\('${cause}'\\)\\);`), `${ev} lets go as ${cause}`);
+    srcMatch(js, new RegExp(`b\\.addEventListener\\('${ev}', up\\('${cause}'\\)\\);`), `${ev} lets go as ${cause}`);
   }
-  assert.match(js, /if \(document\.hidden\) lost\('hidden'\)/);
-  assert.match(js, /window\.addEventListener\('blur', function\(\)\{ lost\('blur'\); \}\);/);
-  assert.match(js, /dnRvButton\(rv, pr && !dnSelf\(\) \? pr : null\);/, 'a downed player gets no revive button');
-  assert.match(js, /var dnRv = dnRvHold\(function\(c\)\{ cmd\(c\); \}\);/, 'through the page->Lua command bridge');
+  srcMatch(js, /if \(document\.hidden\) lost\('hidden'\)/);
+  srcMatch(js, /window\.addEventListener\('blur', function\(\)\{ lost\('blur'\); \}\);/);
+  srcMatch(js, /dnRvButton\(rv, pr && !dnSelf\(\) \? pr : null\);/, 'a downed player gets no revive button');
+  srcMatch(js, /var dnRv = dnRvHold\(function\(c\)\{ cmd\(c\); \}\);/, 'through the page->Lua command bridge');
 });
 
 test('touch revive: accessible names name the downed player, per mode', opts, () => {

@@ -7,6 +7,7 @@ import test from 'node:test';
 // The peer's only credential; an empty [server].password refuses every system connection.
 const PEER_PASS = 'peer-secret-1';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { ContentGate } from '../src/core/manifest';
 import type { ManifestEntry } from '../src/proto/session';
 
@@ -63,9 +64,9 @@ test('tier 2: a refusal names the file, not a position', () => {
   const r = gate.check(without(REAL_CLIENT, 'examplesuite.omwaddon'));
   assert.equal(r.ok, false);
   const detail = (r as { ok: false; detail: string }).detail;
-  assert.match(detail, /examplesuite\.omwaddon/,
+  srcMatch(detail, /examplesuite\.omwaddon/,
     `the player must be told WHICH file is missing; got: ${detail}`);
-  assert.doesNotMatch(detail, /position \d/,
+  srcNoMatch(detail, /position \d/,
     'a raw position is not actionable for a player');
 });
 
@@ -75,7 +76,7 @@ test('tier 2: extra content is named too', () => {
 
   const r = gate.check(plus(REAL_CLIENT, 'SuperSword.esp'));
   assert.equal(r.ok, false);
-  assert.match((r as { ok: false; detail: string }).detail, /SuperSword\.esp/);
+  srcMatch((r as { ok: false; detail: string }).detail, /SuperSword\.esp/);
 });
 
 test('size is skipped when either side reports 0, and compared when both are real', () => {
@@ -103,7 +104,7 @@ test('reordering the same files is refused, and says so in load-order terms', ()
   [swapped[2]!.name, swapped[3]!.name] = [swapped[3]!.name, swapped[2]!.name];
   const r = gate.check(swapped);
   assert.equal(r.ok, false, 'same files in a different order is still a mismatch');
-  assert.match((r as { ok: false; detail: string }).detail, /load order/i);
+  srcMatch((r as { ok: false; detail: string }).detail, /load order/i);
 });
 
 test("mode 'off' ignores everything, including an authoritative list", () => {
@@ -147,7 +148,7 @@ test('e2e: the sim peer pins the world content list and mismatched players are r
     bad.hello(MANIFEST.filter((e) => e.name !== 'mp.omwscripts'));
     const refusal = await bad.waitJson('SessionDisconnect');
     assert.equal(refusal['code'], 'BAD_CONTENT');
-    assert.match(String(refusal['detail']), /mp\.omwscripts/,
+    srcMatch(String(refusal['detail']), /mp\.omwscripts/,
       'the refusal must name the file the player is missing');
 
     // THE DISTINGUISHING CHECK. Everything above would also pass under plain adopt-first
@@ -193,8 +194,8 @@ test('strict: a TAMPERED file is refused and named, where names mode lets it thr
   const r = strict.check(tampered);
   assert.equal(r.ok, false);
   const detail = (r as { ok: false; detail: string }).detail;
-  assert.match(detail, /land\.esp/, 'the refusal names the file');
-  assert.doesNotMatch(detail, /edited-by-a-cheater|hash-of-/,
+  srcMatch(detail, /land\.esp/, 'the refusal names the file');
+  srcNoMatch(detail, /edited-by-a-cheater|hash-of-/,
     'never show raw hashes — they tell a player nothing actionable');
 });
 
@@ -207,7 +208,7 @@ test('strict: a client that reports NO hashes is refused; names mode still accep
   assert.equal(r.ok, false,
     'strict must NOT silently degrade to names for a client that cannot hash — that client '
     + 'is exactly the one most likely to have been modified');
-  assert.match((r as { ok: false; detail: string }).detail, /update your client/);
+  srcMatch((r as { ok: false; detail: string }).detail, /update your client/);
 
   const lenient = new ContentGate('names');
   lenient.setAuthoritative(world);
@@ -241,7 +242,7 @@ test('tier 2: the pinned list carries the server\'s hashes, and strict uses them
   const skewed = honest.map((e) => (e.name === 'land.esp' ? { ...e, sha256: 'cc' } : e));
   const r = gate.check(skewed);
   assert.equal(r.ok, false);
-  assert.match((r as { detail: string }).detail, /land\.esp/);
+  srcMatch((r as { detail: string }).detail, /land\.esp/);
   // Files the server could not hash (engine resources) stay unverified rather than refused.
   const unhashedBuiltin = honest.map((e) => (e.name === 'builtin.omwscripts' ? { ...e } : e));
   assert.equal(gate.check(unhashedBuiltin).ok, true);
@@ -319,12 +320,12 @@ test('OT3-278: a brand-new world whose peer was disabled before it ever reported
       const bye = await c.waitJson('SessionDisconnect');
       assert.equal(bye['code'], 'SHUTDOWN', `${name}: refused, not admitted`);
       // OT3-278: retryable and honest: the operator is alerted, the client is let in by itself.
-      assert.match(String(bye['detail']), /operator|recovering/, `${name}: told why`);
+      srcMatch(String(bye['detail']), /operator|recovering/, `${name}: told why`);
       assert.equal(bye['recovering'], true, `${name}: flagged so the client keeps redialling`);
       c.ws.close();
     }
     assert.equal(seen.filter((e) => e.event === 'sim.join_refused').length, 1, 'refusals are logged rate-limited (one line per minute)');
-    assert.match(String(seen[0]?.['reason']), /BAD_PROTO/, 'the log names why the peer is disabled');
+    srcMatch(String(seen[0]?.['reason']), /BAD_PROTO/, 'the log names why the peer is disabled');
     assert.equal(seen.some((e) => e.event === 'content.authoritative'), false, 'no content list was pinned');
   } finally {
     off();
@@ -347,7 +348,7 @@ test('edition check: names admits and logs, sizes refuses naming the file and ed
   assert.equal(mk('names').check(other).ok, true);
   const r = mk('sizes').check(other);
   assert.equal(r.ok, false);
-  assert.match(!r.ok ? r.detail : '', /Morrowind\.esm: yours is a 79000000-byte copy.*this world runs the English Game of the Year/);
+  srcMatch(!r.ok ? r.detail : '', /Morrowind\.esm: yours is a 79000000-byte copy.*this world runs the English Game of the Year/);
   assert.equal(mk('strict').check(other).ok, false);
   assert.equal(mk('sizes').check(list).ok, true, 'size 0 (streamed boot, old client) is never compared');
   assert.equal(mk('sizes').check([list[0]!, { name: 'Morrowind.esm', size: 79837557, idx: 1 }]).ok, true);

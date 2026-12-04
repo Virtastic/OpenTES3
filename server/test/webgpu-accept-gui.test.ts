@@ -14,6 +14,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -67,21 +68,21 @@ test('OT3-253: a deep-link keeps the QA auto-chargen unless the query says &auto
 test('OT3-253: a chargen mode closed from outside its buttons removes its window, unapplied, once creation is over', opts, () => {
   const wm = read(WM), cc = read(CC);
   const pop = cppBody(wm, 'void WindowManager::popGuiMode(bool forceExit)');
-  assert.match(pop, /mGuiModes\.pop_back\(\);\s*mGuiModeStates\[mode\]\.update\(false\);\s*closeChargenWindowOf\(mode\);/, 'popGuiMode (Lua removeMode/setMode, Escape)');
-  assert.match(cppBody(wm, 'void WindowManager::removeGuiMode(GuiMode mode)'), /closeChargenWindowOf\(mode\);/, 'removeGuiMode');
+  srcMatch(pop, /mGuiModes\.pop_back\(\);\s*mGuiModeStates\[mode\]\.update\(false\);\s*closeChargenWindowOf\(mode\);/, 'popGuiMode (Lua removeMode/setMode, Escape)');
+  srcMatch(cppBody(wm, 'void WindowManager::removeGuiMode(GuiMode mode)'), /closeChargenWindowOf\(mode\);/, 'removeGuiMode');
   const close = cppBody(wm, 'void WindowManager::closeChargenWindowOf(GuiMode mode)');
-  assert.match(close, /containsMode\(mode\)/, 'only once the mode has left the stack');
-  assert.match(close, /getGlobalFloat\(MWWorld::Globals::sCharGenState\) != -1\)\s*return;/, 'a character still in creation is left as it was');
-  assert.match(close, /mCharGen->closeDialog\(mode\)/);
+  srcMatch(close, /containsMode\(mode\)/, 'only once the mode has left the stack');
+  srcMatch(close, /getGlobalFloat\(MWWorld::Globals::sCharGenState\) != -1\)\s*return;/, 'a character still in creation is left as it was');
+  srcMatch(close, /mCharGen->closeDialog\(mode\)/);
   const closeDialog = cppBody(cc, 'bool CharacterCreation::closeDialog(GuiMode mode)');
   for (const d of ['mNameDialog', 'mRaceDialog', 'mClassChoiceDialog', 'mPickClassDialog', 'mBirthSignDialog', 'mReviewDialog']) assert.ok(closeDialog.includes(`close(${d})`), d);
-  assert.doesNotMatch(closeDialog, /select(Race|PickedClass|BirthSign|CreatedClass|GeneratedClass)|setPlayer|handleDialogDone|popGuiMode|pushGuiMode/, 'the choice is not applied, and no mode is touched');
+  srcNoMatch(closeDialog, /select(Race|PickedClass|BirthSign|CreatedClass|GeneratedClass)|setPlayer|handleDialogDone|popGuiMode|pushGuiMode/, 'the choice is not applied, and no mode is touched');
   const simple = cppBody(cc, 'bool CharacterCreation::isSimpleDialogMode(GuiMode mode)');
   for (const m of ['GM_Name', 'GM_Race', 'GM_Class:', 'GM_ClassPick', 'GM_Birth', 'GM_Review']) assert.ok(simple.includes(`case ${m}`), m);
   assert.ok(!simple.includes('GM_ClassGenerate') && !simple.includes('GM_ClassCreate'), 'the multi-window class flows are not touched');
   // Every handler of the buttons removes its window BEFORE it pops (so the hook finds nothing).
   for (const sel of ['void CharacterCreation::selectRace()', 'void CharacterCreation::selectPickedClass()', 'void CharacterCreation::selectBirthSign()']) {
-    assert.match(cppBody(cc, sel), /removeDialog\(std::move\(m\w+Dialog\)\)/, sel);
+    srcMatch(cppBody(cc, sel), /removeDialog\(std::move\(m\w+Dialog\)\)/, sel);
   }
 });
 
@@ -96,11 +97,11 @@ test('OT3-253: the tour is judged by the dim rule: the b7c6786 first inventory p
   assert.equal(guiSceneProblem('spellmaking', { colours: 232, dominant: 0.3197, fineDominant: 0.1966, meanLum: 24.1 }), null);
   assert.equal(guiSceneProblem('journal', { colours: 403, dominant: 0.1593, fineDominant: 0.0666, meanLum: 81.5 }), null);
   // Not a scene: black with the HUD, a flat fill, white, too few colours, no shot.
-  assert.match(guiSceneProblem('inventory', { colours: 40, dominant: 0.97, fineDominant: 0.97, meanLum: 1.2 }), /inventory: not a rendered scene \(40 colours, 97% one colour at 4 bits, 97% at 5, lum 1\.2\)/);
-  assert.match(guiSceneProblem('x', { colours: 260, dominant: 0.9, fineDominant: 0.88, meanLum: 30 }), /not a rendered scene/);
-  assert.match(guiSceneProblem('x', { colours: 260, dominant: 0.2, fineDominant: 0.1, meanLum: 250 }), /not a rendered scene/);
-  assert.match(guiSceneProblem('x', { colours: 120, dominant: 0.2, fineDominant: 0.1, meanLum: 30 }), /not a rendered scene/);
-  assert.match(guiSceneProblem('x', null), /x: no shot/);
+  srcMatch(guiSceneProblem('inventory', { colours: 40, dominant: 0.97, fineDominant: 0.97, meanLum: 1.2 }), /inventory: not a rendered scene \(40 colours, 97% one colour at 4 bits, 97% at 5, lum 1\.2\)/);
+  srcMatch(guiSceneProblem('x', { colours: 260, dominant: 0.9, fineDominant: 0.88, meanLum: 30 }), /not a rendered scene/);
+  srcMatch(guiSceneProblem('x', { colours: 260, dominant: 0.2, fineDominant: 0.1, meanLum: 250 }), /not a rendered scene/);
+  srcMatch(guiSceneProblem('x', { colours: 120, dominant: 0.2, fineDominant: 0.1, meanLum: 30 }), /not a rendered scene/);
+  srcMatch(guiSceneProblem('x', null), /x: no shot/);
 });
 
 test('OT3-253: a remembered click is tried first, then the whole scan (the b7c6786 second-tour menu miss)', opts, async () => {
@@ -121,7 +122,7 @@ test('OT3-253: the World button must bring the local map back, judged on the map
   const { mapBack } = await lib();
   // b7c6786: local vs world was ssim 0.186, 79 % differ.
   assert.equal(mapBack({ ssim: 0.1862, diffShare: 0.79 }).back, false);
-  assert.match(mapBack({ ssim: 0.1862, diffShare: 0.79 }).reason, /did not bring the local map back/);
+  srcMatch(mapBack({ ssim: 0.1862, diffShare: 0.79 }).reason, /did not bring the local map back/);
   assert.deepEqual(mapBack({ ssim: 0.99, diffShare: 0.002 }), { back: true, reason: null });
   assert.equal(mapBack({ ssim: NaN, diffShare: NaN }).back, false);
   assert.equal(mapBack(null).back, false);

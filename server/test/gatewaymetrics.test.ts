@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -90,8 +91,8 @@ test('the gateway scrape carries every world, with valid metadata', async (t) =>
   // Same series from gateway (0) and both worlds (7 each): one line, summed.
   const sess = body.split('\n').filter((l) => l.startsWith('omwmp_sessions_in_world '));
   assert.deepEqual(sess, ['omwmp_sessions_in_world 14']);
-  assert.match(body, /omwmp_peer_up\{region="alpha"\} 1/);
-  assert.match(body, /omwmp_peer_up\{region="beta"\} 1/);
+  srcMatch(body, /omwmp_peer_up\{region="alpha"\} 1/);
+  srcMatch(body, /omwmp_peer_up\{region="beta"\} 1/);
   const keys = body.split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.slice(0, l.lastIndexOf(' ')));
   assert.equal(new Set(keys).size, keys.length, 'a duplicate series makes the payload invalid');
 
@@ -135,7 +136,7 @@ test('a world that does not answer is skipped, not fatal', async (t) => {
     { headers: { authorization: `Bearer ${TOKEN}` } });
   assert.equal(res.status, 200, 'one unreachable world must not fail the endpoint');
   const body = await res.text();
-  assert.match(body, /omwmp_peer_up\{region="good"\} 1/, 'the healthy world is still reported');
+  srcMatch(body, /omwmp_peer_up\{region="good"\} 1/, 'the healthy world is still reported');
 });
 
 test('foldExpositions: families stay contiguous, histograms sum, metadata once', () => {

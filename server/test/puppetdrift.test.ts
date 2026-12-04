@@ -4,6 +4,7 @@
 // /clientlog route files it into bucketed histograms on /metrics.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { observePuppetDrift } from '../src/net/http';
 import { metrics, renderMetrics } from '../src/metrics';
 
@@ -12,10 +13,10 @@ test('a telemetry line with puppetDrift is filed into the histograms', () => {
   const line = '[telemetry] fps=60.0 puppeted=3 puppetDrift p50=12 p95=80 max=300 n=50 delayMs=110 late=4 resets=1 puppets=2 npcGap p50=1';
   assert.equal(observePuppetDrift(line), true);
   const out = renderMetrics();
-  assert.match(out, /omwmp_client_puppet_drift_units_bucket\{q="p95",le="128"\} 1/);
-  assert.match(out, /omwmp_client_puppet_drift_units_bucket\{q="p95",le="64"\} 0/);
-  assert.match(out, /omwmp_client_puppet_drift_units_count\{q="max"\} 1/);
-  assert.match(out, /omwmp_client_puppet_interp_delay_seconds_sum 0\.11/);
+  srcMatch(out, /omwmp_client_puppet_drift_units_bucket\{q="p95",le="128"\} 1/);
+  srcMatch(out, /omwmp_client_puppet_drift_units_bucket\{q="p95",le="64"\} 0/);
+  srcMatch(out, /omwmp_client_puppet_drift_units_count\{q="max"\} 1/);
+  srcMatch(out, /omwmp_client_puppet_interp_delay_seconds_sum 0\.11/);
 });
 
 test('other lines, empty windows and non-telemetry text are ignored', () => {

@@ -10,6 +10,7 @@
 // the chain's targets have no mipmaps). Reads the GLSL source of every technique the web ships.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -57,7 +58,7 @@ export function implicitReadsInLoops(src: string): string[] {
 test('OT3-1498: the detector sees the old edgeaa loop (a read through a helper) and passes textureLod', () => {
   const old = 'float eaLumaAt(vec2 uv) { return omw_GetLastShader(uv).r; }\nvoid main() { for (int i = 0; i < 9; ++i) { if (x) break; y += eaLumaAt(uv); } }';
   assert.equal(implicitReadsInLoops(old).length, 1);
-  assert.match(implicitReadsInLoops(old)[0]!, /eaLumaAt -> omw_GetLastShader/);
+  srcMatch(implicitReadsInLoops(old)[0]!, /eaLumaAt -> omw_GetLastShader/);
   assert.deepEqual(implicitReadsInLoops('void main() { for (int i = 0; i < n; ++i) { s += textureLod(t, uv, 0.0).r; } }'), []);
 });
 

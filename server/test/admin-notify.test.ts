@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { startServer } from '../src/server';
@@ -97,7 +98,7 @@ test('a reset with a bad token is refused, and a weak new password is too', asyn
     method: 'POST', body: { token: 'not-a-real-token', password: 'a-long-enough-passphrase' },
   });
   assert.equal(bad.status, 400);
-  assert.match((await bad.json() as { message: string }).message, /expired or was already used/);
+  srcMatch((await bad.json() as { message: string }).message, /expired or was already used/);
 });
 
 // ---------------------------------------------------------------------------------------
@@ -179,7 +180,7 @@ test('a webhook fires only for events on the operator list', async (t) => {
   const payload = received[0] as { text: string; event: string; account: string };
   assert.equal(payload.event, 'admin.account_deleted');
   assert.equal(payload.account, 'someone');
-  assert.match(payload.text, /OpenTES3/, 'chat services render {text}');
+  srcMatch(payload.text, /OpenTES3/, 'chat services render {text}');
 });
 
 test('a dead webhook never throws into the caller', async () => {

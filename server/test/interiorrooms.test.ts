@@ -20,6 +20,7 @@
 // filter that already asked about phases), plus traceDown's thin ground ray.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,37 +48,37 @@ function block(text: string, sig: string): string {
 test('two physics bodies meet only in the same room, before any phase rule', { skip: skipEngine }, () => {
   const f = src('phasefilter.hpp');
   const roomOf = block(f, 'inline std::uint32_t roomOf(');
-  assert.match(roomOf, /if \(holder != nullptr\)\s*return holder->getRoom\(\);\s*return isRoomWater\(object\) \? static_cast<std::uint32_t>\(object->getUserIndex3\(\)\) : 0;/,
+  srcMatch(roomOf, /if \(holder != nullptr\)\s*return holder->getRoom\(\);\s*return isRoomWater\(object\) \? static_cast<std::uint32_t>\(object->getUserIndex3\(\)\) : 0;/,
     'a body without a holder (heightfield) is room 0, the exterior; an interior water plane (OT3-913) is its own room');
   const pc = block(f, 'inline bool phasesCollide(const btCollisionObject* me, const btCollisionObject* other)');
   const room = pc.indexOf('if (!sameRoom(me, other))');
   assert.ok(room > 0, 'phasesCollide refuses bodies of two rooms');
   assert.ok(room < pc.indexOf('phaseMaskOf(me)'), 'the room test comes before the untagged fast path (mask 0 meets everything)');
   // Every filter that asked about phases now asks about rooms too.
-  assert.match(block(f, 'inline bool bodiesCollide('), /phasesCollide\(me, other\)/, 'bodiesCollide goes through phasesCollide');
-  assert.match(src('actorconvexcallback.hpp'), /bodiesCollide\(mMe, proxy\)/, 'actor sweeps (movement, step, findGround)');
-  assert.match(src('projectileconvexcallback.hpp'), /phasesCollide\(mCaster, proxy\)/, 'projectiles fly in their caster\'s room');
+  srcMatch(block(f, 'inline bool bodiesCollide('), /phasesCollide\(me, other\)/, 'bodiesCollide goes through phasesCollide');
+  srcMatch(src('actorconvexcallback.hpp'), /bodiesCollide\(mMe, proxy\)/, 'actor sweeps (movement, step, findGround)');
+  srcMatch(src('projectileconvexcallback.hpp'), /phasesCollide\(mCaster, proxy\)/, 'projectiles fly in their caster\'s room');
   const ms = src('movementsolver.cpp');
-  assert.match(block(ms, 'class ContactCollectionCallback'), /bodiesCollide\(mMe, proxy\)/, 'the unstuck contact test: another room\'s overlap does not push us out');
+  srcMatch(block(ms, 'class ContactCollectionCallback'), /bodiesCollide\(mMe, proxy\)/, 'the unstuck contact test: another room\'s overlap does not push us out');
   // traceDown's second, infinitely thin ray (World | HeightMap) ignored every filter.
   const td = block(ms, 'osg::Vec3f MovementSolver::traceDown(');
-  assert.match(td, /RoomRayResultCallback resultCallback1\(actor->getCollisionObject\(\), from, to\)/, 'traceDown\'s ground ray stays in the actor\'s room');
+  srcMatch(td, /RoomRayResultCallback resultCallback1\(actor->getCollisionObject\(\), from, to\)/, 'traceDown\'s ground ray stays in the actor\'s room');
   assert.ok(!/btCollisionWorld::ClosestRayResultCallback resultCallback1/.test(td), 'no unfiltered ground ray left');
   // OT3-875 moved the room ray to phasefilter.hpp, shared with the line of sight.
-  assert.match(block(f, 'class RoomRayResultCallback'), /sameRoom\(mMe, static_cast<const btCollisionObject\*>\(proxy->m_clientObject\)\)/);
+  srcMatch(block(f, 'class RoomRayResultCallback'), /sameRoom\(mMe, static_cast<const btCollisionObject\*>\(proxy->m_clientObject\)\)/);
 });
 
 test('the room is cached on the body: its cell at add time, its new cell on a cross-cell move, 0 off the peer', { skip: skipEngine }, () => {
   const h = src('ptrholder.hpp');
-  assert.match(h, /std::atomic<std::uint32_t> mRoom\{ 0 \};/, 'atomic (set on the main thread, read by the physics workers), 0 by default');
-  assert.match(h, /void setRoom\(std::uint32_t room\)/);
+  srcMatch(h, /std::atomic<std::uint32_t> mRoom\{ 0 \};/, 'atomic (set on the main thread, read by the physics workers), 0 by default');
+  srcMatch(h, /void setRoom\(std::uint32_t room\)/);
   const p = src('physicssystem.cpp');
   const fn = block(p, 'std::uint32_t roomOfCell(const MWWorld::CellStore* cell)');
-  assert.match(fn, /cell == nullptr \|\| cell->isExterior\(\) \|\| !MWMP::isSimPeer\(\)\)\s*return 0;/, 'exterior, no cell, client or single player: room 0 (the rule is inert)');
-  assert.match(fn, /try_emplace\(cell->getCell\(\)->getId\(\), next\)/, 'one id per interior cell, interned');
-  assert.match(fn, /rooms\.size\(\) \+ 1/, 'interior ids start at 1: never the exterior\'s 0');
-  assert.match(p, /obj->setRoom\(roomOfCell\(ptr\.getCell\(\)\)\);/, 'addObject: statics, doors, activators');
-  assert.match(p, /actor->setRoom\(roomOfCell\(ptr\.getCell\(\)\)\);/, 'addActor');
+  srcMatch(fn, /cell == nullptr \|\| cell->isExterior\(\) \|\| !MWMP::isSimPeer\(\)\)\s*return 0;/, 'exterior, no cell, client or single player: room 0 (the rule is inert)');
+  srcMatch(fn, /try_emplace\(cell->getCell\(\)->getId\(\), next\)/, 'one id per interior cell, interned');
+  srcMatch(fn, /rooms\.size\(\) \+ 1/, 'interior ids start at 1: never the exterior\'s 0');
+  srcMatch(p, /obj->setRoom\(roomOfCell\(ptr\.getCell\(\)\)\);/, 'addObject: statics, doors, activators');
+  srcMatch(p, /actor->setRoom\(roomOfCell\(ptr\.getCell\(\)\)\);/, 'addActor');
   const up = block(p, 'void PhysicsSystem::updatePtr(');
   assert.equal((up.match(/setRoom\(roomOfCell\(updated\.getCell\(\)\)\)/g) ?? []).length, 2, 'updatePtr re-rooms an object and an actor carried into another active cell (and the player on changePlayerCell)');
 });
@@ -149,50 +150,50 @@ const APP = fileURLToPath(new URL('../../openmw/apps/openmw', import.meta.url));
 const app = (rel: string): string => readFileSync(join(APP, rel), 'utf8');
 
 test('OT3-875: roomsMeet compares the two interiors (exterior = one room), always true off the peer', { skip: skipEngine }, () => {
-  assert.match(app('mwmp/puppets.hpp'), /bool roomsMeet\(const MWWorld::Ptr& a, const MWWorld::Ptr& b\);/);
+  srcMatch(app('mwmp/puppets.hpp'), /bool roomsMeet\(const MWWorld::Ptr& a, const MWWorld::Ptr& b\);/);
   const c = app('mwmp/puppets.cpp');
   const rm = block(c, 'bool roomsMeet(const MWWorld::Ptr& a, const MWWorld::Ptr& b)');
-  assert.match(rm, /if \(!isSimPeer\(\)\)\s*return true;/, 'inert on clients and single player');
-  assert.match(rm, /roomCellOf\(a\) == roomCellOf\(b\)/);
+  srcMatch(rm, /if \(!isSimPeer\(\)\)\s*return true;/, 'inert on clients and single player');
+  srcMatch(rm, /roomCellOf\(a\) == roomCellOf\(b\)/);
   const rc = block(c, 'const MWWorld::CellStore* roomCellOf(const MWWorld::Ptr& ptr)');
-  assert.match(rc, /cell->isExterior\(\) \? nullptr : cell/, 'every exterior cell is the one room 0, as physicssystem.cpp roomOfCell');
+  srcMatch(rc, /cell->isExterior\(\) \? nullptr : cell/, 'every exterior cell is the one room 0, as physicssystem.cpp roomOfCell');
 });
 
 test('OT3-875: AI target picking, detection, hearing and crime witnesses stay in the actor\'s room', { skip: skipEngine }, () => {
   const actors = app('mwmechanics/actors.cpp');
   assert.ok((actors.match(/MWMP::roomsMeet\(/g) ?? []).length >= 4, 'actors.cpp: ally combat, guard pursuit, engageCombat, getEnemiesNearby');
-  assert.match(actors, /if \(!MWMP::roomsMeet\(actor\.getPtr\(\), other\)\)\s*continue;\s*engageCombat\(/, 'no engageCombat across rooms');
+  srcMatch(actors, /if \(!MWMP::roomsMeet\(actor\.getPtr\(\), other\)\)\s*continue;\s*engageCombat\(/, 'no engageCombat across rooms');
   const mm = app('mwmechanics/mechanicsmanagerimp.cpp');
   const aw = block(mm, 'bool MechanicsManager::awarenessCheck(');
-  assert.match(aw, /if \(!MWMP::roomsMeet\(ptr, observer\)\)\s*return false;/, 'sight and hearing (sneak) never cross rooms');
+  srcMatch(aw, /if \(!MWMP::roomsMeet\(ptr, observer\)\)\s*return false;/, 'sight and hearing (sneak) never cross rooms');
   assert.equal((mm.match(/std::erase_if\(neighbors, \[&\]\(const MWWorld::Ptr& n\) \{ return !MWMP::roomsMeet\(player, n\); \}\);/g) ?? []).length, 2,
     'commitCrime and reportCrime: witnesses only in the criminal\'s room');
-  assert.match(block(app('mwmechanics/aicombat.cpp'), 'bool AiCombat::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'a combat target in another room ends the fight');
-  assert.match(block(app('mwmechanics/aipursue.cpp'), 'bool AiPursue::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'and the pursuit');
-  assert.match(app('mwmechanics/combat.cpp'), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*\{\s*reject\(target, "room", 0\.f\);/, 'a melee swing hits nobody in another room');
-  assert.match(app('mwmechanics/spellcasting.cpp'), /!MWMP::roomsMeet\(mCaster, affected\)/, 'area spells');
+  srcMatch(block(app('mwmechanics/aicombat.cpp'), 'bool AiCombat::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'a combat target in another room ends the fight');
+  srcMatch(block(app('mwmechanics/aipursue.cpp'), 'bool AiPursue::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'and the pursuit');
+  srcMatch(app('mwmechanics/combat.cpp'), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*\{\s*reject\(target, "room", 0\.f\);/, 'a melee swing hits nobody in another room');
+  srcMatch(app('mwmechanics/spellcasting.cpp'), /!MWMP::roomsMeet\(mCaster, affected\)/, 'area spells');
 });
 
 test('OT3-875: line of sight, the AI\'s rays and the door push test meet only the caster\'s room', { skip: skipEngine }, () => {
   const los = block(src('mtphysics.cpp'), 'bool PhysicsTaskScheduler::hasLineOfSight(');
-  assert.match(los, /if \(!sameRoom\(actor1->getCollisionObject\(\), actor2->getCollisionObject\(\)\)\)\s*return false;/);
-  assert.match(los, /RoomRayResultCallback resultCallback\(actor1->getCollisionObject\(\), pos1, pos2\);/);
+  srcMatch(los, /if \(!sameRoom\(actor1->getCollisionObject\(\), actor2->getCollisionObject\(\)\)\)\s*return false;/);
+  srcMatch(los, /RoomRayResultCallback resultCallback\(actor1->getCollisionObject\(\), pos1, pos2\);/);
   assert.ok(!/btCollisionWorld::ClosestRayResultCallback resultCallback/.test(los), 'no unfiltered sight ray left');
   // PhysicsSystem::castRay keeps a ray in the room of the first body it ignores (the caster).
   const cr = block(src('physicssystem.cpp'), 'RayCastingResult PhysicsSystem::castRay(');
-  assert.match(cr, /roomOf = ignoreList\.empty\(\) \? nullptr : ignoreList\.front\(\);/);
-  assert.match(cr, /ClosestNotMeRayResultCallback resultCallback\(ignoreList, targetCollisionObjects, btFrom, btTo, roomOf\);/);
-  assert.match(block(src('closestnotmerayresultcallback.cpp'), 'bool ClosestNotMeRayResultCallback::needsCollision('),
+  srcMatch(cr, /roomOf = ignoreList\.empty\(\) \? nullptr : ignoreList\.front\(\);/);
+  srcMatch(cr, /ClosestNotMeRayResultCallback resultCallback\(ignoreList, targetCollisionObjects, btFrom, btTo, roomOf\);/);
+  srcMatch(block(src('closestnotmerayresultcallback.cpp'), 'bool ClosestNotMeRayResultCallback::needsCollision('),
     /mRoomOf == nullptr \? unroomedQueryMeets\([\s\S]*?: sameRoom\(mRoomOf, /);
   // The AI rays that passed no caster now pass the actor, so the filter applies.
-  assert.match(app('mwmechanics/aipackage.cpp'), /castRay\(startPoint, endPoint, \{ actor \}, \{\},/, 'shortcutPath');
-  assert.match(app('mwmechanics/pathfinding.cpp'), /castRay\(from, to, \{ actor \}, \{\}, mask\)/, 'the pathgrid shortcut');
+  srcMatch(app('mwmechanics/aipackage.cpp'), /castRay\(startPoint, endPoint, \{ actor \}, \{\},/, 'shortcutPath');
+  srcMatch(app('mwmechanics/pathfinding.cpp'), /castRay\(from, to, \{ actor \}, \{\}, mask\)/, 'the pathgrid shortcut');
   // Every ray AiCombat casts (the fallback-step obstacle and cliff rays, OT3-1611's side-step cliff
   // probe, and any later one) passes the actor; a count pinned to 2 broke when OT3-1611 added the third.
   const combatRays = app('mwmechanics/aicombat.cpp').match(/castRay\([^;]*/g) ?? [];
   assert.ok(combatRays.length >= 2, 'the fallback-step obstacle and cliff rays');
-  for (const ray of combatRays) assert.match(ray, /castRay\(source, destination, \{ actor \}, \{\}, mask\)/, `an AiCombat ray without the actor: ${ray}`);
+  for (const ray of combatRays) srcMatch(ray, /castRay\(source, destination, \{ actor \}, \{\}, mask\)/, `an AiCombat ray without the actor: ${ray}`);
   // Door push: World::processDoor asks getCollisionsPoints, whose contact test is room-filtered.
-  assert.match(block(src('contacttestresultcallback.cpp'), 'bool ContactTestResultCallback::needsCollision('),
+  srcMatch(block(src('contacttestresultcallback.cpp'), 'bool ContactTestResultCallback::needsCollision('),
     /sameRoom\(mTestedAgainst, /);
 });

@@ -7,6 +7,7 @@
 // and that stripDrift ignores a change outside the strip and reports one inside it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,11 +22,11 @@ test('s1546: each run has its own reference, taken before its first press', { sk
   const src = readFileSync(FILE, 'utf8');
   const once = src.slice(src.indexOf('const once = async'), src.indexOf("await once('soloA1'"));
   assert.ok(once.indexOf('b.screenshot(refFile)') >= 0 && once.indexOf('b.screenshot(refFile)') < once.indexOf('await press(first)'), 'the reference is taken before the press');
-  assert.match(once, /runs\[name\] = \{ ref: refFile, frames: await shots \}/);
+  srcMatch(once, /runs\[name\] = \{ ref: refFile, frames: await shots \}/);
   const judge = src.slice(src.indexOf('const W = plate.width'));
-  assert.doesNotMatch(judge, /d3\(img, plate/, 'no burst frame is compared with the plate');
-  assert.match(judge, /stripDrift\(img, refs\[k\]\)/);
-  assert.match(judge, /D\(img, refs\[run\], mask\[region\]\)/);
+  srcNoMatch(judge, /d3\(img, plate/, 'no burst frame is compared with the plate');
+  srcMatch(judge, /stripDrift\(img, refs\[k\]\)/);
+  srcMatch(judge, /D\(img, refs\[run\], mask\[region\]\)/);
 });
 
 test('s1546: stripDrift sees the top-middle strip only', { skip }, async () => {
@@ -66,6 +67,6 @@ test('s1546: rightOf puts a positive side on the viewer\'s right (A, side -SIDE,
   assert.ok(Math.abs(n.x - 10) < 1e-9 && Math.abs(n.y - 100) < 1e-9, JSON.stringify(n));
   assert.ok(Math.abs(e.x - 100) < 1e-9 && Math.abs(e.y + 10) < 1e-9, JSON.stringify(e));
   const src = readFileSync(FILE, 'utf8');
-  assert.match(src, /const A_AT = ahead\(-SIDE\), C_AT = ahead\(SIDE\)/);
-  assert.match(src, /mask\[\(i % W\) < W \/ 2 \? 'A' : 'C'\]/, 'the left half is A');
+  srcMatch(src, /const A_AT = ahead\(-SIDE\), C_AT = ahead\(SIDE\)/);
+  srcMatch(src, /mask\[\(i % W\) < W \/ 2 \? 'A' : 'C'\]/, 'the left half is A');
 });

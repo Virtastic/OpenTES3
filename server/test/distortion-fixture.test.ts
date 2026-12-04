@@ -18,6 +18,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -147,14 +148,14 @@ io.stdout:write(table.concat(calls, '\\n') .. '\\n--\\n' .. table.concat(printed
   assert.equal(printed[0], 'S1020 PLACED generated:0x1 at 1.0,2.0,3.0');
   assert.equal(printed[1], 'S1020 PLACED generated:0x1 at 1.0,2.0,3.0');
   assert.deepEqual(printed.slice(2, 4), ['S1020 REMOVED', 'S1020 REMOVED']);
-  assert.match(printed[4]!, /^S1020 ERROR place /, 'a failure is said, not thrown into the event loop');
+  srcMatch(printed[4]!, /^S1020 ERROR place /, 'a failure is said, not thrown into the event loop');
   // the player half: K and L, the camera ray, the READY line's preconditions
   const p = f.playerLua();
   for (const s of ['input.KEY.K', 'input.KEY.L', "sendGlobalEvent('S1020Place'", "sendGlobalEvent('S1020Remove'", 'viewportToWorldVector(util.vector2(0.5, 0.5))',
     'p + f * DIST', 'self.object', 'CONTROL_SWITCH.VanityMode, false', 'camera.MODE.FirstPerson', "say(string.format('READY", 'uiMode() ~= nil']) {
     assert.ok(p.includes(s), `player.lua lacks ${s}`);
   }
-  assert.match(p, /local DIST = 60\b/);
+  srcMatch(p, /local DIST = 60\b/);
 });
 
 // ------------------------------------------------------------------ synthetic frames
@@ -209,29 +210,29 @@ test('distortionVerdict: the scene shifted right and up inside the mesh passes; 
   // nothing changed (the bin drew nothing, or the chain read the neutral texture)
   const none = f.distortionVerdict({ without: A, withMesh: copy(C), after: C });
   assert.equal(none.pass, false);
-  assert.match(none.reasons.join(';'), /did not distort/);
+  srcMatch(none.reasons.join(';'), /did not distort/);
   // a flat fill: the bin's offset colour (rg = 1, b = 0) drawn into the scene pass
   const flat = f.distortionVerdict({ without: A, withMesh: distort(A, 0, 0, [255, 255, 0]), after: C });
   assert.equal(flat.pass, false);
-  assert.match(flat.reasons.join(';'), /flat fill .*OT3-963/);
+  srcMatch(flat.reasons.join(';'), /flat fill .*OT3-963/);
   // a flipped vertical axis (down instead of up): named by its best sign
   const flip = f.distortionVerdict({ without: A, withMesh: distort(A, dx, dy), after: C });
   assert.equal(flip.pass, false);
   assert.equal(flip.metrics.bestSign, '1,-1');
-  assert.match(flip.reasons.join(';'), /not the scene shifted by .*best sign 1,-1/);
+  srcMatch(flip.reasons.join(';'), /not the scene shifted by .*best sign 1,-1/);
   // the frame changed outside the mesh too (a whole-screen effect)
   const side = f.distortionVerdict({ without: A, withMesh: jitter(distort(A, dx, -dy), 40, { x0: 0, x1: Math.round(W * 0.2) }), after: C });
   assert.equal(side.pass, false);
-  assert.match(side.reasons.join(';'), /outside the mesh/);
+  srcMatch(side.reasons.join(';'), /outside the mesh/);
   // the scene moved by itself between the shots
   const moving = f.distortionVerdict({ without: A, withMesh: distort(A, dx, -dy), after: scene(2) });
   assert.equal(moving.pass, false);
-  assert.match(moving.reasons.join(';'), /changed by itself/);
+  srcMatch(moving.reasons.join(';'), /changed by itself/);
   // a uniform view cannot show a shift: inconclusive, said as such
   const grey: Img = { width: W, height: H, data: new Uint8Array(W * H * 4).fill(128) };
   const uni = f.distortionVerdict({ without: grey, withMesh: copy(grey), after: copy(grey) });
   assert.equal(uni.pass, false);
-  assert.match(uni.reasons.join(';'), /too uniform .*inconclusive/);
+  srcMatch(uni.reasons.join(';'), /too uniform .*inconclusive/);
   // a canvas rect inside the shot: the regions and the shift follow it
   const r = f.regions({ x: 10, y: 20, w: 200, h: 100 });
   assert.deepEqual(r.box, { x0: 90, x1: 130, y0: 55, y1: 85 });
@@ -265,5 +266,5 @@ test('s1020 runs per renderer pass, judges with distortionVerdict, and is docume
     assert.ok(s.includes(want), `s1020 lacks ${want}`);
   }
   const journey = readFileSync(join(ROOT, 'wasm-build', 'mp-scenarios', 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1020 \| s1020-distortion-bin\.mjs \|.*OT3-963/m);
+  srcMatch(journey, /^\| s1020 \| s1020-distortion-bin\.mjs \|.*OT3-963/m);
 });

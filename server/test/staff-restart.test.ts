@@ -4,6 +4,7 @@
 // last 30 s, then the graceful restart path; /restart cancel stops it. Owner only, audited.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { RestartCountdown } from '../src/core/restart';
 import { staffRig } from './staff-drill.test';
 import type { Player } from '../src/core/players';
@@ -37,12 +38,12 @@ test('countdown: broadcasts at the start and the marks, refuses joins only in th
   const c = clock();
   assert.equal(c.cd.start(5 * 60_000, 'peer update', 'Own'), true);
   assert.equal(c.cd.start(60_000, 'again', 'Own'), false, 'one countdown at a time');
-  assert.match(c.said[0]!, /^Server restart in 5 min: peer update\. You will be reconnected automatically/);
+  srcMatch(c.said[0]!, /^Server restart in 5 min: peer update\. You will be reconnected automatically/);
   c.advance(4 * 60_000 + 29_000);
   assert.deepEqual(c.said.map((s) => /in (\S+ \S+):/.exec(s)?.[1]), ['5 min', '3 min', '2 min', '1 min']);
   assert.equal(c.cd.refusal(), undefined, '31 s left: joins still admitted');
   c.advance(1000);
-  assert.match(c.cd.refusal()!, /restarting; you will be let in automatically/);
+  srcMatch(c.cd.refusal()!, /restarting; you will be let in automatically/);
   assert.equal(c.restarts.length, 0);
   c.advance(30_000);
   assert.deepEqual(c.said.slice(-3).map((s) => s.slice(0, 26)), ['Server restart in 30 s: pe', 'Server restart in 10 s: pe', 'Restarting now. You will b']);
@@ -54,7 +55,7 @@ test('countdown: cancel clears every timer and tells the players', () => {
   c.cd.start(2 * 60_000, 'x', 'Own');
   assert.equal(c.cd.cancel('Own')?.by, 'Own');
   assert.equal(c.timers.size, 0);
-  assert.match(c.said.at(-1)!, /cancelled/);
+  srcMatch(c.said.at(-1)!, /cancelled/);
   c.advance(10 * 60_000);
   assert.deepEqual(c.restarts, []);
   assert.equal(c.cd.refusal(), undefined);
@@ -70,8 +71,8 @@ test('/restart: owner only, needs a reason, status and cancel, audited', async (
   assert.equal((await x.admin.execRec(owner, 'restart', ['999', '--', 'x'])).outcome, 'error');
   const r = await x.admin.execRec(owner, 'restart', ['5', '--', 'peer', 'update']);
   assert.equal(r.outcome, 'ok', r.message);
-  assert.match(r.message, /Restart in 5 min .*reconnect|redial automatically/);
-  assert.match((await x.admin.execRec(owner, 'restart', [])).message, /^Restart at .* by Mod: peer update\.$/);
+  srcMatch(r.message, /Restart in 5 min .*reconnect|redial automatically/);
+  srcMatch((await x.admin.execRec(owner, 'restart', [])).message, /^Restart at .* by Mod: peer update\.$/);
   assert.equal((await x.admin.execRec(owner, 'restart', ['1', '--', 'y'])).outcome, 'error', 'already counting down');
   const can = await x.admin.execRec(owner, 'restart', ['cancel']);
   assert.equal(can.outcome, 'ok', can.message);
@@ -97,7 +98,7 @@ test('on the wire: inside the last 30 s a joiner is refused with the retryable S
   const bye = await late.waitJson('SessionDisconnect');
   assert.equal(bye['code'], 'SHUTDOWN');
   assert.equal(bye['recovering'], true, 'the client keeps redialling past its first-dial grace');
-  assert.match(String(bye['detail']), /restarting; you will be let in automatically/);
+  srcMatch(String(bye['detail']), /restarting; you will be let in automatically/);
   late.close();
   assert.equal((await server.admin.execRec(owner, 'restart', ['cancel'])).outcome, 'ok');
   const after = await TestClient.connect(server.port);

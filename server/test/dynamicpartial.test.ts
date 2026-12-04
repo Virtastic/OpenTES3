@@ -8,6 +8,7 @@
 // the client's full snapshot follows. A body with no usable bar is still refused.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { onLog } from '../src/log';
 import { refusals } from '../src/core/refusals';
@@ -53,5 +54,5 @@ test('a partial bar claim after the server dropped the peer\'s mark is not refus
   a.sendEvent('PlayerStatsDynamic', { hp: { c: 'x', b: 80 } });
   await fence(a);
   assert.equal(warned.length, 1, 'a body with no usable bar is still refused');
-  assert.match(warned[0]!, /"why":"shape"/);
+  srcMatch(warned[0]!, /"why":"shape"/);
 });

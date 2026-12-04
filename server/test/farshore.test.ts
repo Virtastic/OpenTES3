@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,19 +31,19 @@ test('s994 reads the mirror viewdist.lua writes', opts, async () => {
   const { parseWhy, classify }: Any = await import(SCEN);
   const lua = readFileSync(VIEWDIST, 'utf8');
   // The Lua line, rebuilt for one sample: "%s %.1fms" .. ' c' .. ceiling .. ' d' .. downs .. ' u' .. ups
-  assert.match(lua, /string\.format\('%s %\.1fms', s\.why, \(s\.frame or 0\) \* 1000\) \.\. ' c' \.\. tostring\(math\.floor\(ceiling\)\)\s*\.\. ' d' \.\. tostring\(s\.downs\) \.\. ' u' \.\. tostring\(s\.ups\)/);
+  srcMatch(lua, /string\.format\('%s %\.1fms', s\.why, \(s\.frame or 0\) \* 1000\) \.\. ' c' \.\. tostring\(math\.floor\(ceiling\)\)\s*\.\. ' d' \.\. tostring\(s\.downs\) \.\. ' u' \.\. tostring\(s\.ups\)/);
   assert.ok(lua.includes("mp.set('viewDistanceWhy', why)"));
   assert.deepEqual(parseWhy('down 23.4ms c16384 d1 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 1, ups: 0, lowMs: null, futileRuns: null, restS: null });
   assert.deepEqual(parseWhy('up-undone 21.0ms c12288 d3 u4'), { why: 'up-undone', frameMs: 21, ceiling: 12288, downs: 3, ups: 4, lowMs: null, futileRuns: null, restS: null });
   assert.equal(parseWhy(''), null);
   assert.equal(parseWhy('down 23.4ms'), null);
   // OT3-978: the frames it was last lowered on, appended when there were any
-  assert.match(lua, /if s\.downFrame then why = why \.\. string\.format\(' l%\.1fms', s\.downFrame \* 1000\) end/);
+  srcMatch(lua, /if s\.downFrame then why = why \.\. string\.format\(' l%\.1fms', s\.downFrame \* 1000\) end/);
   assert.deepEqual(parseWhy('down 23.4ms c16384 d0 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 0, ups: 0, lowMs: null, futileRuns: null, restS: null });
   assert.deepEqual(parseWhy('futile 26.5ms c16384 d4 u1 l27.1ms'), { why: 'futile', frameMs: 26.5, ceiling: 16384, downs: 4, ups: 1, lowMs: 27.1, futileRuns: null, restS: null });
   assert.equal(parseWhy('futile-paid 24.0ms c16384 d5 u1 l24.0ms')?.why, 'futile-paid');
   // OT3-986: the futility verdict's backoff, appended when there is one
-  assert.match(lua, /if \(s\.futileRuns or 0\) > 0 then why = why \.\. ' f' \.\. tostring\(s\.futileRuns\) \.\. ' r' \.\. tostring\(math\.floor\(s\.restS\)\) \.\. 's' end/);
+  srcMatch(lua, /if \(s\.futileRuns or 0\) > 0 then why = why \.\. ' f' \.\. tostring\(s\.futileRuns\) \.\. ' r' \.\. tostring\(math\.floor\(s\.restS\)\) \.\. 's' end/);
   assert.deepEqual(parseWhy('futile 26.5ms c16384 d8 u4 l26.5ms f3 r120s'), { why: 'futile', frameMs: 26.5, ceiling: 16384, downs: 8, ups: 4, lowMs: 26.5, futileRuns: 3, restS: 120 });
   assert.equal(classify('futile 26.5ms c16384 d8 u4 l26.5ms f3 r120s', []).kind, 'capacity', 'the backoff does not hide the l field');
 });
@@ -56,13 +57,13 @@ test('s994 calls a distance lowered on frames over target a capacity verdict, no
   assert.equal(classify('futile 26.5ms c16384 d4 u1 l27.1ms', []).kind, 'capacity', 'lowered on 27.1 ms');
   assert.equal(classify('down 23.0ms c16384 d1 u0 l23.0ms', [{ frameMs: 23 }]).kind, 'capacity');
   // (OT3-978 band: the reason names the line a step down needs, 22 ms, not the 20 ms target)
-  assert.match(classify('down 23.0ms c16384 d1 u0 l23.0ms', []).reason, /over the line it lowers at \(23 ms; a step down over 22 ms/);
+  srcMatch(classify('down 23.0ms c16384 d1 u0 l23.0ms', []).reason, /over the line it lowers at \(23 ms; a step down over 22 ms/);
   // the controller's fault: a step down at or under target, or under the ceiling never lowered
   const under = classify('futile 26.5ms c16384 d4 u1 l27.1ms', [{ frameMs: 19.5 }]);
   assert.equal(under.kind, 'controller');
-  assert.match(under.reason, /at or under the 20 ms target \(19\.5 ms\)/);
+  srcMatch(under.reason, /at or under the 20 ms target \(19\.5 ms\)/);
   assert.equal(classify('down 18.0ms c16384 d2 u0 l19.9ms', []).kind, 'controller');
-  assert.match(classify('start 15.0ms c16384 d0 u0', []).reason, /never lowered/);
+  srcMatch(classify('start 15.0ms c16384 d0 u0', []).reason, /never lowered/);
   assert.equal(classify('futile 17.0ms c16384 d4 u1', []).kind, 'controller', 'frames under target now and still not climbed');
   assert.equal(classify('', []).kind, 'controller');
 });
@@ -83,8 +84,8 @@ test('s994 judges a lowering by the frames it was taken on (l), not the samples 
   const v = classify(LAST_644B, asRun);
   assert.notEqual(v.kind, 'controller', `not the controller's fault: ${v.reason}`);
   assert.equal(v.kind, 'edge', 'over the 20 ms target, inside the 22 ms band');
-  assert.match(v.reason, /inside the 10% band \(20\.6 ms, not over 22 ms\)/);
-  assert.doesNotMatch(v.reason, /19\.4|18\.4/, 'the eased samples are not the frames it lowered on');
+  srcMatch(v.reason, /inside the 10% band \(20\.6 ms, not over 22 ms\)/);
+  srcNoMatch(v.reason, /19\.4|18\.4/, 'the eased samples are not the frames it lowered on');
   // one lowering per d count: the later samples of the same step are not lowerings of their own
   const noted: Any[] = [];
   RUN_644B.forEach((raw, i) => noteLowering(noted, 16 + i, raw));
@@ -114,18 +115,18 @@ test("s994's step-down line is the controller's (viewdistctl.lua DOWN_LINE)", op
   const target = /^M\.TARGET = 1 \/ (\d+)/m.exec(lua);
   const over = /^M\.DOWN_OVER = ([0-9.]+)/m.exec(lua);
   assert.ok(target && over, 'viewdistctl.lua states TARGET and DOWN_OVER');
-  assert.match(lua, /^M\.DOWN_LINE = M\.TARGET \* \(1 \+ M\.DOWN_OVER\)/m);
+  srcMatch(lua, /^M\.DOWN_LINE = M\.TARGET \* \(1 \+ M\.DOWN_OVER\)/m);
   assert.ok(Math.abs((1000 / Number(target[1])) * (1 + Number(over[1])) - DOWN_LINE_MS) < 1e-9, `${DOWN_LINE_MS} ms`);
   // and the step down is armed by it, not by the target
-  assert.match(lua, /if f > M\.DOWN_LINE then s\.slowSince = s\.slowSince or s\.clock/);
+  srcMatch(lua, /if f > M\.DOWN_LINE then s\.slowSince = s\.slowSince or s\.clock/);
   const scen = readFileSync(SCEN, 'utf8');
-  assert.match(scen, /noteLowering\(lowered, s, last\.why\)/, 'run() notes lowerings once per d count');
-  assert.match(scen, /v\.kind !== 'controller' && process\.env\.S994_CAPACITY_OK === '1'/, 'S994_CAPACITY_OK accepts capacity and edge');
+  srcMatch(scen, /noteLowering\(lowered, s, last\.why\)/, 'run() notes lowerings once per d count');
+  srcMatch(scen, /v\.kind !== 'controller' && process\.env\.S994_CAPACITY_OK === '1'/, 'S994_CAPACITY_OK accepts capacity and edge');
 });
 
 test('s994 runs alone: the harness hands it the lane count, the CPU cap and its own knobs', opts, () => {
   const text = readFileSync(HARNESS, 'utf8');
-  assert.match(text, /-e HARNESS_LANES="\$HARNESS_LANES" -e HARNESS_CPUS="\$HARNESS_CPUS"/);
+  srcMatch(text, /-e HARNESS_LANES="\$HARNESS_LANES" -e HARNESS_CPUS="\$HARNESS_CPUS"/);
   // the env block, run as is: S994_CAPACITY_OK reaches the container (it was documented and never did)
   const start = text.indexOf('PASS_ENV=""'), end = text.indexOf('PEER_RES=', start);
   assert.ok(start >= 0 && end > start);
@@ -133,8 +134,8 @@ test('s994 runs alone: the harness hands it the lane count, the CPU cap and its 
     { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', S994_CAPACITY_OK: '1', S994_TIERS: 'high', S994X: 'no', SX_1: 'no' } });
   assert.deepEqual(out.trim().split(/\s+/).filter((x) => x !== '-e').sort(), ['S994_CAPACITY_OK', 'S994_TIERS']);
   const scen = readFileSync(SCEN, 'utf8');
-  assert.match(scen, /process\.env\.HARNESS_LANES/);
-  assert.match(scen, /os\.loadavg\(\)/);
+  srcMatch(scen, /process\.env\.HARNESS_LANES/);
+  srcMatch(scen, /os\.loadavg\(\)/);
   const row = readFileSync(JOURNEY, 'utf8').split('\n').find((l) => l.startsWith('| s994 |')) ?? '';
   assert.ok(row.includes('HARNESS_LANES=1'), 'JOURNEY.md s994 says it runs alone (HARNESS_LANES=1)');
 });

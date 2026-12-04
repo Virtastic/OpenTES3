@@ -5,6 +5,7 @@
 // facts, and the key-distribution simulation (phasesim.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { PhaseIndex, peerKeyOf, phaseKeyOf, viewerKeyOf, overlayOf, setFact, type CellFacts, type Fact, type PhaseMember } from '../src/phase/facts';
@@ -30,7 +31,7 @@ test('keys: facts the peer cannot show split the viewer key, never the peer key'
   assert.notEqual(viewerKeyOf(a), viewerKeyOf(c));
   assert.equal(peerKeyOf(a, 'X'), peerKeyOf(b, 'X'), 'a lock is not a peer phase');
   assert.equal(peerKeyOf(a, 'X'), peerKeyOf(c, 'X'), 'dead and disabled project alike; invDelta is not a peer phase');
-  assert.match(peerKeyOf(a, 'X')!, /^f[0-9a-f]{16}$/);
+  srcMatch(peerKeyOf(a, 'X')!, /^f[0-9a-f]{16}$/);
   assert.equal(viewerKeyOf, phaseKeyOf);
 });
 
@@ -119,7 +120,7 @@ test('budget: per-cell cap admits the most-populated first, caps the rest, count
   assert.deepEqual(b.activeKeys('X'), ['k2', 'k3']);
   assert.equal(b.isCapped('X', 'k1'), true);
   assert.equal(b.cappedTotal, 1);
-  assert.match(renderMetrics(), /^omwmp_phase_capped_total 1$/m);
+  srcMatch(renderMetrics(), /^omwmp_phase_capped_total 1$/m);
   assert.deepEqual(b.stats(['r']), [{ region: 'r', active: 2, maxPerCell: 2, maxDemandPerCell: 3, overAlert: 0, cappedPlayers: 1 }]);
   // OT3-400: the staff /phases list
   assert.deepEqual(b.cappedList(5_000), [{ cellKey: 'X', region: 'r', key: 'k1', near: 1, waitedMs: 5_000 }]);
@@ -220,7 +221,7 @@ test('stream: a tag-set id wrap is counted on the metric', () => {
   const s = new PhaseStreamState();
   for (let i = 0; i <= MAX_TAG_SET_ID; i++) s.peerState('X', { [`c:${i}:0`]: [`k${i}`] });
   assert.equal(s.idWraps, 1);
-  assert.match(renderMetrics(), /^omwmp_phase_tagset_id_wraps_total 1$/m);
+  srcMatch(renderMetrics(), /^omwmp_phase_tagset_id_wraps_total 1$/m);
   void metrics;
 });
 
@@ -284,7 +285,7 @@ test('wired: past maxActivePerCell a character is base on the peer, keeps their 
   const b = await joinAt(t, server, 'Bravo', CELL);
   assert.equal(server.phaseFacts.set(a.me.charId, CELL, 'c:10:0', { t: 'dead' }), true);
   const ka = server.world.playerPhaseKey!(a.me.charId, CELL)!;
-  assert.match(ka, /^f/);
+  srcMatch(ka, /^f/);
   peer.inbox.events.length = 0;
   assert.equal(server.phaseFacts.set(b.me.charId, CELL, 'c:11:0', { t: 'dead' }), true);
   assert.equal(server.world.playerPhaseKey!(b.me.charId, CELL), undefined, 'capped: base on the peer');
@@ -294,14 +295,14 @@ test('wired: past maxActivePerCell a character is base on the peer, keeps their 
   b.client.sendEvent('ResyncRequest', { cellKey: CELL });
   const view = await b.client.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL);
   assert.ok((view.value as { disabled: string[] }).disabled.includes('c:11:0'), JSON.stringify(view.value));
-  assert.match(renderMetrics(), /^omwmp_phase_capped_players\{region="world"\} 1$/m);
-  assert.match(renderMetrics(), /^omwmp_phase_active_peer_phases\{region="world"\} 1$/m);
-  assert.match(renderMetrics(), /^omwmp_phase_facts_per_character_max 1$/m);
+  srcMatch(renderMetrics(), /^omwmp_phase_capped_players\{region="world"\} 1$/m);
+  srcMatch(renderMetrics(), /^omwmp_phase_active_peer_phases\{region="world"\} 1$/m);
+  srcMatch(renderMetrics(), /^omwmp_phase_facts_per_character_max 1$/m);
   // Alpha's phase goes (fact cleared): Bravo is admitted, retagged, and the peer re-sent the cell.
   peer.inbox.events.length = 0;
   server.phaseFacts.clear(a.me.charId, CELL, 'c:10:0');
   const kb = server.world.playerPhaseKey!(b.me.charId, CELL)!;
-  assert.match(kb, /^f/);
+  srcMatch(kb, /^f/);
   const tag = await peer.waitEvent('AvatarPhase', (v) => (v as { id: number }).id === b.me.id);
   assert.deepEqual(tag.value, { id: b.me.id, phase: kb });
   const st = await peer.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL);

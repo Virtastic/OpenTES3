@@ -11,6 +11,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -245,7 +246,7 @@ test('the multiplayer server serves the dashboard: people first, games by proxy'
   // THE CHECK THAT PRODUCED THE RECORDED 404.
   const page = await fetch(`${base}/admin`);
   assert.equal(page.status, 200, 'the multiplayer server serves the dashboard');
-  assert.match(page.headers.get('content-type') ?? '', /text\/html/);
+  srcMatch(page.headers.get('content-type') ?? '', /text\/html/);
   const state = await j(await fetch(`${base}/admin/api/state`));
   assert.equal(state.platform, true, 'and says which server it is');
   assert.equal(state.firstRun, true);
@@ -418,70 +419,70 @@ test('only [worlds] is hidden in a game: the rest of the platform group does som
 test('every settings group has a sidebar entry, and the orphaned pages are reachable', () => {
   for (const g of SECTION_GROUPS) {
     const hash = `#set-${g.group.toLowerCase().split(' ')[0]}`;
-    assert.match(app, new RegExp(`hash: '${hash}', label: '${g.group.replace(/[()]/g, '\\$&')}'`), `${g.group} is not in the nav`);
+    srcMatch(app, new RegExp(`hash: '${hash}', label: '${g.group.replace(/[()]/g, '\\$&')}'`), `${g.group} is not in the nav`);
     assert.ok(app.includes(`'${hash}': () => pageSettings('${g.group}')`), `${hash} does not route to ${g.group}`);
   }
-  assert.match(app, /hash: '#metrics', label: 'Metrics'/);
-  assert.match(app, /hash: '#rolling', label: 'Rolling restart'/);
+  srcMatch(app, /hash: '#metrics', label: 'Metrics'/);
+  srcMatch(app, /hash: '#rolling', label: 'Rolling restart'/);
 });
 
 // #381 (dashboard notes a, b, d, e, f, g): source checks on the page, settingsView for the
 // derived switch, loadConfig for the reap window.
 test('#381 the dashboard notes: rolling offered from the banner, log filter, derived peer switch, reap in config, minutes copy, install banner', () => {
-  assert.match(app, /Saved, not live yet[\s\S]{0,400}href="#rolling"/, 'a: the restart banner names the rolling restart');
-  assert.match(app, /id="logFind"/, 'b: the log page has no filter box');
-  assert.match(app, /\$\('#logFind'\)\.oninput = draw/, 'b: the filter box redraws nothing');
+  srcMatch(app, /Saved, not live yet[\s\S]{0,400}href="#rolling"/, 'a: the restart banner names the rolling restart');
+  srcMatch(app, /id="logFind"/, 'b: the log page has no filter box');
+  srcMatch(app, /\$\('#logFind'\)\.oninput = draw/, 'b: the filter box redraws nothing');
   const v = settingsView(tmpDir('set-'), { setup: { deploymentMode: 'multiplayer' }, simPeer: { enabled: true, maxPeers: 1 } });
   const peer = v.sections.find((s) => s.name === 'simPeer');
   assert.ok(peer && !peer.fields.some((f) => f.key === 'enabled'), 'd: simPeer.enabled is offered as a switch it is not');
-  assert.match(app, /Tamriel Rebuilt/, 'f: the rolling-restart copy still promises seconds');
-  assert.match(app, /Installed\. Restart to load it\.'\);\s*route\(\);\s*restartPrompt\(\)/, 'g: the install toast has no restart banner');
+  srcMatch(app, /Tamriel Rebuilt/, 'f: the rolling-restart copy still promises seconds');
+  srcMatch(app, /Installed\. Restart to load it\.'\);\s*route\(\);\s*restartPrompt\(\)/, 'g: the install toast has no restart banner');
 });
 
 test('the console renders the fields the server actually sends', () => {
   // Reports: ts/reporter/target/reason. The page read at/by/about/text, so every column was
   // blank whenever a report existed.
-  assert.match(app, /r\.ts \|\| ''/);
-  assert.match(app, /<td>\$\{r\.reporter\}<\/td><td>\$\{r\.target \|\| '-'\}<\/td><td class="small">\$\{r\.reason\}<\/td>/);
+  srcMatch(app, /r\.ts \|\| ''/);
+  srcMatch(app, /<td>\$\{r\.reporter\}<\/td><td>\$\{r\.target \|\| '-'\}<\/td><td class="small">\$\{r\.reason\}<\/td>/);
   const console_ = /async function pageConsole\(\) \{[\s\S]*?\n\}/.exec(app)!;
-  assert.doesNotMatch(console_[0], /r\.at \|\| ''|\$\{r\.by\}|\$\{r\.about|\$\{r\.text\}/);
+  srcNoMatch(console_[0], /r\.at \|\| ''|\$\{r\.by\}|\$\{r\.about|\$\{r\.text\}/);
   // Anomalies and the muted state: computed, sent, never drawn.
-  assert.match(app, /function playerFlags\(p\)/);
-  assert.match(app, /p\.anomalies/);
-  assert.match(app, /p\.muted/);
-  assert.doesNotMatch(app, /Nobody is in the world right now/, 'one world is not the shape here');
+  srcMatch(app, /function playerFlags\(p\)/);
+  srcMatch(app, /p\.anomalies/);
+  srcMatch(app, /p\.muted/);
+  srcNoMatch(app, /Nobody is in the world right now/, 'one world is not the shape here');
 });
 
 test('the multiplayer server page is people first, with the world reached by proxy', () => {
   const fn = /function renderPlatformOverview\([\s\S]*?\n\}/.exec(app);
   assert.ok(fn, 'no platform overview');
-  assert.doesNotMatch(fn[0], /In whose game/);
-  assert.match(fn[0], /sysCards\(o\.system\)/);
-  assert.match(fn[0], /worldCard\(w\)/, 'OT3-34: one World health card');
-  assert.doesNotMatch(app, /Games running|<h3 class="card-title">Games<\/h3>|gameRows/, 'no Games table');
-  assert.doesNotMatch(app, /data-game-act|\/discard|\/stop`/, 'OT3-37: no Discard/Stop');
-  assert.match(app, /worldApi\('\/peers\/rolling-restart'/);
+  srcNoMatch(fn[0], /In whose game/);
+  srcMatch(fn[0], /sysCards\(o\.system\)/);
+  srcMatch(fn[0], /worldCard\(w\)/, 'OT3-34: one World health card');
+  srcNoMatch(app, /Games running|<h3 class="card-title">Games<\/h3>|gameRows/, 'no Games table');
+  srcNoMatch(app, /data-game-act|\/discard|\/stop`/, 'OT3-37: no Discard/Stop');
+  srcMatch(app, /worldApi\('\/peers\/rolling-restart'/);
   // OT3-64: one world. World calls go through /world, and there is no game to open.
-  assert.match(app, /const worldApi = /);
-  assert.doesNotMatch(app, /gameId|#game=|openGame|PLATFORM_PATHS/);
+  srcMatch(app, /const worldApi = /);
+  srcNoMatch(app, /gameId|#game=|openGame|PLATFORM_PATHS/);
 });
 
 test('OT3-192: the page map, each page fed by an endpoint that exists', () => {
   for (const [hash, label] of [['#overview', 'Live'], ['#console', 'Players'], ['#reports', 'Reports'],
     ['#economy', 'Economy'], ['#signups', 'Signups & abuse'],
     ['#maintenance', 'Broadcasts & maintenance'], ['#audit', 'Audit']]) {
-    assert.match(app, new RegExp(`hash: '${hash}', label: '${label}'`), `${label} is not in the nav`);
+    srcMatch(app, new RegExp(`hash: '${hash}', label: '${label}'`), `${label} is not in the nav`);
   }
   const reports = /async function pageReports\(\) \{[\s\S]*?\n\}/.exec(app)!;
-  assert.match(reports[0], /worldApi\('\/reports/);
+  srcMatch(reports[0], /worldApi\('\/reports/);
   const maint = /async function pageMaintenance\(\) \{[\s\S]*?\n\}/.exec(app)!;
-  assert.match(maint[0], /kind: 'broadcast'/);
-  assert.doesNotMatch(app, /api\(`?['"]?\/games/, 'nothing calls the removed world endpoints');
+  srcMatch(maint[0], /kind: 'broadcast'/);
+  srcNoMatch(app, /api\(`?['"]?\/games/, 'nothing calls the removed world endpoints');
 });
 
 test('OT3-192: the Economy and Signups & abuse pages render from their own endpoints', async (t) => {
-  assert.match(/async function pageEconomy\(\) \{[\s\S]*?\n\}/.exec(app)![0], /worldApi\('\/economy'\)/);
-  assert.match(/async function pageSignups\(\) \{[\s\S]*?\n\}/.exec(app)![0], /worldApi\('\/signups/);
+  srcMatch(/async function pageEconomy\(\) \{[\s\S]*?\n\}/.exec(app)![0], /worldApi\('\/economy'\)/);
+  srcMatch(/async function pageSignups\(\) \{[\s\S]*?\n\}/.exec(app)![0], /worldApi\('\/signups/);
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
     configOverride: { admin: { dashboardToken: 'ot3-192' } } });
   t.after(() => server.close());
@@ -498,13 +499,13 @@ test('OT3-192: the Economy and Signups & abuse pages render from their own endpo
 });
 
 test('OT3-193: the live map draws players by region and a health row per region peer', () => {
-  assert.match(app, /hash: '#map', label: 'Map'/);
+  srcMatch(app, /hash: '#map', label: 'Map'/);
   const fn = /async function pageMap\(\) \{[\s\S]*?\n\}/.exec(app)!;
-  assert.match(fn[0], /worldApi\('\/overview'\)/);
-  assert.match(fn[0], /o\.peers/);
-  assert.match(fn[0], /p\.region/);
-  assert.match(fn[0], /setInterval/, 'it refreshes live');
+  srcMatch(fn[0], /worldApi\('\/overview'\)/);
+  srcMatch(fn[0], /o\.peers/);
+  srcMatch(fn[0], /p\.region/);
+  srcMatch(fn[0], /setInterval/, 'it refreshes live');
   const server = readFileSync(join(process.cwd(), 'src', 'server.ts'), 'utf8');
-  assert.match(server, /peers: peerHealthImpl\(\)/, 'the world overview carries peer health');
-  assert.match(server, /region: p\.cellKey \? regionOfImpl\(p\.cellKey\)/);
+  srcMatch(server, /peers: peerHealthImpl\(\)/, 'the world overview carries peer health');
+  srcMatch(server, /region: p\.cellKey \? regionOfImpl\(p\.cellKey\)/);
 });

@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -105,9 +106,9 @@ test('engine contract: env names, the sim-peer gate, the floor', { skip: !exists
   const farai = readFileSync(join(MECH, 'farai.hpp'), 'utf8');
   for (const name of ['OPENMW_MP_FAR_AI', 'OPENMW_MP_FAR_AI_DISTANCE', 'OPENMW_MP_FAR_AI_EVERY'])
     assert.ok(actors.includes(`std::getenv("${name}")`), `actors.cpp reads ${name}`);
-  assert.match(actors, /parseFarAiSettings\(MWMP::isSimPeer\(\),/, 'decimation is gated on the sim peer');
-  assert.match(farai, /s\.mEnabled = simPeer && on != nullptr && std::string_view\(on\) == "1";/);
-  assert.match(farai, new RegExp(`sMinDistance = ${FAR_AI_MIN_DISTANCE}\\.f;`), 'the engine floor is the server floor');
-  assert.match(farai, /float mDistance = 3500\.f;/, 'same default distance');
-  assert.match(farai, /int mEvery = 2;/, 'same default every');
+  srcMatch(actors, /parseFarAiSettings\(MWMP::isSimPeer\(\),/, 'decimation is gated on the sim peer');
+  srcMatch(farai, /s\.mEnabled = simPeer && on != nullptr && std::string_view\(on\) == "1";/);
+  srcMatch(farai, new RegExp(`sMinDistance = ${FAR_AI_MIN_DISTANCE}\\.f;`), 'the engine floor is the server floor');
+  srcMatch(farai, /float mDistance = 3500\.f;/, 'same default distance');
+  srcMatch(farai, /int mEvery = 2;/, 'same default every');
 });

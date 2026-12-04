@@ -15,6 +15,7 @@
 // judges the filter; scene_logic_test.cpp has the NEAREST case). Skips when openmw/ is absent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -46,9 +47,9 @@ test('OT3-1014: RTTNode depth attachments sample NEAREST on the web, after the L
   const rtt = read(join(OPENMW, 'components', 'sceneutil', 'rtt.cpp'));
   // The helper: depth formats only (colour attachments keep LINEAR), NEAREST min and mag.
   const helper = body(rtt, 'void setWebDepthFilter(osg::Texture* texture, GLint internalFormat)');
-  assert.match(helper, /if \(!SceneUtil::isDepthFormat\(internalFormat\)\)\s*return;/);
-  assert.match(helper, /texture->setFilter\(osg::Texture::MIN_FILTER, osg::Texture::NEAREST\);/);
-  assert.match(helper, /texture->setFilter\(osg::Texture::MAG_FILTER, osg::Texture::NEAREST\);/);
+  srcMatch(helper, /if \(!SceneUtil::isDepthFormat\(internalFormat\)\)\s*return;/);
+  srcMatch(helper, /texture->setFilter\(osg::Texture::MIN_FILTER, osg::Texture::NEAREST\);/);
+  srcMatch(helper, /texture->setFilter\(osg::Texture::MAG_FILTER, osg::Texture::NEAREST\);/);
   assert.ok(webBlocks(rtt).some((b) => b.includes('void setWebDepthFilter(')), 'the helper is web-only');
   // Both creators call it under __EMSCRIPTEN__, after their LINEAR filters (a later setFilter wins).
   for (const [sig, v] of [
@@ -64,10 +65,10 @@ test('OT3-1014: RTTNode depth attachments sample NEAREST on the web, after the L
   }
   // The texture the water samples is one of those: no depth texture attached by setDefaults.
   const water = read(join(MWRENDER, 'water.cpp'));
-  assert.match(water, /setDepthBufferInternalFormat\(GL_DEPTH24_STENCIL8\);/);
-  assert.match(water, /stateset->setTextureAttributeAndModes\(3, mRefraction->getDepthTexture\(cv\), osg::StateAttribute::ON\);/);
-  assert.doesNotMatch(water, /attach\(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER/);
-  assert.match(read(join(OPENMW, 'components', 'sceneutil', 'depth.cpp')), /GL_DEPTH24_STENCIL8,/); // isDepthFormat knows it
+  srcMatch(water, /setDepthBufferInternalFormat\(GL_DEPTH24_STENCIL8\);/);
+  srcMatch(water, /stateset->setTextureAttributeAndModes\(3, mRefraction->getDepthTexture\(cv\), osg::StateAttribute::ON\);/);
+  srcNoMatch(water, /attach\(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER/);
+  srcMatch(read(join(OPENMW, 'components', 'sceneutil', 'depth.cpp')), /GL_DEPTH24_STENCIL8,/); // isDepthFormat knows it
 });
 
 test('OT3-1014: precipitation occlusion\'s orthoDepthMap samples NEAREST on the web', opts, () => {
@@ -76,10 +77,10 @@ test('OT3-1014: precipitation occlusion\'s orthoDepthMap samples NEAREST on the 
   const linear = ctor.indexOf('mDepthTexture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::LINEAR);');
   assert.ok(linear > 0, 'desktop keeps LINEAR');
   const web = webBlocks(ctor).join('\n');
-  assert.match(web, /mDepthTexture->setFilter\(osg::Texture::MIN_FILTER, osg::Texture::NEAREST\);/);
-  assert.match(web, /mDepthTexture->setFilter\(osg::Texture::MAG_FILTER, osg::Texture::NEAREST\);/);
+  srcMatch(web, /mDepthTexture->setFilter\(osg::Texture::MIN_FILTER, osg::Texture::NEAREST\);/);
+  srcMatch(web, /mDepthTexture->setFilter\(osg::Texture::MAG_FILTER, osg::Texture::NEAREST\);/);
   assert.ok(ctor.indexOf('osg::Texture::NEAREST') > linear, 'NEAREST after the LINEAR');
-  assert.doesNotMatch(ctor, /setShadowComparison/); // no compare mode: the filter decides completeness
+  srcNoMatch(ctor, /setShadowComparison/); // no compare mode: the filter decides completeness
 });
 
 // ---- the clip plane ---------------------------------------------------------------------------
@@ -104,28 +105,28 @@ test('OT3-1014: the web refraction clip plane is the clip node\'s, clipFudge and
   const water = read(join(MWRENDER, 'water.cpp'));
   // The formula the numeric test below proves.
   const fn = body(water, 'static osg::Vec4f webShaderClipPlane(');
-  assert.match(fn, /const osg::Vec3d sn = flipped \? osg::Vec3d\(n\.x\(\), n\.y\(\), -n\.z\(\)\) : n;/);
-  assert.match(fn, /osg::Plane plane\(sn, cullPlane\[3\] \* \(sn \* n\) - clipFudge\);/);
-  assert.match(fn, /plane\.transform\(cameraView\);/);
+  srcMatch(fn, /const osg::Vec3d sn = flipped \? osg::Vec3d\(n\.x\(\), n\.y\(\), -n\.z\(\)\) : n;/);
+  srcMatch(fn, /osg::Plane plane\(sn, cullPlane\[3\] \* \(sn \* n\) - clipFudge\);/);
+  srcMatch(fn, /plane\.transform\(cameraView\);/);
   // FlipCallback: the same flip test and clipFudge it applies to the ClipNode, then the uniform of
   // the camera being culled (the RTT camera), with that camera's own view matrix.
   const flip = body(water, 'void operator()(osg::Node* node, osgUtil::CullVisitor* cv)\n            {\n                osg::Vec3d eyePoint');
-  assert.match(flip, /const bool flipped\s*= mCullPlane->intersect\(osg::BoundingSphere\(osg::Vec3d\(0, 0, eyePoint\.z\(\)\), 0\)\) > 0;\s*if \(flipped\)/);
-  assert.match(flip, /constexpr double clipFudgeMin = 2\.5;/);
+  srcMatch(flip, /const bool flipped\s*= mCullPlane->intersect\(osg::BoundingSphere\(osg::Vec3d\(0, 0, eyePoint\.z\(\)\), 0\)\) > 0;\s*if \(flipped\)/);
+  srcMatch(flip, /constexpr double clipFudgeMin = 2\.5;/);
   const fudge = flip.indexOf('modelViewMatrix->preMultTranslate(mCullPlane->getNormal() * clipFudge);');
   const publish = flip.indexOf('clip->set(webShaderClipPlane(*mCullPlane, flipped, clipFudge, camera->getViewMatrix()));');
   assert.ok(fudge > 0 && publish > fudge, 'published after the fudge is computed');
   assert.ok(publish < flip.indexOf('traverse(node, cv);'), 'before the scene below is culled');
   const web = webBlocks(flip).join('\n');
-  assert.match(web, /if \(\*mPublishWebClip\)/);
-  assert.match(web, /osg::Camera\* camera = cv->getCurrentCamera\(\);/);
-  assert.match(web, /stateset->getUniform\("clipPlane"\)/);
+  srcMatch(web, /if \(\*mPublishWebClip\)/);
+  srcMatch(web, /osg::Camera\* camera = cv->getCurrentCamera\(\);/);
+  srcMatch(web, /stateset->getUniform\("clipPlane"\)/);
   // The refraction publishes (the reflection does too since OT3-1016: webgl2-water-reflection-clip.test.ts).
   const refraction = water.slice(water.indexOf('class Refraction : public SceneUtil::RTTNode'), water.indexOf('class Reflection : public SceneUtil::RTTNode'));
   assert.ok(webBlocks(refraction).some((b) => /mClipCullNode->setPublishWebClip\(true\);/.test(b)));
   // The old unfudged per-frame plane (exactly the water level) is gone from the refraction.
-  assert.doesNotMatch(refraction, /mClipPlane/);
-  assert.match(refraction, /addUniform\(new osg::Uniform\("clipPlane", osg::Vec4f\(0\.f, 0\.f, -1\.f, 0\.f\)\)\)/); // WebGPU's WG8 still sees it
+  srcNoMatch(refraction, /mClipPlane/);
+  srcMatch(refraction, /addUniform\(new osg::Uniform\("clipPlane", osg::Vec4f\(0\.f, 0\.f, -1\.f, 0\.f\)\)\)/); // WebGPU's WG8 still sees it
 });
 
 test('OT3-1014: the published plane keeps exactly what desktop\'s ClipNode keeps, and the refraction reaches above the waterline', () => {

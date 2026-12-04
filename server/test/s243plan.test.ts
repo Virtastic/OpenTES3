@@ -18,6 +18,7 @@
 // Skips when the wasm-build/ or play/ trees are absent (the peer image's server/-only copy).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -81,11 +82,11 @@ test('no scenario calls the dashboard API with a session from before a gateway r
 
 test('s243: standalone through run-fresh-install.sh, on s241\'s helpers, documented', { skip: noScen }, () => {
   const src = readFileSync(S243, 'utf8');
-  assert.match(src, /^export const standalone = true;/m);
-  assert.match(src, /OPENMW_MP_UPSTREAM !== `127\.0\.0\.1:\$\{GW_PORT\}`/, 'it skips unless the play server is proxied at its gateway');
-  assert.match(src, /'\[content\]', 'serveToAll = true'/, 'the open beta switch is in its config');
-  assert.doesNotMatch(src, /esmHashes = \[/, 'no [locker] esmHashes written: a newcomer cannot have got in by an upload');
-  assert.match(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-fresh-install.sh'), 'utf8'), /FRESH_SCENARIO=s243/);
+  srcMatch(src, /^export const standalone = true;/m);
+  srcMatch(src, /OPENMW_MP_UPSTREAM !== `127\.0\.0\.1:\$\{GW_PORT\}`/, 'it skips unless the play server is proxied at its gateway');
+  srcMatch(src, /'\[content\]', 'serveToAll = true'/, 'the open beta switch is in its config');
+  srcNoMatch(src, /esmHashes = \[/, 'no [locker] esmHashes written: a newcomer cannot have got in by an upload');
+  srcMatch(readFileSync(join(ROOT, 'ci', 'jenkins', 'run-fresh-install.sh'), 'utf8'), /FRESH_SCENARIO=s243/);
   const row = readFileSync(join(SCEN, 'JOURNEY.md'), 'utf8').split('\n').find((l) => l.startsWith('| s243 | s243-open-beta-hosted-files.mjs |'));
   assert.ok(row?.includes('OT3-1011'), 'JOURNEY.md documents s243');
 });
@@ -105,15 +106,15 @@ test('s243 waits for what the pages draw and reads what the server sends', { ski
     assert.ok(src.includes(`getElementById('${id}')`), `s243 reads #${id}`);
     assert.ok(playHtml.includes(`id="${id}"`), `play.html has no #${id}`);
   }
-  assert.match(playHtml, /id="age">[^<]*13 or older/);
+  srcMatch(playHtml, /id="age">[^<]*13 or older/);
   assert.ok(src.includes("document.querySelector('a.prov')") && playJs.includes('<a class="prov '), 'the provider buttons are a.prov');
   assert.ok(playJs.includes('No invite code and no upload') && src.includes('/No invite code and no upload/'));
   assert.ok(playJs.includes('no invite code, nothing to upload') && src.includes('/no invite code, nothing to upload/'));
   // The chooser's arrivals notice is the LAUNCHER, which play/server.py serves at the bare "/".
   assert.ok(src.includes("location.pathname === '/'") && src.includes("getElementById('nt-papers')"));
-  assert.match(server, /LAUNCHER = os\.environ\.get\('OPENMW_LAUNCHER', '1'\)/, 'the play server serves the launcher at "/" by default');
+  srcMatch(server, /LAUNCHER = os\.environ\.get\('OPENMW_LAUNCHER', '1'\)/, 'the play server serves the launcher at "/" by default');
   assert.ok(launcher.includes('id="nt-papers"') && /\$\('nt-papers'\)\.innerHTML = t/.test(launcher), 'the launcher fills #nt-papers from /auth/providers');
-  assert.match(launcher, /hostedFiles === 'all'\)\s*\n\s*return '[^']*nothing to upload/);
+  srcMatch(launcher, /hostedFiles === 'all'\)\s*\n\s*return '[^']*nothing to upload/);
   // The server's answers it reads.
   for (const k of ['allowRegistration', 'inviteRequired', 'hostedFiles']) assert.ok(auth.includes(`${k}:`), `/auth/providers sends no ${k}`);
   assert.ok(/owned: ownsGame \|\| grant !== false/.test(locker) && locker.includes('{ grant }'), '/locker/needed sends owned and grant');
@@ -149,9 +150,9 @@ test('s243 counts the people who signed up, never the sim peer\'s system account
     { name: 'Owner@Example.com', username: null, invited: false },
   ];
   assert.equal(accounts[1]!.name, 'simpeer-world', 'the server still names its world peer simpeer-world');
-  for (const key of ['world', 'c0', '-2,-9', 'Balmora, Guild of Mages']) assert.match(peerAccountName(key), PEER_ACCOUNT, `peer ${key}`);
+  for (const key of ['world', 'c0', '-2,-9', 'Balmora, Guild of Mages']) srcMatch(peerAccountName(key), PEER_ACCOUNT, `peer ${key}`);
   assert.deepEqual(peopleSignedUp(accounts, owner).map((a: { username: string }) => a.username), ['open3qckg1']);
-  assert.doesNotMatch('Outlander-2ad8bb', PEER_ACCOUNT);
+  srcNoMatch('Outlander-2ad8bb', PEER_ACCOUNT);
   // The old filter (the owner alone) counted the peer: the 2 !== 1 of the first run.
   assert.equal(accounts.filter((a) => a.name.toLowerCase() !== owner).length, 4);
 });

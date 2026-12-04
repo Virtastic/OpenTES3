@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { BusyFlags, PRESENCE_DEFAULTS as D, ACTING_MS } from '../src/core/busy';
 import type { Player } from '../src/core/players';
@@ -223,23 +224,23 @@ test('pvpShield = false: busy shields from nothing (it never shielded from NPCs:
 
 test('wiring: connection feeds input, visibility, arrival and activity; combat and duels honour the shield', () => {
   const conn = readFileSync(new URL('../src/net/connection.ts', import.meta.url), 'utf8');
-  assert.match(conn, /!this\.isSystem && this\.ctx\.busy\?\.handleEvent/);
-  assert.match(conn, /this\.ctx\.busy\?\.setHidden\(player, hidden\)/);
-  assert.match(conn, /this\.ctx\.busy\?\.input\(player,/);
-  assert.match(conn, /this\.ctx\.busy\?\.moved\(player,/); // OT3-580
-  assert.match(conn, /this\.ctx\.busy\?\.arrived\(player,/);
+  srcMatch(conn, /!this\.isSystem && this\.ctx\.busy\?\.handleEvent/);
+  srcMatch(conn, /this\.ctx\.busy\?\.setHidden\(player, hidden\)/);
+  srcMatch(conn, /this\.ctx\.busy\?\.input\(player,/);
+  srcMatch(conn, /this\.ctx\.busy\?\.moved\(player,/); // OT3-580
+  srcMatch(conn, /this\.ctx\.busy\?\.arrived\(player,/);
   const ps = readFileSync(new URL('../src/core/playerstate.ts', import.meta.url), 'utf8');
-  assert.match(ps, /hp\.c < hpBefore\) \{? ?ctx\.onDamaged\?\.\(p\)/); // the combat-linger note shares the branch (braces)
+  srcMatch(ps, /hp\.c < hpBefore\) \{? ?ctx\.onDamaged\?\.\(p\)/); // the combat-linger note shares the branch (braces)
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  assert.match(srv, /busy\.sweep\(\(id\) => roster\.get\(id\)\)/);
+  srcMatch(srv, /busy\.sweep\(\(id\) => roster\.get\(id\)\)/);
   // OT3-535 decision 4: busy is SOCIAL ONLY. The peers are never sent PlayerBusy (their AI
   // skipped a busy avatar as a fresh target), and the ceiling ships at 10 minutes.
-  assert.doesNotMatch(srv, /sendEvent\('PlayerBusy'/);
+  srcNoMatch(srv, /sendEvent\('PlayerBusy'/);
   assert.equal(D.maxBusyMs, 10 * 60_000);
-  assert.match(srv, /sendEvent\('PlayerBusyMarks'/);
-  assert.match(srv, /pvpShielded: \(id\) => busy\.pvpShielded\(id\)/);
-  assert.match(srv, /onAttack: \(p\) => busy\.acted\(p\)/);
-  assert.match(srv, /busy: \(id\) => busy\.pvpShielded\(id\)/);
+  srcMatch(srv, /sendEvent\('PlayerBusyMarks'/);
+  srcMatch(srv, /pvpShielded: \(id\) => busy\.pvpShielded\(id\)/);
+  srcMatch(srv, /onAttack: \(p\) => busy\.acted\(p\)/);
+  srcMatch(srv, /busy: \(id\) => busy\.pvpShielded\(id\)/);
 });
 
 // ---------------------------------------------------------------- combat and duels honour it
@@ -332,8 +333,8 @@ test('OT3-278 wiring: a downed player\'s take/loot/container ops are refused, a 
   const conn = readFileSync(new URL('../src/net/connection.ts', import.meta.url), 'utf8');
   const set = /const DOWNED_ITEM_EVENTS = new Set\(\[([^\]]*)\]\)/.exec(conn)?.[1] ?? '';
   for (const n of ['ObjectTakeRequest', 'ContainerOpen', 'ContainerOpRequest']) assert.ok(set.includes(`'${n}'`), n);
-  assert.match(conn, /this\.ctx\.downed\?\.isDowned\(this\.player\.id\) && DOWNED_ITEM_EVENTS\.has\(name\)/);
-  assert.match(conn, /name !== 'ObjectSpawnRequest' && name !== 'BarterDone'/);
+  srcMatch(conn, /this\.ctx\.downed\?\.isDowned\(this\.player\.id\) && DOWNED_ITEM_EVENTS\.has\(name\)/);
+  srcMatch(conn, /name !== 'ObjectSpawnRequest' && name !== 'BarterDone'/);
   assert.ok(conn.indexOf('DOWNED_ITEM_EVENTS.has(name)') < conn.indexOf('this.ctx.world.handleEvent(this.player, name, value)'), 'before the world handles it');
 });
 

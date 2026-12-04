@@ -4,6 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer, type RunningServer } from '../src/server';
 import { TestClient, tmpDataDir, MANIFEST } from './helpers';
 
@@ -28,7 +29,7 @@ test('session flow end to end', async (t) => {
     a.register('Alice', 'correct horse');
     const w = await a.waitJson('SessionWelcome');
     assert.equal(typeof w['playerId'], 'number');
-    assert.match(w['sessionToken'] as string, /^[0-9a-f]{32}$/);
+    srcMatch(w['sessionToken'] as string, /^[0-9a-f]{32}$/);
     assert.equal(w['playerRecord'], null);
     assert.equal(w['serverSeq'], 0);
     a.sendJson({ t: 'SessionReady' });
@@ -177,7 +178,7 @@ test('session flow end to end', async (t) => {
     const c = await TestClient.connect(server.port);
     c.hello([{ name: 'Tribunal.esm', size: 1, idx: 0 }]);
     const d = await c.waitDisconnect('BAD_CONTENT');
-    assert.match(d['detail'] as string, /Morrowind\.esm/);
+    srcMatch(d['detail'] as string, /Morrowind\.esm/);
     await c.closed;
     holder.close();
     await holder.closed;

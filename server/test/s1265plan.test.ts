@@ -10,6 +10,7 @@
 // in its misc slice (the `fullgame` preset).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { code, dist, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -19,15 +20,15 @@ type Pt = { x: number; y: number; z: number };
 
 test('s1265: one scenario of that id, both characters through the rebuild, documented in JOURNEY.md', { skip }, () => {
   const s = readFileSync(FILE!, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /QUEST = 'da_boethiah'/);
-  assert.match(s, /\{ topic: 'sculptor', expectInfo: INFO\.commission \}, \{ choice: 1, expectInfo: INFO\.agree \}/);
-  assert.match(s, /\{ topic: 'sculptor', expectInfo: INFO\.pay \}/);
-  assert.match(s, /await sleepDays\(ctx, a\);[\s\S]*await sleepDays\(ctx, b\);/, 'each sleeps its own days');
-  assert.match(s, /c\.cmd\(`sleep:\$\{h\}`\)/);
-  assert.match(s, /f\.add\(`B \(no \$\{QUEST\}\) finds the rebuilt shrine enabled/, 'the rebuild must not leak to B');
-  assert.match(s, /closeOut\(ctx, f, a, b, 'dbo', boot, \{ quest: QUEST, stage: 70, artifact: GOLDBRAND \}\)/);
-  assert.match(journeyText(), journeyRow('s1265'), 'JOURNEY.md has the s1265 row');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /QUEST = 'da_boethiah'/);
+  srcMatch(s, /\{ topic: 'sculptor', expectInfo: INFO\.commission \}, \{ choice: 1, expectInfo: INFO\.agree \}/);
+  srcMatch(s, /\{ topic: 'sculptor', expectInfo: INFO\.pay \}/);
+  srcMatch(s, /await sleepDays\(ctx, a\);[\s\S]*await sleepDays\(ctx, b\);/, 'each sleeps its own days');
+  srcMatch(s, /c\.cmd\(`sleep:\$\{h\}`\)/);
+  srcMatch(s, /f\.add\(`B \(no \$\{QUEST\}\) finds the rebuilt shrine enabled/, 'the rebuild must not leak to B');
+  srcMatch(s, /closeOut\(ctx, f, a, b, 'dbo', boot, \{ quest: QUEST, stage: 70, artifact: GOLDBRAND \}\)/);
+  srcMatch(journeyText(), journeyRow('s1265'), 'JOURNEY.md has the s1265 row');
 });
 
 test('s1265 on the retail masters: the shrines, the INFOs, ShrineBoethiah, the arrivals and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
@@ -43,9 +44,9 @@ test('s1265 on the retail masters: the shrines, the INFOs, ShrineBoethiah, the a
   const r = scriptOn(db, m.RUIN);
   assert.equal(r.name, 'daedraboethiah');
   const rt = code(r.text);
-  assert.match(rt, /GetDeadCount "duma gro-lag" > 0 \)\s+return/i, 'silent once Duma is dead');
-  assert.match(rt, /GetJournalIndex "DA_Boethiah" <= 10 \)/i, "the charge from 0 (M'Aiq's 10 not needed)");
-  assert.match(rt, /Player->AddTopic "sculptor"\s+Journal "DA_Boethiah" 20\s+Journal "DA_Boethiah" 30/i, 'the topic, 20, 30');
+  srcMatch(rt, /GetDeadCount "duma gro-lag" > 0 \)\s+return/i, 'silent once Duma is dead');
+  srcMatch(rt, /GetJournalIndex "DA_Boethiah" <= 10 \)/i, "the charge from 0 (M'Aiq's 10 not needed)");
+  srcMatch(rt, /Player->AddTopic "sculptor"\s+Journal "DA_Boethiah" 20\s+Journal "DA_Boethiah" 30/i, 'the topic, 20, 30');
   const want: Record<string, { topic: string; actor: string; result: RegExp }> = {
     commission: { topic: 'sculptor', actor: m.DUMA, result: /Journal "DA_Boethiah" 40\s+Choice "I wish for you to recreate the Shrine of Boethiah\." 1/i },
     agree: { topic: 'sculptor', actor: m.DUMA, result: /Journal "DA_Boethiah" 50/i },
@@ -55,7 +56,7 @@ test('s1265 on the retail masters: the shrines, the INFOs, ShrineBoethiah, the a
     const info = infoOf(db, w.topic, m.INFO[k]!);
     assert.ok(info, `INFO ${m.INFO[k]} (${k}) is in "${w.topic}"`);
     assert.equal(info.actor, w.actor, `${k}: the speaker`);
-    assert.match(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
+    srcMatch(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
   }
   const pay = infoOf(db, 'sculptor', m.INFO.pay!)!;
   assert.ok(pay.conds.some((c) => c.name === 'gold_001' && c.cmp === '3' && c.value === 2000), 'the payment wants 2000 gold');
@@ -63,21 +64,21 @@ test('s1265 on the retail masters: the shrines, the INFOs, ShrineBoethiah, the a
   const greet = [...db.dials].find(([k, d]) => /^greeting \d$/.test(k) && d.infos.has(m.INFO.built!))?.[1].infos.get(m.INFO.built!);
   assert.ok(greet, `INFO ${m.INFO.built} is a greeting`);
   assert.equal(greet.actor, m.DUMA2);
-  assert.match(greet.result, /Journal DA_Boethiah 61/i);
+  srcMatch(greet.result, /Journal DA_Boethiah 61/i);
   assert.ok(greet.conds.some((c) => c.name === 'duma' && c.value === 10), 'his greeting wants his local duma 10');
-  assert.match(code(scriptOn(db, m.DUMA2).text), /"Ex_DAE_Boethiah_fixed"->GetDisabled != 1 \)\s+set duma to 10/i, 'duma is 10 while the rebuilt shrine stands');
+  srcMatch(code(scriptOn(db, m.DUMA2).text), /"Ex_DAE_Boethiah_fixed"->GetDisabled != 1 \)\s+set duma to 10/i, 'duma is 10 while the rebuilt shrine stands');
   const sb = code(String(db.scripts.get('shrineboethiah') ?? ''));
-  assert.match(sb, /if \( dacurrentDay == Day \)\s+Return\s+endif\s+Set dacurrentDay to Day\s+Set daysPassed to \( daysPassed \+ 1 \)/i, 'one count per Day it sees');
-  assert.match(sb, /GetPCCell "Caldera, Ghorak Manor" == 1 \)\s+return/i, 'not while in Ghorak Manor');
-  assert.match(sb, /if \( dumaMove == 0 \)\s+"duma gro-lag"->Disable\s+"duma gro-lag2"->Enable/i, 'Duma moves on the first day away');
-  assert.match(sb, /GetPCCell "Khartag Point" == 1 \)\s+Return/i, 'nothing while at Khartag Point');
-  assert.match(sb, /if \( daysPassed > 20 \)\s+"terrain_rock_wg_UNIQUE"->Disable[\s\S]*?"Ex_DAE_Boethiah_fixed"->Enable\s+StopScript ShrineBoethiah/i, 'after 20 days the rebuilt shrine');
+  srcMatch(sb, /if \( dacurrentDay == Day \)\s+Return\s+endif\s+Set dacurrentDay to Day\s+Set daysPassed to \( daysPassed \+ 1 \)/i, 'one count per Day it sees');
+  srcMatch(sb, /GetPCCell "Caldera, Ghorak Manor" == 1 \)\s+return/i, 'not while in Ghorak Manor');
+  srcMatch(sb, /if \( dumaMove == 0 \)\s+"duma gro-lag"->Disable\s+"duma gro-lag2"->Enable/i, 'Duma moves on the first day away');
+  srcMatch(sb, /GetPCCell "Khartag Point" == 1 \)\s+Return/i, 'nothing while at Khartag Point');
+  srcMatch(sb, /if \( daysPassed > 20 \)\s+"terrain_rock_wg_UNIQUE"->Disable[\s\S]*?"Ex_DAE_Boethiah_fixed"->Enable\s+StopScript ShrineBoethiah/i, 'after 20 days the rebuilt shrine');
   assert.ok(m.DAYS > 21, 'the sleep covers the twenty days and the first');
   const fixed = placesOf(db, m.FIXED);
   assert.deepEqual(fixed.map((p) => p.cell), [m.POINT]);
   const ft = scriptOn(db, m.FIXED);
   assert.equal(ft.name, 'daedraboethiah2');
-  assert.match(code(ft.text), /Player->AddItem "katana_goldbrand_unique" 1[\s\S]*?Journal "DA_Boethiah" 70/i, 'Goldbrand: 70');
+  srcMatch(code(ft.text), /Player->AddItem "katana_goldbrand_unique" 1[\s\S]*?Journal "DA_Boethiah" 70/i, 'Goldbrand: 70');
   assert.equal(m.GOLDBRAND, 'katana_goldbrand_unique');
   assert.ok(dist(placesOf(db, m.DUMA2)[0]!.pos!, m.AT.point!) < 300, 'the point arrival is beside where Duma stands');
   assert.deepEqual(placesOf(db, m.DUMA).map((p) => p.cell), [m.MANOR.toLowerCase()]);

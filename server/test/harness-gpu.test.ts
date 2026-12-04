@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -77,7 +78,7 @@ test('auto picks the DRI node through Mesa when there is no nvidia runtime', opt
 test('nvidia wins auto when Docker has the runtime', opts, () => {
   const r = run({ node: true, nvidia: true });
   assert.ok(r.ok);
-  assert.match(r.out, /^--gpus all .*__EGL_VENDOR_LIBRARY_FILENAMES=\/nvjson\/10_nvidia\.json -e SMOKE_GL=angle-gpu$/);
+  srcMatch(r.out, /^--gpus all .*__EGL_VENDOR_LIBRARY_FILENAMES=\/nvjson\/10_nvidia\.json -e SMOKE_GL=angle-gpu$/);
 });
 
 test('software GL with no GPU, or when turned off', opts, () => {
@@ -98,13 +99,13 @@ test('OT3-256: HARNESS_RENDERER=webgpu runs webgpu-gpu on the DRI node (the Arc)
   assert.deepEqual(run({ node: true, renderer: 'webgpu' }), { ok: true, out: want });
   assert.deepEqual(run({ gpu: 'intel', node: true, renderer: 'webgpu' }), { ok: true, out: `${want} -e HARNESS_GPU_VENDOR=intel` });
   assert.deepEqual(run({ gpu: 'intel', node: true, nvidia: true, renderer: 'webgpu' }), { ok: true, out: `${want} -e HARNESS_GPU_VENDOR=intel` });
-  assert.match(run({ gpu: 'nvidia', node: true, nvidia: true, renderer: 'webgpu' }).out, / -e SMOKE_GL=webgpu-gpu -e HARNESS_GPU_VENDOR=nvidia$/);
+  srcMatch(run({ gpu: 'nvidia', node: true, nvidia: true, renderer: 'webgpu' }).out, / -e SMOKE_GL=webgpu-gpu -e HARNESS_GPU_VENDOR=nvidia$/);
 });
 
 test('OT3-256: webgpu-gpu with the nvidia runtime, webgpu-swiftshader only without any GPU', opts, () => {
   const nv = run({ node: true, nvidia: true, renderer: 'webgpu' });
   assert.ok(nv.ok);
-  assert.match(nv.out, /^--gpus all .* -e SMOKE_GL=webgpu-gpu$/);
+  srcMatch(nv.out, /^--gpus all .* -e SMOKE_GL=webgpu-gpu$/);
   assert.deepEqual(run({ renderer: 'webgpu' }), { ok: true, out: '-e SMOKE_GL=webgpu-swiftshader' });
   assert.deepEqual(run({ gpu: '0', node: true, nvidia: true, renderer: 'webgpu' }), { ok: true, out: '-e SMOKE_GL=webgpu-swiftshader' });
   assert.equal(run({ gpu: 'intel', renderer: 'webgpu' }).ok, false, 'an explicit GPU it cannot honour still stops the run');

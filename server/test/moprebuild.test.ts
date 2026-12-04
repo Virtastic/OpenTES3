@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,7 +59,7 @@ test('mopAlphaFixes: every placed, non-creature mesh with binary blended shapes,
   assert.deepEqual(got[0].plan, { all: true, shapes: [] });
   // A soft blended shape keeps its blending: only the binary ones are named.
   assert.deepEqual(got[2].plan, { all: false, shapes: ['Leaf A', 'Leaf B'] });
-  assert.match(got[0].why, /^2 sorted blended shapes on binary alpha; draws 3 -> 1$/);
+  srcMatch(got[0].why, /^2 sorted blended shapes on binary alpha; draws 3 -> 1$/);
 });
 
 test('replaceBlock rewrites only between its own markers, and refuses a list without them', () => {
@@ -88,11 +89,11 @@ test('the shipped OT3-1131 alpha block: well formed, hashed, and never repeats a
   assert.equal(new Set(mop).size, mop.length);
   for (const m of mop) assert.ok(!old.has(m), `${m} is in both alpha blocks`);
   // World objects only: no body part, hair, creature, armour or effect directory.
-  for (const m of mop) assert.doesNotMatch(m, /^meshes\/(b|r|wolf|c|w|e)\//, m);
+  for (const m of mop) srcNoMatch(m, /^meshes\/(b|r|wolf|c|w|e)\//, m);
   for (const l of block) {
-    if (l.startsWith('    hash: ')) assert.match(l, /^    hash: [0-9a-f]{32}$/);
-    else if (l.startsWith('      - ')) assert.match(l, /^      - (alpha: test|\{alpha: test, shape: .+\})$/);
-    else assert.match(l, /^(  - mesh: meshes\/[a-z0-9_/ -]+\.nif|    # .*|    fixes:)$/);
+    if (l.startsWith('    hash: ')) srcMatch(l, /^    hash: [0-9a-f]{32}$/);
+    else if (l.startsWith('      - ')) srcMatch(l, /^      - (alpha: test|\{alpha: test, shape: .+\})$/);
+    else srcMatch(l, /^(  - mesh: meshes\/[a-z0-9_/ -]+\.nif|    # .*|    fixes:)$/);
   }
   assert.equal(block.filter((l) => l.startsWith('    hash: ')).length, mop.length);
 });
@@ -187,13 +188,13 @@ test('the shipped OT3-1131 collision block: well formed, hashed, flora only, and
   const ex = collisionExcludes(yaml);
   assert.ok(ex.has('meshes\\f\\flora_bc_lilypad_01.nif'));
   for (const m of list) {
-    assert.match(m, /^meshes\/[a-z]\/flora_[a-z0-9_-]+\.nif$/, m);
+    srcMatch(m, /^meshes\/[a-z]\/flora_[a-z0-9_-]+\.nif$/, m);
     assert.ok(!ex.has(m.replace(/\//g, '\\')), `${m} is excluded`);
   }
   for (const l of block) {
-    if (l.startsWith('    hash: ')) assert.match(l, /^    hash: [0-9a-f]{32}$/);
-    else if (l.startsWith('      - ')) assert.match(l, /^      - \{collision: none, shape: .+\}$/);
-    else assert.match(l, /^(  - mesh: meshes\/[a-z0-9_/ -]+\.nif|    # .*|    fixes:)$/);
+    if (l.startsWith('    hash: ')) srcMatch(l, /^    hash: [0-9a-f]{32}$/);
+    else if (l.startsWith('      - ')) srcMatch(l, /^      - \{collision: none, shape: .+\}$/);
+    else srcMatch(l, /^(  - mesh: meshes\/[a-z0-9_/ -]+\.nif|    # .*|    fixes:)$/);
   }
 });
 

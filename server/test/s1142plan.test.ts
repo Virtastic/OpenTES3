@@ -8,6 +8,7 @@
 // count; and where Falco and Constans stand.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { both, checkBeside, checkLines, checkShape, firstLine, journalCond, retailDb, skipRetail, skipShape, source, type Cond, type Line } from './fullgameplan';
 
 const ID = 's1142', FILE = 's1142-east-empire-factor.mjs';
@@ -15,11 +16,11 @@ const skipBm = skipRetail(FILE, 'Bloodmoon.esm');
 
 test('s1142: one scenario, CO_13 beside the other half of the line, documented in JOURNEY.md', { skip: skipShape(FILE) }, () => {
   const s = checkShape(ID, FILE);
-  assert.match(s, /FACTION = 'east empire company', QUEST = 'co_13'/);
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /killUntil\(ctx, a, CARNIUS/, "A's kill goes through the peer (hitn:)");
-  assert.match(s, /export const TOP_RANK = 9;/);
-  assert.match(s, /colonyClosed/, "B's Falco greeting is checked against the colony-closed line");
+  srcMatch(s, /FACTION = 'east empire company', QUEST = 'co_13'/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /killUntil\(ctx, a, CARNIUS/, "A's kill goes through the peer (hitn:)");
+  srcMatch(s, /export const TOP_RANK = 9;/);
+  srcMatch(s, /colonyClosed/, "B's Falco greeting is checked against the colony-closed line");
 });
 
 const glob = (name: string, cmp: number, v: number) => (cs: Cond[]) => cs.some((c) => c.type === '2' && c.name === name && c.cmp === String(cmp) && c.value === v);
@@ -39,7 +40,7 @@ test("s1142 on the retail masters: Carnius's OnDeath writes CO_13 60 from 40, an
   const db = await retailDb() as unknown as { scripts: Map<string, string>; attached: Map<string, string[]> };
   const text = db.scripts.get('colonycarnius') ?? '';
   assert.ok((db.attached.get('colonycarnius') ?? []).includes('carnius magius'), 'ColonyCarnius is Carnius\'s script');
-  assert.match(text, /OnDeath == 1[\s\S]*GetJournalIndex "CO_13" == 40\s*\)\s*\n\s*Journal CO_13 60/i);
+  srcMatch(text, /OnDeath == 1[\s\S]*GetJournalIndex "CO_13" == 40\s*\)\s*\n\s*Journal CO_13 60/i);
   const { loadExtras } = await import('../tools/quest-plans.mjs' as string) as { loadExtras: (f: string[]) => { factions: Map<string, { ranks: unknown[] }> } };
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
   const { MW } = await import('./fullgameplan');
@@ -66,6 +67,6 @@ test('s1142 on the retail masters: Falco and Nuncius stand where the scenario pl
   // OT3-1459: no spot (and no mwscript: anchor) on Constans Atrius: ColonyConstans disables him
   // until CO_9 >= 10 or CO_12a >= 40, which the scenario's seams never reach.
   assert.ok(!spots.some((p) => p.npc === 'constans atrius'), 'Constans Atrius is disabled in the seamed state: no anchor on him');
-  assert.doesNotMatch(s, /\? FALCO : CONSTANS/, 'the mwscript: anchor in the shrine is an NPC enabled at the seams');
+  srcNoMatch(s, /\? FALCO : CONSTANS/, 'the mwscript: anchor in the shrine is an NPC enabled at the seams');
   await checkBeside(spots, 100);
 });

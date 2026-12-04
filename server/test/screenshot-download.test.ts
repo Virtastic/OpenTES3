@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -39,8 +40,8 @@ test('a written screenshot is downloaded once and removed from the file system',
   const f = fakes({ '/userdata/data-home/openmw/screenshots/screenshot000.png': new Uint8Array([1, 2, 3]) });
   assert.equal(shot('/userdata/data-home/openmw/screenshots/screenshot000.png', f.fs, f.doc), true);
   assert.equal(f.clicked.length, 1);
-  assert.match(f.clicked[0].download, /^opentes3-\d{4}-\d\d-\d\dT[\d-]+Z\.png$/);
-  assert.match(String(f.clicked[0].href), /^blob:/);
+  srcMatch(f.clicked[0].download, /^opentes3-\d{4}-\d\d-\d\dT[\d-]+Z\.png$/);
+  srcMatch(String(f.clicked[0].href), /^blob:/);
   assert.deepEqual(Object.keys(f.files), []);
 });
 
@@ -53,8 +54,8 @@ test('a missing file downloads nothing', opts, () => {
 
 test('the engine hands every written screenshot to the page, the vanilla message after', opts, () => {
   const e = readFileSync(engineUrl, 'utf8');
-  assert.match(e, /struct ScreenCaptureToPage[\s\S]*?MAIN_THREAD_EM_ASM\([\s\S]*?__omwScreenshot\(UTF8ToString\(\$0\)\)[\s\S]*?mNext\(std::move\(filePath\)\)/);
-  assert.match(e, /ScreenCaptureToPage\{ mCfgMgr\.getScreenshotPath\(\),\s*#endif\s*Settings::general\(\)\.mNotifyOnSavedScreenshot/);
+  srcMatch(e, /struct ScreenCaptureToPage[\s\S]*?MAIN_THREAD_EM_ASM\([\s\S]*?__omwScreenshot\(UTF8ToString\(\$0\)\)[\s\S]*?mNext\(std::move\(filePath\)\)/);
+  srcMatch(e, /ScreenCaptureToPage\{ mCfgMgr\.getScreenshotPath\(\),\s*#endif\s*Settings::general\(\)\.mNotifyOnSavedScreenshot/);
 });
 
 // Pass 111 review: the capture operation's callback gets the bare file name (screenshot000.png). Pass
@@ -64,8 +65,8 @@ const capUrl = new URL('../../openmw/components/sceneutil/screencapture.cpp', im
 test('the page gets the full path, and the capture has one download path', opts, () => {
   const e = readFileSync(engineUrl, 'utf8');
   const body = /struct ScreenCaptureToPage[\s\S]*?\n    \};/.exec(e)?.[0] ?? '';
-  assert.match(body, /mDir \/ Files::pathFromUnicodeString\(filePath\)/);
-  assert.match(body, /\}, full\.c_str\(\)\);/);
-  assert.match(readFileSync(capUrl, 'utf8'), /mCallback\(Files::pathToUnicodeString\(fileName\)\)/, 'callback still gets the bare name');
-  assert.doesNotMatch(readFileSync(capUrl, 'utf8'), /EM_ASM/, 'no second download in screencapture.cpp');
+  srcMatch(body, /mDir \/ Files::pathFromUnicodeString\(filePath\)/);
+  srcMatch(body, /\}, full\.c_str\(\)\);/);
+  srcMatch(readFileSync(capUrl, 'utf8'), /mCallback\(Files::pathToUnicodeString\(fileName\)\)/, 'callback still gets the bare name');
+  srcNoMatch(readFileSync(capUrl, 'utf8'), /EM_ASM/, 'no second download in screencapture.cpp');
 });

@@ -11,6 +11,7 @@
 // steps wait on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { MW, code, holdersOf, infoOf, journeyRow, journeyText, retail, retailSkip, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -38,7 +39,7 @@ test('s1290: four new players, staggered, both class ways, a background tab, the
   has(/afterExit: s\.idx === 0 \? \(p\) => revisit\(ctx, p, players\)/, 'player 1 returns to the captain after creation');
   has(/newGame: true/, 'fresh slots');
   assert.ok(!/door:enter|gvar:chargenstate|ui:Chargen/i.test(s), 'no seam on the tutorial path in the code: no door:enter, no chargenstate written, no creation window opened by name');
-  assert.match(journeyText(), journeyRow('s1290'), 'JOURNEY.md has the s1290 row');
+  srcMatch(journeyText(), journeyRow('s1290'), 'JOURNEY.md has the s1290 row');
   // OT3-1437 (sweep of 2cdbf4ea): a block-scoped `gold` shadowed gold() and threw at the captain for
   // every player; the walk to Socucius could never come within 85 u (his script takes the controls
   // at 100); the sidesteps alternated A, D, A and cancelled out, so the escort at his post blocked
@@ -131,11 +132,11 @@ test('s1290 on the retail masters: refs, arrivals, routes, locks, items, INFOs a
   // The captain: the papers greeting and "duties".
   const greet = infoOf(db, 'greeting 1', m.INFO.papersGreeting!)!;
   assert.equal(greet.actor, m.REC.captain);
-  assert.match(greet.result, /removeitem "chargen statssheet", 1/i);
+  srcMatch(greet.result, /removeitem "chargen statssheet", 1/i);
   assert.ok(greet.conds.some((c) => c.name === m.REC.papers && c.cmp === '3' && c.value === 1), 'for a character carrying the papers');
   const duties = infoOf(db, 'duties', m.INFO.duties!)!;
   assert.equal(duties.actor, m.REC.captain);
-  for (const re of [/Journal, "A1_1_FindSpymaster", 1/i, /AddItem, "bk_A1_1_DirectionsCaiusCosades", 1/i, /AddItem,\s+"bk_a1_1_caiuspackage", 1/i, /Additem, "Gold_001", 87/i]) assert.match(duties.result, re);
+  for (const re of [/Journal, "A1_1_FindSpymaster", 1/i, /AddItem, "bk_A1_1_DirectionsCaiusCosades", 1/i, /AddItem,\s+"bk_a1_1_caiuspackage", 1/i, /Additem, "Gold_001", 87/i]) srcMatch(duties.result, re);
   // The script lines the steps wait on.
   const lines: [string, RegExp][] = [
     [m.REC.escort!, /MessageBox "\^ActionForward and \^ActionBack move forward and back/],
@@ -148,5 +149,5 @@ test('s1290 on the retail masters: refs, arrivals, routes, locks, items, INFOs a
     [m.REC.exitDoor!, /GetItemCount, "bk_a1_1_caiuspackage" < 1 \)\s+MessageBox "Make sure you ask Sellus Gravius[\s\S]*set CharGenState to -1/i],
     [m.REC.captain!, /talk to the Captain/],
   ];
-  for (const [rec, re] of lines) assert.match(code(scriptOn(db, rec).text), re, `"${rec}"'s script (${scriptOn(db, rec).name})`);
+  for (const [rec, re] of lines) srcMatch(code(scriptOn(db, rec).text), re, `"${rec}"'s script (${scriptOn(db, rec).name})`);
 });

@@ -2,6 +2,7 @@
 // both openmw.cfg load paths, and add nothing without their query (the shipped look is unchanged).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -37,6 +38,6 @@ test('both openmw.cfg writers push the look lines before writing', { skip: !have
 });
 
 test('?expfog=1 writes exponential fog only when asked', { skip: !have }, () => {
-  assert.match(src, /\(\/\[\?&\]expfog=1\\b\/\.test\(location\.search\) \? 'exponential fog = true\\n' : ''\)/);
-  assert.doesNotMatch(src, /'exponential fog = false/);
+  srcMatch(src, /\(\/\[\?&\]expfog=1\\b\/\.test\(location\.search\) \? 'exponential fog = true\\n' : ''\)/);
+  srcNoMatch(src, /'exponential fog = false/);
 });

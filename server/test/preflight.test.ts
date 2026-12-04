@@ -7,6 +7,7 @@
 import { STRINGS } from '../src/l10n';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -59,7 +60,7 @@ test('pre-flight refusal: logs one line naming the check, shows the panel once',
   assert.deepEqual(shown, ['A'], 'the first refusal wins; no second panel');
   assert.equal(p.failed(), 'no-webgl2');
   assert.deepEqual(logs, [['[preflight] refused: no-webgl2 ua=TestBrowser/1', 'err']], 'err class: shipped to /clientlog');
-  assert.match(html, /fetch\('\/clientlog'/, 'the endpoint the err lines go to');
+  srcMatch(html, /fetch\('\/clientlog'/, 'the endpoint the err lines go to');
 });
 
 test('pre-flight: every branch is routed, specific and says what to do', opts, () => {
@@ -74,21 +75,21 @@ test('pre-flight: every branch is routed, specific and says what to do', opts, (
   for (const [check, says] of want) {
     const i = html.indexOf(`omwPreflightFail('${check}'`);
     assert.ok(i > 0, check + ' is routed through omwPreflightFail');
-    assert.match(html.slice(i, i + 600), says, check + ' says what to do');
+    srcMatch(html.slice(i, i + 600), says, check + ' says what to do');
   }
-  assert.doesNotMatch(html, /newer Chrome or Edge \(version 133 or later\)/, 'the old Chromium-only memory64 wording is gone');
+  srcNoMatch(html, /newer Chrome or Edge \(version 133 or later\)/, 'the old Chromium-only memory64 wording is gone');
   assert.ok(html.indexOf("omwPreflightFail('no-webgl2'") < html.indexOf("__ENGINE_DIR + 'openmw.js'"), 'before the engine download');
-  assert.match(html, /Turn on hardware acceleration in the browser\\'s settings and restart it/, 'software renderer: warned');
-  assert.match(html, /x\.textContent = 'Continue anyway'/, 'and not blocked');
+  srcMatch(html, /Turn on hardware acceleration in the browser\\'s settings and restart it/, 'software renderer: warned');
+  srcMatch(html, /x\.textContent = 'Continue anyway'/, 'and not blocked');
 });
 
 test('the refusal panel is announced to screen readers and takes focus', opts, () => {
-  assert.match(html, /o\.setAttribute\('role', 'alertdialog'\)/);
-  assert.match(html, /o\.setAttribute\('aria-labelledby', 'omw-fatal-t'\); o\.setAttribute\('aria-describedby', 'omw-fatal-d'\)/);
-  assert.match(html, /h\.id = 'omw-fatal-t'/);
-  assert.match(html, /d\.id = 'omw-fatal-d'/);
-  assert.match(html, /if \(fb\) \{ try \{ fb\.focus\(\); \}/);
-  assert.match(html, /w\.id = 'omw-gl-warn'; w\.setAttribute\('role', 'status'\)/);
+  srcMatch(html, /o\.setAttribute\('role', 'alertdialog'\)/);
+  srcMatch(html, /o\.setAttribute\('aria-labelledby', 'omw-fatal-t'\); o\.setAttribute\('aria-describedby', 'omw-fatal-d'\)/);
+  srcMatch(html, /h\.id = 'omw-fatal-t'/);
+  srcMatch(html, /d\.id = 'omw-fatal-d'/);
+  srcMatch(html, /if \(fb\) \{ try \{ fb\.focus\(\); \}/);
+  srcMatch(html, /w\.id = 'omw-gl-warn'; w\.setAttribute\('role', 'status'\)/);
 });
 
 const doorUrl = new URL('../web/play.js', import.meta.url);
@@ -96,20 +97,20 @@ test('front door: says which check failed, announces it, logs it', () => {
   const js = readFileSync(doorUrl, 'utf8');
   for (const k of ["return 'browser'", "return 'phone'", "return 'memory64'"]) assert.ok(js.includes(k), k);
   // OT3-721: the sentences are message codes; the English is in the string table.
-  assert.match(js, /memory64: T\('page\.door\.unsupported_memory64'\)/);
-  assert.match(js, /phone: T\('page\.door\.unsupported_phone'\)/);
-  assert.match(STRINGS.en['page.door.unsupported_memory64'] ?? '', /^This browser is too old[^]*Firefox<\/b> 134\+/);
-  assert.match(STRINGS.en['page.door.unsupported_phone'] ?? '', /^This game needs a <b>keyboard and mouse<\/b>/);
+  srcMatch(js, /memory64: T\('page\.door\.unsupported_memory64'\)/);
+  srcMatch(js, /phone: T\('page\.door\.unsupported_phone'\)/);
+  srcMatch(STRINGS.en['page.door.unsupported_memory64'] ?? '', /^This browser is too old[^]*Firefox<\/b> 134\+/);
+  srcMatch(STRINGS.en['page.door.unsupported_phone'] ?? '', /^This game needs a <b>keyboard and mouse<\/b>/);
   // OT3-326: the supported browsers as AGENTS.md says, with Chromium's version too.
-  assert.match(STRINGS.en['page.door.unsupported_browser'] ?? '', /<b>Chrome<\/b> or <b>Edge<\/b> 133\+, or <b>Firefox<\/b> 134\+/);
-  assert.match(js, /class="note err" role="alert"/);
-  assert.match(js, /'\[preflight\] door refused: ' \+ unsupported/);
+  srcMatch(STRINGS.en['page.door.unsupported_browser'] ?? '', /<b>Chrome<\/b> or <b>Edge<\/b> 133\+, or <b>Firefox<\/b> 134\+/);
+  srcMatch(js, /class="note err" role="alert"/);
+  srcMatch(js, /'\[preflight\] door refused: ' \+ unsupported/);
 });
 
 test('OT3-326: the game page\'s unsupported-browser panel is a message code naming Chrome/Edge 133+ and Firefox 134+', opts, () => {
-  assert.match(STRINGS.en['page.preflight.browser_body'] ?? '', /Chrome or Edge 133 or later, or Firefox 134 or later/);
+  srcMatch(STRINGS.en['page.preflight.browser_body'] ?? '', /Chrome or Edge 133 or later, or Firefox 134 or later/);
   assert.equal(STRINGS.en['page.preflight.browser_title'], 'Open this in Chrome, Edge or Firefox');
   const i = html.indexOf("omwPreflightFail('unsupported-browser'");
-  assert.match(html.slice(i, i + 400), /omwPfT\('page\.preflight\.browser_title'[^]*omwPfT\('page\.preflight\.browser_body'/, 'both lines come from the string table');
+  srcMatch(html.slice(i, i + 400), /omwPfT\('page\.preflight\.browser_title'[^]*omwPfT\('page\.preflight\.browser_body'/, 'both lines come from the string table');
   assert.ok(html.indexOf('<script src="l10n.js">') < i, 'and the table is loaded before the check runs');
 });

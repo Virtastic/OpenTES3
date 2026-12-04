@@ -3,6 +3,7 @@
 // OT3-295: the raw command line gains quoting; an unquoted line parses exactly as before.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { parseCommandLine, quoteArg } from '../src/core/cmdline';
 
 const args = (line: string) => {
@@ -36,7 +37,7 @@ test('a double quote at the start of a token groups words; \\" and \\\\ escape i
 test('an unterminated quote is an error, not a guess', () => {
   const r = parseCommandLine('unstick "Ra Virr fell');
   assert.equal(r.ok, false);
-  assert.match((r as { error: string }).error, /unterminated quote/);
+  srcMatch((r as { error: string }).error, /unterminated quote/);
   assert.equal(parseCommandLine('x "a\\"').ok, false, 'an escaped quote does not close');
 });
 

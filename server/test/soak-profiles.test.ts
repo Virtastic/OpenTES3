@@ -9,6 +9,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
@@ -126,7 +127,7 @@ test('step config: --far-ai sets [simPeer] farAi, and only when asked', () => {
 
 test('step config from the playtest example: the decided game values stay, the deployment keys do not', { skip: noExample }, () => {
   const c = soakConfig(readFileSync(EXAMPLE, 'utf8'), { token: 'abc123' });
-  assert.doesNotMatch(c.toml, /<[A-Z][A-Z0-9_]*>/, 'no placeholder may reach the step config');
+  srcNoMatch(c.toml, /<[A-Z][A-Z0-9_]*>/, 'no placeholder may reach the step config');
   const cfg = load(c.toml);
   const dflt = load('');
   // Decided for 2026-11-16 (playtest-profile.test.ts asserts the file itself).
@@ -278,10 +279,10 @@ test('scale100: hub100, towns100, spread100 at 100 bots, 10 minutes, queueing jo
   assert.deepEqual(steps.map((x) => `${x.name}:${x.kind}:${x.bots}`), ['hub100:capacity:100', 'towns100:capacity:100', 'spread100:capacity:100']);
   for (const x of steps) {
     const a = x.args.join(' ');
-    assert.match(a, /--bots 100 --minutes 10/);
-    assert.match(a, /--admit-retry --no-join-probe$/, `${x.name}: a refused entry queues; no 101st joiner`);
+    srcMatch(a, /--bots 100 --minutes 10/);
+    srcMatch(a, /--admit-retry --no-join-probe$/, `${x.name}: a refused entry queues; no 101st joiner`);
   }
-  assert.match(steps[0]!.args.join(' '), /^--onecell --cellkey -3,-2 --layout cluster/);
+  srcMatch(steps[0]!.args.join(' '), /^--onecell --cellkey -3,-2 --layout cluster/);
   assert.equal(steps[1]!.args[1], TOWNS100);
   assert.equal(steps[2]!.args[1], SPREAD100);
   // The towns are 40/35/25; the spread keeps that ratio over 60 and puts 40 on 25 separate areas.
@@ -339,15 +340,15 @@ test('run-playtest-soak.sh --dry-run --profile playtest prints the plan and touc
   const text = r.stdout + r.stderr;
   assert.equal(r.status, 0, text);
   assert.equal(existsSync(out), false, 'a dry run writes nothing');
-  assert.match(text, /profile playtest; config: .*deploy\/config\.playtest\.example\.toml/);
-  assert.match(text, /thresholds: peer sim_real_ratio >= 0\.95/);
+  srcMatch(text, /profile playtest; config: .*deploy\/config\.playtest\.example\.toml/);
+  srcMatch(text, /thresholds: peer sim_real_ratio >= 0\.95/);
   assert.deepEqual([...text.matchAll(/=== step \d\/4: (\w+) \(capacity, (\d+) bots\)/g)].map((m) => `${m[1]!}:${m[2]!}`),
     ['town10:10', 'town30:30', 'spread30:30', 'mixed30:30']);
-  assert.match(text, /limits\.probationHours = 0/);
-  assert.match(text, /rules\.downed = false/);
-  assert.match(text, /left behind: .*\[auth\]/);
-  assert.match(text, /bots\/soak\.ts --attach 18737 .* --onecell --cellkey -3\\?,-2 --layout cluster --bots 10 --minutes 1/);
-  assert.match(text, /bots\/soak-verdict\.ts/);
+  srcMatch(text, /limits\.probationHours = 0/);
+  srcMatch(text, /rules\.downed = false/);
+  srcMatch(text, /left behind: .*\[auth\]/);
+  srcMatch(text, /bots\/soak\.ts --attach 18737 .* --onecell --cellkey -3\\?,-2 --layout cluster --bots 10 --minutes 1/);
+  srcMatch(text, /bots\/soak-verdict\.ts/);
   // OT3-501: the cluster measurement (docs/PEER-CLUSTER-RUNBOOK.md). One step, the cluster table
   // after the playtest keys, the valve kept, and the bots held back until every slot is up.
   const cl = spawnSync('bash', [SCRIPT, '--dry-run', '--image', 'openmw-mp:none', '--out', out, '--profile', 'playtest', '--capacity', '--only', 'spread30', '--cluster', '3'],
@@ -355,19 +356,19 @@ test('run-playtest-soak.sh --dry-run --profile playtest prints the plan and touc
   const ct = cl.stdout + cl.stderr;
   assert.equal(cl.status, 0, ct);
   assert.deepEqual([...ct.matchAll(/=== step \d\/1: (\w+) \(capacity, (\d+) bots\)/g)].map((m) => `${m[1]!}:${m[2]!}`), ['spread30:30']);
-  assert.match(ct, /\+\s+\[simPeer\.cluster\]\n\+\s+enabled = true\n\+\s+peers = 3\n\+\s+spares = 0/);
-  assert.match(ct, /\+\s+cpuCores = \[2, 3, 4\]/);
-  assert.match(ct, /simPeer\.admitHeldCellsPerPeer = 72/);
-  assert.match(ct, /omwmp_world_simulated 1, omwmp_peer_up 1 on all 3 cluster slots/, 'no bot attaches before every slot is up');
-  assert.doesNotMatch(text, /omwmp_peer_up/, 'a one-peer step waits as before');
+  srcMatch(ct, /\+\s+\[simPeer\.cluster\]\n\+\s+enabled = true\n\+\s+peers = 3\n\+\s+spares = 0/);
+  srcMatch(ct, /\+\s+cpuCores = \[2, 3, 4\]/);
+  srcMatch(ct, /simPeer\.admitHeldCellsPerPeer = 72/);
+  srcMatch(ct, /omwmp_world_simulated 1, omwmp_peer_up 1 on all 3 cluster slots/, 'no bot attaches before every slot is up');
+  srcNoMatch(text, /omwmp_peer_up/, 'a one-peer step waits as before');
   assert.equal(run(['--profile', 'playtest', '--cluster', '1']).status, 2, 'a cluster is at least 2 peers');
   // A typo in the profile, or a threshold nobody meant, stops before anything is planned.
   const typo = run(['--profile', 'playtset']);
   assert.equal(typo.status, 2, typo.stdout + typo.stderr);
-  assert.match(typo.stderr, /unknown soak profile "playtset"/);
+  srcMatch(typo.stderr, /unknown soak profile "playtset"/);
   const gate = run(['--profile', 'playtest', '--gates', 'simRealMin=95']);
   assert.equal(gate.status, 2, gate.stdout + gate.stderr);
-  assert.match(gate.stderr, /simRealMin=95 is outside/);
+  srcMatch(gate.stderr, /simRealMin=95 is outside/);
 });
 
 test('run-playtest-soak.sh --dry-run --profile scale100 --cpus 6.5 --cpuset auto: the budget on the container, the bots off it', { skip: noDry, timeout: 120_000 }, () => {
@@ -382,16 +383,16 @@ test('run-playtest-soak.sh --dry-run --profile scale100 --cpus 6.5 --cpuset auto
   assert.equal(existsSync(out), false, 'a dry run writes nothing');
   assert.deepEqual([...text.matchAll(/=== step \d\/3: (\w+) \(capacity, (\d+) bots\)/g)].map((m) => `${m[1]!}:${m[2]!}`),
     ['hub100:100', 'towns100:100', 'spread100:100']);
-  assert.match(text, /thresholds: every peer slot: mean sim\/real >= 0\.9/);
-  assert.match(text, /set by profile scale100 .*\[server\] maxPlayers = 100; \[simPeer\] admitHeldCellsPerPeer = 72, admitMinSimReal = 0\.8/);
-  assert.match(text, new RegExp(`docker create .*--memory 18g --memory-swap 18g --cpus ${CPUS.replace('.', '\\.')} -p`));
-  assert.doesNotMatch(text, /--cpuset-cpus|taskset/, 'no cpuset asked: a CFS quota only');
-  assert.match(text, /--groups seyda:40\\?,balmora:35\\?,vivecfq:25 --layout cluster --bots 100 --minutes 10 --admit-retry --no-join-probe/);
-  assert.doesNotMatch(text, /--queue-ok/, 'a queued bot fails the step unless --expect-queue is asked');
+  srcMatch(text, /thresholds: every peer slot: mean sim\/real >= 0\.9/);
+  srcMatch(text, /set by profile scale100 .*\[server\] maxPlayers = 100; \[simPeer\] admitHeldCellsPerPeer = 72, admitMinSimReal = 0\.8/);
+  srcMatch(text, new RegExp(`docker create .*--memory 18g --memory-swap 18g --cpus ${CPUS.replace('.', '\\.')} -p`));
+  srcNoMatch(text, /--cpuset-cpus|taskset/, 'no cpuset asked: a CFS quota only');
+  srcMatch(text, /--groups seyda:40\\?,balmora:35\\?,vivecfq:25 --layout cluster --bots 100 --minutes 10 --admit-retry --no-join-probe/);
+  srcNoMatch(text, /--queue-ok/, 'a queued bot fails the step unless --expect-queue is asked');
   // OT3-704: --expect-queue hands the queueing steps --queue-ok (the verdict judges the queue).
   const q = run(['--profile', 'scale100', '--cpus', CPUS, '--only', 'spread100', '--expect-queue']);
   assert.equal(q.status, 0, q.stdout + q.stderr);
-  assert.match(q.stdout + q.stderr, /--admit-retry --no-join-probe --queue-ok/);
+  srcMatch(q.stdout + q.stderr, /--admit-retry --no-join-probe --queue-ok/);
   // Nonsense budgets stop before anything is planned.
   for (const bad of [['--cpus', '0'], ['--cpus', 'six'], ['--cpuset', 'auto'], ['--cpus', '1', '--cpuset', '2;3']]) {
     const b = run(['--profile', 'scale100', ...bad]);
@@ -414,6 +415,6 @@ test('run-playtest-soak.sh --dry-run --profile scale100 --cpus 6.5 --cpuset auto
   const bots = /taskset -c ([0-9\\,]+) npx tsx bots\/soak\.ts/.exec(pt)?.[1]?.replace(/\\/g, '');
   assert.ok(bots, pt);
   for (const c of set.split(',')) assert.ok(!bots.split(',').includes(c), `cpu ${c} is the server's and the bots'`);
-  assert.match(pt, /peers = 4/);
-  assert.match(pt, /=== step 1\/1: spread100/);
+  srcMatch(pt, /peers = 4/);
+  srcMatch(pt, /=== step 1\/1: spread100/);
 });

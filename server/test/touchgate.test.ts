@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -38,13 +39,13 @@ test('touch-only gate: phones and tablets without a mouse are refused, anything 
 
 test('touch-only gate: runs before the engine loads, says why and offers a way back, has an escape hatch', opts, () => {
   const g = gate();
-  assert.match(g, /omwPreflightFail\('touch-only', 'This needs a keyboard and mouse'/);
+  srcMatch(g, /omwPreflightFail\('touch-only', 'This needs a keyboard and mouse'/);
   // OT3-321 (3b3888a5): the copy says why (built for keyboard and mouse) and points a tablet at the
   // ?touchok touch prototype instead of saying there are no touch controls at all.
-  assert.match(g, /built for a keyboard and mouse/);
-  assert.match(g, /on-screen touch prototype[\s\S]*\?touchok to the address/);
-  assert.match(g, /actionHref: '\/'/);
-  assert.match(g, /\[\?&\]touchok\\b/, '?touchok skips it');
+  srcMatch(g, /built for a keyboard and mouse/);
+  srcMatch(g, /on-screen touch prototype[\s\S]*\?touchok to the address/);
+  srcMatch(g, /actionHref: '\/'/);
+  srcMatch(g, /\[\?&\]touchok\\b/, '?touchok skips it');
   assert.ok(html.indexOf('OT3-159 TOUCH-ONLY GATE: BEGIN') < html.indexOf("__ENGINE_DIR + 'openmw.js'"), 'before the engine script is injected');
   assert.ok(html.indexOf("address: 'i64'") < html.indexOf('OT3-159 TOUCH-ONLY GATE: BEGIN'), 'after the browser gates');
 });

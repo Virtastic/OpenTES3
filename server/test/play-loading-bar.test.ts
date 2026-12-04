@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -69,7 +70,7 @@ test('one forward-only bar: download, mount, creep, then the steps after the eng
   ld.done();
   assert.equal(p(), 1, 'the bar fills as the screen fades');
   assert.ok(!els.loading.cls.has('creep'));
-  assert.match(lines.join('\n'), /^\[boot\] scriptStart=5/m, 'the boot timeline is reported once');
+  srcMatch(lines.join('\n'), /^\[boot\] scriptStart=5/m, 'the boot timeline is reported once');
   ld.show('Loading', 'Entering a new area…');
   assert.ok(els.loading.cls.has('indet'), 'after boot, a door load is the stripe as before');
 });

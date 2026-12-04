@@ -9,6 +9,7 @@
 // MT_Grandmaster with the same lines and the same rank seam.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -22,17 +23,17 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s494: one scenario of that id, both branches, the rank seam logged, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s494-/.test(f)), ['s494-morag-tong-grandmaster.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/, 'Eno is the sim peer\'s');
-  assert.match(s, /QUEST = 'mt_grandmaster'/);
-  assert.match(s, /RANK = 9\b/, 'the faction: hook rank the line wants (PC rank 8)');
-  assert.match(s, /seam\(ctx, c, `\$\{FACTION\} at rank \$\{RANK\} by the faction: hook/);
-  assert.match(s, /\{ choice: 1, expectInfo: INFO\.retire \}/, 'A: retirement');
-  assert.match(s, /\{ choice: 2, expectInfo: INFO\.slay \}/, 'B: the duel');
-  assert.match(s, /killUntil\(ctx, b, ENO,/, 'B kills Eno with blows through the peer');
-  assert.match(s, /reaches\(a, QUEST, 110,/);
-  assert.match(s, /storedStage\(sb, QUEST\), 20/);
+  srcMatch(s, /export const managedPeer = true/, 'Eno is the sim peer\'s');
+  srcMatch(s, /QUEST = 'mt_grandmaster'/);
+  srcMatch(s, /RANK = 9\b/, 'the faction: hook rank the line wants (PC rank 8)');
+  srcMatch(s, /seam\(ctx, c, `\$\{FACTION\} at rank \$\{RANK\} by the faction: hook/);
+  srcMatch(s, /\{ choice: 1, expectInfo: INFO\.retire \}/, 'A: retirement');
+  srcMatch(s, /\{ choice: 2, expectInfo: INFO\.slay \}/, 'B: the duel');
+  srcMatch(s, /killUntil\(ctx, b, ENO,/, 'B kills Eno with blows through the peer');
+  srcMatch(s, /reaches\(a, QUEST, 110,/);
+  srcMatch(s, /storedStage\(sb, QUEST\), 20/);
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s494 \| s494-morag-tong-grandmaster\.mjs \|/m, 'JOURNEY.md has the s494 row');
+  srcMatch(journey, /^\| s494 \| s494-morag-tong-grandmaster\.mjs \|/m, 'JOURNEY.md has the s494 row');
 });
 
 type Info = { id: string; actor?: string; result: string; pcFaction?: string; conds: { name: string; value: number | null }[] };
@@ -54,12 +55,12 @@ test('s494 on the retail masters: the INFOs, enoHlaaluScript and the planner agr
     const info = db.dials.get('grandmaster')?.infos.get(id);
     assert.ok(info, `INFO ${id} (${k}) is in the topic "grandmaster"`);
     assert.equal(info.actor, 'eno hlaalu');
-    for (const re of want[k]!) assert.match(info.result, re, `INFO ${id} (${k}): ${JSON.stringify(info.result)}`);
+    for (const re of want[k]!) srcMatch(info.result, re, `INFO ${id} (${k}): ${JSON.stringify(info.result)}`);
   }
   assert.equal(db.dials.get('grandmaster')!.infos.get(ids[0]![1])!.pcFaction, 'morag tong', 'the offer is for members only');
   const script = String(db.scripts.get('enohlaaluscript') ?? '');
-  assert.match(script, /if \( GetJournalIndex MT_Grandmaster >= 110 \)\s+if \( GetDisabled == 0 \)\s+Disable/i, 'Eno disables himself at 110 on a cell change');
-  assert.match(script, /Set test to GetPCRank "Morag Tong"\s+if \( test == 7 \)[\s\S]*if \( test == 8 \)\s+PCRaiseRank/i, 'his death raises a PC at rank 8');
+  srcMatch(script, /if \( GetJournalIndex MT_Grandmaster >= 110 \)\s+if \( GetDisabled == 0 \)\s+Disable/i, 'Eno disables himself at 110 on a cell change');
+  srcMatch(script, /Set test to GetPCRank "Morag Tong"\s+if \( test == 7 \)[\s\S]*if \( test == 8 \)\s+PCRaiseRank/i, 'his death raises a PC at rank 8');
   const plan = buildPlans(files, { quests: /^mt_grandmaster$/ }).plans.find((p) => p.id === 'mt_grandmaster');
   assert.ok(plan, 'the planner plans mt_grandmaster');
   const s20 = plan.steps.find((s) => s.stage === 20)!, s110 = plan.steps.find((s) => s.stage === 110)!;

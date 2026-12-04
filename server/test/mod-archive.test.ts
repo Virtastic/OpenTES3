@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 
 import { findDataFolders, slugify } from '../src/core/mod-archive';
 
@@ -106,17 +107,17 @@ test('slugs are safe single path segments', () => {
   assert.equal(slugify('../../etc'), 'etc');
   // Every result must be usable as ONE path segment, whatever went in.
   for (const bad of ['../../etc', '  ', '!!!', 'a/b/c', 'CON:', '..']) {
-    assert.match(slugify(bad), /^[a-z0-9-]{1,64}$/, `slugify(${JSON.stringify(bad)})`);
+    srcMatch(slugify(bad), /^[a-z0-9-]{1,64}$/, `slugify(${JSON.stringify(bad)})`);
   }
-  assert.match(slugify('!!!'), /^mod-/, 'an empty slug would resolve to the mods root itself');
-  assert.match(slugify('mods'), /^mod-/, '"mods" would nest the folder inside itself');
+  srcMatch(slugify('!!!'), /^mod-/, 'an empty slug would resolve to the mods root itself');
+  srcMatch(slugify('mods'), /^mod-/, '"mods" would nest the folder inside itself');
 });
 
 test('slugs avoid names a filesystem will refuse', () => {
   // The server runs on Linux, but gamedata is routinely a bind mount from a Windows host,
   // where a directory called "con" or "aux" cannot be created at all.
   for (const bad of ['CON', 'aux', 'NUL', 'com1', 'LPT9', 'mods']) {
-    assert.match(slugify(bad), /^mod-/, `slugify(${bad}) must not produce a reserved name`);
+    srcMatch(slugify(bad), /^mod-/, `slugify(${bad}) must not produce a reserved name`);
   }
   // And an ordinary name that merely contains one is untouched.
   assert.equal(slugify('Console Improvements'), 'console-improvements');

@@ -10,6 +10,7 @@
 // lines in its misc slice (the `fullgame` preset).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { arrivalsInto, code, dist, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -19,15 +20,15 @@ type Pt = { x: number; y: number; z: number };
 
 test('s1264: one scenario of that id, both roads, each its own fork, documented in JOURNEY.md', { skip }, () => {
   const s = readFileSync(FILE!, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /QUEST = 'da_sheogorath'/);
-  assert.match(s, /converse\(ctx, a, 'andre maul', \[\{ topic: 'mad hermit', expectInfo: INFO\.hermit \}\]\)/);
-  assert.match(s, /converse\(ctx, a, 'big head', \[\{ topic: 'giant bull netch', expectInfo: INFO\.netch \}, \{ topic: 'fork of horripilation', expectInfo: INFO\.fork \}\]\)/);
-  assert.match(s, /converse\(ctx, b, 'big head', \[\{ topic: 'fork of horripilation', expectInfo: INFO\.fork \}\]\)/);
-  assert.match(s, /c\.cmd\(`takeref:\$\{FORK\}`\)[\s\S]*c\.cmd\(`use:\$\{FORK\}`\)/, 'the fork taken and wielded');
-  assert.match(s, /killNetch\(ctx, f, a\)[\s\S]*killNetch\(ctx, f, b\)/);
-  assert.match(s, /closeOut\(ctx, f, a, b, 'dsh', boot, \{ quest: QUEST, stage: 70, artifact: SPEAR, gone: FORK \}\)/);
-  assert.match(journeyText(), journeyRow('s1264'), 'JOURNEY.md has the s1264 row');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /QUEST = 'da_sheogorath'/);
+  srcMatch(s, /converse\(ctx, a, 'andre maul', \[\{ topic: 'mad hermit', expectInfo: INFO\.hermit \}\]\)/);
+  srcMatch(s, /converse\(ctx, a, 'big head', \[\{ topic: 'giant bull netch', expectInfo: INFO\.netch \}, \{ topic: 'fork of horripilation', expectInfo: INFO\.fork \}\]\)/);
+  srcMatch(s, /converse\(ctx, b, 'big head', \[\{ topic: 'fork of horripilation', expectInfo: INFO\.fork \}\]\)/);
+  srcMatch(s, /c\.cmd\(`takeref:\$\{FORK\}`\)[\s\S]*c\.cmd\(`use:\$\{FORK\}`\)/, 'the fork taken and wielded');
+  srcMatch(s, /killNetch\(ctx, f, a\)[\s\S]*killNetch\(ctx, f, b\)/);
+  srcMatch(s, /closeOut\(ctx, f, a, b, 'dsh', boot, \{ quest: QUEST, stage: 70, artifact: SPEAR, gone: FORK \}\)/);
+  srcMatch(journeyText(), journeyRow('s1264'), 'JOURNEY.md has the s1264 row');
 });
 
 test('s1264 on the retail masters: the statue, the INFOs, the fork, the netch, the arrivals and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
@@ -37,8 +38,8 @@ test('s1264 on the retail masters: the statue, the INFOs, the fork, the netch, t
   const s = scriptOn(db, m.STATUE);
   assert.equal(s.name, 'daedrasheogorath');
   const t = code(s.text);
-  assert.match(t, /Journal "DA_Sheogorath", 10\s+AddTopic "Fork of Horripilation"\s+AddTopic "giant bull netch"\s+AddTopic "mad hermit"\s+"Netch_Giant_UNIQUE"->enable/i, 'the charge: 10, the topics, the netch');
-  assert.match(t, /GetJournalIndex "DA_Sheogorath" == 60 \)\s+if \( Player->GetItemCount "fork_horripilation_unique" > 0 \)[\s\S]*?player->RemoveItem "fork_horripilation_unique" 1\s+player->AddItem "spear_mercy_unique" 1[\s\S]*?Journal "DA_Sheogorath" 70/i, 'the Spear for the fork: 70');
+  srcMatch(t, /Journal "DA_Sheogorath", 10\s+AddTopic "Fork of Horripilation"\s+AddTopic "giant bull netch"\s+AddTopic "mad hermit"\s+"Netch_Giant_UNIQUE"->enable/i, 'the charge: 10, the topics, the netch');
+  srcMatch(t, /GetJournalIndex "DA_Sheogorath" == 60 \)\s+if \( Player->GetItemCount "fork_horripilation_unique" > 0 \)[\s\S]*?player->RemoveItem "fork_horripilation_unique" 1\s+player->AddItem "spear_mercy_unique" 1[\s\S]*?Journal "DA_Sheogorath" 70/i, 'the Spear for the fork: 70');
   assert.equal(m.SPEAR, 'spear_mercy_unique');
   const want: Record<string, { topic: string; actor?: string; cell?: string; stage: number; journal?: [string, number] }> = {
     hermit: { topic: 'mad hermit', cell: 'dagon fel', stage: 20 },
@@ -54,7 +55,7 @@ test('s1264 on the retail masters: the statue, the INFOs, the fork, the netch, t
     assert.ok(info, `INFO ${m.INFO[k]} (${k}) is in "${topic}"`);
     assert.equal(info.actor, w.actor, `${k}: the speaker`);
     assert.equal(info.cell, w.cell, `${k}: the cell filter`);
-    assert.match(info.result, new RegExp(`Journal "DA_Sheogorath" ${w.stage}`, 'i'), `${k}: ${JSON.stringify(info.result)}`);
+    srcMatch(info.result, new RegExp(`Journal "DA_Sheogorath" ${w.stage}`, 'i'), `${k}: ${JSON.stringify(info.result)}`);
     if (w.journal) assert.ok(info.conds.some((c) => c.name === 'da_sheogorath' && c.cmp === w.journal![0] && c.value === w.journal![1]), `${k}: the journal filter ${JSON.stringify(info.conds)}`);
   }
   assert.equal(scriptOn(db, 'andre maul').name, '', 'Andre Maul has no NoLore local');
@@ -63,7 +64,7 @@ test('s1264 on the retail masters: the statue, the INFOs, the fork, the netch, t
   assert.deepEqual(placesOf(db, m.FORK).map((p) => p.cell), [m.SHACK.toLowerCase()], 'one fork, in the shack');
   const fs = scriptOn(db, m.FORK);
   assert.equal(fs.name, 'da_forkscript');
-  assert.match(code(fs.text), /"netch_giant_unique"->OnDeath == 1 \)\s+If \( OnPCEquip == 1 \)\s+Journal "DA_Sheogorath" 60\s+elseif \( OnPCEquip != 1 \)\s+Journal "DA_Sheogorath" 55/i, 'wielded: 60, else 55');
+  srcMatch(code(fs.text), /"netch_giant_unique"->OnDeath == 1 \)\s+If \( OnPCEquip == 1 \)\s+Journal "DA_Sheogorath" 60\s+elseif \( OnPCEquip != 1 \)\s+Journal "DA_Sheogorath" 55/i, 'wielded: 60, else 55');
   const netch = placesOf(db, m.NETCH);
   assert.deepEqual(netch.map((p) => p.cell), [m.SHORE]);
   assert.ok(dist(netch[0]!.pos!, m.AT.shore!) < 800, 'the shore arrival is below the netch');

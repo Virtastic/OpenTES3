@@ -9,6 +9,7 @@
 // Skips when wasm-build/ is absent (the server image).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -20,13 +21,13 @@ test('OT3-1162: build-osg.sh configures OpenThreads with the GCC atomic builtins
   const src = readFileSync(OSG, 'utf8');
   // On the emcmake line itself (a defined result makes check_source_runs skip the run).
   const cmake = src.slice(src.indexOf('emcmake cmake ..'), src.indexOf('-DOSG_WINDOWING_SYSTEM'));
-  assert.match(cmake, /-D_OPENTHREADS_ATOMIC_USE_GCC_BUILTINS:INTERNAL=1 \\/);
+  srcMatch(cmake, /-D_OPENTHREADS_ATOMIC_USE_GCC_BUILTINS:INTERNAL=1 \\/);
   assert.ok(!/-DOPENTHREADS_ATOMIC_USE_MUTEX[^\n]*ON/.test(cmake), 'the mutex is never forced');
   // After the headers are staged: the Config must select the builtins and not the mutex.
   const staged = src.slice(src.indexOf('cp -R "$BUILD/include/." "$DW/include/"'));
-  assert.match(staged, /grep -q '\^#define _OPENTHREADS_ATOMIC_USE_GCC_BUILTINS' "\$DW\/include\/OpenThreads\/Config"/);
-  assert.match(staged, /grep -q '\^#define _OPENTHREADS_ATOMIC_USE_MUTEX' "\$DW\/include\/OpenThreads\/Config"; then[\s\S]*exit 1/);
+  srcMatch(staged, /grep -q '\^#define _OPENTHREADS_ATOMIC_USE_GCC_BUILTINS' "\$DW\/include\/OpenThreads\/Config"/);
+  srcMatch(staged, /grep -q '\^#define _OPENTHREADS_ATOMIC_USE_MUTEX' "\$DW\/include\/OpenThreads\/Config"; then[\s\S]*exit 1/);
   // build-deps.sh builds OSG through it.
   const deps = readFileSync(join(ROOT, 'wasm-build', 'build-deps.sh'), 'utf8');
-  assert.match(deps, /build_osg\(\) \{[^\n]*bash "\$ROOT\/wasm-build\/build-osg\.sh"; \}/);
+  srcMatch(deps, /build_osg\(\) \{[^\n]*bash "\$ROOT\/wasm-build\/build-osg\.sh"; \}/);
 });

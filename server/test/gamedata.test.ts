@@ -6,6 +6,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,13 +29,13 @@ test('an absent folder is tier 1, not an error', () => {
   const r = detectGameData(join(tmpdir(), 'definitely-not-here-' + Date.now()));
   assert.equal(r.ok, false);
   assert.deepEqual(r.missing, [], 'absent is not the same as INCOMPLETE');
-  assert.match(r.reason, /no game data directory/);
+  srcMatch(r.reason, /no game data directory/);
 });
 
 test('an empty folder is tier 1 and says so plainly', () => {
   const r = detectGameData(tmpDir('omw-gd-'));
   assert.equal(r.ok, false);
-  assert.match(r.reason, /empty/);
+  srcMatch(r.reason, /empty/);
 });
 
 test('a full retail set validates, in official load order', () => {
@@ -52,13 +53,13 @@ test('an .esm without its .bsa is REFUSED and names the archive', () => {
   const r = detectGameData(dirWith(['Morrowind.esm', 'Morrowind.bsa', 'Tribunal.esm']));
   assert.equal(r.ok, false);
   assert.deepEqual(r.missing, ['Tribunal.bsa']);
-  assert.match(r.reason, /Tribunal\.bsa/);
+  srcMatch(r.reason, /Tribunal\.bsa/);
 });
 
 test('Morrowind.esm is required — expansions alone are not a world', () => {
   const r = detectGameData(dirWith(['Tribunal.esm', 'Tribunal.bsa']));
   assert.equal(r.ok, false);
-  assert.match(r.reason, /Morrowind\.esm/);
+  srcMatch(r.reason, /Morrowind\.esm/);
 });
 
 // NOTE: the alphabetical half of this is NOT negative-controllable on APFS — removing the
@@ -87,7 +88,7 @@ test('casing does not matter — operators copy from Windows installs', () => {
 test('archives never appear as content files', () => {
   const r = detectGameData(dirWith(RETAIL));
   for (const c of r.contentFiles) {
-    assert.doesNotMatch(c, /\.bsa$/i, 'a .bsa is data, not a content file');
+    srcNoMatch(c, /\.bsa$/i, 'a .bsa is data, not a content file');
   }
 });
 
@@ -99,9 +100,9 @@ test('the generated cfg has what the spike proved a peer needs', () => {
   // could never match its own input. The claim is "this exact line is present", and a line
   // comparison makes it directly.
   assert.ok(cfg.split('\n').includes(`data=${d}`), `expected a line "data=${d}" in:\n${cfg}`);
-  assert.match(cfg, /^content=Morrowind\.esm$/m);
-  assert.match(cfg, /^fallback-archive=Morrowind\.bsa$/m);
-  assert.match(cfg, /^resources=\/opt\/openmw\/resources$/m);
+  srcMatch(cfg, /^content=Morrowind\.esm$/m);
+  srcMatch(cfg, /^fallback-archive=Morrowind\.bsa$/m);
+  srcMatch(cfg, /^resources=\/opt\/openmw\/resources$/m);
   // mp.omwscripts must be LAST, matching where the browser client appends it.
   const content = cfg.split('\n').filter((l) => l.startsWith('content='));
   assert.equal(content[content.length - 1], 'content=mp.omwscripts');
@@ -141,7 +142,7 @@ test('a non-directory path is handled, not thrown on', () => {
   writeFileSync(f, 'x');
   const r = detectGameData(f);
   assert.equal(r.ok, false);
-  assert.match(r.reason, /not a directory/);
+  srcMatch(r.reason, /not a directory/);
   mkdirSync(join(d, 'sub'), { recursive: true }); // keep tmp tidy-ish
 });
 
@@ -171,7 +172,7 @@ test('without game data a real deployment comes up for setup, and reports itself
     assert.equal(health.status, 503, 'but it must not claim to be healthy');
 
     assert.equal(server.gameData.ok, false);
-    assert.match(server.gameData.reason, /game data/);
+    srcMatch(server.gameData.reason, /game data/);
   } finally {
     await server.close();
   }
@@ -259,23 +260,23 @@ test('but an ENABLED expansion still requires its archive', () => {
 // #267 put physics on its own thread; that landed each avatar's move a frame after the pose was
 // read and stamped, and owners were corrected 15-25 u on every running step (2026-09-23).
 test('the peer settings keep physics on the main thread, so a stamped pose includes its move', () => {
-  assert.match(buildPeerSettings(), /^\[Physics\]\nasync num threads = 0$/m);
+  srcMatch(buildPeerSettings(), /^\[Physics\]\nasync num threads = 0$/m);
 });
 
 // OT3-210: the peer loads meshes with the world's cleanup switch; the atlas is visual, so off.
 test('OT3-1131: the peer settings carry [engine] meshCollisionFixes, off unless asked', () => {
-  assert.match(buildPeerSettings(), /^mesh fix collision = false$/m);
-  assert.match(buildPeerSettings({ meshCollisionFixes: false }), /^mesh fix collision = false$/m);
-  assert.match(buildPeerSettings({ meshCollisionFixes: true }), /^mesh fix collision = true$/m);
+  srcMatch(buildPeerSettings(), /^mesh fix collision = false$/m);
+  srcMatch(buildPeerSettings({ meshCollisionFixes: false }), /^mesh fix collision = false$/m);
+  srcMatch(buildPeerSettings({ meshCollisionFixes: true }), /^mesh fix collision = true$/m);
   // Under [Models], beside mesh cleanup.
   const s = buildPeerSettings({ meshCollisionFixes: true });
   assert.ok(s.indexOf('[Models]') < s.indexOf('mesh fix collision') && s.indexOf('[Models]') < s.indexOf('mesh cleanup'));
 });
 
 test('the peer settings carry [engine] meshCleanup and skip the texture atlas', () => {
-  assert.match(buildPeerSettings(), /^\[Models\]\nmesh cleanup = true\ntexture atlas = false$/m);
-  assert.match(buildPeerSettings({ meshCleanup: false }), /^mesh cleanup = false$/m);
-  assert.match(buildPeerSettings({ meshCleanup: true }), /^mesh cleanup = true$/m);
+  srcMatch(buildPeerSettings(), /^\[Models\]\nmesh cleanup = true\ntexture atlas = false$/m);
+  srcMatch(buildPeerSettings({ meshCleanup: false }), /^mesh cleanup = false$/m);
+  srcMatch(buildPeerSettings({ meshCleanup: true }), /^mesh cleanup = true$/m);
 });
 
 // Backlog 299: a mod's plugins are hashed from gamedata/mods/<slug>/, keyed lowercase.

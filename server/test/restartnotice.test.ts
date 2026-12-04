@@ -5,6 +5,7 @@
 // flagged restart holds the screen for anything short of 'Joined'.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -14,11 +15,11 @@ test('the restart notice holds until Joined and clears its flags only on Joined'
   const src = readFileSync(PAGE, 'utf8');
   const hold = src.match(/var wantHold = ([^;]+);/);
   assert.ok(hold, 'the poll computes wantHold');
-  assert.match(hold![1] ?? '', /restartFlagged && mpSt !== 'Joined'/, 'a flagged restart holds the screen short of Joined');
+  srcMatch(hold![1] ?? '', /restartFlagged && mpSt !== 'Joined'/, 'a flagged restart holds the screen short of Joined');
   const clears = [...src.matchAll(/window\.omw\.state\.serverRestarting = ''/g)];
   assert.ok(clears.length >= 1, 'the flag is cleared somewhere');
   for (const c of clears) {
     const before = src.slice(Math.max(0, c.index! - 120), c.index!);
-    assert.match(before, /mpSt === 'Joined'/, 'every clear of the restart flag is guarded by Joined');
+    srcMatch(before, /mpSt === 'Joined'/, 'every clear of the restart flag is guarded by Joined');
   }
 });

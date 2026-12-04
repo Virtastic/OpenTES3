@@ -7,6 +7,7 @@ import test from 'node:test';
 // The peer's only credential; an empty [server].password refuses every system connection.
 const PEER_PASS = 'peer-secret-1';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import { SimPeerSupervisor, peerAccountName, type SimPeerSettings } from '../src/core/simpeer';
@@ -276,7 +277,7 @@ test('sim peer: a content refusal is not a crash to retry at the crash cadence',
   sup.disablePermanently('BAD_CONTENT: your game is missing Tribunal.esm');
   await tick();
   assert.equal(sup.running, 0, 'the running peer is stopped');
-  assert.match(String(sup.disabledReason), /Tribunal\.esm/,
+  srcMatch(String(sup.disabledReason), /Tribunal\.esm/,
     'the reason is kept so an operator can see WHY simulation is off');
 
   // OT3-278: not never -- but not on the crash backoff either (misconfigRetrySec, 900 s default).
@@ -466,7 +467,7 @@ test('sim peer: consecutive early crashes escalate the backoff and then disable 
   spawned[4]!.child.emit('exit', 1, null);
   sup.ensure('world');
   assert.equal(spawned.length, 5, 'the fifth early crash disables the peer');
-  assert.match(sup.disabledReason ?? '', /crash loop/);
+  srcMatch(sup.disabledReason ?? '', /crash loop/);
   assert.equal(sup.disabledState?.kind, 'crash_loop');
 });
 
@@ -515,7 +516,7 @@ test('sim peer: a hello refusal (misconfig) retries slowly, never hot-loops, and
     for (let s = 0; s < 899; s++) { advance(1_000); sup.ensure('world'); }
     assert.equal(spawned.length, 2, 'still slow after a second refusal');
     assert.equal(sup.disabledState?.kind, 'misconfig');
-    assert.match(String(events[0]?.['operator']), /protocol/, 'the log says what the operator must fix');
+    srcMatch(String(events[0]?.['operator']), /protocol/, 'the log says what the operator must fix');
     assert.equal(events[0]?.['event'], 'simpeer.disabled');
     assert.equal(events[1]?.['event'], 'simpeer.recovery_failed', 'one line per change, not a second "disabled"');
   } finally { off(); }

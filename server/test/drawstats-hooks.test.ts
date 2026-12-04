@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -63,13 +64,13 @@ test('OT3-1105: __omwLightStats is TEST-only and carries lit drawables and the d
   assert.ok(allGuarded(src, /sWebLightStats/g, 'sWebLightStats') >= 10, 'the counters are found');
   assert.equal(allGuarded(src, /globalThis\.__omwLightStats/g, 'the __omwLightStats EM_ASM'), 1);
   for (const f of ['lists', 'lit', 'overflow', 'changed', 'repicks', 'maxCand', 'maxLights', 'stateSets', 'frame'])
-    assert.match(src, new RegExp(`s\\.${f} = \\$\\d+;`), `__omwLightStats.${f}`);
+    srcMatch(src, new RegExp(`s\\.${f} = \\$\\d+;`), `__omwLightStats.${f}`);
   // The StateSet count is read before update() clears the cache for the next frame.
   const upd = src.slice(src.indexOf('void LightManager::update(size_t frameNum)'));
   assert.ok(upd.indexOf('mLightListStateSetCache.size()') > 0);
   assert.ok(upd.indexOf('mLightListStateSetCache.size()') < upd.indexOf('mLightListStateSetCache.clear();'));
   // A lit drawable is a pick that kept at least one light.
-  assert.match(src, /if \(!mLightList\.empty\(\)\)\s*sWebLightStats\.mLit \+= 1;/);
+  srcMatch(src, /if \(!mLightList\.empty\(\)\)\s*sWebLightStats\.mLit \+= 1;/);
 });
 
 test('OT3-1105: __omwShadowStats is TEST-only and carries the light direction, elevation, texel size, fade and the night light', engine, () => {
@@ -80,7 +81,7 @@ test('OT3-1105: __omwShadowStats is TEST-only and carries the light direction, e
   allGuarded(src, /sWebShadowNight/g, 'sWebShadowNight');
   for (const f of ['cascades', 'split', 'near', 'far', 'maxDistance', 'frame', 'light', 'dx', 'dy', 'dz', 'elev', 'width', 'texel',
     'width0', 'texel0', 'fadeStart', 'fadeEnd', 'night'])
-    assert.match(src, new RegExp(`s\\.${f} = [^;]*\\$\\d+`), `__omwShadowStats.${f}`);
+    srcMatch(src, new RegExp(`s\\.${f} = [^;]*\\$\\d+`), `__omwShadowStats.${f}`);
   // EM_ASM splits on top-level commas: the publishing block has none outside parentheses.
   const block = /EM_ASM\(\s*\{([\s\S]*?globalThis\.__omwShadowStats = s;[\s\S]*?)\},/.exec(src)![1]!;
   let depth = 0;
@@ -90,7 +91,7 @@ test('OT3-1105: __omwShadowStats is TEST-only and carries the light direction, e
     else if (ch === ',' && depth === 0) assert.fail('a top-level comma inside the __omwShadowStats EM_ASM block');
   }
   // Elevation: degrees above the horizon of a direction pointing from the light into the scene.
-  assert.match(src, /std::atan2\(-webLightDir\.z\(\), horiz\)/);
+  srcMatch(src, /std::atan2\(-webLightDir\.z\(\), horiz\)/);
   // The night flag comes from RenderingManager::setNight (WeatherManager's isNight).
   const r = read(rm);
   const body = r.slice(r.indexOf('void RenderingManager::setNight(bool isNight)'));

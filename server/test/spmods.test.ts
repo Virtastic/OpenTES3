@@ -6,6 +6,7 @@
 // profiles, the save/profile mapping, and that nothing in the mod flow sends anything anywhere.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateRawSync, crc32 } from 'node:zlib';
@@ -78,12 +79,12 @@ test('zip: stored and deflated entries read back exactly; folders and names as w
 test('zip: ZIP64, encryption, other compression, path escapes and non-zips are refused', opts, async () => {
   const M = load();
   const one = { name: 'a.esp', data: new Uint8Array([1]) };
-  assert.match((await M.zipEntries(new Blob([makeZip([one], { zip64Locator: true })]))).why, /ZIP64/);
-  assert.match((await M.zipEntries(new Blob([makeZip([{ ...one, flags: 1 }])]))).why, /encrypted/);
-  assert.match((await M.zipEntries(new Blob([makeZip([{ ...one, method: 12 }])]))).why, /compression/);
-  assert.match((await M.zipEntries(new Blob([makeZip([{ name: '../evil.esp', data: new Uint8Array([1]) }])]))).why, /outside/);
-  assert.match((await M.zipEntries(new Blob([makeZip([{ name: '/abs.esp', data: new Uint8Array([1]) }])]))).why, /outside/);
-  assert.match((await M.zipEntries(new Blob([new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, ...new Array(40).fill(0)])]))).why, /not a zip/);
+  srcMatch((await M.zipEntries(new Blob([makeZip([one], { zip64Locator: true })]))).why, /ZIP64/);
+  srcMatch((await M.zipEntries(new Blob([makeZip([{ ...one, flags: 1 }])]))).why, /encrypted/);
+  srcMatch((await M.zipEntries(new Blob([makeZip([{ ...one, method: 12 }])]))).why, /compression/);
+  srcMatch((await M.zipEntries(new Blob([makeZip([{ name: '../evil.esp', data: new Uint8Array([1]) }])]))).why, /outside/);
+  srcMatch((await M.zipEntries(new Blob([makeZip([{ name: '/abs.esp', data: new Uint8Array([1]) }])]))).why, /outside/);
+  srcMatch((await M.zipEntries(new Blob([new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, ...new Array(40).fill(0)])]))).why, /not a zip/);
   assert.equal(M.safeRel('a\\b\\c.dds'), 'a/b/c.dds');
   assert.equal(M.safeRel('a/../b'), null);
 });
@@ -181,7 +182,7 @@ test('safe mode: offered only after a boot with mods that never reached its firs
   const d = M.safeModeDecision({ ...pending, error: 'Fatal error: Failed loading B.esp' }, good);
   assert.equal(d.offer, true);
   assert.deepEqual(J(d.added), ['Mod B']);
-  assert.match(d.error, /B\.esp/);
+  srcMatch(d.error, /B\.esp/);
   assert.deepEqual(J(M.safeModeDecision(pending, null).changed), ['Mod A', 'Mod B'], 'never a good boot: every mod is a suspect');
   assert.notEqual(good.hash, pending.hash);
   assert.equal(M.listHash(['a.esp']), M.listHash(['A.ESP']));
@@ -237,7 +238,7 @@ test('OT3-310: a save mismatch is classed reordered / added / missing, with the 
   const ro = M.saveMismatch(rec, ['b.esp', 'A.esp'], ps);
   assert.deepEqual(J(ro.reordered), { at: 1, was: 'A.esp', now: 'b.esp' });
   assert.equal(M.mismatchLabel(ro), 'Mods differ: reordered');
-  assert.match(M.mismatchDetail(ro, 'Now'), /Reordered: position 1 was A\.esp, now b\.esp\./);
+  srcMatch(M.mismatchDetail(ro, 'Now'), /Reordered: position 1 was A\.esp, now b\.esp\./);
   const both = M.saveMismatch(rec, ['B.esp', 'C.esp', 'A.esp'], ps);
   assert.deepEqual(J(both.added), ['C.esp']);
   assert.equal(M.mismatchLabel(both), 'Mods differ: reordered, added');
@@ -245,7 +246,7 @@ test('OT3-310: a save mismatch is classed reordered / added / missing, with the 
   const miss = M.saveMismatch(rec, ['B.esp', 'C.esp'], ps);
   assert.equal(miss.reordered, null, 'missing takes precedence over order, as in the engine');
   assert.equal(M.mismatchLabel(miss), 'Mods differ: added, missing');
-  assert.match(M.mismatchDetail(miss, 'Now'), /^Made with "My mods"\. Missing from "Now": A\.esp\. Added since: C\.esp\.$/);
+  srcMatch(M.mismatchDetail(miss, 'Now'), /^Made with "My mods"\. Missing from "Now": A\.esp\. Added since: C\.esp\.$/);
   assert.equal(M.mismatchLabel(null), '');
 });
 
@@ -266,7 +267,7 @@ test('the mod flow uploads nothing: no fetch, XHR, beacon or socket in its modul
     const p = join(PLAY, f);
     if (!existsSync(p)) continue;
     const src = readFileSync(p, 'utf8').replace(/^\s*\/\/.*$/gm, '');
-    assert.doesNotMatch(src, /XMLHttpRequest|sendBeacon|new WebSocket|FormData|\bmethod\s*:\s*['"](POST|PUT|PATCH|DELETE)|\bbody\s*:(?!:)/i, `${f} must not send anything`);
+    srcNoMatch(src, /XMLHttpRequest|sendBeacon|new WebSocket|FormData|\bmethod\s*:\s*['"](POST|PUT|PATCH|DELETE)|\bbody\s*:(?!:)/i, `${f} must not send anything`);
     // The only request in the whole mod flow is the manager's GET of the server's own mod list.
     const fetches = src.match(/\bfetch\s*\([^)]*\)/g) ?? [];
     assert.deepEqual(fetches, f === 'mods.html' ? ["fetch('mwdata-mods.json', { cache: 'no-store' })"] : [], `${f}: unexpected request`);
@@ -278,14 +279,14 @@ test('index.html: the mod store is read only by single player', { skip: existsSy
   const m = /\/\/ ---- OT3-293 SP MODS \(begin\) ----([\s\S]*?)\/\/ ---- OT3-293 SP MODS \(end\) ----/.exec(page);
   assert.ok(m);
   const outside = page.replace(m[0], '');
-  assert.doesNotMatch(outside, /OmwSpMods\.(state|mountMods|loadProfiles|listInstalled|install|addZip)/, 'nothing else opens the mod store');
-  assert.doesNotMatch(page, /omw-sp-mods/, 'only spmods.js names the store');
+  srcNoMatch(outside, /OmwSpMods\.(state|mountMods|loadProfiles|listInstalled|install|addZip)/, 'nothing else opens the mod store');
+  srcNoMatch(page, /omw-sp-mods/, 'only spmods.js names the store');
   // __spPrepareMods is only ever called from the single-player branch.
   const calls = page.match(/(?<!function )__spPrepareMods\(\)/g) ?? [];
   assert.equal(calls.length, 1);
-  assert.match(page, /if \(window\.__omwSpSource\) \{[\s\S]{0,400}window\.__omwSpModsReady = __spPrepareMods\(\);/);
+  srcMatch(page, /if \(window\.__omwSpSource\) \{[\s\S]{0,400}window\.__omwSpModsReady = __spPrepareMods\(\);/);
   // spsaves's gate is what sets __omwSpSource, and only without multiplayer.
-  assert.match(page, /if \(!window\.__omwMPEnabled && window\.OmwSpSaves\) \{\s*window\.__omwSpSource =/);
+  srcMatch(page, /if \(!window\.__omwMPEnabled && window\.OmwSpSaves\) \{\s*window\.__omwSpSource =/);
   assert.equal((page.match(/window\.__omwSpSource = /g) ?? []).length, 1);
 });
 
@@ -365,7 +366,7 @@ test('OT3-1495: the local folder page checks the masters before it builds the lo
   const html = readFileSync(join(import.meta.dirname, '..', '..', 'play', 'index.html'), 'utf8');
   const body = html.slice(html.indexOf('async function mountAll(files, skip)'));
   assert.ok(body.indexOf('looseGaps(files)') > 0 && body.indexOf('looseGaps(files)') < body.indexOf('buildLoadOrder(rootFiles)'));
-  assert.match(html, /blob: function\(\)\{ return f\.handle\.getFile\(\); \}/);
+  srcMatch(html, /blob: function\(\)\{ return f\.handle\.getFile\(\); \}/);
 });
 
 // OT3-1496: live 'Security error when calling GetDirectory' (Firefox's words when a window has no
@@ -376,9 +377,9 @@ test('OT3-1496: storeBlocked knows a window without site storage', opts, () => {
   assert.equal(S.storeBlocked(new Error('Security error when calling GetDirectory')), true);
   assert.equal(S.storeBlocked(new Error('NotFoundError')), false);
   assert.equal(S.storeBlocked(null), false);
-  assert.match(S.STORE_BLOCKED_TEXT, /private window/);
+  srcMatch(S.STORE_BLOCKED_TEXT, /private window/);
   const html = readFileSync(join(PLAY, 'index.html'), 'utf8');
-  assert.match(html, /storeBlocked\(e\)\) append\('\[sp-mods\] this browser window keeps no site files/);
+  srcMatch(html, /storeBlocked\(e\)\) append\('\[sp-mods\] this browser window keeps no site files/);
   const mods = readFileSync(join(PLAY, 'mods.html'), 'utf8');
-  assert.match(mods, /if \(M\.storeBlocked\(e\)\) \{ \$\('mm-unsupported'\)\.textContent = M\.STORE_BLOCKED_TEXT/);
+  srcMatch(mods, /if \(M\.storeBlocked\(e\)\) \{ \$\('mm-unsupported'\)\.textContent = M\.STORE_BLOCKED_TEXT/);
 });

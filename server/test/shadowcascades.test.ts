@@ -11,6 +11,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,16 +96,16 @@ test('OT3-1048: the web split is a fixed distance over [0, maximum shadow map di
   const src = read(technique);
   const fn = /static double webCascadeSplit\(double maxDistance, double i, double m, double ratio, double bias, double sceneNear, double sceneFar\)\s*\{([\s\S]*?)\n\}/.exec(src);
   assert.ok(fn, 'webCascadeSplit is defined');
-  assert.match(fn[1]!, /double ci = \(1\.0 - ratio\) \* maxDistance \* i \/ m \+ bias;/);
-  assert.match(fn[1]!, /if \(sceneFar > sceneNear\)\s*ci = std::clamp\(ci, sceneNear, sceneFar\);/);
+  srcMatch(fn[1]!, /double ci = \(1\.0 - ratio\) \* maxDistance \* i \/ m \+ bias;/);
+  srcMatch(fn[1]!, /if \(sceneFar > sceneNear\)\s*ci = std::clamp\(ci, sceneNear, sceneFar\);/);
   const sites = src.match(/#ifdef __EMSCRIPTEN__\s*ci = webCascadeSplit\(maxZFar, i(?: \+ 1)?, m, _splitPointUniformLogRatio, _splitPointDeltaBias, reducedNear, reducedFar\);/g) ?? [];
   assert.equal(sites.length, 2, 'the cascade start and the cascade end both take the fixed split');
   // The split is applied before the crop reads it.
   assert.ok(src.indexOf('cascaseNear = ci;') > src.indexOf('ci = webCascadeSplit(maxZFar, i, m'));
   assert.ok(src.indexOf('cascadeFar = ci;') > src.indexOf('ci = webCascadeSplit(maxZFar, i + 1, m'));
-  if (existsSync(wgShadows)) assert.match(read(wgShadows), /inline double webSplitDistance\([\s\S]*?double ci = \(1\.0 - ratio\) \* maxDistance \* i \/ m \+ bias;/);
+  if (existsSync(wgShadows)) srcMatch(read(wgShadows), /inline double webSplitDistance\([\s\S]*?double ci = \(1\.0 - ratio\) \* maxDistance \* i \/ m \+ bias;/);
   // The draw-up reads the cascades from the engine (drawup.mjs FRAME_STATE shadows:).
-  assert.match(src, /globalThis\.__omwShadowStats = s;/);
+  srcMatch(src, /globalThis\.__omwShadowStats = s;/);
 });
 
 test('OT3-1048: the receivers blend the cascades over a band, in the engine tree and the copy the web build packs', engine, () => {
@@ -112,16 +113,16 @@ test('OT3-1048: the receivers blend the cascades over a band, in the engine tree
   const [a, b] = fragTrees.map((f) => read(f));
   assert.equal(strip(a!), strip(b!), 'the two shadows_fragment.glsl copies are the same shader');
   const fn = a!.slice(a!.indexOf('float unshadowedLightRatio(float distance)'), a!.indexOf('void applyShadowDebugOverlay()'));
-  assert.match(fn, /const float CASCADE_BLEND = 0\.1;/);
-  assert.match(fn, /vec2 edge2 = min\(shadowXYZ\.xy - vec2\(0\.05, 0\.05\), vec2\(0\.95, 0\.95\) - shadowXYZ\.xy\);/);
-  assert.match(fn, /float weight = clamp\(min\(edge2\.x, edge2\.y\) \/ CASCADE_BLEND, 0\.0, 1\.0\);/);
-  assert.match(fn, /blended \+= remaining \* weight \* lastSample;\s*remaining \*= 1\.0 - weight;/);
-  assert.match(fn, /shadowing = blended \+ remaining \* lastSample;/);
-  assert.doesNotMatch(fn, /doneShadows/, 'no hard switch to the first cascade that holds the fragment');
+  srcMatch(fn, /const float CASCADE_BLEND = 0\.1;/);
+  srcMatch(fn, /vec2 edge2 = min\(shadowXYZ\.xy - vec2\(0\.05, 0\.05\), vec2\(0\.95, 0\.95\) - shadowXYZ\.xy\);/);
+  srcMatch(fn, /float weight = clamp\(min\(edge2\.x, edge2\.y\) \/ CASCADE_BLEND, 0\.0, 1\.0\);/);
+  srcMatch(fn, /blended \+= remaining \* weight \* lastSample;\s*remaining \*= 1\.0 - weight;/);
+  srcMatch(fn, /shadowing = blended \+ remaining \* lastSample;/);
+  srcNoMatch(fn, /doneShadows/, 'no hard switch to the first cascade that holds the fragment');
   // One compare per cascade inside the loop body: two in the band, one deep inside cascade 0.
   assert.equal((fn.match(/shadow2DProj\(/g) ?? []).length, 1);
-  assert.match(fn, /if \(remaining > 0\.0\)/);
-  if (existsSync(wgShadows)) assert.match(read(wgShadows), /constexpr double kCascadeBlend = 0\.1;/, 'the host mirror blends over the same band');
+  srcMatch(fn, /if \(remaining > 0\.0\)/);
+  if (existsSync(wgShadows)) srcMatch(read(wgShadows), /constexpr double kCascadeBlend = 0\.1;/, 'the host mirror blends over the same band');
 });
 
 test('OT3-1048: the WebGPU corpus expands every shadow map count the page writes (a missing hash is a skipped draw)', webgpu, async () => {

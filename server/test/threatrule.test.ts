@@ -9,6 +9,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,7 +64,7 @@ test('OT3-843: threatrule.hpp ranks the hitting tank ahead of the bitten healer 
     assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
     const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}`);
-    assert.match(run.stdout, /\d+ checks, 0 failed/);
+    srcMatch(run.stdout, /\d+ checks, 0 failed/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -71,7 +72,7 @@ test('OT3-843: threatrule.hpp ranks the hitting tank ahead of the bitten healer 
 
 test('OT3-843: AiSequence ranks avatar targets with threatRank, never a clamp at 0', existsSync(SEQ) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
   const seq = readFileSync(SEQ, 'utf8');
-  assert.match(seq, /#include "\.\.\/mwmp\/threatrule\.hpp"/);
-  assert.match(seq, /distTo = MWMP::threatRank\(/);
-  assert.doesNotMatch(seq, /d > 0\.f \? d \* d : 0\.f/);
+  srcMatch(seq, /#include "\.\.\/mwmp\/threatrule\.hpp"/);
+  srcMatch(seq, /distTo = MWMP::threatRank\(/);
+  srcNoMatch(seq, /d > 0\.f \? d \* d : 0\.f/);
 });

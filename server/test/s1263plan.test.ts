@@ -9,6 +9,7 @@
 // quest matrix plans DA_Malacath with the same lines in its misc slice (the `fullgame` preset).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { arrivalsInto, code, dist, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -18,15 +19,15 @@ type Pt = { x: number; y: number; z: number };
 
 test('s1263: one scenario of that id, both paths, the relog before the Helm, documented in JOURNEY.md', { skip }, () => {
   const s = readFileSync(FILE!, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /QUEST = 'da_malacath'/);
-  assert.match(s, /converse\(ctx, a, 'achel', \[\{ topic: 'oreyn bearclaw', expectInfo: INFO\.rumour \}, \{ topic: 'farvyn oreyn', expectInfo: INFO\.vivec \}\]\)/);
-  assert.match(s, /converse\(ctx, a, 'almse arenim', \[\{ topic: 'farvyn oreyn', expectInfo: INFO\.almse \}\]\)/);
-  assert.match(s, /converse\(ctx, a, FARVYN, \[\{ topic: 'kharag gro-khar', expectInfo: INFO\.confront \}, \{ choice: 1, expectInfo: INFO\.behest \}\]\)/);
-  assert.match(s, /a = await relogFresh\(ctx, a, 'dml-a', boot\);[\s\S]*atStatue\(ctx, a, STATUE, QUEST, 70,/, 'A relogs before the Helm');
-  assert.match(s, /slay\(ctx, a, FARVYN\)[\s\S]*slay\(ctx, b, FARVYN\)/);
-  assert.match(s, /closeOut\(ctx, f, a, b, 'dml', boot, \{ quest: QUEST, stage: 70, artifact: HELM \}\)/);
-  assert.match(journeyText(), journeyRow('s1263'), 'JOURNEY.md has the s1263 row');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /QUEST = 'da_malacath'/);
+  srcMatch(s, /converse\(ctx, a, 'achel', \[\{ topic: 'oreyn bearclaw', expectInfo: INFO\.rumour \}, \{ topic: 'farvyn oreyn', expectInfo: INFO\.vivec \}\]\)/);
+  srcMatch(s, /converse\(ctx, a, 'almse arenim', \[\{ topic: 'farvyn oreyn', expectInfo: INFO\.almse \}\]\)/);
+  srcMatch(s, /converse\(ctx, a, FARVYN, \[\{ topic: 'kharag gro-khar', expectInfo: INFO\.confront \}, \{ choice: 1, expectInfo: INFO\.behest \}\]\)/);
+  srcMatch(s, /a = await relogFresh\(ctx, a, 'dml-a', boot\);[\s\S]*atStatue\(ctx, a, STATUE, QUEST, 70,/, 'A relogs before the Helm');
+  srcMatch(s, /slay\(ctx, a, FARVYN\)[\s\S]*slay\(ctx, b, FARVYN\)/);
+  srcMatch(s, /closeOut\(ctx, f, a, b, 'dml', boot, \{ quest: QUEST, stage: 70, artifact: HELM \}\)/);
+  srcMatch(journeyText(), journeyRow('s1263'), 'JOURNEY.md has the s1263 row');
 });
 
 test('s1263 on the retail masters: the statue, the INFOs, Farvyn, the arrivals and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
@@ -36,9 +37,9 @@ test('s1263 on the retail masters: the statue, the INFOs, Farvyn, the arrivals a
   const s = scriptOn(db, m.STATUE);
   assert.equal(s.name, 'daedramalacath');
   const t = code(s.text);
-  assert.match(t, /set state to 10\s+Journal "DA_Malacath" 10\s+"Farvyn Oreyn"->enable/i, 'the charge sets State 10, writes 10, enables Farvyn');
-  assert.match(t, /AddTopic "Oreyn Bearclaw"\s+AddTopic "Kharag gro-Khar"/i, 'the two topics');
-  assert.match(t, /GetJournalIndex "DA_Malacath" == 60 \)[^\n]*\s+if \( Player->SayDone == 1 \)\s+if \( State == 10 \)[\s\S]*?player->AddItem "helm_bearclaw_unique" 1[\s\S]*?Journal "DA_Malacath" 70/i, 'the Helm at 60 wants State 10');
+  srcMatch(t, /set state to 10\s+Journal "DA_Malacath" 10\s+"Farvyn Oreyn"->enable/i, 'the charge sets State 10, writes 10, enables Farvyn');
+  srcMatch(t, /AddTopic "Oreyn Bearclaw"\s+AddTopic "Kharag gro-Khar"/i, 'the two topics');
+  srcMatch(t, /GetJournalIndex "DA_Malacath" == 60 \)[^\n]*\s+if \( Player->SayDone == 1 \)\s+if \( State == 10 \)[\s\S]*?player->AddItem "helm_bearclaw_unique" 1[\s\S]*?Journal "DA_Malacath" 70/i, 'the Helm at 60 wants State 10');
   assert.equal(m.HELM, 'helm_bearclaw_unique');
   const want: Record<string, { topic: string; actor?: string; cell?: string; result: RegExp }> = {
     rumour: { topic: 'oreyn bearclaw', cell: 'vivec', result: /Journal "DA_Malacath" 20/i },
@@ -52,7 +53,7 @@ test('s1263 on the retail masters: the statue, the INFOs, Farvyn, the arrivals a
     assert.ok(info, `INFO ${m.INFO[k]} (${k}) is in "${w.topic}"`);
     assert.equal(info.actor, w.actor, `${k}: the speaker`);
     assert.equal(info.cell, w.cell, `${k}: the cell filter`);
-    assert.match(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
+    srcMatch(info.result, w.result, `${k}: ${JSON.stringify(info.result)}`);
   }
   assert.ok(infoOf(db, 'kharag gro-khar', m.INFO.behest!)!.conds.some((c) => c.fn === '50' && c.value === 1), 'the behest answers choice 1');
   assert.equal(scriptOn(db, 'achel').name, '', 'Achel has no NoLore local (the rumour filter is Not Local NoLore)');
@@ -63,7 +64,7 @@ test('s1263 on the retail masters: the statue, the INFOs, Farvyn, the arrivals a
   assert.ok(dist(farvyn[0]!.pos!, m.AT.camp!) < 300, 'the camp arrival is beside Farvyn');
   const fs = scriptOn(db, m.FARVYN);
   assert.equal(fs.name, 'farvynscript');
-  assert.match(code(fs.text), /GetJournalIndex "DA_Malacath" >= 10 \)\s+if \( OnDeath == 1 \)\s+Journal "DA_Malacath" 60/i, 'his death writes 60 from 10 on');
+  srcMatch(code(fs.text), /GetJournalIndex "DA_Malacath" >= 10 \)\s+if \( OnDeath == 1 \)\s+Journal "DA_Malacath" 60/i, 'his death writes 60 from 10 on');
   for (const [k, cell] of [['shrine', m.SHRINE], ['canal', m.CANAL], ['manor', m.MANOR]] as const) {
     assert.ok(arrivalsInto(doors, cell).some((p) => dist(p, m.AT[k]!) < 2), `the ${k} arrival is a load door's`);
   }

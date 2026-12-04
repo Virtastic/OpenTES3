@@ -4,6 +4,7 @@
 // pins, without a browser, its shape, its parsers, its table row and its refs against Morrowind.esm.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 // @ts-expect-error -- plain .mjs tool without types
@@ -27,7 +28,7 @@ type Mod = {
 
 test('s1568: one file, in JOURNEY.md, reads B before B opens, the hooks it uses exist', { skip }, async () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1568-/.test(f)), ['s1568-unopened-chests-keep-friends-changes.mjs']);
-  assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1568 \| s1568-unopened-chests-keep-friends-changes\.mjs \|/m);
+  srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1568 \| s1568-unopened-chests-keep-friends-changes\.mjs \|/m);
   const s = readFileSync(FILE, 'utf8');
   // B's never-opened copy is read before B's open, and it keeps B's own 10: loot is per character
   // (OT3-82); the hotfix 11 proof failed on a step that wanted A's take on B's copy (OT3-1633).

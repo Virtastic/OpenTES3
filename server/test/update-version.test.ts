@@ -3,6 +3,7 @@
 // was told "v1.6.6 is out" with no way to act on it (prod 2026-10-23).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isNewerVersion } from '../src/net/admin/routes';
@@ -18,5 +19,5 @@ test('a release is newer only field by field, never by being different', () => {
 
 test('the game-client card compares tags the same way', () => {
   const app = readFileSync(join(process.cwd(), 'web', 'app.js'), 'utf8');
-  assert.match(app, /e\.tag && !tagNewer\(latestTag, e\.tag\)/);
+  srcMatch(app, /e\.tag && !tagNewer\(latestTag, e\.tag\)/);
 });

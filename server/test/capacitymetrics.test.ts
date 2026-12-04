@@ -3,6 +3,7 @@
 // OT3-70 / 195: the capacity series are on /metrics with a peer running, and they move with load.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { PeerLoad, PEER_STEP_MS } from '../src/peers/peerload';
 import { LabeledGauge } from '../src/metrics';
 import { CellQueue } from '../src/world/cellqueue';
@@ -35,7 +36,7 @@ test('LabeledGauge renders one series per label set and drops a non-finite value
   const g = new LabeledGauge('omwmp_test_lg', 'h', ['region']);
   g.addCollector(() => [{ labels: { region: 'a' }, value: 1 }, { labels: { region: 'b' }, value: NaN }]);
   const text = g.toText();
-  assert.match(text, /^omwmp_test_lg\{region="a"\} 1$/m);
+  srcMatch(text, /^omwmp_test_lg\{region="a"\} 1$/m);
   assert.ok(!text.includes('region="b"'));
 });
 

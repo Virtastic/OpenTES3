@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -93,7 +94,7 @@ test('OT3-252: chainCommands takes any chain to any other with the HUD\'s two ca
 test('OT3-252: a toggle must change the picture, and going back must give the first picture', opts, async () => {
   const { toggleChanged, toggleSame } = await lib();
   assert.equal(toggleChanged({ ssim: 1, diffShare: 0 }).changed, false);
-  assert.match(toggleChanged({ ssim: 0.999, diffShare: 0.0001 }).reason, /did not change/);
+  srcMatch(toggleChanged({ ssim: 0.999, diffShare: 0.0001 }).reason, /did not change/);
   assert.equal(toggleChanged({ ssim: 0.4, diffShare: 0.6 }).changed, true, 'the depth view against the lit scene');
   assert.equal(toggleChanged({ ssim: 0.99, diffShare: 0.01 }).changed, true, 'bloom: a halo over a share of the frame');
   assert.equal(toggleChanged(null).changed, false);
@@ -109,7 +110,7 @@ test('OT3-252: a toggle must change the picture, and going back must give the fi
   for (const [ssim, diffShare, lumShift] of [[0.9333, 0.0031, 13.772], [0.9063, 0.0054, 11.886], [0.9325, 0.0049, 14.1242], [0.9069, 0.0061, 11.9253]]) {
     const r = toggleSame({ ssim, diffShare, lumShift });
     assert.equal(r.same, false, `${ssim}/${lumShift}`);
-    assert.match(r.reason, /the tone \+1\d/);
+    srcMatch(r.reason, /the tone \+1\d/);
   }
 });
 
@@ -147,13 +148,13 @@ test('OT3-252/OT3-962: bloomlinear must light the sky band (median, not mean: cl
   assert.deepEqual(bloomSkyLift(base, lit), { lift: 6, ok: true, reason: null });
   const none = bloomSkyLift(base, base);
   assert.equal(none.ok, false, 'webgpu on b7c6786: lift 0');
-  assert.match(none.reason, /the bloom adds no light/);
+  srcMatch(none.reason, /the bloom adds no light/);
   assert.equal(bloomSkyLift(base, cloud).ok, false, 'a darker cloud is not bloom');
   assert.equal(bloomSkyLift(base, cloud).lift, 0, 'the median ignores the quarter the cloud covers');
   assert.equal(bloomSkyLift(null, lit).ok, false);
   assert.ok(BLOOM.minSkyLift > 1.4, 'above the drift measured between two shots on b7c6786');
   assert.equal(POST_PLAN.bloomView, 'inland');
-  assert.match(viewOf(POST_PLAN.bloomView).what, /horizon|sky/i);
+  srcMatch(viewOf(POST_PLAN.bloomView).what, /horizon|sky/i);
 });
 
 test('OT3-252: the WebGPU post lines are the ones wg_post.cpp and the bridge print', opts, async () => {
@@ -161,28 +162,28 @@ test('OT3-252: the WebGPU post lines are the ones wg_post.cpp and the bridge pri
   const fmt = cString('wasm-build/webgpu/wg_post.cpp', '[gpu] post targets');
   const one = printed(fmt, [1280, 720, 1, 0, 0]);
   const four = printed(fmt, [1280, 720, 4, 0, 1]);
-  assert.match(one, POST_TARGETS_RE);
+  srcMatch(one, POST_TARGETS_RE);
   const scene = cString('wasm-build/webgpu/osg/osg_wgpu_bridge.cpp', 'the scene renders into the post targets');
   const miss = cString('wasm-build/webgpu/osg/osg_wgpu_bridge.cpp', 'an omwfx pass has no WGSL module');
-  assert.match(scene, POST_SCENE_RE);
-  assert.match(miss, POST_NO_MODULE_RE);
+  srcMatch(scene, POST_SCENE_RE);
+  srcMatch(miss, POST_NO_MODULE_RE);
   assert.deepEqual(postTargets([one, 'x', four]), { w: 1280, h: 720, samples: 4, normals: 0, depthResolve: 1 }, 'the newest line wins');
   assert.equal(postTargets(['nothing']), null);
   assert.deepEqual(postProblems([scene, one], { samples: 1 }), []);
   assert.deepEqual(postProblems([scene, four], { samples: 4 }), []);
-  assert.match(postProblems([scene, one], { samples: 4 }).join(), /samples=1, wanted samples=4/);
-  assert.match(postProblems([one]).join(), /never recorded/);
-  assert.match(postProblems([scene]).join(), /no "\[gpu\] post targets" line/);
-  assert.match(postProblems([scene, one, miss]).join(), /fell back to a copy/);
+  srcMatch(postProblems([scene, one], { samples: 4 }).join(), /samples=1, wanted samples=4/);
+  srcMatch(postProblems([one]).join(), /never recorded/);
+  srcMatch(postProblems([scene]).join(), /no "\[gpu\] post targets" line/);
+  srcMatch(postProblems([scene, one, miss]).join(), /fell back to a copy/);
 });
 
 test('OT3-252: a pair passes within PAIR and with the two clients on one spot; the sheet escapes', opts, async () => {
   const { PAIR, pairVerdict, acceptSheet, shotFile } = await lib();
   assert.equal(pairVerdict({ ssim: 0.9, diffShare: 0.02 }).pass, true);
-  assert.match(pairVerdict({ ssim: 0.7, diffShare: 0.02 }).reasons.join(), new RegExp(`ssim 0.7 < ${PAIR.minSsim}`));
-  assert.match(pairVerdict({ ssim: 0.9, diffShare: 0.3 }).reasons.join(), /30% of pixels differ/);
-  assert.match(pairVerdict({ ssim: 0.9, diffShare: 0.02 }, { poseApart: 200 }).reasons.join(), /200 u apart/);
-  assert.match(pairVerdict({ error: 'a screenshot is missing' }).reasons.join(), /not compared/);
+  srcMatch(pairVerdict({ ssim: 0.7, diffShare: 0.02 }).reasons.join(), new RegExp(`ssim 0.7 < ${PAIR.minSsim}`));
+  srcMatch(pairVerdict({ ssim: 0.9, diffShare: 0.3 }).reasons.join(), /30% of pixels differ/);
+  srcMatch(pairVerdict({ ssim: 0.9, diffShare: 0.02 }, { poseApart: 200 }).reasons.join(), /200 u apart/);
+  srcMatch(pairVerdict({ error: 'a screenshot is missing' }).reasons.join(), /not compared/);
   assert.equal(shotFile('webgpu', 'live', 'bloom', 'inland'), 'webgpu-live-bloom-inland.png');
   const html = acceptSheet('t<', 'i&', [{ name: 'a"b', what: '<w>', webgl2: 'x.png', webgpu: 'y.png', diff: null, ssim: 0.9, diffShare: 0.01, pass: true, reasons: [] }]);
   assert.ok(html.includes('t&lt;') && html.includes('i&amp;') && html.includes('a&quot;b') && html.includes('&lt;w&gt;'));
@@ -223,7 +224,7 @@ test('OT3-253: the GUI tour opens every window the acceptance names through hook
     assert.ok(s.what.length > 10, `${s.name} says what it shows`);
     if (s.open?.startsWith('ui:')) assert.equal(s.open, `ui:${s.mode}`, `${s.name}: ui:<Mode> opens that mode`);
     if (s.open?.startsWith('svc:open:')) assert.ok(new RegExp(`SERVICE_MODES = \\{[^}]*${s.open.split(':')[2]} = true`).test(pl), `${s.name}: ${s.open} is a service window player.lua opens`);
-    if (s.close?.startsWith('svc:close:')) assert.match(s.close, /^svc:close:[A-Za-z]+$/, 'player.lua matches ^svc:close:(%a+)$');
+    if (s.close?.startsWith('svc:close:')) srcMatch(s.close, /^svc:close:[A-Za-z]+$/, 'player.lua matches ^svc:close:(%a+)$');
     const how = [s.open, s.click, s.key, s.talk].filter(Boolean);
     assert.equal(how.length >= 1, true, `${s.name} opens somehow`);
   }
@@ -234,7 +235,7 @@ test('OT3-253: the GUI tour opens every window the acceptance names through hook
   assert.equal(GUI_STEPS.find((s: Any) => s.key === 'Escape').click, 'menu', 'the main menu is closed by a click');
   assert.equal(GUI_STEPS.at(-1).talk, GUI_NPC, 'the dialogue (it moves the player) comes last');
   assert.equal(GUI_STEPS.find((s: Any) => s.name === 'spellmaking').open, `svc:open:SpellCreation:${GUI_NPC}`);
-  assert.match(GUI_CELL, /^Seyda Neen, /);
+  srcMatch(GUI_CELL, /^Seyda Neen, /);
   for (const k of ['x', 'y', 'z', 'yaw', 'pitch']) assert.ok(Number.isFinite(GUI_POSE[k]), `GUI_POSE.${k}`);
 });
 
@@ -273,7 +274,7 @@ test('OT3-253: cropImage and mapToggled read the map window only', opts, async (
   const clamped = cropImage(img, { x: 3, y: 2, w: 10, h: 10 });
   assert.equal(clamped.width, 1); assert.equal(clamped.height, 1);
   assert.equal(mapToggled({ ssim: 0.5, diffShare: 0.4 }).toggled, true);
-  assert.match(mapToggled({ ssim: 0.99, diffShare: 0.001 }).reason, /did not reach the World button/);
+  srcMatch(mapToggled({ ssim: 0.99, diffShare: 0.001 }).reason, /did not reach the World button/);
 });
 
 test('OT3-253: no vertex ring grown, no chained buffer and no pipeline in the second tour, from the lines the C++ prints', opts, async () => {
@@ -288,14 +289,14 @@ test('OT3-253: no vertex ring grown, no chained buffer and no pipeline in the se
   const vChained = printed(chained, [1, 1048576, 2097152], ['vertex', ' after warm-up']);
   const late = printed(gui, [4194304, 1]);
   const pipe = `${pipes}2 (total 40)`;
-  assert.match(vGrown, RING_GROWN_RE); assert.match(vChained, RING_CHAINED_RE); assert.match(late, GUI_RING_LATE_RE);
-  assert.match(pipe, PIPELINES_LATE_RE); assert.match(mygui, MYGUI_RE);
+  srcMatch(vGrown, RING_GROWN_RE); srcMatch(vChained, RING_CHAINED_RE); srcMatch(late, GUI_RING_LATE_RE);
+  srcMatch(pipe, PIPELINES_LATE_RE); srcMatch(mygui, MYGUI_RE);
   assert.equal(vGrown, '[gpu] vertex ring grown to 2097152 bytes (one buffer) after warm-up');
   assert.deepEqual(guiBufferProblems(['[gpu] frame 900: draws=10 skipped=0', uGrown]), [], 'a uniform ring is not the GUI\'s vertex ring');
   const p = guiBufferProblems([vGrown, vGrown, vChained, late, pipe]);
   assert.equal(p.length, 4);
-  assert.match(p[0], /vertex ring grew during the second tour \(1 line/);
-  assert.match(p[1], /chained a buffer/); assert.match(p[2], /GUI ring grew/); assert.match(p[3], /pipelines were created/);
+  srcMatch(p[0], /vertex ring grew during the second tour \(1 line/);
+  srcMatch(p[1], /chained a buffer/); srcMatch(p[2], /GUI ring grew/); srcMatch(p[3], /pipelines were created/);
 });
 
 test('OT3-253: s1011 is wired: an interior, both renderers, two tours, the buffer lines judged on the second', opts, async () => {
@@ -326,7 +327,7 @@ test('OT3-962: s1012 shoots the depth view, the bloom and the chimney smoke at f
   const page = read('play/index.html');
   assert.ok(page.includes("(/[?&]nosoft=1\\b/.test(location.search) ? '' : 'soft particles = true\\n')"), 'soft particles are on by default');
   const debug = read('fsroot/resources/vfs/shaders/debug.omwfx');
-  assert.match(debug, /uniform_bool uDisplayDepth \{\s*header = [^\n]*\n\s*default = true;/, "debug's depth view is on by default");
+  srcMatch(debug, /uniform_bool uDisplayDepth \{\s*header = [^\n]*\n\s*default = true;/, "debug's depth view is on by default");
   assert.ok(debug.includes('omw_GetLinearDepth(omw_TexCoord) / omw.far * uDepthFactor'));
   assert.ok(read('fsroot/resources/vfs/shaders/bloomlinear.omwfx').includes('bool is_sky = (omw_GetLinearDepth(omw_TexCoord) > omw.far*0.999);'), 'bloomlinear reads the same depth');
 });
@@ -342,12 +343,12 @@ test('OT3-962: a depth view must separate sky from geometry, and agree across th
   const st = depthViewStats(horizon);
   assert.equal(st.farShare, 0.4); assert.equal(st.topLum, 255); assert.ok(st.bottomLum < 20);
   assert.deepEqual(depthViewProblems(st), []);
-  assert.match(depthViewProblems(depthViewStats(img(20, 10, () => 255))).join(), /pre-OT3-962/, 'all far: the old WebGL2 picture');
-  assert.match(depthViewProblems(depthViewStats(img(20, 10, () => 30))).join(), /no sky in view/);
-  assert.match(depthViewProblems(depthViewStats(img(20, 10, (_x, y) => (y < 4 || y >= 8 ? 255 : 40)))).join(), /taken for sky/);
+  srcMatch(depthViewProblems(depthViewStats(img(20, 10, () => 255))).join(), /pre-OT3-962/, 'all far: the old WebGL2 picture');
+  srcMatch(depthViewProblems(depthViewStats(img(20, 10, () => 30))).join(), /no sky in view/);
+  srcMatch(depthViewProblems(depthViewStats(img(20, 10, (_x, y) => (y < 4 || y >= 8 ? 255 : 40)))).join(), /taken for sky/);
   assert.equal(bandLum(horizon, 0, 2), 255);
   assert.equal(skyAgree({ farShare: 0.4 }, { farShare: 0.43 }).agree, true);
-  assert.match(skyAgree({ farShare: 0.4 }, { farShare: 0.99 }).reason, /apart/);
+  srcMatch(skyAgree({ farShare: 0.4 }, { farShare: 0.99 }).reason, /apart/);
   assert.equal(skyAgree(null, { farShare: 0.4 }).agree, false);
 });
 
@@ -358,10 +359,10 @@ test('OT3-962: the WebGL2 opaque-depth line is the one transparentpass.cpp logs'
   assert.ok(src.includes('Log(Debug::Warning) << "Opaque depth copy: WebGL2 depth blit raised 0x"'));
   const ok = '[12:00:01.123 I] Opaque depth copy: WebGL2 depth blit 1280x720 ok';
   const bad = '[12:00:01.123 W] Opaque depth copy: WebGL2 depth blit raised 0x502; soft particles and the distortion mask read no depth';
-  assert.match(ok, GL_DEPTH_OK_RE); assert.match(bad, GL_DEPTH_FAIL_RE);
+  srcMatch(ok, GL_DEPTH_OK_RE); srcMatch(bad, GL_DEPTH_FAIL_RE);
   assert.deepEqual(glDepthProblems([ok]), []);
-  assert.match(glDepthProblems([ok, bad]).join(), /copy failed/);
-  assert.match(glDepthProblems([]).join(), /never ran/);
+  srcMatch(glDepthProblems([ok, bad]).join(), /copy failed/);
+  srcMatch(glDepthProblems([]).join(), /never ran/);
 });
 
 test('OT3-962: s1012 is wired: depth views judged per renderer, the sky shares compared, the WebGL2 copy line', opts, async () => {
@@ -374,7 +375,7 @@ test('OT3-962: s1012 is wired: depth views judged per renderer, the sky shares c
   const { postProblems } = await lib();
   const fallback = postProblems(['[gpu] post: the scene renders into the post targets', '[gpu] post targets 1280x633 samples=1 normals=0 depthResolve=0',
     '[gpu] post: an omwfx pass has no WGSL module: the scene is shown without post-processing'], { samples: 1 });
-  assert.match(fallback.join(), /fell back to a copy/, 'the b7c6786 WebGPU client fails on the fallback itself');
+  srcMatch(fallback.join(), /fell back to a copy/, 'the b7c6786 WebGPU client fails on the fallback itself');
   // The bloom is judged on each renderer, not only reported.
   assert.ok(s.includes('const sky = bloomSkyLift(a.img, b.img);') && s.includes('if (!sky.ok) failures.push(`${r.renderer}: bloom: ${sky.reason}`);'), 'the bloom lift is judged');
   assert.ok(s.includes('shots.map(({ stats, img, ...x })'), 'the decoded images stay out of index.json');
@@ -407,17 +408,17 @@ test('OT3-984: the opaque-depth lines are the ones wg_post.cpp, the bridge and w
   const nope = cString('wasm-build/webgpu/wgpu_scene.cpp', 'opaque depth could not be written');
   const copy = printed(made, [1280, 720], ['copy']), resolve = printed(made, [1280, 720], ['msaa resolve']);
   assert.ok(read('wasm-build/webgpu/wg_post.cpp').includes('how == OpaqueDepthWrite::Copy ? "copy" : "msaa resolve"'), 'the two words the line carries');
-  assert.match(copy, OPAQUE_MADE_RE); assert.match(resolve, OPAQUE_MADE_RE);
-  assert.match(written, OPAQUE_WRITTEN_RE); assert.match(outside, OPAQUE_REFUSED_RE); assert.match(nope, OPAQUE_REFUSED_RE);
+  srcMatch(copy, OPAQUE_MADE_RE); srcMatch(resolve, OPAQUE_MADE_RE);
+  srcMatch(written, OPAQUE_WRITTEN_RE); srcMatch(outside, OPAQUE_REFUSED_RE); srcMatch(nope, OPAQUE_REFUSED_RE);
   assert.ok(read('wasm-build/webgpu/wgpu_scene.cpp').includes('globalThis.__omwWgpuPerf.opaqueDepth = $0;'), 'the perf field s1013 reads');
   assert.deepEqual(opaqueDepthProblems([copy, written], { samples: 1, perf: { opaqueDepth: 1 } }), []);
   assert.deepEqual(opaqueDepthProblems([resolve, written], { samples: 4, perf: { opaqueDepth: 1 } }), []);
-  assert.match(opaqueDepthProblems([copy, written], { samples: 4 }).join(), /made by copy, wanted msaa resolve/);
-  assert.match(opaqueDepthProblems([written]).join(), /never made/);
-  assert.match(opaqueDepthProblems([copy]).join(), /no draw sampled it/);
-  assert.match(opaqueDepthProblems([copy, written, outside]).join(), /refused/);
-  assert.match(opaqueDepthProblems([copy, written], { perf: { opaqueDepth: 0 } }).join(), /is 0 at the view/);
-  assert.match(opaqueDepthProblems([copy, written], { perf: {} }).join(), /before OT3-984/);
+  srcMatch(opaqueDepthProblems([copy, written], { samples: 4 }).join(), /made by copy, wanted msaa resolve/);
+  srcMatch(opaqueDepthProblems([written]).join(), /never made/);
+  srcMatch(opaqueDepthProblems([copy]).join(), /no draw sampled it/);
+  srcMatch(opaqueDepthProblems([copy, written, outside]).join(), /refused/);
+  srcMatch(opaqueDepthProblems([copy, written], { perf: { opaqueDepth: 0 } }).join(), /is 0 at the view/);
+  srcMatch(opaqueDepthProblems([copy, written], { perf: {} }).join(), /before OT3-984/);
 });
 
 test('OT3-984: s1013 is wired: the opaque depth judged on WebGPU, the copy line on WebGL2, MSAA post targets', opts, async () => {

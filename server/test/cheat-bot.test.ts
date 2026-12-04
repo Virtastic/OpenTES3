@@ -18,6 +18,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer, type RunningServer } from '../src/server';
@@ -168,11 +169,11 @@ test('snapshot inflation: held to the earnable budget, counted and flagged; an i
 test('trade: an unheld item, an invented record and a bound item are refused; nothing moves', async (t) => {
   const w = await world(t);
   await openTrade(w.cheat, w.honest, 'Honest', 'Mallory');
-  assert.match(await offerRefused(w.cheat, [{ id: 'daedric_cuirass', n: 1 }]), /^not_held:daedric_cuirass/);
-  assert.match(await offerRefused(w.cheat, [{ id: 'gold_001', n: 101 }]), /^not_held:gold_001/);
-  assert.match(await offerRefused(w.cheat, [{ id: 'mw_invented_blade', n: 1 }]), /^not_held:/);
-  assert.match(await offerRefused(w.cheat, [{ id: 'quest_note_m', n: 1 }]), /^bound:quest_note_m/);
-  assert.match(await offerRefused(w.cheat, [{ id: 'art_relic_m', n: 1 }]), /^bound:art_relic_m/, 'a notable item with no loot window is bound');
+  srcMatch(await offerRefused(w.cheat, [{ id: 'daedric_cuirass', n: 1 }]), /^not_held:daedric_cuirass/);
+  srcMatch(await offerRefused(w.cheat, [{ id: 'gold_001', n: 101 }]), /^not_held:gold_001/);
+  srcMatch(await offerRefused(w.cheat, [{ id: 'mw_invented_blade', n: 1 }]), /^not_held:/);
+  srcMatch(await offerRefused(w.cheat, [{ id: 'quest_note_m', n: 1 }]), /^bound:quest_note_m/);
+  srcMatch(await offerRefused(w.cheat, [{ id: 'art_relic_m', n: 1 }]), /^bound:art_relic_m/, 'a notable item with no loot window is bound');
   // Confirming with an empty table after all that moves nothing.
   for (const c of [w.cheat, w.honest, w.cheat, w.honest]) { c.sendEvent('TradeConfirm', {}); await new Promise((r) => setTimeout(r, 20)); }
   await new Promise((r) => setTimeout(r, 100));

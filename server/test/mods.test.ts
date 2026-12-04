@@ -9,6 +9,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -214,7 +215,7 @@ test('saving a base load order does not delete the installed mods', () => {
   const gd = retail();
   assert.deepEqual(saveMods(gd, d, [{ file: 'Morrowind.esm', enabled: true }]), { ok: true });
   assert.deepEqual(readModDoc(d).mods.map((m) => m.slug), ['keepme']);
-  assert.match(readFileSync(join(d, 'modlist.json'), 'utf8'), /"version": 2/);
+  srcMatch(readFileSync(join(d, 'modlist.json'), 'utf8'), /"version": 2/);
 });
 
 // --- the wiring, not the unit ------------------------------------------------------------------
@@ -237,17 +238,17 @@ test('the server actually hands the mod stack to the peer config', () => {
     else if (src[end] === ')' && --depth === 0) break;
   }
   const call = src.slice(at, end + 1);
-  assert.match(call, /resolveMods\(/,
+  srcMatch(call, /resolveMods\(/,
     'the peer must load the same mods the players do, or the content gate refuses everyone');
-  assert.match(call, /presentMods\(/,
+  srcMatch(call, /presentMods\(/,
     'and must not name a plugin whose folder has gone, which aborts the engine at startup');
   // It is written to the ONE peer config dir, and every local peer the supervisor spawns (a slot,
   // a spare, any region) starts from that dir; a remote peer (OT3-502) is admitted only when its
   // content list matches the pinned one (remotepeer.ts).
-  assert.match(src.slice(src.lastIndexOf('writeFileSync(', at), at), /join\(cfgDir, 'openmw\.cfg'\)/);
-  assert.match(src, /config\.simPeer\.configDir = cfgDir;/);
+  srcMatch(src.slice(src.lastIndexOf('writeFileSync(', at), at), /join\(cfgDir, 'openmw\.cfg'\)/);
+  srcMatch(src, /config\.simPeer\.configDir = cfgDir;/);
   const sup = readFileSync(join(process.cwd(), 'src', 'core', 'simpeer.ts'), 'utf8');
-  assert.match(sup, /'--config', s\.configDir,/, 'every spawned peer reads the generated openmw.cfg');
+  srcMatch(sup, /'--config', s\.configDir,/, 'every spawned peer reads the generated openmw.cfg');
 });
 
 test('the browser is handed the mod stack too', () => {
@@ -258,8 +259,8 @@ test('the browser is handed the mod stack too', () => {
   const src = readFileSync(join(process.cwd(), 'src', 'server.ts'), 'utf8');
   const wiring = /modDoc: \(\) =>[\s\S]{0,120}?\n/.exec(src);
   assert.ok(wiring, 'mwDataRoutes is not given a modDoc');
-  assert.match(wiring[0], /readModDoc\(/);
-  assert.match(wiring[0], /presentMods\(/, 'a mod whose folder is gone must not be advertised');
+  srcMatch(wiring[0], /readModDoc\(/);
+  srcMatch(wiring[0], /presentMods\(/, 'a mod whose folder is gone must not be advertised');
 });
 
 // --- a mod whose folder has gone --------------------------------------------------------------

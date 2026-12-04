@@ -11,6 +11,7 @@
 // (SameFaction = 0), which is what failed the scenario on 91d737a5 x2 and 2cdbf4ea.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -26,16 +27,16 @@ test('s1240: one scenario of that id, managed peer, frozen clock, relog + restar
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => /^s1240-/.test(f)), ['s1240-training-two-players.mjs']);
   const s = await import(pathToFileURL(FILE).href) as S1240;
   assert.equal(s.managedPeer, true);
-  assert.match(s.serverRules, /\[time\]\s*scale = 0/, 'the shared sky is frozen, so a jump on B can only be A\'s session');
+  srcMatch(s.serverRules, /\[time\]\s*scale = 0/, 'the shared sky is frozen, so a jump on B can only be A\'s session');
   assert.notEqual(s.MA, s.MB, 'the two characters carry different marker values');
   assert.ok(s.PILES * 100 >= 1500, 'enough gold for three sessions');
   const src = readFileSync(FILE, 'utf8');
-  for (const step of [/relogFresh\(ctx, a, 'tr-a'/, /restartAndRejoin\(ctx, \[a, b\]\)/, /Promise\.all\(\[trainOnce\(ctx, a,[^\]]*trainOnce\(ctx, b,/]) assert.match(src, step);
-  assert.match(src, /'time\.personal'/);
+  for (const step of [/relogFresh\(ctx, a, 'tr-a'/, /restartAndRejoin\(ctx, \[a, b\]\)/, /Promise\.all\(\[trainOnce\(ctx, a,[^\]]*trainOnce\(ctx, b,/]) srcMatch(src, step);
+  srcMatch(src, /'time\.personal'/);
   // The row alone (a failed match on the whole file would print all of it).
   const row = readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').split('\n').find((l) => l.startsWith('| s1240 | '));
   assert.ok(row, 'JOURNEY.md has the s1240 row naming OT3-1030');
-  assert.match(row, /^\| s1240 \| s1240-training-two-players\.mjs \|.*OT3-1030/);
+  srcMatch(row, /^\| s1240 \| s1240-training-two-players\.mjs \|.*OT3-1030/);
 });
 
 test('s1240: the Training window\'s skill names map onto the engine\'s skill ids', { skip }, async () => {
@@ -51,7 +52,7 @@ test('s1240: every hook it sends is parsed, and the server writes the event it r
   for (const h of ['skillof', 'give', 'gvar', 'bot']) assert.ok(player.includes(`'^${h}`), `player.lua parses no ${h}:`);
   for (const h of ['train', 'service', 'talk', 'disp']) assert.ok(bot.includes(`'^${h}:`), `questbot.lua parses no ${h}:`);
   const m7 = readFileSync(join(ROOT, 'server', 'src', 'core', 'm7.ts'), 'utf8');
-  assert.match(m7, /log\('info', 'time\.personal', \{ from: player\.name, hours/, 'the personal rest is logged with from and hours');
+  srcMatch(m7, /log\('info', 'time\.personal', \{ from: player\.name, hours/, 'the personal rest is logged with from and hours');
 });
 
 test('s1240 on the retail master: Raflod trains in Arrille\'s Tradehouse, best at Medium Armor, Long Blade, Block', { skip: skip || (MW ? false : 'no retail Morrowind.esm') }, async () => {

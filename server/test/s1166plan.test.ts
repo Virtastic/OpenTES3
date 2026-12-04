@@ -7,6 +7,7 @@
 // asks whether B finds its own), the snap spots, and the matrix planner's lines and dead seams.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { gridOf, infoOf, placesOf, plansOf, resultHas, retail, shape, skipRetail, skipUnless, type Info } from './tmaplan';
 
 const FILE = 's1166-ashlander-outcasts.mjs';
@@ -15,10 +16,10 @@ const dead = (i: Info, who: string, cmp: string) => assert.ok(i.conds.some((c) =
 
 test('s1166: one scenario of that id, B after A, the dead-count finding, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /QUEST = 'mv_outcastashlanders'/);
-  assert.match(s, /await take\(ctx, b, f, Math\.PI, "A killed both outcasts"\)/, 'B takes the quest only after A killed both');
-  assert.match(s, /the outcasts' GetDeadCount is not \$\{c\.name\}'s own/);
-  assert.match(s, /loot:\$\{OUTCASTS\[0\]\}:\$\{HIDES\}/);
+  srcMatch(s, /QUEST = 'mv_outcastashlanders'/);
+  srcMatch(s, /await take\(ctx, b, f, Math\.PI, "A killed both outcasts"\)/, 'B takes the quest only after A killed both');
+  srcMatch(s, /the outcasts' GetDeadCount is not \$\{c\.name\}'s own/);
+  srcMatch(s, /loot:\$\{OUTCASTS\[0\]\}:\$\{HIDES\}/);
 });
 
 test('s1166 on the retail masters: the lines, the dead filters, the hides, the spots and the planner agree', { skip: skipRetail(FILE) }, async () => {

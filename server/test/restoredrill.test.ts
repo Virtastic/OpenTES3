@@ -18,6 +18,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, openSync, writeSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -66,9 +67,9 @@ function roundTrip(tmp: string): void {
 
   const plain = drill(tmp, '--keep');
   assert.equal(plain.status, 0, `the plain round trip passes:\n${plain.out}`);
-  assert.match(plain.out, /gateway layout: .*worlds\/vvardenfell/);
-  assert.match(plain.out, /verified: login OK, appearance \+ position/);
-  assert.match(plain.out, /chat log restored with the seeded line/);
+  srcMatch(plain.out, /gateway layout: .*worlds\/vvardenfell/);
+  srcMatch(plain.out, /verified: login OK, appearance \+ position/);
+  srcMatch(plain.out, /chat log restored with the seeded line/);
 
   const work = readdirSync(tmp).find((d) => d.startsWith('openmw-mp-drill.'));
   assert.ok(work, 'the kept scratch dir');
@@ -79,8 +80,8 @@ function roundTrip(tmp: string): void {
 
   const from = drill(tmp, '--from', good);
   assert.equal(from.status, 0, `--from passes on the archive:\n${from.out}`);
-  assert.match(from.out, /gateway layout: shared stores at the root, world\(s\): vvardenfell/);
-  assert.match(from.out, /verified: login OK/, 'the canary is verified in the archive\'s own world');
+  srcMatch(from.out, /gateway layout: shared stores at the root, world\(s\): vvardenfell/);
+  srcMatch(from.out, /verified: login OK/, 'the canary is verified in the archive\'s own world');
 
   // Damage every b-tree page header of the world's database: integrity_check must refuse it.
   const unpacked = join(tmp, 'bad');
@@ -94,7 +95,7 @@ function roundTrip(tmp: string): void {
   assert.equal(spawnSync('tar', ['czf', bad, '-C', unpacked, '.']).status, 0);
   const refused = drill(tmp, '--from', bad);
   assert.equal(refused.status, 1, `--from fails on a corrupt archive:\n${refused.out}`);
-  assert.match(refused.out, /integrity_check/);
+  srcMatch(refused.out, /integrity_check/);
 
   // Not an archive at all.
   const junk = join(tmp, 'sqlite-junk.tar.gz');
@@ -111,7 +112,7 @@ test('restore-drill.sh: a drill that fails with its server up leaves no server b
     });
     const out = `${r.stdout}${r.stderr}`.slice(-4000);
     assert.equal(r.status, 1, `the drill fails:\n${out}`);
-    assert.match(out, /server up on port/, 'the server was up when it failed');
+    srcMatch(out, /server up on port/, 'the server was up when it failed');
     assert.deepEqual(servers(tmp), [], `the failed drill left its server running:\n${out}`);
   } finally { reap(tmp); }
 });

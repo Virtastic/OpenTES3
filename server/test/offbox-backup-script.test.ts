@@ -6,6 +6,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,7 +30,7 @@ test('a bucket object name with shell syntax is refused, not evaluated', existsS
   const r = run(evil, 'cp /dev/null {dest}');
   assert.equal(existsSync(join(r.dir, 'pwned')), false, 'the object name was executed');
   assert.notEqual(r.status, 0);
-  assert.match(r.stdout, /refusing an unexpected object name/);
+  srcMatch(r.stdout, /refusing an unexpected object name/);
 });
 
 test('a well-formed archive name still reaches FETCH_CMD', existsSync(script) ? {} : { skip: 'deploy/ is not part of the server image' }, () => {
@@ -38,6 +39,6 @@ test('a well-formed archive name still reaches FETCH_CMD', existsSync(script) ? 
   // The fetch writes a real (empty) gzip tar to {dest} and records the name it was given.
   const r = run(`2099-01-01 00:00:00;${name}\n`, 'tar czf {dest} -T /dev/null && echo {} > "$PWNED"');
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /ok: archive readable/);
+  srcMatch(r.stdout, /ok: archive readable/);
   assert.equal(spawnSync('cat', [join(r.dir, 'pwned')], { encoding: 'utf8' }).stdout.trim(), name);
 });

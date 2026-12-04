@@ -6,6 +6,7 @@
 // them), the records, cells and script lines they rely on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -26,11 +27,11 @@ test('s1573/s1574: one file per id, in JOURNEY.md, relog, never pin scriptClasse
   for (const [id, f] of [['s1573', F73], ['s1574', F74]] as const) {
     const name = f.split('/').pop()!;
     assert.deepEqual(readdirSync(DIR).filter((x) => x.startsWith(`${id}-`)), [name]);
-    assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), new RegExp(`^\\| ${id} \\| ${name.replace(/\./g, '\\.')} \\|`, 'm'));
+    srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), new RegExp(`^\\| ${id} \\| ${name.replace(/\./g, '\\.')} \\|`, 'm'));
     const s = readFileSync(f, 'utf8');
-    assert.match(s, /export const managedPeer = true/);
-    assert.match(s, /relog\(ctx, c, /);
-    assert.doesNotMatch(s, /SCRIPT_CLASSES_RULES|scriptClasses = true/, 'runs as live: the server default');
+    srcMatch(s, /export const managedPeer = true/);
+    srcMatch(s, /relog\(ctx, c, /);
+    srcNoMatch(s, /SCRIPT_CLASSES_RULES|scriptClasses = true/, 'runs as live: the server default');
   }
 });
 
@@ -71,15 +72,15 @@ test('s1573/s1574 on the retail masters: records, cells and the script lines the
   assert.deepEqual(db.attached.get('shrinegnisissecret'), [m73.SHRINE]);
   assert.deepEqual(db.refsById.get(m73.SHRINE)!.map((r) => r.cell), [m73.START.toLowerCase()]);
   const g = db.scripts.get('shrinegnisissecret')!;
-  assert.match(g, /if \( CellChanged == 1 \)\s+SetPos Z 337\s+Set doOnce to 0/i, 'the entry re-arm 175 relies on');
-  assert.match(g, /GetJournalIndex TT_MaskVivec >= 100/i);
-  assert.match(g, /Move Z -40/i);
+  srcMatch(g, /if \( CellChanged == 1 \)\s+SetPos Z 337\s+Set doOnce to 0/i, 'the entry re-arm 175 relies on');
+  srcMatch(g, /GetJournalIndex TT_MaskVivec >= 100/i);
+  srcMatch(g, /Move Z -40/i);
 
   assert.deepEqual(db.attached.get('cavein_script'), [m74.CAVEIN]);
   assert.ok(db.refsById.get(m74.CAVEIN)!.some((r) => r.cell === m74.START.toLowerCase()), "a cave-in in Radac's Forge");
   const c = db.scripts.get('cavein_script')!;
-  assert.match(c, new RegExp(`GetItemCount "${m74.SATCHEL}" > 0 \\)\\s+set state to 1\\s+MessageBox "Place satchel charge\\?" "Yes" "No"`, 'i'));
-  assert.match(c, new RegExp(`button == 0 \\)\\s+player->RemoveItem "${m74.SATCHEL}" 1`, 'i'), 'Yes is button 0 and takes one');
-  assert.match(c, /GetDistance player < 300 \)\s+player->sethealth 0/i, 'the 300-unit blast SAFE steps out of');
-  assert.match(c, /if \( timer > 5 \)\s+set state to 3/i, 'the 5 s countdown the 10 s wait outlasts');
+  srcMatch(c, new RegExp(`GetItemCount "${m74.SATCHEL}" > 0 \\)\\s+set state to 1\\s+MessageBox "Place satchel charge\\?" "Yes" "No"`, 'i'));
+  srcMatch(c, new RegExp(`button == 0 \\)\\s+player->RemoveItem "${m74.SATCHEL}" 1`, 'i'), 'Yes is button 0 and takes one');
+  srcMatch(c, /GetDistance player < 300 \)\s+player->sethealth 0/i, 'the 300-unit blast SAFE steps out of');
+  srcMatch(c, /if \( timer > 5 \)\s+set state to 3/i, 'the 5 s countdown the 10 s wait outlasts');
 });

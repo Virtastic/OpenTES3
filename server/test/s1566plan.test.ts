@@ -4,6 +4,7 @@
 // pins, without a browser, its shape, its constants against the server's and its verdict.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -21,13 +22,13 @@ type Mod = {
 
 test('s1566: one file, in JOURNEY.md, enforce + real checks, reads past the arrest stamp before choosing jail', { skip }, async () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1566-/.test(f)), ['s1566-arrest-jail-release-kept.mjs']);
-  assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1566 \| s1566-arrest-jail-release-kept\.mjs \|/m);
+  srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1566 \| s1566-arrest-jail-release-kept\.mjs \|/m);
   const s = readFileSync(FILE, 'utf8');
   assert.ok(s.indexOf('ctx.sleep(READ_MS)') > 0 && s.indexOf('ctx.sleep(READ_MS)') < s.indexOf('choose(a, JAIL)'));
   assert.ok(!s.includes("dialogueLock"), 'the arrest path takes no dialogue lock: the scenario must not open one');
   const m = await import(FILE) as Mod;
-  assert.match(m.serverRules, /sameCellJump = "enforce"/);
-  assert.match(s, /HARNESS_REAL_CHECKS: '1'/);
+  srcMatch(m.serverRules, /sameCellJump = "enforce"/);
+  srcMatch(s, /HARNESS_REAL_CHECKS: '1'/);
   const conn = readFileSync(join(process.cwd(), 'src', 'net', 'connection.ts'), 'utf8');
   const j = /const SAME_CELL_JUMP = (\d+)/.exec(conn);
   assert.ok(j);
@@ -49,8 +50,8 @@ test('s1566: the verdict fails a refused, counted or snapped-back release and pa
   const scene = { x: -12000, y: -70000, z: 300 };
   const ok = { scene, cell: '-2,-9', pose: { ...MARKER, z: 230 }, refusedBefore: 0, refusedAfter: 0, jumpsBefore: 0, jumpsAfter: 0 };
   assert.equal(releaseKept(ok), null);
-  assert.match(String(releaseKept({ ...ok, refusedAfter: 1 })), /finding 153/);
-  assert.match(String(releaseKept({ ...ok, jumpsAfter: 1 })), /finding 153/);
-  assert.match(String(releaseKept({ ...ok, pose: scene })), /not on the marker/);
-  assert.match(String(releaseKept({ ...ok, scene: { ...MARKER } })), /nothing proven/);
+  srcMatch(String(releaseKept({ ...ok, refusedAfter: 1 })), /finding 153/);
+  srcMatch(String(releaseKept({ ...ok, jumpsAfter: 1 })), /finding 153/);
+  srcMatch(String(releaseKept({ ...ok, pose: scene })), /not on the marker/);
+  srcMatch(String(releaseKept({ ...ok, scene: { ...MARKER } })), /nothing proven/);
 });

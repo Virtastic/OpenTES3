@@ -6,6 +6,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -101,12 +102,12 @@ test('saveModOrder: refused while the feature is off, or for a file the mod does
   writeModDoc(d, docOf(swapMod({ replaces: undefined })));
   const off = saveModOrder(d, [{ slug: 'community', replaces: ['Morrowind.esm'] }]);
   assert.equal(off.ok, false);
-  assert.match(off.ok ? '' : off.error, /allowStockSwap/);
+  srcMatch(off.ok ? '' : off.error, /allowStockSwap/);
   assert.equal(readModDoc(d).mods[0]!.replaces, undefined, 'nothing was saved');
 
   const wrong = saveModOrder(d, [{ slug: 'community', replaces: ['Tribunal.esm'] }], true);
   assert.equal(wrong.ok, false);
-  assert.match(wrong.ok ? '' : wrong.error, /does not ship Tribunal\.esm/);
+  srcMatch(wrong.ok ? '' : wrong.error, /does not ship Tribunal\.esm/);
   assert.equal(saveModOrder(d, [{ slug: 'community', replaces: ['Extra.esp'] }], true).ok, false);
 });
 
@@ -173,8 +174,8 @@ test('a client reporting a different hash for a swapped file is refused, naming 
   for (const mode of ['names', 'strict'] as const) {
     const r = gate(mode, true).check(manifest(sha('stock-Morrowind.esm')));
     assert.equal(r.ok, false, mode);
-    assert.match(r.ok ? '' : r.detail, /Morrowind\.esm \(this world runs the community copy from Community Base\)/);
-    assert.match(r.ok ? '' : r.detail, /operator/);
+    srcMatch(r.ok ? '' : r.detail, /Morrowind\.esm \(this world runs the community copy from Community Base\)/);
+    srcMatch(r.ok ? '' : r.detail, /operator/);
   }
 });
 
@@ -190,7 +191,7 @@ test('UNCHANGED DEFAULT: with no swap the gate behaves exactly as before, and of
   assert.equal(gate('off', true).check(manifest(sha('stock-Morrowind.esm'))).ok, true);
   // strict's own refusal keeps its own wording.
   const r = gate('strict', false).check(manifest(sha('other')));
-  assert.match(r.ok ? '' : r.detail, /does not match this world's copy/);
+  srcMatch(r.ok ? '' : r.detail, /does not match this world's copy/);
 });
 
 // --- what the browser is told -----------------------------------------------------------------

@@ -5,6 +5,7 @@
 // change it back, the old handle held for nobody, audited.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { AccountStore } from '../src/core/accounts';
 import { Roster, type Player } from '../src/core/players';
 import { tmpDataDir } from './helpers';
@@ -76,7 +77,7 @@ test('/handle: rank 1, outrank, live rename through Roster.renameLive (no discon
   assert.equal((await x.run('handle RudeName Calm')).outcome, 'error', 'a reason is required');
   const r = await x.run('handle RudeName Calm -- slur in the handle');
   assert.equal(r.outcome, 'ok', r.message);
-  assert.match(r.message, /Handle of acc1 is now Calm \(was RudeName\); shown live to everyone \(1 session/);
+  srcMatch(r.message, /Handle of acc1 is now Calm \(was RudeName\); shown live to everyone \(1 session/);
   assert.deepEqual(disconnects, []);
   assert.equal(rude!.name, 'Calm');
   assert.ok(sent.some((l) => l.startsWith('Other<-PlayerJoinWorld') && l.includes('"name":"Calm"')), 'everyone sees the new name now');
@@ -89,7 +90,7 @@ test('/handle: rank 1, outrank, live rename through Roster.renameLive (no discon
   assert.equal((await x.run('handle Calm admin -- x')).outcome, 'error', 'reserved words / format');
   const reset = await x.run('handle Calm @reset -- still bad');
   assert.equal(reset.outcome, 'ok', reset.message);
-  assert.match(rude!.name, /^Wanderer\d{5}$/);
+  srcMatch(rude!.name, /^Wanderer\d{5}$/);
   const player = { ...x.staff, rank: 0 } as Player;
   assert.equal((await x.admin.execRec(player, 'handle', ['Other', 'Nope', '--', 'x'])).outcome, 'refused');
 });

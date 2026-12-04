@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -68,9 +69,9 @@ test('playtest: the default layout has every role of the ticket, and the knobs c
   assert.equal(planParties({ parties: 2, size: 2 })[1].jobs.striker, 'p2-lead', 'a party of two: the leader strikes and revives');
   assert.equal(new Set(planParties({ parties: 2, size: 5 }).flatMap((p: Any) => p.members.map((m: Any) => m.label))).size, 10, 'labels are unique');
 
-  assert.match(playtestRules(cfg), /partyCredit = "adjacent"/);
-  assert.match(playtestRules(cfg), /downed = true/);
-  assert.doesNotMatch(playtestRules({ ...cfg, downed: false }), /downed/);
+  srcMatch(playtestRules(cfg), /partyCredit = "adjacent"/);
+  srcMatch(playtestRules(cfg), /downed = true/);
+  srcNoMatch(playtestRules({ ...cfg, downed: false }), /downed/);
 });
 
 // ---------------------------------------------------------------- the credit rules, replayed
@@ -312,15 +313,15 @@ test('playtest: a client read that never answers (a tab closed for a relog) is l
 
 test('playtest: the s995 kill judges and the relog leave a closed tab out; a beat after a failure regroups', opts, async () => {
   const src = readFileSync(SCENARIO, 'utf8');
-  assert.doesNotMatch(src, /for \(const label of all\) (before|observed)\[label\] = await settledTallyOf/, 'no sequential uncapped tally read of every client');
-  assert.match(src, /S\.away\.add\(label\);[^\n]*\n\s*const c2 = await relogFresh/, 'the relogging tab is marked away before it closes');
-  assert.match(src, /S\.away\.delete\(label\)/);
+  srcNoMatch(src, /for \(const label of all\) (before|observed)\[label\] = await settledTallyOf/, 'no sequential uncapped tally read of every client');
+  srcMatch(src, /S\.away\.add\(label\);[^\n]*\n\s*const c2 = await relogFresh/, 'the relogging tab is marked away before it closes');
+  srcMatch(src, /S\.away\.delete\(label\)/);
   for (const b of ['tradeBeat', 'downedBeat', 'relogBeat']) {
     const body = src.slice(src.indexOf(`async function ${b}(`), src.indexOf(`async function ${b}(`) + 600);
-    assert.match(body, /await regroup\(S, P, '/, `${b} regroups after a failed beat`);
+    srcMatch(body, /await regroup\(S, P, '/, `${b} regroups after a failed beat`);
   }
-  assert.match(src, /P\.dirty = name;/, 'a beat that ran and failed marks the party for a regroup');
-  assert.match(src, /livingFromTap\(v\.last/, 'the rat fight aims at the tap\'s living rat while the probe row is a corpse');
+  srcMatch(src, /P\.dirty = name;/, 'a beat that ran and failed marks the party for a regroup');
+  srcMatch(src, /livingFromTap\(v\.last/, 'the rat fight aims at the tap\'s living rat while the probe row is a corpse');
 });
 
 test('playtest: the duel\'s down is a down, not a straight respawn (downs in the window)', opts, async () => {
@@ -346,18 +347,18 @@ test('playtest: a down left by a beat that passed regroups the next beat, and th
   assert.deepEqual(leftDown(undefined), []);
   // The old regroup returned unless a beat had FAILED: with the rats beat passed, no wait.
   assert.equal(regroupWhy(null, []), null, 'nothing failed and nobody down: no regroup');
-  assert.match(regroupWhy(null, ['p1-behind']), /p1-behind is down/, 'a member down after a passed beat regroups');
+  srcMatch(regroupWhy(null, ['p1-behind']), /p1-behind is down/, 'a member down after a passed beat regroups');
   assert.equal(regroupWhy('rats', []), 'after the failed rats beat');
-  assert.match(regroupWhy('rats', ['p1-ahead', 'p1-behind']), /^after the failed rats beat \(p1-ahead, p1-behind are down\)$/);
+  srcMatch(regroupWhy('rats', ['p1-ahead', 'p1-behind']), /^after the failed rats beat \(p1-ahead, p1-behind are down\)$/);
 
   const src = readFileSync(SCENARIO, 'utf8');
   const body = (name: string) => src.slice(src.indexOf(`async function ${name}(`), src.indexOf('\n}\n', src.indexOf(`async function ${name}(`)));
   const rg = body('regroup');
-  assert.doesNotMatch(rg, /if \(!P\.dirty\) return;/, 'regroup does not stop at "no beat failed"');
-  assert.match(rg, /regroupWhy\(P\.dirty, down\)/, 'regroup asks who is down now');
+  srcNoMatch(rg, /if \(!P\.dirty\) return;/, 'regroup does not stop at "no beat failed"');
+  srcMatch(rg, /regroupWhy\(P\.dirty, down\)/, 'regroup asks who is down now');
   const db = body('downedBeat');
   assert.ok(db.indexOf('downNow(S, P)') > 0 && db.indexOf('downNow(S, P)') < db.indexOf('await duel('), 'the downed beat checks for a member down before the duel');
-  assert.match(src, /const down = leftDown\(members\);\n\s*if \(ok && down\.length\) S\.soft\(P, name, 'down'/, 'a beat that passed with a member down says so');
+  srcMatch(src, /const down = leftDown\(members\);\n\s*if \(ok && down\.length\) S\.soft\(P, name, 'down'/, 'a beat that passed with a member down says so');
 });
 
 test('playtest: the duel blow\'s server lines come before the client log tail (the block keeps 14 lines)', existsSync(join(WB, 'mp-scenarios', '_downed.mjs')) ? {} : { skip: 'wasm-build/ is not part of the server image' }, async () => {
@@ -369,7 +370,7 @@ test('playtest: the duel blow\'s server lines come before the client log tail (t
   assert.equal(out[0], '[p1-ahead-x] timeout (60000ms) waiting for: A is DOWNED (overlay state), not respawned');
   assert.ok(out.slice(0, 14).includes(drop), 'the drop is inside the first 14 lines the block keeps');
   assert.ok(out.includes('[log] [16:02:10.000 I] client line 10'), 'the client tail is kept after it');
-  assert.match(blowMessage('timeout', []), /no hit line, veto, drop or down/);
+  srcMatch(blowMessage('timeout', []), /no hit line, veto, drop or down/);
 });
 
 // ---------------------------------------------------------------- the GPU guard
@@ -424,7 +425,7 @@ test('playtest: server lines: kicks and refusals are hard, the expected ones and
   assert.equal(terrainVerdict(['[log] [terrain] on worldspace x', '[error] [terrain] land 1,2 from "a"@3 not read: z']).ok, false);
   const none = terrainVerdict([]);
   assert.equal(none.ok, true);
-  assert.match(String(none.soft), /no "\[terrain\] on" line/);
+  srcMatch(String(none.soft), /no "\[terrain\] on" line/);
   assert.equal(sceneVerdict({ colours: 900, dominant: 0.1, meanLum: 90, dominantRgb: [1, 2, 3] }).ok, true);
   assert.equal(sceneVerdict({ colours: 3, dominant: 0.99, meanLum: 250, dominantRgb: [255, 255, 255] }).ok, false);
   assert.equal(sceneVerdict(null).ok, false);
@@ -449,11 +450,11 @@ test('playtest: the verdict fails on a check, a block, a hard line or a software
   assert.equal(verdict({ ...base, renderers: { a: { ok: false, why: 'a software renderer: SwiftShader' } } }).pass, false);
   assert.equal(verdict({ ...base, gpu: { ok: false, why: 'none' } }).pass, false);
   const html = reportHtml({ ...base, blocks: [{ party: 'p1', beat: 'rats', who: 'p1-lead', why: '<script>alert(1)</script>' }] });
-  assert.match(html, /<img src="p1-lead-take\.png"/);
-  assert.match(html, /Arc\(tm\) A750/);
-  assert.match(html, /FAIL/);
-  assert.match(html, /fg_rathunt 10/, 'the member\'s stage on the contact sheet');
-  assert.doesNotMatch(html, /<script>alert/, 'the report escapes what it shows');
+  srcMatch(html, /<img src="p1-lead-take\.png"/);
+  srcMatch(html, /Arc\(tm\) A750/);
+  srcMatch(html, /FAIL/);
+  srcMatch(html, /fg_rathunt 10/, 'the member\'s stage on the contact sheet');
+  srcNoMatch(html, /<script>alert/, 'the report escapes what it shows');
   assert.deepEqual(globalsDelta({ a: 1, b: 2 }, { a: 1, b: 3, c: 4 }), { b: 3, c: 4 });
   assert.deepEqual(invDelta({ gold_001: 10, x: 1 }, { gold_001: 40 }), { gold_001: 30, x: -1 });
 });
@@ -461,14 +462,14 @@ test('playtest: the verdict fails on a check, a block, a hard line or a software
 // ---------------------------------------------------------------- the scenario and its plumbing
 test('s995: skips without PLAYTEST_ON, retail world, its own ceiling; run-harness.sh passes PLAYTEST_*', existsSync(SCENARIO) ? {} : { skip: 'wasm-build/ is not part of the server image' }, async () => {
   const src = readFileSync(SCENARIO, 'utf8');
-  assert.match(src, /if \(!CFG\.on\) \{ ctx\.log\('SKIP:/, 'the playtest skips unless PLAYTEST_ON=1');
-  assert.match(src, /^export const retailWorld = true;/m);
-  assert.match(src, /^export const timeoutMs = CFG\.timeoutMin \* 60_000;/m);
-  assert.match(src, /gpuModeVerdict\(process\.env\.SMOKE_GL\)/, 'it refuses a run without the GPU');
+  srcMatch(src, /if \(!CFG\.on\) \{ ctx\.log\('SKIP:/, 'the playtest skips unless PLAYTEST_ON=1');
+  srcMatch(src, /^export const retailWorld = true;/m);
+  srcMatch(src, /^export const timeoutMs = CFG\.timeoutMin \* 60_000;/m);
+  srcMatch(src, /gpuModeVerdict\(process\.env\.SMOKE_GL\)/, 'it refuses a run without the GPU');
   const ids = (await import('node:fs')).readdirSync(join(WB, 'mp-scenarios')).filter((f) => /^s995-/.test(f));
   assert.deepEqual(ids, ['s995-agent-playtest.mjs'], 'the id s995 is unique');
   const sh = readFileSync(join(ROOT, 'ci', 'jenkins', 'run-harness.sh'), 'utf8');
-  assert.match(sh, /PLAYTEST_\[A-Z0-9_\]\+/, 'run-harness.sh passes every PLAYTEST_* into the container');
+  srcMatch(sh, /PLAYTEST_\[A-Z0-9_\]\+/, 'run-harness.sh passes every PLAYTEST_* into the container');
 });
 
 test('playtest: the contract stage lists are the retail journal records',

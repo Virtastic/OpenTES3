@@ -6,6 +6,7 @@
 // a new one fails here until social.lua's TRADE_END and en.json have words for it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { STRINGS } from '../src/l10n';
 
@@ -39,9 +40,9 @@ test('every reason the server ends or refuses a trade with has words', opts, () 
 test('item reasons name the item; an unknown reason is still a sentence', opts, () => {
   const trade = src('core/trade.ts');
   assert.ok(trade.includes('`not_held:${short}`') && trade.includes('`bound:${bound.id}`'), 'the item reasons the server sends');
-  assert.match(en['cl.trade.end.not_held']!, /\{item\}/);
-  assert.match(en['cl.trade.end.bound']!, /\{item\}/);
+  srcMatch(en['cl.trade.end.not_held']!, /\{item\}/);
+  srcMatch(en['cl.trade.end.bound']!, /\{item\}/);
   assert.ok(en['cl.trade.end.other']);
   assert.equal(en['cl.trade.ended'], undefined, 'the "Trade ended: {why}" line is gone');
-  assert.match(lua, /notice\(data\.ok == true and l10n\.msg\('cl\.trade\.complete'\) or tradeEndText\(data\.why, nameOf\)\)/);
+  srcMatch(lua, /notice\(data\.ok == true and l10n\.msg\('cl\.trade\.complete'\) or tradeEndText\(data\.why, nameOf\)\)/);
 });

@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EngineGate } from '../src/core/manifest';
 
 const OURS = 'a1b2c3d4e5f6';
@@ -109,7 +110,7 @@ test('a proto-1 client is refused with BAD_PROTO naming the version', async (t) 
   c.sendJson({ t: 'SessionHello', proto: 1, engineHash: '', lserVersion: 0, manifest: [] });
   const bye = await c.waitJson('SessionDisconnect');
   assert.equal((bye as { code?: string }).code, 'BAD_PROTO');
-  assert.match(String((bye as { detail?: string }).detail ?? ''), /1/,
+  srcMatch(String((bye as { detail?: string }).detail ?? ''), /1/,
     'the refusal must name the offered version');
   c.close();
 });
@@ -130,7 +131,7 @@ test('a pre-proto-3 PEER is refused by name and the supervisor stops retrying', 
   assert.equal((bye as { code?: string }).code, 'BAD_PROTO');
   const bad = seen.find((e) => e.event === 'simpeer.bad_proto');
   assert.deepEqual([bad?.peerProto, bad?.serverProto], [2, 3], 'the event names both versions');
-  assert.match(String(seen.find((e) => e.event === 'simpeer.disabled')?.reason ?? ''), /BAD_PROTO/,
+  srcMatch(String(seen.find((e) => e.event === 'simpeer.disabled')?.reason ?? ''), /BAD_PROTO/,
     'the supervisor was left to crash-loop the old image');
   c.close();
 });

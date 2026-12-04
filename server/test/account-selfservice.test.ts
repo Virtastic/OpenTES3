@@ -3,6 +3,7 @@
 // OT3-395 self-service export/delete and OT3-396 the erasure log + replay after a restore.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { cpSync, existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -70,7 +71,7 @@ test('export and delete routes (OT3-395)', async () => {
     assert.equal((await fetch(`${base}/auth/account/export`)).status, 401);
     const ex = await fetch(`${base}/auth/account/export`, { headers: auth });
     assert.equal(ex.status, 200);
-    assert.match(ex.headers.get('content-disposition') ?? '', /attachment/);
+    srcMatch(ex.headers.get('content-disposition') ?? '', /attachment/);
     const body = await ex.json() as { account: Record<string, unknown>; characters: { document: { inventory: unknown[] } }[] };
     assert.equal(body.characters[0]!.document.inventory.length, 1);
     assert.ok(!JSON.stringify(body).includes('pwHash') && !JSON.stringify(body).includes('totp'));

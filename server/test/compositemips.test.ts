@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +31,7 @@ test('the composite map RTT is mipmapped, so its mips must come from the drawn l
   // The premise: the RTT takes the scene's (mipmapped) filter settings.
   const cm = readFileSync(cmPath, 'utf8');
   const rtt = cm.slice(cm.indexOf('ChunkManager::createCompositeMapRTT'), cm.indexOf('void ChunkManager::createCompositeMapGeometry'));
-  assert.match(rtt, /mSceneManager->applyFilterSettings\(texture\);/);
+  srcMatch(rtt, /mSceneManager->applyFilterSettings\(texture\);/);
 });
 
 test('a finished composite map rebuilds its mip chain after the passes, outside the FBO', engine, () => {
@@ -44,13 +45,13 @@ test('a finished composite map rebuilds its mip chain after the passes, outside 
   assert.ok(gen > unbind, 'after the default framebuffer is bound again');
   // Only once the whole map is drawn, only when the filter samples mips, and on the right unit.
   const block = body.slice(body.indexOf('#ifdef __EMSCRIPTEN__', unbind), body.indexOf('#endif', gen));
-  assert.match(block, /if \(complete && /);
-  assert.match(block, /!= osg::Texture::LINEAR/);
-  assert.match(block, /state\.applyTextureAttribute\(0, compositeMap\.mTexture\.get\(\)\);/);
+  srcMatch(block, /if \(complete && /);
+  srcMatch(block, /!= osg::Texture::LINEAR/);
+  srcMatch(block, /state\.applyTextureAttribute\(0, compositeMap\.mTexture\.get\(\)\);/);
   // `complete` is taken before the drawables are released (OT3-811: on the web they are kept for a
   // second render when the readback says black, and released otherwise).
   const taken = body.indexOf('const bool complete = compositeMap.mCompiled == compositeMap.mDrawables.size();');
   assert.ok(taken > 0, 'complete is taken');
-  assert.match(body.slice(taken), /else if \(complete\)\s*compositeMap\.mDrawables = /);
-  assert.match(body.slice(taken), /#else\s*if \(complete\)\s*compositeMap\.mDrawables = /);
+  srcMatch(body.slice(taken), /else if \(complete\)\s*compositeMap\.mDrawables = /);
+  srcMatch(body.slice(taken), /#else\s*if \(complete\)\s*compositeMap\.mDrawables = /);
 });

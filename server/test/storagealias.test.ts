@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -157,7 +158,7 @@ test('every page that touches storage loads the alias first, and the engine imag
     assert.ok(o.alias >= 0 && o.alias === o.first, `play/${f}: storagealias.js is its first script`);
   }
   const docker = readFileSync(join(REPO, 'Dockerfile'), 'utf8');
-  assert.match(docker, /^COPY play\/index\.html .*play\/storagealias\.js .*\/srv\/$/m, 'the engine image serves it');
+  srcMatch(docker, /^COPY play\/index\.html .*play\/storagealias\.js .*\/srv\/$/m, 'the engine image serves it');
 });
 
 test('the gateway pages load the alias first', () => {

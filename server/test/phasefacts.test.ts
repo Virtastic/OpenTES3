@@ -4,6 +4,7 @@
 // overlays. No facts anywhere: every hook answers undefined and the peer body is today's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import {
   PhaseIndex, phaseKeyOf, overlayOf, setFact, clearFact, canonical,
   MAX_FACTS_PER_CELL, MAX_FACT_CELLS, type CellFacts, type Fact, type PhaseMember,
@@ -22,7 +23,7 @@ test('equal facts share a key; the key is order-independent', () => {
   const b: CellFacts = { 'c:3:0': { rot: [0, 0, 1.5], pos: [1, 2, 3], cell: '1,2', t: 'moved' } as Fact, 'c:2:0': { t: 'enabled' }, 'c:1:0': { t: 'dead' } };
   assert.equal(phaseKeyOf(a), phaseKeyOf(b));
   assert.equal(canonical(a), canonical(b));
-  assert.match(phaseKeyOf(a)!, /^f[0-9a-f]{16}$/);
+  srcMatch(phaseKeyOf(a)!, /^f[0-9a-f]{16}$/);
   assert.notEqual(phaseKeyOf(a), phaseKeyOf({ ...a, 'c:1:0': { t: 'disabled' } }));
   assert.notEqual(phaseKeyOf({ 'c:9:0': { t: 'lock', level: 0 } }), phaseKeyOf({ 'c:9:0': { t: 'lock', level: 50 } }));
 });
@@ -198,7 +199,7 @@ test('wired: no facts = byte-identical peer body; a fact tags the cell, the avat
   peer.inbox.events.length = 0;
   assert.equal(server.phaseFacts.set(me.charId, 'Raven Rock', 'c:10:0', { t: 'enabled' }), true);
   const key = server.world.playerPhaseKey!(me.charId, 'Raven Rock')!;
-  assert.match(key, /^f[0-9a-f]{16}$/);
+  srcMatch(key, /^f[0-9a-f]{16}$/);
   const tag = await peer.waitEvent('AvatarPhase');
   assert.deepEqual(tag.value, { id: me.id, phase: key });
   const refreshed = await peer.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === 'Raven Rock');

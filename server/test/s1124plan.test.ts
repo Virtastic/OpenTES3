@@ -12,6 +12,7 @@
 // spots and via refs; and the matrix planner's steps for both quests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -31,14 +32,14 @@ const scenario = async () => await import(pathToFileURL(FILE).href) as {
 test('s1124: one scenario of that id, the beats in order, the seams logged, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1124-/.test(f)), ['s1124-thieves-raid-mages-guild.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /seam\(ctx, c, `\$\{faction\} rank 1 by the faction: hook/);
-  assert.match(s, /seam\(ctx, c, `\$\{CHEST\}'s lock opened by Unlock/);
-  assert.match(s, /seam\(ctx, c, `from "\$\{from\.name\}" to "\$\{to\.name\}"/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /seam\(ctx, c, `\$\{faction\} rank 1 by the faction: hook/);
+  srcMatch(s, /seam\(ctx, c, `\$\{CHEST\}'s lock opened by Unlock/);
+  srcMatch(s, /seam\(ctx, c, `from "\$\{from\.name\}" to "\$\{to\.name\}"/);
   const order = ['expectInfo: INFO.take', 'goneForB.push', 'expectInfo: INFO.mgTake', 'takeFromChest(ctx, a)', 'takeFromChest(ctx, b)', 'expectInfo: INFO.paid', 'stillGone.push'].map((k) => s.indexOf(k));
   assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!)), `the beats run in order: ${order.join(', ')}`);
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1124 \| s1124-thieves-raid-mages-guild\.mjs \|/m, 'JOURNEY.md has the s1124 row');
+  srcMatch(journey, /^\| s1124 \| s1124-thieves-raid-mages-guild\.mjs \|/m, 'JOURNEY.md has the s1124 row');
 });
 
 test('s1124 on the retail masters: the lines, the scripts, the hall and the planner agree with the scenario', { skip: skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata') }, async () => {
@@ -47,12 +48,12 @@ test('s1124 on the retail masters: the lines, the scripts, the hall and the plan
   const T = "anareren's devil tanto";
   const take = info(T, S.INFO.take)!, paid = info(T, S.INFO.paid)!;
   assert.equal(take.actor, S.AENGOTH);
-  assert.match(take.result, /Journal TG_LootAldruhnMG 10\b/i);
-  assert.match(take.result, /StartScript TG_LootMG\b/i);
-  assert.match(take.result, new RegExp(`"${S.CHEST}"->AddItem "${S.TANTO}" 1`, 'i'), 'the job fills the chest');
-  assert.match(paid.result, /Journal TG_LootAldruhnMG 100/i);
-  assert.match(paid.result, new RegExp(`RemoveItem ${S.TANTO} 1`, 'i'));
-  assert.match(paid.result, /StartScript TG_LootMG2/i);
+  srcMatch(take.result, /Journal TG_LootAldruhnMG 10\b/i);
+  srcMatch(take.result, /StartScript TG_LootMG\b/i);
+  srcMatch(take.result, new RegExp(`"${S.CHEST}"->AddItem "${S.TANTO}" 1`, 'i'), 'the job fills the chest');
+  srcMatch(paid.result, /Journal TG_LootAldruhnMG 100/i);
+  srcMatch(paid.result, new RegExp(`RemoveItem ${S.TANTO} 1`, 'i'));
+  srcMatch(paid.result, /StartScript TG_LootMG2/i);
   const thief = (o: Partial<Ask> = {}): Ask => ({ npc: S.AENGOTH, cell: S.HALL.rat.name.toLowerCase(), member: { 'thieves guild': 0 }, ...o });
   assert.equal(first(T, thief())?.id, S.INFO.take, 'a rank-1 Thief hears the job');
   const holding = { journal: { tg_lootaldruhnmg: 10 }, items: { [S.TANTO]: 1 } };
@@ -64,7 +65,7 @@ test('s1124 on the retail masters: the lines, the scripts, the hall and the plan
   const mage = (o: Partial<Ask> = {}): Ask => ({ npc: S.EDWINNA, cell: S.HALL.mages.name.toLowerCase(), member: { 'mages guild': 0 }, disposition: 40, ...o });
   assert.equal(first(N, mage())?.id, S.INFO.mgMenu, 'a rank-1 Mage hears Edwinna\'s menu');
   assert.equal(first(N, mage({ choice: 1 }))?.id, S.INFO.mgTake, 'choice 1: the job');
-  assert.match(info(N, S.INFO.mgTake)!.result, new RegExp(`AddItem Gold_001 ${S.MG_GOLD}[\\s\\S]*Journal MG_NchuleftBook 10\\b`, 'i'));
+  srcMatch(info(N, S.INFO.mgTake)!.result, new RegExp(`AddItem Gold_001 ${S.MG_GOLD}[\\s\\S]*Journal MG_NchuleftBook 10\\b`, 'i'));
 
   // The scripts: TG_LootMG disables exactly the nine, TG_LootMG2 enables them; Manis's gate.
   const ids = (text: string, verb: string) => [...text.matchAll(new RegExp(`"([^"]+)"->${verb}`, 'gi'))].map((m) => m[1]!.toLowerCase()).sort();
@@ -72,8 +73,8 @@ test('s1124 on the retail masters: the lines, the scripts, the hall and the plan
   assert.deepEqual(ids(db.scripts.get('tg_lootmg2')!, 'Enable'), [...S.NINE].sort(), 'TG_LootMG2 enables them again');
   const manis = db.scripts.get('manisvirmscript')!.replace(/;.*$/gm, '');
   assert.deepEqual(db.attached.get('manisvirmscript'), [S.MANIS]);
-  assert.match(manis, /GetJournalIndex TG_LootAldruhnMG/i);
-  assert.match(manis, /if \( test == 0 \)[\s\S]*?Disable[\s\S]*?if \( test >= 100 \)[\s\S]*?Disable[\s\S]*?Enable\s+ForceGreeting/i, 'Manis is up only between 0 and 100');
+  srcMatch(manis, /GetJournalIndex TG_LootAldruhnMG/i);
+  srcMatch(manis, /if \( test == 0 \)[\s\S]*?Disable[\s\S]*?if \( test >= 100 \)[\s\S]*?Disable[\s\S]*?Enable\s+ForceGreeting/i, 'Manis is up only between 0 and 100');
 
   // The hall: the nine, Manis and the chest are placed there; the chest beside AT_CHEST.
   const mages = S.HALL.mages.name.toLowerCase();

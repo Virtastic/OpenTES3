@@ -15,6 +15,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -121,28 +122,28 @@ test('OT3-1082: a creature copy moves at its gait\'s average, and steers against
 
 test('OT3-1082: character.cpp moves a creature puppet by the gait rule before its root motion', srcOpts, () => {
   const src = readFileSync(CHAR, 'utf8');
-  assert.match(src, /#include "\.\.\/mwmp\/puppetgait\.hpp"/);
+  srcMatch(src, /#include "\.\.\/mwmp\/puppetgait\.hpp"/);
   const at = src.indexOf('= mAnimation->runAnimation(');
   assert.ok(at > 0);
   const block = src.slice(at, src.indexOf('if (isMovementAnimationControlled())', at));
-  assert.match(block, /mPtr\.getType\(\) == ESM::Creature::sRecordId\s*&& MWMP::isPuppet\(/, 'creatures, and puppets only');
-  assert.match(block, /MWMP::puppetGaitScale\(/);
-  assert.match(block, /mAnimation->getVelocity\(mCurrentMovement\), mMovementAnimSpeed, animScaleComp\)/);
-  assert.match(block, /movement\.x\(\) \*= gaitScale;\s*movement\.y\(\) \*= gaitScale;/);
-  assert.match(block, /else if \(mPtr\.getClass\(\)\.isActor\(\) && !isScriptedAnimPlaying\(\)\)/, 'the root motion is the other branch');
+  srcMatch(block, /mPtr\.getType\(\) == ESM::Creature::sRecordId\s*&& MWMP::isPuppet\(/, 'creatures, and puppets only');
+  srcMatch(block, /MWMP::puppetGaitScale\(/);
+  srcMatch(block, /mAnimation->getVelocity\(mCurrentMovement\), mMovementAnimSpeed, animScaleComp\)/);
+  srcMatch(block, /movement\.x\(\) \*= gaitScale;\s*movement\.y\(\) \*= gaitScale;/);
+  srcMatch(block, /else if \(mPtr\.getClass\(\)\.isActor\(\) && !isScriptedAnimPlaying\(\)\)/, 'the root motion is the other branch');
   // The capped-playback compensation is recorded, so the gait's average does not take it twice.
-  assert.match(src, /animScaleComp = std::max\(1\.f, speedMult \/ maxSpeedMult\);\s*scale \*= animScaleComp;/);
+  srcMatch(src, /animScaleComp = std::max\(1\.f, speedMult \/ maxSpeedMult\);\s*scale \*= animScaleComp;/);
 });
 
 test('OT3-1082: mp.gaitSpeedScale hands Lua the same scale, and puppet.lua steers a creature against it', srcOpts, () => {
   const b = readFileSync(BIND, 'utf8');
   const fn = b.slice(b.indexOf('api["gaitSpeedScale"]'), b.indexOf('api["setPlayerPuppet"]'));
   assert.ok(fn.length > 0, 'the binding exists');
-  assert.match(fn, /ESM::Creature::sRecordId/);
-  assert.match(fn, /creatureGaitScale\(\s*flies, anim->getVelocity\("walkforward"\), anim->getVelocity\(run \? "runforward" : "walkforward"\)\)/);
+  srcMatch(fn, /ESM::Creature::sRecordId/);
+  srcMatch(fn, /creatureGaitScale\(\s*flies, anim->getVelocity\("walkforward"\), anim->getVelocity\(run \? "runforward" : "walkforward"\)\)/);
   const p = readFileSync(PUPPET, 'utf8');
   const top = p.slice(p.indexOf('local okT, top = pcall(speedOf, self)'), p.indexOf('local cx, cy = vx, vy'));
-  assert.match(top, /pcall\(mp\.gaitSpeedScale, self, run\)/);
-  assert.match(top, /top = top \* g/);
-  assert.match(top, /types\.Creature\.objectIsInstance\(self\)/, 'creatures only: an NPC\'s formula is its gait');
+  srcMatch(top, /pcall\(mp\.gaitSpeedScale, self, run\)/);
+  srcMatch(top, /top = top \* g/);
+  srcMatch(top, /types\.Creature\.objectIsInstance\(self\)/, 'creatures only: an NPC\'s formula is its gait');
 });

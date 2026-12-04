@@ -4,6 +4,7 @@
 // dashboard's config layer, budgets guesses, and never logs it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DASHBOARD_FILE, loadConfig } from '../src/config';
@@ -16,7 +17,7 @@ test('a generated code is XXXX-XXXX-XXXX from an alphabet with no 0/O/1/I/L, and
   const seen = new Set<string>();
   for (let i = 0; i < 50; i++) {
     const c = generateInviteCode();
-    assert.match(c, /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
+    srcMatch(c, /^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
     seen.add(c);
   }
   assert.equal(seen.size, 50);
@@ -69,7 +70,7 @@ test('boot: requireInvite with no code generates one into the dashboard layer, l
   const off = onLog((e) => lines.push(JSON.stringify(e)));
   try { ensureInviteCode(dir, cfg); } finally { off(); }
   const code = cfg.login.inviteCode;
-  assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  srcMatch(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   assert.ok(lines.some((l) => l.includes('auth.invite_code_generated')));
   assert.ok(!lines.some((l) => l.includes(code)), 'the code itself is never logged');
   assert.ok(existsSync(join(dir, DASHBOARD_FILE)));
@@ -98,7 +99,7 @@ test('rotation writes a new code and keeps the rest of the dashboard layer', () 
   const back = loadConfig(dir);
   assert.equal(back.login.inviteCode, code);
   assert.equal(back.server.name, 'Kept');
-  assert.match(readFileSync(join(dir, DASHBOARD_FILE), 'utf8'), /requireInvite = true/);
+  srcMatch(readFileSync(join(dir, DASHBOARD_FILE), 'utf8'), /requireInvite = true/);
 });
 
 test('accounts: invitedAt is absent by default and setInvited writes it through (no migration needed)', async () => {

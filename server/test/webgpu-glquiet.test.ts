@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -223,35 +224,35 @@ test('OT3-983 (5e0d6f72 follow-up): every call that reads a texture binding or t
 test('OT3-983 (5e0d6f72 follow-up): the native bind overrides defer while quiet, and the context is flushed before it goes loud', opts, () => {
   const src = readFileSync(SRC, 'utf8');
   const bind = src.slice(src.indexOf('void glBindTexture(GLenum target, GLuint texture)'), src.indexOf('void glActiveTexture(GLenum texture)'));
-  assert.match(bind, /if \(gBinds\.bindTexture\(static_cast<int>\(target\), texture\)\)/);
+  srcMatch(bind, /if \(gBinds\.bindTexture\(static_cast<int>\(target\), texture\)\)/);
   assert.ok(bind.indexOf('flushBinds();') < bind.indexOf('emscripten_glBindTexture(target, texture);'), 'untracked: flush, then forward');
-  assert.match(src, /void glActiveTexture\(GLenum texture\)\s*\{\s*if \(gBinds\.activeTexture\(static_cast<int>\(texture\)\)\)/);
+  srcMatch(src, /void glActiveTexture\(GLenum texture\)\s*\{\s*if \(gBinds\.activeTexture\(static_cast<int>\(texture\)\)\)/);
   // The flush issues the real calls and is reentrancy-safe (the context wrappers call it again).
   const flush = src.slice(src.indexOf('void flushBinds()'), src.indexOf('extern "C"', src.indexOf('void flushBinds()')));
-  assert.match(flush, /if \(gFlushing \|\| !gBinds\.pending\(\)\)\s*return;/);
-  assert.match(flush, /emscripten_glActiveTexture/);
-  assert.match(flush, /emscripten_glBindTexture/);
-  assert.match(src, /EMSCRIPTEN_KEEPALIVE void omw_wg_glq_flush_binds\(\)/);
-  assert.match(src, /EMSCRIPTEN_KEEPALIVE void omw_wg_glq_note_active\(int glEnum\)\s*\{\s*if \(!gFlushing && gBinds\.on\(\)\)/);
+  srcMatch(flush, /if \(gFlushing \|\| !gBinds\.pending\(\)\)\s*return;/);
+  srcMatch(flush, /emscripten_glActiveTexture/);
+  srcMatch(flush, /emscripten_glBindTexture/);
+  srcMatch(src, /EMSCRIPTEN_KEEPALIVE void omw_wg_glq_flush_binds\(\)/);
+  srcMatch(src, /EMSCRIPTEN_KEEPALIVE void omw_wg_glq_note_active\(int glEnum\)\s*\{\s*if \(!gFlushing && gBinds\.on\(\)\)/);
   const loud = src.slice(src.indexOf('void hiddenGlLoud()'), src.indexOf('bool hiddenGlQuiet()'));
   assert.ok(loud.indexOf('flushBinds();') >= 0 && loud.indexOf('flushBinds();') < loud.indexOf('gStateQuiet = false;'), 'flush before loud');
-  assert.match(loud, /gBinds\.stop\(\);/);
+  srcMatch(loud, /gBinds\.stop\(\);/);
   // Started from GL's active unit, only while quiet, once the bridge has routed State's own pointer.
   const start = src.slice(src.indexOf('void startLazyTextureBinds()'), src.indexOf('bool lazyTextureBindsOn()'));
-  assert.match(start, /if \(!gStateQuiet \|\| gBinds\.on\(\)\)\s*return;/);
-  assert.match(start, /emscripten_glGetIntegerv\(GL_ACTIVE_TEXTURE, &active\);[^\n]*\n\s*gBinds\.start\(active\);/);
+  srcMatch(start, /if \(!gStateQuiet \|\| gBinds\.on\(\)\)\s*return;/);
+  srcMatch(start, /emscripten_glGetIntegerv\(GL_ACTIVE_TEXTURE, &active\);[^\n]*\n\s*gBinds\.start\(active\);/);
   const bridge = readFileSync(join(ROOT, 'wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
   const sync = bridge.slice(bridge.indexOf('void syncGlQuiet(osg::State* state)'), bridge.indexOf('class EndFrameSwap'));
-  assert.match(sync, /if \(StateAccess::routeActiveTexture\(\*state, omw::wg::lazyActiveTexture\(\)\)\)\s*omw::wg::startLazyTextureBinds\(\);/);
-  assert.match(bridge, /auto& proc = static_cast<StateAccess&>\(s\)\._glActiveTexture;\s*if \(!proc \|\| !fn\)\s*return false;/);
+  srcMatch(sync, /if \(StateAccess::routeActiveTexture\(\*state, omw::wg::lazyActiveTexture\(\)\)\)\s*omw::wg::startLazyTextureBinds\(\);/);
+  srcMatch(bridge, /auto& proc = static_cast<StateAccess&>\(s\)\._glActiveTexture;\s*if \(!proc \|\| !fn\)\s*return false;/);
 });
 
 test('OT3-920: the quiet hooks are called from the WebGPU loop (omw_webgpu.cpp): every WebGPU frame, and loud on device loss', opts, () => {
   const dev = readFileSync(join(ROOT, 'wasm-build', 'webgpu', 'omw_webgpu.cpp'), 'utf8');
   const draw = dev.slice(dev.indexOf('void drawFrame()'), dev.indexOf('bool onAnimationFrame'));
-  assert.match(draw, /omw::wg::quietHiddenGl\(\);/);
+  srcMatch(draw, /omw::wg::quietHiddenGl\(\);/);
   // before the early return that the scene path takes, so it runs on every WebGPU frame
   assert.ok(draw.indexOf('quietHiddenGl') < draw.indexOf('if (g.sceneOwnsSurface)'));
   const lost = dev.slice(dev.indexOf('void onDeviceLost'), dev.indexOf('void onDevice('));
-  assert.match(lost, /omw::wg::hiddenGlLoud\(\);/);
+  srcMatch(lost, /omw::wg::hiddenGlLoud\(\);/);
 });

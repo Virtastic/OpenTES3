@@ -6,6 +6,7 @@
 import { unwire } from './helpers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { Social, INSPECT_CAP, type InspectMode } from '../src/core/social';
 import { SocialStore } from '../src/core/socialstore';
@@ -138,5 +139,5 @@ test('page: your own party row offers neither inspect nor summon', pageOpts, () 
     const line = html.split('\n').find((l) => l.includes(`cmd('social:${op}:'+pm.acct)`));
     assert.ok(line && /if \(!mine && pm\.online/.test(line), `${op} is gated on not your own row`);
   }
-  assert.match(html, /var mine = partyRowIsSelf\(pm, selfId, selfName\);/);
+  srcMatch(html, /var mine = partyRowIsSelf\(pm, selfId, selfName\);/);
 });

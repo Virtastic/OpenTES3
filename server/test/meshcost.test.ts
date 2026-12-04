@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -118,7 +119,7 @@ test('parseNif stops at a block type it does not read and keeps what came before
   assert.equal(p.blocks.length, 1);
   assert.equal(parseNif(Buffer.from('Gamebryo File Format, Version 20.0.0.5\n')).error, 'not a 4.0.0.2 NIF');
   const cut = parseNif(sampleTree().subarray(0, 300));
-  assert.match(cut.error, /past end of file/);
+  srcMatch(cut.error, /past end of file/);
 });
 
 test('analyseNif follows the loader: hidden, shadow, collision and zero-scale shapes are not drawn; equal states merge; sorted blending never merges', () => {
@@ -300,9 +301,9 @@ test('the shipped alpha block: every row of docs/MESH-HANDFIX.md marked "alpha t
   assert.deepEqual([...rowMeshes].sort(), [...meshes].sort());
   assert.ok(meshes.some((m) => !isFlora(m.replace(/\//g, '\\'))), 'the tapestries, tents, shacks and ship are listed too');
   for (const l of block) {
-    if (l.startsWith('    hash: ')) assert.match(l, /^    hash: [0-9a-f]{32}$/);
-    else if (l.startsWith('      - ')) assert.match(l, /^      - (alpha: test|\{alpha: test, shape: .+\})$/);
-    else assert.match(l, /^(  - mesh: meshes\/[a-z0-9_/]+\.nif|    # .*|    fixes:)$/);
+    if (l.startsWith('    hash: ')) srcMatch(l, /^    hash: [0-9a-f]{32}$/);
+    else if (l.startsWith('      - ')) srcMatch(l, /^      - (alpha: test|\{alpha: test, shape: .+\})$/);
+    else srcMatch(l, /^(  - mesh: meshes\/[a-z0-9_/]+\.nif|    # .*|    fixes:)$/);
   }
   assert.equal(block.filter((l) => l.startsWith('    hash: ')).length, meshes.length);
 });
@@ -620,7 +621,7 @@ test('OT3-1126: the Bitter Coast trees are hand alpha entries at threshold 64, r
   assert.deepEqual(hand.map((e) => e.mesh), ['meshes/f/flora_bc_tree_01.nif', 'meshes/f/flora_bc_tree_02.nif']);
   const doc = readFileSync(HANDFIX, 'utf8').split('\n');
   for (const e of hand) {
-    assert.match(e.hash, /^[0-9a-f]{32}$/, `${e.mesh}: keyed by its retail hash`);
+    srcMatch(e.hash, /^[0-9a-f]{32}$/, `${e.mesh}: keyed by its retail hash`);
     assert.deepEqual(e.fixes, ['{alpha: test, threshold: 64}'], `${e.mesh}: every sorted blended shape, tested at 64`);
     const rows = doc.filter((l) => l.includes(`\`${e.mesh.replace(/\//g, '\\')}\``));
     assert.ok(rows.length && rows.every((r) => r.includes('alpha test only after a visual check')), `${e.mesh}: a visual-check row`);

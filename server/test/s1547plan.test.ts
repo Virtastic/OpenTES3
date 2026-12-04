@@ -8,6 +8,7 @@
 // between, so the default 'adjacent' rule credits B), and the timer writes 55 and Stronghold 1.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,15 +24,15 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1547: one scenario of that id, party before the payment, only B rests, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1547-/.test(f)), ['s1547-stronghold-credited-friend-builds.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /export const serverEnv = scriptClassesEnv/, 'the scanner\'s tables: stageScripts come from them');
-  assert.match(s, /export const SCRIPT = 'strong_build_start_r'/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /export const serverEnv = scriptClassesEnv/, 'the scanner\'s tables: stageScripts come from them');
+  srcMatch(s, /export const SCRIPT = 'strong_build_start_r'/);
   const order = ['social:PartyAccept', 'expectInfo: INFO.paid', "reaches(b, REDORAN.quest, 50", 'quest.party_credit_scripts', "b.cmd('rest:24')", 'stored(ctx, MARKS.b)'].map((k) => s.lastIndexOf(k));
   assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!)), `the beats run in order: ${order.join(', ')}`);
-  assert.doesNotMatch(s, /a\.cmd\('rest:/, 'A never rests: A\'s timer must not be what writes 55');
-  assert.match(s, /seam\(ctx, a, `\$\{CONTRACT\} by give:/);
+  srcNoMatch(s, /a\.cmd\('rest:/, 'A never rests: A\'s timer must not be what writes 55');
+  srcMatch(s, /seam\(ctx, a, `\$\{CONTRACT\} by give:/);
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1547 \| s1547-stronghold-credited-friend-builds\.mjs \|/m, 'JOURNEY.md has the s1547 row');
+  srcMatch(journey, /^\| s1547 \| s1547-stronghold-credited-friend-builds\.mjs \|/m, 'JOURNEY.md has the s1547 row');
 });
 
 test('s1547 on the retail masters: the build timer is HR_Stronghold 50\'s driver script, 10 -> 50 is adjacent', { skip: skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata') }, () => {

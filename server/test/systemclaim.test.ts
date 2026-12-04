@@ -2,6 +2,7 @@
 // peer address, and a believed claim must authenticate within the deadline.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { Connection } from '../src/net/connection';
 import { clientIpStamp, CLIENT_IP_HEADER } from '../src/net/http';
@@ -21,7 +22,7 @@ test('a remote system claim is a player: refused as full like one', async (t) =>
   c.system = true;
   c.hello();
   const closed = await c.closed;
-  assert.match(JSON.stringify(closed ?? c.inbox), /SERVER_FULL|full/i);
+  srcMatch(JSON.stringify(closed ?? c.inbox), /SERVER_FULL|full/i);
 });
 
 test('a loopback system claim that never logs in is closed at the deadline', async (t) => {

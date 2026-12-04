@@ -12,6 +12,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,37 +43,37 @@ const CORE = ['/openmw.cfg', '/resources/vfs/scripts/mp/player.lua', '/icu/icudt
 
 test('link-openmw.sh leaves the staging copy fsroot/icudt68l.dat out of the preload', opts, () => {
   const line = /--preload-file "\$ROOT\/fsroot@\/"[^\n]*/.exec(link)![0];
-  assert.match(line, /--exclude-file "\$ROOT\/fsroot\/icudt68l\.dat"/);
+  srcMatch(line, /--exclude-file "\$ROOT\/fsroot\/icudt68l\.dat"/);
   // fnmatch is exact for a pattern without wildcards: the staged /icu copy is untouched.
-  assert.doesNotMatch(line, /icu\/icudt68l/);
+  srcNoMatch(line, /icu\/icudt68l/);
 });
 
 test('the post-link guards: one ICU file at /icu, no demo; minified and plain manifests', opts, () => {
   for (const plain of [false, true]) {
     const ok = runGuards(CORE, plain);
     assert.equal(ok.status, 0, ok.stderr);
-    assert.match(ok.stdout, /GUARDS-PASSED/);
+    srcMatch(ok.stdout, /GUARDS-PASSED/);
     const twice = runGuards([...CORE, '/icudt68l.dat'], plain);
     assert.equal(twice.status, 1);
-    assert.match(twice.stderr, /staging copy \/icudt68l\.dat/);
+    srcMatch(twice.stderr, /staging copy \/icudt68l\.dat/);
     const none = runGuards(CORE.filter((f) => !f.startsWith('/icu/')), plain);
     assert.equal(none.status, 1);
-    assert.match(none.stderr, /no \/icu\/icudt68l\.dat/);
+    srcMatch(none.stderr, /no \/icu\/icudt68l\.dat/);
     const demo = runGuards([...CORE, '/gamedata/Land.esp'], plain);
     assert.equal(demo.status, 1, 'OT3-1072: the demo back in openmw.data is refused');
-    assert.match(demo.stderr, /names \/gamedata/);
+    srcMatch(demo.stderr, /names \/gamedata/);
   }
 });
 
 test('the page points ICU_DATA at the same /icu the engine uses', { skip: !existsSync(join(ROOT, 'play', 'index.html')) && 'play/ absent' }, () => {
   const html = readFileSync(join(ROOT, 'play', 'index.html'), 'utf8');
-  assert.match(html, /ENV\.ICU_DATA='\/icu';/);
+  srcMatch(html, /ENV\.ICU_DATA='\/icu';/);
   const cpp = join(ROOT, 'openmw', 'apps', 'openmw', 'main.cpp');
-  if (existsSync(cpp)) assert.match(readFileSync(cpp, 'utf8'), /u_setDataDirectory\("\/icu"\);/);
+  if (existsSync(cpp)) srcMatch(readFileSync(cpp, 'utf8'), /u_setDataDirectory\("\/icu"\);/);
 });
 
 test('verify-images.sh refuses a prod image with the ICU data twice or not at /icu', { skip: !existsSync(join(ROOT, 'deploy', 'lib', 'verify-images.sh')) && 'deploy/ absent' }, () => {
   const v = readFileSync(join(ROOT, 'deploy', 'lib', 'verify-images.sh'), 'utf8');
-  assert.match(v, /grep -q "\\"\/icu\/icudt68l\.dat\\"" "\$d\/openmw\.js" \|\| \{ echo "FAIL/);
-  assert.match(v, /if grep -q "\\"\/icudt68l\.dat\\"" "\$d\/openmw\.js"; then echo "FAIL/);
+  srcMatch(v, /grep -q "\\"\/icu\/icudt68l\.dat\\"" "\$d\/openmw\.js" \|\| \{ echo "FAIL/);
+  srcMatch(v, /if grep -q "\\"\/icudt68l\.dat\\"" "\$d\/openmw\.js"; then echo "FAIL/);
 });

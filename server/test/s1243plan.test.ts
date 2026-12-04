@@ -8,6 +8,7 @@
 // Guides placed in the halls it names, each listing the other hall as a Travel row.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -26,13 +27,13 @@ test('s1243: one scenario of that id, managed peer, relog + restart, waits by wa
   const s = await load();
   assert.equal(s.managedPeer, true);
   const src = readFileSync(FILE, 'utf8');
-  for (const step of [/relogFresh\(ctx, a, 'gg-a', BOOT\)/, /restartAndRejoin\(ctx, \[a, b\]\)/, /ride\(ctx, a, DEST_GUIDE, HALL/]) assert.match(src, step);
-  assert.doesNotMatch(src, /window\.omw\.state\.cell\|\|""\) === \$\{JSON\.stringify\((HALL|DEST)\)\}/, 'an interior is waited for through inCellExpr / waitInCell (the mirror is lower-cased)');
+  for (const step of [/relogFresh\(ctx, a, 'gg-a', BOOT\)/, /restartAndRejoin\(ctx, \[a, b\]\)/, /ride\(ctx, a, DEST_GUIDE, HALL/]) srcMatch(src, step);
+  srcNoMatch(src, /window\.omw\.state\.cell\|\|""\) === \$\{JSON\.stringify\((HALL|DEST)\)\}/, 'an interior is waited for through inCellExpr / waitInCell (the mirror is lower-cased)');
   const bot = readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'questbot.lua'), 'utf8');
-  assert.match(bot, /'\^travel:\(\.\+\)\$'/, 'questbot.lua parses travel:<name>');
+  srcMatch(bot, /'\^travel:\(\.\+\)\$'/, 'questbot.lua parses travel:<name>');
   const row = readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').split('\n').find((l) => l.startsWith('| s1243 | '));
   assert.ok(row, 'JOURNEY.md has the s1243 row');
-  assert.match(row, /^\| s1243 \| s1243-mages-guild-guide-two-players\.mjs \|.*OT3-1030/);
+  srcMatch(row, /^\| s1243 \| s1243-mages-guild-guide-two-players\.mjs \|.*OT3-1030/);
 });
 
 test('s1243: the fare is read off the Travel row by its cell name, case-blind; a missing row is NaN', { skip }, async () => {

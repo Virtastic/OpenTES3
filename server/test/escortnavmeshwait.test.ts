@@ -15,6 +15,7 @@
 // Fails on 0c280598 at the first check.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,7 +43,7 @@ const code = (s: string): string => s.replace(/\/\/[^\n]*/g, '');
 
 test('the web build never waits for the navmesh (the difference from desktop this fix answers)', { skip }, () => {
   const wait = body(read(DN, 'asyncnavmeshupdater.cpp'), 'void AsyncNavMeshUpdater::wait(');
-  assert.match(wait, /#ifdef __EMSCRIPTEN__[\s\S]*?return;\s*#endif/, 'wait() returns at once under emscripten');
+  srcMatch(wait, /#ifdef __EMSCRIPTEN__[\s\S]*?return;\s*#endif/, 'wait() returns at once under emscripten');
 });
 
 test('the navigator says whether tiles between two points are still queued or being built', { skip }, () => {
@@ -50,24 +51,24 @@ test('the navigator says whether tiles between two points are still queued or be
   const at = full.indexOf('virtual bool hasPendingTiles(');
   assert.ok(at >= 0, 'Navigator declares hasPendingTiles');
   const nav = full.slice(at, at + 300); // fail small: never the whole header in the diff
-  assert.match(nav, /virtual bool hasPendingTiles\(\s*const AgentBounds& \/\*agentBounds\*\/, const osg::Vec3f& \/\*start\*\/, const osg::Vec3f& \/\*end\*\/\) const\s*\{\s*return false;\s*\}/,
+  srcMatch(nav, /virtual bool hasPendingTiles\(\s*const AgentBounds& \/\*agentBounds\*\/, const osg::Vec3f& \/\*start\*\/, const osg::Vec3f& \/\*end\*\/\) const\s*\{\s*return false;\s*\}/,
     'Navigator::hasPendingTiles defaults to false (the stub, a build with no navmesh, has nothing pending)');
   assert.ok(/bool hasPendingTiles\([^)]*\) const override;/.test(read(DN, 'navigatorimpl.hpp')), 'NavigatorImpl overrides it');
-  assert.match(code(body(read(DN, 'navigatorimpl.cpp'), 'bool NavigatorImpl::hasPendingTiles(')),
+  srcMatch(code(body(read(DN, 'navigatorimpl.cpp'), 'bool NavigatorImpl::hasPendingTiles(')),
     /return mNavMeshManager\.hasPendingTiles\(agentBounds, start, end\);/, 'NavigatorImpl asks the manager');
   const mgr = code(body(read(DN, 'navmeshmanager.cpp'), 'bool NavMeshManager::hasPendingTiles('));
-  assert.match(mgr, /toNavMeshTilePosition\(mSettings\.mRecast, start\)/, 'the start\'s tile');
-  assert.match(mgr, /toNavMeshTilePosition\(mSettings\.mRecast, end\)/, 'the end\'s tile');
-  assert.match(mgr, /std::min\(a\.x\(\), b\.x\(\)\) - 1/, 'the box around both, one tile of margin');
-  assert.match(mgr, /std::max\(a\.y\(\), b\.y\(\)\) \+ 1/, 'the box around both, one tile of margin');
+  srcMatch(mgr, /toNavMeshTilePosition\(mSettings\.mRecast, start\)/, 'the start\'s tile');
+  srcMatch(mgr, /toNavMeshTilePosition\(mSettings\.mRecast, end\)/, 'the end\'s tile');
+  srcMatch(mgr, /std::min\(a\.x\(\), b\.x\(\)\) - 1/, 'the box around both, one tile of margin');
+  srcMatch(mgr, /std::max\(a\.y\(\), b\.y\(\)\) \+ 1/, 'the box around both, one tile of margin');
   const upd = code(body(read(DN, 'asyncnavmeshupdater.cpp'), 'bool AsyncNavMeshUpdater::hasPendingTiles('));
-  assert.match(upd, /std::get<0>\(v\) == agentBounds/, 'this agent\'s navmesh only');
-  assert.match(upd, /std::scoped_lock lock\(mMutex\);\s*if \(std::any_of\(mPushed\.begin\(\), mPushed\.end\(\), inRange\)\)\s*return true;/,
+  srcMatch(upd, /std::get<0>\(v\) == agentBounds/, 'this agent\'s navmesh only');
+  srcMatch(upd, /std::scoped_lock lock\(mMutex\);\s*if \(std::any_of\(mPushed\.begin\(\), mPushed\.end\(\), inRange\)\)\s*return true;/,
     'a tile pushed for (re)generation counts, read under the updater\'s mutex');
-  assert.match(upd, /mProcessingTiles\.lockConst\(\);\s*return std::any_of\(locked->begin\(\), locked->end\(\), inRange\);/,
+  srcMatch(upd, /mProcessingTiles\.lockConst\(\);\s*return std::any_of\(locked->begin\(\), locked->end\(\), inRange\);/,
     'a tile being built now counts');
-  assert.doesNotMatch(upd, /mPresentTiles/, 'an absent tile nobody pushed is empty space, not pending');
-  assert.doesNotMatch(upd, /wait/, 'never blocks on the worker (the browser main thread calls it)');
+  srcNoMatch(upd, /mPresentTiles/, 'an absent tile nobody pushed is empty space, not pending');
+  srcNoMatch(upd, /wait/, 'never blocks on the worker (the browser main thread calls it)');
 });
 
 test('pathTo plans by the pathgrid, provisionally, while the interior\'s tiles are pending (web only)', { skip }, () => {
@@ -76,32 +77,32 @@ test('pathTo plans by the pathgrid, provisionally, while the interior\'s tiles a
   const m = /#ifdef __EMSCRIPTEN__([\s\S]*?)#endif\s*mPathFinder\.buildLimitedPath\(/.exec(path);
   assert.ok(m, 'an emscripten-only branch sits right before the navmesh plan');
   const branch = m[1] ?? '';
-  assert.match(branch, /pathgrid != nullptr && !pathgrid->mPoints\.empty\(\)/, 'only a cell with a pathgrid');
-  assert.match(branch, /!actor\.getCell\(\)->getCell\(\)->isExterior\(\)/, 'only an interior');
-  assert.match(branch, /world->getNavigator\(\)->hasPendingTiles\(agentBounds, position, dest\)/,
+  srcMatch(branch, /pathgrid != nullptr && !pathgrid->mPoints\.empty\(\)/, 'only a cell with a pathgrid');
+  srcMatch(branch, /!actor\.getCell\(\)->getCell\(\)->isExterior\(\)/, 'only an interior');
+  srcMatch(branch, /world->getNavigator\(\)->hasPendingTiles\(agentBounds, position, dest\)/,
     'only while tiles between the actor and its destination are pending');
-  assert.match(branch, /mPathFinder\.buildProvisionalPath\(actor, position, dest, pathgridGraph\)/, 'the pathgrid plan');
-  assert.match(branch, /if \(!provisional\)\s*$/, 'the navmesh plan runs when no provisional one was made');
+  srcMatch(branch, /mPathFinder\.buildProvisionalPath\(actor, position, dest, pathgridGraph\)/, 'the pathgrid plan');
+  srcMatch(branch, /if \(!provisional\)\s*$/, 'the navmesh plan runs when no provisional one was made');
 });
 
 test('a provisional path is planned again once its tiles are built', { skip }, () => {
   const recalc = code(body(read(MECH, 'aipackage.cpp'), 'bool MWMechanics::AiPackage::doesPathNeedRecalc('));
-  assert.match(recalc, /if \(mPathFinder\.isProvisional\(\)\)\s*\{[\s\S]*return !world->getNavigator\(\)->hasPendingTiles\(\s*world->getPathfindingAgentBounds\(actor\), actor\.getRefData\(\)\.getPosition\(\)\.asVec3\(\), newDest\);/,
+  srcMatch(recalc, /if \(mPathFinder\.isProvisional\(\)\)\s*\{[\s\S]*return !world->getNavigator\(\)->hasPendingTiles\(\s*world->getPathfindingAgentBounds\(actor\), actor\.getRefData\(\)\.getPosition\(\)\.asVec3\(\), newDest\);/,
     'provisional + nothing pending = plan again');
-  assert.match(recalc, /mPathFinder\.getPath\(\)\.empty\(\) \|\| getPathDistance\(actor, mPathFinder\.getPath\(\)\.back\(\), newDest\) > 10\s*\|\| mPathFinder\.getPathCell\(\) != actor\.getCell\(\)\)\s*return true;/,
+  srcMatch(recalc, /mPathFinder\.getPath\(\)\.empty\(\) \|\| getPathDistance\(actor, mPathFinder\.getPath\(\)\.back\(\), newDest\) > 10\s*\|\| mPathFinder\.getPathCell\(\) != actor\.getCell\(\)\)\s*return true;/,
     'the vanilla reasons to plan again stand');
 });
 
 test('only buildProvisionalPath marks a path provisional; every other builder clears it', { skip }, () => {
   const hpp = read(MECH, 'pathfinding.hpp');
-  assert.match(code(body(hpp, 'void clearPath()')), /mProvisional = false;/, 'clearPath');
+  srcMatch(code(body(hpp, 'void clearPath()')), /mProvisional = false;/, 'clearPath');
   assert.ok(hpp.includes('bool mProvisional = false;'), 'off by default');
   const cpp = read(MECH, 'pathfinding.cpp');
   const prov = code(body(cpp, 'bool PathFinder::buildProvisionalPath('));
-  assert.match(prov, /mCell = actor\.getCell\(\);\s*buildPathByPathgridImpl\(actor, startPoint, endPoint, pathgridGraph, std::back_inserter\(mPath\)\);/,
+  srcMatch(prov, /mCell = actor\.getCell\(\);\s*buildPathByPathgridImpl\(actor, startPoint, endPoint, pathgridGraph, std::back_inserter\(mPath\)\);/,
     'the cell is set before the pathgrid walk reads it');
-  assert.match(prov, /mProvisional = mConstructed;\s*return mConstructed;/, 'provisional only when it built something');
+  srcMatch(prov, /mProvisional = mConstructed;\s*return mConstructed;/, 'provisional only when it built something');
   for (const sig of ['void PathFinder::buildStraightPath(', 'void PathFinder::buildPathByNavMesh(', 'void PathFinder::buildPath(']) {
-    assert.match(code(body(cpp, sig)), /mProvisional = false;/, sig + ' clears the mark');
+    srcMatch(code(body(cpp, sig)), /mProvisional = false;/, sig + ' clears the mark');
   }
 });

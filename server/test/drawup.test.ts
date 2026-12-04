@@ -11,6 +11,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -286,9 +287,9 @@ test('OT3-1106: DRAWUP_QUERY -- page switches pass, anything that could break th
     assert.ok(m.drawupQuery(q).error, `refused: ${q}`);
   // The sheet names the run.
   const sheet = m.drawupSheet({ renderer: 'webgl2', segments: [], query: '&noshadow=1' });
-  assert.match(sheet, /<title>s1280 draw-up webgl2 &amp;noshadow=1<\/title>/);
-  assert.match(sheet, /page switches &amp;noshadow=1/);
-  assert.doesNotMatch(m.drawupSheet({ renderer: 'webgl2', segments: [] }), /page switches/);
+  srcMatch(sheet, /<title>s1280 draw-up webgl2 &amp;noshadow=1<\/title>/);
+  srcMatch(sheet, /page switches &amp;noshadow=1/);
+  srcNoMatch(m.drawupSheet({ renderer: 'webgl2', segments: [] }), /page switches/);
 });
 
 test('the frame state: parsed from the page read, and what changed between two frames', opts, async () => {
@@ -308,7 +309,7 @@ test('the frame state: parsed from the page read, and what changed between two f
   const d = m.stateDelta(s, t).map((x: Any) => x.what);
   assert.deepEqual(d, ['view distance', 'sky', 'paging chunks', 'streamed reads', 'frame ms', 'lights']);
   assert.deepEqual(m.stateDelta(s, s), []);
-  assert.match(m.stateSummary([s, t]), /view distance 8192\/7168 \(pinned\).*paging \+1 chunks.*light stats recorded.*shadow stats not exposed/);
+  srcMatch(m.stateSummary([s, t]), /view distance 8192\/7168 \(pinned\).*paging \+1 chunks.*light stats recorded.*shadow stats not exposed/);
   // FRAME_STATE is one expression the page can run.
   assert.doesNotThrow(() => new Function(`return ${m.FRAME_STATE}`));
 });
@@ -337,7 +338,7 @@ test('OT3-1105: a raw read with the engine light and shadow counters; what chang
   // An engine without them (release, or a bake before the hooks) reads null and the summary says so.
   const none = { ...s, lights: null, shadows: null };
   assert.deepEqual(m.stateDelta(none, none), []);
-  assert.match(m.stateSummary([none]), /light stats not exposed by this engine; shadow stats not exposed/);
+  srcMatch(m.stateSummary([none]), /light stats not exposed by this engine; shadow stats not exposed/);
 });
 
 test('settings.cfg sections and the field of view', opts, async () => {
@@ -391,28 +392,28 @@ test('the findings: boxes per frame, the frames kept at full resolution, the gat
   const seg = { key: 'a-noon', place: 'a', hour: 'noon', what: 'w', sequences: [{ kind: 'turn', frames: 12, durationMs: 2400, moving: true, sheet: 's.png', strip: 't.png', sheetW: 100, sheetH: 50,
     cols: 8, cell: { w: 10, h: 5, gap: 2 }, kept: [{ k: 6, file: 'f006.png', marked: 'f006-marked.png' }], findings: f, counts: r.counts, stateSummary: 'x' }] };
   const html = m.drawupSheet({ renderer: 'webgl2', engine: 'e', at: 'now', segments: [seg] });
-  assert.match(html, /<h1>s1280 visual draw-up: webgl2<\/h1>/);
-  assert.match(html, /class="k-flip">flip/);
-  assert.match(html, /f006-marked\.png/);
+  srcMatch(html, /<h1>s1280 visual draw-up: webgl2<\/h1>/);
+  srcMatch(html, /class="k-flip">flip/);
+  srcMatch(html, /f006-marked\.png/);
   const idx = m.drawupIndex({ webgl2: { engine: 'e', at: 'now', segments: [seg] }, webgpu: null });
-  assert.match(idx, /webgl2-drawup\.html/);
-  assert.doesNotMatch(idx, /webgpu-drawup\.html/);
+  srcMatch(idx, /webgl2-drawup\.html/);
+  srcNoMatch(idx, /webgpu-drawup\.html/);
 });
 
 test('s1280 exists, is a measurement on the drawup module, and has its JOURNEY row', opts, async () => {
   const scen = join(WB, 'mp-scenarios', 's1280-visual-drawup.mjs');
   assert.ok(existsSync(scen));
   const src = readFileSync(scen, 'utf8');
-  assert.match(src, /measuring\(\)/, 'skips unless MEASURE_ON=1');
-  assert.match(src, /from '\.\.\/drawup\.mjs'/);
-  assert.match(src, /openPass\(/, 'one pass per renderer (_webgpuab.mjs)');
-  assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s1280 \| s1280-visual-drawup\.mjs \|/m);
+  srcMatch(src, /measuring\(\)/, 'skips unless MEASURE_ON=1');
+  srcMatch(src, /from '\.\.\/drawup\.mjs'/);
+  srcMatch(src, /openPass\(/, 'one pass per renderer (_webgpuab.mjs)');
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /^\| s1280 \| s1280-visual-drawup\.mjs \|/m);
   // OT3-1106: the query reaches the client's URL, is refused as a failure, and is on the record.
-  assert.match(src, /const QUERY = drawupQuery\(process\.env\.DRAWUP_QUERY\);/);
-  assert.match(src, /assert\.ok\(!QUERY\.error, QUERY\.error\)/);
-  assert.match(src, /ctx\.launchClient\('drawup', `&tier=\$\{TIER\}\$\{QUERY\.query\}`/);
-  assert.match(src, /manifest\.checks\.query = QUERY\.query;/);
-  assert.match(src, /query: QUERY\.query,/);
+  srcMatch(src, /const QUERY = drawupQuery\(process\.env\.DRAWUP_QUERY\);/);
+  srcMatch(src, /assert\.ok\(!QUERY\.error, QUERY\.error\)/);
+  srcMatch(src, /ctx\.launchClient\('drawup', `&tier=\$\{TIER\}\$\{QUERY\.query\}`/);
+  srcMatch(src, /manifest\.checks\.query = QUERY\.query;/);
+  srcMatch(src, /query: QUERY\.query,/);
 });
 
 // OT3-1106: night frames. The world's texture at a night level (4-20), a region of it darker still (3-5).
@@ -480,7 +481,7 @@ test('OT3-1120: an anchor with black land or warning magenta fails, a clean nigh
   const bad = m.anchorCheck(hill, m.placeNamed('balmora-street'), 'balmora-street-noon');
   assert.equal(bad.blackLand.black, true);
   assert.equal(bad.problems.length, 1);
-  assert.match(bad.problems[0], /^balmora-street-noon: black land \(OT3-811\): \d+(\.\d)?% .*terraindiag=1/);
+  srcMatch(bad.problems[0], /^balmora-street-noon: black land \(OT3-811\): \d+(\.\d)?% .*terraindiag=1/);
   // Just under and over the 0.5% line.
   const rows = Math.floor(H * 0.78), band = rows * W;
   // A solid square whose 3x3-black interior is about n pixels (blackLand counts solid patches only, OT3-811).
@@ -494,15 +495,15 @@ test('OT3-1120: an anchor with black land or warning magenta fails, a clean nigh
   const tex = still([60, 70, 50], (x, y) => (x >= 100 && x < 104 && y >= 20 && y < 24 ? [200, 0, 210] : null));
   const t = m.anchorCheck(tex, null, 'x');
   assert.equal(t.magenta.pixels, 16);
-  assert.match(t.problems.join(), /missing textures: 16 warning-magenta pixels/);
+  srcMatch(t.problems.join(), /missing textures: 16 warning-magenta pixels/);
   assert.equal(m.anchorCheck(still([120, 60, 130])).problems.length, 0, 'a purple with green is not the warning colour');
   assert.equal(m.BLACK_MAX, 0.005);
 });
 
 test('OT3-1120: s1280 checks every anchor still, both shot paths, and fails on what it finds', opts, () => {
   const src = readFileSync(join(WB, 'mp-scenarios', 's1280-visual-drawup.mjs'), 'utf8');
-  assert.match(src, /const chk = anchorCheck\(img, place\);/);
-  assert.match(src, /for \(const m of chk\.problems\) fail\(/);
-  assert.match(src, /const \{ shot, img \} = await pass\.shot\([\s\S]{0,200}checkAnchor\(img\);/, 'the pinned anchor');
-  assert.match(src, /checkAnchor\(decodePng\(readFileSync\(join\(OUT, file\)\)\)\);/, 'the DRAWUP_VD=free anchor');
+  srcMatch(src, /const chk = anchorCheck\(img, place\);/);
+  srcMatch(src, /for \(const m of chk\.problems\) fail\(/);
+  srcMatch(src, /const \{ shot, img \} = await pass\.shot\([\s\S]{0,200}checkAnchor\(img\);/, 'the pinned anchor');
+  srcMatch(src, /checkAnchor\(decodePng\(readFileSync\(join\(OUT, file\)\)\)\);/, 'the DRAWUP_VD=free anchor');
 });

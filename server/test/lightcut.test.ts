@@ -10,6 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,8 +45,8 @@ test('OT3-1071: the host test of the cut passes (a chunk split keeps the lamps t
     const run = spawnSync(exe, [], { encoding: 'utf8', maxBuffer: 1 << 20 });
     const out = String(run.stdout ?? '');
     assert.equal(run.status, 0, `lightcut host test failed:\n${out.split('\n').filter((l) => l.startsWith('FAIL')).join('\n') || out.slice(-2000)}`);
-    assert.match(out, /0 failure\(s\)/);
-    assert.match(out, /^ok {3}the old centre-distance cut loses \d+ lamps/m, 'the test still shows the old cut popping');
+    srcMatch(out, /0 failure\(s\)/);
+    srcMatch(out, /^ok {3}the old centre-distance cut loses \d+ lamps/m, 'the test still shows the old cut popping');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -53,19 +54,19 @@ test('OT3-1071: the host test of the cut passes (a chunk split keeps the lamps t
 
 test('OT3-1071: pushLightState cuts with LightCut::select, not the centre-distance sort', engine, () => {
   const body = pushLightState();
-  assert.match(body, /LightCut::select\(bound, mCutLights, maxLights, mHeldIds, mCutWinners\)/);
-  assert.doesNotMatch(body, /nodeBound\.center\(\) - left->mViewBound\.center\(\)/, 'the old key (distance to the bound centre) is gone');
-  assert.doesNotMatch(body, /mLightList\.resize\(maxLights\)/, 'no plain resize after a sort');
+  srcMatch(body, /LightCut::select\(bound, mCutLights, maxLights, mHeldIds, mCutWinners\)/);
+  srcNoMatch(body, /nodeBound\.center\(\) - left->mViewBound\.center\(\)/, 'the old key (distance to the bound centre) is gone');
+  srcNoMatch(body, /mLightList\.resize\(maxLights\)/, 'no plain resize after a sort');
   // The held list is the first view's, refreshed once per frame.
-  assert.match(body, /if \(newFrame\)\s*\{\s*mHeldIds\.clear\(\);/);
-  assert.match(read(lmh), /std::vector<int> mHeldIds;/);
+  srcMatch(body, /if \(newFrame\)\s*\{\s*mHeldIds\.clear\(\);/);
+  srcMatch(read(lmh), /std::vector<int> mHeldIds;/);
 });
 
 test('OT3-1071: the cut key is the gap to the bound over the reach; ties by reach then id; a held lamp needs a margin to lose', engine, () => {
   const src = read(cut);
-  assert.match(src, /std::sqrt\(dx \* dx \+ dy \* dy \+ dz \* dz\) - bound\.radius/, 'the distance to the nearest point of the sphere');
-  assert.match(src, /outside \/ light\.reach/);
-  assert.match(src, /return lights\[a\]\.reach > lights\[b\]\.reach;\s*return lights\[a\]\.id < lights\[b\]\.id;/);
+  srcMatch(src, /std::sqrt\(dx \* dx \+ dy \* dy \+ dz \* dz\) - bound\.radius/, 'the distance to the nearest point of the sphere');
+  srcMatch(src, /outside \/ light\.reach/);
+  srcMatch(src, /return lights\[a\]\.reach > lights\[b\]\.reach;\s*return lights\[a\]\.id < lights\[b\]\.id;/);
   const factor = Number(/kHoldFactor = ([\d.]+)f/.exec(src)?.[1]);
   const slack = Number(/kHoldSlack = ([\d.]+)f/.exec(src)?.[1]);
   assert.ok(factor >= 1.1 && factor <= 1.5, `hold factor ${factor}: a margin, not a lock`);
@@ -76,13 +77,13 @@ test('OT3-1049: the light-list StateSet cache is keyed by the view matrix and th
   const src = read(lm);
   const fn = src.slice(src.indexOf('osg::ref_ptr<osg::StateSet> LightManager::getLightListStateSet('));
   const head = fn.slice(0, fn.indexOf('mLightListStateSetCache.find(key)'));
-  assert.match(head, /lightListStateSetKey\(\*viewMatrix, lightList\)/, 'the key takes the view');
-  assert.doesNotMatch(head, /std::vector<int> key;\s*key\.reserve\(lightList\.size\(\)\);/, 'not the ids alone');
+  srcMatch(head, /lightListStateSetKey\(\*viewMatrix, lightList\)/, 'the key takes the view');
+  srcNoMatch(head, /std::vector<int> key;\s*key\.reserve\(lightList\.size\(\)\);/, 'not the ids alone');
   const keyFn = src.slice(src.indexOf('std::vector<int> lightListStateSetKey('), src.indexOf('bool sameView('));
-  assert.match(keyFn, /std::memcpy\(key\.data\(\), view\.ptr\(\), viewInts \* sizeof\(int\)\)/, 'the 16 values as raw bits first');
-  assert.match(keyFn, /key\.push_back\(bound->mLightSource->getId\(\)\)/, 'then the ids');
+  srcMatch(keyFn, /std::memcpy\(key\.data\(\), view\.ptr\(\), viewInts \* sizeof\(int\)\)/, 'the 16 values as raw bits first');
+  srcMatch(keyFn, /key\.push_back\(bound->mLightSource->getId\(\)\)/, 'then the ids');
   const body = pushLightState();
-  assert.match(body, /if \(newFrame \|\| !mHasView \|\| !sameView\(mLastView, \*viewMatrix\)\)/,
+  srcMatch(body, /if \(newFrame \|\| !mHasView \|\| !sameView\(mLastView, \*viewMatrix\)\)/,
     'the list is picked again when a camera with another view culls the node in the same frame');
-  assert.match(body, /mLastView = \*viewMatrix;/);
+  srcMatch(body, /mLastView = \*viewMatrix;/);
 });

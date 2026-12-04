@@ -7,6 +7,7 @@
 // deploy/ is outside server/, so this skips in the peer image build.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -34,8 +35,8 @@ test('verify-images.sh: the single-quoted node -e block holds no single quote', 
 
 test('verify-images.sh requires door-links.json and cell-water.json to hold entries', { skip: !existsSync(verify) && 'deploy/ absent' }, () => {
   const s = readFileSync(verify, 'utf8');
-  assert.match(s, /door-links\.json has no links/);
-  assert.match(s, /cell-water\.json has no water levels/);
-  assert.match(s, /weather-regions\.json has no regions or cells/); // OT3-582
-  assert.match(s, /content-table\.json has no magic\.enchantCaps/); // OT3-1063 (release 7, s1335)
+  srcMatch(s, /door-links\.json has no links/);
+  srcMatch(s, /cell-water\.json has no water levels/);
+  srcMatch(s, /weather-regions\.json has no regions or cells/); // OT3-582
+  srcMatch(s, /content-table\.json has no magic\.enchantCaps/); // OT3-1063 (release 7, s1335)
 });

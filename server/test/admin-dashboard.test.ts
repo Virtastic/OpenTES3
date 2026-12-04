@@ -10,6 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
@@ -116,7 +117,7 @@ test('the setup key does not let you seize an existing account', async (t) => {
     method: 'POST', body: { name: 'Victim', password: 'attacker-chosen-passphrase', setupKey: key },
   });
   assert.equal(seize.status, 400);
-  assert.match((await seize.json() as { error: string }).error, /already exists/);
+  srcMatch((await seize.json() as { error: string }).error, /already exists/);
 
   // The victim's own password still works, and still grants nothing.
   assert.equal((await call('/login', {
@@ -173,7 +174,7 @@ test('weak passwords are refused at owner creation', async (t) => {
 
 test('passwordProblem accepts a reasonable passphrase', () => {
   assert.equal(passwordProblem('correct horse battery staple', 'admin'), null);
-  assert.match(String(passwordProblem('short', 'admin')), /12 characters/);
+  srcMatch(String(passwordProblem('short', 'admin')), /12 characters/);
 });
 
 // ---------------------------------------------------------------------------------------
@@ -378,7 +379,7 @@ test('the last owner cannot demote themselves out of the building', async (t) =>
   const token = await makeOwner(call, dataDir);
   const r = await call('/accounts/role', { method: 'POST', token, body: { name: OWNER.name, role: 'viewer' } });
   assert.equal(r.status, 400);
-  assert.match((await r.json() as { error: string }).error, /only owner/);
+  srcMatch((await r.json() as { error: string }).error, /only owner/);
 });
 
 // ---------------------------------------------------------------------------------------
@@ -402,7 +403,7 @@ test('enrolling two-factor requires proving a live code first', async (t) => {
 
   const enrol = await call('/totp/enroll', { method: 'POST', token });
   const { secret, uri } = await enrol.json() as { secret: string; uri: string };
-  assert.match(uri, /^otpauth:\/\/totp\//);
+  srcMatch(uri, /^otpauth:\/\/totp\//);
   assert.ok(secret.length >= 16);
 
   const wrong = await call('/totp/confirm', { method: 'POST', token, body: { code: '000000' } });
@@ -432,7 +433,7 @@ test('settings save to the dashboard file and never touch config.toml', async (t
   assert.equal(readFileSync(operatorFile, 'utf8'), original,
     'the operator\'s hand-written file and its comments must survive byte for byte');
   const written = readFileSync(join(dataDir, 'config.dashboard.toml'), 'utf8');
-  assert.match(written, /Renamed World/);
+  srcMatch(written, /Renamed World/);
 });
 
 test('an invalid value is refused at the form, not discovered at the next boot', async (t) => {
@@ -440,7 +441,7 @@ test('an invalid value is refused at the form, not discovered at the next boot',
   const token = await makeOwner(call, dataDir);
   const r = await call('/settings/server', { method: 'PUT', token, body: { maxPlayers: 'not a number' } });
   assert.equal(r.status, 400);
-  assert.match((await r.json() as { error: string }).error, /maxPlayers/);
+  srcMatch((await r.json() as { error: string }).error, /maxPlayers/);
 });
 
 test('settings survive a restart, and the view reports what is overridden', async (t) => {
@@ -705,7 +706,7 @@ test('the dashboard page and its vendored assets are served', async (t) => {
   const { base } = await boot(t);
   const page = await fetch(`${base}/admin`);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /OpenTES3 admin/);
+  srcMatch(await page.text(), /OpenTES3 admin/);
 
   for (const asset of ['app.js', 'app.css', 'vendor/adminlte.min.css', 'vendor/bootstrap.bundle.min.js']) {
     const r = await fetch(`${base}/admin/static/${asset}`);
@@ -758,7 +759,7 @@ test('setup mode survives finishing the wizard, and reports itself unhealthy thr
 
   const before = await fetch(`${base}/healthz`);
   assert.equal(before.status, 503, 'a server that cannot host a world must not answer "ok"');
-  assert.match(await before.text(), /not ready/);
+  srcMatch(await before.text(), /not ready/);
 
   const setupKey = readFileSync(join(dataDir, 'setup-token'), 'utf8').trim();
   const created = await fetch(`${base}/admin/api/setup/owner`, {

@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer, type RunningServer } from '../src/server';
 import type { DeepPartial, Config } from '../src/config';
 import { TestClient, tmpDataDir } from './helpers';
@@ -102,7 +103,7 @@ test('journal, factions and crime are per character', async (t) => {
       'the script-changed faction reaction comes back');
     // OT3-454: the sync names its journal (character + revision), so a rejoin of the same one
     // keeps stages its engine reached while the last link was dying.
-    assert.match(String((sync.value as { epoch?: unknown }).epoch), /^.+:$/, 'character and the first revision');
+    srcMatch(String((sync.value as { epoch?: unknown }).epoch), /^.+:$/, 'character and the first revision');
     // Bob, who reported nothing, gets an empty map (not Alice's).
     b.sendEvent('ResyncRequest', { cellKey: '0,0' }); // any round-trip to keep b alive
     back.close();

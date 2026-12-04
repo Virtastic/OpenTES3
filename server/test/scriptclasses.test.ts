@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Quests } from '../src/core/quests';
@@ -90,7 +91,7 @@ test('the script-class table is well-formed: known classes, each id in one class
   const seen = new Map<string, string>();
   for (const [, cls = '', list = ''] of classes) {
     for (const [, id = ''] of list.matchAll(/['"]([^'"]*)['"]/g)) {
-      assert.match(id, /^[A-Za-z0-9_ ]{1,64}$/, `${cls}: ${JSON.stringify(id)} is not a script id`);
+      srcMatch(id, /^[A-Za-z0-9_ ]{1,64}$/, `${cls}: ${JSON.stringify(id)} is not a script id`);
       const key = id.toLowerCase();
       assert.equal(seen.get(key), undefined, `${id} is in both ${seen.get(key)} and ${cls}`);
       seen.set(key, cls);

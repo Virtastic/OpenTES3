@@ -7,19 +7,20 @@
 // the writ), the landings, and the matrix planner's lines and Sadus's journal seams.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { filters, infoOf, landingOf, loadedAt, plansOf, resultHas, retail, scriptOn, shape, skipRetail, skipUnless } from './tmaplan';
 
 const FILE = 's1162-morag-tong-writ-party.mjs';
 
 test('s1162: one scenario of that id, the party, the kill by blows, the gate check, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /partyUp\(ctx, a, \[\[b, 'mtp-b'\]\]\)/, 'the launch label of B is the party invite\'s');
-  assert.match(s, /pair\(ctx, 'mtp', CELL\)/);
-  assert.match(s, /killUntil\(ctx, a, TORIS,/, 'A kills with blows through the peer; B never strikes');
+  srcMatch(s, /partyUp\(ctx, a, \[\[b, 'mtp-b'\]\]\)/, 'the launch label of B is the party invite\'s');
+  srcMatch(s, /pair\(ctx, 'mtp', CELL\)/);
+  srcMatch(s, /killUntil\(ctx, a, TORIS,/, 'A kills with blows through the peer; B never strikes');
   assert.ok(!/(killUntil|hitUntil)\(ctx, b,|b\.cmd\(`hitn:/.test(s), 'B never strikes');
-  assert.match(s, /stageByHook\(ctx, a, YASAL, 100,/, 'only A has the earlier writ');
-  assert.match(s, /f\.add\(`B, a co-present party member/);
-  assert.match(s, /f\.add\(`B, without \$\{YASAL\}/);
+  srcMatch(s, /stageByHook\(ctx, a, YASAL, 100,/, 'only A has the earlier writ');
+  srcMatch(s, /f\.add\(`B, a co-present party member/);
+  srcMatch(s, /f\.add\(`B, without \$\{YASAL\}/);
   // OT3-1463: for B the gate holding means Eno never lists "sarayn sadus" (no INFO passes), so the
   // bot's "not-offered" is the pass, not a thrown step (59a34a14 proof).
   const at = s.indexOf("converse(ctx, b, ENO, [{ topic: 'sarayn sadus' }]");

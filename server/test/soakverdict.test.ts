@@ -5,6 +5,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -111,7 +112,7 @@ test('missing data fails, never passes', () => {
 test('evaluateDir reads step directories; an empty results dir is a FAIL verdict', () => {
   const out = tmpDir('soakverdict-');
   try {
-    assert.match(report(evaluateDir(out)), /VERDICT: FAIL \(no steps found\)/);
+    srcMatch(report(evaluateDir(out)), /VERDICT: FAIL \(no steps found\)/);
     const d = join(out, '01_cap30_spread');
     mkdirSync(d);
     const s = step();
@@ -123,7 +124,7 @@ test('evaluateDir reads step directories; an empty results dir is a FAIL verdict
     const v = evaluateDir(out);
     assert.equal(v.length, 1);
     assert.equal(v[0]!.pass, true);
-    assert.match(report(v), /VERDICT: PASS \(1 steps\)/);
+    srcMatch(report(v), /VERDICT: PASS \(1 steps\)/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -209,14 +210,14 @@ test('scale100: a clean step passes; refusals are listed, not failed; the block 
   assert.equal(v.scale!.valve.log.length, 1);
   const block = scaleBlock(v);
   assert.ok(block.length <= 24, block.join('\n'));
-  assert.match(block[0]!, /^== hub100: PASS {2}\(100 bots; 1 peer region\(s\), --cpus 6\.5 on cpus 2,3,4,5,6,7,8; 1 slot\(s\) reporting, 54 window samples\)/);
-  assert.match(block.join('\n'), /world +54 +0\.970 +0\.970 +0 s/);
-  assert.match(block.join('\n'), /valve: server refused cells 4 \/ sim_real 1; bots 3 refusals over 2 bots, 0 still queued, longest wait 15 s/);
-  assert.match(block.join('\n'), /region=world why=cells cell=null loads=\[\{"r":"world","cells":72,"sr":0\.93\}\]/);
+  srcMatch(block[0]!, /^== hub100: PASS {2}\(100 bots; 1 peer region\(s\), --cpus 6\.5 on cpus 2,3,4,5,6,7,8; 1 slot\(s\) reporting, 54 window samples\)/);
+  srcMatch(block.join('\n'), /world +54 +0\.970 +0\.970 +0 s/);
+  srcMatch(block.join('\n'), /valve: server refused cells 4 \/ sim_real 1; bots 3 refusals over 2 bots, 0 still queued, longest wait 15 s/);
+  srcMatch(block.join('\n'), /region=world why=cells cell=null loads=\[\{"r":"world","cells":72,"sr":0\.93\}\]/);
   const text = report([v], { profile: 'scale100', config: 'playtest', gates: GATES_DEFAULT, scale: SCALE_GATES });
-  assert.match(text, /== hub100: PASS/);
-  assert.match(text, /THRESHOLDS \(profile scale100, playtest config\): every peer slot: mean sim\/real >= 0\.9/);
-  assert.match(text, /VERDICT: PASS \(1 steps\)/);
+  srcMatch(text, /== hub100: PASS/);
+  srcMatch(text, /THRESHOLDS \(profile scale100, playtest config\): every peer slot: mean sim\/real >= 0\.9/);
+  srcMatch(text, /VERDICT: PASS \(1 steps\)/);
   // Many refusals are still not a failure by themselves.
   assert.equal(evaluateStep(scaleStep({ row: { admit: { refusals: 400, botsRefused: 60, stillQueued: 0, longestWaitS: 300 } } }), undefined, SCALE_GATES).pass, true);
 });
@@ -231,7 +232,7 @@ test('scale100: the end-of-step thresholds are info; the per-slot timeline judge
   const v = evaluateStep(scaleStep({ samples: two }), undefined, SCALE_GATES);
   const c = v.checks.find((x) => /mean sim\/real/.test(x.gate))!;
   assert.equal(c.ok, false);
-  assert.match(c.value, /c0 0\.970.*; c1 0\.850/);
+  srcMatch(c.value, /c0 0\.970.*; c1 0\.850/);
 });
 
 test('scale100: under the floor for 30 s passes, for 40 s fails', () => {
@@ -272,8 +273,8 @@ const queueStep = (o: { row?: Record<string, unknown>; samples?: Record<string, 
 test('expect-queue: admitted bots in the world, the rest queued by the valve, the slot held: PASS', () => {
   const v = evaluateStep(queueStep(), undefined, SCALE_GATES);
   assert.equal(v.pass, true, JSON.stringify(v.checks.filter((c) => !c.ok)));
-  assert.match(v.checks.find((c) => c.gate === QBOTS)!.value, /alive 70\/100, in a cell \(\/status\) 70, .*still queued 30/);
-  assert.match(scaleBlock(v)[0]!, /queue expected/);
+  srcMatch(v.checks.find((c) => c.gate === QBOTS)!.value, /alive 70\/100, in a cell \(\/status\) 70, .*still queued 30/);
+  srcMatch(scaleBlock(v)[0]!, /queue expected/);
   // Nothing queued at all is fine too (the valve had room).
   assert.equal(evaluateStep(queueStep({ row: { alive: 100, inWorld: 100, admit: { refusals: 0, botsRefused: 0, stillQueued: 0, longestWaitS: 0 } } }), undefined, SCALE_GATES).pass, true);
 });

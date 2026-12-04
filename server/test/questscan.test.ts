@@ -4,6 +4,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -183,8 +184,8 @@ test('cycles and unresolved targets are reported, not fatal', () => {
   assert.deepEqual(t.report.cycles[0], ['cyca', 'cycb', 'cyca']);
   const ops = t.stages['q_loop:1'].effects.map((e: { op: string; ref?: string }) => `${e.op}:${e.ref ?? ''}`);
   assert.ok(ops.includes('disable:x') && ops.includes('enable:y'), ops.join(','));
-  assert.match(t.stdout, /unresolved: nosuchscript/);
-  assert.match(t.stdout, /cycle: cyca -> cycb -> cyca/);
+  srcMatch(t.stdout, /unresolved: nosuchscript/);
+  srcMatch(t.stdout, /cycle: cyca -> cycb -> cyca/);
 });
 
 test('a later file in the load order replaces a script and adds a stage', () => {
@@ -360,7 +361,7 @@ test('run classes: every script has exactly one of world/client/both, and the re
   }
   assert.deepEqual(t.report.scriptRun.counts, counts);
   assert.equal(t.report.scriptRun.reasons.unreferenced + (t.report.scriptRun.reasons.ambient ?? 0), counts.both);
-  assert.match(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
+  srcMatch(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
 });
 
 test('both scripts: every place the content still names an unreferenced script is listed (OT3-451 #13)', () => {
@@ -391,8 +392,8 @@ test('both scripts: every place the content still names an unreferenced script i
   assert.equal(b.unreferencedWithSites, 3);
   assert.deepEqual(b.unreferencedSites.watched, { scriptrunning: 1, stopscript: 1 });
   assert.deepEqual(b.unreferencedSites.loner2, { mention: 1 });
-  assert.match(t.stdout, /Both scripts: 4 \(ambient 1, unreferenced 3\); 3 unreferenced named elsewhere/);
-  assert.match(t.stdout, /unreferenced but named: watched \(scriptrunning 1, stopscript 1;/);
+  srcMatch(t.stdout, /Both scripts: 4 \(ambient 1, unreferenced 3\); 3 unreferenced named elsewhere/);
+  srcMatch(t.stdout, /unreferenced but named: watched \(scriptrunning 1, stopscript 1;/);
 });
 
 test('the checked-in overrides file parses', async () => {
@@ -435,8 +436,8 @@ test('ref effects: every kind, through a StartScript chain from a dialogue resul
   assert.ok(!e.some((x) => x.cmd === 'sethealth' && x.args[0] === '50'), 'SetHealth 50 is not a kill');
   const byOp = t.report.refEffects.byOp;
   for (const op of ['disable', 'enable', 'delete', 'move', 'additem', 'removeitem', 'kill', 'startcombat', 'lock', 'unlock', 'aifollow', 'aiescort', 'aitravel', 'resurrect']) assert.ok(byOp[op] > 0, op);
-  assert.match(t.stdout, /Ref effects \(questGlobal\): \d+/);
-  assert.match(t.stdout, /Phase-relevant refs: \d+ in \d+ cells/);
+  srcMatch(t.stdout, /Ref effects \(questGlobal\): \d+/);
+  srcMatch(t.stdout, /Phase-relevant refs: \d+ in \d+ cells/);
 });
 
 test('ref effects: implicit targets (dialogue speaker, attached object, bare StartScript) and player effects', () => {
@@ -517,7 +518,7 @@ test('phase locks: FLTV / KNAM / TNAM of phase-relevant refs only; a plugin edit
   assert.equal(t.locks.home[rk('untouched')], undefined, 'a ref no quest touches is not in the table');
   assert.equal(t.locks.home[rk('giver')], undefined, 'an unlocked phase ref is not in the table');
   assert.ok(t.report.locks.allLocked >= 4 && t.report.locks.phaseLocked === 3, JSON.stringify(t.report.locks));
-  assert.match(t.stdout, /Content locks: 3 phase-relevant refs locked/);
+  srcMatch(t.stdout, /Content locks: 3 phase-relevant refs locked/);
   // A plugin re-places the pebble without a lock: the later file's ref replaces the master's.
   const plugin = [locked('Home', [[(1 << 24) | (HOME.indexOf('pebble') + 1), 'pebble']])];
   const t2 = run([recs, plugin], undefined, [[], ['f0.esm']]);
@@ -535,7 +536,7 @@ test('report.blindSpots counts uncaptured statements, quest kinds and unattribut
   assert.equal(bs.statementsWithoutTables.placeatpc, 1);
   assert.equal(bs.quests.total, Object.keys(t.quests).length);
   assert.equal(typeof bs.unattributedGlobalsGated, 'number');
-  assert.match(t.stdout, /Blind spots: /);
+  srcMatch(t.stdout, /Blind spots: /);
 });
 
 // OT3-504 (solvability #8): the journal id's prefix decides main/faction (the setter's speaker

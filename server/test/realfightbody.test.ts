@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -141,30 +142,30 @@ test('OT3-1005: pinForBoth waits, moves both beside A\'s body when B\'s row is a
 
 test('OT3-1005: s59, s51, s109 and s164 pin the body and never read the record\'s row as the mark', { skip }, () => {
   const s59 = readFileSync(S('s59-spell-forward.mjs'), 'utf8');
-  assert.doesNotMatch(s59, /\(pb\[r\]\.n \?\? 1\) === 1/, 's59: the one-shot n 1 pick is gone');
-  assert.match(s59, /const mark = await pinForBoth\(ctx, a, b, victim,/);
-  assert.match(s59, /const deadExpr = bodyDeadExpr\(victim, mark\.key\);/);
-  assert.match(s59, /bodyTarget\(pr, tap\.last, victim, mark\.key,/);
-  assert.doesNotMatch(s59, /\(await probeOf\(a\)\)\[victim\] \|\| pa\[victim\]/, 's59: the record-row aim is gone');
+  srcNoMatch(s59, /\(pb\[r\]\.n \?\? 1\) === 1/, 's59: the one-shot n 1 pick is gone');
+  srcMatch(s59, /const mark = await pinForBoth\(ctx, a, b, victim,/);
+  srcMatch(s59, /const deadExpr = bodyDeadExpr\(victim, mark\.key\);/);
+  srcMatch(s59, /bodyTarget\(pr, tap\.last, victim, mark\.key,/);
+  srcNoMatch(s59, /\(await probeOf\(a\)\)\[victim\] \|\| pa\[victim\]/, 's59: the record-row aim is gone');
   const s51 = readFileSync(S('s51-npc-combat.mjs'), 'utf8');
-  assert.doesNotMatch(s51, /\(pp\[r\]\.n \?\? 1\) === 1/);
-  assert.match(s51, /const mark = await pinForBoth\(ctx, a, b, victim,/);
-  assert.match(s51, /const deadExpr = bodyDeadExpr\(victim, mark\.key\);/);
+  srcNoMatch(s51, /\(pp\[r\]\.n \?\? 1\) === 1/);
+  srcMatch(s51, /const mark = await pinForBoth\(ctx, a, b, victim,/);
+  srcMatch(s51, /const deadExpr = bodyDeadExpr\(victim, mark\.key\);/);
   // OT3-1473: both players land a blow before the killing ones (B first), or B is a bystander
   // whose tally OT3-1452 rightly does not count, and 'kill tally = 1 on client B' never holds.
   const opener = s51.indexOf("await b.cmd('hitn:' + victim + ':1');");
   assert.ok(opener > 0 && opener < s51.indexOf("await a.cmd('hitn:' + victim + ':1');")
     && s51.indexOf("await a.cmd('hitn:' + victim + ':1');") < s51.indexOf("await a.cmd('hitn:' + victim + ':40');"), 's51 opens with a light blow from B, then A');
   const s109 = readFileSync(S('s109-fight-wild.mjs'), 'utf8');
-  assert.doesNotMatch(s109, /Object\.keys\(oa\)\.find\(\(id\) => ob\[id\] === oa\[id\]\)/, 's109: the first shared net id is gone');
-  assert.match(s109, /marks = netBodiesInBoth\(oa, ob, pa, pb,/);
-  assert.match(s109, /const deadExpr = bodyDeadExpr\(victim, key\);/);
-  assert.match(s109, /bodyTarget\(pr, tap\.last, victim, key,/);
-  assert.doesNotMatch(s109, /probeRec\(c, victim\)/);
+  srcNoMatch(s109, /Object\.keys\(oa\)\.find\(\(id\) => ob\[id\] === oa\[id\]\)/, 's109: the first shared net id is gone');
+  srcMatch(s109, /marks = netBodiesInBoth\(oa, ob, pa, pb,/);
+  srcMatch(s109, /const deadExpr = bodyDeadExpr\(victim, key\);/);
+  srcMatch(s109, /bodyTarget\(pr, tap\.last, victim, key,/);
+  srcNoMatch(s109, /probeRec\(c, victim\)/);
   const s164 = readFileSync(S('s164-real-melee-kill.mjs'), 'utf8');
-  assert.match(s164, /marks = netBodiesInBoth\(await netObjs\(a\), await netObjs\(b\), pa, pb,/);
-  assert.match(s164, /const deadExpr = bodyDeadExpr\(victim, key\);/);
-  assert.match(s164, /bodyTarget\(pr, tap\.last, victim, key,/);
-  assert.doesNotMatch(s164, /probeOf\(a, victim\)/, 's164: the record-row aim is gone');
-  for (const f of FILES) assert.doesNotMatch(readFileSync(S(f), 'utf8'), /\[\$\{JSON\.stringify\(victim\)\}\]\|\|\{\}\)\.dead === true\)`/, `${f}: no by-record dead check`);
+  srcMatch(s164, /marks = netBodiesInBoth\(await netObjs\(a\), await netObjs\(b\), pa, pb,/);
+  srcMatch(s164, /const deadExpr = bodyDeadExpr\(victim, key\);/);
+  srcMatch(s164, /bodyTarget\(pr, tap\.last, victim, key,/);
+  srcNoMatch(s164, /probeOf\(a, victim\)/, 's164: the record-row aim is gone');
+  for (const f of FILES) srcNoMatch(readFileSync(S(f), 'utf8'), /\[\$\{JSON\.stringify\(victim\)\}\]\|\|\{\}\)\.dead === true\)`/, `${f}: no by-record dead check`);
 });

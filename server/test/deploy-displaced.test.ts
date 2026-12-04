@@ -9,6 +9,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -122,21 +123,21 @@ function setup(flags: string[], opts: { dry?: boolean; wal?: boolean } = {}) {
 test('without --displaced-npcs the step does not run and the world is untouched', skip, () => {
   const s = setup([]);
   assert.equal(s.r.status, 0, s.out);
-  assert.doesNotMatch(s.out, /5b\/8/);
-  assert.doesNotMatch(s.calls, /displaced-npcs/);
+  srcNoMatch(s.out, /5b\/8/);
+  srcNoMatch(s.calls, /displaced-npcs/);
   assert.equal(s.actors()[0].z, -300);
 });
 
 test('report: a dry run on a copy from the step-5 tarball, the report kept, the live world untouched', skip, () => {
   const s = setup(['--displaced-npcs', 'report']);
   assert.equal(s.r.status, 0, s.out);
-  assert.match(s.out, /5b\/8 displaced NPCs \(report\): the server is stopped and backed up/);
-  assert.match(s.out, /dry run on a copy of the world databases/);
-  assert.match(s.out, /4 displaced \(below 2, outside 3; restorable 2, manual 2\); dry run, nothing written/);
-  assert.match(s.out, /deployed opentes3:prod \+ opentes3-mp:prod/);
+  srcMatch(s.out, /5b\/8 displaced NPCs \(report\): the server is stopped and backed up/);
+  srcMatch(s.out, /dry run on a copy of the world databases/);
+  srcMatch(s.out, /4 displaced \(below 2, outside 3; restorable 2, manual 2\); dry run, nothing written/);
+  srcMatch(s.out, /deployed opentes3:prod \+ opentes3-mp:prod/);
   // The tool read /scratch (the copy), with the peer's volumes read-only, as the data owner, offline.
   const run = s.calls.split('\n').find((l) => l.includes('tools/displaced-npcs.mjs')) ?? '';
-  assert.match(run, /--network none --user \d+:\d+ --volumes-from f0000000000b:ro -v \S+\/displaced-\S+:\/scratch .* \/scratch --data-files \/data\/gamedata$/);
+  srcMatch(run, /--network none --user \d+:\d+ --volumes-from f0000000000b:ro -v \S+\/displaced-\S+:\/scratch .* \/scratch --data-files \/data\/gamedata$/);
   assert.equal(s.calls.split('\n').filter((l) => l.includes('tools/displaced-npcs.mjs')).length, 1, 'report only: one run');
   assert.equal(s.actors()[0].z, -300, 'the live world.db is unchanged');
   const report = s.backups.find((n) => /^displaced-npcs-\d{8}T\d{6}Z\.json$/.test(n));
@@ -151,8 +152,8 @@ test('report: a dry run on a copy from the step-5 tarball, the report kept, the 
 test('apply: the report, then only the approved refs reset on the stopped data dir, the pre-apply copy in the backups', skip, () => {
   const s = setup(['--displaced-npcs', 'apply', '--displaced-refs', 'c:1:2']);
   assert.equal(s.r.status, 0, s.out);
-  assert.match(s.out, /APPLY on the stopped data dir .* refs: c:1:2/);
-  assert.match(s.out, /RESTORED 1 in 1 cells/);
+  srcMatch(s.out, /APPLY on the stopped data dir .* refs: c:1:2/);
+  srcMatch(s.out, /RESTORED 1 in 1 cells/);
   const a = s.actors();
   assert.equal(a[0].z, -300, 'c:1:1 was not approved: untouched');
   assert.deepEqual([a[2].x, a[2].y, a[2].z], [-200, -100, 0], 'c:1:2 back at its ESM placement');
@@ -163,23 +164,23 @@ test('apply: the report, then only the approved refs reset on the stopped data d
   assert.equal(docOf(join(s.backupDir, pre, copy), FG.toLowerCase()).actorOverrides.actors[2].z, -5000, 'the copy holds the old doc');
   assert.ok(s.backups.some((n) => /^displaced-npcs-\d{8}T\d{6}Z-applied\.json$/.test(n)));
   assert.ok(!readdirSync(join(s.f.data, 'worlds', 'vvardenfell', 'world')).some((n) => n.includes('pre-displaced')), 'nothing left in the data dir');
-  assert.match(s.out, /deployed opentes3:prod/);
+  srcMatch(s.out, /deployed opentes3:prod/);
 });
 
 test('apply all resets every restorable entry', skip, () => {
   const s = setup(['--displaced-npcs', 'apply', '--displaced-refs', 'all']);
   assert.equal(s.r.status, 0, s.out);
-  assert.match(s.out, /RESTORED 2 in 1 cells/);
+  srcMatch(s.out, /RESTORED 2 in 1 cells/);
   assert.deepEqual([s.actors()[0].z, s.actors()[2].z], [10, 0]);
 });
 
 test('a refused apply (the server did not stop cleanly: a live -wal) is a WARN; the deploy goes on, the data as it was', skip, () => {
   const s = setup(['--displaced-npcs', 'apply', '--displaced-refs', 'all'], { wal: true });
   assert.equal(s.r.status, 0, s.out);
-  assert.match(s.out, /-wal is not empty/);
-  assert.match(s.out, /WARN: the displaced-NPC step did not complete/);
-  assert.match(s.out, /deployed opentes3:prod/);
-  assert.doesNotMatch(s.out, /ROLLBACK/);
+  srcMatch(s.out, /-wal is not empty/);
+  srcMatch(s.out, /WARN: the displaced-NPC step did not complete/);
+  srcMatch(s.out, /deployed opentes3:prod/);
+  srcNoMatch(s.out, /ROLLBACK/);
   assert.equal(s.actors()[0].z, -300);
 });
 
@@ -192,7 +193,7 @@ test('apply never defaults to everything, and the refs are checked before anythi
   ] as const) {
     const s = setup([...flags]);
     assert.equal(s.r.status, 2, s.out);
-    assert.match(s.out, msg);
+    srcMatch(s.out, msg);
     assert.equal(s.calls, '', 'nothing ran, not even the pre-flight');
   }
 });
@@ -200,8 +201,8 @@ test('apply never defaults to everything, and the refs are checked before anythi
 test('--dry-run prints the step and runs none of it', skip, () => {
   const s = setup(['--displaced-npcs', 'apply', '--displaced-refs', 'all'], { dry: true });
   assert.equal(s.r.status, 0, s.out);
-  assert.match(s.out, /\+ ssh vps bash -s -- apply none 0123456789cd opentes3-mp:prod /);
-  assert.doesNotMatch(s.calls, /displaced-npcs\.mjs/);
+  srcMatch(s.out, /\+ ssh vps bash -s -- apply none 0123456789cd opentes3-mp:prod /);
+  srcNoMatch(s.calls, /displaced-npcs\.mjs/);
   assert.equal(s.actors()[0].z, -300);
   assert.ok(!s.backups.some((n) => n.startsWith('displaced')));
 });

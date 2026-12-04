@@ -7,6 +7,7 @@
 // server restart, after which joiners get in.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -40,12 +41,12 @@ test('SimHealth: a short restart admits joiners; past refuseJoinsAfter (or disab
   advance(119_000);
   assert.equal(h.refusal(), undefined, 'an ordinary restart: admitted, they wait on the settle hold');
   advance(1_000);
-  assert.match(String(h.refusal()), /recovering.*automatically/);
+  srcMatch(String(h.refusal()), /recovering.*automatically/);
   assert.equal(h.state, 'recovering');
   h.update(true, undefined);
   assert.equal(h.refusal(), undefined, 'simulated again: admitted');
   h.update(false, disabled(now(), 'misconfig'));
-  assert.match(String(h.refusal()), /operator/, 'a disabled peer refuses at once and says a human was alerted');
+  srcMatch(String(h.refusal()), /operator/, 'a disabled peer refuses at once and says a human was alerted');
   assert.equal(h.snapshot().kind, 'misconfig');
 });
 
@@ -153,7 +154,7 @@ test('on the wire: an established world loses its peer, refuses joiners retryabl
   const bye = await late.waitJson('SessionDisconnect');
   assert.equal(bye['code'], 'SHUTDOWN');
   assert.equal(bye['recovering'], true);
-  assert.match(String(bye['detail']), /automatically/);
+  srcMatch(String(bye['detail']), /automatically/);
   late.close();
   // The insider is still in (a short outage keeps the session) ...
   assert.equal(inside.ws.readyState, inside.ws.OPEN, 'kept through the start of the outage');
@@ -240,7 +241,7 @@ test('on the wire: entering the world from the menu during an outage is refused 
   const bye = await menu.waitJson('SessionDisconnect');
   assert.equal(bye['code'], 'SHUTDOWN');
   assert.equal(bye['recovering'], true, 'retryable: the client keeps redialling');
-  assert.match(String(bye['detail']), /automatically/);
+  srcMatch(String(bye['detail']), /automatically/);
   menu.close();
 
   const back = await TestClient.simPeer(server.port, PASS, 'simpeer-back'); // simPeer() registers: a fresh account

@@ -5,6 +5,7 @@
 // link-openmw.sh). The server files usedMb by tier; heapMb stays.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { observeClientMemory } from '../src/net/http';
 import { metrics, renderMetrics } from '../src/metrics';
@@ -25,7 +26,7 @@ function helper(): (mod: unknown) => string {
 test('page: the telemetry line keeps heapMb and adds usedMb/peakUsedMb', pageOpts, () => {
   const line = /var line = '\[telemetry\] [\s\S]*?\n\s*\+ omwUsedHeapTelemetry\(window\.Module\)/.exec(page);
   assert.ok(line, 'the telemetry line appends omwUsedHeapTelemetry(window.Module)');
-  assert.match(line![0], /' heapMb=' \+ heapMb/);
+  srcMatch(line![0], /' heapMb=' \+ heapMb/);
 });
 
 function fakeMod(cur: number, peak: number, bigint: boolean) {
@@ -50,9 +51,9 @@ test('page: usedMb/peakUsedMb come from mi_process_info, Number or BigInt pointe
 });
 
 test('link: mi_process_info is exported and the ceiling comment says 16 GiB', linkOpts, () => {
-  assert.match(link, /-sEXPORTED_FUNCTIONS=\[[^\]]*'_mi_process_info'/);
-  assert.doesNotMatch(link, /8GB on wasm64 is a deliberate first step/);
-  assert.match(link, /MAX_MEMORY="\$\{OMW_MAX_MEMORY:-17179869184\}"/);
+  srcMatch(link, /-sEXPORTED_FUNCTIONS=\[[^\]]*'_mi_process_info'/);
+  srcNoMatch(link, /8GB on wasm64 is a deliberate first step/);
+  srcMatch(link, /MAX_MEMORY="\$\{OMW_MAX_MEMORY:-17179869184\}"/);
 });
 
 test('server: usedMb is filed by tier beside heapMb; absent on older engines', () => {
@@ -61,8 +62,8 @@ test('server: usedMb is filed by tier beside heapMb; absent on older engines', (
   assert.equal(observeClientMemory('[telemetry] fps=60.0 tier=high heapMb=1536 jsMb=40 taps=0 usedMb=900 peakUsedMb=1100'), 'heap');
   assert.equal(observeClientMemory('[telemetry] fps=60.0 tier=low heapMb=1536 jsMb=40 taps=0'), 'heap');
   const out = renderMetrics();
-  assert.match(out, /client_wasm_used_mb_bucket\{tier="high",le="1024"\} 1/);
-  assert.match(out, /client_wasm_used_mb_bucket\{tier="high",le="768"\} 0/);
-  assert.doesNotMatch(out, /client_wasm_used_mb_count\{tier="low"\}/);
-  assert.match(out, /client_wasm_heap_mb_count\{tier="low"\} 1/);
+  srcMatch(out, /client_wasm_used_mb_bucket\{tier="high",le="1024"\} 1/);
+  srcMatch(out, /client_wasm_used_mb_bucket\{tier="high",le="768"\} 0/);
+  srcNoMatch(out, /client_wasm_used_mb_count\{tier="low"\}/);
+  srcMatch(out, /client_wasm_heap_mb_count\{tier="low"\} 1/);
 });

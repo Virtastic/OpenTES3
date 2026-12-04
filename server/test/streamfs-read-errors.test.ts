@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -26,8 +27,8 @@ test('an in-game read failure becomes EIO; a boot one still throws for the reloa
   const sfs = readFileSync(SFS, 'utf8');
   const read = /read\(stream, buffer, offset, length, position\) \{[\s\S]*?\n      \},/.exec(sfs);
   assert.ok(read, 'makeNode read() not found');
-  assert.match(read[0], /__omwRunning === undefined\) throw e;/);
-  assert.match(read[0], /throw new FS\.ErrnoError\(29/);
+  srcMatch(read[0], /__omwRunning === undefined\) throw e;/);
+  srcMatch(read[0], /throw new FS\.ErrnoError\(29/);
 });
 
 test('the warm-up rests in proportion to its fetches, at a quarter share on every v2 server', { skip }, () => {
@@ -40,8 +41,8 @@ test('the warm-up rests in proportion to its fetches, at a quarter share on ever
   assert.equal(fn(1, id, 1000), 30, 'full share keeps the old 30 ms');
   assert.equal(fn(undefined, id, 1000), 30);
   const page = readFileSync(PAGE, 'utf8');
-  assert.match(page, /var share = 0.25;/); // CL10: every v2 server is a self-deployment
-  assert.match(page, /StreamFS\.warm\(plan\.re, plan\.first, share\)/);
+  srcMatch(page, /var share = 0.25;/); // CL10: every v2 server is a self-deployment
+  srcMatch(page, /StreamFS\.warm\(plan\.re, plan\.first, share\)/);
 });
 
 // OT3-683: a streamed read stalled for the page's full 70 s twice in one boot (s590, sweep 6), the
@@ -64,7 +65,7 @@ test('OT3-683: the worker acks a read before its first await, and skips a read t
   const ack = branch.indexOf('Atomics.store(ctrl, 5, m.gen);');
   assert.ok(ack > 0 && ack < branch.indexOf('await '), 'ack before the first await');
   assert.equal(branch.match(/if \(m\.gen > Atomics\.load\(ctrl, 6\)\) \{/g)?.length, 2, 'both the bytes and the error are guarded');
-  assert.match(branch, /const fromFile = [^;]*\bckey \? await opfsGetInTime\(/, 'the file store answers the game within a deadline'); // OT3-648: unless the cell prefetch's fetch answered (fromPf)
+  srcMatch(branch, /const fromFile = [^;]*\bckey \? await opfsGetInTime\(/, 'the file store answers the game within a deadline'); // OT3-648: unless the cell prefetch's fetch answered (fromPf)
 });
 
 test('OT3-683: the file store\'s late answer is a miss, and three in a row switch it off', { skip }, async () => {
@@ -87,11 +88,11 @@ test('OT3-683: a read the worker never picked up is read on the page by a synchr
   const sfs = readFileSync(SFS, 'utf8');
   const loop = /while \(Atomics\.load\(S\.ctrl, 0\) !== gen\) \{([\s\S]*?)\n    \}\n/.exec(sfs);
   assert.ok(loop, 'the wait loop');
-  assert.match(loop[1]!, /if \(src\.url && Atomics\.load\(S\.ctrl, 5\) < gen && performance\.now\(\) - t0 > ACK_MS\) \{\s*Atomics\.store\(S\.ctrl, 6, gen\);/);
-  assert.match(loop[1]!, /own = syncRange\(src\.url, start, end\);\s*break;/);
-  assert.match(loop[1]!, /Atomics\.store\(S\.ctrl, 6, gen\); \/\/ given up/, 'the 70 s timeout gives the read up too');
-  assert.match(sfs, /const ACK_MS = 4000;/);
-  assert.match(sfs, /const ctrlBuf = new SharedArrayBuffer\(32\);/, 'room for ctrl[5] and ctrl[6]');
+  srcMatch(loop[1]!, /if \(src\.url && Atomics\.load\(S\.ctrl, 5\) < gen && performance\.now\(\) - t0 > ACK_MS\) \{\s*Atomics\.store\(S\.ctrl, 6, gen\);/);
+  srcMatch(loop[1]!, /own = syncRange\(src\.url, start, end\);\s*break;/);
+  srcMatch(loop[1]!, /Atomics\.store\(S\.ctrl, 6, gen\); \/\/ given up/, 'the 70 s timeout gives the read up too');
+  srcMatch(sfs, /const ACK_MS = 4000;/);
+  srcMatch(sfs, /const ctrlBuf = new SharedArrayBuffer\(32\);/, 'room for ctrl[5] and ctrl[6]');
   // The decoder, against a fake XHR: a 206 range and a 200 whole file give the same bytes.
   const fn = /function syncRange\(url, start, end\) \{[\s\S]*?\n  \}\n/.exec(sfs);
   assert.ok(fn, 'syncRange');

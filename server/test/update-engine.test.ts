@@ -9,6 +9,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync,
 } from 'node:fs';
@@ -198,7 +199,7 @@ test('startEngineUpdate hands back a pollable token and a terminal error frame',
   globalThis.fetch = () => Promise.reject(new Error('offline test'));
   try {
     const token = startEngineUpdate({ clientDir, dataDir });
-    assert.match(token, /^[0-9a-f]{32}$/, 'must satisfy the progress route token shape');
+    srcMatch(token, /^[0-9a-f]{32}$/, 'must satisfy the progress route token shape');
     for (let i = 0; i < 200; i++) {
       const p = getInstallProgress(token);
       if (p && (p.note.startsWith('error:') || p.note.startsWith('done:'))) {

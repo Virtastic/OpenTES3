@@ -2,6 +2,7 @@
 // real connection to its handler, with one accepted and one refused (or no-effect) case.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { Downed, type DownedRules } from '../src/core/downed';
 import type { Player } from '../src/core/players';
@@ -52,8 +53,8 @@ test('social and party messages, over the wire', async (t) => {
   a.c.sendEvent('LfgQuery', {});
   const finder = (await a.c.waitEvent('PartyFinder')).value as { lfg: boolean; players?: unknown };
   assert.equal(finder.lfg, false, 'the asker is not looking');
-  assert.match(JSON.stringify(finder.players ?? []), /Brem/);
-  assert.doesNotMatch(JSON.stringify(finder.players ?? []), /Stray/);
+  srcMatch(JSON.stringify(finder.players ?? []), /Brem/);
+  srcNoMatch(JSON.stringify(finder.players ?? []), /Stray/);
 
   // PartyDecline: the invite is spent (a later accept finds none).
   a.c.sendEvent('PartyInvite', { acct: s.acct });
@@ -94,7 +95,7 @@ test('social and party messages, over the wire', async (t) => {
   // integration (social): another player's account key never rides the wire; the prompt names the
   // leader by the opaque per-process id (social.ts wireId), which inbound `acct` fields accept.
   assert.deepEqual([prompt.leaderName, prompt.fare], ['Brem', 10]);
-  assert.match(prompt.leaderAcct, /^p[0-9a-f]{20}$/);
+  srcMatch(prompt.leaderAcct, /^p[0-9a-f]{20}$/);
   assert.notEqual(prompt.leaderAcct, b.acct);
 
   // PartyFollow: a follow nobody offered is refused; the offered one is answered with the destination.

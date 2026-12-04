@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -148,13 +149,13 @@ test('OT3-865: the matrix path, and the checkout fallback when the path cannot b
 
 test('OT3-865: s710 uses the helpers, and the harness hands QUEST_OUT to the container', { skip }, async () => {
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /from '\.\/_qmrun\.mjs'/);
-  assert.match(src, /seamOrder\(step\.seams\)/);
-  assert.match(src, /fallbackPath\(/);
+  srcMatch(src, /from '\.\/_qmrun\.mjs'/);
+  srcMatch(src, /seamOrder\(step\.seams\)/);
+  srcMatch(src, /fallbackPath\(/);
   const sh = readFileSync(join(DIR, '..', '..', 'ci', 'jenkins', 'run-harness.sh'), 'utf8');
-  assert.match(sh, /QUEST_OUT_MOUNT/);
-  assert.match(sh, /\$\{SCRIPT_MOUNTS\} \$\{QUEST_OUT_MOUNT\}/);
-  assert.match(sh, /QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do/);
+  srcMatch(sh, /QUEST_OUT_MOUNT/);
+  srcMatch(sh, /\$\{SCRIPT_MOUNTS\} \$\{QUEST_OUT_MOUNT\}/);
+  srcMatch(sh, /QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do/);
 });
 
 test('OT3-870: the approach measures what the Activate measures (3D), and a body out of the world is not followed', { skip }, async () => {
@@ -191,11 +192,11 @@ test('OT3-870: each try stands on another side, never the other player\'s', { sk
 test('OT3-870: a failed approach says where the NPC and we stand, and which body', { skip }, async () => {
   const { describeStanding } = await load();
   const line = describeStanding({ x: 10.4, y: -20, z: -290, puppet: true, n: 2 }, { x: 0, y: 0, z: 0 });
-  assert.match(line, /npc \(10,-20,-290\) \[puppet 2 bodies\]/);
-  assert.match(line, /us \(0,0,0\)/);
-  assert.match(line, /dz -290/);
-  assert.match(describeStanding(null, { x: 0, y: 0, z: 0 }), /not in the probe/);
-  assert.match(describeStanding({ x: 0, y: 0, z: 0, dead: true }, null), /\[local dead\], us \(\?\)$/);
+  srcMatch(line, /npc \(10,-20,-290\) \[puppet 2 bodies\]/);
+  srcMatch(line, /us \(0,0,0\)/);
+  srcMatch(line, /dz -290/);
+  srcMatch(describeStanding(null, { x: 0, y: 0, z: 0 }), /not in the probe/);
+  srcMatch(describeStanding({ x: 0, y: 0, z: 0, dead: true }, null), /\[local dead\], us \(\?\)$/);
 });
 
 test('OT3-903: a puppet drawn off its spot says where its holder has it (hz)', { skip }, async () => {
@@ -203,11 +204,11 @@ test('OT3-903: a puppet drawn off its spot says where its holder has it (hz)', {
   // f8a771dc solo a2_4_milo_hola_go: Blatta Hateria drawn at -147 under her deck; the row could
   // not say whether the peer's body was there too.
   const line = describeStanding({ x: 20566, y: -101316, z: -147, puppet: true, hz: 74.4 }, { x: 20630, y: -101315, z: 74 });
-  assert.match(line, /npc \(20566,-101316,-147\) \[puppet holder z 74\]/);
-  assert.match(describeStanding({ x: 0, y: 0, z: 0, puppet: true }, null), /\[puppet\]/, 'no hz (an older engine): nothing said');
-  assert.match(describeStanding({ x: 0, y: 0, z: 0, hz: 5 }, null), /\[local\]/, 'a local body has no holder');
+  srcMatch(line, /npc \(20566,-101316,-147\) \[puppet holder z 74\]/);
+  srcMatch(describeStanding({ x: 0, y: 0, z: 0, puppet: true }, null), /\[puppet\]/, 'no hz (an older engine): nothing said');
+  srcMatch(describeStanding({ x: 0, y: 0, z: 0, hz: 5 }, null), /\[local\]/, 'a local body has no holder');
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /drawn at z \$\{Math\.round\(row\.z\)\}\$\{Number\.isFinite\(row\.hz\) \? `, its holder's at z/);
+  srcMatch(src, /drawn at z \$\{Math\.round\(row\.z\)\}\$\{Number\.isFinite\(row\.hz\) \? `, its holder's at z/);
 });
 
 test('OT3-903: the matrix says what moved a placed NPC off its spot, from the peer and the client, pass or fail', { skip }, async () => {
@@ -223,8 +224,8 @@ test('OT3-903: the matrix says what moved a placed NPC off its spot, from the pe
   const seen = new Set<string>();
   const got = dropLines(peer, seen);
   assert.equal(got.length, 4, got.join(' | '));
-  assert.match(got[0] ?? '', /grant snapshot/);
-  assert.match(got[1] ?? '', /it fell/);
+  srcMatch(got[0] ?? '', /grant snapshot/);
+  srcMatch(got[1] ?? '', /it fell/);
   assert.deepEqual(dropLines(peer, seen), [], 'a line is said once, however often the tail is read again');
   const client = '[log] [mp] puppet far-gap snap: 228 u off (flat 4, dz 228: off its holder\'s floor) for 2.0 s (o:5)  (x3)';
   const c1 = dropLines(client, seen);
@@ -235,8 +236,8 @@ test('OT3-903: the matrix says what moved a placed NPC off its spot, from the pe
   assert.equal(dropLines(Array.from({ length: 30 }, (_, i) => `x ${i} fell off its spot`).join('\n'), new Set(), 5).length, 5, 'bounded per call');
   assert.deepEqual(dropLines(undefined, new Set()), []);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /dropLines\(ctx\.peerLogTail \? ctx\.peerLogTail\(20_000\) : '', dropSeen\)/, 's710 reads the peer log after every plan');
-  assert.match(src, /dropLines\(cl\.logTail \? cl\.logTail\(5_000\) : '', dropSeen\)/, '...and each client console');
+  srcMatch(src, /dropLines\(ctx\.peerLogTail \? ctx\.peerLogTail\(20_000\) : '', dropSeen\)/, 's710 reads the peer log after every plan');
+  srcMatch(src, /dropLines\(cl\.logTail \? cl\.logTail\(5_000\) : '', dropSeen\)/, '...and each client console');
 });
 
 test('OT3-870: after a too-far, approach again; anything unknown fails', { skip }, async () => {
@@ -248,12 +249,12 @@ test('OT3-870: after a too-far, approach again; anything unknown fails', { skip 
 
 test('OT3-870: moveNear measures with standing(), turns with approachSides(), warps last', { skip }, async () => {
   const src = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
-  assert.match(src, /from '\.\/_qmrun\.mjs'/);
-  assert.match(src, /approachSides\(side, tries\)/);
-  assert.match(src, /standing\(t, me, reach\)/);
-  assert.match(src, /WARP beside/);
-  assert.match(src, /afterTalk\(r, lock, npc, opened, !!opts\.firstTalk\)/);
-  assert.doesNotMatch(src, /const flat = /); // the flat-only measure is gone
+  srcMatch(src, /from '\.\/_qmrun\.mjs'/);
+  srcMatch(src, /approachSides\(side, tries\)/);
+  srcMatch(src, /standing\(t, me, reach\)/);
+  srcMatch(src, /WARP beside/);
+  srcMatch(src, /afterTalk\(r, lock, npc, opened, !!opts\.firstTalk\)/);
+  srcNoMatch(src, /const flat = /); // the flat-only measure is gone
 });
 
 test('OT3-872: a window left open is closed and the NPC Activated again; a ForceGreeting that keeps opening is the talk', { skip }, async () => {
@@ -301,14 +302,14 @@ test('OT3-872: the fetch line: PositionCell into an interior, Position outdoors'
 
 test('OT3-872: s710 closes leftover windows, brings an unseen NPC, and says which greeting gave no topics', { skip }, async () => {
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /await clearWindows\(ctx, c, 'from the last step'\)/);
+  srcMatch(src, /await clearWindows\(ctx, c, 'from the last step'\)/);
   assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 4); // the kill step; the talk's trip again after a death at the Activate (OT3-889), in the conversation (OT3-898), and back to the speaker after the arrival (OT3-911)
-  assert.match(src, /brought = await bringNpc\(ctx, c, cells, step\);/); // the talk step, retried after a death (OT3-884)
-  assert.match(src, /unseenAction\(\{ seen, dead, disabled: !!off\[step\.npc\]/);
-  assert.match(src, /greeting INFO \$\{r\.info/);
-  assert.doesNotMatch(src, /enableIfUnseen/);
+  srcMatch(src, /brought = await bringNpc\(ctx, c, cells, step\);/); // the talk step, retried after a death (OT3-884)
+  srcMatch(src, /unseenAction\(\{ seen, dead, disabled: !!off\[step\.npc\]/);
+  srcMatch(src, /greeting INFO \$\{r\.info/);
+  srcNoMatch(src, /enableIfUnseen/);
   const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
-  assert.match(dlg, /await clearWindows\(ctx, c, `before talking to/);
+  srcMatch(dlg, /await clearWindows\(ctx, c, `before talking to/);
 });
 
 test('OT3-881: a kill is blows through the holder (hitn:), never a client-side killnpc: of our puppet', { skip }, async () => {
@@ -332,10 +333,10 @@ test('OT3-881: a kill is blows through the holder (hitn:), never a client-side k
   // killnpc: is gone (s40 pins that a client kill of a peer-owned NPC reaches no one, so it can
   // never move a quest).
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.doesNotMatch(src, /c\.cmd\(`killnpc:/);
+  srcNoMatch(src, /c\.cmd\(`killnpc:/);
   assert.equal((src.match(/await killThroughHolder\(ctx, c, /g) ?? []).length, 3);
-  assert.match(src, /await c\.cmd\(killHit\(rec\)\)/);
-  assert.match(src, /afterHit\(\{ tally: await deadCount\(c, rec\), want/);
+  srcMatch(src, /await c\.cmd\(killHit\(rec\)\)/);
+  srcMatch(src, /afterHit\(\{ tally: await deadCount\(c, rec\), want/);
 });
 
 test('OT3-881: a blocked row keeps what the runner said; the client log tail goes to the scenario log', { skip }, async () => {
@@ -351,7 +352,7 @@ test('OT3-881: a blocked row keeps what the runner said; the client log tail goe
   assert.equal(splitWhy('y'.repeat(2_000)).why.length, 900);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   assert.equal((src.match(/const w = splitWhy\(e\.message\)/g) ?? []).length, 2); // A and B
-  assert.doesNotMatch(src, /why = String\(e\.message\)\.slice\(0, 400\)/);
+  srcNoMatch(src, /why = String\(e\.message\)\.slice\(0, 400\)/);
 });
 
 test('OT3-884: a greeting the last kill step\'s script forced is passed once the journal reads its stage; the kill waits for its stage or later', { skip }, async () => {
@@ -365,10 +366,10 @@ test('OT3-884: a greeting the last kill step\'s script forced is passed once the
   assert.equal(stepPassed(undefined, { stage: 80, forced: true }), false);
   assert.equal(stepPassed(10, { stage: 5 }), true); // alreadyPast still holds
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /if \(stepPassed\(at, step\)\)/);
+  srcMatch(src, /if \(stepPassed\(at, step\)\)/);
   const kill = src.slice(src.indexOf("if (step.act === 'kill') {"), src.indexOf('// talk. The seams that travel'));
-  assert.match(kill, /await c\.waitFor\(doneExpr\(plan, step\), STAGE_MS, 'stage'\)/);
-  assert.doesNotMatch(kill, /waitFor\(stageExpr\(plan\.id, step\.stage\), STAGE_MS/);
+  srcMatch(kill, /await c\.waitFor\(doneExpr\(plan, step\), STAGE_MS, 'stage'\)/);
+  srcNoMatch(kill, /waitFor\(stageExpr\(plan\.id, step\.stage\), STAGE_MS/);
 });
 
 test('OT3-884: a dead seam over several cells kills cell by cell, as many as stand in each (FG_RatHunt: 1 in the house, 2 in the storage)', { skip }, async () => {
@@ -380,9 +381,9 @@ test('OT3-884: a dead seam over several cells kills cell by cell, as many as sta
   assert.deepEqual(killSpots({ k: 'dead', npc: 'x', n: 2 }), [{ cell: null, pos: null, count: 2 }]);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
-  assert.match(dead, /const spots = killSpots\(s\)/);
-  assert.match(dead, /for \(const spot of spots\)/);
-  assert.match(dead, /goTo\(ctx, c, cells, spot\.cell, spot\.pos\)/);
+  srcMatch(dead, /const spots = killSpots\(s\)/);
+  srcMatch(dead, /for \(const spot of spots\)/);
+  srcMatch(dead, /goTo\(ctx, c, cells, spot\.cell, spot\.pos\)/);
 });
 
 test('OT3-884: a character a seam\'s victim killed is seen dying in the server log and travels again (a1_sleepers_neldris: Dagoth Hlevul)', { skip }, async () => {
@@ -400,8 +401,8 @@ test('OT3-884: a character a seam\'s victim killed is seen dying in the server l
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   const talk = src.slice(src.indexOf('const ordered = seamOrder(step.seams);'));
   assert.ok(talk.indexOf('let died = deaths();') < talk.indexOf('for (const s of trips)'), 'the count is taken before the seams travel');
-  assert.match(talk, /if \(now > died && tries < 2\)/);
-  assert.match(talk, /DIED \(player\.death/);
+  srcMatch(talk, /if \(now > died && tries < 2\)/);
+  srcMatch(talk, /DIED \(player\.death/);
 });
 
 test('OT3-889: a death since the last step is a seam, a death in a step heads its block, and the kill and the talk travel again', { skip }, async () => {
@@ -410,8 +411,8 @@ test('OT3-889: a death since the last step is a seam, a death in a step heads it
   // through Seyda Neen's door; b2_ahemmusasafe A died as Hlireni's window opened ("closed-again").
   assert.equal(diedNote(0, '-2,-9'), '');
   assert.equal(diedNote(-1, '-2,-9'), '');
-  assert.match(diedNote(1, '-2,-9'), /^\[the character died once since the last step \(player\.death\); it stands in "-2,-9" now\] $/);
-  assert.match(diedNote(2, 'x'), /died 2 times/);
+  srcMatch(diedNote(1, '-2,-9'), /^\[the character died once since the last step \(player\.death\); it stands in "-2,-9" now\] $/);
+  srcMatch(diedNote(2, 'x'), /died 2 times/);
   // ...and the note goes FIRST: the why keeps 900 characters of the head.
   const why = diedNote(1, '-2,-9') + 'talk to hlireni indavel: ' + 'x'.repeat(2000);
   assert.ok(why.slice(0, 900).includes('died once'));
@@ -420,26 +421,26 @@ test('OT3-889: a death since the last step is a seam, a death in a step heads it
   assert.equal(unseenAction({ seen: true, dead: false, disabled: false, enableable: true }), 'ok');
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   const step = src.slice(src.indexOf('async function playStep('), src.indexOf('async function playStepHere('));
-  assert.match(step, /const before = c\.qmDeaths \?\? now;/);
-  assert.match(step, /DIED \(player\.death x\$\{now - before\} since the last step/);
-  assert.match(step, /const note = diedNote\(deathCount\(ctx, c\) - before/);
-  assert.match(step, /if \(note \|\| kept\) e\.message = note \+ \(kept \? `\[\$\{kept\}\] ` : ''\) \+ e\.message;/); // OT3-892: the death note stays first
-  assert.match(step, /finally \{\s*c\.qmDeaths = deathCount\(ctx, c\);/);
+  srcMatch(step, /const before = c\.qmDeaths \?\? now;/);
+  srcMatch(step, /DIED \(player\.death x\$\{now - before\} since the last step/);
+  srcMatch(step, /const note = diedNote\(deathCount\(ctx, c\) - before/);
+  srcMatch(step, /if \(note \|\| kept\) e\.message = note \+ \(kept \? `\[\$\{kept\}\] ` : ''\) \+ e\.message;/); // OT3-892: the death note stays first
+  srcMatch(step, /finally \{\s*c\.qmDeaths = deathCount\(ctx, c\);/);
   // The kill stops striking once the character died (b6_omanihort A: 12 blows from Seyda Neen) ...
   const kill = src.slice(src.indexOf('async function killThroughHolder('), src.indexOf('/** A living actor of that record'));
-  assert.match(kill, /died0 = deathCount\(ctx, c\)\) \{/); // OT3-892: the caller's count, else its own
-  assert.match(kill, /diedSince\(died0, deathCount\(ctx, c\)\)/);
-  assert.match(kill, /\{ died: true \}/);
+  srcMatch(kill, /died0 = deathCount\(ctx, c\)\) \{/); // OT3-892: the caller's count, else its own
+  srcMatch(kill, /diedSince\(died0, deathCount\(ctx, c\)\)/);
+  srcMatch(kill, /\{ died: true \}/);
   // ... and the dead seam visits the spot again, once.
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
-  assert.match(dead, /if \(!\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\) \|\| again >= 1\) throw e;/);
-  assert.match(dead, /DIED during the kill/);
+  srcMatch(dead, /if \(!\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\) \|\| again >= 1\) throw e;/);
+  srcMatch(dead, /DIED during the kill/);
   // The talk travels again after a death at it, twice at most.
   const talk = src.slice(src.indexOf('for (let again = 0, fetched = false; ; again++)'));
-  assert.match(talk, /if \(again < 2 && deathCount\(ctx, c\) > d0\)/);
-  assert.match(talk, /await goTo\(ctx, c, cells, step\.cell, step\.pos, side\);/);
+  srcMatch(talk, /if \(again < 2 && deathCount\(ctx, c\) > d0\)/);
+  srcMatch(talk, /await goTo\(ctx, c, cells, step\.cell, step\.pos, side\);/);
   // bringNpc: a dead body is "dead", not seen (OT3-933: after the shared reset wait, when it is not ours).
-  assert.match(src, /if \(act === 'dead'\) \{[\s\S]{0,600}?throw new Blocked\(r \? r\.note : `\$\{step\.npc\} lies dead in /);
+  srcMatch(src, /if \(act === 'dead'\) \{[\s\S]{0,600}?throw new Blocked\(r \? r\.note : `\$\{step\.npc\} lies dead in /);
 });
 
 test('OT3-889: a speaker drawn on another floor than its placed spot is fetched back to it (Blatta Hateria under her deck)', { skip }, async () => {
@@ -455,9 +456,9 @@ test('OT3-889: a speaker drawn on another floor than its placed spot is fetched 
   assert.equal(offSpot({ z: Number.NaN }, [0, 0, 0]), false);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   const talk = src.slice(src.indexOf('for (let again = 0, fetched = false; ; again++)'));
-  assert.match(talk, /if \(!fetched && \/could not get within\/\.test\(e\.message\) && offSpot\(row, step\.pos\)\)/);
-  assert.match(talk, /fetchLine\(step\.npc, target, step\.pos\)/);
-  assert.match(talk, /FETCH \$\{step\.npc\} back to its spot/);
+  srcMatch(talk, /if \(!fetched && \/could not get within\/\.test\(e\.message\) && offSpot\(row, step\.pos\)\)/);
+  srcMatch(talk, /fetchLine\(step\.npc, target, step\.pos\)/);
+  srcMatch(talk, /FETCH \$\{step\.npc\} back to its spot/);
 });
 
 test('OT3-888: an hour seam rests to the hour across midnight; the step is met within an hour of it (A1_SleepersAwake: sleeperOn at 22:00)', { skip }, async () => {
@@ -500,33 +501,33 @@ test('OT3-892: a death before the first blow or before the victim is seen travel
   assert.equal(keepAliveHp('x/y'), null);
   // The seam names how often and how low, or is absent.
   assert.equal(keptAliveNote({ refills: 0, low: 40, max: 40 }), '');
-  assert.match(keptAliveNote({ refills: 3, low: 7.6, max: 40 }), /^KEPT ALIVE: 3 sethp refill\(s\), lowest health 8\/40 /);
+  srcMatch(keptAliveNote({ refills: 3, low: 7.6, max: 40 }), /^KEPT ALIVE: 3 sethp refill\(s\), lowest health 8\/40 /);
   // 2771453d pair A, fg_tenimbounty: Rels Tenim killed the character before the first blow, which
   // OT3-889's "hits > 0" and its own start count missed: counted from before the trip, it is a death.
   assert.equal(diedSince(3, 4), true);
   assert.equal(diedSince(3, 3), false);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   const kill = src.slice(src.indexOf('async function killThroughHolder('), src.indexOf('/** A living actor of that record'));
-  assert.doesNotMatch(kill, /hits > 0 &&/);
-  assert.match(kill, /if \(act === 'hit' && diedSince\(died0, deathCount\(ctx, c\)\)\)/);
+  srcNoMatch(kill, /hits > 0 &&/);
+  srcMatch(kill, /if \(act === 'hit' && diedSince\(died0, deathCount\(ctx, c\)\)\)/);
   // The dead seam: the count is taken before goTo, and the standing wait sits inside the retry
   // (a2_1_kurapli_zallay A: Zallay killed it before "seen standing", which then timed out in Seyda Neen).
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
   const d0 = dead.indexOf('const died0 = deathCount(ctx, c);');
   assert.ok(d0 > 0 && d0 < dead.indexOf('await goTo(ctx, c, cells, spot.cell, spot.pos)'), 'died0 before the trip');
   assert.ok(dead.indexOf('try {') < dead.indexOf('await c.waitFor(standing(s.npc)'), 'the standing wait inside the retry');
-  assert.match(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1, `seam \$\{label\}`, died0\)/);
+  srcMatch(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1, `seam \$\{label\}`, died0\)/);
   // A kill step travels again after a death too, once.
   const step = src.slice(src.indexOf("if (step.act === 'kill') {"), src.indexOf('async function killStep('));
-  assert.match(step, /const died0 = deathCount\(ctx, c\);\s*try \{\s*await killStep\(ctx, c, cells, step, side, seams, died0\);/);
-  assert.match(step, /if \(again >= 1 \|\| !\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\)\)/);
-  assert.match(step, /DIED at the kill of/);
+  srcMatch(step, /const died0 = deathCount\(ctx, c\);\s*try \{\s*await killStep\(ctx, c, cells, step, side, seams, died0\);/);
+  srcMatch(step, /if \(again >= 1 \|\| !\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\)\)/);
+  srcMatch(step, /DIED at the kill of/);
   // keepAlive runs around every step and its seam rides the row (or the block).
   const play = src.slice(src.indexOf('async function playStep('), src.indexOf('async function playStepHere('));
-  assert.match(play, /const stopKeepAlive = KEEPALIVE \? keepAlive\(ctx, c\) : async \(\) => '';/);
-  assert.match(play, /return \{ seams: \[\.\.\.pre, \.\.\.got\.seams, \.\.\.\(kept \? \[kept\] : \[\]\)\] \};/);
-  assert.match(play, /const hp = keepAliveHp\(stats\);\s*if \(hp !== null\) \{ await c\.cmd\(`sethp:\$\{hp\}`, 10_000\); st\.refills\+\+; \}/);
-  assert.match(src, /const KEEPALIVE = keepAliveOn\(process\.env\);/);
+  srcMatch(play, /const stopKeepAlive = KEEPALIVE \? keepAlive\(ctx, c\) : async \(\) => '';/);
+  srcMatch(play, /return \{ seams: \[\.\.\.pre, \.\.\.got\.seams, \.\.\.\(kept \? \[kept\] : \[\]\)\] \};/);
+  srcMatch(play, /const hp = keepAliveHp\(stats\);\s*if \(hp !== null\) \{ await c\.cmd\(`sethp:\$\{hp\}`, 10_000\); st\.refills\+\+; \}/);
+  srcMatch(src, /const KEEPALIVE = keepAliveOn\(process\.env\);/);
 });
 
 test('OT3-891: a script line runs on a ref the hook can find: never a hidden marker or a leveled spawn; outdoors a neighbour\'s via', { skip }, async () => {
@@ -548,8 +549,8 @@ test('OT3-891: a script line runs on a ref the hook can find: never a hidden mar
   // the move's console is read after the wait, not before the line was sent
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   const go = src.slice(src.indexOf('async function goTo('), src.indexOf('/** Meet one seam'));
-  assert.match(go, /\.catch\(\(e\) => \{ e\.message \+= ` \(mwscript:\$\{via\}:\$\{line\}; console: \$\{c\.logMatches/);
-  assert.match(src, /const pick = viaFor\(here, cells,/);
+  srcMatch(go, /\.catch\(\(e\) => \{ e\.message \+= ` \(mwscript:\$\{via\}:\$\{line\}; console: \$\{c\.logMatches/);
+  srcMatch(src, /const pick = viaFor\(here, cells,/);
 });
 
 test('OT3-891: the greeting is the first response that is no voice bark; a first conversation already open is the talk', { skip }, async () => {
@@ -568,10 +569,10 @@ test('OT3-891: the greeting is the first response that is no voice bark; a first
   assert.equal(adoptOpenTalk({ mode: 'Inventory', lock, npc: 'grand inquisitor', firstTalk: true }), false);
   assert.equal(adoptOpenTalk({ mode: 'none', lock: null, npc: 'grand inquisitor', firstTalk: true }), false);
   const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
-  assert.match(dlg, /if \(adoptOpenTalk\(\{ mode: [^\n]*firstTalk: !!opts\.firstTalk, helloGreets: opts\.helloGreets \}\)\)/);
+  srcMatch(dlg, /if \(adoptOpenTalk\(\{ mode: [^\n]*firstTalk: !!opts\.firstTalk, helloGreets: opts\.helloGreets \}\)\)/);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk, helloGreets: step\.helloGreets \}\)/);
-  assert.match(src, /greeting INFO \$\{greetingInfo\(greet\)/);
+  srcMatch(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk, helloGreets: step\.helloGreets \}\)/);
+  srcMatch(src, /greeting INFO \$\{greetingInfo\(greet\)/);
 });
 
 test('OT3-898: a death inside the conversation talks again; in pair A leaves for its next cell before B plays', { skip }, async () => {
@@ -590,9 +591,9 @@ test('OT3-898: a death inside the conversation talks again; in pair A leaves for
   assert.equal(leaveAhead(s75, undefined), null, 'the last step');
   assert.deepEqual(leaveAhead(s75, { act: 'kill', cell: '1,2', pos: [0, 0, 0] }), { cell: '1,2', pos: [0, 0, 0] });
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /talkAgainAfterDeath\(life, dLife, deathCount\(ctx, c\)\)/);
-  assert.match(src, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly\)/);
-  assert.match(src, /const ahead = b \? leaveAhead\(step, plan\.steps\[plan\.steps\.indexOf\(step\) \+ 1\]\) : null;/);
+  srcMatch(src, /talkAgainAfterDeath\(life, dLife, deathCount\(ctx, c\)\)/);
+  srcMatch(src, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly\)/);
+  srcMatch(src, /const ahead = b \? leaveAhead\(step, plan\.steps\[plan\.steps\.indexOf\(step\) \+ 1\]\) : null;/);
 });
 
 test('OT3-896: a conversation a Hello ForceGreeting opened before the Activate is the talk; a pair row says why B blocked', { skip }, async () => {
@@ -609,7 +610,7 @@ test('OT3-896: a conversation a Hello ForceGreeting opened before the Activate i
   assert.equal(adoptOpenTalk({ mode: 'Dialogue', lock: { ref: 'hlireni indavel', granted: false }, npc: 'hlireni indavel', helloGreets: '25270130051054127635' }), false);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   // 358f964e pair: "B=blocked@100" for a2_4_miloprisonsafe with no reason anywhere in the log.
-  assert.match(src, /\$\{rowB\?\.blocked \? ` B why: \$\{rowB\.why\}` : ''\}/);
+  srcMatch(src, /\$\{rowB\?\.blocked \? ` B why: \$\{rowB\.why\}` : ''\}/);
 });
 
 test('OT3-909: a dead seam that killed the character travels again toughened (Dren\'s villa: Galos Farethi\'s katana outhits 35 health)', { skip }, async () => {
@@ -626,13 +627,13 @@ test('OT3-909: a dead seam that killed the character travels again toughened (Dr
   // The retry of the dead seam (OT3-889/892) toughens before it travels again, from where the
   // respawn stands; before OT3-909 it went back at 35 health and died at the same blow.
   const retry = src.slice(src.indexOf('DIED during the kill'), src.indexOf("if (k < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount"));
-  assert.match(retry, /toughenSteps\(String\(await c\.eval\('window\.omw\.state\.selfStats\|\|""'\)\), \{ keepAlive: KEEPALIVE \}\)/);
-  assert.match(retry, /await toughen\(ctx, c, tough\)/);
-  assert.match(src, /^import \{ toughen \} from '\.\/_journey\.mjs';$/m);
+  srcMatch(retry, /toughenSteps\(String\(await c\.eval\('window\.omw\.state\.selfStats\|\|""'\)\), \{ keepAlive: KEEPALIVE \}\)/);
+  srcMatch(retry, /await toughen\(ctx, c, tough\)/);
+  srcMatch(src, /^import \{ toughen \} from '\.\/_journey\.mjs';$/m);
   // ... and so does the kill step's retry after a death (the same cells' defenders).
   const step = src.slice(src.indexOf("if (step.act === 'kill') {"), src.indexOf('OT3-910: a block says what the follower'));
   assert.ok(step.indexOf('DIED at the kill of') < step.indexOf('await toughen(ctx, c, tough)'), 'the kill step toughens after its death, before it travels again');
-  assert.match(step, /toughenSteps\(String\(await c\.eval\('window\.omw\.state\.selfStats\|\|""'\)\), \{ keepAlive: KEEPALIVE \}\)/);
+  srcMatch(step, /toughenSteps\(String\(await c\.eval\('window\.omw\.state\.selfStats\|\|""'\)\), \{ keepAlive: KEEPALIVE \}\)/);
 });
 
 const MW909 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
@@ -683,9 +684,9 @@ test('OT3-911: a talk goes back to its speaker after a death or a move since the
   assert.equal(backToSpeaker({ ...sondaale, why: '"the greeting" was answered by INFO 1, the plan wants 2' }), null, 'a wrong answer is the plan\'s, not a lost speaker');
   assert.ok(DEATH_LOG_MS >= 15_000, 'covers the refused first report and its resend (core/playerstate.ts deathRefusedAt)');
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /backToSpeaker\(\{ retried: backed, arrived, now: deathCount\(ctx, c\), cell: await cellNow\(c\), stepCell: step\.cell, why: e\.message \}\)/);
-  assert.match(src, /if \(awayFrom\(await cellNow\(c\), step\.cell\)\) await travelBack\('away'/);
-  assert.match(src, /arrived = now;\n    break;/, 'the arrival count is the travel loop\'s, after its own death check');
+  srcMatch(src, /backToSpeaker\(\{ retried: backed, arrived, now: deathCount\(ctx, c\), cell: await cellNow\(c\), stepCell: step\.cell, why: e\.message \}\)/);
+  srcMatch(src, /if \(awayFrom\(await cellNow\(c\), step\.cell\)\) await travelBack\('away'/);
+  srcMatch(src, /arrived = now;\n    break;/, 'the arrival count is the travel loop\'s, after its own death check');
 });
 
 test('OT3-910: a kill whose stage needs a follower checks, on this client, that the follower\'s script sees Follow', { skip }, async () => {
@@ -709,10 +710,10 @@ test('OT3-910: a kill whose stage needs a follower checks, on this client, that 
   // Before the trip (the recruit's cell), after the fetch (the victim's), then the follow ordered again.
   assert.ok(kill.indexOf('followerWait(ctx, c, step.follower, 30_000)') < kill.indexOf('await goTo('), 'the follower is waited for before the trip');
   assert.ok(kill.indexOf('followerWait(ctx, c, step.follower, 10_000)') > kill.indexOf('FETCH follower'), 'and checked after the fetch');
-  assert.match(kill, /mwscript:\$\{step\.follower\}:AiFollow Player 0 0 0 0 0 0 0 0 0/);
+  srcMatch(kill, /mwscript:\$\{step\.follower\}:AiFollow Player 0 0 0 0 0 0 0 0 0/);
   assert.ok(kill.indexOf('AiFollow Player') < kill.indexOf('killThroughHolder('), 'before the death is spent');
   // A block names what the follower's script saw.
-  assert.match(src, /follower \$\{step\.follower\}: \$\{followerNote\(await followerLocals\(c, step\.follower\)\)\}/);
+  srcMatch(src, /follower \$\{step\.follower\}: \$\{followerNote\(await followerLocals\(c, step\.follower\)\)\}/);
 });
 
 test('OT3-933: a victim another character killed in the shared world is waited for until the 2 h reset, with a trip out and back', { skip }, async () => {
@@ -734,19 +735,19 @@ test('OT3-933: a victim another character killed in the shared world is waited f
   assert.equal(sharedReset!({ ...b, nowH: NaN }), 'wait', 'no clock: the real-time cap decides');
   assert.equal(sharedReset!({ ...b, dead: false }), 'none', 'it stands');
   assert.equal(sharedReset!({ ...b, own: true }), 'none', "this character's own kill: its `dead` fact keeps it down");
-  assert.match(resetNote!({ rec: 'nerer beneran', startH: 100, nowH: 102.25, trips: 1, ms: 271_000, stood: true }), /^WAITED for the shared reset of nerer beneran \(another character's kill lay dead here; game hours \+2\.25, 1 trip\(s\) out and back, 271 s\): it stood again$/);
-  assert.match(resetNote!({ rec: 'daris adram', startH: 1, nowH: 3.7, trips: 2, ms: 1, stood: false }), /did not stand again after the 2 h shared reset/);
+  srcMatch(resetNote!({ rec: 'nerer beneran', startH: 100, nowH: 102.25, trips: 1, ms: 271_000, stood: true }), /^WAITED for the shared reset of nerer beneran \(another character's kill lay dead here; game hours \+2\.25, 1 trip\(s\) out and back, 271 s\): it stood again$/);
+  srcMatch(resetNote!({ rec: 'daris adram', startH: 1, nowH: 3.7, trips: 2, ms: 1, stood: false }), /did not stand again after the 2 h shared reset/);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   // The dead seam's standing wait falls back to the reset (it was a bare 60 s timeout), and so does
   // bringNpc's "lies dead" (fg_vas B's Daris Adram), once.
   const seam = src.slice(src.indexOf("case 'dead': {"), src.indexOf("default: break; // unsupported"));
-  assert.match(seam, /seen standing in \$\{spot\.cell \?\? 'this cell'\}`\)\.catch\(async \(e\) => \{\n\s+const r = await awaitSharedReset\(ctx, c, cells, s\.npc, k \+ 1, spot\);/);
-  assert.match(seam, /if \(!r\.stood\) throw new Blocked/);
+  srcMatch(seam, /seen standing in \$\{spot\.cell \?\? 'this cell'\}`\)\.catch\(async \(e\) => \{\n\s+const r = await awaitSharedReset\(ctx, c, cells, s\.npc, k \+ 1, spot\);/);
+  srcMatch(seam, /if \(!r\.stood\) throw new Blocked/);
   const bring = src.slice(src.indexOf('async function bringNpc('), src.indexOf('class Blocked'));
-  assert.match(bring, /tried\.includes\('reset'\) \? null : await awaitSharedReset\(ctx, c, cells, step\.npc, 1, \{ cell: step\.cell, pos: step\.pos \}\)/);
+  srcMatch(bring, /tried\.includes\('reset'\) \? null : await awaitSharedReset\(ctx, c, cells, step\.npc, 1, \{ cell: step\.cell, pos: step\.pos \}\)/);
   const wait = src.slice(src.indexOf('async function awaitSharedReset('), src.indexOf('function loadPlans('));
   assert.ok(wait.indexOf('await goTo(ctx, c, cells, START.cell, START.pos)') < wait.indexOf('await goTo(ctx, c, cells, spot.cell, spot.pos)'), 'out to the retail start, then back to the spot');
-  assert.match(wait, /Date\.now\(\) - t0 > RESET_REAL_MS \? 'over'/);
+  srcMatch(wait, /Date\.now\(\) - t0 > RESET_REAL_MS \? 'over'/);
 });
 
 test('OT3-934: after a too-far Activate the next approach aims at the body the Activate measured, within a tighter reach', { skip }, async () => {
@@ -771,8 +772,8 @@ test('OT3-934: after a too-far Activate the next approach aims at the body the A
   assert.equal(aimAt!(probe, { x: 1, y: Number.NaN, z: 0 }), probe, 'no finite measure: the probe');
   const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
   const talk = dlg.slice(dlg.indexOf('export async function talkTo('), dlg.indexOf('export const teachTopic'));
-  assert.match(talk, /await moveNear\(ctx, c, npc, tooFar \? \{ \.\.\.opts, at: aim, reach: retryReach\(opts\.reach, tooFar\) \} : opts\);/);
-  assert.match(talk, /if \(next === 'approach'\) \{\n\s+tooFar\+\+;\n\s+aim = r\.npcAt \?\? null;/);
+  srcMatch(talk, /await moveNear\(ctx, c, npc, tooFar \? \{ \.\.\.opts, at: aim, reach: retryReach\(opts\.reach, tooFar\) \} : opts\);/);
+  srcMatch(talk, /if \(next === 'approach'\) \{\n\s+tooFar\+\+;\n\s+aim = r\.npcAt \?\? null;/);
   const near = dlg.slice(dlg.indexOf('export async function moveNear('), dlg.indexOf('const lockOf'));
   assert.ok(near.indexOf('t = aimAt(t, at);') > 0 && near.indexOf('t = aimAt(t, at);') < near.indexOf('let s = standing(t, me, reach);'), 'moveNear measures against the aim');
 });
@@ -791,9 +792,9 @@ test('OT3-645: a pair matrix totals the second character too (f8a771dc: A "block
   assert.deepEqual(matrixTotals!(rows, 'b'), { orphan: 1, blocked: 2, seams: 2 });
   assert.deepEqual(matrixTotals!([], 'b'), {});
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /const totalsB = b \? matrixTotals\(rows, 'b'\) : undefined;/);
-  assert.match(src, /totals, \.\.\.\(totalsB \? \{ totalsB \} : \{\}\), leaks, rows/);
-  assert.match(src, /MATRIX TOTALS \$\{JSON\.stringify\(totals\)\}\$\{totalsB \? ` B \$\{JSON\.stringify\(totalsB\)\}` : ''\}/);
+  srcMatch(src, /const totalsB = b \? matrixTotals\(rows, 'b'\) : undefined;/);
+  srcMatch(src, /totals, \.\.\.\(totalsB \? \{ totalsB \} : \{\}\), leaks, rows/);
+  srcMatch(src, /MATRIX TOTALS \$\{JSON\.stringify\(totals\)\}\$\{totalsB \? ` B \$\{JSON\.stringify\(totalsB\)\}` : ''\}/);
 });
 
 test('OT3-935: a topic whose first conversation can open on its own is taught before the trip to the speaker', { skip }, async () => {
@@ -816,11 +817,11 @@ test('OT3-935: a topic whose first conversation can open on its own is taught be
   const trip = talk.indexOf('await goTo(ctx, c, cells, step.cell, step.pos, side)');
   assert.ok(trip > teach, 'the teach comes before the first trip to the speaker\'s cell');
   assert.ok(talk.indexOf('for (const s of trips) seams.push(await applySeam(') > teach, 'and before a dead seam\'s trip');
-  assert.match(talk, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly\)/);
+  srcMatch(talk, /r = await converse\(ctx, c, cells, plan, step, side, seams, taughtEarly\)/);
   const conv = src.slice(src.indexOf('async function converse('), src.indexOf('const verdictOf ='));
-  assert.match(conv, /let taughtBefore = !!taughtEarly;/);
-  assert.match(conv, /if \(!taughtBefore && step\.topic && step\.firstTalk\)/, 'no second teach after the early one');
-  assert.match(conv, /after its window had opened: its list was built without it/, 'a late teach says why the list lacks it');
+  srcMatch(conv, /let taughtBefore = !!taughtEarly;/);
+  srcMatch(conv, /if \(!taughtBefore && step\.topic && step\.firstTalk\)/, 'no second teach after the early one');
+  srcMatch(conv, /after its window had opened: its list was built without it/, 'a late teach says why the list lacks it');
 });
 
 test('OT3-936: an escort is kept alive: the hostiles around it die through the holder before the talk (Telasero\'s dreamers and Sondaale)', { skip }, async () => {
@@ -868,7 +869,7 @@ test('OT3-936: an escort is kept alive: the hostiles around it die through the h
   assert.deepEqual(hostilesAround!(null), []);
   assert.equal(killHit('dreamer_f_01'), 'hitn:dreamer_f_01:1000', 'the kill seams\' blow');
   assert.equal(clearedNote!({ escort: 'sondaale of shimmerene', cell, killed: [] }), '', 'nothing stood: no seam');
-  assert.match(clearedNote!({ escort: 'sondaale of shimmerene', cell, killed: ['dreamer_f_01', 'dreamer'], failed: ['dreamer_02 (timeout)'] }),
+  srcMatch(clearedNote!({ escort: 'sondaale of shimmerene', cell, killed: ['dreamer_f_01', 'dreamer'], failed: ['dreamer_02 (timeout)'] }),
     /^CLEARED around the escort sondaale of shimmerene in "telasero, lower level" \(Fight >= 80: .*\): killed dreamer_f_01, dreamer by hitn: through the holder; not killed: dreamer_02 \(timeout\)$/);
   // s710: after the arrival and the seams, before the conversation, through killThroughHolder.
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
@@ -879,9 +880,9 @@ test('OT3-936: an escort is kept alive: the hostiles around it die through the h
   assert.ok(clear > talk.indexOf('for (const s of ordered.slice(trips.length)) seams.push(await applySeam('), 'after the step\'s own seams');
   assert.ok(clear < talk.indexOf('r = await converse('), 'before the conversation');
   const fn = src.slice(src.indexOf('async function clearAround('), src.indexOf('const lockNow ='));
-  assert.match(fn, /hostilesAround\(probe, \{ escort: step\.npc, keep, tried \}\)/);
-  assert.match(fn, /await killThroughHolder\(ctx, c, rec, \(await deadCount\(c, rec\)\) \+ 1, /, 'the kill seams\' kill, through the holder');
-  assert.match(fn, /for \(let n = 0; n < CLEAR_MAX; n\+\+\)/);
+  srcMatch(fn, /hostilesAround\(probe, \{ escort: step\.npc, keep, tried \}\)/);
+  srcMatch(fn, /await killThroughHolder\(ctx, c, rec, \(await deadCount\(c, rec\)\) \+ 1, /, 'the kill seams\' kill, through the holder');
+  srcMatch(fn, /for \(let n = 0; n < CLEAR_MAX; n\+\+\)/);
 });
 
 test('OT3-936: the planner marks every talk with an escort (a follow script, or a line of the plan that starts the follow)', { skip }, async () => {
@@ -957,13 +958,13 @@ test('OT3-645: the full matrix runs in named slices (QUEST_PRESET): every kind o
   // s710 selects by the preset, with the filter, for the played plans and the step-less rows alike,
   // and the harness hands QUEST_PRESET (and QUEST_KEEPALIVE, OT3-892, never passed before) to it.
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(src, /const PRESET = presetFilter\(process\.env\);/);
-  assert.match(src, /const selected = \(p\) => KINDS\.has\(p\.kind\) && \(!PRESET \|\| PRESET\(p\)\) && \(!FILTER \|\| FILTER\.test\(p\.id\)\);/);
-  assert.match(src, /all\.filter\(\(p\) => selected\(p\) && p\.steps\.length > 0\)/);
-  assert.match(src, /all\.filter\(\(x\) => selected\(x\) && x\.steps\.length === 0\)/);
-  assert.match(src, /preset: process\.env\.QUEST_PRESET \?\? '', totals,/);
+  srcMatch(src, /const PRESET = presetFilter\(process\.env\);/);
+  srcMatch(src, /const selected = \(p\) => KINDS\.has\(p\.kind\) && \(!PRESET \|\| PRESET\(p\)\) && \(!FILTER \|\| FILTER\.test\(p\.id\)\);/);
+  srcMatch(src, /all\.filter\(\(p\) => selected\(p\) && p\.steps\.length > 0\)/);
+  srcMatch(src, /all\.filter\(\(x\) => selected\(x\) && x\.steps\.length === 0\)/);
+  srcMatch(src, /preset: process\.env\.QUEST_PRESET \?\? '', totals,/);
   const sh = readFileSync(join(DIR, '..', '..', 'ci', 'jenkins', 'run-harness.sh'), 'utf8');
-  assert.match(sh, /QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do/);
+  srcMatch(sh, /QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do/);
 });
 
 test('OT3-645: the slices merge into one matrix with A\'s and B\'s totals; a missing slice or a duplicate row is named', { skip }, async () => {
@@ -1004,8 +1005,8 @@ test('OT3-645: ci/jenkins/run-quest-matrix.sh plays every slice solo then pair, 
   const runs = dry.stdout.split('\n').filter((l) => l.startsWith('RUN '));
   const order = ['main', 'guilds', 'houses', 'imperial', 'tribunal', 'bloodmoon', 'misc'];
   assert.deepEqual(runs.map((l) => /QUEST_MODE=(\w+) QUEST_PRESET=(\w+)/.exec(l)!.slice(1).join(' ')), [...order.map((p) => `solo ${p}`), ...order.map((p) => `pair ${p}`)]);
-  for (const l of runs) assert.match(l, /SCENARIOS=s710 HARNESS_LANES=1 HARNESS_RETRY=0 /, 'one slice per harness run, one lane, no retry');
-  assert.match(runs[0]!, new RegExp(`QUEST_OUT=${out}/qm-solo-main\\.json `));
+  for (const l of runs) srcMatch(l, /SCENARIOS=s710 HARNESS_LANES=1 HARNESS_RETRY=0 /, 'one slice per harness run, one lane, no retry');
+  srcMatch(runs[0]!, new RegExp(`QUEST_OUT=${out}/qm-solo-main\\.json `));
   const bad = spawnSync('bash', [sh, '--dry-run', '--out', out, '--presets', 'main factions'], { env, encoding: 'utf8' });
   assert.equal(bad.status, 2, 'an unknown preset stops before anything runs');
   // A finished slice is not run again; the merge reads what is there.
@@ -1015,12 +1016,12 @@ test('OT3-645: ci/jenkins/run-quest-matrix.sh plays every slice solo then pair, 
   assert.deepEqual(again.stdout.split('\n').filter((l) => l.startsWith('RUN ')).map((l) => /QUEST_PRESET=(\w+)/.exec(l)![1]), ['tribunal']);
   const merged = spawnSync('bash', [sh, '--merge-only', '--out', out, '--modes', 'solo', '--presets', 'main guilds'], { env, encoding: 'utf8' });
   assert.equal(merged.status, 0, merged.stdout + merged.stderr);
-  assert.match(readFileSync(join(out, 'summary.txt'), 'utf8'), /^MATRIX solo 3 plans: \{"seams":2,"blocked":1\}; leaks 0$/m);
+  srcMatch(readFileSync(join(out, 'summary.txt'), 'utf8'), /^MATRIX solo 3 plans: \{"seams":2,"blocked":1\}; leaks 0$/m);
   const j = JSON.parse(readFileSync(join(out, 'qm-solo-merged.json'), 'utf8'));
   assert.deepEqual(j.presets, ['main', 'guilds']);
   const short = spawnSync('bash', [sh, '--merge-only', '--out', out, '--modes', 'solo', '--presets', 'main guilds misc'], { env, encoding: 'utf8' });
   assert.equal(short.status, 1, 'a slice with no JSON fails the run');
-  assert.match(short.stdout, /MISSING slices misc/);
+  srcMatch(short.stdout, /MISSING slices misc/);
 });
 
 const MW645 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
@@ -1064,7 +1065,7 @@ test('OT3-438: QUEST_FILTER names a set (phase1) or is a regex on the plan id, c
   for (const id of ['co_10', 'mg_escortscholar1', 'hh_indesp2', 'tr_dbattack', 'bm_smugglers', 'ms_fargothring'])
     assert.ok(!p1.test(id), `phase1 leaves out ${id} (not a first contract)`);
   const s710 = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  assert.match(s710, /const FILTER = questFilter\(process\.env\)/, 's710 reads QUEST_FILTER through questFilter');
+  srcMatch(s710, /const FILTER = questFilter\(process\.env\)/, 's710 reads QUEST_FILTER through questFilter');
 });
 
 const MW438 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
@@ -1119,7 +1120,7 @@ test('OT3-1030: QUEST_PRESET=fullgame is every slice (every plan, every kind); n
   assert.ok(Math.abs(e.total.pairH - e.total.soloH * PAIR_FACTOR!) < 1e-9);
   const t = estimateTable!(e).split('\n');
   assert.equal(t.length, 2 + PRESET_NAMES!.length + 1, 'header, rule, one row per slice, the total');
-  assert.match(t.at(-1)!, /^\| \*\*total\*\* \| 3 \| 2 \| 5 \| /);
+  srcMatch(t.at(-1)!, /^\| \*\*total\*\* \| 3 \| 2 \| 5 \| /);
 });
 
 test('OT3-1030: run-quest-matrix.sh --presets fullgame plays every slice solo then pair; a group or slice typo stops it', { skip }, async () => {
@@ -1137,8 +1138,8 @@ test('OT3-1030: run-quest-matrix.sh --presets fullgame plays every slice solo th
   assert.deepEqual(runs(mixed), ['pair tribunal', 'pair bloodmoon'], 'slices run in PRESETS order');
   const typo = spawnSync('bash', [sh, '--dry-run', '--out', out, '--presets', 'fullgam'], { env, encoding: 'utf8' });
   assert.equal(typo.status, 2, 'an unknown name stops before anything runs');
-  assert.match(typo.stderr, /preset "fullgam" is none of/);
-  assert.match(readFileSync(sh, 'utf8'), /--estimate\) ESTIMATE=1/, 'the script prints the estimate on --estimate');
+  srcMatch(typo.stderr, /preset "fullgam" is none of/);
+  srcMatch(readFileSync(sh, 'utf8'), /--estimate\) ESTIMATE=1/, 'the script prints the estimate on --estimate');
 });
 
 const MW1030 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));

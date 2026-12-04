@@ -10,6 +10,7 @@
 // the planner's steps and seams for both quests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -23,13 +24,13 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1184: one scenario of that id, two Houses after one lord, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1184-/.test(f)), ['s1184-rival-stronghold-lord-two-houses.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /export const serverEnv = scriptClassesEnv/, 'the scanner\'s tables: he is a kill target');
-  assert.match(s, /await killLord\(ctx, a\);[\s\S]*converse\(ctx, b, TELVANNI\.patron, \[\{ topic: TOPIC \}\]\)[\s\S]*await killLord\(ctx, b\);/, 'B asks Aryon after A\'s kill and before its own');
-  assert.match(s, /if \(said\.includes\(INFO\.htEarly\)\) f\.add/, 'the dead-count leak is a finding');
-  assert.match(s, /const RESET_HOURS = 2;/, 'worldstate.ts UNIQUE_RESET_HOURS');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /export const serverEnv = scriptClassesEnv/, 'the scanner\'s tables: he is a kill target');
+  srcMatch(s, /await killLord\(ctx, a\);[\s\S]*converse\(ctx, b, TELVANNI\.patron, \[\{ topic: TOPIC \}\]\)[\s\S]*await killLord\(ctx, b\);/, 'B asks Aryon after A\'s kill and before its own');
+  srcMatch(s, /if \(said\.includes\(INFO\.htEarly\)\) f\.add/, 'the dead-count leak is a finding');
+  srcMatch(s, /const RESET_HOURS = 2;/, 'worldstate.ts UNIQUE_RESET_HOURS');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1184 \| s1184-rival-stronghold-lord-two-houses\.mjs \|/m, 'JOURNEY.md has the s1184 row');
+  srcMatch(journey, /^\| s1184 \| s1184-rival-stronghold-lord-two-houses\.mjs \|/m, 'JOURNEY.md has the s1184 row');
 });
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
@@ -65,7 +66,7 @@ test('s1184 on the retail masters: the INFOs, their order, Banden\'s data, the h
     const info = dial.infos.get(id(k));
     assert.ok(info, `INFO ${k} (${id(k)}) is not in "banden indarys"`);
     assert.equal(info.actor, actor, `INFO ${k} is said by ${info.actor}`);
-    for (const r of result) assert.match(info.result, r, `INFO ${k}: result ${JSON.stringify(info.result)}`);
+    for (const r of result) srcMatch(info.result, r, `INFO ${k}: result ${JSON.stringify(info.result)}`);
     assert.ok(filter(info.conds), `INFO ${k}'s filter: ${JSON.stringify(info.conds)}`);
     if (actor === 'aryon') assert.equal(info.pcFaction, 'telvanni');
   }
@@ -80,7 +81,7 @@ test('s1184 on the retail masters: the INFOs, their order, Banden\'s data, the h
   }
   assert.ok(fight >= 80, `Banden's AI Fight is ${fight}: the scenario assumes a hostile-by-default (shared-world) fight`);
   assert.deepEqual(db.attached.get('bandenindarysscript'), ['banden indarys']);
-  assert.match(String(db.scripts.get('bandenindarysscript')), /if \( GetPCRank "Redoran" == -1 \)\s+Enable\s+else\s+Disable/i);
+  srcMatch(String(db.scripts.get('bandenindarysscript')), /if \( GetPCRank "Redoran" == -1 \)\s+Enable\s+else\s+Disable/i);
   assert.deepEqual((db.refsById.get('banden indarys') ?? []).map((r) => r.cell), ['indarys manor']);
   // Halls.
   const halls = [...s.matchAll(/name: (?:"([^"]+)"|'([^']+)'), at: \[[^\]]+\], via: '([^']+)'/g)].map((m) => [m[1] ?? m[2]!, m[3]!] as const);

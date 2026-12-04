@@ -7,18 +7,19 @@
 // needs there, and that the matrix planner takes the quest with the same line and rank seam.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { expectedIds, filters, infoOf, landingOf, loadedAt, plansOf, resultHas, retail, scriptOn, shape, skipRetail, skipUnless, src } from './tmaplan';
 
 const FILE = 's1161-temple-patriarch.mjs';
 
 test('s1161: one scenario of that id, the seams, both hand-ins, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /QUEST = 'tt_assarnibibi'/);
-  assert.match(s, /RANK = 9\b/);
-  assert.match(s, /stageByHook\(ctx, c, q, 100, 'the four corners/);
-  assert.match(s, /activateShrine\(ctx, c, SHRINE, \{ plain: true \}\)/, 'the hand\'s Activate on the shrine, whose message is plain (OT3-1462)');
-  assert.match(s, /f\.add\(`B activated the shrine/, 'a mail withheld from B is a finding');
-  assert.match(s, /storedHas\(d, MAIL\)/);
+  srcMatch(s, /QUEST = 'tt_assarnibibi'/);
+  srcMatch(s, /RANK = 9\b/);
+  srcMatch(s, /stageByHook\(ctx, c, q, 100, 'the four corners/);
+  srcMatch(s, /activateShrine\(ctx, c, SHRINE, \{ plain: true \}\)/, 'the hand\'s Activate on the shrine, whose message is plain (OT3-1462)');
+  srcMatch(s, /f\.add\(`B activated the shrine/, 'a mail withheld from B is a finding');
+  srcMatch(s, /storedHas\(d, MAIL\)/);
 });
 
 test('s1161 on the retail masters: the lines, the shrine, the landings and the planner agree', { skip: skipRetail(FILE) }, async () => {

@@ -17,6 +17,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -60,7 +61,7 @@ test('s1030: the plan covers all nine item-state tickets, legs 1-6 in order', { 
   const body = src();
   for (const p of s.PLAN) assert.ok(new RegExp(`ctx\\.log\\([\`']ok ${p.leg}[ :(]`).test(body), `leg ${p.leg} logs no "ok ${p.leg}" line`);
   assert.equal(s.managedPeer, true);
-  assert.match(s.serverRules, /\[metrics\][\s\S]*enabled = true/, 's1030 reads counters: the metrics must be on');
+  srcMatch(s.serverRules, /\[metrics\][\s\S]*enabled = true/, 's1030 reads counters: the metrics must be on');
 });
 
 test('s1030: stacks parse as itemstates:/contstates: print them, and tally counts units by soul', { skip }, async () => {

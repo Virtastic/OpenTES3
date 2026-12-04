@@ -13,6 +13,7 @@
 //     meets that line and not an earlier one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -244,7 +245,7 @@ const SCENARIOS: Record<string, Scenario> = {
       const az = mod.AZURA as { script: string; activator: string; cell: string; spirit: { x: number; y: number; z: number }; ring: string };
       const text = d.scripts.get(az.script) ?? '';
       for (const re of [/GetJournalIndex\s+C3_DestroyDagoth\s*==\s*20/i, /GetDistance,?\s*Player\s*<\s*250/i, /PlayBink\s+"mw_end\.bik"/i,
-        /"ring of azura"->Enable/i, /journal\s+C3_DestroyDagoth\s+50/i, /journal\s+A1_SleepersAwake\s+50/i]) assert.match(text, re, `AzuraEnd lacks ${re}`);
+        /"ring of azura"->Enable/i, /journal\s+C3_DestroyDagoth\s+50/i, /journal\s+A1_SleepersAwake\s+50/i]) srcMatch(text, re, `AzuraEnd lacks ${re}`);
       assert.ok([...(d.attached.get(az.script) ?? [])].includes(az.activator), `${az.script} is not on ${az.activator}`);
       const at = (id: string) => [...d.placed.values()].filter((r) => r.id === id);
       const spirit = at(az.activator), ring = at(az.ring);
@@ -285,8 +286,8 @@ for (const [id, sc] of Object.entries(SCENARIOS)) {
     const files = readdirSync(DIR).filter((f) => f.startsWith(`${id}-`));
     assert.deepEqual(files, [sc.file], `the id ${id} is used by exactly one scenario`);
     const src = readFileSync(join(DIR, sc.file), 'utf8');
-    assert.match(src, /export const managedPeer = true/, 'the quest NPCs are the sim peer\'s');
-    assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), new RegExp(`^\\| ${id} \\| ${sc.file.replace(/\./g, '\\.')} \\|`, 'm'), `JOURNEY.md has the ${id} row`);
+    srcMatch(src, /export const managedPeer = true/, 'the quest NPCs are the sim peer\'s');
+    srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), new RegExp(`^\\| ${id} \\| ${sc.file.replace(/\./g, '\\.')} \\|`, 'm'), `JOURNEY.md has the ${id} row`);
     const info = await scenarioInfo(sc.file);
     assert.deepEqual(Object.keys(info).sort(), Object.keys(sc.lines).sort(), 'the scenario clicks exactly the pinned lines');
     // Every id the source names in an expectInfo is one of the table's (no stray literal).
@@ -300,8 +301,8 @@ for (const [id, sc] of Object.entries(SCENARIOS)) {
       const got = d.dials.get(want.topic)?.infos.get(iid);
       assert.ok(got, `${name}: INFO ${iid} (${want.why}) is not in the topic "${want.topic}"`);
       assert.equal(got.actor, want.actor, `${name}: INFO ${iid} is said by ${got.actor}, not ${want.actor}`);
-      if (want.writes) assert.match(got.result, journal(want.writes[0], want.writes[1]), `${name}: INFO ${iid} (${want.why}) does not write ${want.writes.join(' ')}: ${JSON.stringify(got.result)}`);
-      for (const re of want.result ?? []) assert.match(got.result, re, `${name}: INFO ${iid} (${want.why}): result ${JSON.stringify(got.result)}`);
+      if (want.writes) srcMatch(got.result, journal(want.writes[0], want.writes[1]), `${name}: INFO ${iid} (${want.why}) does not write ${want.writes.join(' ')}: ${JSON.stringify(got.result)}`);
+      for (const re of want.result ?? []) srcMatch(got.result, re, `${name}: INFO ${iid} (${want.why}): result ${JSON.stringify(got.result)}`);
       if (want.cond) assert.ok(want.cond(got.conds), `${name}: INFO ${iid} (${want.why}) lacks its filter: ${JSON.stringify(got.conds)}`);
     }
     if (sc.extra) sc.extra(d, await scenarioMod(sc.file));

@@ -19,6 +19,7 @@
 // server.loop_stalled).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { Trades, type Item } from '../src/core/trade';
 import { Atomic, SLOW_COMMIT_MS } from '../src/persist/atomic';
@@ -190,10 +191,10 @@ test('every end of an open trade is logged with who and why (it used to be silen
 
 test('connection.ts: a dropped session that may resume suspends its trade; a deliberate exit ends it; a join takes it back', () => {
   const src = readFileSync(new URL('../src/net/connection.ts', import.meta.url), 'utf8');
-  assert.match(src, /const resumable = this\.player\.inWorld && !this\.leftDeliberately && !this\.ctx\.bans\.isAccountBanned\(this\.player\.accountKey\);\s*if \(resumable\) \{\s*this\.ctx\.resume\.park\(/,
+  srcMatch(src, /const resumable = this\.player\.inWorld && !this\.leftDeliberately && !this\.ctx\.bans\.isAccountBanned\(this\.player\.accountKey\);\s*if \(resumable\) \{\s*this\.ctx\.resume\.park\(/,
     'the trade is held exactly when a resume ticket is parked');
-  assert.match(src, /if \(resumable && this\.player\.system !== true\) this\.ctx\.trades\?\.suspend\(this\.player, 'connection_lost'\);\s*else this\.ctx\.trades\?\.end\(this\.player, 'left'\);/);
-  assert.match(src, /if \(!this\.isSystem\) this\.ctx\.trades\?\.rejoin\(this\.player\);/);
+  srcMatch(src, /if \(resumable && this\.player\.system !== true\) this\.ctx\.trades\?\.suspend\(this\.player, 'connection_lost'\);\s*else this\.ctx\.trades\?\.end\(this\.player, 'left'\);/);
+  srcMatch(src, /if \(!this\.isSystem\) this\.ctx\.trades\?\.rejoin\(this\.player\);/);
 });
 
 test('persist.slow_commit: a commitTogether that holds the event loop is logged with how long', () => {

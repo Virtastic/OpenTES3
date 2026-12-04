@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,7 +33,7 @@ test('OT3-1202: the blood contact point lies on the victim\'s body ellipse (host
     assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
     const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}`);
-    assert.match(run.stdout, /\d+ checks, 0 failed/);
+    srcMatch(run.stdout, /\d+ checks, 0 failed/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -40,7 +41,7 @@ test('OT3-1202: the blood contact point lies on the victim\'s body ellipse (host
 
 test('OT3-1202: combat.cpp places melee and arrow blood with the helper', src, () => {
   const s = readFileSync(COMBAT, 'utf8');
-  assert.match(s, /#include "\.\.\/mwmp\/hitcontact\.hpp"/);
-  assert.match(s, /MWMP::HitContact::bodyContact\(/, 'melee hit position goes on the body ellipse');
-  assert.match(s, /MWMP::HitContact::pullOntoBody\(/, 'arrow contact is pulled onto the body ellipse');
+  srcMatch(s, /#include "\.\.\/mwmp\/hitcontact\.hpp"/);
+  srcMatch(s, /MWMP::HitContact::bodyContact\(/, 'melee hit position goes on the body ellipse');
+  srcMatch(s, /MWMP::HitContact::pullOntoBody\(/, 'arrow contact is pulled onto the body ellipse');
 });

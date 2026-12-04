@@ -7,6 +7,7 @@
 // browser, that A stands beside the spawn when its row is another body and strikes it by net id.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { shape, skipUnless } from './tmaplan';
 
 const FILE = 's1320-friend-sees-the-kill.mjs';
@@ -21,13 +22,13 @@ function killStep(s: string): string {
 
 test('s1320: A kills the spawn by its net id, never "A\'s nearest mudcrab"', { skip: skipUnless(FILE) }, () => {
   const k = killStep(shape(FILE));
-  assert.match(k, /a\.cmd\(`hitnet:\$\{x\.id\}:100`\)/, 'the killing blow names the spawn');
-  assert.doesNotMatch(k, /hitn:\$\{CRAB\}/, 'no blow at whichever mudcrab is nearest A');
+  srcMatch(k, /a\.cmd\(`hitnet:\$\{x\.id\}:100`\)/, 'the killing blow names the spawn');
+  srcNoMatch(k, /hitn:\$\{CRAB\}/, 'no blow at whichever mudcrab is nearest A');
 });
 
 test('s1320: when A\'s nearest mudcrab is another body, A stands beside the spawn instead of waiting', { skip: skipUnless(FILE) }, () => {
   const k = killStep(shape(FILE));
-  assert.doesNotMatch(k, /if \(!\(r && String\(r\.net\) === x\.id\)\) \{ await ctx\.sleep\(\d+\); continue; \}/, 'no wait-only branch');
-  assert.match(k, /await snap\(a, \{/, 'A snaps beside the spawn');
-  assert.match(k, /\.last\[key\]/, 'at the spawn\'s newest pose');
+  srcNoMatch(k, /if \(!\(r && String\(r\.net\) === x\.id\)\) \{ await ctx\.sleep\(\d+\); continue; \}/, 'no wait-only branch');
+  srcMatch(k, /await snap\(a, \{/, 'A snaps beside the spawn');
+  srcMatch(k, /\.last\[key\]/, 'at the spawn\'s newest pose');
 });

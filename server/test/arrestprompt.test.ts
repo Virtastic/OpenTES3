@@ -11,6 +11,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -69,7 +70,7 @@ test('OT3-1083: a blow in the gap between a guard reaching the avatar and its ar
     assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
     const run = spawnSync(exe, [], { encoding: 'utf8', timeout: 60_000 });
     assert.equal(run.status, 0, `checks failed:\n${(run.stdout || '').slice(-4000)}`);
-    assert.match(run.stdout, /\d+ checks, 0 failed/);
+    srcMatch(run.stdout, /\d+ checks, 0 failed/);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -83,7 +84,7 @@ test('OT3-1083: actorAttacked asks the prompt before the assault and the fight; 
   const fight = body.indexOf('startCombat(target, attacker');
   assert.ok(gate > 0, 'actorAttacked does not ask arrestPromptPending');
   assert.ok(crime > gate && fight > gate, 'the prompt must be asked before the assault and the fight-back');
-  assert.match(body.slice(gate, crime), /return true;/);
+  srcMatch(body.slice(gate, crime), /return true;/);
   const puppets = readFileSync(join(MWMP, 'puppets.cpp'), 'utf8');
   const rec = puppets.slice(puppets.indexOf('void recordArrest('));
   const cooldown = rec.indexOf('sArrestCooldown');

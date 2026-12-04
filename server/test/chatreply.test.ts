@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
@@ -43,7 +44,7 @@ test('sendChat routes a reply as a whisper and never as the literal line', opts,
   const i = html.indexOf('function sendChat(){');
   assert.ok(i > 0);
   const body = html.slice(i, html.indexOf('\n  }\n', i));
-  assert.match(body, /var rp = omwReply\(t, chatLines\(\)\);/);
-  assert.match(body, /chChan = 'whisper'; if \(rp\.to\) chWhisper = rp\.to;/);
-  assert.match(body, /t = rp\.text;\n\s*\}\n\s*var to = \(chChan === 'whisper'\)/, 'the stripped text is what is sent');
+  srcMatch(body, /var rp = omwReply\(t, chatLines\(\)\);/);
+  srcMatch(body, /chChan = 'whisper'; if \(rp\.to\) chWhisper = rp\.to;/);
+  srcMatch(body, /t = rp\.text;\n\s*\}\n\s*var to = \(chChan === 'whisper'\)/, 'the stripped text is what is sent');
 });

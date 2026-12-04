@@ -6,6 +6,7 @@
 // classification shown with its source. Plus the page's wiring, pinned statically.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -42,10 +43,10 @@ test('masters: modlib.checkDoc keyed by mod; "Fix order" is modlib.fixDocOrder w
   const fixed = U.fixOrder(modlib, { ...doc, mods: doc.mods.slice(0, 2) }, 'mw');
   assert.equal(fixed.ok, true);
   assert.deepEqual(J(fixed.doc.mods.map((m: Any) => m.slug)), ['base', 'patch']);
-  assert.match(fixed.message, /^Order fixed: moved /);
+  srcMatch(fixed.message, /^Order fixed: moved /);
   const miss = U.fixOrder(modlib, doc, 'mw');
   assert.equal(miss.reason, 'missing-master', 'no order fixes a missing master');
-  assert.match(miss.message, /Needy\.esp needs Bloodmoon\.esm/);
+  srcMatch(miss.message, /Needy\.esp needs Bloodmoon\.esm/);
   // Mods with no plugins (texture packs) need nothing, so they never wait: modlib takes the
   // earliest mod whose masters are placed, and only the dependent mod moves down.
   const tex = U.fixOrder(modlib, { ...doc, mods: [mod('tex', []), doc.mods[0], mod('tex2', []), doc.mods[1]] }, 'mw');
@@ -53,7 +54,7 @@ test('masters: modlib.checkDoc keyed by mod; "Fix order" is modlib.fixDocOrder w
   // Plugins inside one mod are reordered too.
   const inner = U.fixOrder(modlib, { ...doc, mods: [mod('one', [{ file: 'P.esp', masters: ['M.esm'] }, { file: 'M.esm' }], { origin: 'player', name: 'One' })] }, 'mw');
   assert.deepEqual(J(inner.doc.mods[0].plugins.map((p: Any) => p.file)), ['M.esm', 'P.esp']);
-  assert.match(inner.message, /P\.esp \(in One\)|M\.esm \(in One\)/);
+  srcMatch(inner.message, /P\.esp \(in One\)|M\.esm \(in One\)/);
 });
 
 test('"Fix order" that would need a mod split around another names both mods in plain words', opts, () => {
@@ -66,10 +67,10 @@ test('"Fix order" that would need a mod split around another names both mods in 
   assert.equal(r.ok, false);
   assert.equal(r.reason, 'split');
   assert.deepEqual(J(r.mods).sort(), ['Alpha Pack', 'Beta Lands']);
-  assert.match(r.message, /Alpha Pack/);
-  assert.match(r.message, /Beta Lands/);
-  assert.match(r.message, /A2\.esp, which needs B1\.esm from Beta Lands/);
-  assert.doesNotMatch(r.message, /player:/, 'people see names, not keys');
+  srcMatch(r.message, /Alpha Pack/);
+  srcMatch(r.message, /Beta Lands/);
+  srcMatch(r.message, /A2\.esp, which needs B1\.esm from Beta Lands/);
+  srcNoMatch(r.message, /player:/, 'people see names, not keys');
 });
 
 test('conflicts: which mod wins each contested path, from modlib.fileWinners over enabled mods, with origins', opts, () => {
@@ -95,29 +96,29 @@ test('groundcover: modlib\'s tri-state, shown with why ("set by you" / "because 
 });
 
 test('the page: keyboard reorder with announcements, labelled controls, the shared theme', opts, () => {
-  assert.match(html, /aria-live="assertive"/);
-  assert.match(html, /'Move ' \+ m\.name \+ ' up'/);
-  assert.match(html, /'Move ' \+ m\.name \+ ' down'/);
-  assert.match(html, /moved to position ' \+ \(to \+ 1\)/);
-  assert.match(html, /draggable: !vanilla/);
+  srcMatch(html, /aria-live="assertive"/);
+  srcMatch(html, /'Move ' \+ m\.name \+ ' up'/);
+  srcMatch(html, /'Move ' \+ m\.name \+ ' down'/);
+  srcMatch(html, /moved to position ' \+ \(to \+ 1\)/);
+  srcMatch(html, /draggable: !vanilla/);
   // Plugins inside a mod: Up/Down buttons, labelled and announced like the mods'.
-  assert.match(html, /'Move ' \+ p\.file \+ ' up'/);
-  assert.match(html, /'Move ' \+ p\.file \+ ' down'/);
-  assert.match(html, /M\.movePlugin\(doc, i, j, to\)/);
-  assert.match(html, /p\.file \+ ' moved to position ' \+ \(to \+ 1\) \+ ' of ' \+ m\.plugins\.length/);
-  assert.match(html, /<label for="pf-sel">/);
-  assert.match(html, /@media \(max-width:520px\)/);
+  srcMatch(html, /'Move ' \+ p\.file \+ ' up'/);
+  srcMatch(html, /'Move ' \+ p\.file \+ ' down'/);
+  srcMatch(html, /M\.movePlugin\(doc, i, j, to\)/);
+  srcMatch(html, /p\.file \+ ' moved to position ' \+ \(to \+ 1\) \+ ' of ' \+ m\.plugins\.length/);
+  srcMatch(html, /<label for="pf-sel">/);
+  srcMatch(html, /@media \(max-width:520px\)/);
   // OT3-692: the shared Morrowind theme (play/ui, OT3-689), not a private copy of the launcher's
   // tokens: it links the stylesheet, opts in with class="mw" (focus-visible comes from the theme),
   // and the list and buttons are the theme's.
-  assert.match(html, /<link rel="stylesheet" href="\/ui\/omw-theme\.css">/);
-  assert.match(html, /<body class="mw">/);
-  assert.doesNotMatch(html, /:root\{/, 'colours come from the theme');
-  assert.match(html, /<ol class="mods mw-list mw-well" id="mods"/);
-  assert.match(html, /className: 'mw-button sm'/);
+  srcMatch(html, /<link rel="stylesheet" href="\/ui\/omw-theme\.css">/);
+  srcMatch(html, /<body class="mw">/);
+  srcNoMatch(html, /:root\{/, 'colours come from the theme');
+  srcMatch(html, /<ol class="mods mw-list mw-well" id="mods"/);
+  srcMatch(html, /className: 'mw-button sm'/);
   const L = join(import.meta.dirname, '..', '..', 'play', 'launcher.html');
-  if (existsSync(L)) assert.match(readFileSync(L, 'utf8'), /<a id="sp-mods" class="[^"]*" href="mods\.html">Mods<\/a>/);
+  if (existsSync(L)) srcMatch(readFileSync(L, 'utf8'), /<a id="sp-mods" class="[^"]*" href="mods\.html">Mods<\/a>/);
   // 7z is named as not supported, with the reason.
-  assert.match(html, /\.7z or \.rar must be unpacked first/);
-  assert.match(html, /Remove all single-player mods and free/);
+  srcMatch(html, /\.7z or \.rar must be unpacked first/);
+  srcMatch(html, /Remove all single-player mods and free/);
 });

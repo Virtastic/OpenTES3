@@ -9,6 +9,7 @@
 // (quest-plans.mjs, the engine's INFO order) answers each A1_2 stage with the same line.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -26,17 +27,17 @@ test('s493: one scenario of that id, on the _contract.mjs skeleton, Blades + A1_
   const ids = readdirSync(DIR).filter((f) => /^s493-/.test(f));
   assert.deepEqual(ids, ['s493-blades-first-errand.mjs'], 'the id s493 is used by exactly one scenario');
   const s = src();
-  assert.match(s, /from '\.\/_contract\.mjs'/, 'built on the OT3-511 skeleton');
-  assert.match(s, /faction: 'blades'/);
-  assert.match(s, /QUEST = 'a1_2_antabolisinformant'/);
-  assert.match(s, /export const managedPeer = true/, 'Caius and Hasphat are the sim peer\'s');
-  assert.match(s, /stage: 20, takes: \[\[NOTES, 1\]\]/, 'the hand-in is A1_2 20 and takes the notes');
+  srcMatch(s, /from '\.\/_contract\.mjs'/, 'built on the OT3-511 skeleton');
+  srcMatch(s, /faction: 'blades'/);
+  srcMatch(s, /QUEST = 'a1_2_antabolisinformant'/);
+  srcMatch(s, /export const managedPeer = true/, 'Caius and Hasphat are the sim peer\'s');
+  srcMatch(s, /stage: 20, takes: \[\[NOTES, 1\]\]/, 'the hand-in is A1_2 20 and takes the notes');
   // Each seam is logged: the package, the box (and its pickup script's stage 7), the captain's stage.
-  assert.match(s, /handOver\(ctx, c, PACKAGE, 1/);
-  assert.match(s, /handOver\(ctx, c, BOX, 1/);
-  assert.match(s, /seam\(ctx, c, `the captain's "duties"/);
+  srcMatch(s, /handOver\(ctx, c, PACKAGE, 1/);
+  srcMatch(s, /handOver\(ctx, c, BOX, 1/);
+  srcMatch(s, /seam\(ctx, c, `the captain's "duties"/);
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s493 \| s493-blades-first-errand\.mjs \|/m, 'JOURNEY.md has the s493 row');
+  srcMatch(journey, /^\| s493 \| s493-blades-first-errand\.mjs \|/m, 'JOURNEY.md has the s493 row');
   assert.equal(expected(s).length, 9, 'nine expected INFOs (join 2, take 3, work 3, hand 1)');
 });
 
@@ -67,14 +68,14 @@ test('s493 on the retail masters: every expected INFO is the line its comment na
     const info = db.dials.get(want.topic)?.infos.get(id);
     assert.ok(info, `INFO ${id} (${want.why}) is not in the topic "${want.topic}"`);
     assert.equal(info.actor, want.actor, `INFO ${id} is said by ${info.actor}, not ${want.actor}`);
-    for (const re of want.result) assert.match(info.result, re, `INFO ${id} (${want.why}): result ${JSON.stringify(info.result)}`);
+    for (const re of want.result) srcMatch(info.result, re, `INFO ${id} (${want.why}): result ${JSON.stringify(info.result)}`);
     if (want.cond) assert.ok(want.cond(info.conds), `INFO ${id} (${want.why}) lacks its filter: ${JSON.stringify(info.conds)}`);
   }
   // The join's first line, with the package at A1_1 1: it offers Yes 1 and has no stage filter
   // other than A1_2 < 1 (s444 plays the same path).
   const opener = db.dials.get('report to caius cosades')?.infos.get('26751152351377319357');
   assert.ok(opener, 'the "report to caius cosades" opener 26751152351377319357 exists');
-  assert.match(opener.result, /Choice,?\s*"Yes",\s*1/i);
+  srcMatch(opener.result, /Choice,?\s*"Yes",\s*1/i);
   assert.deepEqual(opener.conds.map((c) => c.name), ['a1_2_antabolisinformant'], 'the opener filters on A1_2 only');
 });
 

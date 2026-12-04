@@ -7,6 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,9 +68,9 @@ test('the release decisions it sets (OT3-535)', { skip }, () => {
   assert.deepEqual(sevOf('gateway.layers'), []);             // layers off
   assert.deepEqual(sevOf('simpeer.cluster'), []);            // cluster off
   assert.deepEqual(sevOf('simpeer.admit'), ['OK']);          // the admission valve on (decision 9)
-  assert.match(RAW, /^maxPlayers = 30$/m);                    // decision 9
-  assert.match(RAW, /^admitHeldCellsPerPeer = 72$/m);
-  assert.match(RAW, /^admitMinSimReal = 0\.9$/m);
+  srcMatch(RAW, /^maxPlayers = 30$/m);                    // decision 9
+  srcMatch(RAW, /^admitHeldCellsPerPeer = 72$/m);
+  srcMatch(RAW, /^admitMinSimReal = 0\.9$/m);
   assert.deepEqual(sevOf('limits.probation'), ['OK']);       // 24 h on an open server
   assert.deepEqual(sevOf('product.changed'), []);            // every product key at its shipping value
   // Only the two movement checks are relaxed (to observe), nothing moved to enforce or off.

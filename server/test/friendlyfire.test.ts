@@ -12,6 +12,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -69,34 +70,34 @@ test('finding 018: a blow of a member of the leader\'s party is a friendly hit; 
 
 test('finding 018: friendlyHit counts a party member\'s blows apart from the leader\'s', srcOpts, () => {
   const src = readFileSync(COMBAT, 'utf8');
-  assert.match(src, /#include "\.\.\/mwmp\/friendlyfire\.hpp"/);
+  srcMatch(src, /#include "\.\.\/mwmp\/friendlyfire\.hpp"/);
   const at = src.indexOf('bool friendlyHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target, bool complain)');
   assert.ok(at > 0);
   const fn = src.slice(at, src.indexOf('\n    }\n', at));
-  assert.match(fn, /if \(!isPlayerOrAvatar\(attacker\)\)\s*return false;/, 'still players and avatars only');
+  srcMatch(fn, /if \(!isPlayerOrAvatar\(attacker\)\)\s*return false;/, 'still players and avatars only');
   // The leaders: the other avatars the target sides with, by their party.
-  assert.match(fn, /getActorsSidingWith\(target, sidesWith\)/);
-  assert.match(fn, /MWMP::partyOfPlayer\(attackerPlayer\)/);
-  assert.match(fn, /ally == attacker \? 0 : MWMP::avatarPlayer\(ally\.getCellRef\(\)\.getRefNum\(\)\)/);
-  assert.match(fn, /MWMP::friendlyBy\(leads, attackerParty, leaderParties\)/);
-  assert.match(fn, /if \(by == MWMP::FriendlyBy::None\)\s*return false;/);
+  srcMatch(fn, /getActorsSidingWith\(target, sidesWith\)/);
+  srcMatch(fn, /MWMP::partyOfPlayer\(attackerPlayer\)/);
+  srcMatch(fn, /ally == attacker \? 0 : MWMP::avatarPlayer\(ally\.getCellRef\(\)\.getRefNum\(\)\)/);
+  srcMatch(fn, /MWMP::friendlyBy\(leads, attackerParty, leaderParties\)/);
+  srcMatch(fn, /if \(by == MWMP::FriendlyBy::None\)\s*return false;/);
   // The leader keeps vanilla's counter; a party member has its own.
-  assert.match(fn, /if \(by == MWMP::FriendlyBy::Leader\)\s*\{\s*statsTarget\.friendlyHit\(\);\s*hits = statsTarget\.getFriendlyHits\(\);\s*\}\s*else\s*hits = statsTarget\.friendlyHitBy\(attacker\.getCellRef\(\)\.getRefNum\(\)\);/);
-  assert.match(fn, /if \(hits >= 4\)\s*return false;/);
+  srcMatch(fn, /if \(by == MWMP::FriendlyBy::Leader\)\s*\{\s*statsTarget\.friendlyHit\(\);\s*hits = statsTarget\.getFriendlyHits\(\);\s*\}\s*else\s*hits = statsTarget\.friendlyHitBy\(attacker\.getCellRef\(\)\.getRefNum\(\)\);/);
+  srcMatch(fn, /if \(hits >= 4\)\s*return false;/);
 });
 
 test('finding 018: the per-attacker count is forgotten with the leader\'s, and the peer learns the parties', srcOpts, () => {
   const cs = readFileSync(join(APP, 'mwmechanics', 'creaturestats.cpp'), 'utf8');
-  assert.match(cs, /void CreatureStats::resetFriendlyHits\(\)\s*\{\s*mFriendlyHits = 0;\s*mFriendlyHitsBy\.clear\(\);\s*\}/);
-  assert.match(cs, /int CreatureStats::friendlyHitBy\(ESM::RefNum attacker\)\s*\{\s*return \+\+mFriendlyHitsBy\[attacker\];\s*\}/);
+  srcMatch(cs, /void CreatureStats::resetFriendlyHits\(\)\s*\{\s*mFriendlyHits = 0;\s*mFriendlyHitsBy\.clear\(\);\s*\}/);
+  srcMatch(cs, /int CreatureStats::friendlyHitBy\(ESM::RefNum attacker\)\s*\{\s*return \+\+mFriendlyHitsBy\[attacker\];\s*\}/);
   const pc = readFileSync(join(MWMP, 'puppets.cpp'), 'utf8');
-  assert.match(pc, /void setPlayerParties\(std::map<int, int> parties\)/);
-  assert.match(pc, /int partyOfPlayer\(int playerId\)/);
+  srcMatch(pc, /void setPlayerParties\(std::map<int, int> parties\)/);
+  srcMatch(pc, /int partyOfPlayer\(int playerId\)/);
   const b = readFileSync(join(MWMP, 'luabindings.cpp'), 'utf8');
   const fn = b.slice(b.indexOf('api["setPlayerParties"]'), b.indexOf('api["partyLevel"]'));
   assert.ok(fn.length > 0, 'the binding exists');
-  assert.match(fn, /if \(player > 0 && party > 0\)\s*parties\[player\] = party;/);
-  assert.match(fn, /setPlayerParties\(std::move\(parties\)\);/);
+  srcMatch(fn, /if \(player > 0 && party > 0\)\s*parties\[player\] = party;/);
+  srcMatch(fn, /setPlayerParties\(std::move\(parties\)\);/);
 });
 
 // OT3-1063 (finding 022): A FRIEND'S COMPANION IS NO WITNESS AGAINST YOU. Vanilla's followers never
@@ -105,21 +106,21 @@ test('finding 018: the per-attacker count is forgotten with the leader\'s, and t
 // friendly-hit rule, and it is the witness test's only: startCombat's allies stay the criminal's own.
 test('finding 022: followers of the criminal\'s party report none of its crimes', srcOpts, () => {
   const src = readFileSync(join(APP, 'mwmechanics', 'mechanicsmanagerimp.cpp'), 'utf8');
-  assert.match(src, /#include "\.\.\/mwmp\/friendlyfire\.hpp"/);
+  srcMatch(src, /#include "\.\.\/mwmp\/friendlyfire\.hpp"/);
   const h = src.slice(src.indexOf('void addPartyFollowers('), src.indexOf('namespace MWMechanics'));
   assert.ok(h.length > 0, 'the helper exists, before MWMechanics');
-  assert.match(h, /MWMP::partyOfPlayer\(criminalPlayer\)/);
-  assert.match(h, /if \(party <= 0\)\s*return;/);
-  assert.match(h, /hasPackage\(\s*MWMechanics::AiPackageTypeId::Follow\)/, 'followers only, as vanilla');
-  assert.match(h, /ally == criminal \? 0 : playerOfBody\(ally\)/);
-  assert.match(h, /MWMP::friendlyBy\(false, party, leaderParties\) == MWMP::FriendlyBy::Party/);
+  srcMatch(h, /MWMP::partyOfPlayer\(criminalPlayer\)/);
+  srcMatch(h, /if \(party <= 0\)\s*return;/);
+  srcMatch(h, /hasPackage\(\s*MWMechanics::AiPackageTypeId::Follow\)/, 'followers only, as vanilla');
+  srcMatch(h, /ally == criminal \? 0 : playerOfBody\(ally\)/);
+  srcMatch(h, /MWMP::friendlyBy\(false, party, leaderParties\) == MWMP::FriendlyBy::Party/);
   for (const name of ['bool MechanicsManager::commitCrime(', 'bool MechanicsManager::reportCrime(']) {
     const at = src.indexOf(name);
     assert.ok(at > 0, name);
     const fn = src.slice(at, src.indexOf('\n    }\n', at));
-    assert.match(fn, /std::set<MWWorld::Ptr> notWitnesses = playerFollowers;\s*addPartyFollowers\(player, neighbors, notWitnesses\);/, name);
-    assert.doesNotMatch(fn, /canReportCrime\([a-z]+, victim, playerFollowers/, `${name}: every witness test uses notWitnesses`);
-    assert.doesNotMatch(fn, /startCombat\([^;]*notWitnesses/, `${name}: never the combat allies`);
+    srcMatch(fn, /std::set<MWWorld::Ptr> notWitnesses = playerFollowers;\s*addPartyFollowers\(player, neighbors, notWitnesses\);/, name);
+    srcNoMatch(fn, /canReportCrime\([a-z]+, victim, playerFollowers/, `${name}: every witness test uses notWitnesses`);
+    srcNoMatch(fn, /startCombat\([^;]*notWitnesses/, `${name}: never the combat allies`);
   }
 });
 
@@ -131,20 +132,20 @@ test('finding 022: on a client, a party member\'s companion is no witness to the
   const src = readFileSync(join(APP, 'mwmechanics', 'mechanicsmanagerimp.cpp'), 'utf8');
   const h = src.slice(src.indexOf('int playerOfBody('), src.indexOf('namespace MWMechanics'));
   assert.ok(h.length > 0 && h.indexOf('int playerOfBody(') < h.indexOf('void addPartyFollowers('), 'the resolver precedes the helper');
-  assert.match(h, /if \(body == MWMechanics::getPlayer\(\)\)\s*return MWMP::localPlayer\(\);/);
-  assert.match(h, /if \(const int avatar = MWMP::avatarPlayer\(ref\)\)\s*return avatar;\s*return MWMP::playerOfPuppet\(ref\);/);
-  assert.match(h, /const int criminalPlayer = playerOfBody\(criminal\);/, 'the criminal: getPlayer() on a client');
+  srcMatch(h, /if \(body == MWMechanics::getPlayer\(\)\)\s*return MWMP::localPlayer\(\);/);
+  srcMatch(h, /if \(const int avatar = MWMP::avatarPlayer\(ref\)\)\s*return avatar;\s*return MWMP::playerOfPuppet\(ref\);/);
+  srcMatch(h, /const int criminalPlayer = playerOfBody\(criminal\);/, 'the criminal: getPlayer() on a client');
   const pc = readFileSync(join(APP, 'mwmp', 'puppets.cpp'), 'utf8');
-  assert.match(pc, /void setPlayerPuppet\(ESM::RefNum ref, bool on, int playerId\)/);
-  assert.match(pc, /playerPuppets\(\)\[ref\] = playerId > 0 \? playerId : 0;/);
-  assert.match(pc, /int playerOfPuppet\(ESM::RefNum ref\)/);
-  assert.match(pc, /void setLocalPlayer\(int playerId\)/);
+  srcMatch(pc, /void setPlayerPuppet\(ESM::RefNum ref, bool on, int playerId\)/);
+  srcMatch(pc, /playerPuppets\(\)\[ref\] = playerId > 0 \? playerId : 0;/);
+  srcMatch(pc, /int playerOfPuppet\(ESM::RefNum ref\)/);
+  srcMatch(pc, /void setLocalPlayer\(int playerId\)/);
   const ph = readFileSync(join(APP, 'mwmp', 'puppets.hpp'), 'utf8');
-  assert.match(ph, /void setPlayerPuppet\(ESM::RefNum ref, bool on, int playerId = 0\);/);
-  assert.match(ph, /int playerOfPuppet\(ESM::RefNum ref\);/);
-  assert.match(ph, /int localPlayer\(\);/);
+  srcMatch(ph, /void setPlayerPuppet\(ESM::RefNum ref, bool on, int playerId = 0\);/);
+  srcMatch(ph, /int playerOfPuppet\(ESM::RefNum ref\);/);
+  srcMatch(ph, /int localPlayer\(\);/);
   const lb = readFileSync(join(APP, 'mwmp', 'luabindings.cpp'), 'utf8');
-  assert.match(lb, /api\["setPlayerPuppet"\] = \[\]\(const sol::object& obj, bool on, sol::optional<int> playerId\)/);
-  assert.match(lb, /setPlayerPuppet\(obj\.as<MWLua::Object>\(\)\.id\(\), on, playerId\.value_or\(0\)\);/);
-  assert.match(lb, /api\["setLocalPlayer"\] = \[\]\(int playerId\) \{ setLocalPlayer\(playerId\); \};/);
+  srcMatch(lb, /api\["setPlayerPuppet"\] = \[\]\(const sol::object& obj, bool on, sol::optional<int> playerId\)/);
+  srcMatch(lb, /setPlayerPuppet\(obj\.as<MWLua::Object>\(\)\.id\(\), on, playerId\.value_or\(0\)\);/);
+  srcMatch(lb, /api\["setLocalPlayer"\] = \[\]\(int playerId\) \{ setLocalPlayer\(playerId\); \};/);
 });

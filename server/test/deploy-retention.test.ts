@@ -5,6 +5,7 @@
 // `docker` on PATH: nothing real is touched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -47,7 +48,7 @@ test('keeps the newest KEEP of each kind, never touches other names', { skip }, 
     'displaced-20261101T000000Z', 'notes.txt',
     'sqlite-20261204T120000Z', 'sqlite-20261205T120000Z', 'sqlite-20261206T120000Z',
   ]);
-  assert.match(r.out, /removed backup sqlite-20261201T120000Z/);
+  srcMatch(r.out, /removed backup sqlite-20261201T120000Z/);
 });
 
 test('refuses a KEEP below 2 or a malformed stamp, removing nothing', { skip }, () => {
@@ -70,24 +71,24 @@ esac
 `;
   const r = run(['3', stamps[5]!, 'aaaaaaaaaaaa', 'bbbbbbbbbbbb', 'cccccccccccc', 'dddddddddddd', 'x;rm -rf /'], () => {}, docker);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /removed image aaaaaaaaaaaa/);
-  assert.match(r.out, /kept image bbbbbbbbbbbb \(still tagged\)/);
-  assert.match(r.out, /kept image cccccccccccc \(a container uses it\)/);
-  assert.match(r.out, /kept image dddddddddddd \(already gone\)/);
-  assert.match(r.out, /not an image id/);
+  srcMatch(r.out, /removed image aaaaaaaaaaaa/);
+  srcMatch(r.out, /kept image bbbbbbbbbbbb \(still tagged\)/);
+  srcMatch(r.out, /kept image cccccccccccc \(a container uses it\)/);
+  srcMatch(r.out, /kept image dddddddddddd \(already gone\)/);
+  srcMatch(r.out, /not an image id/);
   assert.deepEqual(r.log.split('\n').filter((l) => l.startsWith('rmi')), ['rmi aaaaaaaaaaaa']);
-  assert.doesNotMatch(readFileSync(lib, 'utf8').split('\n').filter((l) => !l.startsWith('#')).join('\n'), /docker[^\n]*prune/);
+  srcNoMatch(readFileSync(lib, 'utf8').split('\n').filter((l) => !l.startsWith('#')).join('\n'), /docker[^\n]*prune/);
 });
 
 test('deploy-compose: disk floor in the pre-flight, retention after the gates, fail-soft', { skip }, () => {
   const s = readFileSync(deploy, 'utf8');
-  assert.match(s, /DISK_FLOOR_GB="\$\{DISK_FLOOR_GB:-5\}"/);
-  assert.match(s, /KEEP_BACKUPS="\$\{KEEP_BACKUPS:-8\}"/);
-  assert.match(s, /\[ "\$pf_disk" -lt "\$\(\( need_kb \+ floor_kb \)\)" \]/);
+  srcMatch(s, /DISK_FLOOR_GB="\$\{DISK_FLOOR_GB:-5\}"/);
+  srcMatch(s, /KEEP_BACKUPS="\$\{KEEP_BACKUPS:-8\}"/);
+  srcMatch(s, /\[ "\$pf_disk" -lt "\$\(\( need_kb \+ floor_kb \)\)" \]/);
   const gates = s.indexOf('mp-health.py --probe failed');
   const ret = s.indexOf('< "$REPO/deploy/lib/retention-host.sh"');
   assert.ok(gates > 0 && ret > gates, 'retention runs after the gates');
-  assert.match(s, /retention-host\.sh" \\\n  \|\| echo "    WARN: the retention step failed/);
+  srcMatch(s, /retention-host\.sh" \\\n  \|\| echo "    WARN: the retention step failed/);
   const dry = spawnSync('bash', [deploy, '--dry-run', '--keep-backups', '1'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOST: 'h', ENGINE_DIR: '/a', PEER_DIR: '/b', ENGINE_TAG: 'e:prod', PEER_TAG: 'p:prod', GATE_URL: 'https://x.test' } });
-  assert.equal(dry.status, 2); assert.match(dry.stderr, /--keep-backups must be an integer >= 2/);
+  assert.equal(dry.status, 2); srcMatch(dry.stderr, /--keep-backups must be an integer >= 2/);
 });

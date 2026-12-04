@@ -6,6 +6,7 @@
 // the other region are never touched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join as pjoin } from 'node:path';
@@ -73,7 +74,7 @@ test('on the wire: one region down evicts only its players after the grace, refu
   const bye = await e.c.waitJson('SessionDisconnect', 15_000);
   assert.equal(bye['code'], 'SHUTDOWN');
   assert.equal(bye['recovering'], true, 'the reconnect screen, retryable');
-  assert.match(String(bye['detail']), /part of the world is recovering.*automatically/);
+  srcMatch(String(bye['detail']), /part of the world is recovering.*automatically/);
   const evict = events.find((x) => x.event === 'sim.outage_evict');
   assert.equal(evict?.['region'], 'east');
   assert.equal(evict?.['players'], 1);

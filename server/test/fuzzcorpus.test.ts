@@ -6,6 +6,7 @@
 // server itself decodes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ test('fuzzInput: flags, watermark, then the frame', () => {
   const text = fuzzInput('{}');
   assert.equal(text[0], 1);
   assert.equal(text.subarray(5).toString(), '{}');
-  assert.match(corpusName(text), /^[0-9a-f]{40}$/);
+  srcMatch(corpusName(text), /^[0-9a-f]{40}$/);
 });
 
 test('seedFrames: deterministic, every decoder branch, event bodies the server decodes', () => {
@@ -92,5 +93,5 @@ test('the connection captures only what goes to the sim peer, and only when the 
   const hook = 'if (peerFrameCapture && this.player?.system === true) peerFrameCapture.record(frame);';
   assert.equal(src.split(hook).length - 1, 2, 'wsSend and sendLossy');
   const cap = readFileSync(join(import.meta.dirname, '..', 'src', 'net', 'framecapture.ts'), 'utf8');
-  assert.match(cap, /const dir = process\.env\.OMW_PEER_FRAME_CAPTURE;\n\s*if \(!dir\) return undefined;/);
+  srcMatch(cap, /const dir = process\.env\.OMW_PEER_FRAME_CAPTURE;\n\s*if \(!dir\) return undefined;/);
 });

@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { createServer, type Server } from 'node:http';
 import { Locker } from '../src/data/locker';
 import { LockerSessionStore } from '../src/auth/identities';
@@ -75,13 +76,13 @@ test('the authorized flow: attest -> authorize', async (t) => {
   r = await call(base, '/locker/attest', aliceAuth, 'POST', { files: [FILE] });
   const att = await r.json() as { ok: boolean; statement: string };
   assert.equal(att.ok, true);
-  assert.match(att.statement, /legally purchased/);
+  srcMatch(att.statement, /legally purchased/);
 
   r = await call(base, '/locker/authorize-upload', aliceAuth, 'POST', FILE);
   const auth = await r.json() as { ok: boolean; url: string; key: string };
   assert.equal(auth.ok, true);
   assert.equal(auth.key, 'gamedata/alice/Morrowind.esm', 'per-account prefix');
-  assert.match(auth.url, /\?put$/);
+  srcMatch(auth.url, /\?put$/);
 });
 
 test('a file we do not recognize is refused — not general file hosting', async (t) => {

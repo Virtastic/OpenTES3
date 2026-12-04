@@ -5,6 +5,7 @@
 // -- and the page-level rule that an online boot never mounts, lists or writes it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32, inflateRawSync } from 'node:zlib';
@@ -120,13 +121,13 @@ test('save header: an OpenMW save is read; a Morrowind .ess, garbage and a cut f
   assert.deepEqual(info.masters, ['Morrowind.esm', 'Tribunal.esm']);
   assert.equal(S.sourceOfSave(info), 'mw');
   assert.equal(S.sourceOfSave(S.parseSave(fakeSave({ masters: ['openmw-template.omwgame', 'Land.esp'] }))), 'demo');
-  assert.match(S.parseSave(fakeSave({ masters: ['Morrowind.esm'], form: false })).why!, /\.ess/);
+  srcMatch(S.parseSave(fakeSave({ masters: ['Morrowind.esm'], form: false })).why!, /\.ess/);
   assert.equal(S.parseSave(enc.encode('PK\u0003\u0004 not a save at all, just bytes...')).ok, false);
   assert.equal(S.parseSave(new Uint8Array(0)).ok, false);
   const full = fakeSave({ masters: ['Morrowind.esm'] });
   assert.equal(S.parseSave(full.subarray(0, 200)).ok, false, 'cut inside the header');
   const noSave = cat([rec('TES3', [sub('FORM', u32(30)), sub('HEDR', new Uint8Array(300))]), rec('CELL', [sub('NAME', z('x'))])]);
-  assert.match(S.parseSave(noSave).why!, /SAVE/);
+  srcMatch(S.parseSave(noSave).why!, /SAVE/);
 });
 
 test('import never overwrites: a name already taken is renamed, and the folder is the player', opts, () => {
@@ -138,7 +139,7 @@ test('import never overwrites: a name already taken is renamed, and the folder i
   assert.equal(S.importTarget('mw', info, '1.OMWSAVE', keys), '/omwsp/mw/saves/Nerevar/1 (3).omwsave', 'case-folded');
   const odd = S.parseSave(fakeSave({ masters: ['Morrowind.esm'], player: '../../x' }));
   assert.ok(S.importTarget('mw', odd, '../evil.omwsave', []).startsWith('/omwsp/mw/saves/'), 'no path escapes');
-  assert.doesNotMatch(S.importTarget('mw', odd, '../evil.omwsave', []), /\.\.\//);
+  srcNoMatch(S.importTarget('mw', odd, '../evil.omwsave', []), /\.\.\//);
 });
 
 test('migration: legacy saves are split by game, collisions renamed, nothing else touched', opts, () => {
@@ -208,22 +209,22 @@ test('index.html: only a boot without multiplayer picks the single-player store'
   const m = /\/\/ ---- OT3-293 SP STORAGE \(begin\) ----([\s\S]*?)\/\/ ---- OT3-293 SP STORAGE \(end\) ----/.exec(page);
   assert.ok(m, 'the delimited SP storage region');
   const region = m[1]!;
-  assert.match(region, /var __userRoot = '\/userdata';/, 'online default is the path online always used');
-  assert.match(region, /if \(!window\.__omwMPEnabled && window\.OmwSpSaves\)/, 'single player only');
-  assert.match(region, /\} else __mountUserStore\(\);/, 'online mounts straight away, untouched');
+  srcMatch(region, /var __userRoot = '\/userdata';/, 'online default is the path online always used');
+  srcMatch(region, /if \(!window\.__omwMPEnabled && window\.OmwSpSaves\)/, 'single player only');
+  srcMatch(region, /\} else __mountUserStore\(\);/, 'online mounts straight away, untouched');
   // No literal single-player path anywhere in the page: only OmwSpSaves names it, and only
   // behind the gate above.
-  assert.doesNotMatch(page, /\/omwsp\b/);
-  assert.doesNotMatch(page.replace(m[0], ''), /OmwSpSaves\.(migrate|seed|listSaves|importSave|readSave)/,
+  srcNoMatch(page, /\/omwsp\b/);
+  srcNoMatch(page.replace(m[0], ''), /OmwSpSaves\.(migrate|seed|listSaves|importSave|readSave)/,
     'no other code path touches the single-player store');
   // The single-player cfg rewrite is never defined online, and every call site checks for it.
   const calls = page.match(/window\.__omwSpFinishCfg\(/g) ?? [];
   const guarded = page.match(/if \(window\.__omwSpFinishCfg\) cfg = window\.__omwSpFinishCfg\(/g) ?? [];
   assert.equal(guarded.length, 2, 'the retail rewrites (own folder, hosted/online)');
   assert.equal(calls.length, guarded.length + 1, '+ the demo rewrite inside the single-player block');
-  assert.match(page, /if \(window\.__omwSpSource\) \{\s*\/\/[^\n]*\n[^\n]*\n\s*window\.__omwSpFinishCfg = /);
+  srcMatch(page, /if \(window\.__omwSpSource\) \{\s*\/\/[^\n]*\n[^\n]*\n\s*window\.__omwSpFinishCfg = /);
   // Online's own config marker line is still the one it always wrote.
-  assert.match(page, /'config="\/userdata\/config\/openmw"',/);
+  srcMatch(page, /'config="\/userdata\/config\/openmw"',/);
 });
 
 test('index.html: the mount uses one root for everything it creates', { skip: page ? false : 'no play/' }, () => {
@@ -231,7 +232,7 @@ test('index.html: the mount uses one root for everything it creates', { skip: pa
   const end = page.indexOf('// ---- OT3-293 SP STORAGE: end of __mountUserStore ----');
   assert.ok(start > 0 && end > start);
   const body = page.slice(start, end);
-  assert.match(body, /FS\.mount\(IDBFS, \{\}, __userRoot\)/);
+  srcMatch(body, /FS\.mount\(IDBFS, \{\}, __userRoot\)/);
   // The one '/userdata' left is the log line the harness greps for.
   assert.deepEqual(body.match(/'\/userdata[^']*'/g), null);
 });
@@ -240,10 +241,10 @@ test('launcher.html: the saves panel reads storage directly and uploads nothing'
   const L = join(PLAY, 'launcher.html');
   if (!existsSync(L)) return;
   const html = readFileSync(L, 'utf8');
-  assert.match(html, /<script src="spsaves\.js"><\/script>/);
+  srcMatch(html, /<script src="spsaves\.js"><\/script>/);
   const block = /SINGLE-PLAYER SAVES ON THE FRONT PAGE[\s\S]*?<\/script>/.exec(html)![0];
-  assert.doesNotMatch(block, /fetch\(|XMLHttpRequest|sendBeacon/);
-  assert.doesNotMatch(readFileSync(SRC, 'utf8'), /fetch\(|XMLHttpRequest|sendBeacon/);
+  srcNoMatch(block, /fetch\(|XMLHttpRequest|sendBeacon/);
+  srcNoMatch(readFileSync(SRC, 'utf8'), /fetch\(|XMLHttpRequest|sendBeacon/);
 });
 
 // ---- import while that game runs in another tab: refused, by a Web Lock (OT3-293) ---------
@@ -280,8 +281,8 @@ test('import decision: allowed without Web Locks or with the lock free, refused 
   const no = S.importDecision(true, null, 'demo');
   assert.equal(no.ok, false);
   assert.equal(no.running, true);
-  assert.match(no.why!, /Free demo is running in another tab/);
-  assert.match(no.why!, /erase the imported one/);
+  srcMatch(no.why!, /Free demo is running in another tab/);
+  srcMatch(no.why!, /erase the imported one/);
   assert.notEqual(S.runningLock('demo'), S.runningLock('mw'), 'one lock per game: the demo running never blocks a retail import');
 });
 
@@ -309,7 +310,7 @@ test('delete and mod removal wait for no game running: refused while its tab hol
   const r = await S.deleteSave!('mw', '/omwsp/mw/saves/x/a.omwsave', locks) as { ok: boolean; running?: boolean; why?: string };
   assert.equal(r.ok, false);
   assert.equal(r.running, true);
-  assert.match(r.why!, /running in another tab/);
+  srcMatch(r.why!, /running in another tab/);
   // The other game's lock is free: the delete proceeds to the (absent) IndexedDB.
   await assert.rejects(() => S.deleteSave!('demo', '/omwsp/demo/saves/x/b.omwsave', locks) as Promise<unknown>);
   // Mod removal checks every game: one running is enough to refuse, and fn never runs.
@@ -325,9 +326,9 @@ test('delete and mod removal wait for no game running: refused while its tab hol
 
 test('mods.html: removing a mod or all mods goes through the running guard', { skip: existsSync(join(PLAY, 'mods.html')) ? false : 'no play/' }, () => {
   const html = readFileSync(join(PLAY, 'mods.html'), 'utf8');
-  assert.match(html, /whenNotRunning\(S\.SOURCES, \(\) => M\.removeMod\(/);
-  assert.match(html, /whenNotRunning\(S\.SOURCES, \(\) => M\.removeAll\(\)\)/);
-  assert.doesNotMatch(html.replace(/=> M\.remove(Mod|All)\(/g, ''), /M\.remove(Mod|All)\(/, 'no unguarded removal');
+  srcMatch(html, /whenNotRunning\(S\.SOURCES, \(\) => M\.removeMod\(/);
+  srcMatch(html, /whenNotRunning\(S\.SOURCES, \(\) => M\.removeAll\(\)\)/);
+  srcNoMatch(html.replace(/=> M\.remove(Mod|All)\(/g, ''), /M\.remove(Mod|All)\(/, 'no unguarded removal');
 });
 
 // ---- "Download save" from the running game (OT3-293) ---------------------------------------
@@ -366,22 +367,22 @@ test('download save: the newest .omwsave in the running FS, across characters; n
   assert.equal(r.bytes!.length, b.length);
   const bad = S.exportFromFs(fakeFs({ [root + '/saves/X/x.omwsave']: { bytes: new Uint8Array(64), mtime: 1 } }), root)!;
   assert.equal(bad.ok, false);
-  assert.match(bad.why!, /not an OpenMW save/);
+  srcMatch(bad.why!, /not an OpenMW save/);
 });
 
 test('index.html: "Download save" is single player only, a real button, synced first, reads the running FS', { skip: page ? false : 'no play/' }, () => {
   const m = /\/\/ ---- OT3-293 SP DOWNLOAD SAVE \(begin\) ----([\s\S]*?)\/\/ ---- OT3-293 SP DOWNLOAD SAVE \(end\) ----/.exec(page);
   assert.ok(m, 'the delimited download-save region');
   const r = m[1]!;
-  assert.match(r, /if \(!window\.__omwSpSource \|\| window\.__omwMPEnabled\) return;/, 'refuses online');
-  assert.match(r, /if \(window\.__omwSpSource\) \(function spSaveButton\(\)/, 'the button exists only in single player');
-  assert.match(r, /if \(window\.__omwSpSource\) window\.__omwSpDownloadSave = /);
-  assert.match(r, /createElement\('button'\)/, 'keyboard reachable: a real button');
-  assert.match(r, /b\.type = 'button'/);
-  assert.match(r, /setAttribute\('aria-label'/);
+  srcMatch(r, /if \(!window\.__omwSpSource \|\| window\.__omwMPEnabled\) return;/, 'refuses online');
+  srcMatch(r, /if \(window\.__omwSpSource\) \(function spSaveButton\(\)/, 'the button exists only in single player');
+  srcMatch(r, /if \(window\.__omwSpSource\) window\.__omwSpDownloadSave = /);
+  srcMatch(r, /createElement\('button'\)/, 'keyboard reachable: a real button');
+  srcMatch(r, /b\.type = 'button'/);
+  srcMatch(r, /setAttribute\('aria-label'/);
   assert.ok(r.indexOf('__omwSync()') < r.indexOf('exportFromFs('), 'sync before reading');
-  assert.match(r, /exportFromFs\(FS, __userRoot\)/, 'the single-player root, never /userdata');
-  assert.doesNotMatch(r, /fetch\(|XMLHttpRequest|sendBeacon|WebSocket|omw\.send/, 'nothing leaves the browser');
+  srcMatch(r, /exportFromFs\(FS, __userRoot\)/, 'the single-player root, never /userdata');
+  srcNoMatch(r, /fetch\(|XMLHttpRequest|sendBeacon|WebSocket|omw\.send/, 'nothing leaves the browser');
   // The whole region sits inside the single-player storage region (gated on no multiplayer).
   const sp = /\/\/ ---- OT3-293 SP STORAGE \(begin\) ----[\s\S]*?\/\/ ---- OT3-293 SP STORAGE \(end\) ----/.exec(page)![0];
   assert.ok(sp.includes(m[0]));
@@ -397,9 +398,9 @@ test('index.html: "Download save" acts on the mouse press and keeps it from the 
   assert.ok(down, 'a pointerdown handler on the button');
   const d = down[1]!;
   assert.ok(d.indexOf('e.stopPropagation()') >= 0 && d.indexOf('e.stopPropagation()') < d.indexOf('__spDownloadSave()'), 'the press never reaches SDL');
-  assert.match(d, /if \(e\.button !== 0\) return;/, 'primary button only');
-  assert.match(d, /e\.preventDefault\(\);/, 'no compatibility mousedown/mouseup for SDL to see');
-  for (const ev of ['mousedown', 'mouseup', 'pointerup']) assert.match(r, new RegExp(`b\\.addEventListener\\('${ev}', stopForGame\\)`), ev + ' stopped at the button');
+  srcMatch(d, /if \(e\.button !== 0\) return;/, 'primary button only');
+  srcMatch(d, /e\.preventDefault\(\);/, 'no compatibility mousedown/mouseup for SDL to see');
+  for (const ev of ['mousedown', 'mouseup', 'pointerup']) srcMatch(r, new RegExp(`b\\.addEventListener\\('${ev}', stopForGame\\)`), ev + ' stopped at the button');
   // The handlers, run against a fake button and clock.
   const handlers: Record<string, (e: any) => void> = {};
   let n = 0, now = 1_000_000;
@@ -424,12 +425,12 @@ test('launcher.html: each save has a Delete that confirms, goes through the guar
   assert.ok(del, 'a Delete handler per save');
   const h = del[1]!;
   assert.ok(h.indexOf('confirm(') >= 0 && h.indexOf('confirm(') < h.indexOf('S.deleteSave('), 'confirm before deleting');
-  assert.match(h, /if \(!confirm\([^\n]*\)\) return;/, 'cancel deletes nothing');
-  assert.match(h, /S\.deleteSave\(v\.source, v\.key\)/);
-  assert.match(h, /if \(!r \|\| !r\.ok\) \{ say\(\(r && r\.why\)/, 'the running-game refusal is shown, and nothing re-renders as if deleted');
-  assert.match(block, /rm\.type = 'button'/);
-  assert.match(block, /rm\.setAttribute\('aria-label', 'Delete '/);
-  assert.doesNotMatch(block, /indexedDB|objectStore/, 'no direct IndexedDB delete in the page: only the guarded deleteSave');
+  srcMatch(h, /if \(!confirm\([^\n]*\)\) return;/, 'cancel deletes nothing');
+  srcMatch(h, /S\.deleteSave\(v\.source, v\.key\)/);
+  srcMatch(h, /if \(!r \|\| !r\.ok\) \{ say\(\(r && r\.why\)/, 'the running-game refusal is shown, and nothing re-renders as if deleted');
+  srcMatch(block, /rm\.type = 'button'/);
+  srcMatch(block, /rm\.setAttribute\('aria-label', 'Delete '/);
+  srcNoMatch(block, /indexedDB|objectStore/, 'no direct IndexedDB delete in the page: only the guarded deleteSave');
 });
 
 test('delete refusal while the game runs is the message the launcher shows', opts, async () => {
@@ -438,5 +439,5 @@ test('delete refusal while the game runs is the message the launcher shows', opt
   await S.holdRunning!('demo', locks);
   const r = await S.deleteSave!('demo', '/omwsp/demo/saves/x/a.omwsave', locks) as { ok: boolean; why: string };
   assert.equal(r.ok, false);
-  assert.match(r.why, /^Free demo is running in another tab\. Close that tab first/);
+  srcMatch(r.why, /^Free demo is running in another tab\. Close that tab first/);
 });

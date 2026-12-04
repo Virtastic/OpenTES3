@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -149,10 +150,10 @@ test('/layer: status, where, move (outrank, reason, audit), drain (rank 2)', asy
   const staff = (rank: number, name = 'Staffer') => ({ id: -1, name, accountKey: name.toLowerCase(), charId: '', rank, inWorld: false,
     peer: { disconnect: () => {}, send: () => {}, sendEvent: () => {} } }) as unknown as Player;
 
-  assert.match(await w1.admin.exec(staff(1), 'layer', []), new RegExp(`This is layer ${L1}; it holds 2 account lease`));
-  assert.match(await w0.admin.exec(staff(1), 'layer', ['where', 'Movex']), new RegExp(`plays in layer ${L1}`));
-  assert.match(await w1.admin.exec(staff(1), 'layer', ['move', 'Movex', L0]), /^usage/, 'a reason is required');
-  assert.match(await w1.admin.exec(staff(1), 'layer', ['move', 'Movex', layerId(6), '--', 'x']), /not a layer this server routes/);
+  srcMatch(await w1.admin.exec(staff(1), 'layer', []), new RegExp(`This is layer ${L1}; it holds 2 account lease`));
+  srcMatch(await w0.admin.exec(staff(1), 'layer', ['where', 'Movex']), new RegExp(`plays in layer ${L1}`));
+  srcMatch(await w1.admin.exec(staff(1), 'layer', ['move', 'Movex', L0]), /^usage/, 'a reason is required');
+  srcMatch(await w1.admin.exec(staff(1), 'layer', ['move', 'Movex', layerId(6), '--', 'x']), /not a layer this server routes/);
   // Equal rank is refused (the outrank rule), as for /kick.
   (y.p as { rank: number }).rank = 1; // a moderator in game
   const r1 = await w1.admin.execRec(staff(1), 'layer', ['move', 'Movey', L0, '--', 'rebalance']);
@@ -171,7 +172,7 @@ test('/layer: status, where, move (outrank, reason, audit), drain (rank 2)', asy
 
   assert.equal((await w1.admin.execRec(staff(1), 'layer', ['drain', L0, '--', 'retire'])).why, 'minrank', 'drain is rank 2');
   const drained = await w1.admin.exec(staff(2), 'layer', ['drain', L0, '--', 'retire layer 1']);
-  assert.match(drained, /1 player\(s\) moved/);
+  srcMatch(drained, /1 player\(s\) moved/);
   await y.c.waitJson('SessionRedirect');
   assert.equal(leases.holder('account', y.p.accountKey)?.owner, L0);
 });
@@ -182,7 +183,7 @@ test('/layer is unavailable with layers off (the default)', async (t) => {
   const staff = { id: -1, name: 'S', accountKey: 's', charId: '', rank: 3, inWorld: false, peer: { disconnect: () => {} } } as unknown as Player;
   const r = await w.admin.execRec(staff, 'layer', ['drain', L1, '--', 'x']);
   assert.equal(r.outcome, 'error');
-  assert.match(r.message, /Layers are off/);
+  srcMatch(r.message, /Layers are off/);
 });
 
 test('the gateway asks a layer to hand off (platform channel), and runs /layer drain as the operator', async (t) => {
@@ -202,7 +203,7 @@ test('the gateway asks a layer to hand off (platform channel), and runs /layer d
   const ownerKey = 'opsowner';
   const out = await layerCommand(worlds, L1, TOKEN, { accountKey: ownerKey, accountName: 'OpsOwner', role: 'owner' }, ['drain', L0, '--', 'rolling restart']);
   assert.equal(out.status, 200);
-  assert.match(String((out.body as { message: string }).message), /1 player\(s\) moved/);
+  srcMatch(String((out.body as { message: string }).message), /1 player\(s\) moved/);
   await b.c.waitJson('SessionRedirect');
   const drainRow = w1.admin.auditRecent(5, { cmd: 'layer' })[0];
   assert.equal(drainRow?.actorName, 'OpsOwner');
@@ -276,7 +277,7 @@ test('gateway dashboard: layer rows, layer proxy, move and drain routes', async 
   assert.equal(w1.admin.auditRecent(3, { cmd: 'layer' })[0]?.actorName, 'owner@example.com', 'audited under the operator in layer 1');
   const drain = await api('/layers/drain', { method: 'POST', body: JSON.stringify({ from: L1, to: L0, reason: 'retire' }) });
   assert.equal(drain.status, 200);
-  assert.match(((await drain.json()) as { message: string }).message, /0 player\(s\) moved/);
+  srcMatch(((await drain.json()) as { message: string }).message, /0 player\(s\) moved/);
 });
 
 test('layerCores: each layer its own contiguous share of [simPeer] cpuCores', () => {
@@ -293,11 +294,11 @@ test('staff tools name the layer: metrics per layer, /list header, a target in a
   await enter(t, w1, 'Faraway');
   await enter(t, w0, 'Nearby');
   const text = renderMetrics();
-  assert.match(text, new RegExp(`omwmp_layer_players\\{layer="${L1}"\\} 1`));
-  assert.match(text, new RegExp(`omwmp_layer_leases\\{layer="${L0}"\\} 1`));
+  srcMatch(text, new RegExp(`omwmp_layer_players\\{layer="${L1}"\\} 1`));
+  srcMatch(text, new RegExp(`omwmp_layer_leases\\{layer="${L0}"\\} 1`));
   const staff = { id: -1, name: 'Mod', accountKey: 'mod', charId: '', rank: 1, inWorld: false, peer: { disconnect: () => {} } } as unknown as Player;
-  assert.match(await w0.admin.exec(staff, 'list', []), new RegExp(`^Layer ${L0} \\(1 here`));
+  srcMatch(await w0.admin.exec(staff, 'list', []), new RegExp(`^Layer ${L0} \\(1 here`));
   const kick = await w0.admin.exec(staff, 'kick', ['Faraway', 'x']);
-  assert.match(kick, new RegExp(`No player named "Faraway"\\. They play in layer ${L1}`));
-  assert.match(await w0.admin.exec(staff, 'kick', ['Ghost', 'x']), /^No player named "Ghost"\.$/, 'nobody anywhere: the plain refusal');
+  srcMatch(kick, new RegExp(`No player named "Faraway"\\. They play in layer ${L1}`));
+  srcMatch(await w0.admin.exec(staff, 'kick', ['Ghost', 'x']), /^No player named "Ghost"\.$/, 'nobody anywhere: the plain refusal');
 });

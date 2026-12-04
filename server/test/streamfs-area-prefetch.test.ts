@@ -14,6 +14,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -144,5 +145,5 @@ test('OT3-762: the engine names a grid load\'s area before its synchronous terra
   assert.ok(named < grid.indexOf('preloadTerrain(pos'), 'before preloadTerrain reads it (sync)');
   assert.ok(named < grid.indexOf('loadCell(cell, loadingListener'), 'before the cells are loaded');
   const near = body('prefetchNearbyFiles');
-  assert.match(near, /isExterior\(\)\)\s*\{[\s\S]*?prefetchGridArea\([\s\S]*?getDoorDest\(\)[\s\S]*?, 2\);/, 'a door out to an exterior names its landing\'s area (mode 2)');
+  srcMatch(near, /isExterior\(\)\)\s*\{[\s\S]*?prefetchGridArea\([\s\S]*?getDoorDest\(\)[\s\S]*?, 2\);/, 'a door out to an exterior names its landing\'s area (mode 2)');
 });

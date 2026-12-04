@@ -11,6 +11,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,27 +100,27 @@ test('OT3-1073: four layers a pass give the per-layer passes\' picture (lighting
 
 test('OT3-1073: material.cpp groups four layers a pass on the web, only for plain layers, with a QA switch back', engine, () => {
   const src = read(material);
-  assert.match(src, /constexpr std::size_t kLayersPerPass = 4;/);
+  srcMatch(src, /constexpr std::size_t kLayersPerPass = 4;/);
   const elig = src.slice(src.indexOf('bool groupedLayersApply('), src.indexOf('static std::vector<osg::ref_ptr<osg::StateSet>> createGroupedPasses('));
-  assert.match(elig, /if \(isComposite \|\| esm4terrain \|\| layers\.size\(\) < 2 \|\| blendmaps\.size\(\) != layers\.size\(\)\)\s*return false;/);
-  assert.match(elig, /if \(layer\.mNormalMap \|\| layer\.mSpecular \|\| layer\.mParallax\)\s*return false;/);
-  assert.match(elig, /std::getenv\("OMW_TERRAIN_MULTIPASS"\)/);
+  srcMatch(elig, /if \(isComposite \|\| esm4terrain \|\| layers\.size\(\) < 2 \|\| blendmaps\.size\(\) != layers\.size\(\)\)\s*return false;/);
+  srcMatch(elig, /if \(layer\.mNormalMap \|\| layer\.mSpecular \|\| layer\.mParallax\)\s*return false;/);
+  srcMatch(elig, /std::getenv\("OMW_TERRAIN_MULTIPASS"\)/);
   const grouped = src.slice(src.indexOf('static std::vector<osg::ref_ptr<osg::StateSet>> createGroupedPasses('), src.indexOf('std::vector<osg::ref_ptr<osg::StateSet>> createPasses(Resource::SceneManager*'));
   // the per-layer path's blending, depth and bins, group by group
-  assert.match(grouped, /if \(firstPass\)\s*\{\s*stateset->setAttributeAndModes\(BlendFuncFirst::value\(\), osg::StateAttribute::ON\);\s*stateset->setAttributeAndModes\(LequalDepth::value\(\)/);
-  assert.match(grouped, /stateset->setAttributeAndModes\(BlendFunc::value\(\), osg::StateAttribute::ON\);\s*stateset->setAttributeAndModes\(EqualDepth::value\(\)/);
+  srcMatch(grouped, /if \(firstPass\)\s*\{\s*stateset->setAttributeAndModes\(BlendFuncFirst::value\(\), osg::StateAttribute::ON\);\s*stateset->setAttributeAndModes\(LequalDepth::value\(\)/);
+  srcMatch(grouped, /stateset->setAttributeAndModes\(BlendFunc::value\(\), osg::StateAttribute::ON\);\s*stateset->setAttributeAndModes\(EqualDepth::value\(\)/);
   // units: the group's first layer on 0/1 (the TexMat units), the others on 2k+1/2k+2 (unit 2 free)
-  assert.match(grouped, /const unsigned int diffuseUnit = k == 0 \? 0 : static_cast<unsigned int>\(2 \* k \+ 1\);/);
-  assert.match(grouped, /const unsigned int blendUnit = k == 0 \? 1 : static_cast<unsigned int>\(2 \* k \+ 2\);/);
-  assert.match(grouped, /getConstUniform\("diffuseMap" \+ suffix/);
-  assert.match(grouped, /getConstUniform\("blendMap" \+ suffix/);
+  srcMatch(grouped, /const unsigned int diffuseUnit = k == 0 \? 0 : static_cast<unsigned int>\(2 \* k \+ 1\);/);
+  srcMatch(grouped, /const unsigned int blendUnit = k == 0 \? 1 : static_cast<unsigned int>\(2 \* k \+ 2\);/);
+  srcMatch(grouped, /getConstUniform\("diffuseMap" \+ suffix/);
+  srcMatch(grouped, /getConstUniform\("blendMap" \+ suffix/);
   // the vertex shader is the per-layer blended layer's; the fragment adds the layer count
-  assert.match(grouped, /defineMap\["writeNormals"\] = lastPass \? "1" : "0";/);
-  assert.match(grouped, /fragDefines\["layerCount"\] = std::to_string\(count\);/);
-  assert.match(grouped, /getShader\("terrain\.vert", defineMap, osg::Shader::VERTEX\)/);
-  assert.match(grouped, /getShader\("terrain_layers\.frag", fragDefines, osg::Shader::FRAGMENT\)/);
+  srcMatch(grouped, /defineMap\["writeNormals"\] = lastPass \? "1" : "0";/);
+  srcMatch(grouped, /fragDefines\["layerCount"\] = std::to_string\(count\);/);
+  srcMatch(grouped, /getShader\("terrain\.vert", defineMap, osg::Shader::VERTEX\)/);
+  srcMatch(grouped, /getShader\("terrain_layers\.frag", fragDefines, osg::Shader::FRAGMENT\)/);
   // web only, before the per-layer loop
-  assert.match(src, /#ifdef __EMSCRIPTEN__\s*if \(groupedLayersApply\(layers, blendmaps, isComposite, esm4terrain\)\)\s*return createGroupedPasses\(/);
+  srcMatch(src, /#ifdef __EMSCRIPTEN__\s*if \(groupedLayersApply\(layers, blendmaps, isComposite, esm4terrain\)\)\s*return createGroupedPasses\(/);
 });
 
 test('OT3-1073: terrain_layers.frag sums the group before lighting, guards an empty group, in both trees and the install list', engine, () => {
@@ -127,20 +128,20 @@ test('OT3-1073: terrain_layers.frag sums the group before lighting, guards an em
   const [a, b] = trees.map((d) => read(join(d, 'compatibility', 'terrain_layers.frag')));
   assert.equal(strip(a!), strip(b!), 'the two copies are the same shader');
   for (let k = 1; k <= 3; k++) {
-    assert.match(a!, new RegExp(`#if @layerCount > ${k}\\nuniform sampler2D diffuseMap${k};\\nuniform sampler2D blendMap${k};`));
-    assert.match(a!, new RegExp(`weight = texture2D\\(blendMap${k}, blendMapUV\\)\\.a;\\n\\s+layers \\+= texture2D\\(diffuseMap${k}, adjustedUV\\)\\.xyz \\* weight;\\n\\s+coverage \\+= weight;`));
+    srcMatch(a!, new RegExp(`#if @layerCount > ${k}\\nuniform sampler2D diffuseMap${k};\\nuniform sampler2D blendMap${k};`));
+    srcMatch(a!, new RegExp(`weight = texture2D\\(blendMap${k}, blendMapUV\\)\\.a;\\n\\s+layers \\+= texture2D\\(diffuseMap${k}, adjustedUV\\)\\.xyz \\* weight;\\n\\s+coverage \\+= weight;`));
   }
-  assert.match(a!, /gl_FragData\[0\] = vec4\(layers \/ max\(coverage, 0\.00001\), coverage\);/);
-  assert.match(a!, /float shadowing = unshadowedLightRatio\(euclideanDepth\);/, 'the radial shadow fade (OT3-1042)');
-  assert.match(a!, /gl_FragData\[0\] = applyFogAtDist\(gl_FragData\[0\], euclideanDepth, linearDepth, far\);/);
+  srcMatch(a!, /gl_FragData\[0\] = vec4\(layers \/ max\(coverage, 0\.00001\), coverage\);/);
+  srcMatch(a!, /float shadowing = unshadowedLightRatio\(euclideanDepth\);/, 'the radial shadow fade (OT3-1042)');
+  srcMatch(a!, /gl_FragData\[0\] = applyFogAtDist\(gl_FragData\[0\], euclideanDepth, linearDepth, far\);/);
   // lit once, after the layers are summed
   assert.ok(a!.indexOf('doLighting(') > a!.indexOf('coverage += weight;'));
   assert.equal((a!.match(/doLighting\(/g) ?? []).length, 1);
-  assert.match(read(join(root, 'openmw', 'files', 'shaders', 'CMakeLists.txt')), /compatibility\/terrain_layers\.frag/);
+  srcMatch(read(join(root, 'openmw', 'files', 'shaders', 'CMakeLists.txt')), /compatibility\/terrain_layers\.frag/);
 });
 
 test('OT3-1073: the page\'s ?terrainpasses=multi A/B and the WebGPU corpus\'s grouped permutations', { skip: existsSync(join(root, 'wasm-build', 'webgpu', 'permutations.mjs')) && existsSync(join(root, 'play', 'index.html')) ? false : 'wasm-build/ or play/ is not part of the server image' }, async () => {
-  assert.match(read(join(root, 'play', 'index.html')), /if \(\/\[\?&\]terrainpasses=multi\\b\/\.test\(location\.search\)\) ENV\.OMW_TERRAIN_MULTIPASS='1';/);
+  srcMatch(read(join(root, 'play', 'index.html')), /if \(\/\[\?&\]terrainpasses=multi\\b\/\.test\(location\.search\)\) ENV\.OMW_TERRAIN_MULTIPASS='1';/);
   const m = await import(join(root, 'wasm-build', 'webgpu', 'permutations.mjs'));
   const perms = m.permutations();
   const frag = perms.filter(([t]: [string]) => t === 'terrain_layers.frag');

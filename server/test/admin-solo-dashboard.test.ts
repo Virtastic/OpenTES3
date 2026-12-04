@@ -10,6 +10,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,20 +90,20 @@ test('system readings are real numbers, and rates need two samples', async () =>
 
 test('there is no single-player branch anywhere in the dashboard (OT3-228, follows CL6)', () => {
   // A deployment other than multiplayer refuses to boot, so a branch for it is dead code.
-  assert.doesNotMatch(app, /singlePlayer|navVisible|solo: false|if \(solo\)|stepMode/);
-  assert.doesNotMatch(app, /'deploymentMode', 'single'/);
-  assert.match(app, /deploymentMode: 'multiplayer'/, 'the wizard sends the only mode');
+  srcNoMatch(app, /singlePlayer|navVisible|solo: false|if \(solo\)|stepMode/);
+  srcNoMatch(app, /'deploymentMode', 'single'/);
+  srcMatch(app, /deploymentMode: 'multiplayer'/, 'the wizard sends the only mode');
 });
 
 test('a game keeps its own dashboard, and the multiplayer server gets a third', () => {
   // The fix must not be "delete the multiplayer view". A game — self-hosted, or opened through
   // the multiplayer server — still shows its roster and its cap: one process, one world, and
   // those numbers are the right shape there.
-  assert.match(app, /stat\(`Players \(of \$\{o\.maxPlayers\}\)`/);
-  assert.match(app, /stat\('World', o\.world\.id/);
+  srcMatch(app, /stat\(`Players \(of \$\{o\.maxPlayers\}\)`/);
+  srcMatch(app, /stat\('World', o\.world\.id/);
   // The multiplayer server runs a game per person, so those two tiles are the wrong shape
   // THERE. It gets people first.
-  assert.match(app, /if \(o\.platform\) return renderPlatformOverview/);
+  srcMatch(app, /if \(o\.platform\) return renderPlatformOverview/);
 });
 
 // --- fields the operator is not asked for ----------------------------------------------------
@@ -169,8 +170,8 @@ test('no settings field claims the shared token grants owner rights', () => {
   // and failed on a comment quoting the wording it was there to remove.
   const h = helpFor('admin', 'dashboardToken')!;
   const said = `${h.text ?? ''} ${h.danger ?? ''}`;
-  assert.doesNotMatch(said, /owner rights|full-access|full owner/);
-  assert.match(said, /moderator/);
+  srcNoMatch(said, /owner rights|full-access|full owner/);
+  srcMatch(said, /moderator/);
 });
 
 // --- the wizard is first-run only, so its live answers moved to Settings ---------------------
@@ -219,7 +220,7 @@ test('a pasted URL is normalised into a bare hostname by the wizard', () => {
 
 test('nothing user-facing still links to the closed wizard hash', () => {
   // Two Help entries told the operator to "re-run Setup", which now bounces to Overview.
-  assert.doesNotMatch(app, /href="#setup"/);
+  srcNoMatch(app, /href="#setup"/);
 });
 
 test('the page hides only the gateway-only sections, and drops groups left empty', () => {
@@ -227,12 +228,12 @@ test('the page hides only the gateway-only sections, and drops groups left empty
     server: { name: 'x' }, rules: { pvp: true },
   });
   assert.equal('multiplayerOnly' in view, false, 'no single-player section list is sent');
-  assert.match(app, /const hide = !platform\(\) \? new Set\(settingsCache\.gatewayOnly \|\| \[\]\)/);
-  assert.match(app, /\.filter\(\(g\) => g\.sections\.length\)/);
+  srcMatch(app, /const hide = !platform\(\) \? new Set\(settingsCache\.gatewayOnly \|\| \[\]\)/);
+  srcMatch(app, /\.filter\(\(g\) => g\.sections\.length\)/);
 });
 
 test('multiplayer still reaches the console', () => {
-  assert.match(app, /'#console': pageConsole/);
+  srcMatch(app, /'#console': pageConsole/);
 });
 
 // --- the row of cards ----------------------------------------------------------------------
@@ -242,32 +243,32 @@ const css = readFileSync(join(process.cwd(), 'web', 'app.css'), 'utf8');
 test('stat cards fill their column, so a row of them cannot go ragged', () => {
   // Only some cards carry a second line. The columns always stretched to the tallest; the
   // boxes inside them did not, so the shorter cards floated with a gap beneath.
-  assert.match(css, /\.row > \[class\*="col-"\] > \.small-box \{[^}]*height: 100%/);
-  assert.match(css, /\.small-box > \.small-box-footer \{ margin-top: auto; \}/);
+  srcMatch(css, /\.row > \[class\*="col-"\] > \.small-box \{[^}]*height: 100%/);
+  srcMatch(css, /\.small-box > \.small-box-footer \{ margin-top: auto; \}/);
 });
 
 test('the margin is on the column, not on a box that now fills it', () => {
   // A margin on a height:100% box overflows its column and brings the ragged row back.
-  assert.doesNotMatch(app, /<div class="small-box text-bg-\$\{raw\(tone\)\} mb-3">/);
+  srcNoMatch(app, /<div class="small-box text-bg-\$\{raw\(tone\)\} mb-3">/);
   // Three across, not four: with five or six cards a four-wide row strands one on its own.
   // The class list is asserted loosely so a breakpoint tweak is not a test failure.
-  assert.match(app, /<div class="col-\d+(?: col-\w+-\d+)* mb-3">/);
-  assert.match(app, /col-lg-4 mb-3/, 'stat cards should be three across at desktop width');
+  srcMatch(app, /<div class="col-\d+(?: col-\w+-\d+)* mb-3">/);
+  srcMatch(app, /col-lg-4 mb-3/, 'stat cards should be three across at desktop width');
 });
 
 test('every text-bg-* tone is neutralised, not a hand-kept list of four', () => {
   // The list did not cover text-bg-info, so the first card to use it returned in Bootstrap
   // cyan on a palette built to keep exactly that out.
-  assert.match(css, /\.small-box\[class\*="text-bg-"\] \{/);
+  srcMatch(css, /\.small-box\[class\*="text-bg-"\] \{/);
 });
 
 test('an unavailable reading is omitted, never drawn as a confident zero', () => {
   const cards = /function sysCards\(sys\) \{[\s\S]*?\n\}/.exec(app);
   assert.ok(cards);
-  assert.match(cards[0], /if \(!sys\) return '';/);
-  assert.match(cards[0], /sys\.cpu\.percent !== null/);
-  assert.match(cards[0], /if \(sys\.disk\)/);
-  assert.match(cards[0], /if \(sys\.network\)/);
+  srcMatch(cards[0], /if \(!sys\) return '';/);
+  srcMatch(cards[0], /sys\.cpu\.percent !== null/);
+  srcMatch(cards[0], /if \(sys\.disk\)/);
+  srcMatch(cards[0], /if \(sys\.network\)/);
 });
 
 // --- the mod manager page ---------------------------------------------------------------------
@@ -275,18 +276,18 @@ test('an unavailable reading is omitted, never drawn as a confident zero', () =>
 test('the mods card is a separate list from the base game load order', () => {
   // Mixing them would put a Remove button next to Morrowind.esm. One is files an operator
   // dropped in; the other is packages that were installed and can be uninstalled.
-  assert.match(app, /function modsCard\(m, editable\)/);
-  assert.match(app, /id="modList"/);
-  assert.match(app, /id="modBody"/, 'the base-game table must still be there');
+  srcMatch(app, /function modsCard\(m, editable\)/);
+  srcMatch(app, /id="modList"/);
+  srcMatch(app, /id="modBody"/, 'the base-game table must still be there');
 });
 
 test('the upload asks before installing anything', () => {
   // The whole point: an archive with a core folder and optional extras must not install both.
   const wire = /function wireMods\(m\) \{[\s\S]*?\n\}/.exec(app);
   assert.ok(wire, 'no wireMods');
-  assert.match(app, /mods\/install\?name=/);
-  assert.match(wire[0], /renderChooser/);
-  assert.match(wire[0], /mods\/install\/commit/);
+  srcMatch(app, /mods\/install\?name=/);
+  srcMatch(wire[0], /renderChooser/);
+  srcMatch(wire[0], /mods\/install\/commit/);
   // And commit must be reachable only from the chooser, never straight from the upload. The
   // staged answer now arrives as a resolved promise rather than a callback, which is the same
   // ordering said differently: nothing may call commit with what uploadArchive returned until
@@ -299,14 +300,14 @@ test('an unsupported archive is refused in the browser, before the bytes are sen
   // Telling somebody their .rar is unsupported after a 400 MB upload is the wrong moment. The
   // server sniffs the real format regardless; this only saves a wasted transfer.
   const u = /function uploadArchive\(file, stage\) \{[\s\S]*?\n\}/.exec(app)!;
-  assert.match(u[0], /\(zip\|7z\)\$\/i\.test\(file\.name\)/,
+  srcMatch(u[0], /\(zip\|7z\)\$\/i\.test\(file\.name\)/,
     'both formats Nexus actually serves must be accepted');
   assert.ok(u[0].indexOf('(zip|7z)$/i.test(file.name)') < u[0].indexOf('mods/install?name='));
 });
 
 test('removing a mod is type-to-confirm, like every other delete here', () => {
   const wire = /function wireMods\(m\) \{[\s\S]*?\n\}/.exec(app)!;
-  assert.match(wire[0], /typeToConfirm: slug/);
+  srcMatch(wire[0], /typeToConfirm: slug/);
 });
 
 test('the zip is sent raw rather than being buffered into a form', () => {
@@ -314,9 +315,9 @@ test('the zip is sent raw rather than being buffered into a form', () => {
   // problem; the Data Files upload already settled this. The transport moved from fetch to
   // XHR for upload progress, but the body is still the File itself, not a FormData.
   const u = /function uploadArchive\(file, stage\) \{[\s\S]*?\n\}/.exec(app)!;
-  assert.match(u[0], /xhr\.send\(file\);/);
-  assert.match(u[0], /application\/octet-stream/);
-  assert.doesNotMatch(u[0], /FormData/);
+  srcMatch(u[0], /xhr\.send\(file\);/);
+  srcMatch(u[0], /application\/octet-stream/);
+  srcNoMatch(u[0], /FormData/);
 });
 
 test('filenames out of an uploaded zip are escaped, not injected', () => {
@@ -327,10 +328,10 @@ test('filenames out of an uploaded zip are escaped, not injected', () => {
   // leave it.
   const chooser = /const renderChooser = \(staged\) => \{[\s\S]*?\n  \};/.exec(app);
   assert.ok(chooser, 'renderChooser not found');
-  assert.doesNotMatch(chooser[0], /raw\(\[\s*\n\s*c\.plugins\.length \? `/,
+  srcNoMatch(chooser[0], /raw\(\[\s*\n\s*c\.plugins\.length \? `/,
     'zip filenames must not be interpolated into a plain template inside raw()');
   // They must go through the escaping template instead.
-  assert.match(chooser[0], /html`\$\{c\.plugins\.length === 1/);
+  srcMatch(chooser[0], /html`\$\{c\.plugins\.length === 1/);
 });
 
 test('[limits] shows every knob (no single-player cut)', () => {
@@ -349,12 +350,12 @@ test('the mod manager manages mods, and nothing else', () => {
   // answered in the wizard; installing and ordering mods is a thing done over and over.
   const page = /async function pageMods\(\) \{[\s\S]*?\n\}/.exec(app);
   assert.ok(page, 'pageMods not found');
-  assert.match(page[0], /modsCard\(m, editable\)/);
-  assert.doesNotMatch(page[0], /uploadPanel\(/, 'the game-data uploader belongs to Game files');
-  assert.doesNotMatch(page[0], /modBody/, 'the base-game load order belongs to Game files');
+  srcMatch(page[0], /modsCard\(m, editable\)/);
+  srcNoMatch(page[0], /uploadPanel\(/, 'the game-data uploader belongs to Game files');
+  srcNoMatch(page[0], /modBody/, 'the base-game load order belongs to Game files');
   // And the base game still has somewhere to live.
-  assert.match(app, /async function pageGameFiles\(\)/);
-  assert.match(app, /hash: '#gamefiles'/);
+  srcMatch(app, /async function pageGameFiles\(\)/);
+  srcMatch(app, /hash: '#gamefiles'/);
 });
 
 test('each settings group is its own sidebar entry', () => {
@@ -362,7 +363,7 @@ test('each settings group is its own sidebar entry', () => {
   // the structure only appeared after clicking into Settings and then opening a row.
   for (const [hash, group] of [['#set-core', 'Core'], ['#set-access', 'Access'],
     ['#set-storage', 'Storage'], ['#set-operations', 'Operations']]) {
-    assert.match(app, new RegExp(`hash: '${hash}', label: '${group}'`), `${group} is not in the nav`);
+    srcMatch(app, new RegExp(`hash: '${hash}', label: '${group}'`), `${group} is not in the nav`);
     // A plain substring rather than a built regex: escaping parens through a template
     // literal is exactly the kind of thing that fails the test instead of the code.
     assert.ok(app.includes(`'${hash}': () => pageSettings('${group}')`),
@@ -377,9 +378,9 @@ test('the danger zone is four pages, not one', () => {
   // one screen the sidebar named one of the four and hid the other three behind it.
   for (const [hash, fn] of [['#updates', 'pageUpdates'], ['#maintenance', 'pageMaintenance'],
     ['#backup', 'pageBackup'], ['#restart', 'pageRestart']]) {
-    assert.match(app, new RegExp(`hash: '${hash}'`), `${hash} is not in the nav`);
-    assert.match(app, new RegExp(`'${hash}': ${fn}`), `${hash} has no route`);
-    assert.match(app, new RegExp(`async function ${fn}\(\)`), `${fn} does not exist`);
+    srcMatch(app, new RegExp(`hash: '${hash}'`), `${hash} is not in the nav`);
+    srcMatch(app, new RegExp(`'${hash}': ${fn}`), `${hash} has no route`);
+    srcMatch(app, new RegExp(`async function ${fn}\(\)`), `${fn} does not exist`);
   }
 });
 
@@ -405,10 +406,10 @@ test('the upload reports progress, which fetch cannot do', () => {
   // Installing is three waits with nothing between them: the bytes go up, the server opens the
   // archive, the chosen folders unpack. One "Reading…" line covered all of it, so a 400MB mod
   // looked frozen for minutes and the honest reaction was to click again.
-  assert.match(uploader()[0], /new XMLHttpRequest\(\)/,
+  srcMatch(uploader()[0], /new XMLHttpRequest\(\)/,
     'fetch has no upload-progress event, so the one knowable wait would have no bar');
-  assert.match(uploader()[0], /xhr\.upload\.onprogress/);
-  assert.match(uploader()[0], /installPhase\(stage, 'Uploading'/);
+  srcMatch(uploader()[0], /xhr\.upload\.onprogress/);
+  srcMatch(uploader()[0], /installPhase\(stage, 'Uploading'/);
 });
 
 test('each wait says which one it is', () => {
@@ -424,10 +425,10 @@ test('each wait says which one it is', () => {
 test('a dropped connection or an expired session says so, rather than hanging', () => {
   // An upload long enough to need a progress bar is long enough to outlive a session or a
   // server restart, and XHR reports those as an error event rather than a rejected promise.
-  assert.match(uploader()[0], /xhr\.onerror = \(\) => \{/);
-  assert.match(uploader()[0], /Your session ended during the/);
+  srcMatch(uploader()[0], /xhr\.onerror = \(\) => \{/);
+  srcMatch(uploader()[0], /Your session ended during the/);
   const onerror = /xhr\.onerror = \(\) => \{[\s\S]*?\};/.exec(uploader()[0])!;
-  assert.match(onerror[0], /uploadRunning = false;/,
+  srcMatch(onerror[0], /uploadRunning = false;/,
     'the run flag must be cleared on failure or the next upload is refused forever');
 });
 
@@ -445,8 +446,8 @@ test('the install step replaces the form instead of just disabling a button', ()
   // A disabled button beside an unchanged form reads as a page that has died, and the
   // reasonable response to that is to reload — which abandons a staged upload that was fine.
   const wire = /function wireMods\(m\) \{[\s\S]*?\n\}/.exec(app)!;
-  assert.match(wire[0], /installPhase\(stage, 'Installing', `unpacking \$\{files\}/);
-  assert.doesNotMatch(wire[0], /\$\('#modGo'\)\.disabled = true;/);
+  srcMatch(wire[0], /installPhase\(stage, 'Installing', `unpacking \$\{files\}/);
+  srcNoMatch(wire[0], /\$\('#modGo'\)\.disabled = true;/);
 });
 
 // --- the mod list is rows, not a wall of text ------------------------------------------------
@@ -458,9 +459,9 @@ test('the install step replaces the form instead of just disabling a button', ()
 
 test('every mod row has a Details button opening its modal', () => {
   const card = /const card = \(mod, i\) => \{[\s\S]*?\n  \};/.exec(app)!;
-  assert.match(card[0], /data-bs-toggle="modal"/);
-  assert.match(card[0], /data-bs-target="#modd-\$\{mod\.slug\}"/);
-  assert.match(card[0], /class="modal fade" id="modd-\$\{mod\.slug\}"/);
+  srcMatch(card[0], /data-bs-toggle="modal"/);
+  srcMatch(card[0], /data-bs-target="#modd-\$\{mod\.slug\}"/);
+  srcMatch(card[0], /class="modal fade" id="modd-\$\{mod\.slug\}"/);
 });
 
 const prettyFn = () => /const pretty = \(name\) => \{[\s\S]*?\n\};/.exec(app)![0];
@@ -486,20 +487,20 @@ test('a name and the folder it came from are joined by a colon, old or new', () 
   assert.ok(fn.includes('join(NAME_SEP)'));
   assert.ok(app.includes("const NAME_SEP = ': ';"));
   // And nothing writes the old one any more.
-  assert.doesNotMatch(app, /` — \$\{c\.path\}`/);
+  srcNoMatch(app, /` — \$\{c\.path\}`/);
 });
 
 const paintFn = () => /function paintConflicts\(list, m\) \{[\s\S]*?\n\}/.exec(app)![0];
 
 test('conflicts are badges on the row and sentences only in the modal', () => {
   const paint = paintFn();
-  assert.match(paint, /badge text-bg-warning">replaces \$\{winCount\}/);
-  assert.match(paint, /badge text-bg-secondary">\$\{loseCount\} overridden/);
+  srcMatch(paint, /badge text-bg-warning">replaces \$\{winCount\}/);
+  srcMatch(paint, /badge text-bg-secondary">\$\{loseCount\} overridden/);
   // The explanation lives under the modal's own heading, not loose in the row.
-  assert.match(paint, /Overlapping files/);
+  srcMatch(paint, /Overlapping files/);
   // The order-independent one stays baked into the card, where it belongs.
   const card = /const card = \(mod, i\) => \{[\s\S]*?\n  \};/.exec(app)!;
-  assert.match(card[0], /badge text-bg-danger">missing master/);
+  srcMatch(card[0], /badge text-bg-danger">missing master/);
 });
 
 test('who overrides whom is decided by the order on screen, not the one the server sent', () => {
@@ -510,7 +511,7 @@ test('who overrides whom is decided by the order on screen, not the one the serv
   // anywhere else on the page.
   const paint = paintFn();
   // Direction comes from the row positions, not from the server's winner/loser fields.
-  assert.match(paint, /const rank = new Map\(rows\.map\(\(el, i\) => \[el\.dataset\.slug, i\]\)\)/);
+  srcMatch(paint, /const rank = new Map\(rows\.map\(\(el, i\) => \[el\.dataset\.slug, i\]\)\)/);
   assert.ok(paint.includes('const [winner, loser] = x > y ? [c.winner, c.loser] : [c.loser, c.winner];'),
     'the pair must be re-decided, not taken as given');
   // A mod switched off contests nothing.
@@ -552,16 +553,16 @@ test('dragging a mod turns the badges around, there and then', () => {
     conflicts: [{ winner: 'b', loser: 'a', files: 5, sample: [] }] };
 
   runPaint([a, b], m);
-  assert.match(b.html('[data-badges]'), /replaces 5/);
-  assert.match(a.html('[data-badges]'), /5 overridden/);
-  assert.match(a.html('[data-ordernotes]'), /overridden by\s+<strong>Beta<\/strong>/);
+  srcMatch(b.html('[data-badges]'), /replaces 5/);
+  srcMatch(a.html('[data-badges]'), /5 overridden/);
+  srcMatch(a.html('[data-ordernotes]'), /overridden by\s+<strong>Beta<\/strong>/);
 
   // Now drag a below b, which is what the page does to its own DOM before repainting.
   runPaint([b, a], m);
-  assert.match(a.html('[data-badges]'), /replaces 5/, 'the mod now last must win');
-  assert.match(b.html('[data-badges]'), /5 overridden/);
-  assert.doesNotMatch(a.html('[data-badges]'), /overridden/);
-  assert.match(a.html('[data-ordernotes]'), /also in <strong>Beta<\/strong>/);
+  srcMatch(a.html('[data-badges]'), /replaces 5/, 'the mod now last must win');
+  srcMatch(b.html('[data-badges]'), /5 overridden/);
+  srcNoMatch(a.html('[data-badges]'), /overridden/);
+  srcMatch(a.html('[data-ordernotes]'), /also in <strong>Beta<\/strong>/);
 });
 
 test('a mod switched off stops contesting anything', () => {
@@ -585,7 +586,7 @@ test('every way the order can change repaints it', () => {
   // Under the cursor, not one gesture later: repainting on drop would show the answer after
   // the decision it informs has been made.
   const over = /el\.ondragover = \(e\) => \{[\s\S]*?\n    \};/.exec(wire[0])!;
-  assert.match(over[0], /paintConflicts\(list, m\);/);
+  srcMatch(over[0], /paintConflicts\(list, m\);/);
 });
 
 test('plugin toggles moved into the modal but stay inside the card element', () => {
@@ -593,14 +594,14 @@ test('plugin toggles moved into the modal but stay inside the card element', () 
   // its node — so nesting it in .vt-mod is what keeps the save wiring working. A modal
   // appended to <body> would silently save every plugin as untouched.
   const card = /const card = \(mod, i\) => \{[\s\S]*?\n  \};/.exec(app)!;
-  assert.match(card[0], /data-plug="\$\{p\.file\}"/);
+  srcMatch(card[0], /data-plug="\$\{p\.file\}"/);
   assert.ok(card[0].indexOf('${raw(modal)}') > card[0].indexOf('data-plug'),
     'the modal must render inside the .vt-mod card');
 });
 
 test('a drag that starts inside the open modal does not reorder the list', () => {
   const wire = /function wireMods\(m\) \{[\s\S]*?\n\}/.exec(app)!;
-  assert.match(wire[0], /e\.target\.closest\('\.modal'\)/);
+  srcMatch(wire[0], /e\.target\.closest\('\.modal'\)/);
 });
 
 // THE WIZARD OWNS THE SHAPE OF THE DEPLOYMENT, and the dashboard must not offer to retype it.

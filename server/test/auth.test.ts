@@ -10,6 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { createServer, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -371,9 +372,9 @@ test('a full authorization-code + PKCE round trip creates an account and logs in
     // The state cookie is the CSRF binding and must be unreadable from script.
     assert.ok(cookie.length >= 43);
     const raw = res.headers.getSetCookie().find((c) => c.startsWith('omwmp_oauth='))!;
-    assert.match(raw, /HttpOnly/);
-    assert.match(raw, /SameSite=Lax/);
-    assert.match(raw, /Path=\/auth/);
+    srcMatch(raw, /HttpOnly/);
+    srcMatch(raw, /SameSite=Lax/);
+    srcMatch(raw, /Path=\/auth/);
   });
 
   await t.test('the callback exchanges the code server-side and hands back a ticket', async () => {
@@ -390,7 +391,7 @@ test('a full authorization-code + PKCE round trip creates an account and logs in
     const { client, welcome } = await joinWithTicket(h, out.ticket!);
     assert.equal(typeof welcome['sessionToken'], 'string');
     const [online] = await onlineNames(h);
-    assert.match(online!, /^Outlander-[0-9a-f]{6}$/);
+    srcMatch(online!, /^Outlander-[0-9a-f]{6}$/);
     assert.deepEqual(await accountNames(h.dataDir), [`${online!.toLowerCase()}.json`]);
     client.close();
   });
@@ -422,7 +423,7 @@ test('identities are keyed on (iss,sub), never on email', async (t) => {
     const c = await joinWithTicket(h, other.ticket!);
     const [online] = await onlineNames(h);
     assert.notEqual(online, name);
-    assert.match(online!, /^Outlander-[0-9a-f]{6}$/);
+    srcMatch(online!, /^Outlander-[0-9a-f]{6}$/);
     assert.equal((await accountNames(h.dataDir)).length, 2);
     c.client.close();
     await c.client.closed;
@@ -445,7 +446,7 @@ test('identities are keyed on (iss,sub), never on email', async (t) => {
     const j = await joinWithTicket(h, e.ticket!);
     const online = (await onlineNames(h))[0]!;
     assert.ok(!online.includes('@') && !online.toLowerCase().includes('someone'), `leaked the email: ${online}`);
-    assert.match(online, /^Outlander-[0-9a-f]{6}$/);
+    srcMatch(online, /^Outlander-[0-9a-f]{6}$/);
     j.client.close();
     await j.client.closed;
   });
@@ -546,7 +547,7 @@ test('login tickets are single use, short lived and unguessable', async (t) => {
     for (let i = 0; i < 200; i++) {
       const ticket = store.mint('someone', 'Someone');
       assert.ok(ticket.length >= 43, `ticket too short: ${ticket.length}`);
-      assert.match(ticket, /^[A-Za-z0-9_-]+$/);
+      srcMatch(ticket, /^[A-Za-z0-9_-]+$/);
       assert.ok(!seen.has(ticket), 'a repeated ticket would be a broken RNG');
       seen.add(ticket);
     }
@@ -584,7 +585,7 @@ test('a banned account is refused through the SSO path', async (t) => {
   // Through the one gate the dashboard uses; there is no typed command path.
   const ownerPlayer = h.server.roster.activeForAccount('owner');
   assert.ok(ownerPlayer, 'the owner is a joined player');
-  assert.match(await h.server.admin.exec(ownerPlayer, 'ban', [banned, 'cheating']), /banned/i);
+  srcMatch(await h.server.admin.exec(ownerPlayer, 'ban', [banned, 'cheating']), /banned/i);
 
   await t.test('an already-minted ticket is refused with BANNED at redemption', async () => {
     await refuseTicket(h, stale.ticket!, 'BANNED');
@@ -737,7 +738,7 @@ test('password login is unaffected, and cannot be used against an SSO-only accou
       c.login(ssoName, password);
       // AUTH_FAILED, not an internal error: an absent pwHash must not throw into argon2.
       const msg = await c.waitDisconnect('AUTH_FAILED');
-      assert.match(String(msg['detail']), /unknown account or wrong password/);
+      srcMatch(String(msg['detail']), /unknown account or wrong password/);
       c.close();
     }
   });
@@ -751,7 +752,7 @@ test('requireSso forces SSO-only: register AND password login are both refused',
   await c.waitJson('SessionHelloOk');
   c.register('Someone', 'hunter22');
   const reg = await c.waitDisconnect('AUTH_FAILED');
-  assert.match(String(reg['detail']), /single sign-on/, 'register is refused and points at SSO');
+  srcMatch(String(reg['detail']), /single sign-on/, 'register is refused and points at SSO');
   c.close();
 
   const c2 = await TestClient.connect(h.server.port);
@@ -759,14 +760,14 @@ test('requireSso forces SSO-only: register AND password login are both refused',
   await c2.waitJson('SessionHelloOk');
   c2.login('Someone', 'hunter22');
   const log = await c2.waitDisconnect('AUTH_FAILED');
-  assert.match(String(log['detail']), /single sign-on/, 'password login is refused too');
+  srcMatch(String(log['detail']), /single sign-on/, 'password login is refused too');
   c2.close();
 
   // ...and SSO still lets you in.
   const out = await ssoLogin(h, { sub: 'require-sso-1', nameHint: 'Legit' });
   assert.ok(out.ticket, out.location);
   const { client } = await joinWithTicket(h, out.ticket!);
-  assert.match((await onlineNames(h))[0]!, /^Outlander-/);
+  srcMatch((await onlineNames(h))[0]!, /^Outlander-/);
   client.close();
 });
 
@@ -779,7 +780,7 @@ test('an SSO-only server can turn the password path off', async (t) => {
     await c.waitJson('SessionHelloOk');
     c.login('Anyone', 'hunter22');
     const msg = await c.waitDisconnect('AUTH_FAILED');
-    assert.match(String(msg['detail']), /password login is disabled|single sign-on/);
+    srcMatch(String(msg['detail']), /password login is disabled|single sign-on/);
     c.close();
   });
 
@@ -787,7 +788,7 @@ test('an SSO-only server can turn the password path off', async (t) => {
     const out = await ssoLogin(h, { sub: 'sso-only-1', nameHint: 'Modern' });
     assert.ok(out.ticket, out.location);
     const { client } = await joinWithTicket(h, out.ticket!);
-    assert.match((await onlineNames(h))[0]!, /^Outlander-/);
+    srcMatch((await onlineNames(h))[0]!, /^Outlander-/);
     client.close();
   });
 
@@ -821,7 +822,7 @@ test('SSO respects the server registration policy', async (t) => {
   await t.test('an invite-only server generates its code at boot and requires it from NEW accounts through SSO', async (tt) => {
     const h = await boot(tt, { login: { requireInvite: true } });
     const code = codeOf(h);
-    assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/, 'generated, not typed');
+    srcMatch(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/, 'generated, not typed');
     const without = await ssoLogin(h, { sub: 'invite-1', nameHint: 'NoInvite' });
     assert.equal(without.error, 'invite_required', without.location);
     assert.deepEqual(await accountNames(h.dataDir), []);
@@ -936,7 +937,7 @@ test('the /auth routes do not disturb the rest of the HTTP surface', async (t) =
     const ok = await fetch(`${h.base}/metrics`, { headers: { authorization: 'Bearer scrape-me' } });
     assert.equal(ok.status, 200);
     assert.equal(ok.headers.get('access-control-allow-origin'), null);
-    assert.match(await ok.text(), /omwmp_/);
+    srcMatch(await ok.text(), /omwmp_/);
   });
 
   await t.test('unknown and non-GET auth paths are 404, not 500', async () => {
@@ -970,7 +971,7 @@ test('H6: a verified email matching a role holder does not sign in as that accou
   const { authorize, cookie } = await startFlow(h, 'discord', '?return=admin');
   const code = h.idp2.issueCode(authorize, { sub: 'owner-google', email: 'RealOwner@example.com' });
   const res = await callback(h, 'discord', code, authorize.searchParams.get('state') ?? '', cookie);
-  assert.doesNotMatch(res.headers.get('location') ?? '', /#t=/, 'an email match minted a dashboard session');
+  srcNoMatch(res.headers.get('location') ?? '', /#t=/, 'an email match minted a dashboard session');
 
   const play = await ssoLogin(h, { sub: 'owner-google', email: 'realowner@example.com' }, 'discord', h.idp2);
   assert.equal(play.error, 'registration_disabled', 'an email match signed in as the owner');
@@ -994,7 +995,7 @@ test('SSO into the admin dashboard: role required, session lands as /admin#t=', 
 
   // A fresh account holds no dashboard role: signed in fine, turned away with the reason.
   const first = await adminSso('admin-sso-1');
-  assert.match(first, /\/admin#ssoerr=no_access$/,
+  srcMatch(first, /\/admin#ssoerr=no_access$/,
     'an account without a dashboard role gets an explanation, not a session');
 
   // Claim the dashboard and grant that account a role, the way an owner actually would.
@@ -1016,7 +1017,7 @@ test('SSO into the admin dashboard: role required, session lands as /admin#t=', 
   })).status, 200);
 
   // H6: a moderator signs in with password + TOTP only; SSO turns them away with the reason.
-  assert.match(await adminSso('admin-sso-1'), /\/admin#ssoerr=totp_required$/,
+  srcMatch(await adminSso('admin-sso-1'), /\/admin#ssoerr=totp_required$/,
     'a moderator got a dashboard session from SSO alone');
   assert.equal((await fetch(`${h.base}/admin/api/accounts/role`, {
     method: 'POST',
@@ -1048,7 +1049,7 @@ test('SSO into the admin dashboard under requireTotp: a viewer gets no session e
     const res = await callback(h, 'google', code, authorize.searchParams.get('state') ?? '', cookie);
     return res.headers.get('location') ?? '';
   };
-  assert.match(await adminSso('admin-sso-2'), /\/admin#ssoerr=no_access$/);
+  srcMatch(await adminSso('admin-sso-2'), /\/admin#ssoerr=no_access$/);
   const owner = await fetch(`${h.base}/admin/api/setup/owner`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ name: 'realowner@example.com', password: 'a-long-enough-passphrase' }),
@@ -1064,7 +1065,7 @@ test('SSO into the admin dashboard under requireTotp: a viewer gets no session e
     headers: { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' },
     body: JSON.stringify({ name: ssoAccount!.name, role: 'viewer' }),
   })).status, 200);
-  assert.match(await adminSso('admin-sso-2'), /\/admin#ssoerr=totp_required$/,
+  srcMatch(await adminSso('admin-sso-2'), /\/admin#ssoerr=totp_required$/,
     'single sign-on minted a dashboard session on a server that requires TOTP');
 });
 

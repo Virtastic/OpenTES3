@@ -7,6 +7,7 @@
 // clients snapped to, six 800 ms attempts, the mirror never moving.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -57,7 +58,7 @@ test('the failure names the player and the command, and keeps the old first line
   const m = await load();
   const msg = failure(m, attempts((i) => stuck(i)));
   const first = msg.split('\n')[0]!;
-  assert.match(first, /^\[kc-b-mx2g5kdm\] walk:0,1 never moved the player 10 units \(6 attempts of 800 ms\)/);
+  srcMatch(first, /^\[kc-b-mx2g5kdm\] walk:0,1 never moved the player 10 units \(6 attempts of 800 ms\)/);
   assert.ok(first.includes('movement is blocked, or the pose mirror is dead'));
 });
 
@@ -87,11 +88,11 @@ test('it stays within what the harness prints: one line per attempt, the tail la
 test('the verdict tells a dead mirror, an old engine and a paused client apart', opts, async () => {
   const m = await load();
   const moved = (n: number): Report => ({ ...stuck(n, 'moved'), moved: 96, mirrorAge: 6 });
-  assert.match(m.walkVerdict(attempts(moved), 0), /ENGINE moved the body 576\.0 u \(moved\) but the pose mirror saw 0\.0 u/);
-  assert.match(m.walkVerdict(attempts((n) => ({ ...stuck(n, 'moved'), moved: 1.5 })), 8), /the client's engine says: moved/,
+  srcMatch(m.walkVerdict(attempts(moved), 0), /ENGINE moved the body 576\.0 u \(moved\) but the pose mirror saw 0\.0 u/);
+  srcMatch(m.walkVerdict(attempts((n) => ({ ...stuck(n, 'moved'), moved: 1.5 })), 8), /the client's engine says: moved/,
     'a short walk the mirror saw is not a dead mirror');
-  assert.match(failure(m, attempts(() => null)), /no walkReport \(an engine baked before OT3-997/);
-  assert.match(m.walkVerdict(attempts(() => null), 0), /no walkReport from the client/);
+  srcMatch(failure(m, attempts(() => null)), /no walkReport \(an engine baked before OT3-997/);
+  srcMatch(m.walkVerdict(attempts(() => null), 0), /no walkReport from the client/);
   const paused = (n: number): Report => ({ ...stuck(n, 'paused'), sim: 0, paused: 24, ui: 'Interface', modes: ['Interface'], pageHold: true, near: undefined } as Report);
   const line = m.reportLine(paused(1));
   assert.ok(line.startsWith('#1 paused: engine moved 0.0 u in 24 frames (0.0 s simulated'), line);

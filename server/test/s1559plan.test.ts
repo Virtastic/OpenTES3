@@ -6,6 +6,7 @@
 // from Edwinna, in the order the dialogue picks them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -18,11 +19,11 @@ const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')].find((d) => !!
 test('s1559: one scenario of that id, script classes on, a relog, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1559-/.test(f)), ['s1559-returnbook-chest-ending-own.mjs']);
   const s = readFileSync(FILE, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /export const serverRules = SCRIPT_CLASSES_RULES/);
-  assert.match(s, /chest:put:\$\{BOOK\}/);
-  assert.match(s, /relogFresh\(/);
-  assert.match(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1559 \| s1559-returnbook-chest-ending-own\.mjs \|/m);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /export const serverRules = SCRIPT_CLASSES_RULES/);
+  srcMatch(s, /chest:put:\$\{BOOK\}/);
+  srcMatch(s, /relogFresh\(/);
+  srcMatch(readFileSync(join(DIR, 'JOURNEY.md'), 'utf8'), /^\| s1559 \| s1559-returnbook-chest-ending-own\.mjs \|/m);
 });
 
 test('s1559 on the retail masters: the chest script, the refs, Edwinna\'s two answers in order', { skip: skip || (MW ? false : 'no retail masters under play/mwdata') }, async () => {
@@ -34,8 +35,8 @@ test('s1559 on the retail masters: the chest script, the refs, Edwinna\'s two an
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
   const db = load(defaultContentList(MW!));
   const s = String(db.scripts.get('sirilonwechest'));
-  assert.match(s, /GetItemCount "BookSkill_Heavy Armor3" > 0/i);
-  assert.match(s, /Set "edwinna elbert"\.bookInBox to 1/i);
+  srcMatch(s, /GetItemCount "BookSkill_Heavy Armor3" > 0/i);
+  srcMatch(s, /Set "edwinna elbert"\.bookInBox to 1/i);
   assert.equal(sc.BOOK, 'bookskill_heavy armor3');
   assert.deepEqual(db.attached.get('sirilonwechest'), [sc.CHEST]);
   const cells = (id: string) => (db.refsById.get(id) ?? []).map((r) => r.cell);
@@ -50,7 +51,7 @@ test('s1559 on the retail masters: the chest script, the refs, Edwinna\'s two an
   assert.equal(like?.actor, sc.EDWINNA);
   assert.ok(ret.conds.some((c) => c.name === 'bookinbox' && c.value === 1), JSON.stringify(ret.conds));
   assert.ok(ret.conds.some((c) => c.name === sc.QUEST && c.value === 10), JSON.stringify(ret.conds));
-  assert.match(ret.result, /Journal MG_ReturnBook 100/i);
+  srcMatch(ret.result, /Journal MG_ReturnBook 100/i);
   assert.ok(like.conds.some((c) => c.name === sc.QUEST && c.value === 10) && !like.conds.some((c) => c.name === 'bookinbox'), JSON.stringify(like.conds));
   assert.ok(ids.indexOf(sc.INFO.returned) < ids.indexOf(sc.INFO.likeISaid), 'the chest ending must come before "Like I said" in the list');
   // Every quest the seam writes has that stage.

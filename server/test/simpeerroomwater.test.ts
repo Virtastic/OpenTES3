@@ -13,6 +13,7 @@
 // rule and where the engine applies it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,42 +71,42 @@ test('the rule: each held wet interior room gets its own plane, at its own level
 test('waterplane.hpp is that rule', { skip: skipEngine }, () => {
   const h = src('openmw/mwworld/waterplane.hpp');
   const lvl = block(h, 'inline std::optional<float> simPeerRoomWaterLevel(');
-  assert.match(lvl, /if \(cell\.mExterior \|\| !cell\.mHasWater\)\s*return std::nullopt;\s*return cell\.mLevel;/);
+  srcMatch(lvl, /if \(cell\.mExterior \|\| !cell\.mHasWater\)\s*return std::nullopt;\s*return cell\.mLevel;/);
   const diff = block(h, 'inline RoomWaterChanges diffRoomWater(');
-  assert.match(diff, /if \(room == 0 \|\| it == wanted\.end\(\)\)\s*changes\.mRemove\.push_back\(room\);/);
-  assert.match(diff, /if \(it == current\.end\(\) \|\| it->second != level\)\s*changes\.mSet\.emplace_back\(room, level\);/);
+  srcMatch(diff, /if \(room == 0 \|\| it == wanted\.end\(\)\)\s*changes\.mRemove\.push_back\(room\);/);
+  srcMatch(diff, /if \(it == current\.end\(\) \|\| it->second != level\)\s*changes\.mSet\.emplace_back\(room, level\);/);
   const t = src('openmw_tests/mwworld/testwaterplane.cpp');
-  assert.match(t, /peerGivesEachWetInteriorRoomItsOwnPlane/);
-  assert.match(t, /roomPlanesFollowTheHeldCells/);
+  srcMatch(t, /peerGivesEachWetInteriorRoomItsOwnPlane/);
+  srcMatch(t, /roomPlanesFollowTheHeldCells/);
 });
 
 test('the room filter: a room plane carries its room; a query cast for no body skips it', { skip: skipEngine }, () => {
   const pf = src('openmw/mwphysics/phasefilter.hpp');
-  assert.match(block(pf, 'inline bool isRoomWater('),
+  srcMatch(block(pf, 'inline bool isRoomWater('),
     /return object->getUserPointer\(\) == nullptr && object->getUserIndex3\(\) > 0;/);
-  assert.match(block(pf, 'inline std::uint32_t roomOf('),
+  srcMatch(block(pf, 'inline std::uint32_t roomOf('),
     /return isRoomWater\(object\) \? static_cast<std::uint32_t>\(object->getUserIndex3\(\)\) : 0;/);
-  assert.match(block(pf, 'inline bool unroomedQueryMeets('), /return !isRoomWater\(other\);/);
-  assert.match(src('openmw/mwphysics/closestnotmerayresultcallback.cpp'),
+  srcMatch(block(pf, 'inline bool unroomedQueryMeets('), /return !isRoomWater\(other\);/);
+  srcMatch(src('openmw/mwphysics/closestnotmerayresultcallback.cpp'),
     /mRoomOf == nullptr \? unroomedQueryMeets\(/, 'castRay with no caster');
-  assert.match(src('openmw/mwphysics/projectileconvexcallback.hpp'),
+  srcMatch(src('openmw/mwphysics/projectileconvexcallback.hpp'),
     /mCaster == nullptr\s*\? unroomedQueryMeets\(/, 'a projectile with no caster');
-  assert.match(block(src('openmw/mwphysics/physicssystem.cpp'), 'RayCastingResult PhysicsSystem::castSphere('),
+  srcMatch(block(src('openmw/mwphysics/physicssystem.cpp'), 'RayCastingResult PhysicsSystem::castSphere('),
     /unroomedQueryMeets\(/, 'castSphere');
 });
 
 test('PhysicsSystem keeps one plane per room; the scene feeds it every held wet interior', { skip: skipEngine }, () => {
   const p = src('openmw/mwphysics/physicssystem.cpp');
   const set = block(p, 'void PhysicsSystem::setRoomWater(');
-  assert.match(set, /const std::uint32_t room = roomOfCell\(cell\);\s*if \(room != 0\)\s*wanted\[room\] = level;/);
-  assert.match(set, /MWWorld::diffRoomWater\(current, wanted\)/);
-  assert.match(set, /std::make_unique<btStaticPlaneShape>\(btVector3\(0, 0, 1\), level\)/);
-  assert.match(set, /setUserIndex3\(static_cast<int>\(room\)\)/);
-  assert.match(set, /addCollisionObject\(\s*water\.mObject\.get\(\), CollisionType_Water, CollisionType_Actor \| CollisionType_Projectile\)/);
-  assert.match(block(p, 'PhysicsSystem::~PhysicsSystem()'), /for \(auto& \[room, water\] : mRoomWater\)\s*mTaskScheduler->removeCollisionObject/);
+  srcMatch(set, /const std::uint32_t room = roomOfCell\(cell\);\s*if \(room != 0\)\s*wanted\[room\] = level;/);
+  srcMatch(set, /MWWorld::diffRoomWater\(current, wanted\)/);
+  srcMatch(set, /std::make_unique<btStaticPlaneShape>\(btVector3\(0, 0, 1\), level\)/);
+  srcMatch(set, /setUserIndex3\(static_cast<int>\(room\)\)/);
+  srcMatch(set, /addCollisionObject\(\s*water\.mObject\.get\(\), CollisionType_Water, CollisionType_Actor \| CollisionType_Projectile\)/);
+  srcMatch(block(p, 'PhysicsSystem::~PhysicsSystem()'), /for \(auto& \[room, water\] : mRoomWater\)\s*mTaskScheduler->removeCollisionObject/);
 
   const fn = block(src('openmw/mwworld/scene.cpp'), 'void Scene::syncSimPeerWater(const CellStore* deciding)');
-  assert.match(fn, /for \(const CellStore\* held : mActiveCells\)\s*\{\s*const std::optional<float> level = simPeerRoomWaterLevel\(/);
+  srcMatch(fn, /for \(const CellStore\* held : mActiveCells\)\s*\{\s*const std::optional<float> level = simPeerRoomWaterLevel\(/);
   const apply = fn.indexOf('mPhysics->setRoomWater(wetRooms);');
   assert.ok(apply > 0 && apply < fn.indexOf('if (!plane.has_value())'), 'room planes are synced before the shared plane can return early');
 });

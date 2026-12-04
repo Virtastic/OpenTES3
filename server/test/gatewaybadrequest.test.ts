@@ -6,6 +6,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -52,7 +53,7 @@ test('a request whose URL cannot be parsed gets a 400, and the gateway keeps ser
 
   // Unparseable against the base: a bad Host header.
   const reply = await raw(dir.port, 'GET /worlds HTTP/1.1\r\nHost: bad host[\r\nConnection: close\r\n\r\n');
-  assert.match(reply, /^HTTP\/1\.1 400/, `expected a 400, got: ${reply.slice(0, 80)}`);
+  srcMatch(reply, /^HTTP\/1\.1 400/, `expected a 400, got: ${reply.slice(0, 80)}`);
   assert.deepEqual(crashed, [], 'nothing escaped the handler');
 
   const ok = await fetch(`http://127.0.0.1:${dir.port}/clientlog`, {

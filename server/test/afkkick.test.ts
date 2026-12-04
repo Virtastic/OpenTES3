@@ -3,6 +3,7 @@
 // OT3-278: [limits] afkKickMin frees the slot of a player who has done nothing for that long.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -37,5 +38,5 @@ test('the kick clock of a player AFK in a window starts at the quiet stretch, no
   assert.equal(busy.idleFrom(7, now), now, 'not AFK: the raw clock stands');
   assert.equal(busy.idleFrom(99, 5), 5, 'an unknown player: the raw clock');
   const srv = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  assert.match(srv, /last = busy\.idleFrom\(p\.id, last\);/);
+  srcMatch(srv, /last = busy\.idleFrom\(p\.id, last\);/);
 });

@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -76,10 +77,10 @@ test('the shoulder: identity at white 1 and below the shoulder, white lands on 1
 test('adjustments.omwfx (both copies): uWhite (default 1) and uShoulder, the curve as modelled, before contrast and gamma', fx, () => {
   for (const dir of fxRoots) {
     const s = readFileSync(join(dir, 'adjustments.omwfx'), 'utf8');
-    assert.match(s, /uniform_float uWhite \{\s*default = 1\.0;\s*static = false;/, `${dir}: uWhite, the identity by default`);
-    assert.match(s, /uniform_float uShoulder \{\s*default = 0\.6;\s*static = false;/, `${dir}: uShoulder 0.6`);
-    assert.match(s, /float lum = dot\(rgb, vec3\(0\.2126, 0\.7152, 0\.0722\)\);\s*if \(uWhite <= 1\.0 \|\| lum <= uShoulder\)\s*return rgb;/);
-    assert.match(s, /float k = 1\.0 \/ \(1\.0 - uShoulder\) - 1\.0 \/ \(uWhite - uShoulder\);\s*float mapped = uShoulder \+ x \/ \(1\.0 \+ k \* x\);\s*return rgb \* \(mapped \/ lum\);/);
+    srcMatch(s, /uniform_float uWhite \{\s*default = 1\.0;\s*static = false;/, `${dir}: uWhite, the identity by default`);
+    srcMatch(s, /uniform_float uShoulder \{\s*default = 0\.6;\s*static = false;/, `${dir}: uShoulder 0.6`);
+    srcMatch(s, /float lum = dot\(rgb, vec3\(0\.2126, 0\.7152, 0\.0722\)\);\s*if \(uWhite <= 1\.0 \|\| lum <= uShoulder\)\s*return rgb;/);
+    srcMatch(s, /float k = 1\.0 \/ \(1\.0 - uShoulder\) - 1\.0 \/ \(uWhite - uShoulder\);\s*float mapped = uShoulder \+ x \/ \(1\.0 \+ k \* x\);\s*return rgb \* \(mapped \/ lum\);/);
     const curve = s.indexOf('color.rgb = adjShoulder(color.rgb);'), contrast = s.indexOf('color.rgb = (color.rgb - vec3(0.5)) * uContrast + 0.5;');
     assert.ok(curve > 0 && contrast > curve, `${dir}: the shoulder first, on the scene's own values`);
   }
@@ -87,22 +88,22 @@ test('adjustments.omwfx (both copies): uWhite (default 1) and uShoulder, the cur
 
 test('the engine: Tex_Scene RGBA16F + HALF_FLOAT under the float scene, uWhite from the setting, the dither define through webscene.hpp', engine, () => {
   const pp = read('openmw', 'apps', 'openmw', 'mwrender', 'postprocessor.cpp');
-  assert.match(pp, /textures\[Tex_Scene\]->setInternalFormat\(GL_RGBA8\);[\s\S]{0,600}?if \(WebScene::floatSceneActive\(\)\)\s*\{\s*textures\[Tex_Scene\]->setInternalFormat\(GL_RGBA16F_ARB\);\s*textures\[Tex_Scene\]->setSourceType\(GL_HALF_FLOAT\);/);
-  assert.match(pp, /setUniform\(technique, "uWhite",\s*WebScene::whitePoint\(\s*Settings::postProcessing\(\)\.mWebWhitePoint\.get\(\), WebScene::floatSceneActive\(\)\)\);/);
+  srcMatch(pp, /textures\[Tex_Scene\]->setInternalFormat\(GL_RGBA8\);[\s\S]{0,600}?if \(WebScene::floatSceneActive\(\)\)\s*\{\s*textures\[Tex_Scene\]->setInternalFormat\(GL_RGBA16F_ARB\);\s*textures\[Tex_Scene\]->setSourceType\(GL_HALF_FLOAT\);/);
+  srcMatch(pp, /setUniform\(technique, "uWhite",\s*WebScene::whitePoint\(\s*Settings::postProcessing\(\)\.mWebWhitePoint\.get\(\), WebScene::floatSceneActive\(\)\)\);/);
   const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
-  assert.match(rm, /globalDefines\["sceneDither"\]\s*= WebScene::sceneDither\(Settings::shaders\(\)\.mWebSceneDither, WebScene::floatSceneActive\(\)\) \? "1" : "0";/);
+  srcMatch(rm, /globalDefines\["sceneDither"\]\s*= WebScene::sceneDither\(Settings::shaders\(\)\.mWebSceneDither, WebScene::floatSceneActive\(\)\) \? "1" : "0";/);
   const h = read('openmw', 'apps', 'openmw', 'mwrender', 'webscene.hpp');
-  assert.match(h, /GLctx\.getExtension\('EXT_color_buffer_float'\)/);
-  assert.match(h, /w\.chosen === 'webgpu'/);
-  assert.match(h, /"\[pp\] scene target " << \(on \? "rgba16f" : "rgba8"\)/);
-  assert.match(read('openmw', 'components', 'settings', 'categories', 'postprocessing.hpp'),
+  srcMatch(h, /GLctx\.getExtension\('EXT_color_buffer_float'\)/);
+  srcMatch(h, /w\.chosen === 'webgpu'/);
+  srcMatch(h, /"\[pp\] scene target " << \(on \? "rgba16f" : "rgba8"\)/);
+  srcMatch(read('openmw', 'components', 'settings', 'categories', 'postprocessing.hpp'),
     /SettingValue<bool> mWebFloatScene\{ mIndex, "Post Processing", "web float scene" \};\s*SettingValue<float> mWebWhitePoint\{ mIndex, "Post Processing", "web white point",\s*makeClampSanitizerFloat\(1, 16\) \};/);
   const cfg = read('openmw', 'files', 'settings-default.cfg');
   const sec = cfg.slice(cfg.indexOf('[Post Processing]'), cfg.indexOf('\n[', cfg.indexOf('[Post Processing]') + 1));
-  assert.match(sec, /\nweb float scene = false\n/, 'OFF by default');
-  assert.match(sec, /\nweb white point = 2\.0(\n|$)/);
+  srcMatch(sec, /\nweb float scene = false\n/, 'OFF by default');
+  srcMatch(sec, /\nweb white point = 2\.0(\n|$)/);
   // The page enables the extension the probe asks for, at context creation.
-  if (existsSync(indexPath)) assert.match(readFileSync(indexPath, 'utf8'), /ctx\.getExtension\('EXT_color_buffer_float'\)/);
+  if (existsSync(indexPath)) srcMatch(readFileSync(indexPath, 'utf8'), /ctx\.getExtension\('EXT_color_buffer_float'\)/);
 });
 
 function pagePost(search: string): Map<string, string> {

@@ -10,6 +10,7 @@
 // quest-item list holding both, and the matrix planner's steps for the quest.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -23,20 +24,20 @@ const src = () => readFileSync(FILE, 'utf8');
 test('s1122: one scenario of that id, on the _contract.mjs skeleton, the books taken by the hand, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1122-/.test(f)), ['s1122-mages-stolen-reports.mjs']);
   const s = src();
-  assert.match(s, /from '\.\/_contract\.mjs'/, 'built on the OT3-511 skeleton');
-  assert.match(s, /faction: 'mages guild'/);
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /QUEST = 'mg_stolenreport', BEFORE = 'mg_flowers'/);
-  assert.match(s, /seam\(ctx, c, `\$\{BEFORE\} 100 by the quest: hook/, 'the contract before is a logged seam');
+  srcMatch(s, /from '\.\/_contract\.mjs'/, 'built on the OT3-511 skeleton');
+  srcMatch(s, /faction: 'mages guild'/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /QUEST = 'mg_stolenreport', BEFORE = 'mg_flowers'/);
+  srcMatch(s, /seam\(ctx, c, `\$\{BEFORE\} 100 by the quest: hook/, 'the contract before is a logged seam');
   // The books go through the hand's path (takeref: + the window's Take), never give:.
-  assert.match(s, /c\.cmd\(`takeref:\$\{aim \? `#\$\{aim\}` : rec\}`\)/);
-  assert.match(s, /bot\(c, 'take'/);
-  assert.doesNotMatch(s, /handOver\(|give:/, 'the reports are never handed over by give:');
+  srcMatch(s, /c\.cmd\(`takeref:\$\{aim \? `#\$\{aim\}` : rec\}`\)/);
+  srcMatch(s, /bot\(c, 'take'/);
+  srcNoMatch(s, /handOver\(|give:/, 'the reports are never handed over by give:');
   // B aims at the very objects A took.
-  assert.match(s, /h\.who === 'b' \? picked\.get\(rec\) : null/);
-  assert.match(s, /stage: 100,\s+takes: REPORTS\.map\(\(r\) => \[r, 1\]\), gets: REWARDS/);
+  srcMatch(s, /h\.who === 'b' \? picked\.get\(rec\) : null/);
+  srcMatch(s, /stage: 100,\s+takes: REPORTS\.map\(\(r\) => \[r, 1\]\), gets: REWARDS/);
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1122 \| s1122-mages-stolen-reports\.mjs \|/m, 'JOURNEY.md has the s1122 row');
+  srcMatch(journey, /^\| s1122 \| s1122-mages-stolen-reports\.mjs \|/m, 'JOURNEY.md has the s1122 row');
 });
 
 type Cond = { type: string; fn: string; cmp: string; name: string; value: number | null };
@@ -59,19 +60,19 @@ test('s1122 on the retail masters: the INFOs, the books and the planner agree wi
   const take = line('take');
   assert.ok(journal(take.conds, 'mg_flowers', 100), `take: filters on MG_Flowers 100 (${JSON.stringify(take.conds)})`);
   assert.equal(take.pcFaction, 'mages guild', 'take: for a Mages Guild member');
-  assert.match(take.result, /Journal MG_StolenReport 10\b/i);
+  srcMatch(take.result, /Journal MG_StolenReport 10\b/i);
   const menu = line('menu');
   assert.ok(journal(menu.conds, 'mg_stolenreport', 10), `menu: at MG_StolenReport >= 10 (${JSON.stringify(menu.conds)})`);
-  assert.match(menu.result, /Choice "Yes, here they are\." 1/i);
+  srcMatch(menu.result, /Choice "Yes, here they are\." 1/i);
   const paid = line('paid');
   for (const r of ['bk_ajira1', 'bk_ajira2']) assert.ok(paid.conds.some((x) => x.type === '5' && x.name === r), `paid: needs ${r} held`);
   assert.ok(paid.conds.some((x) => x.type === '1' && x.fn === '50' && x.value === 1), 'paid: the answer to choice 1');
-  assert.match(paid.result, /Journal MG_StolenReport 100/i);
-  for (const r of ['bk_Ajira1', 'bk_Ajira2']) assert.match(paid.result, new RegExp(`RemoveItem "${r}" 1`, 'i'));
+  srcMatch(paid.result, /Journal MG_StolenReport 100/i);
+  for (const r of ['bk_Ajira1', 'bk_Ajira2']) srcMatch(paid.result, new RegExp(`RemoveItem "${r}" 1`, 'i'));
   // The rewards the scenario expects are the line's AddItems, with their counts.
   const rewards = [...s.matchAll(/\['(p_[a-z_ ]+)', (\d)\]/g)].map((m) => [m[1]!, Number(m[2])] as const);
   assert.equal(rewards.length, 4);
-  for (const [item, n] of rewards) assert.match(paid.result, new RegExp(`AddItem "?${item}"? ${n}\\b`, 'i'), `paid: adds ${n} ${item}`);
+  for (const [item, n] of rewards) srcMatch(paid.result, new RegExp(`AddItem "?${item}"? ${n}\\b`, 'i'), `paid: adds ${n} ${item}`);
 
   // The books: one each, in Ajira's hall, under the enable script that keys on the journal.
   for (const r of ['bk_ajira1', 'bk_ajira2']) {
@@ -81,8 +82,8 @@ test('s1122 on the retail masters: the INFOs, the books and the planner agree wi
     assert.deepEqual(db.attached.get('ajirareports')?.includes(r), true, `${r} carries ajiraReports`);
   }
   const script = db.scripts.get('ajirareports')!.replace(/;.*$/gm, '');
-  assert.match(script, /GetJournalIndex MG_StolenReport > 0\s*\)\s*Set doOnce to 2\s*Enable/i, 'the books are enabled once the character is on the quest');
-  assert.match(script, /Set doOnce to 1\s*Disable/i, 'and disabled before');
+  srcMatch(script, /GetJournalIndex MG_StolenReport > 0\s*\)\s*Set doOnce to 2\s*Enable/i, 'the books are enabled once the character is on the quest');
+  srcMatch(script, /Set doOnce to 1\s*Disable/i, 'and disabled before');
   // The phase tables (scan-quests.mjs phase-refs.json) key both books' enable on the quest.
   const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { refs: Record<string, Record<string, { id: string; ops: string[]; stages: string[] }>> } };
   const phase = Object.values(scan(files).refs['balmora, guild of mages'] ?? {});
@@ -92,7 +93,7 @@ test('s1122 on the retail masters: the INFOs, the books and the planner agree wi
   }
   // The server's default quest items hold both (the per-character copy rule).
   const ct = readFileSync(join(ROOT, 'server', 'src', 'core', 'content-table.ts'), 'utf8');
-  assert.match(ct, /'bk_ajira1', 'bk_ajira2'/, 'DEFAULT_QUEST_ITEMS lists both reports');
+  srcMatch(ct, /'bk_ajira1', 'bk_ajira2'/, 'DEFAULT_QUEST_ITEMS lists both reports');
 
   // The planner plays the same lines (the matrix's mg_stolenreport row).
   const plan = buildPlans(files, { quests: /^mg_stolenreport$/ }).plans.find((p) => p.id === 'mg_stolenreport')!;

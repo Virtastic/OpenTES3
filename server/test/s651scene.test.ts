@@ -8,6 +8,7 @@
 // the placed crab by its own key in the received poses (placedPose), never "the mudcrab row".
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -65,7 +66,7 @@ test('OT3-931: s651 clears the spawns first and samples only the placed crab', {
   const run = src.slice(src.indexOf('export default async function run'));
   assert.ok(run.indexOf('await clearSpawns(ctx, a)') > 0 && run.indexOf('await clearSpawns(ctx, a)') < run.indexOf('flankInCell('),
     'the spawns are cleared before the stand points are picked');
-  assert.match(src, /const CRAB_INDEX = 341046;/);
-  assert.doesNotMatch(run, /rowOf\(a, CRAB\)/, 'no sample or verdict reads "the mudcrab row" (it is whichever crab is nearest A)');
-  assert.match(src, /String\(r\.net\) === x\.id/, 'a spawn is struck only while A\'s row is that spawn');
+  srcMatch(src, /const CRAB_INDEX = 341046;/);
+  srcNoMatch(run, /rowOf\(a, CRAB\)/, 'no sample or verdict reads "the mudcrab row" (it is whichever crab is nearest A)');
+  srcMatch(src, /String\(r\.net\) === x\.id/, 'a spawn is struck only while A\'s row is that spawn');
 });

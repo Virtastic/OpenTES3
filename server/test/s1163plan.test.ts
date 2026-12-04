@@ -8,18 +8,19 @@
 // matrix planner's lines for both quests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { filters, infoOf, landingOf, loadedAt, plansOf, resultHas, retail, scriptOn, shape, skipRetail, skipUnless } from './tmaplan';
 
 const FILE = 's1163-morag-tong-sanguine-writ.mjs';
 
 test('s1163: one scenario of that id, both kills, both hand-ins, the counter, documented in JOURNEY.md', { skip: skipUnless(FILE) }, () => {
   const s = shape(FILE);
-  assert.match(s, /WRIT = 'mt_writguril'/);
-  assert.match(s, /ROSE = 'mt_s_hornyfist'/);
-  assert.match(s, /COUNTER = 'ThreadsWebspinner'/);
-  assert.match(s, /strike\(ctx, a, f\)/); assert.match(s, /await strike\(ctx, b, f\)/);
-  assert.match(s, /privateKillProof\(ctx, c, GURIL, k\.marks, \{ item: GLOVE \}\)/);
-  assert.match(s, /f\.add\(`\$\{GURIL\} is not standing on B's screen/);
+  srcMatch(s, /WRIT = 'mt_writguril'/);
+  srcMatch(s, /ROSE = 'mt_s_hornyfist'/);
+  srcMatch(s, /COUNTER = 'ThreadsWebspinner'/);
+  srcMatch(s, /strike\(ctx, a, f\)/); srcMatch(s, /await strike\(ctx, b, f\)/);
+  srcMatch(s, /privateKillProof\(ctx, c, GURIL, k\.marks, \{ item: GLOVE \}\)/);
+  srcMatch(s, /f\.add\(`\$\{GURIL\} is not standing on B's screen/);
 });
 
 test('s1163 on the retail masters: the lines, Guril, the glove, the landings and the planner agree', { skip: skipRetail(FILE) }, async () => {

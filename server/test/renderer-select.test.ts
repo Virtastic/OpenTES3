@@ -7,6 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import vm from 'node:vm';
 import { existsSync, readFileSync } from 'node:fs';
 
@@ -182,12 +183,12 @@ test('opt-in boots: fallbacks are logged once as err, a WebGPU engine moves GL o
   const ok = boot('', { stored: 'webgpu', gpu: gpu(adapter(['texture-compression-bc'])) });
   const r2 = await ok.g.omwSelectRenderer();
   assert.equal(r2.chosen, 'webgpu');
-  assert.match(ok.g.__omwRendererTelemetry(), /^ renderer=webgpu rAsk=setting adapter=nvidia\/ampere gpuLost=0 gpuErr=0$/);
+  srcMatch(ok.g.__omwRendererTelemetry(), /^ renderer=webgpu rAsk=setting adapter=nvidia\/ampere gpuLost=0 gpuErr=0$/);
   // An engine baked WITHOUT WebGPU: back to WebGL2, said once, #canvas untouched.
   const plain: Any = { canvas: 'orig' };
   ok.g.omwRendererEngineReady(plain);
   assert.equal(plain.canvas, 'orig'); assert.equal(ok.g.__omwRenderer.reason, 'engine-without-webgpu');
-  assert.match(ok.logs.at(-1)![0], /fallback from webgpu.*engine-without-webgpu/);
+  srcMatch(ok.logs.at(-1)![0], /fallback from webgpu.*engine-without-webgpu/);
 
   const ok2 = boot('?renderer=webgpu', { gpu: gpu(adapter(['texture-compression-bc'])) });
   await ok2.g.omwSelectRenderer();
@@ -238,7 +239,7 @@ test('OT3-255 device loss: the lost-context overlay, saves synced, and the reloa
   assert.deepEqual([r.chosen, r.reason, r.fellBack], ['webgl2', 'failed-this-tab:device-lost', true]);
   assert.equal(again.gpuAsked(), 0);
   assert.deepEqual(again.logs, [['[renderer] webgl2 (fallback from webgpu, asked by url: failed-this-tab:device-lost)', 'err']]);
-  assert.match(again.g.__omwRendererTelemetry(), / renderer=webgl2 rAsk=url rFallback=failed-this-tab:device-lost gpuLost=1 gpuErr=0$/);
+  srcMatch(again.g.__omwRendererTelemetry(), / renderer=webgl2 rAsk=url rFallback=failed-this-tab:device-lost gpuLost=1 gpuErr=0$/);
   // The settings switch persists and clears this tab's failure record (the player says "try it").
   again.g.omwSetRenderer('webgpu');
   assert.equal(again.ls.get('opentes3.renderer'), 'webgpu');
@@ -260,11 +261,11 @@ test('OT3-255 an error burst falls back; scattered errors do not', opts, async (
   await b.g.omwSelectRenderer();
   for (let i = 0; i < 29; i++) b.g.omwWebGpuError(2, 'Invalid BindGroup');
   assert.equal(b.reloaded(), 0); assert.equal(b.g.__omwRenderer.gpuErr, 29);
-  assert.match(b.g.__omwRendererTelemetry(), / gpuErr=29$/);
+  srcMatch(b.g.__omwRendererTelemetry(), / gpuErr=29$/);
   b.g.omwWebGpuError(2, 'Invalid BindGroup');
   assert.equal(b.reloaded(), 1); assert.equal(b.ss.get('opentes3.gpuFallback'), 'gpu-errors');
   assert.deepEqual(b.overlays, ['Switching graphics to WebGL2']);
-  assert.match(b.logs.at(-1)![0], /^\[renderer\] webgpu failed: gpu-errors \(30 in 10 s, last type=2: Invalid BindGroup\) -- reloading on webgl2$/);
+  srcMatch(b.logs.at(-1)![0], /^\[renderer\] webgpu failed: gpu-errors \(30 in 10 s, last type=2: Invalid BindGroup\) -- reloading on webgl2$/);
   assert.equal(b.logs.at(-1)![1], 'err');
 });
 
@@ -281,7 +282,7 @@ test('OT3-1498 a shader or pipeline that cannot be built falls back on the FIRST
   b.g.omwWebGpuError(2, 'FXC compile failed with error: E_FAIL.');
   assert.equal(b.reloaded(), 1, 'one compile failure is enough');
   assert.equal(b.ss.get('opentes3.gpuFallback'), 'gpu-errors-pipeline');
-  assert.match(b.logs.at(-1)![0], /^\[renderer\] webgpu failed: gpu-errors-pipeline \(type=2: FXC compile failed/);
+  srcMatch(b.logs.at(-1)![0], /^\[renderer\] webgpu failed: gpu-errors-pipeline \(type=2: FXC compile failed/);
 });
 
 test('OT3-255 the engine failing to start WebGPU falls back instead of leaving a black #canvas', opts, async () => {
@@ -316,9 +317,9 @@ const cppUrl = new URL('../../wasm-build/webgpu/omw_webgpu.cpp', import.meta.url
 test('OT3-255 the engine reports errors and a failed start to the page', existsSync(cppUrl) ? {} : { skip: 'wasm-build/ is not part of the server image' }, () => {
   const cpp = readFileSync(cppUrl, 'utf8');
   const fn = (name: string) => { const i = cpp.indexOf(name); assert.ok(i >= 0, name); return cpp.slice(i, cpp.indexOf('\n    }\n', i)); };
-  assert.match(fn('void onUncapturedError('), /window\.omwWebGpuError\(\$0, UTF8ToString\(\$1\)\)/);
-  assert.match(fn('void fail('), /window\.omwWebGpuStartFailed\(UTF8ToString\(\$0\), UTF8ToString\(\$1\)\)/);
-  assert.match(fn('void notifyPageLost('), /window\.omwWebGpuDeviceLost\(\$0, msg\)/);
+  srcMatch(fn('void onUncapturedError('), /window\.omwWebGpuError\(\$0, UTF8ToString\(\$1\)\)/);
+  srcMatch(fn('void fail('), /window\.omwWebGpuStartFailed\(UTF8ToString\(\$0\), UTF8ToString\(\$1\)\)/);
+  srcMatch(fn('void notifyPageLost('), /window\.omwWebGpuDeviceLost\(\$0, msg\)/);
 });
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -377,7 +378,7 @@ test('OT3-258 a flipped family boots WebGPU; the kill switch and an un-flip hold
   const a = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
   const ra = await a.g.omwSelectRenderer();
   assert.deepEqual([ra.chosen, ra.source], ['webgpu', 'policy']); assert.deepEqual(a.fetched, ['/worlds']);
-  assert.match(a.g.__omwRendererTelemetry(), /^ renderer=webgpu rAsk=policy /);
+  srcMatch(a.g.__omwRendererTelemetry(), /^ renderer=webgpu rAsk=policy /);
   // Cached flip, but the server has pulled the kill switch since: WebGL2, as a default boot.
   const b = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: { webgpu: 'off', webgpuFor: [] } }) });
   const rb = await b.g.omwSelectRenderer();
@@ -407,29 +408,29 @@ test('OT3-258 the Settings row: hidden where there is no choice, the choice and 
   const v1 = L.omwRendererSettingsView({ chosen: 'webgl2', source: 'default', engineWebGpu: true, setting: null, server: 'opt-in' });
   assert.equal(v1.show, true); assert.equal(v1.current, 'WebGL2');
   assert.deepEqual(v1.options.map((o: Any) => [o.id, o.on, o.disabled]), [['auto', true, false], ['webgl2', false, false], ['webgpu', false, false]]);
-  assert.match(v1.note, /Automatic is WebGL2\. If WebGPU fails, the game switches back to WebGL2 by itself\. Changing it reloads the game/);
+  srcMatch(v1.note, /Automatic is WebGL2\. If WebGPU fails, the game switches back to WebGL2 by itself\. Changing it reloads the game/);
   const v2 = L.omwRendererSettingsView({ chosen: 'webgpu', source: 'setting', engineWebGpu: true, setting: 'webgpu', server: 'opt-in' });
   assert.equal(v2.current, 'WebGPU (experimental)'); assert.equal(v2.options[2].on, true);
   const v3 = L.omwRendererSettingsView({ chosen: 'webgl2', source: 'setting', fellBack: true, reason: 'failed-this-tab:device-lost', engineWebGpu: true, setting: 'webgpu', server: 'opt-in' });
   assert.equal(v3.current, 'WebGL2 (WebGPU did not start: failed-this-tab:device-lost)');
   const v4 = L.omwRendererSettingsView({ chosen: 'webgl2', source: 'setting', fellBack: true, reason: 'disabled-by-server', engineWebGpu: true, setting: 'webgpu', server: 'off' });
   assert.equal(v4.options[2].disabled, false, 'the player can still see and leave their own choice');
-  assert.match(v4.note, /switched off on this server/);
+  srcMatch(v4.note, /switched off on this server/);
   const v5 = L.omwRendererSettingsView({ chosen: 'webgl2', source: 'default', engineWebGpu: true, setting: null, server: 'off' });
   assert.equal(v5.options[2].disabled, true, 'no new WebGPU opt-ins while it is switched off');
   const v6 = L.omwRendererSettingsView({ chosen: 'webgl2', source: 'url', fellBack: true, reason: 'engine-without-webgpu', engineWebGpu: false, setting: null, server: 'opt-in' });
-  assert.equal(v6.show, true); assert.equal(v6.options[2].disabled, true); assert.match(v6.note, /draws with WebGL2 only/);
+  assert.equal(v6.show, true); assert.equal(v6.options[2].disabled, true); srcMatch(v6.note, /draws with WebGL2 only/);
   const v7 = L.omwRendererSettingsView({ chosen: 'webgpu', source: 'policy', engineWebGpu: true, setting: null, server: 'default', policyFamily: true });
-  assert.match(v7.note, /or WebGPU on browsers the server has moved to it/);
+  srcMatch(v7.note, /or WebGPU on browsers the server has moved to it/);
 });
 
 test('OT3-258 the row is in the Settings tab and drives omwSetRenderer; omwRendererInfo feeds it', opts, async () => {
-  assert.match(html, /tcSettingsRow\(sec\); \/\/ OT3-296: touch controls\n\s*rendererSettingsRow\(sec\);/);
+  srcMatch(html, /tcSettingsRow\(sec\); \/\/ OT3-296: touch controls\n\s*rendererSettingsRow\(sec\);/);
   const fn = html.slice(html.indexOf('function rendererSettingsRow(sec){'), html.indexOf('function rendererSettingsRow(sec){') + 2000);
-  assert.match(fn, /omwRendererSettingsView\(window\.omwRendererInfo\(\)\)/);
-  assert.match(fn, /if \(!v\.show\) return;/);
-  assert.match(fn, /window\.omwSetRenderer\(o\.id === 'auto' \? null : o\.id\)/);
-  assert.match(fn, /esc\('Drawing with ' \+ v\.current/);
+  srcMatch(fn, /omwRendererSettingsView\(window\.omwRendererInfo\(\)\)/);
+  srcMatch(fn, /if \(!v\.show\) return;/);
+  srcMatch(fn, /window\.omwSetRenderer\(o\.id === 'auto' \? null : o\.id\)/);
+  srcMatch(fn, /esc\('Drawing with ' \+ v\.current/);
   const b = boot('', { stored: 'webgpu', gpu: HW() });
   await b.g.omwSelectRenderer();
   b.g.omwRendererEngineReady({ canvas: 'orig', specialHTMLTargets: {}, _omw_webgpu_start: () => 1 });
@@ -439,11 +440,11 @@ test('OT3-258 the row is in the Settings tab and drives omwSetRenderer; omwRende
 });
 
 test('page wiring: loader waits only for a promise, runtime hook and telemetry are in place', opts, () => {
-  assert.match(html, /if \(sel && typeof sel\.then === 'function'\) sel\.then\(/);
-  assert.match(html, /else document\.body\.appendChild\(s\);/);
+  srcMatch(html, /if \(sel && typeof sel\.then === 'function'\) sel\.then\(/);
+  srcMatch(html, /else document\.body\.appendChild\(s\);/);
   assert.ok(html.indexOf("window.__omwMark('runtimeInit')") < html.indexOf('omwRendererEngineReady(Module)'));
-  assert.match(html, /window\.__omwRendererTelemetry \? window\.__omwRendererTelemetry\(\) : ''/);
-  assert.match(html, /\^\\\[\(boot\|sfs\|renderer\|gpu\)\\\] /, '[renderer]/[gpu] lines reach /clientlog');
+  srcMatch(html, /window\.__omwRendererTelemetry \? window\.__omwRendererTelemetry\(\) : ''/);
+  srcMatch(html, /\^\\\[\(boot\|sfs\|renderer\|gpu\)\\\] /, '[renderer]/[gpu] lines reach /clientlog');
 });
 
 // OT3-960: WebGPU must run on the GPU. A software adapter is "no WebGPU" unless ?gpufallback=1.
@@ -485,7 +486,7 @@ test('OT3-960 ?renderer=webgpu no longer runs WebGPU on a software adapter; ?gpu
   assert.equal(a.g.__omwAllowSoftwareGpu, false, 'the engine is told not to take one either');
   assert.deepEqual(a.logs, [['[renderer] webgl2 (fallback from webgpu, asked by url: software-adapter) adapter=google/swiftshader desc=SwiftShader_Device_(Subzero) software=swiftshader', 'err']],
     'logged as err: it reaches /clientlog');
-  assert.match(a.g.__omwRendererTelemetry(), / renderer=webgl2 rAsk=url adapter=google\/swiftshader adapterDesc=SwiftShader_Device_\(Subzero\) gpuSw=swiftshader rFallback=software-adapter /);
+  srcMatch(a.g.__omwRendererTelemetry(), / renderer=webgl2 rAsk=url adapter=google\/swiftshader adapterDesc=SwiftShader_Device_\(Subzero\) gpuSw=swiftshader rFallback=software-adapter /);
   // a saved choice, a policy default: the same
   const b = boot('', { stored: 'webgpu', gpu: swGpu() });
   assert.equal((await b.g.omwSelectRenderer()).reason, 'software-adapter');
@@ -494,7 +495,7 @@ test('OT3-960 ?renderer=webgpu no longer runs WebGPU on a software adapter; ?gpu
   const rc = await c.g.omwSelectRenderer();
   assert.deepEqual([rc.chosen, rc.software, rc.softwareForced], ['webgpu', true, true]);
   assert.equal(c.g.__omwAllowSoftwareGpu, true);
-  assert.match(c.logs[0]![0], /^\[renderer\] webgpu \(asked by url\) adapter=google\/swiftshader optional=none desc=SwiftShader_Device_\(Subzero\) software=swiftshader$/);
+  srcMatch(c.logs[0]![0], /^\[renderer\] webgpu \(asked by url\) adapter=google\/swiftshader optional=none desc=SwiftShader_Device_\(Subzero\) software=swiftshader$/);
   // the real GPU
   const d = boot('?renderer=webgpu', { gpu: gpu(adapter(['texture-compression-bc'], ARC)) });
   const rd = await d.g.omwSelectRenderer();
@@ -550,12 +551,12 @@ test('OT3-960 one list of software names: the page, the engine and the harness',
   // the engine: high-performance, never the fallback, refuses a software adapter unless forced,
   // tells the page which adapter it got
   const cpp = readFileSync(cppUrl, 'utf8');
-  assert.match(cpp, /opts\.powerPreference = WGPUPowerPreference_HighPerformance;/);
-  assert.match(cpp, /opts\.forceFallbackAdapter = WGPU_FALSE;/);
-  assert.match(cpp, /cpuType = info\.adapterType == WGPUAdapterType_CPU;/);
-  assert.match(cpp, /window\.__omwAllowSoftwareGpu/);
-  assert.match(cpp, /if \(omw::wg::adapter::refuse\(software, forced\)\)\s*return fail\("software-adapter",/);
-  assert.match(cpp, /window\.omwWebGpuEngineAdapter\(/);
+  srcMatch(cpp, /opts\.powerPreference = WGPUPowerPreference_HighPerformance;/);
+  srcMatch(cpp, /opts\.forceFallbackAdapter = WGPU_FALSE;/);
+  srcMatch(cpp, /cpuType = info\.adapterType == WGPUAdapterType_CPU;/);
+  srcMatch(cpp, /window\.__omwAllowSoftwareGpu/);
+  srcMatch(cpp, /if \(omw::wg::adapter::refuse\(software, forced\)\)\s*return fail\("software-adapter",/);
+  srcMatch(cpp, /window\.omwWebGpuEngineAdapter\(/);
   // the page's probe asks for the discrete GPU too
-  assert.match(block('RENDERER'), /gpu\.requestAdapter\(\{ powerPreference: 'high-performance' \}\)/);
+  srcMatch(block('RENDERER'), /gpu\.requestAdapter\(\{ powerPreference: 'high-performance' \}\)/);
 });

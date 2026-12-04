@@ -9,6 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -210,7 +211,7 @@ test('s993 reading: objshadow is "not worse" only when every number is within 0.
   assert.equal(r[0].stillDelta, -0.001);
   r = m.compareSwim(pairs, { 'high-base': { ground: base }, 'high-objshadow': { ground: swims } });
   assert.equal(r[0].notWorse, false);
-  assert.match(r[0].worse.join(), /turnStepP50 0\.06 vs 0\.025/);
+  srcMatch(r[0].worse.join(), /turnStepP50 0\.06 vs 0\.025/);
   r = m.compareSwim(pairs, { 'high-base': { ground: base }, 'high-objshadow': {} });
   assert.equal(r[0].notWorse, null);
   assert.deepEqual(r[0].missing, m.METRICS);
@@ -220,11 +221,11 @@ test('s993 reading: objshadow is "not worse" only when every number is within 0.
     results: { 'high-base': { ground: { summary: base, diffs: { still: 'high-base-ground-still-diff.png' }, strips: { turn: [{ file: 'strips/high-base-ground-turn-01.png', title: 'out 5 deg' }] } } },
       'high-objshadow': { ground: { error: 'pose <failed>' } } },
     readings: r });
-  assert.match(html, /high-base-ground-before\.png/);
-  assert.match(html, /high-base-ground-still-diff\.png/);
-  assert.match(html, /strips\/high-base-ground-turn-01\.png/);
-  assert.match(html, /pose &lt;failed&gt;/);
-  assert.match(html, /no reading/);
+  srcMatch(html, /high-base-ground-before\.png/);
+  srcMatch(html, /high-base-ground-still-diff\.png/);
+  srcMatch(html, /strips\/high-base-ground-turn-01\.png/);
+  srcMatch(html, /pose &lt;failed&gt;/);
+  srcMatch(html, /no reading/);
 });
 
 test('s993 fov: the boot\'s [Camera] field of view, 60 when the page wrote none', opts, async () => {
@@ -237,12 +238,12 @@ test('s993 fov: the boot\'s [Camera] field of view, 60 when the page wrote none'
 
 test('s993 is wired: a MEASURE_ON scenario over the shadow-swim plan, its id unique, documented', opts, () => {
   const s = readFileSync(join(WB, 'mp-scenarios', 's993-shadow-swim.mjs'), 'utf8');
-  assert.match(s, /if \(!measuring\(\)\) \{[^}]*SKIP/);
-  assert.match(s, /from '\.\.\/shadow-swim\.mjs'/);
-  assert.match(s, /export const serverRules = SERVER_RULES/);
-  assert.match(s, /export const managedPeer = true/);
+  srcMatch(s, /if \(!measuring\(\)\) \{[^}]*SKIP/);
+  srcMatch(s, /from '\.\.\/shadow-swim\.mjs'/);
+  srcMatch(s, /export const serverRules = SERVER_RULES/);
+  srcMatch(s, /export const managedPeer = true/);
   const ids = readdirSync(join(WB, 'mp-scenarios')).filter((f) => /^s993[-.]/.test(f));
   assert.deepEqual(ids, ['s993-shadow-swim.mjs'], 'the id is unique');
-  assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /\| s993 \| s993-shadow-swim\.mjs \| MEASUREMENT/);
-  assert.match(readFileSync(join(ROOT, 'docs', 'MEASUREMENTS.md'), 'utf8'), /\| OT3-985[^\n]*SCENARIOS="s993"[^\n]*shadow-swim\/index\.json/);
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /\| s993 \| s993-shadow-swim\.mjs \| MEASUREMENT/);
+  srcMatch(readFileSync(join(ROOT, 'docs', 'MEASUREMENTS.md'), 'utf8'), /\| OT3-985[^\n]*SCENARIOS="s993"[^\n]*shadow-swim\/index\.json/);
 });

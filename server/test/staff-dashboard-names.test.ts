@@ -5,6 +5,7 @@
 // facts panel, /action by account key, and the Audit page's GET /audit with its outcome filter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
@@ -45,7 +46,7 @@ test('every dashboard action works on a name with a space, a quote and a non-ASC
   const cmd = (name: string, args: string[]) => http('/command', { cmd: name, args });
   let r = await cmd('unstick', [WEIRD, 'fell through the floor']);
   assert.equal(r.body.ok, true, String(r.body.message));
-  assert.match(String(r.body.message), /^Moved Ra'Virr "Q" Ñamo to /);
+  srcMatch(String(r.body.message), /^Moved Ra'Virr "Q" Ñamo to /);
   r = await cmd('restoreitem', [WEIRD, 'iron_dagger', '2', 'lost to a crash']);
   assert.equal(r.body.ok, true, String(r.body.message));
   r = await cmd('quest', ['set', WEIRD, 'a1_1_findspymaster', '10']);
@@ -57,7 +58,7 @@ test('every dashboard action works on a name with a space, a quote and a non-ASC
   assert.equal(r.body.ok, true, String(r.body.message));
   r = await http('/command', { line: 'unstick "Ra\'Virr fell' });
   assert.equal(r.body.ok, false);
-  assert.match(String(r.body.message), /unterminated quote/);
+  srcMatch(String(r.body.message), /unterminated quote/);
   // The World facts panel.
   const facts = await http(`/facts?who=${encodeURIComponent(WEIRD)}`);
   assert.equal(facts.status, 200);
@@ -76,7 +77,7 @@ test('every dashboard action works on a name with a space, a quote and a non-ASC
   // Roster buttons send the ACCOUNT key: /action kick finds the online player by it.
   r = await http('/action', { kind: 'kick', target: 'pleb' });
   assert.equal(r.status, 200, String(r.body.message));
-  assert.match(String(r.body.message), /^Kicked /);
+  srcMatch(String(r.body.message), /^Kicked /);
 
   // A refusal is not "done": ok false, outcome error.
   r = await cmd('unstick', ['Nobody Here', 'x']);
@@ -101,10 +102,10 @@ test('every dashboard action works on a name with a space, a quote and a non-ASC
 
 test('the dashboard builds no command line from strings', () => {
   const app = readFileSync(join(import.meta.dirname, '..', 'web', 'app.js'), 'utf8');
-  assert.doesNotMatch(app, /runCmd\(`/, 'a form must send {cmd, args}, not a template string');
-  assert.doesNotMatch(app, /const q = \(s\)/, 'the quoting helper is gone with the string-built lines');
-  assert.match(app, /data-act="kick" data-t="\$\{p\.account\}"/, 'roster buttons target the account key');
-  assert.match(app, /id="qEffects"/, 'the quest form offers the effects checkbox (default off)');
-  assert.doesNotMatch(app, /id="qEffects" checked/);
-  assert.match(app, /worldApi\(`\/audit\?/, 'the Audit page reads admin_audit');
+  srcNoMatch(app, /runCmd\(`/, 'a form must send {cmd, args}, not a template string');
+  srcNoMatch(app, /const q = \(s\)/, 'the quoting helper is gone with the string-built lines');
+  srcMatch(app, /data-act="kick" data-t="\$\{p\.account\}"/, 'roster buttons target the account key');
+  srcMatch(app, /id="qEffects"/, 'the quest form offers the effects checkbox (default off)');
+  srcNoMatch(app, /id="qEffects" checked/);
+  srcMatch(app, /worldApi\(`\/audit\?/, 'the Audit page reads admin_audit');
 });

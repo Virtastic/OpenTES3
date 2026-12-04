@@ -9,6 +9,7 @@
 // and that the quest matrix plans DA_Mehrunes in its misc slice (the `fullgame` preset).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { arrivalsInto, code, dist, holdersOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -18,14 +19,14 @@ type Pt = { x: number; y: number; z: number };
 
 test('s1261: one scenario of that id, both characters by the box, the remains and the Razor, documented in JOURNEY.md', { skip }, () => {
   const s = readFileSync(FILE!, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /QUEST = 'da_mehrunes'/);
-  assert.match(s, /atStatue\(ctx, c, STATUE, QUEST, 20, \{ button: 0,/, 'the charge is the box\'s button 0');
-  assert.match(s, /atStatue\(ctx, c, STATUE, QUEST, 40,/, 'the Razor');
-  assert.match(s, /await playQuest\(ctx, f, a, b, 0\);[\s\S]*await playQuest\(ctx, f, b, null, 150\);/, 'A with B along, then B');
-  assert.match(s, /c\.cmd\(`loot:\$\{REMAINS\}:\$\{DAGGER\}`\)/, 'the dagger by the window\'s take');
-  assert.match(s, /closeOut\(ctx, f, a, b, 'dmd', boot, \{ quest: QUEST, stage: 40, artifact: RAZOR, gone: DAGGER \}\)/);
-  assert.match(journeyText(), journeyRow('s1261'), 'JOURNEY.md has the s1261 row');
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /QUEST = 'da_mehrunes'/);
+  srcMatch(s, /atStatue\(ctx, c, STATUE, QUEST, 20, \{ button: 0,/, 'the charge is the box\'s button 0');
+  srcMatch(s, /atStatue\(ctx, c, STATUE, QUEST, 40,/, 'the Razor');
+  srcMatch(s, /await playQuest\(ctx, f, a, b, 0\);[\s\S]*await playQuest\(ctx, f, b, null, 150\);/, 'A with B along, then B');
+  srcMatch(s, /c\.cmd\(`loot:\$\{REMAINS\}:\$\{DAGGER\}`\)/, 'the dagger by the window\'s take');
+  srcMatch(s, /closeOut\(ctx, f, a, b, 'dmd', boot, \{ quest: QUEST, stage: 40, artifact: RAZOR, gone: DAGGER \}\)/);
+  srcMatch(journeyText(), journeyRow('s1261'), 'JOURNEY.md has the s1261 row');
 });
 
 test('s1261 on the retail masters: the statue, the remains, the foot, the anchors and the planner agree with the scenario', { skip: retailSkip(FILE) }, async () => {
@@ -37,10 +38,10 @@ test('s1261 on the retail masters: the statue, the remains, the foot, the anchor
   const s = scriptOn(db, m.STATUE);
   assert.equal(s.name, 'daedramehrunes');
   const t = code(s.text);
-  assert.match(t, /Journal "DA_Mehrunes" 10\s+MessageBox "[^"]+" "I wish to prove my worth\." "[^"]+"/i, '10 and the box: button 0 is the charge');
-  assert.match(t, /if \( button == 0 \)\s+if \( Player->SayDone == 1 \)\s+Player->Say [^\n]+\s+Journal "DA_Mehrunes" 20/i, 'button 0 writes 20');
-  assert.match(t, /GetJournalIndex "DA_Mehrunes" == 20 \)\s+if \( Player->GetItemCount "Rusty_Dagger_UNIQUE" > 0 \)\s+if \( GetDistance Player < 800 \)\s+Journal "DA_Mehrunes" 30/i, 'the distance check: 30 with no Activate');
-  assert.match(t, /player->AddItem "mehrunes'_razor_unique" 1\s+player->RemoveItem "Rusty_Dagger_Unique" 1[\s\S]*?Journal "DA_Mehrunes" 40/i, 'the Razor for the dagger: 40');
+  srcMatch(t, /Journal "DA_Mehrunes" 10\s+MessageBox "[^"]+" "I wish to prove my worth\." "[^"]+"/i, '10 and the box: button 0 is the charge');
+  srcMatch(t, /if \( button == 0 \)\s+if \( Player->SayDone == 1 \)\s+Player->Say [^\n]+\s+Journal "DA_Mehrunes" 20/i, 'button 0 writes 20');
+  srcMatch(t, /GetJournalIndex "DA_Mehrunes" == 20 \)\s+if \( Player->GetItemCount "Rusty_Dagger_UNIQUE" > 0 \)\s+if \( GetDistance Player < 800 \)\s+Journal "DA_Mehrunes" 30/i, 'the distance check: 30 with no Activate');
+  srcMatch(t, /player->AddItem "mehrunes'_razor_unique" 1\s+player->RemoveItem "Rusty_Dagger_Unique" 1[\s\S]*?Journal "DA_Mehrunes" 40/i, 'the Razor for the dagger: 40');
   assert.equal(m.RAZOR, "mehrunes'_razor_unique");
   assert.deepEqual(holdersOf(items, m.DAGGER), [m.REMAINS], 'the dagger is in the remains and nowhere else');
   assert.deepEqual(placesOf(db, m.REMAINS).map((p) => p.cell), [m.TOMB.toLowerCase()], 'the remains lie in the Alas tomb, once');

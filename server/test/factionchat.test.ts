@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
@@ -149,5 +150,5 @@ test('page: a faction tab per channel, named from the mirror; a line shows the f
   assert.equal(h.rankNameOf('fighters guild', 0), '');
   assert.equal(h.chanLabel('f:mages guild'), '[mages guild]', 'an unknown faction keeps its id');
   assert.equal(h.chanLabel('world'), '[World]');
-  assert.match(html, /cmd\('chatx:faction:'\+chChan\.slice\(2\)\+':'\+t\)/, 'a faction tab sends on the faction channel with its id');
+  srcMatch(html, /cmd\('chatx:faction:'\+chChan\.slice\(2\)\+':'\+t\)/, 'a faction tab sends on the faction channel with its id');
 });

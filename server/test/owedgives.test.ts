@@ -5,6 +5,7 @@
 // SETTLE_MS later, settles it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SETTLE_MS, foldOwedGives, oweGive, settleOwedGives } from '../src/core/owedgives';
@@ -43,9 +44,9 @@ test('finding 098: a declaration SETTLE_MS after the give settles it even when t
 
 test('finding 098: the wiring: the credit owes, a declaration settles, the logout folds and marks it the server\'s', () => {
   const src = (f: string) => readFileSync(join(process.cwd(), 'src', f), 'utf8');
-  assert.match(src('server.ts'), /oweGive\(m, item, count, base\);\s+m\.peer\.sendEvent\('AdminGive'/);
-  assert.match(src('core/playerstate.ts'), /settleOwedGives\(player, sum\)/);
-  assert.match(src('net/connection.ts'), /const owed = this\.player!\.owedGives\?\.length \? foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\) : \[\];\s+delete this\.player!\.owedGives;\s+if \(owed\.length > 0\) \{\s+markServerInv\(doc, owed\);/);
+  srcMatch(src('server.ts'), /oweGive\(m, item, count, base\);\s+m\.peer\.sendEvent\('AdminGive'/);
+  srcMatch(src('core/playerstate.ts'), /settleOwedGives\(player, sum\)/);
+  srcMatch(src('net/connection.ts'), /const owed = this\.player!\.owedGives\?\.length \? foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\) : \[\];\s+delete this\.player!\.owedGives;\s+if \(owed\.length > 0\) \{\s+markServerInv\(doc, owed\);/);
   // OT3-1587: a logout that owes nothing must not create inventory: [] on a doc without one.
-  assert.doesNotMatch(src('net/connection.ts'), /const owed = foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\)/);
+  srcNoMatch(src('net/connection.ts'), /const owed = foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\)/);
 });

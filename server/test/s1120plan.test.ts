@@ -11,6 +11,7 @@
 // and hall, the arrival spots and the via refs; and the matrix planner's steps for the contract.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -30,18 +31,18 @@ const scenario = async () => await import(pathToFileURL(FILE).href) as {
 test('s1120: one scenario of that id, A the killer, B asking only after A\'s pay, the seams logged, documented in JOURNEY.md', { skip }, () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1120-/.test(f)), ['s1120-fighters-kill-thieves-bosses.mjs']);
   const s = src();
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /seam\(ctx, a, `fighters guild rank \$\{FG_RANK\} by the faction: hook/);
-  assert.match(s, /seam\(ctx, b, `fighters guild rank \$\{FG_RANK\} and thieves guild rank \$\{TG_RANK\}/);
-  assert.match(s, /seam\(ctx, c, `from "\$\{from\.name\}" to "\$\{to\.name\}" by PositionCell/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /seam\(ctx, a, `fighters guild rank \$\{FG_RANK\} by the faction: hook/);
+  srcMatch(s, /seam\(ctx, b, `fighters guild rank \$\{FG_RANK\} and thieves guild rank \$\{TG_RANK\}/);
+  srcMatch(s, /seam\(ctx, c, `from "\$\{from\.name\}" to "\$\{to\.name\}" by PositionCell/);
   const pay = s.indexOf('// --- 4. A\'s pay'), askB = s.indexOf("converse(ctx, b, SJORING");
   assert.ok(pay > 0 && askB > pay, 'B asks Sjoring after A was paid');
-  assert.match(s, /hb\.includes\(INFO\.payUnasked\) \|\| hb\.includes\(INFO\.pay\)/, 'a pay to B is a finding');
+  srcMatch(s, /hb\.includes\(INFO\.payUnasked\) \|\| hb\.includes\(INFO\.pay\)/, 'a pay to B is a finding');
   // Habasi is killed with B in her hall, and B takes her job after.
   const killH = s.indexOf('killBoss(ctx, f, a, BOSSES[0])'), jobB = s.indexOf("converse(ctx, b, 'habasi'");
   assert.ok(killH > 0 && jobB > killH, 'B takes Habasi\'s job after A killed her');
   const journey = readFileSync(join(DIR, 'JOURNEY.md'), 'utf8');
-  assert.match(journey, /^\| s1120 \| s1120-fighters-kill-thieves-bosses\.mjs \|/m, 'JOURNEY.md has the s1120 row');
+  srcMatch(journey, /^\| s1120 \| s1120-fighters-kill-thieves-bosses\.mjs \|/m, 'JOURNEY.md has the s1120 row');
 });
 
 test('s1120 on the retail masters: the lines, the engine\'s order, the bosses and the planner agree with the scenario', { skip: skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata') }, async () => {
@@ -54,11 +55,11 @@ test('s1120 on the retail masters: the lines, the engine\'s order, the bosses an
     assert.equal(i.actor, S.SJORING, `${k} is Sjoring's`);
     assert.equal(i.pcFaction, 'fighters guild', `${k} is for a Fighter`);
   }
-  assert.match(job.result, new RegExp(`AddItem Gold_001 ${S.BOUNTY}`, 'i'));
-  assert.match(job.result, /Journal FG_KillBosses 10\b/i);
+  srcMatch(job.result, new RegExp(`AddItem Gold_001 ${S.BOUNTY}`, 'i'));
+  srcMatch(job.result, /Journal FG_KillBosses 10\b/i);
   for (const i of [pay, unasked]) {
-    assert.match(i.result, /PCRaiseRank/i);
-    assert.match(i.result, /Journal FG_KillBosses 100/i);
+    srcMatch(i.result, /PCRaiseRank/i);
+    srcMatch(i.result, /Journal FG_KillBosses 100/i);
     for (const b of S.BOSSES) assert.ok(i.conds.some((c) => c.type === '6' && c.name === b.npc && c.value === 1), `${i.id} wants ${b.npc} dead`);
   }
   // The engine's order, for a Fighter at the contract's rank index (FG_RANK - 1), warm enough.
@@ -73,7 +74,7 @@ test('s1120 on the retail masters: the lines, the engine\'s order, the bosses an
   const southWall = S.HALL.southWall!.name.toLowerCase();
   const thief: Ask = { npc: 'habasi', cell: southWall, member: { 'thieves guild': S.TG_RANK - 1, 'fighters guild': S.FG_RANK - 1 } };
   assert.equal(first('diamond', thief)?.id, S.INFO.diamond, 'Habasi answers a rank-1 Thief\'s "diamond" with the job');
-  assert.match(info('diamond', S.INFO.diamond)!.result, /Journal TG_Diamonds 10\b/i);
+  srcMatch(info('diamond', S.INFO.diamond)!.result, /Journal TG_Diamonds 10\b/i);
   // The bosses and the halls.
   for (const b of S.BOSSES) {
     const refs = (db.refsById.get(b.npc) ?? []).map((r) => ({ ...r, ...db.placed.get(r.refKey)! }));

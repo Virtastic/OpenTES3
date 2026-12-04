@@ -8,6 +8,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { EventEmitter } from 'node:events';
 import { connect } from 'node:net';
 import { mkdirSync, mkdtempSync } from 'node:fs';
@@ -82,7 +83,7 @@ test('a dial for any other id starts nothing', async () => {
     const res = await dial(h.dir.port, `/w/${id}`);
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(h.worlds.running, 0, 'a dial spawned a world that is not the world');
-    assert.match(res, /502/, 'the dial must fail so the client retry ladder can run');
+    srcMatch(res, /502/, 'the dial must fail so the client retry ladder can run');
   } finally {
     await h.cleanup();
   }

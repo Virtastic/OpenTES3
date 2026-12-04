@@ -8,6 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { creationHealth, CHARGEN_SETTLE_MS, type StateCtx } from '../src/core/playerstate';
@@ -42,5 +43,5 @@ test('OT3-1090: the step rule asks creationHealth first, and creation\'s edge is
   const b = ps.indexOf("noteGain(ctx, player, 'base_step'");
   assert.ok(a > 0 && a < b, 'creationHealth runs before the base_step refusal');
   const conn = readFileSync(join(process.cwd(), 'src', 'net', 'connection.ts'), 'utf8');
-  assert.match(conn, /this\.player\.chargenDoneAt = Date\.now\(\);/);
+  srcMatch(conn, /this\.player\.chargenDoneAt = Date\.now\(\);/);
 });

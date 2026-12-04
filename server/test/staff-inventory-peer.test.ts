@@ -4,6 +4,7 @@
 // avatar (AvatarItemStatesBatch counts, AvatarStatsBatch bars) with its age. No new peer query.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
 import type { Player } from '../src/core/players';
@@ -39,9 +40,9 @@ test('/inventory: the peer\'s last avatar report (stateful stack counts that dif
   await new Promise((r) => setTimeout(r, 100));
 
   const out = (await server.admin.execRec(owner, 'inventory', ['Wielder'])).message;
-  assert.match(out, /peer bars \d+ s ago: health 42\/100, magicka 50\/50, fatigue 80\/100/);
-  assert.match(out, /peer items \d+ s ago \(stateful stacks only/);
-  assert.match(out, /iron_longsword x1 {2}\(peer: x2\)/, 'a count the peer sees differently is shown beside the record');
-  assert.match(out, /gold_001 x5\n/, 'a plain stack the peer does not report has no peer figure');
-  assert.match(out, /ring_of_fire \(peer only: x1\)/);
+  srcMatch(out, /peer bars \d+ s ago: health 42\/100, magicka 50\/50, fatigue 80\/100/);
+  srcMatch(out, /peer items \d+ s ago \(stateful stacks only/);
+  srcMatch(out, /iron_longsword x1 {2}\(peer: x2\)/, 'a count the peer sees differently is shown beside the record');
+  srcMatch(out, /gold_001 x5\n/, 'a plain stack the peer does not report has no peer figure');
+  srcMatch(out, /ring_of_fire \(peer only: x1\)/);
 });

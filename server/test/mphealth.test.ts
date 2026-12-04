@@ -5,6 +5,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,8 +28,8 @@ test('mp-health.py: handoff and phase-shift counts appear; no world reap/switch 
   ].join('\n') + '\n');
   const out = execFileSync('python3', [script, '--log', log, '--hours', '1'],
     { encoding: 'utf8' });
-  assert.match(out, /region handoffs[^\n]*\n\s+2\s+west -> east\n\s+1\s+east -> west/);
-  assert.match(out, /phase shifts[^\n]*\n\s+1\s+base -> blight/);
+  srcMatch(out, /region handoffs[^\n]*\n\s+2\s+west -> east\n\s+1\s+east -> west/);
+  srcMatch(out, /phase shifts[^\n]*\n\s+1\s+base -> blight/);
   assert.ok(!/worlds reaped/.test(out) && !/world switches/.test(out) && !/worlds started/.test(out));
 });
 
@@ -51,13 +52,13 @@ test('mp-health.py: renderer opt-in section only when a boot opted in', existsSy
     tel(' renderer=webgl2 rAsk=setting rFallback=missing-feature:texture-compression-bc gpuLost=0'),
   ].join('\n') + '\n');
   const out2 = execFileSync('python3', [script, '--log', opted, '--hours', '1'], { encoding: 'utf8' });
-  assert.match(out2, /renderer opt-in[^\n]*\n\s+1\s+webgpu \(asked by url\)/);
-  assert.match(out2, /1\s+webgl2 \(fallback from webgpu, asked by setting: missing-feature:texture-compression-bc\)/);
-  assert.match(out2, /1\s+webgpu \(asked by url\)\n/);
-  assert.match(out2, /1\s+webgl2 \(asked by setting, fell back: missing-feature:texture-compression-bc\)/);
-  assert.match(out2, /1\s+webgpu on nvidia\/ampere/);
-  assert.match(out2, /WebGPU device losses: 1/);
-  assert.match(out2, /webgpu\s+fps p50 58\.0/);
+  srcMatch(out2, /renderer opt-in[^\n]*\n\s+1\s+webgpu \(asked by url\)/);
+  srcMatch(out2, /1\s+webgl2 \(fallback from webgpu, asked by setting: missing-feature:texture-compression-bc\)/);
+  srcMatch(out2, /1\s+webgpu \(asked by url\)\n/);
+  srcMatch(out2, /1\s+webgl2 \(asked by setting, fell back: missing-feature:texture-compression-bc\)/);
+  srcMatch(out2, /1\s+webgpu on nvidia\/ampere/);
+  srcMatch(out2, /WebGPU device losses: 1/);
+  srcMatch(out2, /webgpu\s+fps p50 58\.0/);
   assert.ok(!/browser errors[\s\S]*device lost/.test(out2), 'a device loss is counted here, not as a browser error');
   // OT3-255/258: a running WebGPU that gave up (the tab reloads onto WebGL2), by reason; error windows.
   const failed = join(dir, 'failed.log');
@@ -70,8 +71,8 @@ test('mp-health.py: renderer opt-in section only when a boot opted in', existsSy
     tel(' renderer=webgpu rAsk=policy adapter=intel/gen-12hp gpuLost=0 gpuErr=0'),
   ].join('\n') + '\n');
   const out3 = execFileSync('python3', [script, '--log', failed, '--hours', '1'], { encoding: 'utf8' });
-  assert.match(out3, /given up while running[^\n]*\n\s+2\s+device-lost\n\s+1\s+gpu-errors\n/);
-  assert.match(out3, /WebGPU windows with uncaptured GPU errors: 1/);
+  srcMatch(out3, /given up while running[^\n]*\n\s+2\s+device-lost\n\s+1\s+gpu-errors\n/);
+  srcMatch(out3, /WebGPU windows with uncaptured GPU errors: 1/);
   assert.ok(!/boots by choice:[^.]*webgpu failed/.test(out3), 'a failure is not a boot choice');
 });
 
@@ -94,9 +95,9 @@ test('mp-health.py: software WebGPU adapters refused, counted once each, by adap
     tel(' renderer=webgpu rAsk=url adapter=google/swiftshader adapterDesc=SwiftShader_Device gpuSw=swiftshader gpuLost=0 gpuErr=0'),
   ].join('\n') + '\n');
   const out = execFileSync('python3', [script, '--log', log, '--hours', '1'], { encoding: 'utf8' });
-  assert.match(out, /WebGPU refused on a software adapter[^\n]*: 2\n\s+1\s+google\/swiftshader \(SwiftShader_Device_\(Subzero\)\)\n\s+1\s+google\/swiftshader\n/);
-  assert.match(out, /given up while running[^\n]*\n\s+1\s+software-adapter\n/);
-  assert.match(out, /1\s+webgpu on intel\/gen-12hp \(Intel\(R\)_Arc\(tm\)_A750_Graphics_\(DG2\)\)\n/);
-  assert.match(out, /1\s+webgpu on google\/swiftshader \(SwiftShader_Device\) SOFTWARE \(swiftshader\)/);
+  srcMatch(out, /WebGPU refused on a software adapter[^\n]*: 2\n\s+1\s+google\/swiftshader \(SwiftShader_Device_\(Subzero\)\)\n\s+1\s+google\/swiftshader\n/);
+  srcMatch(out, /given up while running[^\n]*\n\s+1\s+software-adapter\n/);
+  srcMatch(out, /1\s+webgpu on intel\/gen-12hp \(Intel\(R\)_Arc\(tm\)_A750_Graphics_\(DG2\)\)\n/);
+  srcMatch(out, /1\s+webgpu on google\/swiftshader \(SwiftShader_Device\) SOFTWARE \(swiftshader\)/);
   assert.ok(!/boots by choice:[^.]*engine adapter/.test(out), 'the engine adapter line is not a boot choice');
 });

@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -23,8 +24,8 @@ const lib = async (): Promise<Any> => import(join(WB, 'atlas-ab.mjs'));
 test('the atlas is on by default in the engine settings; ?atlas=0 still turns it off', cfgOpts, () => {
   const cfg = readFileSync(cfgPath, 'utf8');
   const models = /\n\[Models\]\n([\s\S]*?)(\n\[|$)/.exec(cfg)?.[1] ?? '';
-  assert.match(models, /^texture atlas = true$/m);
-  assert.match(models, /^mesh cleanup = true$/m, 'the atlas runs only under mesh cleanup');
+  srcMatch(models, /^texture atlas = true$/m);
+  srcMatch(models, /^mesh cleanup = true$/m, 'the atlas runs only under mesh cleanup');
   const window: Any = {};
   vm.runInNewContext(readFileSync(join(ROOT, 'play', 'streamfs.js'), 'utf8'), { window, location: { search: '' }, navigator: {}, console });
   assert.deepEqual(JSON.parse(JSON.stringify(window.StreamFS.engineOpts('?atlas=0'))), [['Models', 'texture atlas', 'false']]);
@@ -83,39 +84,39 @@ test('the verdict: pass with rows and a per renderer/tier summary', opts, async 
   assert.equal(drawsEffect.n, 2);
   assert.equal(frameEffect.n, 2);
   assert.equal(v.rows[0].frameCall, null, 'one boot a side: no spread, no call');
-  assert.match(L.rowLine(v.rows[0]), /^Balmora webgl2 high river: draws 1500 -> 1100 \(-26\.7%\)/);
+  srcMatch(L.rowLine(v.rows[0]), /^Balmora webgl2 high river: draws 1500 -> 1100 \(-26\.7%\)/);
 });
 
 test('the verdict fails on what makes the numbers meaningless', opts, async () => {
   const L = await lib();
   const fails = (p: Any, th: Any = {}) => L.atlasVerdict([p], th).failures.join('; ');
-  assert.match(fails(pair({ runs: { atlas0: { atlas: { on: 1, meshes: 0 } }, atlas1: { atlas: { on: 1, meshes: 200 } } } })), /atlas0: the atlas is on/);
-  assert.match(fails(pair({ runs: { atlas0: { atlas: { on: 0, meshes: 0 } }, atlas1: { atlas: { on: 1, meshes: 0 } } } })), /atlas1: the atlas packed no mesh/);
-  assert.match(fails(pair({ runs: { atlas0: { atlas: null }, atlas1: { atlas: { on: 1, meshes: 3 } } } })), /no atlas counters/);
-  assert.match(fails(pair({ runs: { atlas0: { error: 'boot timed out' }, atlas1: { atlas: { on: 1, meshes: 3 } } } })), /atlas0: boot timed out/);
+  srcMatch(fails(pair({ runs: { atlas0: { atlas: { on: 1, meshes: 0 } }, atlas1: { atlas: { on: 1, meshes: 200 } } } })), /atlas0: the atlas is on/);
+  srcMatch(fails(pair({ runs: { atlas0: { atlas: { on: 0, meshes: 0 } }, atlas1: { atlas: { on: 1, meshes: 0 } } } })), /atlas1: the atlas packed no mesh/);
+  srcMatch(fails(pair({ runs: { atlas0: { atlas: null }, atlas1: { atlas: { on: 1, meshes: 3 } } } })), /no atlas counters/);
+  srcMatch(fails(pair({ runs: { atlas0: { error: 'boot timed out' }, atlas1: { atlas: { on: 1, meshes: 3 } } } })), /atlas0: boot timed out/);
   const p = pair();
   p.views[1].look = { ssim: 0.6, diffShare: 0.3, pass: false, reasons: ['ssim 0.6 < 0.85'] };
-  assert.match(fails(p), /street: the atlas changes the picture: ssim 0.6/);
+  srcMatch(fails(p), /street: the atlas changes the picture: ssim 0.6/);
   const q = pair();
   q.views[0].atlas1 = { error: 'pose: no pose' } as Any;
-  assert.match(fails(q), /river: not measured on both boots \(atlas1: pose: no pose\)/);
+  srcMatch(fails(q), /river: not measured on both boots \(atlas1: pose: no pose\)/);
   const s = pair();
   s.views[0].atlas1.draws.stale = true;
-  assert.match(fails(s), /river: the draw window ended before the view's sample/);
+  srcMatch(fails(s), /river: the draw window ended before the view's sample/);
   // The gates only when asked: fewer draws, frame time within tolerance.
   const g = pair();
   g.views[1].atlas1 = shot(1450, 30);
   assert.equal(L.atlasVerdict([g]).pass, true);
-  assert.match(fails(g, { drawGate: true, frameGate: true }), /street: draws 1400 -> 1450, not fewer.*street: frame p50 25 -> 30 ms/);
-  assert.match(L.atlasVerdict([]).failures.join(), /no view was measured/);
+  srcMatch(fails(g, { drawGate: true, frameGate: true }), /street: draws 1400 -> 1450, not fewer.*street: frame p50 25 -> 30 ms/);
+  srcMatch(L.atlasVerdict([]).failures.join(), /no view was measured/);
 });
 
 test('s1283 is the atlas A/B, documented beside the other measurements', opts, () => {
   const src = readFileSync(join(WB, 'mp-scenarios', 's1283-atlas-ab.mjs'), 'utf8');
-  assert.match(src, /from '\.\.\/atlas-ab\.mjs'/);
-  assert.match(src, /if \(!measuring\(\)\)/, 'a measurement: skipped without MEASURE_ON=1');
-  assert.match(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /\| s1283 \| s1283-atlas-ab\.mjs \|/);
-  assert.match(readFileSync(join(ROOT, 'docs', 'MEASUREMENTS.md'), 'utf8'), /OT3-1069[^\n]*s1283/);
+  srcMatch(src, /from '\.\.\/atlas-ab\.mjs'/);
+  srcMatch(src, /if \(!measuring\(\)\)/, 'a measurement: skipped without MEASURE_ON=1');
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 'JOURNEY.md'), 'utf8'), /\| s1283 \| s1283-atlas-ab\.mjs \|/);
+  srcMatch(readFileSync(join(ROOT, 'docs', 'MEASUREMENTS.md'), 'utf8'), /OT3-1069[^\n]*s1283/);
 });
 
 test('OT3-1069 A3: the boots alternate B A A B, an atlas=1 boot first', opts, async () => {
@@ -141,11 +142,11 @@ test('OT3-1069 A2/A3: the atlas says why it packed nothing, and that stops the r
   assert.equal(L.atlasGate(at), 'the atlas packed no mesh of 412 loaded (7480 textured shapes): mipsShort 5084, uvRange 2210, notDxt 93, controllers 40, single 40');
   assert.equal(L.atlasGate({ on: 1, meshes: 0 }), 'the atlas packed no mesh');
   assert.equal(L.atlasGate({ on: 0, meshes: 0 }), 'the atlas is off');
-  assert.match(L.atlasGate(null), /no atlas counters/);
+  srcMatch(L.atlasGate(null), /no atlas counters/);
   assert.equal(L.atlasGate({ on: 1, meshes: 31 }), null);
   // The verdict says the same for every atlas=1 boot.
   const p = pair({ runs: { atlas0: [{ atlas: { on: 0, meshes: 0 } }], atlas1: [{ atlas: { on: 1, meshes: 9 } }, { atlas: at }] } });
-  assert.match(L.atlasVerdict([p]).failures.join('; '), /atlas1#2: the atlas packed no mesh of 412 loaded/);
+  srcMatch(L.atlasVerdict([p]).failures.join('; '), /atlas1#2: the atlas packed no mesh of 412 loaded/);
 });
 
 test('OT3-1069 A3: the statistics -- medians, same-side spread, a 95% interval that can see 5%', opts, async () => {
@@ -191,10 +192,10 @@ test('OT3-1069 A3: the look -- the closest atlas pair against two boots of one s
   const v = L.lookCall([c(0.79, 0.3)], [c(0.80, 0.29)]);
   assert.equal(v.pass, true);
   assert.equal(v.by, 'noise');
-  assert.match(v.reasons[0], /two boots of one side differ as much \(ssim 0\.8, 29%\)/);
+  srcMatch(v.reasons[0], /two boots of one side differ as much \(ssim 0\.8, 29%\)/);
   const w = L.lookCall([c(0.7, 0.4)], [c(0.95, 0.02)]);
   assert.equal(w.pass, false, 'the atlas pair is further apart than the noise');
-  assert.match(w.reasons.join(), /ssim 0\.7 < 0\.85.*same-side boots: ssim 0\.95/);
+  srcMatch(w.reasons.join(), /ssim 0\.7 < 0\.85.*same-side boots: ssim 0\.95/);
   assert.equal(L.lookCall([], []).pass, false);
 });
 
@@ -220,23 +221,23 @@ test('OT3-1069 A3: the verdict over two boots a side -- medians, spreads, calls,
   assert.equal(river.frameCall, 'no change', 'frame -3.6% inside its 7.4% spread');
   assert.equal(street.drawsCall, 'no change');
   assert.deepEqual(river.pairsDraws, [[1500, 1200], [1480, 1190]]);
-  assert.match(L.rowLine(river), /2\+2 boots, spread draws 1\.3%\/0\.8% \(lower\), frame 7\.1%\/7\.4% \(no change\), same-side ssim 0\.96/);
+  srcMatch(L.rowLine(river), /2\+2 boots, spread draws 1\.3%\/0\.8% \(lower\), frame 7\.1%\/7\.4% \(no change\), same-side ssim 0\.96/);
   assert.equal(v.summary[0].drawsEffect.n, 4);
-  assert.match(L.summaryLine(v.summary[0]), /^summary webgl2 high: 2 views, draws 1450 -> 1297\.5: -10\.8% \[-26\.7, 8\.6\] 95% \(n=4, unresolved; \+-17\.7%: cannot see a 5% change\); frame p50 26\.3 -> 25\.9 ms: -1\.3% \[-5\.6, 3\.2\] 95% \(n=4, unresolved; \+-4\.4%: can see a 5% change\)$/);
+  srcMatch(L.summaryLine(v.summary[0]), /^summary webgl2 high: 2 views, draws 1450 -> 1297\.5: -10\.8% \[-26\.7, 8\.6\] 95% \(n=4, unresolved; \+-17\.7%: cannot see a 5% change\); frame p50 26\.3 -> 25\.9 ms: -1\.3% \[-5\.6, 3\.2\] 95% \(n=4, unresolved; \+-4\.4%: can see a 5% change\)$/);
   // A missing round, and the draw gate against the spread.
   const q = JSON.parse(JSON.stringify(p));
   q.views[0].atlas1[1] = { error: 'pose: no pose' };
-  assert.match(L.atlasVerdict([q]).failures.join(), /river: not measured on every boot \(atlas1#2: pose: no pose\)/);
-  assert.match(L.atlasVerdict([p], { drawGate: true }).failures.join(), /street: draws 1410 -> 1400, not fewer by more than the boots' spread/);
+  srcMatch(L.atlasVerdict([q]).failures.join(), /river: not measured on every boot \(atlas1#2: pose: no pose\)/);
+  srcMatch(L.atlasVerdict([p], { drawGate: true }).failures.join(), /street: draws 1410 -> 1400, not fewer by more than the boots' spread/);
 });
 
 test('s1283 alternates the boots and checks the atlas before it measures', opts, () => {
   const src = readFileSync(join(WB, 'mp-scenarios', 's1283-atlas-ab.mjs'), 'utf8');
-  assert.match(src, /const ORDER = bootOrder\(ROUNDS\)/);
-  assert.match(src, /num\('MEASURE_ATLAS_ROUNDS', 2\)/);
-  assert.match(src, /num\('MEASURE_SAMPLE_S', 20\)/);
+  srcMatch(src, /const ORDER = bootOrder\(ROUNDS\)/);
+  srcMatch(src, /num\('MEASURE_ATLAS_ROUNDS', 2\)/);
+  srcMatch(src, /num\('MEASURE_SAMPLE_S', 20\)/);
   const gate = src.indexOf('const gate = atlasGate(early)'), firstView = src.indexOf('for (const v of sc.views)');
   assert.ok(gate > 0 && gate < firstView, 'the atlas gate runs before the first view is measured');
-  assert.match(src, /if \(run\.fatal\)/);
-  assert.match(src, /summaryLine\(s, DETECT\)/);
+  srcMatch(src, /if \(run\.fatal\)/);
+  srcMatch(src, /summaryLine\(s, DETECT\)/);
 });

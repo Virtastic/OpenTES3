@@ -5,6 +5,7 @@
 // side verdict, the red counter, the contact check and the scenario's shape.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,9 +28,9 @@ const mod = async () => await import(pathToFileURL(FILE).href) as {
 test('s1580: one scenario of that id, both sides struck, both negatives, both renderers', { skip }, async () => {
   assert.deepEqual(readdirSync(DIR).filter((f) => /^s1580-/.test(f)), ['s1580-friend-blood-contact.mjs']);
   const s = readFileSync(FILE, 'utf8');
-  assert.match(s, /export const managedPeer = true/);
-  assert.match(s, /for \(const side of \['east', 'west'\]\)/);
-  assert.match(s, /S1580_RENDERER === 'webgpu'/);
+  srcMatch(s, /export const managedPeer = true/);
+  srcMatch(s, /for \(const side of \['east', 'west'\]\)/);
+  srcMatch(s, /S1580_RENDERER === 'webgpu'/);
   assert.ok(s.indexOf('a.cmd(`castat:') > s.indexOf("for (const side of"), 'the spell comes after the blows');
   assert.ok(s.indexOf("launchClient('bot-c'") > s.indexOf('a.cmd(`castat:'), 'the joiner comes last');
   assert.ok(s.indexOf('-pre`)') < s.indexOf('swingUntil(ctx, a'), 'a control frame before each blow');

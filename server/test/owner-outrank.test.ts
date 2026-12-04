@@ -6,6 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { startServer } from '../src/server';
 import { tmpDataDir } from './helpers';
 
@@ -38,7 +39,7 @@ test('a moderator cannot sanction the owner or an equal, and a real ban sticks',
   for (const kind of ['ban', 'mute']) {
     const r = await act(kind, OWNER.name);
     assert.notEqual(r.body.ok, true, `${kind} of the owner must be refused`);
-    assert.match(r.body.message ?? '', /not below your rank: they are the owner/, `${kind}: ${r.body.message}`);
+    srcMatch(r.body.message ?? '', /not below your rank: they are the owner/, `${kind}: ${r.body.message}`);
   }
   const owner = await server.accounts.get(server.accounts.keyForUsername(OWNER.name) ?? OWNER.name);
   assert.notEqual(owner?.banned, true, 'the owner account must not be flagged banned');
@@ -50,12 +51,12 @@ test('a moderator cannot sanction the owner or an equal, and a real ban sticks',
   assert.equal((await call('/accounts/role', ownerToken, { name: 'CoOwner', role: 'owner' })).status, 200);
   const co = await act('ban', 'CoOwner');
   assert.notEqual(co.body.ok, true, 'a rank-0 co-owner must not be bannable by a moderator');
-  assert.match(co.body.message ?? '', /they are the owner/);
+  srcMatch(co.body.message ?? '', /they are the owner/);
   assert.notEqual((await server.accounts.get('coowner'))?.banned, true);
 
   const peer = await act('ban', 'Mod3');
   assert.notEqual(peer.body.ok, true, 'an equal-rank moderator must be refused');
-  assert.match(peer.body.message ?? '', /not below your rank: they are an admin/);
+  srcMatch(peer.body.message ?? '', /not below your rank: they are an admin/);
 
   const ok = await act('ban', 'Griefer');
   assert.equal(ok.body.ok, true, ok.body.message);

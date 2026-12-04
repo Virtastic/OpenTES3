@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { observeClientActorDraws, observeClientDraws } from '../src/net/http';
 import { metrics, renderMetrics } from '../src/metrics';
 
@@ -17,14 +18,14 @@ test('draws per frame by renderer and tier; GPU ms where the timer exists; clamp
   assert.equal(observeClientDraws('[telemetry] fps=60.0 tier=high heapMb=2600 jsMb=40'), false, 'no counter yet (an older page, or no frame window)');
   assert.equal(observeClientDraws('chat: draws=5'), false, 'only the telemetry line');
   const out = renderMetrics();
-  assert.match(out, /omwmp_client_draws_per_frame_bucket\{renderer="webgl2",tier="high",le="1500"\} 1/);
-  assert.match(out, /omwmp_client_draws_per_frame_bucket\{renderer="webgl2",tier="high",le="1250"\} 0/);
-  assert.match(out, /omwmp_client_draws_per_frame_bucket\{renderer="webgpu",tier="mid",le="1750"\} 1/);
-  assert.match(out, /omwmp_client_draws_per_frame_count\{renderer="webgl2",tier="unknown"\} 1/, 'an unknown tier is one label, not the client\'s text');
-  assert.match(out, /omwmp_client_draws_per_frame_sum\{renderer="webgl2",tier="unknown"\} 100000/, 'clamped');
-  assert.match(out, /omwmp_client_gpu_frame_ms_bucket\{tier="high",le="8"\} 1/);
-  assert.match(out, /omwmp_client_gpu_frame_ms_count\{tier="high"\} 1/);
-  assert.doesNotMatch(out, /omwmp_client_gpu_frame_ms_count\{tier="mid"\}/, 'gpuMs=- files nothing');
+  srcMatch(out, /omwmp_client_draws_per_frame_bucket\{renderer="webgl2",tier="high",le="1500"\} 1/);
+  srcMatch(out, /omwmp_client_draws_per_frame_bucket\{renderer="webgl2",tier="high",le="1250"\} 0/);
+  srcMatch(out, /omwmp_client_draws_per_frame_bucket\{renderer="webgpu",tier="mid",le="1750"\} 1/);
+  srcMatch(out, /omwmp_client_draws_per_frame_count\{renderer="webgl2",tier="unknown"\} 1/, 'an unknown tier is one label, not the client\'s text');
+  srcMatch(out, /omwmp_client_draws_per_frame_sum\{renderer="webgl2",tier="unknown"\} 100000/, 'clamped');
+  srcMatch(out, /omwmp_client_gpu_frame_ms_bucket\{tier="high",le="8"\} 1/);
+  srcMatch(out, /omwmp_client_gpu_frame_ms_count\{tier="high"\} 1/);
+  srcNoMatch(out, /omwmp_client_gpu_frame_ms_count\{tier="mid"\}/, 'gpuMs=- files nothing');
 });
 
 test('OT3-1108: the actors\' draws per frame by pass and tier; an older page or engine files nothing; clamped', () => {
@@ -36,8 +37,8 @@ test('OT3-1108: the actors\' draws per frame by pass and tier; an older page or 
   assert.equal(observeClientActorDraws('[telemetry] tier=low actorDraws=999999999 actorShadowDraws=0'), true);
   assert.equal(observeClientActorDraws('chat: actorDraws=5 actorShadowDraws=1'), false);
   const out = renderMetrics();
-  assert.match(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="main",tier="high",le="400"\} 0/);
-  assert.match(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="main",tier="high",le="600"\} 1/);
-  assert.match(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="shadow",tier="high",le="200"\} 1/);
-  assert.match(out, /omwmp_client_actor_draws_per_frame_sum\{pass="main",tier="low"\} 100000/, 'clamped');
+  srcMatch(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="main",tier="high",le="400"\} 0/);
+  srcMatch(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="main",tier="high",le="600"\} 1/);
+  srcMatch(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="shadow",tier="high",le="200"\} 1/);
+  srcMatch(out, /omwmp_client_actor_draws_per_frame_sum\{pass="main",tier="low"\} 100000/, 'clamped');
 });

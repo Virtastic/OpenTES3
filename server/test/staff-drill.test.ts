@@ -6,6 +6,7 @@
 import { tmpDir } from './tmpdirs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -83,7 +84,7 @@ test('downed: /downed lists, /downed revive stands the player up, /respawn ends 
   const [ann] = x.players;
   assert.equal(x.d.onDeath(ann!), 'down');
   const list = await x.run('downed');
-  assert.match(list.message, /down #1 Ann @Seyda Neen bleed 45 s/);
+  srcMatch(list.message, /down #1 Ann @Seyda Neen bleed 45 s/);
 
   const rev = await x.run('downed revive Ann');
   assert.equal(rev.outcome, 'ok', rev.message);
@@ -92,7 +93,7 @@ test('downed: /downed lists, /downed revive stands the player up, /respawn ends 
   assert.equal(res?.body.standUp, true);
   assert.equal(res?.body.hp, 20);
   assert.ok(x.d.isProtected(ann!.id), 'a staff revive keeps the usual protection window');
-  assert.match((await x.run('downed unprotect Ann')).message, /Lifted Ann's revive protection/);
+  srcMatch((await x.run('downed unprotect Ann')).message, /Lifted Ann's revive protection/);
   assert.equal(x.d.isProtected(ann!.id), false);
   assert.equal((await x.run('downed revive Ann')).outcome, 'error', 'not downed: an error, not a fake success');
 
@@ -100,7 +101,7 @@ test('downed: /downed lists, /downed revive stands the player up, /respawn ends 
   assert.equal(x.d.onDeath(ann!), 'down');
   const sp = await x.run('respawn Ann stuck under the bridge');
   assert.equal(sp.outcome, 'ok', sp.message);
-  assert.match(sp.message, /Ended Ann's down; respawning them/);
+  srcMatch(sp.message, /Ended Ann's down; respawning them/);
   assert.deepEqual(x.respawns, ['Ann']);
   assert.ok(x.dsent.some((e) => e.name === 'PlayerDownedEnd'));
   const row = x.rows().find((r) => r.cmd === 'respawn');
@@ -120,20 +121,20 @@ test('downed: /respawn of a dead body that is not downed respawns it; parked dow
   assert.equal(x.d.onDeath(bob!), 'down');
   x.players.splice(1, 1);
   x.d.onDisconnect(bob!.id);
-  assert.match((await x.run('downed')).message, /parked \(offline\) Bob \[bob#1\]/);
+  srcMatch((await x.run('downed')).message, /parked \(offline\) Bob \[bob#1\]/);
   const off = await x.run('respawn bob#1');
   assert.equal(off.outcome, 'ok', off.message);
-  assert.match(off.message, /Dropped Bob's parked down; their next login is an ordinary one/);
-  assert.doesNotMatch((await x.run('downed')).message, /parked/);
+  srcMatch(off.message, /Dropped Bob's parked down; their next login is an ordinary one/);
+  srcNoMatch((await x.run('downed')).message, /parked/);
   const gone = await x.run('respawn gone#1');
   assert.equal(gone.outcome, 'error');
-  assert.match(gone.message, /offline with no parked down/);
+  srcMatch(gone.message, /offline with no parked down/);
 });
 
 test('downed off: /downed says so, /respawn still respawns through the plain path', async () => {
   const respawns: string[] = [];
   const x = staffRig({ respawn: (p: Player) => respawns.push(p.name) });
-  assert.match((await x.run('downed')).message, /Downed is off/);
+  srcMatch((await x.run('downed')).message, /Downed is off/);
   assert.equal((await x.run('respawn Ann')).outcome, 'ok');
   assert.deepEqual(respawns, ['Ann']);
 });
@@ -176,13 +177,13 @@ test('forks: /forks lists a running private fight by player or cell; /forks end 
   assert.equal(f.forks.request({ cellKey: f.CELL, refKey: 'c:50:1', recordId: 'Fargoth', playerId: 1 }), 'forked');
   const x = staffRig({ forks: f.forks });
   const list = await x.run('forks Ann');
-  assert.match(list.message, /^[0-9a-f]{12} @Seyda Neen \d+ s, members Ann; fargoth live$/);
+  srcMatch(list.message, /^[0-9a-f]{12} @Seyda Neen \d+ s, members Ann; fargoth live$/);
   assert.equal((await x.run('forks Bob')).message, 'No running fork for "Bob".');
   const id = list.message.slice(0, 12);
   assert.equal((await x.run(`forks end ${id}`)).outcome, 'error', 'a reason is required');
   const end = await x.run(`forks end ${id} -- copy stuck in a wall`);
   assert.equal(end.outcome, 'ok', end.message);
-  assert.match(end.message, /1 fighting copy back to the world, 0 dead for its 1 member/);
+  srcMatch(end.message, /1 fighting copy back to the world, 0 dead for its 1 member/);
   assert.equal(f.variants.size, 0, 'the copy is retired on the peer');
   assert.deepEqual(f.facts.get('ann#1')?.[f.CELL], {}, 'the forked fact is gone: Ann sees (and the others see Ann) in the base world again');
   assert.equal(f.forks.size, 0);
@@ -202,7 +203,7 @@ test('forks: ending a fork whose copy already died leaves it dead for the member
   f.forks.onDeath({ cellKey: f.CELL, refKey: 'c:50:1', phase: fork.phase } as never);
   const x = staffRig({ forks: f.forks });
   const end = await x.run(`forks end ${fork.id} -- second copy never fought`);
-  assert.match(end.message, /1 fighting copy back to the world, 1 dead/);
+  srcMatch(end.message, /1 fighting copy back to the world, 1 dead/);
   assert.deepEqual(f.facts.get('ann#1')?.[f.CELL], { 'c:50:1': { t: 'dead' } });
 });
 
@@ -226,23 +227,23 @@ test('refstate: shows a leaked shared death/disable with who wrote it; clear (ra
   (world as unknown as { noteRefWriter(...a: unknown[]): void }).noteRefWriter(CELL, 'c:50:1', 'death', peer, 7);
   const x = staffRig({ refs: world });
   const show = await x.run('refstate X c:50:1');
-  assert.match(show.message, /alive, as the content files say/, 'another cell: nothing there');
+  srcMatch(show.message, /alive, as the content files say/, 'another cell: nothing there');
   const real = await x.admin.execRec(x.staff, 'refstate', [CELL, 'c:50:1']);
-  assert.match(real.message, /DEAD for everyone \(unique, stands again 2 h after\), DISABLED for everyone/);
-  assert.match(real.message, /death sent by simpeer \[\(sim peer\)\], killer #7/);
+  srcMatch(real.message, /DEAD for everyone \(unique, stands again 2 h after\), DISABLED for everyone/);
+  srcMatch(real.message, /death sent by simpeer \[\(sim peer\)\], killer #7/);
 
   const low = await x.admin.execRec(x.staff, 'refstate', [CELL, 'c:50:1', 'clear', '--', 'leak']);
   assert.equal(low.outcome, 'refused', 'a rank-1 moderator reads, an admin clears');
   const admin = { ...x.staff, rank: 2 } as Player;
   const clr = await x.admin.execRec(admin, 'refstate', [CELL, 'c:50:1', 'clear', '--', 'Fargoth dead for all']);
   assert.equal(clr.outcome, 'ok', clr.message);
-  assert.match(clr.message, /Cleared the shared death and the shared disable of c:50:1/);
+  srcMatch(clr.message, /Cleared the shared death and the shared disable of c:50:1/);
   const after = await cells.get(CELL);
   assert.equal(after.actorDeaths?.['c:50:1'], undefined);
   assert.equal(after.enabled?.['c:50:1'], undefined);
   assert.equal(after.enabled?.['c:51:1'], true);
   const none = await x.admin.execRec(admin, 'refstate', [CELL, 'c:51:1', 'clear', '--', 'x']);
-  assert.match(none.message, /nothing changed/);
+  srcMatch(none.message, /nothing changed/);
   const row = x.rows().find((r) => r.cmd === 'refstate' && r.outcome === 'ok' && r.reason === 'Fargoth dead for all');
   assert.equal(row?.fields?.wasDead, true);
   assert.equal(row?.targetKey, `${CELL}|c:50:1`);
@@ -259,7 +260,7 @@ test('send: a dashboard operator (no body) moves one player to another or to the
   assert.deepEqual(tp?.body, { cellKey: 'Seyda Neen', x: 20, y: 2, z: 3 });
   assert.ok(x.sent.some((e) => e.to === 'Ann' && e.name === 'ChatMessage' && /moving you to Bob/.test(String(e.body.text))));
   const home = await x.admin.execRec(dash, 'send', ['Bob', '@respawn']);
-  assert.match(home.message, /Teleporting Bob to the respawn point \(-2,-9\)/);
+  srcMatch(home.message, /Teleporting Bob to the respawn point \(-2,-9\)/);
   assert.deepEqual(x.sent.filter((e) => e.name === 'AdminTeleport').at(-1)?.body, { cellKey: '-2,-9', x: 1, y: 2, z: 3 });
   assert.equal((await x.admin.execRec(dash, 'send', ['Ann', 'Nobody'])).outcome, 'error');
   assert.equal((await x.admin.execRec(dash, 'send', ['Ann', 'ann'])).outcome, 'error');
@@ -275,8 +276,8 @@ test('quest: the read filters by quest id and shows the character\'s story globa
   const x = staffRig({ questRepair: { inspect: () => ({ journal, globals: { ms_fargoth_ring: 1 } }), setStage: () => true, clearSpawnCooldowns: () => {} } });
   assert.equal((await x.run('quest Ann fargoth')).message, 'ms_fargothring = 100');
   assert.equal((await x.run('quest Ann globals')).message, 'ms_fargoth_ring = 1');
-  assert.match((await x.run('quest Ann')).message, /\(\+7 more; add a quest id filter/);
-  assert.match((await x.run('quest Ann nope')).message, /no journal entry matching "nope"/);
+  srcMatch((await x.run('quest Ann')).message, /\(\+7 more; add a quest id filter/);
+  srcMatch((await x.run('quest Ann nope')).message, /no journal entry matching "nope"/);
 });
 
 // ----------------------------------------------------------------------------- 6. items
@@ -295,7 +296,7 @@ test('items: /inventory reads the saved record with the item-source tally; /take
   });
   x.players[0]!.peer.disconnect = (() => disconnects.push('Ann')) as never;
   const inv = await x.run('inventory Ann dagger');
-  assert.match(inv.message, /^Ann \[ann#1\] online .*: 2 stack\(s\); item sources: 2 unexplained \(4 items\), 0 likely, 9 explained\n {2}peer bars: none reported .*\n {2}peer items: none reported\n {2}Daedric_Dagger x3\n {2}daedric_dagger x1$/);
+  srcMatch(inv.message, /^Ann \[ann#1\] online .*: 2 stack\(s\); item sources: 2 unexplained \(4 items\), 0 likely, 9 explained\n {2}peer bars: none reported .*\n {2}peer items: none reported\n {2}Daedric_Dagger x3\n {2}daedric_dagger x1$/);
   const admin = { ...x.staff, rank: 2 } as Player;
   const r = await x.admin.execRec(admin, 'takeitem', ['Ann', 'daedric_dagger', '3', 'duplicated', 'by', 'a', 'trade', 'bug']);
   assert.equal(r.outcome, 'ok', r.message);
@@ -304,7 +305,7 @@ test('items: /inventory reads the saved record with the item-source tally; /take
   assert.deepEqual(disconnects, ['Ann'], 'online: disconnected first so the client cannot write the dupe back');
   assert.equal((ledger[0] as { a: { gave: unknown } }).a.gave instanceof Array, true);
   const allOf = await x.admin.execRec(admin, 'takeitem', ['Ann', 'daedric_dagger', 'all', 'rest of it']);
-  assert.match(allOf.message, /Removed 1x/);
+  srcMatch(allOf.message, /Removed 1x/);
   assert.equal((await x.admin.execRec(admin, 'takeitem', ['Ann', 'daedric_dagger', '1', 'none left'])).outcome, 'error');
   assert.equal((await x.run('takeitem Ann gold_001 1 x')).outcome, 'refused', 'rank 2, like /restoreitem');
   assert.equal(x.rows().find((e) => e.cmd === 'takeitem' && e.outcome === 'ok')?.fields?.count, 1);
@@ -343,11 +344,11 @@ test('pvpoff: ends a duel and drops the flag, and the flag stays off for the coo
   assert.equal(pvp.consent(ann!.id, bob!.id), 'duel');
   const r = await x.run('pvpoff Ann spawn camping');
   assert.equal(r.outcome, 'ok', r.message);
-  assert.match(r.message, /^Ann: duel ended, no flag/);
+  srcMatch(r.message, /^Ann: duel ended, no flag/);
   assert.equal(pvp.consent(ann!.id, bob!.id), undefined);
   ann!.cellKey = 'Balmora, Temple';
   pvp.handleEvent(ann!, 'PvpFlag', new Map([['state', 'on']]));
-  assert.match(told.at(-1)!, /changed your PvP flag recently/, 'the cooldown restarted');
+  srcMatch(told.at(-1)!, /changed your PvP flag recently/, 'the cooldown restarted');
 });
 
 // ----------------------------------------------------------------------------- 9/10. logs for a bug report
@@ -433,7 +434,7 @@ test('quest set live: the journal moves on the online client (JournalEntry regre
   x.players[0]!.journalSyncAt = Date.now();
   const r = await x.run('quest set Ann ms_fargothring 10 live');
   assert.equal(r.outcome, 'ok', r.message);
-  assert.match(r.message, /to 10 live, no disconnect/);
+  srcMatch(r.message, /to 10 live, no disconnect/);
   assert.deepEqual(disconnects, []);
   assert.equal(docs['ann#1']!.journal!.ms_fargothring, 10, 'the server doc (what arbitrates the echo) moved first');
   const je = x.sent.find((e) => e.to === 'Ann' && e.name === 'JournalEntry');
@@ -442,7 +443,7 @@ test('quest set live: the journal moves on the online client (JournalEntry regre
   // Bob never got his JournalSync (still loading): the disconnect path, said so.
   const fb = await x.run('quest set Bob ms_fargothring 10 live');
   assert.equal(fb.outcome, 'ok', fb.message);
-  assert.match(fb.message, /still loading .* disconnected instead/);
+  srcMatch(fb.message, /still loading .* disconnected instead/);
   assert.deepEqual(disconnects, ['Bob']);
   assert.equal(x.sent.filter((e) => e.name === 'JournalEntry').length, 1);
   assert.equal((await x.run('quest set Ann q 1 live live')).outcome, 'error', 'a flag twice is a usage error');
@@ -461,15 +462,15 @@ test('restoreitem live: AdminGive to the online player, ledgered and credited as
   const admin = { ...x.staff, rank: 2 } as Player;
   const r = await x.admin.execRec(admin, 'restoreitem', ['Ann', 'Daedric_Dagger', '2', 'live', 'lost', 'in', 'a', 'trade']);
   assert.equal(r.outcome, 'ok', r.message);
-  assert.match(r.message, /back to Ann live, no disconnect/);
+  srcMatch(r.message, /back to Ann live, no disconnect/);
   assert.deepEqual(disconnects, []);
   assert.deepEqual(x.sent.find((e) => e.name === 'AdminGive')?.body.recordId, 'daedric_dagger');
-  assert.match(ledger[0]!.reason, /restore by Mod: lost in a trade/);
+  srcMatch(ledger[0]!.reason, /restore by Mod: lost in a trade/);
   const row = x.rows().find((e) => e.cmd === 'restoreitem')!;
   assert.equal(row.reason, 'lost in a trade');
   assert.equal(row.fields?.live, true);
   const off = await x.admin.execRec(admin, 'restoreitem', ['bob#1', 'iron_dagger', '1', 'live', 'crash']);
-  assert.match(off.message, /offline: edited on disk\. Restored 1x iron_dagger/);
+  srcMatch(off.message, /offline: edited on disk\. Restored 1x iron_dagger/);
   assert.deepEqual(docs['bob#1']!.inventory, [{ id: 'iron_dagger', n: 1 }]);
 });
 
@@ -488,7 +489,7 @@ test('live rules.downed: off stands every downed player up and drops parked down
   rr.players.splice(1, 1);
   const off = await rr.admin.execRec(owner, 'live', ['rules.downed', 'off']);
   assert.equal(off.outcome, 'ok', off.message);
-  assert.match(off.message, /Stood up 1 downed player\(s\) where they lay \(Ann\).*dropped 1 parked down/);
+  srcMatch(off.message, /Stood up 1 downed player\(s\) where they lay \(Ann\).*dropped 1 parked down/);
   assert.equal(cfg.rules.downed, false, 'the plugins read the rule at use time: later deaths are plain');
   assert.equal(x.d.isDowned(ann!.id), false);
   assert.ok(x.d.isProtected(ann!.id), 'stood up with the protection window, as a revive');
@@ -502,14 +503,14 @@ test('live rules.downed: off stands every downed player up and drops parked down
   rr.players.push(late);
   const on = await rr.admin.execRec(owner, 'live', ['rules.downed', 'on']);
   assert.equal(on.outcome, 'error');
-  assert.match(on.message, /1 player\(s\) joined while downed was off \(Late\)/);
+  srcMatch(on.message, /1 player\(s\) joined while downed was off \(Late\)/);
   rr.players.pop();
   const on2 = await rr.admin.execRec(owner, 'live', ['rules.downed', 'on']);
   assert.equal(on2.outcome, 'ok', on2.message);
   assert.equal(cfg.rules.downed, true);
   // Off at boot: no module, restart only.
   const none = staffRig({ liveConfig: { ...cfg, rules: { downed: false } } });
-  assert.match((await none.admin.execRec(owner, 'live', ['rules.downed', 'on'])).message, /needs the Settings page and a restart/);
+  srcMatch((await none.admin.execRec(owner, 'live', ['rules.downed', 'on'])).message, /needs the Settings page and a restart/);
 });
 
 test('forks: /forks lists private escorts beside fights and /forks end ends one (home, or `here`), audited', async () => {
@@ -519,12 +520,12 @@ test('forks: /forks lists private escorts beside fights and /forks end ends one 
     staffEnd: (id: string, _by: string, here: boolean) => { if (id !== 'e5c0') return undefined; ended.push(`${id}:${here}`); return { cellKey: '-3,-1', home: '-3,-2', members: 1, at: here ? '-3,-1' : '-3,-2' }; },
   };
   const x = staffRig({ escorts });
-  assert.match((await x.run('forks Ann')).message, /^e5c0 ESCORT c:777:0 \(home -3,-2\) @-3,-1 5 s, members Ann; nobody near for 2 s$/);
-  assert.match((await x.run('forks -3,-2')).message, /ESCORT/, 'by its home cell too');
-  assert.match((await x.run('list')).message, /fork e5c0/);
+  srcMatch((await x.run('forks Ann')).message, /^e5c0 ESCORT c:777:0 \(home -3,-2\) @-3,-1 5 s, members Ann; nobody near for 2 s$/);
+  srcMatch((await x.run('forks -3,-2')).message, /ESCORT/, 'by its home cell too');
+  srcMatch((await x.run('list')).message, /fork e5c0/);
   assert.equal((await x.run('forks end e5c0 -- x')).outcome, 'ok');
   const h = await x.run('forks end e5c0 here -- stuck on a rock');
-  assert.match(h.message, /NPC is standing in -3,-1/);
+  srcMatch(h.message, /NPC is standing in -3,-1/);
   assert.deepEqual(ended, ['e5c0:false', 'e5c0:true']);
   assert.equal(x.rows().find((e) => e.cmd === 'forks' && e.outcome === 'ok')?.fields?.escort, true);
   assert.equal((await x.run('forks end f00d -- x')).outcome, 'error', 'no such id');

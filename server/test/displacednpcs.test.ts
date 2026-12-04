@@ -5,6 +5,7 @@
 // --apply puts the content refs back at their ESM placement. Synthetic ESMs + a synthetic world.db.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -39,7 +40,7 @@ test('the dry run lists the displaced interior actors and writes nothing', () =>
     assert.equal(by.get('c:4:0').esmCell, 'Suran, Desele\'s House');
     assert.ok(!w.findings.some((x: any) => x.cellKey === '-3,-2'), 'exteriors are skipped');
     assert.ok(!w.findings.some((x: any) => x.cellKey.startsWith('suran')), 'Berwen 50 u below her own spot is fine');
-    assert.match(r.err, /4 displaced .*dry run, nothing written/);
+    srcMatch(r.err, /4 displaced .*dry run, nothing written/);
     assert.deepEqual(docOf(f.db, FG.toLowerCase()), before);
     assert.deepEqual(readdirSync(join(f.data, 'worlds', 'vvardenfell', 'world')).filter((n) => n.includes('pre-displaced')), []);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
@@ -92,7 +93,7 @@ test('refuses what is not an operator-given path, and a live WAL under --apply',
     writeFileSync(`${f.db}-wal`, 'x');
     const r = run([f.db, '--data-files', f.files, '--apply']);
     assert.equal(r.code, 1);
-    assert.match(r.err, /-wal is not empty/);
+    srcMatch(r.err, /-wal is not empty/);
     assert.equal(docOf(f.db, FG.toLowerCase()).actorOverrides.actors[0].z, -300, 'nothing written');
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
@@ -127,11 +128,11 @@ test('no stored content list: the dry run guesses (and says so), --apply refuses
     assert.equal(dry.code, 0, dry.err);
     assert.equal(dry.json.worlds[0].contentSource, 'guessed');
     assert.deepEqual(dry.json.worlds[0].content.slice(0, 2), ['builtin.omwscripts', 'Morrowind.esm']);
-    assert.match(dry.err, /CONTENT LIST GUESSED/);
+    srcMatch(dry.err, /CONTENT LIST GUESSED/);
     const before = docOf(f.db, FG.toLowerCase());
     const refused = run([f.db, '--data-files', f.files, '--apply']);
     assert.equal(refused.code, 1);
-    assert.match(refused.err, /stores no content list .* --apply will not run/);
+    srcMatch(refused.err, /stores no content list .* --apply will not run/);
     assert.deepEqual(docOf(f.db, FG.toLowerCase()), before, 'nothing written');
     // The operator's list, as openmw.cfg content= lines, .omwscripts included.
     const list = join(f.dir, 'content.txt');

@@ -26,6 +26,7 @@
 // Skips the parts whose directories the peer image does not carry.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -135,19 +136,19 @@ test('OT3-811 abVerdict: a shot with black land fails, with the engine\'s compos
 
 test('OT3-811 s989 wiring: the WebGL2 client boots with ?terraindiag=1, every shot is checked for black land and carries the counts', wb, () => {
   const src = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
-  assert.match(src, /import \{ blackLand,[^}]*\} from '\.\.\/image-diff\.mjs'/);
-  assert.match(src, /renderer === 'webgl2' && TERRAINDIAG \? '&terraindiag=1' : ''/);
-  assert.match(src, /const TERRAINDIAG = process\.env\.MEASURE_AB_TERRAINDIAG !== '0';/);
-  assert.match(src, /const black = blackLand\(shotImg\);/);
-  assert.match(src, /globalThis\.__omwCompositeStats/);
-  assert.match(src, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, [^\n]*, dead, blackLand: black, composite,/);
+  srcMatch(src, /import \{ blackLand,[^}]*\} from '\.\.\/image-diff\.mjs'/);
+  srcMatch(src, /renderer === 'webgl2' && TERRAINDIAG \? '&terraindiag=1' : ''/);
+  srcMatch(src, /const TERRAINDIAG = process\.env\.MEASURE_AB_TERRAINDIAG !== '0';/);
+  srcMatch(src, /const black = blackLand\(shotImg\);/);
+  srcMatch(src, /globalThis\.__omwCompositeStats/);
+  srcMatch(src, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, [^\n]*, dead, blackLand: black, composite,/);
 });
 
 test('OT3-811 s992 wiring: every walk shot is checked for black land and fails the walk', wb, () => {
   const src = readFileSync(join(WB, 'mp-scenarios', 's992-webgpu-walk.mjs'), 'utf8');
-  assert.match(src, /import \{ blackLand,[^}]*\} from '\.\.\/image-diff\.mjs'/);
-  assert.match(src, /const black = blackLand\(shotImg\);/);
-  assert.match(src, /if \(black\.black\) failures\.push\(`\$\{v\.name\}: black land \(OT3-811\)/);
+  srcMatch(src, /import \{ blackLand,[^}]*\} from '\.\.\/image-diff\.mjs'/);
+  srcMatch(src, /const black = blackLand\(shotImg\);/);
+  srcMatch(src, /if \(black\.black\) failures\.push\(`\$\{v\.name\}: black land \(OT3-811\)/);
 });
 
 function body(src: string, from: string, to: string): string {
@@ -162,45 +163,45 @@ test('OT3-811 an immediate composite compile that did not finish goes back to th
   const draw = body(src, 'void CompositeMapRenderer::drawImplementation(', 'void CompositeMapRenderer::compile(');
   const immediate = body(draw, 'while (!mImmediateCompileSet.empty())', 'const auto deadline');
   // The old loop compiled and forgot: a map whose framebuffer was incomplete never rendered.
-  assert.match(immediate, /compile\(\*node, renderInfo\);\s*mMutex\.lock\(\);[\s\S]*if \(node->mCompiled < node->mDrawables\.size\(\)\)\s*mCompileSet\.insert\(node\);/);
+  srcMatch(immediate, /compile\(\*node, renderInfo\);\s*mMutex\.lock\(\);[\s\S]*if \(node->mCompiled < node->mDrawables\.size\(\)\)\s*mCompileSet\.insert\(node\);/);
 });
 
 test('OT3-811 the composite-map checks: skipped, rendered, read back behind the setting, mips probed, counts published', engine, () => {
   const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
   const compile = body(src, 'void CompositeMapRenderer::compile(', 'void CompositeMapRenderer::setMinimumTimeAvailableForCompile');
   // A map marked done unused says so if a chunk ever draws it.
-  assert.match(compile, /referenceCount\(\) <= 1\)\s*\{\s*compositeMap\.mCompiled = compositeMap\.mDrawables\.size\(\);\s*#ifdef __EMSCRIPTEN__\s*compositeMap\.mSkipped = true;/);
+  srcMatch(compile, /referenceCount\(\) <= 1\)\s*\{\s*compositeMap\.mCompiled = compositeMap\.mDrawables\.size\(\);\s*#ifdef __EMSCRIPTEN__\s*compositeMap\.mSkipped = true;/);
   // A WebGPU-recorded map is out of the GL checks.
-  assert.match(compile, /if \(WebGpu::compileCompositeMap\(compositeMap, renderInfo\)\)\s*\{\s*compositeMap\.mReported = true;/);
+  srcMatch(compile, /if \(WebGpu::compileCompositeMap\(compositeMap, renderInfo\)\)\s*\{\s*compositeMap\.mReported = true;/);
   // The texture object drawn into is recorded once the map is complete.
-  assert.match(compile, /compositeMap\.mRenderedTextureObject = to;\s*compositeMap\.mRenderedTextureId = to->id\(\);/);
+  srcMatch(compile, /compositeMap\.mRenderedTextureObject = to;\s*compositeMap\.mRenderedTextureId = to->id\(\);/);
   // The readback only with the setting, while the map's own framebuffer is the read target, and
   // before the default framebuffer is bound again.
   const read = compile.indexOf('glReadPixels(0, height / 2, width, 1');
   assert.ok(read > 0);
   assert.ok(compile.lastIndexOf('ext->glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, mFBO->getHandle(contextID));', read) > 0);
   assert.ok(read < compile.indexOf('ext->glBindFramebuffer(GL_FRAMEBUFFER_EXT, fboId);\n\n#ifdef __EMSCRIPTEN__\n        // OT3-917'));
-  assert.match(compile, /if \(complete && check && compositeMap\.mRenderedTextureId != 0\)/);
-  assert.match(src, /static const bool on = Settings::terrain\(\)\.mWebCompositeCheck;/);
+  srcMatch(compile, /if \(complete && check && compositeMap\.mRenderedTextureId != 0\)/);
+  srcMatch(src, /static const bool on = Settings::terrain\(\)\.mWebCompositeCheck;/);
   // Passes are kept while the readback is on, so a black map can render once more.
-  assert.match(compile, /if \(!check\)\s*compositeMap\.mDrawables\[i\] = nullptr;/);
-  assert.match(compile, /renderAgain = compositeMap\.mRetries == 0;/);
-  assert.match(compile, /if \(renderAgain\)\s*\{[\s\S]*compositeMap\.mCompiled = 0;[\s\S]*\}\s*else if \(complete\)\s*compositeMap\.mDrawables = /);
+  srcMatch(compile, /if \(!check\)\s*compositeMap\.mDrawables\[i\] = nullptr;/);
+  srcMatch(compile, /renderAgain = compositeMap\.mRetries == 0;/);
+  srcMatch(compile, /if \(renderAgain\)\s*\{[\s\S]*compositeMap\.mCompiled = 0;[\s\S]*\}\s*else if \(complete\)\s*compositeMap\.mDrawables = /);
   // The mips are probed after OT3-917's regeneration, and only when that ran.
   const gen = compile.indexOf('ext->glGenerateMipmap(GL_TEXTURE_2D);');
   const probe = compile.indexOf('glReadPixels(0, 0, 1, 1');
   assert.ok(gen > 0 && probe > gen, 'the 1x1 top mip is read after the chain is generated');
-  assert.match(compile, /if \(complete && !renderAgain\s*&& compositeMap\.mTexture->getFilter/);
+  srcMatch(compile, /if \(complete && !renderAgain\s*&& compositeMap\.mTexture->getFilter/);
   // The counters reach the page.
-  assert.match(src, /globalThis\.__omwCompositeStats = s;/);
+  srcMatch(src, /globalThis\.__omwCompositeStats = s;/);
   for (const k of ['added', 'compiled', 'skipped', 'fboIncomplete', 'noPasses', 'checked', 'black', 'blackMips', 'retried', 'lost', 'drawnUnrendered']) {
-    assert.match(src, new RegExp(`s\\.${k} = \\$\\d+;`), k);
+    srcMatch(src, new RegExp(`s\\.${k} = \\$\\d+;`), k);
   }
   // The cull check: the map was rendered into the texture the chunk samples.
   const check = body(src, 'void checkCompositeMapDrawn(CompositeMap& map, unsigned int contextID)', 'CompositeMapRenderer::CompositeMapRenderer()');
-  assert.match(check, /if \(map\.mSkipped\)/);
-  assert.match(check, /if \(map\.mCompiled == 0 \|\| !map\.mDrawables\.empty\(\)\)\s*return;/);
-  assert.match(check, /to != map\.mRenderedTextureObject \|\| to->id\(\) != map\.mRenderedTextureId/);
+  srcMatch(check, /if \(map\.mSkipped\)/);
+  srcMatch(check, /if \(map\.mCompiled == 0 \|\| !map\.mDrawables\.empty\(\)\)\s*return;/);
+  srcMatch(check, /to != map\.mRenderedTextureObject \|\| to->id\(\) != map\.mRenderedTextureId/);
 });
 
 test('OT3-811 the chunk side: the main-camera cull checks its map, composite maps know their chunk, dark vertices are logged', engine, () => {
@@ -211,8 +212,8 @@ test('OT3-811 the chunk side: the main-camera cull checks its map, composite map
   assert.ok(shadow > 0 && chk > shadow, 'after the shadow camera has returned: the shadow map samples no composite map');
   assert.ok(chk > cull.indexOf('mCompositeMapRenderer->setImmediate(mCompositeMap);'), 'after it was put first in the queue');
   const cm = readFileSync(join(TERRAIN, 'chunkmanager.cpp'), 'utf8');
-  assert.match(cm, /compositeMap->mCenter = chunkCenter;[^\n]*\n\s*compositeMap->mSize = chunkSize;/);
-  assert.match(cm, /fillVertexBuffers\([^)]*\);\s*#ifdef __EMSCRIPTEN__\s*reportDarkVertices\(chunkSize, chunkCenter, \*normals, \*colors\);/);
+  srcMatch(cm, /compositeMap->mCenter = chunkCenter;[^\n]*\n\s*compositeMap->mSize = chunkSize;/);
+  srcMatch(cm, /fillVertexBuffers\([^)]*\);\s*#ifdef __EMSCRIPTEN__\s*reportDarkVertices\(chunkSize, chunkCenter, \*normals, \*colors\);/);
   const hpp = readFileSync(join(TERRAIN, 'compositemaprenderer.hpp'), 'utf8');
   for (const f of ['osg::Vec2f mCenter;', 'float mSize = 0.f;', 'const void* mRenderedTextureObject = nullptr;', 'unsigned int mRenderedTextureId = 0;', 'bool mSkipped = false;', 'bool mReported = false;']) {
     assert.ok(hpp.includes(f), f);
@@ -221,19 +222,19 @@ test('OT3-811 the chunk side: the main-camera cull checks its map, composite map
 
 test('OT3-811 [Terrain] web composite check is a real engine setting, off by default', engine, () => {
   const cat = readFileSync(join(ROOT, 'openmw', 'components', 'settings', 'categories', 'terrain.hpp'), 'utf8');
-  assert.match(cat, /SettingValue<bool> mWebCompositeCheck\{ mIndex, "Terrain", "web composite check" \};/);
+  srcMatch(cat, /SettingValue<bool> mWebCompositeCheck\{ mIndex, "Terrain", "web composite check" \};/);
   const cfg = readFileSync(join(ROOT, 'openmw', 'files', 'settings-default.cfg'), 'utf8');
   const terrain = body(cfg, '[Terrain]', '\n[');
-  assert.match(terrain, /\nweb composite check = false\n/);
+  srcMatch(terrain, /\nweb composite check = false\n/);
 });
 
 test('OT3-811 review: a composite map that made no progress waits for the next frame instead of holding the timed loop', engine, () => {
   const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
   const start = src.indexOf('std::chrono::duration<double>(availableTime)');
   const loop = src.slice(start, src.indexOf('mTimer.setStartTick();', start));
-  assert.match(loop, /const size_t before = node->mCompiled;/);
-  assert.match(loop, /if \(node->mCompiled > before\)\s*\n\s*mCompileSet\.insert\(node\);\s*\n\s*else\s*\n\s*stalled\.push_back\(node\);/);
-  assert.match(loop, /for \(auto& node : stalled\)\s*\n\s*mCompileSet\.insert\(node\);/, 'stalled maps go back after the loop');
+  srcMatch(loop, /const size_t before = node->mCompiled;/);
+  srcMatch(loop, /if \(node->mCompiled > before\)\s*\n\s*mCompileSet\.insert\(node\);\s*\n\s*else\s*\n\s*stalled\.push_back\(node\);/);
+  srcMatch(loop, /for \(auto& node : stalled\)\s*\n\s*mCompileSet\.insert\(node\);/, 'stalled maps go back after the loop');
 });
 
 // THE ROOT CAUSE (s989 on 1d7e11cf: 58 composite maps rendered on WebGL2, 58 read black, one-pass maps
@@ -248,27 +249,27 @@ test('OT3-811 root cause: on the web each composite pass draws through Drawable:
   const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
   const compile = body(src, 'void CompositeMapRenderer::compile(', 'void CompositeMapRenderer::setMinimumTimeAvailableForCompile');
   const loop = body(compile, 'for (size_t i = compositeMap.mCompiled; i < compositeMap.mDrawables.size(); ++i)', 'const bool complete =');
-  assert.match(loop, /glViewport\([^;]*;\s*#ifdef __EMSCRIPTEN__[\s\S]*?\n\s*drw->draw\(renderInfo\);\s*#else\s*drw->drawImplementation\(renderInfo\);\s*#endif/,
+  srcMatch(loop, /glViewport\([^;]*;\s*#ifdef __EMSCRIPTEN__[\s\S]*?\n\s*drw->draw\(renderInfo\);\s*#else\s*drw->drawImplementation\(renderInfo\);\s*#endif/,
     'web: Drawable::draw; desktop: drawImplementation as upstream');
-  assert.doesNotMatch(loop.replace(/#else[\s\S]*?#endif/, ''), /drw->drawImplementation\(renderInfo\)/, 'no bare drawImplementation on the web');
+  srcNoMatch(loop.replace(/#else[\s\S]*?#endif/, ''), /drw->drawImplementation\(renderInfo\)/, 'no bare drawImplementation on the web');
   // After the passes, OSG's current VAS gets its VAO bound again.
   const after = loop.indexOf('if (osg::VertexArrayState* vas = state.getCurrentVertexArrayState())');
   assert.ok(after > loop.lastIndexOf('++compositeMap.mCompiled;'), 'the renderer VAO is rebound after the loop');
-  assert.match(loop, /if \(osg::VertexArrayState\* vas = state\.getCurrentVertexArrayState\(\)\)\s*state\.bindVertexArrayObject\(vas\);\s*#endif/);
-  assert.match(src, /#include <osg\/VertexArrayState>/);
+  srcMatch(loop, /if \(osg::VertexArrayState\* vas = state\.getCurrentVertexArrayState\(\)\)\s*state\.bindVertexArrayObject\(vas\);\s*#endif/);
+  srcMatch(src, /#include <osg\/VertexArrayState>/);
   // The premise in the OSG patch: VAOs (and VBOs) are forced on in the web build.
   const patch = join(WB, 'patches', 'osg-emscripten.patch');
   if (existsSync(patch)) {
-    assert.match(readFileSync(patch, 'utf8'), /#elif defined\(__EMSCRIPTEN__\)[\s\S]{0,1200}?\+\s*_forceVertexArrayObject = true;/);
+    srcMatch(readFileSync(patch, 'utf8'), /#elif defined\(__EMSCRIPTEN__\)[\s\S]{0,1200}?\+\s*_forceVertexArrayObject = true;/);
   }
 });
 
 test('OT3-811 the mip probe runs only over a level 0 that read fine (a map kept black is not also counted as black mips)', engine, () => {
   const src = readFileSync(join(TERRAIN, 'compositemaprenderer.cpp'), 'utf8');
   const compile = body(src, 'void CompositeMapRenderer::compile(', 'void CompositeMapRenderer::setMinimumTimeAvailableForCompile');
-  assert.match(compile, /bool level0Black = false;/);
-  assert.match(compile, /\+\+sStats\.mBlack;\s*level0Black = true;/);
-  assert.match(compile, /if \(check && compositeMap\.mRenderedTextureId != 0 && !level0Black\)/);
+  srcMatch(compile, /bool level0Black = false;/);
+  srcMatch(compile, /\+\+sStats\.mBlack;\s*level0Black = true;/);
+  srcMatch(compile, /if \(check && compositeMap\.mRenderedTextureId != 0 && !level0Black\)/);
 });
 
 // OT3-811 ROOT CAUSE, PART 2. The VAO fix (8b7f24ac) did not cure it: s992 on 73ca34a1, an engine
@@ -291,28 +292,28 @@ test('OT3-811 root cause part 2: on the web each composite pass gets the State\'
   assert.ok(apply >= 0 && uniforms > apply, 'the matrix uniforms are applied after the pass state (its program) is applied');
   assert.ok(draw > uniforms, 'and before the pass draws');
   // Web only, guarded as RenderLeaf guards it; desktop's loop is upstream's.
-  assert.match(loop, /renderInfo\.getState\(\)->apply\(\);\s*#ifdef __EMSCRIPTEN__[\s\S]*?if \(state\.getUseModelViewAndProjectionUniforms\(\)\)\s*state\.applyModelViewAndProjectionUniformsIfRequired\(\);[\s\S]*?#endif/);
+  srcMatch(loop, /renderInfo\.getState\(\)->apply\(\);\s*#ifdef __EMSCRIPTEN__[\s\S]*?if \(state\.getUseModelViewAndProjectionUniforms\(\)\)\s*state\.applyModelViewAndProjectionUniformsIfRequired\(\);[\s\S]*?#endif/);
   const desktop = loop.replace(/#ifdef __EMSCRIPTEN__[\s\S]*?#(?:else|endif)/g, '');
-  assert.doesNotMatch(desktop, /applyModelViewAndProjectionUniformsIfRequired/);
+  srcNoMatch(desktop, /applyModelViewAndProjectionUniformsIfRequired/);
   // With the readback on, a black map's line says what its first pass's program held, and the first
   // map that reads fine says so once.
-  assert.match(loop, /if \(check && i == 0\)[^\n]*\n\s*compositeMap\.mModelViewProbe = probeModelViewUniform\(ext\);/);
-  assert.match(src, /glGetUniformLocation\(static_cast<GLuint>\(program\), "osg_ModelViewMatrix"\)/);
-  assert.match(compile, /drew black"[\s\S]*?", first pass " << compositeMap\.mModelViewProbe/);
-  assert.match(compile, /static bool firstFineLogged = false;[\s\S]*?" read fine \("/);
-  assert.match(readFileSync(join(TERRAIN, 'compositemaprenderer.hpp'), 'utf8'), /std::string mModelViewProbe;/);
+  srcMatch(loop, /if \(check && i == 0\)[^\n]*\n\s*compositeMap\.mModelViewProbe = probeModelViewUniform\(ext\);/);
+  srcMatch(src, /glGetUniformLocation\(static_cast<GLuint>\(program\), "osg_ModelViewMatrix"\)/);
+  srcMatch(compile, /drew black"[\s\S]*?", first pass " << compositeMap\.mModelViewProbe/);
+  srcMatch(compile, /static bool firstFineLogged = false;[\s\S]*?" read fine \("/);
+  srcMatch(readFileSync(join(TERRAIN, 'compositemaprenderer.hpp'), 'utf8'), /std::string mModelViewProbe;/);
 });
 
 test('OT3-811 part 2 premise: the composite shader positions by gl_ModelViewMatrix, which the web feeds as a per-program uniform', engine, () => {
   const shaders = join(ROOT, 'openmw', 'files', 'shaders', 'compatibility');
-  assert.match(readFileSync(join(shaders, 'terrain_composite.vert'), 'utf8'), /gl_Position = gl_ModelViewMatrix \* gl_Vertex;/);
+  srcMatch(readFileSync(join(shaders, 'terrain_composite.vert'), 'utf8'), /gl_Position = gl_ModelViewMatrix \* gl_Vertex;/);
   const sm = readFileSync(join(ROOT, 'openmw', 'components', 'shader', 'shadermanager.cpp'), 'utf8');
-  assert.match(sm, /convert\("gl_ModelViewMatrix", "osg_ModelViewMatrix", "uniform mat4 osg_ModelViewMatrix;"\);/);
+  srcMatch(sm, /convert\("gl_ModelViewMatrix", "osg_ModelViewMatrix", "uniform mat4 osg_ModelViewMatrix;"\);/);
   const eng = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'engine.cpp'), 'utf8');
-  assert.match(eng, /#ifdef __EMSCRIPTEN__[\s\S]{0,400}?state->setUseModelViewAndProjectionUniforms\(true\);/);
+  srcMatch(eng, /#ifdef __EMSCRIPTEN__[\s\S]{0,400}?state->setUseModelViewAndProjectionUniforms\(true\);/);
   // The composite camera gives the renderer's leaf an identity modelview, which the passes' clip-space
   // quads need (as desktop's glLoadMatrix gives them).
   const world = readFileSync(join(TERRAIN, 'world.cpp'), 'utf8');
-  assert.match(world, /compositeCam->setViewMatrix\(osg::Matrix::identity\(\)\);/);
-  assert.match(world, /compositeCam->setReferenceFrame\(osg::Camera::ABSOLUTE_RF\);/);
+  srcMatch(world, /compositeCam->setViewMatrix\(osg::Matrix::identity\(\)\);/);
+  srcMatch(world, /compositeCam->setReferenceFrame\(osg::Camera::ABSOLUTE_RF\);/);
 });

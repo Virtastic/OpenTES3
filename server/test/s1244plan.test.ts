@@ -8,6 +8,7 @@
 // the chamber and spot it expects, and says the refusal text it waits for.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,12 +26,12 @@ test('s1244: one scenario of that id, B refused before A goes, relog + restart w
   const src = readFileSync(FILE, 'utf8');
   const refused = src.indexOf('await usePort(ctx, b);'), aGoes = src.indexOf('await usePort(ctx, a);');
   assert.ok(refused > 0 && aGoes > refused, 'B (no index) tries first, then A');
-  assert.match(src, /restartAndRejoin\(ctx, \[a, b\], \{ puppets: false \}\)/, 'the chamber holds no actor: no puppet wait');
+  srcMatch(src, /restartAndRejoin\(ctx, \[a, b\], \{ puppets: false \}\)/, 'the chamber holds no actor: no puppet wait');
   const player = readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'player.lua'), 'utf8');
   for (const h of ['activate', 'give', 'gvar', 'bot']) assert.ok(player.includes(`'^${h}`), `player.lua parses no ${h}:`);
   const row = readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').split('\n').find((l) => l.startsWith('| s1244 | '));
   assert.ok(row, 'JOURNEY.md has the s1244 row');
-  assert.match(row, /^\| s1244 \| s1244-propylon-two-players\.mjs \|.*OT3-1030/);
+  srcMatch(row, /^\| s1244 \| s1244-propylon-two-players\.mjs \|.*OT3-1030/);
 });
 
 test('s1244 on the retail master: the propylon counts the index, moves the Player to the landing, and refuses in those words', { skip: skip || (MW ? false : 'no retail Morrowind.esm') }, async () => {
@@ -39,8 +40,8 @@ test('s1244 on the retail master: the propylon counts the index, moves the Playe
   assert.ok(f.refs.some((r) => r.id === s.PORT && r.cell === s.FROM), `${s.PORT} does not stand in ${s.FROM}`);
   const script = f.scripts.get(f.activators.get(s.PORT) ?? '');
   assert.ok(script, `${s.PORT} runs no script`);
-  assert.match(script, /OnActivate\s*==\s*1/);
-  assert.match(script, new RegExp(`Player->GetItemCount,?\\s*"${s.INDEX}"\\s*>\\s*0`, 'i'), `the script does not count ${s.INDEX}`);
+  srcMatch(script, /OnActivate\s*==\s*1/);
+  srcMatch(script, new RegExp(`Player->GetItemCount,?\\s*"${s.INDEX}"\\s*>\\s*0`, 'i'), `the script does not count ${s.INDEX}`);
   const pc = /Player->PositionCell,?\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*-?\d+,\s*"([^"]+)"/i.exec(script);
   assert.ok(pc, 'the script moves no Player');
   assert.equal(pc[4], s.TO);
@@ -51,6 +52,6 @@ test('s1244 on the retail master: the propylon counts the index, moves the Playe
   // message, never an interactive box; the scenario must not wait for bot:msgbox to read it.
   assert.ok(!/MessageBox\s+"[^"]+"\s+"/.test(script), 'the refusal has buttons: it would be an interactive box');
   const src = readFileSync(FILE, 'utf8');
-  assert.doesNotMatch(src, /NO_INDEX\.test\(box/, 'the scenario waits for the plain refusal in bot:msgbox, which never shows it');
+  srcNoMatch(src, /NO_INDEX\.test\(box/, 'the scenario waits for the plain refusal in bot:msgbox, which never shows it');
   assert.ok(f.refs.some((r) => r.cell === s.TO), `${s.TO} is no cell of Morrowind.esm`);
 });
