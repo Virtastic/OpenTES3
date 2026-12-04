@@ -156,3 +156,59 @@ drawn check**: nothing compares the frame with and without the enemy, and nothin
 
 The kept-draws suspect: P3 (demoted; the code read clears it). W3: P2 to verify (one frame), P1 if confirmed,
 because it changes Part 1's verdict and every alpha fade on the web. W1: P4 hardening.
+
+# Part 3 (pass 70): W3 settled by code read. It is real, on both renderers (OT3-1538, P1)
+
+**Verdict:** a runtime `osg::Material` change reaches the shader only where code pushes it into the uniform by
+hand. Only `MaterialColorController` does that. `TransparencyUpdater` and `AlphaController` do not, so on the web
+their alpha never gets drawn.
+
+Evidence, end to end:
+- **The uniforms are set once.** `components/shader/shadervisitor.cpp` 666-681 (`#ifdef __EMSCRIPTEN__`) adds
+  `osg_FrontMaterial_{emission,ambient,diffuse,specular,shininess}` to the drawable's stateset, with the NIF values
+  from `reqs.mMaterial*`. `shadermanager.cpp` 299-310 rewrites `gl_FrontMaterial.x` to these flat names.
+- **The attribute does nothing on GLES.** `deps/src/osg/src/osg/Material.cpp` 444-452: under GLES
+  `Material::apply` only calls `state.Color(diffuse)`, the `osg_Color` constant vertex attribute. That covers
+  geometry without a colour array. NIF actor meshes are lit through `gl_FrontMaterial`, not `osg_Color`.
+- **The one controller that bridges it.** `components/nifosg/controller.cpp` 550-602:
+  `MaterialColorController::apply` sets `stateset->getUniform("osg_FrontMaterial_*")` under `__EMSCRIPTEN__`. Its
+  comment says why: without it the colours "stay frozen at their first-frame value".
+- **The two that do not.** `AlphaController::apply` (controller.cpp 501-511) writes `mat->setDiffuse` only.
+  `TransparencyUpdater` (apps/openmw/mwrender/animation.cpp 439-477) creates a new OVERRIDE Material in
+  `setDefaults` and calls `setAlpha` in `apply`. It adds no material uniform. The only uniform it adds is
+  `colorMode = 0` (OVERRIDE).
+- **What the shader then reads.** In OSG's `State::applyUniformList`, and in the WebGPU bridge's copy of that rule
+  (`wasm-build/webgpu/osg/osg_wgpu_bridge.cpp` `leafUniform`, about line 285), the parent's OVERRIDE `colorMode = 0`
+  wins over the leaf. The leaf's own `osg_FrontMaterial_diffuse`, which still holds the NIF value, also stays in
+  effect, because nothing overrides it. `getDiffuseColor()` (`files/shaders/compatibility/vertexcolors.glsl:26`)
+  with colorMode 0 returns that NIF diffuse, whose alpha is about 1. The bridge never reads
+  `StateAttribute::MATERIAL` (grep: no hit in `wasm-build/webgpu`), so WebGPU behaves the same as WebGL2.
+- **Result:** after `setAlpha(a)` the mesh goes into the transparent bin with blending on, its vertex colours are
+  dropped (colorMode 0), and it is drawn at NIF alpha, which is **solid**.
+
+What it breaks (anything that goes through `Animation::setAlpha` or NiAlphaController):
+1. **Invisibility** (alpha 0.05): the player, friends and NPCs are drawn solid. Part 1 path D now reads "drawn
+   solid", not "drawn invisible".
+2. **Chameleon** fades: these are solid too.
+3. **Phase-ghost translucency, and the range-edge fade** (pass 67, `actors-translucency-invisibility-chameleon-ghosts.md`):
+   both have no visible effect.
+4. **Every NiAlphaController**: fading VFX, magic shells and fading meshes stay at their key-0 alpha.
+5. Side effect: actors under a TransparencyUpdater lose their vertex colours, because colorMode is forced to 0
+   while the material RGB is the NIF value, not the (1,1,1) that desktop uses. The tint can change slightly.
+
+Fix spec (engine code, OT3-1538, not this ticket):
+- In `TransparencyUpdater::setDefaults`, under `__EMSCRIPTEN__`, add OVERRIDE uniforms that mirror the desktop
+  material: diffuse (1,1,1,a), ambient (1,1,1,1), emission 0, specular 0. In `apply()`, set the diffuse alpha.
+- In `AlphaController::apply`, push the diffuse into `stateset->getUniform("osg_FrontMaterial_diffuse")`, as
+  MaterialColorController does. Confirm the controller's stateset is the one ShaderVisitor wrote, and add the
+  uniform if it is not.
+- Pass 67's TR1 (an alpha-only uniform) is the alternative that avoids the colour override. Either way the change
+  needs a rebake. These notes do not change the TR2/TR3 (depth) points.
+
+One-frame proof (s990 hook, pass 67 batch item 28): put an NPC centre-screen and record the frame stats. Call
+`setAlpha(0.05)` (cast Invisibility, or use a TEST_HOOKS call), then take the stats again, then a third frame
+with the NPC disabled. **Today:** frame 2 is close to frame 1 (solid). **Fixed:** frame 2 is close to frame 3.
+Run it on WebGL2 and on WebGPU, and add Chameleon at 50% and one NiAlphaController VFX.
+
+Priority: **P1** (OT3-1538). It is a gameplay visibility bug: the multiplayer Invisibility look is wrong, and
+every alpha fade on the web is affected.

@@ -1212,3 +1212,10 @@ Run-free, code read only.
 - s1481 has no drawn check (centre colour stats only). Pixel with/without check and a TEST_HOOKS per-node draw counter
   proposed.
 - Plane: comment on OT3-1453.
+
+## Pass 70 (2026-12-04): W3 settled
+- Read end to end: shadervisitor.cpp 666-681 (uniforms set once), OSG Material.cpp 444-452 (GLES apply is state.Color only),
+  controller.cpp 550-602 (only MaterialColorController pushes uniforms), AlphaController 501-511 and TransparencyUpdater
+  (animation.cpp 439-477) push none; the WebGPU bridge reads uniforms only (leafUniform), never MATERIAL.
+- Verdict: W3 is real on WebGL2 and WebGPU. setAlpha and NiAlphaController alpha never get drawn; the mesh draws at NIF alpha (solid).
+- Filed OT3-1538 (P1/high) with a fix spec and a one-frame s990 proof. Part 3 written in actors-invisible-after-cell-reload-ot3-1453.md.
