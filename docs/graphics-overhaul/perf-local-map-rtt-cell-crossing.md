@@ -123,4 +123,4 @@ Ticket OT3-1526 (filed in pass 57; the note had none). Lines are at `1d69b3510`.
 patch in APPROVE-PATCHES), on 017e4a810. As specced, plus: the OT3-982 hold clears `mDrewOnce` while it holds (a held
 frame drew only into the hidden GL context, so it must not count); the draw callback is set in both modes so the TEST
 counter also measures `?mapdraw=4`; `?mapmsaa=1` is a page writer beside `?mapdraw=4` in a new `[Map]` block;
-`S992_QUERY` added to s992 for item 20. Static test `localmapdraw.test.ts`: 7 fail before, 7 pass after.
+`S992_QUERY` added to s992 for item 20 (since pass 138 on OpenTES3 as `770f58f36`, no longer in the diff). Static test `localmapdraw.test.ts`: 7 fail before, 7 pass after.

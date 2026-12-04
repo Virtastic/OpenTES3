@@ -110,9 +110,21 @@ patch. The other items still ship on the same bake. Open a ticket for the failed
 - Clean on a fresh `git archive` of 017e4a810 and on top of the seven (applied cumulatively). sha256 `20a875f089cd`.
 - localmapdraw.test.ts fails 7/7 before, passes 7/7 after; webgfxsettings 22/0 with it; stack 29/0. Host syntax check
   of localmap.cpp rc 0 native and with `__EMSCRIPTEN__ + OMW_TEST_HOOKS`. Details in the diffs README.
-- Also carries s992's `S992_QUERY` (harness only), which batch item 20 needs.
+- Also carried s992's `S992_QUERY` (harness only), which batch item 20 needs. Pass 138: that knob is now on OpenTES3
+  (`770f58f36`, together with pass 137's item 42 needs) and its hunks are gone from the diff (original kept as
+  `rank10-localmap.pre138.diff`).
 - Order: last, after rank7. Shares the engine bake with rank1/2/5/6/6b/7; independent of them (localmap.cpp, map
   settings and one page block are touched by no other patch).
 - Risk to watch: the black-minimap history (localmap.cpp's comments). The camera now switches off only after its
   draw callback fired, which is stricter than the old countdown; a device that never fires it is bounded at 30 frames.
   A black segment in item 20 means `?mapdraw=4` in the page defaults, not a revert.
+
+## Pass 138 (2026-12-04): one S992_QUERY knob, committed; rank10 no longer carries it
+- The two drafts that both added `S992_QUERY` to s992 (pass 130's rank10 hunks, pass 137's `drafts/s992-query-knob.diff`)
+  would have conflicted. One harness-only change is on OpenTES3 as `770f58f36` (OT3-1450): both clients' URLs, a leading
+  `?`/`&` optional, logged on the pass line (`page switches ...`), recorded as `query` in `webgpu-walk/<renderer>.json`.
+  No approval needed (scenario only, no rebake). `drafts/s992-query-knob.diff` is deleted.
+- `rank10-localmap.diff` lost its s992 hunks and the S992_QUERY test case (6 files now, sha256 prefix `75afadfc8bbd`;
+  original `rank10-localmap.pre138.diff`). `git apply --check` clean on a fresh `git archive` of `770f58f36`, and on top of
+  rank1 -> rank2 -> rank3 -> rank5 -> rank6 -> rank6b -> rank7; on that stack localmapdraw + webgpu-walk tests 18/0.
+- Batch items 20 and 42 need a pinned worktree that holds `770f58f36`; gfx-batch.sh's item 42 guard says so.

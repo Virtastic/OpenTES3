@@ -1935,3 +1935,14 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
   pure black may pass it, so the interior PNG pair is still looked at before OT3-1450 moves.
 - Checked: `bash -n gfx-batch.sh`, `--list` (prints the POST plan first), `node --check gfx-batch-read.mjs`, fixture
   (new 41 and 42 cases: CONFIRMED and PROVEN, no READER ERROR). Backups `*.bak-p137`. Nothing was run. Notes only.
+
+## Pass 138 (2026-12-04): one S992_QUERY knob
+- Reconciled the two S992_QUERY drafts (pass 130 rank10, pass 137 drafts/s992-query-knob.diff) into one harness-only
+  commit on OpenTES3: `770f58f36` (OT3-1450). Both clients' URLs, leading `?`/`&` optional (rank10's form, so `'&atlas=0'`
+  and `'mapdraw=4&mapmsaa=1'` both work), logged on the pass line, recorded as `query` in webgpu-walk/<renderer>.json
+  (what gfx-batch-read item 42 checks). New webgpu-walk.test.ts case: fails before, 12/12 after (ci/capped.sh).
+- rank10-localmap.diff: s992 hunks and its S992_QUERY test case stripped (`.pre138` kept), sha256 `75afadfc8bbd`;
+  apply --check clean alone on a fresh archive of 770f58f36 and on rank1/2/3/5/6/6b/7 stacked; localmapdraw +
+  webgpu-walk 18/0 on the stack. drafts/s992-query-knob.diff deleted.
+- gfx-batch.sh item 42 guard: message now points at 770f58f36 (`bash -n` ok); the guard's grep passes on this worktree.
+  gfx-batch-read.mjs item 42 hint updated (`node --check` ok). Nothing run. Notes only.
