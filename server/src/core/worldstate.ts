@@ -4156,9 +4156,19 @@ export class WorldState {
       // A viewer of someone else's world whose own world never held the copy (finding 066) is shown
       // the death but takes no fact of it: the death is the world owner's.
       const shownOnly: Player[] = [];
+      // OT3-1637 (finding 163): THE COPY'S DEATH IS ITS OWNERS'. Two friends NOT in a party share one
+      // phase while their facts agree (TR_MHAttack: both enabled the same 8 fabricants). Every witness
+      // took the `dead` fact of A's kill while only A's tally counted it (OT3-319), so a split of the
+      // "kill 4 of each" left both under 4 with nothing left to kill: stranded. As for a storied death
+      // (OT3-783/812), only the kill's owners (fighters, their party; every witness of a death no human
+      // fought) take the fact; a bystander's world keeps the copy, stood up again (OT3-803 revive).
+      const deathFor = { recordId: deadRecord ?? '', cellKey, ...(killerId !== undefined ? { killerId } : {}), refKey: ref.key,
+        ...(this.combatOf.get(ref.key) !== undefined ? { foe: this.combatOf.get(ref.key)! } : {}), ...(hit.length ? { hitters: hit } : {}) };
+      const copyOwners = this.killOwnerIds && deadRecord ? this.killOwnerIds(deathFor, sees) : undefined;
       for (const p of sees) {
         if (inBase && !copyHeld(p)) continue;
         if (!(p.id === killerId || hit.includes(p.id) || cellsVisible(p.cellKey, cellKey))) continue;
+        if (copyOwners && !copyOwners.has(p.id)) { log('info', 'phase.copy_death_bystander', { cellKey, refKey: ref.key, name: p.name }); continue; }
         if (this.viewerOf(p, cellKey) !== p.charId && !this.ownWorldAgrees(p, cellKey, ref.key)) { shownOnly.push(p); continue; }
         // OT3-814: the hide the write queues waits for the death to be shown (set before the write).
         const shown = `${p.charId}|${cellKey}|${ref.key}`;

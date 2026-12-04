@@ -876,3 +876,8 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **Found and fixed: finding 162 (OT3-1636).** Baro's ship mirrored a phase ref on the peer (above).
 - **Read, no defect (Raven Rock stages):** every colony_*/colonyfactor*/colonyserv* toggle (houses, constructions, trees, smithy, trader, dock, torches, Veresa, the mine door) is client class on ColonyState/ColonyService: each friend sees their own stage's buildings.
 - **Read, no defect (TR_MHAttack, Plaza Brindisi Dorom):** TribFabAttackCheck and the fab_attack_* scripts (creatures, rubble, statues, fountain sound, guards' lines) are client class, the 8 attackers phase refs, the start day a running global script's local (kept per character, OT3-278). The GetDeadCount >= 4 gates are the party's tally (OT3-319). Open lead: two friends NOT in a party splitting the 4+4 kills each stay under 4 (by design of OT3-319, not filed).
+
+## Pass 100 (2026-12-04): pass 99's TR_MHAttack lead
+
+- **Finding 163 (OT3-1637), fixed (server).** Pass 99's open lead is real: the fabricants are phase copies, but two unpartied friends with the same facts share one phase. A kill was every witness's `dead` fact while the tally (OT3-319) was the killer's, so a split stranded both. The copy's death now goes to the kill's owners only. Test fails on the old code.
+- Not done (time-box): generalising finding 162 to other world-classed scripts reading a per-character ref (GetDisabled/GetDeadCount/GetItemCount) via a scanner pass. Next pass.

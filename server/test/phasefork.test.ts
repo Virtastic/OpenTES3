@@ -1264,6 +1264,28 @@ test('OT3-803 wired: the death of a copy only A\'s phase holds is A\'s dead fact
   assert.equal(fb?.[QB], undefined, 'B (not in A\'s phase) holds nothing');
 });
 
+// OT3-1637 (finding 163): TR_MHAttack's fabricants are each character's `enabled` copies; two friends
+// NOT in a party whose facts agree share one phase and one set. B (a bystander of A's kill, not
+// credited by OT3-319's tally) took A's kill as a `dead` fact too, so splitting the "kill 4 of each"
+// stranded both. The copy's death is now its owners' only; B's world keeps the fabricant.
+test('OT3-1637 wired: a phase copy two unpartied friends share dies for its killer only, not the bystander', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const QB = 'c:63:1';
+  assert.equal(server.phaseFacts.set(a.charId, CELL, QB, { t: 'enabled' }), true);
+  assert.equal(server.phaseFacts.set(b.charId, CELL, QB, { t: 'enabled' }), true);
+  await settle(300);
+  const ka = server.phases.keyOf(a.charId, CELL);
+  assert.ok(ka && ka === server.phases.keyOf(b.charId, CELL), 'A and B share one phase');
+  server.world.phaseStream.peerState(CELL, { [QB]: [ka!] });
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+  await settle(500);
+  const vf = (id: string) => (server.world as unknown as { viewerFacts?: (c: string, k: string) => Record<string, { t: string }> | undefined }).viewerFacts?.(id, CELL);
+  assert.equal(vf(a.charId)?.[QB]?.t, 'dead', 'the killer holds the death');
+  assert.equal(vf(b.charId)?.[QB]?.t, 'enabled', 'the bystander keeps their own copy standing');
+});
+
 // OT3-803 (s718 on 846a5381): the peer holds ONE object for her and it stayed A's corpse, so when B's
 // own quest enabled her the dead body went to B's phase (OnDeath muted, forced greeting blocked, local
 // script held). The peer is asked to stand its copy up again, and the ended fight's greeting record
