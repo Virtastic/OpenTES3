@@ -1531,7 +1531,11 @@ export class Quests {
         for (const [name, value] of globals) putDocGlobal((doc.globals ??= {}), name, value);
       }, 'now');
       m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
-      if (topics.length > 0) m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
+      if (topics.length > 0) {
+        m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
+        // Logged so a run can tell "never sent" from "sent, not applied" (s1552 on f694ab05 could not).
+        log('info', 'quest.party_credit_topics', { questId, index: idx, to: m.name, topics: [...topics] });
+      }
       for (const [name, value] of globals) m.peer.sendEvent('GlobalVarUpdate', { name, value });
       if (globals.length > 0) log('info', 'quest.party_credit_globals', { questId, index: idx, to: m.name, globals: Object.fromEntries(globals) });
       this.creditStanding(m, questId, idx);

@@ -15,7 +15,7 @@
 //      takes Almalexia's line THEMSELVES: 20 and the trip. Before the fix B was moved to 20 in Mournhold and
 //      Almalexia's offer (== 10) was gone for good: Tribunal's main quest blocked.
 //   3. The stored records: B's EB_Express 20 with the letter, B's TR_SothaSil 20. No Lua error.
-// THE SEAMS (logged): TR_SothaSil 10 (quest:; the Tribunal main quest up to Almalexia's request is not played),
+// THE SEAMS (logged): TR_MazedBand 90 (almaScript's gate on Almalexia), TR_SothaSil 10 (quest:; the Tribunal main quest up to Almalexia's request is not played),
 // the move from Ebonheart to the High Chapel (PositionCell on Llaalam: mwscript:), the topics taught when an NPC's
 // list did not offer them (converse's topic: fallback).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the High Chapel spot 120 u from Almalexia stands clear; the peer holds
@@ -34,7 +34,7 @@ export const serverEnv = scriptClassesEnv;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 15 * 60_000;
 
-export const EB = 'eb_express', TR = 'tr_sothasil';
+export const EB = 'eb_express', TR = 'tr_sothasil', MAZED = 'tr_mazedband';
 const LLAALAM = 'llaalam dredil', ALMA = 'almalexia', LETTER = 'bk_letterfromllaalam', TOPIC = 'delivery for llaalam dredil';
 export const INFO = { offer: '29246122175967962', accept: '274292533383316844', ready: '165579374197431762', send: '5011294721301725275' };
 export const COUNCIL = 'Ebonheart, Grand Council Chambers';
@@ -43,11 +43,17 @@ export const CHAPEL = { cell: 'Mournhold Temple: High Chapel', x: 1, y: 69, z: -
 const HALLS = /^sotha sil, outer flooded halls$/i;
 const acct = (ctx, label) => `${label}-${ctx.runId}`;
 const cellNow = async (c) => String(await c.eval('window.omw.state.cell||""'));
+// The topics this character KNOWS. The `topics` command lists journal(player).topics, the topics ASKED about (s75):
+// an AddTopic unlock, the talker's own or one handed on by party credit, never shows there. A topic the server hands
+// on is applied through quests.applyTopics (types.Player.addTopic) and mirrored as topicsApplied (s428), so both are
+// read. On the proof of f694ab05 the journal list alone read "B does not know" both tries.
 async function topicsOf(c) {
   await c.eval("if (window.omw.state) window.omw.state.topics = null; 'cleared'");
   await c.eval("window.omw.send('topics')");
   await c.waitFor("typeof window.omw.state.topics === 'string'", 20_000, `${c.name} listed its topics`);
-  return String(await c.eval("window.omw.state.topics||''")).toLowerCase().split(',').filter(Boolean);
+  const asked = String(await c.eval("window.omw.state.topics||''")).toLowerCase().split(',').filter(Boolean);
+  const applied = JSON.parse(String(await c.eval("window.omw.state.topicsApplied||'[]'"))).map((t) => String(t).toLowerCase());
+  return [...new Set([...asked, ...applied])];
 }
 const eventsTo = (ctx, b, name, quest, index, from) => srvEvents(ctx, name).slice(from)
   .filter((e) => String(e.questId).toLowerCase() === quest && Number(e.index) === index && (e.to === b.name || /^pc-b-/.test(String(e.to ?? ''))));
@@ -85,7 +91,10 @@ export default async function run(ctx) {
   if (!knows) f.add(`B does not know "${TOPIC}" after the credited 20 (finding 085)`);
   ctx.log('ok: B credited EB_Express 20 with the letter and the topic');
 
-  // --- 2. Mournhold: both at TR_SothaSil 10 beside Almalexia.
+  // --- 2. Mournhold: both at TR_SothaSil 10 beside Almalexia. almaScript disables her while TR_MazedBand < 90 (she
+  // is in the chapel only once the Mazed Band is brought back), so both are seamed there BEFORE the move: on the
+  // proof of f694ab05 the peer disabled her the moment the chapel loaded and the run waited for her for 120 s.
+  for (const c of [b, a]) await stageByHook(ctx, c, MAZED, 90, 'almaScript keeps Almalexia disabled below 90: the Mazed Band is not played');
   for (const c of [a, b]) {
     seam(ctx, c, `into "${CHAPEL.cell}" by PositionCell on ${LLAALAM} (the boat and the temple are not played)`);
     await scriptMove(ctx, c, LLAALAM, `Player->PositionCell ${CHAPEL.x} ${CHAPEL.y} ${CHAPEL.z} 0 "${CHAPEL.cell}"`, /^mournhold temple: high chapel$/i, `placed beside ${ALMA}`);

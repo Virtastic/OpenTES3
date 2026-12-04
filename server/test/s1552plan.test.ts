@@ -22,6 +22,13 @@ test('s1552: one scenario, party before the credit, B checked at 10 after A\'s s
   assert.match(s, /export const serverEnv = scriptClassesEnv/, "the scanner's tables: journey, topics and items come from them");
   const order = ['social:PartyAccept', 'expectInfo: INFO.accept', "reaches(b, EB, 20", "'quest.party_credit_journey'", "stageNow(b, TR)) !== 10", "reaches(b, TR, 20", 'stored(ctx, MARKS.b)'].map((k) => s.indexOf(k));
   assert.ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!)), `the beats run in order: ${order.join(', ')}`);
+  // almaScript disables Almalexia while TR_MazedBand < 90: the seam must come before the move into the chapel
+  // (f694ab05: the peer disabled her as the chapel loaded and "sees almalexia" timed out both tries).
+  const mazed = s.indexOf('stageByHook(ctx, c, MAZED, 90'), move = s.indexOf('Player->PositionCell');
+  assert.ok(mazed > 0 && mazed < move, `TR_MazedBand 90 is seamed before the move (${mazed} < ${move})`);
+  assert.match(s, /MAZED = 'tr_mazedband'/);
+  // An AddTopic unlock never shows in journal(player).topics (s75): the topic check reads topicsApplied too.
+  assert.match(s, /topicsApplied/, 'the credited topic is read from topicsApplied, not only the journal topic list');
   assert.doesNotMatch(s, /quest:tr_sothasil:20|stageByHook\([^)]*TR, 20/i, 'B\'s 20 must come from B\'s own conversation');
 });
 
@@ -44,6 +51,13 @@ test("s1552 on the retail masters: Almalexia's lines at 10 come in the order the
   const s = source(FILE);
   const m = s.match(/CHAPEL = \{ cell: '([^']+)', x: (-?\d+), y: (-?\d+)/)!;
   await checkBeside([{ npc: 'almalexia', cell: m[1]!, x: Number(m[2]), y: Number(m[3]) }], 200);
+});
+
+test("s1552 on the retail masters: almaScript keeps Almalexia disabled below TR_MazedBand 90 (the seam the run needs)", { skip: skipTrib() }, () => {
+  const esm = readFileSync(join(MW!, 'Tribunal.esm')).toString('latin1');
+  const at = esm.search(/Begin almaScript/i);
+  assert.ok(at > 0, 'almaScript in Tribunal.esm');
+  assert.match(esm.slice(at, at + 400), /GetJournalIndex TR_MazedBand < 90 \)\s*Disable/i);
 });
 
 test('s1552 on the retail masters: TR_SothaSil 20 is a journey stage; EB_Express 20 carries its topic and letter', { skip: skipTrib() }, () => {
