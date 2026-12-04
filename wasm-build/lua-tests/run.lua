@@ -25821,6 +25821,24 @@ do
     g:find('avatarPhase[data.id] = nil\n        avatarOwn[data.id] = nil', 1, true) ~= nil)
 end
 
+-- Finding 121: a private spawn's own:<world> key never blocks its pose stream in a phased cell.
+print('actors.lua -- a private spawn (own:<world>) streams in a phased cell (finding 121)')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = true })
+  local mp = package.loaded['openmw.mp']
+  local tags = { fab = { 'own:charA' }, fabk = { 'own:charA', 'kA' }, npc = { 'kA' }, odd = { 'kZ' } }
+  mp.refPhases = function(o) return tags[o.id] or {} end
+  local actors = require('scripts.mp.actors')
+  local ps = { gen = 1, sets = { kA = 3 } }
+  local function id(o) return actors.actorTagId(ps, {}, { id = o }, 10) end
+  check('finding 121: own:<world> alone streams untagged (0), not held back (false)', id('fab') == 0, tostring(id('fab')))
+  check('finding 121: own:<world> next to a phase key streams under that key\'s set', id('fabk') == 3, tostring(id('fabk')))
+  check('finding 121: a phase-tagged NPC is unchanged', id('npc') == 3 and id('odd') == false)
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

@@ -536,14 +536,23 @@ local function actorTagId(ps, tracked, obj, now)
     local id = 0
     local ok, keys = pcall(mp.refPhases, obj)
     if ok and type(keys) == 'table' and #keys > 0 then
+        -- Finding 121 (OT3-1063): a private spawn's `own:<world>` key (finding 120) is a collision
+        -- key only. The server never names a set with it (its audience is the owner's world,
+        -- refPresentFor), so looked up as is, a private fabricant or assassin in a PHASED cell was
+        -- held back for good: frozen on its owner's screen. Streamed by its phase keys alone.
         local sorted = {}
-        for i, k in ipairs(keys) do sorted[i] = k end
-        table.sort(sorted)
-        id = ps.sets[table.concat(sorted, '+')] or false
+        for _, k in ipairs(keys) do
+            if type(k) ~= 'string' or k:sub(1, 4) ~= 'own:' then sorted[#sorted + 1] = k end
+        end
+        if #sorted > 0 then
+            table.sort(sorted)
+            id = ps.sets[table.concat(sorted, '+')] or false
+        end
     end
     tracked.phaseGen, tracked.phaseAt, tracked.phaseId = ps.gen, now, id
     return id
 end
+actors.actorTagId = actorTagId -- tests (finding 121)
 
 -- OT3-805: A SUMMON STANDS IN ITS SUMMONER'S PHASES. A runtime actor the engine summoned for a
 -- phase-tagged actor (Almalexia [kA] casting Summon Fabricant in Sotha Sil's dome, s718) was

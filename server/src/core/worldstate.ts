@@ -4629,9 +4629,21 @@ export class WorldState {
     // steer nowhere; the flag is carried so every client builds an actor, not an item.
     const netId = this.cells.allocNetId();
     // OT3-278: the holder naming a private spawn it made for `forId` (one we forwarded).
-    const owner = actor ? this.takePrivateAsk(finite(body.get('forId')), cellKey, recordId) : undefined;
+    let owner: { id: number; charId: string } | undefined = actor ? this.takePrivateAsk(finite(body.get('forId')), cellKey, recordId) : undefined;
     // OT3-805: a summon of a phase-tagged actor stands in its summoner's phases (actors.lua).
-    const phases = actor && !owner ? spawnPhasesOf(body) : undefined;
+    let phases = actor && !owner ? spawnPhasesOf(body) : undefined;
+    // Finding 121 (OT3-1063): a summon of a PRIVATE spawn inherits its `own:<world>` tag (finding
+    // 120). No viewer's phase is that key, so as a phase spawn it was shown to nobody, its owner
+    // included: an invisible attacker. It is private to that world, like its summoner (peer only,
+    // and only for a world that has a private spawn live).
+    const ownKey = player.system === true ? phases?.find((k) => k.startsWith('own:')) : undefined;
+    if (ownKey !== undefined) {
+      const world = ownKey.slice(4);
+      const live = [...this.privateSpawns.values()].find((s) => s.charId === world);
+      const rest = phases!.filter((k) => !k.startsWith('own:'));
+      phases = rest.length > 0 ? rest : undefined;
+      if (live) owner = { id: live.ownerId, charId: world };
+    }
     const placed = { netId, recordId, cellKey, x, y, z, rotZ, count, byId: player.id, ...(player.system ? {} : { byAccount: player.accountKey }), ...(actor ? { actor: true } : {}), ...(Object.keys(state).length ? { state } : {}),
       ...(owner ? { owner: { charId: owner.charId, at: Date.now() } } : {}), ...(phases ? { phases } : {}) };
     doc.placed[netRefKey(netId)] = placed;

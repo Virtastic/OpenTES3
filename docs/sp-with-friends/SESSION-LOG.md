@@ -475,3 +475,16 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
 - Lead for the next pass: a scenario with two clients in the Dome. B is never damaged by A's
   fabricant, and each sees one fabricant per cycle.
 
+## Pass 49 (2026-12-04): review of 120 against private fights and forks, and the Dome scenario
+
+- **Finding 121** (OT3-1585): two regressions from 120, both fixed with tests.
+  - In a phased cell the own:<world> tag held the private spawn's poses back, so its owner saw it
+    frozen.
+  - A private spawn's summon was shown to nobody.
+- fork.ts, variants.ts and ghosts.ts: no conflict (reasons in 121).
+- s1556 is new: two friends in the Dome of Serlyn. B is never hit by A's fabricant, and each world
+  gets one fabricant per cycle. Not run.
+- Hotfix 9 proof list because of 120 and 121:
+  - private spawns: s345, s458, s712, s725, s1556;
+  - private fights and forks: s207, s560, s592, s639, s653, s660, s761, s1345;
+  - summon and avatar phase tags: s107, s718, s723, s728.

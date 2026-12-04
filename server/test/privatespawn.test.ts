@@ -121,3 +121,27 @@ test('finding 120: two friends at the fabricant machine: each fabricant meets on
   assert.equal(own().get(a.id), keyOf(a.id));
   assert.equal(own().get(x.id), undefined);
 });
+
+// Finding 121 (OT3-1063): a summon a private spawn casts (the peer's summoner tagged own:<world>,
+// actors.lua inheritSpawnerPhases) came back with phases ['own:<world>']. No viewer's phase is that
+// key, so it was shown to nobody, its owner included: an invisible attacker. It is private to that
+// world now: the owner sees it, the friend and the bystander do not.
+test('finding 121: a summon of a private spawn is private to its world, shown to the owner', async (t) => {
+  const { a, b, x, peer } = await rig(t);
+  a.c.sendEvent('ObjectSpawnRequest', sleepSpawn);
+  await peer.waitUntil(() => peer.inbox.events.some((e) => e.name === 'QuestSpawn'), 'the ask');
+  const key = (peer.inbox.events.find((e) => e.name === 'QuestSpawn')!.value as { phase: string }).phase;
+  peer.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, tempId: 921, forId: a.id });
+  await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 921);
+  a.c.inbox.events.length = b.c.inbox.events.length = x.c.inbox.events.length = 0;
+  peer.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, recordId: 'bonewalker_summon', tempId: 922, phases: [key] });
+  const net = ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 922)).value as { netId: number }).netId;
+  await a.c.waitEvent('ObjectPlace', (v) => (v as { netId: number }).netId === net);
+  await settle();
+  assert.ok(!placesOf(b.c).includes(net), 'the friend is not shown Ann\'s assassin\'s summon');
+  assert.ok(!placesOf(x.c).includes(net), 'nor the bystander');
+  // A forged own: key for a world with no private spawn names nothing private (an ordinary spawn).
+  peer.sendEvent('ObjectSpawnRequest', { ...sleepSpawn, recordId: 'bonewalker_summon', tempId: 923, phases: ['own:nobody'] });
+  const net2 = ((await peer.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 923)).value as { netId: number }).netId;
+  await x.c.waitEvent('ObjectPlace', (v) => (v as { netId: number }).netId === net2);
+});
