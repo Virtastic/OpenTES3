@@ -1755,6 +1755,7 @@ local function start()
                 net.playerRecord = nil
                 -- OT3-278 (state F9): a returning character's MWScript waits for its restore.
                 if not mp.isSystem() then toPlayer('MP_ScriptGate', { on = true }) end
+                av.holdPreRestoreToggles(true) -- OT3-1580: and its pre-restore toggles are not its facts
             end
         elseif state == 'Failed' then
             local whyMsg = FAIL_TEXT[net.lastError] and l10n.msg(FAIL_TEXT[net.lastError])
@@ -1779,6 +1780,7 @@ local function start()
             -- unsimulated world to rubber-band exactly as they did on a first join. The new
             -- world's own SimReady answers this on arrival.
             mp.set('simReady', '0')
+            av.holdPreRestoreToggles(false) -- OT3-1580: the next Welcome decides again
             av.lastSimReady = nil
             roster = {}
             mirrorRoster()
@@ -2081,6 +2083,7 @@ local eventHandlers = {
     -- OT3-278 (state F9): the server has sent the whole restore set (after GlobalScriptsSync).
     MP_RestoreDone = function()
         toPlayer('MP_ScriptGate', { done = true })
+        av.holdPreRestoreToggles(false) -- OT3-1580: scripts run on the restored state from here
     end,
     MP_SelfTalkedTo = function(data)
         local player = playerScript()

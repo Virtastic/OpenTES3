@@ -2980,7 +2980,9 @@ handlers.MP_PhaseView = function(data)
         if type(data.members) == 'table' then -- finding 117 (OT3-1580)
             for cellKey, refs in pairs(data.members) do
                 if type(cellKey) == 'string' and type(refs) == 'table' then
-                    viewQueue[#viewQueue + 1] = { cellKey = cellKey, members = refs }
+                    -- OT3-1580: first, ahead of the 150-odd far cells: the arrival cell's scripts
+                    -- read these as soon as the restore gate opens.
+                    table.insert(viewQueue, 1, { cellKey = cellKey, members = refs })
                 end
             end
         end

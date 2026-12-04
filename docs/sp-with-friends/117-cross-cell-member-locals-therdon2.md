@@ -49,3 +49,21 @@ questscan.test.ts "finding 117 ... Therdon2" fails on the old scanner. viewmirro
 objects.lua". Needs an engine rebake and peer rebuild; no scenario run (C++ not compiled here).
 
 Scenario: **s1555** (OT3-1582, `wasm-build/mp-scenarios/s1555-jobhunt-apprentices-per-character.mjs`, plan test `server/test/s1555plan.test.ts`): A plays MS_JobHunt by real dialogue, B beside A never talks; the hall and the tavern are checked for both, then A relogs in the hall. Not run yet (needs the rebake and peer rebuild).
+
+## Proof run f694ab05: the relog step failed (both tries), and the second fix
+
+s1555 passed every per-character step and failed only at "A sees Therdon2 after the relog". The
+server log (`harness-out/s1555-...-a1-server.log`) shows the restore was sent
+(`phase.view_mirror ... memberCells 2`) and, 49 ms later, `phase.capture disable c:25689:2
+Therdon2Script from human` for A. The relogged browser had booted straight into the hall and run
+Therdon2Script before its state was back (change 0, doonceB 0: Disable); notes are drained on the
+first joined frame and the restore gate shuts MWScript only a frame after the Welcome, so that
+Disable became A's own `disabled` fact. The hall's cell state then hid Therdon2, and the restored
+doonce 1 kept the script from enabling him again.
+
+- avatars.lua `dropPreRestoreToggles`: from a Welcome with a record until RestoreDone (or the
+  gate's 20 s timeout), a script's Enable/Disable note is not reported; the cell state that follows
+  sets the ref as the character's world has it. New characters and the sim peer are never held.
+- objects.lua: the `members` restore goes to the front of the view queue (first view frame), not
+  behind ~150 far cells.
+- Lua runner "OT3-1580 -- login": both fail on the old code. Client Lua only: engine rebake.

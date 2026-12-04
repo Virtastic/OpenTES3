@@ -23284,6 +23284,81 @@ local okM, errM = pcall(function()
   package.loaded['scripts.mp.objects'] = nil
 end)
 check('finding 117: the members block ran whole', okM, tostring(errM))
+-- OT3-1580 (proof f694ab05, s1555): a relogged engine ran Therdon2Script in the arrival cell before
+-- its state was back (change 0, doonceB 0) and its Disable became A's fact. (1) The members restore
+-- is applied first, ahead of the far cells' view; (2) a script toggle drained between a Welcome
+-- with a record and RestoreDone is not reported.
+print('OT3-1580 -- login: members restore first; pre-restore script toggles not reported')
+local okR, errR = pcall(function()
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  package.loaded['scripts.mp.outbox'] = nil
+  local env = stubs.install({ system = false })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local MP = package.loaded['openmw.mp']
+  MP.isSystem = function() return false end
+  MP.sendEvent = function() end
+  local W = package.loaded['openmw.world']
+  local therdon = { id = 'therdon', isValid = function() return true end }
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index) return index == 12510 and therdon or nil end
+  W.getCellByName = function() return { getAll = function() return {} end } end
+  W.getExteriorCell = function() return { getAll = function() return {} end } end
+  local applied = {}
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end,
+    memberVarFn = function(d) applied[#applied + 1] = d end })
+  local cells = {}
+  for i = 1, 12 do cells['far ' .. i] = { 'c:' .. (90000 + i) .. ':1' } end
+  objects.handlers.MP_PhaseView({ full = true, cells = cells,
+    members = { ['mournhold, the winged guar'] = { ['c:12510:1'] = { change = 1 } } } })
+  objects.viewTick() -- ONE frame of 4 entries
+  check('the members restore lands on the first view frame, ahead of 12 far cells',
+    #applied == 1 and applied[1].ref == therdon and applied[1].value == 1, tostring(#applied))
+  package.loaded['scripts.mp.objects'] = nil
+end)
+check('OT3-1580: the members-first block ran whole', okR, tostring(errR))
+local okH, errH = pcall(function()
+  fresh()
+  package.loaded['scripts.mp.avatars'] = nil
+  package.loaded['scripts.mp.objects'] = nil
+  stubs.install({ system = false })
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  package.loaded['openmw.mp'].isSystem = function() return false end
+  local av = require('scripts.mp.avatars')
+  local notes = function() return {
+    { kind = 'enable', on = false, script = 'Therdon2Script', cellKey = "mournhold, craftsmen's hall" },
+    { kind = 'enable', on = true, cellKey = '0,0' }, -- no script: a network apply's echo, decided later
+    { kind = 'aidone', cellKey = '0,0' },
+  } end
+  check('no hold: every note passes', #av.dropPreRestoreToggles(notes(), 100) == 3)
+  av.holdPreRestoreToggles(true, 100)
+  local kept = av.dropPreRestoreToggles(notes(), 100.2)
+  check('held (Welcome with a record): the script toggle is not reported, the rest are',
+    #kept == 2 and kept[1].script == nil and kept[2].kind == 'aidone', tostring(#kept))
+  av.holdPreRestoreToggles(false)
+  check('RestoreDone: toggles are reported again', #av.dropPreRestoreToggles(notes(), 101) == 3)
+  av.holdPreRestoreToggles(true, 100)
+  check('the hold lapses with the gate timeout (20 s)', #av.dropPreRestoreToggles(notes(), 121) == 3 and not av.preRestoreHeld())
+  package.loaded['openmw.mp'].isSystem = function() return true end
+  av.holdPreRestoreToggles(true, 100)
+  check('never on the sim peer', not av.preRestoreHeld())
+  package.loaded['scripts.mp.avatars'] = nil
+  local src = io.open('./openmw/files/data/scripts/mp/avatars.lua'):read('*a')
+  check('scriptNotesTick filters the drained notes', src:find('notes = M.dropPreRestoreToggles(M.coalesceEnableNotes(notes))', 1, true) ~= nil)
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua holds at a Welcome with a record, releases at RestoreDone and on a session end',
+    g:find("toPlayer('MP_ScriptGate', { on = true }) end\n                av.holdPreRestoreToggles(true)", 1, true) ~= nil
+      and g:find("toPlayer('MP_ScriptGate', { done = true })\n        av.holdPreRestoreToggles(false)", 1, true) ~= nil
+      and g:find("mp.set('simReady', '0')\n            av.holdPreRestoreToggles(false)", 1, true) ~= nil)
+end)
+check('OT3-1580: the pre-restore hold block ran whole', okH, tostring(errH))
 do
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('objects.tick applies the phase view a few cells per frame',

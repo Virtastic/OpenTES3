@@ -1259,10 +1259,39 @@ function M.coalesceEnableNotes(notes)
     for i, note in ipairs(notes) do if not drop[i] then out[#out + 1] = note end end
     return out
 end
+-- OT3-1580 (finding 117; proof f694ab05, s1555 both tries): A RETURNING CHARACTER'S ENGINE RAN ITS
+-- ARRIVAL CELL'S LOCAL SCRIPTS BEFORE ITS STATE WAS BACK. A fresh browser boots straight into the
+-- logged-out cell and runs its scripts there with default locals and an empty journal until the
+-- Welcome; the restore gate (restoregate.lua) only shuts MWScript a frame after it. Therdon2Script
+-- (Craftsmen's Hall) read therdon.change 0 and doonceB 0 and Disabled Therdon2, the note went out
+-- on the first joined frame (drained only once joined), and the server filed it as A's own
+-- `disabled` fact 49 ms after the login view: the cell state then hid Therdon2, and the restored
+-- doonce 1 kept the script from ever enabling him again. Such a toggle was decided on state this
+-- character does not have. From a Welcome WITH a record until the server's RestoreDone (or the
+-- gate's own 20 s timeout), a script's Enable/Disable note is not reported; the cell state that
+-- follows sets the ref as the character's world has it. A new character (no record) and the sim
+-- peer are never held: their scripts ARE the state.
+local RESTORE_HOLD_S = 20
+local restoreHeldAt = nil
+function M.holdPreRestoreToggles(on, now)
+    if on and not mp.isSystem() then restoreHeldAt = now or core.getRealTime() else restoreHeldAt = nil end
+end
+function M.preRestoreHeld() return restoreHeldAt ~= nil end
+function M.dropPreRestoreToggles(notes, now)
+    if restoreHeldAt == nil or type(notes) ~= 'table' then return notes end
+    if (now or core.getRealTime()) - restoreHeldAt >= RESTORE_HOLD_S then restoreHeldAt = nil; return notes end
+    local out, dropped = {}, 0
+    for _, note in ipairs(notes) do
+        if type(note) == 'table' and note.kind == 'enable' and note.script ~= nil then dropped = dropped + 1
+        else out[#out + 1] = note end
+    end
+    if dropped > 0 then print('[mp] script toggles before the restore: ' .. tostring(dropped) .. ' not reported') end
+    return out
+end
 local function scriptNotesTick()
     quests.reportUnclassifiedScripts() -- OT3-95
     local ok, notes = pcall(mp.takeScriptNotes)
-    if ok and notes then notes = M.coalesceEnableNotes(notes) end
+    if ok and notes then notes = M.dropPreRestoreToggles(M.coalesceEnableNotes(notes)) end
     -- OT3-307: a world script's pose settles before the meter, and a loop sound already sent is
     -- dropped there (scriptfx.take); settled poses go out once (flushPoses).
     local fx, now = objects.scriptfx, core.getRealTime()
