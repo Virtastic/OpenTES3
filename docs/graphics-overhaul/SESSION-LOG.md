@@ -1199,3 +1199,16 @@ Run-free, code read only.
   Chameleon at 0. For a plain enemy the WebGPU kept-draws suspect (finding 070) stays first. Repro recipe given,
   along with the s1481 gap: no alpha or magnitude check.
 - Plane: comment on OT3-1453.
+
+## Pass 69 (2026-12-04): OT3-1453, the WebGPU kept-draws suspect
+
+- Part 2 of `actors-invisible-after-cell-reload-ot3-1453.md`. Verdict: the kept draws cannot drop a rebuilt actor.
+  KeepSlots live on each drawable's own RecorderCallback (a new drawable has no records), every refusal falls back
+  to the full draw (no skip verdict), skinned geometry refuses each frame on its stamp, and vertex/index caches are
+  observer-erased on delete (no ABA). Weak spots: W1 a shared callback's per-pass stamp memo (a wrong mesh, never a
+  missing one), W2 MATERIAL not in attributeContent, W3 the runtime osg::Material (TransparencyUpdater,
+  AlphaController) appears never to reach the web's osg_FrontMaterial_* uniforms, which would make Part 1's D draw
+  solid. To verify with one frame.
+- s1481 has no drawn check (centre colour stats only). Pixel with/without check and a TEST_HOOKS per-node draw counter
+  proposed.
+- Plane: comment on OT3-1453.

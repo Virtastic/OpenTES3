@@ -82,3 +82,77 @@ only shows an invisible enemy as solid.
 
 P1 as a correctness item if the coordinator confirms D with the recipe (an invisible enemy that still hits is
 severe), otherwise P3. Not a graphics overhaul item: it belongs with OT3-1453 and OT3-1063.
+
+---
+
+# Part 2 (pass 69, 2026-12-04): the WebGPU kept-draws suspect, read in code
+
+Finding 070 names a second suspect: WebGPU's kept draws (OT3-1029 rounds 11-13, `wasm-build/webgpu/wg_keep.hpp`,
+`osg/osg_wgpu_bridge.cpp` `keepDraw` / `KeepSlot`, `Scene::drawKept` in `wgpu_scene.cpp`) and the arena's geometry
+caches. The question: can an actor rebuilt after a cell reload be in the scene graph but missing from the WebGPU
+draw list?
+
+## Verdict: no, not through the kept draws or the geometry caches
+
+Every path read fails safe: it draws the leaf in full or draws it from a record of that very drawable. None of them
+drops a leaf the cull visitor emitted.
+
+## Evidence (code)
+
+| # | mechanism | what the code does | can it hide a rebuilt actor? |
+|---|---|---|---|
+| K1 | **Where records live** | The `KeepSlot`s are members of the drawable's own `RecorderCallback` (`mKeep[8]`, bridge about line 4130). `RecordingCullVisitor::apply(Drawable&)` installs a new callback on any drawable that has none (about line 4631). A cell reload builds a new `Animation`, new drawables and new callbacks, so every slot starts empty (`record.valid = false`). The old callbacks die with their drawables (`~RecorderCallback` drops any pending replay). No table is keyed by a drawable address that could outlive the drawable. | no |
+| K2 | **A miss draws in full** | `WgRenderLeaf::render` (about line 4556) returns early only when `keepDraw` returns true, and `keepDraw` returns true only after `Scene::drawKept` has **issued** the draw. Every refusal (`miss`, a failed `drawKept`, overflow, no slot, a readback callback, a type other than `osg::Geometry`/`TerrainDrawable`) returns false, and the leaf then applies its StateSet and calls `_drawable->draw()`. There is no "skip" verdict. | no |
+| K3 | **Skinned bodies** | `RigGeometry::cull` applies the cull visitor to its inner double-buffered `osg::Geometry` (riggeometry.cpp line 154). So that geometry is the leaf and keepable. Its vertex array's modified count moves every frame it animates, so `geometryStamp` differs, the check refuses, and the full path draws it (`Backoff` only rate-limits *recording*, never the draw). | no |
+| K4 | **Address reuse (ABA) in the scene caches** | `vertexBuffers`/`indexBuffers` are keyed by `&geometry` / `&primitiveSet`, but both are `observer().watch`ed (bridge lines 1624, 1665). Deletion calls `Scene::forgetObject`, which erases the entries, frees the arena range at submit and bumps `recordEpoch`. A new geometry at a recycled address finds no entry and uploads. The version also mixes each array's pointer and modified count. | no |
+| K5 | **Records pin what they compare** | A slot holds `ref_ptr`s to every StateSet, attribute, uniform and array it compares by address (`pins`, `geometryPins`), so a compared address cannot be reused while a record names it (wg_keep.hpp `check`, comment at line ~575). Program relinks invalidate through the link epoch. | no |
+| K6 | **Slot key collisions** | The slot key is (chain structure, camera, not yet used this frame). A drawable drawn twice in one frame with the same key gets a second slot. All 8 slots busy returns null, and the leaf draws in full. | no |
+
+### The weak spots found (none removes a draw)
+
+- **W1, a shared callback.** `keepStamp` is memoised **per callback per pass**. If two drawables shared one
+  `RecorderCallback` (a shallow `osg::Drawable` copy copies `_drawCallback`), the second would read the first's stamp.
+  It could then replay the first's geometry at its own matrices: a **wrong** mesh, never a missing one. Templates
+  are cloned before they are ever culled, so no callback should be shared today. A `drawable->stamp` key would close it.
+- **W2, in-place Material edits.** `attributeContent` hashes BlendFunc, Depth, CullFace, ColorMask and the others,
+  but **not `MATERIAL`**. A kept draw would not see `TransparencyUpdater::apply`'s in-place `setAlpha`. This does not
+  matter in practice, because of the next point.
+- **W3 (cross-check with Part 1, D): on the web the runtime Material may never reach a shader.** The web build has
+  no fixed-function state. ShaderVisitor turns the NIF's Material into **`osg_FrontMaterial_*` uniforms once**
+  (shadervisitor.cpp lines 666-681). `TransparencyUpdater` (animation.cpp line 459) and `AlphaController`
+  (controller.cpp line 505) change only the `osg::Material` **attribute**, and nothing on the web turns that into
+  the uniforms (grep: no reader in `wasm-build/webgpu`, `components`, `apps`). If that read is right, `setAlpha(0.05)`
+  on the web changes only the blend, the bin and `colorMode = 0`, and the actor stays at its NIF alpha (about 1).
+  Path D would then show an invisible enemy **solid**, not invisible, **on both renderers**. This is unverified:
+  it needs one frame of an Invisibility-ed NPC on WebGL2 (s990 hook, pass 67 batch item 28). It is worth a ticket
+  of its own, because the same gap would also make every NiAlphaController fade inert on the web.
+
+## So what is left for "invisible but still fights"
+
+- On the renderer side, if WebGPU loses the enemy at all, the cause is **outside** the kept draws: a pipeline or
+  bind group that fails to build for the new drawable (`skip()` paths counted in `stats.skipped` /
+  `missingModules`), or culling (occlusion queries, `gQueryGeometries`). Those paths fail the same way on first load
+  as on a reload, so they would not be specific to a reload.
+- `HARNESS_WGKEEP=0` (step 3 of finding 070) remains the cheap way to split the cases, and these notes predict it
+  changes nothing.
+
+## Repro outline, WebGPU only
+
+s1481 today: every check is the engine's word, plus a saved frame with the **centre's colour statistics**
+(`frameStats`, region 0.4/0.3/0.2/0.4). The file name carries `webgpu` when `SMOKE_GL` says so. That is **not a
+drawn check**: nothing compares the frame with and without the enemy, and nothing counts the enemy's draws.
+
+1. Bake `OMW_WEBGPU=1 TEST_HOOKS=1`. Run `HARNESS_RENDERER=both S1481_ONLY=chase,cave` with 1 lane and no retry.
+2. **A pixel check:** in each `face:` step, take a frame stat with the enemy in view, then one with A turned 180 degrees
+   (the same light, no enemy). Assert that the centre colour distance between the two exceeds a threshold learned on
+   WebGL2. An enemy that is not drawn gives a near-zero difference.
+3. **A draw check (needs a test hook, engine code, not this ticket):** a `TEST_HOOKS` counter in `RecorderCallback`
+   that counts draws (kept and full) for the leaves under a named node (the enemy's `mObjectRoot`), exposed like
+   `__omwWgpuPerf`. Assert more than 0 per frame after the return. It also tells kept draws (`keptDraws`) from
+   full draws.
+4. Repeat with `?wgkeep=0` (`HARNESS_WGKEEP=0`). The prediction from this note: the same result on both.
+
+## Priority
+
+The kept-draws suspect: P3 (demoted; the code read clears it). W3: P2 to verify (one frame), P1 if confirmed,
+because it changes Part 1's verdict and every alpha fade on the web. W1: P4 hardening.
