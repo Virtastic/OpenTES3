@@ -606,3 +606,33 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
 - **Found: finding 132** (OT3-1596): used greater powers were not in the record, so every relog
   recharged them (and a character switch in one tab inherited the last one's). Fixed: engine
   getter/setter, PlayerPowers, doc.powers, restore at join. Needs the engine rebake.
+
+## Pass 61 (2026-12-04): audit of the save-game-only class (finding 132's class)
+
+What a vanilla save keeps for the player (ESM::Player, NpcStats/CreatureStats, ESMStore dynamic
+records, per-cell fog) against the server's character doc and the join restore:
+
+| state | in the doc / restored? |
+|---|---|
+| used greater powers | yes since finding 132 (`powers`) |
+| active effects | yes (`actives`, restoreActives) |
+| journal, topics, topic log | yes (`journal`, `journalLog`, `topics`, `topicLog`) |
+| world-map exploration, local-map fog | yes (`explored`; the fog of an explored cell starts clear, world.lua) |
+| mark | yes (`mark`) |
+| bounty; crime ids and witnesses | `bounty`; crime ids per witness live in mwmp/puppets.cpp (avatarPaidCrimeId), not the client save |
+| custom spells, potions, enchantments | yes (records.db, RecordsSync) |
+| spellbook, selected spell/item | yes (`spells`, `spellSrc`, `selection`) |
+| level progress, attribute/specialization increases, skill progress | yes (`stats.levelProgress`, `stats.skillProgress`) |
+| reputation, werewolf kills, PCKnownWerewolf | yes (`stats.reputation`, `stats.werewolfKills`, `kw`) |
+| werewolf form and saved human stats | form yes (`appearance.isWerewolf`); current OpenMW keeps the human values as bases under werewolf modifiers, so the declared bases are the human ones and the restore's setWerewolf lays the modifiers again |
+| stolen-item flags | yes (`stolen`) |
+| item condition, charge, soul, torch burn time | yes (`itemStates`, lights as `own` condition) |
+| equipped items incl. torch | yes (`equipment`) |
+| **item pushed aside by a bound item (mPreviousItems)** | **no: finding 133 (OT3-1597), fixed** |
+| quick keys, map notes | yes (`quickKeys`, `mapNotes`) |
+| books read (skill books) | yes (`usedBooks`) |
+| factions, expulsion, reactions | yes (`factions`, `factionReactions`) |
+| Corprus worsenings (ActiveSpellParams mWorsenings/mNextWorsening) | no, low: a relog resets the count, so the Fortify Strength/Endurance share of the worsenings goes (the attribute damage stays, it is declared as damage) and the next worsening is a day after the login. Only during A2_2 to A2_3; not fixed in this pass, noted |
+| draw state, auto-move, drowning timer, last known exterior position | no, cosmetic or seconds-long; vanilla-visible only as a sheathed weapon after a relog. Left |
+
+- **Found: finding 133** (OT3-1597). Server only; boundequip.test.ts fails on the old code.

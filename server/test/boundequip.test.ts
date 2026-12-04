@@ -76,3 +76,30 @@ test('a conjured bound dagger stays in the relayed equipment across snapshots, a
   const eq = norm(doc['equipment'] ?? {});
   assert.deepEqual(eq, { 10: 'common_ring_01' }, 'the stored equipment leaves the conjured slot out');
 });
+
+// OT3-1597 (finding 133): the item a conjured one pushed out of its slot stays the slot's in the
+// record (vanilla: Player::mPreviousItems, re-equipped when the effect ends). Before, a relog while
+// Bound Dagger was out came back with the real dagger taken off for good.
+test('a bound item over a worn one keeps the worn one stored for its slot, while the pack holds it', async (t) => {
+  const dataDir = tmpDataDir();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { limits: { maxConnsPerIp: 16, loginPerMinPerIp: 60 } } });
+  t.after(() => server.close());
+  const a = await TestClient.connect(server.port); t.after(() => a.close());
+  const { welcome } = await a.joinAsNew('Swapper');
+  const charId = welcome['characterId'] as string;
+  a.sendCellChange('0,0', 0, 0, 0); await a.waitEvent('PlayerCellChange');
+  a.sendEvent('PlayerInventory', { items: [{ id: 'iron dagger', n: 1 }, { id: 'common_shoes_01', n: 1 }] });
+  await sleep(100);
+  a.sendEvent('PlayerEquipment', { slots: new Map<number, string>([[16, 'iron dagger'], [7, 'common_shoes_01']]) });
+  await sleep(100);
+  // Bound Dagger over the dagger, Bound Boots over the shoes, a bound gauntlet over a slot the
+  // record never had (nothing to keep), then the next claim mid-spell keeps both.
+  a.sendEvent('PlayerEquipment', { slots: new Map<number, string>([[16, 'bound_dagger'], [7, 'bound_boots'], [5, 'bound_gauntlet_left']]) });
+  await sleep(100);
+  a.sendEvent('PlayerEquipment', { slots: new Map<number, string>([[16, 'bound_dagger'], [7, 'bound_boots'], [5, 'bound_gauntlet_left']]) });
+  await sleep(100);
+  a.close(); await a.closed; await sleep(300); await server.close();
+  const doc = readPlayerDoc(dataDir, charId);
+  assert.deepEqual(norm(doc?.['equipment'] ?? {}), { 16: 'iron dagger', 7: 'common_shoes_01' }, 'the real dagger and shoes stay their slots\'');
+});

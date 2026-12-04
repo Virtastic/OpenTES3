@@ -415,8 +415,20 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   // acquisition credit lasted (to the next 2 s snapshot); the next claim relayed the set without
   // it, viewers saw an empty hand, and the peer's avatar shed the blade it was fighting with.
   const stored: Record<number, string> = {};
+  // OT3-1597 (finding 133): THE ITEM A BOUND ONE PUSHED ASIDE STAYS THE SLOT'S. The engine keeps it
+  // in Player::mPreviousItems (a save game carried it) and puts it back on when the effect ends; the
+  // record had no copy, so a relog while a Bound Dagger or Bound Boots was out came back with the
+  // real weapon or boots taken off for good (the slot was simply left out). The stored item of a
+  // slot a conjured one now fills is kept while the pack still holds it: the restore wears it, and a
+  // bound effect restored with the actives conjures over it and gives it back at its end, as vanilla.
+  const before = ctx.store.getCached(player.charId)?.equipment;
   for (const [k, id] of Object.entries(claim.slots)) {
-    if (isConjuredBound(id)) { kept[Number(k)] = id; continue; }
+    if (isConjuredBound(id)) {
+      kept[Number(k)] = id;
+      const prev = before?.[Number(k)];
+      if (typeof prev === 'string' && !isConjuredBound(prev) && (!held || held.has(prev.toLowerCase()))) stored[Number(k)] = prev;
+      continue;
+    }
     if (held && !held.has(id.toLowerCase())) missing.push(id); else kept[Number(k)] = stored[Number(k)] = id;
   }
   if (missing.length > 0 && !final) {
