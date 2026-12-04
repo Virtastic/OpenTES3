@@ -3376,7 +3376,7 @@ do
     and lb:find('api["resurrect"] = [luaManager = context.mLuaManager](\n                               sol::optional<sol::object> who, sol::optional<sol::table> opts)', 1, true) ~= nil)
   -- #296: visible NPC magic travels by instance.
   check('the holder diffs visible actives into ActorEffects and puppets add/remove them',
-    ac:find("mp.sendEvent('ActorEffects', withAddr({ cellKey = cellKey, epoch = epoch, add = add, remove = remove }, obj))", 1, true) ~= nil
+    ac:find("mp.sendEvent('ActorEffects', withAddr({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj))", 1, true) ~= nil
     and ac:find('actors.handlers.MP_ActorEffects = function(data)', 1, true) ~= nil
     and ac:find('paralyze = true', 1, true) ~= nil
     and ws:find("'ActorCellChange', 'ActorEffects'", 1, true) ~= nil)
@@ -19668,7 +19668,7 @@ do
   local names = { core = { getRealTime = function() return 1 end }, batchesIn = 0, ghosts = { isGhostNet = function() return false end },
     actorOf = function(e) return e.o end, types = { Player = { objectIsInstance = function(o) return o.recordId == 'player' end } },
     refKeyOf = function(o) return 'k:' .. o.id end, puppetActors = pa, guard = freshGuard(),
-    actors = { handlers = {}, cellKeyFor = function() return '0,0' end,
+    actors = { handlers = {}, cellKeyFor = function() return '0,0' end, dropRelayedFx = function() end,
       isDisabled = function(o) local ok, en = pcall(function() return o.enabled end) return ok and en == false end } }
   local mb = excerpt(AC, 'actors.handlers.MP_ActorMoveBatch = function(batch)\n', '\n-- The holder says an actor has LEFT', nil,
     'return actors.handlers.MP_ActorMoveBatch', names)
@@ -24784,7 +24784,7 @@ do
     av:find('local applied, glow = EffectFx.split(rec, indexes, VISIBLE_EFFECT)', 1, true) ~= nil and av:find('M.effectFxOf = effectFxOf', 1, true) ~= nil)
   check('the NPC holder sends glow and self beside the applied effects (an older client adds what it always did)',
     ac:find('elseif e.index ~= nil and actors.effectfx.GLOW_ONLY[e.id] then glow[#glow + 1] = e.index end', 1, true) ~= nil
-    and ac:find('glow = #v.glow > 0 and v.glow or nil, self = v.self or nil }', 1, true) ~= nil)
+    and ac:find('glow = #v.glow > 0 and v.glow or nil, self = v.self or nil,', 1, true) ~= nil)
   check('an NPC copy bursts only for a self-cast spell, glows for any, and drops the glow on the remove',
     ac:find("local burst = rec and sp.self == true and type(sp.effects) == 'table' and Fx.idsAt(rec, sp.effects) or {}", 1, true) ~= nil
     and ac:find("obj:sendEvent('MP_EffectFx', { unglow = localId })", 1, true) ~= nil)
@@ -25464,6 +25464,61 @@ do
   check('global.lua gathers the summons before the avatar moves, and carries them in the door carry',
     a ~= nil and c ~= nil and m ~= nil and a < c and c < m
     and g:find('for _, s in ipairs(summons or {}) do', 1, true) ~= nil)
+end
+
+print('OT3-1453: a copy never keeps the holder\'s Invisibility it was not told about (MP_ActorEffects full sets, drop on detach/attach, elapsed)')
+do
+  package.loaded['scripts.mp.effectfx'] = nil
+  local Fx = dofile('./openmw/files/data/scripts/mp/effectfx.lua')
+  check('elapsedOf: the largest time a timed effect has run', Fx.elapsedOf and Fx.elapsedOf({ effects = {
+    { duration = 20, durationLeft = 15 }, { duration = 30, durationLeft = 22 }, { duration = nil } } }) == 8)
+  local plan = Fx.plan or function() return nil, nil end
+  local add, drop = plan({ invis = true }, { invis = true }, {}, true, {})
+  check('plan: a full set that no longer names a relayed id drops it', add and #add == 0 and #drop == 1 and drop[1] == 'invis')
+  add, drop = plan({ invis = true }, { invis = true }, { 'invis' }, true, {})
+  check('plan: a re-sent id still on the copy is not added twice', add and #add == 0 and #drop == 0)
+  add, drop = plan({ invis = true }, {}, { 'invis' }, true, {})
+  check('plan: a re-sent id the copy lost is added again', add and #add == 1 and #drop == 0)
+
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({ system = false })
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end, toLocal = function(x) return x end, toNet = function(x) return x end,
+    netIdOf = function() return nil end, ownCellKeyFn = function() return nil end })
+  local book, nextId, addOpts = {}, 0, {}
+  setmetatable(book, { __index = {
+    add = function(self, o) nextId = nextId + 1; addOpts[#addOpts + 1] = o
+      self[#self + 1] = { id = o.id, activeSpellId = 'a' .. nextId, temporary = true } end,
+    remove = function(self, aid) for i = #self, 1, -1 do if self[i].activeSpellId == aid then table.remove(self, i) end end end,
+  } })
+  env.types.Actor.activeSpells = function() return book end
+  local valid = true
+  local npc = { id = 'tv', recordId = 'tanisie verethi', isValid = function() return valid end,
+    addScript = function() end, sendEvent = function() end }
+  local function count(id) local n = 0; for _, a in ipairs(book) do if a.id == id then n = n + 1 end end; return n end
+  actors.handlers.MP_ActorAuthorityInfo({ cellKey = 'cave', holderId = 9, epoch = 1 })
+  check('attached as a puppet', actors.puppetNetActor(npc, 'cave') == true)
+  actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true,
+    add = { { id = 'invis20', effects = { 0 }, elapsed = 6 } }, remove = {} })
+  check('the holder\'s Invisibility goes on the copy with the time it has run', count('invis20') == 1 and addOpts[1] and addOpts[1].elapsed == 6,
+    tostring(addOpts[1] and addOpts[1].elapsed))
+  actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true,
+    add = { { id = 'invis20', effects = { 0 }, elapsed = 8 } }, remove = {} })
+  check('a refresh of the same set adds nothing', count('invis20') == 1)
+  -- We leave through the door: the cell unloads, the dispel's remove reaches nobody.
+  valid = false
+  actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, add = {}, remove = { { id = 'invis20' } } })
+  check('(the remove while away is lost: the body is not there)', count('invis20') == 1)
+  pcall(actors.tick, 1) -- the prune drops the row of a body that is gone
+  valid = true
+  actors.puppetNetActor(npc, 'cave') -- we came back: attached again
+  check('on return the stale Invisibility is off the copy (it was drawn at alpha 0.05)', count('invis20') == 0, tostring(count('invis20')))
+  -- And a catch-up full set that names nothing drops a relayed spell from a copy that stayed valid.
+  actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, add = { { id = 'cham', effects = { 0 } } }, remove = {} })
+  actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, add = {}, remove = {} })
+  check('an empty full set takes a relayed Chameleon off', count('cham') == 0)
+  package.loaded['scripts.mp.actors'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),

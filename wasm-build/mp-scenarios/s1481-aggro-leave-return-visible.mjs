@@ -9,7 +9,9 @@
 // its probe row exists (it is in the engine's active actors, so enabled and drawn), it is not in
 // actorProbeOff (disabled), it is not "far", and the holder's newest pose for that body
 // (__omwActorTap, the stream from the peer) is fresh and within 400 u of where the client draws
-// it. A dead enemy must show as a corpse (row dead), never vanish.
+// it. A dead enemy must show as a corpse (row dead), never vanish. And (OT3-1453) the row carries
+// no Invisibility (and, outside a private fight, no Chameleon) magnitude: a relayed effect the
+// copy kept after a remove it missed while away was drawn at alpha 0.05 while it still fought.
 //   1. INTERIOR, ALONE (B far outside): A walks into Addamasartus, pulls tanisie verethi (Fight 90)
 //      with one 1 hp blow (the peer names A), leaves through the door and comes straight back.
 //   2. INTERIOR, ALONE, AFTER THE RESET: the same, but A waits outside until the peer says the
@@ -81,6 +83,12 @@ function whyHidden(v, rec, { dead = false, loose = false } = {}) {
   if (!r) return `no probe row for ${rec} (not an active actor${v.off ? '; DISABLED on this client (actorProbeOff)' : ''})`;
   if (r.enabled === false) return 'row disabled';
   if (r.far) return 'row is "far" (past the processing range)';
+  // OT3-1453: the STATE that draws it see-through (CharacterController::setVisibility: an
+  // Invisibility modifier = alpha 0.05 on a non-player), read from the engine and not the frame,
+  // so a stale relayed effect fails whatever the renderer draws. Rows from an engine without the
+  // probe field (inv/cham undefined) pass as before. A private fight's copy may be a ghost (75).
+  if (Number(r.inv) > 0) return `Invisibility magnitude ${r.inv} on this client's copy (drawn at alpha 0.05)`;
+  if (!loose && Number(r.cham) > 0) return `Chameleon magnitude ${r.cham} on this client's copy (drawn faded)`;
   if (dead) return r.dead ? null : 'alive, expected its corpse';
   if (r.dead) return 'dead';
   if (loose) return null; // a private fight's copy streams under its phase: the row is the proof

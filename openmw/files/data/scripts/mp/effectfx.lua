@@ -144,4 +144,41 @@ function M.diff(shown, wanted)
     return add, remove
 end
 
+-- OT3-1453: how long a holder's active spell has already run (seconds), the largest over its
+-- timed effects: the copy is added with `elapsed`, so it expires with the holder's and not a full
+-- duration later. 0 when nothing is timed (or unreadable): exactly the old add.
+function M.elapsedOf(sp)
+    local best = 0
+    pcall(function()
+        for _, e in ipairs(sp.effects or {}) do
+            local d, l = e.duration, e.durationLeft
+            if type(d) == 'number' and type(l) == 'number' and d > l then best = math.max(best, d - l) end
+        end
+    end)
+    return best
+end
+
+-- OT3-1453: what a copy does with one ActorEffects message. `relayed` = the record ids this client
+-- added to the copy from earlier messages (and still holds); `named` = the ids in data.add.
+-- A `full` message is the holder's WHOLE visible set: every relayed id it does not name is gone on
+-- the holder (expired or dispelled while we were away, or a remove we never got) and is dropped.
+-- An id already relayed and still on the copy is not added again (the holder re-sends its set).
+-- Returns the ids to add and the ids to drop, sorted.
+function M.plan(relayed, onCopy, named, full, removed)
+    local add, drop, seen, want = {}, {}, {}, {}
+    for _, id in ipairs(named or {}) do want[id] = true end
+    for _, id in ipairs(named or {}) do
+        if not seen[id] then
+            seen[id] = true
+            if not (relayed[id] and onCopy[id]) then add[#add + 1] = id end
+        end
+    end
+    local dropSet = {}
+    if full then for id in pairs(relayed) do if not want[id] then dropSet[id] = true end end end
+    for _, id in ipairs(removed or {}) do if not want[id] then dropSet[id] = true end end
+    for id in pairs(dropSet) do drop[#drop + 1] = id end
+    table.sort(add); table.sort(drop)
+    return add, drop
+end
+
 return M

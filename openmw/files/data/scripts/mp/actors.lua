@@ -94,6 +94,12 @@ local ACTOR_VISIBLE_EFFECT = { invisibility = true, chameleon = true, light = tr
 -- OT3-1063 (finding 012): what relayed magic SHOWS on a copy (scripts/mp/effectfx.lua). A module
 -- field, not a local: this chunk's local count is near the 5.4 compiler's limit (see placeheal).
 actors.effectfx = require('scripts.mp.effectfx')
+-- OT3-1453: refKey -> { [local record id] = true }, what this client added to a copy from the
+-- holder's ActorEffects. Kept across reset and cell unloads (the spell stays on the stored copy):
+-- dropped when the puppet detaches or attaches again (actors.dropRelayedFx), or when a `full`
+-- set no longer names it. Module fields: this chunk's locals are near the 5.4 limit.
+actors.fxRelayed = {}
+actors.FX_REFRESH_S = 2
 local function visibleActives(obj)
     -- activeSpellId -> { id = record, effects = { zero-based indexes applied on a copy },
     -- glow = { indexes only SHOWN there: a shield, a burning body (effectfx.GLOW_ONLY) },
@@ -110,7 +116,8 @@ local function visibleActives(obj)
                 if #idx > 0 or #glow > 0 then
                     local own = false
                     pcall(function() own = sp.caster ~= nil and sp.caster.id == obj.id end)
-                    out[sp.activeSpellId] = { id = sp.id, effects = idx, glow = glow, self = own }
+                    out[sp.activeSpellId] = { id = sp.id, effects = idx, glow = glow, self = own,
+                        elapsed = actors.effectfx.elapsedOf(sp) } -- OT3-1453: the copy expires with this one
                 end
             end
         end
@@ -800,24 +807,39 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         end
         -- Visible magic, diffed by instance on the equipment beat (#296): an add per new
         -- instance, a remove per expiry/dispel. Record ids travel in wire form.
+        -- OT3-1453: a diff alone left a copy wrong for good. A client that came in late never
+        -- heard the adds, and one that was away (load screen) missed the remove and kept the
+        -- holder's Invisibility, drawn at alpha 0.05 while it still fought. So every send is the
+        -- WHOLE visible set (`full`, each add with the time it has already run), and while the set
+        -- is not empty it is sent again every FX_REFRESH_S (catchUpCell also forces one at once):
+        -- the copy drops what the holder no longer names and adds what it lacks (MP_ActorEffects).
         if not tracked.nextFx or now >= tracked.nextFx then
             tracked.nextFx = now + EQUIP_MIN_INTERVAL
             local present = visibleActives(obj)
-            local add, remove = {}, {}
-            for aid, v in pairs(present) do
-                if not (tracked.fx and tracked.fx[aid]) then
-                    -- OT3-1063: `glow` and `self` ride beside `effects`, which stays the applied list
-                    -- (a client that predates them adds exactly what it always did).
-                    add[#add + 1] = { id = deps.toNet(v.id), effects = v.effects,
-                        glow = #v.glow > 0 and v.glow or nil, self = v.self or nil }
-                end
-            end
+            local changed = tracked.fx == nil
+            for aid in pairs(present) do if not (tracked.fx and tracked.fx[aid]) then changed = true end end
+            local remove = {}
             for aid, v in pairs(tracked.fx or {}) do
-                if not present[aid] then remove[#remove + 1] = { id = deps.toNet(v.id) } end
+                if not present[aid] then remove[#remove + 1] = { id = deps.toNet(v.id) }; changed = true end
             end
+            local due = next(present) ~= nil and now >= (tracked.fxRefresh or 0)
+            local hadAny = tracked.fx ~= nil and next(tracked.fx) ~= nil
             tracked.fx = present
-            if #add > 0 or #remove > 0 then
-                mp.sendEvent('ActorEffects', withAddr({ cellKey = cellKey, epoch = epoch, add = add, remove = remove }, obj))
+            if next(present) ~= nil then tracked.fxEver = true end
+            -- A newcomer (catchUpCell) hears even an EMPTY set of an actor that ever had one: its
+            -- copy may still carry what expired or was dispelled while it was away.
+            local catch = tracked.fxCatchUp and tracked.fxEver
+            tracked.fxCatchUp = nil
+            if (changed and (next(present) ~= nil or #remove > 0 or hadAny)) or due or catch then
+                tracked.fxRefresh = now + actors.FX_REFRESH_S
+                local add = {}
+                for _, v in pairs(present) do
+                    -- OT3-1063: `glow` and `self` ride beside `effects`, which stays the applied list.
+                    add[#add + 1] = { id = deps.toNet(v.id), effects = v.effects,
+                        glow = #v.glow > 0 and v.glow or nil, self = v.self or nil,
+                        elapsed = (v.elapsed or 0) > 0 and v.elapsed or nil }
+                end
+                mp.sendEvent('ActorEffects', withAddr({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj))
             end
         end
 
@@ -1082,6 +1104,7 @@ local function attachActorPuppets(cellKey)
             end)
             if ok then
                 puppetActors[key] = { obj = obj, cellKey = actors.cellKeyFor(key, obj) }
+                actors.dropRelayedFx(key, obj) -- OT3-1453: the holder re-sends what still holds
                 -- Died before we got here: the world says so; the body must agree.
                 if pendingDeaths[key] then
                     pendingDeaths[key] = nil
@@ -1107,6 +1130,7 @@ local function detachActorPuppetsInCell(cellKey, degraded)
             -- Only signal: the puppet re-enables AI and removes ITSELF (see puppet.lua's
             -- MP_Detach). Removing the script from here raced the queued event and left
             -- mDisableAI stuck on, freezing the cell's NPCs on every peer restart.
+            actors.dropRelayedFx(key, p.obj) -- OT3-1453: nobody sends its remove once we are gone
             pcall(function() p.obj:sendEvent('MP_Detach', { degraded = degraded == true }) end)
             puppetActors[key] = nil
         end
@@ -1357,6 +1381,7 @@ actors.handlers.MP_ActorAuthorityInfo = function(data)
             for key in pairs(held) do detachActorPuppetsInCell(key, true) end
             actors.unpremark(nil)
             for key, p in pairs(puppetActors) do
+                actors.dropRelayedFx(key, p.obj) -- OT3-1453
                 if p.obj:isValid() then pcall(function() p.obj:sendEvent('MP_Detach', { degraded = true }) end) end
                 puppetActors[key] = nil
             end
@@ -1407,6 +1432,7 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
                 end)
                 if ok then
                     puppetActors[key] = { obj = obj, cellKey = actors.cellKeyFor(key, obj) }
+                    actors.dropRelayedFx(key, obj) -- OT3-1453: the holder re-sends what still holds
                     -- OT3-1163: a death it missed while not puppeted (MP_ActorDeath, a cell record)
                     -- is applied now, as the cell sweep's attach does (attachActorPuppets).
                     if pendingDeaths[key] then
@@ -1438,6 +1464,7 @@ actors.handlers.MP_ActorCellChange = function(data)
     -- pose, which is the same path an actor entering a cell already takes.
     local p = puppetActors[key]
     if p then
+        actors.dropRelayedFx(key, p.obj) -- OT3-1453
         pcall(function() p.obj:sendEvent('MP_Detach', {}) end)
         puppetActors[key] = nil
     end
@@ -1472,7 +1499,7 @@ actors.handlers.MP_ActorHandoff = function(data)
         return
     end
     local ok = pcall(function() obj:addScript('scripts/mp/puppet.lua', { actorKey = key }) end)
-    if ok then puppetActors[key] = { obj = obj, cellKey = data.cellKey } end
+    if ok then puppetActors[key] = { obj = obj, cellKey = data.cellKey }; actors.dropRelayedFx(key, obj) end -- OT3-1453
 end
 
 actors.handlers.MP_ActorStatsDynamic = function(data)
@@ -1500,45 +1527,84 @@ end
 actors.handlers.MP_ActorEffects = function(data)
     local obj = actorOf(data)
     if not obj or not puppetActors[refKeyOf(obj)] then return end
+    local key = refKeyOf(obj)
     local spells = types.Actor.activeSpells(obj)
     local Fx = actors.effectfx
+    local relayed = actors.fxRelayed[key] or {}
+    actors.fxRelayed[key] = relayed
+    -- OT3-1453: what is on the copy now (relayed adds carry caster = the actor itself).
+    local onCopy = {}
+    pcall(function()
+        for _, active in pairs(spells) do
+            if active.temporary and active.id then onCopy[active.id] = true end
+        end
+    end)
+    local named, byId, removed = {}, {}, {}
     for _, sp in ipairs(data.add or {}) do
         local localId = sp.id and deps.toLocal(sp.id)
         if localId and type(sp.effects) == 'table' and #sp.effects > 0 then
-            pcall(function()
-                spells:add({ id = localId, effects = sp.effects, caster = obj, stackable = true,
-                    ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true, quiet = true })
-            end)
-        end
-        -- OT3-1063 (finding 012): what it SHOWS on the copy. The burst only for a spell the actor
-        -- cast on itself: a player's spell on it already burst where it struck (the caster's seam,
-        -- an observer's cosmetic bolt). The glow of a shield or a burning body, never applied here.
-        if localId then
-            local rec = Fx.recordOf(core, types, localId)
-            local glow = rec and type(sp.glow) == 'table' and Fx.idsAt(rec, sp.glow) or {}
-            local burst = rec and sp.self == true and type(sp.effects) == 'table' and Fx.idsAt(rec, sp.effects) or {}
-            if #glow > 0 or #burst > 0 then
-                pcall(function()
-                    obj:sendEvent('MP_EffectFx', { burst = #burst > 0 and burst or nil,
-                        glow = #glow > 0 and { key = localId, ids = glow, ttl = Fx.ttlOf(rec, sp.glow), sound = sp.self == true } or nil })
-                end)
-            end
+            named[#named + 1] = localId
+            byId[localId] = byId[localId] or sp
         end
     end
     for _, sp in ipairs(data.remove or {}) do
         local localId = sp.id and deps.toLocal(sp.id)
-        if localId then pcall(function() obj:sendEvent('MP_EffectFx', { unglow = localId }) end) end
-        if localId then
+        if localId then removed[#removed + 1] = localId end
+    end
+    local toAdd, toDrop = Fx.plan(relayed, onCopy, named, data.full == true, removed)
+    for _, localId in ipairs(toDrop) do
+        actors.removeRelayedSpell(obj, spells, localId)
+        relayed[localId] = nil
+    end
+    for _, localId in ipairs(toAdd) do
+        local sp = byId[localId]
+        local elapsed = type(sp.elapsed) == 'number' and sp.elapsed > 0 and sp.elapsed or nil
+        local ok = pcall(function()
+            spells:add({ id = localId, effects = sp.effects, caster = obj, stackable = true, elapsed = elapsed,
+                ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true, quiet = true })
+        end)
+        if ok then relayed[localId] = true end
+        -- OT3-1063 (finding 012): what it SHOWS on the copy. The burst only for a spell the actor
+        -- cast on itself: a player's spell on it already burst where it struck (the caster's seam,
+        -- an observer's cosmetic bolt). The glow of a shield or a burning body, never applied here.
+        local rec = Fx.recordOf(core, types, localId)
+        local glow = rec and type(sp.glow) == 'table' and Fx.idsAt(rec, sp.glow) or {}
+        local burst = rec and sp.self == true and type(sp.effects) == 'table' and Fx.idsAt(rec, sp.effects) or {}
+        if #glow > 0 or #burst > 0 then
             pcall(function()
-                for _, active in pairs(spells) do
-                    if active.temporary and active.id == localId and active.activeSpellId then
-                        spells:remove(active.activeSpellId)
-                        break
-                    end
-                end
+                obj:sendEvent('MP_EffectFx', { burst = #burst > 0 and burst or nil,
+                    glow = #glow > 0 and { key = localId, ids = glow, ttl = Fx.ttlOf(rec, sp.glow), sound = sp.self == true } or nil })
             end)
         end
     end
+end
+
+-- One relayed spell off a copy, and its glow (OT3-1453; the #296 remove path).
+function actors.removeRelayedSpell(obj, spells, localId)
+    pcall(function() obj:sendEvent('MP_EffectFx', { unglow = localId }) end)
+    pcall(function()
+        local list = spells or types.Actor.activeSpells(obj)
+        local ids = {} -- every instance (the adds are stackable), collected before removing any
+        for _, active in pairs(list) do
+            if active.temporary and active.id == localId and active.activeSpellId then ids[#ids + 1] = active.activeSpellId end
+        end
+        for _, aid in ipairs(ids) do list:remove(aid) end
+    end)
+end
+
+-- OT3-1453: every spell this client relayed onto the copy `key` comes off, when the puppet
+-- detaches (nobody will send its remove any more) and when it attaches again (a remove sent while
+-- we were away, or the cell was unloaded, never came; the holder re-sends what still holds).
+-- A body that is not valid keeps the record, so the next attach drops it.
+function actors.dropRelayedFx(key, obj)
+    local relayed = key and actors.fxRelayed[key]
+    if not relayed or next(relayed) == nil then return end
+    local okV, valid = pcall(function() return obj ~= nil and obj:isValid() end)
+    if not (okV and valid) then return end
+    local okS, spells = pcall(types.Actor.activeSpells, obj)
+    if not okS then return end
+    for localId in pairs(relayed) do actors.removeRelayedSpell(obj, spells, localId) end
+    actors.fxRelayed[key] = nil
 end
 
 -- PERSONAL DISPOSITION (OT3-155, OT3-278): how an NPC feels about a character = the SHARED
@@ -2267,6 +2333,7 @@ function actors.sendHome(obj, why)
     if type(homeKey) ~= 'string' then actors.homeSkip(key, 'sendHome ' .. key .. ': no home cell key'); return false end
     local p = puppetActors[key]
     if p then
+        actors.dropRelayedFx(key, p.obj) -- OT3-1453
         pcall(function() p.obj:sendEvent('MP_Detach', {}) end)
         puppetActors[key] = nil
     end
@@ -3072,6 +3139,7 @@ function actors.catchUpCell(cellKey)
     if not cell then return end
     for _, tracked in pairs(cell.actors) do
         tracked.dispVal, tracked.equipFp = nil, nil
+        tracked.fxRefresh, tracked.nextFx, tracked.fxCatchUp = nil, nil, true -- OT3-1453: the newcomer hears the visible magic at once
     end
 end
 
@@ -3102,7 +3170,7 @@ function actors.puppetNetActor(obj, cellKey)
     local key = refKeyOf(obj)
     if puppetActors[key] then return true end
     local ok = pcall(function() obj:addScript('scripts/mp/puppet.lua', { actorKey = key }) end)
-    if ok then puppetActors[key] = { obj = obj, cellKey = cellKey } end
+    if ok then puppetActors[key] = { obj = obj, cellKey = cellKey }; actors.dropRelayedFx(key, obj) end -- OT3-1453
     return ok
 end
 
@@ -3535,6 +3603,15 @@ function actors.tick(now)
                 -- OT3-903: where the HOLDER has this body (z of the newest pose), for a puppet.
                 if puppeted then row.hz = (puppetActors[refKeyOf(obj)] or {}).hz end
                 pcall(function() row.fight = types.Actor.stats.ai.fight(obj).modified end)
+                -- OT3-1453: what draws it see-through (CharacterController::setVisibility: any
+                -- Invisibility modifier = alpha 0.05 on a non-player; Chameleon fades it): the
+                -- STATE, so a scenario catches a stale relayed effect whatever the renderer draws.
+                pcall(function()
+                    local fx = types.Actor.activeEffects(obj)
+                    local iv, ch = fx:getEffect('invisibility'), fx:getEffect('chameleon')
+                    row.inv = iv and iv.magnitude or 0
+                    row.cham = ch and ch.magnitude or 0
+                end)
                 -- @testhook end
             end
         end
@@ -3576,6 +3653,7 @@ function actors.reset()
             -- every puppeted NPC frozen for good after a disconnect. The same trap is
             -- documented at the handoff site above; it just was not applied here. The puppet
             -- removes itself via mpPuppetDetached once AI is back on.
+            actors.dropRelayedFx(key, p.obj) -- OT3-1453
             pcall(function() p.obj:sendEvent('MP_Detach', {}) end)
         end
     end

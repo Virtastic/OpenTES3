@@ -126,6 +126,30 @@ ghost parts alone. `HARNESS_RENDERER=both` on an `OMW_WEBGPU=1 TEST_HOOKS=1` eng
 
 None: no root cause was proven by the first hunt.
 
+## Fix 2 (OT3-1453): relayed visible magic left on a copy across a load screen
+
+Path D of `docs/graphics-overhaul/actors-invisible-after-cell-reload-ot3-1453.md`. The holder sent `ActorEffects` as
+add/remove deltas only; a client applied them only while the body was an attached puppet; a remove sent while the
+player was away (load screen, cell unloaded) was dropped; the copy's own timer does not run while its cell is inactive,
+and the add gave it the record's full duration. On return the copy kept the Invisibility modifier and
+`CharacterController::setVisibility` drew the enemy at alpha 0.05 while it fought.
+
+- holder (actors.lua equipment beat): every send is the WHOLE visible set (`full = true`), each add with `elapsed`
+  (effectfx `elapsedOf`: the time it has already run), re-sent every `FX_REFRESH_S` (2 s) while non-empty;
+  `catchUpCell` (a player entering) forces one at once, empty too for an actor that ever had one;
+- client (`MP_ActorEffects`): `effectfx.plan` drops every relayed id a full set no longer names and adds only what the
+  copy lacks (no double add on a refresh); `activeSpells:add` gets `elapsed`, so the copy expires with the holder's;
+- `actors.fxRelayed` remembers what was relayed onto each copy; `actors.dropRelayedFx` takes it all off when the puppet
+  detaches (every MP_Detach site) and when it attaches again (a body that came back after an unload);
+- probe (test hook): actor rows carry `inv` / `cham` (Invisibility / Chameleon magnitude). s1481's `whyHidden` fails a
+  row with any Invisibility (or Chameleon outside a private fight), so the state is checked whatever the renderer draws.
+
+Tests: Lua runner block "OT3-1453: a copy never keeps the holder's Invisibility..." (elapsedOf, plan, then a puppet
+given a 20 s Invisibility, the remove lost while the body is unloaded, and the return: the copy is clean). 9 of its 10
+checks fail on the old code. Not done: s1481 has no leg that gives the enemy an effect on the peer (no peer-side spell
+hook exists for scenarios); the new probe check covers every existing leg. Client Lua only: **engine rebake**, no peer
+change beyond the peer's own copy of the client Lua (the peer image bakes the same scripts: **peer rebuild** too).
+
 ## Side observation
 
 In the chase part, after A's first flight and return, tanisie verethi stood 118-150 u from A and did not strike
