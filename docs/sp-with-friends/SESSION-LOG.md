@@ -1045,3 +1045,19 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - The 150 'both' scripts checked for double effects with the table on: 122 unreferenced (dead content, no record, start
   or name anywhere) + 28 ambient (sounds, banner). None can run twice. Notes in scriptclasses-live.md. No finding.
 - Next finding 176.
+
+## Pass 116
+
+- Solstheim early game (the maintainer is at Fort Frostmoth), read against a fresh scan of the retail load order:
+  - **BM_Smugglers (Carius).** The companion pick is two speakers' questions in "assist you" (Saenus Lusius answer 1
+    -> 30 + LuciusChosen, Gaea Artoria answer 3 -> 35 + ArtoriaChosen), so choicesAndChains never grouped 30/35. A
+    scanner change that merges one topic's same-filter questions from different speakers was tried: it adds exactly
+    BM_Smugglers [30, 35] and MV_MissingCompanion [30, 31, 35, 36] and nothing else. Reverted: neither stage is
+    finishing, and 094's rule credits an open (non-ending) answer to an undecided member on purpose (the
+    MV_InnocentAshlanders 30 case in questcredit.test.ts); a member who picked 35 is never moved (30 < 35). Policy,
+    not a defect. Stage 100's ArtoriaChosen/LuciusChosen 2 are the companions' own greeting scripts, not the writer's,
+    so they are never passed on. cariusgoneScript's doOnce and the Falx Carius disable are the character's own.
+  - **Raven Rock (CO_*).** ColonyNordEquip (CO_13a 25) reads the five Nords' `*equip` locals: all in member-reads.json
+    (cell -20,17), replayed by 117's path. ColonyEstateTimer / ColonyReportTimer are client-class global timers on the
+    character's own days. Already covered by 056/061/087/093.
+- No new finding. Next finding 176.
