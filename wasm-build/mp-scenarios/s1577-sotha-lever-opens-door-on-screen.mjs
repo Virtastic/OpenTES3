@@ -19,7 +19,7 @@
 //   3. No Lua error on either client.
 // THE SEAMS (logged): the door state is read by copying it into the marker global with mwscript:
 // (there is no member-read hook); the machine door's state is set with mwscript: on act_sotha_monster1;
-// the move into the Dome is jump() (PositionCell on door_sotha_load).
+// the move into the Dome is jump() (PositionCell on the lever, a ref of the Halls).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "Sotha Sil, Outer Flooded Halls" is a valid ?start= cell;
 // snapto onto the lever's ledge stands; the activate: hook reaches act_sotha_lever1a from there.
 // RETAIL DATA (Tribunal) + managed peer + the scanner's tables with [sharing] scriptClasses +
@@ -34,11 +34,15 @@ export const serverRules = SCRIPT_CLASSES_RULES;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 10 * 60_000;
 
-const HALLS = 'Sotha Sil, Outer Flooded Halls';
-const LEVER = 'act_sotha_lever1a';
+export const HALLS = 'Sotha Sil, Outer Flooded Halls';
+export const LEVER = 'act_sotha_lever1a';
+// The ref jump() runs PositionCell on must stand in the cell A is in (HALLS). Proof 16cdd7c5
+// (OT3-1660) named door_sotha_load, which is not placed there ("nearestContentRef door_sotha_load:
+// none of 1 cells"); the lever A just pulled is (pinned by s1577plan.test.ts on Tribunal.esm).
+export const JUMP_VIA = LEVER;
 const LEVER_AT = { x: 616, y: -384, z: 80 };
 const DOOR = 'act_sotha_pre_door1';
-const DOME = 'Sotha Sil, Dome of Serlyn';
+export const DOME = 'Sotha Sil, Dome of Serlyn';
 const DOME_AT = { x: 4352, y: 4408, z: 12560 };
 const MACHINE = 'act_sotha_monster1';
 const RED = 'act_sotha_red00';
@@ -76,7 +80,7 @@ export default async function run(ctx) {
   ctx.log(`B's ${DOOR}.state after A's pull: ${await doorOf(b, MARKS.b)} (the puller's own lever; not asserted)`);
 
   // --- 2. The Dome of Serlyn: the red light follows A's machine door 1 (sothalightScript, client class).
-  await jump(ctx, a, 'door_sotha_load', DOME, DOME_AT, 'the walk to the Dome of Serlyn is not played');
+  await jump(ctx, a, JUMP_VIA, DOME, DOME_AT, 'the walk to the Dome of Serlyn is not played');
   const red0 = await readVia(ctx, a, MARKS.a, MACHINE, `${RED}->GetDisabled`);
   ctx.log(`A's ${RED} GetDisabled before: ${red0}`);
   seam(ctx, a, 'act_sotha_mach_door1.state 1 by mwscript: (s1556 plays the real lever)');
