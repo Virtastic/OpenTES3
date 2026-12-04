@@ -37,6 +37,9 @@ while [ $# -gt 0 ]; do
     *) echo "build-tables: unknown option $1" >&2; exit 2 ;;
   esac
 done
+# The content list holds absolute paths (it is read again from <out dir>, so a relative data dir
+# would resolve against the wrong directory): make <Data Files dir> absolute when it exists.
+[ -d "$DATA" ] && DATA="$(cd "$DATA" && pwd)"
 T="$(cd "$(dirname "$0")" && pwd)" # absolute: the node -e import() below reads a relative path as a package name
 mkdir -p "$OUT"
 if [ -z "$LIST" ] && { [ ! -d "$DATA" ] || ! find "$DATA" -maxdepth 1 -type f -iname '*.esm' | grep -q .; }; then
