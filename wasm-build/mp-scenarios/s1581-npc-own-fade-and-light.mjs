@@ -31,10 +31,16 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { RETAIL, ROOT, peerLines, seydaPair } from './_phase.mjs';
+import { RETAIL, ROOT, SCRIPT_CLASSES_RULES, peerLines, scriptClassesEnv, seydaPair, waitClasses } from './_phase.mjs';
 import { pinHour, setupCamera } from './_fixedpose.mjs';
 
 export const managedPeer = true;
+// The order is a client-class script's (ordersPuppet: the class table on the client, and the server's
+// acceptScriptOrders): both need [sharing] scriptClasses, which defaults off. Proof 16cdd7c5
+// (OT3-1538): without it the client never classed matchmakefons, ExplodeSpell ran on A's own puppet
+// copy, no ScriptOrder reached the server, and Fargoth never cast (inv 0 / light 0 on both).
+export const serverEnv = scriptClassesEnv;
+export const serverRules = SCRIPT_CLASSES_RULES;
 export const timeoutMs = 20 * 60_000;
 
 export const NPC = 'fargoth';
@@ -91,6 +97,7 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   mkdirSync(SHOTS, { recursive: true });
   const [a, b] = await seydaPair(ctx, ['npcfx-a', 'npcfx-b']);
+  for (const c of [a, b]) ctx.log(`  ${c.name}: ${await waitClasses(c)}`);
   for (const c of [a, b]) {
     await c.dismissTour(3000).catch(() => {});
     ctx.log(`  ${c.name}: camera ${await setupCamera(ctx, c).catch((e) => 'NOT first person: ' + String(e.message || e).split('\n')[0])}`);

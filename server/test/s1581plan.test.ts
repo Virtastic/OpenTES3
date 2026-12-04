@@ -48,3 +48,11 @@ test('s1581: the probe row carries light and the drawn alpha (test hooks only)',
   srcMatch(hook, /mp\.testActorFade\(obj\)/);
   srcMatch(hook, /row\.alpha = /);
 });
+
+test('s1581 (proof 16cdd7c5): the order runs with [sharing] scriptClasses on and the class table applied', { skip }, async () => {
+  const m = await import(pathToFileURL(FILE).href) as { serverRules?: string; serverEnv?: unknown };
+  assert.match(String(m.serverRules ?? ''), /\[sharing\]\s*\nscriptClasses = true/);
+  assert.equal(typeof m.serverEnv, 'function');
+  const s = readFileSync(FILE, 'utf8');
+  assert.ok(s.indexOf('waitClasses(c)') > 0 && s.indexOf('waitClasses(c)') < s.indexOf('await order(ctx, a'), 'both clients applied the class table before the first order');
+});
