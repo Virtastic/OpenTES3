@@ -28,7 +28,7 @@
 //
 // THE METRIC (the casting animation moves the body too, so a raw difference is not the effect alone):
 // each burst is a train of B screenshots for BURST_MS after the first press, timestamped. Per region
-// (left = A, right = C), D(t) = sum |X - plate| over the region's mask (every pixel any burst frame
+// (left = A, right = C), D(t) = sum |X - ref| over the region's mask (every pixel any burst frame
 // moves by more than MASK_D), normalised by the SOLO run's peak, the time axis zeroed at the region's
 // onset (first frame >= ONSET of the peak). Runs, all at one pose:
 //   soloA1, soloA2  A casts alone, twice: the noise floor   noise = mean |a1(t) - a2(t)| over WINDOW
@@ -40,9 +40,18 @@
 // controller runs last, C dimmer if A's does). The animation and the hit static (magic_hit_rest) are in
 // both the solo and the pair curves, so they cancel.
 //
+// Reference frames (OT3-1538, proof run f694ab05): every burst is judged against its OWN reference,
+// a screenshot of B taken just before that run's first press (casters in place, still), not against
+// the plate. The plate is taken ~10 s before soloA1 and the runs follow every ~7 s; the sky over the
+// street (the control strip) kept moving -- clouds scroll and the light follows the game clock -- so
+// the strip's distance from the plate grew with wall time (9.7, 14.3, 17.4, 19.7 in soloA1, soloA2,
+// soloC, pair; the retry 9.6, 14.1, 17.3, 19.1), and the same drift leaked into the masks (A 25918 px)
+// and the onsets (stagger 0 ms: both regions were "on" from frame 0). The plate is still written, for
+// the record. CONTROL_D stays 6: a burst is 2.2 s, and the strip now measures the scene within it.
+//
 // PASS:
 //   - each region's mask >= MIN_MASK px, the control box (upper middle strip) within CONTROL_D of the
-//     plate in every frame, the measured stagger (C onset - A onset) in [250, 900] ms (else the timing
+//     run's reference in every frame, the measured stagger (C onset - A onset) in [250, 900] ms (else the timing
 //     did not happen as planned: a retime, not a verdict)
 //   - noise <= NOISE_MAX (0.10): the burst is repeatable enough to judge
 //   - err(A) = mean |pairA(t) - soloA(t)| over WINDOW <= PAIR_MAX (0.15); the same for C
@@ -51,7 +60,7 @@
 // WebGPU by S1546_RENDERER=webgpu (the bridge reads the per-instance uniform through leafUniform).
 //
 // Out, in wasm-build/harness-out/two-fades/: plate.png, <run>-<n>.png per burst frame (prunable),
-// masks.png, index.json (the four curves, onsets, noise, errors, control drift, poses).
+// <run>-ref.png (each run's reference), masks.png, index.json (the four curves, onsets, noise, errors, control drift, poses).
 //
 //   SCENARIOS="s1546" [S1546_RENDERER=webgpu] ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
 //     bash ci/jenkins/run-harness.sh
@@ -106,6 +115,14 @@ async function place(ctx, c, at) {
 const d3 = (a, b, o) => Math.abs(a.data[o] - b.data[o]) + Math.abs(a.data[o + 1] - b.data[o + 1]) + Math.abs(a.data[o + 2] - b.data[o + 2]);
 const load = (f) => decodePng(readFileSync(f));
 
+/** The control strip (top eighth, middle quarter): mean RGB distance of img from ref. */
+export function stripDrift(img, ref) {
+  const W = ref.width, H = ref.height;
+  let s = 0, k = 0;
+  for (let y = 0; y < H >> 3; y++) for (let x = (W * 3) >> 3; x < (W * 5) >> 3; x++) { s += d3(img, ref, (y * W + x) * 4); k++; }
+  return s / k;
+}
+
 /** Screenshots of B as fast as CDP gives them, for BURST_MS from t0 (ms, Date.now()). */
 async function burst(b, run, t0) {
   const frames = [];
@@ -158,11 +175,13 @@ export default async function run(ctx) {
 
   const runs = {};
   const once = async (name, first, second) => {
+    const refFile = join(OUT, `${RENDERER}-${name}-ref.png`);
+    await b.screenshot(refFile); // this run's reference: casters in place, nothing cast yet
     const t0 = Date.now();
     await press(first);
     const shots = burst(b, name, t0);
     if (second) { await ctx.sleep(Math.max(0, STAGGER_MS - (Date.now() - t0))); await press(second); }
-    runs[name] = await shots;
+    runs[name] = { ref: refFile, frames: await shots };
     await ctx.sleep(COOLDOWN_MS);
   };
   await once('soloA1', a);
@@ -173,29 +192,25 @@ export default async function run(ctx) {
   // Masks: left half for A, right half for C; the control box is the upper middle strip (sky over the
   // street, between and above the two casters).
   const W = plate.width, H = plate.height, N = W * H;
-  const imgs = Object.fromEntries(Object.entries(runs).map(([k, fr]) => [k, fr.map((f) => ({ t: f.t, img: load(f.file) }))]));
+  const imgs = Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, r.frames.map((f) => ({ t: f.t, img: load(f.file) }))]));
+  const refs = Object.fromEntries(Object.entries(runs).map(([k, r]) => [k, load(r.ref)]));
   const mask = { A: new Uint8Array(N), C: new Uint8Array(N) };
-  for (const fr of Object.values(imgs)) for (const { img } of fr) for (let i = 0; i < N; i++) {
-    if (d3(img, plate, i * 4) > MASK_D) mask[(i % W) < W / 2 ? 'A' : 'C'][i] = 1;
+  for (const [k, fr] of Object.entries(imgs)) for (const { img } of fr) for (let i = 0; i < N; i++) {
+    if (d3(img, refs[k], i * 4) > MASK_D) mask[(i % W) < W / 2 ? 'A' : 'C'][i] = 1;
   }
   const size = { A: mask.A.reduce((s, v) => s + v, 0), C: mask.C.reduce((s, v) => s + v, 0) };
   const mimg = { width: W, height: H, data: Buffer.alloc(N * 4) };
   for (let i = 0; i < N; i++) mimg.data.set([mask.A[i] ? 255 : 0, mask.C[i] ? 255 : 0, 0, 255], i * 4);
   writeFileSync(join(OUT, `${RENDERER}-masks.png`), encodePng(mimg));
-  const D = (img, m) => { let s = 0; for (let i = 0; i < N; i++) if (m[i]) s += d3(img, plate, i * 4); return s; };
-  const drift = (img) => {
-    let s = 0, k = 0;
-    for (let y = 0; y < H >> 3; y++) for (let x = (W * 3) >> 3; x < (W * 5) >> 3; x++) { s += d3(img, plate, (y * W + x) * 4); k++; }
-    return s / k;
-  };
+  const D = (img, ref, m) => { let s = 0; for (let i = 0; i < N; i++) if (m[i]) s += d3(img, ref, i * 4); return s; };
 
   /** A region's curve in a run: [{t (s since onset), v (normalised)}], its onset (ms since t0). */
   const curve = (run, region, peak) => {
-    const raw = imgs[run].map(({ t, img }) => ({ t, v: D(img, mask[region]) / peak }));
+    const raw = imgs[run].map(({ t, img }) => ({ t, v: D(img, refs[run], mask[region]) / peak }));
     const on = raw.find((p) => p.v >= ONSET);
     return { onset: on ? on.t : null, pts: on ? raw.map((p) => ({ t: (p.t - on.t) / 1000, v: p.v })) : [] };
   };
-  const peakOf = (run, region) => Math.max(...imgs[run].map(({ img }) => D(img, mask[region])), 1);
+  const peakOf = (run, region) => Math.max(...imgs[run].map(({ img }) => D(img, refs[run], mask[region])), 1);
   const at = (pts, t) => { // linear interpolation
     for (let i = 1; i < pts.length; i++) if (pts[i].t >= t) {
       const p = pts[i - 1], q = pts[i];
@@ -216,10 +231,10 @@ export default async function run(ctx) {
   const noise = meanErr(cur.soloA1, cur.soloA2);
   const err = { A: meanErr(cur.pairA, cur.soloA1), C: meanErr(cur.pairC, cur.soloC) };
   const stagger = cur.pairA.onset !== null && cur.pairC.onset !== null ? cur.pairC.onset - cur.pairA.onset : null;
-  const drifts = Object.fromEntries(Object.entries(imgs).map(([k, fr]) => [k, Number(Math.max(...fr.map(({ img }) => drift(img))).toFixed(2))]));
+  const drifts = Object.fromEntries(Object.entries(imgs).map(([k, fr]) => [k, Number(Math.max(...fr.map(({ img }) => stripDrift(img, refs[k]))).toFixed(2))]));
   const shaders = shaderErrors(b.logMatches(/./).slice(n0));
   const bEnd = await poseNow(b);
-  const rec = { renderer: RENDERER, mask: size, frames: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, v.length])), stagger, noise, err, drifts, shaders, bPose, bEnd, curves: cur };
+  const rec = { renderer: RENDERER, mask: size, frames: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, v.frames.length])), stagger, noise, err, drifts, shaders, bPose, bEnd, curves: cur };
   writeFileSync(join(OUT, `${RENDERER}-index.json`), JSON.stringify(rec, null, 2));
   ctx.log(`two fades (${RENDERER}): masks A ${size.A} C ${size.C} px; stagger ${stagger} ms; noise ${noise}; pair vs solo A ${err.A} C ${err.C}; drift ${JSON.stringify(drifts)}`);
 
