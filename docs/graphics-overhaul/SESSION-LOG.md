@@ -1975,3 +1975,13 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
 - `gfx-batch-read.mjs 43` (`.bak-p142`): frame p50/p95 per tier per run, high under/over 22 ms, rank1 saving vs
   43base, per-flag delta vs 43, INVALID on a missing/wrong query line or no frames line, WARNING when lanes != 1.
   `node --check` ok; fixture case added (PASS at 21.0 ms, saving 3.8 ms), `all` has no READER ERROR. Nothing run. Notes only.
+
+## Pass 143 (2026-12-04): housekeeping after the S994_QUERY knob merged (6ddd7d5d8)
+
+- Deleted `drafts/s994-query-knob.diff`: applied on OpenTES3 as 6ddd7d5d8 (OT3-986).
+- `~/opentes3-work/gfx-batch.sh` (`.bak-p143`): the item-43 comment and the 43* guard now point at the merged commit;
+  the guard checks the pinned s994 for both `S994_QUERY` and the `frames p50` line and, when either is missing, says
+  to pin at/after 6ddd7d5d8 or cherry-pick it (no draft apply). `bash -n` ok.
+- Plan test `server/test/webgpu-walk.test.ts` "OT3-986: S994_QUERY ..." (commit 9f8e81afb): query normalisation,
+  every tier client gets the switches, the switches are logged once, the frames line the reader parses, `framePct`.
+  Fails on 6ddd7d5d8^ (12/13), passes on head (13/13), via ci/capped.sh. Nothing run on the harness. Notes only.
