@@ -406,3 +406,25 @@ test('OT3-1450: S992_QUERY reaches both clients, is logged and is recorded in <r
   assert.equal(norm(undefined), '');
   assert.equal(norm(''), '');
 });
+
+// OT3-986 (gfx-batch items 43*): s994 passes S994_QUERY to every tier's client, logs it once and logs a
+// frame p50/p95 line per tier, which gfx-batch-read.mjs 43 reads. Plan-only: no browser.
+const S994 = join(WB, 'mp-scenarios', 's994-far-shore.mjs');
+test('OT3-986: S994_QUERY reaches every tier client, is logged, and each tier logs frame p50/p95 (batch items 43*)', existsSync(S994) ? {} : { skip: 'wasm-build/ is not part of the server image' }, () => {
+  const s = readFileSync(S994, 'utf8');
+  const line = s.match(/const QUERY = (.*);\n/);
+  assert.ok(line, 'QUERY is defined from S994_QUERY');
+  const norm = (v: string | undefined) => new Function('process', `return ${line[1]};`)({ env: { S994_QUERY: v } }) as string;
+  for (const v of ['&wgfastbind=0', '?wgfastbind=0', 'wgfastbind=0', '&&wgfastbind=0']) assert.equal(norm(v), 'wgfastbind=0', v);
+  assert.equal(norm(undefined), '');
+  assert.equal(norm(''), '');
+  assert.match(s, /launchClient\(`far-\$\{tier\}`, `&tier=\$\{tier\}\$\{QUERY \? `&\$\{QUERY\}` : ''\}`, BOOT\)/, 'every tier client gets the switches');
+  assert.match(s, /ctx\.log\(`S994_QUERY: \$\{QUERY \? `&\$\{QUERY\}` : '\(none\)'\}`\)/, 'the switches are logged once');
+  assert.match(s, /frames p50 \$\{framePct\(frameMs, 0\.5\)\} ms p95 \$\{framePct\(frameMs, 0\.95\)\} ms/, 'the frames line the reader parses');
+  const fp = s.match(/export function framePct\(xs, q\) \{(.*)\}\n/);
+  assert.ok(fp, 'framePct is defined');
+  const framePct = new Function('xs', 'q', fp[1]) as (xs: number[], q: number) => number;
+  assert.equal(framePct([30, 10, NaN, 20, 40], 0.5), 30);
+  assert.equal(framePct([30, 10, 20, 40], 0.95), 40);
+  assert.ok(Number.isNaN(framePct([NaN], 0.5)));
+});
