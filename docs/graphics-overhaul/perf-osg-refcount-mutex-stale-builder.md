@@ -1,3 +1,5 @@
+> Superseded in part by pass 48 (appended below): the builder was rebuilt (`cf9663efbbce`, 2026-12-04), so OT3-1162 (Shipped) now reaches players with the next engine bake; the title's "never reached an engine image" is history. RC2 (OT3-1507) is still open.
+
 # OSG reference counts still go through a pthread mutex: the OT3-1162 fix never reached an engine image
 
 Pass 46 (2026-12-04), following pass 45's lead: `__pthread_mutex_lock` + `unlock` cost 0.8-1.1 ms of self time

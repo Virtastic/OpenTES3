@@ -1,3 +1,5 @@
+> Superseded in part (pass 81): S5's tickets OT3-1270 (bolt contact) and OT3-1286 (mirrored effects, shield loops) are Cancelled in Plane.
+
 # Spell effects in depth: what a cast looks like, what it costs, and how to make it read as light
 
 Area: effects. Priority: **P2** (S2 hit flash, S3 soft billboards, S5 the remote hit), **P3** (S4 HDR emissive after

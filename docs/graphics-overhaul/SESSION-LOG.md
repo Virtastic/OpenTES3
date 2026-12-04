@@ -1378,3 +1378,13 @@ Notes only; no engine code.
 - They ride the NEXT engine image (the page is baked into the engine image; hbada13b8 has none). The batch script's
   NEXT-ENGINE entries 35/36A/36B/37 use exactly these query names; run them with `GFX_BATCH_NEXT=1` once ENGINE_TAG
   points at an image built from a head that includes OT3-1546.
+
+## 2026-12-04: research pass 81 (worktree gfx1065-12040326), stale-note review
+
+Run-free. OT3-1546 moved to Awaiting Bake/Sweep. Checked every note against Plane (tickets closed since 2026-12-01)
+and passes 42-80. INDEX links: none broken; `effects-on-strike-enchantment-hits.md` was missing from INDEX, now
+listed. Marked 6 notes with a status line at the top: `perf-osg-refcount-mutex-stale-builder.md` (builder rebuilt,
+pass 48), `effects-on-strike-enchantment-hits.md` and `archive/effects-spells-in-depth.md` (OT3-1270/1286 Cancelled),
+`archive/fog-exterior-aerial-weather.md` (OT3-1119 Cancelled), `archive/meshes-fixes-smoothing.md` (OT3-1130
+Cancelled), `archive/actors-npc-draws-skinning.md` (OT3-1108 Shipped). INDEX rows for OT3-1108/1119/1130/1270/1286
+and the stale-builder note updated. Notes only.

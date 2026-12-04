@@ -1,3 +1,5 @@
+> Status (pass 81): OT3-1270 and OT3-1286, cited below as the remote-hit relays OS work would share, are Cancelled in Plane; read those references as history. The rest stands.
+
 # On-strike enchantments: stacked hit bursts, no mark where the blade lands, unseen by friends (OT3-1065, pass 41)
 
 **Priority: P2** (OS1, OS4), **P3** (OS2, OS3). Effects and realism track, next to the archived

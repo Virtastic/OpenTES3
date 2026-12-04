@@ -1,3 +1,5 @@
+> Superseded in part (pass 81): OT3-1130 (next mesh hand-fix batches) is Cancelled in Plane.
+
 # Meshes: broken vanilla meshes, the hand fixes, and smoothing
 
 Area: meshes. Tickets: OT3-214 (hand-fix list, first batch of 70), OT3-210 (load-time cleanup),

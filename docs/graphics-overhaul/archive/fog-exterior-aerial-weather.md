@@ -1,3 +1,5 @@
+> Superseded in part (pass 81): E1's ticket OT3-1119 (aerial perspective) is Cancelled in Plane; the height-fog and exponential-fog path continues under OT3-1115/OT3-1172 (page switch ?expfog=1, OT3-1546).
+
 # Exterior fog: clear weather has no aerial perspective left, storms are a wall at 17 m, and the tone curve must spare the horizon
 
 Area: realism track R3 (aerial perspective and fog) and R1 (the tone curve). Priority: **P1** for E0 (an A/B with one

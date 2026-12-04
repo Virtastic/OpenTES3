@@ -1,3 +1,5 @@
+> Status (pass 81): the actor draw counter OT3-1108 is Shipped; its measurement (batch item 22, look-ab 1108) and OT3-1114 are still open.
+
 # Characters: an NPC is 20-25 draws, skinned on the CPU, and an MMO has many of them
 
 Area: characters / performance. Tickets: OT3-1074 (WebGL2 draw counter), OT3-248 (WebGPU rig
