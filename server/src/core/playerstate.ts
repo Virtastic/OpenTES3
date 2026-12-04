@@ -2795,7 +2795,15 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
             out.soul = mine.soul;
             soulsKept.add(rid);
           }
-          if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = Math.min(theirs.charge, mine.charge);
+          // OT3-1516 (finding 078): only a weapon's charge drains on the body (cast on strike); the
+          // avatar never casts, so a ring's or an amulet's lower figure is the body trailing the
+          // owner's recharge, and taking it rolled the record back under an honest client (live
+          // 12-03: ring_keley claimed 16.1, kept 14.2). A record the table knows with no health
+          // (charge only) is never a weapon: the doc's charge stands. Unknown records: as before.
+          const maxOf = ctx.itemMax?.(rid);
+          const strikes = maxOf === undefined || maxOf.h !== undefined;
+          if (!strikes && mine.charge !== undefined) out.charge = mine.charge;
+          else if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = Math.min(theirs.charge, mine.charge);
           // `own` (#233): the avatar never uses a lockpick or burns a torch, so its copy's
           // condition is the untouched original -- the doc's (the client's) stands.
           if (mine.own) {

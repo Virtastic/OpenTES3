@@ -1,0 +1,8 @@
+# 078: a ring's charge rolled back by the avatar body's trailing figure
+
+- **Where:** `server/src/core/playerstate.ts` `handleAvatarItemStatesBatch` (the per-field merge of the peer's report).
+- **What:** live on 2026-12-03 one declaration logged both `state.item_state_raise_unbelieved` (`charge:ring_keley` claimed 16.13, kept 14.17) and `state.item_restore_unexplained`. The merge took min(peer, record) for every charge. The avatar never casts, so a charge-only record (the census ring, `Heal_minor`: cast when used, cost 5, charge 20) is never lowered by the body for a real reason. A lower body figure is the body trailing the owner's natural recharge (0.05 a second), and the min rolled the record back to it. The client's honest recharge then exceeded record + natural recharge since its own last declaration. This was lead (c) of 076: the stale/fresh judge's own allowance was right, but its base had been lowered.
+- **Reproduce:** wear a cast-when-used ring, spend some charge, keep driving while the body reports a lower figure; the next declaration is judged against the body's figure.
+- **Who:** anyone using a cast-when-used ring or amulet. **Severity:** low (observe mode noise; under enforce it would clip honest recharge).
+- **Fix:** a record the content table knows with no health (charge only: never a weapon) keeps the doc's charge under a peer report. Weapons (cast-on-strike drains on the body) and records the table does not know keep the min. OT3-1516.
+- **Proof:** `avataritemstates.test.ts` "OT3-1516" fails on the old code and passes now; the backlog 163 merge test still passes. Peer (tier2) rebuild only.

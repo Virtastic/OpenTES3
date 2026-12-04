@@ -594,3 +594,38 @@ test("a peer report that does not list a record the doc still holds keeps that r
   assert.equal((later.value as { itemStates?: Record<string, { soul?: string }[]> }).itemStates?.misc_soulgem_common?.[0]?.soul, undefined,
     'a new empty gem does not inherit the soul of one that left');
 });
+
+// OT3-1516 (finding 078): the body never casts, so a charge-only record (a ring, an amulet) is
+// lowered only by the owner's casts. A body that reports less (it trails the owner's recharge)
+// must not roll the record back: live 12-03, ring_keley claimed 16.1 and was kept at 14.2.
+test('OT3-1516: a lower peer charge on a ring does not roll the record back; a weapon drain still lands', async (t) => {
+  const { writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const dataDir = tmpDataDir();
+  writeFileSync(join(dataDir, 'content-table.json'), JSON.stringify({ itemMax: { ring_keley: { ch: 20 }, 'iron flamesword': { h: 400, ch: 50 } } }));
+  const server = await startServer({
+    requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { maxConnsPerIp: 16 } },
+  });
+  t.after(() => server.close());
+  const peer = await TestClient.simPeer(server.port, PEER_PASS);
+  t.after(() => peer.close());
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  a.playerId = (await a.joinAsNew('Ringbearer'))['playerId'] as number;
+  await a.waitEvent('PlayerList');
+  a.sendCellChange('0,0', 0, 0, 0);
+  drive(t, a);
+  const items = [{ id: 'ring_keley', n: 1 }, { id: 'iron flamesword', n: 1 }];
+  a.sendEvent('PlayerInventory', { items, itemStates: { ring_keley: [{ charge: 16 }], 'iron flamesword': [{ condition: 400, charge: 50 }] } });
+  await new Promise((r) => setTimeout(r, 150));
+  peer.sendEvent('AvatarItemStatesBatch', {
+    entries: [{ id: a.playerId, itemStates: { ring_keley: [{ charge: 14 }], 'iron flamesword': [{ condition: 400, charge: 40 }] } }],
+  });
+  const got = await a.waitEvent('SelfItemStates', (v) => (v as { itemStates?: Record<string, { charge?: number }[]> })?.itemStates?.['iron flamesword']?.[0]?.charge === 40);
+  const states = (got.value as { itemStates: Record<string, { charge?: number }[]> }).itemStates;
+  assert.equal(states.ring_keley?.[0]?.charge, 16, "the body's trailing ring charge must not lower the record");
+  const doc = server.playerStore.getCached(server.roster.get(a.playerId)!.charId)!;
+  assert.equal(doc.itemStates?.ring_keley?.[0]?.charge, 16);
+  assert.equal(doc.itemStates?.['iron flamesword']?.[0]?.charge, 40, 'a cast-on-strike drain on a weapon still lands');
+});

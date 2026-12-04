@@ -7,4 +7,4 @@
 - **Root cause:** the two charge checks used different allowances.
 - **Fix:** the observer records `restHoursTotal` at each report and adds the hours rested since then at `REAL_S_PER_REST_HOUR`, as the judge does. OT3-1511.
 - **Proof:** `itemrestore.test.ts` "OT3-1511" fails on the old code and passes now. Peer (tier2) rebuild only.
-- **Open:** lead (c), a ring charge claimed 16.1 and kept at 14.2, was logged by the stale/fresh judge, not by this observer. It is not explained yet.
+- **Open:** lead (c) is finding 078 (OT3-1516): the record had been lowered by the body's report.
