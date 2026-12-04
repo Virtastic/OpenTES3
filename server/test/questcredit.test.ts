@@ -711,6 +711,37 @@ test('the sleep ambusher\'s own death stage is the sleeper\'s alone (finding 166
   assert.deepEqual(sleepStages(writers, scripts), {}, 'without the attachments nothing changes (the old call)');
 });
 
+// OT3-1063 (finding 167): TR_DBAttack 20 ("the dart") is written live only by db_assassinScript (the
+// sleeper's private ambusher, after its own OnDeath wrote 10). dbdartScript, its twin, is attached to
+// nothing and started by nothing, yet its presence as a writer kept 20 party-credited: an awake friend
+// was told they had found the dart. A dead writer is ignored only when a live one remains, and a live
+// non-sleep writer still keeps the stage shared.
+test('a writer nothing runs does not make the sleeper\'s dart stage everyone\'s (finding 167)', () => {
+  const scripts = new Map([
+    ['dbattackscript', 'if ( GetPCSleep == 1 )\n  PlaceAtPC "db_assassin1b" 1 128 1\nendif'],
+    ['db_assassinscript', 'if ( OnDeath == 1 )\n Journal TR_DBAttack 10\nendif\nif ( player->GetItemCount "ebony dart_db_unique" > 0 )\n Journal TR_DBAttack 20\nendif'],
+    ['dbdartscript', 'if ( player->GetItemCount "ebony dart_db_unique" > 0 )\n Journal TR_DBAttack 20\nendif'],
+    ['awakescript', 'Journal X_Live 10'],
+  ]);
+  const attached = new Map([['db_assassinscript', ['db_assassin1b']], ['awakescript', ['some ring']]]);
+  const e = (o: Partial<{ classes: string[]; startedBy: string[]; attachedTo: string[] }>) => ({ classes: [], startedBy: [], stoppedBy: [], attachedTo: [], ...o });
+  const classes = {
+    dbattackscript: e({ classes: ['global'], startedBy: ['script:marktrstartscript'] }),
+    db_assassinscript: e({ classes: ['local'], attachedTo: ['db_assassin1b'] }),
+    dbdartscript: e({}),
+    awakescript: e({ classes: ['local'], attachedTo: ['some ring'] }),
+  };
+  const writers = {
+    'TR_DBAttack:10': ['script:db_assassinscript'],
+    'TR_DBAttack:20': ['script:db_assassinscript', 'script:dbdartscript'],
+    'X_Dead:10': ['script:dbdartscript'],
+    'X_Live:10': ['script:db_assassinscript', 'script:awakescript'],
+  };
+  assert.deepEqual(sleepStages(writers, scripts, attached, new Map(), classes), { tr_dbattack: [10, 20] },
+    'the dead twin is ignored; a stage with only dead writers or a live awake writer is not the sleeper\'s');
+  assert.deepEqual(sleepStages(writers, scripts, attached, new Map()), { tr_dbattack: [10] }, 'without the classes, the old answer');
+});
+
 // OT3-1063 (finding 109): Divayth Fyr's potion (the "potion" result, Choice 5) writes A2_3_CorprusCure 50
 // beside `player->removespell corprus` and the three immunities. His potion topic says "It worked" to
 // anyone at 50, so a member credited the stage by a friend's drink kept Corprus for good.

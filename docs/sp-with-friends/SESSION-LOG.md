@@ -913,3 +913,11 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   standing, kills her and Eydis pays (INFO 1315817146980114093: journal >= 10, Dead >= 1). node --check only.
 - **Finding 166 (OT3-1640):** TR_DBAttack 10 was party-credited (writer: db_assassinScript OnDeath, not the
   GetPCSleep script). Fixed in sleepStages. The rest of the DB review: no defect (see 166).
+
+## Pass 106 (2026-12-04): pass 105's dart leftover; pickup stages on private items
+
+- **Finding 167 (OT3-1641), fixed (tables, peer rebuild):** TR_DBAttack 20 stayed party-credited because its
+  second writer, dbdartScript, is dead code (unreferenced); sleepStages now ignores writers nothing runs.
+  Retail diff: only tr_dbattack 20 joins `dreams`.
+- **Hunt, no other defect:** no other retail stage is written by a pickup of an item carried only by
+  script-spawned actors. Not covered (time-box): items in own:<world> loot containers.

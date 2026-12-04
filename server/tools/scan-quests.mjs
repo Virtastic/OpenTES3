@@ -1150,8 +1150,16 @@ export function scriptCastsAtPlayer(text) {
  *  Dark Brotherhood's sleeper attack (dbAttackScript: TR_DBAttack 10) -- is the sleeper's own
  *  experience: party credit must not hand it to a friend who was awake beside them, or the friend's
  *  own dream (a one-time message) never comes. Returns quest (lowercase) -> sorted stage indices. */
-export function sleepStages(writers, scripts, attached = new Map(), placed = new Map()) {
+export function sleepStages(writers, scripts, attached = new Map(), placed = new Map(), classes = null) {
   const asleep = new Map();
+  // OT3-1063 (pass 106): a writer nothing runs -- no object carries it, no StartScript or startup
+  // names it (script-classes `unreferenced`; Tribunal's dbdartScript, a leftover twin of the
+  // ambusher's own TR_DBAttack 20 line) -- writes nothing in play, so it does not make a sleeper's
+  // stage everyone's. Only with the classes known, and at least one live writer must remain.
+  const dead = (id) => {
+    const e = classes?.[id];
+    return !!e && !(e.attachedTo?.length) && !(e.startedBy?.length) && !(e.classes ?? []).includes('startup');
+  };
   const reads = (id) => /\bgetpcsleep\b/i.test(String(scripts.get(id) ?? '').replace(/;[^\n]*/g, ''));
   // OT3-1063 (finding 166): the ambusher's own script. TR_DBAttack 10 is written by
   // db_assassinScript's OnDeath, the local script of the db_assassin* records that only
@@ -1190,7 +1198,9 @@ export function sleepStages(writers, scripts, attached = new Map(), placed = new
     const at = k.lastIndexOf(':');
     const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
     if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0) continue;
-    if (!ws.every((w) => typeof w === 'string' && w.startsWith('script:') && sleeps(w.slice(7).toLowerCase()))) continue;
+    const live = ws.filter((w) => !(typeof w === 'string' && w.startsWith('script:') && dead(w.slice(7).toLowerCase())));
+    if (live.length === 0) continue;
+    if (!live.every((w) => typeof w === 'string' && w.startsWith('script:') && sleeps(w.slice(7).toLowerCase()))) continue;
     (out[quest] ??= []).push(index);
   }
   for (const list of Object.values(out)) list.sort((a, b) => a - b);
@@ -2235,7 +2245,7 @@ export function scan(files, opts = {}) {
 
   const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
   // OT3-1063 (finding 108): the stages only a sleeper's dream writes (phase-quests.json `dreams`).
-  const dreams = sleepStages(refTables.effects?.writers, db.scripts, db.attached, db.placed);
+  const dreams = sleepStages(refTables.effects?.writers, db.scripts, db.attached, db.placed, classes);
   for (const [q, list] of Object.entries(dreams)) {
     const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
     if (row) row.dreams = list;
