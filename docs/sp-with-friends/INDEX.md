@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 099.
+The next finding is 104.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -223,3 +223,4 @@ The next finding is 099.
 | 100 | Journal entries were dated on the world calendar: after a relog a friend who had rested saw entries earned after the rest dated back to the world date (a month earlier after 30 days' rest) | per-character clock, quests (journal), persistence (relog) | low | fixed, unbaked (server; OT3-1554) | [100](100-journal-dates-world-calendar.md) |
 | 101 | After a deploy, the engine-watch reload came 0.1 s after the rejoin. It dropped the outbox replay, the last second's diffs and a barter or container window open across the restart (the trade never reached the merchant) | browser (reload), network (restart), barter, persistence | medium | fixed, unbaked (engine: index.html; OT3-1555) | [101](101-engine-reload-drops-rejoin-delivery.md) |
 | 102 | Two friends in character creation at once could both take one character name: creation writes no slot until ChargenComplete, and the uniqueness check read only the slots | chargen, accounts, social | low | fixed, unbaked (server; OT3-1558) | [102](102-chargen-same-name-race.md) |
+| 103 | Friends side by side across an exterior cell border (Seyda Neen, Balmora, Vivec) could not trade or duel, and a step across it ended an open trade | social (trade, duel), cells | low | fixed, unbaked (server; OT3-1559) | [103](103-trade-across-cell-border.md) |

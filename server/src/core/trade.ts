@@ -106,6 +106,27 @@ export const HOLD_MS = 20_000; // longest a declaration waits on an unacked appl
 const ACK_GRACE_MS = 2_500;    // the apply's adds land a frame late; one more declaration's worth
 export const AWAY_GRACE_MS = 30_000; // OT3-953: a dropped side's seat at the table
 
+/** OT3-1063 finding 103: how far apart two players across an exterior cell border may stand
+ *  and still trade (about 14 m: an arm's length of the trade window's "standing together"). */
+export const BORDER_REACH = 1024;
+const EXTERIOR_KEY = /^(-?\d+),(-?\d+)$/;
+
+/** OT3-1063 finding 103: are these two standing together? The same cell, or (Vvardenfell's
+ *  exterior is a grid of 8192 u cells, and Seyda Neen, Balmora and Vivec each straddle a border)
+ *  neighbouring exterior cells with the two within BORDER_REACH of each other. `aAt` overrides
+ *  a's position (a cell change being taken, before its pose is written). */
+export function standTogether(a: Player, b: Player, aAt?: { cellKey: string; x: number; y: number }): boolean {
+  const ak = aAt?.cellKey ?? a.cellKey, bk = b.cellKey;
+  if (ak === undefined || bk === undefined) return false;
+  if (ak === bk) return true;
+  const am = EXTERIOR_KEY.exec(ak), bm = EXTERIOR_KEY.exec(bk);
+  if (!am || !bm) return false;
+  if (Math.abs(Number(am[1]) - Number(bm[1])) > 1 || Math.abs(Number(am[2]) - Number(bm[2])) > 1) return false;
+  const ap = aAt ?? a.pose, bp = b.pose;
+  if (!ap || !bp) return false;
+  return (ap.x - bp.x) ** 2 + (ap.y - bp.y) ** 2 <= BORDER_REACH ** 2;
+}
+
 export class Trades {
   private seq = 0;
   private readonly byPlayer = new Map<number, Trade>();
@@ -129,6 +150,15 @@ export class Trades {
       case 'TradeApplied': this.applied(p, body?.get('short')); return true;
       default: return false;
     }
+  }
+
+  /** OT3-1063 finding 103: p's cell changed to `at`. The trade ends 'moved' only when the two
+   *  no longer stand together: a step across an exterior border beside the other keeps it. */
+  cellChanged(p: Player, at: { cellKey: string; x: number; y: number }): void {
+    const t = this.byPlayer.get(p.id);
+    if (!t) return;
+    if (standTogether(p, theirs(t, p).p, at)) return;
+    this.end(p, 'moved');
   }
 
   /** Leaving, dying into a respawn, changing cell: a trade needs both standing there. */
@@ -196,7 +226,7 @@ export class Trades {
   private request(p: Player, name: string): void {
     const t = this.d.findByName(name);
     if (!t || t.id === p.id || !t.inWorld) return this.fail(p, 'no_such_player');
-    if (t.cellKey !== p.cellKey) return this.fail(p, 'too_far');
+    if (!standTogether(p, t)) return this.fail(p, 'too_far');
     // OT3-952: every 'busy' says which branch in the server log (trade.refused); the player is
     // told only 'busy'. s463/s461 were refused 'busy' for minutes and no line said why.
     const branch = this.byPlayer.has(t.id) ? 'target_trading' : this.byPlayer.has(p.id) ? 'self_trading'
@@ -222,7 +252,7 @@ export class Trades {
     const now = this.d.now();
     const ask = from && (this.asks.get(p.id) ?? []).find((a) => a.from === from.id && now - a.at < ASK_TTL_MS);
     if (!from || !ask) return this.fail(p, 'no_request');
-    if (from.cellKey !== p.cellKey) return this.fail(p, 'too_far');
+    if (!standTogether(p, from)) return this.fail(p, 'too_far');
     if (this.byPlayer.has(from.id) || this.byPlayer.has(p.id) || this.d.downed?.(from.id) || this.d.downed?.(p.id)) return this.fail(p, 'busy');
     this.asks.set(p.id, (this.asks.get(p.id) ?? []).filter((a) => a !== ask));
     const t: Trade = { id: ++this.seq, a: { p: from, offer: [], stage: 0 }, b: { p, offer: [], stage: 0 } };

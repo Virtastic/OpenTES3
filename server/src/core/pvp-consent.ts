@@ -13,6 +13,7 @@ import { msg, type Msg } from '../l10n';
 import type { Player } from './players';
 import type { LValue } from '../proto/lser';
 import { log } from '../log';
+import { standTogether } from './trade'; // finding 103
 
 export const DUEL_ASK_MS = 30_000;
 export const DUEL_MAX_MS = 10 * 60_000;
@@ -139,7 +140,7 @@ export class PvpConsent {
   private duel(p: Player, name: string): void {
     const t = this.d.findByName(name);
     if (!t || t.id === p.id || !t.inWorld) return this.refuse(p, !t ? 'nobody' : t.id === p.id ? 'self' : 'offline', msg('srv.pvp.nobody'), t);
-    if (t.cellKey !== p.cellKey) return this.refuse(p, 'too_far', msg('srv.pvp.too_far', { name: t.name }), t);
+    if (!standTogether(p, t)) return this.refuse(p, 'too_far', msg('srv.pvp.too_far', { name: t.name }), t);
     if (this.d.busy?.(t.id)) return this.refuse(p, 'busy', msg('srv.pvp.busy', { name: t.name }), t);
     const now = this.d.now();
     for (const x of [p, t]) {

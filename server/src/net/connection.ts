@@ -2199,7 +2199,7 @@ export class Connection implements Peer {
     // OT3-647: the landings /stuck may put this character back on (core/stuck.ts).
     const door = this.isSystem || player.bot ? undefined : noteArrival(player, oldCell, cellKey, prev, x, y, z);
     if (door) this.ctx.players.update(player.charId, (doc) => { doc.lastDoor = door; });
-    if (oldCell !== cellKey && oldCell !== undefined) this.ctx.trades?.end(player, 'moved');
+    if (oldCell !== cellKey && oldCell !== undefined) this.ctx.trades?.cellChanged(player, { cellKey, x, y }); // finding 103
     player.pose = {
       x, y, z,
       yaw: prev?.yaw ?? 0,

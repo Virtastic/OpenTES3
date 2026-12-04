@@ -18,7 +18,7 @@ const en = STRINGS.en as Record<string, string>;
 function serverCodes(): Set<string> {
   const trade = src('core/trade.ts');
   const out = new Set<string>();
-  for (const m of trade.matchAll(/this\.(?:fail|cancel)\(p, '([a-z_]+)'\)/g)) out.add(m[1]!);
+  for (const m of trade.matchAll(/this\.(?:fail|cancel|end)\(p, '([a-z_]+)'\)/g)) out.add(m[1]!); // end: finding 103's cellChanged
   for (const m of trade.matchAll(/'TradeEnd', \{ ok: false, why: '([a-z_]+)' \}/g)) out.add(m[1]!);
   for (const f of ['server.ts', 'net/connection.ts']) {
     for (const m of src(f).matchAll(/trades\??\.end\([^,()]+, '([a-z_]+)'\)/g)) out.add(m[1]!);

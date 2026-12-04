@@ -237,3 +237,16 @@ OT3-1537).
 - **(2) Imported saves.** No defect: import-save writes only to single player's store, and online has no client save path.
 - **(3) Two characters in creation at once.** Found and fixed: finding 102 (OT3-1558), the same name taken twice. The chargen cells are already a private view per character (OT3-278); the escort, loot and toggles were read clean.
 - **(4) Browser locale.** No defect. l10n.js changes page text only. Client JS/Lua parse nothing in a locale-dependent way: there is no toLocale*/localeCompare on the wire. The world always runs the server's English data, even for French or German owners (editions.ts), so cell names matched by name hold.
+
+## 2026-12-04 pass 31: player-to-player interaction, PvP, death, chat
+
+- **Trade and duel.** Found and fixed: finding 103 (OT3-1559), same-cellKey "standing together" across an exterior border.
+  The swap itself (states, stolen marks, binding, holds, away grace) read clean.
+- **Whisper by a friend row's name.** No defect: rows carry the handle, and a live session's name IS the handle
+  (connection.ts renameLive), so findByName resolves it (checked with a test, not kept).
+- **PvP from friends.** No defect by reading: relayed harmful spells (Frenzy, Paralyze, area damage) pass the pvp plugin
+  (party = no friendly fire); native blows, summons and on-strike enchantments go through the peer's PvpPairs table
+  (avatar.lua pvp.allows/sweep). Lead, unchecked: pvp.sweep drops EVERY active spell a refused player put on a body, a
+  beneficial one included; only native casts on the peer body reach it, so likely nothing in practice.
+- **Death with a friend near.** No defect by reading: every item is kept (respawn.ts), no corpse to loot; a party member
+  can revive (downed.ts).
