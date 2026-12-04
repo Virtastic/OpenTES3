@@ -816,3 +816,23 @@ Run-free and read-only. Pass 51 (c960da00b) cherry-picked first. The remaining U
 - INDEX ranked top 10 re-ranked with passes 42-52 (CPU savings bundle #1, iGPU safety #2, HiDPI UI #7, dawn/dusk and
   interior water folded into #5/#6, land and distance #10; demo out of openmw.data moved to "also open").
 - Queue: DPR-2 screenshot evidence for HU1/ID1 when a run can set the viewport; the subsystem sweep is complete.
+
+## 2026-12-04: research pass 53 (worktree gfx1065-12040159)
+
+Run-free and read-only. Pass 52 (f784402b7) cherry-picked first. Turned INDEX ranks 1 and 2 into implementation
+specs after reading the code (OSG 3.6.5 in `deps/src/osg`, the bridge, `wgpu_scene.cpp`, `lightmanager.cpp`,
+`openaloutput.cpp`, `link-openmw.sh`, `play/index.html`, `wgsl-bake.mjs`):
+
+- An "Implementation spec (pass 53)" section in `perf-webgl2-uniform-apply-walk.md` (OT3-1510),
+  `perf-osg-stategraph-light-churn.md` (OT3-1513), `perf-webgpu-bindresources-same-graph.md` (OT3-1514),
+  `perf-webgl2-glue-per-call-overhead.md` (OT3-1506), `perf-webgpu-draw-timers-in-production.md` (OT3-1503),
+  `perf-webaudio-listener-fanout.md` (OT3-1502), `perf-integrated-gpu-shadow-cap.md` (OT3-1499: IG1+IG4) and
+  `renderer-fxc-shader-compat.md` (OT3-1500: FX1+FX3). Each: files/functions with lines, change, rollback switch,
+  parity check, ms target, risks. Condensed spec posted on each ticket; summary comment 2cd3eafd on OT3-1065.
+- Findings while reading: `_lastAppliedUniformList` is indexed by location (pass 47's note said map); WebGL2
+  never gets the fast leaf because `installSceneBridge` runs only from `omw_webgpu_start`; the WGSL corpus is
+  baked locally (gitignored, not in the Dockerfile), so FX1 belongs in `wgsl-bake.mjs`'s `bake()` plus a
+  skip-when-absent test; production bakes are dual-renderer, so a WebGL2 leaf in the bridge's file set ships.
+- `.plane-comments.json`: duplicate keys removed, pass 53 ids added; valid JSON.
+- Queue: specs for rank 3 (AA detector fixes) and rank 4 (s1280 night detectors); OT3-1505 (FL1) and SG2/UA1-b
+  ride the next builder rebuild and need an OSG-patch spec.

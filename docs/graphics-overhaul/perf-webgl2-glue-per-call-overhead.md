@@ -76,3 +76,46 @@ s989/s990 on WebGL2, frame p50/p95 per view, GG1+GG2 off against on, same bake. 
 
 Related: `perf-webgpu-draw-timers-in-production.md` (the WebGPU side's own per-draw JS cost),
 `perf-ico-flush-deleted-gl-objects.md`. Ticket: OT3-1506 (new).
+
+## Implementation spec (pass 53, OT3-1506): GG1 + GG2
+
+Code read at `9df2b86a9`. The engine link is the `em++` call in `wasm-build/link-openmw.sh` (~268-320; flags
+`-sFULL_ES3=1` at :281, closure only with `OMW_CLOSURE`). There is no `--js-library` yet. The generated glue (as
+in `play/openmw.js`): `_glBindVertexArray=vao=>{GLctx.bindVertexArray(GL.vaos[vao]);var ibo=
+GLctx.getParameter(34965);GLctx.currentElementArrayBufferBinding=ibo?ibo.name|0:0}`, and `_glBindBuffer` already
+sets `GLctx.currentElementArrayBufferBinding=buffer` for target 34963. Read the 6.0.1 sources
+(`/emsdk/upstream/emscripten/src/lib/libwebgl.js`, `libwebgl2.js`) in `openmw-builder64:1` before writing.
+
+**The change.**
+1. New `wasm-build/js/omw_gl_glue.js` (keep emscripten's MIT header), a `mergeInto(LibraryManager.library, {...})`
+   (or `addToLibrary`) that redefines:
+   - `glBindVertexArray(vao)`: `GLctx.bindVertexArray(GL.vaos[vao]); GL.omwVao = vao;
+     GLctx.currentElementArrayBufferBinding = vao ? (GL.vaos[vao].omwIbo | 0) : (GL.omwIbo0 | 0);`
+   - `glBindBuffer(target, buffer)`: emscripten's body unchanged, plus for target 34963: `if (GL.omwVao)
+     GL.vaos[GL.omwVao].omwIbo = buffer; else GL.omwIbo0 = buffer;`
+   - `glDeleteBuffers`: emscripten's body plus clearing any `omwIbo`/`omwIbo0` equal to a deleted id (the
+     current VAO's only: GL unbinds a deleted buffer from the bound VAO only, which is what `getParameter` would
+     then say).
+   - `glDeleteVertexArrays`: if the current VAO is deleted, `GL.omwVao = 0` (GL falls back to VAO 0).
+   - `glUniformMatrix3fv` (and `glUniform{1,2,3,4}iv`): the same body with `var heap = (growMemViews(), HEAPF32)`
+     hoisted once, as `glUniform4fv` does.
+   Copy the aliases (`emscripten_glBindVertexArray`, `...OES`) with `__sig`/`__deps` as in the 6.0.1 source.
+2. `link-openmw.sh`: add `--js-library "$ROOT/wasm-build/js/omw_gl_glue.js"` to the main link, guarded by
+   `OMW_GL_GLUE=${OMW_GL_GLUE:-1}` (env, also a Dockerfile `ARG`) as the **build-time rollback**. A runtime
+   switch: `?glglue=0` sets `Module.omwGlGlueOff = true`, and the overrides fall back to calling
+   `GLctx.getParameter(34965)` exactly as stock (one `if` per call).
+3. Assert mode: `?glglue=check` (TEST_HOOKS builds) compares the tracked value against `getParameter(34965)`
+   once per `glBindVertexArray` and logs `[gl] glue ibo mismatch vao=.. tracked=.. real=..` once.
+
+**Parity check.** `?glglue=check` across s989 WebGL2 (both views), s990, a load/save, a cell change and the
+main menu: zero mismatch lines. s989 WebGL2 image diff max 0 against `glglue=0`. A node test
+(`server/test/` or `wasm-build/*.test.mjs`) that loads the library file in a fake `GL`/`GLctx` and replays a
+bind/delete sequence against a reference VAO model.
+
+**Measurement.** `frame-profile.mjs` WebGL2: `getParameter` under `_emscripten_glBindVertexArray` 0 (from
+0.37-0.51), `growMemViews` self down >= 0.2 ms. s989 WebGL2 frame p50 down 0.5-0.8 ms.
+
+**Risks.** A wrong tracked ibo makes `glDrawElements` treat an index pointer as client memory: covered by the
+check mode before default-on. Emscripten upgrades: the override pins 6.0.1 shapes; add a link-time check in
+`link-openmw.sh` that greps the generated `openmw.js` for `getParameter(34965)` absent (GG1 active) and fails the
+bake if the override was silently dropped. Effort 1 day. Relink + engine rebake.

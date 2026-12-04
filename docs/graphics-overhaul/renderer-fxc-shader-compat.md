@@ -56,3 +56,37 @@ FX1, FX2, FX4: tooling only, no engine change. FX3: page only (engine image rebu
 For the browser, every FXC-only failure removes WebGPU from a whole class of Windows machines at once, so FX1 is
 high value for little work. No MP effect, no assets, no licensing concern (FXC is the Windows SDK's compiler, used
 only as a build check, not shipped).
+
+## Implementation spec (pass 53, OT3-1500): FX1 (+ FX3)
+
+Code read at `9df2b86a9`. The WGSL corpus is produced locally by `wasm-build/webgpu/wgsl-bake.mjs` (`bake(corpus,
+tools, outDir)` :380; `translate` :231 prepends `DERIVATIVE_UNIFORMITY_OFF` :222 through
+`withDerivativeUniformityOff` :223) into `wasm-build/webgpu/wgsl/out/` (gitignored, not built by the Dockerfile;
+`link-openmw.sh` ~255 preloads it). The existing GLSL-side guard is `server/test/omwfx-fxc.test.ts`
+(`implicitReadsInLoops`, call-following inside one technique).
+
+**The change.**
+1. `wgsl-bake.mjs`: export `fxcLoopSamples(wgsl)` returning the list of `fn` names / loop sites where a `loop`,
+   `for` or `while` body reaches `textureSample(`, `textureSampleBias(` or `textureSampleCompare(` directly or
+   through a called `fn` in the same module (build the call graph with a regex over `fn name(...) {` blocks and
+   the brace matcher; WGSL modules are self-contained). Allowed in loops: `textureSampleLevel`,
+   `textureSampleCompareLevel`, `textureSampleGrad`, `textureLoad`.
+2. In `bake()`, after a fragment module translates, run it; a hit pushes `{hash, stage, step: 'fxc loop sample',
+   error}` to `failed` exactly like `checkPrograms` failures, so the bake reports it and `main()` exits non-zero.
+   Env `OMW_WGSL_FXC_CHECK=warn` downgrades to a printed warning (the rollback if a false positive blocks a bake).
+3. `server/test/webgpu-wgsl.test.ts`: unit cases for `fxcLoopSamples` (direct hit, through a helper, a
+   `textureSampleLevel` loop that passes, the two bloomlinear and the edge-AA shapes from OT3-1498), plus a corpus
+   case over `wasm-build/webgpu/wgsl/out/*.frag.wgsl` that `skip`s when the directory is absent (peer image rule).
+4. FX3 (page only, cheap, same ticket): on the first `uncapturederror`/pipeline error whose text contains `FXC`
+   or `X3511`/`X4014`, append `fxc=1` to the `[renderer]` line and the telemetry (`omwRendererTelemetry`,
+   `play/index.html` ~1915), so live data counts FXC clients.
+
+**Parity check.** No shader output changes: the bake's `manifest.json` hashes are identical before and after
+(the check only reads). The pre-fix corpus (165 fragment modules, 2026-12-01) must flag exactly the 3 modules the
+pass 42 scan found (`6054c91f3902cb9e`, `2100c3a104479851`, edge-AA `a9de44123e3cb1ff`), and today's must flag 0.
+
+**Measurement.** None at runtime. Gate: the bake fails on a reintroduced `textureSample` in a loop (prove it once
+with a scratch shader). Later, FX2 (real `fxc.exe /T ps_5_1` under Wine) over the same corpus before a release.
+
+**Risks.** False positives on a loop the compiler unrolls (a constant-bound loop FXC accepts): the warn mode
+covers it; authors switch to `textureSampleLevel` anyway. Effort 1 day. Tooling only, no rebake (FX3: page).

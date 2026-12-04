@@ -91,3 +91,55 @@ frame (webgl2 126 and 112 frames, webgpu 120 and 97). Priority **P1** for SG1. I
   per-frame rewrite and the s989/OT3-1049 checks cover it.
 - Assets and licences: none. Engine rebake only for SG1; SG2 also needs the builder rebuild.
 - It is cost-saving, so it is on for every tier and raises no budget question (`perf-budget.md`).
+
+## Implementation spec (pass 53, OT3-1513): SG1
+
+Code read at `9df2b86a9`. Files: `openmw/components/sceneutil/lightmanager.{hpp,cpp}`.
+- Today: `LightManager::update(size_t frameNum)` (`lightmanager.cpp:559`) ends with
+  `mLightListStateSetCache.clear()` (:593). `LightManager::getLightListStateSet(lightList, frameNum, viewMatrix)`
+  (:617) keys `std::map<std::vector<int>, ref_ptr<StateSet>> mLightListStateSetCache` (`lightmanager.hpp:274`)
+  by `lightListStateSetKey(*viewMatrix, lightList)` (view-matrix bits + light ids, OT3-1049), and on a miss
+  builds a new `StateSet`, `generateLightBufferUniform()` and a new `PointLightCount` uniform (:635-655). The
+  caller is `LightListCallback::pushLightState` (:778), `cv->pushStateSet(...)` at :891.
+
+**The change.**
+1. New cache type in `lightmanager.hpp`:
+   `struct LightSetEntry { osg::ref_ptr<osg::StateSet> stateSet; osg::ref_ptr<osg::Uniform> data, count;
+   size_t builtFrame = ~0; std::uint32_t builtView = ~0u; size_t lastUsed = 0; };` and
+   `std::map<std::vector<int>, LightSetEntry> mLightSetCache;` keyed by **(camera pointer, view slot, light
+   ids)**. The camera is `cv->getCurrentCamera()` (pass it down: add an `const osg::Camera*` parameter to
+   `getLightListStateSet`; the one caller has `cv`). The view slot is a per-frame counter per camera bumped when
+   the same camera's `viewMatrix` differs from the one it had earlier in this frame (keep
+   `std::map<const osg::Camera*, std::pair<osg::Matrixf, std::uint32_t>> mViewSlot`, reset in `update`). This
+   keeps OT3-1049's guarantee: a second view of one camera in one frame never shares the first view's entry.
+2. `getLightListStateSet`: find or create the entry; if `builtFrame != frameNum || builtView != slot`, rewrite
+   in place: the same loop as today into `data->setElement(i, lightMat)`, and **also zero/rewrite elements
+   `[lightList.size(), previous size)`** is not needed because `PointLightCount` bounds the shader loop, but set
+   `count->set(int(lightList.size()))`. `setElement` and `set` bump the modified count, so GL re-sends and
+   WebGPU's value tokens change. Set `builtFrame`, `builtView`, `lastUsed = frameNum`.
+3. `update(frameNum)`: replace `clear()` by eviction of entries with `frameNum - lastUsed > 8`; keep the
+   `__omwLightStats` `stateSets` field (now: entries rebuilt this frame + total size, add `s.cacheSize`).
+4. Guard: if the entry's StateSet is referenced by something that outlives the frame other than the StateGraph
+   (`referenceCount() > 2` after the cull is fine; no action), nothing else changes.
+5. Rollback switch: a setting `[Shaders] web stable light sets = true` (`openmw/files/settings-default.cfg` +
+   `components/settings/categories/shaders.hpp`), read once in the `LightManager` constructor; false = today's
+   per-frame clear and fresh StateSets. Page QA override `?lightsets=0` writes it false in `play/index.html`'s
+   settings block.
+
+**Parity check.** The uniform values per object per frame are identical to today's (the same loop computes
+them); only object identity changes. Checks: (a) host test `openmw/components` style or a new
+`wasm-build/lightcut-hosttest` case: two cameras, one camera with two views in a frame, a light list that shrinks,
+eviction after 8 frames; (b) s989/s990 both renderers, image diff max 0 against `lightsets=0` on the same bake;
+(c) an OT3-1049 view (interior water reflection, the scenario that proved OT3-1049) and Balmora at night with
+moving lights: no lag, no swap. On WebGPU the osg-bench block sum (`OMW_WGPU_BLOCK_SUM`) must match.
+
+**Measurement.** TEST_HOOKS counters per frame: StateGraph nodes created (count in `RecordingCullVisitor` /
+a `GlCullVisitor` hook or via `StateGraph::find_or_insert` misses in a debug OSG), light StateSets built, cache
+hits. Then `wasm-build/frame-profile.mjs` both renderers, Dec 1 views. Target: the table's total down >= 1.0 ms
+on both renderers, `getLightListStateSet` no longer calls `StateSet::StateSet`, nodes made ~0 in a still view.
+
+**Risks.** A StateSet reused by a camera culled at a different `frameNum` granularity (local map RTT renders
+some frames only: it gets its own camera key, rebuilt on first use each frame, fine). Memory: entries x 1 KB
+uniform, evicted after 8 frames. The WebGPU keep path (OT3-1029) keys kept draws by StateSet/uniform identity and
+modified counts: stable identity raises keep hits, which is intended; the block-sum check covers it. Effort 1-2
+days. Engine rebake only.

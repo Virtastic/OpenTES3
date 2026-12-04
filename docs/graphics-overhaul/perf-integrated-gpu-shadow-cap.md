@@ -75,3 +75,53 @@ cascades of a fresh 16384-unit view) are the most likely to cross 2 s, which is 
 
 IG1, IG2, IG4: page only (engine image rebuild). IG3, IG5: engine C++ (engine rebake; the peer is headless and has no
 shadows). No assets, no licensing concern.
+
+## Implementation spec (pass 53, OT3-1499): IG1 + IG4
+
+Code read at `9df2b86a9`, all in `play/index.html`:
+- Tier: `__devMem`/`__cores` (~3226-3234), `__tier` (:3235), the `TIER` table (:3243-3247), `__omwTier` (:3254),
+  the `[tier]` log line (:3260). Shadows: `shadow map resolution` / `number of shadow maps` (:3389-3390, `?shadowres`
+  and `?shadowmaps` override); view distance `__vd` (`?vd=` override).
+- GPU facts already known by then: `omwGl = omwGlCheck(...)` (:1681, `omwGl.renderer` = `UNMASKED_RENDERER_WEBGL`,
+  `omwGl.software`), the WebGPU decision `window.__omwRenderer` (set at :2062, `.adapterInfo` = vendor,
+  architecture, description), `omwSoftwareAdapter` (:1824), `omwAdapterName` (:1885).
+- Telemetry: the `[telemetry]` line (:1206-1207, already carries `tier=`).
+
+**The change.**
+1. A pure function next to `omwSoftwareAdapter`, marked `/*GPUCLASS*/ ... /*END GPUCLASS*/` so the test can
+   extract it like `/*GLCHECK*/`:
+   `function omwGpuClass(info, glRenderer)` returns `'sw' | 'igpu' | 'dgpu' | 'apple' | ''` (unknown):
+   - `sw` when `omwSoftwareAdapter(info)` or the GL string matches the software list;
+   - `apple` when vendor `apple` or the GL string matches `/Apple M\d/`;
+   - `igpu` when vendor `intel` and architecture not `xe-hpg` (Arc), or the GL string matches
+     `/Intel\(R\) (U?HD|Iris|Graphics)/` without `Arc`, or `/AMD Radeon\(TM\) Graphics|Radeon Vega \d+ Graphics/`;
+   - `dgpu` when vendor `nvidia`, or `amd` not matched above, or Intel Arc;
+   - `''` otherwise (masked strings: today's behaviour).
+   Input: `(window.__omwRenderer && window.__omwRenderer.adapterInfo) || null` and `omwGl ? omwGl.renderer : ''`.
+2. After `var TIER = {...}[__tier];` (:3247): `var __gpuClass = omwGpuClass(...)`; if `__gpuClass === 'igpu'` and
+   no `?tier=` in the URL, `TIER = Object.assign({}, TIER, { shadowRes: String(Math.min(+TIER.shadowRes, 2048)),
+   vd: String(Math.min(+TIER.vd, 12288)) })`. `?shadowres=`, `?vd=` and a saved Options value still win (they are
+   read after, unchanged). Log it on the `[tier]` line: `gpu=igpu cap=shadow2048,vd12288`. Store
+   `window.__omwTier.gpu = __gpuClass`.
+3. IG4: append `' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-')` to the `[telemetry]` line (:1207),
+   and to the `[mem]` line (:923). Server side, check that the telemetry parser (`grep -rn "tier=" server/src`)
+   keeps unknown keys; add `gpu` to its known fields if it whitelists.
+4. Rollback switch: `?igpucap=0` skips step 2 (the class is still logged).
+
+**Parity check.** dGPU and unknown: the settings text written to `settings.cfg` is byte-identical to today's
+(test it). `server/test/renderer-select.test.ts`-style test (`server/test/gpu-class.test.ts`) extracting the
+`GPUCLASS` block: fixtures for `intel/gen-12lp`, `gen-9`, `xe-hpg` (Arc A750 = dgpu: the harness must stay
+uncapped), `ANGLE (Intel, Intel(R) UHD Graphics 620 ...)`, `ANGLE (Intel, Mesa Intel(R) Arc(tm) A750 ...)`,
+`AMD Radeon(TM) Graphics`, `NVIDIA GeForce RTX 3060`, `Apple M2`, SwiftShader, empty. A second test asserts
+the generated settings for each class and `?tier=high` / `?igpucap=0` / `?shadowres=4096` overrides.
+
+**Measurement.** Harness: s989/s990 at 1920x1080 `?tier=high` vs `?tier=high&shadowres=2048&vd=12288` (forces
+what the cap writes), both renderers: shadow share of `gpuMs`, frame p50/p95 (expected: lower, within budget).
+Live, read-only: count `[renderer] adapter=intel/gen-*` boots per tier in the prod log now; after release, a week
+of `[telemetry] gpu=igpu` lines: first-26-frame `frameMs` max must stay under 700 ms, and no repeat of
+`DXGI_ERROR_DEVICE_HUNG` on gen-12lp. The real TDR check needs one Tiger Lake/Kaby Lake laptop (the harness
+cannot reproduce it).
+
+**Risks.** A dGPU misread as integrated loses some shadow sharpness only; masked strings keep today's tier. The
+Arc harness must classify `dgpu` or every s989 baseline shifts: the fixture covers it. Effort half a day. Page only
+(engine image rebuild, no C++).

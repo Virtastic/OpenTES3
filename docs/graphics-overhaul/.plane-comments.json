@@ -20,8 +20,6 @@
     "perf-ico-flush-deleted-gl-objects.md": "65dd8055-6a43-4b23-bb46-a90227877889",
     "perf-webgl2-glue-per-call-overhead.md": "104a218e-2de8-4e53-a0ee-00500d191a97",
     "perf-webgl2-uniform-apply-walk.md": "6be4b723-b404-420a-a927-918dc44c1f23",
-    "perf-webgl2-glue-per-call-overhead.md": "104a218e-2de8-4e53-a0ee-00500d191a97",
-    "perf-webgl2-uniform-apply-walk.md": "6be4b723-b404-420a-a927-918dc44c1f23",
     "perf-osg-stategraph-light-churn.md": "a6eb10e6-e08b-40d3-807f-3f59e707ae3d",
     "perf-webgpu-bindresources-same-graph.md": "ca2d53e0-ee2a-4e4e-8866-d6c66cea6170",
     "_pointer-INDEX-SESSION-LOG-pass48": "6aacd5c5-9b28-4749-90df-038134da24fe",
@@ -29,6 +27,17 @@
     "water-interior-fake-sun-glint-lamps.md": "73819d75-5ca8-4bdc-95fb-e03c360d9e2a",
     "ui-inventory-doll-hidpi-aliasing.md": "0f67a56c-c15e-477c-bca0-f055ffe4dd63",
     "ui-world-map-blocky-coast.md": "0f67a56c-c15e-477c-bca0-f055ffe4dd63",
-    "ui-hidpi-gui-scale-text-icons.md": "53e01e82-ac4e-4e25-9edb-3ac500762721"
+    "ui-hidpi-gui-scale-text-icons.md": "53e01e82-ac4e-4e25-9edb-3ac500762721",
+    "pass-53-implementation-specs": "2cd3eafd-8700-4c48-bcf9-097cb030380f"
+  },
+  "spec_comments_pass53": {
+    "OT3-1510": "deeca7ff-ff74-44fd-b795-1832cbbc7d07",
+    "OT3-1513": "6b6cf591-5a78-455e-b1e1-3a516d6c7bd5",
+    "OT3-1514": "c5eb844f-b93e-4816-84a7-0edd954cfd75",
+    "OT3-1506": "d67e0534-158a-4cb1-a2f5-1511df8e2331",
+    "OT3-1503": "6386e4d6-3c55-4cf4-87cc-8e55ad0b429e",
+    "OT3-1502": "553080d3-c8de-4f8f-9ce2-6708d0d070bc",
+    "OT3-1499": "0d0e2785-dfad-4ec4-afb4-801a405679a7",
+    "OT3-1500": "f40bd302-5899-48d7-bad2-98486e557e4c"
   }
 }

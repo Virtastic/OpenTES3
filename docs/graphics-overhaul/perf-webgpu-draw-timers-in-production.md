@@ -61,3 +61,39 @@ a frame: negligible. No note is needed on allocation; the cost found instead is 
 - Tooling: anything that reads `__omwWgpuPerf.drawMs/bindMs/gatherMs` (the s989/s990 WebGPU entries, `renderer-ab.mjs`)
   must pass the switch, or those fields go to 0. List them before the change (`grep -rn "drawMs\|bindMs\|gatherMs"
   wasm-build server/test`).
+
+## Implementation spec (pass 53, OT3-1503): WT1
+
+Code read at `9df2b86a9`.
+- `class DrawTimeSampler` (`wasm-build/webgpu/wg_perf.hpp:553`): `kEvery = 8`, `timedNext()` (:559), `tick()`
+  (:561), `scale()`.
+- Users: `Scene::draw` (`wgpu_scene.cpp` ~4088, `I.drawTimes.tick(I.perf)` and the `DrawTimer` RAII),
+  bindMs around `I.bindResources` (~4400), the kept-draw path (~4695), `Scene::drawTimedNext()` (:3621) read by
+  the bridge's gather stamp (`osg_wgpu_bridge.cpp:2866`).
+- Readers of `drawMs/bindMs/gatherMs`: `wasm-build/renderer-ab.mjs`, `wasm-build/mp-scenarios/
+  s989-renderer-ab.mjs`, `server/test/webgpu-perf.test.ts`, `wasm-build/webgpu/test/wg_perf_test.cpp`,
+  `tools/osg-bench/osg_bench.cpp`, `tools/scene-bench/build.sh`.
+
+**The change.**
+1. `wg_perf.hpp`: `DrawTimeSampler` gains `bool enabled = false;`; `timedNext()` returns
+   `enabled && mCalls % kEvery == 0`; `tick()` unchanged otherwise (still counts `drawCalls`). Add
+   `inline bool drawTimersWanted(int url, int flag)` beside `passBatchingWanted` (:445): on when `url == 1` or
+   `flag == 1`, off otherwise.
+2. `wgpu_scene.cpp` `beginFrame` (~3676, next to the `passBatching` read): read once `?wgperf=([01])` and
+   `globalThis.__omwWgpuPerfTimers`, set `I.drawTimes.enabled`, print `[gpu] draw timers: off (?wgperf=1 to
+   time draws)`. `frameMs`/`submitMs` stay unconditional.
+3. `scale()`: with no timed draw the sums stay 0 (already the case: `k = 0`). The `[gpu] perf` line prints
+   `drawMs=-` style when disabled so a reader cannot take 0 as a measurement.
+4. Tooling: `renderer-ab.mjs`, `s989-renderer-ab.mjs`, `frame-profile.mjs`, `perf-ab.mjs`, `webgpu-accept*.mjs`
+   add `wgperf=1` to their WebGPU URLs (or set `__omwWgpuPerfTimers = true` in their init script).
+
+**Rollback switch.** `?wgperf=1` (or the global) restores today's behaviour exactly.
+
+**Parity check.** No render effect. Unit tests: `wg_perf_test.cpp` (disabled sampler: `timedDraws == 0`,
+`drawCalls` counted, enabled sampler unchanged), `server/test/webgpu-perf.test.ts` parses the `-` form. s989
+WebGPU image diff max 0.
+
+**Measurement.** `frame-profile.mjs` WebGPU without `wgperf`: `_emscripten_get_now` self <= 0.15 ms/frame (from
+0.58-0.84; WebGL2 level 0.10-0.12). Effort a few hours. Engine rebake.
+
+**Risks.** Only tooling silently reading 0s: the `-` output and the grep list above cover it.

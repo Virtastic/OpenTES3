@@ -50,6 +50,11 @@ measure each with s989 on both renderers. "Rebake" = engine rebake only; "OSG" =
 | 7 | OT3-1502 | AU1: OpenAL listener walk over playing sources only | 0.4-0.9 | 0.4-0.9 | relink (`--js-library`) + rebake |
 | 8 | OT3-1505 | FL1: ICO `flushDeletedGLObjects` only when something was deleted | 0.4 | 0.4 | OSG |
 
+**Pass 53: every item above except 1 (done in the builder) and 8 now has an implementation spec** (files and functions
+with line numbers, the change, rollback switch, parity check, ms target, risks) in its note's "Implementation spec"
+section and as a comment on its ticket. Rank 2's OT3-1499 (IG1+IG4, page only) and OT3-1500 (FX1+FX3, tooling) too.
+Suggested first engine bake: WT1 + SG1 + BR1 + IG1 + FX1 (smallest, no relink), then UA1, GG1/GG2 and AU1 (relink).
+
 Totals if all land: about 5.6-8.5 ms on WebGL2 and 4.1-6.9 ms on WebGPU. Items 1, 3, 4, 6 fit one engine bake;
 2, 5, 7 the same bake if no OSG option is taken; 8 (and UA1-b, SG2) rides the next builder rebuild.
 

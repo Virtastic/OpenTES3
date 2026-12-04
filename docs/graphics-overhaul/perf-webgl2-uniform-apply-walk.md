@@ -89,3 +89,74 @@ and 97). Priority **P1** for UA1. It is the largest single WebGL2 CPU cost not y
 - Assets and licences: none. Engine rebake only (plus the builder rebuild for option b).
 - It is cost-saving, so it is on for every tier and raises no budget question (`perf-budget.md`). Low-tier
   WebGL2 laptops gain the most, since they are the most CPU-bound.
+
+## Implementation spec (pass 53, OT3-1510): UA1 option a
+
+Code read for this spec (OpenTES3 at `9df2b86a9`). One correction to the text above: in OSG 3.6.5
+`_lastAppliedUniformList` is indexed by **location** (`deps/src/osg/include/osg/Program:307`); only
+`getUniformLocation(unsigned)` (`Program:328`, a `std::map::find` on `_uniformInfoMap`) is a tree search. The cost
+is that search plus the string-keyed `std::map<std::string, UniformStack>` merge in `State::applyUniformList`
+(`include/osg/State:2087`) and `applyUniformMap` (`State:2329`), called from `State::apply(const StateSet*)`
+(`src/osg/State.cpp:741`, uniform calls at 803-813 and 870-871).
+
+**Where WebGPU already does it.** `wasm-build/webgpu/osg/osg_wgpu_bridge.cpp`:
+- `struct FastState : osg::State` (~4240): `applyUniformsFast` (~4272) and `applyFast` (~4313, a copy of
+  `State::apply(const StateSet*)` with the uniform tail swapped).
+- `class WgRenderLeaf final : osgUtil::RenderLeaf` (~4503): `render()` moves the StateGraph like OSG and calls
+  `applyFast` when the StateGraph changed.
+- `class RecordingCullVisitor` (~4569): `reset()` swaps the cull's reused leaves for `WgRenderLeaf`s.
+- `installSceneBridge()` (~4652) sets `osgUtil::CullVisitor::prototype()`; it is called only from
+  `omw_webgpu_start()` (`wasm-build/webgpu/omw_webgpu.cpp:391`), so WebGL2 never gets the fast leaf.
+- The OSG-free pieces: `wasm-build/webgpu/wg_leaf.hpp` (`AppliedSlot` :38, `applyThrough` :49, `MergeById` :124,
+  `mergeUniformMap` :185), host-tested by `wasm-build/webgpu/test/wg_leaf_test.cpp`; the private-member access to
+  `_lastAppliedUniformList` is `LastAppliedUniformsTag` (bridge ~171-194).
+
+**The change.**
+1. New file `wasm-build/webgpu/osg/osg_gl_fastleaf.cpp`, compiled exactly like `osg_wgpu_bridge.cpp` in
+   `wasm-build/link-openmw.sh` (the C++20 `em++` call at ~245, added to `WEBGPU_OBJS`). Production bakes are
+   dual-renderer (`OMW_WEBGPU=1` in `deploy/build-prod.sh` runs and every chain script), so the file is always in
+   a shipped engine. A plain `OMW_WEBGPU=0` test bake simply keeps stock OSG.
+2. In it: `GlFastState : osg::State` with `applyFastGl(const StateSet*)` = the bridge's `applyFast` minus
+   `gPendingReplay`/`flushKeepReplay`, minus `gens.issued(...)` and `gLeafUniformApplies` (WebGPU bookkeeping);
+   `u.apply(ext, location)` stays a real GL call. Slots: `omw::wg::perf::OwnerSlots<AppliedSlot<AppliedEntry>>`
+   keyed by `PerContextProgram*` plus a link generation. WebGL2 has no `gLinkCounter`, so key the slot owner on
+   (pcp, `pcp->getProgram()->getModifiedCount()`-style link stamp): add a hook in `GlFastState` that bumps a
+   per-pcp generation when `_lastAppliedProgramObject` was relinked (OSG calls `resetAppliedUniforms()` on link;
+   compare `_lastAppliedUniformList.size()`/ a pcp->_isLinked flip, or simplest: drop the pcp's slots in an
+   `osg::Observer` on the Program and on every `Program::dirtyProgram`). Move the shared parts of `FastState`
+   (`applyUniformsFast`'s merge lambda, `appliedListOf`) into a header `wasm-build/webgpu/osg/fast_uniforms.hpp`
+   so both files use one copy.
+3. `GlRenderLeaf : osgUtil::RenderLeaf` with `render()` = OSG's `RenderLeaf::render` (`deps/src/osg/src/osgUtil/
+   RenderLeaf.cpp`) but `state.apply(rg->getStateSet())` replaced by `applyFastGl`. Keep OSG's builtin matrix
+   uniforms (WebGL2 shaders read `osg_ModelViewMatrix` etc.): call `state.applyProjectionMatrix` /
+   `applyModelViewMatrix` exactly as OSG does; only the StateSet apply changes.
+4. `GlCullVisitor : osgUtil::CullVisitor` whose `reset()` tops up `_reuseRenderLeafList` with `GlRenderLeaf`
+   (copy `RecordingCullVisitor::reset`).
+5. `extern "C" EMSCRIPTEN_KEEPALIVE int omw_gl_fastleaf_start()` sets the prototype. Call it from
+   `window.omwRendererEngineReady` (`play/index.html` ~2130) **only when `r.chosen !== 'webgpu'`** (the WebGPU
+   branch installs its own prototype; only one may win). It must run before `main()` creates the viewer, which
+   `omwRendererEngineReady` already guarantees.
+
+**Rollback switch.** `?glleaf=0` or `globalThis.__omwGlLeaf = false` (read once, like `leafMode()` reads
+`wgleaf`) keeps stock OSG; the page simply does not call `omw_gl_fastleaf_start`. Log one line
+`[gl] draw traversal: fast uniform slots (?glleaf=0 for OSG's)`. Default on once the parity check passes.
+
+**Parity check.** The GL calls are the same by construction (same merge order, same OVERRIDE/PROTECTED rules,
+same compare against `(uniform*, modifiedCount)` per location), so:
+- Host: extend `wg_leaf_test.cpp` with a WebGL2 case (no tokens) comparing `MergeById` order to OSG's
+  `applyUniformList` on the existing fixture stacks.
+- Browser, TEST_HOOKS: count `glUniform*` calls per frame (wrap `_glUniform*` in the page when `?glcount=1`) and
+  hash (location, value bytes) in call order for 120 frames of a still view: `glleaf=0` and `glleaf=1` must give
+  the same count and hash. Do it in s989 (`wasm-build/mp-scenarios/s989-renderer-ab.mjs`) as a WebGL2 sub-entry.
+- s989/s990 WebGL2 screenshot diff: identical (image-diff max 0).
+
+**Measurement.** `wasm-build/frame-profile.mjs`, WebGL2, the Dec 1 views (Seyda Neen noon street and east-up),
+same bake, `glleaf=0` vs `1`. Target: `applyUniformList`+`applyUniformMap`+`PerContextProgram::apply` self
+time **<= 1.2 ms/frame** (from 3.6-4.4), s989 WebGL2 frame p50 down >= 2 ms on the A750.
+
+**Risks.** (1) A relinked program keeping stale slots: a wrong location means a wrong uniform; covered by the
+call-hash check plus a test that relinks (shader hot-swap in post-processing, `Program::dirtyProgram`).
+(2) Drawables applying uniforms themselves (`RipplesSurface`, `CompositeMapRenderer`, `PingPongCanvas`) call
+`PerContextProgram::apply` directly; that writes `_lastAppliedUniformList` the slots read, so it stays coherent
+(the bridge relies on the same). (3) Shader composition (`_shaderCompositionEnabled`): off in OpenMW, keep the
+branch for safety. Effort 2-3 days. Engine rebake only (no OSG patch, no builder rebuild).

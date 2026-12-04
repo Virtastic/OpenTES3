@@ -74,3 +74,49 @@ names from `wgbeat10`'s `openmw.js.symbols`, and `wasm-build/webgpu/wgpu_scene.c
   doubt, the fast path keeps texture groups on the full path (smaller gain, about half).
 - Assets and licences: none. Engine rebake only.
 - It is cost-saving, so it is on for every tier and raises no budget question (`perf-budget.md`).
+
+## Implementation spec (pass 53, OT3-1514): BR1
+
+Code read at `9df2b86a9`. Files: `wasm-build/webgpu/wgpu_scene.{hpp,cpp}`, `wasm-build/webgpu/osg/
+osg_wgpu_bridge.cpp`, `wasm-build/webgpu/wg_perf.hpp`.
+- `Scene::Impl::bindResources(const Program&, const DrawInputs&, WGPURenderPassEncoder, WGPUComputePassEncoder)`
+  (`wgpu_scene.cpp:2978`) loops every group and block; the direct matrices path is the `plan.matrices &&
+  inputs.drawMatrices(dm)` branch (~3038, counted `perf.drawBlocksDirect`). Callers: the draw path (~4402) and
+  the compute path (~5021). Invalidation counters already exist: `bindGroupEpoch` (:779, bumped :1108, :1139) and
+  `texGen` (:783, bumped :1724).
+- The bridge's `StateInputs : DrawInputs` (`osg_wgpu_bridge.cpp:970`) answers the asks; `WgRenderLeaf::render`
+  (~4511) computes `needApply` (false when `rg == prev_rg`) and counts `gSameGraphLeaves`.
+
+**The change.**
+1. `wgpu_scene.hpp`, `class DrawInputs` (:179): add `virtual bool sameStateAsPrevious() const { return false; }`.
+2. Bridge: a global `std::uint64_t gStateSerial` bumped by every `applyFast`, every direct
+   `PerContextProgram::apply` the bridge sees (the drawables that set uniforms in `drawImplementation`), every
+   `refreshBuiltins` and every texture bind outside `applyFast`. `WgRenderLeaf::render` records
+   `gSameStateDraw = !needApply && serialAtLastDraw == gStateSerial` before `_drawable->draw`; `StateInputs::
+   sameStateAsPrevious()` returns it. The kept-draw path (`keepDraw`) never sets it.
+3. `Scene::Impl`: `struct LastBind { const Program* prog; std::uint64_t epoch, texGen, ringChain; small_vector of
+   (bind group, dynamic offsets) per group; bool valid; } lastBind;`. At the top of `bindResources`, if `rp` (not
+   compute), `inputs.sameStateAsPrevious()`, `lastBind.valid`, `lastBind.prog == &prog`, epochs equal and the
+   uniform ring did not chain a new buffer since: re-pack only the blocks with `plan.matrices` (same code as the
+   direct branch, new ring slice), `setBindGroup` for the groups whose offsets changed (the matrices' group), keep
+   the others bound (WebGPU keeps bind groups across draws in a pass), `++perf.fastBinds`, return. Else the full
+   path, then store `lastBind`. Invalidate `lastBind` at pass begin/end and on any `setPipeline` to another
+   program.
+4. Miss accounting: `noteMiss`/`unusedDraws`/`flushTextureNotes` must count the skipped draws; add the fast
+   draw count to the per-run totals once (as the note says) so the `[gpu] perf` line is unchanged in meaning.
+5. Rollback switch: `?wgfastbind=0` / `globalThis.__omwWgpuFastBind = false`, read once in `beginFrame` the way
+   `passBatching` is (`wgpu_scene.cpp:3676`, `wg_perf.hpp:445 passBatchingWanted`); a `fastBindWanted(url,flag)`
+   helper beside it, unit-tested in `wasm-build/webgpu/test/wg_perf_test.cpp`.
+
+**Parity check.** osg-bench (`wasm-build/webgpu/tools/osg-bench`, built with `CXXX=-DOMW_WGPU_BLOCK_SUM`):
+`gBlockSum` (`wg_perf.hpp:1163`) **bit-identical** with `__omwWgpuFastBind` true and false over the same frame
+capture. Host test beside `test/wg_keep_test.cpp`: a fake `DrawInputs` sequence with same-state runs, a texture
+change mid-run, a ring chain mid-run. Browser: s989 WebGPU image diff max 0 against `wgfastbind=0`.
+
+**Measurement.** `fastBinds` per frame should be ~`gSameGraphLeaves` (~1,100 on the street view).
+`frame-profile.mjs` WebGPU, Dec 1 views: bindResources incl down >= 1.2 ms (from 3.35/4.56), frame p50 down.
+Budget: cost-saving, on for every tier.
+
+**Risks.** A uniform or texture changed by a callback with no serial bump: guarded by the serial and the
+block-sum; if in doubt keep texture groups on the full path (about half the gain). Effort 2-3 days. Engine
+rebake (WebGPU build).

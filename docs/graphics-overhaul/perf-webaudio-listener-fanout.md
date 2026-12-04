@@ -79,3 +79,46 @@ draw, so it counts against the same budget (`~/opentes3-work/perf-budget.md`).
   uses the `setPosition` fallback path in the same function; the patch keeps both branches.
 - MP: none; audio is local to each client. The peer has no audio.
 - Any emsdk upgrade must re-check the overridden functions (the test pins their shape).
+
+## Implementation spec (pass 53, OT3-1502): AU1
+
+Code read at `9df2b86a9`. Engine side: `OpenALOutput::startUpdate` (`openmw/apps/openmw/mwsound/
+openaloutput.cpp:1945`, `alcSuspendContext`), `finishUpdate` (:1950, `alcProcessContext`, then the inline stream
+pump), `updateListener` (:1961, three `alListenerfv`), source pool size (:1315-1327). Glue (6.0.1
+`src/lib/libopenal.js`; shapes seen in `play/openmw.js`): `AL.updateListenerSpace(ctx)` sets the listener
+`AudioParam`s then walks `for (i in ctx.sources) AL.updateSourceSpace(ctx.sources[i])`; `AL.setSourceState(src,
+state)` (4114 = `AL_PLAYING`); `alcProcessContext` is a no-op.
+
+**The change.**
+1. New `wasm-build/js/omw_openal_glue.js`, linked with `--js-library` in `link-openmw.sh` (same place and the
+   same build guard style as GG1: `OMW_AL_GLUE=${OMW_AL_GLUE:-1}`). It redefines `$AL` members by wrapping at
+   startup rather than copying the whole object: a `$omwAlPatch` with `__postset` that runs after `AL` is
+   defined and
+   - replaces `AL.updateListenerSpace = (ctx) => { <the listener-param half, unchanged>; ctx.omwDirty = true; }`
+     (no source walk);
+   - wraps `AL.setSourceState`: after the original, keep `ctx.omwPlaying` (a `Set` of src) in step: add on
+     4114, delete otherwise; on 4114 call `AL.updateSourceSpace(src)` so a source starting after the listener
+     moved is placed now;
+   - removes a source from `omwPlaying` in the `alDeleteSources` path (wrap `AL.freeSource`/the delete
+     function as named in 6.0.1).
+   It also redefines `alcProcessContext(ctx)`: `var c = AL.contexts[ctx]; if (c && c.omwDirty) { c.omwDirty =
+   false; for (var src of c.omwPlaying) AL.updateSourceSpace(src); }`. `OpenALOutput::finishUpdate` already calls
+   it once per `SoundManager::update`, after the three listener calls.
+2. Runtime rollback: `?algl=0` / `Module.omwAlGlueOff` makes the replaced `updateListenerSpace` call the
+   original (kept as `AL.omwOrigUpdateListenerSpace`) and `alcProcessContext` a no-op again.
+3. Keep both `positionX` and `setPosition` branches (Firefox) untouched: they live in the half copied verbatim.
+
+**Parity check.** Node test `server/test/openal-listener.test.ts` (or `wasm-build/openal-glue.test.mjs`): load the
+library file against a fake `AudioContext` with fake `PannerNode`s; for a frame of three listener calls + process,
+the playing sources' final `AudioParam` values equal the stock path's, stopped sources get no writes, a source
+started after a listener move is placed against the new listener. In game: a 2-minute walk in Balmora and the
+Ghostfence hum (looping ambient) with headphones, `algl=0` vs `1`: no audible difference; an existing sound-count
+scenario passes.
+
+**Measurement.** `frame-profile.mjs` on a 2-minute walk (panners accumulate), both renderers:
+`updateSourceSpace` self <= 0.1 ms/frame (from 0.4-0.9), `phase.sound` down accordingly.
+
+**Risks.** A looping source paused (4115) then resumed must re-enter the set (handled by the wrap). Doppler on a
+stopped source is inaudible by definition. Emsdk bump: the test pins the wrapped function names; the link step
+fails if `AL.updateListenerSpace` is not found at `__postset` time (throw in the patch, caught and logged as
+`[audio] AL glue not applied`). Effort half a day. Relink + engine rebake; the peer has no audio.
