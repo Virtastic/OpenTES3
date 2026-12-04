@@ -440,5 +440,8 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   object locals read by a client script from another object (new table member-reads.json, 62 retail
   refs) now come with the full PhaseView at login; the client loads the store and sets them (engine
   getLocalScript configures never-active refs). Therdon2Script then moved to client (cross-object gate).
-- Retail scan diff (a): exactly therdon2script world -> client.
+- (b) **finding 118** (OT3-1581): highPocketsScript decided client: its Disable gate is the character's
+  (HolmarCellCheck), so one ending sent High Pockets away for all friends; its RemoveItem (own pack,
+  phase item fact) and OnDeath (granted to killers) are per character too.
+- Retail scan diff for both: exactly therdon2script and highpocketsscript world -> client.
 - Not run: needs engine rebake + peer rebuild; the C++ change was not compiled (no docker).

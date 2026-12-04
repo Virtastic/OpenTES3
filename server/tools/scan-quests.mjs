@@ -250,10 +250,15 @@ export function memberGatedSelfToggle(text) {
     if (/^(disable|enable|setdelete(\s+1)?)$/.test(l)) { toggles = true; continue; }
     const s = l.match(/^set\s+([^\s.]+)\s+to\s+-?\d+$/);
     if (s && locals.has(s[1])) continue;
+    // Finding 117 (OT3-1580, highPocketsScript): items moved in or out of its OWN inventory (a
+    // client-class item op on a phase ref is the character's fact, phase/inventory.ts), and a
+    // number written to another object's local (on a client: that character's own, OT3-113).
+    if (/^(removeitem|additem)\s*,?\s*(?:"[^"]+"|[\w']+)\s*,?\s*\d+$/.test(l)) continue;
+    if (/^set\s+(?:"[^"]+"|[a-z_][\w']*)\.[a-z_]\w*\s+to\s+-?\d+$/.test(l)) continue;
     const c = l.match(/^(?:if|elseif)\s*\((.*)\)$/);
     if (!c) return null;
     const cond = c[1].trim();
-    if (/^cellchanged\s*(==|=)\s*[01]$/.test(cond)) continue;
+    if (/^(cellchanged|ondeath)\s*(==|=)\s*[01]$/.test(cond)) continue;
     if (/^getdeadcount\s*,?\s*(?:"[^"]+"|\S+)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/.test(cond)) continue;
     const v = cond.match(/^([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
     if (v && locals.has(v[1])) { if (!set.has(v[1])) gates.add(v[1]); continue; }

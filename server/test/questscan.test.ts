@@ -687,6 +687,31 @@ test('finding 117: a toggle gated by ANOTHER object\'s local only the character 
   assert.deepEqual(t.memberReads, { tavern: { 'c:1:0': ['change'] } }, 'only refs a CLIENT script reads across objects');
 });
 
+// OT3-1580 (finding 117, pass 45's lead b): MS_HolyElf's highPocketsScript Disables High Pockets on
+// `disable == 1`, which only the dialogue-started HolmarCellCheck writes (stage 100/200, next cell).
+// On the peer one character's ending sent him away for every friend, who could then never start
+// MS_HolyElf. Its other lines are a RemoveItem from his own pack (a phase ref's item fact) and an
+// OnDeath that writes Holmar's local (granted to the killers): client class is right for all three.
+test('finding 117: highPocketsScript (own RemoveItem, OnDeath writing another local) is a member-gate too', () => {
+  const hp = 'Begin highPocketsScript\n\nshort change\nshort control\nshort disable\nshort nolore\nshort doonce\n\nif ( disable == 1 )\n\tif ( doonce = 0 )\n\t\tDisable\n\t\tset doonce to 1\n\tendif\nendif\n\nif ( change == 1 )\n\tRemoveItem common_pants_06 1\n\tRemoveItem "ring of icegrip" 1\n\tset change to 2\nendif\n\nif ( OnDeath == 1 )\n\tset holmar.elfdeath to 1\nendif\n\nEnd';
+  const t = run([[
+    glob('gamehour'),
+    dial('ms_holyelf', 4), info({ id: 's100', index: 100, text: 'Done.' }),
+    dial('sermons', 0),
+    info({ id: 'i1', actor: 'high_pockets', result: 'Journal "MS_HolyElf" 100\r\nStartScript HolmarCellCheck' }),
+    scpt('holmarcellcheck', 'begin HolmarCellCheck\n\nif ( GetJournalIndex MS_HolyElf = 100 )\n\tif ( CellChanged == 1 )\n\t\tset holmar.disable to 1\n\t\tset high_pockets.disable to 1\n\t\tStopScript HolmarCellCheck\n\tendif\nendif\n\nEnd'),
+    scpt('highpocketsscript', hp), npc('high_pockets', 'highPocketsScript'),
+    scpt('twinscript', hp.replace('highPocketsScript', 'TwinScript').replace('RemoveItem common_pants_06 1', 'player->RemoveItem common_pants_06 1')), npc('twin', 'TwinScript'),
+    scpt('twinworld', 'Begin TwinWorld\nif ( GetSecondsPassed > 0 )\n\tset twin.disable to 1\nendif\nEnd'), npc('lone', 'TwinWorld'),
+    cellRefs('Godsreach', [[1, 'high_pockets'], [2, 'twin'], [3, 'lone']]),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.highpocketsscript.run, c.highpocketsscript.analysis.readsPlayer], ['client', ['member-gate']]);
+  assert.equal(c.twinscript.run !== 'world' && c.twinscript.analysis.readsPlayer.includes('member-gate'), false,
+    'a RemoveItem on the player is not its own pack: not this grammar');
+  assert.ok(t.refs.godsreach?.['c:1:0']?.ops.includes('disable'), JSON.stringify(t.refs.godsreach));
+});
+
 test('OT3-717: phase-ref-effects.json names each stage\'s writers (a dialogue result, a script, a StartScript chain\'s last script)', () => {
   const t = run([[
     dial('hh_guard', 4), info({ id: 's50', index: 50, text: 'Drarel' }),

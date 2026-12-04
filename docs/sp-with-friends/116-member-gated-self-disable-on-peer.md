@@ -29,7 +29,7 @@ Ilnori is gone for B, whose journal never started. Same for Therdon (MS_JobHunt 
 | six Telvanni Mouths | GetDeadCount | fixed by OT3-1577 (053) |
 | IlnoriScript, TherdonScript | own `change`, written only by a dialogue-started CellCheck | **fixed here** |
 | Therdon2Script | `therdon.change` (another ref, another cell) + GetDeadCount | fixed by finding 117 (OT3-1580): cross-cell member replay at login, then client class |
-| highPocketsScript (MS_HolyElf) | own `disable`/`change` written by HolmarCellCheck / HighPocketsCellCheck | left world: also RemoveItem and an OnDeath that sets holmar.elfdeath; not a pure toggle |
+| highPocketsScript (MS_HolyElf) | own `disable`/`change` written by HolmarCellCheck / HighPocketsCellCheck | fixed by finding 118 (OT3-1581): client class (decision in 118) |
 | sothaSteam1/2, weatherPower | machine/door state | shared world mechanisms, correct as world |
 | Global-gated (Stronghold, ColonyState, PlagueStage...) | story globals | unreferenced/both already, no peer issue |
 
