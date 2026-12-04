@@ -70,6 +70,19 @@ Details per patch (switches, costs, proof runs):
 - `K1-unref-image.diff` (OT3-1653, not part of the 15, not applied) also `git apply --check`s clean on top of the
   stacked tree and on ba3f4fead alone.
 
+## Stack check (pass 206, fresh `git archive` of OpenTES3 4a7fb77cc, after the Group C landing): 17 diffs
+- Review of the seven diffs the Group C refresh regenerated with fuzz (rank1-all, rank3-aa-checks, rank6-parity,
+  rank6b-iw1, rank7-hidpi-hu1, rank10-localmap, look-OT3-1273) against their `*.pre204.diff`, hunk by hunk: same file
+  set and the same hunk count per file in every one; the +/- lines are identical except the test lines that the
+  head now writes with `srcMatch`/`srcNoMatch` (one `import { srcMatch } from './srcassert'` added per test file), a
+  one-for-one rename of `assert.match`/`assert.doesNotMatch` with the same regex and message. Context: every hunk
+  keeps at least half its old context lines except rank1's `shaders.hpp` hunk, which now appends
+  `mWebStableLightSets` after the PBR settings at the struct end (intended: still the last member of the `Shaders`
+  category); `web stable light sets = true` lands under `[Shaders]` in settings-default.cfg. No misplaced hunk;
+  nothing changed.
+- All 17 `git apply` rc 0 in order; union of 18 test files **182 tests, 172 pass, 0 fail, 10 skip**; `tsc --noEmit`
+  **rc 0**; Lua runner **4374 passed, 0 failed, RUNNER COMPLETE**. Stack rc 0.
+
 ## Stack check (pass 195, fresh `git archive` of OpenTES3 da7d751d3): 17 diffs
 - `stack-check.sh` order is now the 15 plus `K34-lowtier-caches` then `K1-unref-image` (both opt-in by tier: low only,
   `?lowcache=0` / `?unrefimg=0|1`). Run under `ci/capped.sh 4` during the hotfix 11 proof (CPU light).
