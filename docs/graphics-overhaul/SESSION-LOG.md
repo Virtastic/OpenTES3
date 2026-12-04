@@ -2098,3 +2098,7 @@ gtest (attach parse accepts/rejects + applyLeavesAttachesOut, 3/3 native via nif
 WindAffector in a 90-degree-turned local system, an absolute one, additive velocity, syn.sh rc 0): 14 files, +548/-1,
 sha256 `2be0a79b525b` (old `look-OT3-1350.pre161.diff`). All 13 diffs `git apply` rc 0 on a fresh archive of `ac75fc182`.
 README updated. Notes only.
+
+## Pass 162 (2026-12-04)
+
+OT3-1233 blood on the ground: implementation plan `look-OT3-1233-plan.md`. Vanilla leaves nothing on the ground (Blood_Model_0..2 sprays, Blood_Texture_0..2, under 1 s); upstream has no decal system. Plan: `MWRender::BloodDecals`, a 24-quad pool in one geometry with the ripple state set (PolygonOffset, already mapped to depthBias on WebGPU, so no new shader), one 150 u ray down per landed hit, 20 s fade, red only, triggered by a new `groundDecal` key on `openmw.vfx.spawn` from `spawnBloodEffect`; `[Game] blood decals = false`, `?blooddecals=` QA flag, no tier opt-in. Local and cosmetic: never an object, never sent or saved. Estimate 1.5-2 days. Notes only.
