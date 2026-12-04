@@ -131,7 +131,16 @@ export async function destroyHeart(ctx, c, who, side, { afterWeapon, stay = fals
     await c.waitFor('window.omw.state.stance === "weapon"', 10_000, `${who}: ${weapon} drawn`);
     const r = await swingUntil(ctx, c, heartOn, destroyed, { reach: 250, budgetMs: 150_000, side, ...opts });
     ctx.log(`  ${who} swung ${weapon}: ${JSON.stringify(r)}`);
-    assert.ok(!r.died, `${who} died in Akulakhan's Chamber while at the Heart (Dagoth Ur?)`);
+    // OT3-1602 (s446 on bada13b8): B (635 hp, toughened and filled) died on its FIRST Sunder swing,
+    // 12 s in, with only four 75-point Dagoth Ur blows on the peer (300). What else took the rest
+    // (ouch_sunder's 50-125 a second while wraithguardEquipped reads 0, the Wrath, a stale bar) is
+    // not in the log: the failure now says the avatar's blows, the guard global and the bars.
+    if (r.died) {
+      const blows = (String(ctx.serverLogTail(1e9)).match(/hit on peer: Generated:0x[0-9a-f]+ by [^\n"]*/g) || []).slice(-8);
+      const guard = await globalOf(c, GUARD).catch(() => '?');
+      const bars = await barsOf(c).catch(() => null);
+      assert.fail(`${who} died in Akulakhan's Chamber while at the Heart (Dagoth Ur?): ${GUARD}=${guard}, bars now ${JSON.stringify(bars)}, last blows on avatars ${JSON.stringify(blows)}`);
+    }
     if (afterWeapon) await afterWeapon(weapon, r);
     if (r.done) break;
   }

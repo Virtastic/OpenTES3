@@ -50,6 +50,18 @@ export const timeoutMs = 60 * 60_000;
 export const QUEST = 'da_malacath';
 export const STATUE = 'active_dae_malacath';
 export const FARVYN = 'farvyn oreyn';
+// OT3-1602 (bada13b8, both renderers): Farvyn's two guards take his side at the confession ("@dialogue:farvyn
+// oreyn" combat on both) and outlive him. Vala Herennius's glass stormsword (35-70 a blow) and Dreynis
+// Nothro's poisonbloom and shockbloom took a 395-hp A down in about ten seconds: once after A's relog
+// (the guards were still on A at the camp; the death's respawn to Vivec then undid toShrine's move),
+// once in the 30 s privateKillProof waited. A player who kills the false hero kills his guards too.
+const GUARDS = ['vala herennius', 'dreynis nothro'];
+async function clearGuards(ctx, c) {
+  for (const g of GUARDS) {
+    if (await c.eval(standingExpr(g))) await slay(ctx, c, g);
+    else ctx.log(`  ${g} is not standing on ${c.name}'s screen: nothing to clear`);
+  }
+}
 export const HELM = 'helm_bearclaw_unique';
 export const SHRINE = 'Assurdirapal, Inner Shrine';
 export const CANAL = 'Vivec, St. Olms Canal South-Three';
@@ -117,6 +129,7 @@ export default async function run(ctx) {
   // --- 3. A kills him.
   await slay(ctx, a, FARVYN);
   await mustReach(ctx, f, a, 60, "Farvyn Oreyn's death (farvynScript OnDeath)");
+  await clearGuards(ctx, a);
   await ctx.sleep(5_000);
   if ((await stageNow(b, QUEST)) !== null) f.add(`A's kill wrote B's ${QUEST}: ${await stageNow(b, QUEST)}`);
 
@@ -147,6 +160,7 @@ export default async function run(ctx) {
   if (!(await a.eval(deadOrGoneExpr(FARVYN)))) f.add("Farvyn Oreyn stands on A's screen again (A killed him; B's copy is B's): A's kill did not hold for A");
   await slay(ctx, b, FARVYN);
   await mustReach(ctx, f, b, 60, "Farvyn Oreyn's death (farvynScript OnDeath, from 10)");
+  await clearGuards(ctx, b);
   if ((await stageNow(a, QUEST)) !== 70) f.add(`B's kill moved A's ${QUEST} to ${await stageNow(a, QUEST)}`);
   await toShrine(ctx, b, 150);
   await toShrine(ctx, a);

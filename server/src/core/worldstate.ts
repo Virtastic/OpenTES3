@@ -4073,7 +4073,7 @@ export class WorldState {
       }
       if (n > 0) {
         phased = true;
-        log('info', 'phase.phase_copy_death', { cellKey, refKey: ref.key, recordId: deadRecord ?? null, chars: n });
+        log('info', 'phase.phase_copy_death', { cellKey, refKey: ref.key, recordId: deadRecord ?? null, chars: n, names: took.map((p) => p.name) });
         // OT3-814 (s723 on c3e811ae): THE CHARACTERS WHO TAKE A PHASE COPY'S DEATH SEE IT DIE. Their new
         // `dead` fact makes the ref absent from their phase, so the relay below (skipped: phased) and
         // refPresentFor gave them nothing but the fact's hide: no death on their engine, so the body's

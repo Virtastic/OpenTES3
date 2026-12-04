@@ -233,7 +233,8 @@ export const killedExpr = (rec) => `(function(){var k=${JSON.stringify(rec)};`
   + 'var r=JSON.parse(window.omw.state.actorProbe||"{}")[k];var s=(window.__omwSeenAlive=window.__omwSeenAlive||{});'
   + 'if(r&&r.dead===true)return true;if(r){s[k]=true;return false;}return s[k]===true;})()';
 /** The server-side marks a private kill's proof is read after (privateKillProof). */
-export const killMarks = (ctx) => ({ hidden: srvEvents(ctx, 'phase.private_corpse_hidden').length, paid: srvEvents(ctx, 'quest.corpse_loot').length });
+export const killMarks = (ctx) => ({ hidden: srvEvents(ctx, 'phase.private_corpse_hidden').length, paid: srvEvents(ctx, 'quest.corpse_loot').length,
+  copied: srvEvents(ctx, 'phase.phase_copy_death').length });
 /** hitUntil to killedExpr, the page's memory of `rec` reset first. Returns { n, how, marks }: n the
  *  blows (-1 = never killed), how 'corpse' (seen dead) or 'gone' (seen alive, then absent), and
  *  the server marks taken before the first blow, for privateKillProof. */
@@ -261,7 +262,8 @@ export async function killUntil(ctx, c, rec, opts = {}) {
   return { n, how, marks };
 }
 /** A "gone" is a kill only with a witness: the server hid the private corpse from `c`
- *  (phase.private_corpse_hidden naming c), paid `c` the body's quest loot (quest.corpse_loot
+ *  (phase.private_corpse_hidden naming c), wrote the death of a copy only c's world holds as c's
+ *  (phase.phase_copy_death naming c), paid `c` the body's quest loot (quest.corpse_loot
  *  naming c, `item` when given), or `item` is in c's pack. Resolves with what it found; throws
  *  naming everything it looked at. */
 export async function privateKillProof(ctx, c, rec, marks, { item = null, timeoutMs = 30_000 } = {}) {
@@ -271,7 +273,13 @@ export async function privateKillProof(ctx, c, rec, marks, { item = null, timeou
     const hidden = srvEvents(ctx, 'phase.private_corpse_hidden').slice(marks.hidden).find((e) => (e.viewers ?? []).includes(c.name));
     const paid = srvEvents(ctx, 'quest.corpse_loot').slice(marks.paid)
       .find((e) => e.name === c.name && (!item || String(e.item).toLowerCase() === item.toLowerCase()));
-    if (hidden || paid) return { hidden: hidden ?? null, paid: paid ?? null };
+    // OT3-1602 (s1263 on bada13b8, WebGPU): a copy only the striker's world holds (Farvyn Oreyn, enabled
+    // by A's statue; his fight not forkable) dies as the striker's `dead` fact (phase.phase_copy_death):
+    // the body is shown, then hidden DEATH_SHOW_MS later by the fact's delta, not by hideCorpseFor. A
+    // probe tick that missed the corpse read 'gone' and waited 30 s for a line this path never writes.
+    const copied = srvEvents(ctx, 'phase.phase_copy_death').slice(marks.copied ?? 0)
+      .find((e) => String(e.recordId ?? '').toLowerCase() === rec.toLowerCase() && (e.names ?? []).includes(c.name));
+    if (hidden || paid || copied) return { hidden: hidden ?? null, paid: paid ?? null, ...(copied ? { copied } : {}) };
     if (item) {
       await c.eval('window.omw.state.count = null; 1');
       await c.cmd(`count:${item}`);
@@ -281,7 +289,7 @@ export async function privateKillProof(ctx, c, rec, marks, { item = null, timeou
     }
     if (Date.now() > until) {
       throw new Error(`${rec} left ${c.name}'s screen but nothing says ${c.name} killed it: no phase.private_corpse_hidden naming ${c.name}, `
-        + `no quest.corpse_loot naming ${c.name}${item ? ` for ${item}` : ''}${item ? `, ${held} ${item} in the pack` : ''} (it may have walked out of range or been hidden by something else)`);
+        + `no quest.corpse_loot naming ${c.name}${item ? ` for ${item}` : ''}, no phase.phase_copy_death naming ${c.name}${item ? `, ${held} ${item} in the pack` : ''} (it may have walked out of range or been hidden by something else)`);
     }
     await ctx.sleep(1_000);
   }
