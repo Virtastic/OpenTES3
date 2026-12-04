@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 079.
+The next finding is 080.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -199,3 +199,4 @@ The next finding is 079.
 | 076 | The observe-only item recharge check allowed no recharge for hours rested, waited or travelled (the stale judge does): honest refills flagged | anti-cheat false positive (observe), items | low | fixed, unbaked (peer; OT3-1511) | [076](076-recharge-observer-ignores-rest.md) |
 | 077 | A PlayerDeath resend landing after the respawn refilled the body was counted as death_unconfirmed (live: hp 55, 1 s after respawn.sent) | death, anti-cheat false positive | low | fixed, unbaked (peer; OT3-1512). All 7 live cases are this resend (pass 7) | [077](077-death-resend-after-respawn.md) |
 | 078 | A ring's charge was rolled back to the avatar body's trailing figure (min merge), so the honest recharge was unbelieved (live: ring_keley 16.1 kept 14.2) | anti-cheat false positive (observe), items | low | fixed, unbaked (peer; OT3-1516) | [078](078-ring-charge-rolled-back-by-body.md) |
+| 079 | A new character's boot outfit, worn in chargen before any inventory declaration, was stripped from viewers and logged equipment_not_held against a stored pack that lacked it | chargen, anti-cheat false positive, rendering for friends | low | fixed, unbaked (peer; OT3-1518) | [079](079-chargen-outfit-stripped.md) |

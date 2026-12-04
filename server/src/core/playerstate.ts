@@ -397,7 +397,15 @@ function heldIds(ctx: StateCtx, player: Player): Set<string> | undefined {
 function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   const claim = player.equipClaim;
   if (!claim) return;
-  const held = player.system || player.bot ? undefined : heldIds(ctx, player);
+  // OT3-1518 (finding 079): CHARGEN WEARS ITS BOOT OUTFIT BEFORE IT DECLARES A PACK. The client
+  // holds every PlayerInventory until chargen completes (identity.lua baselineReady) while the
+  // equipment goes out at once; a stored pack -- a reload mid-chargen, a server-written take --
+  // then lacked the starting clothes and dagger, and the slots were stripped and logged
+  // (live: state.equipment_not_held on new characters). Until this session's first declaration
+  // a chargen claim is worn as claimed, then judged again by that declaration (deferred below).
+  const chargenUnjudged = !player.invDeclared && (player.inChargen === true || player.chargenDoneAt !== undefined);
+  const held = player.system || player.bot || chargenUnjudged ? undefined : heldIds(ctx, player);
+  claim.deferred = chargenUnjudged || undefined;
   const kept: Record<number, string> = {};
   const missing: string[] = [];
   // OT3-629: a conjured bound item is worn and relayed but never checked against the pack (the
@@ -2067,7 +2075,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   player.pendingAcquired?.clear();
   player.serverCredited?.clear(); // OT3-278
   // OT3-278 (wire F4): a slot left out for want of the item gets its answer now.
-  if (player.equipClaim && player.equipClaim.stripped > 0) applyEquipment(ctx, player, player.equipClaim.timer === undefined);
+  if (player.equipClaim && (player.equipClaim.stripped > 0 || player.equipClaim.deferred)) applyEquipment(ctx, player, player.equipClaim.timer === undefined && !player.equipClaim.deferred);
   return true;
 }
 
@@ -2795,7 +2803,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
             out.soul = mine.soul;
             soulsKept.add(rid);
           }
-          // OT3-1516 (finding 078): only a weapon's charge drains on the body (cast on strike); the
+          // OT3-1518 (finding 078): only a weapon's charge drains on the body (cast on strike); the
           // avatar never casts, so a ring's or an amulet's lower figure is the body trailing the
           // owner's recharge, and taking it rolled the record back under an honest client (live
           // 12-03: ring_keley claimed 16.1, kept 14.2). A record the table knows with no health
