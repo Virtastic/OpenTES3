@@ -1236,3 +1236,22 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   ThendasTravel (world class, walking only). Ignatius, Thrud and High Pockets already have findings
   (119, 130, 118).
 - Next finding 184.
+
+## Pass 132 (2026-12-04): finding 185's scenario, Solstheim faction quests
+
+- **s1578 (unrun, OT3-1668):** finding 185's harness proof. hircine2Script's pre-OT3-792 dummy locals (speech 11,
+  messageon 1) are seeded in the Huntsman's Hall's shared `world.db` row before anyone enters (the cell is read
+  lazily), `[sharing] scriptClasses` on; a fresh character's engine must not read speech 11, Hircine's box must come
+  (85), and the row stays (send-time filter). Plan test `s1578plan.test.ts` (fails before).
+- **Read, no defect: Bloodmoon faction quests** (retail scripts dumped from the ESMs, classes from a fresh scan):
+  - Raven Rock (East Empire Company): ColonyMineBoulder1/2 (ColonySide + CO_8/CO_8a gated Disable), ColonyRoot1/
+    RootTimer (CO_10), ColonyConstans (CO_9 / CO_12a Enable, its `enabled` latch is a client-class local: 185's
+    filter keeps a pre-11-28 shared copy out), ColonyRugTrap (OnStanding cast and the cross-ref
+    `"Constans Atrius".rugtrap` write, both client class: the writer's own record), ColonyShipwreck, ColonyEquipBag,
+    ColonyStalhrim: all client class on phase refs, journal or story-global gated, so per character.
+  - Thirsk (BM_MeadHall, BM_Trial): ThirskCorpse's `SetHealth 0` on the old chieftains at BM_Trial >= 100 is a
+    captured script kill (OT3-799 path: the reader's own `dead` fact); UdyrfrykteDead's OnDeath journal 40 is the
+    client OnDeath-on-a-peer-actor kill-credit path; ThirskSvenjaDeath / ThirskUdyrfrykte are unreferenced in retail.
+  - The Skaal's Rite of the Wolf Giver is s1463/s1465 and findings 071/176; the spriggans (ColonySpriggan1-4) are
+    124/175/177.
+- No new finding. Next finding 186.
