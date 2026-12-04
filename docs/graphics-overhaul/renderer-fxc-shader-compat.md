@@ -100,7 +100,7 @@ by brace matching, call graph within the module, `loop`/`for`/`while` bodies; co
 deep, for/Bias, while/Compare, a clean module with every allowed form), the bake wiring, and a corpus case over
 the manifest's fragment modules (skips without a local bake). Parity: on the main checkout's pre-fix bake
 (165 modules) it flags exactly the predicted 3; the scan only reads, no output hash changes. All 14 local bakes
-are pre-fix (stale); prototype bakes add ssao +3, volfog +1, hdr +2, intgfx +6 hits. FX3 (count FXC clients) is
+are pre-fix (stale); prototype bakes add ssao +3, volfog +1, hdr +2, intgfx +6 hits (6 distinct modules; exact fixes in `renderer-fxc-prototype-shaders.md`, pass 112). FX3 (count FXC clients) is
 not in this patch.
 
 ## Where the shipped WGSL comes from (pass 111): no bake regenerates it
