@@ -1700,6 +1700,28 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       oweGive(m, item, count, base);
       m.peer.sendEvent('AdminGive', { recordId: item, count });
     },
+    stageSpells: (q, i) => contentTable.effectTables?.stageSpells?.get(`${q}:${i}`), // OT3-1063 finding 109
+    creditSpells: (m, add, remove, q, i) => { // OT3-1063 finding 109: the line's spells, on the record first
+      const rm = new Set(remove.map((id) => id.toLowerCase()));
+      const removed: string[] = [];
+      playerStore.update(m.charId, (doc) => {
+        const src: Record<string, 'c' | 'p'> = Object.assign(Object.create(null), doc.spellSrc ?? {});
+        const kept = (doc.spells ?? []).filter((id) => {
+          if (!rm.has(id.toLowerCase())) return true;
+          removed.push(id);
+          delete src[id];
+          return false;
+        });
+        const have = new Set(kept.map((id) => id.toLowerCase()));
+        for (const id of add) if (!have.has(id.toLowerCase())) { kept.push(id); have.add(id.toLowerCase()); src[id] = 'p'; } // the world gave it (OT3-322)
+        doc.spells = kept.slice(0, 1024);
+        doc.spellSrc = src;
+      }, 'now');
+      m.peer.sendEvent('SelfSpells', { add: [...add], remove: [...remove], quiet: true });
+      // The body that fights sheds it too (OT3-300's AvatarRestore cure).
+      if (removed.length > 0) peerForImpl(m.cellKey)?.peer.sendEvent('AvatarRestore', { id: m.id, cure: removed });
+      log('info', 'quest.party_credit_spells_applied', { to: m.name, questId: q, index: i, removed });
+    },
     finishingStage: (q, i) => contentTable.effectTables?.questFinishing?.get(q)?.has(i) === true, // OT3-1063 finding 093
     choiceStage: (q, i) => contentTable.effectTables?.choiceStages?.get(q)?.has(i) === true, // OT3-1063 finding 093
     dreamStage: (q, i) => contentTable.effectTables?.dreamStages?.get(q)?.has(i) === true, // OT3-1063 finding 108

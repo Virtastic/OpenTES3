@@ -251,6 +251,10 @@ export interface QuestCtx {
   stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
   /** OT3-1063 (finding 095): the items (record id -> count) the stage's writer hands the player with it. */
   stageItems?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
+  /** OT3-1063 (finding 109): the spells the stage's writer adds to / removes from the player beside it
+   *  (A2_3_CorprusCure 50: corprus off, the immunities on), and the hook that applies them to a member. */
+  stageSpells?(questId: string, idx: number): { readonly add: readonly string[]; readonly remove: readonly string[] } | undefined;
+  creditSpells?(m: Player, add: readonly string[], remove: readonly string[], questId: string, idx: number): void;
   /** OT3-1063 (finding 095): put a credited stage's item on a party member (ledgered, AdminGive). */
   creditItem?(m: Player, item: string, count: number, questId: string, idx: number): void;
   /** OT3-1063 (finding 096): the sources that write the stage (`info:..`, `script:..`): an item one of
@@ -1511,6 +1515,14 @@ export class Quests {
           this.ctx.creditItem?.(m, item, count, questId, idx);
           log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
         }
+      }
+      // OT3-1063 (finding 109): the spells the line gives or takes with the stage. Divayth Fyr's potion
+      // (A2_3_CorprusCure 50) is the only cure for Corprus: a member moved past it by a friend's drink
+      // got the journal's "cured" and kept the disease for good (his potion topic says "It worked" from 50).
+      const sp = this.ctx.stageSpells?.(ql, idx);
+      if (sp && (sp.add.length > 0 || sp.remove.length > 0)) {
+        this.ctx.creditSpells?.(m, sp.add, sp.remove, questId, idx);
+        log('info', 'quest.party_credit_spells', { questId, index: idx, to: m.name, add: [...sp.add], remove: [...sp.remove] });
       }
       // OT3-1063 (finding 096): the speaker's locals that stop the item line from playing twice
       // (Baladas's givenReward): the writer's own write of them goes onto the member too.

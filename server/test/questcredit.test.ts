@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -24,6 +24,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
   const sent = new Map<string, Sent[]>();
   const helped: string[] = [];
   const given: Array<[string, string, number]> = [];
+  const spelled: Array<[string, string[], string[]]> = [];
 
   const add = (acct: string, cellKey = '0,0'): Player => {
     const box: Sent[] = [];
@@ -66,6 +67,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.dream ? { dreamStage: opts.dream } : {}),
     ...(opts.between ? { choiceBetween: opts.between } : {}),
     ...(opts.continues ? { endingContinues: opts.continues } : {}),
+    ...(opts.spells ? { stageSpells: opts.spells, creditSpells: (m: Player, a: readonly string[], r: readonly string[]) => void spelled.push([m.accountKey, [...a], [...r]]) } : {}),
     ...(opts.items ? { stageItems: opts.items, creditItem: (m: Player, item: string, n: number) => void given.push([m.accountKey, item, n]) } : {}),
     ...(opts.writers ? { stageWriters: opts.writers } : {}),
     ...(opts.locals ? { stageLocals: opts.locals } : {}),
@@ -73,7 +75,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
   });
 
   return {
-    quests, players, add, helped, given,
+    quests, players, add, helped, given, spelled,
     events: (acct: string, name: string) => (sent.get(acct) ?? []).filter((e) => e.name === name),
     journalOf: (acct: string) => players.getCached(acct)?.journal ?? {},
     setJournal: (acct: string, questId: string, idx: number) =>
@@ -668,5 +670,25 @@ test('party credit never hands a sleeper\'s dream to a friend awake beside them 
   w.setJournal('sleeper', 'A1_X', 10); w.setJournal('awake', 'A1_X', 10);
   w.quests.handleEvent(sleeper, 'JournalEntry', entry('A1_X', 20));
   assert.equal(w.journalOf('awake').A1_X, 20, 'any other stage is still credited');
+  await w.close();
+});
+
+// OT3-1063 (finding 109): Divayth Fyr's potion (the "potion" result, Choice 5) writes A2_3_CorprusCure 50
+// beside `player->removespell corprus` and the three immunities. His potion topic says "It worked" to
+// anyone at 50, so a member credited the stage by a friend's drink kept Corprus for good.
+test('party credit hands on the spells the stage\'s line gives and takes (finding 109)', async () => {
+  const result = 'Journal "A2_3_CorprusCure" 50\nplayer->addspell "common disease immunity"\nplayer->addspell "corprus immunity"\nCast "Cure Blight Disease" Player\nplayer->removespell corprus';
+  const g = parseScript(result).spellGives.filter((x: { add: string[]; remove: string[] }) => x.add.length + x.remove.length > 0);
+  assert.deepEqual(g, [{ quest: 'a2_3_corpruscure', index: 50, add: ['common disease immunity', 'corprus immunity'], remove: ['corprus'] }]);
+  const tables = buildEffectTables({}, { A2_3_CorprusCure: { stages: [25, 40, 46, 50], spells: { 50: { add: ['common disease immunity', 'corprus immunity'], remove: ['Corprus'] } } } });
+  assert.deepEqual(tables.stageSpells?.get('a2_3_corpruscure:50'), { add: ['common disease immunity', 'corprus immunity'], remove: ['corprus'] });
+  const w = harness({ party: ['drinker', 'friend'], rule: 'any', stages: { a2_3_corpruscure: [25, 40, 46, 50] },
+    spells: (q, i) => tables.stageSpells?.get(`${q}:${i}`) });
+  const drinker = w.add('drinker');
+  (w.add('friend') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('drinker', 'A2_3_CorprusCure', 46); w.setJournal('friend', 'A2_3_CorprusCure', 46);
+  w.quests.handleEvent(drinker, 'JournalEntry', entry('A2_3_CorprusCure', 50));
+  assert.equal(w.journalOf('friend').A2_3_CorprusCure, 50, 'the stage is credited');
+  assert.deepEqual(w.spelled, [['friend', ['common disease immunity', 'corprus immunity'], ['corprus']]], 'and the cure with it, to the member only');
   await w.close();
 });

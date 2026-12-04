@@ -293,3 +293,16 @@ Every client-Lua compare of the player's cell against another player's or a shar
   worldstate.ts). A follower sees the anchor's world, so one who killed X can talk to X while partied. This is
   by design (P11), works in the player's favour, and was left as is.
 - **Sleep-only stages:** found finding 108 (OT3-1565).
+
+## 2026-12-04 pass 35: player-trait stages, stage spells
+
+- **Stage spells:** found finding 109 (OT3-1566). Party credit gave a member the stage but not the spells that its line adds or removes, so the corprus cure was lost.
+- **Player-trait stages (lead for the next pass):** werechangescript/werechange2script (BM_Ceremony2 10/100,
+  BM_BearHunt2 10/100, BM_FrostGiant2 10/100, BM_WildHunt 25 plus its Mortrag Glacier teleport), lycanthropycure
+  (BM_Lycanthropycure 20) and vampiremolag/cattlescript/anoscript (MS_VampireCure 30/50, VA_VampHunter 60/70/110,
+  VA_VampCountess 70, VA_VampAmulet 50) write their stage only behind a PCWerewolf/PCVampire gate: an early return
+  or an enclosing if. A member must already hold the quest to be credited, which in practice means a fellow
+  vampire or werewolf. Even so, BM_Lycanthropycure 20 credited to a werewolf friend closes their own scroll (`< 20`)
+  without curing them (PCWerewolf is a CHARACTER_GLOBAL and is not credited). MS_VampireCure 50 does the same with
+  Molag Bal's `== 40` cure. The fix: skip these the way dreams (108) are skipped, driven by a gate-aware
+  parse (a GetRace test must not count, because DA_Malacath writes 10 in both race arms). Not fixed yet.

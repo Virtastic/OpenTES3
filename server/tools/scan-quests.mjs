@@ -447,6 +447,20 @@ export function parseScript(text) {
     }
     for (const j of b.journals) itemGives.push({ quest: j.quest, index: j.index, items });
   }
+  // OT3-1063 (finding 109): per stage written in a block, the spells that block adds to and
+  // removes from the player (`Player->AddSpell x` / `Player->RemoveSpell x`): Divayth Fyr's potion
+  // (A2_3_CorprusCure 50) takes Corprus away and gives the three immunities beside the stage.
+  const spellGives = [];
+  for (const b of blocks) {
+    if (b.journals.length === 0) continue;
+    const add = [], remove = [];
+    for (const e of b.effects) {
+      if (e.ref !== 'player' || !e.args[0]) continue;
+      if (e.op === 'addspell') add.push(e.args[0]);
+      else if (e.op === 'removespell') remove.push(e.args[0]);
+    }
+    for (const j of b.journals) spellGives.push({ quest: j.quest, index: j.index, add, remove });
+  }
   const alternatives = [];
   const altSeen = new Set();
   const writes = blocks.flatMap((b) => b.journals.map((j) => ({ ...j, arms: b.arms })));
@@ -463,7 +477,7 @@ export function parseScript(text) {
       alternatives.push({ quest: x.quest, a, b });
     }
   }
-  return { effects: all, stagesSet, alternatives, topics, standing, globalSets, itemGives };
+  return { effects: all, stagesSet, alternatives, topics, standing, globalSets, itemGives, spellGives };
 }
 
 /**
@@ -541,6 +555,7 @@ export function load(files) {
   const actorIds = new Set();     // OT3-1063 (finding 048): NPC_ and CREA record ids
   const npcClass = new Map();     // OT3-1063 finding 052: NPC_ id -> class (CNAM), the last record winning
   const npcFaction = new Map();   // ... and its faction (ANAM)
+  const spellTypes = new Map();   // OT3-1063 finding 109: SPEL id -> SPDT type (2 disease, 3 blight)
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -553,6 +568,10 @@ export function load(files) {
         const hd = sub(rec, 'SCHD');
         const id = zstr(hd ? hd.subarray(0, 32) : sub(rec, 'NAME')).toLowerCase();
         if (id) scripts.set(id, zstr(sub(rec, 'SCTX')));
+      } else if (t === 'SPEL') {
+        const id = zstr(sub(rec, 'NAME')).toLowerCase();
+        const d = sub(rec, 'SPDT');
+        if (id && d && d.length >= 4) spellTypes.set(id, d.readInt32LE(0));
       } else if (t === 'SSCR') {
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
         if (id) startup.add(id);
@@ -677,7 +696,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction, spellTypes };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -1388,6 +1407,30 @@ export function scan(files, opts = {}) {
       items[id] = Math.min(...rows.map((r) => r.get(id)));
     }
     if (Object.keys(items).length > 0) (quests[quest].items ??= {})[index] = items;
+  }
+  // OT3-1063 (finding 109): stage -> the spells its writer adds to and removes from the player with it
+  // (phase-quests.json `spells`: { "<index>": { add: [ids], remove: [ids] } }). Divayth Fyr's potion
+  // (A2_3_CorprusCure 50) removes Corprus and adds its immunities; a member credited the stage was
+  // past the only line that cures, and kept Corprus for good. Only a spell EVERY writer of the stage
+  // adds (or removes), as for items, and never a disease or blight added (CorprusOnPC's Corprus
+  // beside A2_2_6thHouse: a kill's disease is killeffects' business, OT3-616).
+  const spellRows = new Map();
+  for (const s of sources) {
+    for (const st of s.parsed.spellGives ?? []) {
+      if (!quests[st.quest]) continue;
+      const key = `${st.quest}:${st.index}`;
+      if (!spellRows.has(key)) spellRows.set(key, []);
+      spellRows.get(key).push(st);
+    }
+  }
+  const sick = (id) => { const t = db.spellTypes?.get(id); return t === 2 || t === 3; }; // SPEL type 2 disease, 3 blight
+  for (const [key, rows] of spellRows) {
+    const at = key.lastIndexOf(':');
+    const quest = key.slice(0, at), index = key.slice(at + 1);
+    const every = (k) => [...new Set(rows[0][k])].filter((id) => rows.every((r) => r[k].includes(id))).sort();
+    const add = every('add').filter((id) => !sick(id)), remove = every('remove');
+    if (add.length === 0 && remove.length === 0) continue;
+    (quests[quest].spells ??= {})[index] = { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) };
   }
   // OT3-1063 (finding 096): the speaker's own locals that keep an item-giving writer from being
   // said twice (Baladas Demnevanni's `givenReward`, Cunius Pelelius's `givenKey`): the writer's
