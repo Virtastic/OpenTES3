@@ -1,5 +1,5 @@
 {
-  "_about": "OT3-1065: one comment per file in docs/graphics-overhaul/ (not archive/), heading '\ud83d\udcce <filename>' with the full content in <pre>. When a file changes, UPDATE that comment by this id; a new note gets a new comment. Reset 2026-12-01 at the conversion into tickets. Reset again 2026-12-01 at the second conversion (OT3-1169..OT3-1359): the 46 converted notes' comments were deleted.",
+  "_about": "OT3-1065: one comment per file in docs/graphics-overhaul/ (not archive/), heading '📎 <filename>' with the full content in <pre>. When a file changes, UPDATE that comment by this id; a new note gets a new comment. Reset 2026-12-01 at the conversion into tickets. Reset again 2026-12-01 at the second conversion (OT3-1169..OT3-1359): the 46 converted notes' comments were deleted.",
   "workitem_id": "98ca42df-9e6e-4cb6-a606-0a3f9abbea14",
   "comments": {
     "STANDING-INSTRUCTIONS.md": "a11ccf52-079a-4cac-a429-2c0c4679a780",
@@ -56,5 +56,13 @@
     "OT3-1519": "2779af78-fb94-4e89-838d-c3cf246293b7",
     "OT3-1070": "90fab13a-5245-4a1f-b4f1-0c291551903b",
     "OT3-1069": "7202b264-bf44-486e-9200-9d8079f20459"
+  },
+  "spec_comments_pass57": {
+    "OT3-1114": "f9def905-defc-49b8-a151-cbbd348d66bf",
+    "OT3-1191": "ce9ed45d-428b-423b-a468-3f316462cdda",
+    "OT3-1394": "1b2b8574-c09e-4338-b290-cd5c334dfc02",
+    "OT3-1406": "d894ed0d-6c8b-437d-8c61-21d6e77c1031",
+    "OT3-1526": "04481ef2-2dfe-4006-9de9-d3810c36538c",
+    "OT3-1065 summary": "ecc9cff5-c908-4334-8111-5df850c67c81"
   }
 }

@@ -171,3 +171,28 @@ keep them in the main and underwater views. Only with frames.
 All of it is an engine rebake (C++; SG3's shader half also a WebGPU corpus regeneration); no peer change, no data,
 no licence. Order: SG1 + SG2 + SG3 (CPU) in one bake with the dive frames, SG4 with any change to low's light
 budget, SG5 with U4, SG6 only if the frames show the refraction pass carries nothing.
+
+## Implementation spec (pass 57, OT3-1191): SG4 + MD2, cut classes
+
+Lines at `1d69b3510`. The cut (`components/sceneutil/lightcut.hpp`) and its caller (`lightmanager.cpp:838-855`) are
+in since `980a6a6b0`.
+
+| piece | where | change |
+|---|---|---|
+| class on the source | `SceneUtil::LightSource` (`lightmanager.hpp:105-141`) | `std::uint8_t mCutClass = 0` with get/set (0 lamp, 1 water/glow, 2 negative) |
+| negative | `createLightSource` (`components/sceneutil/lightutil.cpp:115-135`), the `esmLight.mNegative` branch (:130) | `lightSource->setCutClass(2)` |
+| water | where OT3-1171 step 1 flags sea-glow lights (not in yet) | `setCutClass(1)`; until OT3-1171 lands, MD2 ships alone |
+| cut input | `LightCut::Light` (lightcut.hpp: `x, y, z, reach, id`) and the fill at lightmanager.cpp:848-851 | add `int cls`; fill from `getCutClass()` |
+| rank | `LightCut::select`'s `better` | compare `cls` first (lower wins), then the existing key/held/reach/id |
+| switch | `[Shaders] web light cut classes = true` (settings-default.cfg + `categories/shaders.hpp`) passed into `select` as a bool; page `?cutclass=0` | false = today's order exactly |
+
+- **Tests:** `wasm-build/lightcut-hosttest/test.cpp` (run by `server/test/lightcut.test.ts`): at max 8, 10 lamps + 4
+  coast refs keep 8 lamps; 8 lamps + 3 negative keep the 8 lamps; with classes off the old result bit-for-bit (the
+  existing 800-split test unchanged); source check that `mNegative` reaches `setCutClass(2)`.
+- **Parity:** at the page's 32 lights nothing changes (pass-40 model: no visible chunk overflows): s1284's lamp walk
+  with `?cutclass=0` vs default, `__omwLightStats` `changed` and `overflow` equal, frames identical.
+- **Target:** at `?maxlights=8` at Ebonheart's docks and Sadrith Mora, every lamp pool kept (`overflow` > 0 but no
+  lamp lost to a coast ref); CPU cost: one byte compare per candidate, nothing measurable.
+- **Risks:** none at 32; a negative light that was meant to win a slot in a dark crypt now loses it only when more
+  than max lights reach the object (never at 32 indoors per pass 40). Engine rebake; no peer, shader or WGSL change.
+- **Harness runs:** batch items 23 (baseline, now) and 24 (after the bake) in `SESSION-LOG.md`, pass 57.

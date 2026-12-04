@@ -131,3 +131,25 @@ in full view.
 
 CM1 is one line in the page and half a day with its test and the A/B. CM2 is 2-3 days, CM3 half a day; both need an
 engine rebake.
+
+## Implementation spec (pass 57, OT3-1394): CM1
+
+CM1 is a page default only: no engine change, so its A/B runs **now** on the existing hbada13b8 images
+(`?complevel=1` is already honoured, `play/index.html:3314`).
+
+- **Change:** `play/index.html` `[Terrain]` writer (:3309-3315). Today it writes `composite map level` only when
+  `?complevel=` is present (engine default 0 on the web build, so chunks of one cell and up draw a composite; the
+  engine test is `chunkSize >= mCompositeMapLevel`, `components/terrain/chunkmanager.cpp:306`). New: always write
+  `'composite map level = ' + (complevel param || '1')`, and log it on the boot's `[terrain]` line.
+- **Rollback switch:** `?complevel=0` (the old behaviour, kept as the A/B).
+- **Test:** a `server/test` source check (new or in `webgfxsettings.test.ts`) that the page writes
+  `composite map level = 1` with no parameter and `= 0` with `?complevel=0`.
+- **Parity check:** the near land (inside one cell) must be identical: s990 `ground` view with `?complevel=0` vs `=1`,
+  the difference must stay out of the lower third of the frame (the land within one cell); s990 has no depth readback, so the screen band is the near mask.
+- **Measurement target:** `?terraindiag=1` reports 0 composite maps rendered on low and mid, two-cell only on high;
+  s992 `draws` +12-24 mid, +16-40 high; s989 frame p50 within +0.3 ms mid / +0.4 high (inside `perf-budget.md`'s mid
+  +1.0 and high +2.0); GPU memory down 11-35 MB. The look read: the Laplacian energy ratio across the 8,192-unit
+  line (HOW-TO step 6) goes from about 0.5 to about 1.
+- **Risks:** draw calls on low (+0-16): if s989 shows low over +0, set `?complevel` default 1 on mid and high only.
+  HB1 (OT3-1391, LOOK CALL) then needs no composite twin on low/mid.
+- **Harness runs:** batch items 16-18 in `SESSION-LOG.md` (pass 57), runnable now.

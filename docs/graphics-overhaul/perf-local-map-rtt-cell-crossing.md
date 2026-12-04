@@ -87,3 +87,32 @@ LM4 frees the MSAA target for the 4 frames it lives.
 
 OT3-1049 (the light-list cache gives this camera the main view's light positions), OT3-982 (the WebGPU hold),
 OT3-1074 (telemetry), OT3-1132 (small-feature culling per tier, the main view's counterpart of LM3).
+
+## Implementation spec (pass 57, OT3-1526): LM1 + LM4
+
+Ticket OT3-1526 (filed in pass 57; the note had none). Lines are at `1d69b3510`.
+
+| item | file / function (line) | change |
+|---|---|---|
+| LM1 | `apps/openmw/mwrender/localmap.cpp`, class `LocalMapRenderToTexture` (members :85-99) | add `std::atomic<bool> mDrewOnce{false}` and `int mFramesWaited = 0` (web only, `#ifdef __EMSCRIPTEN__`) beside `mFramesLeft` |
+| LM1 | `LocalMapRenderToTexture::setDefaults` (the camera set-up RTTNode calls once per view) | `camera->setFinalDrawCallback(new MapDrewCallback(this))`: a `osg::Camera::DrawCallback` whose `operator()(osg::RenderInfo&)` stores `mDrewOnce = true`. It runs on the draw side after the camera's render stage, so it fires only when the FBO really drew (the lazily created FBO case the comment at :85-93 guards against does not fire it) |
+| LM1 | `CameraLocalUpdateCallback::operator()` (:955-990), the countdown at :969-976 | web: `if (node->mDrewOnce \|\| ++node->mFramesWaited > 30) { setNodeMask(0); mActive = false; }` else traverse. The OT3-982 WebGPU hold just above (`holdOneShotRtt`, :960-966) stays first and unchanged. Native keeps the countdown |
+| LM1 switch | `play/index.html` `[Map]` writer (beside `local map resolution`) | `?mapdraw=4` writes `web local map draw once = false` (old 3-frame countdown); default true. New key in `files/settings-default.cfg` `[Map]` and `components/settings/categories/map.hpp`, or `webgfxsettings.test.ts` fails |
+| LM4 | constructor :786 | `shouldAddMSAAIntermediateTarget()` becomes `Settings::map().mWebLocalMapMsaa && shouldAddMSAAIntermediateTarget()` on the web; default false. `?mapmsaa=1` restores |
+
+- **Counter** (TEST builds only, beside `__omwLightStats` under `OMW_TEST_HOOKS`): `window.__omwLocalMap = {segments, draws}`,
+  `draws` incremented in the final-draw callback. The OT3-1105 rule applies: `verify-images.sh` must refuse a release
+  `openmw.js` that names it.
+- **Parity check:** the minimap's pixels. s992's walk already crosses cells on both renderers; add a read of the map
+  widget's texture (or a screenshot crop of the HUD minimap) at the end of each crossing with `?mapdraw=4` and the
+  default on the same bake: per-pixel difference under 2/255 on 99% of pixels (LM4 changes alpha-tested edges at
+  most, invisible at 256 px). A black or cleared segment (the old bug) is a FAIL: the crop's mean luminance must
+  be above the fog-of-war colour's.
+- **Measurement target:** `__omwLocalMap.draws / segments` = 1.0 (today 4.0) on WebGL2; on WebGPU 1.0 after the
+  hold. The crossing frame: s989-style frame p95 over the 4 frames after a crossing, expected -1 to -3 ms on mid
+  (3-8 segments x 3 saved full-cell draws), and one fewer resolve per segment from LM4.
+- **Risks:** the black-minimap history (localmap.cpp :85-93). The rule "masked off only after a draw callback
+  fired" is stricter than 3 frames; the 30-frame bound keeps a device that never draws from holding the camera
+  forever (it then behaves like today plus 27 frames). WebGL2 draw callbacks run on the same thread (no threading
+  model on the web), so the atomic is cheap insurance. MP: none (client only). No shader, no WebGPU corpus change.
+- **Harness runs:** batch items 20 and 21 in `SESSION-LOG.md` (pass 57).

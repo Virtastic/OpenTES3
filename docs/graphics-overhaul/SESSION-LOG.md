@@ -942,7 +942,49 @@ worktree `sweep-<sha>` and the same prefix with the new tags):**
 | 14 | hidpi-after | OT3-1521 HU1/HU2/HU4 + OT3-1519 ID1/ID2 | `SCENARIOS=s1285 S1285_QUERIES=',nativeui=0,fontmax=0,dollscale=1,dollaa=0'` | `__guiScale` 2.00, canvas 2880x1800, glyph edges <= 1.3 px, `journal-ss2` within 0.2 px of `journal`, doll steps -40% | 25 min |
 | 15 | cost | items 11-14's engine | `SCENARIOS=s989 MEASURE_AB_QUERY=todease=0` (then `nativeui=0`, `dollaa=0`) | frame p50 within the tier budgets of `perf-budget.md` | 45 min each |
 
+**Added by pass 57 (ranks 9 and 10). Runnable now on hbada13b8 (page switches already in that bake), same prefix:**
+
+| # | name | env (after the prefix) | out dir | expected output | time | disk |
+|---|---|---|---|---|---|---|
+| 16 | cm1-diag | `SCENARIOS=s1280 DRAWUP_PLACES=isles-fields,bitter-rock DRAWUP_HOURS=noon DRAWUP_QUERY='&complevel=1&terraindiag=1'` | `drawup` | `[terrain]` log: 0 composite maps rendered on mid/high near chunks (only two-cell ones on high) (OT3-1394) | 20 min | 300 MB |
+| 17 | cm1-cost | `SCENARIOS=s989 MEASURE_AB_QUERY=complevel=1` | `s989` | frame p50/p95 per view base vs `complevel=1`: within +0.3 ms mid, +0.4 high; `draws` +12-40 (OT3-1394) | 45 min | 50 MB |
+| 18 | cm1-look | `SCENARIOS=s1280 DRAWUP_PLACES=isles-fields DRAWUP_HOURS=noon DRAWUP_KEEP=all DRAWUP_QUERY='&complevel=1'`, then the same with `&complevel=0` | `drawup` | PNG pairs; Laplacian energy ratio across the 8,192-unit line about 0.5 -> about 1 (read by hand or a small script) | 30 min | 500 MB |
+| 22 | actor-draws | `SCENARIOS=s990 MEASURE_LOOK_TICKETS=1108` | `look-ab` | `actorDraws` per view and the actors' share of `glDraws` at `balmora-street`: >= 25% builds OT3-1114, < 10% drops it | 30 min | 60 MB |
+| 23 | cut-baseline | item 3 run unconditionally: `HARNESS_RENDERER=webgl2 SCENARIOS=s1280 DRAWUP_PLACES=balmora-street,vivec-canton DRAWUP_HOURS=night DRAWUP_QUERY='&maxlights=8'` | `drawup` | `__omwLightStats` `overflow`/`changed` at 8 lights: the OT3-1191 baseline (lamps lost to water/negative lights) | 40 min | 1 GB |
+
+Order with the rest: 22 first (it gates two weeks of OT3-1114), then 17, 16, 18, 23.
+
+**Need an engine commit and a TEST bake (rides the same bake as 11-15):**
+
+| # | name | needs | env | expected | time |
+|---|---|---|---|---|---|
+| 19 | pagelamps | OT3-1406 PL1 (pass 57 spec in `paging-lamps-banners-beyond-active-grid.md`) | `SCENARIOS=s1280 DRAWUP_PLACES=balmora-street,vivec-canton DRAWUP_HOURS=night,noon DRAWUP_QUERY='&pagelamps=0'` vs default, then `s989 MEASURE_AB_QUERY=pagelamps=0` | lamps/posts past the grid edge at night and noon; inside the grid identical; p50 within +0.1 ms mid | 1.5 h |
+| 20 | mapdraw | OT3-1526 LM1+LM4 (pass 57 spec in `perf-local-map-rtt-cell-crossing.md`) | `HARNESS_RENDERER=both SCENARIOS=s992` (default, then `S992_QUERY='mapdraw=4&mapmsaa=1'`: a new env that the OT3-1526 commit adds to s992, which has no query env today) | `__omwLocalMap.draws/segments` 1.0 (was 4.0); minimap crop within 2/255 on 99% of pixels; no black segment | 40 min |
+| 21 | mapdraw-cost | item 20's engine | `SCENARIOS=s989 MEASURE_AB_QUERY=mapdraw=4` | crossing-frame p95 -1 to -3 ms on mid | 45 min |
+| 24 | cutclass | OT3-1191 (pass 57 spec in `archive/lights-sea-glow-blue-coast-refs.md`) | item 23 again, plus `&cutclass=0` | at 8 lights no lamp lost to a coast ref or negative light; at 32 (`s1284`) `changed`/`overflow` equal to `?cutclass=0` | 1 h |
+
+
 One bake can carry 11-14 (all engine, no peer change) plus rank 1's first bake (WT1, SG1, BR1, IG1, FX1, pass 53).
 
 - Queue for next passes: read the batch's outputs as they land (items 6, 7, 5 first); then INDEX rank 9 (actor
   draws, OT3-1108/1114) and rank 10 (CM1, PL1, LM1) specs.
+
+
+## 2026-12-04: research pass 57 (worktree gfx1065-12040218)
+
+Run-free and read-only. Pass 56 (ceef2f436) cherry-picked first. Pass 56's queue, INDEX ranks 9 and 10:
+
+- **Rank 9 (actor draws, light cut):** found OT3-1108's counter (`67bed471d`) and OT3-1071/1049's stable cut and
+  view-keyed cache (`980a6a6b0`) already in the hbada13b8 images, never measured. Spec in
+  `archive/actors-npc-draws-skinning.md`: run look-ab 1108 (batch 22) and decide OT3-1114 on it; OT3-1114 step 1
+  placed by file/line (actorbatch.{hpp,cpp}, npcanimation.cpp :592/:715/:787, riggeometry.hpp :97-100, `?actorbatch=`).
+  OT3-1191 spec in `archive/lights-sea-glow-blue-coast-refs.md`: a cut class on `LightSource` (lightutil.cpp :130 for
+  negative lights), compared first in `LightCut::select`, `?cutclass=0`.
+- **Rank 10 (land and distance):** CM1 (OT3-1394) is a page default, A/B runnable now (`?complevel=1`, batch 16-18);
+  PL1 (OT3-1406) placed in objectpaging.cpp (typeFilter :60, getModel :91, Carry skip, size cuts :740/:803,
+  `?pagelamps=0`); LM1+LM4 filed as **OT3-1526** (no ticket existed) and specced in `perf-local-map-rtt-cell-crossing.md`
+  (final-draw callback in `setDefaults`, countdown :969 replaced, 30-frame bound, MSAA off :786, `?mapdraw=4`).
+- Batch items 16-24 added to the pass-56 batch above. Plane: comments on OT3-1114, 1191, 1394, 1406, 1526; ids in
+  `.plane-comments.json`.
+- Queue for next passes: read the batch's outputs as they land (22 first); then the WebGPU side of ranks 9/10
+  (OT3-1114 under WebGPU rig geometry, OT3-248) and HB1's look stills (OT3-1391).

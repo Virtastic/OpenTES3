@@ -168,3 +168,36 @@ from its origin, and the ports sit at the grid's edge for anyone walking up to t
 
 No download: the lamps are retail meshes the player already has. Effort: PL1 1 day; PL2 2-3 days with the WebGPU quad
 path; PL3/PL4 1-2 days. All need an engine rebake.
+
+## Implementation spec (pass 57, OT3-1406): PL1
+
+Lines at `1d69b3510`, all in `apps/openmw/mwrender/objectpaging.cpp`. PL2 (OT3-1407) is a LOOK CALL and is not specced
+here; PL3/PL4 stay P3.
+
+| step | function (line) | change |
+|---|---|---|
+| 1 | `typeFilter` (:60-80) | `case ESM::REC_LIGH: return sWebPageLamps;` (a file-static bool read once from the setting, web only) |
+| 2 | `getModel` (:91-115) | `case ESM::REC_LIGH: return store.get<ESM::Light>().searchStatic(id)->mModel.getNormalized();` |
+| 3 | `collectESM3References` (:552), where each ref's type is known (the `typeFilter` calls :586/:611/:638) | skip a `LIGH` whose record has `ESM::Light::Carry` (loadligh.hpp:31) or a zero/marker model: the paged set is the 590 non-carryable outdoor lamps |
+| 4 | `createChunk` (:660): the size-cache test (:740) and the first-stage cut (:803) | for `type == ESM::REC_LIGH` use `minSize * 0.1f`, so 20-40-unit lanterns survive on low and mid |
+| 5 | the active-grid branch (:753) | none: it already merges only `STAT`/`STAT4` in the active grid, so live `LIGH` objects keep their lights and flames |
+
+- **What is not changed:** no light source (lights come from `MWClass::Light` at cell load, never from the mesh), no
+  particles (paging drops them for every type), no light-list cost (paged chunks get the same cut as any chunk).
+- **Switch:** `[Terrain] web page lamps = true` (settings-default.cfg + `categories/terrain.hpp`), page `?pagelamps=0`.
+  On every tier: the cost is 1-3 merged draws per town chunk (note table above), inside the noise.
+- **Tests:** host check that `typeFilter(REC_LIGH, true)` follows the setting, and a source check in
+  `server/test/` (`webgfxsettings.test.ts` for the key; a grep that `REC_LIGH` is in `getModel`). A chunk-content test
+  needs ESMs: skip when `play/mwdata` is absent.
+- **Parity check:** inside the active grid nothing may change: s989 at Balmora street with `?pagelamps=0` vs default,
+  per-view frame diff under the run-to-run spread (the grid's live lamps are not paged). Outside the grid: the posts
+  appear (that is the change).
+- **Measurement target:** s1280 at 23:00 and 12:00 from 1.5 cells out of Balmora (pose `balmora-odai-south`, new),
+  2 cells off Vivec's Foreign Quarter and from the Vivec bridge to Ebonheart: pixels above 0.8 luminance in the
+  town box beyond the grid edge go from 0 to > 0 at night (emissive panels) and the posts are visible by day.
+  s992 `draws` +1-3 per town chunk, frame p50 within +0.1 ms on mid (`perf-budget.md`: cost-saving tiers only if
+  free; this is a look change at near-zero cost, so the low-tier default needs s989 to show +0).
+- **Risks:** look (vanilla never drew past its grid; the maintainer approved distant objects already), a paged
+  lamp left behind after a player takes a non-carryable lamp (impossible: step 3) or disables one by script (the
+  ref tracker already hides disabled paged refs). Engine rebake; no peer change.
+- **Harness runs:** batch item 19 in `SESSION-LOG.md` (pass 57).

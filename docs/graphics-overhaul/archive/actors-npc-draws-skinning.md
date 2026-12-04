@@ -209,3 +209,32 @@ of `textures-missing-mipmaps.md` (`ImageManager::getImage`, decode to RGBA8) wit
 the head/hair textures (`textures/tx_b_n_*head*`, `*hair*`) and a mild unsharp pass before the mip
 chain; A/B with s990 on a dialogue-distance view. Cost: memory ~0.35 MB per resident 256 px head as
 RGBA8 + mips; engine rebake.
+
+## Implementation spec (pass 57): rank 9 status and OT3-1114
+
+**Status at `1d69b3510`.** OT3-1108 (the counter) is in (`67bed471d`, inside the hbada13b8 images): the cull
+callback `ActorDrawCounter` (`apps/openmw/mwrender/objects.cpp:43-70`), `window.__omwActorDraws`, `?noactors=1`, the
+telemetry's `actorDraws=`, and look-ab ticket `1108` (`high-glcount`, `high-noactors`, `high-noactors-noshadow`) in
+s990. It has never run. OT3-1071 and OT3-1049 (the stable cut and the view-keyed cache) are in (`980a6a6b0`,
+`components/sceneutil/lightcut.hpp`, `lightmanager.cpp:800-895`). So rank 9 is: **run 1108's A/B**, decide OT3-1114 on
+its number, and add OT3-1191's cut classes.
+
+**Gate for OT3-1114** (from the ticket): actors >= 25% of `glDraws` at `balmora-street` -> build it; < 10% -> drop it
+(close as measured) and move to the CPU bundle; between -> step 1 only (per-texture merge, no atlas).
+
+**OT3-1114 step 1 spec** (only if the gate passes). Lines at `1d69b3510`:
+
+| piece | where | change |
+|---|---|---|
+| grouping (pure, host-testable) | new `apps/openmw/mwrender/actorbatch.{hpp,cpp}` (web only) | `groupParts(parts) -> groups`: in = (part id, StateSet key, bone name, vertex count, isRig, hasGlow); out = groups of >= 2 rigid parts with one key. Excludes RigGeometry parts, glow parts, lights |
+| build | same file | per group one `SceneUtil::RigGeometry` with `InfluenceData` (`components/sceneutil/riggeometry.hpp:97-100`: one `BoneInfo` per source bone, one weight-1 influence per vertex set) |
+| hook | `NpcAnimation::updateParts()` end (`npcanimation.cpp:592`) and after `addOrReplaceIndividualPart` (:787) changes a part | rebuild that NPC's batch; skip when `mViewMode == VM_FirstPerson` (:435/:515) |
+| hide sources | the part nodes `insertBoundedPart` (:715) attached | node mask 0, kept for glow (`actoranimation.cpp:84/248/405`), hit flashes and `getNode` |
+| switch | `[Models] web actor batching = false` (settings-default.cfg + `categories/models.hpp`), page `?actorbatch=1` | default off until the A/B |
+
+- **Parity:** s989 `MEASURE_AB_QUERY=actorbatch=1` on both renderers (a misplaced limb fails parity); equip/unequip
+  in s992's walk leaves no stale part; enchant glow still on the weapon.
+- **Target:** `actorDraws` at `balmora-street` down >= 40% (22-25 -> ~12 per NPC); s850 crowd p95 not worse (the
+  merged body is CPU-skinned: the risk to measure).
+- **Risks:** a new actor path (glow, blink, first person); CPU skinning cost. Engine rebake, no WebGPU corpus change.
+- **Harness run:** batch item 22 (`MEASURE_LOOK_TICKETS=1108`, runnable now) in `SESSION-LOG.md`, pass 57.
