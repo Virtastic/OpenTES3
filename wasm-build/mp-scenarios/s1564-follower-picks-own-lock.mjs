@@ -22,7 +22,7 @@
 // shift is checked again after step 1); B's activation of the chest on a locked engine sends no
 // open, or one the server refuses (either way no state comes back).
 // RETAIL DATA + managed peer + the scanner's tables + TEST_HOOKS (mwscript:, chest:*, chesttake:,
-// count:, door:enter, social:). Server only (no rebake for finding 150). Unrun at commit time
+// count:, door:enter, social:). Needs an engine with the chest:pick hook (OT3-1619 rebake). Unrun at commit time
 // (node --check only).
 import assert from 'node:assert/strict';
 import { RETAIL, SEYDA, STEP, FARGOTH, partyUp, seydaPair, srvEvents, waitSrv } from './_phase.mjs';
@@ -55,9 +55,13 @@ async function adopt(c) {
 
 /** The pick: the open arms the lock watch, the Unlock lands inside it (finding 148's path). */
 async function pick(ctx, c, key) {
-  seam(ctx, c, `${CHEST} picked: Unlock inside the activation's lock watch (a lockpick lands within it)`);
+  // NOT mwscript:<chest>:Unlock: that runs as a dialogue result, so the server files it as the
+  // runner's QUEST fact (world.script_effect unlock, causer A), which a follower viewing A's world
+  // shares by design. The hotfix 11 proof (4c0a9004) failed step 3 on exactly that. chest:pick is
+  // the engine-side unlock a lockpick makes: the lock watch sends a hand ObjectLock (doc.unlocked).
+  seam(ctx, c, `${CHEST} picked: a silent unlock inside the activation's lock watch (a lockpick lands within it)`);
   await c.cmd('chest:open');
-  await c.cmd(`mwscript:${CHEST}:Unlock`);
+  await c.cmd('chest:pick');
   await ctx.sleep(5_000);
   await c.cmd('chest:open');
   await c.waitFor(stateArrived(key), STEP, `${c.name}: the chest's state never arrived after ${c.name}'s own pick (finding 150: still locked for them?)`);

@@ -1826,6 +1826,11 @@ local function dispatch(cmd)
         -- chest:open / chest:put / chesttake work on (OT3-179, s690: a rented room's stash).
         local adoptRec = cmd:match('^chest:adopt:(.+)$')
         if adoptRec then core.sendGlobalEvent('mpTestAdoptChest', { id = adoptRec }) end
+        -- chest:pick: the adopted chest's lock opens the way a lockpick or an Open spell opens it
+        -- (no script, nothing sent here): chest:open first, so the activation's lock watch reports
+        -- it as the character's own hand unlock (OT3-1619: mwscript:<chest>:Unlock is a quest
+        -- fact of the runner's world, which a party follower shares by design).
+        if cmd == 'chest:pick' then core.sendGlobalEvent('mpTestChestPick', {}) end
         local openNet = cmd:match('^chest:open:?(%d*)$')
         if openNet then core.sendGlobalEvent('mpChestOpen', { netId = tonumber(openNet) }) end
         local putId = cmd:match('^chest:put:(.+)$')

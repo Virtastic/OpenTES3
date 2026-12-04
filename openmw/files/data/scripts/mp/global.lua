@@ -3259,6 +3259,15 @@ local eventHandlers = {
         mp.set('chestAdopted', 'o:' .. tostring(best.id))
     end,
 
+    -- OT3-1619: chest:pick -- the adopted chest unlocked silently, as a lockpick does: no script
+    -- runs and nothing is sent here; the lock watch chest:open armed reports the hand unlock.
+    mpTestChestPick = function()
+        if not (chestObj and chestObj:isValid()) then print('[mp] mpTestChestPick: no adopted chest'); mp.set('chestPicked', 'none'); return end
+        local ok, err = pcall(function() types.Lockable.unlock(chestObj) end)
+        print(string.format('[mp] mpTestChestPick: %s id=%s %s', tostring(chestObj.recordId), tostring(chestObj.id), ok and 'unlocked' or tostring(err)))
+        mp.set('chestPicked', ok and ('o:' .. tostring(chestObj.id)) or 'failed')
+    end,
+
     -- Open the chest formally (ContainerOpen with a contents snapshot; the first opener's
     -- snapshot becomes canonical server-side).
     mpChestOpen = function(data)
