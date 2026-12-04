@@ -116,3 +116,17 @@ Pass 47 (2026-12-04) compared the image with the host copy, read-only. It ran `m
     `emcc -m64 -pthread --use-port=emdawnwebgpu /tmp/p.c`, next to the existing ICU/GL/ports warm-up.
 - So RC1 (rebuild the builder from today's `deps/wasm64`) brings in exactly OT3-1162 and nothing else. The
   risk of the rebuild is limited to that one change, and its layout break is already described above.
+
+## Status update (pass 48, 2026-12-04): RC1's builder rebuild is done; RC2 and the rebake are still open
+
+- The coordinator rebuilt `openmw-builder64:1` on 2026-12-04 at 01:40 UTC (image `cf9663efbbce`). The old image is
+  kept as `openmw-builder64:1-prev` (`2ebc23ab00cf`, 2026-11-15).
+- Checked read-only with `docker run --rm` in pass 48: both copies of `OpenThreads/Config` in the new image
+  (`/build/deps/wasm64/include` and `/build/deps/src/osg/build-wasm64/include`) now define
+  `_OPENTHREADS_ATOMIC_USE_GCC_BUILTINS`, and `_OPENTHREADS_ATOMIC_USE_MUTEX` is undefined. So OT3-1162 is in
+  the toolchain.
+- It reaches players only with the **next engine bake** from this builder. Then measurement plan step 1
+  (`i32.atomic.rmw.add` in `CullVisitor::reset`, no `__pthread_mutex_lock` call) confirms it in the wasm.
+- **Still open: RC2**, the guard in `Dockerfile.builder64`/`deploy/lib/verify-images.sh` that stops a stale builder
+  from baking mutex ref counts again. Also still open: warming the `emdawnwebgpu` port in the builder (pass 47's
+  side finding, P3).

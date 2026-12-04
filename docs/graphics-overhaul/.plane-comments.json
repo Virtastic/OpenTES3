@@ -1,5 +1,5 @@
 {
-  "_about": "OT3-1065: one comment per file in docs/graphics-overhaul/ (not archive/), heading '\ud83d\udcce <filename>' with the full content in <pre>. When a file changes, UPDATE that comment by this id; a new note gets a new comment. Reset 2026-12-01 at the conversion into tickets. Reset again 2026-12-01 at the second conversion (OT3-1169..OT3-1359): the 46 converted notes' comments were deleted.",
+  "_about": "OT3-1065: one comment per file in docs/graphics-overhaul/ (not archive/), heading '📎 <filename>' with the full content in <pre>. When a file changes, UPDATE that comment by this id; a new note gets a new comment. Reset 2026-12-01 at the conversion into tickets. Reset again 2026-12-01 at the second conversion (OT3-1169..OT3-1359): the 46 converted notes' comments were deleted.",
   "workitem_id": "98ca42df-9e6e-4cb6-a606-0a3f9abbea14",
   "comments": {
     "STANDING-INSTRUCTIONS.md": "a11ccf52-079a-4cac-a429-2c0c4679a780",
@@ -22,5 +22,9 @@
     "perf-webgl2-uniform-apply-walk.md": "6be4b723-b404-420a-a927-918dc44c1f23",
     "perf-ico-flush-deleted-gl-objects.md": "65dd8055",
     "perf-webgl2-glue-per-call-overhead.md": "104a218e"
+    "perf-webgl2-glue-per-call-overhead.md": "104a218e-2de8-4e53-a0ee-00500d191a97",
+    "perf-osg-stategraph-light-churn.md": "a6eb10e6-e08b-40d3-807f-3f59e707ae3d",
+    "perf-webgpu-bindresources-same-graph.md": "ca2d53e0-ee2a-4e4e-8866-d6c66cea6170",
+    "_pointer-INDEX-SESSION-LOG-pass48": "6aacd5c5-9b28-4749-90df-038134da24fe"
   }
 }

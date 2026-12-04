@@ -741,3 +741,22 @@ Run-free and read-only. Inputs: `openmw-builder64:1` read with `docker run --rm`
   - `StateGraph::find_or_insert` + `StateGraph::clean`: 1.0-1.1 ms on both renderers.
   - `Polytope::setAndTransformProvidingInverse`: 0.3 ms.
   - On WebGPU, `Scene::Impl::bindResources`: 1.7 ms self.
+
+## 2026-12-04: research pass 48 (worktree gfx1065-12040143)
+
+Run-free and read-only. Inputs: the Dec 1 frame profiles (caller/callee time from the call trees, wasm names from
+`wgbeat10`), the `perf` counters in the WebGPU `profile.json`, the OSG, OpenMW and WebGPU bridge code, and the
+rebuilt builder image (`docker run --rm`).
+
+- Builder status, appended to `perf-osg-refcount-mutex-stale-builder.md`: the coordinator rebuilt
+  `openmw-builder64:1` (`cf9663efbbce`, 2026-12-04 01:40 UTC; the old one is `:1-prev`). Both `OpenThreads/Config`
+  copies now use GCC atomics, so OT3-1162 is in the toolchain and reaches players with the next engine bake. RC2
+  (the guard) is still open. Comment on OT3-1507.
+- `perf-osg-stategraph-light-churn.md` (P1 SG1; P2 SG2; P3 SG3) answers pass 47's StateGraph lead. With prune,
+  addLeaf and the destructor it is 2.1-2.7 ms a frame, and the cause is OpenMW: light-list StateSets are new every
+  frame, so the StateGraph under every lit object is rebuilt and pruned every frame. New Backlog ticket OT3-1513.
+- `perf-webgpu-bindresources-same-graph.md` (P2 BR1; P3 BR2) answers pass 47's bindResources lead: 63% of leaves
+  share the previous leaf's StateGraph, but bindResources re-asks everything for them. New Backlog ticket OT3-1514.
+- Plane: the INDEX/SESSION-LOG attachment comments (f8857464, ef206483) are too large for the tool, so a short
+  pointer comment on OT3-1065 (6aacd5c5) names the files on the OpenTES3 branch instead. Note comments: a6eb10e6 (StateGraph), ca2d53e0 (bindResources); OT3-1507 comment b62a6835.
+- Remaining lead from the same profiles: `Polytope::setAndTransformProvidingInverse`, 0.3 ms.

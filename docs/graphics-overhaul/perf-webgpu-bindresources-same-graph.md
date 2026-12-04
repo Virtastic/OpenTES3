@@ -1,0 +1,76 @@
+# WebGPU: bindResources asks for every uniform again on the 63% of draws that share the previous draw's state
+
+Pass 48 (2026-12-04). This note is run-free. It uses the Dec 1 frame profiles
+(`~/opentes3-work/logs/wg10-2-webgpu-sky/webgpu-*.cpuprofile` and `*.profile.json`'s `perf` counters), with wasm
+names from `wgbeat10`'s `openmw.js.symbols`, and `wasm-build/webgpu/wgpu_scene.cpp` and
+`osg/osg_wgpu_bridge.cpp`. Priority **P2** for BR1. WebGPU only.
+
+## What we have now
+
+| per frame | webgpu street | webgpu east-up |
+|---|---|---|
+| `Scene::Impl::bindResources`, self (ms) | 1.70 | 2.42 |
+| bindResources, incl (ms) | 3.35 | 4.56 |
+| of which `StateInputs::uniformsId` (the batched asks) | 0.58 | 0.77 |
+| of which `StateInputs::builtin` | 0.42 | 0.62 |
+| of which `StateInputs::texture` | 0.33 | 0.46 |
+| `bindMs` (the bridge's own timer, street) | 4.25 | — |
+| leaves / draws | 1,731 / 1,815 | — |
+| **leaves under the previous leaf's StateGraph (`sameGraph`)** | **1,099 (63%)** | — |
+| of which the same drawable again (`sameMesh`) | 125 | — |
+| uniform lookups / found unchanged (`same`) / kept tokens (`kept`) | 57,518 / 43,970 / 48,688 | — |
+| bind groups from the program memo (`bgMemo`) / texture groups from the memo (`texMemo`) | 1,821 / 1,811 | — |
+
+- **Almost every draw already hits a memo:** the bind group, the texture group, and three quarters of the asks
+  find the same token. That is the result of OT3-1023/1025/1029. What is left is the cost of *checking*: about
+  32 asks per draw through `uniformsId`, the sparse-batch loop, `noteIdent` and `BlockSliceCache::find`, the
+  dynamic-offset and key vectors, and the texture group's unit asks, done for every draw.
+- **63% of leaves draw under the same StateGraph as the previous leaf** (the counter OT3-1029 round 9 added,
+  `gSameGraphLeaves`). For those, `WgRenderLeaf::render` already skips `applyFast` (OSG applies nothing). Only
+  the builtin matrices (model-view, MVP, normal) differ, and they go through the `direct` path
+  (`drawBlocksDirect` = 1,726). Yet `bindResources` still asks for every other block's uniforms and every texture
+  unit again, finds them unchanged, and binds the same groups.
+- The profile cannot split the self time further: Chrome's `positionTicks` for wasm functions are all at line 1.
+  The counters above are the attribution.
+
+## The improvement
+
+- **BR1 (P2): a same-state fast path in `bindResources`.**
+  - When the draw's program is the previous draw's, the bridge says the leaf is under the same StateGraph with
+    nothing applied in between (`!needApply`, no direct uniform `apply` since, the same texture generation
+    `texGen` and `bindGroupEpoch`), and the frame's ring has not chained a new buffer, then:
+    - keep every group's bind group and dynamic offsets from the previous draw;
+    - redo only the `plan.matrices` block (the direct path) and its ring slice;
+    - skip `uniformsId`, `builtin` and `texture` asks for the other blocks and the texture groups.
+  - This is the same assumption OSG and the GL path already make: under the same StateGraph, GL re-sends no
+    uniform either. A drawable that sets uniforms in its own `drawImplementation` (`RipplesSurface`,
+    `CompositeMapRenderer`, post passes) goes through the bridge's direct `apply` and so clears the flag.
+  - The miss accounting (`noteMiss`, `unusedDraws`, `flushTextureNotes`) must count the skipped draws as the full
+    path would. Keep it per run: add the run's draw count once.
+  - Expected: most of bindResources' work for 63% of draws. **About 1.5-2.5 ms a frame** of the 3.3-4.6 ms.
+  - Effort: 2-3 days. The osg-bench block sum (`OMW_WGPU_BLOCK_SUM`, `gBlockSum`: what each draw's shaders read
+    from each block, folded in draw order) is the parity check and must be bit-identical with and without BR1.
+    Host tests beside `test/wg_keep_test.cpp`. Rebake: the engine (WebGPU build).
+- **BR2 (P3): attribute the rest.** After BR1, if self time is still over 1 ms, add TEST_HOOKS counters for the
+  sparse loop, `noteIdent`/`BlockSliceCache::find` and key building, or profile a build with
+  `__attribute__((noinline))` on those parts, to find what is left.
+- Note: `bindMs` (4.25 ms) is higher than the profile's inclusive time because it includes OT3-1023's sampled
+  timers themselves (`perf-webgpu-draw-timers-in-production.md`, OT3-1503).
+
+## Measurement plan
+
+1. Add a counter for draws that took the fast path. On the Dec 1 street view it should be about `sameGraph`
+   (1,099).
+2. Do the frame-profile run before and after (`wasm-build/frame-profile.mjs`, WebGPU, the same views). Pass:
+   bindResources incl drops by at least 1.2 ms, and frame p50 drops.
+3. Check that `gBlockSum` matches bit for bit in osg-bench, and that s989 WebGPU visual parity is unchanged.
+
+## Risks and costs
+
+- Browser: none new. CPU-only, no new WebGPU features.
+- Multiplayer: none (render only).
+- Risk: a stale binding when something changes without the flag seeing it (a texture's version within a run, a
+  uniform `set` from a callback during the draw). The guards above and the block-sum parity cover it. If in
+  doubt, the fast path keeps texture groups on the full path (smaller gain, about half).
+- Assets and licences: none. Engine rebake only.
+- It is cost-saving, so it is on for every tier and raises no budget question (`perf-budget.md`).
