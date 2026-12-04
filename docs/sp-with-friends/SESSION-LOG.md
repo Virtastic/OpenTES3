@@ -921,3 +921,28 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   Retail diff: only tr_dbattack 20 joins `dreams`.
 - **Hunt, no other defect:** no other retail stage is written by a pickup of an item carried only by
   script-spawned actors. Not covered (time-box): items in own:<world> loot containers.
+
+## Pass 107 (2026-12-04): pickup stages on per-character container copies; Ashlander camps and Sixth House
+
+- **Pass 106's lead, no defect.** Retail scan (scan-quests `load` on play/mwdata): every journal-writing script that
+  is attached to an item held by a container, or that tests GetItemCount on such an item. The real pickup writers
+  are DrothDagger (MS_EstateSale 30, `com_chest_02_thendas1`), hircinekeyScript (BM_WildHunt 50,
+  `com_chest_01_hircine`), totemScript/totemchestScript (BM_Ceremony1 30, `chest_clawfang_unique`),
+  lycanthropycure (already a `body` stage, finding 110) and vamppapersScript (MS_VampireCure 10, OnActivate on a
+  placed book). Each is gated only on the writer's own journal (`< N` / `== N-10`) or a story global that credit
+  copies (finding 087: Droth_var), and every container is a per-character copy (DECISIONS OT3-82), so a credited
+  friend still finds their own item and nothing later needs the pickup to run again. Party credit moving a friend
+  to "I found it" is the ordinary co-op share, not a strand. The rest of the hits are shrines, cauldrons and
+  donation checks (common items, not pickups).
+- **Ashlander camps, read, no defect.** B1-B4's "kill" stages (sulMatuulNoLore, NibaniMaesa, UrshilakuKill and the
+  other camps' twins: B*_Kill 1, B8_Failed_Nerevarine 1) are OnDeath writers; creditParty never starts a quest
+  a member does not have, so a friend's murder never fails a member's trial (097 already notes B8 is the
+  killer's). B2_AhemmusaSafe 40 (mirpalfollow: Sinnammu Mirpal reaches Ald Daedroth) is a follower-package
+  stage on the character's own follower copy. All_Nerevarine (B8_All_Nerevarine 50) is client-run and reads
+  the character's own four journals.
+- **Sixth House, read, no defect.** dreamer_talkerEnable (the street dreamers) is client-class and enables per
+  character at A2_2_6thHouse == 50 exactly (vanilla's own gate: a character past 50 before the cell loads
+  never sees them, as in single player). sleeperScript is client-class (reads the player); A1_SleepersAwake 3
+  is already a dream stage (108).
+- **Not covered (time-box):** the Ashlander camps' per-character disposition after a friend's crime in camp
+  (a shared NPC's disposition vs each character's), and Zainab's B3 bride escort (Falura Llervu's cage key).
