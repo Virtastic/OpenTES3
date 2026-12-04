@@ -3268,6 +3268,14 @@ local eventHandlers = {
         mp.set('chestPicked', ok and ('o:' .. tostring(chestObj.id)) or 'failed')
     end,
 
+    -- OT3-1619: chest:locked -- is the adopted chest locked on this engine? chestLocked = true |
+    -- false | none.
+    mpTestChestLocked = function()
+        if not (chestObj and chestObj:isValid()) then mp.set('chestLocked', 'none'); return end
+        local ok, locked = pcall(function() return types.Lockable.isLocked(chestObj) end)
+        mp.set('chestLocked', ok and tostring(locked == true) or 'none')
+    end,
+
     -- Open the chest formally (ContainerOpen with a contents snapshot; the first opener's
     -- snapshot becomes canonical server-side).
     mpChestOpen = function(data)

@@ -11,8 +11,8 @@
 //      Gold_001; SEAM: PositionCell, the walk is not played).
 //   2. A picks it (SEAM: Unlock inside the activation's lock watch, as a pick lands within it) and
 //      takes the gold: the server commits A's take.
-//   3. B opens the same chest: no ContainerState for B (B's own row is still locked), and
-//      chesttake: moves nothing into B's pack.
+//   3. B's engine still shows the chest locked (chest:locked): A's pick is A's. (The server serves
+//      an ordinary chest's contents whatever its lock; only lock facts and phase-table locks refuse.)
 //   4. B picks it (same seam): B's ContainerState arrives with all 10 gold (A's take is A's), and
 //      B takes them.
 //   5. B leaves through a load door and comes back (SEAM: PositionCell): the chest is still open
@@ -109,23 +109,28 @@ export default async function run(ctx) {
   await takeGold(ctx, a, key, 10);
   ctx.log('ok 2: A picked the chest and took its 10 gold');
 
-  // --- 3. B, who has not picked it, gets nothing.
-  await forget(b);
-  const lockedBefore = srvEvents(ctx, 'world.container_locked_for_viewer').length;
+  // --- 3. B, who has not picked it, still sees it locked on B's own engine.
+  // Proof 16cdd7c5 (both tries): asserting "no ContainerState for B" judged a rule the server does
+  // not have. lockRefused (phase/inventory.ts) refuses an open or a take only on a lock FACT or a
+  // phase-table lock (contentLock = the scanner's 21 phase_locks refs); an ordinary content chest's
+  // lock level is not known to the server, so its contents answer any open, and the chest:open /
+  // chesttake hooks reach objects.onActivate and the store whatever the engine's lock. B got its
+  // own view (all 10 gold, A's take is A's), which is right. What finding 150 broke is B's ENGINE
+  // showing A's pick (the body carried A's doc.unlocked): B's chest must still read locked.
+  const lockedOnB = async () => {
+    await b.eval('window.omw.state.chestLocked = ""; 1');
+    await b.cmd('chest:locked');
+    await b.waitFor('String(window.omw.state.chestLocked||"") !== ""', STEP, 'B: chest:locked ran');
+    return String(await b.eval('window.omw.state.chestLocked'));
+  };
   const goldB0 = await countOf(b, GOLD);
-  await b.cmd('chest:open');
-  await ctx.sleep(8_000);
-  assert.equal(await b.eval(stateArrived(key)), false,
-    `B never picked the chest but got its state (finding 150: A's pick reached B's cell body): ${await b.eval('String(window.omw.state.containerItems||"")')}`);
-  await b.eval('window.omw.state.chestTakeAll = ""; 1');
-  await b.cmd(`chesttake::${GOLD}*`);
-  await ctx.sleep(6_000);
-  assert.equal(await countOf(b, GOLD), goldB0, "B's gold changed from a chest B never opened");
-  const refusals = srvEvents(ctx, 'world.container_locked_for_viewer').slice(lockedBefore).filter((e) => String(e.player).toLowerCase() === nameB.toLowerCase());
-  ctx.log(`ok 3: B's open of A's picked chest got no state (server refusals for B: ${refusals.length}; 0 means B's own engine kept it shut)`);
+  await ctx.sleep(3_000);
+  assert.equal(await lockedOnB(), 'true', "GAME BUG (finding 150): B never picked the chest but B's engine shows it unlocked (A's pick reached B's cell body)");
+  ctx.log("ok 3: A's pick left the chest locked on B's engine");
 
   // --- 4. B's own pick works, and A's take is A's.
   await pick(ctx, b, key);
+  assert.equal(await lockedOnB(), 'false', "B's own pick did not open the chest on B's engine");
   await b.waitFor(viewGold(key, 10), STEP, "B: B's view of the chest does not hold its 10 gold (A's take leaked into B's rows)");
   await takeGold(ctx, b, key, 10);
   ctx.log("ok 4: B's own pick opened the chest; B took the 10 gold A's take had left in B's view");
@@ -139,9 +144,11 @@ export default async function run(ctx) {
   await scriptMove(ctx, b, FARGOTH.id, `Player->PositionCell ${BY_CHEST.x} ${BY_CHEST.y} ${BY_CHEST.z} 90 "${ARRILLE}"`, ARRILLE_RE, `back in ${ARRILLE}`);
   await ctx.sleep(3_000);
   assert.equal(await adopt(b), key, 'B adopted another chest after re-entering');
+  await ctx.sleep(2_000);
+  assert.equal(await lockedOnB(), 'false', "B: after re-entering, B's own picked chest is locked again (finding 150: the cell body carried A's rows)");
   await forget(b);
   await b.cmd('chest:open');
-  await b.waitFor(stateArrived(key), STEP, "B: after re-entering, B's own picked chest is locked again (finding 150: the cell body carried A's rows)");
+  await b.waitFor(stateArrived(key), STEP, "B: after re-entering, B's open of the chest got no state");
   await b.waitFor(viewGold(key, 0), STEP, "B: after re-entering, B's view of the chest is not empty (B's take came back)");
   assert.equal(await countOf(b, GOLD) >= goldB0 + 10, true, 'B lost the 10 gold after re-entering');
   ctx.log("ok 5: after re-entering, B's own pick stands and B's take stays taken");

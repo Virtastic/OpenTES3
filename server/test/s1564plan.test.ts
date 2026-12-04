@@ -30,3 +30,16 @@ test('chest:pick: player.lua routes it, global.lua unlocks the adopted chest wit
   assert.match(body, /types\.Lockable\.unlock\(chestObj\)/);
   assert.doesNotMatch(body, /testRunResult|sendEvent/, 'nothing scripted, nothing sent: the lock watch reports it');
 });
+
+// Proof 16cdd7c5 (both tries): "B never picked the chest but got its state". The server serves an
+// ordinary content chest's contents whatever its lock (lockRefused: only a lock fact or a phase-table
+// lock refuses), so "no state for B" judged a rule that does not exist; B's state was B's own view.
+// Finding 150's symptom is B's ENGINE showing A's pick: step 3 asks B's engine (chest:locked).
+test('s1564 step 3 asks B\'s engine for the lock, not for a missing container state', { skip }, () => {
+  const code = readFileSync(FILE, 'utf8').split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+  assert.doesNotMatch(code, /B never picked the chest but got its state/);
+  assert.match(code, /lockedOnB\(\), 'true', "GAME BUG \(finding 150\)/);
+  assert.match(readFileSync(join(MP, 'player.lua'), 'utf8'), /cmd == 'chest:locked' then core\.sendGlobalEvent\('mpTestChestLocked'/);
+  const g = readFileSync(join(MP, 'global.lua'), 'utf8');
+  assert.match(g, /mpTestChestLocked = function\(\)[\s\S]{0,300}types\.Lockable\.isLocked\(chestObj\)[\s\S]{0,200}mp\.set\('chestLocked'/);
+});

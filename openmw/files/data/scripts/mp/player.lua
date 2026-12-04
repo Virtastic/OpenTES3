@@ -1831,6 +1831,10 @@ local function dispatch(cmd)
         -- it as the character's own hand unlock (OT3-1619: mwscript:<chest>:Unlock is a quest
         -- fact of the runner's world, which a party follower shares by design).
         if cmd == 'chest:pick' then core.sendGlobalEvent('mpTestChestPick', {}) end
+        -- chest:locked: mirror whether the adopted chest is locked on THIS engine (chestLocked).
+        -- OT3-1619 (s1564): what finding 150 broke is the follower's own engine showing the
+        -- anchor's pick; the server serves an ordinary chest's contents whatever its lock.
+        if cmd == 'chest:locked' then core.sendGlobalEvent('mpTestChestLocked', {}) end
         local openNet = cmd:match('^chest:open:?(%d*)$')
         if openNet then core.sendGlobalEvent('mpChestOpen', { netId = tonumber(openNet) }) end
         local putId = cmd:match('^chest:put:(.+)$')
