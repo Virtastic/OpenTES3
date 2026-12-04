@@ -15,7 +15,7 @@
 //      takes Almalexia's line THEMSELVES: 20 and the trip. Before the fix B was moved to 20 in Mournhold and
 //      Almalexia's offer (== 10) was gone for good: Tribunal's main quest blocked.
 //   3. The stored records: B's EB_Express 20 with the letter, B's TR_SothaSil 20. No Lua error.
-// THE SEAMS (logged): TR_MazedBand 90 (almaScript's gate on Almalexia), TR_SothaSil 10 (quest:; the Tribunal main quest up to Almalexia's request is not played),
+// THE SEAMS (logged): TR_MazedBand 90 (almaScript's gate on Almalexia) and her enable (setenabled:, Gavas's result), TR_SothaSil 10 (quest:; the Tribunal main quest up to Almalexia's request is not played),
 // the move from Ebonheart to the High Chapel (PositionCell on Llaalam: mwscript:), the topics taught when an NPC's
 // list did not offer them (converse's topic: fallback).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the High Chapel spot 120 u from Almalexia stands clear; the peer holds
@@ -98,6 +98,13 @@ export default async function run(ctx) {
   for (const c of [a, b]) {
     seam(ctx, c, `into "${CHAPEL.cell}" by PositionCell on ${LLAALAM} (the boat and the temple are not played)`);
     await scriptMove(ctx, c, LLAALAM, `Player->PositionCell ${CHAPEL.x} ${CHAPEL.y} ${CHAPEL.z} 0 "${CHAPEL.cell}"`, /^mournhold temple: high chapel$/i, `placed beside ${ALMA}`);
+  }
+  // almaScript only ever Disables her; in the game Gavas's "speak with her directly" (end of the Mazed Band)
+  // Enables her, a per-character fact. Seaming the stage alone left the peer's base Disable (its own journal
+  // is below 90) for everyone: the hotfix 10 proof (4af9ae17) waited 120 s again. Same seam as s717.
+  for (const c of [a, b]) {
+    seam(ctx, c, `${ALMA} enabled by setenabled: (Gavas's "speak with her directly" result; the Mazed Band is not played)`);
+    await c.cmd(`setenabled:${ALMA}:1`);
   }
   for (const c of [a, b]) {
     await c.waitFor(standingExpr(ALMA), 120_000, `${c.name} sees ${ALMA}`);

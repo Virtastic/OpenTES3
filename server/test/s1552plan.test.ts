@@ -27,6 +27,10 @@ test('s1552: one scenario, party before the credit, B checked at 10 after A\'s s
   const mazed = s.indexOf('stageByHook(ctx, c, MAZED, 90'), move = s.indexOf('Player->PositionCell');
   assert.ok(mazed > 0 && mazed < move, `TR_MazedBand 90 is seamed before the move (${mazed} < ${move})`);
   assert.match(s, /MAZED = 'tr_mazedband'/);
+  // and the stage alone does not show her: almaScript never Enables, Gavas's info does (a per-character
+  // fact), so the run enables her after the move and before it waits to see her (hotfix 10 proof, 120 s).
+  const en = s.indexOf('setenabled:${ALMA}:1'), sees = s.indexOf('sees ${ALMA}');
+  assert.ok(en > move && en < sees, `setenabled: Almalexia after the move, before the wait (${move} < ${en} < ${sees})`);
   // An AddTopic unlock never shows in journal(player).topics (s75): the topic check reads topicsApplied too.
   assert.match(s, /topicsApplied/, 'the credited topic is read from topicsApplied, not only the journal topic list');
   assert.doesNotMatch(s, /quest:tr_sothasil:20|stageByHook\([^)]*TR, 20/i, 'B\'s 20 must come from B\'s own conversation');
