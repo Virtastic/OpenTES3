@@ -1910,3 +1910,28 @@ Result: no live risk left in a gate or proof-list scenario, so no harness commit
   the log says where. Never throws, never changes a verdict (`keep: false` returns the same problems).
 - Test: webgpu-accept.test.ts "OT3-1450: _webgpuab.mjs writeSheet ..." (fails on the old file, 21/22; passes now,
   22/22). No rebake, takes effect on the next harness run.
+
+## Pass 137 (2026-12-04): the post-hotfix measurement plan (one ordered script)
+Run after hotfix 9 ships and hotfix 10 is proven, on the hotfix 10 images, from a worktree pinned to their commit
+(mwdata hard-linked, `npm ci --include=dev` in its `server/`), one lane, no retry, idle machine:
+`GFX_SWEEP_WT=<wt> GFX_ENGINE_TAG=<hotfix10 engine> GFX_PEER_TAG=<hotfix10 peer> bash ~/opentes3-work/gfx-batch.sh --post`
+(`--list` prints the same plan; `--post` = the POST items below, then the rest of group A in its usual order).
+
+| P | items | wall | settles | read |
+|---|---|---|---|---|
+| 1 | 41base 41 | ~12 min | DA3: is s90's +64 draws OT3-1048's second cascade? CONFIRMED -> apply `drafts/s90-rebaseline-ot3-1048.diff` with 41base's numbers (the rebaseline); REJECTED -> DA1 | `gfx-batch-read.mjs 41` |
+| 2 | 989base 25 | ~1.5 h | refraction RTT's whole cost on both renderers -> port OT3-1529 or not | `gfx-batch-read.mjs 25` |
+| 3 | 22 | ~25 min | actors' share of draws at balmora-street: >= 25% builds OT3-1114, < 10% drops it | `gfx-batch-read.mjs 22` |
+| 4 | 42base 42 | ~1.3 h | 281a3556c (OT3-1450 atlas names): s992 with the atlas on draws the interior walls as `?atlas=0` does, both renderers -> OT3-1450 Merged | `gfx-batch-read.mjs 42` |
+| 5 | rest of group A | ~15.5 h | look calls 32/34/33/38 (OT3-1273 etc.), 6 7 5 8, CM1 17/18/16, low tier 26/27(-hd), 23, 1 2: each its row above | `gfx-batch-read.mjs all` |
+
+P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first). Group B (NEXT_ENGINE) stays
+`GFX_BATCH_NEXT=1` on the bake that carries the page lines.
+- New item 42 needs the new `drafts/s992-query-knob.diff` (S992_QUERY, forwarded by run-harness.sh's `S[0-9]+_*`
+  rule; written into each `webgpu-walk/<renderer>.json` as `query`, so the reader can tell a run whose switch did not
+  take: INVALID). Applied cleanly on cfb4e2da0 (`git apply --check`), not applied. The batch stops item 42 without it.
+- Reader item 42: PROVEN when no atlas-on view has `blackLand.black` and each view's black share is within 0.5 points of
+  atlas=0's. Caveat: `blackLand` judges the frame above the HUD, built for land (OT3-811); a dark wall panel that is not
+  pure black may pass it, so the interior PNG pair is still looked at before OT3-1450 moves.
+- Checked: `bash -n gfx-batch.sh`, `--list` (prints the POST plan first), `node --check gfx-batch-read.mjs`, fixture
+  (new 41 and 42 cases: CONFIRMED and PROVEN, no READER ERROR). Backups `*.bak-p137`. Nothing was run. Notes only.

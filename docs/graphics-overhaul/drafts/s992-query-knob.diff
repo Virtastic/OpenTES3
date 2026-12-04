@@ -1,0 +1,34 @@
+diff --git a/wasm-build/mp-scenarios/s992-webgpu-walk.mjs b/wasm-build/mp-scenarios/s992-webgpu-walk.mjs
+index 435418481..174ef9083 100644
+--- a/wasm-build/mp-scenarios/s992-webgpu-walk.mjs
++++ b/wasm-build/mp-scenarios/s992-webgpu-walk.mjs
+@@ -319,6 +319,7 @@ async function takeStrider(ctx, a, cell0, pose0) {
+   return false;
+ }
+ 
++let manifestQuery = '';
+ export default async function run(ctx) {
+   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+@@ -333,12 +334,18 @@ export default async function run(ctx) {
+     + `${SPOT_SETTLE_S} s settle + ${SAMPLE_S} s sample a view${mode ? `; frames dropped > ${MAX_DROP * 100}% fail` : ''}`);
+ 
+   const chromeArgs = UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
+-  const a = await ctx.launchClient('walk-a', '', { ...BOOT, chromeArgs });
+-  const b = await ctx.launchClient('walk-b', '', { ...BOOT, chromeArgs });
++  // S992_QUERY (OT3-1065 pass 137): extra page switches for an A/B, e.g. '&atlas=0' (proves 281a3556c:
++  // the black wall panels must be gone with the atlas on, as they are with it off). Both clients get it.
++  const s992Query = process.env.S992_QUERY ?? '';
++  if (s992Query && !s992Query.startsWith('&')) throw new Error(`S992_QUERY must start with '&': ${s992Query}`);
++  if (s992Query) ctx.log('S992_QUERY:', s992Query);
++  manifestQuery = s992Query;
++  const a = await ctx.launchClient('walk-a', s992Query, { ...BOOT, chromeArgs });
++  const b = await ctx.launchClient('walk-b', s992Query, { ...BOOT, chromeArgs });
+   const both = [a, b];
+   const failures = [];
+   const shots = [];
+-  const manifest = { renderer, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(), hour: HOUR,
++  const manifest = { renderer, query: manifestQuery, engine: engineStamp(), smokeGl: process.env.SMOKE_GL ?? null, at: new Date().toISOString(), hour: HOUR,
+     window: windowSize, uncapped: UNCAPPED, clients: {}, viewDist: {}, views: shots, failures };
+   const faultMarks = new Map(both.map((c) => [c.name, 0]));
+ 
