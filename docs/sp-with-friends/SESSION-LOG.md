@@ -1015,3 +1015,14 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - s1572 (OT3-1645): the Fort Frostmoth altar after a slow answer plus a relog, and after a relog over
   an open box. Unrun.
 - Next finding 175.
+
+## Pass 113
+
+- Plane: OT3-1645 was in Backlog; moved to Awaiting Bake/Sweep. OT3-1640..1648 otherwise there.
+- s1572's ref checked in Bloodmoon.esm: refnum 12421 in the Frostmoth shrine is Furn_imp_altar_cure_01;
+  :2 is the scan index, :3 the live rekey. Comment fixed.
+- Finding 174's doc states the scriptClasses modes (server default off; template and DECISIONS-V2 on;
+  live value for the coordinator to confirm).
+- Finding 175 (OT3-1650): CellChanged re-arm locals were filed and replayed. Activator timer sweep in
+  the 175 doc: nothing else outlives 174's 60 s cap.
+- Next finding 176.

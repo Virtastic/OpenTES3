@@ -79,4 +79,16 @@ test('retail: Fort Frostmoth altar and the temple shrines are found', { skip: !e
   assert.deepEqual(menuLocals(texts.get('wolfdoorscript')), { controlvar: [1] });
   const missed = [...texts].filter(([, t]) => /getbuttonpressed/i.test(t) && Object.keys(menuLocals(t)).length === 0).map(([id]) => id);
   assert.deepEqual(missed, []);
+  // finding 175: per-visit values (reset by the script's own CellChanged block) are never filed
+  const gnisis = menuLocals(texts.get('shrinegnisissecret'));
+  assert.deepEqual(gnisis.doonce, [1, 2]);
+  assert.deepEqual(menuLocals(texts.get('daedraazura')), { talk: [1] });
+  assert.deepEqual(menuLocals(texts.get('lugrubscript')).doonce, [-1, 1]);
+});
+
+test('menuLocals (finding 175): a local reset by CellChanged is per visit; one set elsewhere is not', () => {
+  const t = 'short doOnce\nshort kept\nfloat timer\nif ( CellChanged == 1 )\n\tSetPos Z 337\n\tSet doOnce to 0\nendif\nif ( OnActivate == 1 )\n\tif ( doOnce == 0 )\n\t\tset doOnce to 1\n\tendif\nendif\nif ( doOnce == 1 )\n\tset timer to ( timer + GetSecondsPassed )\n\tset doOnce to 2\n\tset kept to 1\nendif';
+  assert.deepEqual(menuLocals(t), { doonce: [1, 2] });
+  // a reset in another block (not the CellChanged one) does not count
+  assert.deepEqual(menuLocals('short d\nif ( x == 1 )\nset d to 0\nendif\nset d to 1'), {});
 });

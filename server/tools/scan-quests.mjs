@@ -1393,10 +1393,12 @@ export function blessingRefs(placed, scripts, attached, kinds) {
  *  means nothing without the open box: filed and replayed onto a fresh engine, the script polls an
  *  answer that never comes and ignores every later activation (the shrine "won't interact"). */
 export function menuLocals(text) {
-  if (!text || !/getbuttonpressed/i.test(text)) return {};
+  if (!text) return {};
   const lines = text.split(/\r?\n/).map((l) => l.replace(/;.*$/, ''));
   const locals = new Set();
   for (const l of lines) { const m = /^\s*(short|long|float)\s+(\w+)/i.exec(l); if (m) locals.add(m[2].toLowerCase()); }
+  const out = visitLocals(lines, locals);
+  if (!/getbuttonpressed/i.test(text)) return out;
   const waits = (name, v) => {
     const head = new RegExp(`^\\s*(?:else)?if\\s*\\(?\\s*${name}\\s*==\\s*${v}\\s*\\)?\\s*$`, 'i');
     for (let i = 0; i < lines.length; i++) {
@@ -1410,7 +1412,6 @@ export function menuLocals(text) {
     }
     return false;
   };
-  const out = {};
   for (let i = 0; i < lines.length; i++) {
     if (!/^\s*messagebox\b(?:[^"]*"[^"]*"){2,}/i.test(lines[i])) continue;
     // finding 173: the "asked" value may be set just BEFORE the box (cavein_script's state 1), so
@@ -1424,6 +1425,35 @@ export function menuLocals(text) {
       const n = m[1].toLowerCase(), v = Number(m[2]);
       if (v !== 0 && locals.has(n) && waits(n, v) && !(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
     }
+  }
+  return out;
+}
+
+/** OT3-1063 (finding 175): a script's PER-VISIT values -- localName -> every non-zero value of a
+ *  local that the script's own `if ( CellChanged == 1 )` block sets back to 0 (shrineGnisisSecret's
+ *  doOnce, DaedraAzura's talk, lugrubScript's doOnce/timer). The engine re-arms such a local on every
+ *  cell entry; filed and replayed AFTER that entry frame, the old value undid the re-arm
+ *  (the Gnisis shrine never sank again to show the Mask of Vivec). Same table and treatment as the
+ *  menu-wait values: never filed, never replayed. Only whole-number `Set x to N` writes count; a
+ *  computed write (a float timer) is listed by its literal resets only. */
+function visitLocals(lines, locals) {
+  const reset = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*if\s*\(\s*cellchanged\s*==\s*1\s*\)\s*$/i.test(lines[i])) continue;
+    for (let j = i + 1, d = 1; j < lines.length && d > 0; j++) {
+      if (/^\s*if\b/i.test(lines[j])) d++;
+      else if (/^\s*endif\b/i.test(lines[j])) d--;
+      else if (d === 1 && /^\s*(elseif|else)\b/i.test(lines[j])) break;
+      const m = d === 1 && /^\s*set\s+(\w+)\s+to\s+0\s*$/i.exec(lines[j]);
+      if (m && locals.has(m[1].toLowerCase())) reset.add(m[1].toLowerCase());
+    }
+  }
+  const out = {};
+  for (const l of lines) {
+    const m = /^\s*set\s+(\w+)\s+to\s+(-?\d+)\s*$/i.exec(l);
+    if (!m) continue;
+    const n = m[1].toLowerCase(), v = Number(m[2]);
+    if (v !== 0 && reset.has(n) && !(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
   }
   return out;
 }
