@@ -1053,3 +1053,31 @@ Run-free. Follow-up to pass 60.
 - INDEX top 10 re-ranked: OT3-1529 enters at 4, OT3-1530 joins rank 10 (its S bundle) and rank 1 (!5509 with UA1);
   textures (old 8) leave the top 10 as measure-only (code live, runs 6/7 pending). Reasoning in INDEX.
 - Queue: read item 25 first when it lands; it decides OT3-1529's rank.
+
+## 2026-12-04: research pass 62 (worktree gfx1065-12040234)
+
+Run-free. Makes the pending-run batch executable; scripts live outside the repo, in `~/opentes3-work/`.
+
+- **Driver: `~/opentes3-work/gfx-batch.sh`** (coordinator only, idle machine). Runs every "runnable now on hbada13b8"
+  item from `sweep-bada13b8` with the batch's prefix plus `HARNESS_GPU=intel`, in the order
+  `22 989base 25 6 7 5 8 17 16 18a 18b 23 1 2` (`GFX_BATCH_WITH_4=1` adds 4; item 3 skipped, 23 is its unconditional
+  superset). Usage: `bash ~/opentes3-work/gfx-batch.sh [items...]`, `--list`, `GFX_BATCH_DRYRUN=1`. Before each item
+  it stops on < 8 GB free disk (`GFX_MIN_DISK_GB`) or < 15 GB available memory (`GFX_MIN_MEM_GB`). Per item:
+  `~/opentes3-work/logs/gfx-batch-<item>.out` (+ `.log`, renderer logs), the harness-out entries it touched copied to
+  `~/opentes3-work/logs/gfx-batch-<item>/`, and one `PASS|FAIL item <n> rc= <min> <verdict lines>` line in
+  `~/opentes3-work/logs/gfx-batch-summary.txt`.
+- **Two batch corrections found while scripting:** (a) `run-harness.sh` forwards `MEASURE_*`, `S<id>_*` and some
+  `HARNESS_*` to the container but **not `DRAWUP_*`**, so items 1-4, 16, 18, 23 as written would silently run s1280's
+  defaults; the driver passes them by name through `HARNESS_DOCKER_ARGS` (worth a one-line fix in run-harness.sh's
+  pattern, harness-only). (b) s989 applies `MEASURE_AB_QUERY` to every client, so an A/B is two runs: the driver adds
+  `989base` (no switch), the shared base of 17 and 25; and s989 already measures both renderers in one run, so item 25
+  drops `HARNESS_RENDERER=both` (it would run the scenario twice and overwrite its own output).
+- **Reader: `node ~/opentes3-work/gfx-batch-read.mjs 22`** (look-ab `index.json` rows for OT3-1108: per view and
+  variant the GL draws, actorShare, engine actorDraws; verdict at balmora-street: >= 25% BUILD OT3-1114, < 10% DROP,
+  between GREY; checks that the counter armed and `?noactors=1` hid the actors) and **`... 25`** (base vs `norefr=1`
+  `measure-renderer-ab-*.json`, p50/p95 delta per scene, renderer, view, water views flagged; largest water-view p50
+  saving >= 1.5 ms KEEP OT3-1529 at rank 4, < 0.8 DROP below the top 10, between HOLD; dry views saving > 0.5 ms
+  (`NOISE_MS`) reported as a finding: RTT not culled off-screen). Smoke-tested on synthetic files; `bash -n` and
+  `node --check` clean.
+- Queue: when the coordinator has run the batch, run the reader on 22 and 25 and record the decisions (INDEX ranks 9
+  and 4, the two notes, Plane OT3-1108/1114/1529); then 6, 7, 5, 8.
