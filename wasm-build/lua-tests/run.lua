@@ -16171,6 +16171,31 @@ do
   objects.handlers.MP_WorldCellState({ cellKey = '0,0', invDeltas = { ['c:101:1'] = { quest_key = 1 } } })
   c = counts()
   check('a ref our engine changed itself is not laid over again', c.quest_key == 1, tostring(c.quest_key))
+  -- OT3-1063 (finding 161): the engine's store is UNRESOLVED (nobody opened the chest). Modelled
+  -- as the engine does it: a remove out of an unresolved store runs ContainerStore::remove with
+  -- resolve = true, which refills the record's list, so the removal is undone unless resolved first.
+  objects.reset()
+  store.items = {}
+  addItem('gold_001', 5)
+  store.resolved = false
+  function store:resolve()
+    if self.resolved then return end
+    self.resolved = true
+    self.items = {}
+    addItem('gold_001', 5)
+  end
+  local plainRemove = store.items[1].remove
+  for _, it in ipairs(store.items) do
+    function it:remove(k)
+      if not store.resolved then store:resolve(); return end -- the delayed remove's resolve(): undone
+      plainRemove(self, k)
+    end
+  end
+  objects.handlers.MP_WorldCellState({ cellKey = '0,0', invDeltas = { ['c:101:1'] = { Gold_001 = -2 } } })
+  c = counts()
+  check('a quest removal from an unopened (unresolved) chest sticks: resolved first (finding 161)',
+    c.gold_001 == 3 and store.resolved == true, tostring(c.gold_001))
+  store.resolve = nil; store.resolved = nil
   -- The peer never applies one (it is never sent one).
   package.loaded['scripts.mp.objects'] = nil
   package.loaded['scripts.mp.retry'] = nil

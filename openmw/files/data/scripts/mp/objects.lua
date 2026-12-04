@@ -3341,6 +3341,14 @@ function objects.applyInvDeltas(deltas)
         local store = obj and not invDeltaApplied[obj.id] and lootStore(obj, true)
         if store then
             invDeltaApplied[obj.id] = true
+            -- OT3-1063 (finding 161): RESOLVED BEFORE THE DELTA, like applyContainerDelta (160). The
+            -- refs named here are the ones nobody opened (no server row), so a chest is almost
+            -- always unresolved: a quest's removal (item:remove) was undone by the delayed
+            -- ContainerStore::remove's resolve() (the record's list refilled), and a gift added
+            -- before it in the same pass rolled that refill too. A no-op on an actor's inventory.
+            if types.Container.objectIsInstance(obj) then
+                pcall(function() store:resolve() end)
+            end
             pcall(function()
                 for id, n in pairs(delta) do
                     if type(id) == 'string' and type(n) == 'number' and n == math.floor(n) and n ~= 0 then

@@ -858,3 +858,7 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 
 - **Finding 160 (OT3-1633), fixed (client Lua, rebake):** s1564's take was never sent because the seam's moveInto out of an unresolved chest was undone by the engine's delayed resolve(). This is also s1559's flake lead. Product side: a delta applied to a chest nobody here had opened (and on the peer) was undone the same way.
 - **s1481 v7 (OT3-1578), not resolved:** no ScriptEffect reached the server in the whole run (zero world.script_effect or script_order lines), so the cast order died on A's engine or in its note queue. The class (matchmakefons = client), the scope plumbing and the puppet flag all check out by reading. The leg now reports A's mpTestRunResult, Dialogue error and script note lines when it fails.
+
+## Pass 97 (2026-12-04): sweep of finding 160's class (unresolved stores)
+
+- **Finding 161 (OT3-1634), fixed (client Lua, rebake):** applyInvDeltas removed from unopened (unresolved) chests without resolving them. Every other remove/moveInto checked: actors are not affected (resolve acts only on containers), adds resolve first in the engine, and the peer has no C++ container apply.
