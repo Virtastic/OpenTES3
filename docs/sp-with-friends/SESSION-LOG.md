@@ -1187,3 +1187,17 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   (MatchMake*, SadriFight, karrod*), Godsreach houses; peer-side `cellChanged` in the world-class
   fab_cent_attack/fab_cent_fight_die (they read the watcher's per-character fight_state).
 - Next finding 181.
+
+## Pass 126 (2026-12-04)
+
+- **OT3-1663** (finding 180, 1568b44d8) moved to Awaiting Bake/Sweep.
+- **Tests fail small (OT3-1063 hygiene):** `assert.match` / `assert.doesNotMatch` print the whole input on a
+  miss; 396 server tests matched whole C++/Lua sources with them (ledgeguard.test.ts dumped aipackage.cpp).
+  New `server/test/srcassert.ts` (`srcMatch`, `srcNoMatch`): size, the longest matching pattern prefix and one
+  160-char excerpt at the first mismatch / forbidden match. Every call in server/test was rewritten to it;
+  `srcassert.test.ts` proves a miss on an 800 KB input gives a message under 1000 chars with the right line.
+- **Finding 181 (low, verdict only):** fab_cent_attack / fab_cent_fight_die (peer) read the client-class
+  watcher's fight_state, always 0 on the peer: the kill-on-return never fires. Recommended: leave as is.
+- Not done (next pass): Great Bazaar per-character stock, Plaza Brindisi Dorom fights (MatchMake*,
+  SadriFight, karrod*), Godsreach houses; the audit lead of 181 (world scripts reading client-class locals).
+- Next finding 182.
