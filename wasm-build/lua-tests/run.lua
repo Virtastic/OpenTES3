@@ -21599,7 +21599,7 @@ do
       chestObj = chest, ownCellKeyCache = '0,0', mirrors = {}, ops = {},
       playerScript = function() return player end,
       types = { Actor = { objectIsInstance = function() return false end, inventory = function(o) return o.pack end },
-                Container = { content = function(o) return o.store end } },
+                Container = { content = function(o) return o.store end, objectIsInstance = function(o) return o.store ~= nil end } },
     }
     env.mp = { set = function(k, v) env.mirrors[k] = v end }
     env.objects = { objOfNet = function() return nil end, netIdOf = function() return 7 end,
