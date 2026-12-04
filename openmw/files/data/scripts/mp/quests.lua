@@ -130,6 +130,10 @@ local locklessSaid = {} -- obj.id -> true: said once that it was let through wit
 
 local DIFF_INTERVAL = 1.0 -- globals / factions / crime poll (PROTOCOL.md §M6: 1 s diff)
 local MEMBER_WATCH_SECONDS = 6 -- MemberVarUpdate piggybacks on an interaction window
+-- Finding 173: an activation's watch stays open while the script keeps moving (each change
+-- re-arms the 6 s), up to this long after the activation. cavein_script counts 5 s down after the
+-- answer and ends at state 4; the plain 6 s window filed state 2 and a relog set the charge off again.
+local MEMBER_WATCH_MAX = 60
 local MEMBER_POLL = 0.25
 local MIRROR_INTERVAL = 0.5
 local MAX_GLOBALS_PER_TICK = 24 -- stay well inside the server's 60 msg/s bucket
@@ -859,6 +863,7 @@ function quests.onActivate(object, actor)
         last = safeSnapshot(script),
         nextPoll = core.getRealTime() + MEMBER_POLL,
         until_ = core.getRealTime() + MEMBER_WATCH_SECONDS,
+        cap = core.getRealTime() + MEMBER_WATCH_MAX, -- finding 174
     }
 end
 
@@ -876,6 +881,7 @@ local function flushMemberVars(watch)
             -- finding 130: a cross-cell watch files only the locals the table names
         elseif watch.last[name] ~= value then
             watch.last[name] = value
+            watch.moved = true -- finding 174
             if watch.own then watch.own[name] = value end
             -- The OBJECT's cell (1.7.1), which the server validates against our reach: inferred
             -- from ours, an NPC's locals were filed under whatever cell the player stood in.
@@ -1050,6 +1056,7 @@ local function tickMemberVars(now)
         if okB and box ~= nil then
             for _, watch in pairs(memberWatch) do
                 if watch.until_ ~= math.huge then watch.until_ = math.max(watch.until_, now + 2 * (watch.poll or MEMBER_POLL)) end
+                if watch.cap then watch.cap = math.max(watch.cap, now + MEMBER_WATCH_MAX) end -- finding 174
             end
             return
         end
@@ -1060,7 +1067,12 @@ local function tickMemberVars(now)
             memberWatch[id] = nil
         elseif now >= watch.nextPoll then
             watch.nextPoll = now + (watch.poll or MEMBER_POLL)
-            if not guard.entry('quests.flushMemberVars', flushMemberVars, watch) then memberWatch[id] = nil end
+            watch.moved = nil
+            if not guard.entry('quests.flushMemberVars', flushMemberVars, watch) then memberWatch[id] = nil
+            elseif watch.moved and watch.cap and watch.until_ ~= math.huge then
+                -- finding 174: still moving -- keep watching until it rests (or the cap)
+                watch.until_ = math.max(watch.until_, math.min(now + MEMBER_WATCH_SECONDS, watch.cap))
+            end
         end
     end
 end

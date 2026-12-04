@@ -8614,6 +8614,47 @@ do
   mpPkg.messageBox = nil
 end
 
+print("finding 174 quests.lua -- an activation's watch stays open while the script keeps moving: cavein_script's countdown files its rest state 4")
+do
+  local e, q = questEnv()
+  local mpPkg = package.loaded['openmw.mp']
+  local box = nil
+  mpPkg.messageBox = function() return box end
+  local cell = { isExterior = false, name = 'Bamz-Amschend, Hall of Wails' }
+  local player = { id = 'player', cell = cell }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'bamz-amschend, hall of wails' end })
+  local rock = { id = 'cavein', recordId = 'dwrv_cavein', contentFile = 'tribunal.esm', isValid = function() return true end, cell = cell }
+  cell.getAll = function() return { rock } end
+  local vars = { state = 0, timer = 0, button = 0 }
+  e.world.mwscript.getLocalScript = function(o) if o.id == 'cavein' then return { recordId = 'cavein_script', variables = vars } end end
+  local function sent(name)
+    local out
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == name then out = c.body end end
+    return out
+  end
+  -- no script-class table (the activation window is the only watch)
+  q.onActivate(rock, player)
+  vars.state = 1
+  box = { text = 'Place satchel charge?', buttons = { 'Yes', 'No' } }
+  for _ = 1, 80 do e.advance(1); q.tick(e.now()) end -- 80 s on the question, past the cap
+  box = nil
+  vars.state = 2
+  for _ = 1, 4 do e.advance(0.25); q.tick(e.now()) end
+  check('the answered state 2 goes out', sent('state') ~= nil and sent('state').value == 2)
+  -- the 5 s countdown (timer moves every frame), then 3 and the rest state 4, > 6 s after the answer
+  for i = 1, 28 do vars.timer = i * 0.25; e.advance(0.25); q.tick(e.now()) end
+  vars.state = 4
+  for _ = 1, 8 do e.advance(0.25); q.tick(e.now()) end
+  local r = sent('state')
+  check('the rest state 4 is filed (a relog would set the charge off again)', r ~= nil and r.value == 4, r and tostring(r.value) or 'nothing')
+  -- at rest the watch runs out
+  for _ = 1, 40 do e.advance(0.25); q.tick(e.now()) end
+  vars.state = 0
+  for _ = 1, 8 do e.advance(0.25); q.tick(e.now()) end
+  check('a resting script\'s watch expires', sent('state').value == 4, tostring(sent('state').value))
+  mpPkg.messageBox = nil
+end
+
 print("finding 130 quests.lua -- a client script's write to an object local in another cell is filed under that cell; an older replay never undoes it")
 do
   local e, q = questEnv()
