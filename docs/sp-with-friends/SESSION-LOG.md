@@ -1004,3 +1004,14 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - Finding 172 (OT3-1646): mid-MessageBox locals of asking activators were filed. Read with no other
   defect: passage/ice wall/power box re-ask on activation. Propylon indices and guild teleport pads
   use no MessageBox menu. Shrines left to finding 171's agent.
+
+## Pass 112
+
+- 171 against 172: retail has 48 SCPT records that poll GetButtonPressed (84 calls). 171's scanner
+  found 45; the misses were cavein_script (value set before the box), MessageTest and playScript
+  (elseif wait). Finding 173 (OT3-1647) closes the gap: 48/48.
+- 171's open item, the 6 s window: finding 174 (OT3-1648), cavein_script's countdown. The watch now
+  stays open while the script moves (cap 60 s).
+- s1572 (OT3-1645): the Fort Frostmoth altar after a slow answer plus a relog, and after a relog over
+  an open box. Unrun.
+- Next finding 175.
