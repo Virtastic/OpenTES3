@@ -2501,11 +2501,28 @@ function actors.summonsOf(master)
     local out = {}
     if not (master and mp.isSystem() and mp.summonerOf) then return out end
     local okI, mid = pcall(function() return master.id end)
-    local okL, list = pcall(function() return master.cell:getAll(types.Creature) end)
-    if not (okI and okL and list) then return out end
-    for _, c in ipairs(list) do
-        local okm, m = pcall(mp.summonerOf, c)
-        if okm and m and m.id == mid then out[#out + 1] = c end
+    -- Finding 107: outdoors, the neighbouring exterior cells too. Vanilla gathers followers from
+    -- every active cell within 800 u, so a Scamp a step across a border from a door (Seyda Neen,
+    -- Balmora, Vivec) came along; the master's cell alone left it outside.
+    local okC, cells = pcall(function()
+        local c = master.cell
+        if not c.isExterior then return { c } end
+        local list = {}
+        for dx = -1, 1 do
+            for dy = -1, 1 do
+                local n = (dx == 0 and dy == 0) and c or world.getExteriorCell(c.gridX + dx, c.gridY + dy)
+                if n then list[#list + 1] = n end
+            end
+        end
+        return list
+    end)
+    if not (okI and okC and cells) then return out end
+    for _, cell in ipairs(cells) do
+        local okL, list = pcall(function() return cell:getAll(types.Creature) end)
+        for _, c in ipairs(okL and list or {}) do
+            local okm, m = pcall(mp.summonerOf, c)
+            if okm and m and m.id == mid then out[#out + 1] = c end
+        end
     end
     return out
 end

@@ -25619,6 +25619,34 @@ do
     #m == 1 and m[1].text:find('Across', 1, true) ~= nil, tostring(#m))
   package.loaded['scripts.mp.partyui'] = nil
 
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  stubs.install({ system = true })
+  local mp = package.loaded['openmw.mp']
+  local W = package.loaded['openmw.world']
+  local scampHere = { id = 'scamp1' }
+  local scampAcross = { id = 'scamp2' }
+  local stranger = { id = 'scamp3' }
+  local cells = {
+    ['-2,-9'] = { isExterior = true, gridX = -2, gridY = -9, getAll = function() return { scampHere } end },
+    ['-1,-9'] = { isExterior = true, gridX = -1, gridY = -9, getAll = function() return { scampAcross, stranger } end },
+  }
+  local realGet = W.getExteriorCell
+  W.getExteriorCell = function(x, y) return cells[x .. ',' .. y] or { getAll = function() return {} end } end
+  mp.summonerOf = function(o) return ({ scamp1 = { id = 'avA' }, scamp2 = { id = 'avA' }, scamp3 = { id = 'avB' } })[o.id] end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end })
+  local got = actors.summonsOf({ id = 'avA', cell = cells['-2,-9'] })
+  local ids = {}
+  for _, c in ipairs(got) do ids[#ids + 1] = c.id end
+  table.sort(ids)
+  check('finding 107: summonsOf takes the own summon across an exterior border, not another\'s',
+    table.concat(ids, ',') == 'scamp1,scamp2', table.concat(ids, ','))
+  local inside = { getAll = function() return { scampHere } end, isExterior = false }
+  W.getExteriorCell = function() error('an interior scans no exterior') end
+  check('finding 107: indoors only the avatar\'s own cell', #actors.summonsOf({ id = 'avA', cell = inside }) == 1)
+  W.getExteriorCell = realGet
+  package.loaded['scripts.mp.actors'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
