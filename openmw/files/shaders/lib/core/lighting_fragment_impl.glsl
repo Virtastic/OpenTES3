@@ -84,7 +84,14 @@ void doLightingPbr(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, vec3 f0, flo
 
     vec3 sunDir = normalize(sun.position.xyz);
     ambientLight += sun.ambient.xyz;
-    diffuseLight += sun.diffuse.xyz * lambert(viewNormal, sunDir, viewDir) * shadowing;
+    vec3 sunDiffuse = sun.diffuse.xyz * lambert(viewNormal, sunDir, viewDir);
+#if @weatherLight
+    // OT3-1175 as in doLighting: only the direct share is shadowed (OT3-1065 integration).
+    vec3 viewUp = (osg_ViewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz;
+    diffuseLight += sunSkySplit(sunDiffuse, sun.diffuse.xyz, shadowing, sunDirectness, viewNormal, viewUp);
+#else
+    diffuseLight += sunDiffuse * shadowing;
+#endif
     specularLight += sun.specular.xyz * pbrSpecular(f0, alpha, viewNormal, viewDir, sunDir) * shadowing;
 
 #if @lightingMethodClustered

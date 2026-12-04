@@ -12,6 +12,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -51,11 +52,11 @@ test('OT3-1181/1199: the material table and the PBR-lite maths pass on the host'
   const run = spawnSync(exe, [O('files', 'data', 'materials', 'materials.yaml')], { encoding: 'utf8', maxBuffer: 1 << 20 });
   const out = String(run.stdout ?? '');
   assert.equal(run.status, 0, `host test failed:\n${out.split('\n').filter((l) => l.startsWith('FAIL')).join('\n') || out.slice(-2000)}`);
-  assert.match(out, /^0 failure\(s\)$/m);
+  srcMatch(out, /^0 failure\(s\)$/m);
   for (const line of ['tx_a_silver_cuirass is silver gear, painted 0.35', 'tx_dwrv_wall60: Dwemer, not painted, grit', 'grit floors the roughness at 0.55',
     'GGX D is normalised at roughness 0.5', 'energy: f0 1, roughness 0.1, NdotV 0.1 reflects at most 1', 'the default class (0.04, 0.85) adds almost nothing',
     '30 s of rain soaks', '3 minutes after the rain it is dry', 'covered (no sky): dry', 'an unlisted stone name falls back']) {
-    assert.match(out, new RegExp(`^ok {3}${line.replace(/[()]/g, '\\$&')}`, 'm'), line);
+    srcMatch(out, new RegExp(`^ok {3}${line.replace(/[()]/g, '\\$&')}`, 'm'), line);
   }
 });
 
@@ -74,12 +75,12 @@ test('OT3-1199: the GLSL keeps pbrmath.hpp\'s constants and formulas (the host-t
   assert.equal(constOf(lib, 'PBR_WET_DARKEN'), cppConst(cpp, 'kWetDarken'));
   assert.equal(constOf(lib, 'PBR_GLASS_TRANSMIT'), cppConst(cpp, 'kGlassTransmit'));
   // GGX D, Smith-Schlick visibility with k = alpha / 2, Schlick's fifth power, pi * D * V * F * NdotL.
-  assert.match(brdf, /float D = a2 \/ \(PBR_PI \* d \* d\);/);
-  assert.match(brdf, /float k = alpha \* 0\.5;/);
-  assert.match(brdf, /\(m2 \* m2 \* m\)/);
-  assert.match(brdf, /return F \* \(PBR_PI \* D \* vis \* NdotL\);/);
-  assert.match(lib, /vec4\(-1\.0, -0\.0275, -0\.572, 0\.022\)/, 'Karis env BRDF c0');
-  assert.match(lib, /smoothstep\(0\.3, 0\.9, dot\(viewNormal, upView\)\)/, 'wet floors, not walls');
+  srcMatch(brdf, /float D = a2 \/ \(PBR_PI \* d \* d\);/);
+  srcMatch(brdf, /float k = alpha \* 0\.5;/);
+  srcMatch(brdf, /\(m2 \* m2 \* m\)/);
+  srcMatch(brdf, /return F \* \(PBR_PI \* D \* vis \* NdotL\);/);
+  srcMatch(lib, /vec4\(-1\.0, -0\.0275, -0\.572, 0\.022\)/, 'Karis env BRDF c0');
+  srcMatch(lib, /smoothstep\(0\.3, 0\.9, dot\(viewNormal, upView\)\)/, 'wet floors, not walls');
   // The wetness ramp in C++ (renderingmanager) is pbrmath's: soak 30 s, dry 180 s.
   assert.equal(cppConst(cpp, 'kWetRiseSeconds'), 30);
   assert.equal(cppConst(cpp, 'kDrySeconds'), 180);
@@ -88,25 +89,25 @@ test('OT3-1199: the GLSL keeps pbrmath.hpp\'s constants and formulas (the host-t
 test('OT3-1199/1227: the shaders are gated by pbrLite, per pixel only, derivatives once per pixel outside the light loop', engine, () => {
   for (const f of ['objects.frag', 'terrain.frag', 'terrain_layers.frag']) {
     const s = glsl('compatibility', f);
-    assert.match(s, /#define PBR_LITE \(@pbrLite && PER_PIXEL_LIGHTING\)/, f);
-    assert.match(s, /#elif PBR_LITE\n\s+\/\/ ---- OT3-1199 PBR-lite \(begin\)[\s\S]*?\/\/ ---- OT3-1199 PBR-lite \(end\)/, `${f}: one delimited block`);
-    assert.match(s, /float pbrA = pbrAlpha\(pbrRough, viewNormal\);/, `${f}: specular AA`);
-    assert.match(s, /if \(pbrState\.x > 0\.0\)\s+specular \+= pbrAmbientSpecular/, `${f}: the hemisphere only where switched on (a per-draw branch)`);
+    srcMatch(s, /#define PBR_LITE \(@pbrLite && PER_PIXEL_LIGHTING\)/, f);
+    srcMatch(s, /#elif PBR_LITE\n\s+\/\/ ---- OT3-1199 PBR-lite \(begin\)[\s\S]*?\/\/ ---- OT3-1199 PBR-lite \(end\)/, `${f}: one delimited block`);
+    srcMatch(s, /float pbrA = pbrAlpha\(pbrRough, viewNormal\);/, `${f}: specular AA`);
+    srcMatch(s, /if \(pbrState\.x > 0\.0\)\s+specular \+= pbrAmbientSpecular/, `${f}: the hemisphere only where switched on (a per-draw branch)`);
     // The old path is still there for PBR-lite off.
-    assert.match(s, /doLighting\(gl_FragCoord\.xy, passViewPos, viewNormal, shininess, shadowing/, `${f}: Blinn-Phong kept for pbrLite 0`);
+    srcMatch(s, /doLighting\(gl_FragCoord\.xy, passViewPos, viewNormal, shininess, shadowing/, `${f}: Blinn-Phong kept for pbrLite 0`);
   }
   const impl = glsl('lib', 'core', 'lighting_fragment_impl.glsl');
   const block = impl.slice(impl.indexOf('#if @pbrLite'), impl.indexOf('// ---- OT3-1199 PBR-lite (end)'));
   assert.ok(block.includes('void doLightingPbr('), 'doLightingPbr');
-  assert.doesNotMatch(block, /dFdx|dFdy|fwidth/, 'no derivatives in the light loop (non-uniform in WGSL)');
-  assert.match(block, /pbrSphereAlpha\(alpha, lightDistance\)/, 'G1 sphere lights per point light');
-  assert.match(block, /if \(glass > 0\.0\)/, 'G2 only for glass');
-  assert.match(glsl('lib', 'core', 'fragment.h.glsl'), /#if @pbrLite\n.*\nvoid doLightingPbr\(/);
+  srcNoMatch(block, /dFdx|dFdy|fwidth/, 'no derivatives in the light loop (non-uniform in WGSL)');
+  srcMatch(block, /pbrSphereAlpha\(alpha, lightDistance\)/, 'G1 sphere lights per point light');
+  srcMatch(block, /if \(glass > 0\.0\)/, 'G2 only for glass');
+  srcMatch(glsl('lib', 'core', 'fragment.h.glsl'), /#if @pbrLite\n.*\nvoid doLightingPbr\(/);
   const obj = glsl('compatibility', 'objects.frag');
-  assert.match(obj, /diffuseLight \* \(1\.0 - 0\.5 \* matParams\.y\)/, 'M1 half metal');
-  assert.match(obj, /#if !@envMap\n.*\n\s+if \(pbrState\.x > 0\.0\)/, 'M3: a NIF sphere map keeps its own reflection');
+  srcMatch(obj, /diffuseLight \* \(1\.0 - 0\.5 \* matParams\.y\)/, 'M1 half metal');
+  srcMatch(obj, /#if !@envMap\n.*\n\s+if \(pbrState\.x > 0\.0\)/, 'M3: a NIF sphere map keeps its own reflection');
   for (const v of ['objects.vert', 'terrain.vert']) {
-    assert.match(glsl('compatibility', v), /passPbrUp = vec3\(osg_ViewMatrixInverse\[0\]\[2\], osg_ViewMatrixInverse\[1\]\[2\], osg_ViewMatrixInverse\[2\]\[2\]\);/, v);
+    srcMatch(glsl('compatibility', v), /passPbrUp = vec3\(osg_ViewMatrixInverse\[0\]\[2\], osg_ViewMatrixInverse\[1\]\[2\], osg_ViewMatrixInverse\[2\]\[2\]\);/, v);
   }
   // The engine's copies (fsroot) are what the browser loads and the WGSL bake reads.
   for (const f of ['lib/light/pbrlite.glsl', 'lib/light/pbrlite_brdf.glsl']) {
@@ -117,49 +118,49 @@ test('OT3-1199/1227: the shaders are gated by pbrLite, per pixel only, derivativ
 test('OT3-1181: the visitor, the root defaults and the frame state use the names the GLSL reads', engine, () => {
   const lib = glsl('lib', 'light', 'pbrlite.glsl');
   for (const u of ['vec4 matF0', 'vec4 matParams', 'vec4 pbrState', 'vec3 pbrEnvSky', 'vec3 pbrEnvHorizon', 'vec3 pbrEnvGround']) {
-    assert.match(lib, new RegExp(`^uniform ${u};`, 'm'), u);
+    srcMatch(lib, new RegExp(`^uniform ${u};`, 'm'), u);
   }
   const sv = read('openmw', 'components', 'shader', 'shadervisitor.cpp');
-  assert.match(sv, /new osg::Uniform\("matF0", f0\)/);
-  assert.match(sv, /new osg::Uniform\("matParams", params\)/);
-  assert.match(sv, /if \(f0 != SceneUtil::kPbrDefaultF0 \|\| params != SceneUtil::kPbrDefaultParams\)/, 'the default class costs nothing');
+  srcMatch(sv, /new osg::Uniform\("matF0", f0\)/);
+  srcMatch(sv, /new osg::Uniform\("matParams", params\)/);
+  srcMatch(sv, /if \(f0 != SceneUtil::kPbrDefaultF0 \|\| params != SceneUtil::kPbrDefaultParams\)/, 'the default class costs nothing');
   const su = read('openmw', 'components', 'sceneutil', 'stateupdater.cpp');
-  for (const n of ['matF0', 'matParams', 'pbrState', 'pbrEnvSky', 'pbrEnvHorizon', 'pbrEnvGround']) assert.match(su, new RegExp(`new osg::Uniform\\("${n}"`), n);
+  for (const n of ['matF0', 'matParams', 'pbrState', 'pbrEnvSky', 'pbrEnvHorizon', 'pbrEnvGround']) srcMatch(su, new RegExp(`new osg::Uniform\\("${n}"`), n);
   // The root default is the YAML's default (f0 0.04, roughness 0.85, wets).
   const d = read('openmw', 'components', 'sceneutil', 'pbrlite.hpp');
-  assert.match(d, /kPbrDefaultF0\(0\.04f, 0\.04f, 0\.04f, 0\.f\)/);
-  assert.match(d, /kPbrDefaultParams\(0\.85f, 0\.f, 1\.f, 1\.f\)/);
-  assert.match(read('openmw', 'files', 'data', 'materials', 'materials.yaml'), /^default: \{f0: 0\.04, roughness: 0\.85, metal: 0, painted: 1, wet: true\}$/m);
+  srcMatch(d, /kPbrDefaultF0\(0\.04f, 0\.04f, 0\.04f, 0\.f\)/);
+  srcMatch(d, /kPbrDefaultParams\(0\.85f, 0\.f, 1\.f, 1\.f\)/);
+  srcMatch(read('openmw', 'files', 'data', 'materials', 'materials.yaml'), /^default: \{f0: 0\.04, roughness: 0\.85, metal: 0, painted: 1, wet: true\}$/m);
   // Shipped like the mesh fix list.
-  assert.match(read('openmw', 'files', 'data', 'CMakeLists.txt'), /^\s+materials\/materials\.yaml$/m);
-  assert.match(read('wasm-build', 'link-openmw.sh'), /cp "\$ROOT\/openmw\/files\/data\/materials\/materials\.yaml" "\$ROOT\/fsroot\/resources\/vfs\/materials\/materials\.yaml"/);
+  srcMatch(read('openmw', 'files', 'data', 'CMakeLists.txt'), /^\s+materials\/materials\.yaml$/m);
+  srcMatch(read('wasm-build', 'link-openmw.sh'), /cp "\$ROOT\/openmw\/files\/data\/materials\/materials\.yaml" "\$ROOT\/fsroot\/resources\/vfs\/materials\/materials\.yaml"/);
   // One source of truth with the generated normal maps (OT3-1157).
   const gm = read('openmw', 'components', 'resource', 'generatedmaps.cpp');
-  assert.match(gm, /sharedMaterials\(mVFS\)\.lookup\(diffusePath\)\.mNormal\.value_or\(NormalGen::classify\(diffusePath\)\)/);
+  srcMatch(gm, /sharedMaterials\(mVFS\)\.lookup\(diffusePath\)\.mNormal\.value_or\(NormalGen::classify\(diffusePath\)\)/);
   // The atlas keeps a highlight class's own texture.
-  assert.match(read('openmw', 'components', 'resource', 'scenemanager.cpp'), /\|\| \(mPbrLite && hasPbrHighlight\(image\.getFileName\(\)\)\)/);
+  srcMatch(read('openmw', 'components', 'resource', 'scenemanager.cpp'), /\|\| \(mPbrLite && hasPbrHighlight\(image\.getFileName\(\)\)\)/);
 });
 
 test('OT3-1216/1208/1313: wetness follows the rain and only where there is sky; the hemisphere; the NIF sphere map x2.5', engine, () => {
   const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
   const fn = rm.slice(rm.indexOf('void RenderingManager::updatePbrLite('));
-  assert.match(fn, /const bool exposed = mSky->isEnabled\(\);/);
-  assert.match(fn, /const float rain = exposed && mSky->hasRain\(\) \? mSky->getPrecipitationAlpha\(\) : 0\.f;/);
-  assert.match(fn, /mPbrWetness = SceneUtil::Pbr::wetnessStep\(mPbrWetness, rain, dt\);/);
-  assert.match(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed \? mPbrWetness : 0\.f;/, 'covered interiors stay dry');
-  assert.match(rm, /updatePbrLite\(paused \? 0\.f : dt, fogColor\);/, 'no drying while paused');
-  assert.match(rm, /globalDefines\["pbrLite"\] = Settings::shaders\(\)\.mPbrLite \? "1" : "0";/);
-  assert.match(rm, /NifOsg::Loader::setEnvMapScale\(Settings::shaders\(\)\.mPbrLite \? SceneUtil::Pbr::kEnvMapScale : 1\.f\);/);
+  srcMatch(fn, /const bool exposed = mSky->isEnabled\(\);/);
+  srcMatch(fn, /const float rain = exposed && mSky->hasRain\(\) \? mSky->getPrecipitationAlpha\(\) : 0\.f;/);
+  srcMatch(fn, /mPbrWetness = SceneUtil::Pbr::wetnessStep\(mPbrWetness, rain, dt\);/);
+  srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed \? mPbrWetness : 0\.f;/, 'covered interiors stay dry');
+  srcMatch(rm, /updatePbrLite\(paused \? 0\.f : dt, fogColor\);/, 'no drying while paused');
+  srcMatch(rm, /globalDefines\["pbrLite"\] = Settings::shaders\(\)\.mPbrLite \? "1" : "0";/);
+  srcMatch(rm, /NifOsg::Loader::setEnvMapScale\(Settings::shaders\(\)\.mPbrLite \? SceneUtil::Pbr::kEnvMapScale : 1\.f\);/);
   const nl = read('openmw', 'components', 'nifosg', 'nifloader.cpp');
-  assert.match(nl, /const float envScale = Loader::getEnvMapScale\(\);\s+stateset->addUniform\(new osg::Uniform\("envMapColor", osg::Vec4f\(envScale, envScale, envScale, 1\)\)\);/);
+  srcMatch(nl, /const float envScale = Loader::getEnvMapScale\(\);\s+stateset->addUniform\(new osg::Uniform\("envMapColor", osg::Vec4f\(envScale, envScale, envScale, 1\)\)\);/);
   // The enchantment glow sets its own envMapColor (sceneutil/util.cpp), untouched.
-  assert.doesNotMatch(read('openmw', 'components', 'sceneutil', 'util.cpp'), /getEnvMapScale/);
+  srcNoMatch(read('openmw', 'components', 'sceneutil', 'util.cpp'), /getEnvMapScale/);
 });
 
 test('OT3-1199: settings off by default; [Shaders] pbr lite and its parts', engine, () => {
   const cfg = read('openmw', 'files', 'settings-default.cfg');
   for (const [k, v] of [['pbr lite', 'false'], ['pbr ambient specular', 'false'], ['pbr wetness', 'false'], ['pbr glass', 'false'], ['pbr painted', 'true']]) {
-    assert.match(cfg, new RegExp(`^${k} = ${v}$`, 'm'), k);
+    srcMatch(cfg, new RegExp(`^${k} = ${v}$`, 'm'), k);
   }
   const sh = read('openmw', 'components', 'settings', 'categories', 'shaders.hpp');
   for (const k of ['pbr lite', 'pbr ambient specular', 'pbr wetness', 'pbr glass', 'pbr painted']) assert.ok(sh.includes(`"Shaders", "${k}"`), k);
@@ -209,10 +210,10 @@ test('OT3-1199: the page -- off by default on every tier; ?pbr=1 gives the tier\
   assert.equal(k(pageSettings('?stream&tier=high&pbr=1&painted=0'), 'pbr painted'), 'false');
   // The per-tier table: low none, mid the subset, high all.
   const html = read('play', 'index.html');
-  assert.match(html, /low: .*pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0 \}/);
-  assert.match(html, /mid: .*pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1 \}/);
-  assert.match(html, /high: .*pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1 \}/);
-  assert.match(html, /var PBR_TIER_DEFAULTS = false;/);
+  srcMatch(html, /low: .*pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0[^}]*\}/);
+  srcMatch(html, /mid: .*pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1[^}]*\}/);
+  srcMatch(html, /high: .*pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1[^}]*\}/);
+  srcMatch(html, /var PBR_TIER_DEFAULTS = false;/);
 });
 
 test('OT3-1199: the WebGPU corpus expands PBR-lite off and on for every shadow map count', wb, async () => {
@@ -237,5 +238,5 @@ test('OT3-1199/1216: s990 records PBR-lite and wetness off against on, per tier'
   assert.deepEqual(p[0], ['glass_cuirass', 95, 0, 100, 0]);
   assert.equal(p.length, 3);
   const s990 = read('wasm-build', 'mp-scenarios', 's990-look-ab.mjs');
-  assert.match(s990, /runLine\(ctx, c, 'fargoth', `PlaceItem "\$\{rec\}" \$\{x\} \$\{y\} \$\{z\} \$\{rot\}`\)/);
+  srcMatch(s990, /runLine\(ctx, c, 'fargoth', `PlaceItem "\$\{rec\}" \$\{x\} \$\{y\} \$\{z\} \$\{rot\}`\)/);
 });

@@ -10,6 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcMatch } from './srcassert';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,21 +35,21 @@ test('OT3-1157: the generator host test passes (classes, gain to the class targe
   const run = spawnSync(exe, [], { encoding: 'utf8', maxBuffer: 1 << 20 });
   const out = String(run.stdout ?? '');
   assert.equal(run.status, 0, `normalgen host test failed:\n${out.split('\n').filter((l) => l.startsWith('FAIL')).join('\n') || out.slice(-2000)}`);
-  assert.match(out, /^0 failure\(s\)$/m);
+  srcMatch(out, /^0 failure\(s\)$/m);
   for (const line of ['median tilt hits the stone target', 'no seam ridge', 'the cut edge is no cliff', 'relief fades down the chain',
     'a 256 px DXT1 decodes', 'a flat image gets no map', 'heads are off', 'Toksvig']) {
-    assert.match(out, new RegExp(`^ok {3}${line}`, 'm'), line);
+    srcMatch(out, new RegExp(`^ok {3}${line}`, 'm'), line);
   }
 });
 
 test('OT3-1157: the auto-use lookups take a generated map only where no real one exists; getImage answers it before the VFS', engine, () => {
   const sv = read('openmw', 'components', 'shader', 'shadervisitor.cpp');
   // _nh (parallax) stays a file-only lookup; _n and _spec also ask the store.
-  assert.match(sv, /if \(mImageManager\.getVFS\(\)->exists\(normalHeightMapPath\)\)/);
-  assert.match(sv, /if \(mImageManager\.namesakeMapExists\(normalMapPath\)\)/);
-  assert.match(sv, /if \(mImageManager\.namesakeMapExists\(specularMapPath\)\)/);
+  srcMatch(sv, /if \(mImageManager\.getVFS\(\)->exists\(normalHeightMapPath\)\)/);
+  srcMatch(sv, /if \(mImageManager\.namesakeMapExists\(normalMapPath\)\)/);
+  srcMatch(sv, /if \(mImageManager\.namesakeMapExists\(specularMapPath\)\)/);
   const im = read(...RES, 'imagemanager.cpp');
-  assert.match(im, /bool ImageManager::namesakeMapExists\(VFS::Path::NormalizedView path\) const\s*\{\s*if \(mVFS->exists\(path\)\)\s*return true;\s*return mGeneratedMaps && mGeneratedMaps->request\(path\) == GeneratedMaps::State::Ready;/,
+  srcMatch(im, /bool ImageManager::namesakeMapExists\(VFS::Path::NormalizedView path\) const\s*\{\s*if \(mVFS->exists\(path\)\)\s*return true;\s*return mGeneratedMaps && mGeneratedMaps->request\(path\) == GeneratedMaps::State::Ready;/,
     'a real file wins; a pending map reads false (renders as today)');
   const gi = im.slice(im.indexOf('osg::ref_ptr<osg::Image> ImageManager::getImage('));
   assert.ok(gi.indexOf('mGeneratedMaps->find(path)') > 0 && gi.indexOf('mGeneratedMaps->find(path)') < gi.indexOf('mCache->getRefFromObjectCache(path)'),
@@ -56,26 +57,26 @@ test('OT3-1157: the auto-use lookups take a generated map only where no real one
   assert.ok(gi.indexOf('if (sHeadless)') < gi.indexOf('mGeneratedMaps->find(path)'), 'headless (the peer) never reaches it');
   // Terrain: the layer info is not cached while a map is pending, so the next chunk build asks again.
   const st = read('openmw', 'components', 'esmterrain', 'storage.cpp');
-  assert.match(st, /else if \(mGeneratedMaps != nullptr\)\s*\{[\s\S]*?switch \(mGeneratedMaps->request\(normalMap\)\)/);
-  assert.match(st, /if \(generatedPending\)\s*return info;\s*mLayerInfoMap\.emplace_hint\(it, texture, info\);/);
+  srcMatch(st, /else if \(mGeneratedMaps != nullptr\)\s*\{[\s\S]*?switch \(mGeneratedMaps->request\(normalMap\)\)/);
+  srcMatch(st, /if \(generatedPending\)\s*return info;\s*mLayerInfoMap\.emplace_hint\(it, texture, info\);/);
   // The atlas keeps a generatable diffuse out (the visitor finds its map by the file name).
-  assert.match(read(...RES, 'scenemanager.cpp'), /\|\| \(mAutoUseNormalMaps && generated != nullptr && generated->mayGenerate\(fileName\)\)/);
-  assert.match(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen generatedmaps( materials materialsvfs)?\n/);
+  srcMatch(read(...RES, 'scenemanager.cpp'), /\|\| \(mAutoUseNormalMaps && generated != nullptr && generated->mayGenerate\(fileName\)\)/);
+  srcMatch(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen generatedmaps( materials materialsvfs)?\n/);
 });
 
 test('OT3-1157: the store generates one map a frame at most, on frames under the target, within a memory cap', engine, () => {
   const g = read(...RES, 'generatedmaps.cpp');
   const upd = g.slice(g.indexOf('bool GeneratedMaps::update('), g.indexOf('bool GeneratedMaps::generateOne('));
-  assert.match(upd, /if \(mQueue\.empty\(\) \|\| frameMs > mConfig\.mFrameMsTarget\)\s*return false;/);
+  srcMatch(upd, /if \(mQueue\.empty\(\) \|\| frameMs > mConfig\.mFrameMsTarget\)\s*return false;/);
   assert.equal((upd.match(/generateOne\(/g) ?? []).length, 1, 'one map per update');
-  assert.match(upd, /mCooldown = cooldownFrames\(ms\);/, 'rests after a costly map: the average added frame time stays under kAverageMs');
-  assert.match(read(...RES, 'generatedmaps.hpp'), /static constexpr double kAverageMs = 2\.0;/);
-  assert.match(g, /options\.mDownscale = mConfig\.mLevel >= 2 \? 1 : 2;\s*options\.mMaxSize = mConfig\.mLevel >= 2 \? 256 : 128;\s*options\.mGloss = mConfig\.mLevel >= 2;/);
-  assert.match(g, /if \(mBytes \+ bytes > mConfig\.mBudgetBytes\)\s*evictTo\(/);
-  assert.match(g, /e\.mNormal->referenceCount\(\) <= 1/, 'only maps no texture holds are dropped');
-  assert.match(g, /makeImage\(result\.mNormal, GL_RG8, GL_RG,/, 'RG8: the visitor sets reconstructNormalZ');
+  srcMatch(upd, /mCooldown = cooldownFrames\(ms\);/, 'rests after a costly map: the average added frame time stays under kAverageMs');
+  srcMatch(read(...RES, 'generatedmaps.hpp'), /static constexpr double kAverageMs = 2\.0;/);
+  srcMatch(g, /options\.mDownscale = mConfig\.mLevel >= 2 \? 1 : 2;\s*options\.mMaxSize = mConfig\.mLevel >= 2 \? 256 : 128;\s*options\.mGloss = mConfig\.mLevel >= 2;/);
+  srcMatch(g, /if \(mBytes \+ bytes > mConfig\.mBudgetBytes\)\s*evictTo\(/);
+  srcMatch(g, /e\.mNormal->referenceCount\(\) <= 1/, 'only maps no texture holds are dropped');
+  srcMatch(g, /makeImage\(result\.mNormal, GL_RG8, GL_RG,/, 'RG8: the visitor sets reconstructNormalZ');
   // OT3-1181: the class comes from materials.yaml's normal: field, else the name heuristic.
-  assert.match(g, /if \(normalClassOf\(diffuse\) == NormalGen::MaterialClass::Off\)\s*return State::None;/);
+  srcMatch(g, /if \(normalClassOf\(diffuse\) == NormalGen::MaterialClass::Off\)\s*return State::None;/);
 });
 
 test('OT3-1157: created on the web build only, with the setting on and auto-use on; pumped every frame; terrain gets it', engine, () => {
@@ -84,19 +85,19 @@ test('OT3-1157: created on the web build only, with the setting on and auto-use 
   assert.ok(at > 0);
   const before = rm.slice(0, at);
   assert.ok(before.lastIndexOf('#ifdef __EMSCRIPTEN__') > before.lastIndexOf('#endif'), 'inside #ifdef __EMSCRIPTEN__: never on the native sim peer');
-  assert.match(rm, /mTerrainStorage->setGeneratedMaps\(mGeneratedMaps\);/);
-  assert.match(rm, /mGeneratedMaps->update\(dt \* 1000\.0\);/);
+  srcMatch(rm, /mTerrainStorage->setGeneratedMaps\(mGeneratedMaps\);/);
+  srcMatch(rm, /mGeneratedMaps->update\(dt \* 1000\.0\);/);
   // EM_ASM takes at most 16 arguments.
   const em = rm.slice(rm.indexOf('globalThis.__omwGenMaps'));
   const args = em.slice(em.indexOf('},') + 2, em.indexOf(');')).split(/,(?![^(]*\))/).length;
   assert.ok(args <= 16, `EM_ASM args ${args}`);
   const hpp = read('openmw', 'components', 'settings', 'categories', 'shaders.hpp');
-  assert.match(hpp, /SettingValue<int> mWebGeneratedNormalMaps\{ mIndex, "Shaders", "web generated normal maps",\s*makeClampSanitizerInt\(0, 2\) \};/);
+  srcMatch(hpp, /SettingValue<int> mWebGeneratedNormalMaps\{ mIndex, "Shaders", "web generated normal maps",\s*makeClampSanitizerInt\(0, 2\) \};/);
   const cfg = read('openmw', 'files', 'settings-default.cfg');
   const sec = cfg.slice(cfg.indexOf('[Shaders]'), cfg.indexOf('\n[', cfg.indexOf('[Shaders]') + 1));
-  assert.match(sec, /\nweb generated normal maps = 0\n/, 'off by default');
-  assert.match(sec, /\nweb generated maps budget = 48\n/);
-  assert.match(sec, /\nweb generated maps frame ms = 20\n/);
+  srcMatch(sec, /\nweb generated normal maps = 0\n/, 'off by default');
+  srcMatch(sec, /\nweb generated maps budget = 48\n/);
+  srcMatch(sec, /\nweb generated maps frame ms = 20\n/);
 });
 
 /** The page's [Shaders] settings for a query (the settings block run in a sandbox, as scenedither.test.ts). */
