@@ -302,6 +302,9 @@ export interface QuestCtx {
   /** OT3-153: with the class table off, the client-class ids a human's client keeps filed outside
    *  a conversation ([sharing] ownLocalScripts, ownLocalScriptIds); empty/undefined = none. */
   ownLocalScripts?(): readonly string[] | undefined;
+  /** OT3-1063 (finding 171): this value of this content ref's local only means "its MessageBox is
+   *  waiting for an answer" (ContentTable.isMenuWait, menu-locals.json): never filed. */
+  menuWait?(cellKey: string, refKey: string, name: string, value: number): boolean;
   // OT3-284: the globals client-class (quest) scripts read or write (content-table storyGlobals),
   // lowercased; undefined = script classes off or no table = today's shared campaign seed.
   storyGlobals?(): ReadonlySet<string> | undefined;
@@ -2350,6 +2353,7 @@ export class Quests {
   }
 
   private storeCharMemberVar(charId: string, cellKey: string, ref: ObjRef, name: string, value: number, by: string): void {
+    if (this.isMenuWait(cellKey, ref, name, value)) return; // finding 171
     this.ctx.players.update(charId, (doc) => {
       const cells = (doc.memberVars ??= {});
       const vars = (cells[cellKey] ??= {});
@@ -2389,7 +2393,21 @@ export class Quests {
     return moved;
   }
 
+  // OT3-1063 (FINDING 171): A SHRINE'S OPEN QUESTION IS NOT A STATE TO KEEP. shrineImperial sets
+  // QuestionState 10 when it asks "donate?" and 20 for "which blessing?", and goes back to 0 on the
+  // answer. The activation watch (quests.lua, 6 s) filed the 10 and had expired by the time the
+  // player answered, so the 0 never came: every later cell entry replayed 10 onto a fresh engine,
+  // whose script then polled GetButtonPressed (-1, no box open) for ever and swallowed every
+  // activation -- Fort Frostmoth's altar "won't let me interact with it anymore". Such a value is
+  // never filed (the last value filed, the rest state, stands), and one filed before is not replayed.
+  private isMenuWait(cellKey: string, ref: ObjRef, name: string, value: number): boolean {
+    if (ref.kind !== 'ref' || this.ctx.menuWait?.(cellKey, ref.key, name, value) !== true) return false;
+    log('debug', 'quest.member_menu_wait', { name, ref: ref.key, value });
+    return true;
+  }
+
   private storeMemberVar(cellKey: string, ref: ObjRef, name: string, value: number, by: string): Promise<void> {
+    if (this.isMenuWait(cellKey, ref, name, value)) return Promise.resolve(); // finding 171
     const work = (): Promise<void> => this.storeMemberVarNow(cellKey, ref, name, value, by);
     return this.ctx.inQueue ? this.ctx.inQueue(work) : work();
   }

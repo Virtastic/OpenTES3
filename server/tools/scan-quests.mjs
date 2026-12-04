@@ -1386,6 +1386,60 @@ export function blessingRefs(placed, scripts, attached, kinds) {
   return out;
 }
 
+/** OT3-1063 (finding 171): a script's MENU-WAIT values -- localName -> the values it holds only
+ *  while its own MessageBox waits for an answer: set right after a MessageBox with buttons, and read
+ *  back by an `if ( local == value )` block that polls GetButtonPressed (shrineImperial QuestionState
+ *  10 and 20, shrineTemple's, an amulet's messageOn 1, WolfDoorScript controlvar 1). Such a value
+ *  means nothing without the open box: filed and replayed onto a fresh engine, the script polls an
+ *  answer that never comes and ignores every later activation (the shrine "won't interact"). */
+export function menuLocals(text) {
+  if (!text || !/getbuttonpressed/i.test(text)) return {};
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/;.*$/, ''));
+  const locals = new Set();
+  for (const l of lines) { const m = /^\s*(short|long|float)\s+(\w+)/i.exec(l); if (m) locals.add(m[2].toLowerCase()); }
+  const waits = (name, v) => {
+    const head = new RegExp(`^\\s*if\\s*\\(?\\s*${name}\\s*==\\s*${v}\\s*\\)?\\s*$`, 'i');
+    for (let i = 0; i < lines.length; i++) {
+      if (!head.test(lines[i])) continue;
+      for (let j = i + 1, d = 1; j < lines.length && d > 0; j++) {
+        if (/^\s*if\b/i.test(lines[j])) d++;
+        else if (/^\s*endif\b/i.test(lines[j])) d--;
+        else if (d === 1 && /^\s*(elseif|else)\b/i.test(lines[j])) break;
+        if (d > 0 && /getbuttonpressed/i.test(lines[j])) return true;
+      }
+    }
+    return false;
+  };
+  const out = {};
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*messagebox\b(?:[^"]*"[^"]*"){2,}/i.test(lines[i])) continue;
+    for (let j = i + 1; j <= i + 3 && j < lines.length; j++) {
+      const m = /^\s*set\s+(\w+)\s+to\s+(-?\d+)\s*$/i.exec(lines[j]);
+      if (!m) continue;
+      const n = m[1].toLowerCase(), v = Number(m[2]);
+      if (v !== 0 && locals.has(n) && waits(n, v) && !(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
+    }
+  }
+  return out;
+}
+
+/** finding 171: menu-locals.json -- cellKey -> refKey -> {local: [menu-wait values]} for every
+ *  placed object whose script has them (menuLocals). The server never files or replays them. */
+export function menuLocalRefs(placed, scripts, attached) {
+  const byObj = new Map();
+  for (const [sid, objs] of attached) {
+    const m = menuLocals(scripts.get(sid));
+    if (Object.keys(m).length === 0) continue;
+    for (const o of objs) byObj.set(o, m);
+  }
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const m = byObj.get(p.id);
+    if (m && p.cell) (out[p.cell] ??= {})[refKey] = m;
+  }
+  return out;
+}
+
 /** OT3-951: speaker-refs.json -- cellKey -> refKey -> NPC record id for every placed actor whose
  *  OWN dialogue results (an INFO whose speaker, ONAM, is that record) cast at the player or remove a
  *  spell from them: Divayth Fyr's and the temple healers' cures, as tools/gen-content-table.mjs reads
@@ -2292,6 +2346,8 @@ export function scan(files, opts = {}) {
   report.guardRefs = Object.values(guards).reduce((n, c) => n + Object.keys(c).length, 0);
   const blessings = blessingRefs(db.placed, db.scripts, db.attached, db.kinds); // OT3-945
   report.blessingRefs = Object.values(blessings).reduce((n, c) => n + Object.keys(c).length, 0);
+  const menuWaits = menuLocalRefs(db.placed, db.scripts, db.attached); // finding 171
+  report.menuLocalRefs = Object.values(menuWaits).reduce((n, c) => n + Object.keys(c).length, 0);
   const speakers = speakerRefs(db.placed, db.dials); // OT3-951
   report.speakerRefs = Object.values(speakers).reduce((n, c) => n + Object.keys(c).length, 0);
   const souls = refSouls(db.placed); // OT3-974
@@ -2308,7 +2364,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, blessings, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, organicLoot: loot, actors, evidence, guards, memberReads: memberReadRefs, memberWrites: memberWriteRefs, blessings, menuWaits, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -2617,6 +2673,7 @@ export function writeTables(outDir, t) {
   if (t.memberReads) w('member-reads.json', t.memberReads); // finding 117, OT3-1580 (optional for the server)
   if (t.memberWrites) w('member-writes.json', t.memberWrites); // finding 130, OT3-1594 (optional for the server)
   if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)
+  if (t.menuWaits) w('menu-locals.json', t.menuWaits); // finding 171 (optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)
   if (t.stashes) w('stash-chests.json', t.stashes); // OT3-179

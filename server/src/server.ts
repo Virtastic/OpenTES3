@@ -155,7 +155,7 @@ import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
 import { gatedEnableRefs, lowerJournal, missedGatedEnables, missedStageEnables, stageEnableRefs, startedGatedEnables } from './phase/stageenable';
-import { memberReplay, mirrorDelta, mirrorFor, type ViewMirrorDeps } from './phase/viewmirror';
+import { memberReplay, withoutMenuWaits, mirrorDelta, mirrorFor, type ViewMirrorDeps } from './phase/viewmirror';
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
@@ -1063,7 +1063,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const DECLARED_STATE_ANOMALIES = ['level_jump'];
   moderation.setQuarantinePolicy(DECLARED_STATE_ANOMALIES);
   const isQuarantined = (accountKey: string): boolean => moderation.isQuarantined(accountKey);
-  world.charMemberVars = (charId, cellKey) => playerStore.getCached(charId)?.memberVars?.[cellKey]; // OT3-113
+  // OT3-113; finding 171: without the menu-wait values (a shrine's open question) filed before the fix.
+  world.charMemberVars = (charId, cellKey) => withoutMenuWaits(cellKey, playerStore.getCached(charId)?.memberVars?.[cellKey], contentTable.isMenuWait.bind(contentTable));
   world.setQuarantineCheck(isQuarantined);
   world.setDropEnforcement(config.economy.refuseUnownedDrops);
   world.setContainerSeeding(config.economy.containerSeedWaitMs, config.economy.containerSeedFallback); // OT3-278
@@ -1683,7 +1684,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const doc = playerStore.getCached(p.charId);
     const skip = (ck: string): boolean => isChargenCell(ck) || cellsVisible(p.cellKey, ck);
     // Finding 117 (OT3-1580): + the character's own locals a client script reads across cells.
-    const members = memberReplay(doc?.memberVars, (rk) => contentTable.memberRestoreOf(rk), skip); // + finding 130's member-writes
+    const members = memberReplay(doc?.memberVars, (rk) => contentTable.memberRestoreOf(rk), skip, contentTable.isMenuWait.bind(contentTable)); // + finding 130's member-writes; finding 171
     const nm = Object.keys(members).length;
     if (contentTable.enableTargets().size === 0 && nm === 0) return; // no tables: nothing a script enables
     const cells = contentTable.enableTargets().size === 0 ? {} : mirrorFor(viewMirror, doc?.facts, skip);
@@ -1821,6 +1822,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     viewerPhaseKey: (p, cellKey) => world.avatarPhaseKey(p, cellKey), // OT3-803
     refInBase: (cellKey, refKey) => world.refInBase(cellKey, refKey), // OT3-803
     ownLocalScripts: () => ownLocalScripts(), // OT3-153
+    menuWait: (ck, rk, name, value) => contentTable.isMenuWait(ck, rk, name, value), // finding 171
     // OT3-284: peerWorldSeedOnly applies the full split with the class table off too.
     factionRanks: (id) => contentTable.factionRanks(id), // OT3-278
     factionCheck: config.limits.factionCheck,

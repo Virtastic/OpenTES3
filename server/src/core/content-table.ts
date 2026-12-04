@@ -792,6 +792,35 @@ export class ContentTable {
   }
   get guardRefCount(): number { return this.guardRefKeys?.size ?? 0; }
 
+  /** OT3-1063 (finding 171): menu-locals.json -- cellKey -> refKey -> {local: [values]}: the values a
+   *  placed object's script holds only while its own MessageBox waits for an answer (tools/
+   *  scan-quests.mjs menuLocals: a shrine's QuestionState 10/20). Never filed, never replayed. */
+  private rawMenuLocals: Record<string, Record<string, unknown>> | undefined = undefined;
+  private menuLocalWaits = new Map<string, Map<string, Set<number>>>();
+  setMenuLocals(table: Record<string, Record<string, unknown>>): void {
+    this.rawMenuLocals = table;
+    const out = new Map<string, Map<string, Set<number>>>();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) {
+        if (!v || typeof v !== 'object') continue;
+        const names = new Map<string, Set<number>>();
+        for (const [name, vals] of Object.entries(v as Record<string, unknown>)) {
+          if (!Array.isArray(vals) || name.length > 64) continue;
+          const set = new Set(vals.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x !== 0).slice(0, 16));
+          if (set.size > 0) names.set(name.toLowerCase(), set);
+        }
+        if (names.size > 0) out.set(`${cell.toLowerCase()}|${r}`, names);
+      }
+    }
+    this.menuLocalWaits = out;
+  }
+  /** finding 171: this value of this content ref's local only means "a MessageBox is waiting". */
+  isMenuWait(cellKey: string, refKey: string, name: string, value: number): boolean {
+    return this.menuLocalWaits.get(`${cellKey.toLowerCase()}|${refKey}`)?.get(name.toLowerCase())?.has(value) === true;
+  }
+  get menuLocalRefCount(): number { return this.menuLocalWaits.size; }
+
   /** OT3-945: blessing-refs.json -- cellKey -> refKey -> the spells the placed object's script casts
    *  at the player (tools/scan-quests.mjs blessingRefs: shrines, altars, standing stones), in the
    *  world's key space. Unset = no table: no blessing is relayed, as before. */
@@ -940,6 +969,7 @@ export class ContentTable {
     if (this.rawMemberWrites) this.setMemberWrites(this.rawMemberWrites); // finding 130 (OT3-1594)
     if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
+    if (this.rawMenuLocals) this.setMenuLocals(this.rawMenuLocals); // finding 171
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
@@ -1329,6 +1359,13 @@ export class ContentTable {
         log('info', 'content_table.blessing_refs', { refs: table.blessingRefCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_blessing_refs', { error: String(err) });
+      }
+      // finding 171: the menu-wait values of placed objects' locals. Missing = none filtered, as before.
+      try {
+        table.setMenuLocals(JSON.parse(await readFile(join(phaseDir, 'menu-locals.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.menu_locals', { refs: table.menuLocalRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_menu_locals', { error: String(err) });
       }
       // OT3-951: the placed NPCs whose own dialogue results cure. Missing = none: a healer's cure
       // bought in dialogue has no speaker cause (counted under observe, refused under enforce).

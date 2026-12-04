@@ -101,7 +101,8 @@ export function mirrorDelta(deps: ViewMirrorDeps, cellKey: string, refKey: strin
  *  `skip(cellKey)`: a cell whose state the player gets anyway (shown now, chargen). Bounded. */
 export const MAX_MEMBER_REPLAY = 512;
 export function memberReplay(own: Readonly<Record<string, Record<string, Record<string, number>>>> | undefined,
-  reads: (refKey: string) => ReadonlySet<string> | undefined, skip: (cellKey: string) => boolean): Record<string, Record<string, Record<string, number>>> {
+  reads: (refKey: string) => ReadonlySet<string> | undefined, skip: (cellKey: string) => boolean,
+  menuWait?: (cellKey: string, refKey: string, name: string, value: number) => boolean): Record<string, Record<string, Record<string, number>>> {
   const out: Record<string, Record<string, Record<string, number>>> = {};
   let n = 0;
   for (const [cellKey, refs] of Object.entries(own ?? {})) {
@@ -111,10 +112,30 @@ export function memberReplay(own: Readonly<Record<string, Record<string, Record<
       if (!want) continue;
       for (const [name, value] of Object.entries(vars ?? {})) {
         if (!want.has(name.toLowerCase()) || typeof value !== 'number' || n >= MAX_MEMBER_REPLAY) continue;
+        if (menuWait?.(cellKey, refKey, name, value) === true) continue; // finding 171
         ((out[cellKey] ??= {})[refKey] ??= {})[name] = value;
         n++;
       }
     }
   }
   return out;
+}
+
+/** OT3-1063 (finding 171): a character's own locals in one cell, less the values that only mean
+ *  "this object's MessageBox is waiting" (a shrine's QuestionState 10/20 filed before the fix):
+ *  replayed onto a fresh engine they leave the script polling an answer that never comes. */
+export function withoutMenuWaits(cellKey: string, refs: Record<string, Record<string, number>> | undefined,
+  menuWait: (cellKey: string, refKey: string, name: string, value: number) => boolean): Record<string, Record<string, number>> | undefined {
+  if (!refs) return refs;
+  let out: Record<string, Record<string, number>> | undefined;
+  for (const [refKey, vars] of Object.entries(refs)) {
+    for (const [name, value] of Object.entries(vars ?? {})) {
+      if (typeof value !== 'number' || !menuWait(cellKey, refKey, name, value)) continue;
+      out ??= { ...refs };
+      const kept = { ...(out[refKey] ?? {}) };
+      delete kept[name];
+      out[refKey] = kept;
+    }
+  }
+  return out ?? refs;
 }
