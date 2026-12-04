@@ -79,12 +79,17 @@ namespace MWRender
 
     bool shouldConvertAlphaTestToAlphaToCoverage()
     {
-#if defined(__EMSCRIPTEN__) && !defined(OMW_WEBGPU)
+#if defined(__EMSCRIPTEN__)
+        // OT3-1601: never on the web, either renderer. A2C makes alphaTest() (lib/material/alpha.glsl)
+        // RETURN a coverage alpha instead of discarding, so the cut-out is only made by the sample
+        // mask. (1) WebGL2, the dual engine's default: PostProcessor renders the scene single-sample
+        // on Emscripten (effectiveSamples = 1, postprocessor.cpp), so GL ignores the A2C mode and the
+        // leaf cards' transparent texels draw opaque -- the solid dark quads of s1010/s1013 msaa.
+        // (2) WebGPU: the bake has the alphaToCoverage=1 module only for GEQUAL (permutations.mjs
+        // 'alpha-tested+a2c'); retail flora is GREATER, so its fragment is a "[gpu] wgsl miss" and
+        // the leaves are not drawn. Plain alpha test is correct on both, MSAA or not.
         return false;
 #else
-        // The opt-in WebGPU engine renders the scene with 4x MSAA under post when antialiasing > 1
-        // and drops A2C at one sample itself (wg_post alphaToCoverageAllowed); its WebGL2
-        // fallback keeps this desktop rule.
         return shouldAddMSAAIntermediateTarget();
 #endif
     }
