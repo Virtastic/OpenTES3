@@ -2349,6 +2349,8 @@ export class WorldState {
     if (!v) return;
     const fighting = finite(body.get('combat')) !== undefined || body.get('foeRef') !== undefined || body.get('foeNet') !== undefined;
     v.fighting = fighting;
+    const foe = finite(body.get('combat'));
+    if (foe !== undefined) v.foe = foe; else delete v.foe; // OT3-1614: whom (a player id), for variantFollowClaim
     if (!fighting) { delete v.fightSeenBy; return; }
     const seen = new Set(v.fightSeenBy ?? []);
     for (const p of this.roster.inWorld()) {
@@ -3111,6 +3113,19 @@ export class WorldState {
    *  (orderOnEscorted). Never the shared one-owner claim: the original stays at its post. */
   private variantFollowClaim(player: Player, cellKey: string, ref: ObjRef, follow: number | undefined, body: LTable): void {
     if (follow === undefined) {
+      // OT3-1614 (finding 143): A DISMISSAL WHILE THE COPY FIGHTS SOMEONE ELSE IS AN ECHO. AiCombat
+      // stacks on top of the Escort (aisequence.cpp), and a client or peer that read the ACTIVE
+      // package (finding 142, any engine baked before the fix) reported "follows nobody": the
+      // puppets dropped the Escort and the escorting client sent this end, which turned the escort
+      // into an at-rest copy in the middle of the road. Nobody can talk to an NPC in a fight, and an
+      // escort cannot complete under AiCombat, so the only real end mid-fight is turning on the
+      // leader itself (its foe is this player).
+      const vphase = str(body.get(VARIANT_FIELD), 64);
+      const v = vphase !== undefined ? this.variants.get(cellKey, ref.key, vphase) : undefined;
+      if (v?.fighting === true && v.foe !== player.id) {
+        log('info', 'actor.variant_follow_end_in_fight', { from: player.name, cellKey, key: ref.key });
+        return;
+      }
       const ended = this.onEscortOrderEnd?.(player, ref.key) === true;
       log('info', 'actor.variant_follow_end', { from: player.name, cellKey, key: ref.key, ended });
       return;

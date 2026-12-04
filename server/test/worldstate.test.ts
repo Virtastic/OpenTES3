@@ -1042,6 +1042,38 @@ test('a follow claim on a variant the player sees starts or ends their escort co
     'the shared original was never ordered');
 });
 
+// OT3-1614 (finding 143): A SCRIPT/DIALOGUE ESCORT COPY ATTACKED ON THE ROAD. A client or peer baked
+// before finding 142 read the ACTIVE package (AiCombat on top of the Escort) and reported "follows
+// nobody"; the puppets dropped the Escort and the escorting client's echo ended the escort there,
+// leaving the copy at rest mid-road. A dismissal while the copy fights someone else is ignored;
+// one while it fights the claimant (they turned on it) or after the fight still ends it.
+test('a variant escort is not ended by a dismissal while the copy fights someone else (finding 143)', async (t) => {
+  const { server, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  const w = server.world as unknown as { variantRouteFor: (...a: unknown[]) => string | undefined;
+    variants: { get: (...a: unknown[]) => { fighting?: boolean; foe?: number } | undefined } };
+  w.variantRouteFor = () => 'k1';
+  let copy: { fighting?: boolean; foe?: number } | undefined = { fighting: true };
+  w.variants.get = (_c, _r, phase) => (phase === 'k1' ? copy : undefined);
+  const ends: number[] = [];
+  server.world.onEscortOrderEnd = (p) => { ends.push(p.id); return true; };
+  const fence = async (tag: string) => {
+    alice.sendEvent('ChatSend', { text: tag });
+    await alice.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === tag);
+  };
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC });
+  await fence('f0');
+  assert.deepEqual(ends, [], 'the echo of a fight with a wolf does not end the escort');
+  copy = { fighting: true, foe: aliceId };
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC });
+  await fence('f1');
+  assert.deepEqual(ends, [aliceId], 'a copy fighting its own leader is no escort any more');
+  copy = { fighting: false };
+  alice.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC });
+  await fence('f2');
+  assert.deepEqual(ends, [aliceId, aliceId], 'after the fight a dismissal ends it as before');
+});
+
 // OT3-278 (dialogue F5): A SECOND PLAYER ON THE SAME ESCORT is never refused in silence. A
 // phase-relevant NPC forks for them (escort.ts); otherwise they are told, their client drops its
 // package (ScriptOrderRefused), and they hear when the NPC is free.

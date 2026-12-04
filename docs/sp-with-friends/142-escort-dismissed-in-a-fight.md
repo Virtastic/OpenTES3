@@ -20,7 +20,7 @@
   package. The Follow branch already read the whole stack for exactly this reason (its comment);
   the Escort branch did not. The runner's AI mocks had no package stack, so nothing modelled it.
 - **Fix:** the Escort package aimed at that player anywhere in the stack (`I.AI.forEachPackage`).
-- **Not checked:** script-ordered escorts that fork a variant (escort.ts) take another server path;
+- **Not checked (closed by finding 143):** script-ordered escorts that fork a variant (escort.ts) take another server path;
   whether the holder's nil report reaches their copies was not traced.
 - **Proof:** Lua runner "finding 142: ..." (4 checks): the old code fails (no helper; followedPlayer
   reads getActivePackage). Runner 4291/0. Harness: needs an escort-under-attack scenario on the next

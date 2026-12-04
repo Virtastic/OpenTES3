@@ -92,6 +92,8 @@ export interface Variant {
    *  on their copy of the original, which only an explicit `combat = false` removes: a retire
    *  sends that (worldstate.ts calmVariantFight). */
   fighting?: boolean;
+  /** OT3-1614: the player id the copy fights, when its foe is a player (ActorAI `combat`). */
+  foe?: number;
   fightSeenBy?: number[];
   /** OT3-900: the ash vampire weakening the copy is stood up with (its row's `weaken`). */
   weaken?: VariantWeaken;
