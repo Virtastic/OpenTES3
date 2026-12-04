@@ -278,3 +278,18 @@ Every client-Lua compare of the player's cell against another player's or a shar
 - **s1551** (OT3-1564; s1550 is reserved by a graphics draft): A in -2,-9 and B in -1,-9 at Seyda Neen's border: duel,
   down, revive across it; party loot of a notable item (operator content-table makes random_pos notable) with B
   across the border, the window names both; trade of it across the border; B's compass draws A. Not run.
+
+## 2026-12-04 pass 34: open hunt (books, travel, shrines, story deaths)
+
+- **Books and notes with quest scripts:** classed per script (053, the GetPC/OnPC rule), and a borrowed object writes
+  nothing (067). bookPilgrimsPath, SnowPrinceBook, OddfridFind, rignoteScript and HrothmundAxe were read: each is a
+  client-class OnActivate with its own local. No defect.
+- **Transport:** the strider, boat and guide trips are 038/082. Dialogue PositionCell trips (Asciene Rane to
+  Mournhold) offer no party follow, but vanilla carries nobody either and each friend can take the trip. No defect.
+- **Shrines:** blessing-refs (OT3-945) covers every activator script that casts at the player, including the
+  Gnisis shrine, Hrothmund's axe (a 180 s spell) and the standing stones. AddSpell from an activator
+  (secretsAnimunculi, shrineGnisisRealMask) is explained by the `activate` cause. No defect.
+- **Story NPCs dead in one friend's world:** forks and the 2 h reset for storied shared deaths (fork.ts,
+  worldstate.ts). A follower sees the anchor's world, so one who killed X can talk to X while partied. This is
+  by design (P11), works in the player's favour, and was left as is.
+- **Sleep-only stages:** found finding 108 (OT3-1565).

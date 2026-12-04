@@ -11,12 +11,12 @@ import { CellStore } from '../src/persist/cellstore';
 import type { Player, Roster } from '../src/core/players';
 import { tmpDataDir } from './helpers';
 // @ts-expect-error -- an untyped .mjs tool
-import { parseScript, choicesAndChains } from '../tools/scan-quests.mjs';
+import { parseScript, choicesAndChains, sleepStages } from '../tools/scan-quests.mjs';
 import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -63,6 +63,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.globals ? { stageGlobals: opts.globals } : {}),
     ...(opts.finishing ? { finishingStage: opts.finishing } : {}),
     ...(opts.choice ? { choiceStage: opts.choice } : {}),
+    ...(opts.dream ? { dreamStage: opts.dream } : {}),
     ...(opts.between ? { choiceBetween: opts.between } : {}),
     ...(opts.continues ? { endingContinues: opts.continues } : {}),
     ...(opts.items ? { stageItems: opts.items, creditItem: (m: Player, item: string, n: number) => void given.push([m.accountKey, item, n]) } : {}),
@@ -642,5 +643,30 @@ test('party credit starts the quest-driver scripts the stage\'s writer starts (f
   assert.deepEqual([...(w.players.getCached('mate')?.scripts ?? [])].sort(), ['all_hortator', 'all_nerevarine'], 'and are kept on the character (a relog starts them again)');
   assert.equal(w.events('done', 'ClientScriptStart').length, 0, 'a member already past the stage (they ran the writer) is not touched');
   assert.equal(w.events('lead', 'ClientScriptStart').length, 0, 'nor the writer');
+  await w.close();
+});
+
+// OT3-1063 (finding 108): the Sixth House dreams (Sleepers, a global script gated on GetPCSleep:
+// A1_Dreams 1/5/10/15, each a one-time MessageBox shown only below its stage). A friend awake beside
+// a sleeping member was credited the sleeper's A1_Dreams 5, so their own second dream never came.
+test('party credit never hands a sleeper\'s dream to a friend awake beside them (finding 108)', async () => {
+  const scripts = new Map([
+    ['sleepers', 'begin Sleepers\nif ( GetPCSleep == 0 )\n\treturn\nendif\nJournal A1_Dreams 5\nend'],
+    ['commented', '; GetPCSleep is not read here\nJournal A1_Other 10'],
+  ]);
+  const writers = { 'A1_Dreams:5': ['script:sleepers'], 'A1_Dreams:10': ['script:sleepers', 'info:x:1'], 'A1_Other:10': ['script:commented'] };
+  assert.deepEqual(sleepStages(writers, scripts), { a1_dreams: [5] }, 'only a stage every writer of which is a sleep script');
+  const tables = buildEffectTables({}, { a1_dreams: { stages: [1, 5, 10, 15], dreams: [1, 5, 15] }, a1_x: { stages: [10, 20] } });
+  const w = harness({ party: ['sleeper', 'awake'], rule: 'any', stages: { a1_dreams: [1, 5, 10, 15], a1_x: [10, 20] },
+    dream: (q, i) => tables.dreamStages?.get(q)?.has(i) === true });
+  const sleeper = w.add('sleeper');
+  (w.add('awake') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('sleeper', 'A1_Dreams', 1); w.setJournal('awake', 'A1_Dreams', 1);
+  w.quests.handleEvent(sleeper, 'JournalEntry', entry('A1_Dreams', 5));
+  assert.equal(w.journalOf('awake').A1_Dreams, 1, 'the friend keeps their own second dream to come');
+  assert.ok(w.helped.includes('awake'), 'the helper reward still applies');
+  w.setJournal('sleeper', 'A1_X', 10); w.setJournal('awake', 'A1_X', 10);
+  w.quests.handleEvent(sleeper, 'JournalEntry', entry('A1_X', 20));
+  assert.equal(w.journalOf('awake').A1_X, 20, 'any other stage is still credited');
   await w.close();
 });

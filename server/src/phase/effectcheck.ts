@@ -74,6 +74,9 @@ export interface EffectTables {
    *  it 2, Carnius; CO_4 100/110's ColonyService). Each character makes that choice in their own
    *  dialogue; party credit never makes it for them. */
   choiceStages?: Map<string, Set<number>>;
+  /** OT3-1063 (finding 108): stages only a sleeper's own dream writes (phase-quests.json `dreams`:
+   *  A1_Dreams 1-15, A1_SleepersAwake 3, BM_WildHunt 20). Never party-credited. */
+  dreamStages?: Map<string, Set<number>>;
   /** OT3-1063 (finding 094): quest -> the groups of stages written by the different answers to one
    *  dialogue Choice (phase-quests.json `choices`: MV_InnocentAshlanders 30 agreed / 40 declined,
    *  80 refused / 85 accepted the hides). A finishing stage in a group is also in choiceStages. A
@@ -160,7 +163,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; creditLocals?: unknown; scripts?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -189,6 +192,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageScripts = new Map<string, string[]>();
   const questFinishing = new Map<string, Set<number>>();
   const choiceStages = new Map<string, Set<number>>();
+  const dreamStages = new Map<string, Set<number>>();
   const choiceGroups = new Map<string, number[][]>();
   const finishChains = new Map<string, Map<number, Set<number>>>();
   const gatedEnables = new Map<string, GatedEnable[]>();
@@ -409,13 +413,17 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const groups = (row.choices as unknown[]).filter(Array.isArray).map((g) => (g as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i))).filter((g) => g.length >= 2);
       if (groups.length > 0) choiceGroups.set(q.toLowerCase(), groups);
     }
+    if (Array.isArray(row?.dreams)) { // OT3-1063 (finding 108)
+      const d = new Set((row.dreams as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+      if (d.size > 0) dreamStages.set(q.toLowerCase(), d);
+    }
     if (!Array.isArray(row?.stages)) continue;
     let s = stagesSeen.get(q.toLowerCase());
     if (!s) stagesSeen.set(q.toLowerCase(), (s = new Set()));
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, stageItems, stageLocals, stageScripts, questFinishing, choiceStages, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, stageItems, stageLocals, stageScripts, questFinishing, choiceStages, dreamStages, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 /** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */

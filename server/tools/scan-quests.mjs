@@ -769,6 +769,30 @@ export function scriptCastsAtPlayer(text) {
   return [...out].sort();
 }
 
+/** OT3-1063 (finding 108): stages only a sleeper's own dream writes. A stage whose every writer
+ *  (OT3-717 `writers`) is a script that reads GetPCSleep -- the Sixth House dreams (Sleepers:
+ *  A1_Dreams 1/5/10/15, A1_SleepersAwake 3), Hircine's werewolf dreams (wereDreamScript1-3), the
+ *  Dark Brotherhood's sleeper attack (dbAttackScript: TR_DBAttack 10) -- is the sleeper's own
+ *  experience: party credit must not hand it to a friend who was awake beside them, or the friend's
+ *  own dream (a one-time message) never comes. Returns quest (lowercase) -> sorted stage indices. */
+export function sleepStages(writers, scripts) {
+  const asleep = new Map();
+  const sleeps = (id) => {
+    if (!asleep.has(id)) asleep.set(id, /\bgetpcsleep\b/i.test(String(scripts.get(id) ?? '').replace(/;[^\n]*/g, '')));
+    return asleep.get(id);
+  };
+  const out = {};
+  for (const [k, ws] of Object.entries(writers ?? {})) {
+    const at = k.lastIndexOf(':');
+    const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0) continue;
+    if (!ws.every((w) => typeof w === 'string' && w.startsWith('script:') && sleeps(w.slice(7).toLowerCase()))) continue;
+    (out[quest] ??= []).push(index);
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => a - b);
+  return out;
+}
+
 /** OT3-945: blessing-refs.json -- cellKey -> refKey -> [spell ids] for every placed object a
  *  player can activate (an interactable kind: no NPC or creature) whose local script casts at the
  *  player: the temple shrines, Imperial altars, Tribunal and daedric shrines, Bloodmoon's standing
@@ -1553,6 +1577,13 @@ export function scan(files, opts = {}) {
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);
 
   const refTables = refEffects(db, sources, effectsOf, startedEffect, analysis, globalNames, storyKills, report);
+  // OT3-1063 (finding 108): the stages only a sleeper's dream writes (phase-quests.json `dreams`).
+  const dreams = sleepStages(refTables.effects?.writers, db.scripts);
+  for (const [q, list] of Object.entries(dreams)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.dreams = list;
+  }
+  report.dreamStages = Object.values(dreams).reduce((n, l) => n + l.length, 0);
   // OT3-359: the blind spots, as counts (docs/KNOWN-LIMITS-V2.md lists what each one means in play).
   report.blindSpots = blindSpots(db, sources, report, quests);
   // OT3-272: the content lock of each phase-relevant ref (the server's default for "unlocked by a quest").

@@ -241,6 +241,8 @@ export interface QuestCtx {
    *  choice (two endings set one story global to different values)? Lowercased quest id. */
   finishingStage?(questId: string, idx: number): boolean;
   choiceStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 108): is `idx` a stage only the sleeper's own dream writes (A1_Dreams)? */
+  dreamStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
    *  (phase-quests.json `choices`)? / does finishing stage `a` go on to finishing stage `b` by its own
    *  effects (`chains`: BM_WolfGiver 110 -> 120, so not two endings)? Lowercased quest id. */
@@ -1441,6 +1443,14 @@ export class Quests {
       const endToEnd = this.ctx.finishingStage?.(ql, have) === true && this.ctx.finishingStage?.(ql, idx) === true && this.ctx.endingContinues?.(ql, have, idx) !== true;
       if (endToEnd || this.ctx.choiceStage?.(ql, idx) === true || this.ctx.choiceBetween?.(ql, have, idx) === true) {
         log('info', 'quest.party_credit_choice', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // OT3-1063 (finding 108): a dream is the sleeper's own (Sleepers' A1_Dreams 1-15, the Wild
+      // Hunt's BM_WildHunt 20). A friend awake beside them was moved past their own dream, which
+      // then never came: each is a one-time message the script shows only below that stage.
+      if (this.ctx.dreamStage?.(ql, idx) === true) {
+        log('info', 'quest.party_credit_dream', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }
