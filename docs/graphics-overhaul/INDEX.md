@@ -151,6 +151,18 @@ Page + server + bake tool only, no C++. Off: `?igpucap=0`, `OMW_WGSL_FXC_CHECK=w
   holds the 3 FXC-broken modules; the next bake must rebake the WGSL. Prototype bakes add ssao +3, volfog +1,
   hdr +2, intgfx +6 hits: FX1 is the guard those tracks need before they land.
 
+### Rank 3 patch (pass 114): s1068's edge-AA checks AA1-AA4, harness only
+
+`~/opentes3-work/gfx-diffs-combined/rank3-aa-checks.diff` (README section): AA1 OT3-1283, AA2 OT3-1289, AA3 OT3-1295,
+AA4 OT3-1300 at `ae643d672`, 3 files (`wasm-build/edge-aa.mjs`, `s1068-edge-aa.mjs`, `server/test/edgeaa.test.ts`),
+`git apply --check` clean on a `git archive HEAD` copy; no file shared with ranks 1-2. **No bake**: runs on the current
+images. Off: `EDGEAA_STILL=0`, `EDGEAA_HUD2=0`, the `sparse` flag, `EDGEAA_VIEWS`. 5 new tests + the plan test fail
+before; applied edgeaa.test.ts 19 pass 0 fail 1 skip, tsc clean.
+- **AA1 look call (maintainer):** implemented the spec default (fail only over 3% AND over 12 levels); the 4% line is
+  `EDGE_ALT_4PCT`, a one-word swap in `doView`.
+- **AA4 partial:** coast zoom and `seyda-street-night` (23:00) are in; `seyda-fargoth-close` and `balmora-mages-night`
+  need a recorded close pose and an interior entry in s1068: follow-ups on OT3-1300.
+
 ## Bake order (from `archive/order-of-work-top10-realism.md`)
 
 - **A (release 5):** `e0a2ba654` (AA actually runs), plus OT3-1069 A1 and A2 (atlas accepts 8 px mip chains; rejection counters). Judged by s1068 on/off per tier with no parse errors, s1283 with A3, and s1281.

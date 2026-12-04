@@ -227,3 +227,9 @@ One commit per ticket (OT3-1283, OT3-1289, OT3-1295, OT3-1300), in that order. L
 - Cost per tier: zero for players (scenario only).
 
 **Re-checked at 84a1a3eba (pass 96).** `wasm-build/edge-aa.mjs`, `s1068-edge-aa.mjs`, `renderer-ab.mjs` and the postprocessor: no commits since this spec (`0df371cdd`), every reference holds. The page's edge-AA default comment moved 3554 -> 3686 (about +130 lines from OT3-1535/1546/1547/1548/1549/1555). Tonight's merges: OT3-1538 (82dc48752, 9f5cc2bc3) makes Invisibility/Chameleon/ghost/fading effects really translucent on the web, so s1068's still set should not include a translucent actor in the hard-step count (alpha edges are blended, not stepped; counts are comparable only on runs that both have the fix). OT3-1546's ?expfog/?lightquad/?nightlift are off by default and change no geometry edges; never combine them with an s1068 on/off pair. OT3-1548/1549/1555: no interaction.
+
+**Ready diff (pass 114).** AA1-AA4 as one harness-only diff: `~/opentes3-work/gfx-diffs-combined/rank3-aa-checks.diff`
+at `ae643d672` (README section beside it; INDEX.md "Rank 3 patch"). AA1 takes the default above (3% AND 12 levels),
+`EDGE_ALT_4PCT` holds the 4% alternative. AA4 ships the coast zoom and `seyda-street-night` only; the Fargoth close-up
+and the Mages Guild night view wait for a recorded pose and an interior entry in s1068. One existing assertion (the
+8-level texture blur) moved to a 16-level mean, since 8 levels now pass by design.
