@@ -422,7 +422,13 @@ export function containerView(cont: CellDoc['containers'][string], charId: strin
 /** OT3-380: a plant regrows. A character's view of an organic container older than this many
  *  game hours (30 days, vanilla's monthly refill) is dropped, so they see the shared roll again. */
 export const ORGANIC_REFILL_HOURS = 30 * 24;
-export function expireOrganicViews(cont: CellDoc['containers'][string], nowH: number): boolean {
+/** OT3-1063 finding 099: `nowH` is the WORLD clock; `own` names the opener and their personal clock
+ *  (world + their rest offset). A view is stamped on its owner's personal clock (a friend who rested
+ *  30 days by the plant sees it regrown, as in single player); another character's view is judged
+ *  on the world clock, which never runs ahead of theirs, so it is never dropped early, and the
+ *  "stamp implausibly far ahead" reset applies only to the opener's own view. */
+export function expireOrganicViews(cont: CellDoc['containers'][string], nowH: number,
+  own?: { charId: string; nowH: number }): boolean {
   if (!cont.organic || !cont.views || cont.stash) return false;
   let any = false;
   for (const [c, v] of Object.entries(cont.views)) {
@@ -430,7 +436,10 @@ export function expireOrganicViews(cont: CellDoc['containers'][string], nowH: nu
     // chest. A view holding anything the shared roll does not (the character PUT it there) is
     // storage, not a picked plant, and is never dropped: a vanilla plant takes no puts.
     if (depositsOver(cont.items, v.items).length > 0) continue;
-    if (v.atH !== undefined && (nowH - v.atH >= ORGANIC_REFILL_HOURS || v.atH - nowH > ORGANIC_REFILL_HOURS)) { delete cont.views[c]; any = true; }
+    if (v.atH === undefined) continue;
+    const mine = own !== undefined && own.charId === c;
+    const at = mine ? own.nowH : nowH;
+    if (at - v.atH >= ORGANIC_REFILL_HOURS || (mine && v.atH - at > ORGANIC_REFILL_HOURS)) { delete cont.views[c]; any = true; }
   }
   if (Object.keys(cont.views).length === 0) delete cont.views;
   return any;
@@ -6092,7 +6101,9 @@ export class WorldState {
       const organic = known ?? body.get('organic') === true;
       if (organic && !cont.organic && !cont.stash) { cont.organic = true; this.cells.markDirty(cellKey); } // OT3-322: never a stash
       else if (known === false && cont.organic) { delete cont.organic; this.cells.markDirty(cellKey); }
-      if (expireOrganicViews(cont, absGameHours(this.cells.worldM7().time))) this.cells.markDirty(cellKey);
+      const worldH = absGameHours(this.cells.worldM7().time);
+      const own = player.charId ? { charId: player.charId, nowH: worldH + (this.personalOffsetHours?.(player) ?? 0) } : undefined;
+      if (expireOrganicViews(cont, worldH, own)) this.cells.markDirty(cellKey);
     }
     // THE 24h RESTOCK, checked on open because that is when anyone can observe it. Without
     // this a merchant drained on day one stays drained for the life of the world: the engine
@@ -6631,8 +6642,10 @@ export class WorldState {
         }
       }
     }
-    const nowHView = absGameHours(this.cells.worldM7().time);
-    if (!player.system && expireOrganicViews(cont, nowHView)) this.cells.markDirty(cellKey);
+    // OT3-1063 finding 099: a view is stamped and judged on its owner's personal clock.
+    const worldHView = absGameHours(this.cells.worldM7().time);
+    const nowHView = worldHView + (player.system ? 0 : (this.personalOffsetHours?.(player) ?? 0));
+    if (!player.system && expireOrganicViews(cont, worldHView, player.charId ? { charId: player.charId, nowH: nowHView } : undefined)) this.cells.markDirty(cellKey);
     const view = containerView(cont, player.charId, player.system === true, true, nowHView);
     const shared = view === cont;
     const item = view.items.find((i) => i.id === itemId);

@@ -184,3 +184,14 @@ OT3-1537).
 - **Lead from pass 24 (an AdminGive lost to a socket drop).** Real: finding 098 (OT3-1552). The give is owed until a declaration
   shows it and is folded into the doc at logout. Other AdminGive users (helper gold, staff /give live) take the same path only
   if routed through creditItem. Helper gold still carries the same small window (low value, not quest-blocking): noted, not changed.
+
+## 2026-12-04 pass 26: away from party credit (clocks, levelled lists, corprus, diseases)
+
+- **Per-character time.** Found and fixed: finding 099 (plant regrowth on the world clock). Vanilla has no NPC
+  schedules or shop hours; merchant purses already restock on the personal clock (purseOf); shared stock and
+  corpse respawn stay on the world clock by design (shared rows). Night door locks: none in vanilla. Not played.
+- **Levelled lists.** Already an accepted limit (KNOWN-LIMITS OT3-663: lowest level in the cell; loot is the
+  first opener's roll). No new finding.
+- **Diseases and corprus.** Read only: catches land on the avatar and are relayed (avatars.lua), cures need a
+  cause (curecheck, OT3-322), puppets apply their own spells without hit effects (puppet.lua). Corprus's quest is
+  per-character journal. No defect found by reading; not played. Open lead: fDispDiseaseMod on peer-run dialogue.
