@@ -15,6 +15,7 @@
     "creatures-eyes-eyeshine-night.md": "c7a86266-ab4b-42bd-aaa9-35aea1851e64",
     "perf-local-map-rtt-cell-crossing.md": "1664c1b8",
     "perf-webaudio-listener-fanout.md": "5f4cc095-c602-4cc8-bb06-ce713ebea980",
-    "perf-webgpu-draw-timers-in-production.md": "73d7e68a-d6df-4deb-bed4-b16d9366d6b3"
+    "perf-webgpu-draw-timers-in-production.md": "73d7e68a-d6df-4deb-bed4-b16d9366d6b3",
+    "perf-osg-refcount-mutex-stale-builder.md": "fdc31192-8146-4329-b917-4256a109f5bc"
   }
 }

@@ -708,6 +708,18 @@ callers, plus `wasm-objdump` of that `openmw.wasm` for call graphs, plus the OSG
   (`CullVisitor::reset`, `createOrReuseRenderLeaf`, `pushModelViewMatrix`, `StateGraph::prune`/`~StateGraph`) and in
   `WgRenderLeaf::render`. In the wasm, only 33 functions call it directly (`OpenThreads::Mutex::lock`,
   `std::mutex::lock`, mimalloc slow paths). V8 inlines those calls, so the profile cannot name the lock's owner.
-  To attribute it, it needs a build with `-fno-inline` or a call counter. Not yet a note.
+  To attribute it, it needs a build with `-fno-inline` or a call counter. Pass 46 follows it up.
 - Not graphics, noted only: client Lua (`luaV_execute` + `luaD_precall` + `lua_getfield`) is about 2.2-2.6
   ms/frame. That is for the OT3-1063 side.
+
+## 2026-12-04: research pass 46 (worktree gfx1065e)
+
+Run-free: wasm-objdump of the production engine (`opentes3:prod`, `aff207e17a53`) and of the Dec 1 profiled build,
+the builder image, and the OSG, OpenMW and mimalloc (emsdk 6.0.1) code. First, the stale INDEX.md and
+SESSION-LOG.md comments (f8857464, ef206483) were refreshed.
+
+- `perf-osg-refcount-mutex-stale-builder.md` (P1 RC1, RC2; P3 RC3) answers pass 45's mutex lead. OT3-1162's atomic
+  ref counts never reached an engine image. `openmw-builder64:1` dates from 2026-11-15 and still bakes
+  `_OPENTHREADS_ATOMIC_USE_MUTEX`, and production's `CullVisitor::reset` still does a virtual lock/unlock for each
+  unref. Fix: rebuild the builder image, rebake, and add a guard. It also lists the mutexes left on the cull/draw
+  path, with a call-counter measurement plan. New Backlog ticket OT3-1507, and a comment on OT3-1162 (1c31d405).

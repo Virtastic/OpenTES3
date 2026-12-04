@@ -1,0 +1,88 @@
+# OSG reference counts still go through a pthread mutex: the OT3-1162 fix never reached an engine image
+
+Pass 46 (2026-12-04), following pass 45's lead: `__pthread_mutex_lock` + `unlock` cost 0.8-1.1 ms of self time
+a frame, called from cull (`CullVisitor::reset`, `createOrReuseRenderLeaf`, `pushModelViewMatrix`,
+`StateGraph::prune`/`~StateGraph`) and from `WgRenderLeaf::render`. Priority **P1**. It costs nothing to fix and
+saves CPU on every tier and on both renderers.
+
+## What we have now (evidence, run-free)
+
+- OT3-1162 (`5bb0df6da`, 2026-12-01 06:22) makes `wasm-build/build-osg.sh` configure OpenThreads with
+  `_OPENTHREADS_ATOMIC_USE_GCC_BUILTINS`. Before that, `osg::Referenced::ref()`/`unref()` lock and unlock the
+  object's own `OpenThreads::Mutex` on every `ref_ptr` copy, assignment and release. The host's `deps/wasm64` was
+  rebuilt at 07:31 that day, and its `include/OpenThreads/Config` does say `GCC_BUILTINS`.
+- **The engine is not built from the host's `deps/wasm64`.** `Dockerfile` builds `FROM openmw-builder64:1`, and
+  `Dockerfile.builder64` copies `deps/wasm64` in when *that* image is built. The local `openmw-builder64:1` was
+  built on **2026-11-15 23:50** and never rebuilt. Inside it, `/build/deps/wasm64/include/OpenThreads/Config`
+  still says `#define _OPENTHREADS_ATOMIC_USE_MUTEX`.
+- The wasm confirms it.
+  - Production engine `aff207e17a53` (`opentes3:prod`, 2026-12-03): `osgUtil::CullVisitor::reset()` contains
+    **no** atomic instructions and 6 `call_indirect`. Each inlined `unref()` is
+    `if (_refMutex) { _refMutex->lock() /* vtable +24 */; --_refCount /* plain i32 at +16 */; unlock }`, then
+    `call signalObserversAndDelete` when the count reaches 0.
+  - The Dec 1 profiled build (`wgbeat10`, 10:15) is the same.
+  - `OpenThreads::Mutex::lock` is virtual, so it has no direct callers. V8 inlines it into its callers, and that
+    is why the profile folds the callers away.
+- So OT3-1162's ~6% of cull + draw CPU (osg-bench) is still being paid in production. It matches the 0.8-1.1
+  ms/frame of mutex self time. Each lock is uncontended (the viewer is `SingleThreaded` on the main thread), but
+  it is still a CAS, a virtual call and a release a time, tens of thousands of times a frame.
+- Inside the builder, everything (OSG libs and the engine) uses the old layout consistently. Nothing is
+  miscompiled, it is only slow. **Do not** build the engine against new headers with the old libs, or the
+  reverse: OT3-1162 changes `osg::Referenced`'s layout.
+
+## Other mutexes on the cull/draw path (static reading, for after the fix)
+
+The fix will not clear the `pthread_mutex` row completely. These locks stay:
+
+| site | lock | per frame |
+|---|---|---|
+| `Node/StateSet/StateAttribute/Uniform::addParent/removeParent` | with atomics, `getRefMutex()` returns the **global** `Referenced` mutex | each `setStateSet`/`addChild` done per frame (e.g. `StateSetUpdater` double-buffer swaps) |
+| `ObserverSet::addRefLock` (`observer_ptr::lock()`), `signalObjectDeleted` | per-object mutex | lock() calls; deaths of observed objects |
+| `MWShadowTechnique::cull` | `_viewDependentDataMapMutex` (std::mutex) | 2 a shadowed view |
+| `Terrain::BufferCache`, terrain `material.cpp`, `QuadTreeWorld` | std::mutex | per chunk created or looked up |
+| `CompositeMapRenderer::drawImplementation` | std::mutex | 3 a frame |
+| `Camera::getDataChangeMutex` (CullVisitor 1510, RenderStage 362) | OpenThreads | per RTT camera |
+| mimalloc | `mi_lock` in page-map/arena/heap code | slow paths only (new page, page abandon/reclaim); the fast path takes no lock |
+
+`LightManager::getLightsInViewSpace` builds an `observer_ptr<Camera>` per light-list node, but that path
+(`getOrCreateObserverSet`, ObserverSet ref/unref) is atomic once OT3-1162 is in. It takes no mutex.
+
+## The fix (no code: a rebuild)
+
+- **RC1 (P1):** rebuild the toolchain image from the current `deps/wasm64`
+  (`docker build -t openmw-builder64:1 -f Dockerfile.builder64 --build-arg HOST_REPO_DIR=$PWD .`), then rebake the
+  engine. The engine's ccache must miss on the OSG headers: it will, because the header content changed.
+- **RC2 (P1, guard):** stop this from happening again.
+  - Add a check in `Dockerfile` (builder stage) that fails when
+    `/build/deps/wasm64/include/OpenThreads/Config` defines `_OPENTHREADS_ATOMIC_USE_MUTEX`.
+  - Add the same check to `deploy/lib/verify-images.sh`, which can test the wasm itself: `osgUtil::CullVisitor::reset`
+    must contain `atomic.rmw` (wasm-objdump plus `openmw.js.symbols`).
+  - A host-deps fix with no builder rebuild silently does nothing. That is the general lesson here, and
+    `build-osg.sh`'s own check only reads the host copy.
+- **RC3 (P3, after RC1):** the global-mutex `addParent`/`removeParent`. If the post-fix profile still shows
+  >0.2 ms, count the per-frame `setStateSet` swaps (StateSetUpdater) and consider a patch that skips the lock
+  under `SingleThreaded`. Measure first.
+
+## Measurement plan
+
+1. **Static, before any run:** after RC1, check that `CullVisitor::reset` in the new wasm has `i32.atomic.rmw.add`
+   at the `_refCount` offset and no `call_indirect` pair around it. This takes seconds and needs no bake run.
+2. **Profile:** the same frame-profile run as the Dec 1 set (`wasm-build/frame-profile.mjs`, both renderers,
+   Seyda Neen/Balmora/Vivec). Expect `__pthread_mutex_lock`+`unlock` self time to fall from 0.8-1.1 ms to
+   ≤0.1 ms, and the cull total to fall by about the same.
+3. **If a residue is left:** use a call counter rather than `-fno-inline`, because `-fno-inline` changes the timing
+   it measures.
+   - Under a debug define, wrap `OpenThreads::Mutex::lock` and `std::mutex::lock` with a per-frame counter
+     keyed by `__builtin_return_address(0)` → function index, and dump the top 20 once a second, the way
+     `omw_debug_*` hooks are done.
+   - Resolve the indexes with `openmw.js.symbols`.
+   - Keep it TEST_HOOKS-only, so the production image stays clean.
+4. **Budget:** s989 on both renderers, p50/p95, same scenes. The change is cost-saving, so it is on for every tier
+   with no budget question (`perf-budget.md`).
+
+## Risks
+
+- Browser: none. wasm `-pthread` has lock-free 32/64-bit atomics.
+- Multiplayer: none. The client renders only.
+- The peer is native and not affected.
+- Rebake: yes, engine only, after the builder image rebuild. No new assets and no licence question.
