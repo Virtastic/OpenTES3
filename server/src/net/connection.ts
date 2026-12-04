@@ -2056,7 +2056,11 @@ export class Connection implements Peer {
       || (player.inChargen === true) || (player.serverMove !== undefined && now - player.serverMove.at <= 10_000)
       // OT3-1063 (finding 016): a script moved the player (PlayerCellChange.script, the engine's own
       // note, OT3-349): a Propylon index's warp_* PositionCell, between chambers no door joins.
-      || scriptMoveListed(script, this.ctx.world.moveScripts?.());
+      || scriptMoveListed(script, this.ctx.world.moveScripts?.())
+      // Finding 155: the jail screen's release at the closest PrisonMarker in ANOTHER cell (an
+      // arrest indoors or in Vivec, released in Ebonheart), after an arrest window read for over
+      // a minute: the accepted bounty drop explains it, once, as it does a same-cell one (153).
+      || sentenceExplains(player, now);
     if (explained) return;
     refusals.refuse(player, 'door_link', 'observed', { client: false, detail: { from, to } });
   }

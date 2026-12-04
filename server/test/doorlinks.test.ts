@@ -123,3 +123,26 @@ test('a cell change a script made (PlayerCellChange.script) is not a door-link m
   c.sendEvent('PlayerCellChange', { cellKey: 'Inn A', x: 0, y: 0, z: 0, script: '' }); await pause(100);
   assert.equal(seen(), 1, 'an empty script name explains nothing');
 });
+
+// OT3-1063 finding 155: an arrest window read for over a minute, then "Go to jail": the release at
+// a PrisonMarker in a cell the arrest's cell has no door to. The accepted bounty drop explains it
+// (once), as it explains the same-cell release (finding 153).
+test('a jail release into an unlinked cell after a sentence is not a door-link miss; a second one is', async (t) => {
+  const server = await boot(t);
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Convict');
+  await c.waitEvent('PlayerList');
+  const me = server.roster.inWorld().find((p) => p.name === 'Convict')!;
+  me.joinedWorldAt = Date.now() - 60_000;
+  const seen = () => refusals.recent(me.accountKey).filter((r) => r.check === 'door_link').length;
+  c.sendCellChange('0,0', 0, 0, 0); await pause(60);
+  me.lastDialogueAt = Date.now() - 90_000; // the arrest window opened 90 s ago
+  me.sentenceAt = Date.now(); // the bounty drop the server accepted for "Go to jail"
+  c.sendCellChange('Inn B', 0, 0, 0); await pause(100);
+  assert.equal(seen(), 0, 'the jail release was counted as a door-link miss');
+  c.sendCellChange('0,0', 0, 0, 0); await pause(60);
+  const before = seen();
+  c.sendCellChange('Inn B', 0, 0, 0); await pause(100);
+  assert.equal(seen() - before, 1, 'the sentence explains one release only');
+});
