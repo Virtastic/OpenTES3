@@ -165,3 +165,55 @@ branch for safety. Effort 2-3 days. Engine rebake only (no OSG patch, no builder
 
 The OSG-side change here (FL1 / SG2 / UA1 option b) is specified, with the one-go staging into `deps/wasm64` and
 `openmw-builder64:1`, in `perf-osg-patch-bundle-fl1-sg2-ua1b.md`.
+
+## UA1 plan (pass 105)
+
+Line numbers re-read on OpenTES3 `0a4381114`. They supersede pass 53's `~` figures. One open question from pass
+53 is now settled: the slot epoch for WebGL2 needs no new Observer. `omw::wg::glquiet::LinkCounter<Ext>`
+(`wasm-build/webgpu/wg_glquiet.hpp:781`, `install` :800, `links()` :819) wraps `glLinkProgram` and
+`glProgramBinary` on any `osg::GLExtensions`. It is not tied to the quiet WebGPU context, so the WebGL2 leaf
+installs its own counter on the real context's extensions and keys the slots on
+`OwnerSlots::of(pcp, links())`, as the bridge does (`osg_wgpu_bridge.cpp:4277`).
+
+**What the port touches**
+
+| file | where (today) | what |
+|---|---|---|
+| `wasm-build/webgpu/osg/osg_wgpu_bridge.cpp` | `LastAppliedUniformsTag` :171-194; `AppliedUniformList` alias :357; `gAppliedSlots` :4202; `appliedListOf` :4235; `FastState` :4240, `applyUniformsFast` :4272, `applyFast` :4313 | step 1 moves the OSG-generic parts into a header. WebGPU-only parts stay: `fastLeafNow` :4229, keep-replay, `gens`, and `gLeafUniformApplies` |
+| `wasm-build/webgpu/osg/fast_uniforms.hpp` (new) | — | the tag, `appliedListOf`, and a `template<class Hooks> applyUniformsFast/applyFast` whose WebGPU hooks are empty for GL |
+| `wasm-build/webgpu/wg_leaf.hpp` | `AppliedSlot` :38, `applyThrough` :49, `MergeById` :124, `mergeUniformMap` :185 | unchanged; used as is |
+| `wasm-build/webgpu/wg_perf.hpp` | `OwnerSlots` :981 | unchanged |
+| `wasm-build/webgpu/osg/osg_gl_fastleaf.cpp` (new) | — | `GlFastState`, `GlRenderLeaf` (copy of `WgRenderLeaf` :4503-4570 without the KeptDraw check), `GlCullVisitor` (copy of `RecordingCullVisitor::reset` :4573-4605), its own `LinkCounter` installed at the first `render`, and `extern "C" omw_gl_fastleaf_start()` |
+| `wasm-build/link-openmw.sh` | `WEBGPU_OBJS` :233-251 (the bridge's em++ call :250) | one more em++ call for `osg_gl_fastleaf.cpp`, appended to `WEBGPU_OBJS`, plus `_omw_gl_fastleaf_start` in the exported functions |
+| `play/index.html` | `omwRendererEngineReady` :2218 (WebGPU early return :2221), called from :5512 | before the `chosen !== 'webgpu'` return: on WebGL2, unless `?glleaf=0`/`__omwGlLeaf===false`, call `M._omw_gl_fastleaf_start()` and log the one `[gl]` line |
+| `wasm-build/webgpu/test/wg_leaf_test.cpp` | — | a WebGL2 (no tokens) merge-order case |
+| reference only | `deps/src/osg/src/osg/State.cpp:741` (`State::apply`), uniform tail :803-813, :870-871; `deps/src/osg/src/osgUtil/RenderLeaf.cpp:20` (`render`), `state.apply` :47/:54/:74 | the OSG behaviour each copy must match |
+
+**Order: four steps, each testable on its own**
+
+1. **Extract the header (a refactor; WebGPU's behaviour is unchanged).** Move the tag, `appliedListOf` and the
+   merge/apply body of `FastState` into `fast_uniforms.hpp` behind a hooks parameter. `FastState` becomes
+   `FastStateT<WgHooks>`.
+   - Parity: `wg_leaf_test` passes; a WebGPU bake's s989 `gUniformApplies`/`gOsgFinds` counts and its
+     screenshot are identical to the head before the refactor; WebGL2 is untouched (nothing calls the header yet).
+2. **Add the GL leaf, built but not called.** Add `osg_gl_fastleaf.cpp` and the `link-openmw.sh` call. Nothing
+   calls `omw_gl_fastleaf_start` yet.
+   - Parity: the host test gets its WebGL2 merge-order case (`MergeById` against OSG's `applyUniformList`
+     order on the fixture stacks, OVERRIDE/PROTECTED included). `grep -c omw_gl_fastleaf_start play/openmw.js` is
+     1, and the frame profile is unchanged because the code is not active.
+3. **Turn it on for WebGL2 in the page, with `?glleaf=0` to turn it off.** This step gives all of UA1's saving
+   (about 2.5-3 ms a frame). Steps 1-2 are inert, and step 4 is UA2.
+   - Parity: with `?glcount=1` (TEST_HOOKS), the `glUniform*` call count and the (location, value) hash over 120
+     still frames are equal between `glleaf=0` and `glleaf=1`. The s989/s990 WebGL2 image diff is max 0. A relink
+     case (post-processing shader hot-swap) passes the same hash check.
+   - Measurement: `frame-profile.mjs`, WebGL2, the Dec 1 views. `applyUniformList`+`applyUniformMap`+
+     `PerContextProgram::apply` self time is 1.2 ms or less, and p50 drops by at least 2 ms.
+4. **(UA2, optional) Skip the walk on an unchanged stack generation.** This only starts after step 3's numbers,
+   with the counters from the measurement plan.
+   - Parity: the same call hash, plus s989 on the drawables that set their own uniforms (water ripples,
+     composite maps, post-processing).
+
+Rebake: an engine rebake after step 3 (steps 1-2 can ride in any bake). No OSG patch and no builder rebuild.
+Time-box note: pass 105 wrote the plan only. Step 1's exact diff is the next pass's first item: a mechanical
+move of :171-194, :4235-4240 and the uniform tail of :4272-4330, checked with `git apply --check` on a clean
+archive copy.
