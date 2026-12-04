@@ -6,12 +6,16 @@
 // a relog recharged every greater power and left the weapon a bound blade had replaced unequipped.
 //
 // What it proves (one client, one relog, so it stays cheap):
-//   1. A uses the greater power Wombburn (the real use key): the stored doc's powers.wombburn is set.
+//   1. A uses the greater power Woad (the real use key): the stored doc's powers.woad is set.
 //   2. A wears an iron dagger and casts Bound Dagger over it (60 s): the bound blade is in the hand.
-//   3. A relogs inside the 60 s. The record still has powers.wombburn at the same time, and a
-//      second Wombburn press after the relog is refused by the engine (the stored time does not
+//   3. A relogs inside the 60 s. The record still has powers.woad at the same time, and a
+//      second Woad press after the relog is refused by the engine (the stored time does not
 //      move: a recharged power would be used again and stamped later).
 //   4. When the bound effect ends, the iron dagger is back in A's hand (not just in the pack).
+// OT3-1631: the power is Woad (Morrowind.esm SPEL type 5, a Power: Shield on self). It was
+// Wombburn, which is the Atronach's ABILITY (type 1): an ability cannot be selected, so
+// learnspell left nothing selected, the engine never raised the spell stance, and proof run
+// 4af9ae17 failed both tries at "the spell stance is up" (41 s). s1560plan.test.ts reads the type.
 // Finding 134 (Corprus worsenings, OT3-1598) is not driven here: a worsening needs a game day,
 // and Corprus is a quest disease; its proof is corprusworsen.test.ts and the Lua runner.
 // ASSUMPTION ONLY A RUN CAN CONFIRM: the relog (no puppet wait) finishes inside the bound spell's
@@ -27,7 +31,7 @@ export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
-const POWER = 'wombburn', BOUND = 'bound dagger', BLADE = 'bound_dagger', REAL = 'iron dagger';
+const POWER = 'woad', BOUND = 'bound dagger', BLADE = 'bound_dagger', REAL = 'iron dagger';
 const CARRIED_RIGHT = 16;
 
 async function powerAt(ctx) {

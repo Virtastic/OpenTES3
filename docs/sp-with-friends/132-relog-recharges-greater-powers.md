@@ -4,7 +4,7 @@
 |---|---|
 | Ticket | OT3-1596 (child of OT3-1063) |
 | Where | engine `MWMechanics::Spells::mUsedPowers` (spells.hpp/.cpp); mwmp/luabindings.cpp (`mp.usedPowers`, `mp.setUsedPowers`); identity.lua (`reportPowers`, `applyPowers`); server core/playerstate.ts (`PlayerPowers`), persist/playerstore.ts (`powers`) |
-| Who | every character with a once-a-day power: birthsign powers (Wombburn, Star-Curse, Blood of the North, Beggar's Nose, Mooncalf...), racial powers (Dragon Skin, Ancestor Guardian, Star of the West, Adoring Fan, Thunder Fist...), quest powers (Vivec's Mercy, Almsivi's Grace and the rest). Also anyone switching characters in one tab |
+| Who | every character with a once-a-day power: birthsign powers (Star-Curse, Blood of the North, Beggar's Nose, Mooncalf...), racial powers (Dragon Skin, Ancestor Guardian, Star of the West, Adoring Fan, Thunder Fist...), quest powers (Vivec's Mercy, Almsivi's Grace and the rest). Also anyone switching characters in one tab |
 | Severity | low: an unintended advantage (a power a day becomes a power a relog), and the single-player rule broken |
 | Status | fixed, unbaked (engine C++ + client Lua, server) |
 
