@@ -53,7 +53,7 @@ Three more, each S with its spec ready: OT3-1540, 1541 and 1542. Every item has 
 - **OT3-1110:** a "filmic" tone curve (gentler bright and dark ends) is built and switched off. Keep the vanilla look, or switch it on?
 - **OT3-1515:** blending the dawn and dusk colours correctly makes the fog less brown. Is that still Morrowind?
 - **OT3-1157:** surface detail (normal and gloss maps) generated in the browser from the original textures. Yes on mid and high?
-- **The "LOOK CALL:" tickets in Plane (about 40, P2/P3):** approve them as a group, or one by one?
+- **The "LOOK CALL:" tickets in Plane (68 open, P2/P3; see `look-calls.md`):** approve them as a group, or one by one?
 - **Not about looks:** OT3-1131 (product decision), OT3-1129 (grass: buy a licence or generate it), OT3-1158 (upscaled textures: legal call).
 
 ## 5. What the pending run batch will decide
