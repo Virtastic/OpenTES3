@@ -58,3 +58,11 @@ test('s1545: opacity cancels a background drift that the frame and its own plate
   // An invisible A over the drifted sky reads 0 against its own plate.
   assert.equal(opacity(sp, solid, xp, img(W, H, 130), mask), 0);
 });
+
+// f694ab05: the first-join tour covered the middle of B's frame (s1545: mask 0 and 26 px). Closed before any frame.
+test('s1545: every client closes the first-join tour before the first frame', { skip }, () => {
+  const src = readFileSync(FILE, 'utf8');
+  const tour = src.indexOf('.dismissTour()');
+  const shot1 = src.indexOf("frame('solid')");
+  assert.ok(tour > 0 && shot1 > tour, `dismissTour (${tour}) before the first frame (${shot1})`);
+});

@@ -150,6 +150,10 @@ export default async function run(ctx) {
   const a = await ctx.launchClient('fade-a', QUERY, boot);
   const b = await ctx.launchClient('fade-b', QUERY, boot);
   for (const c of [a, b]) await c.waitFor('window.omw.state.journalSynced === "true"', 300_000, `${c.name}: joined`);
+  // THE FIRST-JOIN TOUR ("You are in the world") is a modal over the middle of a fresh character's screen, where
+  // the friend stands: s1545 on f694ab05 photographed it in every frame (mask 0 and 26 px, both tries). Closed by
+  // its x, as a player would, before any frame is taken.
+  for (const c of [a, b]) await c.dismissTour();
   // Clear sky for both (s990's forced weather, the Bitter Coast region holds Seyda Neen).
   await runLine(ctx, b, 'fargoth', 'ChangeWeather "Bitter Coast Region" 0');
   for (const c of [a, b]) { await c.cmd('stance:none').catch(() => {}); await runLine(ctx, c, 'fargoth', 'DisableVanityMode'); }

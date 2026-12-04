@@ -37,3 +37,11 @@ test('s1546: stripDrift sees the top-middle strip only', { skip }, async () => {
   assert.equal(stripDrift(below, ref), 0);
   assert.equal(stripDrift(img(W, H, 110), ref), 30, 'a sky shift of 10 per channel reads 30');
 });
+
+// f694ab05: the first-join tour covered the middle of B's frame (s1545: mask 0 and 26 px). Closed before any frame.
+test('s1546: every client closes the first-join tour before the first frame', { skip }, () => {
+  const src = readFileSync(FILE, 'utf8');
+  const tour = src.indexOf('.dismissTour()');
+  const shot1 = src.indexOf('b.screenshot(plateFile)');
+  assert.ok(tour > 0 && shot1 > tour, `dismissTour (${tour}) before the first frame (${shot1})`);
+});
