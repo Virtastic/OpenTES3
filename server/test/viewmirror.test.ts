@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { CellStore } from '../src/persist/cellstore';
-import { mirrorDelta, mirrorFor, viewOf, type ViewMirrorDeps } from '../src/phase/viewmirror';
+import { MAX_MEMBER_REPLAY, memberReplay, mirrorDelta, mirrorFor, viewOf, type ViewMirrorDeps } from '../src/phase/viewmirror';
 import { TestClient, tmpDataDir } from './helpers';
 
 const deps = (targets: Record<string, string[]>, base: Record<string, Record<string, boolean>>): ViewMirrorDeps & { reads: string[] } => {
@@ -112,7 +112,12 @@ const EFFECTS = {
   stages: { 'a2_2_6thhouse:5': [{ op: 'enable', cmd: 'enable', args: [], source: ORDERS, site: `${ORDERS}:3`, target: 'dagoth gares' }] },
 };
 
-type View = { full?: boolean; cells: Record<string, unknown> };
+// Finding 117: Therdon (the tavern) has a `change` Therdon2Script reads from the smithy.
+const TAVERN = 'mournhold, the winged guar';
+const THERDON = 'c:12510:1';
+const MEMBER_READS = { [TAVERN]: { 'c:12510:0': ['change'] } };
+
+type View = { full?: boolean; cells: Record<string, unknown>; members?: Record<string, Record<string, Record<string, number>>> };
 const views = (c: TestClient): View[] => c.inbox.events.filter((e) => e.name === 'PhaseView').map((e) => e.value as View);
 
 async function world(t: test.TestContext, stageEnables = true) {
@@ -121,6 +126,7 @@ async function world(t: test.TestContext, stageEnables = true) {
   writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify(REFS));
   writeFileSync(join(dir, 'phase-ref-effects.json'), JSON.stringify(EFFECTS));
   writeFileSync(join(dir, 'phase-quests.json'), JSON.stringify({ a2_2_6thhouse: { stages: [1, 5] } }));
+  writeFileSync(join(dir, 'member-reads.json'), JSON.stringify(MEMBER_READS)); // finding 117
   const prev = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;
   const server = await startServer({
@@ -204,4 +210,35 @@ test('wired: a cell their screen shows is left to its cell state, and [sharing] 
   b.server.world.writeFact?.(bea.charId, 'shrine hall', SHRINE, { t: 'disabled' });
   await settle();
   assert.equal(views(bea.c).length, 0, 'off: no mirror at all, as before');
+});
+
+// Finding 117 (OT3-1580): a character's own object locals reach their engine only with the cell
+// they are filed under, so a client script in another cell (Therdon2Script at the smithy reads
+// Therdon's `change`, filed under the tavern) read 0 after a relog: Therdon2 stayed hidden for the
+// character who had sent Therdon there. The full view now carries those locals.
+test('finding 117: memberReplay sends only the character\'s own locals that some script reads across cells', () => {
+  const reads = (rk: string) => (rk === THERDON ? new Set(['change']) : undefined);
+  const own = { [TAVERN]: { [THERDON]: { change: 1, nolore: 1 }, 'c:5:1': { change: 1 } }, 'balmora': { 'c:9:1': { x: 2 } } };
+  assert.deepEqual(memberReplay(own, reads, () => false), { [TAVERN]: { [THERDON]: { change: 1 } } });
+  assert.deepEqual(memberReplay(own, reads, (ck) => ck === TAVERN), {}, 'a cell they see gets its cell state instead');
+  assert.deepEqual(memberReplay(undefined, reads, () => false), {});
+  const many = { c: Object.fromEntries(Array.from({ length: MAX_MEMBER_REPLAY + 50 }, (_, i) => [`c:${i}:1`, { change: 1 }])) };
+  const n = Object.keys(memberReplay(many, () => new Set(['change']), () => false).c ?? {}).length;
+  assert.equal(n, MAX_MEMBER_REPLAY, 'bounded');
+});
+
+test('finding 117 wired: after a relog the full view restores Therdon\'s `change` (filed under the tavern) for its character only', async (t) => {
+  const { server, join1 } = await world(t);
+  const ann = await join1('Ann');
+  const bob = await join1('Bob');
+  await ann.c.waitUntil(() => views(ann.c).some((v) => v.full === true), 'Ann\'s view');
+  assert.equal(views(ann.c).find((v) => v.full === true)!.members, undefined, 'nothing filed yet');
+  server.playerStore.update(ann.charId, (d) => { d.memberVars = { [TAVERN]: { [THERDON]: { change: 1, nolore: 1 } } }; });
+  ann.c.close();
+  await ann.c.waitUntil(() => !server.roster.inWorld().some((p) => p.name === 'Ann'), 'Ann left');
+  const back = await join1('Ann', true);
+  await back.c.waitUntil(() => views(back.c).some((v) => v.full === true), 'Ann\'s view again');
+  const full = views(back.c).find((v) => v.full === true)!;
+  assert.deepEqual(full.members, { [TAVERN]: { [THERDON]: { change: 1 } } }, 'only the local a script reads across cells');
+  assert.equal(views(bob.c).find((v) => v.full === true)!.members, undefined, 'never another character\'s locals');
 });

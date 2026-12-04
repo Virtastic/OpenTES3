@@ -1,0 +1,49 @@
+# 117: Therdon2 shown to every friend by one character's chat; cross-cell object locals lost after a relog
+
+| | |
+|---|---|
+| Ticket | OT3-1580 (child of OT3-1063) |
+| Where | server/tools/scan-quests.mjs (`memberGatedSelfToggle` cross-object gates, `memberReads` -> member-reads.json); server/src/phase/viewmirror.ts `memberReplay`; server.ts `sendPhaseView`; core/content-table.ts `setMemberReads`; objects.lua `applyViewMembers`; engine mwlua/mwscriptbindings.cpp `getLocalScript` |
+| Who | every friend of a character who talked to Therdon (MS_JobHunt 20, Mournhold) |
+| Severity | medium (low-medium in play: a duplicate Therdon in the smithy for friends; the talker's own Therdon2 hidden after a relog) |
+| Status | fixed, unbaked (peer: phase tables; engine: C++ + client Lua) |
+
+## What
+
+Pass 45's lead (a). Therdon2Script (Craftsmen's Hall) Enables Therdon2 once `therdon.change == 1`
+(and Therdon alive), else Disables him. `therdon.change` is the character's own object local
+(OT3-113), written only by the dialogue-started TherdonCellCheck. World class, the peer ran it on
+the first talker's forwarded value: Therdon2 stood in the smithy for everyone, while friends who
+never talked still had Therdon in the tavern (finding 116 made that per character).
+
+Making it client class needed one more piece: a character's own locals reach their engine only
+with the cell they are filed under (cell-state replay). Therdon's `change` lives under the tavern,
+so after a relog a client entering the smithy first read 0 and hid Therdon2 for the character who
+had sent him there.
+
+## How to reproduce (before the fix)
+
+A talks to Therdon (MS_JobHunt 20) and changes cell. B visits the Craftsmen's Hall: Therdon2 is
+there for B too (and Therdon still in B's tavern). With only a class change: A relogs, goes straight
+to the smithy, Therdon2 is gone.
+
+## Fix
+
+- Scanner: a condition on another object's local (`therdon.change == 1`) is a member gate
+  (`<object>.<local>`); `memberGates` checks its writers on that object (plus bare Sets in that
+  object's own scripts). Retail diff: exactly therdon2script world -> client; Therdon2's ref
+  phase-relevant (disable, enable).
+- New table `member-reads.json` (`memberReads`): every placed ref whose local a CLIENT-class
+  script reads across objects (62 refs in retail; Therdon, Ilnori, the museum display, ...).
+- Server: the full PhaseView at join carries `members` (cellKey -> refKey -> local -> value): only
+  the character's OWN filed values of those locals, never a cell their screen shows (its cell state
+  covers it), bounded at 512.
+- Client: objects.lua loads the cell's store, resolves the ref and sets each local through the
+  cell-state replay path. Engine: `world.mwscript.getLocalScript` now configures the locals of a ref
+  whose cell has never been active (as the interpreter's member read does), so it can be set.
+
+## Proof
+
+questscan.test.ts "finding 117 ... Therdon2" fails on the old scanner. viewmirror.test.ts
+"finding 117" (pure + wired: Ann's relog gets `members`, Bob never). Lua runner "finding 117
+objects.lua". Needs an engine rebake and peer rebuild; no scenario run (C++ not compiled here).

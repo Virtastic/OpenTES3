@@ -200,7 +200,7 @@ end
 local viewOff = {}
 local viewQueue = {} -- { cellKey=, refs={ refKey -> bool } }, applied a few cells per frame
 local viewMuting = {} -- obj.id -> true: our own apply's script note, not worth a log line
-local viewStats = { full = 0, deltas = 0, cells = 0, off = 0, on = 0 }
+local viewStats = { full = 0, deltas = 0, cells = 0, off = 0, on = 0, members = 0 }
 local VIEW_CELLS_PER_TICK = 4
 -- Same poll, for locks a SCRIPT sets (a quest unlocking a door, a trap re-locking a chest):
 -- lockWatch only watches for 4 s after an activation, and a Lock with nobody touching the
@@ -2926,6 +2926,34 @@ local function applyViewCell(cellKey, refs)
     viewStats.cells = viewStats.cells + 1
 end
 
+-- Finding 117 (OT3-1580): the character's own locals of refs a client script reads from another
+-- cell (Therdon2Script at the smithy reads Therdon's `change`, filed under the tavern). They come
+-- with the full PhaseView (`members`): the cell's store is loaded, the ref resolved, and each local
+-- set by the same path as a cell-state replay, so the script reads the character's value after a
+-- relog instead of 0. The cell state replays them again when the cell loads (same values).
+local function applyViewMembers(cellKey, refs)
+    if type(cellKey) ~= 'string' or isChargenCell(cellKey) or type(refs) ~= 'table' or not (deps and deps.memberVarFn) then return end
+    local loaded = false
+    for refKey, vars in pairs(refs) do
+        guard.entry('PhaseView.members', function()
+            if type(refKey) ~= 'string' or type(vars) ~= 'table' then return end
+            local obj = resolveRefKey(refKey)
+            if not (obj and obj:isValid()) and not loaded then
+                loaded = true
+                loadCellStore(cellKey)
+                obj = resolveRefKey(refKey)
+            end
+            if not (obj and obj:isValid()) then return end
+            for name, value in pairs(vars) do
+                if type(name) == 'string' and type(value) == 'number' then
+                    deps.memberVarFn({ ref = obj, name = name, value = value, replay = true })
+                    viewStats.members = viewStats.members + 1
+                end
+            end
+        end)
+    end
+end
+
 handlers.MP_PhaseView = function(data)
     if mp.isSystem() or type(data) ~= 'table' or type(data.cells) ~= 'table' then return end
     if data.full == true then
@@ -2949,6 +2977,13 @@ handlers.MP_PhaseView = function(data)
             end
         end
         for cellKey, refs in pairs(back) do viewQueue[#viewQueue + 1] = { cellKey = cellKey, refs = refs } end
+        if type(data.members) == 'table' then -- finding 117 (OT3-1580)
+            for cellKey, refs in pairs(data.members) do
+                if type(cellKey) == 'string' and type(refs) == 'table' then
+                    viewQueue[#viewQueue + 1] = { cellKey = cellKey, members = refs }
+                end
+            end
+        end
         viewStats.full = viewStats.full + 1
         print('[mp] phase view: ' .. tostring(#viewQueue) .. ' cells queued')
         return
@@ -2967,7 +3002,7 @@ function objects.viewTick()
     local n = 0
     while n < VIEW_CELLS_PER_TICK and #viewQueue > 0 do
         local e = table.remove(viewQueue, 1)
-        applyViewCell(e.cellKey, e.refs)
+        if e.members then applyViewMembers(e.cellKey, e.members) else applyViewCell(e.cellKey, e.refs) end
         n = n + 1
     end
     if #viewQueue == 0 then
@@ -2979,7 +3014,7 @@ end
 -- For the tests and the scenario probe: what the mirror did, and whether refKey is held off by it.
 function objects.viewMirror(refKey)
     local s = { full = viewStats.full, deltas = viewStats.deltas, cells = viewStats.cells, off = viewStats.off,
-        on = viewStats.on, queued = #viewQueue }
+        on = viewStats.on, members = viewStats.members, queued = #viewQueue }
     if refKey ~= nil then s.held = viewOff[refKey] ~= nil end
     return s
 end

@@ -153,7 +153,7 @@ import { FactAdmin } from './phase/factadmin';
 import { PhaseCapture } from './phase/capture';
 import { EffectCheck } from './phase/effectcheck';
 import { gatedEnableRefs, lowerJournal, missedGatedEnables, missedStageEnables, stageEnableRefs, startedGatedEnables } from './phase/stageenable';
-import { mirrorDelta, mirrorFor, type ViewMirrorDeps } from './phase/viewmirror';
+import { memberReplay, mirrorDelta, mirrorFor, type ViewMirrorDeps } from './phase/viewmirror';
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
@@ -1660,11 +1660,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       return rec !== undefined && contentTable.effectTables?.baseSelfDisabled.has(rec.toLowerCase()) === true;
     } };
   const sendPhaseView = (p: Player): void => {
-    if (p.system === true || !p.charId || contentTable.enableTargets().size === 0) return; // no tables: nothing a script enables
-    const cells = mirrorFor(viewMirror, playerStore.getCached(p.charId)?.facts, (ck) => isChargenCell(ck) || cellsVisible(p.cellKey, ck));
+    if (p.system === true || !p.charId) return;
+    const doc = playerStore.getCached(p.charId);
+    const skip = (ck: string): boolean => isChargenCell(ck) || cellsVisible(p.cellKey, ck);
+    // Finding 117 (OT3-1580): + the character's own locals a client script reads across cells.
+    const members = memberReplay(doc?.memberVars, (rk) => contentTable.memberReadsOf(rk), skip);
+    const nm = Object.keys(members).length;
+    if (contentTable.enableTargets().size === 0 && nm === 0) return; // no tables: nothing a script enables
+    const cells = contentTable.enableTargets().size === 0 ? {} : mirrorFor(viewMirror, doc?.facts, skip);
     const n = Object.values(cells).reduce((a, l) => a + l.length, 0);
-    log('info', 'phase.view_mirror', { charId: p.charId, cells: Object.keys(cells).length, off: n });
-    p.peer.sendEvent('PhaseView', { full: true, cells } as unknown as JsLike);
+    log('info', 'phase.view_mirror', { charId: p.charId, cells: Object.keys(cells).length, off: n, memberCells: nm });
+    p.peer.sendEvent('PhaseView', { full: true, cells, ...(nm > 0 ? { members } : {}) } as unknown as JsLike);
   };
   const quests = new Quests({
     clockOffsetOf: (hours) => clockOffsetHours(hours, config.rules.restSky, config.rules.restClock ?? 'character'), // OT3-1063 finding 100

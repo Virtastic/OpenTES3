@@ -433,3 +433,12 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   retail diff is exactly those two scripts. Left world with reasons: Therdon2Script (cross-cell `therdon.change`
   needs a cross-cell member replay; lead for the next pass) and highPocketsScript (MS_HolyElf: RemoveItem + OnDeath).
   Journal-gated toggles were already client class; global-gated ones are unreferenced.
+
+## Pass 46 (2026-12-04): pass 45's leads
+
+- (a) **finding 117** (OT3-1580): Therdon2Script read Therdon's `change` across cells. A character's own
+  object locals read by a client script from another object (new table member-reads.json, 62 retail
+  refs) now come with the full PhaseView at login; the client loads the store and sets them (engine
+  getLocalScript configures never-active refs). Therdon2Script then moved to client (cross-object gate).
+- Retail scan diff (a): exactly therdon2script world -> client.
+- Not run: needs engine rebake + peer rebuild; the C++ change was not compiled (no docker).

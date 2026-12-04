@@ -191,9 +191,50 @@ export function deathGatedSelfDisable(text) {
  * gate), and a bare Enable. Returns those gate locals (non-empty), or null. The caller
  * (classifyScripts) still requires every writer of each gate to be a character's own (a dialogue
  * result, or a script that runs on the client); a local the peer's world scripts write stays world.
- * Another object's local (`therdon.change` in Therdon2Script) is not a gate: a character's locals
- * are replayed per cell, so a client reading a ref in another cell would see 0 after a relog.
+ * Finding 117 (OT3-1580): another object's local is a gate too (`therdon.change == 1` in
+ * Therdon2Script, which Enables Therdon at the smithy once he has left the tavern), returned as
+ * "<object>.<local>". A character's locals are replayed with the cell they are filed under, so a
+ * client reading one across cells would see 0 after a relog: memberReads (member-reads.json)
+ * names those refs, and the server restores them at login (viewmirror.ts memberReplay).
  */
+const MEMBER_COND = /^(?:"([^"]+)"|([a-z_][\w']*))\.([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/;
+
+/** Finding 117 (OT3-1580): the other objects' locals a script reads in a condition
+ *  (`if ( therdon.change == 1 )`), as [object, local] pairs, lowercased, sorted, deduplicated. */
+export function memberReadsOf(text) {
+  const out = new Set();
+  for (const raw of text.split(/\r?\n/)) {
+    const l = stripComment(raw).trim().toLowerCase();
+    const c = l.match(/^(?:if|elseif|while)\s*\((.*)\)$/);
+    if (!c) continue;
+    const re = /(?:"([^"]+)"|([a-z_][\w']*))\.([a-z_]\w*)/g;
+    let m;
+    while ((m = re.exec(c[1]))) out.add(`${m[1] ?? m[2]}\u0000${m[3]}`);
+  }
+  return [...out].sort().map((k) => k.split('\u0000'));
+}
+
+/** Finding 117 (OT3-1580): member-reads.json -- cellKey -> refKey -> [locals]: every placed ref
+ *  whose local a CLIENT-class script reads as `<object>.<local>` (other than through its own
+ *  attached script). A character's locals are filed per cell and replayed with that cell, so
+ *  after a relog such a script read 0 for a ref in a cell not loaded yet (Therdon2Script at the
+ *  smithy reading Therdon's `change` in the tavern). The server sends the character's own values
+ *  of these at login. */
+export function memberReads(placed, scripts, classes) {
+  const want = new Map(); // object id -> Set(local)
+  for (const [id, text] of scripts) {
+    if (classes[id]?.run !== 'client') continue;
+    const own = new Set(classes[id].attachedTo ?? []);
+    for (const [obj, v] of memberReadsOf(text)) if (!own.has(obj)) (want.get(obj) ?? want.set(obj, new Set()).get(obj)).add(v);
+  }
+  const out = {};
+  for (const [refKey, p] of placed) {
+    const vars = p.cell ? want.get(p.id) : undefined;
+    if (vars) (out[p.cell] ??= {})[refKey] = [...vars].sort();
+  }
+  return out;
+}
+
 export function memberGatedSelfToggle(text) {
   const lines = text.split(/\r?\n/).map((l) => stripComment(l).trim().toLowerCase()).filter(Boolean);
   const locals = new Set(), set = new Set(), gates = new Set();
@@ -216,6 +257,8 @@ export function memberGatedSelfToggle(text) {
     if (/^getdeadcount\s*,?\s*(?:"[^"]+"|\S+)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/.test(cond)) continue;
     const v = cond.match(/^([a-z_]\w*)\s*(==|>=|<=|!=|>|<|=)\s*-?\d+$/);
     if (v && locals.has(v[1])) { if (!set.has(v[1])) gates.add(v[1]); continue; }
+    const x = cond.match(MEMBER_COND);
+    if (x) { gates.add(`${x[1] ?? x[2]}.${x[3]}`); continue; } // finding 117: another object's local
     return null;
   }
   return toggles && gates.size ? [...gates].sort() : null;
@@ -1231,16 +1274,23 @@ function memberGates(db, classes, analysis, names, fromDialogue) {
     const gates = memberGatedSelfToggle(text);
     if (!gates) continue;
     let ok = true;
-    for (const g of gates) {
-      const re = new RegExp(`(^|\\n)\\s*set\\s+(${objs.map((o) => `"${esc(o)}"|${/\s/.test(o) ? '(?!)' : esc(o)}`).join('|')})\\.${esc(g)}\\s+to\\b`, 'i');
+    for (const gate of gates) {
+      // Finding 117: "<object>.<local>" is another object's local; its own scripts' bare Sets write it too.
+      const dot = gate.lastIndexOf('.');
+      const cross = dot > 0 && !objs.includes(gate.slice(0, dot));
+      const on = cross ? [gate.slice(0, dot)] : objs;
+      const g = dot > 0 ? gate.slice(dot + 1) : gate;
+      const re = new RegExp(`(^|\\n)\\s*set\\s+(${on.map((o) => `"${esc(o)}"|${/\s/.test(o) ? '(?!)' : esc(o)}`).join('|')})\\.${esc(g)}\\s+to\\b`, 'i');
       const bare = new RegExp(`(^|\\n)\\s*set\\s+${esc(g)}\\s+to\\b`, 'i');
       let writers = 0;
       for (const [sid, st] of db.scripts) {
-        if (sid === id || !re.test(st)) continue;
+        if (sid === id) continue;
+        const ownBare = cross && (classes[sid]?.attachedTo ?? []).some((o) => on.includes(o)) && bare.test(st);
+        if (!re.test(st) && !ownBare) continue;
         writers++;
         if (!mine(sid)) ok = false;
       }
-      for (const r of results) if (re.test(r.text) || (r.actor && objs.includes(r.actor) && bare.test(r.text))) writers++;
+      for (const r of results) if (re.test(r.text) || (r.actor && on.includes(r.actor) && bare.test(r.text))) writers++;
       if (!writers) ok = false;
     }
     if (ok) a.readsPlayer = [...new Set([...a.readsPlayer, 'member-gate'])].sort();
@@ -1935,6 +1985,8 @@ export function scan(files, opts = {}) {
   const evidence = evidenceChests(db.placed); // OT3-574
   report.evidenceChests = Object.values(evidence).reduce((n, c) => n + Object.keys(c).length, 0);
   // OT3-780, and the other NPCs whose dialogue lowers a bounty (OT3-1063 finding 052).
+  const memberReadRefs = memberReads(db.placed, db.scripts, classes); // finding 117 (OT3-1580)
+  report.memberReads = Object.values(memberReadRefs).reduce((n, c) => n + Object.keys(c).length, 0);
   const guards = guardRefs(db.placed, fineNpcs(db.dials, db.guardNpcs, db.npcClass, db.npcFaction));
   report.guardRefs = Object.values(guards).reduce((n, c) => n + Object.keys(c).length, 0);
   const blessings = blessingRefs(db.placed, db.scripts, db.attached, db.kinds); // OT3-945
@@ -1955,7 +2007,7 @@ export function scan(files, opts = {}) {
   // when it refuses a write of a global the character has no stored value for (core/quests.ts).
   const globalDefaults = Object.fromEntries([...db.globals].filter(([, v]) => Number.isFinite(v)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   report.globalDefaults = Object.keys(globalDefaults).length;
-  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, actors, evidence, guards, blessings, speakers, souls, stashes, globalDefaults, report };
+  return { cells: cellTable, quests, stages, scriptClasses: classes, storyKills, refs: refTables.refs, refEffects: refTables.effects, locks, positions, actors, evidence, guards, memberReads: memberReadRefs, blessings, speakers, souls, stashes, globalDefaults, report };
 }
 
 /*
@@ -2260,6 +2312,7 @@ export function writeTables(outDir, t) {
   if (t.actors) writeFileSync(join(outDir, 'actor-homes.json'), JSON.stringify(t.actors) + '\n');
   if (t.evidence) w('evidence-chests.json', t.evidence); // OT3-574
   if (t.guards) w('guard-refs.json', t.guards); // OT3-780 (optional for the server)
+  if (t.memberReads) w('member-reads.json', t.memberReads); // finding 117, OT3-1580 (optional for the server)
   if (t.blessings) w('blessing-refs.json', t.blessings); // OT3-945 (optional for the server)
   if (t.speakers) w('speaker-refs.json', t.speakers); // OT3-951 (optional for the server)
   if (t.souls) w('ref-souls.json', t.souls); // OT3-974 (optional for the server)

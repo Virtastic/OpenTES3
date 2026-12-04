@@ -700,6 +700,27 @@ export class ContentTable {
     this.guardRefKeys = out;
   }
   isGuardRef(refKey: string): boolean { return this.guardRefKeys?.has(refKey) ?? false; }
+
+  /** Finding 117 (OT3-1580): member-reads.json -- cellKey -> refKey -> [locals] a client-class
+   *  script reads from that ref across objects (tools/scan-quests.mjs memberReads), in the world's
+   *  key space. Unset = no table: nothing is replayed at login, as before. */
+  private rawMemberReads: Record<string, Record<string, unknown>> | undefined = undefined;
+  private memberReadVars = new Map<string, Set<string>>();
+  setMemberReads(table: Record<string, Record<string, unknown>>): void {
+    this.rawMemberReads = table;
+    const out = new Map<string, Set<string>>();
+    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      for (const [r, v] of Object.entries(refs)) {
+        if (!Array.isArray(v)) continue;
+        const names = v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64).map((x) => x.toLowerCase());
+        if (names.length > 0) out.set(r, new Set([...(out.get(r) ?? []), ...names]));
+      }
+    }
+    this.memberReadVars = out;
+  }
+  memberReadsOf(refKey: string): ReadonlySet<string> | undefined { return this.memberReadVars.get(refKey); }
+  get memberReadCount(): number { return this.memberReadVars.size; }
   get guardRefCount(): number { return this.guardRefKeys?.size ?? 0; }
 
   /** OT3-945: blessing-refs.json -- cellKey -> refKey -> the spells the placed object's script casts
@@ -845,6 +866,7 @@ export class ContentTable {
     this.setRefPositions(this.rawRefPositions);
     if (this.rawEvidenceChests) this.setEvidenceChests(this.rawEvidenceChests); // OT3-574
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
+    if (this.rawMemberReads) this.setMemberReads(this.rawMemberReads); // finding 117 (OT3-1580)
     if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
@@ -1207,6 +1229,13 @@ export class ContentTable {
         log('info', 'content_table.guard_refs', { refs: table.guardRefCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_guard_refs', { error: String(err) });
+      }
+      // Finding 117 (OT3-1580): the refs whose locals a client script reads across cells. Missing = none.
+      try {
+        table.setMemberReads(JSON.parse(await readFile(join(phaseDir, 'member-reads.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.member_reads', { refs: table.memberReadCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_member_reads', { error: String(err) });
       }
       // OT3-945: the objects whose scripts cast at the player. Missing = none: a blessing a shrine's
       // script casts on the client is refused as an unknown active spell, as before.

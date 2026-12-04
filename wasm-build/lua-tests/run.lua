@@ -23105,6 +23105,52 @@ local okV, errV = pcall(function() for _, role in ipairs({ 'client', 'peer' }) d
   package.loaded['scripts.mp.objects'] = nil
 end end)
 check('OT3-723: the phase view block ran whole', okV, tostring(errV))
+
+-- Finding 117 (OT3-1580): the character's own locals a client script reads across cells come with
+-- the full view (`members`): the store is loaded, the ref resolved, each local set as a replay.
+print('finding 117 objects.lua -- MP_PhaseView members: cross-cell locals restored at login')
+local okM, errM = pcall(function()
+  package.loaded['scripts.mp.objects'] = nil
+  package.loaded['scripts.mp.retry'] = nil
+  package.loaded['scripts.mp.outbox'] = nil
+  local env = stubs.install({ system = false })
+  local U = package.loaded['openmw.util']
+  U.transform = U.transform or { rotateZ = function(z) return { rotZ = z } end }
+  local ty = package.loaded['openmw.types']
+  ty.Weapon = ty.Weapon or {}
+  ty.Weapon.TYPE = ty.Weapon.TYPE or { Arrow = 12, Bolt = 13, MarksmanThrown = 11 }
+  local MP = package.loaded['openmw.mp']
+  MP.isSystem = function() return false end
+  MP.sendEvent = function() end
+  local W = package.loaded['openmw.world']
+  local loaded = {}
+  local therdon = { id = 'therdon', cell = 'mournhold, the winged guar', enabled = true, contentFile = 'Tribunal.esm', isValid = function() return true end }
+  local prop = { id = 'prop', cell = 'imperial prison ship', enabled = true, contentFile = 'Morrowind.esm', isValid = function() return true end }
+  local byIndex = { [12510] = therdon, [30] = prop }
+  env.core.getFormId = function(_, index) return index end
+  W.getObjectByFormId = function(index)
+    local o = byIndex[index]
+    return (o and loaded[o.cell]) and o or nil
+  end
+  W.getCellByName = function(name) return { getAll = function() loaded[name] = true; return {} end } end
+  W.getExteriorCell = function(x, y) return { getAll = function() loaded[x .. ',' .. y] = true; return {} end } end
+  local applied = {}
+  local objects = require('scripts.mp.objects')
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, noticeFn = function() end,
+    memberVarFn = function(d) applied[#applied + 1] = d end })
+  objects.handlers.MP_PhaseView({ full = true, cells = {}, members = {
+    ['mournhold, the winged guar'] = { ['c:12510:1'] = { change = 1, bad = 'x' } },
+    ['imperial prison ship'] = { ['c:30:1'] = { state = 2 } },
+    [5] = { x = 1 } } })
+  for _ = 1, 4 do objects.viewTick() end
+  check('client: the tavern store is loaded and Therdon\'s change set as a replay',
+    loaded['mournhold, the winged guar'] == true and #applied == 1 and applied[1].ref == therdon and applied[1].name == 'change'
+      and applied[1].value == 1 and applied[1].replay == true, tostring(#applied))
+  check('client: never a chargen cell', not loaded['imperial prison ship'])
+  check('client: the mirror counts it', objects.viewMirror().members == 1)
+  package.loaded['scripts.mp.objects'] = nil
+end)
+check('finding 117: the members block ran whole', okM, tostring(errM))
 do
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('objects.tick applies the phase view a few cells per frame',

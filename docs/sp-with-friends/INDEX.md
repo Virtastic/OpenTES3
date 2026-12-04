@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 116.
+The next finding is 118.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -237,3 +237,4 @@ The next finding is 116.
 | 114 | A refused shelf purchase (finding 113) was taken back out of the pack but the gold was never refunded | barter, items | low-medium | fixed, unbaked (engine: objects.lua; OT3-1573). Neighbour-cell gap: 0 retail cases | [114](114-barter-shelf-refusal-not-refunded.md) |
 | 115 | A script-placed effect ring (glenmoril_ring_bm, hroldar_ring, ulfgar_ring, ritual_ring) stayed placed after its own SetDelete: every later visitor, and the placer after a relog, rebuilt it and replayed its visual | scripts, placements, multiplayer visuals | low | fixed, unbaked (server; OT3-1575) | [115](115-script-deleted-placement-kept.md) |
 | 116 | MS_JobHunt's Ilnori Faustus and Therdon left for every friend when one character talked to them: their self-Disable, gated by a local only the character's dialogue-started script sets, ran on the sim peer (053's class; audit of every retail member: Therdon2 and High Pockets left world, reasons in the file) | sim peer, quests, per-character world | medium | fixed, unbaked (peer: phase tables; OT3-1579) | [116](116-member-gated-self-disable-on-peer.md) |
+| 117 | Therdon2 (MS_JobHunt) shown to every friend by one character's chat; a character's object locals read across cells (Therdon's `change`) were lost after a relog | per-character world, quests (Tribunal), persistence (relog) | medium | fixed, unbaked (engine C++ + Lua, peer; OT3-1580) | [117](117-cross-cell-member-locals-therdon2.md) |

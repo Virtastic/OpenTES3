@@ -69,7 +69,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number> };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>> };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -656,6 +656,35 @@ test('finding 116: a self-disable gated by a local only the character writes (Il
   const key = (id: string) => `c:${room.indexOf(id) + 1}:0`;
   assert.deepEqual(t.refs.craftsmen?.[key('ilnori_faustus')]?.ops, ['disable'], JSON.stringify(t.refs));
   assert.equal(t.refs.craftsmen?.[key('twin')], undefined);
+});
+
+// OT3-1580 (finding 117): Therdon2Script (the smithy) Enables Therdon there once his tavern self's
+// `change` is 1 -- another object's local, written only by the dialogue-started TherdonCellCheck.
+// On the peer the first talker's value showed Therdon2 to everyone. Now a member-gate (client
+// class, ref phase-relevant), and member-reads.json names Therdon's ref so the server can restore
+// the character's own `change` at login. A twin whose gate a world script writes stays world.
+test('finding 117: a toggle gated by ANOTHER object\'s local only the character writes (Therdon2) is client class; member-reads names that ref', () => {
+  const t2 = 'Begin Therdon2Script\n\nshort giveitem\nshort nolore\nshort doonce\nshort doonceB\n\nif ( therdon.change == 1 )\n\tif ( getdeadcount therdon < 1 )\n\t\tif ( doonce = 0 )\n\t\t\tEnable\n\t\t\tset doonce to 1\n\t\tendif\n\tendif\nelseif ( doonceB = 0 )\n\tDisable\n\tset doonceB to 1\nendif\n\nEnd';
+  const t = run([[
+    glob('gamehour'),
+    dial('smithing work', 0),
+    info({ id: 'i1', actor: 'therdon', result: 'Journal "MS_JobHunt" 20\r\nStartScript TherdonCellCheck' }),
+    scpt('therdoncellcheck', 'Begin TherdonCellCheck\n\nif ( CellChanged == 1 )\n\tset therdon.change to 1\n\tStopScript, TherdonCellCheck\nendif\n\nEnd'),
+    scpt('therdonscript', 'Begin TherdonScript\n\nshort change\nshort doonce\n\nif ( doonce = 0 )\n\tif ( change == 1 )\n\t\tDisable\n\t\tset doonce to 1\n\tendif\nendif\n\nEnd'),
+    npc('therdon', 'TherdonScript'),
+    scpt('therdon2script', t2), npc('therdon2', 'Therdon2Script'),
+    scpt('twinscript', 'Begin TwinScript\nshort change\nEnd'), npc('twin', 'TwinScript'),
+    scpt('twin2script', t2.replace('Therdon2Script', 'Twin2Script').replace(/therdon/g, 'twin')), npc('twin2', 'Twin2Script'),
+    scpt('twinworld', 'Begin TwinWorld\nif ( GetSecondsPassed > 0 )\n\tset twin.change to 1\nendif\nEnd'), npc('lone', 'TwinWorld'),
+    cellRefs('Tavern', [[1, 'therdon'], [3, 'twin'], [5, 'lone']]),
+    cellRefs('Smithy', [[2, 'therdon2'], [4, 'twin2']]),
+  ]]);
+  const c = t.classes;
+  assert.deepEqual([c.therdon2script.run, c.therdon2script.analysis.readsPlayer], ['client', ['member-gate']]);
+  assert.equal(c.twin2script.run, 'world', 'a gate the peer\'s own world script writes stays world');
+  assert.deepEqual(t.refs.smithy?.['c:2:0']?.ops, ['disable', 'enable'], JSON.stringify(t.refs.smithy));
+  assert.equal(t.refs.smithy?.['c:4:0'], undefined);
+  assert.deepEqual(t.memberReads, { tavern: { 'c:1:0': ['change'] } }, 'only refs a CLIENT script reads across objects');
 });
 
 test('OT3-717: phase-ref-effects.json names each stage\'s writers (a dialogue result, a script, a StartScript chain\'s last script)', () => {
