@@ -14,7 +14,7 @@ import { WebSocket } from 'ws';
 import { loadConfig, assertMultiplayer, harnessAuthExposure, type Config, type DeepPartial } from './config';
 import { logProfileCheck } from './configcheck';
 import { ownersWithoutTotp } from './net/admin/totp-store';
-import { AccountStore, setReservedNpcNames, roleAtLeast } from './core/accounts';
+import { AccountStore, setReservedNpcNames, roleAtLeast, nameHeldInCreation } from './core/accounts';
 import { ContentTable, guildStashMember, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
 import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
@@ -1489,7 +1489,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // left alone.
     // Same sink the movement envelope feeds: anomalies are what moderation acts on.
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind),
-    characterNameRefusal: (player, name) => accounts.characterNameRefusalMsg(name, player.accountKey),
+    // Finding 102: the slots, then the names other characters still in creation have taken (no
+    // slot is written until ChargenComplete, so two friends in creation at once both got one name).
+    characterNameRefusal: (player, name) => accounts.characterNameRefusalMsg(name, player.accountKey)
+      ?? (nameHeldInCreation(name, player.accountKey, roster.inWorld()
+        .filter((p) => p.id !== player.id && p.inChargen === true && p.system !== true && p.bot !== true)
+        .map((p) => ({ accountKey: p.accountKey, name: playerStore.getCached(p.charId)?.appearance?.name })))
+        ? msg('srv.name.taken') : null),
     onCharacterNamed: (player, name) => {
       // TRACKED: this writes the name the player typed in chargen onto their slot. Untracked,
       // a shutdown landing between the read and the write both loses the name and throws from

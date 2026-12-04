@@ -195,6 +195,22 @@ export function characterNameKey(name: string): string {
   return name.trim().normalize('NFC').toLowerCase();
 }
 
+/** OT3-1063 finding 102: a name typed in character creation by a character still in it. Creation
+ *  writes no slot until ChargenComplete (adoptCharacter), so characterNameTaken, which reads the
+ *  slots, cannot see it: two friends in the census office at once could both take "Nerevar" and
+ *  both keep it. The world asks this with its live characters in creation (server.ts); the
+ *  caller's own account never clashes, as with the slots. */
+export function nameHeldInCreation(name: string, exceptAccountKey: string,
+  inCreation: Iterable<{ accountKey: string; name: string | undefined }>): boolean {
+  const want = characterNameKey(name);
+  const me = exceptAccountKey.toLowerCase();
+  for (const c of inCreation) {
+    if (c.accountKey.toLowerCase() === me || typeof c.name !== 'string') continue;
+    if (characterNameKey(c.name) === want) return true;
+  }
+  return false;
+}
+
 export function characterNameProblem(name: string): string | null {
   return characterNameProblemMsg(name)?.text ?? null;
 }

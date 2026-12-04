@@ -230,3 +230,10 @@ OT3-1537).
   fight. A visible page whose JS hangs (a long load stall) is lag, the same as a slow machine. Not changed.
 - **(b) The 10 fps scenario.** s1548 (OT3-1557) throttles B to about 10 fps by CDP. B's blows alone must hurt a peer
   creature, both friends then kill it, and with real checks on no refusal or move counter moves. Not run.
+
+## 2026-12-04 pass 30: SP mods online, imported saves, chargen together, browser locale
+
+- **(1) Single-player mods online.** No defect by reading. Player mods mount only when `__omwSpSource` is set, and that is never set online (`!__omwMPEnabled`). Single player has its own storage subtree (spsaves.js rewriteCfg), and the `src=local` path is single player only. Online uses only the operator's mwdata-mods.json, and content is checked against the server's (BAD_CONTENT).
+- **(2) Imported saves.** No defect: import-save writes only to single player's store, and online has no client save path.
+- **(3) Two characters in creation at once.** Found and fixed: finding 102 (OT3-1558), the same name taken twice. The chargen cells are already a private view per character (OT3-278); the escort, loot and toggles were read clean.
+- **(4) Browser locale.** No defect. l10n.js changes page text only. Client JS/Lua parse nothing in a locale-dependent way: there is no toLocale*/localeCompare on the wire. The world always runs the server's English data, even for French or German owners (editions.ts), so cell names matched by name hold.
