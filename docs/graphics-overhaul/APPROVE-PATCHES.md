@@ -70,6 +70,13 @@ Details per patch (switches, costs, proof runs):
 - `K1-unref-image.diff` (OT3-1653, not part of the 15, not applied) also `git apply --check`s clean on top of the
   stacked tree and on ba3f4fead alone.
 
+## Stack check (pass 195, fresh `git archive` of OpenTES3 da7d751d3): 17 diffs
+- `stack-check.sh` order is now the 15 plus `K34-lowtier-caches` then `K1-unref-image` (both opt-in by tier: low only,
+  `?lowcache=0` / `?unrefimg=0|1`). Run under `ci/capped.sh 4` during the hotfix 11 proof (CPU light).
+- All 17 `git apply` rc 0 in order; union of 18 named test files (adds `k1-unref-image.test.ts`) **182 tests, 172 pass,
+  0 fail, 10 skip**; `tsc --noEmit` **rc 0**; Lua runner **4360 passed, 0 failed, RUNNER COMPLETE**. Stack rc 0.
+- Post-proof measurement: gfx-batch item 44 (below in SESSION-LOG pass 195), reader `gfx-batch-read.mjs 44`.
+
 ## Stack check (pass 182, fresh `git archive` of OpenTES3 d5d526757)
 - `stack-check.sh` on d5d526757 (after OT3-1220/1202, OT3-1642, OT3-1644, OT3-1646/1648, OT3-1650, the OT3-1074
   pipeline counter). First run: `rank1-all.diff` FAILED on `wg_perf_test.cpp` (OT3-1074 added `pipelineTotals()`

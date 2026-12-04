@@ -2282,3 +2282,19 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
   sound cache 16/24, preload cache 4/8, preload instances false, composite map 256; `?lowcache=0` opt-out. All keys in
   settings-default.cfg and read by the engine (soundbuffer.cpp, scene.cpp, renderingmanager.cpp). Test fails before,
   42/42 after, alone and on the 15-stack; tsc 0. Preload lines save ~0 today; composite 256 is a low-tier look call.
+
+## 2026-12-04: research pass 195 (stack-check 17 + memory A/B plan)
+- `~/opentes3-work/gfx-diffs-combined/stack-check.sh`: ORDER adds `K34-lowtier-caches K1-unref-image` after
+  `look-OT3-1651` (old copy `stack-check.sh.bak-p195`). On da7d751d3 under `ci/capped.sh 4`: **17/17 apply rc 0; 18 test
+  files, 182 tests, 0 fail, 10 skip; tsc 0; Lua 4360/0 RUNNER COMPLETE; rc 0.** Details in APPROVE-PATCHES.md.
+- **Post-proof item 44 (NOT RUN; NEXT_ENGINE list in `gfx-batch.sh`):** the low-tier memory A/B for K1 (OT3-1653) and
+  K3+K4 (OT3-1654). Needs a bake that holds K1 + K34 + ba3f4fead (usedMb/jsMb). 8 runs: s1280 (`DRAWUP_TIER=low`,
+  `DRAWUP_QUERY`) and s1549 cell crossing (`MEASURE_TIER=low`, `S1549_QUERY`), each with cells base
+  (`&unrefimg=0&lowcache=0`), k1, k34, both. ~1.6 h, ~2 GB. Run:
+  `GFX_SWEEP_WT=<pinned> GFX_ENGINE_TAG=<bake> GFX_PEER_TAG=<bake> bash ~/opentes3-work/gfx-batch.sh 44-du-base 44-du-k1 44-du-k34 44-du-both 44-cx-base 44-cx-k1 44-cx-k34 44-cx-both`.
+- Reader `gfx-batch-read.mjs 44`: usedMb p50/max, jsMb max, usedMb+jsMb max, worstFrameMs p95 from every `[mem]` and
+  `[telemetry]` line of the client logs; marks a cell UNCHECKED when its log never shows the query. Bars: K1 ADOPT if
+  usedMb max drops >= 60 MB on both scenarios with jsMb up <= 20 MB; K34 ADOPT if usedMb+jsMb max drops >= 40 MB; the
+  crossing worst p95 (both vs base) may rise <= 15%. Note: `[mem]` lines print only past a budget, so `[telemetry]` is
+  the steady source. Checks: `bash -n` on both scripts, `node --check`, fixture `gfx-batch-read-fixture.sh` rc 0 with
+  no READER ERROR (item 44 prints K1 -95/-95 ADOPT, K34 -50/-50 ADOPT, hitch OK). Backups `*.bak-p195`.
