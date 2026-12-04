@@ -23,6 +23,7 @@ import { Authority, snapshotEntryKey, snapshotWithHomes, withoutSnapshotActor, t
 import { CellQueue } from '../world/cellqueue';
 import { CellStore, cellMapFull, depositsOver, emptyCellDoc, type CellDoc, type ContainerItems } from '../persist/cellstore';
 import { log } from '../log';
+import { levStockIds } from './organic-loot';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
 import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
@@ -681,6 +682,7 @@ export function restockFixedStock(cont: CellDoc['containers'][string], nowH: num
     if (b) b.n += o.n; else base.set(k, { id: o.id, n: o.n });
   }
   const restocking = new Set((cont.restock ?? []).map((r) => r.id.toLowerCase()));
+  for (const k of levStockIds(cont.levStock)) restocking.add(k); // OT3-1608: re-rolled, not refilled
   const held = new Map<string, number>();
   for (const i of cont.items) held.set(i.id.toLowerCase(), (held.get(i.id.toLowerCase()) ?? 0) + i.n);
   const out = cont.fixedOutAt ?? {};
@@ -716,6 +718,7 @@ export function noteStockShort(cont: CellDoc['containers'][string], itemId: stri
   const k = itemId.toLowerCase();
   if (cont.gold === undefined || !cont.origin || k === GOLD || cont.fixedOutAt?.[k] !== undefined || never(k)) return false;
   if (cont.restock?.some((r) => r.id.toLowerCase() === k)) return false;
+  if (levStockIds(cont.levStock).has(k)) return false; // OT3-1608
   const base = cont.origin.reduce((n, o) => n + (o.id.toLowerCase() === k ? o.n : 0), 0);
   if (base === 0) return false; // something a player sold in: it never comes back
   const have = cont.items.reduce((n, i) => n + (i.id.toLowerCase() === k ? i.n : 0), 0);
@@ -1351,6 +1354,12 @@ export class WorldState {
   /** OT3-1607 (finding 137): this character's own roll of a plant (organic-loot.json at their
    *  level); undefined = the tables do not know the ref, so the copy is the shared row's. */
   organicRoll?: (cellKey: string, refKey: string, player: Player) => ContainerItems | undefined;
+  /** OT3-1608 (finding 138): a merchant ref's restocking levelled entries (organic-loot.json restock);
+   *  the first-seen units they spawned (seedLevStock); the 24h restock's re-roll at the opener's
+   *  level (restockLevelled), returning the units added. Unset = levelled stock refills as fixed stock. */
+  merchantLevEntries?: (cellKey: string, refKey: string) => [number, string][] | undefined;
+  seedLevStock?: (origin: ContainerItems, entries: [number, string][]) => CellDoc['containers'][string]['levStock'];
+  restockLevRoll?: (cont: CellDoc['containers'][string], player: Player) => number;
   /** OT3-278 (wire F3): 'observe' counts a reach miss on a content position and lets it through;
    *  'enforce' refuses one past REACH_FAR; 'off' = the old rule (known positions only). */
   reachCheck: 'observe' | 'enforce' | 'off' = 'observe';
@@ -6192,6 +6201,13 @@ export class WorldState {
               .map((i) => ({ ...i }));
             if (restock.length) cont.restock = restock;
           }
+          // OT3-1608 (finding 138): the record's restocking LEVELLED entries (the tables'), and
+          // which first-seen units each spawned: the 24h restock rolls the sold ones again.
+          const lev = this.merchantLevEntries?.(cellKey, ref.key);
+          if (lev && cont.origin) {
+            const seeded = this.seedLevStock?.(cont.origin, lev);
+            if (seeded?.length) cont.levStock = seeded;
+          }
         }
         // OT3-678: a stripped corpse with nothing left is canonical, not "nobody looked yet".
         if (corpseStrip && cont.stateSeq < 2) cont.stateSeq = 2;
@@ -6249,6 +6265,12 @@ export class WorldState {
         // duped every unique a merchant held (Creeper's one-off loot); `restock` names only the
         // negative-count entries, and only the shortfall comes back.
         if (cont.restock && restockStock(cont.items, cont.restock) > 0) changed = true;
+        // OT3-1608 (finding 138): the levelled entries' sold units, rolled afresh at the opener's level.
+        if (cont.levStock && this.restockLevRoll && !player.system) {
+          const n = this.restockLevRoll(cont, player);
+          if (n > 0) { changed = true; log('info', 'world.merchant_lev_restock', { cellKey, key: ref.key, player: player.name, units: n }); }
+          this.cells.markDirty(cellKey);
+        }
         // OT3-367: what players sold in, still there a restock later, goes (stock stays bounded).
         if (cont.origin) {
           const exp = expireSoldStock(cont.items, cont.origin, cont.soldSeen, (k) => this.questItems.has(k));

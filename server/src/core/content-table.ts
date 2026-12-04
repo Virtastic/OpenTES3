@@ -639,14 +639,23 @@ export class ContentTable {
     const t = parseOrganicLoot(raw);
     this.organicLoot = t;
     this.organicRefs = {};
+    this.restockRefs = {};
     if (!t) return;
     for (const [cell, refs] of Object.entries(remapTableKeys(t.refs, this.scanIdxMap) ?? {})) this.organicRefs[cell.toLowerCase()] = refs;
+    this.restockRefs = {};
+    for (const [cell, refs] of Object.entries(remapTableKeys(t.restockRefs ?? {}, this.scanIdxMap) ?? {})) this.restockRefs[cell.toLowerCase()] = refs;
   }
   /** The levelled entries a character's copy of this plant is rolled from; undefined = not one. */
   organicEntries(cellKey: string, refKey: string): [number, string][] | undefined {
     const id = this.organicRefs[cellKey.toLowerCase()]?.[refKey];
     return id === undefined ? undefined : this.organicLoot?.conts[id];
   }
+  /** OT3-1608 (finding 138): a merchant ref's restocking levelled entries; undefined = none known. */
+  merchantLevEntries(cellKey: string, refKey: string): [number, string][] | undefined {
+    const id = this.restockRefs[cellKey.toLowerCase()]?.[refKey];
+    return id === undefined ? undefined : this.organicLoot?.restock?.[id];
+  }
+  private restockRefs: Record<string, Record<string, string>> = {};
   get organicRefCount(): number { return Object.values(this.organicRefs).reduce((n, c) => n + Object.keys(c).length, 0); }
   refPosition(cellKey: string, refKey: string): { x: number; y: number; z: number } | undefined {
     const p = this.refPositions[cellKey.toLowerCase()]?.[refKey];

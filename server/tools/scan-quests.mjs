@@ -755,6 +755,7 @@ export function load(files) {
   const spellTypes = new Map();   // OT3-1063 finding 109: SPEL id -> SPDT type (2 disease, 3 blight)
   const contItems = new Map();    // OT3-1607 (finding 137): CONT id -> its NPCO entries [count, id]
   const levItems = new Map();     // ... and LEVI id -> { cn, fl, e: [[id, level]] }
+  const actorItems = new Map();   // OT3-1608 (finding 138): NPC_/CREA id -> its NPCO entries [count, id]
   const names = files.map((f) => f.replace(/^.*[\\/]/, '').toLowerCase());
   for (const [fi, f] of files.entries()) {
     let dial = null;
@@ -865,7 +866,11 @@ export function load(files) {
         const s = sub(rec, 'SCRI');
         const id = zstr(sub(rec, 'NAME')).toLowerCase();
         if (id && INTERACTABLE.has(t)) kinds.set(id, t);
-        if (id && (t === 'NPC_' || t === 'CREA')) actorIds.add(id); // OT3-1063 (finding 048)
+        if (id && (t === 'NPC_' || t === 'CREA')) {
+          actorIds.add(id); // OT3-1063 (finding 048)
+          // OT3-1608 (finding 138): a merchant's restocking levelled entries are rolled from it.
+          actorItems.set(id, rec.subs.filter(([k, v]) => k === 'NPCO' && v.length >= 5).map(([, v]) => [v.readInt32LE(0), zstr(v.subarray(4, 36))]));
+        }
         // OT3-585: a container that refills (CONT FLAG: 1 Organic, 2 Respawns), so the server never
         // has to take a client's word for it. A later record replaces an earlier one's flags.
         // OT3-780: an NPC of class Guard (CNAM), the last record's class winning.
@@ -910,7 +915,7 @@ export function load(files) {
     if (!refsById.has(id)) refsById.set(id, []);
     refsById.get(id).push({ refKey, cell });
   }
-  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction, spellTypes, contItems, levItems };
+  return { scripts, startup, globals, attached, actorAttached, dials, cells, refCells, refsById, interiors, placed, kinds, organic, emptyConts, guardNpcs, actorIds, npcClass, npcFaction, spellTypes, contItems, levItems, actorItems };
 }
 
 // OT3-278 (wire F3): what a player can reach for -- containers, doors, activators, the carryable
@@ -938,8 +943,8 @@ export function refPositions(placed, kinds, organic = new Set()) {
  *  reach, nested lists included ({ lists: id -> { cn, fl, e } }), and their placed refs
  *  ({ refs: cellKey -> refKey -> cont id }). The server rolls each character's own copy of a plant
  *  from it, as vanilla rolls the plant at each regrowth (core/organic-loot.ts). */
-export function organicLoot(placed, organic, contItems = new Map(), levItems = new Map()) {
-  const lists = {}, conts = {}, refs = {};
+export function organicLoot(placed, organic, contItems = new Map(), levItems = new Map(), actorItems = new Map()) {
+  const lists = {}, conts = {}, refs = {}, restock = {}, restockRefs = {};
   const reach = (id, depth = 0) => {
     const l = levItems.get(id.toLowerCase());
     if (!l || depth > 8 || lists[id.toLowerCase()]) return;
@@ -953,7 +958,16 @@ export function organicLoot(placed, organic, contItems = new Map(), levItems = n
     for (const [, e] of es) reach(e);
   }
   for (const [refKey, p] of placed) if (conts[p.id]) (refs[p.cell] ??= {})[refKey] = p.id;
-  return { lists, conts, refs };
+  // OT3-1608 (finding 138): an actor's RESTOCKING (negative-count) levelled entries, and its placed
+  // refs: the server re-rolls the sold units at each merchant restock, as ContainerStore::restock.
+  for (const [id, es] of actorItems) {
+    const lev = es.filter(([n, e]) => n < 0 && levItems.has(e.toLowerCase()));
+    if (!lev.length) continue;
+    restock[id] = lev;
+    for (const [, e] of lev) reach(e);
+  }
+  for (const [refKey, p] of placed) if (restock[p.id] && p.cell) (restockRefs[p.cell] ??= {})[refKey] = p.id;
+  return { lists, conts, refs, restock, restockRefs };
 }
 
 /** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1 for every placed NPC or
@@ -2089,9 +2103,10 @@ export function scan(files, opts = {}) {
     allLocked: [...db.placed.values()].filter(contentLocked).length };
   const positions = refPositions(db.placed, db.kinds, db.organic);
   report.refPositions = { cells: Object.keys(positions).length, refs: Object.values(positions).reduce((n, c) => n + Object.keys(c).length, 0) };
-  const loot = organicLoot(db.placed, db.organic, db.contItems, db.levItems); // OT3-1607 (finding 137)
+  const loot = organicLoot(db.placed, db.organic, db.contItems, db.levItems, db.actorItems); // OT3-1607 (finding 137)
   report.organicLoot = { conts: Object.keys(loot.conts).length, lists: Object.keys(loot.lists).length,
-    refs: Object.values(loot.refs).reduce((n, c) => n + Object.keys(c).length, 0) };
+    refs: Object.values(loot.refs).reduce((n, c) => n + Object.keys(c).length, 0),
+    restockActors: Object.keys(loot.restock).length, restockRefs: Object.values(loot.restockRefs).reduce((n, c) => n + Object.keys(c).length, 0) };
   const actors = actorHomes(db.placed, db.actorIds); // OT3-1063 (finding 048)
   report.actorHomes = Object.values(actors).reduce((n, c) => n + Object.keys(c).length, 0);
   const evidence = evidenceChests(db.placed); // OT3-574

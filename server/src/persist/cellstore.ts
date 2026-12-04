@@ -272,6 +272,9 @@ export interface CellDoc {
     // short. The shortfall comes back [economy] fixedStockRestockHours later (worldstate.ts
     // restockFixedStock); a sale back that covers it clears the stamp.
     fixedOutAt?: Record<string, number>;
+    // OT3-1608 (finding 138): a merchant's restocking LEVELLED entries (list, |count|, what each
+    // spawned); the 24h restock re-rolls the sold units (core/organic-loot.ts restockLevelled).
+    levStock?: { l: string; n: number; got: { id: string; n: number }[] }[];
     // OT3-82: each character's own copy, made on its first take/put (charId -> view).
     // `items` above stays the shared roll a character without a view sees.
     views?: Record<string, { items: ContainerItems; stateSeq: number; atH?: number; roll?: ContainerItems }>; // roll: OT3-1607

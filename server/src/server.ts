@@ -16,7 +16,7 @@ import { logProfileCheck } from './configcheck';
 import { ownersWithoutTotp } from './net/admin/totp-store';
 import { AccountStore, setReservedNpcNames, roleAtLeast, nameHeldInCreation } from './core/accounts';
 import { ContentTable, guildStashMember, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
-import { rollContainer } from './core/organic-loot'; // OT3-1607
+import { rollContainer, seedLevStock, restockLevelled } from './core/organic-loot'; // OT3-1607, OT3-1608
 import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
 import { exportDataDir, summariseMetrics } from './net/admin/ops';
@@ -462,6 +462,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (!entries || !contentTable.organicLoot) return undefined;
     const level = playerStore.getCached(p.charId)?.stats?.level;
     return rollContainer(entries, contentTable.organicLoot.lists, typeof level === 'number' && level > 0 ? level : 1, Math.random);
+  };
+  // OT3-1608 (finding 138): a merchant's levelled restock is rolled again, as vanilla's restock.
+  world.merchantLevEntries = (cellKey, refKey) => contentTable.merchantLevEntries(cellKey, refKey);
+  world.seedLevStock = (origin, entries) => contentTable.organicLoot ? seedLevStock(origin, entries, contentTable.organicLoot.lists) : undefined;
+  world.restockLevRoll = (cont, p) => {
+    if (!cont.levStock || !contentTable.organicLoot) return 0;
+    const level = playerStore.getCached(p.charId)?.stats?.level;
+    return restockLevelled(cont.items, cont.origin, cont.levStock, contentTable.organicLoot.lists, typeof level === 'number' && level > 0 ? level : 1, Math.random);
   };
   world.reachCheck = config.limits.reachCheck;
   world.acceptScriptOrders = config.sharing.scriptClasses === true; // OT3-561

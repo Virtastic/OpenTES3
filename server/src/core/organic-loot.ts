@@ -15,6 +15,10 @@ export interface OrganicLoot {
   conts: Record<string, [number, string][]>;
   /** cellKey -> refKey -> lower-cased CONT id */
   refs: Record<string, Record<string, string>>;
+  /** OT3-1608 (finding 138): lower-cased NPC_/CREA id -> its restocking levelled entries [count < 0, LEVI id] */
+  restock?: Record<string, [number, string][]>;
+  /** cellKey -> refKey -> lower-cased actor id, for the actors in `restock` */
+  restockRefs?: Record<string, Record<string, string>>;
 }
 
 export const LEV_EACH = 1;
@@ -78,5 +82,106 @@ export function parseOrganicLoot(raw: unknown): OrganicLoot | undefined {
     conts[id.toLowerCase()] = es.filter((x) => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'string') as [number, string][];
   }
   const refs = (r.refs && typeof r.refs === 'object' ? r.refs : {}) as Record<string, Record<string, string>>;
-  return { lists, conts, refs };
+  const restock: Record<string, [number, string][]> = {};
+  for (const [id, es] of Object.entries((r.restock ?? {}) as Record<string, unknown>)) {
+    if (!Array.isArray(es)) continue;
+    restock[id.toLowerCase()] = es.filter((x) => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'string') as [number, string][];
+  }
+  const restockRefs = (r.restockRefs && typeof r.restockRefs === 'object' ? r.restockRefs : {}) as Record<string, Record<string, string>>;
+  return { lists, conts, refs, restock, restockRefs };
+}
+
+// ---------------------------------------------------------------------------------------------
+// OT3-1063 finding 138 (OT3-1608): A MERCHANT'S LEVELLED RESTOCK IS ROLLED AGAIN. A restocking
+// (negative-count) levelled entry in a merchant's record (random_food, random_scroll_all,
+// random_iron_weapon, l_m_potion ...) is re-rolled by vanilla at each restock for the units that
+// were sold (ContainerStore::restock: |count| minus what is still held), at the player's level.
+// The row tracks, per such entry, what it spawned (`got`); the rest of the stock rules (OT3-126
+// restock, OT3-640 fixed stock, OT3-367 sold-in expiry) leave those units alone.
+
+/** One restocking levelled entry of a merchant row: the list, its |count|, what it spawned. */
+export interface LevStock { l: string; n: number; got: { id: string; n: number }[] }
+
+/** Every concrete item id a list can give (nested lists followed), lower-cased. */
+export function reachableItems(lists: Record<string, LevList>, id: string, out = new Set<string>(), depth = 0): Set<string> {
+  const l = lists[id.toLowerCase()];
+  if (!l) { out.add(id.toLowerCase()); return out; }
+  if (depth > MAX_DEPTH) return out;
+  for (const [e] of l.e) reachableItems(lists, e, out, depth + 1);
+  return out;
+}
+
+/** At the first open: which units of the first-seen stock each restocking levelled entry spawned.
+ *  Units are handed out in entry order, at most |count| per entry, from the ids the list can give. */
+export function seedLevStock(origin: ContainerItems, entries: readonly [number, string][], lists: Record<string, LevList>): LevStock[] {
+  const left = new Map<string, { id: string; n: number }>();
+  for (const i of origin) {
+    const k = i.id.toLowerCase();
+    const h = left.get(k);
+    if (h) h.n += i.n; else left.set(k, { id: i.id, n: i.n });
+  }
+  const out: LevStock[] = [];
+  for (const [count, l] of entries) {
+    if (count >= 0 || !lists[l.toLowerCase()]) continue;
+    const n = Math.abs(count);
+    const reach = reachableItems(lists, l);
+    const got: { id: string; n: number }[] = [];
+    let want = n;
+    for (const [k, h] of left) {
+      if (want <= 0) break;
+      if (!reach.has(k) || h.n <= 0) continue;
+      const take = Math.min(h.n, want);
+      got.push({ id: h.id, n: take });
+      h.n -= take; want -= take;
+    }
+    out.push({ l: l.toLowerCase(), n, got });
+  }
+  return out;
+}
+
+/** The ids a merchant row's levelled entries hold: the fixed-stock and sold-in rules skip them. */
+export function levStockIds(lev: readonly LevStock[] | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const e of lev ?? []) for (const g of e.got) out.add(g.id.toLowerCase());
+  return out;
+}
+
+/** The restock: per entry, the units of what it spawned still held (shared ids handed out in
+ *  entry order) stay; |count| minus that is rolled afresh at `level` and added to the stock and to
+ *  `origin` (so the sold-in expiry keeps them); the sold units leave `origin`. Returns units added. */
+export function restockLevelled(items: ContainerItems, origin: ContainerItems | undefined, lev: LevStock[],
+  lists: Record<string, LevList>, level: number, rng: Rng): number {
+  const held = new Map<string, number>();
+  for (const i of items) held.set(i.id.toLowerCase(), (held.get(i.id.toLowerCase()) ?? 0) + i.n);
+  const adjustOrigin = (id: string, d: number): void => {
+    if (!origin || d === 0) return;
+    const k = id.toLowerCase();
+    const o = origin.find((x) => x.id.toLowerCase() === k);
+    if (o) { o.n += d; if (o.n <= 0) origin.splice(origin.indexOf(o), 1); } else if (d > 0) origin.push({ id, n: d });
+  };
+  let added = 0;
+  for (const e of lev) {
+    const kept: { id: string; n: number }[] = [];
+    for (const g of e.got) {
+      const k = g.id.toLowerCase();
+      const have = Math.min(g.n, held.get(k) ?? 0);
+      held.set(k, (held.get(k) ?? 0) - have);
+      if (have > 0) kept.push({ id: g.id, n: have });
+      adjustOrigin(g.id, have - g.n); // the sold units are no longer first-seen stock
+    }
+    const keptN = kept.reduce((n, g) => n + g.n, 0);
+    const missing = e.n - Math.min(e.n, keptN);
+    if (missing > 0) {
+      for (const r of rollContainer([[-missing, e.l]], lists, level, rng)) {
+        const stack = items.find((i) => i.id.toLowerCase() === r.id.toLowerCase());
+        if (stack) stack.n += r.n; else items.push({ id: r.id, n: r.n });
+        adjustOrigin(r.id, r.n);
+        const k = kept.find((g) => g.id.toLowerCase() === r.id.toLowerCase());
+        if (k) k.n += r.n; else kept.push({ id: r.id, n: r.n });
+        added += r.n;
+      }
+    }
+    e.got = kept;
+  }
+  return added;
 }

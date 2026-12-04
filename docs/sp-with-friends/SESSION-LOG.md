@@ -702,3 +702,8 @@ records, per-cell fog) against the server's character doc and the join restore:
 ## Pass 68 (2026-12-04): finding 137 fixed
 
 - **Finding 137 (OT3-1607), fixed.** Each character's copy of a plant is now rolled from the record's levelled entries at the character's level, on the first open and again after each 30-day regrowth, as vanilla rolls a plant at each regrowth. The scanner writes `organic-loot.json` (123 records, 49 lists, 23,959 refs in the retail three). The shared row stays the peer's roll. Tests: `organic-roll.test.ts` and `questscan.test.ts` "finding 137", which fail on the old code. Needs the peer image (tables) rebuilt.
+
+## Pass 69 (2026-12-04): s1561 for finding 137; finding 138
+
+- **s1561 (OT3-1607):** two friends harvest flora_bc_mushroom_03 (random_russula) in Seyda Neen. Each one's view is their own roll (the new `container.organic_roll` server line), and the shared row never moves. After a 722 h personal rest only the rester's copy rolls again. Unrun.
+- **Hunt, other levelled containers:** there are no placed levelled items in retail; every respawning levelled container is a plant (137); chests and corpses roll once, as in single player. **Finding 138 (OT3-1608), fixed:** a merchant's restocking levelled entries came back as the first opener's roll (fixed stock) instead of being re-rolled at each restock.
