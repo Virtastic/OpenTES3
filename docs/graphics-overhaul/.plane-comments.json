@@ -41,7 +41,13 @@
     "upstream-rendering-since-fork.md": "86917bdb-6bf4-454e-a9a9-1b4266306f54",
     "upstream-refraction-rtt-removal.md": "ec05f103-7c79-4db7-a6f6-fa29557f4c69",
     "effects-night-eye-light-spell-vision.md": "acef48ae-5117-48cf-9a2a-9bfbc7169153",
-    "actors-translucency-invisibility-chameleon-ghosts.md": "e5a65503-5919-4bc7-986d-8fb22b0186d1"
+    "actors-translucency-invisibility-chameleon-ghosts.md": "e5a65503-5919-4bc7-986d-8fb22b0186d1",
+    "SUMMARY-2026-12.md": "0497fd46-5973-4728-9ccc-00117421f4cc",
+    "actors-invisible-after-cell-reload-ot3-1453.md": "8ba6bbdb-802d-4fb9-a55e-87b0c27377ea",
+    "look-calls.md": "96a77ed1-a30b-41c1-90da-0393bda461cd",
+    "perf-low-tier-budget-review.md": "3e116a48-1088-48e2-af6e-eff6c479a755",
+    "perf-memory-loading-caches.md": "2591bf35-8601-48f9-9eda-7d3dfcab3054",
+    "renderer-web-fixed-function-state-audit.md": "5c4700fe-1bfa-4ac6-bb01-83cd55d99a44"
   },
   "spec_comments_pass53": {
     "OT3-1510": "deeca7ff-ff74-44fd-b795-1832cbbc7d07",
@@ -81,22 +87,22 @@
     "terrain-composite-map-lod-border.md": "7fb1b9bd-4c3f-4221-8656-ecd98d790401 (403: other author, left in place)"
   },
   "mirror_blobs": {
-    "INDEX.md": "36a7496cfcbdf161d7f108dd100cf93ebcd37bd9",
+    "INDEX.md": "1f90e4cfeef6e90b185f781297b42263d5821a71",
     "SESSION-LOG-ARCHIVE.md": "cd3924ded9f668d4b7d194c4dccec4ae1d5e3708",
-    "SESSION-LOG.md": "cf82973ad932c09516bbe37452abfc0975682dcb",
+    "SESSION-LOG.md": "17185661e78de22df8d1792b816f4b32202cc392",
     "STANDING-INSTRUCTIONS.md": "37984ee4ee6a91198e7f5370264499de681856c9",
     "actors-low-tier-pop-in.md": "c9e28dbf525508f0f5c0958a42704d784fb70875",
     "animation-smooth-transitions-blending.md": "862790d34346ae7fb3bf4ccacfa8cdfbfd021f7e",
     "creatures-eyes-eyeshine-night.md": "a1d4aaf75ddf2cef162d1a6f11f360dc8316c15a",
     "effects-forcefields-ghostfence-akulakhan-crater.md": "31ccc9bfe7c58d56dde9294860b745c7ccd23964",
-    "effects-on-strike-enchantment-hits.md": "de66e4cfcb528b2881cc47d2c9d2e1a0c5398fd1",
+    "effects-on-strike-enchantment-hits.md": "2bad8ab182f241a6990fea0980a006372fd9465f",
     "effects-rockslide-sotha-sil-steam-jets.md": "108e6e1b165fc7c21039d33da5b1947fcf4b3011",
     "paging-lamps-banners-beyond-active-grid.md": "fd05a7daae32efa29383dfd8a87019f01c3687e5",
     "perf-ico-flush-deleted-gl-objects.md": "3e644d76857b04c3cc6ebdbc5b4bb25776e30eb4",
     "perf-integrated-gpu-shadow-cap.md": "b9684dacaa3c5699f7e3cdd0327d088bcdf6a934",
     "perf-local-map-rtt-cell-crossing.md": "7551dbc3d3e371ee291b96ff0719f7c250318e9d",
     "perf-osg-patch-bundle-fl1-sg2-ua1b.md": "e2d0f5cecf056127163ea8c4f4762784cfca1a62",
-    "perf-osg-refcount-mutex-stale-builder.md": "bae7cbeb1ef4b858897f681d21916a348c496376",
+    "perf-osg-refcount-mutex-stale-builder.md": "4077d0c1d4bb0bdb07fa55f9a4d9eadab83a9df5",
     "perf-osg-stategraph-light-churn.md": "d9b2b412aa86f05398acdb5fc6ba18afaebc5310",
     "perf-s90-draw-attribution.md": "7d84cb9acd272468a79e97312be2828de6a98e3e",
     "perf-webaudio-listener-fanout.md": "a9109fb1273c30c4d3a033823b19eb4624b884bb",
@@ -116,7 +122,13 @@
     "upstream-rendering-since-fork.md": "49dc536b2668410b7aad1aaa71951a902cc3a741",
     "upstream-refraction-rtt-removal.md": "30c03bd3ce5e6c8f5c42fdbbca135bf4de1afdf3",
     "effects-night-eye-light-spell-vision.md": "b4ec5c198b36d6325703ff118e1e92e02ed216b7",
-    "actors-translucency-invisibility-chameleon-ghosts.md": "ba224265b5ad745fe62403e1434137ebd4c27594"
+    "actors-translucency-invisibility-chameleon-ghosts.md": "ba224265b5ad745fe62403e1434137ebd4c27594",
+    "SUMMARY-2026-12.md": "0d137c0eb8787c7944fcd8a836ca2eb7012b5e32",
+    "actors-invisible-after-cell-reload-ot3-1453.md": "16b3b224ae782ada94b232dac0bd3d88b4d93b93",
+    "look-calls.md": "2dd5b7f12fc927f07ae95bd5d6481ec43d25a7f2",
+    "perf-low-tier-budget-review.md": "4c9b3ee280f9b7015cf6008418628133ba937ffe",
+    "perf-memory-loading-caches.md": "8a40c434c37cbdcc642876f895a4216809bef044",
+    "renderer-web-fixed-function-state-audit.md": "e4d92bcf1897f456cb32b5f86fd133b562eedab4"
   },
   "mirror_blobs_about": "git blob hash (git hash-object) of each file as its Plane mirror comment reflects it; ~/opentes3-work/gfx-mirror-stale.py compares.",
   "pass61": {

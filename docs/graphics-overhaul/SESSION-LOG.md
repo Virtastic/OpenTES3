@@ -1486,3 +1486,12 @@ Notes and batch tooling only; nothing run.
 - Pinned by `server/test/bootsplit.test.ts` (fails 3/3 on the old page). Needs an engine rebake (page). Read with
   n >= 20 cold boots (`wasmKB > 0`): compile tail = wasmCompiled - wasmFetched, data wait = dataFetched - wasmCompiled.
 - Plane: OT3-1556's description corrected to s1549 / S1549_QUERY.
+
+## Pass 88 (2026-12-04): SUMMARY-2026-12.md refreshed for passes 76-87
+
+- SUMMARY now covers passes 42-87: the memory/loading findings (OT3-1547 used heap, OT3-1548 cache expiry with s1549,
+  OT3-1549 boot split) and their measurement path; hotfix 9 split into its runtime-alpha (`82dc48752`, s1545) and
+  shared-uniform (`9f5cc2bc3`, s1546) rows; look-calls.md's 68 tickets with the calls answerable now (3 with stills,
+  the 7 "the original never had this" yes/no calls, 7 page-switch stills); section 5 gains items 32-40.
+- Plane: pointer comments refreshed for every note changed since the last mirror (gfx-mirror-stale.py), and the new
+  notes given one. Notes only.
