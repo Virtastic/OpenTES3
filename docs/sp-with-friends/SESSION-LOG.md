@@ -98,3 +98,21 @@ rows); rest with enemies near (puppets carry MP_ActorAI) and the sleep ambush (O
 peer spawns it). Found: finding 089, a single-player save that the store refused was lost silently.
 Not looked at yet: a reload mid-dialogue, high RTT during container transfers, one-shot scripted
 objects activated by a friend.
+
+## 2026-12-04 pass 18: reload mid-dialogue, high RTT, one-shot scripted objects
+
+- **(a) Reload mid-dialogue or mid-barter.** Barter: nothing moves until the offer is accepted, and the
+  half-settled trade after it is finding 040 (fixed). Fees and gold paid are declared at once (040).
+  Found: finding 090, an item a topic takes (RemoveItem) waited for the 2 s beat while its reward and
+  stage went out at once, so a reload kept both.
+- **(b) High RTT during container transfers and barter.** Read, not measured. Takes and puts are ops the
+  server answers (refused ones are refunded by the client); a declaration overtaking a put or take is
+  findings 080/081; a re-pick before the spawn ack is 074; the barter purse waits for every item op's
+  answer (settleBarter, up to BARTER_SETTLE_S). No new gap found by reading; a latency harness run
+  (netem 300-800 ms on s461-type trades) is still owed.
+- **(c) One-shot scripted objects activated by a friend.** A human's write of an object's local is filed
+  on that character (OT3-113, quests.ts memberVar) and replayed to them alone, so a scripted chest's
+  `done`, a puzzle box's state, a shrine's choice are per character: each friend gets the one-time item
+  or blessing once, as in their own single-player game. The world change a lever makes (Enable/Disable,
+  a gate's position) is a phase fact, shared by friends in the same phase (partyphase). Shrine blessings
+  are sourced per activation (blessings.ts, OT3-945). No defect.

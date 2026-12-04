@@ -472,6 +472,45 @@ do
   check('finding 040: once', #decls() == d0 + 1, #decls() .. ' declarations')
 end
 
+-- OT3-1063 (finding 090): a quest item handed in by a topic's RemoveItem (dialogue open) is declared
+-- at once, like a drink: the reward and the stage went out at once and a reload inside the 2 s beat
+-- kept the item too. Outside dialogue a misc fall still waits for the beat.
+print('identity.lua -- a quest item handed in during dialogue is declared at once (finding 090)')
+do
+  fresh()
+  env = stubs.install({})
+  local idq = require('scripts.mp.identity')
+  local mode = nil
+  package.loaded['openmw.interfaces'].UI = { getMode = function() return mode end }
+  local function decls()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpInventoryOut' then out[#out + 1] = c.body end end
+    return out
+  end
+  local function nOf(body, id)
+    for _, e in ipairs(body.items or {}) do if e.id == id then return e.n end end
+    return 0
+  end
+  env.setInventory({ { recordId = 'misc_dwrv_artifact60', count = 1 }, { recordId = 'misc_dwrv_coin', count = 3 } })
+  idq.markBaselineReady()
+  idq.tick(400.0)
+  local d0 = #decls()
+  -- Outside dialogue (a drop, a put): the beat as before.
+  env.setInventory({ { recordId = 'misc_dwrv_artifact60', count = 1 }, { recordId = 'misc_dwrv_coin', count = 2 } })
+  idq.tick(400.3)
+  check('finding 090: a misc fall outside dialogue waits for the beat', #decls() == d0, (#decls() - d0) .. ' declarations')
+  idq.tick(402.1)
+  local d1 = #decls()
+  mode = 'Dialogue'
+  env.setInventory({ { recordId = 'misc_dwrv_coin', count = 2 } })
+  idq.tick(402.4)
+  local ds = decls()
+  check('finding 090: the box handed in during dialogue is declared at once', #ds == d1 + 1 and nOf(ds[#ds], 'misc_dwrv_artifact60') == 0,
+    (#ds - d1) .. ' declarations by 402.4 (the beat is 404.1)')
+  idq.tick(402.7)
+  check('finding 090: once', #decls() == d1 + 1, (#decls() - d1) .. ' declarations')
+end
+
 -- OT3-834 (s428 on 0eac52f8): a potion handed over and drunk between two acquisition passes
 -- (0.25 s) left the pack as the last pass saw it: no credit, no declaration. Its effect reached
 -- the server with no source (active_spell_unknown: consumed, never saved) and the relog lost it.

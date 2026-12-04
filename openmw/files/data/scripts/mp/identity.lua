@@ -1378,8 +1378,16 @@ function identity.tick(now)
                     if (counts[id] or 0) < (seen[id] or last.acquired[id] or 0) then declareNow = true end
                 end
                 -- OT3-669: a used-up kind went down (drunk, read, eaten, broken): declare it now.
+                -- OT3-1063 (finding 090): and ANY record that went down with the dialogue window
+                -- open. A player cannot drop or sell in dialogue, so a fall there is a topic's
+                -- RemoveItem: a quest item handed in (Hasphat's Dwemer puzzle box, a delivery, a
+                -- ring returned). Its reward (AddItem, gold) is an acquisition and goes out at once,
+                -- the stage within the second, but the hand-in waited for the 2 s beat: a reload
+                -- in between kept the item AND the reward, and the quest-giver no longer asks for it.
+                local talking = false
+                pcall(function() talking = I.UI.getMode() == 'Dialogue' end)
                 for id, before in pairs(last.acquired) do
-                    if usedKind[id] and (counts[id] or 0) < (seen[id] or before) then usedNow = true end
+                    if (usedKind[id] or talking) and (counts[id] or 0) < (seen[id] or before) then usedNow = true end
                 end
                 for id, n in pairs(counts) do
                     local before = last.acquired[id] or 0
