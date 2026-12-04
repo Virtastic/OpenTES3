@@ -1819,7 +1819,23 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
  // Only ?gpufallback=1 (omwGpuFallbackForced: tests and support, e.g. the harness's SwiftShader
  // WebGPU mode) lets WebGPU run on one; ?renderer=webgpu alone does not.
  var OMW_SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|microsoft basic render|basic render driver/i;
- function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(String(search || '')); }
+ // OT3-1065 look switches (QA, OFF by default: no query = no extra line, the shipped look is unchanged).
+// openmw.cfg fallback lines pushed AFTER the bundled ones (a later fallback= line wins, pass 79), on both
+// /mwdata load paths. ?lightquad=A|B: inverse-square light falloff (OT3-1169, batch item 36).
+// ?nightlift=1: clear night sky +2% and its fog toward the moon tint (OT3-1351/1267, item 37).
+// ?expfog=1 (OT3-1172, item 35) is a settings line in the [Fog] block, not here.
+function omwLookCfgLines(search){
+  search = String(search || '');
+  var out = [];
+  var q = /[?&]lightquad=([AB])(?:&|#|$)/.exec(search);
+  if (q) out.push('fallback=LightAttenuation_UseLinear,0', 'fallback=LightAttenuation_UseQuadratic,1',
+                  'fallback=LightAttenuation_QuadraticValue,' + (q[1] === 'A' ? '16.0' : '8.0'));
+  if (/[?&]nightlift=1(?:&|#|$)/.test(search))
+    out.push('fallback=Weather_Clear_Sky_Night_Color,014,015,016',
+             'fallback=Weather_Clear_Fog_Night_Color,012,014,018');
+  return out;
+}
+function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(String(search || '')); }
  // '' for a hardware adapter, else why it is software: 'fallback' (the browser's flag) or the name.
  function omwSoftwareAdapter(info, adapter){
    info = info || {};
@@ -3343,6 +3359,9 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
            // Free (same osg_Fog_* uniforms, just a distance formula) and it kills the artifact
            // where the screen corners fog differently from the center on a wide FOV. Pure win.
            'radial fog = true\n' +
+           // ?expfog=1 (OT3-1172 look A/B, OT3-1065 item 35): exponential fog. Off by default (no line:
+           // the engine default false stays).
+           (/[?&]expfog=1\b/.test(location.search) ? 'exponential fog = true\n' : '') +
            // Distant fog fades the QuadTree LOD terrain (distant terrain=true above, out to the
            // 16384 view distance) into fog so far chunks stop hard-popping at the vista edge.
            // Land fog is tuned to the web view distance: fully fogged AT the view distance so the
@@ -5054,6 +5073,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
                cfg.push('fallback=Movies_Company_Logo,bethesda logo.bik',
                         'fallback=Movies_Morrowind_Logo,mw_logo.bik',
                         'fallback=Movies_New_Game,mw_intro.bik');
+             omwLookCfgLines(location.search).forEach(function(l){ cfg.push(l); }); // OT3-1065 look switches
              if (window.__omwSpFinishCfg) cfg = window.__omwSpFinishCfg(cfg, { dataDir: '/mwdata', pack: pack }); // OT3-293 SP
              FS.writeFile('/openmw.cfg', cfg.join('\n'));
              append('[local] READY -> ' + lo.content.join(' + ') + ' (your files)');
@@ -5215,6 +5235,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
                           'fallback=Movies_Morrowind_Logo,mw_logo.bik',
                           'fallback=Movies_New_Game,mw_intro.bik');
                // OT3-293: single player only (never defined online): its own storage, its own mods.
+               omwLookCfgLines(location.search).forEach(function(l){ cfg.push(l); }); // OT3-1065 look switches
                if (window.__omwSpFinishCfg) cfg = window.__omwSpFinishCfg(cfg, { dataDir: '/mwdata', pack: window.__assetPack });
                FS.writeFile('/openmw.cfg', cfg.join('\n'));
                // OT3-210: THE SERVER'S MESH CLEANUP WINS. The peer loads meshes with the world's
