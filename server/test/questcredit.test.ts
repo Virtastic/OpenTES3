@@ -11,12 +11,12 @@ import { CellStore } from '../src/persist/cellstore';
 import type { Player, Roster } from '../src/core/players';
 import { tmpDataDir } from './helpers';
 // @ts-expect-error -- an untyped .mjs tool
-import { parseScript } from '../tools/scan-quests.mjs';
+import { parseScript, choicesAndChains } from '../tools/scan-quests.mjs';
 import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -62,6 +62,8 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.globals ? { stageGlobals: opts.globals } : {}),
     ...(opts.finishing ? { finishingStage: opts.finishing } : {}),
     ...(opts.choice ? { choiceStage: opts.choice } : {}),
+    ...(opts.between ? { choiceBetween: opts.between } : {}),
+    ...(opts.continues ? { endingContinues: opts.continues } : {}),
   });
 
   return {
@@ -471,5 +473,58 @@ test('party credit never makes or flips a choice between endings (finding 093)',
   w.quests.handleEvent(lead, 'JournalEntry', entry('CO_7', 80));
   assert.equal(w.journalOf('falco').CO_7, 80);
   assert.equal(w.journalOf('undecided').CO_7, 90, 'an ending already taken stays');
+  await w.close();
+});
+
+// OT3-1063 (finding 094): endings and paths picked by a dialogue Choice with no global to tell them apart.
+// MV_InnocentAshlanders: Tullius's question "help me?" answers 30 (agreed) or 40 (declined, a finishing
+// stage); Tinti's question answers 80 (refused the hides) or 85 (accepted). A friend's decline closed the
+// quest for an undecided member, and a member who refused the hides was moved to the friend's 85. And
+// BM_WolfGiver 110 is flagged finished but its own ritual script goes on to 120: not two endings, so a
+// member at 110 is credited the friend's 120 (093 kept them at 110).
+test('party credit never makes a dialogue choice for a member (finding 094)', async () => {
+  const info = (id: string, result: string, choice?: number): [string, unknown] => [id, { id, result, conds: choice === undefined ? [] : [{ type: '1', fn: '50', cmp: '0', name: '', value: choice }] }];
+  const db = { dials: new Map<string, unknown>([
+    ['hides', { id: 'hides', type: 0, infos: new Map([
+      info('q1', 'Choice "Yes." 1 "No." 2'), info('a1', 'Journal MV_InnocentAshlanders 30', 1), info('a2', 'Journal MV_InnocentAshlanders 40', 2),
+      info('q2', 'Choice "I refuse." 3 "I accept." 4'), info('a3', 'Journal MV_InnocentAshlanders 80', 3), info('a4', 'Journal MV_InnocentAshlanders 85\nAddItem "hides" 1', 4),
+      info('q3', 'Choice "Again?" 5 "Later." 6'), info('a5', 'Journal MV_InnocentAshlanders 90', 5), info('a6', 'Journal MV_InnocentAshlanders 90', 5)]) }],
+    ['mv_innocentashlanders', { id: 'mv_innocentashlanders', type: 4, infos: new Map() }],
+    ['orders', { id: 'orders', type: 0, infos: new Map([['p', { id: 'p', result: 'Journal "A1_V" 55', conds: [{ type: '4', fn: 'JX', cmp: '0', name: 'a1_v', value: 50 }] }]]) }],
+  ]) };
+  const ash: { branches: number[]; choices?: number[][] } = { branches: [40, 110, 115] };
+  const wolf: { branches: number[]; chains?: Record<string, number[]> } = { branches: [110, 120] };
+  const promo: { branches: number[]; chains?: Record<string, number[]> } = { branches: [50, 55] };
+  const quests = { mv_innocentashlanders: ash, bm_wolfgiver: wolf, a1_v: promo };
+  const stages = { 'bm_wolfgiver:110': { effects: [{ op: 'journal', args: ['bm_wolfgiver', '120'] }] } };
+  choicesAndChains(db, quests, stages);
+  assert.deepEqual(ash.choices, [[30, 40], [80, 85]], 'one group per question; one answer is not a pick');
+  assert.deepEqual(wolf.chains, { 110: [120] });
+  assert.deepEqual(promo.chains, { 50: [55] }, 'a writer said only at the earlier ending: a chain');
+  const tables = buildEffectTables({}, {
+    mv_innocentashlanders: { stages: [10, 30, 40, 80, 85, 110, 115], branches: [40, 110, 115], choices: ash.choices },
+    bm_wolfgiver: { stages: [100, 105, 110, 120], branches: [110, 120], chains: wolf.chains },
+  });
+  assert.deepEqual([...(tables.choiceStages?.get('mv_innocentashlanders') ?? [])], [40], 'the declining ending is a choice');
+  const w = harness({ party: ['lead', 'undecided', 'refused', 'cured'], rule: 'any',
+    stages: { mv_innocentashlanders: [10, 30, 40, 80, 85, 110, 115], bm_wolfgiver: [100, 105, 110, 120] },
+    finishing: (q, i) => tables.questFinishing?.get(q)?.has(i) === true,
+    choice: (q, i) => tables.choiceStages?.get(q)?.has(i) === true,
+    between: (q, a, b) => tables.choiceGroups?.get(q)?.some((g) => g.includes(a) && g.includes(b)) === true,
+    continues: (q, a, b) => tables.finishChains?.get(q)?.get(a)?.has(b) === true });
+  const lead = w.add('lead');
+  for (const a of ['undecided', 'refused', 'cured']) (w.add(a) as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('lead', 'MV_InnocentAshlanders', 10); w.setJournal('undecided', 'MV_InnocentAshlanders', 10); w.setJournal('refused', 'MV_InnocentAshlanders', 80);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('MV_InnocentAshlanders', 40));
+  assert.equal(w.journalOf('undecided').MV_InnocentAshlanders, 10, 'a friend declining never closes the quest for a member');
+  w.setJournal('lead', 'MV_InnocentAshlanders', 10);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('MV_InnocentAshlanders', 30));
+  assert.equal(w.journalOf('undecided').MV_InnocentAshlanders, 30, 'agreeing beside a friend still credits them');
+  w.setJournal('lead', 'MV_InnocentAshlanders', 80);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('MV_InnocentAshlanders', 85));
+  assert.equal(w.journalOf('refused').MV_InnocentAshlanders, 80, 'a member who refused the hides keeps their answer');
+  w.setJournal('lead', 'BM_WolfGiver', 110); w.setJournal('cured', 'BM_WolfGiver', 110);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('BM_WolfGiver', 120));
+  assert.equal(w.journalOf('cured').BM_WolfGiver, 120, 'a finished-flagged stage that goes on is not an ending');
   await w.close();
 });

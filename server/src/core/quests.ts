@@ -236,6 +236,11 @@ export interface QuestCtx {
    *  choice (two endings set one story global to different values)? Lowercased quest id. */
   finishingStage?(questId: string, idx: number): boolean;
   choiceStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
+   *  (phase-quests.json `choices`)? / does finishing stage `a` go on to finishing stage `b` by its own
+   *  effects (`chains`: BM_WolfGiver 110 -> 120, so not two endings)? Lowercased quest id. */
+  choiceBetween?(questId: string, a: number, b: number): boolean;
+  endingContinues?(questId: string, a: number, b: number): boolean;
   stageGlobals?(questId: string, idx: number): { set: Readonly<Record<string, number>>; add: Readonly<Record<string, number>> } | undefined;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
@@ -1414,7 +1419,11 @@ export class Quests {
       // forward" alone flipped them to the friend's side and set their ColonySide 2), and a stage
       // that is a choice (CO_Choice 40/50) is never made for a member who has not made it.
       const ql = questId.toLowerCase();
-      if ((this.ctx.finishingStage?.(ql, have) === true && this.ctx.finishingStage?.(ql, idx) === true) || this.ctx.choiceStage?.(ql, idx) === true) {
+      // OT3-1063 (finding 094): a member on one answer of a dialogue Choice (MV_InnocentAshlanders 80, refused the
+      // hides) is never moved to the friend's other answer (85, accepted), and an ending that goes on to a later
+      // one by its own script (BM_WolfGiver 110 -> 120) is not two endings.
+      const endToEnd = this.ctx.finishingStage?.(ql, have) === true && this.ctx.finishingStage?.(ql, idx) === true && this.ctx.endingContinues?.(ql, have, idx) !== true;
+      if (endToEnd || this.ctx.choiceStage?.(ql, idx) === true || this.ctx.choiceBetween?.(ql, have, idx) === true) {
         log('info', 'quest.party_credit_choice', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;

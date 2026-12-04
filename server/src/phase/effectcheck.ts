@@ -65,6 +65,14 @@ export interface EffectTables {
    *  it 2, Carnius; CO_4 100/110's ColonyService). Each character makes that choice in their own
    *  dialogue; party credit never makes it for them. */
   choiceStages?: Map<string, Set<number>>;
+  /** OT3-1063 (finding 094): quest -> the groups of stages written by the different answers to one
+   *  dialogue Choice (phase-quests.json `choices`: MV_InnocentAshlanders 30 agreed / 40 declined,
+   *  80 refused / 85 accepted the hides). A finishing stage in a group is also in choiceStages. A
+   *  member on one answer is never moved to another answer of the same group by party credit. */
+  choiceGroups?: Map<string, number[][]>;
+  /** OT3-1063 (finding 094): quest -> finishing stage -> the later finishing stages its own effects
+   *  go on to (phase-quests.json `chains`: BM_WolfGiver 110 -> 120). Not two endings. */
+  finishChains?: Map<string, Map<number, Set<number>>>;
   /** OT3-607: the scripts (lowercased ids) with an IMPLICIT enable/disable in the scan: they
    *  toggle the object they run on (`implicit: true`; the id is the executing script, from
    *  `site`, so a script started on an object counts as itself). */
@@ -143,7 +151,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -169,6 +177,8 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageGlobals = new Map<string, StageGlobals>();
   const questFinishing = new Map<string, Set<number>>();
   const choiceStages = new Map<string, Set<number>>();
+  const choiceGroups = new Map<string, number[][]>();
+  const finishChains = new Map<string, Map<number, Set<number>>>();
   const gatedEnables = new Map<string, GatedEnable[]>();
   const gatedSeen = new Set<string>();
   const add = (e: Eff, l: Listing) => {
@@ -334,8 +344,34 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         }
         const choice = new Set<number>();
         for (const m of valuesOf.values()) if (m.size > 1) for (const list of m.values()) for (const i of list) choice.add(i);
+        // OT3-1063 (finding 094): an ending written by one answer of a dialogue Choice is a choice too.
+        if (Array.isArray(row.choices)) {
+          const groups: number[][] = [];
+          for (const g of row.choices as unknown[]) {
+            if (!Array.isArray(g)) continue;
+            const idx = g.filter((i): i is number => typeof i === 'number' && Number.isFinite(i));
+            if (idx.length < 2) continue;
+            groups.push(idx);
+            for (const i of idx) if (fin.has(i)) choice.add(i);
+          }
+          if (groups.length > 0) choiceGroups.set(ql, groups);
+        }
+        if (row.chains && typeof row.chains === 'object') {
+          const m = new Map<number, Set<number>>();
+          for (const [a, list] of Object.entries(row.chains as Record<string, unknown>)) {
+            if (!/^-?\d+$/.test(a) || !Array.isArray(list)) continue;
+            const next = new Set(list.filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+            if (next.size > 0) m.set(Number(a), next);
+          }
+          if (m.size > 0) finishChains.set(ql, m);
+        }
         if (choice.size > 0) choiceStages.set(ql, choice);
       }
+    }
+    // Choice groups with no finishing stage (a quest with no QSTF record still has its picks).
+    if (Array.isArray(row?.choices) && !choiceGroups.has(q.toLowerCase())) {
+      const groups = (row.choices as unknown[]).filter(Array.isArray).map((g) => (g as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i))).filter((g) => g.length >= 2);
+      if (groups.length > 0) choiceGroups.set(q.toLowerCase(), groups);
     }
     if (!Array.isArray(row?.stages)) continue;
     let s = stagesSeen.get(q.toLowerCase());
@@ -343,7 +379,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, questFinishing, choiceStages, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, questFinishing, choiceStages, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 /** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */

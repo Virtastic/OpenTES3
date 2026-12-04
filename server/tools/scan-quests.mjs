@@ -1023,6 +1023,96 @@ export function bothReferenceSites(db, classes) {
 }
 
 /** Scan a load order; returns the five tables and a report. */
+// OT3-1063 (finding 094): the quest's dialogue choices and its finishing-stage chains, for party
+// credit. `choices` (phase-quests.json: [[a, b, ...], ...]): stages of one quest written by the
+// answers to a dialogue Choice in one topic with different answer values (CO_Choice 40 "Yes. I will
+// help you." to Falco vs 50 "I'll do as you wish." to Carnius; HH_WinCamonna's House picks). Each
+// is the player's own pick, so a friend's pick is never credited to a member. `chains`
+// ({ "<a>": [b, ...] }): a finishing stage whose own effects go on to a later finishing stage of
+// the same quest (BM_WolfGiver 110 -> 120, the ritual's script sets 120): not two endings, so a
+// member at 110 is still credited 120.
+export const CHOICE_FN = '50'; // SCVR function code of `Choice`
+export function choicesAndChains(db, quests, stages) {
+  for (const dial of db.dials.values()) {
+    if (dial.type === 4) continue;
+    // The questions: an INFO whose result offers `Choice "text" n "text" m ...`; its answers are the
+    // INFOs of the same topic filtered on one of those values.
+    const questions = [];
+    for (const info of dial.infos.values()) {
+      for (const line of (info.result ?? '').split(/\r?\n/)) {
+        const at = stripComment(line).search(/\bchoice\b/i);
+        if (at < 0) continue;
+        const vals = new Set([...stripComment(line).slice(at).matchAll(/"[^"]*"\s*,?\s*(-?\d+)/g)].map((x) => Number(x[1])));
+        if (vals.size >= 2) questions.push(vals);
+      }
+    }
+    if (!questions.length) continue;
+    const answers = []; // { value, stages: [{quest, index}] }
+    for (const info of dial.infos.values()) {
+      if (!info.result) continue;
+      const ch = info.conds.find((c) => c.type === '1' && c.fn === CHOICE_FN && c.cmp === '0' && typeof c.value === 'number');
+      if (!ch) continue;
+      const st = parseScript(info.result).stagesSet.filter((x) => quests[x.quest]);
+      if (st.length) answers.push({ value: ch.value, stages: st });
+    }
+    for (const vals of questions) {
+      const byQuest = new Map(); // quest -> stage -> Set(answer values)
+      for (const a of answers) {
+        if (!vals.has(a.value)) continue;
+        for (const st of a.stages) {
+          let m = byQuest.get(st.quest);
+          if (!m) byQuest.set(st.quest, (m = new Map()));
+          let v = m.get(st.index);
+          if (!v) m.set(st.index, (v = new Set()));
+          v.add(a.value);
+        }
+      }
+      for (const [quest, m] of byQuest) {
+        if (m.size < 2) continue;
+        // Stages only one and the same answer writes are one answer, not a pick.
+        if (new Set([...m.values()].flatMap((v) => [...v])).size < 2) continue;
+        const idx = [...m.keys()].sort((a, b) => a - b);
+        const list = (quests[quest].choices ??= []);
+        if (!list.some((g) => g.length === idx.length && g.every((x, k) => x === idx[k]))) list.push(idx);
+      }
+    }
+  }
+  for (const q of Object.values(quests)) q.choices?.sort((x, y) => x[0] - y[0] || x.length - y.length);
+  for (const [qid, q] of Object.entries(quests)) {
+    if (!q.branches || q.branches.length < 2) continue;
+    for (const a of q.branches) {
+      const next = new Set();
+      for (const e of stages[`${qid}:${a}`]?.effects ?? []) {
+        if ((e.op === 'journal' || e.op === 'setjournalindex') && e.args[0] === qid) {
+          const b = Number(e.args[1]);
+          if (b > a && q.branches.includes(b)) next.add(b);
+        }
+      }
+      if (next.size) (q.chains ??= {})[a] = [...next].sort((x, y) => x - y);
+    }
+  }
+  // A dialogue writer of finishing stage b whose journal filters on the quest all hold at finishing
+  // stage a (A1_V_VivecInformants 55, the promotion, is said only at == 50): a character at a goes on to
+  // b in their own game, so it is a chain too. A writer with no journal filter is no evidence.
+  const holds = (cmp, have, v) => ({ 0: have === v, 1: have !== v, 2: have > v, 3: have >= v, 4: have < v, 5: have <= v })[cmp] === true;
+  for (const dial of db.dials.values()) {
+    for (const info of dial.infos.values()) {
+      if (!info.result) continue;
+      for (const st of parseScript(info.result).stagesSet) {
+        const q = quests[st.quest];
+        if (!q?.branches || q.branches.length < 2 || !q.branches.includes(st.index)) continue;
+        const jx = info.conds.filter((c) => c.type === '4' && c.name === st.quest && typeof c.value === 'number');
+        if (!jx.length) continue;
+        for (const a of q.branches) {
+          if (a >= st.index || !jx.every((c) => holds(Number(c.cmp), a, c.value))) continue; // credit only goes forward
+          const list = ((q.chains ??= {})[a] ??= []);
+          if (!list.includes(st.index)) { list.push(st.index); list.sort((x, y) => x - y); }
+        }
+      }
+    }
+  }
+}
+
 export function scan(files, opts = {}) {
   const db = load(files);
   const report = { files, startScriptCalls: 0, startScriptTargets: 0, resolved: 0, unresolved: [], cycles: [] };
@@ -1248,6 +1338,8 @@ export function scan(files, opts = {}) {
       }
     }
   }
+
+  choicesAndChains(db, quests, stages);
 
   // Eligibility and kind: from the INFOs (any DIAL) whose result sets the quest's first stage.
   const firstSetters = new Map();

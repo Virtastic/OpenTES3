@@ -146,3 +146,13 @@ OT3-1537).
   member can still be credited the friend's ending, since nothing in the tables tells the two apart. Open lead.
 - **Great Houses.** Joins are per character (doc factions); 088's credited joins name only the Blades, the Ashlanders
   and the Nerevarine, never a House. No defect found by reading. Not read this pass: the museum, Solstheim frost.
+
+## 2026-12-04 pass 22: choices beyond globals, the museum, Solstheim weather
+
+- **Choice endings (lead a from pass 21).** Found and fixed: finding 094 (OT3-1544). Dialogue Choice answers grouped
+  per question from the retail data; BM_WolfGiver turned out not to be a choice (110 goes on to 120). Audit in the file.
+- **The Mournhold museum (Torasa Aram).** Read only: the sale/donation state is Torasa's local (`iceblade` etc., a
+  dialogue result's own local per character, OT3-113), `MuseumDonations` a per-character global, and the display's
+  Enable a character's own fact (capture). Each character sells their own copy. No defect found; not played.
+- **Solstheim weather.** Vanilla Bloodmoon has no frost damage. Script weather (ModRegion/ChangeWeather) is already
+  the character's own sky (OT3-278, `server/src/core/weather.ts`). No defect found by reading.
