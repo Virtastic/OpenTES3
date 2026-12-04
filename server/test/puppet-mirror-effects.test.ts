@@ -23,18 +23,20 @@ test('the puppet seam lets the owner\'s mirrored effects through to MagicEffects
   const i = src.indexOf('MULTIPLAYER, THE WHOLE SEAM');
   assert.ok(i > 0, 'the puppet seam comment moved');
   const seam = src.slice(i, src.indexOf('{', src.indexOf('MWMP::isPuppet(target.getCellRef().getRefNum())', i)));
-  assert.match(seam, /isOwnerEffectMirror\(\s*MWMP::isPlayerPuppet\(target\.getCellRef\(\)\.getRefNum\(\)\)/,
-    'the seam does not ask whether the effect is the owner\'s own mirror');
+  // Pass 199: ANY puppet. actors.lua MP_ActorEffects mirrors an NPC's own Invisibility, Light,
+  // Paralyze... the same way; isPlayerPuppet here swallowed them (invisible guard drawn solid).
+  assert.match(seam, /isOwnerEffectMirror\(\s*MWMP::isPuppet\(target\.getCellRef\(\)\.getRefNum\(\)\)/,
+    'the seam must ask whether the effect is the owner\'s own mirror on ANY puppet (player or NPC)');
   assert.match(seam, /caster == target/, 'the mirror test must require the puppet itself as caster');
   assert.match(seam, /Flag_Lua/, 'the mirror test must require a Lua-added spell');
   assert.match(seam, /&& !ownerMirror\)/, 'the seam condition does not exclude the mirror');
 });
 
-test('isOwnerEffectMirror: only a Lua-added self-cast on a PLAYER puppet', engine, () => {
+test('isOwnerEffectMirror: only a Lua-added self-cast on a puppet', engine, () => {
   const src = readFileSync(pup, 'utf8');
-  const m = /bool isOwnerEffectMirror\(bool playerPuppet, bool casterIsTarget, bool luaAdded\)\s*\{\s*return ([^;]+);/.exec(src);
+  const m = /bool isOwnerEffectMirror\(bool (\w+), bool casterIsTarget, bool luaAdded\)\s*\{\s*return ([^;]+);/.exec(src);
   assert.ok(m, 'isOwnerEffectMirror missing from puppets.cpp');
-  const f = new Function('playerPuppet', 'casterIsTarget', 'luaAdded', `return ${m[1]};`);
+  const f = new Function(m[1], 'casterIsTarget', 'luaAdded', `return ${m[2]};`);
   for (const p of [false, true]) for (const c of [false, true]) for (const l of [false, true])
     assert.equal(f(p, c, l), p && c && l, `isOwnerEffectMirror(${p}, ${c}, ${l})`);
 });
@@ -42,4 +44,14 @@ test('isOwnerEffectMirror: only a Lua-added self-cast on a PLAYER puppet', engin
 test('the observer adds the mirror with the puppet as caster (what the predicate keys on)', engine, () => {
   const src = readFileSync(glob, 'utf8');
   assert.match(src, /spells:add\(\{ id = localId, effects = effects, caster = p\.obj,/);
+});
+
+test('the NPC relay adds its mirror with the puppet as caster, from Lua (pass 199)', engine, () => {
+  const src = readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'actors.lua'), 'utf8');
+  assert.match(src, /spells:add\(\{ id = localId, effects = sp\.effects, caster = obj,/);
+  // What it relays is what must reach MagicEffects: fade, light, freeze, flight.
+  const m = /local ACTOR_VISIBLE_EFFECT = \{([^}]+)\}/.exec(src);
+  assert.ok(m, 'ACTOR_VISIBLE_EFFECT moved');
+  for (const id of ['invisibility', 'chameleon', 'light', 'paralyze', 'levitate'])
+    assert.match(m[1], new RegExp(`\\b${id} = true`), id);
 });

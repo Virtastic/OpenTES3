@@ -2315,3 +2315,27 @@ glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: no
   (global.lua @testhook); s1545 waits for alpha 0.5 (cham), <= 0.1 (invis), 1 (after) before each frame.
 - Tests: `server/test/puppet-mirror-effects.test.ts` (2 of 3 fail before, 3/3 after), syn-hooks ok (also with
   -D__EMSCRIPTEN__ on spelleffects.cpp), Lua runner 4363/0. Needs an engine rebake (C++ + client Lua); s1545 unrun.
+
+## Pass 199 (2026-12-04): what else the puppet seam swallows on a watcher's screen (OT3-1538 follow-up, code)
+Audit of every effect that reaches a puppet, against 035b41b31 (player puppets only).
+
+| Effect on the watched body | Player puppet (friend) | NPC puppet (peer-held) |
+|---|---|---|
+| Invisibility / Chameleon (fade) | covered by 035b41b31 | was SWALLOWED: drawn solid; fixed here |
+| Light (light around the body) | covered by 035b41b31 | was SWALLOWED: no light; fixed here |
+| Levitate / Slowfall / Water Walking | covered by 035b41b31 | was SWALLOWED (pose is streamed, so mostly a snap risk); fixed here |
+| Paralyze (freeze) | not relayed; streamed pose already stands still | was SWALLOWED: kept animating; fixed here |
+| Sanctuary | not relayed; not visual | relayed, swallowed; not visual (now applied, harmless) |
+| Shield / Fire/Frost/Lightning Shield, burning/poisoned body | glow only (effectfx GLOW_ONLY, MP_EffectFx), never applied by design | same, by design |
+| Burden, Fortify Speed (anim speed) | not relayed; pose and speed streamed | not relayed; streamed |
+| Night Eye, Detect *, Telekinesis | not visual to a watcher | n/a |
+| Summons | the creature is its own replicated actor | n/a |
+| Hits on a puppet (Damage, Calm, Soultrap...) | forwarded as before (the seam's purpose) | forwarded as before |
+
+- Cause: actors.lua `MP_ActorEffects` adds the holder's ACTOR_VISIBLE_EFFECT set to an NPC puppet exactly like
+  MP_AvatarActiveSpells (from Lua, caster = the puppet), but the seam asked `isPlayerPuppet`, so an NPC's own
+  Invisibility/Chameleon/Light/Paralyze never reached its MagicEffects (and each add was forwarded as a hit).
+- Fix: the seam passes `MWMP::isPuppet` (predicate renamed `isOwnerEffectMirror(puppet, ...)`). The only Lua adds on a
+  puppet with caster == itself are these two relays (combat.lua adds with the attacker as caster, on held actors).
+- Tests: `server/test/puppet-mirror-effects.test.ts` (seam test fails before, 4/4 after), syn-hooks ok, Lua runner
+  4363/0 COMPLETE. Needs an engine rebake; no new scenario (s1545 covers the player case; NPC case unrun).

@@ -54,11 +54,11 @@ namespace MWMP
     void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId = 0);
     bool isPlayerPuppet(ESM::RefNum ref);
     /** OT3-1538: an effect on a puppet that is its OWNER's own active spell, mirrored so the body
-     *  shows it (global.lua MP_AvatarActiveSpells: a PLAYER puppet, added from Lua, the puppet itself
-     *  as caster). spelleffects.cpp applies it like any local effect (its magnitude reaches the
+     *  shows it (global.lua MP_AvatarActiveSpells on a player puppet, actors.lua MP_ActorEffects on
+     *  an NPC puppet: added from Lua, the puppet itself as caster). spelleffects.cpp applies it like any local effect (its magnitude reaches the
      *  puppet's MagicEffects, so Invisibility/Chameleon fade the body) instead of forwarding it as
      *  a hit. Pure, so the predicate is testable on its own. */
-    bool isOwnerEffectMirror(bool playerPuppet, bool casterIsTarget, bool luaAdded);
+    bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded);
     /** OT3-1063 (finding 022), CLIENT: the player id a player puppet stands in for (puppet.lua
      *  passes it to setPlayerPuppet), 0 when it is none or was not said. The client's twin of
      *  avatarPlayer: the party rules (mwmp/friendlyfire.hpp) need the friend behind the body. */

@@ -176,9 +176,9 @@ namespace MWMP
         return !playerPuppets().empty() && playerPuppets().find(ref) != playerPuppets().end();
     }
 
-    bool isOwnerEffectMirror(bool playerPuppet, bool casterIsTarget, bool luaAdded)
+    bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded)
     {
-        return playerPuppet && casterIsTarget && luaAdded;
+        return puppet && casterIsTarget && luaAdded;
     }
 
     void clearPuppets()

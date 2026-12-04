@@ -1348,7 +1348,12 @@ namespace MWMechanics
         // read Invisibility 0 / Chameleon 0 and drew an invisible friend fully solid (s1545), and
         // it forwarded the mirror back to the server as a self-hit. Such a mirror takes the
         // desktop path, like any spell on the local player's own body.
-        const bool ownerMirror = MWMP::isOwnerEffectMirror(MWMP::isPlayerPuppet(target.getCellRef().getRefNum()),
+        // OT3-1538 (pass 199): AN NPC'S OWN MAGIC IS THE SAME MIRROR. actors.lua MP_ActorEffects puts
+        // the holder's Invisibility, Chameleon, Light, Levitate, Paralyze... on an NPC puppet the
+        // same way (from Lua, the puppet as caster), and the seam swallowed those too: an invisible
+        // guard stood solid, a Light-casting mage lit nothing, a paralysed NPC kept walking, and each
+        // add went to the server as a hit. So the test is any puppet, not only a player's.
+        const bool ownerMirror = MWMP::isOwnerEffectMirror(MWMP::isPuppet(target.getCellRef().getRefNum()),
             !caster.isEmpty() && caster == target, spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua));
         if (!(effect.mFlags & ESM::ActiveEffect::Flag_Remove) && target.getClass().isActor()
             && MWMP::isPuppet(target.getCellRef().getRefNum()) && !ownerMirror)
