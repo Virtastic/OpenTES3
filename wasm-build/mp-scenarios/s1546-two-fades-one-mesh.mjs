@@ -1,0 +1,234 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// DRAFT (OT3-1065 pass 75), NOT IN wasm-build/mp-scenarios: it joins no sweep until the coordinator
+// copies it there under a free id (s1546 is a placeholder: check `ls wasm-build/mp-scenarios | grep ^s1546`
+// first; duplicate ids are fatal). WRITTEN WITHOUT A RUN.
+//
+// s1546 (OT3-1538, the per-instance half, 9f5cc2bc3): ONE FADING COPY OF A NIF MUST NOT FADE THE
+// OTHER COPIES. 82dc48752 wrote AlphaController's faded diffuse into the osg_FrontMaterial_diffuse
+// uniform that ShaderVisitor put on the TEMPLATE stateset, which every instance of the NIF shares, so
+// two live copies of one effect drew at one alpha (whichever controller ran last that frame).
+// 9f5cc2bc3 gives each controller its own uniform. s1545 proves the TransparencyUpdater half; this one
+// proves this half.
+//
+// THE MESH (pass 75 BSA/ESM scan, Morrowind.bsa): e\magic_cast_restore.nif, the Restoration cast static
+// (VFX_RestorationCast, MGEF 69-78 and 90-100). One NiAlphaController, flags 12 (active, CLAMP),
+// 0 -> 1.067 s, NiFloatData quadratic keys (0.0, 1.0) (1.07, 0.0): a one-shot fade 1 -> 0 over 1.07 s.
+// The widest alpha span among the cast statics (magic_cast_myst: 0 -> 0.75 -> 0; the hit statics are
+// mostly a plateau: magic_hit_rest holds 1.0 from 0.33 to 1.4 s). It is a one-shot effect, so the
+// brief's "1.5 s apart" would never overlap: the casts here are STAGGER_MS = 500 apart, which gives
+// ~0.57 s of overlap in which the two copies should sit ~0.47 apart in alpha.
+//
+// WHY THREE CLIENTS: one actor cannot show two copies apart (they overlap on one body), and a placed
+// VFX static runs its clamp controller on the global frame time, so two placed copies would agree even
+// on the fixed code. Two casters each get their own copy (addEffect resets an EffectAnimationTime per
+// effect): A and C cast `hearth heal` (retail SPEL, self, Restore Health, castStatic
+// VFX_RestorationCast); B watches their puppets (MP_CastFx in puppet.lua: the spellcast animation plus
+// anim.addVfx of the cast static) from first person, A on the left half of the frame, C on the right.
+//
+// THE METRIC (the casting animation moves the body too, so a raw difference is not the effect alone):
+// each burst is a train of B screenshots for BURST_MS after the first press, timestamped. Per region
+// (left = A, right = C), D(t) = sum |X - plate| over the region's mask (every pixel any burst frame
+// moves by more than MASK_D), normalised by the SOLO run's peak, the time axis zeroed at the region's
+// onset (first frame >= ONSET of the peak). Runs, all at one pose:
+//   soloA1, soloA2  A casts alone, twice: the noise floor   noise = mean |a1(t) - a2(t)| over WINDOW
+//   soloC           C casts alone
+//   pair            A casts, C casts STAGGER_MS later
+// Alone, each copy is right on both codes (one instance). In the pair the fixed code draws each copy
+// as it drew alone (pair curve = solo curve); the old code overwrites one copy's alpha with the
+// other's during the overlap, so one region leaves its solo curve by ~0.3-0.5 (A brighter if C's
+// controller runs last, C dimmer if A's does). The animation and the hit static (magic_hit_rest) are in
+// both the solo and the pair curves, so they cancel.
+//
+// PASS:
+//   - each region's mask >= MIN_MASK px, the control box (upper middle strip) within CONTROL_D of the
+//     plate in every frame, the measured stagger (C onset - A onset) in [250, 900] ms (else the timing
+//     did not happen as planned: a retime, not a verdict)
+//   - noise <= NOISE_MAX (0.10): the burst is repeatable enough to judge
+//   - err(A) = mean |pairA(t) - soloA(t)| over WINDOW <= PAIR_MAX (0.15); the same for C
+//     (old code: >= 0.25 in at least one region)
+//   - no shader compile/link errors in B's console
+// WebGPU by S1546_RENDERER=webgpu (the bridge reads the per-instance uniform through leafUniform).
+//
+// Out, in wasm-build/harness-out/two-fades/: plate.png, <run>-<n>.png per burst frame (prunable),
+// masks.png, index.json (the four curves, onsets, noise, errors, control drift, poses).
+//
+//   SCENARIOS="s1546" [S1546_RENDERER=webgpu] ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 \
+//     bash ci/jenkins/run-harness.sh
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runLine } from './_trib.mjs';
+import { RETAIL } from './_phase.mjs';
+import { prepareCast } from './_spell.mjs';
+import { decodePng, encodePng } from '../image-diff.mjs';
+import { SERVER_RULES, SPOTS, faceCommand, shaderErrors } from '../look-ab.mjs';
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const OUT = join(ROOT, 'wasm-build', 'harness-out', 'two-fades');
+const RENDERER = process.env.S1546_RENDERER === 'webgpu' ? 'webgpu' : 'webgl2';
+const QUERY = RENDERER === 'webgpu' ? 'renderer=webgpu' : '';
+const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen' };
+
+export const windowSize = '1280,720';
+export const managedPeer = true;
+export const bootTimeoutMs = 420_000;
+export const timeoutMs = 30 * 60_000;
+export const serverRules = SERVER_RULES; // clock frozen, personal rest sky (s990)
+
+const SPELL = 'hearth heal'; // retail, self, Restore Health 20-80 1 s, cost 13: castStatic VFX_RestorationCast
+const STAGGER_MS = 500, BURST_MS = 2_200, COOLDOWN_MS = 4_000;
+const MASK_D = 60, MIN_MASK = 800, CONTROL_D = 6, ONSET = 0.2;
+const WINDOW = [0.45, 1.1]; // seconds after a region's onset: the overlap, where the old code diverges
+const NOISE_MAX = 0.10, PAIR_MAX = 0.15;
+
+// B at the spawn looking along the street yaw; A and C 350 u ahead, 90 u either side of the axis.
+const YAW = 78.7, GAP = 350, SIDE = 90;
+const rad = YAW * Math.PI / 180;
+const B_AT = { ...SPOTS.spawn };
+const ahead = (side) => ({ x: B_AT.x + GAP * Math.sin(rad) - side * Math.cos(rad), y: B_AT.y + GAP * Math.cos(rad) + side * Math.sin(rad), z: B_AT.z });
+const A_AT = ahead(-SIDE), C_AT = ahead(SIDE); // A left, C right in B's view
+const away = (p) => ({ x: p.x + 4000, y: p.y, z: p.z + 200 });
+const snap = (p) => `snapto:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`;
+const poseNow = async (c) => JSON.parse(String(await c.eval('window.omw.state.pose||"null"').catch(() => 'null')) || 'null');
+
+async function place(ctx, c, at) {
+  for (let i = 0; i < 4; i++) {
+    await c.cmd(snap(at));
+    await ctx.sleep(1_500);
+    const p = await poseNow(c);
+    if (p && Math.hypot(p.x - at.x, p.y - at.y) <= 16) return p;
+  }
+  throw new Error(`${c.name}: not at ${JSON.stringify(at)} after 4 snaps (pose ${JSON.stringify(await poseNow(c))})`);
+}
+
+const d3 = (a, b, o) => Math.abs(a.data[o] - b.data[o]) + Math.abs(a.data[o + 1] - b.data[o + 1]) + Math.abs(a.data[o + 2] - b.data[o + 2]);
+const load = (f) => decodePng(readFileSync(f));
+
+/** Screenshots of B as fast as CDP gives them, for BURST_MS from t0 (ms, Date.now()). */
+async function burst(b, run, t0) {
+  const frames = [];
+  for (let n = 0; Date.now() - t0 < BURST_MS; n++) {
+    const file = join(OUT, `${RENDERER}-${run}-${n}.png`);
+    const t = Date.now() - t0; // request time: the capture lands within one frame of it
+    await b.screenshot(file);
+    frames.push({ t, file });
+  }
+  return frames;
+}
+
+/** A self cast through the engine's own path (the spell stance, the use key). Pool refilled first. */
+async function press(c) {
+  await c.cmd(`setmp:${c.mpPool}`);
+  await c.cmd('press:500');
+}
+
+export default async function run(ctx) {
+  if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  mkdirSync(OUT, { recursive: true });
+  const a = await ctx.launchClient('fades-a', QUERY, BOOT);
+  const c = await ctx.launchClient('fades-c', QUERY, BOOT);
+  const b = await ctx.launchClient('fades-b', QUERY, BOOT);
+  for (const x of [a, c, b]) await x.waitFor('window.omw.state.journalSynced === "true"', 300_000, `${x.name}: joined`);
+  await runLine(ctx, b, 'fargoth', 'ChangeWeather "Bitter Coast Region" 0');
+  for (const x of [a, c, b]) { await x.cmd('stance:none').catch(() => {}); await runLine(ctx, x, 'fargoth', 'DisableVanityMode'); }
+  await runLine(ctx, b, 'fargoth', 'PCForce1stPerson');
+
+  const bAt = await place(ctx, b, B_AT);
+  await b.cmd(faceCommand(bAt, YAW, 0));
+  await ctx.sleep(1_000);
+  const bPose = await poseNow(b);
+  const n0 = b.logMatches(/./).length;
+
+  // Casters ready (spell stance held through every run, so the stance change is not in any burst),
+  // facing B. The plate is taken with both away.
+  for (const [x, at] of [[a, A_AT], [c, C_AT]]) {
+    const p = await place(ctx, x, at);
+    await prepareCast(x, ctx, SPELL, 'restoration');
+    await x.cmd(faceCommand(p, YAW + 180, 0));
+  }
+  for (const [x, at] of [[a, A_AT], [c, C_AT]]) await place(ctx, x, away(at));
+  await ctx.sleep(4_000);
+  const plateFile = join(OUT, `${RENDERER}-plate.png`);
+  await b.screenshot(plateFile);
+  const plate = load(plateFile);
+  for (const [x, at] of [[a, A_AT], [c, C_AT]]) { const p = await place(ctx, x, at); await x.cmd(faceCommand(p, YAW + 180, 0)); }
+  await ctx.sleep(4_000);
+
+  const runs = {};
+  const once = async (name, first, second) => {
+    const t0 = Date.now();
+    await press(first);
+    const shots = burst(b, name, t0);
+    if (second) { await ctx.sleep(Math.max(0, STAGGER_MS - (Date.now() - t0))); await press(second); }
+    runs[name] = await shots;
+    await ctx.sleep(COOLDOWN_MS);
+  };
+  await once('soloA1', a);
+  await once('soloA2', a);
+  await once('soloC', c);
+  await once('pair', a, c);
+
+  // Masks: left half for A, right half for C; the control box is the upper middle strip (sky over the
+  // street, between and above the two casters).
+  const W = plate.width, H = plate.height, N = W * H;
+  const imgs = Object.fromEntries(Object.entries(runs).map(([k, fr]) => [k, fr.map((f) => ({ t: f.t, img: load(f.file) }))]));
+  const mask = { A: new Uint8Array(N), C: new Uint8Array(N) };
+  for (const fr of Object.values(imgs)) for (const { img } of fr) for (let i = 0; i < N; i++) {
+    if (d3(img, plate, i * 4) > MASK_D) mask[(i % W) < W / 2 ? 'A' : 'C'][i] = 1;
+  }
+  const size = { A: mask.A.reduce((s, v) => s + v, 0), C: mask.C.reduce((s, v) => s + v, 0) };
+  const mimg = { width: W, height: H, data: Buffer.alloc(N * 4) };
+  for (let i = 0; i < N; i++) mimg.data.set([mask.A[i] ? 255 : 0, mask.C[i] ? 255 : 0, 0, 255], i * 4);
+  writeFileSync(join(OUT, `${RENDERER}-masks.png`), encodePng(mimg));
+  const D = (img, m) => { let s = 0; for (let i = 0; i < N; i++) if (m[i]) s += d3(img, plate, i * 4); return s; };
+  const drift = (img) => {
+    let s = 0, k = 0;
+    for (let y = 0; y < H >> 3; y++) for (let x = (W * 3) >> 3; x < (W * 5) >> 3; x++) { s += d3(img, plate, (y * W + x) * 4); k++; }
+    return s / k;
+  };
+
+  /** A region's curve in a run: [{t (s since onset), v (normalised)}], its onset (ms since t0). */
+  const curve = (run, region, peak) => {
+    const raw = imgs[run].map(({ t, img }) => ({ t, v: D(img, mask[region]) / peak }));
+    const on = raw.find((p) => p.v >= ONSET);
+    return { onset: on ? on.t : null, pts: on ? raw.map((p) => ({ t: (p.t - on.t) / 1000, v: p.v })) : [] };
+  };
+  const peakOf = (run, region) => Math.max(...imgs[run].map(({ img }) => D(img, mask[region])), 1);
+  const at = (pts, t) => { // linear interpolation
+    for (let i = 1; i < pts.length; i++) if (pts[i].t >= t) {
+      const p = pts[i - 1], q = pts[i];
+      return q.t === p.t ? q.v : p.v + (q.v - p.v) * (t - p.t) / (q.t - p.t);
+    }
+    return null;
+  };
+  const meanErr = (x, y) => {
+    const ts = x.pts.map((p) => p.t).filter((t) => t >= WINDOW[0] && t <= WINDOW[1]);
+    const d = ts.map((t) => [at(x.pts, t), at(y.pts, t)]).filter(([u, v]) => u !== null && v !== null).map(([u, v]) => Math.abs(u - v));
+    return d.length ? Number((d.reduce((s, v) => s + v, 0) / d.length).toFixed(3)) : null;
+  };
+  const pkA = peakOf('soloA1', 'A'), pkC = peakOf('soloC', 'C');
+  const cur = {
+    soloA1: curve('soloA1', 'A', pkA), soloA2: curve('soloA2', 'A', pkA), soloC: curve('soloC', 'C', pkC),
+    pairA: curve('pair', 'A', pkA), pairC: curve('pair', 'C', pkC),
+  };
+  const noise = meanErr(cur.soloA1, cur.soloA2);
+  const err = { A: meanErr(cur.pairA, cur.soloA1), C: meanErr(cur.pairC, cur.soloC) };
+  const stagger = cur.pairA.onset !== null && cur.pairC.onset !== null ? cur.pairC.onset - cur.pairA.onset : null;
+  const drifts = Object.fromEntries(Object.entries(imgs).map(([k, fr]) => [k, Number(Math.max(...fr.map(({ img }) => drift(img))).toFixed(2))]));
+  const shaders = shaderErrors(b.logMatches(/./).slice(n0));
+  const bEnd = await poseNow(b);
+  const rec = { renderer: RENDERER, mask: size, frames: Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, v.length])), stagger, noise, err, drifts, shaders, bPose, bEnd, curves: cur };
+  writeFileSync(join(OUT, `${RENDERER}-index.json`), JSON.stringify(rec, null, 2));
+  ctx.log(`two fades (${RENDERER}): masks A ${size.A} C ${size.C} px; stagger ${stagger} ms; noise ${noise}; pair vs solo A ${err.A} C ${err.C}; drift ${JSON.stringify(drifts)}`);
+
+  assert.ok(bEnd && bPose && Math.abs(bEnd.x - bPose.x) < 8 && Math.abs(bEnd.y - bPose.y) < 8, `B's camera moved: ${JSON.stringify({ bPose, bEnd })}`);
+  assert.ok(size.A >= MIN_MASK && size.C >= MIN_MASK, `a cast covers too little of B's frame (A ${size.A}, C ${size.C} < ${MIN_MASK} px): not in view or no cast seen`);
+  for (const [k, v] of Object.entries(drifts)) assert.ok(v <= CONTROL_D, `the control strip moved ${v} in ${k} (> ${CONTROL_D}): the scene changed`);
+  assert.equal(shaders.length, 0, `shader errors in B's console: ${shaders.slice(0, 3).join(' | ')}`);
+  assert.ok(stagger !== null && stagger >= 250 && stagger <= 900, `the two casts landed ${stagger} ms apart (want 250-900): retime STAGGER_MS, no verdict`);
+  assert.ok(noise !== null && noise <= NOISE_MAX, `two solo casts of A differ by ${noise} (> ${NOISE_MAX}): the burst is too jittery to judge`);
+  assert.ok(err.A !== null && err.A <= PAIR_MAX, `A's cast effect drew ${err.A} off its solo curve while C's copy of the same NIF faded beside it (> ${PAIR_MAX}): the copies share an alpha (OT3-1538, 9f5cc2bc3) on ${RENDERER}`);
+  assert.ok(err.C !== null && err.C <= PAIR_MAX, `C's cast effect drew ${err.C} off its solo curve while A's copy faded beside it (> ${PAIR_MAX}): the copies share an alpha (OT3-1538, 9f5cc2bc3) on ${RENDERER}`);
+}
