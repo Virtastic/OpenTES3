@@ -2490,7 +2490,7 @@ function noteStaleJudgement(ctx: StateCtx, player: Player, r: StaleJudgeResult, 
 // LOG window per player. Observe-only: the server has no record maxima or rates to enforce with.
 const NATURAL_RECHARGE_PER_S = 1; // generous: vanilla's fMagicItemRechargePerSecond is 0.05 per point of capacity scale
 const ITEM_RESTORE_LOG_MS = 30_000;
-const itemRestoreSeen = new WeakMap<Player, { at: number; loggedAt?: number }>();
+const itemRestoreSeen = new WeakMap<Player, { at: number; loggedAt?: number; restMark?: number }>();
 // OT3-328: A RISE IS JUDGED PER RECORD, NOT PER POSITION. The states are positional (one entry per
 // stack, in the inventory's walk order), so dropping or selling the worse of two iron longswords
 // moved the better one into its slot, and that read as a repair; so did a stack that merged or
@@ -2519,7 +2519,8 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
   states: Record<string, ItemStateDoc[]>, before: Map<string, number>, out: { id: string; n: number }[], now = Date.now(),
   statesSeen?: number): string[] {
   const last = itemRestoreSeen.get(player);
-  itemRestoreSeen.set(player, { at: now, loggedAt: last?.loggedAt });
+  const restMark = player.restHoursTotal ?? 0;
+  itemRestoreSeen.set(player, { at: now, loggedAt: last?.loggedAt, restMark });
   if (!stored) return [];
   const after = new Map(out.map((i) => [i.id, i.n]));
   const fell = (id: string) => (after.get(id) ?? 0) < (before.get(id) ?? 0);
@@ -2544,7 +2545,11 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
     if (had) bucket.forEach((m, i) => { const h = had[i]; if (h && m.charge !== undefined && h.charge !== undefined && m.charge < h.charge - 0.5) spent.add(recId); });
   }
   if (spent.size > 0) cureCheck.noteCause(player, 'charge', cureCheck.effectsOfIds([...spent].slice(0, 16)));
-  const elapsedS = last ? Math.max(0, (now - last.at) / 1000) : 0;
+  // OT3-1511 (finding 076): hours rested, waited, jailed or travelled since the last report
+  // recharge too (World::advanceTime), as the stale/fresh judge counts them (naturalChargeSince):
+  // wall time alone flagged every honest player whose ring refilled over a night's rest.
+  const restS = last ? Math.max(0, restMark - (last.restMark ?? restMark)) * REAL_S_PER_REST_HOUR : 0;
+  const elapsedS = last ? Math.max(0, (now - last.at) / 1000) + restS : 0;
   const unexplained: string[] = [];
   for (const [recId, bucket] of Object.entries(states)) {
     const had = stored[recId];

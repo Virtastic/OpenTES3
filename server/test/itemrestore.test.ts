@@ -82,3 +82,14 @@ test('ServiceOpen is accepted and classifies only: nothing is granted', async (t
   assert.deepEqual(refused, ['ServiceOpen'], 'only the malformed one');
   assert.ok(!a.inbox.events.some((e) => ['ItemGrant', 'SelfItemStates', 'SelfInventory'].includes(e.name)), 'nothing granted');
 });
+
+test('OT3-1511: hours rested or travelled since the last report explain a charge rise, as the stale judge counts them', async () => {
+  const { noteTimeSkip } = await import('../src/core/stalestates');
+  const p = P();
+  const stored = { ring_x: [{ charge: 10 }] };
+  observeItemRestore(p, stored, stored, new Map(), [], 0);
+  noteTimeSkip(p, 8); // a night's rest: 8 x 120 s of recharge
+  assert.deepEqual(observeItemRestore(p, stored, { ring_x: [{ charge: 300 }] }, new Map(), [], 1_000), []);
+  // The rest is spent: the next bare rise is unexplained again.
+  assert.deepEqual(observeItemRestore(p, { ring_x: [{ charge: 300 }] }, { ring_x: [{ charge: 900 }] }, new Map(), [], 2_000), ['charge:ring_x']);
+});
