@@ -2102,3 +2102,7 @@ README updated. Notes only.
 ## Pass 162 (2026-12-04)
 
 OT3-1233 blood on the ground: implementation plan `look-OT3-1233-plan.md`. Vanilla leaves nothing on the ground (Blood_Model_0..2 sprays, Blood_Texture_0..2, under 1 s); upstream has no decal system. Plan: `MWRender::BloodDecals`, a 24-quad pool in one geometry with the ripple state set (PolygonOffset, already mapped to depthBias on WebGPU, so no new shader), one 150 u ray down per landed hit, 20 s fade, red only, triggered by a new `groundDecal` key on `openmw.vfx.spawn` from `spawnBloodEffect`; `[Game] blood decals = false`, `?blooddecals=` QA flag, no tier opt-in. Local and cosmetic: never an object, never sent or saved. Estimate 1.5-2 days. Notes only.
+
+## Pass 163 (2026-12-04)
+
+OT3-1220 blood from friends' hits: `look-OT3-1220-plan.md`. The watcher only gets `MP_Stats` (no hitPos; CombatHit goes to the victim's owner), and puppet.lua gates blood on our own recent swing. Fix: on a non-predicted, non-own health drop, spray at the body (bbox centre + 0.4 half-height), skipped on the first MP_Stats (resync) and within 1 s of a relayed magic burst or while a relayed glow is live. Diff `~/opentes3-work/gfx-diffs-combined/fix-OT3-1220.diff` (+17/-1, applies on 673752847), static test `test-OT3-1220.lua` 4 fail before, pass after. Verdict: genuine MP bug fix, coordinator may apply. Notes only.
