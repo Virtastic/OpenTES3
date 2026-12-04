@@ -1495,3 +1495,11 @@ Notes and batch tooling only; nothing run.
   the 7 "the original never had this" yes/no calls, 7 page-switch stills); section 5 gains items 32-40.
 - Plane: pointer comments refreshed for every note changed since the last mirror (gfx-mirror-stale.py), and the new
   notes given one. Notes only.
+
+## Pass 89 (2026-12-04): OT3-1530 port checklist
+
+- Fetched the 12 upstream MR diffs of OT3-1530's bundle and dry-applied them to the tree; port checklist with exact
+  files/lines added to `upstream-rendering-since-fork.md`. Findings: !5689's LOD bias is a no-op on the web (OSG skips
+  `GL_TEXTURE_LOD_BIAS` under emscripten), port it as a shader bias in `sky.frag`; our fog never divides by zero but
+  shows no fog at start == end (port !5739's behaviour); !5690/!5596 fix a post-fork `alpha` uniform we do not have
+  (skip); !5695 is already correct here via OT3-924 (port its test only). Notes only.
