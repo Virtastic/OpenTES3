@@ -1,13 +1,17 @@
 # Graphics overhaul (OT3-1065): ranked list of tickets
 
-## Status at a glance (2026-12-04, pass 178)
+## Status at a glance (2026-12-04, pass 200, hotfix 12)
 
-- **Applied on OpenTES3 (waiting on a bake/sweep):** OT3-1202 (blood contact point, BL1), OT3-1220 (blood
-  from friends' hits), OT3-1649 (WebGPU `pipelinesNew=`/`pipelineMs=` telemetry counter, `fefecc928`).
-- **Waiting on the maintainer:** 8 ready patches (one page: `APPROVE-PATCHES.md`) and 6 look calls
-  (tickets named "LOOK CALL:").
-- **Plans only (no diff applied):** OT3-1412 eyeshine (`look-OT3-1412-plan.md`), OT3-1649 part 2,
-  the loading-screen pipeline prewarm (`webgpu-pipeline-prewarm-plan.md`).
+- **Applied on OpenTES3 for hotfix 12 (graphics-related, all awaiting bake/sweep, engine rebake):**
+  OT3-1538 friend and NPC fades/light/paralyze on a watcher's screen (`035b41b31` player puppets, `b756c7363`
+  NPC puppets; scenarios s1545, s1581), OT3-1655 page memory watch judges usedMb + jsMb against tier budgets
+  (`ba3f4fead`), OT3-1649 WebGPU `pipelinesNew=`/`pipelineMs=` counters (`fefecc928`). Earlier and still
+  unproven: OT3-1202/1220 blood contact point and friends' hits (s1580). Proof list:
+  `~/opentes3-work/hotfix12-graphics-proof.txt`.
+- **Waiting on the maintainer:** 8 ready patches plus K34 (low-tier caches) and K1 (unref image), and 7 look
+  diffs (one page: `APPROVE-PATCHES.md`; look calls are the tickets named "LOOK CALL:").
+- **Plans only (no diff applied):** OT3-1412 eyeshine (`look-OT3-1412-plan.md`), OT3-1649 part 2, the
+  loading-screen pipeline prewarm (`webgpu-pipeline-prewarm-plan.md`).
 
 - **Approve the six ready patches (one page, pass 118): `APPROVE-PATCHES.md`**
 - **Maintainer summary (Dec 2026, passes 42-75): `SUMMARY-2026-12.md`**

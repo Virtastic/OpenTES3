@@ -2339,3 +2339,13 @@ Audit of every effect that reaches a puppet, against 035b41b31 (player puppets o
   puppet with caster == itself are these two relays (combat.lua adds with the attacker as caster, on held actors).
 - Tests: `server/test/puppet-mirror-effects.test.ts` (seam test fails before, 4/4 after), syn-hooks ok, Lua runner
   4363/0 COMPLETE. Needs an engine rebake; no new scenario (s1545 covers the player case; NPC case unrun).
+
+## Pass 200 (2026-12-04): hotfix 12 graphics status and proof list (notes only)
+- Applied, awaiting bake: OT3-1538 (`035b41b31` friend fades/Light/Levitate on player puppets; `b756c7363` an NPC's
+  own Invisibility/Chameleon/Light/Paralyze on NPC puppets), OT3-1655 memory watch (`ba3f4fead`), OT3-1649 counters
+  (`fefecc928`); OT3-1202/1220 blood still unproven. All need the engine rebake before any harness verdict.
+- Waiting on the maintainer: 8 patches + K34 + K1, 7 look diffs (`APPROVE-PATCHES.md`). Plans only: OT3-1412,
+  OT3-1649 part 2, pipeline prewarm.
+- Proof list written to `~/opentes3-work/hotfix12-graphics-proof.txt` for the coordinator to merge into
+  `hotfix12-proof.txt`: s1545, s1580, s1581, s992, s1002, s1010, s1013. s1280 has no Solstheim pose today, so a
+  Solstheim draw-up is not cheap (it needs a new pose); left out, listed as optional.
