@@ -3736,6 +3736,9 @@ export class WorldState {
     // Stats/Equip/AI: relay verbatim cell-scoped (excluding the holder).
     const out = { ...lToJs(body) as Record<string, JsLike> };
     if (name === 'ActorStatsDynamic') boundHitPos(out); // OT3-1220
+    // OT3-1652 (finding 176 follow-up): the holder's NPC in a werewolf's form (actors.lua equip
+    // beat); a puppet calls setWerewolf on it, so only a boolean travels.
+    if (name === 'ActorEquip' && out['ww'] !== undefined && typeof out['ww'] !== 'boolean') delete out['ww'];
     if (name === 'ActorAI' && body.get('combat') !== undefined) {
       const foe = finite(body.get('combat'));
       if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.onFight?.(ref.key, foe); }

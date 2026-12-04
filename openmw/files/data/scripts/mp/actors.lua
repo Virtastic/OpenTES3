@@ -831,12 +831,20 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                     end
                 end
                 table.sort(parts)
-                local fp = table.concat(parts, ',')
+                -- OT3-1652 (finding 176 follow-up): the werewolf form rides the equipment beat. A
+                -- friend whose engine never ran the turning script (its journal gates it, or they
+                -- came later: catchUpCell re-sends this) saw the record's man while ours was a wolf.
+                -- `ww` = true while a wolf, false once only after it was one; absent = the record's form.
+                local okW, wolf = pcall(function() return types.NPC.isWerewolf(obj) end)
+                wolf = okW and wolf == true
+                local ww = nil
+                if wolf then ww = true; tracked.everWolf = true elseif tracked.everWolf then ww = false end
+                local fp = table.concat(parts, ',') .. (wolf and '|ww' or '')
                 if fp ~= tracked.equipFp then
                     tracked.equipFp = fp
                     tracked.nextEquip = now + EQUIP_MIN_INTERVAL
                     mp.sendEvent('ActorEquip',
-                        withAddr({ cellKey = cellKey, epoch = epoch, slots = slots }, obj))
+                        withAddr({ cellKey = cellKey, epoch = epoch, slots = slots, ww = ww }, obj))
                 end
             end
         end
@@ -2701,6 +2709,16 @@ end
 actors.handlers.MP_ActorEquip = function(data)
     local obj = actorOf(data)
     if obj and puppetActors[refKeyOf(obj)] then
+        -- OT3-1652: the holder's NPC is (or is no longer) a werewolf. Applied only on a change (the
+        -- puppet's own copy of the script may have turned it already; setWerewolf re-equips on
+        -- every call), before the slots, which then name the holder's werewolf robe.
+        if type(data.ww) == 'boolean' then
+            pcall(function()
+                local was = types.NPC.isWerewolf(obj)
+                if was ~= data.ww then types.NPC.setWerewolf(obj, data.ww) end
+                print(string.format('[mp] actor %s werewolf form from its holder: %s (here: %s)', tostring(obj.recordId), tostring(data.ww), tostring(was))) -- s1575
+            end)
+        end
         pcall(function() obj:sendEvent('MP_Equip', { slots = data.slots or {} }) end)
     end
 end

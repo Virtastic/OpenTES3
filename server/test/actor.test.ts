@@ -148,6 +148,18 @@ test('actor authority and relay end to end', async (t) => {
     await b.waitEvent('ChatMessage', (v) => (v as { text?: string }).text === 'epochfence');
     assert.equal(b.inbox.events.filter((e) => e.name === 'ActorEquip').length, 0,
       'an ActorEquip from a stale epoch was relayed');
+
+    // OT3-1652 (finding 176 follow-up): the holder's NPC in a werewolf's form rides ActorEquip as
+    // `ww` (a puppet whose engine never ran the turning script takes the form from it; a newcomer
+    // hears it on the holder's catch-up re-send). Only a boolean travels.
+    a.sendEvent('ActorEquip', { cellKey: '0,0', epoch: epochA, ref: ACTOR_REF, slots: { 1: 'werewolfrobe' }, ww: true });
+    const wolf = await b.waitEvent('ActorEquip', (v) => (v as { ww?: unknown }).ww !== undefined);
+    assert.equal((wolf.value as { ww?: unknown }).ww, true, 'the werewolf form is relayed');
+    b.inbox.events.length = 0;
+    a.sendEvent('ActorEquip', { cellKey: '0,0', epoch: epochA, ref: ACTOR_REF, slots, ww: 'yes' });
+    const bad = await b.waitEvent('ActorEquip');
+    assert.equal((bad.value as { ww?: unknown }).ww, undefined, 'a non-boolean ww is dropped, the slots still relay');
+    assert.deepEqual((bad.value as { slots?: unknown }).slots, slots);
   });
 
   // COMPANIONS. Recruiting is a dialogue action on the recruiting player's own client, which is

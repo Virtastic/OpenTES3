@@ -26569,6 +26569,42 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+-- OT3-1652 (finding 176 follow-up): the holder's werewolf form reaches a puppet on ActorEquip.
+print('OT3-1652 -- a puppet takes the holder NPC\'s werewolf form from the equipment stream')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({ system = false })
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end, toLocal = function(x) return x end, toNet = function(x) return x end,
+    netIdOf = function() return nil end, ownCellKeyFn = function() return nil end })
+  local wolf, calls, order = {}, 0, {}
+  env.types.NPC = env.types.NPC or {}
+  env.types.NPC.isWerewolf = function(o) return wolf[o] == true end
+  env.types.NPC.setWerewolf = function(o, on) calls = calls + 1; wolf[o] = on; order[#order + 1] = 'ww' end
+  local npc = { id = 'hw', recordId = 'bm_werewolf_skaal1a3', isValid = function() return true end,
+    addScript = function() end, sendEvent = function(_, ev) if ev == 'MP_Equip' then order[#order + 1] = 'equip' end end }
+  actors.handlers.MP_ActorAuthorityInfo({ cellKey = 'skaal', holderId = 9, epoch = 1 })
+  check('OT3-1652: attached as a puppet', actors.puppetNetActor(npc, 'skaal') == true)
+  actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = { [1] = 'werewolfrobe' }, ww = true })
+  check('OT3-1652: ww=true turns the puppet a friend never saw turn, before its slots', wolf[npc] == true and calls == 1
+    and order[1] == 'ww' and order[2] == 'equip', table.concat(order, ','))
+  actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = {}, ww = true })
+  check('OT3-1652: a re-send (catch-up) of the same form changes nothing', calls == 1)
+  actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = {} })
+  check('OT3-1652: an equip without ww leaves the form alone', wolf[npc] == true and calls == 1)
+  actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = {}, ww = false })
+  check('OT3-1652: ww=false (UndoWerewolf on the holder) turns it back', wolf[npc] == false and calls == 2)
+  actors.handlers.MP_ActorEquip({ ref = npc, cellKey = 'skaal', slots = {}, ww = 'yes' })
+  check('OT3-1652: a non-boolean ww is ignored', calls == 2)
+  local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
+  check('OT3-1652: the holder puts the form in its equip fingerprint and sends ww (catchUpCell re-sends it)',
+    ac:find("local fp = table.concat(parts, ',') .. (wolf and '|ww' or '')", 1, true) ~= nil
+    and ac:find('slots = slots, ww = ww }', 1, true) ~= nil
+    and ac:find('tracked.dispVal, tracked.equipFp = nil, nil', 1, true) ~= nil)
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 -- OT3-1063 (finding 106): the rest of the client Lua's same-cell proximity, across exterior borders.
 print('OT3-1063 findings 106/107 -- compass mark and summon carry across an exterior cell border')
 do

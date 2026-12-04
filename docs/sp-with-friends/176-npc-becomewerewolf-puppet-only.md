@@ -51,6 +51,11 @@ Proof: scenario s1575 (a hound's claw takes health; Heart-Fang on the peer is a 
   (client order once, holder applies, repeat no-op, malformed refused, static engine checks), syn-hooks clean on
   the three C++ files with and without OMW_TEST_HOOKS. Scenario s1575 (two clients at the Skaal siege: orders
   relayed once per wolf; a wolf's blow on the peer takes health).
-- Not done: the actor stream does not carry the flag. A late joiner's puppet turns by its own copy of the client
-  script (each client runs it); a friend whose story does not run it sees the peer's wolf as the record's man until
-  a stream field is added (follow-up if s1575 or a playtest shows it).
+- The actor stream carries the form (pass 120): the holder's equipment beat in `actors.lua` sends `ww` on
+  ActorEquip (true while the actor is a werewolf, false once after it was one, absent otherwise) and puts it in the
+  equip fingerprint, so a turn is sent at once and `catchUpCell` re-sends it to every newcomer (a late joiner, or
+  a friend back from a load screen). The server (`worldstate.ts` actor relay) passes only a boolean `ww`. A
+  puppet's `MP_ActorEquip` calls `types.NPC.setWerewolf` only when its form differs, before the slots (which then
+  name the holder's werewolf robe). So a friend whose story does not run the turning script, or who came later,
+  sees the peer's wolf. Tests: `server/test/actor.test.ts` (non-boolean `ww` dropped; fails before), Lua runner
+  OT3-1652 ActorEquip checks. s1575 step 4: a late-joining friend C hears `ww = true` for all seven wolves.

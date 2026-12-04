@@ -1106,3 +1106,13 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   Tests: scriptorders.test.ts, Lua runner (4352/0), syn-hooks ok. Scenario s1575 written, unrun. Needs an engine
   rebake (C++ + client Lua) and a peer rebuild (peer C++ binding + server).
 - Next finding 177.
+
+## Pass 120
+
+- **176 follow-up** (OT3-1652): the werewolf form now rides the actor stream. The holder's equipment beat
+  (actors.lua) sends `ww` on ActorEquip (true while a wolf, false once after; in the equip fingerprint, so a turn
+  sends at once and catchUpCell re-sends it to a newcomer); the server relays only a boolean `ww`; a puppet calls
+  types.NPC.setWerewolf only on a change, before the slots. Tests: actor.test.ts (non-boolean ww dropped: fails
+  before), Lua runner (4359/0, MP_ActorEquip ww checks). s1575 adds a late-joining friend C. Lua + server only: an
+  engine rebake (client Lua) and a peer rebuild (server) carry it; no C++.
+- Next finding 177.

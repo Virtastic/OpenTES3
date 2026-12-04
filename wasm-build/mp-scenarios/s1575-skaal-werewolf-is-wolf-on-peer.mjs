@@ -14,12 +14,16 @@
 //      at most one per wolf and phase: two clients' every-frame BecomeWerewolf is not a flood.
 //   3. A wolf's blow on A's avatar on the peer (hit on peer: Generated:... by bm_werewolf_skaal*)
 //      takes HEALTH: A's health falls below its toughened maximum with no other source of damage.
+//   4. (finding 176 follow-up) C, a friend who joins LATE, after the wolves turned on the peer, hears
+//      the form in the actor stream: the peer's ActorEquip carries `ww` and its catchUpCell re-sends it
+//      to the newcomer, so C's puppets get `ww = true` for every wolf ("[mp] actor ... werewolf form
+//      from its holder: true"), whether or not C's own copy of the script turned them first.
 // THE HOOKS: quest: (seamStage) for BM_Draugr, sethpbase: (toughen), mwscript: PositionCell (goOut).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: A and B with the same facts share one phase and so the same
 // seven wolves; the wolves attack the avatars standing among them within 60 s (s723 saw them do so).
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
-import { srvEvents, standingExpr } from './_phase.mjs';
+import { BOOT, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, toughen } from './_journey.mjs';
 import { goodbye, stageExpr, talkTo } from './_dialogue.mjs';
 import { goOut, noLuaErrors, pairIn, seamStage, skipWithoutBloodmoon, stageIs, tablesEnv } from './_solstheim.mjs';
@@ -89,6 +93,23 @@ export default async function run(ctx) {
   assert.ok(hit, 'no siege wolf struck an avatar on the peer within 60 s (cannot judge its claws)');
   assert.ok(low < start.max, `GAME BUG (finding 176): the peer's wolves hit but A's health stayed ${low}/${start.max}: their unarmed blows drain fatigue only, they fight as men`);
   ctx.log(`ok: a wolf's claw took A's health on the peer (${start.cur} -> ${low})`);
-  noLuaErrors(a, b);
+  // 4. A late-joining friend: the stream, not only C's own script, carries the form.
+  const c = await ctx.launchClient('ww-c', '', { ...BOOT, startCell: HALL });
+  await c.waitFor('window.omw.state.journalSynced === "true"', LONG, 'C: journal synced');
+  await raiseSiege(ctx, c, Math.PI / 2);
+  await goOut(ctx, c, HALL_VIA, { ...IN_VILLAGE, y: IN_VILLAGE.y + 250 }, VILLAGE);
+  for (const w of WOLVES) await c.waitFor(standingExpr(w), LONG, `C does not see ${w} at BM_SkaalAttack 10`);
+  const told = new Set();
+  for (let i = 0; i < 30 && told.size < WOLVES.length; i++) {
+    for (const l of c.logMatches(/werewolf form from its holder: true/)) {
+      const m = l.match(/actor (\S+) werewolf form/);
+      if (m) told.add(m[1].toLowerCase());
+    }
+    if (told.size < WOLVES.length) await ctx.sleep(1_000);
+  }
+  const missing = WOLVES.filter((w) => !told.has(w));
+  assert.deepEqual(missing, [], `GAME BUG (finding 176 follow-up): the late joiner C never heard the peer's werewolf form for ${missing.join(', ')}: a friend whose script does not turn them sees men`);
+  ctx.log('ok: the late joiner C heard every wolf\'s form in the actor stream');
+  noLuaErrors(a, b, c);
   ctx.log('PASS: the Skaal siege werewolves are werewolves on the sim peer');
 }
