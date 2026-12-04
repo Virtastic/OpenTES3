@@ -137,3 +137,91 @@ read by eye.
 **Cost per tier:** the pass: within noise on the Arc at all tiers (measured), 0.3-0.6 ms on the reference iGPU
 (estimate), the same on low, mid and high. AA1-AA4 are scenario changes only (no runtime cost). AA5 (SSAA 1.5x) is
 2.25x the pixels, high tier and GPU-light machines only. AA6 makes the pass cheaper (fewer pixels pass the gate).
+
+## Implementation spec (pass 54, 2026-12-04)
+
+State: the pass itself is shipped (OT3-1068, on since release 5, its boot check OT3-1214 done). What is left is
+s1068's detectors, so the scenario can PASS and gate a later shader change. All of it is harness code in
+`wasm-build/`; no engine change, no rebake, no peer rebuild. The harness's mp-script check is untouched, so it runs
+on the current images (`morrowind:hbada13b8` / its tier2) from a sweep worktree with the commit cherry-picked.
+One commit per ticket (OT3-1283, OT3-1289, OT3-1295, OT3-1300), in that order. Line numbers on `02521d82b`.
+
+### AA1 (OT3-1283, LOOK CALL): flat change on still pixels only
+
+- `wasm-build/edge-aa.mjs` `edgeChange(off, on, opts)` (`:156-180`): add an optional `still` image in opts
+  (`{ still: back, stillMax: 3 }`). Inside the loop, when `still` is given and
+  `max|on - still|` over RGB is >= `stillMax`, `continue` before counting (the pixel moved between "on" and "back";
+  it says nothing about the pass). Return `movedPx` and keep every field's meaning otherwise.
+- `edge-aa.mjs` `EDGE` (`:260`) and `viewVerdict` (`:261-270`): add `maxFlatDelta: 12` and judge
+  `flatShare > maxFlat && meanFlatDelta > maxFlatDelta` (both must be over to fail). Keep `maxFlat 0.03`. The pass-24
+  still-pixel figures (1.6-3.7%, 9-12 levels) then pass on 9 of 10 views and fail only a still Balmora pose that
+  is really over both lines. The alternative, `maxFlat 0.04` alone, is the maintainer's call; the ticket stays
+  LOOK CALL and the spec puts both numbers in the ticket comment.
+- `wasm-build/mp-scenarios/s1068-edge-aa.mjs` `doView` (`:149-191`): the `back` image is decoded after
+  `shotPng(c, backFile)` at `:168`; pass it: `row.change = edgeChange(b.img, a.img, { still: back })` (`:173`).
+  Log `movedPx` in the per-view line (`:179`).
+- Rollback switch: `EDGEAA_STILL=0` env (read beside `GATE`, `:80`) skips the `still` option: the old figure.
+- Test (`server/test/edgeaa.test.ts`, beside `s1068 frames` `:275`): a synthetic 64x64 frame with a static
+  stair-step edge plus a 16x16 block that moves 4 px between "on" and "back": with `still` the block's pixels are
+  not counted (`movedPx >= 256`, `flatShare` equal to the no-block case); without it they are. A pure-texture
+  change of 10 levels on 2% of flat pixels passes `viewVerdict`; 20 levels on 5% fails.
+- Parity / measurement target: on the next s1068 run, still-pixel `flatShare` within 0.5 points of pass 24's
+  table at each view (1.6-3.7%), hard-step drop unchanged (31-50%).
+
+### AA2 (OT3-1289): the HUD mask from static widgets
+
+- `edge-aa.mjs` `hudCheck` (`:191-209`): take an optional second pair `{ hudOff2, bareOff2 }`. A pixel is HUD
+  only when `|hudOff - bareOff| >= hud` AND `|hudOff2 - bareOff2| >= hud` AND `|hudOff - hudOff2| <= still`
+  (a widget that stayed put while the scene moved). Without the pair, today's rule (back-compatible for tests).
+  Add `maxShare` 0.02 when the mask is built this way (the bars' translucent borders over moving water).
+- `s1068-edge-aa.mjs` `checkHud` (`:133-147`): after `shown-off` (`:137`) wait 2 s and shoot `shown-off2`; after
+  `hidden-off` (`:140`) wait 2 s and shoot `hidden-off2`; pass both. Two more PNGs and about 5 s, once a run.
+- Rollback: `EDGEAA_HUD2=0` takes today's single-pair mask.
+- Test: four synthetic frames where a "scene" block moves under the mask and a "bar" stays: the moving block is
+  not in the mask (mask size = the bar), a blurred bar fails, an exact bar passes.
+- Target: on pass 24's poses the mask holds the bars, boxes and map only (about 6,700 px at 1280x633) and the
+  changed share is 0-2%.
+
+### AA3 (OT3-1295): water-and-sky views are scenes; "back on" by hard steps
+
+- `edge-aa.mjs` `EDGE_VIEWS` (`:39-46`): add `sparse: true` to `shore`, `coast` (Seyda Neen) and `street`
+  (Balmora); `edgeAaPlan` (`:62-85`) copies it onto the view.
+- `s1068-edge-aa.mjs` `doView`: both `pass.shot` calls (`:154`, `:161`) pass `dim: v.sparse === true`. That uses
+  the existing dim rule of `_webgpuab.mjs` `shot` (`:155-179`) and `webgpu-walk.mjs` `isScene` (`:148`: over
+  `NIGHT_MIN_COLOURS` 150 colours, one colour under 50% at 5 bits), which pass 24's 182-197-colour frames meet;
+  a black, white or one-colour frame still fails. No new threshold.
+- "Back on" (`:169-170`): on `sparse` views replace `toggleSame` with a hard-step test:
+  `|hardSteps(back).steps - row.on.steps| <= 0.05 * row.on.steps` (new `backSame(on, back)` in `edge-aa.mjs`);
+  other views keep `toggleSame`.
+- Rollback: drop the flag from a view (the view table is the switch).
+- Test: `backSame` passes 14.6 vs 14.6 and fails 14.6 vs 22; `edgeAaPlan` carries `sparse` for exactly those
+  three views.
+
+### AA4 (OT3-1300): fixed zooms and the night, hair and candle views
+
+- `EDGE_VIEWS`: add `zoom: { fx, fy }` (centre, fractions of the frame); `coast` gets `{ fx: 0.73, fy: 0.24 }`
+  (the tree line, pass 24's crop 940-1160 x 150-330 at 1280 wide). `zoomBox` (`:212`) takes
+  `{ centre: v.zoom }` and returns the 160x90 box around it, clamped; without it today's change-map maximum.
+- New views need their poses in `AB_SCENES` (`renderer-ab.mjs`) because `edgeAaPlan` looks them up there:
+  `seyda-street-night` (same pose as `street`, an `hour: 23` field the scenario sets with `set gamehour` before the
+  shot and restores to noon after), `seyda-fargoth-close` (1.5 m from Fargoth's head at the lighthouse road;
+  hair, K2) and `balmora-mages-night` (s1280's `balmora-mages` pose, `drawup.mjs PLACES`, 22:00; far candles,
+  FL2). Night views are `dim: true`. Only the first tier (high) takes them, so `edgeAaPlan`'s `rest` stays the
+  cost views; `runMinutes` grows by about 3 min.
+- Rollback: `EDGEAA_VIEWS` already narrows the list (`:84`).
+- Test: the plan test (`:242`) grows to nine views on the first tier; a `zoom` view's box is centred on it.
+
+### Run and gate (after the four commits)
+
+- One run, WebGL2 then WebGPU, one lane, on the current images:
+  `MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=both EDGEAA_GATE=1 SCENARIOS=s1068 ...`
+  (needs an `OMW_WEBGPU=1` bake for the WebGPU half; WebGL2 alone otherwise).
+- Expected: PASS with the gate on: every view's hard steps down >= 15% (measured 31-50%), still-pixel flat change
+  under the chosen line, the HUD pixel-exact on the widgets, no "not a rendered scene". Copy
+  `harness-out/edge-aa/` to `~/opentes3-work/logs/aa-<sha>/`.
+- Then and only then AA6 (`EA_SUBPIX` 0.375, `EA_REL` 0.166, `edgeaa.omwfx` both trees: `openmw/files/data/shaders`
+  and `fsroot/resources/vfs/shaders`, lines 30-34) can be judged by the same gate; that one is a rebake.
+- Risks: the night views depend on `set gamehour` not being refused by `[time] scale = 0` / restSky personal
+  (s1068 runs SERVER_RULES; s1280 sets hours the same way, so the path exists). The "still" mask hides real
+  texture softening where the scene moves too; it is a lower bound, which is why AA1 keeps the mean-delta line.
+- Cost per tier: zero for players (scenario only).

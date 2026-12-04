@@ -20,8 +20,8 @@ integrated-GPU hang are the largest wins for players today), then the look. Ever
 |---|---|---|
 | 1 | Per-frame CPU savings bundle (table below): atomic OSG ref counts, the WebGL2 uniform walk, stable light StateSets, WebGPU bindResources fast path, GL glue, WebGPU timers off, OpenAL listener, ICO flush. About 5.6-8.5 ms a frame on WebGL2, 4.1-6.9 ms on WebGPU, no look change | OT3-1162, OT3-1507, OT3-1510, OT3-1513, OT3-1514, OT3-1506, OT3-1503, OT3-1502, OT3-1505 |
 | 2 | Integrated GPUs safe: cap them at 2048 shadows and vd 12288 (OT3-1499's device hang), adapter class on the telemetry line, a first-frames watchdog; GPU-aware tier and CPU/GPU telemetry; keep every shader FXC-clean | OT3-1499, OT3-1134, OT3-1074, OT3-1500, OT3-1239 |
-| 3 | Post-process AA pass: runs since release 5 (31-50% fewer hard steps, cost inside the noise); s1068's detector fixes | OT3-1068, OT3-1283, OT3-1289, OT3-1295, OT3-1300, OT3-1214 |
-| 4 | Settle "dark to light": s1280 night-aware detectors and attribution runs, then the stats hooks | OT3-1106, OT3-1105 |
+| 3 | Post-process AA pass: runs since release 5 (31-50% fewer hard steps, cost inside the noise); s1068's detector fixes (spec: pass 54, `archive/aa-release-5-measured.md`) | OT3-1068, OT3-1283, OT3-1289, OT3-1295, OT3-1300, OT3-1214 |
+| 4 | Settle "dark to light": detectors and hooks are in hbada13b8; what is left is s1280 runs A-D and their read (spec: pass 54, `archive/lighting-dark-to-light-s1280.md`) | OT3-1106, OT3-1105 |
 | 5 | Night posterization and the tone base: dither, then an RGBA16F scene and a filmic curve; dawn/dusk colour curves eased and mixed in linear light (zero frame cost) | OT3-1104, OT3-1110, OT3-1515 |
 | 6 | The original's clamps and distances back (free, no new look): interior fog, the exterior lamps' day cap, sea-glow lights, particle lighting, the underwater range, self-lit creature effects; interior water without the fake sun glint | OT3-1194, OT3-1269, OT3-1171, OT3-1188, OT3-1326, OT3-1312, OT3-1517 |
 | 7 | HiDPI sharpness of the vanilla UI: native canvas with the budget moved to the scene render scale, fonts re-rasterised on a scale change, the inventory doll and race preview at device resolution with AA (zero per-frame cost) | OT3-1521, OT3-1519 |
@@ -56,7 +56,7 @@ section and as a comment on its ticket. Rank 2's OT3-1499 (IG1+IG4, page only) a
 Suggested first engine bake: WT1 + SG1 + BR1 + IG1 + FX1 (smallest, no relink), then UA1, GG1/GG2 and AU1 (relink).
 
 Totals if all land: about 5.6-8.5 ms on WebGL2 and 4.1-6.9 ms on WebGPU. Items 1, 3, 4, 6 fit one engine bake;
-2, 5, 7 the same bake if no OSG option is taken; 8 (and UA1-b, SG2) rides the next builder rebuild.
+2, 5, 7 the same bake if no OSG option is taken; 8 (and UA1-b, SG2) rides the next builder rebuild, specified as one patch in `perf-osg-patch-bundle-fl1-sg2-ua1b.md`.
 
 ## Bake order (from `archive/order-of-work-top10-realism.md`)
 
@@ -255,3 +255,4 @@ the demo split (OT3-1072).
 | `ui-inventory-doll-hidpi-aliasing.md` | the inventory doll is a fixed 512x1024 RTT with a fixed aspect, magnified and stretched on HiDPI and never anti-aliased (web MSAA 0, post AA misses the RTT). Size it to widget x scale (ID1), 4x MSAA on this RTT only (ID2), same for the race preview (ID3); zero per-frame cost | OT3-1519 (new) |
 | `ui-world-map-blocky-coast.md` | the world map samples the nearest WNAM vertex (2x2 flat blocks), thresholds the coast hard and has no mips. Bilinear + smoothstep alpha (WM1), CPU mips (WM2), cell size 36 on high (WM3); map-creation CPU only | OT3-1520 (new) |
 | `ui-hidpi-gui-scale-text-icons.md` (pass 52) | P2 (HU1, HU2), P3 (HU3-HU5) | The 4 MP canvas cap makes the browser upscale the whole frame, GUI included, on common HiDPI laptops (MacBook Air: 0.88, GUI scale 1.75); TTF fonts are rasterised once at boot and go soft after an SSAA, monitor or zoom change; GUI textures have no mips below scale 1. Native canvas with the budget as internal render scale (HU1), fonts follow the scale (HU2), pixel-snapped GUI (HU3), GUI mips (HU4), 2x cursor (HU5). Look stays vanilla | OT3-1521 (new), OT3-1519 |
+- `perf-osg-patch-bundle-fl1-sg2-ua1b.md`: FL1 (OT3-1505), SG2 (OT3-1513) and UA1-b (OT3-1510) as one OSG patch and one builder rebuild, with the staging steps (pass 54). P2.

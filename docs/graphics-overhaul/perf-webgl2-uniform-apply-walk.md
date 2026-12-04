@@ -160,3 +160,8 @@ call-hash check plus a test that relinks (shader hot-swap in post-processing, `P
 `PerContextProgram::apply` directly; that writes `_lastAppliedUniformList` the slots read, so it stays coherent
 (the bridge relies on the same). (3) Shader composition (`_shaderCompositionEnabled`): off in OpenMW, keep the
 branch for safety. Effort 2-3 days. Engine rebake only (no OSG patch, no builder rebuild).
+
+## OSG patch spec (pass 54)
+
+The OSG-side change here (FL1 / SG2 / UA1 option b) is specified, with the one-go staging into `deps/wasm64` and
+`openmw-builder64:1`, in `perf-osg-patch-bundle-fl1-sg2-ua1b.md`.

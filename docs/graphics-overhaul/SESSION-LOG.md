@@ -836,3 +836,20 @@ specs after reading the code (OSG 3.6.5 in `deps/src/osg`, the bridge, `wgpu_sce
 - `.plane-comments.json`: duplicate keys removed, pass 53 ids added; valid JSON.
 - Queue: specs for rank 3 (AA detector fixes) and rank 4 (s1280 night detectors); OT3-1505 (FL1) and SG2/UA1-b
   ride the next builder rebuild and need an OSG-patch spec.
+
+## 2026-12-04: research pass 54 (worktree gfx1065-12040206)
+
+Run-free and read-only. Pass 53 (3bb88024b) cherry-picked first. Pass 53's queue:
+
+- **Rank 3 (AA):** "Implementation spec (pass 54)" in `archive/aa-release-5-measured.md`: AA1-AA4 (OT3-1283, 1289,
+  1295, 1300) as harness-only changes to `edge-aa.mjs` / `s1068-edge-aa.mjs` with lines, off switches, tests and the
+  gated s1068 run; AA3 reuses the existing dim rule (`isScene`, 150 colours) instead of a new threshold. Comment on OT3-1068.
+- **Rank 4 (dark to light):** found that H1-H4 already landed (f2116e11d, a86687cce, plus dcffacbd1) and that
+  `morrowind:hbada13b8` carries the hooks; s1280 has never run. The spec is now the four runs A-D from the
+  `sweep-bada13b8` worktree and how to read them. Comment on OT3-1106.
+- **OSG bundle:** new note `perf-osg-patch-bundle-fl1-sg2-ua1b.md`: FL1 at the three orphan pushes
+  (BufferObject.cpp:360/398/797), SG2's vector ChildList (OpenMW's only iterator, mwshadowtechnique.cpp:235, keeps
+  working), UA1-b only if option a is rejected; staging: scratch OSG -> patch -> `build-deps.sh osg` -> builder
+  (keep the 12-04 `cf9663efbbce` as `:1-prev`) -> engine bake; the peer uses Ubuntu's OSG and is untouched.
+  Pointer sections in the three source notes. Comment on OT3-1505; summary 71922563 on OT3-1065.
+- Queue: specs for ranks 5-6 (dither + RGBA16F tone base; the free "original clamps" bundle); read s1280 A-D once run.

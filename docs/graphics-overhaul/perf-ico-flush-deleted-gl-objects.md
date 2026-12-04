@@ -76,3 +76,8 @@ wasm64 with V8's `pthread_mutex` emulation.
 
 Related: `perf-webaudio-listener-fanout.md`, `perf-webgpu-draw-timers-in-production.md` (the other
 per-frame main-thread costs found in the same profiles). Ticket: OT3-1505 (new).
+
+## OSG patch spec (pass 54)
+
+The OSG-side change here (FL1 / SG2 / UA1 option b) is specified, with the one-go staging into `deps/wasm64` and
+`openmw-builder64:1`, in `perf-osg-patch-bundle-fl1-sg2-ua1b.md`.

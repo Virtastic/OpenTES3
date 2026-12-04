@@ -143,3 +143,8 @@ some frames only: it gets its own camera key, rebuilt on first use each frame, f
 uniform, evicted after 8 frames. The WebGPU keep path (OT3-1029) keys kept draws by StateSet/uniform identity and
 modified counts: stable identity raises keep hits, which is intended; the block-sum check covers it. Effort 1-2
 days. Engine rebake only.
+
+## OSG patch spec (pass 54)
+
+The OSG-side change here (FL1 / SG2 / UA1 option b) is specified, with the one-go staging into `deps/wasm64` and
+`openmw-builder64:1`, in `perf-osg-patch-bundle-fl1-sg2-ua1b.md`.

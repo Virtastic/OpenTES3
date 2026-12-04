@@ -200,3 +200,56 @@ SRC=<wt> HOST_SRC=<wt> ENGINE_TAG=<engine> PEER_TAG=<peer> LOG=<file> bash ci/je
   no test hooks in a `TEST_HOOKS=0` build.
 - Cost: TEST builds only, so nothing for players. Two EM_ASM calls per frame are under 0.05 ms.
   It needs an engine rebake; the peer is untouched.
+
+## Implementation spec (pass 54, 2026-12-04): what is left is the runs
+
+**Status corrected.** H1-H3 landed in `f2116e11d` (OT3-1106: `drawupQuery`, `bitter-rock`, `nightfall`/`late`,
+`popHit` with `popLog2 0.6` / `popDarkMax 48` / `logFloor 2`, the `pumpLog2 0.25` swing) and H4 in `a86687cce`
+(OT3-1105: both counters under `OMW_TEST_HOOKS`, with `lit`, `stateSets`, the shadow light's direction,
+elevation, widths, fade and `night`; `verify-images.sh` refuses them in a release build). `dcffacbd1` (OT3-1120)
+added the black-land and warning-magenta anchor checks. The current TEST engine `morrowind:hbada13b8`
+(2026-12-03, head `bada13b86`) carries all of it: its `/srv/e/dfac1442a37f/openmw.js` names `__omwLightStats`.
+**s1280 has still never run** (no `drawup` output in `~/opentes3-work/logs` or the `sweep-bada13b8` worktree).
+So rank 4 needs no code: it needs the four runs and a read. Both tickets stay Awaiting Bake/Sweep until then.
+
+### The runs (coordinator, on an otherwise quiet machine; one lane)
+
+From the pinned worktree `.claude/worktrees/sweep-bada13b8` (already at `bada13b86`, mwdata hard-linked):
+
+```
+MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=webgl2 SCENARIOS=s1280 \
+DRAWUP_PLACES=bitter-rock,balmora-street,vivec-canton,seyda-street,isles-fields \
+DRAWUP_HOURS=nightfall,night,late DRAWUP_KEEP=all DRAWUP_QUERY='<run>' \
+SRC=<wt> HOST_SRC=<wt> ENGINE_TAG=morrowind:hbada13b8 PEER_TAG=<its tier2> LOG=~/opentes3-work/logs/drawup-<run>-bada13b8.log \
+bash ci/jenkins/run-harness.sh
+```
+
+| run | `DRAWUP_QUERY` | places | about |
+|---|---|---|---|
+| A | (empty) | all five | 1.5 h |
+| B | `&noshadow=1` | all five | 1.5 h |
+| C | `&maxlights=8` | `balmora-street,vivec-canton` | 40 min |
+| D | `&gamma=1` | all five, `DRAWUP_HOURS=night` | 30 min |
+
+After each: `cp -a wasm-build/harness-out/drawup ~/opentes3-work/logs/drawup-<run>-bada13b8/` (the next run
+overwrites it). A then B first; C and D only if A has findings left unexplained by B. WebGPU run A only on an
+`OMW_WEBGPU=1` bake (`HARNESS_RENDERER=webgpu HARNESS_GPU=intel`).
+
+### The read (a research pass can do it from the copied directories, no run)
+
+- Per finding in `webgl2-findings.json`: present in A and gone in B = shadow; check `frames.json`'s
+  `__omwShadowStats.elev` and `night` at that frame (the night light near the horizon at `nightfall`).
+  Grows in C, with `stateDelta` reporting a light cut change at that frame = the light cut (OT3-1071 / OT3-1191).
+  Shrinks in D = posterization (OT3-1104 dither, OT3-1110 float target). In all four alike = fog/view distance
+  or geometry (bitter-rock: a mesh fix-list entry).
+- Output: one table per place and hour (finding, kind, A/B/C/D present, cause, ticket) in this note, and a
+  comment on OT3-1032, OT3-1106 and OT3-1105 with the run logs; OT3-1106/1105 move to Merged on the evidence.
+- Acceptance for "settled": every A finding has a cause; at most one unexplained, filed as its own ticket.
+
+### Rollback and risks
+
+- Nothing ships to players: s1280 is MEASURE_ON and the hooks are TEST builds only.
+- Risk: the 200 ms frame cadence with `DRAWUP_KEEP=all` writes about 2-3 GB per run; check `df` (>=20 GB free,
+  `disk-worktree-buildup` memory) and delete the PNGs once the read is written.
+- Risk: the `bitter-rock` pose sits on a region border; Clear is forced in both regions by the scenario, but a
+  storm left over from boot would void the night frames: read the sky field in `frames.json` first.
