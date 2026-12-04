@@ -409,3 +409,4 @@ the demo split (OT3-1072).
 - `memory-budget.md` (pass 191): what fills usedMb/jsMb, browser per-tab limits on low-RAM devices, low-tier cuts K1-K8. Tickets OT3-1653 (K1 unref texture copies, P1), OT3-1654 (K3+K4 page caps), OT3-1655 (K5 memory watch on usedMb+jsMb), OT3-1656 (LOOK CALL K2 top-mip drop). Pass 193: K1 exact diff `K1-unref-image.diff` (the SceneManager unref flag was a dead store; GL2 only, low tier), OT3-1655 applied as ba3f4fead. Pass 194: K3+K4 exact page-only diff `K34-lowtier-caches.diff` (ninth candidate, low only; composite 256 is a look call).
 
 - `audio-web.md` (pass 196): web audio (OpenAL glue, stream pump on the main thread, music StreamFS misses, float32 cache cost, autoplay); AU5 OT3-1657, AU6 OT3-1658 (Backlog).
+- [stranded-work-audit.md](stranded-work-audit.md) -- pass 205: 50 tickets marked done whose code is only on ot3-int-gfx / topic branches (46 to land, 4 superseded).
