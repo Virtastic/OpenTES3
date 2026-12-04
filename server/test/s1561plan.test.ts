@@ -27,6 +27,13 @@ test('s1561: one scenario of that id, a frozen clock, a 30-day rest in parts und
   assert.match(readFileSync(join(process.cwd(), 'src', 'core', 'worldstate.ts'), 'utf8'), /'container\.organic_roll'/);
 });
 
+test('s1561: the roll filter matches the plant under the re-keyed content index (c:266721:1 live, :0 in the tables)', { skip }, async () => {
+  const m = await import('../../wasm-build/mp-scenarios/s1561-plant-rolled-per-friend.mjs' as string) as { isPlantRef?: (k: string) => boolean };
+  assert.equal(typeof m.isPlantRef, 'function', 'the scenario filters rolls by an exact table key');
+  assert.ok(m.isPlantRef!('c:266721:0') && m.isPlantRef!('c:266721:1'));
+  assert.ok(!m.isPlantRef!('c:266722:1') && !m.isPlantRef!('c:2667211:1'));
+});
+
 test('s1561 on the retail masters: flora_bc_mushroom_03 rolls random_russula and stands once in -2,-9 at the scenario ref', { skip: skip || (MW ? false : 'no retail masters under play/mwdata') }, async () => {
   const s = readFileSync(FILE, 'utf8');
   const val = (name: string) => new RegExp(`export const ${name} = '([^']*)'`).exec(s)![1]!;

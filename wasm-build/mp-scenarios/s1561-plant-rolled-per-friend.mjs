@@ -44,7 +44,11 @@ export const REST_PARTS = [361, 361]; // 722 h >= ORGANIC_REFILL_HOURS (720), ea
 const nearExpr = (x, y, r) => `(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${x}),p.y-(${y}))<${r};})()`;
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
 const viewOf = async (c, key) => JSON.parse(String(await c.eval('window.omw.state.containerItems||"{}"')))[key] ?? null;
-const rolls = (ctx) => srvEvents(ctx, 'container.organic_roll').filter((e) => e.refKey === PLANT_REF);
+// The tables name the ref by the scanner's content index (c:266721:0); the server re-keys them to
+// the world's load order at boot (content_table.phase_rekeyed), so the live refKey is c:266721:1.
+// Match on the ref number, whatever content index the world gives it (hotfix 10 proof: 0 rolls).
+export const isPlantRef = (key) => String(key ?? '').split(':').slice(0, 2).join(':') === PLANT_REF.split(':').slice(0, 2).join(':');
+const rolls = (ctx) => srvEvents(ctx, 'container.organic_roll').filter((e) => isPlantRef(e.refKey));
 const asMap = (pairs) => Object.fromEntries((pairs ?? []).filter(([, n]) => n > 0).map(([id, n]) => [String(id).toLowerCase(), n]));
 const nonZero = (v) => Object.fromEntries(Object.entries(v ?? {}).filter(([, n]) => n > 0).map(([id, n]) => [id.toLowerCase(), n]));
 
