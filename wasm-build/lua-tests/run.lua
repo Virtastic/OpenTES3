@@ -25603,6 +25603,24 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+-- OT3-1063 (finding 106): the rest of the client Lua's same-cell proximity, across exterior borders.
+print('OT3-1063 findings 106/107 -- compass mark and summon carry across an exterior cell border')
+do
+  package.loaded['scripts.mp.partyui'] = nil
+  local pu = require('scripts.mp.partyui')
+  local me = { x = -8200, y = -73700, yaw = 0 }
+  local rows = {
+    { name = 'Across', playerId = 2, cell = '-1,-9', x = -8150, y = -73500 },
+    { name = 'Far', playerId = 3, cell = '1,-9', x = 9000, y = -73500 },
+    { name = 'Inside', playerId = 4, cell = 'arrille\'s tradehouse', x = -8150, y = -73500 },
+  }
+  local m = pu.marks(rows, {}, me, '-2,-9', 0)
+  check('finding 106: a friend across the border gets a compass mark; two cells off and indoors do not',
+    #m == 1 and m[1].text:find('Across', 1, true) ~= nil, tostring(#m))
+  package.loaded['scripts.mp.partyui'] = nil
+
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

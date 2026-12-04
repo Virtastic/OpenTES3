@@ -265,3 +265,16 @@ Every server and client place that compares cells between players was read.
 - **Pass 31's lead (pvp.sweep drops helpful spells):** cannot happen. The avatar never casts (avatar.lua: the owner's
   client casts and forwards the hit), so the only effects with a player caster on a peer body are on-strike enchantments
   and summons' blows, and a refused blow is vetoed anyway. Closed.
+
+## 2026-12-04 pass 33: same-cell proximity in the rest of the client Lua; s1551
+
+Every client-Lua compare of the player's cell against another player's or a shared object's was read.
+- **Already right:** nameplates (sameSpaceKey: any two exteriors), puppet visibility and plates (global.lua
+  visibleFrom), downed markers and the "apart" tag (partyui M.near), party map (draws every member), duel/trade prompts
+  (server-decided, finding 103), chat/say (server interest.near), escort/follow (server partyNear), carry landing
+  (carryStillOnSpot: the leader's exact landing spot, so same cell by construction).
+- **Found and fixed:** finding 106 (OT3-1562), the compass strip's standing-friend mark; finding 107 (OT3-1563), the
+  summon door carry's cell scan.
+- **s1551** (OT3-1564; s1550 is reserved by a graphics draft): A in -2,-9 and B in -1,-9 at Seyda Neen's border: duel,
+  down, revive across it; party loot of a notable item (operator content-table makes random_pos notable) with B
+  across the border, the window names both; trade of it across the border; B's compass draws A. Not run.
