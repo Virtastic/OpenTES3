@@ -14,7 +14,7 @@ Already applied as bug fixes, awaiting the next bake/sweep: OT3-1220 friends' bl
 
 Stack check (pass 171, fresh `git archive` of OpenTES3 `53d5cde80`: all 14 diffs `git apply` rc 0 in order (rank1, rank2, rank3, rank5, rank6, rank6b, rank7, rank10, look 1237, 1273, 1288, 1359, 1350, 1233). rank1 had drifted (one `play/index.html` hunk, context moved by OT3-1642 5d6ad0e54) and was refreshed; the old copy is `rank1-all.pre171.diff`).
 
-Step-2 calls still without a patch (estimates): OT3-1207 water splashes (2-3 days); OT3-1412 eyeshine (3 days); OT3-1184 G3 (1 day after G1); OT3-1351 night lift (already `?nightlift=1`, judge from batch stills).
+Step-2 calls still without a patch (estimates): OT3-1207 water splashes (2-3 days); OT3-1412 eyeshine (2-2.5 days, plan in `look-OT3-1412-plan.md`); OT3-1184 G3 (1 day after G1); OT3-1351 night lift (already `?nightlift=1`, judge from batch stills).
 
 
 Every open OpenTES3 ticket whose title starts with `LOOK CALL`, checked in Plane on 2026-12-04 (project OT3, state
