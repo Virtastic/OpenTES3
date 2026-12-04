@@ -15,6 +15,8 @@ const FILE = join(ROOT, 'wasm-build', 'mp-scenarios', 's1545-friend-fade-ab.mjs'
 const skip = existsSync(FILE) && existsSync(join(ROOT, 'wasm-build', 'image-diff.mjs')) ? false : 'wasm-build/ is not in this build context';
 type Img = { width: number; height: number; data: Buffer };
 type Mask = { m: Uint8Array; size: number };
+type Box = { x0: number; x1: number; y0: number; y1: number };
+const FULL: Box = { x0: 0, x1: 1, y0: 0, y1: 1 };
 const img = (w: number, h: number, v: number): Img => ({ width: w, height: h, data: Buffer.alloc(w * h * 4, v) });
 const paint = (im: Img, y0: number, y1: number, x0: number, x1: number, v: number) => {
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) im.data.fill(v, (y * im.width + x) * 4, (y * im.width + x) * 4 + 3);
@@ -44,11 +46,11 @@ test('s1545: controlDrift reads the lower-left quarter only (not the sky)', { sk
 
 test('s1545: opacity cancels a background drift that the frame and its own plate share', { skip }, async () => {
   const { opacity, maskOf } = await import(pathToFileURL(FILE).href) as {
-    opacity: (sp: Img, solid: Img, xp: Img, x: Img, mask: Mask) => number; maskOf: (p: Img, s: Img) => Mask;
+    opacity: (sp: Img, solid: Img, xp: Img, x: Img, mask: Mask) => number; maskOf: (p: Img, s: Img, box?: Box) => Mask;
   };
   const W = 16, H = 16;
   const sp = img(W, H, 100), solid = img(W, H, 100); paint(solid, 4, 12, 6, 10, 200); // A: +100 over the body
-  const mask = maskOf(sp, solid);
+  const mask = maskOf(sp, solid, FULL);
   assert.equal(mask.size, 32);
   // Later, the background behind A brightened by 30; A is half drawn over it. Its own plate sees the same sky.
   const xp = img(W, H, 130), x = img(W, H, 130); paint(x, 4, 12, 6, 10, 180);
@@ -65,4 +67,27 @@ test('s1545: every client closes the first-join tour before the first frame', { 
   const tour = src.indexOf('.dismissTour()');
   const shot1 = src.indexOf("frame('solid')");
   assert.ok(tour > 0 && shot1 > tour, `dismissTour (${tour}) before the first frame (${shot1})`);
+});
+
+// Proof run 4af9ae17: `Player->Cast "<spell>" Player` only selects the spell on the player (OpCast), so
+// no frame ever had an effect on A. A now casts for real (s156's castSelf) and B's puppet must carry it.
+test('s1545: A casts each effect for real and B\'s puppet carries it before the frame', { skip }, () => {
+  const src = readFileSync(FILE, 'utf8');
+  assert.doesNotMatch(src, /runLine\([^)]*Player->Cast/, 'Player->Cast on the player selects, never casts');
+  const body = src.slice(src.indexOf("const solid = await frame('solid')"));
+  for (const [cast, fr] of <[string, string][]>[["castSelf(ctx, a, 'chameleon'", "frame('cham')"], ["castSelf(ctx, a, 'invisibility'", "frame('invis')"]]) {
+    const at = body.indexOf(cast), carry = body.indexOf('puppetCarries(ctx, b, idA, 1', at), f = body.indexOf(fr);
+    assert.ok(at > 0 && carry > at && f > carry, `${cast}: cast, then the puppet check, then ${fr}`);
+  }
+  const dispel = body.indexOf('dispel:${invisId}'), zero = body.indexOf('puppetCarries(ctx, b, idA, 0', dispel);
+  assert.ok(dispel > 0 && zero > dispel && body.indexOf("frame('after')") > zero, 'after: dispelled and seen gone first');
+});
+
+test('s1545: the mask is A\'s box only (tree tops and sky at the frame edge sway)', { skip }, async () => {
+  const { maskOf } = await import(pathToFileURL(FILE).href) as { maskOf: (p: Img, s: Img, box?: Box) => Mask };
+  const W = 20, H = 20, plate = img(W, H, 100), solid = img(W, H, 100);
+  paint(solid, 0, 2, 0, W, 200); // the sky row at the top edge moved
+  paint(solid, 12, 18, 9, 11, 200); // A, mid-frame, low
+  assert.equal(maskOf(plate, solid).size, 12, 'only A');
+  assert.equal(maskOf(plate, solid, FULL).size, 52);
 });

@@ -15,15 +15,14 @@
 // pose:
 //   plate  A snapped 4000 u away (the background without A)
 //   solid  A back, no effect
-//   cham   A after `Player->Cast "skillmephala_sp" Player` (retail SPEL, Chameleon 50 for 60 s, fixed
-//          magnitude: no roll; a temporary effect, so identity.lua ships it and avatars.lua
-//          VISIBLE_EFFECT puts it on B's puppet of A)
-//   invis  A after `Player->Cast "invisibility" Player` (Invisibility, 30 s), cham dispelled first
-//   after  A after both are gone (`Player->RemoveEffects 39`, `Player->RemoveEffects 40`)
-// No retail SPEL gives a fixed Chameleon 75 as a temporary self effect (pass 74 ESM scan: chameleon_60
-// and chameleon_100_unique are ABILITIES, which ride the spellbook, not the puppet's active effects; the
-// potions top out at 20, quarrablood is 100 for 10 s). 50 is the fixed one, and the threshold below is
-// set for it.
+//   cham   A after casting a minted self spell of Chameleon 50 for 60 s (s156's castSelf: the spell
+//          stance and the use key on A's engine; a temporary effect, so identity.lua ships it and
+//          avatars.lua VISIBLE_EFFECT puts it on B's puppet of A, checked before the frame)
+//   invis  A after a minted Invisibility 100 for 60 s, cham dispelled first
+//   after  A after both are dispelled
+// (Proof run 4af9ae17: the first draft used `Player->Cast "<spell>" Player`, which on the player only
+// SELECTS the spell (OpCast, vanilla too): no effect was ever applied and every frame was A solid.)
+// A fixed magnitude: the minted record has no roll, so the threshold below is set for 50.
 //
 // THE METRIC (no projection needed): the mask is every pixel where solid differs from plate by more
 // than MASK_D (summed |dRGB|): A's body as B sees it. Over that mask, the apparent opacity of a frame X
@@ -47,7 +46,7 @@
 //   - mask >= MIN_MASK pixels (A is in frame and visibly drawn) and the control box steady
 //   - op(cham)  <= CHAM_MAX (0.80)   desktop: 0.5 on a puppet (1 - 50/100)    old code: ~1.0
 //   - op(invis) <= INVIS_MAX (0.25)  desktop: 0.05 on a non-local actor       old code: ~1.0
-//   - op(after) >= AFTER_MIN (0.85)  the fade comes off (no stuck OVERRIDE uniform)
+//   - op(after) >= AFTER_MIN (0.70)  the fade comes off (no stuck OVERRIDE uniform)
 //   - op(cham)  >= CHAM_MIN (0.15)   Chameleon is a fade, not a vanish (a 0-alpha write would also
 //                                    pass the first assert)
 //   - B's own view: B's console has no shader compile/link errors (look-ab.mjs shaderErrors)
@@ -71,7 +70,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runLine } from './_trib.mjs';
+import { runLine } from './_trib.mjs'; // weather, vanity, first person
 import { RETAIL } from './_phase.mjs';
 import { decodePng, encodePng } from '../image-diff.mjs';
 import { SERVER_RULES, SPOTS, faceCommand, shaderErrors } from '../look-ab.mjs';
@@ -89,7 +88,8 @@ export const timeoutMs = 25 * 60_000;
 export const serverRules = SERVER_RULES; // clock frozen, personal rest sky (s990)
 
 const MASK_D = 60, MIN_MASK = 1500, CONTROL_D = 6;
-const CHAM_MAX = 0.80, CHAM_MIN = 0.15, INVIS_MAX = 0.25, AFTER_MIN = 0.85;
+// AFTER_MIN: the idle sway alone leaves a solid A at ~0.84 of the solid frame (4af9ae17, A's box).
+const CHAM_MAX = 0.80, CHAM_MIN = 0.15, INVIS_MAX = 0.25, AFTER_MIN = 0.70;
 const SETTLE_MS = 6_000; // the fade ramps (ghosts.lua steps; TransparencyUpdater applies per frame)
 
 // B at the spawn, A 350 u east-north-east along the street view's yaw (look-ab VIEWS.street).
@@ -119,12 +119,66 @@ async function shot(ctx, b, name) {
   return { file, img: decodePng(readFileSync(file)) };
 }
 
+const CHAM_MAG = 50;
+const actives = async (c) => {
+  await c.eval("if (window.omw.state) window.omw.state.actives = null; 'cleared';");
+  await c.cmd('actives');
+  await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, `${c.name}: actives answered`);
+  return String(await c.eval('window.omw.state.actives')).split(',').filter(Boolean);
+};
+/** s156's cast: a minted one-effect self spell, learned and selected, the spell stance and the use key
+ *  on A's own engine (a real cast, so the effect mirror carries it to every friend). Returns its id. */
+export async function castSelf(ctx, c, effect, magnitude, seconds) {
+  await c.eval("if (window.omw.state) { window.omw.state.mintedSpell = null; window.omw.state.actives = null; } 'cleared';");
+  await c.cmd(`mintspell:${effect}:${magnitude}:${seconds}`);
+  await c.waitFor("typeof window.omw.state.mintedSpell === 'string'", 10_000, `${c.name}: the spell was minted and selected`);
+  const id = await c.eval('window.omw.state.mintedSpell');
+  await c.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(id)})`, 20_000, `${c.name}: the minted spell is registered with the server`);
+  await c.cmd('setskill:illusion:65');
+  const peerMp = String(await c.eval('window.omw.state.selfMagicka||""'));
+  const mpBase = Number(peerMp.split('/')[1]) || 40;
+  await c.cmd(`setmpbase:${mpBase + 60}`);
+  await ctx.sleep(1_500);
+  await c.cmd('setmp:300');
+  if (peerMp.includes('/')) await c.waitFor(`Number(String(window.omw.state.selfMagicka||"0/0").split("/")[0]) >= ${mpBase + 55}`, 30_000, `${c.name}: the peer reports a pool that funds the cast`);
+  await c.cmd('stance:spell');
+  await ctx.sleep(700);
+  let now = [];
+  for (let attempt = 0; attempt < 3 && !now.includes(id); attempt++) {
+    await c.cmd('press:500');
+    await ctx.sleep(1_800);
+    now = await actives(c);
+  }
+  if (!now.includes(id)) throw new Error(`${c.name}: the cast of ${effect} (${id}) did not take (actives: ${now})`);
+  return id;
+}
+/** B's puppet of A carries `n` mirrored effects (avatars.lua VISIBLE_EFFECT) within 15 s. */
+async function puppetCarries(ctx, b, idA, n, what) {
+  const row = `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(String(idA))}]||{})`;
+  let seen = [];
+  for (const by = Date.now() + 15_000; Date.now() < by; await ctx.sleep(500)) {
+    seen = JSON.parse(String(await b.eval(`JSON.stringify(${row}.actives||[])`)));
+    if (seen.length === n) return seen;
+  }
+  throw new Error(`B's puppet of A carries [${seen}], not ${what}: the effect relay, not the shader`);
+}
+
 const d3 = (a, b, o) => Math.abs(a.data[o] - b.data[o]) + Math.abs(a.data[o + 1] - b.data[o + 1]) + Math.abs(a.data[o + 2] - b.data[o + 2]);
 
-function maskOf(plate, solid) {
-  const n = plate.width * plate.height, m = new Uint8Array(n);
+/** A's part of B's frame, as fractions of the frame: B faces A, so A stands in the middle fifth, from just
+ *  above the nameplate down. Proof run 4af9ae17 (attempt 2): over the whole frame a quarter of the mask
+ *  (2507 of 9938 px) was the tree tops and sky at the top edge, which sway between a frame and its plate:
+ *  A with the effects gone read 0.726 (< AFTER_MIN) against solid. In this box: 0.844. */
+export const A_BOX = { x0: 0.4, x1: 0.6, y0: 0.45, y1: 1 };
+function maskOf(plate, solid, box = A_BOX) {
+  const W = plate.width, H = plate.height, m = new Uint8Array(W * H);
   let size = 0;
-  for (let i = 0; i < n; i++) if (d3(solid, plate, i * 4) > MASK_D) { m[i] = 1; size++; }
+  for (let y = Math.floor(H * box.y0); y < Math.ceil(H * box.y1); y++) {
+    for (let x = Math.floor(W * box.x0); x < Math.ceil(W * box.x1); x++) {
+      const i = y * W + x;
+      if (d3(solid, plate, i * 4) > MASK_D) { m[i] = 1; size++; }
+    }
+  }
   return { m, size };
 }
 /** Apparent opacity of frame x against its own plate xp, scaled by solid against its own plate sp. */
@@ -165,6 +219,7 @@ export default async function run(ctx) {
   await ctx.sleep(1_000);
   const bPose = await poseNow(b);
   const n0 = consoleLines(b).length;
+  const idA = await a.eval('window.omw.state.playerId');
 
   // Each frame, then its own plate with A snapped away; A comes back (facing B) before the next step.
   const back = async () => { const p = await place(ctx, a, A_AT); await a.cmd(faceCommand(p, YAW + 180, 0)); return p; };
@@ -178,19 +233,27 @@ export default async function run(ctx) {
   await back();
   const solid = await frame('solid');
 
+  // OT3-1538 (proof run 4af9ae17): `Player->Cast` on the PLAYER only selects the spell (OpCast,
+  // vanilla too): the old steps never applied an effect, so every frame was A drawn solid. A now
+  // casts for real, s156's way (a minted one-effect self spell, the spell stance and the use key), and
+  // B's puppet of A must carry the effect before the frame, so a failure names the relay or the shader.
   await back();
-  await runLine(ctx, a, 'fargoth', 'Player->Cast "skillmephala_sp" Player');
-  // No client mirror of active effects exists to wait on; the picture is the check (SETTLE_MS).
+  const chamId = await castSelf(ctx, a, 'chameleon', CHAM_MAG, 60);
+  await a.cmd('stance:none').catch(() => {});
+  await puppetCarries(ctx, b, idA, 1, 'Chameleon');
   const cham = await frame('cham');
 
   await back();
-  await runLine(ctx, a, 'fargoth', 'Player->RemoveEffects 40');
-  await runLine(ctx, a, 'fargoth', 'Player->Cast "invisibility" Player');
+  await a.cmd(`dispel:${chamId}`);
+  await puppetCarries(ctx, b, idA, 0, 'nothing (Chameleon dispelled)');
+  const invisId = await castSelf(ctx, a, 'invisibility', 100, 60);
+  await a.cmd('stance:none').catch(() => {});
+  await puppetCarries(ctx, b, idA, 1, 'Invisibility');
   const invis = await frame('invis');
 
   await back();
-  await runLine(ctx, a, 'fargoth', 'Player->RemoveEffects 39');
-  await runLine(ctx, a, 'fargoth', 'Player->RemoveEffects 40');
+  await a.cmd(`dispel:${invisId}`);
+  await puppetCarries(ctx, b, idA, 0, 'nothing (Invisibility dispelled)');
   const after = await frame('after');
 
   // B's camera must not have moved, and A must have stood on its spot in every frame.
