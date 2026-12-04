@@ -423,7 +423,7 @@ test('OT3-986: S994_QUERY reaches every tier client, is logged, and each tier lo
   assert.match(s, /frames p50 \$\{framePct\(frameMs, 0\.5\)\} ms p95 \$\{framePct\(frameMs, 0\.95\)\} ms/, 'the frames line the reader parses');
   const fp = s.match(/export function framePct\(xs, q\) \{(.*)\}\n/);
   assert.ok(fp, 'framePct is defined');
-  const framePct = new Function('xs', 'q', fp[1]) as (xs: number[], q: number) => number;
+  const framePct = new Function('xs', 'q', fp![1]!) as (xs: number[], q: number) => number;
   assert.equal(framePct([30, 10, NaN, 20, 40], 0.5), 30);
   assert.equal(framePct([30, 10, 20, 40], 0.95), 40);
   assert.ok(Number.isNaN(framePct([NaN], 0.5)));
