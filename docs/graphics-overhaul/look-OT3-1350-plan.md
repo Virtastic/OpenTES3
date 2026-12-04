@@ -31,6 +31,9 @@ From pass 36's scratch readers over the retail ESMs (session log line ~492; SM7 
   `cell->isExterior()` (see step 3); 6 interior placements stay still.
 - Re-derive the counts at implementation time with `server/tools/esm-reader.mjs` (CELL refs by `NAME`
   `ex_dwrv_steamstack00`, split by the cell's interior flag); print counts only, never a ref dump.
+  **Re-derived (pass 157, 2026-12-04):** `readRecords` over Morrowind/Tribunal/Bloodmoon.esm, CELL `NAME` subrecords
+  equal to `ex_dwrv_steamstack00` (case-insensitive), split by `DATA` flag bit 0: **41 exterior, 6 interior** (matches).
+  Counts CELL records per file, so a cell re-listed by an expansion would count twice; none changed the total.
 
 ## What exists today (checked in this tree)
 
@@ -68,6 +71,11 @@ From pass 36's scratch readers over the retail ESMs (session log line ~492; SM7 
    Parsed into a `MeshAttach` struct; unknown keys are an error (as the other kinds). The cap height: read the
    stack's `NiTriShape` bound max z in `mesh-cost.mjs` (pass 36 estimated ~1,079 + 856 offset; do not trust that,
    measure). Write the entry inside a new hand block, not the generated blocks.
+   **Measured (pass 157, 2026-12-04):** `parseNif` + `fixableShapes` (`server/tools/mesh-cost.mjs`) on
+   `meshes\x\ex_dwrv_steamstack00.nif` from `play/mwdata/*.bsa`: 41 blocks, 8 of 11 shapes pass `fixableShapes`
+   (the other 3 are skipped: animated, shared data or non-TriShape), world-space z spans **-255.3 to 1935.1**, local
+   max z 1079.4. So the cap is at about **z = 1935** in the mesh's root space (pass 36's 1,079 + 856 offset holds).
+   Caveat: the 3 skipped shapes are not in that max; if one is the cap, re-check with all shapes.
 
 2. **Attach at instance time, not in the NIF cache**: `apps/openmw/mwrender/objects.cpp` `insertModel` (where the
    model is instanced for a ref) looks up `MeshFixes::attachesFor(model)`; when non-empty, the setting is on, and the
