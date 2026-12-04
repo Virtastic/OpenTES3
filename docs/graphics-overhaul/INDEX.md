@@ -1,5 +1,14 @@
 # Graphics overhaul (OT3-1065): ranked list of tickets
 
+## Status at a glance (2026-12-04, pass 178)
+
+- **Applied on OpenTES3 (waiting on a bake/sweep):** OT3-1202 (blood contact point, BL1), OT3-1220 (blood
+  from friends' hits), OT3-1649 (WebGPU `pipelinesNew=`/`pipelineMs=` telemetry counter, `fefecc928`).
+- **Waiting on the maintainer:** 8 ready patches (one page: `APPROVE-PATCHES.md`) and 6 look calls
+  (tickets named "LOOK CALL:").
+- **Plans only (no diff applied):** OT3-1412 eyeshine (`look-OT3-1412-plan.md`), OT3-1649 part 2,
+  the loading-screen pipeline prewarm (`webgpu-pipeline-prewarm-plan.md`).
+
 - **Approve the six ready patches (one page, pass 118): `APPROVE-PATCHES.md`**
 - **Maintainer summary (Dec 2026, passes 42-75): `SUMMARY-2026-12.md`**
 

@@ -1,4 +1,7 @@
-# WebGPU pipeline prewarm and a compile-time counter (OT3-1074 follow-up)
+# WebGPU pipeline prewarm and a compile-time counter (OT3-1649)
+
+Ticket: OT3-1649 (split from OT3-1074, the WebGL2 telemetry ticket, on 2026-12-04). The counter is applied
+(`fefecc928`, subject tagged OT3-1074 by mistake; Awaiting Bake/Sweep on OT3-1649); the prewarm is a plan only.
 
 OT3-1065 note (pass 176). Notes only: nothing here is applied to the repo. Read at `50833371f`.
 The trigger is pass 174 (`live-telemetry-2026-12-04.md`). Some live WebGPU windows have one

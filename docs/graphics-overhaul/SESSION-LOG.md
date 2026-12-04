@@ -2187,19 +2187,27 @@ Stack re-validated on 1545a7245 with the new `stack-check.sh`: 14 apply rc 0; fi
 ## Pass 175 (2026-12-04)
 rank2-all.diff: WebGPU AMD APUs now classed igpu (omwGpuClass: `amd` + description `AMD Radeon(TM) [NNNM ]Graphics`/Vega, or APU PCI id list OMW_AMD_IGPU_IDS: Raven..Phoenix 1/2, Hawk Point, Strix, Krackan); unknown/masked amd and RX cards stay dgpu. gpu-class.test.ts +9 cases (780M/760M by description and by device id, RX 7900 XTX and RX 7600M XT dgpu); on the old diff the 780M case fails. Old copy rank2-all.pre175.diff, new sha256 6d8227e6adf5. stack-check.sh on 803e97a2f: 14 apply rc 0, 160 tests/150 pass/0 fail/10 skip, tsc rc 0, Lua 4338/0 RUNNER COMPLETE. live-telemetry query: timestamp is `ts` (ISO string, server/src/log.ts log()), not `time`/`t`; the hours filter now parses it. Notes only.
 
-## Pass 176 (2026-12-04): WebGPU pipeline prewarm plan + telemetry counter (OT3-1074 follow-up)
+## Pass 176 (2026-12-04): WebGPU pipeline prewarm plan + telemetry counter (now OT3-1649)
 `webgpu-pipeline-prewarm-plan.md`: pipelines are lazy and synchronous (`pipelineFor`, compute, `moduleFor`), no
 `createRenderPipelineAsync`; harness logs: 13-70 before warm-up (51 typical), max 87 total, worst 45 in one frame.
 Wrote `~/opentes3-work/gfx-diffs-combined/webgpu-pipeline-telemetry.diff` (5 files, +66/-1, sha256 `f2866756f8fe`,
 applies to 50833371f, independent of the rank stack): `pipelinesNew= pipelineMs=` on the WebGPU [telemetry] line.
 glperf.test.ts 12/12 with it, 10/2 without; wg_perf_test 31885/0. Notes only: nothing applied, no bake, no sweep.
 
-## Pass 177 (2026-12-04): WebGPU pipeline telemetry counter applied (OT3-1074)
+## Pass 177 (2026-12-04): WebGPU pipeline telemetry counter applied (now OT3-1649)
 
 - Applied pass 176's `webgpu-pipeline-telemetry.diff` (coordinator approved; diagnostics only, no visual change):
   the WebGPU `[telemetry]` line now carries `pipelinesNew=` and `pipelineMs=` per 5 s window.
 - Checks: glperf.test.ts 12/0, wg_perf_test host 31885/0, `tsc --noEmit` clean, Lua runner 4339/0 RUNNER COMPLETE.
 - Parsers: `deploy/mp-health.py` and `server/src/net/http.ts` read telemetry keys by per-key regex, so the new
   fields are ignored safely. Needs an engine rebake before a harness or live line shows them.
+
+## Pass 178 (2026-12-04): housekeeping, the WebGPU pipeline counter gets its own ticket
+
+- Pass 177 filed the counter (`fefecc928`) under OT3-1074, the WebGL2 draw/GPU-time ticket. New ticket
+  OT3-1649 (child of OT3-1065, relates to OT3-1065 and OT3-1074) holds the counter (Awaiting Bake/Sweep) and
+  the prewarm plan. OT3-1074 went back to Shipped, its state before pass 177, with a comment.
+- `webgpu-pipeline-prewarm-plan.md` and INDEX.md's top now name OT3-1649; INDEX.md opens with a
+  status box: applied / waiting on the maintainer / plans only.
 
 ---
