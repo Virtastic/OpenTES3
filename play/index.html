@@ -976,8 +976,20 @@ function omwBootResourceMarks(entries){
    var capMb = +((/[?&]memcap=(\d+)/.exec(q) || [])[1] || 0);
    var forcedBudget = +((/[?&]membudget=(\d+)/.exec(q) || [])[1] || 0);
    var BUDGET_MB = { low: 2048, mid: 3072, high: 4096 };
+   // OT3-1655: heapMb is the wasm memory's size, which sits at the 1.5 GiB INITIAL_MEMORY reservation
+   // (pages commit on first touch), so judging it never tripped. What the tab really holds is the
+   // allocator's committed bytes (usedMb, mi_process_info via omwUsedHeapTelemetry, OT3-1547) plus
+   // the JS heap (jsMb, Chrome only). These budgets judge usedMb + jsMb (PROVISIONAL, from the
+   // measured 0.9-1.15 GB lines; docs/graphics-overhaul/memory-budget.md). An engine without the
+   // export keeps the old heapMb judgement. Usage past a budget is a [mem] line only: no note on
+   // screen (clean HUD); the player-visible note stays where it always was, on a failed growth.
+   var USED_BUDGET_MB = { low: 1100, mid: 1600, high: 2200 };
+   function usedNow(){
+     try { var t = typeof omwUsedHeapTelemetry === 'function' ? omwUsedHeapTelemetry(window.Module) : '';
+       var m = / usedMb=(\d+)/.exec(t || ''); return m ? +m[1] : 0; } catch(e){ return 0; }
+   }
    var t0 = Date.now(), lastSampleAt = 0, lastTabAt = 0;
-   var M = window.__omwMem = { heapMb: 0, jsMb: null, tabMb: null, peakMb: 0, puppets: 0, budgetMb: 0, level: 'ok',
+   var M = window.__omwMem = { heapMb: 0, usedMb: null, judgedMb: 0, jsMb: null, tabMb: null, peakMb: 0, puppets: 0, budgetMb: 0, level: 'ok',
      grows: 0, growFailed: 0, capMb: capMb || null, samples: [], said: {} };
    function tier(){ return (window.__omwTier && window.__omwTier.tier) || 'mid'; }
    function heapNow(){
@@ -1015,7 +1027,8 @@ function omwBootResourceMarks(entries){
    M.note = note;
    function say(kind, detail, cls){
      M.said[kind] = (M.said[kind] || 0) + 1;
-     try { append('[mem] ' + kind + ' heapMb=' + M.heapMb + ' budgetMb=' + M.budgetMb + ' tier=' + tier()
+     try { append('[mem] ' + kind + ' heapMb=' + M.heapMb + (M.usedMb != null ? ' usedMb=' + M.usedMb + ' judgedMb=' + M.judgedMb : '')
+       + ' budgetMb=' + M.budgetMb + ' tier=' + tier()
        + (M.jsMb != null ? ' jsMb=' + M.jsMb : '') + (M.tabMb != null ? ' tabMb=' + M.tabMb : '') + ' puppets=' + M.puppets
        + ' growFailed=' + M.growFailed + (detail ? ' ' + detail : ''), cls); } catch(e){}
    }
@@ -1043,7 +1056,7 @@ function omwBootResourceMarks(entries){
      return d ? Math.round(((n * sxy - sx * sy) / d) * 3600) : null;
    }
    M.report = function(){
-     return { heapMb: M.heapMb, peakMb: M.peakMb, jsMb: M.jsMb, tabMb: M.tabMb, puppets: M.puppets, tier: tier(),
+     return { heapMb: M.heapMb, usedMb: M.usedMb, judgedMb: M.judgedMb, peakMb: M.peakMb, jsMb: M.jsMb, tabMb: M.tabMb, puppets: M.puppets, tier: tier(),
        budgetMb: M.budgetMb, level: M.level, grows: M.grows, growFailed: M.growFailed, minutes: Math.round((Date.now() - t0) / 60000),
        slopeLastHourMbPerHour: slope(), samples: M.samples.length };
    };
@@ -1053,7 +1066,10 @@ function omwBootResourceMarks(entries){
      if (M.heapMb > M.peakMb) M.peakMb = M.heapMb;
      try { M.jsMb = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null; } catch(e){}
      try { M.puppets = Object.keys(JSON.parse((window.omw && window.omw.state && window.omw.state.puppets) || '{}')).length; } catch(e){}
-     M.budgetMb = forcedBudget || BUDGET_MB[tier()] || BUDGET_MB.mid;
+     var used = usedNow();
+     M.usedMb = used > 0 ? used : null;
+     M.judgedMb = M.usedMb != null ? M.usedMb + (M.jsMb || 0) : M.heapMb;
+     M.budgetMb = forcedBudget || (M.usedMb != null ? (USED_BUDGET_MB[tier()] || USED_BUDGET_MB.mid) : (BUDGET_MB[tier()] || BUDGET_MB.mid));
      if (now - lastTabAt >= 60000 && window.crossOriginIsolated && performance.measureUserAgentSpecificMemory){
        lastTabAt = now;
        try { performance.measureUserAgentSpecificMemory().then(function(r){ M.tabMb = Math.round(r.bytes / 1048576); }, function(){}); } catch(e){}
@@ -1064,7 +1080,8 @@ function omwBootResourceMarks(entries){
        if (M.samples.length > 300) M.samples.shift();
      }
      if (!M.heapMb) return;
-     var level = M.growFailed > 0 || M.heapMb >= M.budgetMb * 1.5 ? 'critical' : (M.heapMb >= M.budgetMb ? 'warn' : 'ok');
+     var level = M.growFailed > 0 || M.judgedMb >= M.budgetMb * 1.5 ? 'critical' : (M.judgedMb >= M.budgetMb ? 'warn' : 'ok');
+     var shown = M.usedMb == null || M.growFailed > 0; // OT3-1655: usage-only levels are log lines
      if (level === M.level) return;
      var rank = { ok: 0, warn: 1, critical: 2 };
      var worse = rank[level] > rank[M.level];
@@ -1072,10 +1089,10 @@ function omwBootResourceMarks(entries){
      if (!worse) return;
      if (level === 'warn' && !M.said.warn){
        say('warn', '(over the ' + tier() + ' budget)');
-       note('The game is using a lot of memory (' + (M.heapMb / 1024).toFixed(1) + ' GB). If it slows down, close other tabs.');
+       if (shown) note('The game is using a lot of memory (' + (M.heapMb / 1024).toFixed(1) + ' GB). If it slows down, close other tabs.');
      } else if (level === 'critical' && !M.said.critical){
        say('critical', '', 'err');
-       note('The game is close to running out of memory (' + (M.heapMb / 1024).toFixed(1) + ' GB). '
+       if (shown) note('The game is close to running out of memory (' + (M.heapMb / 1024).toFixed(1) + ' GB). '
          + (online() ? 'Rejoin at a safe moment: you come back where you stand, with the memory freed.' : 'Save, then reload to free it.'), true);
      }
    }

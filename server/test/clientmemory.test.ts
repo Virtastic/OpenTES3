@@ -43,7 +43,7 @@ function fakeEl(): El {
   return e;
 }
 
-function page(search: string, tier: string, mp = true) {
+function page(search: string, tier: string, mp = true, used?: { mb: number }) {
   const m = /\/\*MEMWATCH\*\/([\s\S]*?)\/\*END MEMWATCH\*\//.exec(html);
   assert.ok(m, 'the MEMWATCH block is in play/index.html');
   let now = 1_000_000;
@@ -60,6 +60,7 @@ function page(search: string, tier: string, mp = true) {
     window: win, location: { search, reload: () => { reloaded++; } }, performance: { memory: { usedJSHeapSize: 50 * 1048576 } },
     document: { body, createElement: () => fakeEl() }, setInterval: () => 0, setTimeout: () => 0, clearTimeout: () => {},
     WebAssembly: { Memory }, Date: { now: () => now }, append: (t: string, c?: string) => logs.push([t, c]),
+    ...(used ? { omwUsedHeapTelemetry: () => ' usedMb=' + used.mb + ' peakUsedMb=' + used.mb } : {}),
   };
   new Function(...Object.keys(ctx), m[1]!)(...Object.values(ctx));
   const M = win.__omwMem as { sample(): void; report(): Record<string, unknown>; level: string; heapMb: number; budgetMb: number;
@@ -123,4 +124,36 @@ test('page: an out-of-memory abort says so and offers a rejoin; other aborts unc
   assert.match(fn, /actionLabel: window\.__omwMPEnabled \? 'Rejoin' : 'Reload'/);
   assert.match(fn, /append\('\[mem\] oom heapMb=/);
   assert.match(fn, /'The game hit a fatal error'/);
+});
+
+// OT3-1655: the old judgement read heapMb, the fixed 1.5 GiB reservation, so a low-tier tab holding
+// 1.3 GB never warned. With the allocator export it judges usedMb + jsMb against per-tier budgets,
+// as [mem] lines only: no note on screen unless a growth failed (clean HUD).
+test('page: usedMb + jsMb is judged against the tier budget; usage alone puts nothing on screen', opts, () => {
+  const used = { mb: 500 };
+  const p = page('', 'low', true, used);
+  p.M.sample();
+  assert.equal(p.M.heapMb, 1536);
+  assert.equal(p.M.budgetMb, 1100);
+  assert.equal(p.M.level, 'ok', '500 + 50 is inside the low budget');
+  used.mb = 1250; p.M.sample();
+  assert.equal(p.M.level, 'warn', 'heapMb is still 1536 (under the old 2048) but 1250 + 50 is over 1100');
+  assert.match(p.logs[0]![0], /^\[mem\] warn heapMb=1536 usedMb=1250 judgedMb=1300 budgetMb=1100 tier=low jsMb=50/);
+  assert.equal(p.note(), undefined, 'no note for usage');
+  used.mb = 1700; p.M.sample();
+  assert.equal(p.M.level, 'critical');
+  assert.equal(p.note(), undefined, 'still no note');
+  assert.equal(p.M.report().judgedMb, 1750);
+  const q = page('', 'high', true, { mb: 900 });
+  q.M.sample();
+  assert.equal(q.M.budgetMb, 2200); assert.equal(q.M.level, 'ok');
+});
+
+test('page: with the allocator export a failed growth still shows the rejoin note', opts, () => {
+  const p = page('?memcap=2000', 'low', true, { mb: 600 });
+  p.M.sample();
+  assert.throws(() => p.mem.wasmMemory.grow(8192));
+  p.M.sample();
+  assert.equal(p.M.level, 'critical');
+  assert.match(p.note()!.textContent, /close to running out of memory/);
 });
