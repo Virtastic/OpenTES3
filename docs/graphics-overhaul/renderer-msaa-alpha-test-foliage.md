@@ -1,5 +1,8 @@
 # MSAA breaks alpha-tested foliage on both renderers (OT3-1601)
 
+**Status (pass 121): MERGED** on OpenTES3 as c15bc2b0f (OT3-1601), rides hotfix 10 (engine rebake). Proof due:
+s1010/s1013 on WebGPU and WebGL2 after that bake.
+
 Pass 120, 2026-12-04. Research by code read and the existing sweep logs; no run. Priority P2 (MSAA is off by default,
 reachable with `?aa=` and the settings; not a regression against live). Ready patch: the diff at the end
 (`~/opentes3-work/gfx-diffs-combined/renderer-msaa-alpha-test-foliage.diff`, sha256 `f301b4bd8915`).
