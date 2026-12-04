@@ -124,7 +124,7 @@ drops a leaf the cull visitor emitted.
   the uniforms (grep: no reader in `wasm-build/webgpu`, `components`, `apps`). If that read is right, `setAlpha(0.05)`
   on the web changes only the blend, the bin and `colorMode = 0`, and the actor stays at its NIF alpha (about 1).
   Path D would then show an invisible enemy **solid**, not invisible, **on both renderers**. This is unverified:
-  it needs one frame of an Invisibility-ed NPC on WebGL2 (s990 hook, pass 67 batch item 28, proposed: not yet in the batch table or `gfx-batch.sh`). It is worth a ticket
+  it needs one frame of an Invisibility-ed NPC on WebGL2 (pass 67 batch item 28, specified in pass 92 for ghosts and the range edge: draft s1550; for an Invisibility-ed actor s1545's `invis` frame is the one to read). It is worth a ticket
   of its own, because the same gap would also make every NiAlphaController fade inert on the web.
 
 ## So what is left for "invisible but still fights"
@@ -205,7 +205,7 @@ Fix spec (engine code, OT3-1538, not this ticket):
 - Pass 67's TR1 (an alpha-only uniform) is the alternative that avoids the colour override. Either way the change
   needs a rebake. These notes do not change the TR2/TR3 (depth) points.
 
-One-frame proof (s990 hook, pass 67 batch item 28, proposed: not yet in the batch table or `gfx-batch.sh`): put an NPC centre-screen and record the frame stats. Call
+One-frame proof (pass 67 batch item 28, specified in pass 92 for ghosts and the range edge: draft s1550; for an Invisibility-ed actor s1545's `invis` frame is the one to read): put an NPC centre-screen and record the frame stats. Call
 `setAlpha(0.05)` (cast Invisibility, or use a TEST_HOOKS call), then take the stats again, then a third frame
 with the NPC disabled. **Today:** frame 2 is close to frame 1 (solid). **Fixed:** frame 2 is close to frame 3.
 Run it on WebGL2 and on WebGPU, and add Chameleon at 50% and one NiAlphaController VFX.

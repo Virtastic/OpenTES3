@@ -85,9 +85,12 @@ copy, which OT3-1529 is removing).
 All tiers. Multiplayer: purely local rendering, nothing on the wire; ghosts (OT3-274/1080) look better with TR1+TR2
 and the 0.25 floor might then go back up a little (a bystander's call, OT3-1080's live note). Licence: none.
 
-## Evidence needed (batch item 28, proposed)
+## Evidence needed (batch item 28, pass 92)
 
-One s990 look A/B still set, before/after, of: a ghost NPC (ghosts.lua path), a player at Chameleon 50 and the
-range-edge fade at half alpha, on WebGL2 and WebGPU. No existing scenario sets these up: it needs a test hook that
-applies `activeEffects:modify(n,'chameleon')` to a named NPC in front of the camera (a `MEASURE_*` switch in s990).
-Listed in `SESSION-LOG.md` pass 67; not added to `gfx-batch.sh` until the hook exists.
+s1545 (hotfix 9) already gives the Chameleon 50 and Invisibility frames of a friend's puppet with an opacity metric.
+Item 28 covers the rest: a **phase ghost** (Arrille with a local `SetChameleon 100`, the ghosts.lua 0.25 floor) and
+the **range-edge fade** (friend A at 0.95 x the low tier's range, solid from a mid-tier boot), on WebGL2 and WebGPU,
+with s1545's opacity plus `spread` (D1 self-overlap) and `tint` (D2 colour loss) per frame, so TR1 and TR2 have a
+number to beat. No new hook: it runs on hotfix 9's engine with `mwscript:` only. Draft scenario
+`drafts/s1550-ghost-edge-fade-stills.mjs`; batch row 28 in `SESSION-LOG.md` (pass 92), `gfx-batch.sh` items
+`28-webgl2`/`28-webgpu` (NEXT-ENGINE until the scenario is copied in), reader `gfx-batch-read.mjs 28`.

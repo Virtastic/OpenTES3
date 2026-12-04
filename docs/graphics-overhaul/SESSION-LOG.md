@@ -1324,6 +1324,7 @@ only (no C++, no peer change; they ride the next engine image build), 38 is runn
 | 38 | look-fogcontext | `SCENARIOS=s1280 DRAWUP_PLACES=isles-fields DRAWUP_HOURS=noon,nightfall DRAWUP_KEEP=all DRAWUP_QUERY='&modernfog=0'` vs base | `drawup` | today's haze vs none, the context for OT3-1225/1172 | 30 min | 400 MB |
 | 39 | mem-tiers (NEXT-ENGINE, pass 85) | `39-high` / `39-mid` / `39-low`: `SCENARIOS=s989 MEASURE_TIER=<tier>`, `GFX_BATCH_NEXT=1`, engine with `370c15962` | `s989` | `usedMb`/`peakUsedMb` per tier from `[telemetry]` (`gfx-batch-read.mjs 39`); low peak < 768 MB: specify M2 | see pass 85 | see pass 85 |
 | 40 | cache-expiry (NEXT-ENGINE, pass 85) | `40base` / `40-30` / `40-60` / `40-lru256`: s989 on high with `?cacheexpiry=N`, engine with `7f7c59cc6` | `s989` | OT3-1548 cache A/B (pass 85 bullet) | see pass 85 | see pass 85 |
+| 28 | look-fade-stills (NEXT-ENGINE scenario, pass 92; engine: hotfix 9 as is) | `28-webgl2` / `28-webgpu`: `SCENARIOS=s1550 S1550_RENDERER=<r>`, s1550 copied from `drafts/s1550-ghost-edge-fade-stills.mjs` into the pinned worktree; `TEST_HOOKS=1` engine with 82dc48752 + 9f5cc2bc3 | `fade-stills` | ghost (Arrille, local `SetChameleon 100`, alpha 0.25) and range-edge (friend A at 2918 u on low, solid from a mid boot) stills; op/spread/tint per frame (`gfx-batch-read.mjs 28`): ghost op 0.10-0.45, edge op within 0.25 of 1 - ratio; D1 confirmed at spread > 0.35, D2 at tint > 0.06; renderer parity <= 10 points. With s1545 (Chameleon 50 / Invisibility, kept) it is the TR1/TR2/TR3 before set | 2 x 25 min | 2 x 30 MB |
 
 Order: 32 first (it answers OT3-1273 outright), then 34 with item 25, then 33, 38; 35-37 after their page lines land.
 Notes only; no code in this pass.
@@ -1537,3 +1538,37 @@ Run-free, notes only. Plane states read for every ticket in the project (384 ope
   (`39-*`, `40*`) and in pass 85's bullets but not in the table: rows 39 and 40 added after row 38. Items 3,
   9-15, 19-21, 24, 29-31 are in the table but deliberately not in the script (need code or a bake), as its
   header says.
+
+## Pass 92 (2026-12-04): OT3-1104 to Shipped in Plane; batch item 28 decided and specified
+
+- **Plane housekeeping.** OT3-1104 (dither) moved from Awaiting Bake/Sweep to Shipped, with a comment citing
+  release 8 (`2167297cd`, live 2026-12-01 21:49 UTC). Pass 91's "Plane lags the notes" bullet is closed.
+- **Item 28: still needed, narrowed.** Pass 67 proposed one still set of three cases: a ghost NPC, a player at
+  Chameleon 50 and the range-edge fade. s1545 (hotfix 9, OT3-1538) now covers the Chameleon 50 and Invisibility
+  frames of a friend's puppet, with an opacity metric. It does not cover the other two: a phase ghost is an NPC with
+  a LOCAL Chameleon at the 0.25 floor (ghosts.lua, OT3-1080), the most common translucent actor in the game, and the
+  range-edge fade comes from `actors.cpp:1530-1542`, not from an effect. Neither does s1545 put D1 (self-overlap)
+  or D2 (colour loss) on a scale: its op is one number over the whole body. So item 28 stays, for the ghost and
+  the edge only, and adds two numbers per frame so TR1 and TR2 have a baseline:
+  - **spread** = p90 - p10 of the per-pixel opacity over the strong mask pixels (D1: seams and a hollow torso
+    widen it; one clean shell is narrow);
+  - **tint** = the chroma shift of the implied actor colour `plate + (X - plate)/op` against the solid frame
+    (D2: the override material's white-lit grey).
+- **No new hook: it runs on hotfix 9's engine.** The ghost is Arrille with `SetChameleon 100` run on B's own copy
+  (mwscript changes the same base magic-effect modifier ghosts.lua's `activeEffects:modify` does; alpha clamps to
+  0.25). His pose is read without a hook by `Player->SetPos x (GetPos x)` on his ref; four camera spots 260 u
+  off him, the largest mask wins; the plate is a local `Disable`. The edge is friend A at 0.95 x the low tier's
+  3072 u (fade ratio 0.5) seen by a `?tier=low` B; the solid is the same pose from a second B boot on `?tier=mid`
+  (7168, no fade), with the two plates as the camera check. Draft:
+  `drafts/s1550-ghost-edge-fade-stills.mjs` (placeholder id s1550, unrun; `node --check` clean). Calibration risks
+  listed in its header: the counter blocking cameras, the peer re-enabling Arrille during the plate, the edge line.
+- **Batch.** Row 28 added to the pass-78 table (after 40). `gfx-batch.sh`: `28-webgl2`, `28-webgpu`
+  (`S1550_RENDERER`), in NEXT_ENGINE: the engine is today's, but the scenario must first be copied into the
+  pinned worktree (the scenario check stops it otherwise). `gfx-batch-read.mjs 28` (in `all`, last) and a fixture
+  case; `bash -n`, `node --check` and the fixture (no READER ERROR) pass. Backups `*.bak92`.
+- The note's "Evidence needed" section, its INDEX line and the two citations in
+  `actors-invisible-after-cell-reload-ot3-1453.md` now point at row 28.
+
+Queue for the next agent: unchanged from pass 91, plus: when the coordinator copies s1545/s1546 into a run, ask
+that s1550 ride with them (same engine, one more client boot pair).
+
