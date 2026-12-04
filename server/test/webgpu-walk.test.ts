@@ -387,3 +387,22 @@ test('OT3-1006: the watched walk reads the puppet before puppetConverges steps t
   assert.ok(read < conv, 'the puppet is read for the walk before the step-off and convergence');
   assert.doesNotMatch(body.slice(conv, conv + 200), /const q1 = await puppetOf/, 'no puppet read after the step-off is judged');
 });
+
+test('OT3-1450: S992_QUERY reaches both clients, is logged and is recorded in <renderer>.json (batch items 20 and 42)', opts, () => {
+  const s = readFileSync(SCEN, 'utf8');
+  assert.match(s, /process\.env\.S992_QUERY/);
+  assert.match(s, /launchClient\('walk-a', QUERY,/);
+  assert.match(s, /launchClient\('walk-b', QUERY,/);
+  assert.match(s, /page switches \$\{QUERY \|\| 'none'\}/, 'the pass line logs the switches');
+  assert.match(s, /const manifest = \{ renderer, query: QUERY,/, 'the manifest records them');
+  // The normalisation: '&atlas=0', '?atlas=0' and 'atlas=0' all become '&atlas=0'; empty stays empty.
+  const line = s.match(/const RAW_Q = (.*);\n/);
+  assert.ok(line, 'RAW_Q is defined');
+  const norm = (v: string | undefined) => {
+    const raw = new Function('process', `return ${line[1]};`)({ env: { S992_QUERY: v } }) as string;
+    return raw ? `&${raw}` : '';
+  };
+  for (const v of ['&atlas=0', '?atlas=0', 'atlas=0', ' &atlas=0 ']) assert.equal(norm(v), '&atlas=0', v);
+  assert.equal(norm(undefined), '');
+  assert.equal(norm(''), '');
+});
