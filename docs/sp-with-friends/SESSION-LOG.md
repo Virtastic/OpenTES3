@@ -1147,3 +1147,23 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   bardoor1script fed client-class readers; now client class. drowned/sprigganeffect cosmetic, left.
   Test peermemberwrites.test.ts (retail, fails before), tsc 0. Needs a peer rebuild (tables).
 - Next finding 180.
+
+## Pass 124 (2026-12-04)
+
+- **Risk review of 178/179** (17 scripts moved from world to client class): does any of them do something that
+  ran once on the peer and would now run once per friend? Verdicts, all **safe**:
+  | script | does besides the fix | verdict |
+  |---|---|---|
+  | sothalever1-6, 8-11 | PlayGroup on itself and its door, its own `state`/`move`, the door's `.state` | safe: per-engine view; no item, journal, spawn |
+  | sothalightscript | Enable/Disable of the red/green light activators by machine door state | safe: idempotent, reported as the character's fact (party: the anchor's world, partyphase.ts) |
+  | sothasteam1/2script | Enable/Disable + PlayGroup of itself | safe: same |
+  | frelenecelldoor | per-frame copy of GetLocked into Frelene's doorLocked | safe: pure local |
+  | hircinechestscript | Heart-Fang's fangtalk 1, Activate (opens the chest) | safe: the chest's loot stays the server's container path; the AddItem/BecomeWerewolf are in heartfanghuntScript, already client class and unchanged |
+  | bill_gts_cursed_chest | MessageBox, corpses Disable, guardians Enable + getimBoy, its doOnce, Activate | safe: Enable of placed refs (no PlaceAtPC, nothing spawned twice); a second friend's Enable of a standing guardian changes nothing and is not reported; a dead one stays dead (dead outranks enabled) |
+  | bardoor1script | its door1open, the assassin activator's doorcheck, Activate | safe: doorcheck only makes barAssScript (client) wait |
+  No AddItem, Journal, StartScript, PlaceAtPC/PlaceItem, Kill, SetHealth, StartCombat or player stat op in any.
+  Note, not a defect: the levers' doors stay shut on the peer, so peer NPCs cannot path through a door a player
+  opened (same as the OT3-943 levers; the Clockwork City machines are not behind them).
+- No new finding. Guard test `server/test/movedclient-sideeffects.test.ts` (retail): the 17 stay client class
+  and carry no per-friend-duplicating op. tsc: clean for it; 2 errors already on the branch in puppet-mirror-effects.test.ts (OT3-1538, line 56: string | undefined).
+- Next finding 180.
