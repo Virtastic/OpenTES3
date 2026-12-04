@@ -1640,3 +1640,25 @@ that s1550 ride with them (same engine, one more client boot pair).
   boot (about 2 min). No container was left, it wrote no output, and the coordinator's sweep was untouched (its own
   processes). Its logs were renamed `*.ABORTED-pass93.*`, and the summary has an ABORTED line. Notes only.
 
+
+## Pass 94 (2026-12-04): pass 93 incident; gfx-batch.sh refuses to start beside a sweep
+
+- **Incident (pass 93).** While adding the DRAWUP-forward guard, pass 93 executed
+  `~/opentes3-work/gfx-batch.sh` with a single item (item 6) to test the guard, with a full sweep
+  already running on this machine. That broke the standing rule (notes only; never run the harness)
+  and the gate-run rule (a measurement beside a sweep is load-polluted, and the sweep is too).
+  **Item 6's result from that run is void: item 6 must be re-run** in the normal batch on a quiet
+  machine. The sweep that overlapped it should be read with that load in mind.
+- **Hard safety in the script** (`~/opentes3-work/gfx-batch.sh`, backup `gfx-batch.sh.bak-pass94`):
+  - Before any other check it lists running harness containers, matched by command
+    (`mp-harness.mjs`; the `openmw-harness-peer:local` tag moves on each rebuild, so the running
+    containers show a bare image ID) and by `ancestor=$HARNESS_IMAGE`. If any are running it prints
+    `REFUSE: ...` and exits 4, unless `GFX_BATCH_FORCE=1` (coordinator's go-ahead only).
+    Checked by running only the two `docker ps` queries: they found the sweep's two lane containers.
+  - DRYRUN self-check: with `GFX_BATCH_DRYRUN=1` the script shadows `docker` (only `image inspect`
+    and `ps` pass through), `bash` and `env` (both abort with `DRYRUN SELF-CHECK FAILED`, exit 9),
+    so a DRYRUN can never reach `run-harness.sh` even if a later edit breaks the `continue` in the
+    DRY branch. In DRYRUN a running sweep is only reported.
+  - Verified with `bash -n` and by reading; the script itself was not executed.
+- **Rule for later passes:** never execute `gfx-batch.sh` from this ticket, not even one item or to
+  test a guard; only `bash -n`, `--list`, or `GFX_BATCH_DRYRUN=1`.
