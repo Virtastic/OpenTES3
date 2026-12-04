@@ -1322,6 +1322,8 @@ only (no C++, no peer change; they ride the next engine image build), 38 is runn
 | 36 | look-lightquad | page lines pushing `fallback=LightAttenuation_UseLinear,0`, `..._UseQuadratic,1`, `..._QuadraticValue,<A or B>` behind `?lightquad=A|B`, pushed onto `cfg` AFTER the bundled lines (pass 79: a later `fallback=` line wins, see below); `SCENARIOS=s1280 DRAWUP_PLACES=balmora-mages,vivec-waistworks DRAWUP_HOURS=noon DRAWUP_QUERY='&lightquad=A'`, then `B`, then none | `drawup` | three interior stills per place: pool edges soften (OT3-1169) | 3 x 15 min | 3 x 40 MB |
 | 37 | look-nighthorizon | page lines overriding `Weather_Clear_Sky_Night_Color` (+2%) and, for 1267, `Fog_Night_Color` toward the moon tint, behind `?nightlift=1`; `SCENARIOS=s1280 DRAWUP_PLACES=bitter-rock,isles-fields DRAWUP_HOURS=night DRAWUP_KEEP=all` with and without | `drawup` | night PNG pairs: ridge silhouette vs sky (OT3-1351, 1267; approximation) | 40 min | 500 MB |
 | 38 | look-fogcontext | `SCENARIOS=s1280 DRAWUP_PLACES=isles-fields DRAWUP_HOURS=noon,nightfall DRAWUP_KEEP=all DRAWUP_QUERY='&modernfog=0'` vs base | `drawup` | today's haze vs none, the context for OT3-1225/1172 | 30 min | 400 MB |
+| 39 | mem-tiers (NEXT-ENGINE, pass 85) | `39-high` / `39-mid` / `39-low`: `SCENARIOS=s989 MEASURE_TIER=<tier>`, `GFX_BATCH_NEXT=1`, engine with `370c15962` | `s989` | `usedMb`/`peakUsedMb` per tier from `[telemetry]` (`gfx-batch-read.mjs 39`); low peak < 768 MB: specify M2 | see pass 85 | see pass 85 |
+| 40 | cache-expiry (NEXT-ENGINE, pass 85) | `40base` / `40-30` / `40-60` / `40-lru256`: s989 on high with `?cacheexpiry=N`, engine with `7f7c59cc6` | `s989` | OT3-1548 cache A/B (pass 85 bullet) | see pass 85 | see pass 85 |
 
 Order: 32 first (it answers OT3-1273 outright), then 34 with item 25, then 33, 38; 35-37 after their page lines land.
 Notes only; no code in this pass.
@@ -1509,3 +1511,29 @@ Notes and batch tooling only; nothing run.
   turns GLSL `texture(s, uv, bias)` into `textureSampleBias` (verified with the pinned tools). Spec SB1 (one
   `sky.frag` edit serves both renderers) in `upstream-rendering-since-fork.md`. LOD-bias census F5 in
   `renderer-web-fixed-function-state-audit.md`: only multiview (inert) and upstream !5689 set one; a trap, P3. Notes only.
+
+## Pass 91 (2026-12-04): consistency audit of the whole tree (24 fixes)
+
+Run-free, notes only. Plane states read for every ticket in the project (384 open, 1098 Shipped, 36 Merged,
+41 Cancelled) and checked against every ticket id in the top-level notes.
+
+- **Ticket states (16 fixes).** INDEX.md first-batch and later ticket tables: 13 rows carried no state although
+  Plane has them Shipped (OT3-1048, 1049, 1068, 1069, 1070, 1071, 1072, 1073, 1074, 1075, 1105, 1106, 1120) and one
+  Cancelled (OT3-260); each now says so. INDEX "Also open" line: OT3-1069/1070 are Shipped, only their
+  measurements (pending items 6, 7) are open. INDEX bake-order E1 pointed at OT3-1119 (Cancelled, duplicate) and
+  now points at OT3-1186. No note calls a Cancelled ticket open.
+- **Plane lags the notes (not changed, for the coordinator):** OT3-1104 (dither) is still Awaiting Bake/Sweep in
+  Plane, but `2167297cd` went live in release 8 (2026-12-01 21:49 UTC); the notes saying "shipped" are right.
+- **ms estimates (4 fixes).** The CPU-bundle totals in INDEX (rank 1 and "Totals if all land") and SUMMARY
+  (headline and table row 1) said 5.6-8.5 ms WebGL2 / 4.1-6.9 ms WebGPU. The per-item rows, each checked
+  against its note (refcount 0.7-1.0, UA1 2.5-3.0, SG1 1.0-1.4, BR1 1.5-2.5, GG 0.6-0.8, WT1 0.5-0.7,
+  AU1 0.4-0.9, FL1 0.4), sum to **5.6-7.5 ms WebGL2 and 4.5-6.9 ms WebGPU**; all four places now say that
+  (SG2's +0.3-0.5 is an OSG option and stays out of the total). Every other ms figure in INDEX/SUMMARY that
+  names a note was found in that note (water 1.5-4 ms, local map 1-3 ms, item 25's thresholds).
+- **Batch item references (4 fixes).** Notes cite items 1-8, 16-22, 25-40. All are in the batch tables except:
+  item 28 (proposed in pass 67, in neither the table nor `gfx-batch.sh`): the two citations in
+  `actors-invisible-after-cell-reload-ot3-1453.md` now say "proposed, not yet in the batch table or
+  gfx-batch.sh" (the chameleon note and INDEX already said proposed); items 39 and 40 were in `gfx-batch.sh`
+  (`39-*`, `40*`) and in pass 85's bullets but not in the table: rows 39 and 40 added after row 38. Items 3,
+  9-15, 19-21, 24, 29-31 are in the table but deliberately not in the script (need code or a bake), as its
+  header says.

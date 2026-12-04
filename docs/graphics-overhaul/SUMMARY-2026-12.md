@@ -3,7 +3,7 @@
 This page is the short version. The details are in the linked notes, in `INDEX.md` (the ranked list) and in `SESSION-LOG.md` (one section per pass). Times are milliseconds per frame (ms). The gains are estimates ("est.") from the frame profiles of 1 December on the A750 laptop; the batch in section 5 measures them. At 60 fps a frame has 16.7 ms, so 1 ms is about 6% of it. This is research only: no engine code was changed by it.
 
 ## 1. What we found
-- **Most of the frame time goes to CPU work, not the GPU.** The engine spends several ms a frame on bookkeeping that is slow in the browser: locking reference counts, sending every shader setting again each frame (a "uniform" is a value handed to a GPU shader), and rebuilding light groupings. Eight fixes together save **est. 5.6-8.5 ms a frame on WebGL2 and 4.1-6.9 ms on WebGPU**, with no change to the look (`INDEX.md`, "Per-frame CPU savings").
+- **Most of the frame time goes to CPU work, not the GPU.** The engine spends several ms a frame on bookkeeping that is slow in the browser: locking reference counts, sending every shader setting again each frame (a "uniform" is a value handed to a GPU shader), and rebuilding light groupings. Eight fixes together save **est. 5.6-7.5 ms a frame on WebGL2 and 4.5-6.9 ms on WebGPU**, with no change to the look (`INDEX.md`, "Per-frame CPU savings").
 - **Laptops with integrated GPUs land on the "high" tier.** The tier is chosen from RAM and CPU cores; the GPU is never checked. A live Intel UHD laptop got 4096-pixel shadows and froze for 2 s until Windows reset the GPU (OT3-1499). See `perf-integrated-gpu-shadow-cap.md`.
 - **Windows' shader compiler (FXC) refused the WebGPU edge-smoothing shader** (OT3-1498). A scan of all 165 shipped shaders found only that one and the bloom blur at risk. See `renderer-fxc-shader-compat.md`.
 - **Fades never reached the screen on the web.** Invisibility, Chameleon, ghosts, distance fade-in and the fades inside spell effects all drew fully solid (OT3-1538). Related problems:
@@ -41,7 +41,7 @@ Effort: S = a day or less, M = a few days, L = a week or more.
 
 | # | what | gain | effort |
 |---|---|---|---|
-| 1 | CPU savings bundle (OT3-1162/1507, 1510, 1513, 1514, 1506, 1503, 1502, 1505). Smallest pieces first (WT1, SG1, BR1: they need no relink). | est. 5.6-8.5 ms WebGL2, 4.1-6.9 ms WebGPU; no look change | M overall |
+| 1 | CPU savings bundle (OT3-1162/1507, 1510, 1513, 1514, 1506, 1503, 1502, 1505). Smallest pieces first (WT1, SG1, BR1: they need no relink). | est. 5.6-7.5 ms WebGL2, 4.5-6.9 ms WebGPU; no look change | M overall |
 | 2 | Make integrated GPUs safe (OT3-1499, 1134, 1074, 1500): 2048-pixel shadows and a shorter view distance on them, check the GPU when choosing the tier, a watchdog on the first frames | stops the 2 s freeze and GPU reset | S-M |
 | 3 | Finish the edge-smoothing checks (OT3-1068 and its detectors) | 31-50% fewer jagged edges; already live | S |
 | 4 | Water without the second scene render (OT3-1529) | est. 1.5-4 ms on coasts and in Vivec | L + a look call |
