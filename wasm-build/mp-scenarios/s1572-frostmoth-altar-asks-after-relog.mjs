@@ -6,6 +6,7 @@
 // answer; the 6 s activation watch filed the 10 and had expired before the answer, so every cell
 // entry replayed 10 onto a fresh engine with no box: GetButtonPressed -1 for ever, the altar dead.
 // Steps (one client, retail data):
+//   0. a fresh character holds no gold: give:gold_100 (the altar asks only for its 25-gold donation).
 //   1. start in "Fort Frostmoth, Imperial Cult Shrine"; activate the altar; the donation box is up.
 //   2. wait 10 s on it (past the old 6 s window), then answer No: the box closes.
 //   3. relog; activate again: the donation box appears (FAIL before 171/172: nothing happens).
@@ -23,6 +24,7 @@
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, relog } from './_phase.mjs';
 import { bot } from './_dialogue.mjs';
+import { countOf, countUntil } from './_journey.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -43,8 +45,19 @@ async function waitBox(ctx, c, re, ms = 15_000) {
   ctx.log(`  (waited for ${re ?? 'no box'}; on screen: ${r?.msgbox ? JSON.stringify(r.msgboxText) + ' ' + JSON.stringify(r.msgboxButtons) : 'no box'})`);
   return null;
 }
+/** shrineImperial asks only a player holding the donation (25 gold for a non-member): with less
+ *  it shows "You do not have enough gold to make a donation." and returns (OT3-1645, hotfix 11
+ *  proof: the fresh character held 0 gold, so the altar answered that box, not the question).
+ *  give:gold_100 tops the pack up; No never spends it. */
+async function ensureGold(ctx, c) {
+  if (await countOf(c, 'gold_001') >= 25) return;
+  ctx.log(`SEAM (${c.name}): 100 gold given with give:gold_100 (shrineImperial asks only a player holding its 25-gold donation)`);
+  await c.cmd('give:gold_100');
+  assert.ok((await countUntil(ctx, c, 'gold_001', (n) => n >= 25, 20_000)) >= 25, `${c.name}: still under 25 gold after give:gold_100`);
+}
 /** Activate the altar (up to 3 presses) until the donation box is up; false if it never asks. */
 async function asks(ctx, c) {
+  await ensureGold(ctx, c);
   for (let i = 0; i < 3; i++) {
     await c.cmd(`activate:${ALTAR}`);
     if (await waitBox(ctx, c, ASK)) return true;
