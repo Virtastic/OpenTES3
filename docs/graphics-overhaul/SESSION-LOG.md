@@ -1824,3 +1824,11 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
   something read pixels). Recorded in the HiDPI note.
 - APPROVE-PATCHES.md: the resize-keeps-SSAA behaviour change (also under `?nativeui=0`) is listed for the maintainer.
   Notes only.
+
+## Pass 130 (2026-12-04): rank 10 OT3-1526 LM1 + LM4 as an exact diff
+- `rank10-localmap.diff` (+207/-4, 7 files): final-draw callback confirms the segment drew, camera off on the next
+  update (30-frame bound), the WebGPU hold clears the flag, no MSAA target on the web; `?mapdraw=4` / `?mapmsaa=1`
+  rollbacks through new `[Map]` keys; TEST-only `__omwLocalMap {segments, draws}` refused by verify-images.sh;
+  `S992_QUERY` for batch item 20. New `server/test/localmapdraw.test.ts`: 7 fail before, 7 pass after.
+- Clean on 017e4a810 and on the seven approval patches; syn.sh localmap.cpp rc 0 native and web+hooks (SDL and
+  emscripten stubs saved beside syn.sh). Eighth patch in APPROVE-PATCHES. Notes only.

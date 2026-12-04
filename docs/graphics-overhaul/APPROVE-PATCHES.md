@@ -1,6 +1,6 @@
 # Approve the graphics patches (one page, OT3-1065 pass 118, refreshed pass 125, 2026-12-04)
 
-Six ready patches in `~/opentes3-work/gfx-diffs-combined/` (details: its `README.md`). None is applied. Every engine
+Eight ready patches (pass 130) in `~/opentes3-work/gfx-diffs-combined/` (details: its `README.md`). None is applied. Every engine
 item defaults ON and has a page flag that turns it OFF with no rebuild. Times are est. ms per frame from the 1 Dec A750
 profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction without the RTT) has no patch yet.
 
@@ -13,6 +13,7 @@ profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction withou
 | `rank6-parity.diff` (OT3-1194/1326/1269/1171/1188/1312) | The original's look back: interior fog at 7168, classic underwater range, lamps not blinding by day, no over-bright model-less lights or particles, self-lit summon/ghost effects | est. 0 (low tier +0) | `?intfog=16384` `?fogboost=0` `?uwfog=0` `?daycap=0` `?mlclamp=0` `?pclamp=0` `?selflit=0` | engine rebake + WGSL rebake (new uniform/define) | none (vanilla parity) | stills per `?x=0` vs default: Arrille's + cave wall, dives 10/20/35 m, Balmora lamp noon/midnight, Ghostfence, candles + summon, Andrano ghost, Kogoruhn atronach; s989 pair for cost; exteriors with all off = base bake |
 | `rank6b-iw1.diff` (OT3-1517) | Indoor pools lose the fake sun glint and catch the 4 nearest lamps | < 0.1 ms GPU in pool views | `?iwglint=0`, `[Water] web interior lamp glint` | engine rebake + WGSL rebake (vec4[4] arrays) | none | s990 exterior stills = base bake; pool pair NW/SE, torch over a pool |
 | `rank7-hidpi-hu1.diff` (OT3-1521 HU1, pass 128) | Sharp text and HUD on HiDPI laptops (MacBook, 1440x900 at DPR 2: native 2880x1800 canvas, GUI scale 2.00 instead of 1.75 upscaled); no change on DPR-1 screens under 4 MP; resize keeps SSAA | scene pixels unchanged; +1.2 MP final blit and GUI fill: < 0.1 ms A750, ~0.2 ms iGPU; +5 MB framebuffer | `?nativeui=0` | engine rebake | none (vanilla HUD, sharper) | s1285 screenshots 1440x900 DPR 2, default vs `?nativeui=0`; s989 same viewport frame p50 within +0.1 ms; DPR-1 1280x720 s989 = base bake |
+| `rank10-localmap.diff` (OT3-1526 LM1+LM4, pass 130) | Same minimap; a cell crossing no longer draws each new map segment 4 times (draw once after a confirmed draw, 30-frame bound) and the map camera loses its MSAA target | est. -1 to -3 ms on the crossing frames (mid), 0 between crossings | `?mapdraw=4` `?mapmsaa=1` | engine rebake (TEST_HOOKS for the counter) | none | s992 both renderers default vs `S992_QUERY='mapdraw=4&mapmsaa=1'`: `__omwLocalMap.draws/segments` 1.0 vs 4.0, minimap crop within 2/255, no black segment; s989 or s1549 crossing p95 with `&mapdraw=4` |
 
 ## Recommended order and bakes
 Apply in this order (each step `git apply --check` clean on the one before): **rank1 → rank2 → rank3 → rank5 → rank6 →
@@ -80,3 +81,14 @@ patch. The other items still ship on the same bake. Open a ticket for the failed
 - WebGPU audited in pass 129: the split (native surface, scene at `renderWidth/Height`, linear upscale in the final
   pass or `encodeBlit`) needs no extra change; the diff is unchanged.
 - Shares the engine bake with rank1/2/5/6/6b. HU2 (fonts) and HU4 (GUI mips) are not in it; HU1 alone already makes the GUI scale integer on common laptops.
+
+## Pass 130 (2026-12-04): eighth patch, rank10-localmap.diff (OT3-1526 LM1 + LM4)
+- Clean on a fresh `git archive` of 017e4a810 and on top of the seven (applied cumulatively). sha256 `20a875f089cd`.
+- localmapdraw.test.ts fails 7/7 before, passes 7/7 after; webgfxsettings 22/0 with it; stack 29/0. Host syntax check
+  of localmap.cpp rc 0 native and with `__EMSCRIPTEN__ + OMW_TEST_HOOKS`. Details in the diffs README.
+- Also carries s992's `S992_QUERY` (harness only), which batch item 20 needs.
+- Order: last, after rank7. Shares the engine bake with rank1/2/5/6/6b/7; independent of them (localmap.cpp, map
+  settings and one page block are touched by no other patch).
+- Risk to watch: the black-minimap history (localmap.cpp's comments). The camera now switches off only after its
+  draw callback fired, which is stricter than the old countdown; a device that never fires it is bounded at 30 frames.
+  A black segment in item 20 means `?mapdraw=4` in the page defaults, not a revert.

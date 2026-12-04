@@ -118,3 +118,9 @@ Ticket OT3-1526 (filed in pass 57; the note had none). Lines are at `1d69b3510`.
 - **Harness runs:** batch items 20 and 21 in `SESSION-LOG.md` (pass 57).
 
 **Re-checked at 84a1a3eba (pass 96).** `localmap.cpp`, `mapwindow.cpp:617`, `util.cpp:75`, `map.hpp`: no commits since the spec, all hold. Tonight's merges: OT3-1548's ?cacheexpiry and s1549-cache-crossing (OT3-1556) measure the same crossing stall LM1+LM4 targets (worst frame/p95 per crossing); measure LM1 with s1549's route and the default expiry, and do not credit a cacheexpiry gain to LM1 or the other way round. OT3-1549's boot marks and OT3-1555's reload: none. OT3-1538/1546: none.
+
+**Exact diff (pass 130):** `~/opentes3-work/gfx-diffs-combined/rank10-localmap.diff` (sha256 `20a875f089cd`, eighth
+patch in APPROVE-PATCHES), on 017e4a810. As specced, plus: the OT3-982 hold clears `mDrewOnce` while it holds (a held
+frame drew only into the hidden GL context, so it must not count); the draw callback is set in both modes so the TEST
+counter also measures `?mapdraw=4`; `?mapmsaa=1` is a page writer beside `?mapdraw=4` in a new `[Map]` block;
+`S992_QUERY` added to s992 for item 20. Static test `localmapdraw.test.ts`: 7 fail before, 7 pass after.
