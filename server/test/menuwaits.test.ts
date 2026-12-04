@@ -41,6 +41,15 @@ test('menuLocals: the shrine question states, not a doOnce', () => {
   assert.deepEqual(menuLocals(plant), { messageon: [1] });
 });
 
+test('menuLocals (finding 173): a value set BEFORE the box, and an elseif wait block', () => {
+  const cavein = 'short state\nshort button\nif ( state == 0 )\n\tif ( OnActivate == 1 )\n\t\tset state to 1\n\t\tMessageBox "Place satchel charge?" "Yes" "No"\n\tendif\n\treturn\nendif\nif ( state == 1 )\n\tset button to GetButtonPressed\n\tif ( button == 1 )\n\t\tset state to 0\n\telseif ( button == 0 )\n\t\tset state to 2\n\tendif\nendif';
+  assert.deepEqual(menuLocals(cavein), { state: [1] });
+  const elseifWait = 'short q\nshort button\nif ( q == 0 )\n\tMessageBox, "Spin?", "OK", "No Way"\n\tset q to 1\nelseif ( q == 1 )\n\tset button to GetButtonPressed\n\tif ( button >= 0 )\n\t\tset q to 2\n\tendif\nendif';
+  assert.deepEqual(menuLocals(elseifWait), { q: [1] });
+  // a set before the box but outside its block is not taken
+  assert.deepEqual(menuLocals('short q\nshort b\nset q to 1\nif ( x == 0 )\nMessageBox "A?" "Y" "N"\nendif\nif ( q == 1 )\nset b to GetButtonPressed\nendif'), {});
+});
+
 test('menu-wait values are neither replayed nor kept by the content table', () => {
   const placed = new Map([['1:5', { id: 'furn_imp_altar_cure_01', cell: 'fort frostmoth, imperial cult shrine' }]]);
   const table = menuLocalRefs(placed, new Map([['shrineimperial', SHRINE]]), new Map([['shrineimperial', ['furn_imp_altar_cure_01']]]));
@@ -59,9 +68,15 @@ test('retail: Fort Frostmoth altar and the temple shrines are found', { skip: !e
   // @ts-ignore -- a plain .mjs tool, no types
   const { readRecords, zstr, sub } = await import('../tools/esm-reader.mjs');
   const texts = new Map<string, string>();
-  for (const f of ['Morrowind.esm', 'Bloodmoon.esm']) for (const rec of readRecords(`${process.env.OMW_MWDATA}/${f}`)) {
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const rec of readRecords(`${process.env.OMW_MWDATA}/${f}`)) {
     if (rec.type === 'SCPT') texts.set((sub(rec, 'SCHD') as Buffer).toString('latin1', 0, 32).replace(/\0.*/s, '').toLowerCase(), zstr(sub(rec, 'SCTX')));
   }
   assert.deepEqual(menuLocals(texts.get('shrineimperial')), { questionstate: [10, 20] });
   assert.deepEqual(menuLocals(texts.get('shrinetemple')), { questionstate: [10, 20] });
+  // finding 173: every retail script that polls GetButtonPressed has its menu-wait values found
+  // (48 SCPT records across the three masters; 45 before, cavein_script's state 1 among the misses)
+  assert.deepEqual(menuLocals(texts.get('cavein_script')), { state: [1] });
+  assert.deepEqual(menuLocals(texts.get('wolfdoorscript')), { controlvar: [1] });
+  const missed = [...texts].filter(([, t]) => /getbuttonpressed/i.test(t) && Object.keys(menuLocals(t)).length === 0).map(([id]) => id);
+  assert.deepEqual(missed, []);
 });

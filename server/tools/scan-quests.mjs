@@ -1398,7 +1398,7 @@ export function menuLocals(text) {
   const locals = new Set();
   for (const l of lines) { const m = /^\s*(short|long|float)\s+(\w+)/i.exec(l); if (m) locals.add(m[2].toLowerCase()); }
   const waits = (name, v) => {
-    const head = new RegExp(`^\\s*if\\s*\\(?\\s*${name}\\s*==\\s*${v}\\s*\\)?\\s*$`, 'i');
+    const head = new RegExp(`^\\s*(?:else)?if\\s*\\(?\\s*${name}\\s*==\\s*${v}\\s*\\)?\\s*$`, 'i');
     for (let i = 0; i < lines.length; i++) {
       if (!head.test(lines[i])) continue;
       for (let j = i + 1, d = 1; j < lines.length && d > 0; j++) {
@@ -1413,7 +1413,12 @@ export function menuLocals(text) {
   const out = {};
   for (let i = 0; i < lines.length; i++) {
     if (!/^\s*messagebox\b(?:[^"]*"[^"]*"){2,}/i.test(lines[i])) continue;
-    for (let j = i + 1; j <= i + 3 && j < lines.length; j++) {
+    // finding 173: the "asked" value may be set just BEFORE the box (cavein_script's state 1), so
+    // the lines before the MessageBox are read too, never across a block boundary.
+    const near = [];
+    for (let j = i - 1; j >= i - 3 && j >= 0 && !/^\s*(if|elseif|else|endif)\b/i.test(lines[j]); j--) near.push(j);
+    for (let j = i + 1; j <= i + 3 && j < lines.length; j++) near.push(j);
+    for (const j of near) {
       const m = /^\s*set\s+(\w+)\s+to\s+(-?\d+)\s*$/i.exec(lines[j]);
       if (!m) continue;
       const n = m[1].toLowerCase(), v = Number(m[2]);
