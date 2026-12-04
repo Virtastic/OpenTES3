@@ -232,6 +232,16 @@ bool MWState::StateManager::hasQuitRequest() const
     return mQuitRequest;
 }
 
+namespace
+{
+    // OT3-1643: an online boot (index.html sets OPENMW_MP_URL only for ?mp=), whatever the socket's
+    // state. The headless sim peer is online too and never saves or loads.
+    bool isOnlineSession()
+    {
+        return std::getenv("OPENMW_MP_URL") != nullptr;
+    }
+}
+
 void MWState::StateManager::askLoadRecent()
 {
     if (MWBase::Environment::get().getWindowManager()->getMode() == MWGui::GM_MainMenu)
@@ -240,7 +250,8 @@ void MWState::StateManager::askLoadRecent()
     // a bleed-out), never a save. With no save this pushed the MAIN MENU over a downed player
     // once the death animation ended (~5 s), for the rest of the down. mp.resurrect still pops
     // one that is already up (luabindings.cpp), e.g. on an engine without this check.
-    if (MWMP::NetManager::instance().state() == MWMP::NetManager::State::Joined)
+    // OT3-1643: a death during a reconnect window is the server's too.
+    if (isOnlineSession())
         return;
 
     if (!mAskLoadRecent)
@@ -343,7 +354,12 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
     // at this chokepoint covers the menu, quicksave, autosave, the wait dialog and the
     // console. Solo is an MP session too (a private world on the server); only the non-MP
     // local game keeps saves.
-    if (MWMP::NetManager::instance().state() == MWMP::NetManager::State::Joined)
+    // OT3-1643 (finding 169): the test is the online BOOT (OPENMW_MP_URL), not the socket being
+    // Joined. A drop or a server restart ("you will be reconnected where you stand") leaves the
+    // player in the world with the session Offline/Connecting for seconds to minutes; the old
+    // test let F5 write a local save then and F9 load it in the next such window, rewinding the
+    // character (and re-declaring items already given away) under the server's nose.
+    if (isOnlineSession())
     {
         MWBase::Environment::get().getWindowManager()->messageBox(
             "Saving is disabled in multiplayer. Your character is saved on the server, continuously.");
@@ -609,8 +625,9 @@ struct SaveVersionTooNewError : SaveFormatVersionError
 
 void MWState::StateManager::loadGame(const Character* character, const std::filesystem::path& filepath)
 {
-    // MP (Phase 5): same rule as saveGame above — the one save is the server's.
-    if (MWMP::NetManager::instance().state() == MWMP::NetManager::State::Joined)
+    // MP (Phase 5): same rule as saveGame above — the one save is the server's (OT3-1643:
+    // the whole online session, a reconnect window included).
+    if (isOnlineSession())
     {
         MWBase::Environment::get().getWindowManager()->messageBox(
             "Loading is disabled in multiplayer. Your character is saved on the server, continuously.");

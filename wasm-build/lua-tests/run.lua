@@ -15359,7 +15359,7 @@ do
   if smf then
     local sm = smf:read('*a'); smf:close()
     local a = sm:find('void MWState::StateManager::askLoadRecent()', 1, true)
-    local g = a and sm:find('MWMP::NetManager::State::Joined)\n        return;', a, true)
+    local g = a and sm:find('if (isOnlineSession())\n        return;', a, true) -- OT3-1643: the whole online session
     local m = a and sm:find('pushGuiMode(MWGui::GM_MainMenu)', a, true)
     check('askLoadRecent returns early when joined (no main menu over a downed body)', g ~= nil and m ~= nil and g < m)
   end
