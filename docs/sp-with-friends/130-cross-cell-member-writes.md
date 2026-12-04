@@ -57,4 +57,7 @@ questscan.test.ts "finding 130" (fails on the old scanner: no member-writes.json
 memberwrites.test.ts (unit + wired: filed for Ann, refused from another cell and for an unlisted
 local, never Bob's, wins over the older 0 at cell entry, restored at relog; fails on the old code);
 Lua runner "finding 130 quests.lua". Needs a peer rebuild (tables, server) and an engine rebake
-(client Lua). No scenario run.
+(client Lua). Scenario s1559 (pass 59) plays it end to end: A steals the book from Sirilonwe's chest
+and puts it back, Edwinna's bookInBox reads 1 on A's engine and 0 on B's, the chest ending (INFO
+9005325072360828695, MG_ReturnBook 100) comes for A only, and A keeps it over a relog. Plan test
+s1559plan.test.ts. Unrun (needs the peer rebuild and engine rebake).
