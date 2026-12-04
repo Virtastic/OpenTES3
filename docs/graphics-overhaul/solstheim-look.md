@@ -58,3 +58,34 @@ s1220, s1341; none of them saves a picture), so nothing here is measured on scre
 - No missing data: the snow/blizzard meshes, textures and weather fallbacks are all present for the web client
   (Bloodmoon.bsa is in the fallback-archive list in `play/index.html`).
 - Nothing found that is broken by the browser or by multiplayer in the Solstheim weather path.
+
+## The Solstheim frames: s1280 poses (pass 188, OT3-1651)
+
+Pass 187 found no Solstheim screenshot on record. Three opt-in places now sit in the draw-up
+(`wasm-build/drawup.mjs` `SOLSTHEIM_PLACES`). The default pass never visits them; they run only
+when `DRAWUP_PLACES` names them. Spots come from the Bloodmoon.esm LAND heights and refs
+(`server/tools/esm-reader.mjs`); `snapto:` traces down, so z is only a start height.
+
+| pose | cell, region | spot, view | question |
+|---|---|---|---|
+| `solstheim-ravenrock-shore` | -25,19 Hirstaang Forest | -197000,157400 (land 376 u), yaw 180, south over the inlet to the open sea | water, shore, sea-ice flicker at noon and at night |
+| `solstheim-moesring-blizzard` | -25,25 Moesring Mountains | -197200,209300 (land 1616 u), yaw -90, west over the ice field | Blizzard forced (index 9): blizzard.nif particles, fog, frame cost |
+| `solstheim-skaal` | -20,25 Felsaad Coast | -159500,212400 (land 2968 u), yaw 23.6 to Ex_S_MainHall | snow roofs; window lights at night |
+
+The hour block forces Clear in every region except Moesring, which gets Blizzard
+(`regionWeathers`), and each segment waits for the sky to reach its place's weather
+(`placeWeather`). The pin is `server/test/drawup.test.ts` (OT3-1651 test).
+
+To run only these after the hotfix 11 bake (the coordinator runs it; TEST_HOOKS engine, retail data):
+
+```
+MEASURE_ON=1 SCENARIOS="s1280" \
+  DRAWUP_PLACES=solstheim-ravenrock-shore,solstheim-moesring-blizzard,solstheim-skaal \
+  DRAWUP_HOURS=noon,night HARNESS_RENDERER=both \
+  ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 bash ci/jenkins/run-harness.sh
+```
+
+That gives 6 segments per renderer (3 places x noon/night). The output is
+`harness-out/drawup/drawup.html`, and the stills are `<renderer>-solstheim-*-{noon,night}.png`.
+Things to check: whether the night shore still flickers, the Blizzard frame time against the
+Clear Skaal frame, and whether the Skaal windows are lit at 23:00. Not run yet.

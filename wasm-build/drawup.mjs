@@ -75,7 +75,29 @@ export const DEFAULT_HOURS = ['noon', 'dusk', 'night'];
 /** Clear (core.weather.records order, the ChangeWeather argument). */
 export const CLEAR = 0;
 /** The regions the exterior places stand in (Morrowind.esm CELL RGNN): Clear is forced in all. */
-export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region', 'West Gash Region', 'Ashlands Region', 'Red Mountain Region'];
+export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region', 'West Gash Region', 'Ashlands Region', 'Red Mountain Region',
+  // OT3-1651: the Solstheim places (Bloodmoon.esm CELL RGNN): Raven Rock -25,19, the Skaal village -20,25, Moesring -24,25.
+  'Hirstaang Forest Region', 'Felsaad Coast Region', 'Moesring Mountains Region'];
+/** OT3-1651: Blizzard (core.weather.records index 9, weather.cpp addWeather order). */
+export const BLIZZARD = 9;
+/** The weather a place is shot in: its own `weather` (an index), else Clear. */
+export const placeWeather = (place) => (Number.isFinite(place?.weather) ? place.weather : CLEAR);
+/**
+ * OT3-1651: the weather each region is forced to, [[region, index]] in REGIONS order: Clear, except a
+ * region whose place carries its own weather (Moesring: Blizzard). Two places in one region must agree.
+ */
+export function regionWeathers(places = PLACES) {
+  const w = new Map(REGIONS.map((r) => [r, CLEAR]));
+  const set = new Map();
+  for (const p of places) {
+    if (p.interior || !Number.isFinite(p.weather)) continue;
+    if (set.has(p.region) && set.get(p.region) !== p.weather) throw new Error(`${p.region}: two weathers asked for`);
+    set.set(p.region, p.weather);
+    w.set(p.region, p.weather);
+  }
+  for (const p of places) if (!p.interior && placeWeather(p) !== w.get(p.region)) throw new Error(`${p.name}: ${p.region} is forced to another weather`);
+  return [...w.entries()];
+}
 
 /** The slow 360 degree turn: face: steps every stepMs at rateDegS. */
 export const TURN = { totalDeg: 360, rateDegS: 30, stepMs: 100 };
@@ -94,6 +116,8 @@ const DOCK_A = { x: -9726.62, y: -72575.18 };
 const DOCK_B = { x: -8868.63, y: -73126.66 };
 const DOCK_YAW = yawFromTo(DOCK_A, DOCK_B);
 
+/** OT3-1651: the Solstheim poses (opt-in: DRAWUP_PLACES names them). */
+export const SOLSTHEIM_PLACES = ['solstheim-ravenrock-shore', 'solstheim-moesring-blizzard', 'solstheim-skaal'];
 /**
  * The places, in the order a pass visits them. Exteriors: `spot` (snapto: with onGround: z is only
  * a start height), the view `yaw`/`pitch` (degrees, pitch > 0 looks down) the turn starts from and
@@ -121,6 +145,19 @@ export const PLACES = [
   // walker crossed into it from -2,-8); Clear is forced in both regions.
   { name: 'bitter-rock', region: 'Ascadian Isles Region', spot: { x: -12551, y: -56900, z: 900 }, yaw: 180, pitch: 2.7, walkYaw: 180,
     what: 's992 region-south: terrain_rock_bc_17/18, the night band (cell -2,-7)' },
+  // OT3-1651 (solstheim-look.md: no Solstheim frame existed). Bloodmoon.esm LAND heights and refs:
+  // Raven Rock's south shore (cell -25,19, land 376 u, the inlet below 0 from y 156,600 south, open
+  // sea beyond): south over the water, noon and night (does the sea ice / shore flicker?).
+  { name: 'solstheim-ravenrock-shore', optIn: true, region: 'Hirstaang Forest Region', spot: { x: -197000, y: 157400, z: 900 }, yaw: 180, pitch: 4, walkYaw: 180,
+    what: 'Solstheim: Raven Rock, the south shore over the inlet to the sea (cell -25,19): water, shore, sea ice at noon and night' },
+  // Moesring (cell -24,25 by Hrothmund's Bane; land 1616 u, the ice field west of it at 856 u and
+  // below 0): west over the ice, Blizzard forced in the Moesring Mountains Region.
+  { name: 'solstheim-moesring-blizzard', optIn: true, region: 'Moesring Mountains Region', weather: BLIZZARD, spot: { x: -197200, y: 209300, z: 2200 }, yaw: -90, pitch: 3, walkYaw: -90,
+    what: 'Solstheim: the Moesring Mountains in a forced Blizzard (cell -25,25), west over the ice field: blizzard.nif particles, fog, snow' },
+  // The Skaal village (cell -20,25, land 2968 u) south of the great hall (Ex_S_MainHall at
+  // -158713,214202, cell -20,26): north to the hall and the houses; at night the window lights.
+  { name: 'solstheim-skaal', optIn: true, region: 'Felsaad Coast Region', spot: { x: -159500, y: 212400, z: 3400 }, yaw: 23.6, pitch: 3, walkYaw: 23.6,
+    what: 'Solstheim: the Skaal village (cell -20,25) north to the great hall: snow roofs, window lights at night' },
   { name: 'vivec-waistworks', interior: { cell: 'Vivec, Foreign Quarter Upper Waistworks', outsideCell: '3,-10', outside: { x: 32199, y: -79119, z: 3095 } },
     yaw: 90, pitch: 5, what: 'a Vivec canton interior with many lights (Foreign Quarter Upper Waistworks: 44 light refs)' },
   { name: 'balmora-mages', interior: { cell: 'Balmora, Guild of Mages', outsideCell: '-3,-2', outside: { x: -22067, y: -14040, z: 621 } },
@@ -164,7 +201,8 @@ export function drawupPlan({ places = [], hours = [], interiorHours = 'once' } =
   for (const p of ps) if (!placeNamed(p)) throw new Error(`unknown place "${p}" (drawup.mjs PLACES: ${PLACES.map((x) => x.name).join(', ')})`);
   const hs = (hours ?? []).map(lc).filter(Boolean);
   for (const h of hs) if (!(h in HOURS)) throw new Error(`unknown hour "${h}" (${HOUR_ORDER.join(', ')})`);
-  const keepP = PLACES.filter((p) => !ps.length || ps.includes(p.name));
+  // OT3-1651: an opt-in place (the Solstheim set) runs only when named, never in the default pass.
+  const keepP = PLACES.filter((p) => (ps.length ? ps.includes(p.name) : !p.optIn));
   const keepH = HOUR_ORDER.filter((h) => (hs.length ? hs.includes(h) : DEFAULT_HOURS.includes(h)));
   if (!keepP.length || !keepH.length) throw new Error('the selection keeps nothing');
   const ext = keepP.filter((p) => !p.interior), int = keepP.filter((p) => p.interior).sort((a, b) => Number(!!a.dungeon) - Number(!!b.dungeon));

@@ -250,6 +250,34 @@ test('the places: each exterior has a spot, a pose, a walk heading and a forced 
   assert.equal(gridKey(rock.spot.x, rock.spot.y), '-2,-7');
 });
 
+test('OT3-1651: the Solstheim poses -- opt-in, in their Bloodmoon cells, Moesring in a forced Blizzard, Clear elsewhere', opts, async () => {
+  const m = await lib();
+  const gridKey = (x: number, y: number) => `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
+  assert.deepEqual(m.SOLSTHEIM_PLACES, ['solstheim-ravenrock-shore', 'solstheim-moesring-blizzard', 'solstheim-skaal']);
+  const cells: Record<string, string> = { 'solstheim-ravenrock-shore': '-25,19', 'solstheim-moesring-blizzard': '-25,25', 'solstheim-skaal': '-20,25' };
+  for (const n of m.SOLSTHEIM_PLACES) {
+    const p = m.placeNamed(n);
+    assert.ok(p && !p.interior && p.optIn, n);
+    assert.equal(gridKey(p.spot.x, p.spot.y), cells[n], n);
+  }
+  assert.equal(m.placeNamed('solstheim-moesring-blizzard').region, 'Moesring Mountains Region');
+  assert.equal(m.BLIZZARD, 9);
+  assert.equal(m.placeWeather(m.placeNamed('solstheim-moesring-blizzard')), 9);
+  assert.equal(m.placeWeather(m.placeNamed('solstheim-skaal')), m.CLEAR);
+  assert.equal(m.placeWeather(m.placeNamed('seyda-street')), m.CLEAR);
+  const rw = new Map(m.regionWeathers());
+  assert.equal(rw.get('Moesring Mountains Region'), 9);
+  for (const r of m.REGIONS) if (r !== 'Moesring Mountains Region') assert.equal(rw.get(r), m.CLEAR, r);
+  assert.throws(() => m.regionWeathers([{ name: 'a', region: 'Ashlands Region', weather: 9 }, { name: 'b', region: 'Ashlands Region', weather: 6 }]), /two weathers/);
+  // Opt-in: the default pass never visits Solstheim; naming them runs only them.
+  assert.ok(!m.drawupPlan().places.some((n: string) => n.startsWith('solstheim-')));
+  const sol = m.drawupPlan({ places: m.SOLSTHEIM_PLACES, hours: ['noon', 'night'] });
+  assert.deepEqual(sol.places, m.SOLSTHEIM_PLACES);
+  assert.equal(sol.segments.length, 6);
+  assert.ok(sol.segments.some((s: Any) => s.key === 'solstheim-ravenrock-shore-night'));
+  assert.ok(sol.segments.some((s: Any) => s.key === 'solstheim-skaal-night'));
+});
+
 test('OT3-1106: DRAWUP_QUERY -- page switches pass, anything that could break the URL or set the tier is refused', opts, async () => {
   const m = await lib();
   for (const q of ['', '&noshadow=1', '&maxlights=8', '&gamma=1', '&noshadow=1&maxlights=8', '&ppchain=bloomlinear,adjustments', '&gamma=1.2', '&terraindiag=1'])

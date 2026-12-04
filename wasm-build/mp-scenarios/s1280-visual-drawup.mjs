@@ -82,7 +82,7 @@ import { awaitSky, envNum, openPass } from './_webgpuab.mjs';
 import { decodePng, encodePng } from '../image-diff.mjs';
 import { SERVER_RULES, faceCommand, snapCommand } from '../look-ab.mjs';
 import { GPU_COUNTERS_RE, HIDE_PAGE_NOTES } from '../webgpu-walk.mjs';
-import { CADENCE_MS, CLEAR, DETECT, anchorCheck, FRAME_STATE, HOURS, HUD_BOX, REGIONS, SCENE_BOX, SEQUENCES, STILL, TURN, WALK, boxesOn, contactSheet, createAnalyzer, drawBox,
+import { CADENCE_MS, CLEAR, DETECT, anchorCheck, FRAME_STATE, HOURS, HUD_BOX, REGIONS, SCENE_BOX, placeWeather, regionWeathers, SEQUENCES, STILL, TURN, WALK, boxesOn, contactSheet, createAnalyzer, drawBox,
   drawupIndex, drawupMinutes, drawupPlan, drawupQuery, drawupSheet, encodeApng, fovOfSettings, frameGrids, frameStateOf, framesToKeep, gateFindings, meanAbsDiff, placeNamed,
   rankFindings, sequenceMs, settingsSections, stateSummary, thumbOf, turnTarget } from '../drawup.mjs';
 
@@ -276,10 +276,11 @@ export default async function run(ctx) {
         await toOutdoors(ctx, c);
         want = { ...place.spot, yaw: place.yaw, pitch: place.pitch };
         await reachPose(ctx, c, want, { snap: true });
-        const sky = await awaitSky(ctx, c, CLEAR, { timeoutS: SKY_S });
+        const wantSky = placeWeather(place);
+        const sky = await awaitSky(ctx, c, wantSky, { timeoutS: SKY_S });
         rec.sky = sky;
-        if (sky.mirror && !sky.arrived) fail(`the sky is not Clear after ${sky.waitedS} s: ${sky.reason}`);
-        else ctx.log(`  ${seg.key}: sky ${sky.mirror ? `Clear (${sky.waitedS} s)` : sky.reason}`);
+        if (sky.mirror && !sky.arrived) fail(`the sky is not weather ${wantSky} after ${sky.waitedS} s: ${sky.reason}`);
+        else ctx.log(`  ${seg.key}: sky ${sky.mirror ? `weather ${wantSky} (${sky.waitedS} s)` : sky.reason}`);
         const p = await poseNow(c);
         want = { ...want, x: p?.x ?? want.x, y: p?.y ?? want.y };
         await reachPose(ctx, c, want, { snap: false });
@@ -352,8 +353,11 @@ export default async function run(ctx) {
         const h = await pinHour(ctx, c, HOURS[block]);
         ctx.log(`  hour ${h.h0} -> ${h.hour} (want ${HOURS[block]})${h.problem ? ` WRONG: ${h.problem}` : ''}`);
         if (h.problem) failures.push(`hour ${block}: ${h.problem}`);
-        const filed = await forceWeather(ctx, c, REGIONS, CLEAR);
-        for (const r of REGIONS) if (!filed.includes(r)) failures.push(`hour ${block}: Clear not filed in ${r} (ChangeWeather on Fargoth)`);
+        // OT3-1651: Clear everywhere, except a place's own weather (Moesring: Blizzard).
+        for (const [r, w] of regionWeathers()) {
+          const filed = await forceWeather(ctx, c, [r], w);
+          if (!filed.includes(r)) failures.push(`hour ${block}: weather ${w} not filed in ${r} (ChangeWeather on Fargoth)`);
+        }
         if (!VD_FREE) await pass.pinViewDist(c);
       } catch (e) {
         failures.push(`hour ${block}: ${errMsg(e)}`);
