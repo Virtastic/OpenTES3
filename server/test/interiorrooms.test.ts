@@ -187,7 +187,11 @@ test('OT3-875: line of sight, the AI\'s rays and the door push test meet only th
   // The AI rays that passed no caster now pass the actor, so the filter applies.
   assert.match(app('mwmechanics/aipackage.cpp'), /castRay\(startPoint, endPoint, \{ actor \}, \{\},/, 'shortcutPath');
   assert.match(app('mwmechanics/pathfinding.cpp'), /castRay\(from, to, \{ actor \}, \{\}, mask\)/, 'the pathgrid shortcut');
-  assert.equal((app('mwmechanics/aicombat.cpp').match(/castRay\(source, destination, \{ actor \}, \{\}, mask\)/g) ?? []).length, 2, 'the fallback-step obstacle and cliff rays');
+  // Every ray AiCombat casts (the fallback-step obstacle and cliff rays, OT3-1611's side-step cliff
+  // probe, and any later one) passes the actor; a count pinned to 2 broke when OT3-1611 added the third.
+  const combatRays = app('mwmechanics/aicombat.cpp').match(/castRay\([^;]*/g) ?? [];
+  assert.ok(combatRays.length >= 2, 'the fallback-step obstacle and cliff rays');
+  for (const ray of combatRays) assert.match(ray, /castRay\(source, destination, \{ actor \}, \{\}, mask\)/, `an AiCombat ray without the actor: ${ray}`);
   // Door push: World::processDoor asks getCollisionsPoints, whose contact test is room-filtered.
   assert.match(block(src('contacttestresultcallback.cpp'), 'bool ContactTestResultCallback::needsCollision('),
     /sameRoom\(mTestedAgainst, /);
