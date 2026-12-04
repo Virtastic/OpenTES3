@@ -408,6 +408,9 @@ export interface Player {
   invHeld?: Map<string, number>;
   // OT3-189: the last server-seen event that explains a gold change (economy.ts).
   goldHint?: { source: import('./economy').GoldSource; at: number };
+  // OT3-1063 (finding 156): gold this player paid into merchant purses lately (economy.ts
+  // notePursePaid): what an item bought back after a give, drop or put may be explained by.
+  pursePaid?: { gold: number; at: number };
   // OT3-314: this client reports its item sources itself (PlayerInventory `isrc`): the record id
   // of a pickup, BarterDone, ItemGain for script grants. Set, a journal entry no longer opens
   // the "any 4 items" quest wildcard (the reward comes as an ItemGain instead).

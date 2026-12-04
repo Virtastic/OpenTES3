@@ -27,6 +27,33 @@ export function hintGold(p: Player, source: GoldSource, now = Date.now()): void 
   p.goldHint = { source, at: now };
 }
 
+// OT3-1063 (finding 156): AN HONEST BUY OF AN ID THAT LEFT THE PACK WITHIN THE HOUR. A trade give,
+// a drop or a put is a departure (departures.ts), and the next gain of that id with no server-seen
+// source was counted as a redeclare (refused under enforce): 20 iron arrows handed to a friend, then
+// 20 bought at the smith, or a stack of bread put in a chest, then bread bought. A purchase IS
+// server-seen in part: the merchant's purse rose by what the pack paid (worldstate.ts purse op,
+// paired with BarterDone, OT3-539). That gold explains bought units, each priced at least
+// BUY_PRICE_FLOOR of the record's base value (vanilla's getBarterOffer: a buyer with 100
+// Mercantile, Personality, Luck and full disposition pays about 0.42 of it; only a heavily
+// fortified Mercantile goes lower, and is still counted as before). The pool lives PURSE_PAID_MS.
+export const PURSE_PAID_MS = 30_000;
+export const BUY_PRICE_FLOOR = 0.25;
+export function notePursePaid(p: Player, gold: number, now = Date.now()): void {
+  if (!(gold > 0)) return;
+  const cur = p.pursePaid && now - p.pursePaid.at <= PURSE_PAID_MS ? p.pursePaid.gold : 0;
+  p.pursePaid = { gold: cur + gold, at: now };
+}
+/** Units of an item worth `value` each that the recent purse payments explain; spends their gold.
+ *  `value` undefined (no table, an unknown id): none, the gain is judged as before. */
+export function spendPursePaid(p: Player, want: number, value: number | undefined, now = Date.now()): number {
+  const pool = p.pursePaid;
+  if (!(want > 0) || value === undefined || !pool || now - pool.at > PURSE_PAID_MS) return 0;
+  const unit = Math.max(1, Math.floor(value * BUY_PRICE_FLOOR));
+  const n = Math.min(want, Math.floor(pool.gold / unit));
+  if (n > 0) pool.gold -= n * unit;
+  return n;
+}
+
 /** One accepted inventory declaration: count the gold change and every item gained. */
 export function countInventory(p: Player, before: Map<string, number>, after: { id: string; n: number }[], now = Date.now()): void {
   for (const { id, n } of after) {

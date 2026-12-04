@@ -27,7 +27,7 @@ import { levStockIds } from './organic-loot';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
 import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
-import { hintGold } from './economy';
+import { hintGold, notePursePaid } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
 import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
@@ -6492,6 +6492,7 @@ export class WorldState {
     hintGold(player, 'merchant'); // OT3-189
     // OT3-278: the purse rose = the player paid. The bought item may not have come as a take.
     if (goldDelta > 0) itemSources.credit(player, 'purchase', undefined, 1, cellKey);
+    if (goldDelta > 0 && !player.system) notePursePaid(player, Math.min(goldDelta, paidIn > 0 ? paidIn : goldDelta)); // finding 156
     // A DELTA, not an absolute: deltas from two players at one shared purse commute.
     const purse = this.purseOf(player, cont, cellKey);
     const before = purse.gold ?? 0;

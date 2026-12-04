@@ -20,7 +20,7 @@ import { serverWhisper } from './chat';
 import { isPlaceholderCharacterName } from './accounts';
 import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
-import { countInventory } from './economy';
+import { countInventory, spendPursePaid } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
 import { settleOwedGives } from './owedgives';
 import { takePickedSoul } from './pickedsouls';
@@ -148,6 +148,8 @@ export interface StateCtx {
   // OT3-322 (M1): an item's true maximum condition (h) and enchantment charge (ch) from the
   // content table (ContentTable.itemMax). Absent/undefined = the sanity bound only.
   itemMax?(id: string): { h?: number; ch?: number } | undefined;
+  // OT3-1063 (finding 156): an item record's base value (world.itemValue). Absent = unknown.
+  itemValue?(id: string): number | undefined;
   // OT3-973: an item's client-only-wear kind (ContentTable.ownKind). Absent or 'unchecked' = the
   // client's `own` tag is taken as claimed.
   ownKind?(id: string): string | undefined | 'unchecked';
@@ -1794,7 +1796,11 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
       : id === GOLD ? (player.goldHint && nowMs - player.goldHint.at <= CREDIT_BACK_MS ? 'gold_hint' : 'none')
       : goldFell ? 'gold_fell' : 'none';
     const judged = { withheld: 0 };
-    const refused = departures.judge(player, id, unexplained, basis, nowMs, judged);
+    // Finding 156: the part a merchant's purse rise paid for is a purchase, not a redeclare (it is
+    // still paid from the budget below: the purse explains the source, not the amount).
+    const outN = id !== GOLD && goldFell ? departures.outstanding(player, id, nowMs) : 0;
+    const bought = outN > 0 ? spendPursePaid(player, Math.min(unexplained, outN), ctx.itemValue?.(id), nowMs) : 0;
+    const refused = departures.judge(player, id, unexplained - bought, basis, nowMs, judged);
     const want = n - refused - deferred;
     if (refused > 0) {
       unexplained -= refused;

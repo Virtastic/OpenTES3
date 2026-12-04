@@ -815,3 +815,22 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
   - Enchanting and spellmaking services: every one of the seven purse-paying modes is watched, and fees are paired with the payer's gold (OT3-668). Made records are minted per account (mp_spell_N, finding 050), and crafted items are explained as crafted. Soul-gem and Azura's Star emptying is believed as a recharge cause.
   - Flora: each character gets their own rolled copy of a plant (finding 137), regrowth after 30 days on their own clock (099, vanilla iMonthsToRespawn), and the Organic flag comes from the content (OT3-585).
   - Bounty: per character. Every retail script or dialogue lowering of PCCrimeLevel is spoken by a guard or a scanned fixer (BILL_MT_redeem_writs is started only from Guard-class infos; TGDiscountScript is commented out). Jail skill changes are at most a few points (Sneak and Security up), well inside the stat bucket, and falls are always accepted.
+
+## Pass 91 (2026-12-04): s1566; the void reset; the jail release into another cell; the teleport audit
+
+- **s1566 (unrun, OT3-1624):** proves 153. A guard pursues a player wanted for 2000 who waits 1200 u or more from Seyda Neen's PrisonMarker; the arrest window is read 8 s and "Go to Jail." taken; under sameCellJump enforce the release draws no refusal and no same_cell_jump sample.
+- **Finding 154 (OT3-1625), fixed (server):** a fall into the void in an interior (the engine's lone reset onto a door destination into the cell) was refused as an unexplained same-cell teleport. A lone upward jump onto an entry of that interior (`server/src/core/interior-entries.json`, 1310 retail interiors, from `tools/interior-entries.mjs`) is explained, 6 a minute.
+- **Finding 155 (OT3-1626), fixed (server):** 153's cross-cell twin: a release at a PrisonMarker in another cell after an arrest window read over 60 s was a door-link miss.
+- **Audit of the honest teleports** against sameCellJump and doorLinkCheck: casts (Recall, Intervention), scrolls, quick keys, levitation, chargen, boats and striders, Propylons, the endgame, fixPosition. No other gap.
+- **Peer image:** `interior-entries.json` sits in `server/src`, which the tier2 Dockerfile copies whole, and esbuild bundles it; no test reads it from outside `server/`. The build is unaffected.
+
+## Pass 92 (2026-12-04): the observe-mode trust checks against honest paths
+
+- **Finding 156 (OT3-1627), fixed (server):** an honest buy of an id given, dropped or put away within the hour was a redeclare. The merchant purse rise now explains the bought units.
+- **Read, no defect:**
+  - Encumbrance: the server has no weight check, so Feather, Burden and Fortify Strength cannot misfire.
+  - Fortify Attribute/Skill, werewolf form: the client declares base values only (identity.lua), and the engine applies them as modifiers.
+  - Level-up x5 multipliers: +5 to three attributes and +1 Luck fit the 15-point stat bucket and the 15-point implausible step, as do two quick level-ups (finding 039).
+  - Skill books read by two friends at once: the skill bucket and the progress check are per player, and the engine's read flag is per player.
+  - Fence and Thieves Guild sales: ordinary merchant barter, judged by the purse checks (OT3-585, OT3-668).
+  - Alchemy batch brewing: brewed records are generated or minted ids (`crafted`), well inside the 9000 stack budget. Lead: a brew of a potion id that was given away within the hour is also counted as a redeclare (basis client_credit, observe). The fix needs the ingredients' fall paired with the brew; it is not done.
