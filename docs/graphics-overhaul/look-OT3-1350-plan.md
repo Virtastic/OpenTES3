@@ -175,3 +175,11 @@ Frame time logged on WebGL2 and WebGPU.
 After the yes: OT3-1337's WindAffector if not in yet (its own commit), then steps 1-5 and the test in one commit
 (`CL (OT3-1350): ...`), one bake, the Arkngthand frames on the contact sheet for the maintainer. Without a yes:
 nothing ships; this file stays as the plan.
+
+## Diff written (pass 158, 2026-12-04)
+
+`~/opentes3-work/gfx-diffs-combined/look-OT3-1350.diff` (sha256 `00fdb98ff94d`, 11 files, +368/-1; README section
+there). Retail stack hash `764cce0f0b081a08de49b1bbd3b0ad40`. Differences from this plan: the page flag lives in
+`play/streamfs.js` `engineOpts` (with the other `[Models]` switches), and the world wind is a static on
+`NifOsg::WindAffector` rather than a `SceneUtil::WindState` singleton. Static test 6/6 (fails 6/6 before); host
+syntax check rc 0 on the four C++ files. The components-tests gtest is still to write.
