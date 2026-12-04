@@ -1963,3 +1963,15 @@ P1-P4 about 3.5 h, the whole about 19 h and 12 GB (free disk to >= 20 GB first).
   distance (terrain, water extent, far paging) is < 1 ms of the frame; the rest is fixed WebGPU CPU (bindResources,
   timers, cull churn), ~4 ms over WebGL2 at the same spot. rank1 predicted -2.7 to -4.4 ms, rank6/rank10 ~0. 1-lane idle
   high after rank1: ~20-22 ms, the 22 ms line reachable (high marginal). Comment on OT3-986. Nothing run. Notes only.
+
+## Pass 142 (2026-12-04): s994 WebGPU items 43base/43 in the post-hotfix plan
+- `drafts/s994-query-knob.diff` (harness only, `git apply --check` clean on 84d975001, `node --check` ok): `S994_QUERY`
+  appends page flags to every tier's client and is logged (`S994_QUERY: <q|(none)>`); each tier logs
+  `<tier>: frames p50 <ms> ms p95 <ms> ms over <n> s` from the controller's per-second estimate (parseWhy frameMs).
+- `~/opentes3-work/gfx-batch.sh` (`.bak-p142`): items 43base (baseline on the hotfix images, P4b, ~15 min) and 43,
+  43-fb0, 43-ls0, 43-perf (after the rank1 bake only, P4c, ~1 h; `?wgfastbind=0` / `?lightsets=0` / `?wgperf=1`), all
+  `HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s994`, appended to `POST`; a guard stops 43* when
+  the pinned s994 lacks the knob. `bash -n` ok, `--list` shows them.
+- `gfx-batch-read.mjs 43` (`.bak-p142`): frame p50/p95 per tier per run, high under/over 22 ms, rank1 saving vs
+  43base, per-flag delta vs 43, INVALID on a missing/wrong query line or no frames line, WARNING when lanes != 1.
+  `node --check` ok; fixture case added (PASS at 21.0 ms, saving 3.8 ms), `all` has no READER ERROR. Nothing run. Notes only.
