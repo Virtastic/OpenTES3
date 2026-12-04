@@ -2148,3 +2148,11 @@ two-client harness scenario outline (WebGL2 + WebGPU) for proving OT3-1220 after
 `mwmp/test/hitcontact_test.cpp` 45/45 pass, 37 fail against the old formula; `syn.sh` combat.cpp rc=0.
 Plan in `look-OT3-1202-plan.md`. Needs engine rebake + peer rebuild; then BL6 (OT3-1233) can follow.
 Notes only; the coordinator applies the diff.
+
+## Pass 169 (2026-12-04): OT3-1202 host test wired into the server suite
+
+The coordinator applied pass 168's diff as 67a3b7e3a. `server/test/hitcontact.test.ts` now compiles
+`mwmp/test/hitcontact_test.cpp` with the host c++ (`-Wall -Wextra -Werror`) and runs it (45 checks,
+0 failed), and pins combat.cpp to include `mwmp/hitcontact.hpp` and call `bodyContact` (melee) and
+`pullOntoBody` (arrows). It skips when openmw/ or a host compiler is absent, like ledgeguard.test.ts,
+so the peer image build is unaffected. 2/2 pass, tsc clean. OT3-1202 -> Awaiting Bake/Sweep.
