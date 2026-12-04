@@ -11,12 +11,12 @@ import { CellStore } from '../src/persist/cellstore';
 import type { Player, Roster } from '../src/core/players';
 import { tmpDataDir } from './helpers';
 // @ts-expect-error -- an untyped .mjs tool
-import { parseScript, choicesAndChains, sleepStages, bodyStateStages } from '../tools/scan-quests.mjs';
+import { parseScript, choicesAndChains, sleepStages, bodyStateStages, teleportStages } from '../tools/scan-quests.mjs';
 import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; dream?: (q: string, i: number) => boolean; body?: (q: string, i: number) => boolean; journey?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; spells?: (q: string, i: number) => { add: string[]; remove: string[] } | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; scripts?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -66,6 +66,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.choice ? { choiceStage: opts.choice } : {}),
     ...(opts.dream ? { dreamStage: opts.dream } : {}),
     ...(opts.body ? { bodyStage: opts.body } : {}),
+    ...(opts.journey ? { journeyStage: opts.journey } : {}),
     ...(opts.between ? { choiceBetween: opts.between } : {}),
     ...(opts.continues ? { endingContinues: opts.continues } : {}),
     ...(opts.spells ? { stageSpells: opts.spells, creditSpells: (m: Player, a: readonly string[], r: readonly string[]) => void spelled.push([m.accountKey, [...a], [...r]]) } : {}),
@@ -731,5 +732,38 @@ test('party credit never hands a friend a stage written only behind the writer\'
   w.setJournal('cured', 'DA_Malacath', 10); w.setJournal('wolf', 'DA_Malacath', 10);
   w.quests.handleEvent(cured, 'JournalEntry', entry('DA_Malacath', 20));
   assert.equal(w.journalOf('wolf').DA_Malacath, 20, 'any other stage is still credited');
+  await w.close();
+});
+
+// OT3-1063 (finding 111): Almalexia's "must be stopped" writes TR_SothaSil 20 and starts SothaSilTeleport
+// (Player->PositionCell into the Clockwork City); her offer is filtered on TR_SothaSil == 10. A friend
+// credited 20 stayed in Mournhold and could never be sent. The same for a script that moves the player
+// itself (the Mortrag gate). A stage only some of whose writers move the writer is still credited.
+test('party credit leaves a stage whose line moves the writer elsewhere to the friend (finding 111)', async () => {
+  const scripts = new Map([
+    ['sothasilteleport', 'begin SothaSilTeleport\nPlayer->PositionCell -50, -124, -37, 90, "Sotha Sil, Outer Flooded Halls"\n;Journal TR_SothaSil 20\nstopscript SothaSilTeleport\nend'],
+    ['gate', 'begin gate\nif ( OnActivate == 1 )\n\tPlayer->PositionCell 1 2 3 0 "Solstheim, Mortrag Glacier"\nendif\nJournal BM_WildHunt 100\nend'],
+    ['npcmove', 'begin npcmove\n"Llaals Ores"->PositionCell 1 2 3 0 "Tel Aruhn"\nJournal HH_X 10\nend'],
+    ['commented', 'begin commented\n;Player->PositionCell 1 2 3 0 "X"\nJournal MS_Z 10\nend'],
+  ]);
+  const infos = new Map([
+    ['info:must be stopped:1', { result: 'Journal TR_SothaSil 20\r\nStartScript SothaSilTeleport\r\nGoodbye' }],
+    ['info:must be stopped:2', { result: 'Journal TR_SothaSil 10\r\nChoice "I am prepared to go." 1' }],
+    ['info:other:1', { result: 'Journal MS_W 10' }],
+  ]);
+  const writers = { 'TR_SothaSil:20': ['info:must be stopped:1'], 'TR_SothaSil:10': ['info:must be stopped:2'],
+    'BM_WildHunt:100': ['script:gate'], 'HH_X:10': ['script:npcmove'], 'MS_Z:10': ['script:commented'],
+    'MS_W:10': ['info:other:1', 'script:gate'] };
+  assert.deepEqual(teleportStages(writers, scripts, (k: string) => infos.get(k)), { tr_sothasil: [20], bm_wildhunt: [100] },
+    'only stages every writer of which moves the player (directly or by StartScript); an NPC moved or a comment does not count');
+  const tables = buildEffectTables({}, { tr_sothasil: { stages: [10, 20, 50], journey: [20] } });
+  const w = harness({ party: ['nerevarine', 'friend'], rule: 'any', stages: { tr_sothasil: [10, 20, 50] },
+    journey: (q, i) => tables.journeyStages?.get(q)?.has(i) === true });
+  const writer = w.add('nerevarine');
+  (w.add('friend') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('nerevarine', 'TR_SothaSil', 10); w.setJournal('friend', 'TR_SothaSil', 10);
+  w.quests.handleEvent(writer, 'JournalEntry', entry('TR_SothaSil', 20));
+  assert.equal(w.journalOf('friend').TR_SothaSil, 10, 'the friend can still ask Almalexia to send them');
+  assert.ok(w.helped.includes('friend'), 'the helper reward still applies');
   await w.close();
 });

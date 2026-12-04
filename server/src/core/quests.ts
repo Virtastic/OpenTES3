@@ -245,6 +245,8 @@ export interface QuestCtx {
   dreamStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 110): is `idx` written only while the writer is a vampire or werewolf (or cured)? */
   bodyStage?(questId: string, idx: number): boolean;
+  /** OT3-1063 (finding 111, OT3-1568): is `idx` written by a line that also moves the writer elsewhere (TR_SothaSil 20)? */
+  journeyStage?(questId: string, idx: number): boolean;
   /** OT3-1063 (finding 094): are `a` and `b` different answers to one dialogue Choice of the quest
    *  (phase-quests.json `choices`)? / does finishing stage `a` go on to finishing stage `b` by its own
    *  effects (`chains`: BM_WolfGiver 110 -> 120, so not two endings)? Lowercased quest id. */
@@ -1467,6 +1469,15 @@ export class Quests {
       // own cure never came (the scroll runs only below 20).
       if (this.ctx.bodyStage?.(ql, idx) === true) {
         log('info', 'quest.party_credit_body', { questId, index: idx, have, from: player.name, to: m.name });
+        this.ctx.helperReward?.(player, m, questId, idx);
+        continue;
+      }
+      // OT3-1063 (finding 111, OT3-1568): a stage written by a line that also moves the writer (Almalexia's
+      // "must be stopped": Journal TR_SothaSil 20 + StartScript SothaSilTeleport, the only way into the
+      // Clockwork City, offered only at TR_SothaSil == 10). Credited, the friend stayed behind with a
+      // journal past the offer and could never make the trip. It stays theirs to take.
+      if (this.ctx.journeyStage?.(ql, idx) === true) {
+        log('info', 'quest.party_credit_journey', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         continue;
       }

@@ -85,6 +85,9 @@ export interface EffectTables {
    *  phase-quests.json `body` (BM_Lycanthropycure 20, MS_VampireCure 30/50, the werewolf dreams, the
    *  VA_* clan stages). Never party-credited. */
   bodyStages?: Map<string, Set<number>>;
+  /** OT3-1063 (finding 111): stages whose every writer also moves the writer elsewhere (phase-quests.json
+   *  `journey`: TR_SothaSil 20, TR_DBAttack 60, BM_WolfGiver 30, BM_WildHunt 15/100). Never party-credited. */
+  journeyStages?: Map<string, Set<number>>;
   /** OT3-1063 (finding 094): quest -> the groups of stages written by the different answers to one
    *  dialogue Choice (phase-quests.json `choices`: MV_InnocentAshlanders 30 agreed / 40 declined,
    *  80 refused / 85 accepted the hides). A finishing stage in a group is also in choiceStages. A
@@ -171,7 +174,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; spells?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -203,6 +206,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const choiceStages = new Map<string, Set<number>>();
   const dreamStages = new Map<string, Set<number>>();
   const bodyStages = new Map<string, Set<number>>();
+  const journeyStages = new Map<string, Set<number>>();
   const choiceGroups = new Map<string, number[][]>();
   const finishChains = new Map<string, Map<number, Set<number>>>();
   const gatedEnables = new Map<string, GatedEnable[]>();
@@ -439,13 +443,17 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const d = new Set((row.body as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
       if (d.size > 0) bodyStages.set(q.toLowerCase(), d);
     }
+    if (Array.isArray(row?.journey)) { // OT3-1063 (finding 111)
+      const d = new Set((row.journey as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
+      if (d.size > 0) journeyStages.set(q.toLowerCase(), d);
+    }
     if (!Array.isArray(row?.stages)) continue;
     let s = stagesSeen.get(q.toLowerCase());
     if (!s) stagesSeen.set(q.toLowerCase(), (s = new Set()));
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, stageItems, stageSpells, stageLocals, stageScripts, questFinishing, choiceStages, dreamStages, bodyStages, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, stageItems, stageSpells, stageLocals, stageScripts, questFinishing, choiceStages, dreamStages, bodyStages, journeyStages, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 /** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */

@@ -313,3 +313,17 @@ Every client-Lua compare of the player's cell against another player's or a shar
   arms testing the ordinary state, early returns, INFO PCVampire/PCWerewolf filters) lists 46 retail stages whose
   every write needs the writer to be a vampire or werewolf; party credit skips them. DA_Malacath (race arms) and
   BM_SkaalAttack 100 (ordinary state) stay credited.
+
+## 2026-12-04 pass 37: hired companions, endings, stages that move the writer
+
+- **(a) Companions scaled to the hirer's level:** no retail script sets a companion's level or stats from the player
+  (only dbAttackScript and totemScript read player->GetLevel; the hirelings and Calvus/Larienna/the packrat set none).
+  Retail companions have fixed records. No defect.
+- **(b) Endings for a credited friend:** C3_DestroyDagoth 20/50 (EndGame on the peer, AzuraEnd per character: no
+  teleport, ring per character), TR_SothaSil 100/110 (TribEnd, Mazed Band from 100), BM_WildHunt 92 (key_hircine3 paid
+  per character as quest loot) and 100 (Mortrag gate works at >= 92). No strand. Note: DagothUrCreature2's
+  DisableTeleporting runs only on the peer, which keeps world flags (miscextensions.cpp), so clients can teleport out
+  of the chamber; more permissive than vanilla, no harm.
+- **(c) Stages written with a teleport of the writer:** found finding 111 (OT3-1568): TR_SothaSil 20 credited stranded
+  the friend outside the Clockwork City. Fixed with `journey` (every writer runs Player->PositionCell, directly or by
+  StartScript).

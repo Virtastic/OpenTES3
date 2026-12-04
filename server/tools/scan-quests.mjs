@@ -928,6 +928,48 @@ export function bodyStateStages(writers, scripts, infoOf = () => undefined) {
   return out;
 }
 
+/** OT3-1063 (finding 111): stages whose every writer also moves the WRITER to another place: a script
+ *  or INFO result that runs `Player->PositionCell` / `Player->Position`, or starts (StartScript) a
+ *  script that does. Almalexia's "must be stopped" (Journal TR_SothaSil 20 + StartScript
+ *  SothaSilTeleport) is the only way into the Clockwork City, and her offer is filtered on
+ *  TR_SothaSil == 10: credited 20, a friend standing beside the writer stayed in Mournhold and could
+ *  never ask again. A stage like that is the writer's own journey; party credit leaves it to the
+ *  friend's own conversation or gate (BM_WildHunt 100's Mortrag gate, the werewolf transformations).
+ *  Returns quest (lowercase) -> sorted stage indices. */
+const MOVES_PLAYER = /\bplayer\s*->\s*position(?:cell)?\b/i;
+const STARTS_SCRIPT = /\bstartscript\s*,?\s*"?([\w']+)"?/gi;
+export function teleportStages(writers, scripts, infoOf = () => undefined) {
+  const strip = (t) => String(t ?? '').replace(/;[^\n]*/g, '');
+  const scriptMoves = new Map();
+  const moves = (text, depth = 0) => {
+    const t = strip(text);
+    if (MOVES_PLAYER.test(t)) return true;
+    if (depth > 3) return false;
+    for (const m of t.matchAll(STARTS_SCRIPT)) {
+      const id = m[1].toLowerCase();
+      if (!scriptMoves.has(id)) { scriptMoves.set(id, false); scriptMoves.set(id, moves(scripts.get(id), depth + 1)); }
+      if (scriptMoves.get(id)) return true;
+    }
+    return false;
+  };
+  const writerMoves = (w) => {
+    if (typeof w !== 'string') return false;
+    if (w.startsWith('script:')) return moves(scripts.get(w.slice(7).toLowerCase()));
+    if (w.startsWith('info:')) return moves(infoOf(w)?.result);
+    return false;
+  };
+  const out = {};
+  for (const [k, ws] of Object.entries(writers ?? {})) {
+    const at = k.lastIndexOf(':');
+    const quest = k.slice(0, at).toLowerCase(), index = Number(k.slice(at + 1));
+    if (!quest || !Number.isFinite(index) || !Array.isArray(ws) || ws.length === 0) continue;
+    if (!ws.every(writerMoves)) continue;
+    (out[quest] ??= []).push(index);
+  }
+  for (const list of Object.values(out)) list.sort((a, b) => a - b);
+  return out;
+}
+
 /** OT3-945: blessing-refs.json -- cellKey -> refKey -> [spell ids] for every placed object a
  *  player can activate (an interactable kind: no NPC or creature) whose local script casts at the
  *  player: the temple shrines, Imperial altars, Tribunal and daedric shrines, Bloodmoon's standing
@@ -1752,6 +1794,13 @@ export function scan(files, opts = {}) {
     if (row) row.body = list;
   }
   report.bodyStages = Object.values(body).reduce((n, l) => n + l.length, 0);
+  // OT3-1063 (finding 111): the stages whose writer is moved elsewhere by the same write (`journey`).
+  const journey = teleportStages(refTables.effects?.writers, db.scripts, (k) => infoByKey.get(k));
+  for (const [q, list] of Object.entries(journey)) {
+    const row = Object.entries(quests).find(([id]) => id.toLowerCase() === q)?.[1];
+    if (row) row.journey = list;
+  }
+  report.journeyStages = Object.values(journey).reduce((n, l) => n + l.length, 0);
   // OT3-359: the blind spots, as counts (docs/KNOWN-LIMITS-V2.md lists what each one means in play).
   report.blindSpots = blindSpots(db, sources, report, quests);
   // OT3-272: the content lock of each phase-relevant ref (the server's default for "unlocked by a quest").
