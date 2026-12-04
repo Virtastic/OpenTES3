@@ -868,11 +868,14 @@ export class WorldState {
    * [limits] reachCheck like every other reach miss (observed and let through by default). A ref
    * nothing here knows is never refused: a missing fact is not a contradiction.
    */
-  refClaim(player: Player, name: string, cellKey: string, ref: ObjRef, mode: 'touch' | 'see'): 'elsewhere' | 'far' | undefined {
+  // `seeFrom` (finding 072): the cell a 'see' is judged from, when not the player's own (the cell
+  // they just left, quests.ts memberVar).
+  refClaim(player: Player, name: string, cellKey: string, ref: ObjRef, mode: 'touch' | 'see', seeFrom?: string): 'elsewhere' | 'far' | undefined {
     if (player.system) return undefined;
     const lc = cellKey.toLowerCase();
+    const viewer = (seeFrom ?? player.cellKey)?.toLowerCase();
     const near = (other: string): boolean => (mode === 'see'
-      ? cellsVisible(player.cellKey?.toLowerCase(), other) : cellsVisible(lc, other));
+      ? cellsVisible(viewer, other) : cellsVisible(lc, other));
     // 1. An actor the holder streams (a moved actor is where the stream says, not where the files do).
     const now = Date.now();
     let streamed = false;

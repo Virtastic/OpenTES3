@@ -205,7 +205,7 @@ export interface QuestCtx {
   noteAnomaly?(accountKey: string, kind: string): void;
   /** OT3-566: does what the world knows contradict this human's claim that `ref` is in `cellKey`
    *  (worldstate.ts refClaim, which logs and counts a refusal)? undefined = no contradiction. */
-  refClaim?(player: Player, name: string, cellKey: string, ref: ObjRef, mode: 'touch' | 'see'): 'elsewhere' | 'far' | undefined;
+  refClaim?(player: Player, name: string, cellKey: string, ref: ObjRef, mode: 'touch' | 'see', seeFrom?: string): 'elsewhere' | 'far' | undefined;
   /** OT3-1063 finding 067: is `refKey` in `p`'s OWN world (worldstate.ts ownWorldAgrees)? False
    *  only for a party follower (or stronghold guest) looking at an object the anchor's facts put
    *  there or took away. */
@@ -366,6 +366,8 @@ export function oneKeyPerGlobal(globals: Record<string, number>): void {
   }
 }
 const SCRIPT_START_CREDIT_MS = 60_000;
+// Finding 072: how long after a cell change a member write may still name the cell left.
+const MEMBER_LEFT_GRACE_MS = 5_000;
 
 export class Quests {
   // refKey -> everyone talking to that NPC right now (OT3-155: a conversation is not a lock;
@@ -1830,7 +1832,24 @@ export class Quests {
     // state was stored (and restored) against the wrong cell doc. A client's cell must be
     // one it can see. CL15: naming it is required -- v2 ships no client that omits it.
     const named = str(body.get('cellKey'), MAX_CELL_KEY);
-    if (named !== undefined && player.system !== true && !cellsVisible(player.cellKey, named)) {
+    // A character still in creation files nothing (below); said before the reach check, so the
+    // census office's scripted doors (CharGenDoorExitCaptain) are not a warn on every new account.
+    if (player.inChargen === true && player.system !== true) {
+      log('debug', 'quest.member_in_chargen', { name, ref: ref?.key, from: player.name });
+      return;
+    }
+    // OT3-1063 (finding 072): THE CELL JUST LEFT THROUGH A SCRIPTED DOOR. A door's script that sets
+    // its own local and then Activates (CavernIncarnateDoor: state 10 -> 0, then through; the
+    // Mournhold chapel and Helseth's doors: done = 1) writes the local on the frame the player is
+    // teleported; the client's watch reads it a poll later and names the door's cell, which the
+    // server already sees as left. Refused, the last value filed stayed the one before: the
+    // Cavern of the Incarnate's door kept state 10, and the next replay (a relog) ran its 5 s
+    // countdown again and pulled the player back inside. The cell left within MEMBER_LEFT_GRACE_MS
+    // is still the writer's for this.
+    const justLeft = named !== undefined && player.system !== true && !cellsVisible(player.cellKey, named)
+      && player.prevCellKey !== undefined && cellsVisible(player.prevCellKey, named)
+      && player.cellChangedAt !== undefined && Date.now() - player.cellChangedAt <= MEMBER_LEFT_GRACE_MS;
+    if (named !== undefined && player.system !== true && !justLeft && !cellsVisible(player.cellKey, named)) {
       this.drop(player, 'MemberVarUpdate', 'cell out of reach');
       return;
     }
@@ -1859,7 +1878,7 @@ export class Quests {
     // is a watched script's, not the socket's (the name is at most 64 characters: lser str).
     if (player.system !== true) {
       if (!this.withinRate(player, 'MemberVarUpdate')) return;
-      if (this.ctx.refClaim?.(player, 'MemberVarUpdate', cellKey, ref, 'see') !== undefined) {
+      if (this.ctx.refClaim?.(player, 'MemberVarUpdate', cellKey, ref, 'see', justLeft ? player.prevCellKey : undefined) !== undefined) {
         this.drop(player, 'MemberVarUpdate', 'object is not in a cell in reach');
         return;
       }
