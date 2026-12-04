@@ -280,7 +280,7 @@ export interface PlayerDoc {
   // The Mark spell's spot: the engine's serialized cell id and a position. Lives in NpcStats
   // only, so without this Recall did nothing after a relog. One per character, not per world:
   // a cell the current world lacks never resolves, which is vanilla's "no mark" answer.
-  mark?: { cell: string; x: number; y: number; z: number };
+  mark?: { cell: string; x: number; y: number; z: number; rz?: number };
   position?: { cellKey: string; x: number; y: number; z: number };
   // Keyed by world id for the wire/launcher, but ONE WORLD (OT3-41): a flush keeps only this
   // world's entry, and a load takes the most recent one. `position` is the materialized view.

@@ -313,6 +313,12 @@ test('a PlayerMark lands in the doc; a malformed one is refused', async (t) => {
   await server.flush();
   const doc = readPlayerDoc(dataDir, charId) as { mark?: unknown };
   assert.deepEqual(doc.mark, { cell: 'Balmora, Guild of Mages', x: 1, y: 2.5, z: -3 });
+  // Finding 091: the facing is kept, so Recall after a relog faces the way the Mark did.
+  c.sendEvent('PlayerMark', { cell: 'Balmora, Guild of Mages', x: 1, y: 2.5, z: -3, rz: 1.25 });
+  await new Promise((r) => setTimeout(r, 200));
+  await server.flush();
+  assert.deepEqual((readPlayerDoc(dataDir, charId) as { mark?: unknown }).mark,
+    { cell: 'Balmora, Guild of Mages', x: 1, y: 2.5, z: -3, rz: 1.25 });
 });
 
 // P4: with a content table carrying `items`, an id no content defines is dropped from the saved

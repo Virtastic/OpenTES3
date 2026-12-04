@@ -1962,7 +1962,8 @@ local function applyPhase2(record)
         end
         -- The Mark spot (backlog 155). Its own pcall: an older engine has no setMark.
         if record.mark and type(record.mark.cell) == 'string' and record.mark.cell ~= '' then
-            pcall(mp.setMark, record.mark.cell, record.mark.x or 0, record.mark.y or 0, record.mark.z or 0)
+            pcall(mp.setMark, record.mark.cell, record.mark.x or 0, record.mark.y or 0, record.mark.z or 0,
+                tonumber(record.mark.rz) or 0) -- finding 091: the facing
         end
         -- OT3-505: this character's stolen marks (none = an empty registry: the last
         -- character's marks on this engine are not theirs).

@@ -1184,12 +1184,15 @@ export function creationHealth(ctx: StateCtx, player: Player, nowMs: number, hp:
   return hp <= Math.ceil((str + end) / 2);
 }
 
-// The Mark spot (backlog 155): a cell id and three finite numbers, nothing else stored.
+// The Mark spot (backlog 155): a cell id and three finite numbers, plus the facing (finding 091:
+// without it Recall after a relog faced north). An older client sends no rz: none is stored.
 function handleMark(ctx: StateCtx, player: Player, body: LTable): boolean {
   const cell = recordId(body.get('cell'));
   const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
   if (!cell || x === undefined || y === undefined || z === undefined) return false;
-  ctx.store.update(player.charId, (doc) => (doc.mark = { cell, x, y, z }));
+  const r = finite(body.get('rz'));
+  const rz = r !== undefined && Math.abs(r) <= 8 ? r : undefined; // radians; anything else is junk
+  ctx.store.update(player.charId, (doc) => (doc.mark = rz === undefined ? { cell, x, y, z } : { cell, x, y, z, rz }));
   return true;
 }
 

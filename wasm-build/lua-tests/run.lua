@@ -1631,6 +1631,8 @@ do
     idn:find("mp.sendEvent('PlayerMark', prog.mark)", 1, true) ~= nil
     and idn:find('pcall(mp.setMark, record.mark.cell', 1, true) ~= nil
     and idn:find('local ok, m = pcall(mp.getMark)', 1, true) ~= nil)
+  check('identity.lua restores the mark facing (finding 091)',
+    idn:find('tonumber(record.mark.rz) or 0', 1, true) ~= nil)
   -- SocialNotice: server-side notices worth surfacing.
   check('global.lua forwards MP_SocialNotice',
     g:find('MP_SocialNotice', 1, true) ~= nil,

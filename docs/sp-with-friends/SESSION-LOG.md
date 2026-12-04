@@ -116,3 +116,8 @@ objects activated by a friend.
   or blessing once, as in their own single-player game. The world change a lever makes (Enable/Disable,
   a gate's position) is a phase fact, shared by friends in the same phase (partyphase). Shrine blessings
   are sourced per activation (blessings.ts, OT3-945). No defect.
+
+Pass 19 (2026-12-04): party map markers (partymap.lua, partymarkers.cpp: interior names
+compared case-blind, exteriors by grid) read, no defect; torches on a friend's puppet (s148) and
+werewolf form relay already covered. Mark/Recall across relogs: the facing was dropped (finding 091,
+OT3-1537).

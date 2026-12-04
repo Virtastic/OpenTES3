@@ -984,9 +984,11 @@ namespace MWMP
             res["x"] = stats.getMarkedPosition().pos[0];
             res["y"] = stats.getMarkedPosition().pos[1];
             res["z"] = stats.getMarkedPosition().pos[2];
+            // Finding 091: the facing too, or Recall after a relog faced north.
+            res["rz"] = stats.getMarkedPosition().rot[2];
             return res;
         };
-        api["setMark"] = [](std::string_view cell, float x, float y, float z) {
+        api["setMark"] = [](std::string_view cell, float x, float y, float z, sol::optional<float> rz) {
             const MWWorld::Ptr player = MWMechanics::getPlayer();
             MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
             if (cell.empty())
@@ -998,6 +1000,7 @@ namespace MWMP
             pos.pos[0] = x;
             pos.pos[1] = y;
             pos.pos[2] = z;
+            pos.rot[2] = rz.value_or(0.f);
             stats.setMarkedPosition(ESM::RefId::deserializeText(cell), pos);
         };
         // The skill books this character has read (OT3-16). NpcStats only, so every relog let
