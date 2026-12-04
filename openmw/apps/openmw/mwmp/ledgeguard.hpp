@@ -38,7 +38,12 @@ namespace MWMP::LedgeGuard
     {
         float step = 64.f; // horizontal distance between ground samples
         float maxDrop = 300.f; // a deeper drop between two samples is a cliff
-        float probeUp = 200.f; // the ray starts this far above the last ground (a step up)
+        // The ray starts this far above the last ground: the walker's own height band, above any
+        // step or slope it can climb in one sample, and below its head. Finding 145's leftover: at
+        // 200 u, a multi-storey interior's upper floor less than 200 u overhead read as the ground
+        // (a "step up"), and the next sample past its edge saw a false drop from it and cut the leg.
+        // A ceiling lower than this is one the walker could not pass under anyway.
+        float probeUp = 96.f;
         int maxSamples = 64; // a longer leg is sampled more coarsely (bounded rays per plan)
     };
 
@@ -63,10 +68,14 @@ namespace MWMP::LedgeGuard
         {
             const float f = i == n ? 1.f : static_cast<float>(i) / static_cast<float>(n);
             const float x = from.x + dx * f, y = from.y + dy * f;
-            // Start above the higher of the last ground and the leg's own height there, so a slope
-            // up toward a target on a higher floor is still found.
+            // Start at the walker's own height over the last ground, raised by the leg's climb in
+            // this sample (at most a 45 degree slope over the sample's length), so a slope up toward
+            // a target on a higher floor is still found but a floor overhead is never cast from.
             const float lineZ = from.z + (to.z - from.z) * f;
-            const float top = std::fmax(last, lineZ) + t.probeUp;
+            const float stepLen = len / static_cast<float>(n);
+            const float scale = std::fmax(1.f, stepLen / t.step);
+            const float climb = std::fmin(std::fmax(lineZ - last, 0.f), stepLen);
+            const float top = last + t.probeUp * scale + climb;
             const float g = ground(x, y, top, (top - last) + t.maxDrop);
             if (std::isnan(g) || last - g > t.maxDrop)
                 return static_cast<float>(i - 1) / static_cast<float>(n);

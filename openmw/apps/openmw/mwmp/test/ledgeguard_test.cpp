@@ -87,6 +87,32 @@ int main()
         CHECK(safeFraction(Point{ 0, 0, 0 }, Point{ 1000, 0, 0 }, hole) < 0.31f);
     }
     {
+        // Finding 145's leftover: a multi-storey interior. The walker is on the ground floor (z 0);
+        // a gallery 150 u overhead covers x 200..600; past x 600 the floor steps down 200 u into a
+        // sunken hall. The real drop is 200 u (walkable), but a probe cast from 200 u above the
+        // last ground read the gallery as ground and saw a 350 u "cliff" at its edge.
+        auto storeys = rayOver([](float x, float, float zTop) {
+            if (x > 200.f && x < 600.f && zTop >= 150.f)
+                return 150.f;
+            return x >= 600.f ? -200.f : 0.f;
+        });
+        CHECK(safeFraction(Point{ 0, 0, 0 }, Point{ 1000, 0, -200 }, storeys) == 1.f);
+        CHECK(safeFraction(Point{ 0, 0, 0 }, Point{ 1000, 0, 0 }, storeys) == 1.f);
+        // A real cliff past the gallery is still cut.
+        auto storeyCliff = rayOver([](float x, float, float zTop) {
+            if (x > 200.f && x < 600.f && zTop >= 150.f)
+                return 150.f;
+            return x >= 600.f ? -1000.f : 0.f;
+        });
+        CHECK(safeFraction(Point{ 0, 0, 0 }, Point{ 1000, 0, -1000 }, storeyCliff) < 0.61f);
+        // Climbing stairs up to that gallery from below it is still whole (the probe rises with the leg).
+        auto upstairs = rayOver([](float x, float, float zTop) {
+            const float g = 30.f * std::floor(x / 64.f);
+            return g <= zTop ? g : NONE;
+        });
+        CHECK(safeFraction(Point{ 0, 0, 0 }, Point{ 640, 0, 300 }, upstairs) == 1.f);
+    }
+    {
         // No floor under the walker itself (falling already, or no collision there): left alone.
         auto none = rayOver([](float, float, float) { return NONE; });
         CHECK(safeFraction(Point{ 0, 0, 0 }, Point{ 1000, 0, 0 }, none) == 1.f);

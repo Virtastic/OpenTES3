@@ -744,3 +744,8 @@ records, per-cell fog) against the server's character doc and the join restore:
 
 - **Finding 145 (OT3-1611), fixed (engine and peer, 1d715630b).** I read a5075a1f7 before it was baked and found three problems. (1) The end of a cut leg counted as an arrival, so `pathTo` returned true there. That finished an AiTravel, AiEscort or AiPursue at the brink of the cliff. `mLegCut` now holds the walker at the edge facing its destination, and it replans. (2) The straight fallback was clamped again on every reaction tick, up to 64 rays each time. It is now clamped only when the plan is rebuilt. (3) The in-sight straight leg and AiCombat's side-step dodge had no cliff check. Both have one now; the dodge uses the back-up probe on each side. Test: `ledgeguard.test.ts` 5/0, and 1/4 on a5075a1f7.
 - **Leftover, not fixed in that pass:** the probe started 200 u above the last ground, so in a multi-storey interior an upper floor less than 200 u overhead could read as ground.
+
+## Pass 76 (2026-12-04): finding 145's leftover; s1563
+
+- **Fixed (engine and peer, OT3-1611):** the ledge probe now starts 96 u above the last ground (the walker's height band), plus at most the leg's own climb in that sample. An upper floor overhead is no longer read as ground. Host checks 22/0, and 2 of them fail on the old header.
+- **s1563 (unrun):** an escort is recruited on Balmora's east bank and led over the Odai bridge and up the west bank's stairs to the upper town. It fails if the escort stands still for 30 s away from its destination, does not cross, does not climb, is reported as following nobody, or is dismissed. Plan test: `s1563plan.test.ts`.

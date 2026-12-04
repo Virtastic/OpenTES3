@@ -36,9 +36,7 @@
   300 u), Vivec's and Ebonheart's bridges over water (water is a floor), thin plank bridges (their
   collision is solid), the Ghostfence and Mournhold (walkable ground or navmesh). Cliff racers
   and other flyers are skipped. Vanilla NPCs do not deliberately walk off drops deeper than
-  300 u; the physics would hurt them. One residual risk: the probe starts 200 u above the last
-  ground, so in a multi-storey interior a straight leg passing under an upper floor that is less
-  than 200 u up can read that floor as ground and cut the leg when it ends. That happens only on a
-  fallback or partial leg, and the actor then replans. It is not fixed.
+  300 u; the physics would hurt them. The probe used to start 200 u above the last ground, so in a multi-storey interior an upper floor less than 200 u overhead read as ground (a "step up"), and the next sample past that floor's edge saw a false drop from it and cut the leg. **Fixed in a follow-up:** the probe now starts at the walker's own height band, 96 u above the last ground (scaled with a sample's length on coarse legs), raised only by the leg's own climb in that sample, at most a 45 degree slope. A ceiling lower than 96 u is one no walker passes under anyway. Host checks: the gallery case and a stair climb, 22/0, and 2 of the new checks fail on the old header.
+- **Scenario:** s1563 (unrun) walks an escort over Balmora's Odai bridge and up the west bank's stairs. It fails if the escort stands still for 30 s away from its destination, never crosses, or never climbs.
 - **Proof:** `server/test/ledgeguard.test.ts` 5/0 (3 new pins), 1/4 on a5075a1f7's engine code.
   tsc clean, Lua runner 4291/0. Engine and peer rebuild needed; unbaked.
