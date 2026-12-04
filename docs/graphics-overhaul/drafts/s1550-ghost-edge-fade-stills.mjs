@@ -24,6 +24,13 @@
 //   tint    D2 (the override material drops NIF/vertex colours): the implied actor colour
 //           plate + (X - plate) / op, as chroma-normalised RGB, against the solid frame's; the summed
 //           |d(r,g,b)/(r+g+b)| over the mask. 0 = colours kept; the white-lit override gives a grey shift.
+// PLATES (pass 132, the flaw pass 131 found in s1546's proof run f694ab05, fixed in s1545 by c2cb956d1):
+// every frame is judged against its OWN plate, taken right after it (Arrille locally Disabled, A
+// snapped away), and measure() sees the frame rebased onto the solid pair's plate (x - plate(x) +
+// plate(solid)), so a background drift the frame and its plate share cancels. The control box is the
+// LOWER-left quarter (floor, street, walls), never the upper-left one, which outdoors at pitch 0 is
+// mostly sky and drifts with wall time even with the clock frozen. The edge part's two boots are
+// minutes apart, so its camDrift compares the lower-left quarters of the two plates.
 // No PASS bar on the defects: this is a baseline (index.json); the asserts only check that the frame is
 // valid (subject in view, camera still, the fade happened at all). gfx-batch-read.mjs 28 reads it.
 //
@@ -125,10 +132,16 @@ function measure(plate, solid, x, mask) {
   const r3 = (v) => (v === null || !Number.isFinite(v) ? null : Number(v.toFixed(3)));
   return { op: r3(op), p10: r3(q(0.1)), p50: r3(q(0.5)), p90: r3(q(0.9)), spread: r3(q(0.9) - q(0.1)), tint: k ? r3(tint / k) : null, strongPx: per.length };
 }
-function controlDrift(plate, x) {
+/** Mean |dRGB| over the lower-left quarter (below the horizon, away from the subject): never sky. */
+export function controlDrift(plate, x) {
+  const W = plate.width, H = plate.height;
   let s = 0, k = 0;
-  for (let y = 0; y < plate.height >> 1; y++) for (let xx = 0; xx < plate.width >> 2; xx++) { s += d3(x, plate, (y * plate.width + xx) * 4); k++; }
+  for (let y = H >> 1; y < H; y++) for (let xx = 0; xx < W >> 2; xx++) { s += d3(x, plate, (y * W + xx) * 4); k++; }
   return Number((s / k).toFixed(2));
+}
+/** Frame x as seen over plate `to` instead of its own plate xp: x - xp + to, clamped. */
+export function rebase(x, xp, to) {
+  return { ...x, data: x.data.map((v, i) => Math.max(0, Math.min(255, v - xp.data[i] + to.data[i]))) };
 }
 
 async function ghostPart(ctx, rec) {
@@ -160,17 +173,29 @@ async function ghostPart(ctx, rec) {
   await place(ctx, b, best.at);
   await b.cmd(faceCommand(best.at, yawTo(best.at, npc), 0));
   const bPose = await poseNow(b);
-  await runLine(ctx, b, 'arrille', 'SetChameleon 100'); // alpha clamps at 0.25: ghosts.lua's floor (OT3-1080)
-  const ghost = await shot(ctx, b, 'ghost');
-  await runLine(ctx, b, 'arrille', 'SetChameleon 0');
-  const after = await shot(ctx, b, 'after');
-  const bEnd = await poseNow(b);
-  writeMask('ghost', best.plate, best.mask);
-  rec.ghost = {
-    camera: { dx: best.dx, dy: best.dy }, maskPx: best.mask.size, solidSelf: measure(best.plate, best.solid, best.solid, best.mask),
-    ghost: measure(best.plate, best.solid, ghost, best.mask), after: measure(best.plate, best.solid, after, best.mask),
-    drift: { ghost: controlDrift(best.plate, ghost), after: controlDrift(best.plate, after) }, shaders: shaderErrors(b.logMatches(/./).slice(n0)), bPose, bEnd,
+  // Each frame, then its own plate (Arrille locally Disabled), at the final camera.
+  const withPlate = async (name) => {
+    const x = await shot(ctx, b, name);
+    await runLine(ctx, b, 'arrille', 'Disable');
+    const xp = await shot(ctx, b, `${name}-plate`);
+    await runLine(ctx, b, 'arrille', 'Enable');
+    return { x, xp };
   };
+  const sol = await withPlate('solid');
+  const mask = maskOf(sol.xp, sol.x);
+  await runLine(ctx, b, 'arrille', 'SetChameleon 100'); // alpha clamps at 0.25: ghosts.lua's floor (OT3-1080)
+  const ghost = await withPlate('ghost');
+  await runLine(ctx, b, 'arrille', 'SetChameleon 0');
+  const after = await withPlate('after');
+  const bEnd = await poseNow(b);
+  writeMask('ghost', sol.xp, mask);
+  const m = (f) => measure(sol.xp, sol.x, rebase(f.x, f.xp, sol.xp), mask);
+  rec.ghost = {
+    camera: { dx: best.dx, dy: best.dy }, maskPx: mask.size, searchMaskPx: best.mask.size, solidSelf: m(sol),
+    ghost: m(ghost), after: m(after),
+    drift: { solid: controlDrift(sol.xp, sol.x), ghost: controlDrift(ghost.xp, ghost.x), after: controlDrift(after.xp, after.x) }, shaders: shaderErrors(b.logMatches(/./).slice(n0)), bPose, bEnd,
+  };
+  assert.ok(mask.size >= MIN_MASK, `Arrille covers ${mask.size} px at the final camera (< ${MIN_MASK}): the re-placed camera lost him`);
   assert.ok(bEnd && Math.hypot(bEnd.x - bPose.x, bEnd.y - bPose.y) < 8, `ghost-b's camera moved: ${JSON.stringify({ bPose, bEnd })}`);
   assert.ok(rec.ghost.ghost.op !== null && rec.ghost.ghost.op <= 0.6, `Arrille at local Chameleon 100 is drawn at opacity ${rec.ghost.ghost.op} (> 0.6): the ghost fade did not reach the ${RENDERER} shaders`);
   assert.ok(rec.ghost.after.op >= 0.85, `Arrille after SetChameleon 0 is at opacity ${rec.ghost.after.op} (< 0.85): the fade stuck`);
@@ -190,11 +215,11 @@ async function edgePart(ctx, rec) {
   const A_AWAY = { x: A_AT.x + 4000, y: A_AT.y, z: A_AT.z + 200 };
   const bAt = await place(ctx, bl, B_AT);
   await bl.cmd(faceCommand(bAt, EDGE_YAW, -1));
-  await place(ctx, a, A_AWAY);
-  const plate = await shot(ctx, bl, 'edge-plate');
   const aAt = await place(ctx, a, A_AT);
   await a.cmd(faceCommand(aAt, EDGE_YAW + 180, 0));
   const fade = await shot(ctx, bl, 'edge-fade');
+  await place(ctx, a, A_AWAY); // the low plate right after the fade frame, not before it
+  const plate = await shot(ctx, bl, 'edge-plate');
   const dist = Math.hypot(aAt.x - bAt.x, aAt.y - bAt.y);
   await bl.close?.();
   // The solid reference: the same pose from a mid-tier boot (range 7168: no fade at 2918 u).
@@ -208,13 +233,14 @@ async function edgePart(ctx, rec) {
   await place(ctx, a, A_AWAY);
   const platemid = await shot(ctx, bm, 'edge-platemid');
   // The two boots' plates must agree (same camera), else the pair compares nothing. Tiers differ in
-  // view distance and shadows, so the control is the upper-left quarter only, with a looser bound.
+  // view distance and shadows, and the boots are minutes apart (sky drift), so the control is the
+  // lower-left quarter (street below the horizon), with a looser bound.
   const camDrift = controlDrift(plate, platemid);
   const mask = maskOf(platemid, solid);
   writeMask('edge', platemid, mask);
   // op of the low-tier fade frame against the low plate, scaled by the mid pair's |solid - plate|.
   rec.edge = { distance: Math.round(dist), expectRatio: Number(((dist - 0.9 * LOW_RANGE) / (0.1 * LOW_RANGE)).toFixed(2)), maskPx: mask.size, camDrift,
-    fade: measure(plate, { ...solid, data: solid.data.map((v, i) => Math.max(0, Math.min(255, v - platemid.data[i] + plate.data[i]))) }, fade, mask) };
+    fade: measure(plate, rebase(solid, platemid, plate), fade, mask) };
   assert.ok(Math.abs(dist - EDGE_AT) <= 48, `A stands ${Math.round(dist)} u from B, not ${Math.round(EDGE_AT)}`);
   assert.ok(mask.size >= MIN_EDGE_MASK, `A covers ${mask.size} px at ${Math.round(dist)} u (< ${MIN_EDGE_MASK}): blocked line (S1550_EDGE_YAW) or not drawn`);
   assert.ok(camDrift <= 3 * CONTROL_D, `the low and mid boots' cameras differ (control drift ${camDrift}): the edge pair compares nothing`);

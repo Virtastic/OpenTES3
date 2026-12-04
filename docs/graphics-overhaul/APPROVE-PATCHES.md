@@ -1,8 +1,23 @@
-# Approve the graphics patches (one page, OT3-1065 pass 118, refreshed pass 125, 2026-12-04)
+# Approve the graphics patches (one page, OT3-1065 pass 118, refreshed passes 125 and 132, 2026-12-04)
 
 Eight ready patches (pass 130) in `~/opentes3-work/gfx-diffs-combined/` (details: its `README.md`). None is applied. Every engine
 item defaults ON and has a page flag that turns it OFF with no rebuild. Times are est. ms per frame from the 1 Dec A750
 profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction without the RTT) has no patch yet.
+
+## At a glance (pass 132): eight patches, one line each
+
+| # | patch | ticket(s) | one line | needs | maintainer call |
+|---|---|---|---|---|---|
+| 1 | `rank1-all.diff` | OT3-1503/1514/1513/1506/1502/1510 | smoother frames, same picture: -5.6 to -7.5 ms WebGL2, -4.5 to -6.9 ms WebGPU | engine rebake | none |
+| 2 | `rank2-all.diff` | OT3-1499/1500 | iGPU laptops stop hanging on boot; FXC-broken WGSL cannot ship | engine + peer + fresh WGSL rebake | none |
+| 3 | `rank3-aa-checks.diff` | OT3-1283/1289/1295/1300 | harness only: s1068's edge-AA judge fixed so AA can be signed off | nothing | OT3-1283 threshold |
+| 4 | `rank5-tod.diff` | OT3-1515 TD1+TD3 | dawn and dusk ease instead of kinking; sun disc fades on a curve | engine rebake | TD2 (linear-light mix) separately |
+| 5 | `rank6-parity.diff` | OT3-1194/1326/1269/1171/1188/1312 | vanilla look back: interior fog, underwater range, lamps, light/particle clamps, self-lit effects | engine + WGSL rebake | none |
+| 6 | `rank6b-iw1.diff` | OT3-1517 | indoor pools: no fake sun glint, 4 nearest lamps reflected | engine + WGSL rebake | none |
+| 7 | `rank7-hidpi-hu1.diff` | OT3-1521 HU1 | sharp HUD and text on HiDPI screens; resize keeps SSAA | engine rebake | none |
+| 8 | `rank10-localmap.diff` | OT3-1526 LM1+LM4 | a cell crossing draws each minimap segment once, not 4 times; no MSAA map target | engine rebake | none |
+
+Details per patch (switches, costs, proof runs):
 
 | patch | what the player gets | est. cost / saving | off switch(es) | needs | look call | proof runs after the bake |
 |---|---|---|---|---|---|---|
@@ -17,7 +32,7 @@ profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction withou
 
 ## Recommended order and bakes
 Apply in this order (each step `git apply --check` clean on the one before): **rank1 → rank2 → rank3 → rank5 → rank6 →
-rank6b → rank7**. rank3 needs no bake and can run on today's images as soon as the sweep ends. **rank1, rank2, rank5, rank6
+rank6b → rank7 → rank10**. rank3 needs no bake and can run on today's images as soon as the sweep ends. **rank1, rank2, rank5, rank6
 and rank6b share ONE engine bake** (plus one WGSL rebake and one peer build for rank2's metric). If a bake slot is
 tight, bake rank1 + rank2 first (the perf and the hang), then rank5 + rank6 + rank6b (the look) on the next bake.
 

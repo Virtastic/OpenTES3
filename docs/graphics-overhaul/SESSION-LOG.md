@@ -1841,3 +1841,14 @@ imports wasm-build/webgpu-walk.mjs without a declaration, from 2b51272db/OT3-160
   against it. New `server/test/s1546plan.test.ts` (2/2).
 - `.plane-comments.json`: OT3-1526's value is the pass-57 spec COMMENT (verified on the ticket); its work item id
   07f5cd8f-... is now under `workitem_ids`, with a note that `spec_comments_*` values are comment ids. Notes only.
+
+## Pass 132 (2026-12-04): s1545 and the s1550 draft get per-frame plates; APPROVE-PATCHES at a glance
+- s1545 had s1546's flaw: one plate before all four frames (up to a minute later), and its control box was the
+  upper-left quarter, mostly sky at pitch 0. Sky drift would have entered the mask, op (an invisible A over drifted
+  sky reads as partly drawn) and the guard. Fix (separate `CL (OT3-1538)` commit c2cb956d1): each frame takes its own
+  plate right after it (A snapped away, then back), op rebases on it, the control box is the lower-left quarter,
+  A's pose checked in every frame. New `server/test/s1545plan.test.ts` (3/3; 0/3 on the old scenario).
+- s1550 draft: the same fix (ghost frames each Disable-plated, rebased onto the solid pair taken at the final camera;
+  the low-tier edge plate right after the fade frame; lower-left control box). `server/test/s1550plan.test.ts` 3/3,
+  source checks only (the draft cannot load from drafts/).
+- APPROVE-PATCHES.md: an at-a-glance table, eight patches one line each; rank10 added to the apply order. Notes only.
