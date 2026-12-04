@@ -14301,6 +14301,22 @@ do
   check('finding 056: ...and carried out on the line\'s actor (Fight to its own script, the fight with the reporter ended)',
     #selfEv == nSelf + 2 and selfEv[nSelf + 1].data.kind == 'aisetting' and selfEv[nSelf + 1].data.args.value == 10
     and selfEv[nSelf + 2].data.kind == 'stopcombat' and selfEv[nSelf + 2].data.target == avatars[7])
+  -- Finding 136: the server's stand-down when the orderer forked the original: the original leaves the
+  -- ordered fight (its target only, no npcs sweep) and the target leaves the original.
+  nSelf = #selfEv
+  local guardEv = {}
+  guard.sendEvent = function(_, name, data) guardEv[#guardEv + 1] = { name = name, data = data } end
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = false, standDown = 'Guard' }, by = 7, script = '@fork' })
+  check('finding 136: the stand-down ends the original\'s fight with the ordered target, and only that',
+    #selfEv == nSelf + 1 and selfEv[#selfEv].data.kind == 'stopcombat' and selfEv[#selfEv].data.target == guard
+    and selfEv[#selfEv].data.npcs == nil)
+  check('finding 136: ...and the target\'s fight with the original', #guardEv == 1 and guardEv[1].name == 'MP_ScriptOrderSelf'
+    and guardEv[1].data.kind == 'stopcombat' and guardEv[1].data.target == actorObj)
+  env.world.activeActors = {}
+  H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = false, standDown = 'guard' }, by = 7, script = '@fork' })
+  check('finding 136: a target out of reach: the original stands down alone', #guardEv == 1
+    and selfEv[#selfEv].data.target == nil and selfEv[#selfEv].data.kind == 'stopcombat')
+  env.world.activeActors = { guard }
   H({ ref = 'R', cellKey = '0,0', kind = 'combat', args = { on = true, target = 'player' }, by = 42 })
   check('no avatar for the reporter: nothing applied', #applied == nApplied and env.calls.testSet.scriptOrder == 'combat:no-avatar')
   env = stubs.install({ system = false })

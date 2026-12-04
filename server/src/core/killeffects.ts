@@ -107,6 +107,8 @@ export class KillEffects {
   // Finding 054: refKey (the ordered attacker) or `rec:<record id>` (the actor it was ordered to
   // fight) -> human id -> when their script ordered that fight. Kept ORDER_MS.
   private ordered: Recent = new Map();
+  // Finding 136: the ordered attacker's refKey -> the record id it was ordered to fight (last order).
+  private orderedTarget = new Map<string, string>();
   /** Finding 054: how long a scripted NPC-on-NPC fight stays its orderer's. */
   static ORDER_MS = 120_000;
 
@@ -129,6 +131,20 @@ export class KillEffects {
   noteOrderedFight(refKey: string, targetRecordId: string, playerId: number, now = Date.now()): void {
     this.note(this.ordered, refKey, playerId, now);
     this.note(this.ordered, `rec:${targetRecordId.toLowerCase()}`, playerId, now);
+    if (this.ctx.mode() !== 'off') {
+      if (this.orderedTarget.size >= 4096 && !this.orderedTarget.has(refKey)) this.orderedTarget.delete(this.orderedTarget.keys().next().value as string);
+      this.orderedTarget.set(refKey, targetRecordId.toLowerCase());
+    }
+  }
+
+  /** Finding 136: the NPC fight a script ordered actor `refKey` into, while it is live (ORDER_MS):
+   *  its target's record and the humans whose scripts ordered it. Undefined when none. */
+  orderedFightOf(refKey: string, now = Date.now()): { target: string; by: number[] } | undefined {
+    const target = this.orderedTarget.get(refKey);
+    const m = this.ordered.get(refKey);
+    if (target === undefined || !m) return undefined;
+    const by = [...m].filter(([, at]) => now - at <= KillEffects.ORDER_MS).map(([id]) => id);
+    return by.length > 0 ? { target, by } : undefined;
   }
 
   private note(map: Recent, refKey: string, playerId: number, now: number): void {
@@ -196,7 +212,7 @@ export class KillEffects {
       // late report of it must not be judged against an older, fought one.
       this.settled = this.settled.filter((o) => o.recordId !== d.recordId || o.cellKey !== d.cellKey);
     }
-    if (kill.refKey !== undefined) { this.fights.delete(kill.refKey); this.targets.delete(kill.refKey); this.ordered.delete(kill.refKey); }
+    if (kill.refKey !== undefined) { this.fights.delete(kill.refKey); this.targets.delete(kill.refKey); this.ordered.delete(kill.refKey); this.orderedTarget.delete(kill.refKey); }
     this.ordered.delete(`rec:${kill.recordId.toLowerCase()}`);
     if (this.deaths.length > KillEffects.MAX) this.deaths.splice(0, this.deaths.length - KillEffects.MAX);
   }

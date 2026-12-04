@@ -3252,6 +3252,34 @@ export class WorldState {
     return true;
   }
 
+  /** Finding 136: the NPC fight a script ordered actor `refKey` into (KillEffects.orderedFightOf). */
+  orderedFightOf?: (refKey: string) => { target: string; by: number[] } | undefined;
+
+  /** Finding 136 (OT3-1063, s1341 on bada13b8): AN ORDERED NPC FIGHT MOVES WITH THE FORK. B's
+   *  ColonyAssassin set the shared Capiton Popillius and Cimber Valerius on Falco Galenus (an order on
+   *  the originals, finding 054); B's first blow forked each into B's phase and B killed the copies,
+   *  but the ORIGINALS went on fighting the shared Falco for a minute: 31 blows on him, knocked out
+   *  twice (quest.onknockout_grant) in every world that holds him, A's included, by attackers A's
+   *  world hides (ColonyAssassinItems' disable is A's fact), until Falco killed the original Capiton,
+   *  a death nobody owned (the copy's death had forgotten the order): a shared death row. Once the
+   *  fight's only orderers are this fork's attacker, the original stands down from it, and its
+   *  target from the original (scriptorders.lua `standDown`). Another character's order keeps it. */
+  standDownOrderedFight(p: Player, cellKey: string, refKey: string): boolean {
+    const f = this.orderedFightOf?.(refKey);
+    if (!f || !f.by.includes(p.id)) return false;
+    if (f.by.some((id) => id !== p.id)) {
+      log('info', 'actor.ordered_fight_kept', { cellKey, key: refKey, target: f.target, by: f.by, forkedBy: p.id });
+      return false;
+    }
+    const ref = parseRefKey(refKey);
+    const holderId = this.authority.holderOf(cellKey);
+    const holder = holderId === undefined ? undefined : this.roster.get(holderId);
+    if (!ref || !holder) return false;
+    holder.peer.sendEvent('ScriptOrder', { ...objRefToJs(ref), cellKey, kind: 'combat', args: { on: false, standDown: f.target }, by: p.id, script: '@fork' });
+    log('info', 'actor.ordered_fight_stood_down', { cellKey, key: refKey, target: f.target, by: p.id });
+    return true;
+  }
+
   /** OT3-291: a client-class script's AiFollow / AiEscort on `player` -- the followClaim rules
    *  without the conversation (the script is the licence; core/scriptorders.ts rate-bounds it):
    *  one owner per actor, MAX_FOLLOWERS per player, stored and replayed like a recruit. */

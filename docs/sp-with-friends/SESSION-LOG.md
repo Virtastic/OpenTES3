@@ -679,3 +679,10 @@ records, per-cell fog) against the server's character doc and the join restore:
 - Side note, not fixed: the base Capiton and Cimber (not B's forks) went on fighting Falco on the
   peer for a minute after B's forks died (ColonyAssassin's order is on the base actors). B's
   CO_12 still reached 100 (GetDeadCount in B's phase). Not seen to harm the quest; noted.
+
+## Pass 65 (2026-12-04): hotfix 8 flaky leads, and pass 64's Falco note
+
+- **s1263 (OT3-1602), scenario.** Both failures came from Farvyn's guards, who join him at the confession and outlive him. Vala's glass stormsword and Dreynis's blooms killed a 395-hp A. The first time, A died after the relog and the respawn to Vivec undid the move back to the shrine. The second time (WebGPU), A died while privateKillProof was still waiting, because that check did not know phase.phase_copy_death. Fix: the guards are killed with Farvyn, and the proof accepts phase_copy_death naming the striker (the server log line now carries the names).
+- **s451 (OT3-1602), scenario.** The quiet-spot check counted only blows that landed. A kwama forager missed A five times in the window, then knocked B's revive. Every swing now counts.
+- **s446 (OT3-1602), undetermined.** B died on its first Sunder swing. Only 300 of Dagoth Ur's damage is logged against B's 635 hp, so the log does not explain the death. destroyHeart's failure now reports the Wraithguard global, B's bars and the last blows on avatars.
+- **Pass 64's Falco note: product, finding 136 (OT3-1603).** Fixed (server + peer Lua). Unbaked.

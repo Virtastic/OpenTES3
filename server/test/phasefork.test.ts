@@ -765,6 +765,37 @@ test('OT3-563 wired: a companion forked by its leader stops following it (claim 
   assert.equal(server.world.dropFollowOnTurn(b.charId, 'c:54:1'), false);
 });
 
+// OT3-1063 finding 136 (s1341 on bada13b8): B's ColonyAssassin set the shared Capiton on Falco (an
+// order on the original); B's blow forked Capiton into B's phase, and the ORIGINAL went on fighting the
+// shared Falco in every world for a minute. The fork now stands the original down from the ordered
+// fight (and the target from it), unless another character's order on it is still live.
+test('finding 136 wired: an ordered NPC fight moves with the orderer\'s fork; another\'s order keeps it', async (t) => {
+  const { server, peer, join, lastPeerState, forkHit } = await world(t);
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const standDowns = () => evs(peer, 'ScriptOrder').filter((e) => (e['args'] as { standDown?: string } | undefined)?.standDown !== undefined);
+  server.world.onOrderedFight!('c:52:1', 'Falco Galenus', b.id);
+  peer.inbox.events.length = 0;
+  await lastPeerState(() => forkHit(b.id, 52, 'guar'));
+  assert.equal(server.forks.size, 1);
+  await peer.waitUntil(() => standDowns().length === 1, 'the holder is told to stand the original down');
+  const o = standDowns()[0]!;
+  assert.deepEqual(o['ref'], R(52));
+  assert.equal(o['kind'], 'combat');
+  assert.deepEqual(o['args'], { on: false, standDown: 'falco galenus' });
+  assert.equal(o['by'], b.id);
+  assert.equal(o['vphase'], undefined, 'the original, not the copy');
+  // Both A and B ordered the fight on 54: B's fork leaves it running for A.
+  server.world.onOrderedFight!('c:54:1', 'Falco Galenus', a.id);
+  server.world.onOrderedFight!('c:54:1', 'Falco Galenus', b.id);
+  peer.inbox.events.length = 0;
+  forkHit(b.id, 54, 'guar');
+  await settle(300);
+  assert.equal(standDowns().length, 0, 'A\'s ordered fight on the original goes on');
+  // A fork with no ordered fight sends nothing.
+  assert.equal(server.world.standDownOrderedFight(server.roster.get(a.id)!, CELL, 'c:56:1'), false);
+});
+
 // ------------------------------------------------------------------ OT3-270 wired
 
 const viewOf = async (who: { c: TestClient }) => {

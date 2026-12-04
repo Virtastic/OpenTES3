@@ -588,6 +588,22 @@ test('finding 054: an NPC killed in a fight a character\'s script ordered is tha
   assert.deepEqual(k.fightersOf(kill, t0 + 2000), []);
 });
 
+// Finding 136: the fork's stand-down reads the ordered fight of the original: target and orderers.
+test('finding 136: orderedFightOf names the target and the live orderers; a death or ORDER_MS ends it', () => {
+  const k = new KillEffects({ mode: () => 'observe', isKillStage: () => false, isKillGlobal: () => false, sharesKill: () => false, isHuman: (id) => id < 50 });
+  const t0 = 5_000_000;
+  assert.equal(k.orderedFightOf('c:29542:3', t0), undefined);
+  k.noteOrderedFight('c:29542:3', 'Falco Galenus', 3, t0);
+  assert.deepEqual(k.orderedFightOf('c:29542:3', t0 + 1000), { target: 'falco galenus', by: [3] });
+  k.noteOrderedFight('c:29542:3', 'Falco Galenus', 2, t0 + 500);
+  assert.deepEqual(k.orderedFightOf('c:29542:3', t0 + 1000)?.by.sort(), [2, 3]);
+  assert.deepEqual(k.orderedFightOf('c:29542:3', t0 + KillEffects.ORDER_MS + 100)?.by, [2], 'the older order lapsed');
+  assert.equal(k.orderedFightOf('c:29542:3', t0 + KillEffects.ORDER_MS + 1000), undefined);
+  k.noteOrderedFight('c:29542:3', 'Falco Galenus', 3, t0);
+  k.noteKill({ recordId: 'capiton popillius', cellKey: '-25,19', refKey: 'c:29542:3', killerId: 99 }, t0 + 10);
+  assert.equal(k.orderedFightOf('c:29542:3', t0 + 20), undefined, 'a death forgets it');
+});
+
 // OT3-1480 (s1221): the peer's copy of the dead actor's script runs OnDeath too, and its write is
 // credited to the killer (the causer). The killer's own engine already counted that death: the
 // peer's value is an echo, not a second death (huntersdead 12 after 10 hunters, huntercount -1).

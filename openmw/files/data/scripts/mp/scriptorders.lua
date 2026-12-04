@@ -115,6 +115,14 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
                 if not combat.storyMayHurt(t, by) then mirror('combat:story'); return end
                 pcall(function() obj:sendEvent('StartAIPackage', { type = 'Combat', target = t }) end)
             end
+        elseif type(a.standDown) == 'string' then
+            -- Finding 136: the SERVER's order (worldstate standDownOrderedFight) when the character
+            -- whose script set this original on another NPC forked it: their fight goes on with
+            -- their copy, so the original leaves the ordered fight and its target leaves the
+            -- original. Nothing else of either actor's fights is touched.
+            local t = nearestByRecord(a.standDown, obj)
+            toSelf(obj, { kind = 'stopcombat', target = t })
+            if t then toSelf(t, { kind = 'stopcombat', target = obj }) end
         else
             -- StopCombat from ONE character's script ends the fight with THAT character and the
             -- actor's fights with NPCs and creatures (finding 064: Falco went on fighting Baslod);

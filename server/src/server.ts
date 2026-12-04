@@ -953,6 +953,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     && contentTable.storyGlobalScript(script) ? config.sharing.peerClientLocals : undefined); // OT3-792 (s719)
   world.onFight = (refKey, playerId) => killEffects.noteTarget(refKey, playerId); // OT3-616: it targeted them (weak; killeffects fightersOf)
   world.onOrderedFight = (refKey, target, playerId) => killEffects.noteOrderedFight(refKey, target, playerId); // finding 054
+  world.orderedFightOf = (refKey) => killEffects.orderedFightOf(refKey); // finding 136
   KillEffects.ASSIST_MS = config.sharing.killAssistSeconds * 1000;
   // OT3-198: a stronghold guest sees the owner's copy of the cell and takes nothing from it.
   world.viewAs = (p, cellKey) => {
@@ -3468,7 +3469,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     assaultCrime: () => config.phases.forkAssaultCrime, // OT3-540
     allies: () => config.phases.forkAllies, // OT3-553
     storyUnlicensed: () => config.phases.storyUnlicensedFork, // OT3-644
-    onForked: (p, _cellKey, refKey) => { world.dropFollowOnTurn(p.charId, refKey); }, // OT3-563
+    onForked: (p, cellKey, refKey) => { // OT3-563; finding 136
+      world.dropFollowOnTurn(p.charId, refKey);
+      const h = roster.get(p.id);
+      if (h) world.standDownOrderedFight(h, cellKey, refKey);
+    },
     beforeFight: (p, recordId) => { const h = roster.get(p.id); if (h) quests.peerStoryForFight(h, recordId); }, // OT3-670
     weaken: (recordId, members) => deathWeakens.forVariant(recordId, members), // OT3-900
     retireVariant: (cellKey, refKey, phase, why) => world.retireVariant(cellKey, refKey, phase, why),
