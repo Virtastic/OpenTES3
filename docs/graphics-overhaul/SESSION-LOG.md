@@ -1092,3 +1092,32 @@ Run-free. Makes the pending-run batch executable; scripts live outside the repo,
 - `~/opentes3-work/gfx-batch.sh` drops its `HARNESS_DOCKER_ARGS` workaround (`bash -n` clean). **The batch's sweep
   worktree (`sweep-bada13b8`) predates abf31cd43:** run it from a worktree that has the fix (or cherry-pick abf31cd43
   into it; harness-only, no rebake needed), or the drawup items silently run defaults again.
+
+## Pass 64 (2026-12-04): every batch item has a reader; the top 10 against the low-tier budget
+
+Run-free. Scripts outside the repo, in `~/opentes3-work/`.
+
+- **`gfx-batch-read.mjs` reads every batch item:** `node ~/opentes3-work/gfx-batch-read.mjs all` prints each item's
+  decision in batch order (items whose output is missing say "skipped"); single items as before (`22`, `25`, and now
+  `6 7 5 8 17 16 18 23 1 2 4`). Rules, from the batch tables above: 6 PROVEN when `mipsBuilt` 0 / >= 6, `mipBuildMs` < 5,
+  no cave magenta (shimmer lower noted); 7 needs pass, meshes > 0, peak < 192 MB, draws "fewer" (low frame "more" =
+  atlas off on low); 5 CLEAN (no shader errors) -> look call; 8 every night level 3-30 present; 17 worst view p50 rise
+  per tier against +0.3 mid / +0.4 high / low +0 (`NOISE_MS` 0.3); 16 no near-chunk (< 2 cells) or black composite
+  map in the `[terrain]` lines; 18 a Laplacian far/near-band proxy on the isles-fields anchor (complevel 1 vs 0:
+  >= 0.8 and x1.5 = sharper; < x1.2 = no gain; confirm by eye); 23 `__omwLightStats` overflow/changed per sequence,
+  lamp switches in the still control = OT3-1191's target; 1/2 findings per place/hour/sequence/kind, share gone with
+  `&noshadow=1` (>= 50% = shadows) and survivors -> run item 4; 4 night findings shrink >= 50% with `&gamma=1`.
+  Every drawup reader checks the run's recorded `query` (catches a missing OT3-1532 forward).
+- **Bug fixed in pass 62's item-22 reader:** it read `index.json`'s `rows`, but s990 writes `shots`; it would have
+  said "no OT3-1108 rows" on a good run. Now `shots` (then `rows`).
+- Checked with `node --check` and the smoke fixture `bash ~/opentes3-work/gfx-batch-read-fixture.sh [dir]` (fake
+  outputs for every item in a temp dir, then `GFX_LOGS=<dir> ... all`); every item prints a decision. `gfx-batch.sh`'s
+  last line now points at `... all`.
+- **Run reminder for the coordinator:** run the batch after hotfix 9 ships, from a **fresh** pinned worktree that
+  includes OT3-1532 (`abf31cd43`, the DRAWUP_* forward), not the old `sweep-bada13b8` unless abf31cd43 is
+  cherry-picked into it; set `W=` in `gfx-batch.sh` to that worktree (and the image tags if rebaked).
+- **Low-tier budget review** (`perf-low-tier-budget-review.md`): HB1 (+0.05-0.10 ms on low) and PL1 (lanterns
+  survive the cut on low) raise the low tier's cost as specced: mid/high-only by default (INDEX rank 10 updated); CM1
+  is conditional on item 17, which needs a `MEASURE_TIER=low` pair; AP1 (beyond the top 10) raises low by design.
+  The rest is zero or saving; AA's iGPU estimate and the dither's unmeasured ALU are watch items.
+- Queue: run the reader on the batch when it lands; Plane comments on OT3-1391 and OT3-1406 (low default).
