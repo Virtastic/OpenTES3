@@ -42,4 +42,4 @@ An accepted bounty drop (a fine paid or a sentence taken, out of an arrest or a 
 `server/test/jailarrestjump.test.ts` 3/0. The release is accepted; a second far hop is still refused; with no
 sentence the jump is still refused. The first two tests fail on the old connection.ts. The neighbouring tests
 (enchantcastjump, redteam-client, stuck, playtest, jailrelease) pass 82/0 with 2 skipped, and tsc is clean.
-A harness scenario (an arrest by the pursuing guard, then jail) is still to be written.
+s1566 (written, unrun; s1566plan.test.ts 3/0) runs it: a pursuing guard arrests a player 1200 u or more from Seyda Neen's marker, the player reads the window 8 s and takes jail, and the release must stand under enforce with real checks.
