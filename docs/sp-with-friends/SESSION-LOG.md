@@ -208,3 +208,14 @@ OT3-1537).
   vampirism incubation run on the client clock, OT3-1096), recharge (076), plants (099). Shared by
   design: fixed stock, corpse/unique respawn, cell resets. Vanilla has no bounty decay. Trainer limits
   are per level, not timed. Not played.
+
+## 2026-12-04 pass 28: the browser and network layer (restart resume, low fps, suspended tab)
+
+- **(1) A restart during a deploy.** Found and fixed: finding 101 (OT3-1555). The engine-watch reload dropped the
+  outbox replay, the last diffs and a barter window open across the restart. Graceful SIGTERM, resume.json, the oseq in
+  the doc and two-sided trades read clean.
+- **(2) Two players at different frame rates.** No defect by reading. The envelope is measured over a window and damage
+  is the peer's. Not played. A scenario with a 10 fps client would settle it.
+- **(3) A suspended tab mid-fight.** No defect by reading (see 101's last section). Open lead: a frozen tab whose socket
+  still answers pongs never times out, so its body stays in the fight with no input. That is vanilla-like (the body can
+  die), but nobody has measured it.

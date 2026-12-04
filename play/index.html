@@ -3194,12 +3194,46 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                      var nv = omwEngineWatchDecide(__ENGINE_VER, t, g);
                      if (!nv) return;
                      try { sessionStorage.setItem(ENGINE_RELOADED, nv); } catch(e){ return; } // no guard, no auto-reload
-                     console.log('[mp] the site now serves engine ' + nv + ' (this tab runs ' + __ENGINE_VER + ') -- reloading');
-                     try { if (window.__omwSync) window.__omwSync(); } catch(e){}
-                     window.__omwAllowLeave = true; try { if (window.Module) Module.__omwRunning = false; } catch(e){}
-                     location.reload();
+                     console.log('[mp] the site now serves engine ' + nv + ' (this tab runs ' + __ENGINE_VER + ') -- reloading once the session is settled');
+                     omwEngineWatchReloadWhenSafe(nv);
                    }).catch(function(){});
                } catch(e){}
+             }
+             // OT3-1063 finding 101: NOT UNDER WHAT THE REJOIN IS STILL DELIVERING. The reload came the
+             // moment the page fetch answered (~0.1 s after Joined), and the client's memory went with
+             // it: the one-shot outbox replaying what the dead socket swallowed (a journal stage, a
+             // container take, a BarterDone), the 1 s diffs of the last second before the restart, and
+             // a barter, container or dialogue window open across it (its BarterDone and stock diff
+             // leave only when it closes). So it waits for a settled session: Joined for 3 s, the
+             // outbox empty (every replay acknowledged), and no game window open for 3 s. A wait past
+             // ENGINE_RELOAD_CAP_MS (a window left open for ten minutes) reloads anyway.
+             var ENGINE_SETTLE_MS = 3000, ENGINE_RELOAD_CAP_MS = 10 * 60 * 1000;
+             // Pure. w = { askedAt, joinedAt, calmSince } (ms; null = not yet), st = window.omw.state.
+             function omwEngineWatchSafe(st, now, w){
+               st = st || {};
+               var joined = st.state === 'Joined';
+               if (!joined) w.joinedAt = null; else if (w.joinedAt == null) w.joinedAt = now;
+               var ui = String(st.uiMode || 'none');
+               var calm = joined && (ui === 'none' || ui === '') && !window.__omwUiHold;
+               if (!calm) w.calmSince = null; else if (w.calmSince == null) w.calmSince = now;
+               if (now - w.askedAt >= ENGINE_RELOAD_CAP_MS) return true;
+               if (!joined || w.calmSince == null) return false;
+               if (Number(st.outboxDepth || 0) > 0) return false;
+               return now - w.joinedAt >= ENGINE_SETTLE_MS && now - w.calmSince >= ENGINE_SETTLE_MS;
+             }
+             function omwEngineWatchReloadWhenSafe(nv){
+               var w = { askedAt: Date.now(), joinedAt: null, calmSince: null };
+               var t = setInterval(function(){
+                 var ok = false; try { ok = omwEngineWatchSafe(window.omw && window.omw.state, Date.now(), w); } catch(e){ ok = true; }
+                 if (!ok) return;
+                 clearInterval(t);
+                 console.log('[mp] reloading for engine ' + nv + ' (session settled)');
+                 try { if (window.__omwSync) window.__omwSync(); } catch(e){}
+                 window.__omwAllowLeave = true; try { if (window.Module) Module.__omwRunning = false; } catch(e){}
+                 var go = function(){ location.reload(); };
+                 try { if (window.__omwSyncIdle) { window.__omwSyncIdle(3000).then(go, go); return; } } catch(e){}
+                 go();
+               }, 500);
              }
              // OT3-1492 ENGINE WATCH: END
              (function(){

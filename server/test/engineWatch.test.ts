@@ -32,4 +32,31 @@ test('engine watch: a new served engine reloads once, the same one never', opts,
 test('engine watch: the served page still carries the stamp it reads, and a rejoin triggers it', opts, () => {
   assert.match(html, /var __ENGINE_VER = "__ENGINE_VERSION__";/, 'the regex reads the line the build stamps');
   assert.match(html, /if \(wasJoined && dropped\) omwEngineWatch\(\)/, 'a rejoin after a drop checks the engine');
+  assert.doesNotMatch(block(), /\.then\(function\(t\){[^}]*location\.reload\(\);\s*\}\)\.catch/, 'the fetch answer no longer reloads at once');
+  assert.match(block(), /omwEngineWatchReloadWhenSafe\(nv\)/, 'it hands the reload to the settle wait');
+});
+
+// OT3-1063 finding 101: the reload came ~0.1 s after Joined and took the client's memory with it
+// (the outbox replay, the last second's diffs, a barter or container window open across the restart).
+test('engine watch: the reload waits for a settled session (outbox empty, no window, 3 s)', opts, () => {
+  const g = globalThis as { window?: unknown };
+  const had = 'window' in g;
+  const prev = g.window;
+  g.window = { __omwUiHold: false };
+  try {
+    const safe = new Function(`${block()}\n; return omwEngineWatchSafe;`)() as
+      (st: Record<string, string>, now: number, w: { askedAt: number; joinedAt: number | null; calmSince: number | null }) => boolean;
+    const w = { askedAt: 0, joinedAt: null, calmSince: null };
+    assert.equal(safe({ state: 'Joined', uiMode: 'none', outboxDepth: '4' }, 0, w), false, 'just joined, replay in flight');
+    assert.equal(safe({ state: 'Joined', uiMode: 'none', outboxDepth: '4' }, 5000, w), false, 'unacknowledged replays keep the tab');
+    assert.equal(safe({ state: 'Joined', uiMode: 'Barter', outboxDepth: '0' }, 6000, w), false, 'a barter open across the restart');
+    assert.equal(safe({ state: 'Joined', uiMode: 'none', outboxDepth: '0' }, 7000, w), false, 'the window just closed: its BarterDone goes out first');
+    assert.equal(safe({ state: 'Joined', uiMode: 'none', outboxDepth: '1' }, 9000, w), false, 'the BarterDone is not acknowledged yet');
+    assert.equal(safe({ state: 'Joined', uiMode: 'none', outboxDepth: '0' }, 10_100, w), true, 'settled: reload');
+    const d = { askedAt: 0, joinedAt: null, calmSince: null };
+    assert.equal(safe({ state: 'Reconnecting', uiMode: 'none', outboxDepth: '0' }, 4000, d), false, 'never while dropped');
+    assert.equal(safe({ state: 'Joined', uiMode: 'Container', outboxDepth: '0' }, 10 * 60_000, d), true, 'the cap reloads anyway');
+  } finally {
+    if (had) g.window = prev; else delete g.window;
+  }
 });
