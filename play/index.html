@@ -1769,6 +1769,18 @@ function omwBootResourceMarks(entries){
      })();
    }
  }
+ /*GPURELOAD*/
+ // OT3-1063 finding 168: the reload after a lost GPU (WebGL context or WebGPU device). It is the
+ // page's own, so it lets itself past the unsaved-progress beforeunload guard (otherwise the
+ // browser asks "Reload site?" over the "Reloading…" overlay, and Cancel strands the player on a
+ // dead canvas), and it waits (bounded) for the IndexedDB save flush started a moment earlier.
+ window.__omwGpuReload = function(){
+   window.__omwAllowLeave = true;
+   var go = function(){ location.reload(); };
+   try { if (window.__omwSyncIdle) { window.__omwSyncIdle(5000).then(go, go); return; } } catch (e) {}
+   go();
+ };
+ /*END GPURELOAD*/
  // WebGL context loss: OSG/OpenMW has no GPU-resource restore path, so the correct handling
  // tier is: sync saves, tell the user, reload cleanly (state comes back from IndexedDB).
  (function(){
@@ -1780,7 +1792,9 @@ function omwBootResourceMarks(entries){
      fatalOverlay('Graphics context lost',
        'The browser reset the GPU context (driver reset or resource pressure). '
        + 'Your saves are safe. Reloading…');
-     setTimeout(function(){ location.reload(); }, 2500);
+     // OT3-1063 finding 168: a reload the page starts itself must not meet its own "Leave site?"
+     // guard (armed while the engine runs), and it waits for the save flush to land (OT3-999).
+     setTimeout(function(){ window.__omwGpuReload(); }, 2500);
    });
    canvas.addEventListener('webglcontextrestored', function(){ append('GPU context restored'); });
  })();
@@ -2207,7 +2221,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      fatalOverlay(title || 'Switching graphics to WebGL2',
        'WebGPU stopped working in this browser (' + why + '). Your game is safe. '
        + 'Reloading with WebGL2 for this tab…');
-     setTimeout(function(){ location.reload(); }, 2500);
+     setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 2500); // OT3-1063 finding 168
      return true;
    };
    // Called from Module.onRuntimeInitialized, after instantiation and BEFORE main() creates the
