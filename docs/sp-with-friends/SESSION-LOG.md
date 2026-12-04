@@ -219,3 +219,14 @@ OT3-1537).
 - **(3) A suspended tab mid-fight.** No defect by reading (see 101's last section). Open lead: a frozen tab whose socket
   still answers pongs never times out, so its body stays in the fight with no input. That is vanilla-like (the body can
   die), but nobody has measured it.
+
+## 2026-12-04 pass 29: the frozen tab; the 10 fps scenario
+
+- **(a) A tab frozen by the browser in a fight.** No defect, by decision. Chrome freezes only a HIDDEN page, and the page
+  sends `vis:hidden` on the visibilitychange before any freeze (pagevis.lua, finding 028), so the server already holds
+  it as a hidden tab. A hidden tab is never shielded from NPCs (OT3-535 decision 4, busy.ts): its body stays in the fight
+  and a death is taken even when not driving (playerstate.ts). A freeze changes nothing in that. Treating it like a
+  sleep (combat linger) would end with the body leaving after lingerMs, so freezing a tab would become an escape from a
+  fight. A visible page whose JS hangs (a long load stall) is lag, the same as a slow machine. Not changed.
+- **(b) The 10 fps scenario.** s1548 (OT3-1557) throttles B to about 10 fps by CDP. B's blows alone must hurt a peer
+  creature, both friends then kill it, and with real checks on no refusal or move counter moves. Not run.
