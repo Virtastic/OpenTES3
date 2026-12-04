@@ -18094,6 +18094,18 @@ do
   objects.pollBookReads(5)
   check('gone with no gain in the pack: not ours, nothing asked', #takes() == 3)
 
+  -- Finding 140: the engine's shape of a first copy taken. ActionTake keeps the RefNum and the Lua
+  -- object follows the copy into the pack: still valid, count 1, parentContainer = the player.
+  pack = {}
+  local log5 = mk('k5', 'bk_warehouse_log', true)
+  activate(log5, me)
+  pack = { { recordId = 'bk_warehouse_log', count = 1 } }
+  log5.parentContainer = me
+  objects.pollBookReads(6)
+  local t5 = takes()[4]
+  check('finding 140: a Take that moved the book itself into the pack (same ref, count 1) is asked for',
+    t5 ~= nil and t5.ref == log5 and t5.n == 1, tostring(#takes()))
+
   local src = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('the tick polls the open books', src:find("guard.step('objects.bookReads', function() objects.pollBookReads(now) end)", 1, true) ~= nil)
   local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')

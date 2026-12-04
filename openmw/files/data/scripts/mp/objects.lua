@@ -922,7 +922,16 @@ end
 -- took it, or a script removed it, and there is nothing of ours to report.
 function objects.pollBookReads(now)
     for id, r in pairs(bookReads) do
-        local okC, c = pcall(function() return r.obj:isValid() and r.obj.count or 0 end)
+        -- Finding 140: a Take that does not stack (no copy of the book in the pack yet) is not a
+        -- deletion. ActionTake -> ContainerStore::add copies the LiveCellRef WITH its RefNum and
+        -- registerPtr points the Lua object at the copy in our pack: the watched object stays
+        -- valid at count 1, now with a parentContainer. Only a Take onto a held copy (stacked)
+        -- leaves the world ref behind at count 0. Either way the book has left the world.
+        local okC, c = pcall(function()
+            if not r.obj:isValid() then return 0 end
+            if r.obj.parentContainer ~= nil then return 0 end
+            return r.obj.count or 0
+        end)
         if not okC or c == 0 then
             bookReads[id] = nil
             local gained = (packSnapshot()[r.rec] or 0) - r.before
