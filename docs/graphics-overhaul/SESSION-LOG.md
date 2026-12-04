@@ -760,3 +760,18 @@ rebuilt builder image (`docker run --rm`).
 - Plane: the INDEX/SESSION-LOG attachment comments (f8857464, ef206483) are too large for the tool, so a short
   pointer comment on OT3-1065 (6aacd5c5) names the files on the OpenTES3 branch instead. Note comments: a6eb10e6 (StateGraph), ca2d53e0 (bindResources); OT3-1507 comment b62a6835.
 - Remaining lead from the same profiles: `Polytope::setAndTransformProvidingInverse`, 0.3 ms.
+
+## 2026-12-04: research pass 49 (worktree gfx1065-12040148)
+
+Run-free and read-only. Pass 48 (8130e18be) was cherry-picked first; its `.plane-comments.json` conflict was
+resolved and the file is valid JSON again (pass 47 had left a missing comma).
+
+- INDEX.md: a ranked "Per-frame CPU savings from passes 42-48" table under the top 10 (OT3-1162/1507, 1510, 1513,
+  1514, 1506, 1503, 1502, 1505) with ms per renderer and rebake vs OSG/builder needs. All about 5.6-8.5 ms
+  WebGL2, 4.1-6.9 ms WebGPU. The frame-profile leads are done except `Polytope::setAndTransformProvidingInverse`
+  (0.3 ms), not worth a note.
+- Switched from CPU cost to the look. `sky-time-of-day-colour-curves.md` (P2 TD1; P3 TD2 LOOK CALL, TD3, TD4):
+  `TimeOfDayInterpolator` mixes the four keys linearly in hour and in sRGB; slope kinks at every window edge and
+  peak, a brown dusk midpoint, and a sun-disc pop at 6:00/20:00. New Backlog ticket OT3-1515. Comment 01ec10c3.
+- Queue for next passes (look): specular/gloss handling of vanilla assets without maps; interior water
+  reflections (cave pools, Vivec canals under cantons); the moons as light sources at night.

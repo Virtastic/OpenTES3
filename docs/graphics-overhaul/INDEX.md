@@ -26,6 +26,27 @@ Priorities: P0 = urgent, P1 = high, P2 = medium, P3 = low.
 | 9 | A stable light cut (with the light-list cache fix; glow and negative lights rank last) | OT3-1071, OT3-1049, OT3-1191 |
 | 10 | Measure before GPU-heavy work: telemetry that tells CPU from GPU, a GPU-aware tier (now urgent: OT3-1499's iGPU hang on "high"; cap integrated GPUs at 2048 shadows, `perf-integrated-gpu-shadow-cap.md`), `vd=` on the line, the interior lamp cost; keep every shader FXC-clean (OT3-1500) | OT3-1074, OT3-1134, OT3-1239, OT3-1229, OT3-1500 |
 
+### Per-frame CPU savings from passes 42-48 (pick an order)
+
+Estimates from the Dec 1 frame profiles (A750 laptop; slower CPUs save more). Every item is cost-saving, so it is
+on for every tier (`perf-budget.md`). The savings overlap a little (all touch cull/draw), so do not add them blindly;
+measure each with s989 on both renderers. "Rebake" = engine rebake only; "OSG" = a patch in `deps/src/osg` plus
+`build-deps.sh osg`, a builder image rebuild, then the rebake.
+
+| order | ticket | change | WebGL2 ms | WebGPU ms | needs |
+|---|---|---|---|---|---|
+| 1 | OT3-1162 / OT3-1507 | atomic OSG ref counts (builder already rebuilt, `cf9663efbbce`); add the RC2 guard | 0.7-1.0 | 0.7-1.0 | rebake only (builder done) |
+| 2 | OT3-1510 | UA1: WebGL2 uniform walk down to the WebGPU slot path | 2.5-3.0 | 0 | rebake (option b: OSG) |
+| 3 | OT3-1513 | SG1: stable per-camera light StateSets (no StateGraph churn); SG2 +0.3-0.5 | 1.0-1.4 | 1.0-1.4 | rebake (SG2: OSG) |
+| 4 | OT3-1514 | BR1: bindResources same-StateGraph fast path | 0 | 1.5-2.5 | rebake |
+| 5 | OT3-1506 | GG1/GG2: emscripten GL glue (`glBindVertexArray` getParameter, uniform arrays) | 0.6-0.8 | 0 | relink + rebake |
+| 6 | OT3-1503 | WT1: WebGPU per-draw timers off in production | 0 | 0.5-0.7 | rebake |
+| 7 | OT3-1502 | AU1: OpenAL listener walk over playing sources only | 0.4-0.9 | 0.4-0.9 | relink (`--js-library`) + rebake |
+| 8 | OT3-1505 | FL1: ICO `flushDeletedGLObjects` only when something was deleted | 0.4 | 0.4 | OSG |
+
+Totals if all land: about 5.6-8.5 ms on WebGL2 and 4.1-6.9 ms on WebGPU. Items 1, 3, 4, 6 fit one engine bake;
+2, 5, 7 the same bake if no OSG option is taken; 8 (and UA1-b, SG2) rides the next builder rebuild.
+
 ## Bake order (from `archive/order-of-work-top10-realism.md`)
 
 - **A (release 5):** `e0a2ba654` (AA actually runs), plus OT3-1069 A1 and A2 (atlas accepts 8 px mip chains; rejection counters). Judged by s1068 on/off per tier with no parse errors, s1283 with A3, and s1281.
@@ -218,3 +239,4 @@ the demo split (OT3-1072).
 | `perf-webgl2-uniform-apply-walk.md` (pass 47) | P1 (UA1), P2 (UA2), P3 (UA3) | WebGL2's largest CPU cost: for every leaf, OSG walks the whole uniform stack (keyed by string) and does two `std::map` searches per uniform. That is 3.6-4.4 ms of a ~30 ms frame, against 0.9-1.2 ms on WebGPU, where OT3-1029's `wg_leaf.hpp` slot path replaced the walk. Port the slot path to WebGL2 to save about 2.5-3 ms a frame. OT3-1510. |
 | `perf-osg-stategraph-light-churn.md` (pass 48) | P1 (SG1), P2 (SG2), P3 (SG3) | Both renderers: the cull's StateGraph costs 2.1-2.7 ms a frame, because `getLightListStateSet` makes new light StateSets every frame (cache cleared, view bits in the key), so every lit object's StateGraph subtree is rebuilt and pruned each frame. Stable per-camera light StateSets rewritten in place (SG1, ~1.0-1.4 ms), a flat child list (SG2, OSG patch), clean only used nodes (SG3). Cost-saving | OT3-1513 (new) |
 | `perf-webgpu-bindresources-same-graph.md` (pass 48) | P2 (BR1), P3 (BR2) | WebGPU: bindResources is 3.3-4.6 ms a frame (1.7-2.4 self), mostly checking memos that hit. 63% of leaves draw under the previous leaf's StateGraph; a same-state fast path redoes only the matrices block (~1.5-2.5 ms), with the osg-bench block sum as parity. Cost-saving | OT3-1514 (new) |
+| `sky-time-of-day-colour-curves.md` (pass 49) | P2 (TD1), P3 (TD2 LOOK CALL, TD3, TD4) | Dawn and dusk: every time-of-day colour is two straight segments per window in 8-bit sRGB, so the light's rate of change jumps at each edge and peak, and dusk fog goes brown (132,100,84 vs 188,138,115 in linear light); smoothstep easing (TD1), linear-light mixing (TD2), sun disc fade (TD3). Zero frame cost, engine rebake only | OT3-1515 |

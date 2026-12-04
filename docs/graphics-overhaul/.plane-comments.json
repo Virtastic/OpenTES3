@@ -25,6 +25,7 @@
     "perf-webgl2-glue-per-call-overhead.md": "104a218e-2de8-4e53-a0ee-00500d191a97",
     "perf-osg-stategraph-light-churn.md": "a6eb10e6-e08b-40d3-807f-3f59e707ae3d",
     "perf-webgpu-bindresources-same-graph.md": "ca2d53e0-ee2a-4e4e-8866-d6c66cea6170",
-    "_pointer-INDEX-SESSION-LOG-pass48": "6aacd5c5-9b28-4749-90df-038134da24fe"
+    "_pointer-INDEX-SESSION-LOG-pass48": "6aacd5c5-9b28-4749-90df-038134da24fe",
+    "sky-time-of-day-colour-curves.md": "01ec10c3-f1a1-4447-b613-36e672a095a3"
   }
 }
