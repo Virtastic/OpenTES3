@@ -19,6 +19,6 @@
   the Interventions still leave them (finding 025's `alone` rule). The carried summon's crossing is reported by
   the existing `ActorCellChange` path for net actors.
 - **Proof:** Lua runner "OT3-1063 finding 084" (summonsOf picks only the avatar's own summon, nothing on a player
-  client; global.lua gathers before the move). A scenario on s115 (summon, then a door) is the harness proof, not
-  run.
+  client; global.lua gathers before the move). The harness proof is s1482 (`s1482-summon-through-door.mjs`: Summon Scamp,
+  door, the scamp inside with the owner and gone from the door for a friend outside), not run.
 - **Needs:** an engine rebake and a peer (tier2) rebuild (the peer runs the same global.lua).
