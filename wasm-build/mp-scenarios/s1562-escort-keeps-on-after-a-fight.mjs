@@ -35,6 +35,14 @@ const DEST = { x: -12288, y: -69632, z: 87 }; // the spawn point (s123)
 export const CRAB = 'mudcrab';
 export const CRAB_AT = { x: -15218, y: -67712, z: 200 }; // its home (s401, s622, s651, s1310)
 const FIGHT_MS = 90_000;
+// OT3-1632: the guide is named, not searched for. Proof run 4af9ae17 failed both tries on the
+// search "within 3000 u of the shore crab": Morrowind.esm places no Seyda Neen NPC that close
+// (the nearest, dreamer_talker05, is 3125 u off and disabled by the cell state; the rest are
+// 3646 to 3921 u). These three are exterior Seyda Neen commoners no quest names (no phase-refs
+// row), all within CRAB_RADIUS of the crab and over 800 u from the spawn; s1562plan.test.ts reads
+// their placements from the ESM.
+export const GUIDES = ['teleri helvi', 'eldafire', 'erene llenim'];
+export const CRAB_RADIUS = 4_500;
 
 function phaseRecords(ctx) {
   const ids = new Set();
@@ -56,9 +64,9 @@ export default async function run(ctx) {
   await toughen(ctx, a);
 
   const forks = phaseRecords(ctx);
-  const { found: rec, probes: [pa] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (pa, pb) => Object.keys(pa).find((r) => r !== 'player' && pb[r] && !pa[r].dead && !pa[r].guard
-    && !forks.has(r.toLowerCase()) && !/mudcrab|scrib|rat|slaughterfish|kwama|cliff/.test(r) && dist2(pa[r], DEST) > 800 && dist2(pa[r], CRAB_AT) < 3_000));
-  assert.ok(rec, `need a living NPC both see, away from the spawn, within 3000 u of the shore crab, that no quest names (${forks.size} phase-relevant records left out)`);
+  const { found: rec, probes: [pa] } = await pickUntil(ctx, () => Promise.all([probeOf(a), probeOf(b)]), (pa, pb) => GUIDES.find((r) => pa[r] && pb[r] && !pa[r].dead
+    && !forks.has(r) && dist2(pa[r], DEST) > 800 && dist2(pa[r], CRAB_AT) < CRAB_RADIUS));
+  assert.ok(rec, `need one of ${GUIDES.join(', ')} living, seen by both, away from the spawn, within ${CRAB_RADIUS} u of the shore crab, that no quest names (${forks.size} phase-relevant records left out)`);
   const start = pa[rec];
   await a.cmd(`snapto:${Math.round(start.x + 80)},${Math.round(start.y)},${Math.round(start.z + 8)}`);
   await ctx.sleep(4_000);
