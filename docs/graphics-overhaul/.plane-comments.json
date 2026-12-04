@@ -37,7 +37,9 @@
     "perf-integrated-gpu-shadow-cap.md": "db8093db-ea9d-4c7e-986d-2d6740b3f5d4",
     "perf-osg-patch-bundle-fl1-sg2-ua1b.md": "8cef848f-60e5-49d4-bae2-b1e28ddcafc5",
     "perf-s90-draw-attribution.md": "8a400073-fbb7-4a99-8cb0-5a86e5ee9070",
-    "renderer-fxc-shader-compat.md": "86e33be3-c331-43ca-8ec8-75642fd631e2"
+    "renderer-fxc-shader-compat.md": "86e33be3-c331-43ca-8ec8-75642fd631e2",
+    "upstream-rendering-since-fork.md": "86917bdb-6bf4-454e-a9a9-1b4266306f54",
+    "upstream-refraction-rtt-removal.md": "ec05f103-7c79-4db7-a6f6-fa29557f4c69"
   },
   "spec_comments_pass53": {
     "OT3-1510": "deeca7ff-ff74-44fd-b795-1832cbbc7d07",
@@ -77,9 +79,9 @@
     "terrain-composite-map-lod-border.md": "7fb1b9bd-4c3f-4221-8656-ecd98d790401 (403: other author, left in place)"
   },
   "mirror_blobs": {
-    "INDEX.md": "6642361e22fae61c7431b1d62233c236126da993",
+    "INDEX.md": "30c247f65155f6aca28ef9b3222f333ae6cabeed",
     "SESSION-LOG-ARCHIVE.md": "cd3924ded9f668d4b7d194c4dccec4ae1d5e3708",
-    "SESSION-LOG.md": "fae84652dd815869dea010b82a9654c9862dfdbe",
+    "SESSION-LOG.md": "4c86d8684981e768f8090f7bd12d6d0eeeafa6c9",
     "STANDING-INSTRUCTIONS.md": "37984ee4ee6a91198e7f5370264499de681856c9",
     "actors-low-tier-pop-in.md": "c9e28dbf525508f0f5c0958a42704d784fb70875",
     "animation-smooth-transitions-blending.md": "862790d34346ae7fb3bf4ccacfa8cdfbfd021f7e",
@@ -108,7 +110,9 @@
     "ui-inventory-doll-hidpi-aliasing.md": "8b6a7ac08ffe4871845e37d30043e0d0470b757a",
     "ui-world-map-blocky-coast.md": "f8b4011ad43f25b9ddf3ac56f77ae7ab110659b0",
     "water-ashmire-mud-pools-bubbles.md": "f6f70892a54edddcb87bdd3f231e18a1a86765a7",
-    "water-interior-fake-sun-glint-lamps.md": "b584923181e9d835fa9e65019deb8acb3f924776"
+    "water-interior-fake-sun-glint-lamps.md": "b584923181e9d835fa9e65019deb8acb3f924776",
+    "upstream-rendering-since-fork.md": "955c215e170f49e4bde2f717772a5ba741f7c2ae",
+    "upstream-refraction-rtt-removal.md": "30c03bd3ce5e6c8f5c42fdbbca135bf4de1afdf3"
   },
   "mirror_blobs_about": "git blob hash (git hash-object) of each file as its Plane mirror comment reflects it; ~/opentes3-work/gfx-mirror-stale.py compares."
 }

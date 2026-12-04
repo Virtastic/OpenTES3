@@ -1015,3 +1015,17 @@ Run-free. Pass 57 (2a3816b63) cherry-picked first.
 - AB1 speed check (animation-smooth-transitions-blending.md): code read says smooth transitions leave root motion,
   movement speed and the declared position unchanged (`mAccumCtrl` is the raw keyframe controller;
   `ResetAccumRootCallback` runs after the blend). Notes only.
+
+## 2026-12-04: research pass 60 (worktree gfx1065-12040229)
+
+Run-free. Upstream OpenMW since our fork (`openmw/` imported 2026-07-02, `2600f5ba5`, 0.52-dev): the GitLab API's
+merged MRs into master since 2026-06-25 (359) filtered by rendering titles and read, plus upstream's CHANGELOG
+(0.53.0 section) against ours.
+
+- New notes: `upstream-rendering-since-fork.md` (13 ranked candidates, the ones not worth porting, a bake order) and
+  `upstream-refraction-rtt-removal.md` (!5501, P1: one scene pass less wherever water is in view).
+- Finding: `archive/upstream-openmw-community.md` wrongly said we already have #6359, #7176, #8853, #9252, #9301,
+  #9357, #9398, #9422; they are upstream 0.53 and absent here. Upstream !5515 matches our own light-list StateSet
+  cache (OT3-1049); !5678's horizon bug needs depth clamp, which WebGL2 lacks.
+- Queue: unchanged (read the pending batch as it lands); next, time the refraction pass alone (`?norefr=1` A/B in
+  the batch) to size !5501.
