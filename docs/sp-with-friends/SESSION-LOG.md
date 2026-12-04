@@ -783,3 +783,9 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **Retail door scan** (scripts, dialogue results, door-attached scripts): every placed scripted door is a phase ref; no SetPos on doors. Details in 150.
 - **Finding 150 (OT3-1619):** a party follower's cell body used the anchor's own rows (unlocks, takes, disarms) while the server judged the follower by theirs, and the anchor's lock fact beat the follower's own pick. Fixed (server).
 - **Lead:** a follower's swing of a door locked only by the shared row (no content-table entry) is stored and relayed; harmless today, as the swing of a locked door needs the lock open on the swinger's engine.
+
+## Pass 83 (2026-12-04): the hotfix 10 suite blockers; s1564
+
+- **interiorrooms.test.ts (OT3-875), test defect.** OT3-1611 (1d715630b) added a third AiCombat ray (the side-step cliff probe), correctly room-filtered; the test pinned the count at 2. It now asserts that every AiCombat ray passes the actor.
+- **restoredrill.test.ts (OT3-1620), drill race.** startServer answers /healthz before it logs `server.start`, the line `check_opened` greps; under a full-suite load the grep ran first. `boot` now waits for both.
+- **s1564 (unrun, OT3-1619):** B follows A; A picks and empties Arrille's chest_small_01_gold_10; B's open gets no state, B's own pick opens it with all 10 gold, and it stays open and empty for B after B leaves and comes back.
