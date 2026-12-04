@@ -23,5 +23,5 @@
 - **Not checked (closed by finding 143):** script-ordered escorts that fork a variant (escort.ts) take another server path;
   whether the holder's nil report reaches their copies was not traced.
 - **Proof:** Lua runner "finding 142: ..." (4 checks): the old code fails (no helper; followedPlayer
-  reads getActivePackage). Runner 4291/0. Harness: needs an escort-under-attack scenario on the next
+  reads getActivePackage). Runner 4291/0. Harness: s1562 (an escort fights the shore mudcrab, two players watching; unrun) on the next
   bake (client + peer Lua: engine rebake and peer image).
