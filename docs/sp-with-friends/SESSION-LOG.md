@@ -574,3 +574,11 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   finding 129's MG_ReturnBook chest ending (by reasoning, in the finding's doc). Needs peer rebuild and
   engine rebake. Lead for the next pass: a scenario for MG_ReturnBook (s1559+), and the
   dialogue-started global scripts (TherdonCellCheck) that write object locals out of reach.
+
+## Pass 58 (2026-12-04): dialogue-started global scripts' cross-cell writes
+
+- **Finding 131** (OT3-1595): member-writes rows keyed `script:<id>` (15 retail rows: TherdonCellCheck,
+  HolmarCellCheck, VelasCellCheck, ...), honoured while the script runs for the character or just
+  stopped; the client watches them while the global runs. Needs peer rebuild and engine rebake.
+- Lead (b), the MG_ReturnBook scenario, not written this pass (next pass: s1559+).
+

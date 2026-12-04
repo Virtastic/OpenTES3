@@ -863,6 +863,13 @@ function quests.onActivate(object, actor)
 end
 
 local function flushMemberVars(watch)
+    if watch.cross then
+        -- Finding 131 (OT3-1595): standing in the target's own cell, its own-cell watch files the
+        -- change (relayed as usual); this one waits, unchanged, until we have left.
+        local player = playerObj()
+        local okp, cell = pcall(function() return player and player.cell end)
+        if okp and cell and string.lower(cellKeyOf(cell) or '') == string.lower(watch.cellKey) then return end
+    end
     local snap = scriptVarSnapshot(watch.script)
     for name, value in pairs(snap) do
         if watch.only and not watch.only[string.lower(name)] then
@@ -992,14 +999,27 @@ local function armCrossWatches(now)
     if not (okp and cell) then return end
     local here = string.lower(cellKeyOf(cell) or '')
     for _, row in ipairs(crossRows) do
-        if row.from == here then
+        -- Finding 131 (OT3-1595): a "script:<id>" row (a dialogue-started global such as
+        -- TherdonCellCheck) is armed while that global runs, wherever we stand: it writes on
+        -- CellChanged, right after we left the target's cell, so the watch must be there before.
+        local active = row.from == here
+        if not active and row.script then
+            local okR, running = pcall(function()
+                local gs = world.mwscript.getGlobalScript(row.script)
+                return gs and gs.isRunning
+            end)
+            active = okR and running == true
+        end
+        if active then
             local obj = deps.resolveInCellFn(row.cellKey, row.ref)
             local oks, script = false, nil
             if obj then oks, script = pcall(world.mwscript.getLocalScript, obj) end
             if oks and script then
-                local watch = memberWatch[obj.id]
-                if not watch or not watch.cross then
-                    memberWatch[obj.id] = {
+                -- Its own key: an own-cell watch of the same object (we may stand by Therdon while
+                -- his CellCheck runs) keeps working beside it.
+                local watch = memberWatch['x:' .. obj.id]
+                if not watch then
+                    memberWatch['x:' .. obj.id] = {
                         obj = obj, script = script, last = safeSnapshot(script), cellKey = row.cellKey,
                         cross = true, only = row.vars, nextPoll = now + HELD_WATCH_POLL, poll = HELD_WATCH_POLL,
                         until_ = now + 2 * SCRIPTED_SCAN_INTERVAL,
@@ -1675,7 +1695,9 @@ handlers.MP_MemberWrites = function(data)
         if type(r) == 'table' and type(r.from) == 'string' and type(r.cellKey) == 'string' and type(r.ref) == 'string' and type(r.vars) == 'table' then
             local only, n = {}, 0
             for _, v in ipairs(r.vars) do if type(v) == 'string' then only[string.lower(v)] = true; n = n + 1 end end
-            if n > 0 then rows[#rows + 1] = { from = string.lower(r.from), cellKey = r.cellKey, ref = r.ref, vars = only } end
+            local from = string.lower(r.from)
+            local sid = string.match(from, '^script:(.+)$') -- finding 131 (OT3-1595)
+            if n > 0 then rows[#rows + 1] = { from = from, script = sid, cellKey = r.cellKey, ref = r.ref, vars = only } end
         end
     end
     crossRows = rows
@@ -1727,6 +1749,8 @@ handlers.MP_MemberVarUpdate = function(data)
     end
     local watch = memberWatch[obj.id]
     if watch then watch.last[data.name] = data.value end -- never re-diff a network apply
+    local xw = obj.id ~= nil and memberWatch['x:' .. tostring(obj.id)] or nil -- finding 131: nor in the cross-cell watch
+    if xw then xw.last[data.name] = data.value end
     local ok, err = pcall(function() script.variables[data.name] = data.value end)
     if not ok then
         print('[mp] memberVar "' .. data.name .. '" not settable: ' .. tostring(err))

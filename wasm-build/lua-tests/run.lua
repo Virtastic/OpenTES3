@@ -8470,6 +8470,43 @@ do
   check('a replay of another local still applies', vars.nolore == 5)
 end
 
+print("finding 131 quests.lua -- a dialogue-started global script's cross-cell write is watched while it runs, sent once the player has left the target's cell")
+do
+  local e, q = questEnv()
+  local guar = { isExterior = false, name = 'Mournhold, The Winged Guar' }
+  local reach = { isExterior = false, name = 'Mournhold, Godsreach' }
+  local player = { id = 'player', cell = guar }
+  local therdon = { id = 'therdon', recordId = 'therdon', contentFile = 'tribunal.esm', isValid = function() return true end }
+  local resolved = 0
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'mournhold, the winged guar' end,
+    resolveInCellFn = function(cellKey, ref) if ref == 'c:12510:1' then resolved = resolved + 1; return therdon end end })
+  guar.getAll = function() return {} end
+  reach.getAll = function() return {} end
+  local vars = { change = 0 }
+  e.world.mwscript.getLocalScript = function(o) if o.id == 'therdon' then return { recordId = 'therdonscript', variables = vars } end end
+  local running = false
+  e.world.mwscript.getGlobalScript = function(id) if id == 'therdoncellcheck' then return { isRunning = running, variables = {} } end end
+  local function sent()
+    local out
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == 'change' and c.body.cross then out = c.body end end
+    return out
+  end
+  q.handlers.MP_MemberWrites({ w = { { from = 'script:therdoncellcheck', cellKey = 'mournhold, the winged guar', ref = 'c:12510:1', vars = { 'change' } } } })
+  q.tick(e.now())
+  check('not armed while the script is not running', resolved == 0, tostring(resolved))
+  running = true -- "drink away": StartScript TherdonCellCheck
+  e.advance(6); q.tick(e.now())
+  check('armed while it runs, even in the target\'s own cell', resolved >= 1, tostring(resolved))
+  player.cell = reach -- CellChanged: the script sets therdon.change and stops
+  vars.change = 1; running = false
+  e.advance(1.5); q.tick(e.now())
+  local b = sent()
+  check('the write goes out under Therdon\'s cell, flagged cross', b ~= nil and b.value == 1 and b.cellKey == 'mournhold, the winged guar',
+    b and (tostring(b.value) .. ' ' .. tostring(b.cellKey)) or 'nothing sent')
+  q.handlers.MP_MemberVarUpdate({ ref = therdon, name = 'change', value = 0, replay = true })
+  check('an older replay never undoes it', vars.change == 1, tostring(vars.change))
+end
+
 print("OT3-153 quests.lua -- with the class table off, OwnScripts names the rent scripts; nothing else is watched")
 do
   local e, q = questEnv()

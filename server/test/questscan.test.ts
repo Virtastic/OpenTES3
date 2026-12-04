@@ -849,3 +849,19 @@ test('finding 130: member-writes lists the cross-cell object locals a client-cla
   assert.notEqual(t.classes.worldwriter.run, 'client');
   assert.deepEqual(t.memberWrites, { records: { caldera: { 'c:4:0': ['replaceddocs'] } } }, JSON.stringify(t.memberWrites));
 });
+
+// OT3-1595 (finding 131): a client-class GLOBAL script started from dialogue (TherdonCellCheck)
+// sets an NPC's local on CellChanged, from whatever cell the player is in. Its rows are keyed
+// "script:<id>" (no writer cell); the server honours them while that script runs for the character.
+test('finding 131: member-writes lists a dialogue-started global script\'s object-local writes under script:<id>', () => {
+  const t = run([[
+    glob('gamehour'),
+    scpt('therdonscript', 'begin therdonScript\nshort change\nend therdonScript'),
+    npc('therdon', 'therdonScript'),
+    scpt('therdoncellcheck', 'Begin TherdonCellCheck\nif ( CellChanged == 1 )\n\tset therdon.change to 1\n\tStopScript, TherdonCellCheck\nendif\nEnd'),
+    dial('drink away', 0), info({ id: 'd1', actor: 'therdon', result: 'StartScript TherdonCellCheck' }),
+    cellRefs('Mournhold, The Winged Guar', [[7, 'therdon']]),
+  ]]);
+  assert.equal(t.classes.therdoncellcheck.run, 'client');
+  assert.deepEqual(t.memberWrites, { 'script:therdoncellcheck': { 'mournhold, the winged guar': { 'c:7:0': ['change'] } } }, JSON.stringify(t.memberWrites));
+});

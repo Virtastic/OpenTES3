@@ -69,6 +69,10 @@ export interface Player {
   prevCellKey?: string;
   // OT3-579: when that last cell change was accepted (party travel must follow a real one).
   cellChangedAt?: number;
+  // Finding 131 (OT3-1595): global scripts this session reported stopped -> when (ms). A
+  // dialogue-started CellChanged script writes and stops itself on the same frame, and its
+  // GlobalScriptsUpdate may arrive before the write (core/quests.ts crossMemberWrite).
+  scriptsStoppedAt?: Map<string, number>;
   // OT3-667: a PartyTravel that arrived BEFORE the cell change it reports (the engine's travel
   // announces a same-cell jump first), waiting for that change (social.ts partyTravel).
   travelClaim?: { from: string; fare: number; at: number; hours?: number };

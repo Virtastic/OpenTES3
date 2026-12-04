@@ -419,6 +419,8 @@ const SCRIPT_START_CREDIT_MS = 60_000;
 const MEMBER_LEFT_GRACE_MS = 5_000;
 // Finding 130 (OT3-1594): rows of member-writes.json sent at join (retail has 12).
 const MAX_MEMBER_WRITE_ROWS = 1024;
+// Finding 131 (OT3-1595): how long after a global script stopped its cross-cell writes are accepted.
+const SCRIPT_STOP_GRACE_MS = 10_000;
 
 export class Quests {
   // refKey -> everyone talking to that NPC right now (OT3-155: a conversation is not a lock;
@@ -1055,6 +1057,12 @@ export class Quests {
         started.length = 0;
         started.push(...keep);
       }
+    }
+    if (stopped.length > 0) { // finding 131 (OT3-1595)
+      const at = (player.scriptsStoppedAt ??= new Map());
+      const now = Date.now();
+      for (const [k, t] of at) if (now - t > SCRIPT_STOP_GRACE_MS) at.delete(k);
+      for (const s of stopped.slice(0, 64)) at.set(s, now);
     }
     this.ctx.players.update(player.charId, (doc) => {
       doc.scripts = apply(doc.scripts);
@@ -2306,12 +2314,26 @@ export class Quests {
     if (!ref || ref.kind !== 'ref' || !name || value === undefined) return false;
     const allowed = (from: string | undefined): boolean => from !== undefined && this.ctx.memberWriteAllowed!(from, cellKey, ref.key, name);
     const leftRecently = player.cellChangedAt !== undefined && Date.now() - player.cellChangedAt <= MEMBER_LEFT_GRACE_MS;
-    if (!allowed(player.cellKey) && !(leftRecently && allowed(player.prevCellKey))) return false;
+    if (!allowed(player.cellKey) && !(leftRecently && allowed(player.prevCellKey)) && !this.scriptMemberWrite(player, allowed)) return false;
     if (!this.withinRate(player, 'MemberVarUpdate')) return true;
     metrics.memberVarIsolation.inc({ result: 'own_cross_cell' });
     log('debug', 'quest.member_cross_cell', { name, ref: ref.key, cellKey, from: player.name, value });
     if (player.bot !== true) this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
     return true;
+  }
+
+  /**
+   * OT3-1063 (finding 131, OT3-1595): A DIALOGUE-STARTED GLOBAL SCRIPT'S CROSS-CELL WRITE.
+   * TherdonCellCheck, HolmarCellCheck, VelasCellCheck, ... are client-class globals with no cell
+   * of their own: on CellChanged (the player just left the target's cell) they set the NPC's
+   * local. member-writes.json keys them "script:<id>"; such a row is honoured only while that
+   * script runs for this character (doc.scripts) or stopped inside SCRIPT_STOP_GRACE_MS.
+   */
+  private scriptMemberWrite(player: Player, allowed: (from: string | undefined) => boolean): boolean {
+    const now = Date.now();
+    for (const [s, t] of player.scriptsStoppedAt ?? []) if (now - t <= SCRIPT_STOP_GRACE_MS && allowed(`script:${s}`)) return true;
+    for (const s of this.ctx.players.getCached(player.charId)?.scripts ?? []) if (allowed(`script:${s}`)) return true;
+    return false;
   }
 
   /** Finding 130 (OT3-1594): the cross-cell writes this client should watch (member-writes.json). */

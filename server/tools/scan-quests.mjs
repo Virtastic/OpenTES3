@@ -262,10 +262,16 @@ export function memberWrites(placed, scripts, classes) {
   for (const [id, text] of scripts) {
     if (classes[id]?.run !== 'client') continue;
     const own = classes[id].attachedTo ?? [];
-    if (own.length === 0) continue;
+    // Finding 131 (OT3-1595): a client-class GLOBAL script (started from dialogue: TherdonCellCheck,
+    // HolmarCellCheck, VelasCellCheck, ...) has no cell of its own; it runs wherever the player
+    // is, typically writing on CellChanged, i.e. right after the player left the target's cell.
+    // Its rows are keyed "script:<id>"; the server accepts them only while that script is (or
+    // just was) running for the character.
+    const global = own.length === 0 && (classes[id].classes ?? []).includes('global');
+    if (own.length === 0 && !global) continue;
     const writes = memberWritesOf(text).filter(([obj]) => !own.includes(obj));
     if (writes.length === 0) continue;
-    const from = new Set(own.flatMap((o) => (byObj.get(o) ?? []).map(([, c]) => c)));
+    const from = global ? new Set([`script:${id}`]) : new Set(own.flatMap((o) => (byObj.get(o) ?? []).map(([, c]) => c)));
     for (const w of from) {
       for (const [obj, v] of writes) {
         for (const [refKey, cell] of byObj.get(obj) ?? []) {
