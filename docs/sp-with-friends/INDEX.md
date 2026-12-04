@@ -297,3 +297,5 @@ The next finding is 119.
 | 173 | The menu-wait scanner (171) missed cavein_script (state 1 set before its box) and elseif wait blocks; an old stored cave-in state 1 was still replayed | quests, persistence | medium | fixed, unbaked (peer rebuild; OT3-1647) | [173](173-menu-locals-missed-set-before-box.md) |
 | 174 | The 6 s activation watch expired mid-script: cavein_script's rest state 4 was never filed and a relog ran the countdown and explosion again | activators, per-character locals | medium | fixed, unbaked (engine rebake; OT3-1648) | [174](174-activation-watch-expired-mid-countdown.md) |
 | 175 | A local the script re-arms on every cell entry (shrineGnisisSecret doOnce, DaedraAzura talk, lugrubScript doOnce) was filed and replayed after the entry frame: the Gnisis secret shrine never sank again | activators, per-character locals, persistence | medium | fixed, unbaked (peer rebuild; OT3-1650) | [175](175-cellchanged-rearm-replayed.md) |
+
+Decision note (pass 114): [scriptclasses-live.md](scriptclasses-live.md), turning `[sharing] scriptClasses` on for live.

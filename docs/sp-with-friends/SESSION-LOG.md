@@ -1026,3 +1026,12 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - Finding 175 (OT3-1650): CellChanged re-arm locals were filed and replayed. Activator timer sweep in
   the 175 doc: nothing else outlives 174's 60 s cap.
 - Next finding 176.
+
+## Pass 114
+
+- scriptClasses on live: decision note [scriptclasses-live.md](scriptclasses-live.md). Live runs off (the config
+  check's WARN in every deploy log); 061's proof run never ran; only the self-switching sc scenarios and s1341 passed
+  with it on. Recommendation: turn it on in the deploy that carries 171-175, after 061's run on those images.
+- s1573 (finding 175: the Gnisis secret shrine sinks after a relog) and s1574 (172/173/174: a Bamz-Amschend cave-in
+  asks after a relog over an open box, takes one satchel, stays spent). Unrun; s1573plan.test.ts 4/4 on retail.
+- No new finding. Next finding 176.
