@@ -777,3 +777,9 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 
 - **Lead 1, Lock spell (OT3-1618, finding 149).** A friend's Lock never reaches the shared row (mayAlter refuses a human relock of content), so B's own unlock is safe; that is now asserted. The real defect was on the caster's side: their own unlock survived their own relock. Fixed (server).
 - **Lead 2, door swing.** By design: relaying the swing to B would open a door that is locked for B. A visual-only swing needs engine work. Documented in 149.
+
+## Pass 82 (2026-12-04): doors and load doors in the per-character world
+
+- **Retail door scan** (scripts, dialogue results, door-attached scripts): every placed scripted door is a phase ref; no SetPos on doors. Details in 150.
+- **Finding 150 (OT3-1619):** a party follower's cell body used the anchor's own rows (unlocks, takes, disarms) while the server judged the follower by theirs, and the anchor's lock fact beat the follower's own pick. Fixed (server).
+- **Lead:** a follower's swing of a door locked only by the shared row (no content-table entry) is stored and relayed; harmless today, as the swing of a locked door needs the lock open on the swinger's engine.

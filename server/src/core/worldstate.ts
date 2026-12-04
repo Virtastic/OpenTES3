@@ -529,7 +529,7 @@ export function viewerFree(doc: CellDoc, charId: string | undefined, ownMemberVa
 
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
   charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts,
-  arrivals?: readonly ArrivalRow[], corpse?: (refKey: string) => boolean): Record<string, JsLike> {
+  arrivals?: readonly ArrivalRow[], corpse?: (refKey: string) => boolean, ownOverFacts = false): Record<string, JsLike> {
   const locks: Record<string, JsLike> = {};
   for (const [key, level] of Object.entries(doc.locks)) locks[key] = level === null ? {} : { lockLevel: level };
   for (const key of unlockedBy(doc, charId)) locks[key] = {}; // OT3-381: what this character opened by hand
@@ -570,6 +570,10 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
   }
   // OT3-266: the viewer's own facts over the shared base (phase/facts.ts). None: untouched.
   applyViewerFacts(cellKey, body, facts, arrivals, corpse); // OT3-271 (+ OT3-1481 corpse): + refs moved in from other cells
+  // OT3-1619 (finding 150): `facts` are another character's world (a party follower sees the
+  // anchor's) and `charId` is the player's own rows: a lock they opened by hand stays open for
+  // them over the anchor's quest lock, as every server check reads it (WorldState.lockView).
+  if (ownOverFacts) for (const key of unlockedBy(doc, charId)) locks[key] = {};
   let nodes = lserNodeCount(body);
   if (nodes <= CELL_STATE_NODE_BUDGET) return body;
   const dropped: Record<string, number> = {};
@@ -1479,6 +1483,29 @@ export class WorldState {
   private viewerOf(p: Player, cellKey: string): string | undefined {
     return p.system ? undefined : (this.viewAs?.(p, cellKey)?.charId ?? this.partyWorld?.(p, cellKey) ?? p.charId);
   }
+  /** OT3-1619 (finding 150): WHOSE PER-CHARACTER ROWS a human sees in a cell: the refs taken,
+   *  the locks opened by hand, the traps disarmed, the container copies. Their own, also while
+   *  they follow a party anchor (the anchor's FACTS are the world they see, viewerOf, but every
+   *  take, open and lock check reads the player's own rows); a stronghold guest's are the host's
+   *  (read-only, as ContainerOpen shows the host's chest). Before, the cell body used viewerOf:
+   *  a follower saw the anchor's picked locks open (their open was then refused as locked) and
+   *  their own picked locks shut, and their own taken refs back. */
+  private rowsCharOf(p: Player, cellKey: string): string | undefined {
+    return p.system ? undefined : (this.viewAs?.(p, cellKey)?.charId ?? p.charId);
+  }
+  /** OT3-1619: the lock row and lock fact a human's opens, takes and swings are judged by. A lock
+   *  their own rows opened by hand beats the lock fact of ANOTHER character's world they see
+   *  (a follower who picks a door the anchor's quest locked: it is open for the one who picked
+   *  it). In their own world their pick already cleared their fact (lock), and a later quest
+   *  relock of theirs wins, as before. */
+  private lockView(p: Player, doc: CellDoc, cellKey: string, refKey: string): { docLock: number | null | undefined; fact: Fact | undefined } {
+    if (p.system) return { docLock: doc.locks[refKey], fact: undefined };
+    const rows = this.rowsCharOf(p, cellKey);
+    const docLock = docLockFor(doc, refKey, rows);
+    const fact = this.factsFor(p, cellKey)?.[refKey];
+    const ownOver = fact?.t === 'lock' && rows !== undefined && rows !== this.viewerOf(p, cellKey) && doc.unlocked?.[refKey]?.includes(rows) === true;
+    return { docLock, fact: ownOver ? undefined : fact };
+  }
   /** OT3-271: `refKey`'s home cell when, in the world `p` sees, it stands in `cellKey` although it
    *  belongs to another cell; undefined otherwise (the usual case, one lookup). */
   refHome(p: Player, cellKey: string, refKey: string): string | undefined {
@@ -1612,11 +1639,12 @@ export class WorldState {
   }
 
   /** The live events (name, body) that move a screen from fact `before` to `after` for one ref. */
-  private refDeltaEvents(doc: CellDoc, cellKey: string, refKey: string, before: Fact | undefined, after: Fact | undefined): [string, JsLike][] {
+  private refDeltaEvents(doc: CellDoc, cellKey: string, refKey: string, before: Fact | undefined, after: Fact | undefined,
+    ownUnlocked = false): [string, JsLike][] {
     const ref = parseRefKey(refKey);
     if (!ref) return [];
     const placed = doc.placed[refKey];
-    const lock = doc.locks[refKey];
+    const lock = ownUnlocked ? null : doc.locks[refKey]; // OT3-1619: opened by hand for this recipient
     const { events, unrestorable } = factDelta(cellKey, {
       enabled: doc.enabled?.[refKey],
       dead: doc.actorDeaths?.[refKey] !== undefined,
@@ -1647,13 +1675,23 @@ export class WorldState {
       const corpse = this.corpseIn(cellKey);
       const corpseGained = corpse !== undefined && refs.some((r) => after?.[r]?.t === 'dead' && before?.[r]?.t !== 'dead' && corpse(r));
       if (refs.length > cap || corpseGained) {
-        const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, undefined, undefined, after, undefined, this.corpseIn(cellKey));
+        const rows = this.rowsCharOf(p, cellKey); // OT3-1619: the snapshot keeps their own rows
+        const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, this.corpseIn(cellKey),
+          rows !== this.viewerOf(p, cellKey));
         p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)));
         this.noteViewFrame(p, cellKey); // OT3-993
         sent = 'snapshot';
         return;
       }
-      for (const r of refs) for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, before?.[r], after?.[r])) p.peer.sendEvent(name, body);
+      // OT3-1619: the deltas read the lock as they see it (their own hand unlock over the shared
+      // row, and over the new world's lock fact when that world is another character's).
+      const rows = this.rowsCharOf(p, cellKey);
+      const foreign = rows !== this.viewerOf(p, cellKey);
+      for (const r of refs) {
+        const own = rows !== undefined && doc.unlocked?.[r]?.includes(rows) === true;
+        const to = own && foreign && after?.[r]?.t === 'lock' ? undefined : after?.[r];
+        for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, before?.[r], to, own)) p.peer.sendEvent(name, body);
+      }
       sent = 'deltas';
     }).then(() => sent);
   }
@@ -5752,11 +5790,10 @@ export class WorldState {
     // OT3-272: a swing by someone whose world holds a lock fact on this door is theirs: not
     // stored; an OPEN swing reaches the sim peer (their avatar must pass, #199) and only the
     // viewers it can be open for (inventory.ts doorOpenRelayed).
-    const mine = player.system ? undefined : this.factsFor(player, cellKey)?.[ref.key];
+    const { docLock: myLock, fact: mine } = this.lockView(player, doc, cellKey, ref.key); // OT3-1619
     const content = this.contentLock?.(cellKey, ref.key);
     // Locked for the swinger (their quest lock, or a content lock only someone else's quest
     // opened): refused, stored and relayed nowhere (inventory.ts lockRefused).
-    const myLock = player.system ? doc.locks[ref.key] : docLockFor(doc, ref.key, player.charId);
     if (open && !player.system && lockRefused(myLock, mine, content)) {
       metrics.phaseRefused.inc({ event: 'DoorState' });
       log('info', 'world.door_locked_for_viewer', { player: player.name, cellKey, key: ref.key });
@@ -6111,7 +6148,7 @@ export class WorldState {
     this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
     // OT3-272: locked in their world (their quest's lock, or a content lock only someone else's
     // quest opened): no contents for them. A hand unlock clears / overrides both first.
-    if (!player.system && lockRefused(docLockFor(doc, ref.key, player.charId), this.factsFor(player, cellKey)?.[ref.key], this.contentLock?.(cellKey, ref.key))) {
+    if (!player.system && ((v) => lockRefused(v.docLock, v.fact, this.contentLock?.(cellKey, ref.key)))(this.lockView(player, doc, cellKey, ref.key))) { // OT3-1619
       log('info', 'world.container_locked_for_viewer', { player: player.name, cellKey, key: ref.key });
       return;
     }
@@ -6704,7 +6741,7 @@ export class WorldState {
     // OT3-272 (phase/inventory.ts): the lock their quest put there, the echo of a quest's item
     // move, and a quest gift recovered from a ref that has no row.
     const viewerFacts = player.system ? undefined : this.factsFor(player, cellKey);
-    if (!isGold && !player.system && lockRefused(docLockFor(doc, ref.key, player.charId), viewerFacts?.[ref.key], this.contentLock?.(cellKey, ref.key))) {
+    if (!isGold && !player.system && ((v) => lockRefused(v.docLock, v.fact, this.contentLock?.(cellKey, ref.key)))(this.lockView(player, doc, cellKey, ref.key))) { // OT3-1619
       log('info', 'world.container_op_locked', { player: player.name, cellKey, key: ref.key, op, itemId }); // OT3-1063 pass 80: never silent
       reply(false, 'locked', cont?.stateSeq ?? 0);
       return;
@@ -7037,9 +7074,10 @@ export class WorldState {
       const arrivals = viewer === undefined ? undefined : this.viewerArrivals?.(viewer, cellKey);
       // OT3-452: a viewer with nothing of their own in this cell gets the cell's shared base, built
       // and encoded once for everyone (most cells of a nine-cell entry, for most players).
-      const body = !player.system && this.shareCellBase && viewerFree(doc, viewer, withMv ? ownMv : undefined, facts, arrivals)
+      const rows = this.rowsCharOf(player, cellKey); // OT3-1619: their own taken/unlocked/disarmed/copies
+      const body = !player.system && this.shareCellBase && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
-        : cellStateBody(cellKey, doc, deaths, withMv, viewer, ownMv, facts, arrivals, player.system ? undefined : this.corpseIn(cellKey));
+        : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseIn(cellKey), rows !== viewer);
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
@@ -7276,8 +7314,8 @@ export class WorldState {
       // OT3-709: a viewer with rows of their own in the doc (a ref they took, a lock they opened,
       // their container copy) gets their own frame, as on entry (sendCellState): the shared one
       // offered a taken unique floor item back to its taker until the next cell load.
-      const viewer = this.viewerOf(p, cellKey);
-      if (!viewerFree(doc, viewer, undefined, undefined, undefined)) return cellStateBody(cellKey, doc, deaths, false, viewer, undefined, facts, undefined, this.corpseIn(cellKey));
+      const rows = this.rowsCharOf(p, cellKey); // OT3-1619
+      if (!viewerFree(doc, rows, undefined, undefined, undefined)) return cellStateBody(cellKey, doc, deaths, false, rows, undefined, facts, undefined, this.corpseIn(cellKey), rows !== this.viewerOf(p, cellKey));
       const key = phaseKeyOf(facts) ?? '';
       let b = groups.get(key);
       if (!b) { b = cellStateBody(cellKey, doc, deaths, false, undefined, undefined, facts, undefined, this.corpseIn(cellKey)); groups.set(key, b); }

@@ -494,6 +494,42 @@ test('wired: a party follower sees the anchor\'s gift and lock but cannot take t
   assert.deepEqual(await open(a.c, NPC), [{ id: 'gold_001', n: 2 }, { id: GIFT, n: 1 }], 'the anchor\'s copy is untouched');
 });
 
+// OT3-1619 (finding 150): a follower sees the anchor's WORLD (facts) but their OWN rows (hand
+// unlocks, taken refs), the rows every server check reads; and a lock they pick themselves is
+// open for them over the anchor's quest lock.
+test('wired: a party follower\'s own picks and takes are theirs in the anchor\'s world; the anchor\'s picks are not', async (t) => {
+  const { server, join } = await world(t);
+  const a = await join('Avis');
+  const f = await join('Fen');
+  server.world.partyWorld = (p) => (p.charId === f.charId ? a.charId : undefined);
+  server.phaseFacts.set(a.charId, CELL, CHEST, { t: 'lock', level: 30 });
+  await seedRow(server, CHEST, [{ id: 'gold_001', n: 2 }]);
+  const doc = await cellsOf(server).get(CELL);
+  doc.locks[DOOR] = 50;
+  // The anchor picks the door: open for the anchor only. The follower's body must agree with
+  // the server, which judges the follower's swing by the follower's own rows.
+  a.c.sendEvent('ObjectLock', { ref: R(refIdx(DOOR)), cellKey: CELL, hand: true });
+  await until(() => doc.unlocked?.[DOOR]?.includes(a.charId) === true, 'anchor\'s pick');
+  assert.deepEqual((await cellBody(f.c))['locks'][DOOR], { lockLevel: 50 }, 'the anchor\'s pick is not the follower\'s');
+  // The follower picks the chest the anchor's quest locked: open for the follower.
+  f.c.sendEvent('ObjectLock', { ref: R(refIdx(CHEST)), cellKey: CELL, hand: true });
+  await until(() => doc.unlocked?.[CHEST]?.includes(f.charId) === true, 'follower\'s pick');
+  assert.ok(unlocked((await cellBody(f.c))['locks'][CHEST]), 'their own pick is open in the body');
+  assert.equal((await op(f.c, CHEST, 'take', 'gold_001', 1)).ok, true, 'and the server agrees: the take lands');
+  assert.deepEqual(server.world.viewerFacts?.(a.charId, CELL)?.[CHEST], { t: 'lock', level: 30 }, 'the anchor\'s world keeps its lock');
+  assert.deepEqual((await cellBody(a.c))['locks'][CHEST], { lockLevel: 30 }, 'still locked for the anchor');
+  // The follower's own picks: open on every entry (before, the body carried the anchor's rows).
+  f.c.sendEvent('ObjectLock', { ref: R(refIdx(DOOR)), cellKey: CELL, hand: true });
+  await until(() => doc.unlocked?.[DOOR]?.includes(f.charId) === true, 'follower\'s door pick');
+  doc.unlocked![DOOR] = [f.charId]; // the anchor's pick gone: only the follower's own row opens it
+  assert.ok(unlocked((await cellBody(f.c))['locks'][DOOR]), 'the follower\'s own door pick');
+  // A ref the follower took is gone for them; one only the anchor took is still there for them.
+  (doc.taken ??= {})[NOTE] = [f.charId];
+  assert.ok(((await cellBody(f.c))['deleted'] as string[]).includes(NOTE), 'their own take');
+  doc.taken[NOTE] = [a.charId];
+  assert.equal(((await cellBody(f.c))['deleted'] as string[]).includes(NOTE), false, 'the anchor\'s take is the anchor\'s');
+});
+
 test('wired: gifts and locks survive a restart', async () => {
   const dataDir = tmpDataDir();
   const tdir = tables();
