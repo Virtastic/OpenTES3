@@ -52,6 +52,11 @@ export const bootTimeoutMs = 420_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const TIERS = (process.env.S994_TIERS || 'high,mid').split(',').map((t) => t.trim()).filter(Boolean);
 const WAIT_S = Number(process.env.S994_WAIT_S || 20);
+// OT3-1065 pass 142: extra page flags for every tier's client (gfx-batch item 43: '&wgfastbind=0', '&lightsets=0',
+// '&wgperf=1'); a leading '?' or '&' is optional. Logged once, so a reader can tell the runs apart.
+const QUERY = String(process.env.S994_QUERY || '').replace(/^[?&]+/, '');
+// p50/p95 of the controller's per-second frame estimate (parseWhy frameMs) over the wait; NaN when none.
+export function framePct(xs, q) { const a = xs.filter(Number.isFinite).sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(q * a.length))] : NaN; }
 const CEILING = { low: 8192, mid: 12288, high: 16384 }; // play/index.html TIER.vd
 const TARGET_MS = 20; // viewdistctl.lua M.TARGET (1/50 s)
 // viewdistctl.lua M.DOWN_LINE (TARGET * (1 + DOWN_OVER 0.10), OT3-978): a step down needs frames over this
@@ -132,6 +137,7 @@ export default async function run(ctx) {
   }
   mkdirSync(OUT, { recursive: true });
   ctx.log(`host: ${hostLoad()}`);
+  ctx.log(`S994_QUERY: ${QUERY ? `&${QUERY}` : '(none)'}`);
   if (Number(process.env.HARNESS_LANES || 1) > 1) {
     ctx.log(`WARNING: s994 runs beside ${Number(process.env.HARNESS_LANES) - 1} other lane(s): their clients are frame time here; run it alone (HARNESS_LANES=1, an idle box) before reading a capacity verdict`);
   }
@@ -139,7 +145,7 @@ export default async function run(ctx) {
   for (const tier of TIERS) {
     const ceiling = CEILING[tier];
     assert.ok(ceiling, `unknown tier ${tier}`);
-    const c = await ctx.launchClient(`far-${tier}`, `&tier=${tier}`, BOOT);
+    const c = await ctx.launchClient(`far-${tier}`, `&tier=${tier}${QUERY ? `&${QUERY}` : ''}`, BOOT);
     await c.dismissTour();
     await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});
     const read = async () => JSON.parse(await c.eval(`JSON.stringify({
@@ -149,15 +155,18 @@ export default async function run(ctx) {
     let firstAtCeiling = null;
     let last = null;
     const lowered = [];
+    const frameMs = [];
     for (let s = 0; s <= WAIT_S; s++) {
       last = await read();
       noteLowering(lowered, s, last.why);
+      frameMs.push(parseWhy(last.why)?.frameMs ?? NaN);
       if (last.vd >= ceiling && firstAtCeiling === null) firstAtCeiling = s;
       if (last.vd < ceiling) firstAtCeiling = null; // the first second of the final run at the ceiling
       if (s < WAIT_S) await ctx.sleep(1000);
     }
     const t = last.terrain;
     ctx.log(`${tier}: view distance ${last.vd} (ceiling ${ceiling}), at the ceiling from ${firstAtCeiling === null ? 'never' : `${firstAtCeiling} s`}; controller "${last.why}"; terrain ${t ? `vd ${t.viewDistance}, ${t.entries} chunks, ${t.rebuilds} rebuilds, ${t.builds} builds in ${t.buildMs} ms` : 'not published'}`);
+    ctx.log(`${tier}: frames p50 ${framePct(frameMs, 0.5)} ms p95 ${framePct(frameMs, 0.95)} ms over ${frameMs.filter(Number.isFinite).length} s (controller estimate)`);
     for (const l of lowered) ctx.log(`${tier}:   lowered by +${l.at} s: "${l.raw}"`);
     ctx.log(`${tier}: host at the verdict: ${hostLoad()}`);
 
