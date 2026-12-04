@@ -1148,7 +1148,7 @@ export function scan(files, opts = {}) {
   for (const id of db.scripts.keys()) sources.push({ from: `script:${id}`, parsed: parse(id) });
   for (const dial of db.dials.values()) {
     for (const info of dial.infos.values()) {
-      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, faction: info.faction, result: info.result });
+      if (info.result) sources.push({ from: `info:${dial.id}:${info.id}`, parsed: parseScript(info.result), actor: info.actor, faction: info.faction, result: info.result, conds: info.conds });
     }
   }
   const unresolvedSeen = new Set(), targets = new Set();
@@ -1354,6 +1354,25 @@ export function scan(files, opts = {}) {
       items[id] = Math.min(...rows.map((r) => r.get(id)));
     }
     if (Object.keys(items).length > 0) (quests[quest].items ??= {})[index] = items;
+  }
+  // OT3-1063 (finding 096): the speaker's own locals that keep an item-giving writer from being
+  // said twice (Baladas Demnevanni's `givenReward`, Cunius Pelelius's `givenKey`): the writer's
+  // filter wants the local at its start value and its result sets it. A member credited the stage
+  // (and its items, 095) never ran that result, so their copy of the local still let the line
+  // play: a second reward set. phase-quests.json `creditLocals`: { "<index>": [local names] };
+  // party credit mirrors the writer's own write of them onto the credited member.
+  for (const s of sources) {
+    if (!s.conds || !s.result) continue;
+    const locals = s.conds.filter((c) => c.type === '3' && c.name).map((c) => c.name);
+    if (locals.length === 0) continue;
+    const setters = locals.filter((n) => new RegExp(`\\bset\\s+"?${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?\\s+to\\b`, 'i').test(s.result));
+    if (setters.length === 0) continue;
+    for (const st of s.parsed.itemGives ?? []) {
+      if (!quests[st.quest] || st.items.length === 0 || !quests[st.quest].items?.[st.index]) continue;
+      const row = ((quests[st.quest].creditLocals ??= {})[st.index] ??= []);
+      for (const n of setters) if (!row.includes(n)) row.push(n);
+      row.sort();
+    }
   }
   const stageFor = (s) => {
     const key = `${s.quest}:${s.index}`;

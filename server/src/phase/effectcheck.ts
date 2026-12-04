@@ -59,6 +59,9 @@ export interface EffectTables {
   /** OT3-1063 (finding 095): "<quest>:<index>" -> the items (record id -> count) every writer of
    *  the stage hands the player with it (B8_MeetVivec 50's Wraithguard). Never gold. */
   stageItems?: Map<string, Record<string, number>>;
+  /** OT3-1063 (finding 096): "<quest>:<index>" -> the speaker's locals that gate the stage's item-giving
+   *  writer (set by its result): party credit mirrors the writer's write of them onto the member. */
+  stageLocals?: Map<string, string[]>;
   /** OT3-1063 (finding 093): quest -> its finishing stages (phase-quests.json `branches`, the
    *  journal records flagged finished). A member who already finished a quest on one ending is never
    *  moved to another by party credit. */
@@ -154,7 +157,7 @@ type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown;
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; creditLocals?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -179,6 +182,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageStanding = new Map<string, StageStanding>();
   const stageGlobals = new Map<string, StageGlobals>();
   const stageItems = new Map<string, Record<string, number>>();
+  const stageLocals = new Map<string, string[]>();
   const questFinishing = new Map<string, Set<number>>();
   const choiceStages = new Map<string, Set<number>>();
   const choiceGroups = new Map<string, number[][]>();
@@ -341,6 +345,13 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         if (Object.keys(out).length > 0) stageItems.set(`${q.toLowerCase()}:${Number(i)}`, out);
       }
     }
+    if (row?.creditLocals && typeof row.creditLocals === 'object' && !Array.isArray(row.creditLocals)) {
+      for (const [i, v] of Object.entries(row.creditLocals as Record<string, unknown>)) {
+        if (!/^-?\d+$/.test(i) || !Array.isArray(v)) continue;
+        const names = v.filter((n): n is string => typeof n === 'string' && n.length > 0 && n.length <= 64).slice(0, 8).map((n) => n.toLowerCase());
+        if (names.length > 0) stageLocals.set(`${q.toLowerCase()}:${Number(i)}`, names);
+      }
+    }
     if (Array.isArray(row?.branches)) {
       // OT3-1063 (finding 093): the finishing stages, and which of them are a choice.
       const fin = new Set((row.branches as unknown[]).filter((i): i is number => typeof i === 'number' && Number.isFinite(i)));
@@ -393,7 +404,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, stageItems, questFinishing, choiceStages, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageStanding, stageGlobals, stageItems, stageLocals, questFinishing, choiceStages, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources };
 }
 
 /** OT3-1063 (finding 086): faction id (lowercase) -> reputation added; factions raised one rank. */

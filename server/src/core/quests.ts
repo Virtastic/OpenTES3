@@ -122,6 +122,8 @@ export const MAX_CAMPAIGN_GLOBALS = 4096;
 const MAX_TOPIC_ID = 64;
 const MAX_TOPICS_PER_EVENT = 64;
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
+const MAX_CREDITED_ITEMS = 2000; // OT3-1063 finding 096: retail has 436 item stages
+const LOCAL_CREDIT_MS = 5_000; // OT3-1063 finding 096: a result's Set and its Journal land together
 const MAX_TOPIC_LOG = 2000; // OT3-278 (state F4): Topics-tab entries kept, most recent last
 const MAX_TOPIC_ENTRIES_PER_EVENT = 64;
 const MAX_REACTIONS = 512; // OT3-278 (state F7)
@@ -246,6 +248,11 @@ export interface QuestCtx {
   stageItems?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
   /** OT3-1063 (finding 095): put a credited stage's item on a party member (ledgered, AdminGive). */
   creditItem?(m: Player, item: string, count: number, questId: string, idx: number): void;
+  /** OT3-1063 (finding 096): the sources that write the stage (`info:..`, `script:..`): an item one of
+   *  them gives is credited to a character once, whichever of its stages credits it. */
+  stageWriters?(questId: string, idx: number): readonly string[] | undefined;
+  /** OT3-1063 (finding 096): the speaker's locals that stop the stage's item-giving line from playing twice. */
+  stageLocals?(questId: string, idx: number): readonly string[] | undefined;
   // OT3-676: a human's own journal write of (quest, index) was just stored; and a human's
   // journal was just sent at join. The enables those stages' writers make (phase/stageenable.ts).
   /** `via` (OT3-717): a dialogue result's write (the character is talking, or just let go) or a
@@ -1464,10 +1471,36 @@ export class Quests {
       // OT3-1063 (finding 095): the items the stage's dialogue hands over (B8_MeetVivec 50's
       // Wraithguard). The member's journal is past the line that gives them, so without this a
       // quest item was lost for good (no Wraithguard: the main quest could not be finished).
-      for (const [item, count] of Object.entries(this.ctx.stageItems?.(ql, idx) ?? {})) {
-        this.ctx.creditItem?.(m, item, count, questId, idx);
-        log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
+      // OT3-1063 (finding 096): once per writer and item. One line can write several stages
+      // (Athyn Sarethi's Hortator package writes B5_RedoranHort 50 and B8_MeetVivec 1: two credits,
+      // one ring), and a quest whose journal may move back is credited again: the ledger on the
+      // member's doc keeps each line's item to the one copy the line itself gives.
+      const items = Object.entries(this.ctx.stageItems?.(ql, idx) ?? {});
+      if (items.length > 0) {
+        const writers = this.ctx.stageWriters?.(ql, idx)?.filter((w) => w.length > 0) ?? [];
+        const keys = writers.length > 0 ? writers : [`stage:${ql}:${idx}`];
+        const give: Array<[string, number]> = [];
+        this.ctx.players.update(m.charId, (doc) => {
+          const had = new Set(doc.creditedItems ?? []);
+          for (const [item, count] of items) {
+            if (keys.some((k) => had.has(`${k}|${item}`))) {
+              log('info', 'quest.party_credit_item_had', { questId, index: idx, to: m.name, item });
+              continue;
+            }
+            for (const k of keys) had.add(`${k}|${item}`);
+            give.push([item, count]);
+          }
+          if (give.length > 0) doc.creditedItems = [...had].slice(-MAX_CREDITED_ITEMS);
+        }, 'now');
+        for (const [item, count] of give) {
+          this.ctx.creditItem?.(m, item, count, questId, idx);
+          log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
+        }
       }
+      // OT3-1063 (finding 096): the speaker's locals that stop the item line from playing twice
+      // (Baladas's givenReward): the writer's own write of them goes onto the member too.
+      const locals = this.ctx.stageLocals?.(ql, idx) ?? [];
+      if (locals.length > 0) this.creditLocals(player, m, locals);
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
   }
@@ -1570,6 +1603,49 @@ export class Quests {
   static MEMBER_CAUSE_MS = 3_000;
   // OT3-278: cell|ref|name -> a human's last own write of that NPC local (the peer-echo rule).
   private humanMemberWrite = new Map<string, { id: number; at: number; value: number }>();
+  // OT3-1063 (finding 096): a human's recent writes of NPC locals, and the credited members waiting
+  // for the writer's write of a gating local (the result's Set may come before or after its Journal).
+  private recentOwnLocals = new Map<number, Array<{ cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number }>>();
+  private pendingLocalCredit = new Map<number, Array<{ names: Set<string>; charId: string; until: number }>>();
+
+  private noteOwnLocal(player: Player, cellKey: string, ref: ObjRef, name: string, value: number, body: JsLike, now: number): void {
+    const lower = name.toLowerCase();
+    const list = (this.recentOwnLocals.get(player.id) ?? []).filter((w) => now - w.at <= LOCAL_CREDIT_MS);
+    list.push({ cellKey, ref, name, lower, value, body, at: now });
+    this.recentOwnLocals.set(player.id, list.slice(-32));
+    const pend = (this.pendingLocalCredit.get(player.id) ?? []).filter((p) => p.until >= now);
+    if (pend.length === 0) { this.pendingLocalCredit.delete(player.id); return; }
+    this.pendingLocalCredit.set(player.id, pend);
+    for (const p of pend) {
+      if (!p.names.has(lower)) continue;
+      const m = this.ctx.roster.inWorld().find((h) => h.system !== true && h.charId === p.charId);
+      if (m) this.mirrorLocal(m, cellKey, ref, name, value, body);
+    }
+  }
+
+  private creditLocals(writer: Player, m: Player, names: readonly string[]): void {
+    const now = Date.now();
+    const want = new Set(names.map((n) => n.toLowerCase()));
+    for (const w of this.recentOwnLocals.get(writer.id) ?? []) {
+      if (now - w.at <= LOCAL_CREDIT_MS && want.has(w.lower)) this.mirrorLocal(m, w.cellKey, w.ref, w.name, w.value, w.body);
+    }
+    const pend = (this.pendingLocalCredit.get(writer.id) ?? []).filter((p) => p.until >= now);
+    pend.push({ names: want, charId: m.charId, until: now + LOCAL_CREDIT_MS });
+    this.pendingLocalCredit.set(writer.id, pend.slice(-32));
+    if (this.pendingLocalCredit.size > 1024) for (const [k, v] of this.pendingLocalCredit) if (v.every((p) => p.until < now)) this.pendingLocalCredit.delete(k);
+    if (this.recentOwnLocals.size > 1024) for (const [k, v] of this.recentOwnLocals) if (v.every((x) => now - x.at > LOCAL_CREDIT_MS)) this.recentOwnLocals.delete(k);
+  }
+
+  /** The member's own copy of the speaker's local takes the writer's value: filed on their doc (replayed
+   *  when the cell loads) and sent at once when they can see the cell. */
+  private mirrorLocal(m: Player, cellKey: string, ref: ObjRef, name: string, value: number, body: JsLike): void {
+    if (m.bot === true) return;
+    if (this.ownMemberVar(m.charId, cellKey, ref.key, name) === value) return;
+    this.storeCharMemberVar(m.charId, cellKey, ref, name, value, m.name);
+    if (m.inWorld && m.inChargen !== true && cellsVisible(m.cellKey, cellKey)) m.peer.sendEvent('MemberVarUpdate', { ...(body as Record<string, JsLike>) });
+    log('info', 'quest.party_credit_local', { to: m.name, cellKey, ref: ref.key, name, value });
+  }
+
   private noteMemberTouch(player: Player, cellKey: string, refKey: string, now = Date.now()): void {
     if (player.system === true || player.bot === true || this.ctx.memberVarIsolation?.() !== true) return;
     const k = `${cellKey}|${refKey}`;
@@ -2089,6 +2165,7 @@ export class Quests {
     if (player.system !== true) {
       if (player.bot !== true) this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
       this.noteMemberTouch(player, cellKey, ref.key, nowMs);
+      if (player.bot !== true) this.noteOwnLocal(player, cellKey, ref, name, value, lToJs(body) as JsLike, nowMs); // OT3-1063 finding 096
       if (isolate) {
         this.humanMemberWrite.set(memberKey, { id: player.id, at: nowMs, value });
         if (this.humanMemberWrite.size > 4096) for (const [k, w] of this.humanMemberWrite) if (nowMs - w.at > Quests.MEMBER_CAUSE_MS) this.humanMemberWrite.delete(k);

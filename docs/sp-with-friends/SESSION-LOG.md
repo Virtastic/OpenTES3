@@ -165,3 +165,10 @@ OT3-1537).
 - **(b) Main quest with two friends.** Found and fixed: finding 095 (OT3-1545), party credit dropped the stage's
   items (Wraithguard at B8_MeetVivec 50). The Tribunal ending (s718, Sotha_Alma, TribEnd) and Dagoth Ur's end
   (037) read: already covered. Not done: the Hortator/Nerevarine titles at different points beyond item credit.
+
+## 2026-12-04 pass 24: auditing 095's item credit; the Hortator and Nerevarine titles
+
+- **095 audit.** Found and fixed: finding 096 (OT3-1550). A line writing two stages gave two copies, a regressed journal
+  gave the item again, and speaker-local-gated lines replayed (HT_DwemerLaw, HR_CalderaCorrupt). Credit is once per stage
+  per character, journal-gated and global-gated lines close, and unique artifacts are bound per character. Open lead: an
+  AdminGive lost to a socket drop in the instant after credit is not repaid.

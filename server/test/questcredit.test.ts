@@ -16,7 +16,7 @@ import { buildEffectTables } from '../src/phase/effectcheck';
 
 type Sent = { name: string; body: Record<string, unknown> };
 
-function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined } = {}) {
+function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: string[]; rule?: 'adjacent' | 'any'; stages?: Record<string, number[]>; alt?: (q: string, a: number, b: number) => boolean; topics?: (q: string, i: number) => readonly string[] | undefined; standing?: (q: string, i: number) => { rep: Record<string, number>; raise: readonly string[]; join?: readonly string[] } | undefined; globals?: (q: string, i: number) => { set: Record<string, number>; add: Record<string, number> } | undefined; finishing?: (q: string, i: number) => boolean; choice?: (q: string, i: number) => boolean; between?: (q: string, a: number, b: number) => boolean; continues?: (q: string, a: number, b: number) => boolean; items?: (q: string, i: number) => Readonly<Record<string, number>> | undefined; writers?: (q: string, i: number) => readonly string[] | undefined; locals?: (q: string, i: number) => readonly string[] | undefined; regress?: boolean } = {}) {
   const dir = tmpDataDir();
   const players = new PlayerStore(dir, 'w1');
   const cells = new CellStore(dir);
@@ -50,7 +50,7 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     roster,
     cells,
     players,
-    regressAllowed: () => false,
+    regressAllowed: () => opts.regress === true,
     ...(opts.party ? { partyMembers: (a: string) => (opts.party!.includes(a) ? opts.party! : [a]) } : {}),
     ...(opts.worldGlobals ? { worldGlobals: opts.worldGlobals } : {}),
     ...(opts.busy ? { busyOf: (p: Player) => opts.busy!.includes(p.accountKey) } : {}),
@@ -66,6 +66,8 @@ function harness(opts: { worldGlobals?: string[]; party?: string[]; busy?: strin
     ...(opts.between ? { choiceBetween: opts.between } : {}),
     ...(opts.continues ? { endingContinues: opts.continues } : {}),
     ...(opts.items ? { stageItems: opts.items, creditItem: (m: Player, item: string, n: number) => void given.push([m.accountKey, item, n]) } : {}),
+    ...(opts.writers ? { stageWriters: opts.writers } : {}),
+    ...(opts.locals ? { stageLocals: opts.locals } : {}),
   });
 
   return {
@@ -550,5 +552,72 @@ test('party credit hands on the items the stage\'s writer gives (finding 095)', 
   w.quests.handleEvent(lead, 'JournalEntry', entry('B8_MeetVivec', 50));
   assert.equal(w.journalOf('mate').B8_MeetVivec, 50);
   assert.deepEqual(w.given, [['mate', 'wraithguard', 1]], 'the credited member gets Wraithguard; the writer had it from Vivec; a member not credited gets nothing');
+  await w.close();
+});
+
+// OT3-1063 (finding 096): the 095 credit is once per line and item. Athyn Sarethi's Hortator
+// package is ONE dialogue line that writes B5_RedoranHort 50 and B8_MeetVivec 1: two credits, and
+// the member got two Hortator rings. And a quest whose journal may move back credited the same
+// stage, and its item, again.
+test('a stage item is credited once per line, whichever of its stages credits it (finding 096)', async () => {
+  const LINE = 'info:redoran hortator:644392992292611115';
+  const package_ = { hortatorring: 1, bk_saryoni_note: 1 };
+  const w = harness({ party: ['lead', 'mate'], rule: 'any', regress: true,
+    stages: { B5_RedoranHort: [40, 50], B8_MeetVivec: [0, 1], HT_Repeat: [10, 20] },
+    items: (q, i) => (q === 'b5_redoranhort' && i === 50) || (q === 'b8_meetvivec' && i === 1) ? package_ : q === 'ht_repeat' && i === 20 ? { reward_ring: 1 } : undefined,
+    writers: (q, i) => (q === 'b5_redoranhort' && i === 50) || (q === 'b8_meetvivec' && i === 1) ? [LINE] : undefined });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('lead', 'B5_RedoranHort', 40); w.setJournal('mate', 'B5_RedoranHort', 40);
+  w.setJournal('lead', 'B8_MeetVivec', 0); w.setJournal('mate', 'B8_MeetVivec', 0);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('B5_RedoranHort', 50));
+  w.quests.handleEvent(lead, 'JournalEntry', entry('B8_MeetVivec', 1));
+  assert.equal(w.journalOf('mate').B8_MeetVivec, 1, 'both stages are still credited');
+  assert.deepEqual(w.given.filter(([, id]) => id === 'hortatorring'), [['mate', 'hortatorring', 1]], 'one ring: the line gives one');
+  // A journal that may go back (no writers listed: the stage is the key) is never a second copy.
+  w.setJournal('lead', 'HT_Repeat', 10); w.setJournal('mate', 'HT_Repeat', 10);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('HT_Repeat', 20));
+  w.setJournal('mate', 'HT_Repeat', 10);
+  w.quests.handleEvent(lead, 'JournalEntry', entry('HT_Repeat', 10));
+  w.quests.handleEvent(lead, 'JournalEntry', entry('HT_Repeat', 20));
+  assert.equal(w.journalOf('mate').HT_Repeat, 20, 'the stage itself is credited again');
+  assert.deepEqual(w.given.filter(([, id]) => id === 'reward_ring'), [['mate', 'reward_ring', 1]], 'its item is not');
+  await w.close();
+});
+
+// OT3-1063 (finding 096): Baladas Demnevanni's reward line for the last Dwemer law book is filtered
+// on his own local `givenReward == 0` and sets it to 1. A member credited HT_DwemerLaw 130 got the
+// reward (095) but their copy of givenReward stayed 0: handing in their own book played the line
+// again, a second reward set. The writer's write of the gating local goes onto the member too,
+// whether the result's Set reaches the server before its Journal or after.
+test('party credit mirrors the speaker local that gates the item line (finding 096)', async () => {
+  const BALADAS = { __refnum: { index: 4242, contentFile: 0 } };
+  const setLocal = (name: string, value: number) =>
+    new Map<string, unknown>([['ref', BALADAS], ['cellKey', '0,0'], ['name', name], ['value', value]]) as never;
+  const tables = buildEffectTables({}, { ht_dwemerlaw: { stages: [10, 130], creditLocals: { 130: ['givenReward', 7] } } });
+  assert.deepEqual(tables.stageLocals?.get('ht_dwemerlaw:130'), ['givenreward'], 'phase-quests.json creditLocals, names only');
+  const w = harness({ party: ['lead', 'mate', 'late'], rule: 'any', stages: { HT_DwemerLaw: [10, 130], HR_CalderaCorrupt: [10, 30] },
+    items: (q, i): Record<string, number> | undefined => q === 'ht_dwemerlaw' && i === 130 ? { 'amulet of admonition': 1 } : q === 'hr_calderacorrupt' && i === 30 ? { key_odral_helvi: 1 } : undefined,
+    locals: (q, i) => q === 'ht_dwemerlaw' && i === 130 ? ['givenreward'] : q === 'hr_calderacorrupt' && i === 30 ? ['givenkey'] : undefined });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  (w.add('late', '30,30') as { lastInputAt?: number }).lastInputAt = Date.now();
+  for (const a of ['lead', 'mate', 'late']) { w.setJournal(a, 'HT_DwemerLaw', 10); w.setJournal(a, 'HR_CalderaCorrupt', 10); }
+  // Set before Journal (Baladas's result).
+  w.quests.handleEvent(lead, 'MemberVarUpdate', setLocal('givenReward', 1));
+  w.quests.handleEvent(lead, 'JournalEntry', entry('HT_DwemerLaw', 130));
+  const own = (a: string) => w.players.getCached(a)?.memberVars?.['0,0']?.['c:4242:0'];
+  assert.equal(own('mate')?.givenReward, 1, 'the credited member\'s own copy of the local is set: the line will not play again for them');
+  assert.ok(w.events('mate', 'MemberVarUpdate').some((e) => e.body.name === 'givenReward' && e.body.value === 1), 'and their engine hears it at once');
+  // Journal before Set (Cunius's intimidation line: AddItem, Set givenKey, Journal -- or the other way round).
+  w.quests.handleEvent(lead, 'JournalEntry', entry('HR_CalderaCorrupt', 30));
+  w.quests.handleEvent(lead, 'MemberVarUpdate', setLocal('givenKey', 1));
+  assert.equal(own('mate')?.givenKey, 1, 'a Set after the Journal is mirrored too');
+  // Only the gating locals, never anything else the speaker's script keeps.
+  w.quests.handleEvent(lead, 'MemberVarUpdate', setLocal('companion', 1));
+  assert.equal(own('mate')?.companion, undefined, 'a local the table does not name is the writer\'s alone');
+  // The credited member far away gets it on their doc (replayed when they load the cell), not live.
+  assert.equal(w.journalOf('late').HT_DwemerLaw, 10, 'the far member is not credited (not co-present): nothing mirrored');
+  assert.equal(own('late'), undefined);
   await w.close();
 });
