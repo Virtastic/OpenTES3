@@ -1086,3 +1086,15 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
     smugcheckScript's GetDistance stage is the reader's own. The smugglers' containers are ordinary per-character loot.
     Not run in a harness this pass.
 - No new finding. Next finding 176.
+
+## Pass 118
+
+- **Latent compile breaks.** syn-hooks.sh over all 31 engine .cpp/.hpp changed on OpenTES3 since 2026-12-03 (test
+  files aside), with and without OMW_TEST_HOOKS: all ok. engine.cpp / statemanagerimp.cpp needed an ICU stub and
+  mwscriptbindings.cpp / mwmp/luabindings.cpp the sol3 include: both now in syn-hooks.sh (`syn-inc/stub/unicode`,
+  `-I openmw/extern/sol3`).
+- **Bloodmoon's Hunt with friends.** Hircine's hall, the aspect choice and kill (066, 171), Carius/Heart-Fang OnDeath
+  (066's rule), Mortrag gates and keys (earlier passes), Karstaag's trolls and krishcount/trollsdead (the 036/163
+  tally), bloodmoonScript's moon (per character): no new defect. **New: 176** (OT3-1652): NPC BecomeWerewolf from
+  client-class scripts never reaches the peer. Not fixed this pass (time-box); plan in the file.
+- Next finding 177.
