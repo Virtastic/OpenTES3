@@ -5185,7 +5185,21 @@ export class WorldState {
     if (!bypassCapture && this.captured(player, body, { kind: lockLevel === null ? 'unlock' : 'lock', origin: 'object', cellKey, refKey: ref.key,
       args: { level: lockLevel } }, player.system ? () => this.enqueue(() => this.lock(player, body, true), cellKey) : undefined)) return;
     // An unlock is a lockpick, a key or an Open spell, and the reach gate already ran.
-    if (lockLevel !== null && !this.mayAlter(player, doc, ref, cellKey, 'ObjectLock')) return;
+    if (lockLevel !== null && !this.mayAlter(player, doc, ref, cellKey, 'ObjectLock')) {
+      // OT3-1618 (finding 149): A HUMAN'S RELOCK (a Lock spell, or the poll's report of one of
+      // their own scripts' Lock) never touches the shared row or anyone else's own unlock, but it
+      // does end THEIR OWN hand unlock: their engine shows it locked, and the next entry must
+      // not open it again for them alone (cellStateBody would send their unlock back).
+      const mine = player.charId ? doc.unlocked?.[ref.key] : undefined;
+      const at = mine ? mine.indexOf(player.charId!) : -1;
+      if (mine && at >= 0) {
+        mine.splice(at, 1);
+        if (mine.length === 0) delete doc.unlocked![ref.key];
+        this.cells.markDirty(cellKey);
+        log('info', 'world.own_unlock_relocked', { player: player.name, cellKey, key: ref.key });
+      }
+      return;
+    }
     if (cellMapFull(doc.locks, ref.key, cellKey, 'locks', player.name)) return;
     const alreadyOpen = doc.locks[ref.key] === null; // N clients report the same unlock
     // OT3-381: A HAND UNLOCK IS THE CHARACTER'S OWN. A lockpick or key (the client marks it

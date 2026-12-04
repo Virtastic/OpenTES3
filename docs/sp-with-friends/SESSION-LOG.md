@@ -772,3 +772,8 @@ No new product finding; two scenario defects fixed, one flake left as a lead.
 - **s1559 lead checked (003d8fd31): not a stale watch.** A locked first open arms a watch (the server refuses it and sends no state); the reopen keeps it (OT3-611); the reopen's ContainerState rebases it; the take is still sent, whether the holder's seed matches the local roll or not (new Lua runner check). The server's `locked` refusal of an op was the only silent one; it now logs `world.container_op_locked`. s1559 also dumps A's `[mp]` container lines when the steal is not committed. The flake is still a lead.
 - **Finding 148 (OT3-1617), fixed (client Lua, engine rebake).** A key unlock made before the 1 s lock poll had read the lock was never sent.
 - **Read and no defect found:** a hand unlock (pick or key) and a trap disarm or spring are per character (OT3-381, finding 021). B stays locked and trapped, as in B's own game. Lead, not checked: a Lock spell from A changes the shared row and clears B's own hand unlock of that ref (`lock()` deletes `doc.unlocked[ref]`), so B finds a chest B opened locked again. Lead, cosmetic: a door A opened by hand swings only on A's screen (privateSwing), so B sees A walk through a shut door.
+
+## Pass 81 (2026-12-04): pass 80's lock and door leads
+
+- **Lead 1, Lock spell (OT3-1618, finding 149).** A friend's Lock never reaches the shared row (mayAlter refuses a human relock of content), so B's own unlock is safe; that is now asserted. The real defect was on the caster's side: their own unlock survived their own relock. Fixed (server).
+- **Lead 2, door swing.** By design: relaying the swing to B would open a door that is locked for B. A visual-only swing needs engine work. Documented in 149.
