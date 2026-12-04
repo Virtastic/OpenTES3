@@ -480,9 +480,16 @@ function omwBootResourceMarks(entries){
    texb: ['bindTexture']
  };
  // Wraps the counted methods of ONE WebGL context so each call bumps C[kind]. Once per context.
- function omwGlPerfInstall(ctx, C){
+ // OT3-1065 pass 184 (parallel to OT3-1649's WebGPU pipelinesNew=): program links. OSG calls
+ // glLinkProgram and asks LINK_STATUS on the next line, so the main thread blocks inside those two
+ // calls while the browser compiles. Each linkProgram counts one programsNew and its ms; the ms of
+ // the first LINK_STATUS query after it (where the wait lands) are added to the same link. The
+ // slowest link of the window is linkMaxMs. `now` is injectable for tests.
+ var OMW_GL_LINK_STATUS = 0x8B82;
+ function omwGlPerfInstall(ctx, C, now){
    if (!ctx || ctx.__omwPerfCounted) return false;
    ctx.__omwPerfCounted = true;
+   now = now || function(){ return performance.now(); };
    Object.keys(OMW_GL_COUNTED).forEach(function(kind){
      OMW_GL_COUNTED[kind].forEach(function(name){
        var fn = ctx[name];
@@ -490,6 +497,25 @@ function omwBootResourceMarks(entries){
        ctx[name] = function(){ C[kind]++; return fn.apply(this, arguments); };
      });
    });
+   var link = ctx.linkProgram, getp = ctx.getProgramParameter;
+   if (typeof link === 'function' && typeof getp === 'function') {
+     var pending = typeof WeakMap === 'function' ? new WeakMap() : null;
+     var add = function(ms){ C.linkMs = (C.linkMs || 0) + ms; return ms; };
+     ctx.linkProgram = function(p){
+       var t0 = now(), r = link.apply(this, arguments), ms = add(now() - t0);
+       C.programsNew = (C.programsNew || 0) + 1;
+       if (pending && p && typeof p === 'object') pending.set(p, ms);
+       else if (ms > (C.linkMaxMs || 0)) C.linkMaxMs = ms;
+       return r;
+     };
+     ctx.getProgramParameter = function(p, pname){
+       if (pname !== OMW_GL_LINK_STATUS || !pending || !p || typeof p !== 'object' || !pending.has(p)) return getp.apply(this, arguments);
+       var t0 = now(), r = getp.apply(this, arguments), ms = pending.get(p) + add(now() - t0);
+       pending.delete(p);
+       if (ms > (C.linkMaxMs || 0)) C.linkMaxMs = ms;
+       return r;
+     };
+   }
    return true;
  }
  // The GPU timer: null without EXT_disjoint_timer_query_webgl2. begin()/end() bracket one engine
@@ -541,7 +567,8 @@ function omwBootResourceMarks(entries){
    var gf = b.gpuFrames - a.gpuFrames;
    return { frames: n, draws: per('draws'), progs: per('progs'), texb: per('texb'),
      gpuMs: gf > 0 ? (b.gpuNs - a.gpuNs) / gf / 1e6 : null, gpuMaxMs: gf > 0 ? b.gpuMaxNs / 1e6 : null, gpuFrames: gf,
-     disjoint: b.disjoint - a.disjoint, timer: timer ? 'ext' : 'none' };
+     disjoint: b.disjoint - a.disjoint, timer: timer ? 'ext' : 'none',
+     programsNew: (b.programsNew || 0) - (a.programsNew || 0), linkMs: (b.linkMs || 0) - (a.linkMs || 0), linkMaxMs: b.linkMaxMs || 0 };
  }
  // The [telemetry] fields: the same names on both renderers (WebGPU from its recorder's 5 s window;
  // it has no program or texture-bind counts and no GPU timer here). '' when nothing was published.
@@ -575,7 +602,9 @@ function omwBootResourceMarks(entries){
      + (typeof wgpu.pipelinesNew === 'number' ? ' pipelinesNew=' + r(wgpu.pipelinesNew, 0) + ' pipelineMs=' + r(wgpu.pipelineMs, 1) : '') : '';
    if (!gl || !gl.frames) return '';
    return ' draws=' + r(gl.draws, 0) + ' progs=' + r(gl.progs, 0) + ' texb=' + r(gl.texb, 0)
-     + ' gpuMs=' + (gl.gpuMs === null ? '-' : r(gl.gpuMs, 2)) + (gl.gpuMs === null ? '' : ' gpuMaxMs=' + r(gl.gpuMaxMs, 1));
+     + ' gpuMs=' + (gl.gpuMs === null ? '-' : r(gl.gpuMs, 2)) + (gl.gpuMs === null ? '' : ' gpuMaxMs=' + r(gl.gpuMaxMs, 1))
+     // OT3-1065 pass 184: the window's new program links and the ms blocked in them, only when non-zero.
+     + (gl.programsNew > 0 ? ' programsNew=' + r(gl.programsNew, 0) + ' linkMs=' + r(gl.linkMs, 1) + ' linkMaxMs=' + r(gl.linkMaxMs, 1) : '');
  }
  // OT3-1108: the actors' share of the draws. The engine (mwrender/objects.cpp) publishes
  // globalThis.__omwActorDraws every 4th frame: running totals of the render leaves (one draw each)
@@ -600,11 +629,11 @@ function omwBootResourceMarks(entries){
  // The page's one counter: install() on the game's WebGL2 context, frameBegin()/frameEnd() around
  // each engine frame (the pump), a window published every periodMs as window.__omwGlPerf.
  function omwGlPerf(periodMs, now){
-   var C = { frames: 0, draws: 0, progs: 0, texb: 0, gpuFrames: 0, gpuNs: 0, gpuMaxNs: 0, disjoint: 0 };
+   var C = { frames: 0, draws: 0, progs: 0, texb: 0, gpuFrames: 0, gpuNs: 0, gpuMaxNs: 0, disjoint: 0, programsNew: 0, linkMs: 0, linkMaxMs: 0 };
    var P = { counters: C, timer: null, ctx: null, published: null, frame: 0 };
    var start = null, at = null;
    P.install = function(ctx){
-     if (P.ctx || !omwGlPerfInstall(ctx, C)) return false;
+     if (P.ctx || !omwGlPerfInstall(ctx, C, now)) return false;
      P.ctx = ctx;
      P.timer = omwGlTimer(ctx);
      return true;
@@ -627,7 +656,7 @@ function omwBootResourceMarks(entries){
      w.frame = P.frame; w.at = Math.round(t);
      P.published = w;
      if (P.timer) P.timer.maxNs = 0;
-     C.gpuMaxNs = 0;
+     C.gpuMaxNs = 0; C.linkMaxMs = 0;
      start = JSON.parse(JSON.stringify(C)); at = t;
      return w;
    };

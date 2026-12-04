@@ -221,6 +221,35 @@ test('the page wires it: the game canvas only, around the pump, into the telemet
 
 const atlasLib = (): Any => new Function(`${block('GLPERF')}; return { omwAtlasTelemetry };`)();
 
+// OT3-1065 pass 184 (parallel to OT3-1649): WebGL2 program links. OSG links and asks LINK_STATUS at
+// once, so the main thread blocks in those two calls; the counter names how many links a window made
+// and the ms spent blocked in them.
+test('program links: counted, timed across linkProgram + its first LINK_STATUS, in the telemetry line', opts, () => {
+  const L = lib();
+  const ctx = fakeCtx();
+  let clock = 0;
+  ctx.linkProgram = function (this: Any, p: Any) { assert.equal(this, ctx); clock += 2; p.linked = true; };
+  ctx.getProgramParameter = function (this: Any, p: Any, pname: number) { assert.equal(this, ctx); if (pname === 0x8b82) clock += p.wait; return pname === 0x8b82 ? p.linked : 7; };
+  const P = L.omwGlPerf(100, () => clock);
+  assert.equal(P.install(ctx), true);
+  P.frameBegin(false); P.frameEnd(0);
+  const a = { wait: 30 }, b = { wait: 8 };
+  ctx.linkProgram(a); assert.equal(ctx.getProgramParameter(a, 0x8b82), true);
+  assert.equal(ctx.getProgramParameter(a, 0x8b82), true, 'a second query is not a link');
+  assert.equal(ctx.getProgramParameter(a, 0x8b89), 7, 'other pnames pass through untimed');
+  ctx.linkProgram(b); ctx.getProgramParameter(b, 0x8b82);
+  const w = P.frameEnd(200);
+  assert.ok(w);
+  assert.equal(w.programsNew, 2);
+  assert.equal(w.linkMs, 42, '2+30 and 2+8 ms; the repeat query adds nothing');
+  assert.equal(w.linkMaxMs, 32);
+  assert.equal(L.omwGlPerfTelemetry(w, null, 'webgl2').replace(/^.* gpuMs=-/, ''), ' programsNew=2 linkMs=42.0 linkMaxMs=32.0');
+  const w2 = P.frameEnd(400);
+  assert.equal(w2.programsNew, 0);
+  assert.equal(w2.linkMaxMs, 0, 'the max resets each window');
+  assert.doesNotMatch(L.omwGlPerfTelemetry(w2, null, 'webgl2'), /programsNew/, 'no links: no fields');
+});
+
 test('OT3-1069 the atlas fields: on/off, packed meshes, merged states, live and peak memory, refusals', opts, () => {
   const { omwAtlasTelemetry } = atlasLib();
   assert.equal(omwAtlasTelemetry(undefined), '', 'an engine without the counters says nothing');
