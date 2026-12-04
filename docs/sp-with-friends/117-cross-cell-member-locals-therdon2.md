@@ -47,3 +47,5 @@ to the smithy, Therdon2 is gone.
 questscan.test.ts "finding 117 ... Therdon2" fails on the old scanner. viewmirror.test.ts
 "finding 117" (pure + wired: Ann's relog gets `members`, Bob never). Lua runner "finding 117
 objects.lua". Needs an engine rebake and peer rebuild; no scenario run (C++ not compiled here).
+
+Scenario: **s1555** (OT3-1582, `wasm-build/mp-scenarios/s1555-jobhunt-apprentices-per-character.mjs`, plan test `server/test/s1555plan.test.ts`): A plays MS_JobHunt by real dialogue, B beside A never talks; the hall and the tavern are checked for both, then A relogs in the hall. Not run yet (needs the rebake and peer rebuild).

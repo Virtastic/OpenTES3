@@ -46,3 +46,5 @@ world -> client; disable effects 1190 -> 1193; phase refs 2347 -> 2349. No other
 
 questscan.test.ts "finding 116" fails on the old scanner, passes on the new; a twin whose gate a
 world script writes stays world. Needs a peer rebuild (phase tables); no scenario run.
+
+Scenario: **s1555** (OT3-1582, `wasm-build/mp-scenarios/s1555-jobhunt-apprentices-per-character.mjs`, plan test `server/test/s1555plan.test.ts`): A plays MS_JobHunt by real dialogue, B beside A never talks; the hall and the tavern are checked for both, then A relogs in the hall. Not run yet (needs the rebake and peer rebuild).
