@@ -1,5 +1,8 @@
 #include "aipackage.hpp"
 
+#include <cstring>
+#include <limits>
+
 #include <components/detournavigator/agentbounds.hpp>
 #include <components/detournavigator/navigator.hpp>
 #include <components/esm/util.hpp>
@@ -19,6 +22,7 @@
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/worldmodel.hpp"
 
+#include "../mwmp/ledgeguard.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "../mwphysics/raycasting.hpp"
@@ -101,6 +105,29 @@ void MWMechanics::AiPackage::reset()
 
     mPathFinder.clearPath();
     mObstacleCheck.clear();
+}
+
+namespace
+{
+    // OT3-1611 (finding 144): a walker's straight leg from `from` toward `to`, cut at the first
+    // cliff (mwmp/ledgeguard.hpp); `from` itself when not one step is safe.
+    osg::Vec3f clampWalk(const osg::Vec3f& from, const osg::Vec3f& to)
+    {
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        const auto ground = [world](float x, float y, float zTop, float depth) -> float {
+            const float d = world->getDistToNearestRayHit(osg::Vec3f(x, y, zTop), -osg::Z_AXIS, depth, true);
+            // the water's surface is a floor: a walker still wades in after its target, as in vanilla
+            return d >= depth ? std::numeric_limits<float>::quiet_NaN() : zTop - d;
+        };
+        bool cut = false, none = false;
+        const MWMP::LedgeGuard::Point p = MWMP::LedgeGuard::clampLeg(
+            { from.x(), from.y(), from.z() }, { to.x(), to.y(), to.z() }, ground, cut, none);
+        if (!cut)
+            return to;
+        if (none)
+            return from;
+        return osg::Vec3f(p.x, p.y, p.z);
+    }
 }
 
 bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f& dest, float duration,
@@ -197,9 +224,31 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
             {
                 const osg::Vec3f& lastPos = mPathFinder.getPath().back(); // Get the end of the proposed path
 
-                if (distance(dest, lastPos) > 100) // End of the path is far from the destination
-                    mPathFinder.addPointToPath(
-                        dest); // Adds the final destination to the path, to try to get to where you want to go
+                // OT3-1611 (finding 144): the straight legs a plan may end with (the fallback when no
+                // navmesh plan could be made, and the leg added below from a partial plan's end to the
+                // destination) are cut at the first cliff for a walker: Dagoth Ur walked off
+                // Akulakhan's walkway into the lava after a player standing at the Heart.
+                const bool straight = mPathFinder.getPath().size() == 1
+                    && std::strcmp(mPathFinder.getLastPathSource(), "straight") == 0;
+                if (straight && !actorCanMoveByZ)
+                {
+                    const osg::Vec3f end = clampWalk(position, lastPos);
+                    mPathFinder.clearPath();
+                    if ((end - position).length() > 1.f)
+                        mPathFinder.addPointToPath(end);
+                }
+                else if (distance(dest, lastPos) > 100) // End of the path is far from the destination
+                {
+                    // Adds the final destination to the path, to try to get to where you want to go
+                    if (actorCanMoveByZ)
+                        mPathFinder.addPointToPath(dest);
+                    else
+                    {
+                        const osg::Vec3f end = clampWalk(lastPos, dest);
+                        if ((end - lastPos).length() > 1.f)
+                            mPathFinder.addPointToPath(end);
+                    }
+                }
             }
         }
     }

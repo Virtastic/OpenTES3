@@ -60,7 +60,7 @@
 //      dagoth_ur_2 still stands although B is within 1,200 u of a door bucket (OT3-901: the
 //      peer's own DagothDoorDetector, reading A's HeartDestroyed and B's avatar as "Player",
 //      used to start EndGame there and kill the shared Dagoth Ur).
-//   3. A kills dagoth_ur_2 with 100-point hitn: blows (A kept alive by logged sethp: refills: a
+//   3. A kills dagoth_ur_2 with 100-point hitn: blows (A kept alive by logged sethp: refills below 85%: a
 //      KEPT ALIVE seam, as s718/OT3-892). The 100-point blow is the proof of the cap: uncapped,
 //      DagothUrCreature2 puts him back to 1000 every frame and he never dies. The server logs a
 //      shared death (world.kill); A holds his `dead` fact; B holds none; A's stored tally rose by
@@ -127,16 +127,19 @@ const factOn = (facts, cellKey, refKey) => {
 const killsOf = (doc, rec) => Number(pick(doc?.kills ?? {}, rec) ?? 0);
 const storedOf = async (ctx, m) => { const d = await docByGlobal(ctx, MARK, m); assert.ok(d, `the server's record marked ${MARK} = ${m} was not found`); return d; };
 const deathsOf = (ctx, c) => srvEvents(ctx, 'player.death').filter((e) => e.name === c.name).length;
-/** sethp: to `max` every 2 s until the returned stop() (the KEPT ALIVE seam, logged once). */
+/** sethp: to `max` whenever the bar is below REFILL_AT of it, polled every REFILL_POLL ms, until the
+ *  returned stop() (the KEPT ALIVE seam, logged once). OT3-1611: a 2 s timer refilling only on its
+ *  tick left a window for Dagoth Ur's blows (75-100) plus his wrath (5-50 a second) to stack. */
+const REFILL_AT = 0.85, REFILL_POLL = 400;
 function keepAlive(ctx, c, max, why) {
-  seam(ctx, c, `KEPT ALIVE: sethp:${max} every 2 s (${why})`);
+  seam(ctx, c, `KEPT ALIVE: sethp:${max} whenever below ${Math.round(REFILL_AT * 100)}% (polled every ${REFILL_POLL} ms; ${why})`);
   let on = true, low = Infinity;
   const loop = (async () => {
     while (on) {
       const b = await barsOf(c).catch(() => null);
       if (b && b.c < low) low = b.c;
-      if (b && b.c < max) await c.cmd(`sethp:${max}`).catch(() => {});
-      await ctx.sleep(2_000);
+      if (b && b.c < max * REFILL_AT) await c.cmd(`sethp:${max}`).catch(() => {});
+      await ctx.sleep(REFILL_POLL);
     }
   })();
   return async () => { on = false; await loop; ctx.log(`  ${c.name} kept alive: lowest health seen ${low === Infinity ? '?' : low} of ${max}`); };
@@ -236,6 +239,9 @@ export default async function run(ctx) {
   // peer. That is not an ending, so it is told apart: a death far below the floor with no
   // EndGame is a FINDING (the fight to his death was not played) and the run goes on to the
   // per-character answers about his death; any EndGame effect fails at once.
+  // OT3-1611 (finding 144; 2cdbf4ea, f694ab05 try 1): the leg that walked him off was pathTo's last
+  // straight leg to A, standing at the Heart off his navmesh; mwmp/ledgeguard.hpp now stops a walker
+  // at the edge, so the fall stays a FINDING (a regression), never an accepted ending.
   await ctx.sleep(10_000);
   const endgameFx = srvEvents(ctx, 'world.script_effect').filter((e) => /^(endgame|dagothdoordetector)$/i.test(String(e.script ?? '')));
   assert.equal(endgameFx.length, 0, `an EndGame / DagothDoorDetector effect before anyone walked out (OT3-901, [sharing] peerClientScripts): ${JSON.stringify(endgameFx.slice(0, 3))}`);

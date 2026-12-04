@@ -1,0 +1,96 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+#ifndef OPENMW_MWMP_LEDGEGUARD_H
+#define OPENMW_MWMP_LEDGEGUARD_H
+
+// OT3-1611 (finding 144): A WALKER NEVER TAKES A STRAIGHT LEG OFF A CLIFF.
+//
+// AiPackage::pathTo plans over the navmesh, and when that plan stops short of the target (a
+// partial path: the target stands somewhere the walker's navmesh does not reach, such as beside
+// the Heart of Lorkhan) or cannot be made at all (the "straight" fallback: no navmesh yet for this
+// agent's size in a freshly loaded cell), the engine adds the target itself as a last, straight
+// leg "to try to get to where you want to go". On flat ground that is harmless. Over Akulakhan's
+// chasm it walked the sim peer's Dagoth Ur (dagoth_ur_2) off the walkway into the lava 3,000 u
+// below, chasing a player at the Heart: he died of the fall, and the final fight was never played
+// (s963 on 2cdbf4ea and f694ab05). With one player at a desktop the player stands on the walkway
+// and the plan reaches him; with a party, snaps and an avatar the peer only follows, the target
+// is off the mesh far more often, so it is the multiplayer world that walked him off.
+//
+// The guard walks the straight leg in steps, sampling the ground under each one, and cuts the leg
+// at the last step before a drop deeper than `maxDrop` (or no ground at all within the probe). The
+// walker stops at the edge and keeps facing its target, as a vanilla pathgrid walker would. Only
+// walkers: a flyer, a swimmer or a levitating actor is never cut (the caller skips them).
+//
+// Header only and engine free: `ground(x, y, zTop, depth)` is the caller's downward ray (the
+// physics world in the engine, a table in mwmp/test/ledgeguard_test.cpp); it returns the ground's
+// z under (x, y) within `depth` below zTop, or NaN when the ray hits nothing.
+
+#include <cmath>
+
+namespace MWMP::LedgeGuard
+{
+    struct Point
+    {
+        float x = 0.f, y = 0.f, z = 0.f;
+    };
+
+    struct Tunables
+    {
+        float step = 64.f; // horizontal distance between ground samples
+        float maxDrop = 300.f; // a deeper drop between two samples is a cliff
+        float probeUp = 200.f; // the ray starts this far above the last ground (a step up)
+        int maxSamples = 64; // a longer leg is sampled more coarsely (bounded rays per plan)
+    };
+
+    /** How far along from -> to (0..1) a walker can go before the first cliff; 1 when the whole leg
+     *  is safe. 0 means the very first step is over the edge: do not walk at all. When there is no
+     *  ground under `from` itself (the walker is already falling, or the physics has no floor
+     *  there), the leg is left alone (1): the guard only ever stops a walk that starts on ground. */
+    template <class Ground>
+    float safeFraction(const Point& from, const Point& to, Ground&& ground, const Tunables& t = {})
+    {
+        const float dx = to.x - from.x, dy = to.y - from.y;
+        const float len = std::sqrt(dx * dx + dy * dy);
+        if (!(len > t.step) || !(t.step > 0.f))
+            return 1.f;
+        float last = ground(from.x, from.y, from.z + t.probeUp, t.probeUp + t.maxDrop);
+        if (std::isnan(last))
+            return 1.f;
+        int n = static_cast<int>(std::ceil(len / t.step));
+        if (t.maxSamples > 0 && n > t.maxSamples)
+            n = t.maxSamples;
+        for (int i = 1; i <= n; ++i)
+        {
+            const float f = i == n ? 1.f : static_cast<float>(i) / static_cast<float>(n);
+            const float x = from.x + dx * f, y = from.y + dy * f;
+            // Start above the higher of the last ground and the leg's own height there, so a slope
+            // up toward a target on a higher floor is still found.
+            const float lineZ = from.z + (to.z - from.z) * f;
+            const float top = std::fmax(last, lineZ) + t.probeUp;
+            const float g = ground(x, y, top, (top - last) + t.maxDrop);
+            if (std::isnan(g) || last - g > t.maxDrop)
+                return static_cast<float>(i - 1) / static_cast<float>(n);
+            last = g;
+        }
+        return 1.f;
+    }
+
+    /** The leg cut at the first cliff: `to` itself when safe, else the last safe sample (at its
+     *  ground height). `cut` says whether it was cut; `none` that not even one step is safe. */
+    template <class Ground>
+    Point clampLeg(const Point& from, const Point& to, Ground&& ground, bool& cut, bool& none, const Tunables& t = {})
+    {
+        const float f = safeFraction(from, to, ground, t);
+        cut = f < 1.f;
+        none = !(f > 0.f);
+        if (!cut)
+            return to;
+        Point p{ from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f, from.z + (to.z - from.z) * f };
+        const float g = ground(p.x, p.y, std::fmax(from.z, p.z) + t.probeUp, 2.f * t.probeUp + t.maxDrop);
+        if (!std::isnan(g))
+            p.z = g;
+        return p;
+    }
+}
+
+#endif
