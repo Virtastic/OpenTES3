@@ -636,3 +636,11 @@ records, per-cell fog) against the server's character doc and the join restore:
 | draw state, auto-move, drowning timer, last known exterior position | no, cosmetic or seconds-long; vanilla-visible only as a sheathed weapon after a relog. Left |
 
 - **Found: finding 133** (OT3-1597). Server only; boundequip.test.ts fails on the old code.
+
+## Pass 62 (2026-12-04): the Corprus lead from pass 61, and a relog scenario for 132/133
+
+- **Found: finding 134** (OT3-1598): the Corprus worsenings (count and next time) were not in the
+  record, so a relog lost the Fortify share of each and restarted the clock. Fixed: engine
+  get/setCorprusState, PlayerCorprus, doc.corprus, restore once the disease is applied. Needs the
+  engine rebake.
+- **s1560** (OT3-1599) written for findings 132 and 133: see the scenario header. Not run (needs the rebake).

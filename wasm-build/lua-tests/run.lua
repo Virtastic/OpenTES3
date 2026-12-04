@@ -25987,6 +25987,47 @@ do
   package.loaded['scripts.mp.identity'] = nil
 end
 
+-- OT3-1598 (finding 134): the Corprus worsenings wait for the disease to be applied, are put back
+-- once, are reported on change, and a cure reports none.
+print('identity.lua -- OT3-1598 corprus worsenings: restored once the disease is applied, reported on change')
+do
+  fresh()
+  local env = stubs.install({})
+  local mpPkg = package.loaded['openmw.mp']
+  local state = nil
+  local sets = {}
+  rawset(mpPkg, 'corprusState', function() return state end)
+  rawset(mpPkg, 'setCorprusState', function(w, n) sets[#sets + 1] = { w, n }; state = { worsenings = w, next = n }; return true end)
+  local idn = require('scripts.mp.identity')
+  local function sent()
+    local n, body = 0, nil
+    for _, c in ipairs(env.calls.events) do if c.name == 'PlayerCorprus' then n = n + 1; body = c.body end end
+    return n, body
+  end
+  check('finding 134: before the disease is applied, nothing is set or reported',
+    idn.applyCorprus({ w = 3, next = 10353.25 }) == false and #sets == 0 and select(1, sent()) == 0)
+  state = { worsenings = 0, next = 10400 }
+  check('finding 134: once applied, the record is put back and reported',
+    idn.corprusTick() == true and #sets == 1 and sets[1][1] == 3 and sets[1][2] == 10353.25
+    and select(2, sent()).w == 3 and select(2, sent()).next == 10353.25)
+  check('finding 134: unchanged, nothing again', idn.corprusTick() == false and #sets == 1)
+  state = { worsenings = 4, next = 10377.25 }
+  check('finding 134: a new worsening is reported', idn.corprusTick() == true and select(2, sent()).w == 4)
+  state = nil
+  check('finding 134: a cure reports none', idn.corprusTick() == true and select(2, sent()).w == nil)
+  check('finding 134: junk in the record is not put back', idn.corprusFromRecord({ w = -1, next = 1 }) == nil
+    and idn.corprusFromRecord({ w = 1.5, next = 1 }) == nil and idn.corprusFromRecord('x') == nil)
+  rawset(mpPkg, 'corprusState', false); rawset(mpPkg, 'setCorprusState', false)
+  check('finding 134: an engine without the bindings does nothing', idn.corprusTick() == false)
+  rawset(mpPkg, 'corprusState', nil); rawset(mpPkg, 'setCorprusState', nil)
+  local idSrc = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('finding 134: wired (progression tick, restore, engine bindings)',
+    idSrc:find('identity.corprusTick() -- OT3-1598', 1, true) ~= nil and idSrc:find('identity.applyCorprus(record.corprus)', 1, true) ~= nil
+    and lb:find('api["corprusState"]', 1, true) ~= nil and lb:find('api["setCorprusState"]', 1, true) ~= nil)
+  package.loaded['scripts.mp.identity'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

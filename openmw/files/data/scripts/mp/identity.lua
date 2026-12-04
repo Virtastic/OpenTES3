@@ -1345,6 +1345,7 @@ function identity.tick(now)
                 end
             end
             identity.reportPowers() -- OT3-1596 (finding 132)
+            identity.corprusTick() -- OT3-1598 (finding 134)
             identity.reportStolen() -- OT3-505
             -- Spellbook add/remove diff on the same 1 s cadence.
             identity.spellbookTick()
@@ -1752,6 +1753,48 @@ function identity.reportPowers()
     mp.sendEvent('PlayerPowers', { list = list })
     return true
 end
+-- OT3-1598 (finding 134): the Corprus worsenings {w = count, next = absolute game hours}. A save
+-- game kept them on the disease (ActiveSpellParams mWorsenings/mNextWorsening); a relog rebuilt the
+-- disease at 0, so the Fortify Strength/Endurance share of every worsening went and the next came a
+-- day after the login. The record's copy waits (pendingCorprus) until the engine has applied the
+-- disease again, then is put back once; until then nothing is reported, so the fresh 0 never
+-- overwrites the record. No disease (cured, or never had it) reports none, which clears it.
+local pendingCorprus = nil
+function identity.corprusFromRecord(rec)
+    if type(rec) ~= 'table' then return nil end
+    local w, n = rec.w, rec.next
+    if type(w) ~= 'number' or type(n) ~= 'number' or w < 0 or w ~= math.floor(w) or n < 0 then return nil end
+    return { w = w, next = n }
+end
+function identity.applyCorprus(rec)
+    pendingCorprus = identity.corprusFromRecord(rec)
+    last.corprus = nil
+    return identity.corprusTick()
+end
+function identity.corprusTick()
+    if not mp.corprusState then return false end
+    local ok, st = pcall(mp.corprusState)
+    if not ok then return false end
+    if pendingCorprus then
+        if type(st) ~= 'table' then return false end -- not applied yet: wait, report nothing
+        local p = pendingCorprus
+        pendingCorprus = nil
+        local okSet = mp.setCorprusState and pcall(mp.setCorprusState, p.w, p.next)
+        if okSet then
+            local ok2, st2 = pcall(mp.corprusState)
+            if ok2 then st = st2 end
+        end
+    end
+    local cur = nil
+    if type(st) == 'table' and type(st.worsenings) == 'number' and type(st.next) == 'number' then
+        cur = { w = st.worsenings, next = st.next }
+    end
+    local fp = cur and (cur.w .. '@' .. cur.next) or 'none'
+    if fp == last.corprus then return false end
+    last.corprus = fp
+    mp.sendEvent('PlayerCorprus', cur or {})
+    return true
+end
 function identity.reportUi()
     if pendingUi or pendingSelection then return false, false end
     local sentKeys, sentNotes = false, false
@@ -2021,6 +2064,8 @@ local function applyPhase2(record)
         -- OT3-1596 (finding 132): the greater powers already used today, as a save game kept
         -- them. Always replaced, so none (nil) clears the last character's on this engine.
         identity.applyPowers(record.powers)
+        -- OT3-1598 (finding 134): the Corprus worsenings, put back once the disease is applied.
+        identity.applyCorprus(record.corprus)
         -- Skill books already read (OT3-16): flagged again so a re-read teaches nothing.
         if type(record.usedBooks) == 'table' then
             for _, id in ipairs(record.usedBooks) do

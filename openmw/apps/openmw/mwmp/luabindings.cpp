@@ -1052,6 +1052,26 @@ namespace MWMP
             const MWWorld::Ptr player = MWMechanics::getPlayer();
             player.getClass().getCreatureStats(player).getSpells().setUsedPowerHours(used);
         };
+        // OT3-1598 (finding 134): the Corprus worsenings and the next one's time (absolute game hours
+        // on the character's own clock), as a save game kept them. corprusState hands out
+        // {worsenings=, next=} or nil (no applied Corprus disease); setCorprusState(w, next) puts
+        // them back and returns false while there is none to put them on (the caller retries).
+        api["corprusState"] = [](sol::this_state state) -> sol::object {
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            int worsenings = 0;
+            double next = 0;
+            if (!player.getClass().getCreatureStats(player).getActiveSpells().getCorprusState(worsenings, next))
+                return sol::make_object(state, sol::lua_nil);
+            sol::table out(state, sol::create);
+            out["worsenings"] = worsenings;
+            out["next"] = next;
+            return out;
+        };
+        api["setCorprusState"] = [](int worsenings, double next) -> bool {
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            return player.getClass().getCreatureStats(player).getActiveSpells().setCorprusState(
+                player, worsenings, next);
+        };
         // Backlog 312: the shield sound of a block the avatar made on the peer since the last
         // call ('' = none). Drained with the avatar's stats report (global.lua avatarStatsTick).
         api["takeBlock"] = [](const sol::object& obj) -> std::string {

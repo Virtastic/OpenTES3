@@ -1272,6 +1272,25 @@ function handlePowers(ctx: StateCtx, player: Player, body: LTable): boolean {
   return true;
 }
 
+// OT3-1598 (finding 134): the Corprus worsenings, a snapshot on change (mp.corprusState):
+// {w=count, next=absolute game hours}, or {} when no Corprus disease runs (clears). Only the owner's
+// engine reads it back; bounds only (a forged count can only change the sender's own disease).
+export const MAX_CORPRUS_WORSENINGS = 10000;
+function handleCorprus(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const wRaw = body.get('w');
+  const nRaw = body.get('next');
+  if (wRaw === undefined && nRaw === undefined) {
+    ctx.store.update(player.charId, (doc) => { delete doc.corprus; });
+    return true;
+  }
+  const w = finite(wRaw);
+  const next = finite(nRaw);
+  if (w === undefined || next === undefined || !Number.isInteger(w) || w < 0 || w > MAX_CORPRUS_WORSENINGS
+    || next < 0 || next > MAX_POWER_HOURS) return false;
+  ctx.store.update(player.charId, (doc) => { doc.corprus = { w, next }; });
+  return true;
+}
+
 // OT3-505: the character's stolen-items registry, a whole snapshot on change (stolen.ts).
 function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = parseStolen(body.get('list'));
@@ -3373,6 +3392,7 @@ const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => 
   PlayerBooksRead: handleBooksRead,
   PlayerStolen: handleStolen, // OT3-505
   PlayerPowers: handlePowers, // OT3-1596 (finding 132)
+  PlayerCorprus: handleCorprus, // OT3-1598 (finding 134)
   PlayerQuickKeys: handleQuickKeys, // OT3-469
   PlayerMapNotes: handleMapNotes, // OT3-469
   PlayerSpellbook: handleSpellbook,

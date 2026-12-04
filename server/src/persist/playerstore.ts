@@ -346,6 +346,9 @@ export interface PlayerDoc {
   // game hours on its own clock, day * 24 + hour). A save game kept them; without this every relog
   // recharged every once-a-day power. Restored at join with mp.setUsedPowers. Capped (MAX_USED_POWERS).
   powers?: Record<string, number>;
+  // OT3-1598 (finding 134): the Corprus disease's worsenings and when the next comes (absolute game
+  // hours). A save game kept them; without this a relog reset them. Restored with mp.setCorprusState.
+  corprus?: { w: number; next: number };
   // OT3-1063 (finding 096): the stage items party credit already gave this character, as
   // "<writer>|<item>" (writer: the stage's `info:`/`script:` source): one line's item is credited once,
   // whichever of the stages it writes credits it, and never again after a journal moved back. Capped.
