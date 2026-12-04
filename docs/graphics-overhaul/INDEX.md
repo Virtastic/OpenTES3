@@ -1,5 +1,6 @@
 # Graphics overhaul (OT3-1065): ranked list of tickets
 
+- **Approve the six ready patches (one page, pass 118): `APPROVE-PATCHES.md`**
 - **Maintainer summary (Dec 2026, passes 42-75): `SUMMARY-2026-12.md`**
 
 The research notes were converted into Plane tickets twice on 2026-12-01, both times on the maintainer's word

@@ -1,0 +1,40 @@
+# Approve the graphics patches (one page, OT3-1065 pass 118, 2026-12-04)
+
+Six ready patches in `~/opentes3-work/gfx-diffs-combined/` (details: its `README.md`). None is applied. Every engine
+item defaults ON and has a page flag that turns it OFF with no rebuild. Times are est. ms per frame from the 1 Dec A750
+profiles (16.7 ms = one 60 fps frame). Rank 4 (OT3-1529, water refraction without the RTT) has no patch yet.
+
+| patch | what the player gets | est. cost / saving | off switch(es) | needs | look call | proof runs after the bake |
+|---|---|---|---|---|---|---|
+| `rank1-all.diff` (OT3-1503/1514/1513/1506/1502/1510) | Smoother frames everywhere, same picture and sound | saves 5.6-7.5 ms WebGL2, 4.5-6.9 ms WebGPU | `?wgperf=0` `?wgfastbind=0` `?lightsets=0` `?glglue=0` `?alglue=0` `?glleaf=0` | engine rebake | none | s989/s990 `?glglue=check` (0 ibo mismatch); WebGPU parity `?wgfastbind=0` vs on; s1285 light A/B `?lightsets=0`; Balmora walk sound `?alglue=0`; `?glcount=1` `?glleaf=0` vs on; one `frame-profile.mjs` walk per renderer |
+| `rank2-all.diff` (OT3-1499/1500) | Integrated-GPU laptops stop hanging on boot (capped to 2048 shadows, vd 12288); gpu class on telemetry; FXC-broken WGSL can no longer ship | 0 on dGPU; on iGPU trades shadow/vd for no hang | `?igpucap=0`, forced `?tier=`; `OMW_WGSL_FXC_CHECK=warn` | engine image (page) + peer (metric) + **fresh WGSL rebake** (every local bake is stale, 3 modules flagged) | none | harness `[tier]` line shows `gpu=dgpu`, no `cap=`; settings.cfg unchanged; real proof only on an iGPU laptop (no DEVICE_HUNG, first 26 frames < 700 ms) |
+| `rank3-aa-checks.diff` (OT3-1283/1289/1295/1300) | Nothing in game: fixes s1068's edge-AA judge so the AA pass can be signed off | 0 | `EDGEAA_STILL=0`, `EDGEAA_HUD2=0`, `EDGEAA_VIEWS` | nothing (harness only, current images) | **OT3-1283: "Fail a view's flat change only when it is over 3% AND over 12 levels (default), or over 4% alone?"** | `EDGEAA_GATE=1 SCENARIOS=s1068`, 1 lane, no retry: hard steps -31..50%, HUD mask ~6,700 px |
+| `rank5-tod.diff` (OT3-1515 TD1+TD3) | Dawn and dusk ease in and out instead of kinking at each key hour; sun disc fades on a curve | 0 | `?todease=0`, `[Game] web ease time of day` | engine rebake | TD2 (linear-light mix) left out: **"Mix sky colours in linear light (TD2), yes or no?"** (separate, not in this patch) | s990 time-lapse `?todease=0` vs on: identical at 7:15, 13:00, 18:30/19:07, 1:00; differ only between |
+| `rank6-parity.diff` (OT3-1194/1326/1269/1171/1188/1312) | The original's look back: interior fog at 7168, classic underwater range, lamps not blinding by day, no over-bright model-less lights or particles, self-lit summon/ghost effects | est. 0 (low tier +0) | `?intfog=16384` `?fogboost=0` `?uwfog=0` `?daycap=0` `?mlclamp=0` `?pclamp=0` `?selflit=0` | engine rebake + WGSL rebake (new uniform/define) | none (vanilla parity) | stills per `?x=0` vs default: Arrille's + cave wall, dives 10/20/35 m, Balmora lamp noon/midnight, Ghostfence, candles + summon, Andrano ghost, Kogoruhn atronach; s989 pair for cost; exteriors with all off = base bake |
+| `rank6b-iw1.diff` (OT3-1517) | Indoor pools lose the fake sun glint and catch the 4 nearest lamps | < 0.1 ms GPU in pool views | `?iwglint=0`, `[Water] web interior lamp glint` | engine rebake + WGSL rebake (vec4[4] arrays) | none | s990 exterior stills = base bake; pool pair NW/SE, torch over a pool |
+
+## Recommended order and bakes
+Apply in this order (each step `git apply --check` clean on the one before): **rank1 → rank2 → rank3 → rank5 → rank6 →
+rank6b**. rank3 needs no bake and can run on today's images as soon as the sweep ends. **rank1, rank2, rank5, rank6
+and rank6b share ONE engine bake** (plus one WGSL rebake and one peer build for rank2's metric). If a bake slot is
+tight, bake rank1 + rank2 first (the perf and the hang), then rank5 + rank6 + rank6b (the look) on the next bake.
+
+## If a parity run fails
+Turn that one item off by its page flag in the page defaults (or its `[section] web ...` setting); do not revert the
+patch. The other items still ship on the same bake. Open a ticket for the failed item under OT3-1065.
+
+## Stack check (pass 118, on a fresh `git archive` of f694ab05f)
+- All six `git apply --check` clean in the order above; rank6-parity and rank6b-iw1 also clean alone.
+- **Found and fixed:** rank6-parity and rank6b-iw1 changed `openmw/files/shaders/...` but not the
+  `fsroot/resources/shaders/...` copies the browser actually loads (OT3-248 guard in webgpu-wgsl.test.ts failed on the
+  stack): the bake would have shipped without the clamp and lamp-glint shader edits. Both diffs now carry the
+  header-free fsroot hunks (5 files and water.frag); old versions kept as `*.pre118.diff`. New sha256 prefixes:
+  rank6-parity `dfbd08651c88`, rank6b-iw1 `b2caa272b9c9`.
+- Union of the named tests via `ci/capped.sh` (webgpu-logic, webgpu-perf, webgpu-wgsl, renderer-select, glleaf-page,
+  webgpu-opaque-depth, gpu-class, clientdraws, clientmemory, clientlog, lookab, edgeaa, webgfxsettings, scenedither,
+  sunglare-webgl, webclamps, waterlamps, webgl2-water-reflection-clip, webgl2-water-shore, webgpu-water-depth):
+  **253 tests, 242 pass, 1 fail, 10 skip** (skips: naga/glslang/capture not built). `tsc --noEmit` rc 0.
+- The 1 fail is pre-existing on clean HEAD, not from the patches: webgpu-wgsl "default build untouched" rejects
+  `deploy/build-prod.sh`, which since OT3-1500 runs `wgsl-bake.mjs` under `OMW_WEBGPU=1`. The test needs updating to
+  allow that guarded call (a ticket, not a patch blocker).
+- Not checked on the host: GLSL compile and the WGSL bake of the new uniforms (the bake is their check).

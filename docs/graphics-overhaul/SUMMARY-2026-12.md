@@ -1,5 +1,7 @@
 # Graphics overhaul: summary for the maintainer (December 2026, passes 42-112)
 
+**Approval sheet for the six ready patches (one page, pass 118): `APPROVE-PATCHES.md`.**
+
 This page is the short version. The details are in the linked notes, in `INDEX.md` (the ranked list) and in `SESSION-LOG.md` (one section per pass). Times are milliseconds per frame (ms). The gains are estimates ("est.") from the frame profiles of 1 December on the A750 laptop; the batch in section 5 measures them. At 60 fps a frame has 16.7 ms, so 1 ms is about 6% of it. This is research only: no engine code was changed by it.
 
 ## 0. New since the last summary (passes 88-112): two patches ready for your yes
