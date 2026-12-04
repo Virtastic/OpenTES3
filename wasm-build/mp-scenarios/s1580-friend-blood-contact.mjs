@@ -1,0 +1,202 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s1580: A FRIEND'S BLOW BLEEDS ON MY SCREEN, WHERE IT LANDED (OT3-1220, OT3-1202). In the
+// single-player game every landed blow sprays blood: yours, a companion's, an NPC's. Before
+// 5ad255233 a watcher saw blood only from their own blows; 5ad255233 sprays at a body point and
+// 21b579166 (OT3-1220b) at the holder's contact point, carried on the bar report (`hit` on
+// ActorStatsDynamic -> MP_Stats). Plan: docs/graphics-overhaul/look-OT3-1220-plan.md (pass 167).
+//
+// Two clients. A strikes a wild creature (a guar when the spot has one) three times with REAL
+// swings (_realfight.mjs: the peer's avatar swings, so the peer's onHit has a native hitPos) from
+// its EAST flank, then three times from its WEST flank. B stands 300 u south of it facing north,
+// so east is the right half of B's frame and west the left half.
+//   1. Per landed blow (B's probe health drops), B's frame right after it against a control frame
+//      right before it: the blood-red pixels in a box around the creature rise, and the rise is on
+//      the struck side (east blows: right half > left half; west blows: the mirror).
+//   2. The contact point: when the peer logs `[mp] OT3-1220 hitpos x,y,z` and B logs
+//      `[mp] OT3-1220 spray x,y,z` (one-line test-hook logs; not in the tree at 08a0c784d),
+//      every spray is within 30 u of a peer contact point. Without the lines this is a SEAM
+//      (logged, not failed): the frames still prove side and presence.
+//   3. Negatives: (a) A's damage spell (castat:) drops the bar with no spray on B (vanilla puts
+//      no blood on spell damage; puppet.lua's magicFxAt window); (b) a third client C joining
+//      after the blows, whose first MP_Stats lowers the template health (a resync, not a blow),
+//      sees no spray in its first frames.
+// Renderer: S1580_RENDERER=webgpu for the WebGPU run; default WebGL2. The proof is both runs.
+// Frames: harness-out/s1580/<renderer>-*.png, kept for OT3-1202's before/after.
+// Needs an engine rebake (puppet.lua) and a peer rebuild (companion.lua, worldstate.ts boundHitPos)
+// of 21b579166 or later. RETAIL DATA + managed peer + TEST_HOOKS (snapto:, face:, equip:, castat:).
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { decodePng } from '../image-diff.mjs';
+import { focus, swingUntil, actorTapOf, bodyTarget, netBodiesInBoth } from './_realfight.mjs';
+
+export const managedPeer = true;
+export const RENDERER = process.env.S1580_RENDERER === 'webgpu' ? 'webgpu' : 'webgl2';
+const QUERY = RENDERER === 'webgpu' ? 'renderer=webgpu' : '';
+const BOOT = { retail: true, joinTimeoutMs: 420_000, renderer: RENDERER };
+const STEP = 30_000;
+export const SPOT = process.env.S1580_SPOT || '-12500,-53100,512'; // -2,-7 (s164's creatures)
+export const PREFER = ['guar', 'guar_feral', 'kwama forager', 'scrib', 'mudcrab'];
+export const WEAPON = 'iron longsword';
+export const BLOWS = 3; // per side
+export const FLANK = 90; // A's distance from the mark's centre, east or west
+export const WATCH = 300; // B south of the mark
+export const NEAR = 30; // spray to contact point, units
+export const SPELL_MAG = 5;
+const OUT = join(process.cwd(), 'harness-out', 's1580');
+
+/** Blood red: red clearly above both green and blue, and not dark. */
+export function isBlood(r, g, b) { return r >= 70 && r - Math.max(g, b) >= 45; }
+
+/** Blood-red pixel counts in the left and right halves of the centred box (fractions of the frame). */
+export function redHalves(img, box = { x0: 0.3, x1: 0.7, y0: 0.25, y1: 0.75 }) {
+  const { width: w, height: h, data } = img;
+  const x0 = Math.floor(box.x0 * w), x1 = Math.ceil(box.x1 * w), y0 = Math.floor(box.y0 * h), y1 = Math.ceil(box.y1 * h);
+  const mid = (x0 + x1) >> 1;
+  let left = 0, right = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * w + x) * 4;
+    if (isBlood(data[i], data[i + 1], data[i + 2])) { if (x < mid) left++; else right++; }
+  }
+  return { left, right };
+}
+
+/** A blow's verdict: the rise over its control frame, and whether it is on `side` ('east' = right). */
+export function blowVerdict(pre, post, side, minRise = 25) {
+  const dl = post.left - pre.left, dr = post.right - pre.right, rise = dl + dr;
+  const struck = side === 'east' ? dr : dl, far = side === 'east' ? dl : dr;
+  return { rise, struck, far, sprayed: rise >= minRise, onSide: struck > far };
+}
+
+/** The sum over a side's blows: sprayed on at least 2 of 3, and the struck half wins overall. */
+export function sideVerdict(blows) {
+  const sprayed = blows.filter((b) => b.sprayed).length;
+  const struck = blows.reduce((s, b) => s + b.struck, 0), far = blows.reduce((s, b) => s + b.far, 0);
+  return { sprayed, ok: sprayed >= Math.min(2, blows.length) && struck > far, struck, far };
+}
+
+const VEC = /(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/;
+/** Points from log lines matching `tag` ("x,y,z" after it). */
+export function pointsIn(text, tag) {
+  const out = [];
+  for (const line of String(text).split('\n')) {
+    const at = line.indexOf(tag);
+    if (at < 0) continue;
+    const m = line.slice(at + tag.length).match(VEC);
+    if (m) out.push({ x: +m[1], y: +m[2], z: +m[3] });
+  }
+  return out;
+}
+
+/** Each spray's distance to the nearest contact point; ok when all are within `near`. */
+export function contactVerdict(sprays, contacts, near = NEAR) {
+  const d = sprays.map((s) => Math.min(...contacts.map((c) => Math.hypot(s.x - c.x, s.y - c.y, s.z - c.z)), Infinity));
+  return { d, ok: sprays.length > 0 && d.every((v) => v <= near) };
+}
+
+const pose = async (c) => JSON.parse(String(await c.eval('window.omw.state.pose||"null"')) || 'null');
+const probe = async (c) => JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}');
+const netObjs = async (c) => JSON.parse(String(await c.eval('window.omw.state.netObjects||"{}"')) || '{}');
+const at = (p) => `snapto:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`;
+const face = (p) => `face:${p.x.toFixed(1)},${p.y.toFixed(1)},${(p.z + 60).toFixed(1)}`;
+
+export default async function run(ctx) {
+  mkdirSync(OUT, { recursive: true });
+  const [a, b] = await Promise.all([ctx.launchClient('bot-a', QUERY, BOOT), ctx.launchClient('bot-b', QUERY, BOOT)]);
+  const [sx, sy, sz] = SPOT.split(',').map(Number);
+  await a.cmd(`snapto:${sx},${sy},${sz}`);
+  await b.cmd(`snapto:${sx},${sy - WATCH},${sz}`);
+  await a.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 120_000, 'the cell is puppeted (the peer holds it)');
+
+  // The mark: a living netted body both clients show as one (s164), a guar first.
+  let marks = [];
+  for (const until = Date.now() + 2 * STEP; ; await ctx.sleep(1_000)) {
+    marks = netBodiesInBoth(await netObjs(a), await netObjs(b), await probe(a), await probe(b), await pose(a))
+      .sort((x, y) => ((PREFER.indexOf(x.rec) + 1 || 99) - (PREFER.indexOf(y.rec) + 1 || 99)) || (x.d - y.d));
+    if (marks.length || Date.now() > until) break;
+  }
+  assert.ok(marks.length, 'no living creature both clients show as one body near ' + SPOT);
+  const { rec: victim, key } = marks[0];
+  ctx.log(`the mark: "${victim}"${victim.startsWith('guar') ? '' : ' (no guar at the spot: SEAM, the nearest creature)'}`);
+
+  await a.cmd(`equip:${WEAPON}:16`);
+  await a.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(WEAPON)}) >= 0`, 15_000, 'the sword is in hand');
+  await a.cmd('setskill:longblade:100');
+  await a.cmd('stance:weapon');
+  await a.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the sword is drawn');
+
+  const hpOnB = async () => { const r = (await probe(b))[victim]; return r && !r.dead ? Number(r.hp) : null; };
+  const markOnA = async () => { const [pr, tap] = [await probe(a), await actorTapOf(a)]; return bodyTarget(pr, tap.last, victim, key, { now: tap.now }); };
+  const shot = async (name) => { const f = join(OUT, `${RENDERER}-${name}.png`); await b.screenshot(f); return redHalves(decodePng(readFileSync(f))); };
+  const peerLog0 = (ctx.peerLogTail?.(200_000) ?? '').length;
+  const bLog0 = b.logMatches(/./).length;
+
+  const sides = {};
+  for (const side of ['east', 'west']) {
+    const blows = [];
+    for (let i = 1; i <= BLOWS; i++) {
+      const m = (await probe(b))[victim];
+      assert.ok(m && !m.dead, `the ${victim} is gone or dead before ${side} blow ${i}`);
+      await b.cmd(at({ x: m.x, y: m.y - WATCH, z: m.z }));
+      await b.cmd(face(m));
+      await a.cmd(at({ x: m.x + (side === 'east' ? FLANK : -FLANK), y: m.y, z: m.z }));
+      await a.cmd(face(m));
+      await ctx.sleep(1_500);
+      const pre = await shot(`${side}-${i}-pre`);
+      const hp0 = await hpOnB();
+      await focus(a);
+      // One landed blow: swing until B's bar for the mark drops (the watcher's MP_Stats).
+      await swingUntil(ctx, a, markOnA, async () => { const hp = await hpOnB(); return hp !== null && hp0 !== null && hp < hp0; },
+        { reach: 110, budgetMs: 60_000 });
+      const post = await shot(`${side}-${i}-post`);
+      const v = blowVerdict(pre, post, side);
+      ctx.log(`${RENDERER} ${side} blow ${i}: hp ${hp0} -> ${await hpOnB()}; red pre L${pre.left}/R${pre.right} post L${post.left}/R${post.right}; rise ${v.rise}, struck ${v.struck}, far ${v.far}`);
+      blows.push(v);
+      await ctx.sleep(2_000);
+    }
+    sides[side] = sideVerdict(blows);
+    ctx.log(`${RENDERER} ${side}: ${JSON.stringify(sides[side])}`);
+  }
+
+  // The contact point, when the one-line logs are baked in.
+  const contacts = pointsIn((ctx.peerLogTail?.(200_000) ?? '').slice(peerLog0), '[mp] OT3-1220 hitpos');
+  const sprays = pointsIn(b.logMatches(/OT3-1220 spray/).slice(0).join('\n'), '[mp] OT3-1220 spray');
+  const contact = sprays.length && contacts.length ? contactVerdict(sprays, contacts) : null;
+  if (contact) ctx.log(`contact: ${sprays.length} spray(s), ${contacts.length} peer point(s), distances ${contact.d.map((d) => d.toFixed(1)).join(',')}`);
+  else ctx.log(`SEAM: no OT3-1220 hitpos/spray log lines (peer ${contacts.length}, B ${sprays.length}, B lines since start ${b.logMatches(/./).length - bLog0}): the ${NEAR} u check needs the one-line test-hook logs`);
+
+  // Negative (a): spell damage bleeds nothing.
+  await a.cmd('stance:none');
+  const m = (await probe(b))[victim];
+  const spPre = await shot('spell-pre');
+  const spHp0 = await hpOnB();
+  await a.cmd(`castat:${victim}:${SPELL_MAG}`);
+  await b.waitFor(`(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}];return !!r&&Number(r.hp)<${spHp0};})()`, 20_000, 'the spell dropped the bar on B').catch(() => {});
+  const spPost = await shot('spell-post');
+  const spell = blowVerdict(spPre, spPost, 'east');
+  ctx.log(`${RENDERER} spell: hp ${spHp0} -> ${await hpOnB()}; rise ${spell.rise}`);
+
+  // Negative (b): a client joining after the blows: its first MP_Stats is a resync.
+  const c = await ctx.launchClient('bot-c', QUERY, BOOT);
+  await c.cmd(at({ x: m.x - 40, y: m.y - WATCH, z: m.z }));
+  await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(victim)}]`, 60_000, 'C sees the mark');
+  await c.cmd(face(m));
+  const joins = [];
+  for (let i = 0; i < 5; i++) {
+    const f = join(OUT, `${RENDERER}-join-${i}.png`);
+    await c.screenshot(f);
+    const h = redHalves(decodePng(readFileSync(f)));
+    joins.push(h.left + h.right);
+    await ctx.sleep(600);
+  }
+  const joinSpread = Math.max(...joins) - Math.min(...joins);
+  ctx.log(`${RENDERER} join: red per frame ${joins.join(',')} (spread ${joinSpread})`);
+
+  assert.ok(sides.east.ok, `east blows: blood on B ${sides.east.sprayed}/${BLOWS}, struck half ${sides.east.struck} vs far ${sides.east.far}`);
+  assert.ok(sides.west.ok, `west blows: blood on B ${sides.west.sprayed}/${BLOWS}, struck half ${sides.west.struck} vs far ${sides.west.far}`);
+  if (contact) assert.ok(contact.ok, `a spray is over ${NEAR} u from the peer's contact point: ${contact.d.join(',')}`);
+  assert.ok(!spell.sprayed, `spell damage sprayed blood on B (rise ${spell.rise})`);
+  assert.ok(joinSpread < 25, `C's first frames after joining show a spray (resync drop bled): ${joins.join(',')}`);
+  ctx.log(`PASS ${RENDERER}: friend's blows bleed on the struck side; no blood on spell damage or a resync${contact ? '; sprays at the contact point' : ''}`);
+}

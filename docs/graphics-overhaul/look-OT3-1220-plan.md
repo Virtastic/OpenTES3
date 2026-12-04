@@ -128,3 +128,16 @@ Needs an engine rebake (puppet.lua) and a peer rebuild (companion.lua, server `b
 - **Negatives:** a resync/first MP_Stats after spawn sprays nothing; a magic-damage drop (within 1 s of a relayed
   burst) sprays nothing.
 - **Pass on both renderers.** Frames kept for OT3-1202's before/after (the same frames show the box-plane gap).
+
+## The proof scenario is written (pass 179): s1580
+
+`wasm-build/mp-scenarios/s1580-friend-blood-contact.mjs`, pinned by `server/test/s1580plan.test.ts` (3/3; tsc
+clean). Unrun (node --check). Run twice: default (WebGL2) and `S1580_RENDERER=webgpu`. A swings for real
+(the peer's avatar, so the peer's onHit has a native `hitPos`) 3 times from the mark's east flank and 3 from
+the west; B, 300 u south facing north, takes a control frame before and a frame right after each bar drop:
+blood-red pixels must rise on 2 of 3 blows and on the struck half. Negatives: A's `castat:` spell drop and a
+third client joining afterwards (resync) show no spray. The 30 u contact check runs only when the peer logs
+`[mp] OT3-1220 hitpos x,y,z` and B logs `[mp] OT3-1220 spray x,y,z`; neither line is in the tree, so today it
+is a logged SEAM (adding them is two test-hook prints, a rebake and a peer rebuild). Mark: a guar when the
+spot (`S1580_SPOT`, default s164's -2,-7) has one, else the nearest creature (logged as a SEAM). Frames are
+kept in `harness-out/s1580/` for OT3-1202's before/after.
