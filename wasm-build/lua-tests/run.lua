@@ -4770,6 +4770,32 @@ do
   check('the engine honours it for puppets only',
     cc:find('MWMP::isPuppet(mPtr.getCellRef().getRefNum()) ? 1.25f : 1.f', 1, true) ~= nil)
   package.loaded['scripts.mp.interp'] = nil
+
+print('OT3-1220: a friend\'s (or an NPC\'s) blow on a puppet shows blood on the watcher\'s screen too')
+do
+  -- The watcher never gets that CombatHit (it goes to the victim's owner), only MP_Stats' bar drop,
+  -- and puppet.lua used to bleed only after our OWN recent swing. puppet.lua needs the engine to
+  -- load, so these read its MP_Stats / MP_EffectFx handlers.
+  local src = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
+  local s = src:find('MP_Stats = function(data)', 1, true)
+  local e = s and src:find('MP_EffectFx = function(data)', s, true)
+  local body = s and e and src:sub(s, e) or ''
+  check('a health drop not from our own swing spawns blood at the body (OT3-1220)',
+    body:find('elseif not recent and not resync', 1, true) ~= nil
+    and body:find('I.Combat.spawnBloodEffect(othersBloodPos())', 1, true) ~= nil)
+  check('the first MP_Stats after a spawn (a resync, not a blow) never bleeds',
+    body:find('local resync = not statsSeen', 1, true) ~= nil
+    and body:find('statsSeen = true', 1, true) ~= nil)
+  check('a drop within 1 s of relayed magic, or while a relayed glow is live, never bleeds',
+    body:find('magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S', 1, true) ~= nil
+    and body:find('next(EffectFx.bookWanted(glowBook', 1, true) ~= nil
+    and src:find('playBurst(id); magicFxAt = core.getRealTime()', 1, true) ~= nil
+    and src:find('local OTHERS_BLOOD_MAGIC_WINDOW_S = 1.0', 1, true) ~= nil)
+  check('our own swing keeps its hit position (one spray, not two)',
+    body:find('if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then\n                        I.Combat.spawnBloodEffect(lastSwingPos)\n                    elseif not recent', 1, true) ~= nil)
+  check('the body blood point is the bounding box, above centre',
+    src:find('box.center + util.vector3(0, 0, box.halfSize.z * 0.4)', 1, true) ~= nil)
+end
 end
 
 print('players said NPCs are jerky and movement rubber-bandy: the render delay adapts to the stream (it was a fixed 40 ms, below one batch interval)')

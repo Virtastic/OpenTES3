@@ -140,6 +140,16 @@ local degraded = false
 local degradedKey = nil
 -- Backlog 310: the last local swing at this puppet; the stats drop it caused plays the feel.
 local lastSwingAt, lastSwingPos, lastPunchSoundAt = 0, nil, 0
+-- OT3-1220: blood for a blow somebody ELSE landed (a friend, an NPC). The watcher never gets
+-- that CombatHit (it goes to the victim's owner), only the bar drop; magic that hurts arrives
+-- as MP_EffectFx first, and the first MP_Stats after a spawn is a resync, not a blow.
+local statsSeen, magicFxAt = false, 0
+local OTHERS_BLOOD_MAGIC_WINDOW_S = 1.0
+local function othersBloodPos()
+    local box = self.object:getBoundingBox()
+    local util = require('openmw.util')
+    return box.center + util.vector3(0, 0, box.halfSize.z * 0.4)
+end
 local SWING_FEEL_WINDOW_S = 1.0
 local interp = Interp.new()
 -- OT3-840: POSES ARE FOR THE CELL THE BODY STANDS IN NOW. The engine hands a local event to an
@@ -1111,6 +1121,8 @@ return guard.script({
                 return before ~= nil and v and v.c ~= nil and v.c < before
             end
             local hpDrop = apply(d.health(self), data.hp)
+            local resync = not statsSeen
+            statsSeen = true
             apply(d.magicka(self), data.mp)
             local ftDrop = apply(d.fatigue(self), data.ft)
             -- THE FEEL OF THE BLOW (backlog 310): the bar drop is what actually landed on the
@@ -1141,6 +1153,10 @@ return guard.script({
                     flinch()
                     if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then
                         I.Combat.spawnBloodEffect(lastSwingPos)
+                    elseif not recent and not resync and I.Combat and I.Combat.spawnBloodEffect
+                        and core.getRealTime() - magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S
+                        and next(EffectFx.bookWanted(glowBook, core.getRealTime())) == nil then
+                        I.Combat.spawnBloodEffect(othersBloodPos()) -- OT3-1220
                     end
                 elseif ftDrop and recent then
                     if core.getRealTime() - lastPunchSoundAt > SWING_FEEL_WINDOW_S then
@@ -1203,7 +1219,7 @@ return guard.script({
             -- A resync hands the whole set over (OT3-1063 finding 013): the glows held go first.
             if data.reset == true then glowBook = EffectFx.newBook() end
             for _, id in ipairs(type(data.burst) == 'table' and data.burst or {}) do
-                if type(id) == 'string' then playBurst(id) end
+                if type(id) == 'string' then playBurst(id); magicFxAt = core.getRealTime() end
             end
             local now = core.getRealTime()
             local g = data.glow
