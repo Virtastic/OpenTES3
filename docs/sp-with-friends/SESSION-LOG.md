@@ -488,3 +488,16 @@ Cosmetic at worst; check `doc.placed` handling of a net ref's setdelete.
   - private spawns: s345, s458, s712, s725, s1556;
   - private fights and forks: s207, s560, s592, s639, s653, s660, s761, s1345;
   - summon and avatar phase tags: s107, s718, s723, s728.
+
+## Pass 50 (2026-12-04): stability pass after passes 46-49
+
+- **Pinned snapshot** (`server/` only, `ci/capped.sh 8 -- npm test`): 5210 tests, 3730 passed,
+  0 failed, 1480 skipped (no play/, wasm-build/, or retail data there).
+- **Lua runner:** 4234 passed, 0 failed.
+- **Full worktree with retail data:** 29 failures, in two root causes.
+  - **Finding 122** (OT3-1586): 28 page-cut tests threw ReferenceError.
+  - **Finding 123** (OT3-1587): every logout wrote `inventory: []`.
+- **mp-scenarios lint and plan tests** (scenariocellcase, scenarioimports, every *plan.test.ts,
+  privatespawn, questscan, sothamachine), with retail data: 250 of 250 pass.
+- Lead: run the worktree suite (with play/ and mwdata) at least once per pass. The snapshot alone
+  hides every test that reads the page.

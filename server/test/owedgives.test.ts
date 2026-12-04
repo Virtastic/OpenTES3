@@ -45,5 +45,7 @@ test('finding 098: the wiring: the credit owes, a declaration settles, the logou
   const src = (f: string) => readFileSync(join(process.cwd(), 'src', f), 'utf8');
   assert.match(src('server.ts'), /oweGive\(m, item, count, base\);\s+m\.peer\.sendEvent\('AdminGive'/);
   assert.match(src('core/playerstate.ts'), /settleOwedGives\(player, sum\)/);
-  assert.match(src('net/connection.ts'), /const owed = foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\);\s+if \(owed\.length > 0\) \{\s+markServerInv\(doc, owed\);/);
+  assert.match(src('net/connection.ts'), /const owed = this\.player!\.owedGives\?\.length \? foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\) : \[\];\s+delete this\.player!\.owedGives;\s+if \(owed\.length > 0\) \{\s+markServerInv\(doc, owed\);/);
+  // OT3-1587: a logout that owes nothing must not create inventory: [] on a doc without one.
+  assert.doesNotMatch(src('net/connection.ts'), /const owed = foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\)/);
 });
