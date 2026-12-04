@@ -2156,3 +2156,17 @@ The coordinator applied pass 168's diff as 67a3b7e3a. `server/test/hitcontact.te
 0 failed), and pins combat.cpp to include `mwmp/hitcontact.hpp` and call `bodyContact` (melee) and
 `pullOntoBody` (arrows). It skips when openmw/ or a host compiler is absent, like ledgeguard.test.ts,
 so the peer image build is unaffected. 2/2 pass, tsc clean. OT3-1202 -> Awaiting Bake/Sweep.
+
+## Pass 170 (2026-12-04): OT3-1233 ground blood written as a diff
+
+With OT3-1202 (67a3b7e3a) and OT3-1220 in code, the plan's dependencies hold. Wrote
+`~/opentes3-work/gfx-diffs-combined/look-OT3-1233.diff` (17 files, +470/-2, sha256 `8bf344c649e5`), stacked on the eight
+approval patches + looks 1237/1273/1288/1359/1350 (all fourteen apply rc 0 on a fresh archive of `0a347df90`; not on
+HEAD alone). Off on every tier (`[Game] blood decals = false`, `?blooddecals=1|0`): `MWRender::BloodDecals`, 24 quads in
+one geometry with the ripple state set lit like the ground, oldest reused, 20 s fade; one down-ray (150 u, actors
+ignored) at most per 100 ms; red blood only; no stain under water or on slopes over 40 deg; the headless peer guard
+in `World::addBloodDecal`; `openmw.vfx.spawn` `groundDecal`/`bloodType`, sent by `spawnBloodEffect` (both copies).
+Deviation: no x4 alpha gain (vertex alpha caps at 1, DXT3 not re-encoded), so softer than the plan.
+Checks: `server/test/blooddecals.test.ts` 6/6 after, 0/6 before; Lua runner case passes (4338/0, RUNNER COMPLETE) and
+fails on the old local.lua; syn.sh rc 0 on the four C++ units. README section added; look-calls.md and INDEX updated.
+Notes only: nothing applied to the repo, no bake, no sweep.

@@ -13,7 +13,7 @@ Stack check (pass 161, OpenTES3 `ac75fc182`, fresh `git archive` of HEAD; pass 1
 
 Step-2 calls still without a patch. The effort figures are estimates, not measured:
 - **OT3-1207 water splashes**: needs new particle emitters, plus hooks for bodies, arrows and wading. About 2-3 days.
-- **OT3-1233 blood on the ground** (setting, default off): needs a decal or projected-quad system with fade-out. About 2-3 days. Plan: `look-OT3-1233-plan.md` (pass 162, about 1.5-2 days).
+- **OT3-1233 blood on the ground** (setting, default off): needs a decal or projected-quad system with fade-out. About 2-3 days. Plan: `look-OT3-1233-plan.md` (pass 162, about 1.5-2 days). **Diff ready (pass 170):** `~/opentes3-work/gfx-diffs-combined/look-OT3-1233.diff` (stacked on the eight + 1237/1273/1288/1359/1350; off on every tier, `?blooddecals=1` for one boot; static test 6/6, Lua runner case, syn rc 0). A yes applies it; one engine rebake.
 - **OT3-1412 eyeshine**: needs shader work, plus a UV mask measured by hand for each of the 5 creatures. About 3 days.
 - **OT3-1184 (G3)**: depends on G1's glowMap split landing first. About 1 day after G1.
 - **OT3-1351 night horizon lift**: already has `?nightlift=1`, so it needs no new patch. Answer it from the batch stills.
@@ -166,7 +166,8 @@ None of these needs code to answer in principle; a "no" cancels the ticket.
   under a wounded actor and fade within some seconds. Nothing stays on the floor for long, it is never on by
   default, and Dwemer constructs and ghosts keep their own effects. No: today's look, unchanged.
   Reference: any combat frame from s990 or a sweep shows the "no" side; the "yes" side is what the classic
-  Morrowind mods named "blood splatter"/"blood decals" show (search Nexus Morrowind).
+  Morrowind mods named "blood splatter"/"blood decals" show (search Nexus Morrowind). The diff is written
+  (pass 170, `look-OT3-1233.diff`): red blood only, a soft stain at the texture's own alpha, gone in 20 s.
 - **OT3-1237 the loading-screen paintings.** Today, between cells, the player sees the site's own themed loading
   screen. With yes: the game's own painted splash screens (the Splash folder of the player's retail data, the ones
   Morrowind shows on the PC) fill the background behind the progress bar, picked at random, as on the desktop.
