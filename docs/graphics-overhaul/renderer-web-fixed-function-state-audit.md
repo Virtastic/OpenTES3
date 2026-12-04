@@ -230,3 +230,35 @@ only, no peer change) and lands as its own commit. The other agent's OT3-1538 Al
 RF1 and DM1 are XS and safe, so they ride the next engine bake. MC1 goes before or together with the OT3-1538
 AlphaController rework, so both use the same contract. SC1 waits for the BSA scan; if no vanilla caster is
 affected it stays P3 backlog with the spec. Harness items 29-31 are in SESSION-LOG's pending batch.
+
+## Pass 73: review of the merged OT3-1538 code (82dc48752 + 9f5cc2bc3) against the whole-colour rule
+
+**Verdict: no regression. Nothing to change before the bake.**
+
+1. **Both controllers on one node share one stateset and one uniform.** nifloader `handleMaterialControllers`
+   (nifloader.cpp ~1061-1085) adds both the AlphaController and the MaterialColorController to the node's one
+   `CompositeStateSetUpdater`, whose `setDefaults`/`apply` run every child on the same stateset
+   (statesetupdater.cpp 89-99; per update buffer 25-35, per cull visitor 61-71). So AlphaController's per-instance
+   `osg_FrontMaterial_diffuse` (controller.cpp 504-505) is the uniform that MaterialColorController's
+   `stateset->getUniform` (controller.cpp 611) finds. Both read-modify-write the same cloned `osg::Material` (the
+   second `setDefaults` clone replaces the first; both `apply`s fetch it with `getAttribute`) and push the whole Vec4:
+   MaterialColorController keeps the material's alpha (controller.cpp 574-578), AlphaController keeps its rgb
+   (514-521). Whatever the chain order, the uniform ends each frame as animated rgb + animated alpha. It does not
+   hide the animated colour. As a side effect the pair now writes a per-instance uniform, so such a node is already
+   immune to F2. A MaterialColorController alone still writes the template's shared uniform (F2, OT3-1540 / MC1
+   unchanged).
+2. **Retail data: no node has an AlphaController with a *diffuse* MaterialColorController.** A per-block scan of
+   all 7320 NIFs in the retail BSAs (controller `target` ref grouped by NiMaterialProperty; target colour from
+   `(flags>>4)&3`, nif/controller.cpp 261) finds only two meshes with both on one property: `e\magic_area.nif` and
+   `e\magic_area_dst.nif`, each with an **emissive** (3) colour controller plus an alpha controller. Different
+   uniforms, no interaction. Their emissive controller writes the template's shared `osg_FrontMaterial_emission`,
+   so they fall under F2/MC1 (two area spells overlapping pulse in step). MC1 must cover all four targets, not only
+   diffuse, as pass 72's spec already says.
+3. **TransparencyUpdater (animation.cpp 453-481).** Its OVERRIDE `osg_FrontMaterial_*` uniforms (diffuse 1,1,1,a;
+   ambient 1; emission and specular black) win over every child uniform that is not PROTECTED, so while an actor
+   is faded an animated colour on its parts (an enchant glow driven by a MaterialColorController) is flattened.
+   Desktop does exactly the same through the OVERRIDE `osg::Material` (the upstream `FIXME: overriding
+   diffuse/ambient/emissive colors`, line 458), and the glow texture effect is a separate texture unit that the
+   override does not touch. Parity, accepted; no ticket.
+
+No Plane comment on OT3-1538 was needed: (1) is not a regression.

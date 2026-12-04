@@ -1252,3 +1252,12 @@ Run-free, code read only.
   so MC1 has no inheritance risk. The OT3-1538 AlphaController code is left to its agent.
 - Pending batch: items 29-31 (+31-cost), all on the next TEST bake.
 - Plane: spec comments on OT3-1540, 1541, 1542.
+
+## Pass 73 (2026-12-04): OT3-1538 merge review
+
+- Reviewed 82dc48752 + 9f5cc2bc3 against pass 72's whole-colour rule. Alpha + MaterialColor on one node share the
+  composite updater's stateset and the one per-instance diffuse uniform, both write the whole Vec4: no regression.
+- BSA scan (7320 NIFs): only e\magic_area(_dst).nif carry both, with an emissive colour controller. MC1 must cover
+  every target colour.
+- TransparencyUpdater's OVERRIDE uniforms flatten animated colours on faded actors, as desktop does. Parity.
+- Notes in renderer-web-fixed-function-state-audit.md, "Pass 73". No Plane comment needed.
