@@ -18,7 +18,7 @@
   the holder's `scriptorders.lua` calls the new `mp.dropItem`, which drops up to what the peer actor carries
   (unequipped first, no owner), and the peer's `onItemActive` reports the ground item to everyone.
 - **Proof:** `server/test/scriptorders.test.ts` (fails before), Lua runner 4363/0 (effect args, holder handler,
-  source checks), syn-hooks ok. Needs an engine rebake (C++ + client Lua) and a peer rebuild. No scenario yet.
+  source checks), syn-hooks ok. Needs an engine rebake (C++ + client Lua) and a peer rebuild. Scenario s1576 (S'Vandra, Hlormaren Dome: A frees her, both see her right bracer on the ground, B takes it, A no longer sees it), unrun.
 
 ## Audit: actor-mutating script ops on a peer NPC from a client-class script (pass 121)
 
