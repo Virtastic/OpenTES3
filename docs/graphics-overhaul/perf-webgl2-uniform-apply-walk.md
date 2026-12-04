@@ -1661,3 +1661,160 @@ diff -uN a/wasm-build/webgpu/test/wg_leaf_test.cpp b/wasm-build/webgpu/test/wg_l
 ```
 
 </details>
+
+## UA1 step 3 diff (pass 108)
+
+Pass 108 (2026-12-04), run-free: no bake, no harness, no docker. Step 3 turns the WebGL2 leaf on from the page,
+with `?glleaf=0` (or `window.__omwGlLeaf = false` before boot) to turn it off. Step 3 alone is 2 files, +67/-1;
+**steps 1-3 combined** are 10 files, +549/-135, saved as `~/opentes3-work/gfx-diffs-pass108/ua1-step1-3.diff`
+(step 3 alone: `step3c.diff` beside it). Not applied: notes only.
+
+**Where the call goes, and why there.** Pass 107 required the call to run before `main()` makes the viewer,
+because `omw_gl_fastleaf_start` sets the cull visitor *prototype* and `SceneView` clones the prototype when the
+viewer is built. Read in `play/index.html` (OpenTES3 `e3832514f`):
+- `Module.preRun` (:2838) runs before the wasm instance exists, so `Module._omw_gl_fastleaf_start` is not there
+  yet. Too early.
+- `Module.onRuntimeInitialized` (:5503) runs after instantiation and before emscripten's `callMain`
+  (`doRun`: `initRuntime` -> `onRuntimeInitialized` -> `preMain` -> `callMain`). It already calls
+  `window.omwRendererEngineReady(Module)` (:5512), which is where `omw_webgpu_start` is called (:2239) for the same
+  reason (its comment at :2213: "after instantiation and BEFORE main() creates the GL context").
+- Anything later (the frame pump, the `[boot]` marks, the engine's own Lua) runs after the viewer exists, so the
+  prototype would never be cloned and the leaf would silently stay off.
+So pass 105's choice stands: `omwRendererEngineReady`. The call sits on **both** WebGL2 exits of that function:
+the normal one (`!r || r.chosen !== 'webgpu'`, which covers a default boot where `__omwRenderer` may be unset) and
+the `engine-without-webgpu` fallback. It never runs on a WebGPU boot (the bridge's `RecordingCullVisitor` owns the
+prototype; `omw_gl_fastleaf_start` would return 0 there anyway).
+
+**What the page does.**
+- New top-level `omwGlLeafStart(M, r, search, flag)` returns `'webgpu' | 'off' | 'absent' | 'on' | 'refused' |
+  'threw'`. `?glleaf=0` matches exactly (`glleaf=01` does not); `absent` is an engine without the export (any bake
+  before step 2, or a non-`OMW_WEBGPU` link), which stays silent.
+- `omwRendererEngineReady` stores the result in `window.__omwGlLeafState` (for harness and `frame-profile.mjs` rows)
+  and logs one `[gl] fast uniform leaf: on|off` line; `refused`/`threw` log as `err` so they reach `/clientlog`.
+- No HUD, no chat line (clean-HUD rule): the log line is the debug console only.
+
+**Test (fails before, passes after).** New `server/test/glleaf-page.test.ts` (skips when `play/` is absent, as the
+peer image build needs): the helper's six outcomes, `?glleaf=0` and the flag never call the engine, a WebGPU boot
+never calls it; and statically that `omwRendererEngineReady` calls it on both WebGL2 exits, before
+`_omw_webgpu_start()`, that `omwRendererEngineReady(Module)` sits in `onRuntimeInitialized`, and that there is exactly
+one caller of `_omw_gl_fastleaf_start(`. On the head without the diff both fail (`omwGlLeafStart is missing`; no call in
+`omwRendererEngineReady`).
+
+**Verified.**
+- `git apply --check` clean on a full `git archive e3832514f` copy, then applied; `play/index.html`, the new test and
+  `osg_gl_fastleaf.cpp` byte-identical to the edited copies.
+- `node --check` on all 6 inline `<script>` blocks of the applied `play/index.html`: 0 failures.
+- On the applied copy, through `ci/capped.sh 4`: `glleaf-page`, `renderer-select`, `webgpu-perf`, `webgpu-wgsl`:
+  **107 tests, 99 pass, 0 fail, 8 skipped** (the 8 are pass 107's skips).
+- Against the pass 104 diffs at this head: UA1 then WT1+BR1, SG1, GG1/GG2, AU1 all apply with `git apply`, and each
+  of the four before UA1 too; `bash -n link-openmw.sh` on the all-six result. See INDEX.md "Apply order".
+
+**Still owed (all need a bake).** The em++ compile of `fast_uniforms.cpp`/`osg_gl_fastleaf.cpp`;
+`grep -c omw_gl_fastleaf_start play/openmw.js` = 1; a WebGL2 boot logs `[gl] fast uniform leaf: on`; step 3's parity
+(`?glcount=1` call count and (location, value) hash equal between `glleaf=0` and default over 120 still frames, s989/
+s990 WebGL2 image diff max 0, a post-processing relink case) and its measurement (uniform walk self time <= 1.2 ms,
+p50 -2 ms on the Dec 1 views). If parity fails, the page default flips to off (`__omwGlLeaf = false`) rather than a
+revert. Step 4 (UA2) waits for those numbers.
+
+<details><summary>The step 3 diff (on top of steps 1+2)</summary>
+
+```diff
+diff -uN a/play/index.html b/play/index.html
+--- a/play/index.html
++++ b/play/index.html
+@@ -2210,6 +2210,16 @@
+      setTimeout(function(){ location.reload(); }, 2500);
+      return true;
+    };
++   // OT3-1510 (UA1 step 3): start the engine's WebGL2 fast uniform leaf (osg_gl_fastleaf.cpp).
++   // Returns what happened: 'webgpu' (not a WebGL2 boot), 'off' (?glleaf=0 or
++   // window.__omwGlLeaf === false), 'absent' (an engine without the export), 'on', 'refused'
++   // (another renderer's cull visitor is already the prototype) or 'threw'.
++   function omwGlLeafStart(M, r, search, flag){
++     if (r && r.chosen === 'webgpu') return 'webgpu';
++     if (/[?&]glleaf=0(?:&|$)/.test(search || '') || flag === false) return 'off';
++     if (!M || typeof M._omw_gl_fastleaf_start !== 'function') return 'absent';
++     try { return M._omw_gl_fastleaf_start() ? 'on' : 'refused'; } catch (e) { return 'threw'; }
++   }
+    // Called from Module.onRuntimeInitialized, after instantiation and BEFORE main() creates the
+    // GL context. The only point where the page can see whether this engine was baked with
+    // WebGPU (the export) and still move the GL context off #canvas: a canvas holds one context
+@@ -2218,10 +2228,18 @@
+    window.omwRendererEngineReady = function(M){
+      var r = window.__omwRenderer;
+      window.__omwEngineWebGpu = !!(M && typeof M._omw_webgpu_start === 'function');
+-     if (!r || r.chosen !== 'webgpu') return;
++     // OT3-1510 (UA1 step 3): a WebGL2 boot swaps OSG's uniform walk for the fast leaf. Here,
++     // because the leaf is a cull visitor prototype and main() clones it when it makes the viewer.
++     var glLeaf = function(){
++       var s = omwGlLeafStart(M, r, location.search, window.__omwGlLeaf);
++       window.__omwGlLeafState = s;
++       if (s !== 'absent' && s !== 'webgpu') append('[gl] fast uniform leaf: ' + s, s === 'on' || s === 'off' ? undefined : 'err');
++     };
++     if (!r || r.chosen !== 'webgpu') { glLeaf(); return; }
+      if (typeof M._omw_webgpu_start !== 'function') {
+        r.chosen = 'webgl2'; r.fellBack = true; r.reason = 'engine-without-webgpu';
+        append(omwRendererLine(r, null), 'err');
++       glLeaf();
+        return;
+      }
+      var main = document.getElementById('canvas');
+diff -uN a/server/test/glleaf-page.test.ts b/server/test/glleaf-page.test.ts
+--- a/server/test/glleaf-page.test.ts
++++ b/server/test/glleaf-page.test.ts
+@@ -0,0 +1,52 @@
++// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
++// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
++// OT3-1510 (UA1 step 3): a WebGL2 boot starts the engine's fast uniform leaf, ?glleaf=0 keeps
++// OSG's walk. The leaf is a cull visitor prototype that main() clones when it makes the viewer,
++// so the call must run from Module.onRuntimeInitialized (omwRendererEngineReady), never later.
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { existsSync, readFileSync } from 'node:fs';
++import { pageFn } from './pagecut';
++
++const indexUrl = new URL('../../play/index.html', import.meta.url);
++const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
++const html = existsSync(indexUrl) ? readFileSync(indexUrl, 'utf8') : '';
++type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
++
++const leaf = (): Any => {
++  const src = pageFn(html, 'omwGlLeafStart');
++  assert.ok(src, 'omwGlLeafStart is missing from play/index.html');
++  return new Function(`${src}; return omwGlLeafStart;`)();
++};
++
++test('omwGlLeafStart: on for WebGL2, off by ?glleaf=0 or the flag, never on a WebGPU boot', opts, () => {
++  const f = leaf();
++  let calls = 0;
++  const M = { _omw_gl_fastleaf_start: () => { calls++; return 1; } };
++  assert.equal(f(M, null, '?nomw', undefined), 'on');
++  assert.equal(f(M, { chosen: 'webgl2' }, '', undefined), 'on');
++  assert.equal(calls, 2);
++  assert.equal(f(M, { chosen: 'webgpu' }, '', undefined), 'webgpu');
++  assert.equal(f(M, null, '?nomw&glleaf=0', undefined), 'off');
++  assert.equal(f(M, null, '?glleaf=0&x=1', undefined), 'off');
++  assert.equal(f(M, null, '?glleaf=01', undefined), 'on', 'only the exact value turns it off');
++  assert.equal(f(M, null, '', false), 'off');
++  assert.equal(calls, 3, 'off and webgpu never call the engine');
++  assert.equal(f({}, null, '', undefined), 'absent');
++  assert.equal(f({ _omw_gl_fastleaf_start: () => 0 }, null, '', undefined), 'refused');
++  assert.equal(f({ _omw_gl_fastleaf_start: () => { throw new Error('x'); } }, null, '', undefined), 'threw');
++});
++
++test('the leaf starts from omwRendererEngineReady, on both WebGL2 exits, before main()', opts, () => {
++  const ready = /window\.omwRendererEngineReady = function\(M\)\{([\s\S]*?)\n   \};/.exec(html);
++  assert.ok(ready, 'omwRendererEngineReady not found');
++  const body = ready[1]!;
++  assert.match(body, /omwGlLeafStart\(M, r, location\.search, window\.__omwGlLeaf\)/);
++  assert.match(body, /if \(!r \|\| r\.chosen !== 'webgpu'\) \{ glLeaf\(\); return; \}/);
++  assert.match(body, /r\.reason = 'engine-without-webgpu';[\s\S]*?glLeaf\(\);\s*return;/);
++  assert.ok(body.indexOf('glLeaf()') < body.indexOf('_omw_webgpu_start()'), 'never after WebGPU starts');
++  // onRuntimeInitialized runs before emscripten's callMain: that is where the viewer is made.
++  const init = html.indexOf('onRuntimeInitialized: function(){');
++  assert.ok(init > 0 && html.indexOf('omwRendererEngineReady(Module)', init) > init);
++  assert.equal((html.match(/_omw_gl_fastleaf_start\(/g) || []).length, 1, 'one caller');
++});
+```
+
+</details>

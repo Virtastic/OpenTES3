@@ -104,6 +104,25 @@ openmw/components, settings-default.cfg, play/index.html):
   2-minute walk per renderer for the ms column above. A failing item is switched off by its URL flag in the page
   defaults, not reverted, so the other four still ship.
 
+### UA1 against the five (pass 108)
+
+UA1 (OT3-1510) steps 1-3 combined (`~/opentes3-work/gfx-diffs-pass108/ua1-step1-3.diff`, 10 files, +549/-135:
+`fast_uniforms.{hpp,cpp}`, `osg_gl_fastleaf.cpp`, `osg_wgpu_bridge.cpp`, `link-openmw.sh`, `wg_leaf_test.cpp`,
+`play/index.html`, `webgpu-perf`/`webgpu-wgsl` guards, new `glleaf-page.test.ts`), checked at `e3832514f`:
+
+| diff | shared files with UA1 | textual conflict |
+|---|---|---|
+| WT1+BR1 | `osg_wgpu_bridge.cpp` (BR1 arms its gate in `WgRenderLeaf::render`) | none: `git apply` clean in either order |
+| SG1 | `play/index.html` | none |
+| GG1/GG2 | `link-openmw.sh` | none |
+| AU1 | `link-openmw.sh` | none |
+
+- All six apply with `git apply` with UA1 first or last; `bash -n link-openmw.sh` passes on the result.
+- **Measurement overlap, not a conflict:** GG1/GG2 and UA1 both cut WebGL2 `glUniform*` cost (GG1 the glue per
+  call, UA1 the number of OSG walks/finds). In one bake, A/B each with its own switch (`?glglue=0`, `?glleaf=0`)
+  against both on, or the ms column double counts. UA1's parity uses `?glcount=1`, which GG1's glue does not change.
+- UA1 needs an engine rebake only (no builder rebuild), so it can ride the same bake as the five.
+
 ## Bake order (from `archive/order-of-work-top10-realism.md`)
 
 - **A (release 5):** `e0a2ba654` (AA actually runs), plus OT3-1069 A1 and A2 (atlas accepts 8 px mip chains; rejection counters). Judged by s1068 on/off per tier with no parse errors, s1283 with A3, and s1281.
