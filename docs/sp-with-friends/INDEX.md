@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 075.
+The next finding is 076.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -195,3 +195,4 @@ The next finding is 075.
 | 072 | A scripted door's local written as it teleports (Cavern of the Incarnate's state 10 -> 0) was dropped as out of reach: the door replays its countdown and pulls the player back in (live: the census doors' drops) | scripts, persistence, doors | medium | fixed, unbaked (peer; OT3-1504) | [072](072-door-local-lost-on-teleport.md) |
 | 073 | A gold pile (gold_005/010/025/100) picked up was logged as unexplained gold: the credit named the pile, the pack holds gold_001 x value (live: 50 gold in Seyda Neen) | anti-cheat false positive (observe), items | low-medium (operations) | fixed, unbaked (peer). The lighthouse book lead is in the file, not resolved | [073](073-gold-pile-pickup-unexplained.md) |
 | 074 | A drop picked up again before the server named it (ObjectSpawnAck) was a silent native take: the placement stood, the item stayed in the world for everyone while the dropper kept it | items, duplication | medium | fixed, unbaked (engine: client Lua; OT3-1508) | [074](074-drop-repicked-before-ack.md) |
+| 075 | A birthsign or race changed during character creation kept the old one's ability (live: `elfborn ability` refused as spell_protected in the census office) | chargen, anti-cheat false positive, persistence | medium | fixed, unbaked (OT3-1509, peer) | [075](075-chargen-sign-change-keeps-old-ability.md) |

@@ -1578,6 +1578,13 @@ export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: '
   const t = ctx.spellType?.(id);
   const isProtected = t === SPELL_ABILITY || t === SPELL_CURSE || PROTECTED_SPELL_ID.test(id);
   if (isProtected) {
+    // OT3-1509 (finding 075): CHARACTER CREATION SWAPS ABILITIES. A race or birthsign changed
+    // (the review dialog in the Census and Excise Office, or going back a step) takes the old
+    // one's abilities out of the book (MWMechanics::CharacterCreation); any race and sign is
+    // the player's to pick there, so the removal stands. Refused, the record kept the old sign's
+    // ability next to the new one's (live: "elfborn ability" with a later sign), for good.
+    // Never the transformations: chargen gives none of them.
+    if (player.inChargen === true && !PROTECTED_SPELL_ID.test(id)) return true;
     if (cureCheck.causes(player).includes('quest')) return true;
     if (transformationRemoval(ctx.store?.getCached(player.charId), id, src, adding)) return true;
     // A curse (SPDT 4) that is not vampirism/lycanthropy/corprus also goes with a Remove Curse
