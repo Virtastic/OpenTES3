@@ -18,6 +18,7 @@
 --
 -- Pure: every engine touch (clock, wire, sound, page) is injected, so wasm-build/lua-tests/run.lua
 -- executes the state machine directly.
+local shared = require('scripts.mp.shared') -- finding 104: cellsVisible
 local l10n = require('scripts.mp.l10n') -- OT3-721: the *_TEXT tables hold message codes
 local M = {}
 
@@ -393,7 +394,9 @@ function M.new(deps)
         if ctx.combat then return 'combat' end
         if ctx.knocked then return 'knocked' end
         if ctx.pos and not o.unplaced then
-            if o.cellKey and ctx.cellKey and o.cellKey ~= ctx.cellKey then return 'too_far' end
+            -- Finding 104: a body just across an exterior border is in our space (the server's
+            -- inRange takes it); only an interior or a far cell is too far.
+            if o.cellKey and ctx.cellKey and not shared.cellsVisible(o.cellKey, ctx.cellKey) then return 'too_far' end
             if dist(o, ctx.pos) > num(S.flag.range, 150) + M.RANGE_SLACK then return 'too_far' end
         end
         return nil
@@ -410,7 +413,7 @@ function M.new(deps)
         local best, bestD = nil, nil
         local range = num(S.flag.range, 150)
         for id, o in pairs(S.others) do
-            if not o.unplaced and not o.held and (not o.cellKey or not ctx.cellKey or o.cellKey == ctx.cellKey) then
+            if not o.unplaced and not o.held and (not o.cellKey or not ctx.cellKey or shared.cellsVisible(o.cellKey, ctx.cellKey)) then
                 local d = dist(o, ctx.pos)
                 if d <= range then
                     local dx, dy = o.x - ctx.pos.x, o.y - ctx.pos.y

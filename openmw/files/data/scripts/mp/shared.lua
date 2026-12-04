@@ -21,6 +21,19 @@ function shared.cellKeyOf(cell)
     return string.lower(cell.name)
 end
 
+-- OT3-1063 (finding 104): can a thing in cell key `a` be seen (and measured against) from `b`?
+-- The same cell, or two neighbouring exterior cells (Vvardenfell's exterior is one coordinate
+-- space; Seyda Neen, Balmora and Vivec straddle borders). The Lua twin of the server's
+-- cellsVisible (server/src/core/movement.ts). nil on either side: false.
+function shared.cellsVisible(a, b)
+    if a == nil or b == nil then return false end
+    if a == b then return true end
+    local ax, ay = string.match(tostring(a), '^(-?%d+),(-?%d+)$')
+    local bx, by = string.match(tostring(b), '^(-?%d+),(-?%d+)$')
+    if not ax or not bx then return false end
+    return math.abs(tonumber(ax) - tonumber(bx)) <= 1 and math.abs(tonumber(ay) - tonumber(by)) <= 1
+end
+
 -- OT3-566: IS THIS OBJECT IN THE CELL A FORWARDED CLAIM NAMES? The wire resolves a RefNum to
 -- the object wherever this engine has it loaded, and the server reach-checks only the cell the
 -- client named, so a client naming its own cell and a far object's ref reached that object

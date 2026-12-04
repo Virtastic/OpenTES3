@@ -14810,7 +14810,8 @@ do
   for _, case in ipairs({
     { 'releasing the key', { activateHeld = false }, 'released' },
     { 'walking out of range', { pos = { x = 0, y = 300, z = 0 } }, 'too_far' },
-    { 'a different cell', { cellKey = '1,0' }, 'too_far' },
+    { 'a different cell (an interior)', { cellKey = 'balmora, guild of mages' }, 'too_far' },
+    { 'an exterior two cells over', { cellKey = '2,0' }, 'too_far' },
     { 'opening a menu', { uiMode = 'Interface' }, 'menu' },
     { 'drawing / attacking', { combat = true }, 'combat' },
     { 'being knocked down', { knocked = true }, 'knocked' },
@@ -14826,6 +14827,24 @@ do
   sent = {}
   s.onReviveState(ev({ id = 2, bleedMs = 25000, reason = 'too_far' }))
   check('the server cancelling our hold: stop, say why, no second cancel', not s.reviving() and #sent == 0 and s.msg.text == 'You moved too far away.' and sounds[1] == 'loop_stop')
+
+  -- Finding 104: a friend down just across an exterior border (we stand in 1,0 at x 8200, they
+  -- fell in 0,0 at x 8150): the prompt shows and a hold is not cancelled, as the server allows.
+  do
+    local b = mk()
+    b.onDowned(ev({ id = 2, bleedMs = 30000, downs = 1, cellKey = '0,0', x = 8150, y = 0, z = 0 }))
+    b.names[2] = 'Ann'
+    local AT = { pos = { x = 8200, y = 0, z = 0 }, yaw = -math.pi / 2, cellKey = '1,0', activateHeld = false }
+    b.tick(ctx(AT))
+    check('finding 104: a body across the border, in range: the prompt names them', b.prompt and b.prompt.id == 2)
+    b.revive = { id = 2, state = 'holding', holdMs = 5000, at = t, pressedAt = t }
+    AT.activateHeld = true
+    check('finding 104: holding across the border is not too_far', b.cancelCause(ctx(AT)) == nil, tostring(b.cancelCause(ctx(AT))))
+    package.loaded['scripts.mp.shared'] = nil
+    local sh = require('scripts.mp.shared')
+    check('finding 104: shared.cellsVisible', sh.cellsVisible('0,0', '1,-1') and sh.cellsVisible('ald-ruhn', 'ald-ruhn')
+      and not sh.cellsVisible('0,0', '2,0') and not sh.cellsVisible('0,0', 'ald-ruhn') and not sh.cellsVisible(nil, '0,0'))
+  end
 
   -- someone else's hold: marker shows it, prompt hidden, our press refused locally
   s.onReviveState(ev({ id = 2, byId = 5, holdMs = 5000, bleedMs = 25000 }))
