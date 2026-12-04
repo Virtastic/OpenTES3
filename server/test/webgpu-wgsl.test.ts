@@ -140,9 +140,15 @@ test('coverage: names every scene template the walk never requested and every om
 });
 
 test('default build untouched: no build script runs the bake, no WGSL in fsroot, the capture is ?shaderlog=1 only', opts, () => {
-  for (const f of [['Dockerfile'], ['wasm-build', 'link-openmw.sh'], ['deploy', 'build-prod.sh']]) {
+  for (const f of [['Dockerfile'], ['wasm-build', 'link-openmw.sh']]) {
     assert.doesNotMatch(read(...f), /wgsl-bake|fetch-shader-tools|shaderlog|permutations\.mjs|wgsl-prep|shader_expand|corpus\.host/, f.join('/'));
   }
+  // OT3-1500: build-prod.sh rebakes the WGSL on the host before the engine build, but ONLY for an
+  // OMW_WEBGPU=1 build; outside that block it runs no shader tooling, so the default build is untouched.
+  const bp = read('deploy', 'build-prod.sh');
+  const gated = /\n(\s*)if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then\n[\s\S]*?\n\1fi\n/.exec(bp);
+  assert.ok(gated && /wgsl-bake\.mjs/.test(gated[0]), 'build-prod.sh rebakes the WGSL inside the OMW_WEBGPU=1 block');
+  assert.doesNotMatch(bp.replace(gated![0], '\n'), /wgsl-bake|fetch-shader-tools|shaderlog|permutations\.mjs|wgsl-prep|shader_expand|corpus\.host/, 'deploy/build-prod.sh outside the OMW_WEBGPU=1 block');
   // The host tooling (and the >1 GB .tools/ with the Rust toolchain) never reaches the docker
   // build context; the WGSL the OMW_WEBGPU=1 link packs (wgsl/out, wgsl/templates) does.
   const di = read('.dockerignore').split('\n').map((l) => l.trim());
