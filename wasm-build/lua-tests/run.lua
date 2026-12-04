@@ -22602,7 +22602,9 @@ do
     world = { createObject = function(id, n) return { moveInto = function() store[id] = (store[id] or 0) + n end } end },
     lootStore = function() return storeObj end,
     types = { Actor = { inventory = function() return { getAll = function() return packItems(pack) end } end },
-      Item = { itemData = function() return {} end } }, -- OT3-975: applyContainerDelta reads states
+      Item = { itemData = function() return {} end }, -- OT3-975: applyContainerDelta reads states
+      -- finding 160: applyContainerDelta resolves a Container first; arrille is a merchant (an Actor).
+      Container = { objectIsInstance = function() return false end } },
     reconcile = require('scripts.mp.reconcile'),
     core = { getRealTime = function() return t end },
     snapshotContainer = function() local c = {}; for id, n in pairs(store) do c[id] = n end; return c end,
@@ -26535,4 +26537,7 @@ check(string.format('no handler, tick or batch entry failed unexpectedly anywher
 print('\n' .. guardSummary .. hookLine)
 
 print(string.format('\n%d passed, %d failed', pass, fail))
+-- OT3-1633: run.sh requires this exact line. A stub that throws aborts the chunk before here, and the
+-- partial output (all "ok", no FAIL) must never read as a green run.
+print('RUNNER COMPLETE')
 os.exit(fail == 0 and 0 or 1)
