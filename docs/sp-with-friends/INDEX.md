@@ -183,7 +183,7 @@ States as they were at that conversion; Plane has the current ones.
 | 066 | A friend in your party who helped kill your Hircine's aspect got BM_WildHunt 92 in their own journal: the aspect's OnDeath ran on their engine (class table on) | per-character world, parties, quests (Bloodmoon, Hircine's Hunt), kill effects | medium | DECIDED (2026-12-01, delegated): OnDeath only for characters whose own world had the actor. Fixed, unbaked (aa2b7b532: peer). s1344 (14e01c73e) plays it, not run. Queue item 3's other reads (the Karrod duel, Hircine's hall): no other defect (in the file) | [066](066-friend-kills-hunters-aspect-gets-the-stage.md) |
 ## Open findings
 
-The next finding is 104.
+The next finding is 116.
 
 | # | Finding | Category | Severity | Status | File |
 |---|---|---|---|---|---|
@@ -235,3 +235,4 @@ The next finding is 104.
 | 112 | Under partyCredit = "any", the stage after a skipped one (journey, dream, body, ending choice) copied a friend past it (TR_SothaSil 10 -> 50 past the Clockwork City trip). Audit table of every rule: [party-credit-rules.md](party-credit-rules.md) | parties, quests | low | fixed, unbaked (peer; OT3-1569) | [112](112-any-rule-jumps-own-stage.md) |
 | 113 | A purchase from a merchant's owned crates or shelf items (the Barter window sells them: 13,536 loose items, 2,599 crates in retail) was never reported: the item came back for the buyer at the next cell load | barter, items, duplication | medium | fixed, unbaked (engine: objects.lua; OT3-1572) | [113](113-barter-owned-crates-and-shelves.md) |
 | 114 | A refused shelf purchase (finding 113) was taken back out of the pack but the gold was never refunded | barter, items | low-medium | fixed, unbaked (engine: objects.lua; OT3-1573). Neighbour-cell gap: 0 retail cases | [114](114-barter-shelf-refusal-not-refunded.md) |
+| 115 | A script-placed effect ring (glenmoril_ring_bm, hroldar_ring, ulfgar_ring, ritual_ring) stayed placed after its own SetDelete: every later visitor, and the placer after a relog, rebuilt it and replayed its visual | scripts, placements, multiplayer visuals | low | fixed, unbaked (server; OT3-1575) | [115](115-script-deleted-placement-kept.md) |

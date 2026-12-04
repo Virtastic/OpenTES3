@@ -5521,6 +5521,32 @@ export class WorldState {
       if (rec !== undefined) this.payCapturedDeath(cellKey, ref.key, rec, 'kill', causerCharId);
     }
     this.onScriptEffect?.(effect);
+    // Finding 115: A SCRIPT'S SetDelete OF A PLACEMENT IT MADE ENDS THE PLACEMENT. Retail's
+    // effect rings (glenmoril_ring_bm, hroldar_ring, ulfgar_ring, ritual_ring) are PlaceAtPC'd,
+    // cast their visual, disable and SetDelete themselves 3 s later. The placement (OT3-75) was
+    // stored and nothing removed it, so every later visitor's engine (and the placer's after a
+    // relog) built the ring again and its script replayed the spell. Only the placer's own report
+    // (or the peer's) counts: anyone else could delete a friend's drop this way.
+    if (kind === 'setdelete' && args.deleted !== false && args.order !== true && ref.kind === 'net') {
+      this.enqueue(async () => {
+        if (!this.cells.has(cellKey)) return; // no doc, no placement: mint none
+        const doc = await this.cells.get(cellKey);
+        const p = doc.placed[ref.key];
+        if (!p || (p as { actor?: boolean }).actor === true) return;
+        if (!player.system && p.byAccount !== player.accountKey) return;
+        delete doc.placed[ref.key];
+        delete doc.moved[ref.key];
+        delete doc.locks[ref.key];
+        delete doc.unlocked?.[ref.key];
+        delete doc.traps?.[ref.key];
+        delete doc.disarmed?.[ref.key];
+        delete doc.doors[ref.key];
+        delete doc.containers[ref.key];
+        this.cells.markDirty(cellKey);
+        this.relayCell(cellKey, 'ObjectDelete', { net: ref.netId, cellKey, byId: player.id });
+        log('info', 'world.placed_script_deleted', { cellKey, netId: ref.netId, recordId: p.recordId, by: player.name, script: script ?? null });
+      }, cellKey);
+    }
     // OT3-291: the client withheld it from its puppet; the holder must carry it out.
     // OT3-561: only with [sharing] scriptClasses on. With it off an honest engine never marks an
     // order (puppets.hpp ordersPuppet needs a class table), so an order then is a forged one: any
