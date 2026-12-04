@@ -1369,6 +1369,22 @@ function objects.ownedTakes(packBefore, packNow, stockBefore, stockNow, crates, 
     return out
 end
 
+-- OT3-1063 finding 139: HOW MANY OF A LOOSE STACK ARE STILL ON THE SHELF. A whole stack bought is
+-- not a copy: ItemModel::moveItem hands the world ref itself to the buyer's pack (addNewStack
+-- copies the LiveCellRef with its RefNum, and registerPtr points the Lua object at the pack copy).
+-- The object listed at the open is then still valid, with its count (1), inside the player's
+-- inventory; read as "still on the shelf", the purchase was never reported (proof f694ab05,
+-- s1553: '1 crate and 0 shelf'). Only a ref still in the world, outside any container, counts.
+function objects.shelfLeft(obj, n)
+    local ok, left = pcall(function()
+        if not (obj and obj:isValid()) then return 0 end
+        if obj.parentContainer ~= nil or obj.cell == nil then return 0 end -- moved into a pack
+        return obj.count or 0
+    end)
+    if ok and type(left) == 'number' then return left end
+    return n
+end
+
 -- OT3-1063 finding 113: said at the close, before the merchant's watch is let go, so a crate's
 -- take settles with this trade's purse (a refused one is refunded, settleBarter). A crate the
 -- server has no row for yet is opened first with the stock it held before the trade (the
@@ -1378,10 +1394,7 @@ function objects.reportOwnedSources(session, packNow, linkWatch)
     local owned = session and session.owned
     if not owned or (#owned.crates == 0 and #owned.shelf == 0) then return end
     for _, c in ipairs(owned.crates) do c.now = snapshotContainer(c.obj, false) or c.before end
-    for _, s in ipairs(owned.shelf) do
-        local okL, left = pcall(function() return s.obj:isValid() and s.obj.count or 0 end)
-        s.left = okL and left or s.n
-    end
+    for _, s in ipairs(owned.shelf) do s.left = objects.shelfLeft(s.obj, s.n) end
     local stockNow = session.obj and session.obj:isValid() and snapshotContainer(session.obj, true) or nil
     local t = objects.ownedTakes(session.pack, packNow, session.stock, stockNow or session.stock, owned.crates, owned.shelf)
     local opened = {}

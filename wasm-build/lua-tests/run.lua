@@ -18394,6 +18394,27 @@ do
   objects.onBarterClose()
   check('a trade that bought nothing from the crates or shelves reports nothing',
     #sent('ContainerOpRequest') == 1 and #sent('ObjectTakeRequest') == 1)
+  -- finding 139 (proof f694ab05, s1553 '1 crate and 0 shelf'): a whole loose stack bought is handed
+  -- to the pack as the same ref (ItemModel::moveItem -> addNewStack keeps the RefNum): the object
+  -- listed at the open stays valid, count 1, now inside the player's inventory. It was read as still
+  -- on the shelf and the purchase was never reported.
+  do
+    local shop = merchant.cell
+    local staff = { id = 's9', recordId = 'silver staff', count = 1, contentFile = 'morrowind.esm',
+      owner = { recordId = 'arrille' }, isValid = ok, cell = shop }
+    check('shelfLeft: a loose item still in the world counts as on the shelf', objects.shelfLeft(staff, 1) == 1)
+    local sess = { obj = merchant, pack = { gold_001 = 100 }, stock = {},
+      owned = { crates = {}, shelf = { { obj = staff, rec = 'silver staff', n = 1,
+        ck = "Seyda Neen, Arrille's Tradehouse", addr = { ref = staff } } } } }
+    -- the trade moved the ref itself into the pack
+    staff.cell, staff.parentContainer = nil, me
+    local before = #sent('ObjectTakeRequest')
+    objects.reportOwnedSources(sess, { gold_001 = 40, ['silver staff'] = 1 })
+    local tk = sent('ObjectTakeRequest')[before + 1]
+    check('a whole loose stack moved into the pack by the trade is reported as a shelf purchase',
+      tk ~= nil and tk.ref == staff and tk.itemId == 'silver staff' and tk.n == 1)
+    if tk then objects.handlers.MP_ObjectTakeResult({ opId = tk.opId, ok = true }) end
+  end
   -- pure: the merchant's own pack goes first; a crate fall the pack does not show is not ours
   local t = objects.ownedTakes({ gold_001 = 100 }, { gold_001 = 10, iron_dagger = 2 }, { iron_dagger = 1 }, {},
     { { before = { iron_dagger = 2 }, now = { iron_dagger = 0 } } }, { { rec = 'iron_dagger', n = 1, left = 0 } })
