@@ -1,5 +1,5 @@
 {
-  "_about": "OT3-1065: one comment per file in docs/graphics-overhaul/ (not archive/), heading '📎 <filename>' with the full content in <pre>. When a file changes, UPDATE that comment by this id; a new note gets a new comment. Reset 2026-12-01 at the conversion into tickets. Reset again 2026-12-01 at the second conversion (OT3-1169..OT3-1359): the 46 converted notes' comments were deleted.",
+  "_about": "OT3-1065: one comment per file in docs/graphics-overhaul/ (not archive/), heading '\ud83d\udcce <filename>' with the full content in <pre>. When a file changes, UPDATE that comment by this id; a new note gets a new comment. Reset 2026-12-01 at the conversion into tickets. Reset again 2026-12-01 at the second conversion (OT3-1169..OT3-1359): the 46 converted notes' comments were deleted.",
   "workitem_id": "98ca42df-9e6e-4cb6-a606-0a3f9abbea14",
   "comments": {
     "STANDING-INSTRUCTIONS.md": "a11ccf52-079a-4cac-a429-2c0c4679a780",
@@ -16,6 +16,8 @@
     "perf-local-map-rtt-cell-crossing.md": "1664c1b8",
     "perf-webaudio-listener-fanout.md": "5f4cc095-c602-4cc8-bb06-ce713ebea980",
     "perf-webgpu-draw-timers-in-production.md": "73d7e68a-d6df-4deb-bed4-b16d9366d6b3",
-    "perf-osg-refcount-mutex-stale-builder.md": "fdc31192-8146-4329-b917-4256a109f5bc"
+    "perf-osg-refcount-mutex-stale-builder.md": "fdc31192-8146-4329-b917-4256a109f5bc",
+    "perf-ico-flush-deleted-gl-objects.md": "65dd8055-6a43-4b23-bb46-a90227877889",
+    "perf-webgl2-glue-per-call-overhead.md": "104a218e-2de8-4e53-a0ee-00500d191a97"
   }
 }
