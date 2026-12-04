@@ -122,3 +122,178 @@ scenario passes.
 stopped source is inaudible by definition. Emsdk bump: the test pins the wrapped function names; the link step
 fails if `AL.updateListenerSpace` is not found at `__postset` time (throw in the patch, caught and logged as
 `[audio] AL glue not applied`). Effort half a day. Relink + engine rebake; the peer has no audio.
+
+## Ready-to-apply diff (pass 104, OT3-1502): AU1
+
+How it links: like GG1 (pass 103), a `--js-library` (`wasm-build/js/omw_al_glue.js`, emscripten's MIT header kept)
+next to `-lopenal` on the main link, plus a link-time guard. The stock bodies were read from the generated
+`play/openmw.js` (emscripten 6.0.1, MEMORY64, pthreads; no emsdk on the host and no `docker run` during the sweep).
+
+What it changes (the spec of pass 53, with three refinements found in the generated code):
+- `AL.updateListenerSpace` is wrapped, not copied: the stock function runs on a reused view of the context with an
+  empty `sources` map, so the listener `AudioParam`s (both the `positionX` and the Firefox `setPosition` branch)
+  are set by emscripten's own code and only the source walk goes. It then marks `ctx.omwDirty`. This also covers
+  `alSpeedOfSound` / `alDopplerFactor`, which call `updateListenerSpace` through `setGlobalParam`.
+- `AL.setSourceState` is wrapped: on a transition to `AL_PLAYING` it runs `AL.updateSourceSpace(src)` **before**
+  the stock body, while the source is not yet playing, so the Doppler shift is current when the stock body
+  schedules the audio (after it, `updateSourceRate` would cancel and reschedule). After the stock body,
+  `ctx.omwPlaying` (a `Set`) gets the source if its state is 4114, loses it otherwise. No separate delete wrap is
+  needed: `alDeleteSources` and the end-of-queue stop in `updateSourceTime` both go through `AL.setSourceState`.
+- `alcProcessContext` (stock: a no-op, sig `vp`) walks `omwPlaying` once when the context is dirty.
+  `__proxy: 'sync'` like the `alListener*` setters, so the walk runs where the AL state lives even if a pthread
+  ever calls it. A source stopping inside the walk is deleted from the `Set` mid-iteration, which `for...of` allows.
+- Switches: `?alglue=0` skips the install (stock walk, no-op `alcProcessContext`). `OMW_AL_GLUE=0` leaves the
+  library out of the link. If an emsdk bump renames a wrapped member, the install logs `[audio] AL glue not applied`
+  and stock runs; the link guard fails the bake if `omwPlaying` is not in `openmw.js`.
+- Not covered: `OMW_CLOSURE=1` builds (closure renames `AL` members consistently inside one compilation, so it
+  should hold, but nobody has linked one; closure is off in every bake).
+
+Verification, at 963739935, read-only on the repo (scratchpad copies; diffs and model kept in
+`~/opentes3-work/gfx-diffs-pass104/`):
+- `git apply --check` clean on a `git archive HEAD wasm-build` copy; applied, `bash -n link-openmw.sh` and
+  `node --check omw_al_glue.js` pass. Stat: 2 files, +101.
+- Node model (`model.mjs`, not committed): the stock `setSourceState`, `updateListenerSpace` and
+  `updateSourceSpace` sliced verbatim from `play/openmw.js`, run twice side by side (stock, and stock + this
+  library's install and `alcProcessContext`) with fake `AudioParam`s that count writes; 256 sources, 3000 frames of
+  three listener calls (plus a speed-of-sound change on 5%), 12 random play / stop / pause / delete / move events a
+  frame before or after the listener, relative and absolute sources, moving and still listener. After every frame,
+  every playing source's six panner values and Doppler shift and the listener's nine values: **350621 source checks,
+  0 mismatches**. `AudioParam` writes a frame 253 -> 115 with this test's (high) 117 playing sources; with a real
+  street's 5-20 playing the walk shrinks by the same ratio as the source count (3 x 256 -> 1 x playing).
+- Not verified (needs the toolchain or a bake): that 6.0.1 accepts `alcProcessContext` from a `--js-library`
+  without a duplicate-symbol error and emits the `__postset` (the link guard catches both), the in-game parity
+  (Balmora walk and the Ghostfence hum, `?alglue=0` vs default, headphones), the `frame-profile.mjs` A/B
+  (`updateSourceSpace` self <= 0.1 ms a frame, from 0.4-0.9).
+
+```diff
+diff --git a/wasm-build/js/omw_al_glue.js b/wasm-build/js/omw_al_glue.js
+new file mode 100644
+--- /dev/null
++++ b/wasm-build/js/omw_al_glue.js
+@@ -0,0 +1,87 @@
++/**
++ * @license
++ * Copyright 2013 The Emscripten Authors
++ * SPDX-License-Identifier: MIT
++ *
++ * OT3-1502 (AU1): the Web Audio listener update walks only the playing sources, once a frame.
++ * Linked with --js-library by wasm-build/link-openmw.sh; patches emscripten 6.0.1's $AL
++ * (src/lib/libopenal.js) at startup and replaces the no-op alcProcessContext.
++ *
++ * Stock: every listener setter (alListenerfv POSITION, VELOCITY, ORIENTATION; alSpeedOfSound;
++ * alDopplerFactor) ends AL.updateListenerSpace with `for (i in ctx.sources)
++ * AL.updateSourceSpace(...)`, so OpenALOutput::updateListener's three calls a frame walk all 256
++ * sources three times, moving the PannerNodes of silent sources too: 0.4-0.9 ms a frame in the
++ * Dec 1 profiles (perf-webaudio-listener-fanout.md).
++ *
++ * Here:
++ *  - AL.updateListenerSpace sets the listener's own AudioParams (the stock function, run against
++ *    a context view with no sources) and marks the context dirty.
++ *  - alcProcessContext, which OpenALOutput::finishUpdate calls once per SoundManager::update after
++ *    the listener calls, walks the context's playing sources once when it is dirty.
++ *  - AL.setSourceState keeps ctx.omwPlaying (a Set) equal to the sources whose state is
++ *    AL_PLAYING (4114). On a transition to playing it first runs AL.updateSourceSpace, so a source
++ *    that was idle while the listener moved is placed (and its Doppler shift computed) against the
++ *    current listener before its audio is scheduled. Every stock state change, including the
++ *    stop at the end of a buffer queue (updateSourceTime) and alDeleteSources, goes through
++ *    AL.setSourceState.
++ * A stopped or paused source's panner is not moved while it is silent; nothing can be heard from
++ * it until it plays, and then it is placed first. Playing sources, looping ambients included, end
++ * every frame in the same state as stock.
++ *
++ * Runtime switch (read once from location.search): ?alglue=0 is stock behaviour (full walk in
++ * every listener setter, alcProcessContext a no-op). Build-time rollback: OMW_AL_GLUE=0 in
++ * link-openmw.sh leaves this file out. Pinned to emscripten 6.0.1's AL member names; if one is
++ * missing at startup the patch is skipped and `[audio] AL glue not applied` is logged, and
++ * link-openmw.sh fails the link if the patch marker is absent from openmw.js.
++ */
++
++addToLibrary({
++  $omwAlGlue__deps: ['$AL'],
++  $omwAlGlue__postset: 'omwAlGlue.install();',
++  $omwAlGlue: {
++    on: false,
++    view: { audioCtx: null, listener: null, sources: {} },
++    install() {
++      var q = (typeof location != 'undefined' && location.search) || '';
++      var m = /[?&]alglue=([^&]*)/.exec(q);
++      if (m && m[1] == '0') return;
++      if (typeof AL.updateListenerSpace != 'function' || typeof AL.setSourceState != 'function' ||
++          typeof AL.updateSourceSpace != 'function') {
++        err('[audio] AL glue not applied');
++        return;
++      }
++      var stockListenerSpace = AL.updateListenerSpace;
++      var stockSetSourceState = AL.setSourceState;
++      AL.omwStockUpdateListenerSpace = stockListenerSpace;
++      AL.updateListenerSpace = (ctx) => {
++        // The listener half of the stock function: run it on a view of the context with no sources.
++        var v = omwAlGlue.view;
++        v.audioCtx = ctx.audioCtx;
++        v.listener = ctx.listener;
++        stockListenerSpace(v);
++        ctx.omwDirty = true;
++      };
++      AL.setSourceState = (src, state) => {
++        if (state === 4114 /*AL_PLAYING*/) AL.updateSourceSpace(src);
++        stockSetSourceState(src, state);
++        var ctx = src.context;
++        var playing = ctx.omwPlaying || (ctx.omwPlaying = new Set());
++        if (src.state === 4114) playing.add(src); else playing.delete(src);
++      };
++      omwAlGlue.on = true;
++    },
++  },
++
++  alcProcessContext__deps: ['$omwAlGlue'],
++  alcProcessContext__proxy: 'sync',
++  alcProcessContext__sig: 'vp',
++  alcProcessContext: (contextId) => {
++    if (!omwAlGlue.on) return;
++    var ctx = AL.contexts[contextId];
++    if (!ctx || !ctx.omwDirty) return;
++    ctx.omwDirty = false;
++    // A source can stop inside the walk (updateSourceRate -> scheduleSourceAudio ->
++    // updateSourceTime -> setSourceState(STOPPED)); deleting from a Set during for-of is safe.
++    if (ctx.omwPlaying) for (var src of ctx.omwPlaying) AL.updateSourceSpace(src);
++  },
++});
+diff --git a/wasm-build/link-openmw.sh b/wasm-build/link-openmw.sh
+--- a/wasm-build/link-openmw.sh
++++ b/wasm-build/link-openmw.sh
+@@ -214,6 +214,14 @@
+ ninja components openmw-lib
+ ninja apps/openmw/CMakeFiles/openmw.dir/main.cpp.o
+ 
++# OT3-1502 (AU1): the Web Audio listener update walks only the playing sources, once a frame
++# (wasm-build/js/omw_al_glue.js patches emscripten's $AL and replaces the no-op alcProcessContext).
++# OMW_AL_GLUE=0 links emscripten's stock OpenAL glue; ?alglue=0 does the same at run time.
++AL_GLUE_LINK=()
++if [ "${OMW_AL_GLUE:-1}" = 1 ]; then
++  AL_GLUE_LINK=(--js-library "$ROOT/wasm-build/js/omw_al_glue.js")
++fi
++
+ # X11 no-op stubs (osgViewer's X11 backend symbols; see wasm-build/x11_stubs.c).
+ "$EMSDK_BIN/emcc" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 -c "$ROOT/wasm-build/x11_stubs.c" -o "$BUILD/x11_stubs.o"
+ 
+@@ -276,6 +284,7 @@
+   -I"$ROOT/deps/src/bullet3/src" -I"$INC" -I"$ROOT/deps/src/boost_1_85_0" \
+   -O3 -DNDEBUG \
+   -lopenal \
++  ${AL_GLUE_LINK[@]+"${AL_GLUE_LINK[@]}"} \
+   --use-port=sdl2 --use-port=freetype --use-port=harfbuzz --use-port=libpng \
+   --use-port=libjpeg --use-port=zlib --use-port=ogg --use-port=vorbis \
+   -sALLOW_MEMORY_GROWTH=1 -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sFULL_ES3=1 \
+@@ -354,6 +363,11 @@
+ if grep -q '/gamedata' openmw.js; then
+   echo "FATAL: openmw.js names /gamedata: the ?nomw demo is inside openmw.data again (OT3-1072)" >&2; exit 1
+ fi
++# OT3-1502: the AU1 patch is in openmw.js (an emsdk bump or a dropped --js-library would bring back
++# the three full source walks a frame without failing anything else).
++if [ "${OMW_AL_GLUE:-1}" = 1 ]; then
++  grep -q 'omwPlaying' openmw.js || { echo "FATAL: openmw.js has no omwPlaying: wasm-build/js/omw_al_glue.js was not linked (OT3-1502)" >&2; exit 1; }
++fi
+ # OT3-1094: one ICU data file, where the engine reads it.
+ grep -q '"/icu/icudt68l\.dat"' openmw.js || { echo "FATAL: openmw.data has no /icu/icudt68l.dat: the engine dies in SettingsWindow with 'null function'" >&2; exit 1; }
+ if grep -q '"/icudt68l\.dat"' openmw.js; then
+```

@@ -59,7 +59,7 @@ measure each with s989 on both renderers. "Rebake" = engine rebake only; "OSG" =
 | 4 | OT3-1514 | BR1: bindResources same-StateGraph fast path (exact diff, pass 101) | 0 | 1.5-2.5 | rebake |
 | 5 | OT3-1506 | GG1/GG2: emscripten GL glue (`glBindVertexArray` getParameter, uniform arrays) | 0.6-0.8 | 0 | relink + rebake; exact diff ready (pass 103) |
 | 6 | OT3-1503 | WT1: WebGPU per-draw timers off in production (exact diff, pass 100) | 0 | 0.5-0.7 | rebake |
-| 7 | OT3-1502 | AU1: OpenAL listener walk over playing sources only | 0.4-0.9 | 0.4-0.9 | relink (`--js-library`) + rebake |
+| 7 | OT3-1502 | AU1: OpenAL listener walk over playing sources only | 0.4-0.9 | 0.4-0.9 | relink (`--js-library`) + rebake; exact diff ready (pass 104) |
 | 8 | OT3-1505 | FL1: ICO `flushDeletedGLObjects` only when something was deleted | 0.4 | 0.4 | OSG |
 
 **Pass 53: every item above except 1 (done in the builder) and 8 now has an implementation spec** (files and functions
@@ -69,6 +69,40 @@ Suggested first engine bake: WT1 + SG1 + BR1 + IG1 + FX1 (smallest, no relink), 
 
 Totals if all land: about 5.6-7.5 ms on WebGL2 and 4.5-6.9 ms on WebGPU. Items 1, 3, 4, 6 fit one engine bake;
 2, 5, 7 the same bake if no OSG option is taken; 8 (and UA1-b, SG2) rides the next builder rebuild, specified as one patch in `perf-osg-patch-bundle-fl1-sg2-ua1b.md`.
+
+## Apply order and combined check (pass 104: WT1, SG1, BR1, GG1/GG2, AU1)
+
+The five exact diffs live in their notes ("Ready-to-apply diff"); copies and the combined WT1+BR1 diff are in
+`~/opentes3-work/gfx-diffs-pass104/`. Checked at 963739935 on one `git archive` copy (wasm-build, openmw/apps,
+openmw/components, settings-default.cfg, play/index.html):
+
+| diff | ticket | files | conflicts with |
+|---|---|---|---|
+| WT1 | OT3-1503 | wg_perf.hpp, wgpu_scene.cpp, test/wg_perf_test.cpp | BR1 (same three files) |
+| SG1 | OT3-1513 | lightmanager.{hpp,cpp}, shaders.hpp, settings-default.cfg, renderingmanager.cpp, play/index.html | none |
+| BR1 | OT3-1514 | wg_perf.hpp, wgpu_scene.{hpp,cpp}, osg_wgpu_bridge.cpp, wg_glquiet.{hpp,cpp}, test/wg_perf_test.cpp | WT1 |
+| GG1/GG2 | OT3-1506 | js/omw_gl_glue.js, link-openmw.sh | none (AU1 touches link-openmw.sh in other places) |
+| AU1 | OT3-1502 | js/omw_al_glue.js, link-openmw.sh | none |
+
+- **Order:** WT1, then BR1 with `patch -p1 -F3` (not `git apply`: three hunks need fuzz, wg_perf.hpp hunk 1,
+  wgpu_scene.cpp hunk 10 and wg_perf_test.cpp hunk 4; the `?wgfastbind` read lands right after WT1's
+  `?wgperf` block, both test calls reach `main()`), or apply `wt1+br1.diff` with `git apply`. SG1, GG1/GG2 and AU1
+  then apply cleanly with `git apply` in any order (GG1 before or after AU1 both checked).
+- **Combined result:** 14 files, +623/-42; `bash -n link-openmw.sh`, `node --check` on both glue files; the
+  combined `wg_perf_test.cpp` compiles `-std=c++17 -O1 -Wall -Wextra -Werror` with ASan/UBSan and runs
+  **34883 checks, 0 failed**. Not compiled on the host: `wgpu_scene.cpp`, `osg_wgpu_bridge.cpp`, the SG1 OSG files
+  and the glue against emcc (the bake is the compile).
+- **One bake carries all five:** an engine rebake with the relink (`link-openmw.sh` runs in every engine bake, so
+  GG1/AU1 need nothing extra) and `OMW_WEBGPU=1` as today; no peer change, no OSG builder rebuild (SG2, UA1-b and
+  FL1 stay for the builder bundle). Every item defaults on and has its own off switch: `?wgperf=0|1`, `?wgfastbind=0`,
+  SG1's `[Shaders] stable light statesets` / page switch, `?glglue=0|check`, `?alglue=0`; build-time `OMW_GL_GLUE=0`,
+  `OMW_AL_GLUE=0`.
+- **Parity runs on that bake (before default-on is trusted):** s989/s990 with `?glglue=check` (zero `[gl] glue ibo
+  mismatch` lines; load/save, cell change, main menu); the WebGPU visual-parity pair with `?wgfastbind=0` vs default
+  and WT1's timers off (no pixel diff beyond the usual noise); SG1's light A/B stills (s1285 set) with the switch
+  off vs on; AU1 a Balmora walk plus the Ghostfence hum with `?alglue=0` vs default; then one `frame-profile.mjs`
+  2-minute walk per renderer for the ms column above. A failing item is switched off by its URL flag in the page
+  defaults, not reverted, so the other four still ship.
 
 ## Bake order (from `archive/order-of-work-top10-realism.md`)
 
