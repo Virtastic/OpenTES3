@@ -22,3 +22,27 @@ Posted as comment 8f0f4562-bcf8-4423-94f6-833dcbead67a, deleted once this file c
 > - **Tests:** server/test/importsavepage.test.ts is new; frontdoor-topology and deploy-cdnpurge were updated.
 >
 > Needs an engine-image rebuild; no peer rebuild.
+
+## 2026-12-04 pass 14: leads (a) and (c) checked, no defect; (b) became finding 085
+
+- **(a) Levitation / water walking on login.** Order traced: the Welcome's global restore teleports the player to
+  the saved spot and starts the 8 s position hold (global.lua `run('position')`, `restoreTarget`, re-asserted every
+  tick it is more than 25 u off); identity.applyRecord queues the stats pass 0.5 s real time later
+  (`phase2At`), and the saved actives (`pendingActives`) are re-added on the NEXT tick after it (OT3-613), applied
+  a frame later. The cell load sits in between, so after the load the levitation is back within about 3 frames.
+  During those frames: fall damage is the owner's engine's (`[limits] clientAuthority`, default on); the fall
+  height a short drop adds is cleared without damage once Levitate is on (mtphysics.cpp Sync: `stats.land(...)`
+  for a flying actor, return value discarded); a drop under 400 u (fFallDamageDistanceMin) costs nothing
+  anyway; the hold pulls the body back up. Water walking: the hold keeps the player within 25 u of the saved
+  surface spot, well above the `isWaterWalkingCastableOnTarget` depth limit (SwimHeightScale + 1), so the
+  re-added effect is not refused as invalid; OT3-820's recheck re-adds it within 5 s if anything took it off.
+  Breath runs out after fHoldBreathTime (20 s). No fall, no drowning: no ticket.
+- **(c) Summons after a relog in a cell of mixed quest states.** On logout the avatar body is removed
+  (`retry.remove`): `Actors::removeActor` -> `ActiveSpells::unloadActor` purges the temporary effects, and the
+  summon effect's removal deletes the creature (`cleanupSummonedCreature`), so no orphan is left. On login the
+  restored summon effect mirrors to the new avatar (`AvatarActiveSpells resync`) and the peer summons it afresh
+  with the elapsed time kept. Summons are runtime refs and shared in every phase (fork.ts), so characters at
+  different quest stages in the same cell all see it, as they should (a summon is no quest state). No ticket.
+- **(b)** see finding 085 (OT3-1528). A friend gets no topics or journal lines from dialogue they did not take
+  part in except through party credit, which now carries the credited stage's own AddTopic topics.
+- **Finding 084's harness proof** written: s1482 (`s1482-summon-through-door.mjs`), not run.
