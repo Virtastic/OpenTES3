@@ -1398,6 +1398,13 @@ function objects.reportOwnedSources(session, packNow, linkWatch)
         if s.addr and not isChargenCell(s.ck) then
             opCounter = opCounter + 1
             pendingTakes[opCounter] = { obj = s.obj, at = core.getRealTime(), taken = { rec = s.rec, n = tk.n } }
+            -- OT3-1063 finding 114: linked to the trade's purse like a crate's take, so a refused
+            -- shelf purchase is refunded (settleBarter) and not only taken back out of the pack.
+            if linkWatch and linkWatch.live and linkWatch.gold ~= nil then
+                pendingTakes[opCounter].barter = linkWatch
+                linkWatch.takes = linkWatch.takes or {}
+                linkWatch.takes[#linkWatch.takes + 1] = opCounter
+            end
             local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n }
             for k, v in pairs(s.addr) do body[k] = v end
             mp.sendEvent('ObjectTakeRequest', body)
@@ -1712,6 +1719,10 @@ function objects.barterSettleCheck(w)
     for _, id in ipairs(w.ops or {}) do
         local p = pendingOps[id]
         if p and not p.resolved then barterOpen[w] = true return end
+    end
+    -- OT3-1063 finding 114: a shelf purchase's take (ObjectTakeRequest) is waited for too.
+    for _, id in ipairs(w.takes or {}) do
+        if pendingTakes[id] then barterOpen[w] = true return end
     end
     settleBarter(w)
 end
@@ -2134,6 +2145,13 @@ handlers.MP_ObjectTakeResult = function(data)
     local op = data and pendingTakes[data.opId]
     if not op then return end
     pendingTakes[data.opId] = nil
+    -- OT3-1063 finding 114: a shelf purchase settles with its trade's purse (refused: refunded).
+    if op.barter and op.taken then
+        op.barter.moved = op.barter.moved or {}
+        op.barter.moved[#op.barter.moved + 1] = { op = 'take', refused = not data.ok,
+            value = recordValue(op.taken.rec) * (op.taken.n or 1) }
+        objects.barterSettleCheck(op.barter)
+    end
     if not data.ok then
         -- SAY SO. A refused pickup is an item that did not move when the player clicked it, and
         -- silence there reads as a broken game. The reasons are read out of worldstate.ts by

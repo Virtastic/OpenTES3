@@ -18270,6 +18270,33 @@ do
   check('ownedTakes: a loose stack only partly bought is not asked for', #p.shelf == 0)
   local o = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   local bc = o:match('function objects%.onBarterClose%(%)(.-)\nend') or ''
+  -- finding 114: a refused shelf purchase is refunded with the trade's purse, like a crate's take
+  do
+    local w = { live = true, gold = 500, obj = merchant }
+    bowlValid = true
+    local sess = { obj = merchant, pack = { gold_001 = 100 }, stock = {},
+      owned = { crates = {}, shelf = { { obj = bowl, rec = 'misc_de_bowl_01', n = 1,
+        ck = "Seyda Neen, Arrille's Tradehouse", addr = { ref = bowl } } } } }
+    bowlValid = false
+    local before = #sent('ObjectTakeRequest')
+    objects.reportOwnedSources(sess, { gold_001 = 40, misc_de_bowl_01 = 1 }, w)
+    local tk = sent('ObjectTakeRequest')[before + 1]
+    w.closed, w.goldDelta = true, 60
+    objects.barterSettleCheck(w)
+    check('a shelf purchase holds the trade\'s settlement until its take is answered', w.settled ~= true)
+    local wmod = package.loaded['openmw.world']
+    local made, realCreate = 0, wmod.createObject
+    wmod.createObject = function(id, n) if id == 'gold_001' then made = made + n end
+      return { moveInto = function() end } end
+    ty.Misc = ty.Misc or ty.Miscellaneous
+    local realRecord = ty.Miscellaneous and ty.Miscellaneous.record
+    ty.Miscellaneous = ty.Miscellaneous or {}
+    ty.Miscellaneous.record = function(id) if id == 'misc_de_bowl_01' then return { value = 60 } end end
+    objects.handlers.MP_ObjectTakeResult({ opId = tk and tk.opId, ok = false, reason = 'gone' })
+    wmod.createObject = realCreate
+    ty.Miscellaneous.record = realRecord
+    check('...and a refused one gives the player the gold back', w.settled == true and made == 60)
+  end
   check('the crates and shelves are said before the merchant\'s watch is let go',
     (bc:find("'barterClose.ownedSources'", 1, true) or 1e9) < (bc:find('for id, watch in pairs(containerWatch)', 1, true) or 0))
   package.loaded['scripts.mp.objects'] = nil

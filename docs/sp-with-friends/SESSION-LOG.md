@@ -354,3 +354,11 @@ Every client-Lua compare of the player's cell against another player's or a shar
   stored on their character; the greeting (SetFight 100, StartCombat player) fights only the talker (a hostile
   line never becomes a shared order, 056). A friend is not attacked. No defect.
 - **(4) Owned containers.** Containers are per-character views (OT3-82); a friend loots their own copy. No defect.
+
+## Pass 41 (2026-12-04): finding 113's gaps, its proof scenario
+
+- **(a) Shelf refusal refund:** found and fixed as finding 114 (OT3-1573).
+- **(a) Neighbouring loaded cells:** an ESM scan finds 0 merchant-owned items in another exterior cell within 2 cells
+  of the merchant (interiors load one cell). No defect.
+- **(b) Proof scenario:** s1553 (OT3-1574): Arrille's crate (`iron tanto`) and floor (`silver staff`) purchases
+  survive a relog and are not offered again. Not run yet; needs an engine rebake.
