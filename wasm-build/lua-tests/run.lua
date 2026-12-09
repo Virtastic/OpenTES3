@@ -6834,6 +6834,22 @@ do
       av:find('reconcile.worldCuredSpells(prevSet, present, docSpells', 1, true) ~= nil and av:find('entry.spellsRemove', 1, true) ~= nil)
   end
 
+  -- OT3-1063 (finding 261): a friend's instance of a record the owner also has running is the
+  -- world's (reported to the owner), told apart by its caster, not its record id.
+  do
+    local own = R.ownerInstance ~= nil and R.ownerInstance(true, 7, 7)
+    local friend = R.ownerInstance ~= nil and R.ownerInstance(true, 9, 7)
+    local unknown = R.ownerInstance ~= nil and R.ownerInstance(false, 7, 7)
+    local nocaster = R.ownerInstance ~= nil and R.ownerInstance(true, nil, 7)
+    check("avatar instance: the owner's own copy by caster; a friend's copy of the same record is the world's",
+      own == true and friend == false and unknown == false and nocaster == true,
+      string.format('own=%s friend=%s unknown=%s nocaster=%s', tostring(own), tostring(friend), tostring(unknown), tostring(nocaster)))
+    local fa = io.open('./openmw/files/data/scripts/mp/avatars.lua'); local av = fa:read('*a'); fa:close()
+    check('avatarEffectsTick decides owner instances with reconcile.ownerInstance (no bare known[sp.id] skip)',
+      av:find('reconcile.ownerInstance(known[sp.id], cid, p.obj.id)', 1, true) ~= nil
+        and av:find('and not known[sp.id] then', 1, true) == nil)
+  end
+
   -- OT3-278: a re-applied doc sheds only what a doc granted, never what the peer gave the body.
   do
     local first = R.spellsToShed({ ['ancestor guardian'] = true, fireball = true }, { fireball = true }, nil)

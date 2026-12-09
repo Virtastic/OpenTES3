@@ -1102,11 +1102,14 @@ local function avatarEffectsTick(now)
             avatarOwnerEffectsBody[id] = p.obj.id
             local okE = pcall(function()
                 for _, sp in pairs(types.Actor.activeSpells(p.obj)) do
-                    if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil and known[sp.id] then
+                    -- OT3-1063 (finding 261): the owner's copy by its caster, not its record id.
+                    local cid; pcall(function() cid = sp.caster and sp.caster.id end)
+                    local own = reconcile.ownerInstance(known[sp.id], cid, p.obj.id)
+                    if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil and own then
                         ownerSeen[sp.activeSpellId] = sp.id
                     end
                     if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil
-                        and not known[sp.id] then
+                        and not own then
                         -- Same rolled-magnitude rule as identity.lua snapActive: the owner
                         -- gets this Burden's roll, and an instance not rolled yet waits a tick
                         -- (unseen, so the next tick reports it).

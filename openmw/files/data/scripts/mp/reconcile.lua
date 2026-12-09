@@ -654,4 +654,18 @@ function R.worldCuredSpells(prev, present, docSpells, reported, appliedGen, cura
     return out
 end
 
+-- ---------------------------------------------------------------- whose instance is it
+-- OT3-1063 (finding 261): is this active-spell instance on an avatar the OWNER's own copy (put
+-- there by MP_AvatarActiveSpells with caster = the avatar), or one the world cast? The record id
+-- alone cannot tell: a friend's Fortify Strength on a player already running their own Fortify
+-- Strength is the same record, and the engine stacks it (activespells.cpp addToSpells merges
+-- only the same source AND the same caster) -- but the tick skipped it as the owner's, so the
+-- friend's buff never reached the player until their own copy ran out. The caster decides; an
+-- instance with no caster readable falls back to the record rule.
+function R.ownerInstance(knownRecord, casterId, bodyId)
+    if not knownRecord then return false end
+    if casterId == nil or bodyId == nil then return true end
+    return casterId == bodyId
+end
+
 return R

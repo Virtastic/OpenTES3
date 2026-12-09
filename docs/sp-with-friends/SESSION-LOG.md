@@ -1516,3 +1516,9 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
   by avatarEffectsTick (`known[sp.id]`) until the owner's own instance ends; (b) Absorb Attribute/Skill on a peer NPC
   fortifies the caster's avatar, never the owner; (c) the server drops a whole cast at a player when one claimed
   effect is never-on-players, while the sender strips only harmful effects. Next finding 261.
+
+## Pass 158 (2026-12-09): pass 157's leftovers (range 261-269)
+
+- **Finding 261 (OT3-1715, fixed, peer Lua):** leftover (a): the engine stacks the same record from another caster
+  (activespells.cpp addToSpells); avatarEffectsTick now tells the owner's copy by caster (reconcile.ownerInstance).
+  Lua runner test.
