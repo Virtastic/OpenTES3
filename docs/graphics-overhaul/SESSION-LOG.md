@@ -2679,3 +2679,8 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   (1a65effbe7ec): rebased onto rank2-all (TIER `shadowPcf` on rank2's rows), applies only after rank2. Scratch checks: both stack
   orders and the full 22-diff stack apply rc 0, node --check all inline scripts ok, syn-hooks ok on 6 C++ files, 4 page
   tests 13/13 via capped.sh. DECISIONS-PENDING summary and rows 6/25, INDEX. No run, no bake.
+- Pass 265 (2026-12-09): textures, fresh. `textures-web-formats-replacers-roadmap.md`: what ships (6307 DDS, 155.6 MB,
+  BC1/BC2, 16x anisotropy on every tier, trilinear), the web format matrix (BCn on all supported desktop browsers;
+  KTX2/Basis only for mobile or a hosted pack), replacer licences (retail upscales not redistributable; original-art
+  CC packs only; player-local packs instead), no texture-bytes counter in telemetry (new finding). Top rank: build mips
+  for the ~137 world textures without them. No code, no run, no bake.
