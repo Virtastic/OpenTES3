@@ -2639,3 +2639,10 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   travelwindow.cpp, and worldimp.cpp again with -D__EMSCRIPTEN__ (EM_ASM stub) so the new branch is compiled; reverted.
   INDEX status box and DECISIONS-PENDING: hotfix 13 items moved to "live since hotfix 13"; hotfix 14 queue stated
   (harness-only items applied; engine rows 1, 22-24 await a yes). Row 24 points at r2. Unrun, no bake.
+- Pass 259 (2026-12-09): shadows, fresh read of hotfix 13 (`541aa95e601e`: OT3-1415 world-anchored fit, OT3-1670
+  dummy). New note `shadows-tier-state-and-cheap-wins.md`: per-tier table (map, cascades, distance, fade, memory,
+  casters, interiors); texel snapping and cascade blend already done, remaining shimmer/hard edges are the single 2x2
+  hardware PCF tap on both GL (`sampler2DShadow` LINEAR) and WebGPU (`textureSampleCompareLevel`); bias is engine
+  default (offset 1.1/4.0, normal offset 1.0). Proposals SW1 apply IG1 iGPU cap (P1, page only), SW2 4-tap PCF on
+  cascade 0 for mid/high in GLSL+WGSL (P1, rebake), SW3 bias by tier (P2), SW4 low reach 1024 actors-only (P2),
+  SW5 indoor shadows off on low (P2), SW6 player contact blob (P3). No run, no diff.
