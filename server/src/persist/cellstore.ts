@@ -531,6 +531,14 @@ export class CellStore {
     this.globalWrite = this.globalWrite.then(() => this.writeGlobalNow());
   }
 
+  /** OT3-1707 (finding 252): a world_global or kill write that failed (SQLITE_BUSY past the
+   *  busy timeout, SQLITE_FULL/ENOSPC on a full disk) was logged and forgotten: nothing wrote it
+   *  again until some unrelated change did. The netId ceiling could therefore stay behind the ids
+   *  already handed out (a crash then reissues them) and shared quest state stayed stale on disk.
+   *  The sweep (flushAll) retries both. */
+  private globalFailed = false;
+  private killFailed = new Set<string>();
+
   private async writeGlobalNow(): Promise<void> {
     try {
       const doc: GlobalDoc = {
@@ -542,7 +550,9 @@ export class CellStore {
       this.db
         .prepare('INSERT INTO world_global (id, doc) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET doc = excluded.doc')
         .run(JSON.stringify(doc));
+      this.globalFailed = false;
     } catch (err) {
+      this.globalFailed = true;
       log('error', 'world.global_flush_failed', { error: String(err) });
     }
   }
@@ -571,12 +581,18 @@ export class CellStore {
   bumpKill(refId: string): number {
     const n = (this.kills.get(refId) ?? 0) + 1;
     this.kills.set(refId, n);
+    this.writeKill(refId);
+    return n;
+  }
+
+  private writeKill(refId: string): void {
     try {
-      this.db.prepare('INSERT INTO kill (ref_id, n) VALUES (?, ?) ON CONFLICT(ref_id) DO UPDATE SET n = excluded.n').run(refId, n);
+      this.db.prepare('INSERT INTO kill (ref_id, n) VALUES (?, ?) ON CONFLICT(ref_id) DO UPDATE SET n = excluded.n').run(refId, this.kills.get(refId) ?? 0);
+      this.killFailed.delete(refId);
     } catch (err) {
+      this.killFailed.add(refId);
       log('error', 'world.kill_write_failed', { refId, error: String(err) });
     }
-    return n;
   }
 
   killCount(refId: string): number {
@@ -1055,6 +1071,8 @@ export class CellStore {
       for (const key of keys) { this.dirty.add(key); this.savedTaken.delete(key); } // rolled back: every key is unwritten again
       log('error', 'cells.sweep_failed', { error: String(err) });
     }
+    for (const ref of [...this.killFailed]) this.writeKill(ref); // OT3-1707
+    if (this.globalFailed) this.writeGlobal(); // OT3-1707: a failed write is retried, not forgotten
     await this.globalWrite; // kills / shared quest state must be on disk too
     void checkpointSoon(this.db); // OT3-954: off the event loop (persist/sqlite.ts, the disk worker)
   }
