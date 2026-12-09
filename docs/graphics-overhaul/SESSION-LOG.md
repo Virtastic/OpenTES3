@@ -2746,3 +2746,14 @@ New `webgpu-default-risks.md`: per-family risks the Arc/Chrome harness cannot se
 reasons. Recommends excluding `firefox` from `webgpuFor` (untested wgpu stack, silent divergence, one failed boot per
 player before the sticky fallback); chrome-android/iOS fall back on missing BC already. Candidate tickets: `fx=`
 telemetry field, tab-kill sticky mark, Firefox parity pass. Notes only.
+
+## Pass 272 (2026-12-09): hotfix 15 look trio (real water, HDR, SSAO) decided; proof plan + cut order
+
+Maintainer 'do it': real water (`REALWATER_TIER_DEFAULTS`), HDR filmic + eye adaptation (`OMW_HDR_TIER_DEFAULTS`, discrete
+GPUs per `omwHdrTierDefault`) and SSAO (OT3-1192/1133) on by default on mid and high in hotfix 15; the coordinator commits
+the flips. DECISIONS-PENDING rows 30-32 (decided yes, off switches, rollback). Proof plan in
+`~/opentes3-work/gfx-proof-verdicts.md`, functions `gfx_look3_*` in `gfx-proof-env.sh` (bash -n ok): s989 combined
+off/on with god rays + haze included, per tier, WebGL2 and WebGPU; attribution runs only if over; s990 tickets
+1306,1335,1110,1192. Cut order if over budget: high SSAO > HDR > god rays > water; mid SSAO > HDR > water > haze.
+Found: the page parses only `?ssao=1|force`, so `?ssao=0` must be honoured by the flip; `uwcolor=0` is below the live
+default (1), so the water off leg over-estimates slightly. Pass-271 candidates filed in Plane as Backlog: OT3-1731 (fx= field), OT3-1732 (boot-never-reached-a-frame mark), OT3-1733 (Firefox WebGPU parity by hand), each relates to OT3-1065. Notes only.
