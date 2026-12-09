@@ -1550,3 +1550,11 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
   transformationRemoval (OT3-328). (b) Vampire sun damage: the peer's engine burns the avatar on the shared sky
   (m7.ts offsetBody keeps the sky whole-day under the default), SelfStats carries it; the owner's own local burn
   is a lower claim the server ignores (hp raise takes max(0, d)), so it is not taken twice. Unproven live.
+
+## 2026-12-09 (hunter sp1063-12092336, WebGPU default)
+
+- **Finding 266 (OT3-1730, fixed, page only):** the ripples' WGSL compute reads a storage texture
+  (`readonly_and_readwrite_storage_textures`); the probe never checked WGSL language features, so a
+  browser without it would reload onto WebGL2 mid-game at the first water. Probe now refuses with
+  `missing-wgsl:`. renderer-select test. Rest of the WebGPU hunt (invisibility, night eye, light
+  spells, maps, screenshots, glare, GL context loss): no gap found; list in the finding file.

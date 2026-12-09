@@ -96,6 +96,27 @@ test('probe: every way WebGPU is unusable names its reason', opts, async () => {
   assert.equal(hw.ok, true); assert.deepEqual(hw.optional, ['clip-distances', 'timestamp-query']); assert.equal(hw.software, false);
 });
 
+test('OT3-1063 finding 266: a browser listing WGSL language features without the ripples\' storage reads stays on WebGL2', opts, async () => {
+  const L = lib(), F = L.OMW_GPU_FEATURES;
+  assert.deepEqual(F.wgsl, ['readonly_and_readwrite_storage_textures']);
+  const a = adapter(['texture-compression-bc']);
+  const withLang = (feats: string[]) => ({ requestAdapter: async () => a, wgslLanguageFeatures: new Set(feats) });
+  const lacking = await L.omwWebGpuProbe(withLang(['packed_4x8_integer_dot_product']), F, false);
+  assert.equal(lacking.ok, false);
+  assert.equal(lacking.reason, 'missing-wgsl:readonly_and_readwrite_storage_textures');
+  const d = L.omwRendererDecide({ want: 'webgpu', source: 'policy' }, lacking, '');
+  assert.deepEqual([d.chosen, d.fellBack], ['webgl2', true]);
+  const having = await L.omwWebGpuProbe(withLang(['readonly_and_readwrite_storage_textures']), F, false);
+  assert.equal(having.ok, true);
+  assert.equal((await L.omwWebGpuProbe(gpu(a), F, false)).ok, true, 'no wgslLanguageFeatures attribute: not judged');
+  // the modules that need it really read a storage texture
+  for (const m of ['ripples_blobber', 'ripples_simulate']) {
+    const u = new URL(`../../wasm-build/webgpu/wgsl/templates/core/${m}.comp.wgsl`, import.meta.url);
+    if (!existsSync(u)) continue;
+    assert.match(readFileSync(u, 'utf8'), /texture_storage_2d<\w+, read>/, m);
+  }
+});
+
 test('decision, log line and telemetry', opts, async () => {
   const L = lib(), F = L.OMW_GPU_FEATURES;
   const def = L.omwRendererDecide({ want: 'webgl2', source: 'default' }, null, '');

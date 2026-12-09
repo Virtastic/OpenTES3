@@ -208,7 +208,7 @@ Order: `?renderer=webgl2|webgpu` > saved setting (`localStorage opentes3.rendere
 ignores the saved setting. Falls back to WebGL2 with one `[renderer] webgl2 (fallback from
 webgpu, asked by <source>: <reason>)` line (err class, so it reaches /clientlog) for:
 `no-navigator-gpu`, `no-adapter`, `request-adapter-threw|failed`,
-`missing-feature:texture-compression-bc`, `software-adapter` (unless forced by `?gpufallback=1`,
+`missing-feature:texture-compression-bc`, `missing-wgsl:readonly_and_readwrite_storage_textures` (finding 266: the ripples' storage-texture reads), `software-adapter` (unless forced by `?gpufallback=1`,
 which the SwiftShader harness mode adds; OT3-960 below), `failed-this-tab:<why>` (below),
 `engine-without-webgpu`. Required/optional features live in `OMW_GPU_FEATURES` and in
 `kFeatures` of omw_webgpu.cpp; a test keeps the two equal.

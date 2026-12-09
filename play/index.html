@@ -1981,9 +1981,18 @@ function omwBootResourceMarks(entries){
  // so an adapter without texture-compression-bc (most mobile/ARM) stays on WebGL2.
  // optional: used when present, with a WebGL2-style fallback otherwise (WG8 clip planes, WG9
  // depth formats, WG15 GPU timing).
+ // wgsl: WGSL language features the baked modules need (navigator.gpu.wgslLanguageFeatures).
+ // OT3-1063 finding 266: the water ripples' compute modules (core/ripples_{blobber,simulate}) read
+ // an rgba16float storage texture, which needs readonly_and_readwrite_storage_textures (Chrome
+ // 124+). A browser without it built an invalid pipeline at the first water in view (Seyda Neen),
+ // the error burst reloaded the tab onto WebGL2 mid-game (online: a drop and reconnect in front of
+ // friends) and remembered the GPU as broken for 14 days. A browser that lists its language
+ // features and lacks one now starts on WebGL2; one that lists none (no such attribute) is not
+ // judged here (the running fallback still catches it).
  var OMW_GPU_FEATURES = {
    required: ['texture-compression-bc'],
-   optional: ['float32-filterable', 'depth32float-stencil8', 'clip-distances', 'timestamp-query']
+   optional: ['float32-filterable', 'depth32float-stencil8', 'clip-distances', 'timestamp-query'],
+   wgsl: ['readonly_and_readwrite_storage_textures']
  };
  // The rollout policy (OT3-258), the same shape the server publishes on GET /worlds as
  // `renderer` (server config [renderer]; a webgpu-off file there is the live kill switch):
@@ -2090,7 +2099,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var softWhy = omwSoftwareAdapter(info, adapter);
      var software = !!softWhy;
      var r = { ok: true, reason: '', adapter: info, optional: optional, missing: missing, software: software, softwareWhy: softWhy };
+     var lang = null;
+     try { lang = gpu.wgslLanguageFeatures && typeof gpu.wgslLanguageFeatures.has === 'function' ? gpu.wgslLanguageFeatures : null; } catch (e) { lang = null; }
+     var missingWgsl = lang ? (features.wgsl || []).filter(function(f){ try { return !lang.has(f); } catch (e) { return true; } }) : [];
+     r.missingWgsl = missingWgsl;
      if (missing.length) { r.ok = false; r.reason = 'missing-feature:' + missing.join(','); }
+     else if (missingWgsl.length) { r.ok = false; r.reason = 'missing-wgsl:' + missingWgsl.join(','); }
      else if (software && !allowSoftware) { r.ok = false; r.reason = 'software-adapter'; }
      return r;
    }, function(){ return { ok: false, reason: 'request-adapter-failed' }; });
