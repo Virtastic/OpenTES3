@@ -553,6 +553,7 @@ export class CellStore {
       this.globalFailed = false;
     } catch (err) {
       this.globalFailed = true;
+      metrics.persistFlushFailed.inc({ store: 'cells' }); // OT3-1714: the save-failure alert must see it
       log('error', 'world.global_flush_failed', { error: String(err) });
     }
   }
@@ -591,6 +592,7 @@ export class CellStore {
       this.killFailed.delete(refId);
     } catch (err) {
       this.killFailed.add(refId);
+      metrics.persistFlushFailed.inc({ store: 'cells' }); // OT3-1714: the save-failure alert must see it
       log('error', 'world.kill_write_failed', { refId, error: String(err) });
     }
   }
@@ -949,6 +951,7 @@ export class CellStore {
       this.dirty.add(cellKey);
       log('error', 'world.cell_flush_failed', { cellKey, error: String(err) });
       if (rethrow) throw err;
+      metrics.persistFlushFailed.inc({ store: 'cells' }); // OT3-1714: swallowed here, so timeFlush never counts it
     }
   }
 

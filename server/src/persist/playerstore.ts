@@ -1073,6 +1073,7 @@ export class PlayerStore {
       metrics.persistRows.inc({ store: 'players' }, n);
     } catch (err) {
       this.unstage(staged);
+      metrics.persistFlushFailed.inc({ store: 'players' }); // OT3-1714
       log('error', 'players.batch_with_failed', { players: keys, error: String(err) });
       throw err;
     }
@@ -1110,6 +1111,7 @@ export class PlayerStore {
       return true;
     } catch (err) {
       this.unstage(staged);
+      metrics.persistFlushFailed.inc({ store: 'players' }); // OT3-1714: the save-failure alert must see it
       log('error', 'players.flush_failed', { players: staged.map((s) => s.key), error: String(err) });
       return false;
     }
