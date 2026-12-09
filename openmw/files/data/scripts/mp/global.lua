@@ -106,6 +106,7 @@ do
         chargenState = function() return world.mwscript.getGlobalVariables()['chargenstate'] end,
         door = types.Door,
         lockable = types.Lockable, -- OT3-742: the census hall door
+        item = types.Item, container = types.Container, -- finding 268: the opening's loot, taken once
         teleport = function(actor, cell, pos, rot) actor:teleport(cell, pos, rot) end,
     }
     -- OT3-742: the captain's tutorial doors let a finished character through. Registered before

@@ -1566,3 +1566,9 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
   tabs never count. renderer-select test.
 - **Probe vs bake requirements, checked:** features, limits (none requested) and WGSL features all covered
   (266 was the only gap); float32-filterable left as an open question in finding 267's file.
+
+## Pass (2026-12-09): the new-player journey with a friend
+
+- **Two new characters at once (ship, dock, office):** no new defect. The ship and office are each character's private copy (isChargenCell); the dock guard's and escort's locals never cross (quests.ts in-chargen skip, worldstate authorityEnter); the dock barrel (`chargen barrel fatigue`, Fargoth's `ring_keley`) is per character (OT3-82 shared roll, per-character copy); same-name races are 102.
+- **Seyda Neen stage 1 by the tables:** Caius's package and directions (`a1_1_findspymaster:1`, info:duties) and Fargoth's ring (`ms_fargothring`, lookoutscript / info:ring) are all `character: true` player-targeted effects: per character, as wanted.
+- **Finding 268 (OT3-1735):** a returning character found the chargen rooms fully restocked every session (31 gold + random gold, pick, dagger, silverware). Fixed in chargenseal.lua (engine rebake). Lua runner 4459/0.

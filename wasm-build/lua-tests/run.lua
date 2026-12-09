@@ -24056,6 +24056,67 @@ do
   package.loaded['scripts.mp.chargenseal'] = nil
 end
 
+print('OT3-1063 finding 268: a returning character finds the chargen rooms as looted, not restocked (chargenseal.lua)')
+do
+  package.loaded['scripts.mp.chargenseal'] = nil
+  local seal = require('scripts.mp.chargenseal')
+  local shared = require('scripts.mp.shared')
+  local removed = {}
+  local function mkItem(rid, cf) return { recordId = rid, contentFile = cf, kind = 'item', remove = function(self) removed[#removed + 1] = self end } end
+  local function mkCont(rid, stock)
+    local inv = { items = {}, resolved = false }
+    for _, r in ipairs(stock) do inv.items[#inv.items + 1] = { recordId = r, remove = function(self) removed[#removed + 1] = self end } end
+    function inv:resolve() self.resolved = true end
+    function inv:getAll() return self.items end
+    return { recordId = rid, contentFile = 'morrowind.esm', kind = 'cont', inv = inv }
+  end
+  local lockprac = mkCont('chest_small_02_lockprac', { 'gold_001' })
+  local evidence = mkCont('stolen_goods', { 'misc_imp_silverware_cup' })
+  local pick = mkItem('pick_apprentice_01', 'morrowind.esm')
+  local dropped = mkItem('iron_dagger', nil) -- not from a content file: a drop, a spawn
+  local npc = { recordId = 'chargen class', contentFile = 'morrowind.esm', kind = 'npc' }
+  local objs = {}
+  local office = { isExterior = false, name = 'Seyda Neen, Census and Excise Office', getAll = function() return objs end }
+  local Item = { objectIsInstance = function(o) return o.kind == 'item' end }
+  local Container = { objectIsInstance = function(o) return o.kind == 'cont' end, content = function(o) return o.inv end }
+  local cs = -1
+  local player = { cell = office }
+  local env = { types = { NPC = {} }, isChargenCell = shared.isChargenCell, isSystem = false, player = player,
+    exteriorCell = function() return nil end, getLocalScript = function() return nil end,
+    chargenState = function() return cs end, item = Item, container = Container }
+  local function at(t, cell) player.cell = cell; env.cellKey = shared.cellKeyOf(cell); return seal.tick(t, env) end
+  local function has(o) for _, r in ipairs(removed) do if r == o then return true end end return false end
+
+  -- The session that runs creation keeps the room as the player leaves it.
+  seal.reset(); cs = 5; objs = { lockprac, evidence, pick, dropped, npc }
+  at(0, office); cs = -1; at(20, { isExterior = true, gridX = -2, gridY = -9 }); at(40, office)
+  check('the session that ran creation: nothing in the office is taken away', #removed == 0)
+  -- A returning character (booted with chargenstate -1): the loot goes, once.
+  seal.reset(); cs = -1; objs = {}
+  at(100, office)
+  check('a room that has not streamed in yet is retried, not marked stripped', seal._state.stripped['seyda neen, census and excise office'] == nil)
+  objs = { lockprac, evidence, pick, dropped, npc }
+  at(100 + seal.RESCAN_S, office)
+  check('a returning character: the lock-practice chest\'s gold and the loose pick are taken away',
+    has(lockprac.inv.items[1]) and has(pick) and lockprac.inv.resolved, #removed .. ' removed')
+  check('...the evidence chest (server-filed), a non-content item and the NPCs are untouched',
+    not has(evidence.inv.items[1]) and not has(dropped) and not has(npc))
+  local before = #removed
+  local pick2 = mkItem('pick_apprentice_01', 'morrowind.esm'); objs[#objs + 1] = pick2
+  at(200, { isExterior = true, gridX = -2, gridY = -9 }); at(300, office)
+  check('...only once a session: coming back in later takes nothing more', #removed == before and not has(pick2))
+  -- Never on the sim peer, never in another interior, never without the types.
+  seal.reset(); removed = {}; env.isSystem = true; at(400, office)
+  check('the sim peer never strips', #removed == 0)
+  env.isSystem = false; seal.reset()
+  at(500, { isExterior = false, name = 'Seyda Neen, Arrille\'s Tradehouse', getAll = function() return { pick } end })
+  check('another interior is never stripped', #removed == 0)
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua hands chargenseal types.Item and types.Container',
+    g:find('item = types.Item, container = types.Container', 1, true) ~= nil)
+  package.loaded['scripts.mp.chargenseal'] = nil
+end
+
 print('OT3-742: a finished character can always leave the census office (chargenseal.lua)')
 do
   package.loaded['scripts.mp.chargenseal'] = nil

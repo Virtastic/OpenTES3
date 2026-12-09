@@ -59,11 +59,65 @@ seal.PASS_DOORS = { chargendoorentercaptain = true, chargendoorexitcaptain = tru
 seal.WINDOW_S = 10   -- how long after entering a cell its actors are checked (cells stream in)
 seal.RESCAN_S = 0.5
 
-local state = { cellKey = nil, untilT = 0, nextT = 0, written = 0, log = {} }
+-- OT3-1063 (finding 268): THE OPENING'S LOOT IS TAKEN ONCE. The two chargen rooms are local-only
+-- (objects.lua: nothing in them is reported or replayed), and every session is a fresh engine,
+-- so for a character whose creation is over they came back fully stocked at every login: the
+-- census office's lock-practice chest (31 gold) and smuggler's chest (random gold), the
+-- apprentice pick, the dagger, the silverware, the potions, the ship's crates and barrels. A
+-- relog was a free restock, for each friend, forever (vanilla: what you leave is there, what you
+-- take is gone, once). On a session that did NOT see this character's creation (the engine booted
+-- with chargenstate -1: a returning character), the first time each chargen room is loaded its
+-- content-file items and the stock of its content-file containers are removed, on this engine
+-- only. Seyda Neen's evidence chest (stolen_goods, filed by the server: OT3-779) is never
+-- touched, nor anything not from a content file, nor anything once the room has been stripped
+-- this session (an item the player then drops or stows there is theirs for the session). The
+-- session that runs creation keeps the room as the player left it, as before.
+seal.KEEP_CONTAINERS = { stolen_goods = true }
+
+local state = { cellKey = nil, untilT = 0, nextT = 0, written = 0, log = {}, sawCreation = false, stripped = {} }
 seal._state = state -- test handle
 
 function seal.reset()
     state.cellKey, state.untilT, state.nextT, state.written = nil, 0, 0, 0
+    state.sawCreation, state.stripped = false, {}
+end
+
+-- Finding 268: strip one chargen room's loot (see seal.KEEP_CONTAINERS above). env.item and
+-- env.container are types.Item and types.Container; without them nothing is stripped. Returns
+-- how many objects were emptied or removed, or nil when the room has no objects yet (streaming).
+function seal.stripRoom(cell, env)
+    if not (env.item and env.container) then return 0 end
+    local okA, list = pcall(function() return cell:getAll() end)
+    if not okA or not list or #list == 0 then return nil end
+    local n = 0
+    for _, obj in ipairs(list) do
+        local okF, cf = pcall(function() return obj.contentFile end)
+        local okR, rid = pcall(function() return string.lower(tostring(obj.recordId)) end)
+        if okF and cf ~= nil and okR then
+            if env.container.objectIsInstance(obj) then
+                if not seal.KEEP_CONTAINERS[rid] then
+                    local okC, inv = pcall(env.container.content, obj)
+                    if okC and inv then
+                        pcall(function() inv:resolve() end)
+                        local okI, items = pcall(function() return inv:getAll() end)
+                        local any = false
+                        if okI and items then
+                            for _, it in ipairs(items) do
+                                if pcall(function() it:remove() end) then any = true end
+                            end
+                        end
+                        if any then n = n + 1 end
+                    end
+                end
+            elseif env.item.objectIsInstance(obj) then
+                local okE, en = pcall(function() return obj.enabled end)
+                if (not okE or en ~= false) and pcall(function() obj:remove() end) then n = n + 1 end
+            end
+        end
+    end
+    state.log[#state.log + 1] = string.lower(tostring(cell.name)) .. '.stripped:' .. n
+    print('[mp] chargenseal: ' .. tostring(cell.name) .. ': ' .. n .. ' loot objects taken away (a returning character; finding 268)')
+    return n
 end
 
 -- Put one object's opening script in its finished state. Returns how many locals were written.
@@ -162,9 +216,18 @@ function seal.tick(now, env)
     if now > state.untilT or now < state.nextT then return 0 end
     state.nextT = now + seal.RESCAN_S
     local okC, cs = pcall(env.chargenState)
+    if okC and type(cs) == 'number' and cs >= 0 then state.sawCreation = true end
     if not okC or cs ~= -1 then return 0 end -- still creating (or unknown): the opening is theirs
     local n = 0
     local okP, cell = pcall(function() return player.cell end)
+    -- Finding 268: a returning character's first load of each chargen room this session.
+    if okP and cell and not cell.isExterior and not state.sawCreation and env.isChargenCell(cell.name) then
+        local ck = string.lower(tostring(cell.name))
+        if not state.stripped[ck] then
+            local got = seal.stripRoom(cell, env)
+            if got ~= nil then state.stripped[ck] = true end
+        end
+    end
     for _, obj in ipairs(seal.candidates(okP and cell or nil, env)) do
         n = n + seal.sealObject(obj, env.getLocalScript)
         if env.lockable then n = n + seal.unlockObject(obj, env) end
