@@ -70,8 +70,8 @@ streaming per cell, the first-cell download would grow from tens of MB to hundre
 
 | rank | item | gain | cost | needs | priority |
 |---|---|---|---|---|---|
-| **1** | **Generate mips at load for the ~137 world textures without them** (decode the single DXT level to RGBA, build mips on CPU, keep RGBA or re-encode; or ship a tiny pre-mipped override BSA built at image build from the player's own retail data, never committed) | removes shimmer on armour/clothing/weapons at range, every NPC | S-M; ~137 textures, < 10 MB extra | engine rebake; no new assets hosted | P1 (already the archived note's verdict, still unapplied) |
-| 2 | Texture-bytes counter on the memory-watch line | makes K2 and any pack decision measurable | S | engine rebake | P2 |
+| **1** | **(Pass 266 correction: already live as OT3-1070, `ddefbcb03`, release 2c; 31 world textures, not ~137; `[General] build missing mipmaps = true`, `?mipgen=0`; only s1281 proof is missing) Generate mips at load for the ~137 world textures without them** (decode the single DXT level to RGBA, build mips on CPU, keep RGBA or re-encode; or ship a tiny pre-mipped override BSA built at image build from the player's own retail data, never committed) | removes shimmer on armour/clothing/weapons at range, every NPC | S-M; ~137 textures, < 10 MB extra | engine rebake; no new assets hosted | P1 (already the archived note's verdict, still unapplied) |
+| 2 | Texture-bytes counter on the memory-watch line (pass 266: drafted as TX1, OT3-1724, `tx1-texture-bytes.diff`) | makes K2 and any pack decision measurable | S | engine rebake | P2 |
 | 3 | Cloud/sky textures get the anisotropy setting (OT3-1292) | crisper horizon clouds | S | rebake | P2 |
 | 4 | K2 top-mip drop on the low tier only, once the counter shows texture bytes matter | 40-120 MB on low | S-M | rebake + look call | P2 |
 | 5 | Local "bring your own replacer" for single player (and, cosmetic only, online) | HD look with no licensing exposure | M | page + engine VFS ordering | P3 (maintainer product call) |
@@ -80,3 +80,11 @@ streaming per cell, the first-cell download would grow from tens of MB to hundre
 
 Anisotropy per tier: keep 16x everywhere; on integrated GPUs it costs well under 0.1 ms at our texture
 sizes and shadow/draw cost dominates (`perf-integrated-gpu-shadow-cap.md`).
+
+## Pass 266 correction
+
+Rank 1 is not open work: OT3-1070 (`ddefbcb03`) already decodes the 31 single-level world DDS files
+(`Resource::buildsMissingMips`; GUI excluded) to RGB(A)8 so WebGL2 runs `glGenerateMipmap` and WebGPU its CPU chain;
+setting `[General] build missing mipmaps` (default true), page `?mipgen=0`. The ~137 count included icons. No
+`mip1-generate-missing.diff` was drafted (it would duplicate live code); what is left is the s1281 run
+(`?mipgen=0` vs `1`, armoured Skaal at range, 1 lane). Rank 2 (texture bytes) is drafted as TX1 (OT3-1724).

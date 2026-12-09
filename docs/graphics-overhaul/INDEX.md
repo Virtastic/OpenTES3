@@ -102,6 +102,8 @@ stand (perf first, then the look; every item fits `perf-budget.md`). Reasoning:
 | 9 | Actor draws and lights: the counter (OT3-1108) and the stable cut (OT3-1071/1049) are in, never measured; run look-ab 1108 and decide one draw per NPC body (OT3-1114) on it; cut classes so water and negative lights lose first (OT3-1191). Spec: pass 57 in `archive/actors-npc-draws-skinning.md` and `archive/lights-sea-glow-blue-coast-refs.md` | OT3-1108, OT3-1114, OT3-1071, OT3-1049, OT3-1191 |
 | 10 | Land and distance: composite map level 1 (CM1, a page default, A/B runnable now) with height-blended terrain transitions; distant lamps paged (PL1); the local-map crossing draw once (LM1+LM4; exact diff `rank10-localmap.diff`, pass 130, eighth approval patch). Spec: pass 57 in `terrain-composite-map-lod-border.md`, `paging-lamps-banners-beyond-active-grid.md`, `perf-local-map-rtt-cell-crossing.md`; plus upstream's small fixes (OT3-1530 S bundle: paging LOD !5470/#9252, NiLODNode overlap !5401, terrain preload !5532/!5554, sky !5636/!5608/!5689, NIF bundle, fog !5739, !5536), one bake, each S effort. Spec: `upstream-rendering-since-fork.md`. Low tier (pass 64, `perf-low-tier-budget-review.md`): HB1 and PL1 default on mid/high only, CM1 per item 17 | OT3-1530, OT3-1394, OT3-1406, OT3-1526, OT3-1391, OT3-917 |
 
+**Pass 266:** missing mips (roadmap rank 1) are already live as OT3-1070, only s1281 is left; TX1 texture-bytes counter drafted (`tx1-texture-bytes.diff`, OT3-1724, DECISIONS-PENDING row 27).
+
 **Pending runs:** every harness run the top 10 asks for (s1280 A-D, s990 A/Bs, s1281, s1283, s1068 gate, s1285 HiDPI, s989 `?norefr=1` item 25)
 is one batch with commands, images, expected output and disk in `SESSION-LOG.md`, pass 56.
 

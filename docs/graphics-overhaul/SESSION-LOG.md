@@ -2684,3 +2684,12 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   KTX2/Basis only for mobile or a hosted pack), replacer licences (retail upscales not redistributable; original-art
   CC packs only; player-local packs instead), no texture-bytes counter in telemetry (new finding). Top rank: build mips
   for the ~137 world textures without them. No code, no run, no bake.
+- Pass 266 (2026-12-09): the brief asked for two drafts. **Mips (rank 1 of pass 265): no diff, already live.** OT3-1070
+  (`ddefbcb03`, release 2c) decodes the 31 single-level world DDS to RGB(A)8 so both renderers build chains
+  (`[General] build missing mipmaps`, `?mipgen=0`); pass 265's ~137 repeated the archived note's old icon-inflated
+  count. The roadmap note is corrected; the open item is the s1281 run. **TX1 texture bytes:** drafted
+  `~/opentes3-work/gfx-diffs-combined/tx1-texture-bytes.diff` (4e2e677f2cf8, 4 files +99), OT3-1724 (Backlog, relates to OT3-1065):
+  `ImageManager::updateCache` walks the cache every 2 s, `__omwTexStats.residentBytes/residentN/loadedBytes`, page
+  `omwTexTelemetry` adds `texMb= texN= texLoadMb=` after the atlas fields, `?tx1=0` off. Checks: apply --check on
+  74f5c346a, syn-hooks ok (+`__EMSCRIPTEN__`), node --check, test via capped.sh. DECISIONS-PENDING row 27. No run, no bake.
+
