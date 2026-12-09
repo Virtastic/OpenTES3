@@ -496,6 +496,20 @@ export function actorStreamed(p: Pick<Player, 'system' | 'inChargen'>): boolean 
   return p.system === true || p.inChargen !== true;
 }
 
+/** OT3-1063 finding 270: WHY A PRIVATE SPAWN IS SWEPT, or undefined to keep it. A script's actor
+ *  spawn is private to its character's world (OT3-278) and goes when its owner leaves or after
+ *  the TTL: an ambusher, a summoned guard. But a spawn that FOLLOWS its own character is a
+ *  companion the player paid for: Rerlas Mon's pets (MS_BadPets: PlaceAtPC rat_pack_rerlas for
+ *  100 gold, the pack rat whose inventory is a companion share, and the rat and scrib) vanished
+ *  15 minutes after the purchase or at the owner's logout, with everything stored in the pack
+ *  rat. It is kept while its follow claim names its owner's character (`followCharId`). */
+export function privateSpawnSweep(s: { charId: string; at: number }, gone: string | undefined, online: ReadonlySet<string>,
+  now: number, ttlMs: number, followCharId: string | undefined): 'owner_left' | 'timeout' | undefined {
+  if (followCharId !== undefined && followCharId === s.charId) return undefined;
+  if (s.charId === gone || !online.has(s.charId)) return 'owner_left';
+  return now - s.at > ttlMs ? 'timeout' : undefined;
+}
+
 /** OT3-278: a cell body for one human viewer: another character's private spawns left out
  *  (`viewChar` = the character whose world they see). The same object when the cell has none. */
 export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc, viewChar: string | undefined,
@@ -3038,6 +3052,9 @@ export class WorldState {
   private async expireFollows(): Promise<void> {
     for (const [key, f] of [...this.followedBy]) {
       if (!this.followStale(f)) continue;
+      // Finding 270: a private spawn following its own character (a pet bought from Rerlas Mon)
+      // is nobody else's to free: it waits for its owner, as in single player.
+      if (this.privateSpawns.get(key)?.charId === f.charId) continue;
       this.followedBy.delete(key);
       await this.storeFollow(f.cellKey, key);
       if (f.follow >= 0) this.ghosts.release(f.follow, 'follow', key); // OT3-274
@@ -3122,8 +3139,7 @@ export class WorldState {
     const online = new Set(this.roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId));
     let n = 0;
     for (const [key, s] of [...this.privateSpawns]) {
-      const why = s.charId === gone || !online.has(s.charId) ? 'owner_left'
-        : now - s.at > WorldState.PRIVATE_SPAWN_TTL_MS ? 'timeout' : undefined;
+      const why = privateSpawnSweep(s, gone, online, now, WorldState.PRIVATE_SPAWN_TTL_MS, this.followedBy.get(key)?.charId);
       if (!why) continue;
       this.privateSpawns.delete(key);
       n++;
