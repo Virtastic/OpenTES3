@@ -2662,3 +2662,8 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   dynamic draws are never recordable); PE1 freeze ambient systems on cull (P2, top), PE2 emission by tier and
   distance (P2), PE3 batch additive unsorted systems (P3), PE4 sub-pixel cull (P3); MP: LOD stays local, spell
   VFX/blood excluded (s1546, s1580 timing). No run, no diff.
+- Pass 262 (2026-12-09): PE1 drafted as `~/opentes3-work/gfx-diffs-combined/pe1-freeze-offscreen.diff` (a3cb2a73242d, 8 files +102), OT3-1720 (Backlog, relates to
+  OT3-1065). Ambient systems (NIF not under `meshes/e/`, no `blood` in the path) freeze on cull. A cull callback marks them seen
+  for any camera, which keeps reflection, local map and WebGPU working. On return they refill for up to one lifetime in 15 Hz steps.
+  `[Shaders] particle freeze on cull`, page on, `?pe1=0` off. `git apply --check` passes on 90b65b952; syn-hooks ok both ways
+  on 5 files in a scratch copy. DECISIONS-PENDING row 26. Not run, no bake.

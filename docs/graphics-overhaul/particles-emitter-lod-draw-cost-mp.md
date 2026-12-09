@@ -53,6 +53,18 @@ but the peak in a fight with several casters.
 
 ### PE1 (P2, all tiers, CPU): freeze ambient systems while culled
 
+**Drafted pass 262 as OT3-1720:** `~/opentes3-work/gfx-diffs-combined/pe1-freeze-offscreen.diff` (a3cb2a73242d, 8 files +102). Split by path at load: a NIF under `meshes/e/` (spell VFX, cast/hit,
+`addEffect`) or with `blood` in its path is never frozen; everything else (lights, statics, creatures) gets
+`setFreezeOnCull(true)` plus a `ParticleSeenCallback` cull callback. The callback marks the system seen for every
+camera that culls it in (main, water reflection, local map, shadow), which also covers WebGPU, where
+`drawImplementation` (osgParticle's only `_last_frame` writer) never runs. After a gap of more than 2 frames,
+`Emitter::emitParticles` refills for min(gap, particle lifetime) in 15 Hz emit+age steps (modifiers are not stepped:
+an accepted approximation). Setting `[Shaders] particle freeze on cull` (default false); the page writes true and
+`?pe1=0` turns it off. `git apply --check` passes on 90b65b952; a scratch apply gave syn-hooks ok both ways on particle.cpp/.hpp,
+nifloader.cpp, shaders.hpp and renderingmanager.cpp. Not run, no bake. Open question for the proof: whether the WebGPU frame
+runs the OSG cull on this drawable (if not, systems would stay frozen there: check `?pe1=0` against the default in s1280).
+
+
 Set `partsys->setFreezeOnCull(true)` for **ambient** systems (static and light models: flames, smoke, steam, dust),
 not for systems under an `addEffect` root (spell VFX, blood: short, gameplay-visible, and s1546/s1580 time them).
 osgParticle then skips the update when the drawable was not culled-in the previous frame. The flag is per system,
