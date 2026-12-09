@@ -20,6 +20,17 @@ import { log } from '../log';
 
 /** How long a purse rise and the pack's fall may be apart and still be one payment. */
 export const FEE_PAIR_MS = 30_000;
+/** OT3-1063 finding 220: a fall made while talking to an NPC pays that NPC's fee for as long as a
+ *  conversation can stay open without a word (quests.ts DIALOGUE_IDLE_MS), plus slack. A service
+ *  window sends its purse op only when it closes, so a player who trained (or bought a spell, or
+ *  had a repair) and then read the list for more than FEE_PAIR_MS had the fall expire first. */
+export const TALK_CREDIT_MS = 5 * 60_000 + 30_000;
+
+function creditLive(c: { at: number; key?: string } | undefined, now: number, key?: string): boolean {
+  if (!c) return false;
+  const age = now - c.at;
+  return age <= FEE_PAIR_MS || (c.key !== undefined && age <= TALK_CREDIT_MS && (key === undefined || key === c.key));
+}
 
 export interface FeeOwed { paid: number; fee: number; at: number; cellKey: string; goldDelta: number; goldOrigin?: number }
 
@@ -34,15 +45,16 @@ export function packGoldFell(p: Player, n: number, now = Date.now()): void {
     if (o.paid <= 0 && o.fee <= 0) p.feeOwed = undefined;
   }
   if (left <= 0) return;
-  const c = p.goldCredit && now - p.goldCredit.at <= FEE_PAIR_MS ? p.goldCredit.n : 0;
-  p.goldCredit = { n: c + left, at: now };
+  const c = creditLive(p.goldCredit, now) ? p.goldCredit!.n : 0;
+  // Finding 220: who the player last talked to (quests.ts dialogue grant): that NPC's fee may come later.
+  p.goldCredit = { n: c + left, at: now, ...(p.lastTalkKey !== undefined ? { key: p.lastTalkKey } : {}) };
 }
 
 /** A purse rise of `paid + fee` this player made (worldstate.ts merchantGold). `fee` is the part
  *  no BarterDone explains and that would be noted if unpaid; pass 0 for a rise the old rules
  *  never noted (within the merchant's starting purse): it still uses up credit. */
-export function purseRose(p: Player, paid: number, fee: number, at: Omit<FeeOwed, 'paid' | 'fee' | 'at'>, now = Date.now()): void {
-  if (p.goldCredit && now - p.goldCredit.at > FEE_PAIR_MS) p.goldCredit = undefined;
+export function purseRose(p: Player, paid: number, fee: number, at: Omit<FeeOwed, 'paid' | 'fee' | 'at'>, now = Date.now(), npcKey?: string): void {
+  if (p.goldCredit && !creditLive(p.goldCredit, now, npcKey ?? '')) p.goldCredit = undefined;
   let credit = p.goldCredit?.n ?? 0;
   const a = Math.min(credit, paid); paid -= a; credit -= a;
   const b = Math.min(credit, fee); fee -= b; credit -= b;
@@ -55,7 +67,7 @@ export function purseRose(p: Player, paid: number, fee: number, at: Omit<FeeOwed
 
 /** The owed fee whose window has passed unpaid (cleared here), to note; undefined when none. */
 export function unpaidFee(p: Player, now = Date.now()): FeeOwed | undefined {
-  if (p.goldCredit && now - p.goldCredit.at > FEE_PAIR_MS) p.goldCredit = undefined;
+  if (p.goldCredit && !creditLive(p.goldCredit, now)) p.goldCredit = undefined;
   const o = p.feeOwed;
   if (!o || now - o.at <= FEE_PAIR_MS) return undefined;
   p.feeOwed = undefined;

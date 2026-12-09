@@ -6679,7 +6679,7 @@ export class WorldState {
       const fee = gated ? goldDelta - paid : 0;
       const seen = Math.max(this.heldCount?.(player, GOLD) ?? 0, peak);
       if (fee > seen) anomaly = true;
-      else purseRose(player, paid, fee, { cellKey, goldDelta, ...(cont.goldOrigin !== undefined ? { goldOrigin: cont.goldOrigin } : {}) });
+      else purseRose(player, paid, fee, { cellKey, goldDelta, ...(cont.goldOrigin !== undefined ? { goldOrigin: cont.goldOrigin } : {}) }, Date.now(), ref.key); // finding 220
     }
     if (anomaly) {
       this.moderationNote?.(player.accountKey, 'merchant_gold_delta');
