@@ -219,6 +219,23 @@ test('story kills: Dead filters, GetDeadCount conditions and OnDeath blocks that
   assert.deepEqual(k['nibani maesa']?.map((x) => [x.quest, x.index]), [['q_fail', 1]], "OnDeath in the actor's own script");
 });
 
+// OT3-1063 finding 230: a Dead-gated INFO that sets no stage itself but offers a Choice: the
+// answers (same topic, same speaker, Choice filter) set the stage (HR_GuardGuarHerds: Drulene Falen's
+// "trouble with bandits" needs both hrggh bandits dead and asks "Accept some Hackle-lo?", and either
+// answer writes 50). Missed, the bandits were open-world mobs: a friend found them dead for 72 h.
+test('story kills: a Dead-gated Choice reaches its answers\' stages', () => {
+  const t = run([[
+    dial('Q_Herd', 4), info({ id: 'j50', index: 50 }),
+    dial('trouble', 0),
+    info({ id: 'ask', actor: 'drulene', result: 'ModDisposition 15\nChoice "Accept." 1 "No thanks." 2', conds: [['46DX3bandit_a', 1], ['56DX3bandit_b', 1]] }),
+    info({ id: 'yes', actor: 'drulene', result: 'Journal Q_Herd 50\nPlayer->AddItem leaf 2', conds: [['01500', 1]] }),
+    info({ id: 'no', actor: 'drulene', result: 'Journal Q_Herd 50', conds: [['01500', 2]] }),
+    info({ id: 'other', actor: 'someone else', result: 'Journal Q_Herd 60', conds: [['01500', 1]] }),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; source: string }[]>;
+  for (const b of ['bandit_a', 'bandit_b']) assert.deepEqual(k[b]?.map((x) => [x.quest, x.index]), [['q_herd', 50]], `${b}: the answers' stage, not another speaker's`);
+});
+
 // OT3-279: every script gets one engine run class (world / client / both) with a reason.
 const glob = (id: string, v = 0) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', Buffer.from(new Float32Array([v]).buffer)]]);
 const npc = (id: string, script: string) => record('NPC_', [['NAME', z(id)], ['SCRI', z(script)]]);

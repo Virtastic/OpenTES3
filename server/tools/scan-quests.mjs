@@ -1982,6 +1982,25 @@ export function bothReferenceSites(db, classes) {
 // state, the journal, topics, a message, a return and a stop. Conditions may read anything.
 const DRIVER_LINE = /^(begin|end|short|long|float|set|if|elseif|else|endif|return|journal|stopscript|addtopic|messagebox)\b/i;
 export const CHOICE_FN = '50'; // SCVR function code of `Choice`
+/** OT3-1063 finding 230: the stages written by the answers to the Choice `info`'s result offers:
+ *  INFOs of `dial` by the same speaker (any, when the question names none) filtered `Choice == v`
+ *  for one of its values. [] when the result offers no Choice. */
+export function choiceAnswerStages(dial, info) {
+  const vals = new Set();
+  for (const line of (info.result ?? '').split(/\r?\n/)) {
+    const at = stripComment(line).search(/\bchoice\b/i);
+    if (at >= 0) for (const x of stripComment(line).slice(at).matchAll(/"[^"]*"\s*,?\s*(-?\d+)/g)) vals.add(Number(x[1]));
+  }
+  if (!vals.size) return [];
+  const who = info.actor?.toLowerCase();
+  const out = [];
+  for (const a of dial.infos.values()) {
+    if (a === info || !a.result || (who && a.actor?.toLowerCase() !== who)) continue;
+    const ch = a.conds.find((c) => c.type === '1' && c.fn === CHOICE_FN && c.cmp === '0' && typeof c.value === 'number');
+    if (ch && vals.has(ch.value)) out.push(...parseScript(a.result).stagesSet);
+  }
+  return out;
+}
 export function choicesAndChains(db, quests, stages) {
   for (const dial of db.dials.values()) {
     if (dial.type === 4) continue;
@@ -2491,6 +2510,10 @@ export function scan(files, opts = {}) {
       }).map((c) => c.name);
       const from = `info:${dial.id}:${info.id}`;
       for (const st of parseScript(info.result).stagesSet) for (const a of dead) addKill(a, st.quest, st.index, from);
+      // OT3-1063 finding 230: a Dead-gated question (`Choice "..." n ...`) reaches the stages its
+      // answers write: the INFOs of the same topic and speaker filtered on one of its values
+      // (HR_GuardGuarHerds 50: Drulene Falen's bandits). Missed, the targets were open-world mobs.
+      if (dead.length) for (const st of choiceAnswerStages(dial, info)) for (const a of dead) addKill(a, st.quest, st.index, from);
       for (const k of killStages(info.result)) addKill(k.actor, k.quest, k.index, from);
     }
   }
