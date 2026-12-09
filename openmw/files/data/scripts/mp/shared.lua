@@ -257,6 +257,19 @@ end
 -- Does the peer carry a leader's followers along on this move? Not on a lone teleport (finding
 -- 025), not on a short open-world hop (OT3-1002); otherwise yes (a door, travel, a script's
 -- PositionCell of the leader).
+-- OT3-1063 finding 211: WHICH FOLLOWERS GO THROUGH THE DOOR. Vanilla's rule for the player
+-- (actionteleport.cpp executeImp: getFollowers(actor, followers, toExterior, includeHostiles=true)):
+-- every follower within 800 u comes, FIGHTING OR NOT, except one with `stayoutside == 1` standing
+-- in an exterior when the destination is an interior. The peer skipped any follower in combat, so
+-- a companion still fighting the mudcrab a friend was fighting stayed in the street when its
+-- leader went indoors (or boarded a strider/boat), and stood at the door after the fight, its
+-- leader a cell away. `dist` is from where the leader stood; `stayOutside` the local's value.
+function shared.followsThroughDoor(dist, stayOutside, fromExterior, toInterior)
+    if type(dist) ~= 'number' or dist > 800 then return false end
+    if toInterior and fromExterior and stayOutside == 1 then return false end
+    return true
+end
+
 function shared.carriesFollowers(prevCell, cellKey, from, to)
     if type(to) == 'table' and to.alone == true then return false end
     return not shared.followersWalkTo(prevCell, cellKey, from, to)

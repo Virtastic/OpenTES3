@@ -27075,6 +27075,25 @@ do
   package.loaded['scripts.mp.objects'] = nil
 end
 
+-- OT3-1063 finding 211: a follower fighting (a friend's mudcrab) still goes through the door with
+-- its leader, as vanilla's player followers do (getFollowers includeHostiles=true).
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local sh = require('scripts.mp.shared')
+  check('finding 211: shared.followsThroughDoor exists', type(sh.followsThroughDoor) == 'function')
+  if type(sh.followsThroughDoor) == 'function' then
+    local f = sh.followsThroughDoor
+    check('finding 211: within 800 u it comes, indoors or out', f(300, nil, true, true) == true and f(800, 0, true, false) == true)
+    check('finding 211: past 800 u it stays', f(801, nil, true, true) == false and f(nil, nil, true, true) == false)
+    check('finding 211: stayoutside 1 outdoors stays out of an interior only', f(100, 1, true, true) == false
+      and f(100, 1, true, false) == true and f(100, 1, false, true) == true)
+  end
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local body = g:match('local function canFollowThroughDoor%(obj, from, destCellArg_%)(.-)\nend\n') or ''
+  check('finding 211: the peer carry no longer skips a follower in combat',
+    body ~= '' and body:find('inCombat', 1, true) == nil and body:find('shared.followsThroughDoor(', 1, true) ~= nil)
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

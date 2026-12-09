@@ -472,25 +472,25 @@ function kit.putBackAt(obj, id, spot)
 end
 
 -- Vanilla's follower rules for a cell change (mwworld/actionteleport.cpp getFollowers): a
--- follower comes along unless it is in combat, is more than 800 units from where the leader
--- stood, or has `stayoutside == 1` in an exterior and the destination is an interior. Combat
--- is what its own script last reported (actors.inCombat: any fight, vanilla only skips one
--- fighting the leader -- a follower mid-fight should not be yanked either way); the local
+-- follower comes along unless it is more than 800 units from where the leader stood, or has
+-- `stayoutside == 1` in an exterior and the destination is an interior (shared.followsThroughDoor).
+-- Fighting or not (finding 211): vanilla passes includeHostiles=true for the player. The local
 -- var is the memberVar mirrored per backlog #107.
 local FOLLOW_RANGE = 800
 local function canFollowThroughDoor(obj, from, destCellArg_)
     if not (obj and obj:isValid()) then return false end
-    if actors.inCombat(obj) then return false end
-    local okd, far = pcall(function() return (obj.position - from):length() > FOLLOW_RANGE end)
-    if okd and far then return false end
+    -- Finding 211: combat does not keep it back (vanilla carries the player's followers fighting or not).
+    local okd, dist = pcall(function() return (obj.position - from):length() end)
+    if not okd then return false end
+    local stay, outside = nil, false
     if destCellArg_ ~= '' then
-        local oks, stay = pcall(function()
+        pcall(function()
+            outside = obj.cell and obj.cell.isExterior or false
             local script = world.mwscript.getLocalScript(obj)
-            return obj.cell and obj.cell.isExterior and script and script.variables.stayoutside
+            stay = script and script.variables.stayoutside
         end)
-        if oks and stay == 1 then return false end
     end
-    return true
+    return shared.followsThroughDoor(dist, stay, outside, destCellArg_ ~= '')
 end
 
 -- OT3-1004: THE CARRIED FOLLOWERS STEP ASIDE. The carry lands them on the leader's exact spot
