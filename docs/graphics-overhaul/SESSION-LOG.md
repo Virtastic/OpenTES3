@@ -2776,3 +2776,13 @@ the hotfix-15 five: (1) PBR-lite and (2) generated normal/gloss maps, both built
 `call_once` spin (pass 231) is still unguarded: warm it on the main thread at engine init first; (3) bloom on the HDR
 scene (shader built, page-only wiring); (4) high view distance 24576; (5) water sky-only reflection (OT3-1692) then SSR.
 Soft particles and distant terrain are already on. Notes only.
+
+## Pass 275 (2026-12-09): next fidelity five as DECISIONS-PENDING rows 33-37; summary refreshed
+
+Rows 33 PBR-lite (`PBR_TIER_DEFAULTS = true`, :3643), 34 generated maps (`__genNormals` default `return TIER.genNormals`,
+:3632), 35 bloom (TIER `bloom` column + `bloomlinear` pushed before adjustments when HDR is on, `?bloom=`), 36 high
+`vd` 24576 (:3619, off `?vd=16384`), 37 = row 22 ws12 sky-only reflection (SSR its own spike). 33/34 depend on the
+materials.yaml main-thread warm fix; 35 on HDR (row 31). New proof functions `gfx_fid5_*` in `gfx-proof-env.sh`
+(bash -n ok): base = hotfix-15 five all on; s1602 boot with `pbr=1&gennormals=2`; s989 increments per tier on WebGL2
+and WebGPU; s994 vd A/B; s990 tickets 1199,1157,1208. Cut order: vd > bloom mid > pbrAmbient > gen level 2->1 > wetness.
+Top summary rewritten: live (WebGPU default), hotfix 15 (god rays, haze, real water, HDR, SSAO), ranked next asks. Notes only.
