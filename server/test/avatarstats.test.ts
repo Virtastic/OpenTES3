@@ -9,6 +9,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { existsSync, readFileSync } from 'node:fs';
+import { srcMatch } from './srcassert';
 
 const PEER_PASS = 'peer-secret-1';
 
@@ -1322,4 +1324,39 @@ test('a magicka loss dealt on the peer sticks through the owner\'s next spend', 
     (v) => (v as { id?: number; mp?: unknown })?.id === a.playerId && (v as { mp?: unknown }).mp !== undefined);
   assert.equal((spend.value as { mp?: { c?: number; g?: number } }).mp?.c, 10, 'the spend lands on the damaged bar (20 - 10), not the stale 40');
   assert.equal((spend.value as { mp?: { g?: number } }).mp?.g, -10, 'the avatar is told the change, not a bar to overwrite with');
+});
+
+// OT3-1063 (finding 245): A FORTIFIED BAR. A friend's Fortify Magicka / Health (or the player's
+// own) lifts the avatar's bar above its BASE; the peer reports it with its modified maximum `m`.
+// A spend or a heal claimed from that bar was capped at the base: the spend came out as g = 0 (a
+// free cast while fortified) and a heal under the fortified maximum but over the base was cut.
+test('a spend and a heal on a bar fortified above its base land in full, up to the fortified maximum', async (t) => {
+  const { peer, a } = await world(t);
+  let seq = 0;
+  a.sendInput({ move: 1 }, ++seq);
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  // Fortify Magicka 50 (base 50: 100 of 100) and Fortify Health 50 (base 100; hurt to 90 of 150).
+  peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(90),
+    hp: { c: 90, b: 100, m: 150 }, mp: { c: 100, b: 50, m: 100 } }] });
+  await a.waitEvent('SelfStats', (v) => (v as { mp?: { c?: number } })?.mp?.c === 100);
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 90, b: 50, d: -10 } });
+  const spend = await peer.waitEvent('AvatarRestore',
+    (v) => (v as { id?: number; mp?: unknown })?.id === a.playerId && (v as { mp?: unknown }).mp !== undefined);
+  assert.equal((spend.value as { mp?: { c?: number } }).mp?.c, 90, 'the cast costs 10 off the fortified 100');
+  assert.equal((spend.value as { mp?: { g?: number } }).mp?.g, -10, 'the avatar pays for the cast');
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 120, b: 100, d: 30 } });
+  const heal = await peer.waitEvent('AvatarRestore',
+    (v) => (v as { id?: number; hp?: unknown })?.id === a.playerId && (v as { hp?: unknown }).hp !== undefined);
+  assert.equal((heal.value as { hp?: { g?: number } }).hp?.g, 30, 'the potion heals 30 under the fortified 150, not 10 to the base');
+});
+
+test("finding 245: the peer's avatar report carries each bar's modified maximum", (t) => {
+  const f = new URL('../../openmw/files/data/scripts/mp/avatars.lua', import.meta.url);
+  if (!existsSync(f)) { t.skip('avatars.lua not in this tree'); return; }
+  const s = readFileSync(f, 'utf8');
+  srcMatch(s, /hp = \{ c = hp\.current, b = hp\.base, m = hp\.base \+ \(hp\.modifier or 0\) \}/);
+  srcMatch(s, /mp = \{ c = m\.current, b = m\.base, m = m\.base \+ \(m\.modifier or 0\) \}/);
 });

@@ -166,6 +166,10 @@ export interface Player {
    *  sizes its stacks, layout mismatches included), and its bars (AvatarStatsBatch). */
   peerItemCounts?: { at: number; counts: Record<string, number> };
   peerBars?: { at: number; hp: { c: number; b: number }; mp: { c: number; b: number }; ft: { c: number; b: number } };
+  /** OT3-1063 (finding 245): the avatar's MODIFIED maximum per bar (base + a Fortify Health/Magicka/
+   *  Fatigue, the player's own or a friend's), from the peer's last report. A claim on a fortified
+   *  bar is capped here, not at the base (playerstate.ts raise/spend). Memory only. */
+  peerMax?: { hp?: number; mp?: number; ft?: number };
   // OT3-278: WHO LAST CHANGED EACH ITEM STATE, and when (playerstate.ts stampItemState). One
   // monotonic counter per session; per "<record>#<stack index>" the stamp of the last CLIENT
   // change the record took (`v`: repair, recharge, a cast from the item, a newly acquired

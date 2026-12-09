@@ -647,6 +647,15 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const b = newBase(k, v) ?? have.b;
       return b !== have.b ? { c: Math.min(have.c, b), b } : undefined;
     };
+    // OT3-1063 (finding 245): A FORTIFIED BAR'S CEILING. A Fortify Health/Magicka/Fatigue (the
+    // player's own, or a friend's put on the avatar by the peer) lifts the bar above its base; the
+    // peer reports that modified maximum as `m` (avatars.lua avatarStatsTick). Capped at the base,
+    // a cast from a fortified pool came out as no change at all (free) and a potion under the
+    // fortified maximum stopped at the base. The ceiling is the PEER's word, never the client's.
+    const capOf = (k: 'hp' | 'mp' | 'ft', b: number): number => {
+      const m = player.peerMax?.[k];
+      return m !== undefined && m > b && Math.abs(b - (cur?.[k]?.b ?? b)) < 0.5 ? m : b;
+    };
     const raise = (k: 'hp' | 'mp' | 'ft', v: DynamicStatDoc) => {
       if (respawnGrace) return baseOnly(k, v);
       // `have.b` (or a plausibly stepped new base), NEVER `v.b` outright: `v` is the client's
@@ -673,8 +682,9 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       }
       const b = newBase(k, v) ?? have.b;
       const d = gainOf(k);
-      const want = Math.min(d !== undefined ? have.c + Math.max(0, d) : v.c, b);
-      if (want > have.c + 0.5 || b !== have.b) return { c: Math.max(want, Math.min(have.c, b)), b };
+      const top = capOf(k, b);
+      const want = Math.min(d !== undefined ? have.c + Math.max(0, d) : v.c, top);
+      if (want > have.c + 0.5 || b !== have.b) return { c: Math.max(want, Math.min(have.c, top)), b };
       return undefined;
     };
     // MAGICKA IS THE CLIENT'S IN BOTH DIRECTIONS. The avatar never casts (avatar.lua maps the
@@ -694,7 +704,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // OT3-322: a spend is a cast: its effects are those of the spells pressed cast on just before
       // (CombatCast); none pressed = a spend that cures nothing (a table that knows effects).
       if (d !== undefined && d < -0.5) noteMagickaSpend(player);
-      const want = Math.max(0, Math.min(d !== undefined ? have.c + d : v.c, b));
+      const want = Math.max(0, Math.min(d !== undefined ? have.c + d : v.c, capOf('mp', b)));
       return (Math.abs(want - have.c) > 0.5 || b !== have.b) ? { c: want, b } : undefined;
     };
     const r = { hp: hp && raise('hp', hp), mp: mp && spend(mp), ft: ft && raise('ft', ft) };
@@ -761,7 +771,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     const changeOf = (k: 'hp' | 'mp' | 'ft') => {
       const v = r[k]; if (!v) return undefined;
       const had = cur?.[k]?.c ?? v.c;
-      return v.c - Math.min(had, v.b);
+      return v.c - Math.min(had, capOf(k, v.b));
     };
     const gains = { hp: changeOf('hp'), mp: changeOf('mp'), ft: changeOf('ft') };
     ctx.store.update(player.charId, (doc) => {
@@ -2347,6 +2357,9 @@ function avatarOwner(ctx: StateCtx, sender: Player, p: Player): boolean {
   return ctx.peerFor(p.cellKey) === sender;
 }
 
+// OT3-1063 (finding 245): the highest fortified maximum a peer report is believed for (a bound, not a rule).
+const PEER_MAX_CEILING = 10_000;
+
 export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LValue | undefined): void {
   if (sender.system !== true || !ctx.isPeer(sender)) return; // forgery / second peer: only THE world peer reports avatars
   const body = tbl(value);
@@ -2438,6 +2451,12 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     p.statsDropLogged = false;
     p.peerStatsAt = now;
     p.peerBars = { at: now, hp, mp, ft }; // OT3-323: staff /inventory
+    // OT3-1063 (finding 245): the modified maxima (a Fortify on the avatar), for the claim caps.
+    const maxOf = (k: 'hp' | 'mp' | 'ft', bar: DynamicStatDoc): number | undefined => {
+      const m = finite(tbl(e.get(k))?.get('m'));
+      return m !== undefined && m > bar.b && m <= PEER_MAX_CEILING ? m : undefined;
+    };
+    p.peerMax = { hp: maxOf('hp', hp), mp: maxOf('mp', mp), ft: maxOf('ft', ft) };
     // 'now' on the dead TRANSITION only (backlog 346): a dead idle avatar reports hp 0 at
     // 1 Hz, and every report flushed sync SQLite.
     const died = hp.c <= 0;
