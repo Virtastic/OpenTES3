@@ -2798,3 +2798,14 @@ creatures (0.6) through the actor scene graph, adds the objects.frag ACTOR_SKIN 
 classic paths), the `[Shaders] actor skin` define, permutations.mjs ACTOR_SKIN_VALUES (WGSL corpus x2), and page TIER.skin plus `?skin=`. `git apply --check`
 is clean on 208de497c, syn-hooks are ok both ways on 5 files, node --check is ok; the GLSL is not compiled. Ticket OT3-1736 (relates to OT3-1065); DECISIONS-PENDING
 row 38 (s1280 face close-ups GL2+WebGPU, s989 cost, 1 lane). Notes only.
+
+## Pass 278 (2026-12-09): WebGPU permutation budget
+
+New `webgpu-permutation-budget.md`, measured from the files: OpenTES3 head corpus 533 sources (195 keys, 433 programs) -> 683 WGSL
+files, 15.98 MB raw / 2.92 MB brotli, ~157 s serial bake (0.3 s/source); with the hotfix-15 sceneDither {1,0} expansion (uncommitted in the
+look3 worktree, needed for HDR WebGPU boots) 826 / 976 files / 26.75 MB / ~4.9 MB br / ~247 s. All WGSL is preloaded into openmw.data for
+every player. Global defines add download and bake time, not runtime pipelines (lazy, one value per session). Projections: skin define
++~290 sources / +2 MB; SH2 PCF (taps + resolution-derived texel) +~590 / +3.5 MB, and its diff lacks the permutations.mjs expansion, so
+every shadowed WebGPU shader would miss; all rows as defines ~2,200 / ~13-14 MB / ~11 min. Verdict: rows 38 and 25 switch to frame-block
+uniforms before shipping, dither later; PBR keeps its define (WGSL override spike); gen maps cost runtime pipelines only; budget test and a
+parallel bake proposed. Notes only.
