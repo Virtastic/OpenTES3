@@ -54,6 +54,10 @@ namespace MWInput
 
         int mMouseMoveX;
         int mMouseMoveY;
+
+        // Web only (OT3-1704): buttons whose press was the browser's pointer-lock re-grab click,
+        // so their release is swallowed too.
+        unsigned mSwallowRelease = 0;
     };
 }
 #endif

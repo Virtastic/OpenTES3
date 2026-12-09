@@ -3,6 +3,10 @@
 // std::clamp, for the web-only pointer-lock spike guard below.
 #include <algorithm>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <components/debug/debuglog.hpp>
 
 #include <MyGUI_Button.h>
@@ -162,6 +166,13 @@ namespace MWInput
 
     void MouseManager::mouseReleased(const SDL_MouseButtonEvent& arg, Uint8 id)
     {
+#ifdef __EMSCRIPTEN__
+        if (id < 32 && (mSwallowRelease & (1u << id)))
+        {
+            mSwallowRelease &= ~(1u << id);
+            return;
+        }
+#endif
         MWBase::Environment::get().getInputManager()->setJoystickLastUsed(false);
 
         if (mBindingsManager->isDetectingBindingState())
@@ -201,6 +212,27 @@ namespace MWInput
 
     void MouseManager::mousePressed(const SDL_MouseButtonEvent& arg, Uint8 id)
     {
+#ifdef __EMSCRIPTEN__
+        // THE RE-GRAB CLICK IS NOT A GAME CLICK (OT3-1704, finding 242). In the browser Esc (or
+        // Alt+Tab) releases the pointer lock without the game seeing a key, so the player is
+        // still in gameplay with a free cursor. The click that takes the lock back reached the
+        // game too: a swing at whoever stood in front (a guard: a crime; a friend: a hit), or an
+        // activate. The page counts the canvas mousedowns that arrived with no lock held
+        // (window.__omwUnlockedDowns, capture phase, before SDL's handler); one is taken per
+        // press, always, so a menu click never leaves a stale count. In gameplay (relative mouse)
+        // that press only re-grabs the lock, as a desktop window's focus click does.
+        const int unlockedDown = EM_ASM_INT({
+            var n = window.__omwUnlockedDowns | 0;
+            if (n > 0) window.__omwUnlockedDowns = n - 1;
+            return n > 0 ? 1 : 0;
+        });
+        if (unlockedDown && mInputWrapper->getMouseRelative())
+        {
+            if (id < 32)
+                mSwallowRelease |= (1u << id);
+            return;
+        }
+#endif
         MWBase::InputManager* input = MWBase::Environment::get().getInputManager();
         input->setJoystickLastUsed(false);
         bool guiMode = false;

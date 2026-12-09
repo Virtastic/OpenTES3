@@ -2774,6 +2774,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        } catch (e) {}
      });
    })();
+   // OT3-1704 (finding 242): count the canvas mousedowns that come with no pointer lock held, in
+   // the capture phase so it runs before SDL's own canvas handler. The engine takes one per press
+   // and, in gameplay, treats that click as the lock re-grab only (no swing, no activate).
+   window.addEventListener('mousedown', function(e){
+     if (e.target === canvas && document.pointerLockElement !== canvas)
+       window.__omwUnlockedDowns = (window.__omwUnlockedDowns | 0) + 1;
+   }, true);
    canvas.addEventListener('pointerdown', function(){
      try {
        // __omwUiHold: an HTML overlay (chat/social) owns the mouse — never re-grab the lock
