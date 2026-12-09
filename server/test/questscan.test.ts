@@ -236,6 +236,27 @@ test('story kills: a Dead-gated Choice reaches its answers\' stages', () => {
   for (const b of ['bandit_a', 'bandit_b']) assert.deepEqual(k[b]?.map((x) => [x.quest, x.index]), [['q_herd', 50]], `${b}: the answers' stage, not another speaker's`);
 });
 
+// OT3-1712: in a big topic (`greeting 5`) every quest's Choice answers share the values 1/2. A
+// Dead-gated question credits only the answers of its own quests (its Journal filters or stage
+// writes): Kaye's ancestor_guardian_heler line (IC16) no longer picks up IC15/IC17-19 stages.
+test('story kills: a Dead-gated Choice credits only its own quest\'s answers', () => {
+  const t = run([[
+    dial('IC16_Haunting', 4), info({ id: 'h50', index: 50 }),
+    dial('IC15_Missing', 4), info({ id: 'm50', index: 50 }),
+    dial('Q_Herd', 4), info({ id: 'j50', index: 50 }),
+    dial('greeting 5', 1),
+    info({ id: 'ask', actor: 'kaye', result: 'Choice "Yes." 1 "No." 2', conds: [['46DX3heler', 1], ['14JX0ic16_haunting', 1]] }),
+    info({ id: 'a16', actor: 'kaye', result: 'Journal IC16_Haunting 50', conds: [['01500', 1], ['14JX0ic16_haunting', 1]] }),
+    info({ id: 'a15', actor: 'kaye', result: 'Journal IC15_Missing 50', conds: [['01500', 1], ['14JX0ic15_missing', 1]] }),
+    dial('trouble', 0),
+    info({ id: 'q', actor: 'drulene', result: 'Choice "Accept." 1 "No thanks." 2', conds: [['46DX3bandit_a', 1], ['14JX0q_herd', 0]] }),
+    info({ id: 'y', actor: 'drulene', result: 'Journal Q_Herd 50', conds: [['01500', 1]] }),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number }[]>;
+  assert.deepEqual(k.heler?.map((x) => [x.quest, x.index]), [['ic16_haunting', 50]], 'heler: IC16 only, not IC15');
+  assert.deepEqual(k.bandit_a?.map((x) => [x.quest, x.index]), [['q_herd', 50]], 'HR_GuardGuarHerds-like: still credited');
+});
+
 // OT3-279: every script gets one engine run class (world / client / both) with a reason.
 const glob = (id: string, v = 0) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', Buffer.from(new Float32Array([v]).buffer)]]);
 const npc = (id: string, script: string) => record('NPC_', [['NAME', z(id)], ['SCRI', z(script)]]);

@@ -1993,11 +1993,20 @@ export function choiceAnswerStages(dial, info) {
   }
   if (!vals.size) return [];
   const who = info.actor?.toLowerCase();
+  // OT3-1712: the question's own quests (its Journal filters and its own stage writes). In a big
+  // topic (`greeting 5`) every quest's Choice answers share the values 1/2: an answer counts only
+  // when it is filtered on one of those quests (all its stages), else only its stages of them.
+  // A question with no quest of its own (Drulene Falen's second line) keeps every answer.
+  const journals = (x) => x.conds.filter((c) => c.type === '4' && c.name).map((c) => c.name.toLowerCase());
+  const own = new Set([...journals(info), ...parseScript(info.result).stagesSet.map((s) => s.quest)]);
   const out = [];
   for (const a of dial.infos.values()) {
     if (a === info || !a.result || (who && a.actor?.toLowerCase() !== who)) continue;
     const ch = a.conds.find((c) => c.type === '1' && c.fn === CHOICE_FN && c.cmp === '0' && typeof c.value === 'number');
-    if (ch && vals.has(ch.value)) out.push(...parseScript(a.result).stagesSet);
+    if (!ch || !vals.has(ch.value)) continue;
+    const st = parseScript(a.result).stagesSet;
+    if (!own.size || journals(a).some((q) => own.has(q))) out.push(...st);
+    else out.push(...st.filter((s) => own.has(s.quest)));
   }
   return out;
 }

@@ -24,3 +24,15 @@
 - **Known width:** a big topic (greeting 5) whose same speaker answers many quests with the same choice
   value over-attributes (ancestor_guardian_heler gains every IC15-19 stage). The cost is only the 2 h
   reset instead of 72 h for those actors.
+
+## Follow-up (OT3-1712, tightened)
+
+The first cut credited every answer of the topic with the question's Choice values. In `greeting 5`
+that made Kaye's `ancestor_guardian_heler` (IC16) and `thelsa dral` (IC17) pick up every IC15-IC19
+stage. `choiceAnswerStages` now credits only answers of the question's own quests (its Journal
+filters and its own stage writes): an answer filtered on one of them gives all its stages, any other
+gives only its stages of those quests; a question with no quest of its own keeps every answer.
+Retail, against the tables before finding 230: 26 newly credited actors (230's first cut: 29).
+Dropped: IC15/16/17/18/19 cross-credit on heler and thelsa dral, and Huleeya's three thugs
+(a1_7huleeyainformant 18: the un-gated question reaches the same stage, so the kill is not needed).
+HR_GuardGuarHerds' two bandits stay credited. Test: questscan "credits only its own quest's answers".
