@@ -27216,6 +27216,18 @@ do
     body ~= '' and body:find('inCombat', 1, true) == nil and body:find('shared.followsThroughDoor(', 1, true) ~= nil)
 end
 
+-- OT3-1063 finding 244: a long map note in a non-ASCII script is cut at a character boundary.
+do
+  local nl = identity.mapNoteList({ { cell = 'Balmora', x = 1, y = 2, note = string.rep('a', 255) .. '\208\148' .. 'tail' } })
+  local note = nl[1] and nl[1].note or ''
+  check('finding 244: a note never ends in half a UTF-8 character', note == string.rep('a', 255), ('#note=' .. #note))
+  local cyr = string.rep('\208\148', 200) -- 200 x U+0414, 400 bytes
+  local n2 = identity.mapNoteList({ { cell = 'Balmora', x = 1, y = 2, note = cyr } })[1].note
+  check('finding 244: a Cyrillic note keeps whole characters (128 of them)', n2 == string.rep('\208\148', 128), ('#' .. #n2))
+  local short = identity.mapNoteList({ { cell = 'Balmora', x = 1, y = 2, note = 'Caius \195\169' } })[1].note
+  check('finding 244: a short note is untouched', short == 'Caius \195\169')
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

@@ -1684,6 +1684,19 @@ function identity.quickKeyList(raw)
     end
     return out
 end
+-- Finding 244: a note is cut at a UTF-8 character boundary. string.sub cut a byte count, so a
+-- note in Cyrillic, Greek or with accents could end in half a character: the server stored a
+-- U+FFFD there and every relog showed the note with a broken last character.
+function identity.utf8Cut(s, n)
+    if #s <= n then return s end
+    local cut = n
+    while cut > 0 do
+        local b = s:byte(cut + 1)
+        if not b or b < 0x80 or b >= 0xC0 then break end -- the next byte starts a character
+        cut = cut - 1
+    end
+    return string.sub(s, 1, cut)
+end
 function identity.mapNoteList(raw)
     local out = {}
     if type(raw) ~= 'table' then return out end
@@ -1691,7 +1704,7 @@ function identity.mapNoteList(raw)
         if #out >= MAP_NOTES_MAX then break end
         if type(e) == 'table' and type(e.cell) == 'string' and e.cell ~= '' and #e.cell <= CELL_LEN
             and type(e.x) == 'number' and type(e.y) == 'number' and e.x == e.x and e.y == e.y then
-            out[#out + 1] = { cell = e.cell, x = e.x, y = e.y, note = string.sub(tostring(e.note or ''), 1, NOTE_LEN) }
+            out[#out + 1] = { cell = e.cell, x = e.x, y = e.y, note = identity.utf8Cut(tostring(e.note or ''), NOTE_LEN) }
         end
     end
     return out
