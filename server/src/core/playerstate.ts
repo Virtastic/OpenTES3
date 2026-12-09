@@ -3314,6 +3314,44 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   return true;
 }
 
+// OT3-1063 (finding 264): an AvatarEffectsBatch entry's `absorb` (combat.lua absorbReport), or
+// undefined when it is absent or malformed. `levels` (with lv) replaces the owner's set of Absorb
+// Attribute/Skill gains; `dyn` adds Absorb Health/Magicka/Fatigue transferred since the last one.
+const ABSORB_STAT = /^(attr|skill):[a-z]{2,24}$/;
+const ABSORB_DYN = new Set(['health', 'magicka', 'fatigue']);
+const MAX_ABSORB_LEVELS = 32;
+const MAX_ABSORB_MAG = 1000;
+export function absorbReportOf(v: LValue | undefined): { lv?: true; levels?: { stat: string; mag: number }[]; dyn?: { stat: string; amt: number }[] } | undefined {
+  const t = tbl(v);
+  if (!t) return undefined;
+  const out: { lv?: true; levels?: { stat: string; mag: number }[]; dyn?: { stat: string; amt: number }[] } = {};
+  if (t.get('lv') === true) {
+    const levels: { stat: string; mag: number }[] = [];
+    const raw = tbl(t.get('levels'));
+    if (raw) {
+      if (raw.size > MAX_ABSORB_LEVELS) return undefined;
+      for (const [, lv] of raw) {
+        const l = tbl(lv); const stat = l?.get('stat'); const mag = l ? finite(l.get('mag')) : undefined;
+        if (typeof stat !== 'string' || !ABSORB_STAT.test(stat) || mag === undefined || mag < 0 || mag > MAX_ABSORB_MAG) return undefined;
+        levels.push({ stat, mag: Math.round(mag) });
+      }
+    }
+    out.lv = true; out.levels = levels;
+  }
+  const rawDyn = tbl(t.get('dyn'));
+  if (rawDyn) {
+    if (rawDyn.size > 3) return undefined;
+    const dyn: { stat: string; amt: number }[] = [];
+    for (const [, dv] of rawDyn) {
+      const d = tbl(dv); const stat = d?.get('stat'); const amt = d ? finite(d.get('amt')) : undefined;
+      if (typeof stat !== 'string' || !ABSORB_DYN.has(stat) || amt === undefined || amt <= 0 || amt > MAX_ABSORB_MAG) return undefined;
+      dyn.push({ stat, amt: Math.round(amt) });
+    }
+    if (dyn.length > 0) out.dyn = dyn;
+  }
+  return out.lv || out.dyn ? out : undefined;
+}
+
 // WHAT THE WORLD DID TO THE AVATAR, from the peer (global.lua avatarEffectsTick): spells the
 // avatar acquired (a disease from a bite) and temporary effects landed on it (Paralyze, Burden,
 // Silence from a hostile caster). Spells are persisted -- a disease is a fact about the
@@ -3405,6 +3443,12 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
       log('info', 'state.peer_spell_cured', { player: p.name, spells: cured.slice(0, 8) });
       p.peer.sendEvent('SelfSpells', { remove: cured, cured: true });
     }
+    // OT3-1063 (finding 264): the caster's half of this player's Absorb hits, as the peer's
+    // instances hold it. The peer applies a forwarded Absorb with the AVATAR as caster, so the gain
+    // sat on the avatar; the owner's body is the one the player plays. Shape-checked and bounded,
+    // never stored (a stat modifier is not saved; a relog starts at zero and the peer reports again).
+    const absorb = absorbReportOf(e.get('absorb'));
+    if (absorb) p.peer.sendEvent('SelfAbsorb', absorb);
     if (add.length > 0) { p.peerActiveIds ??= new Set(); for (const op of add) if (p.peerActiveIds.size < 256) p.peerActiveIds.add(op.id); }
     if (add.length > 0 || remove.length > 0) p.peer.sendEvent('SelfActiveSpells', { add, remove });
   }

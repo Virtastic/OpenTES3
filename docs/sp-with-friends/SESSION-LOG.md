@@ -1529,3 +1529,9 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
   target kind (combat.landableEffects), so the server no longer drops the friendly rest. Lua runner test.
 - **Scenario s1607 (OT3-1708, unrun):** finding 260 end to end: A's real Cure Common Disease Other on B; B's record
   drops ataxia and keeps it dropped across B's relog. Next finding 264.
+
+## 2026-12-09 (hunter sp1063-12092323)
+
+- **Finding 264 (OT3-1725, fixed, engine + client Lua + peer + server):** finding 262's caveats closed at the root:
+  the caster's Absorb gain now comes from the peer's instance (combat.absorbReport -> SelfAbsorb ->
+  identity.applyAbsorb); the seam's local gain is gone. Absorb Health/Magicka/Fatigue covered too.

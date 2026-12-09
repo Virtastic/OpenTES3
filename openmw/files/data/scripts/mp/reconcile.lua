@@ -668,4 +668,40 @@ function R.ownerInstance(knownRecord, casterId, bodyId)
     return casterId == bodyId
 end
 
+-- OT3-1063 (finding 264): ABSORB, THE CASTER'S HALF, AS THE PEER SEES IT. A player's Absorb hit on
+-- a peer NPC (or a friend) is applied on the peer with the player's AVATAR as caster, so the
+-- caster's gain lands on the avatar. The peer reports what its instances hold and the owner mirrors
+-- it, so a refused, reflected, resisted or absorbed hit gives nothing, and the gain ends with the
+-- peer's instance (expiry, dispel, the target gone), never with a local copy of the target.
+-- `instances` = plain { casterId, effects = { { id, affectedAttribute, affectedSkill,
+-- magnitudeThisFrame } } }. Returns levels (['attr:strength'] = n, ['skill:block'] = n: fortify
+-- while the instance runs), rates (health/magicka/fatigue per second) and whether any absorb
+-- effect of this caster is on the target at all.
+local ABSORB_LEVEL = { absorbattribute = 'attr', absorbskill = 'skill' }
+local ABSORB_DYN = { absorbhealth = 'health', absorbmagicka = 'magicka', absorbfatigue = 'fatigue' }
+R.ABSORB_LEVEL, R.ABSORB_DYN = ABSORB_LEVEL, ABSORB_DYN
+function R.absorbSum(instances, casterId)
+    local levels, rates, any = {}, {}, false
+    for _, sp in ipairs(instances or {}) do
+        if casterId ~= nil and sp.casterId == casterId then
+            for _, e in ipairs(sp.effects or {}) do
+                local id = string.lower(tostring(e.id))
+                local m = tonumber(e.magnitudeThisFrame) or 0
+                if ABSORB_LEVEL[id] then
+                    any = true
+                    local stat = ABSORB_LEVEL[id] == 'attr' and e.affectedAttribute or e.affectedSkill
+                    if stat and m > 0 then
+                        local k = ABSORB_LEVEL[id] .. ':' .. string.lower(tostring(stat))
+                        levels[k] = (levels[k] or 0) + m
+                    end
+                elseif ABSORB_DYN[id] then
+                    any = true
+                    if m > 0 then rates[ABSORB_DYN[id]] = (rates[ABSORB_DYN[id]] or 0) + m end
+                end
+            end
+        end
+    end
+    return levels, rates, any
+end
+
 return R

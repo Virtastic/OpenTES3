@@ -59,13 +59,6 @@ namespace MWMP
      *  puppet's MagicEffects, so Invisibility/Chameleon fade the body) instead of forwarding it as
      *  a hit. Pure, so the predicate is testable on its own. */
     bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded);
-    /** OT3-1063 (finding 262), CLIENT: does the local player keep the CASTER's half of this
-     *  forwarded hit? Absorb Attribute / Absorb Skill (spelleffects.cpp) damage the target and
-     *  fortify the caster for the effect's duration. The hit on a puppet is forwarded and the peer
-     *  applies it with the caster's AVATAR as caster, so the avatar was fortified and the player
-     *  never was. The local player keeps the fortify on its own body (the seam applies it, and the
-     *  instance's expiry on the puppet takes it back). Pure, so the predicate is testable alone. */
-    bool keepsAbsorbGain(bool casterIsLocalPlayer, bool client, bool ownGear, bool absorbAttributeOrSkill);
     /** OT3-1063 (finding 022), CLIENT: the player id a player puppet stands in for (puppet.lua
      *  passes it to setPlayerPuppet), 0 when it is none or was not said. The client's twin of
      *  avatarPlayer: the party rules (mwmp/friendlyfire.hpp) need the friend behind the body. */

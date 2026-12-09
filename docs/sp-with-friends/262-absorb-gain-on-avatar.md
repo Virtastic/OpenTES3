@@ -5,7 +5,7 @@
 | Category | magic, sim peer (the player's own casts at the world) |
 | Severity | medium: half of every Absorb Attribute/Skill spell (Mysticism school; sold, enchanted, and on several artifacts) did nothing for the caster |
 | Who | every player casting Absorb Strength, Absorb Speed, Absorb Skill... at an NPC or creature (or at a friend) |
-| Status | fixed, unbaked (OT3-1717): engine C++ (engine rebake) |
+| Status | fixed, unbaked (OT3-1717); caveats closed by finding 264 (OT3-1725) |
 | Ticket | OT3-1717 (child of OT3-1063) |
 
 ## Where

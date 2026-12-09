@@ -2484,6 +2484,7 @@ local script = {
         end,
         -- Arrest (global.lua MP_PlayerArrest): the guard that reached our avatar, resolved
         -- to our copy of it. UI modes are player-script-only, hence the hop.
+        MP_SelfAbsorb = function(data) identity.applyAbsorb(data) end, -- OT3-1063 finding 264
         MP_PeerEffect = function(data)
             if data then identity.applyPeerEffect(data) end -- OT3-712: mark and apply together
         end,

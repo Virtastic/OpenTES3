@@ -674,6 +674,7 @@ local function pushStatsToPuppet(id)
     end
 end
 local av = require('scripts.mp.avatars') -- the peer driving the avatars (OT3-238)
+av.absorbReport = combat.absorbReport -- OT3-1063 finding 264: the caster's half of an Absorb
 av.init({ puppets = puppets, remoteIdentity = remoteIdentity, applyItemStates = applyItemStates,
     pushEquipmentToPuppet = pushEquipmentToPuppet, kit = kit, ownCellKey = function() return ownCellKeyCache end })
 -- OT3-535 decision 4: busy is social only, so a revive's protection ends with the avatar not busy
@@ -2149,6 +2150,12 @@ local eventHandlers = {
     -- active_spell_unknown; on a pass it would have landed on the avatar twice). The same gap
     -- in reverse made an expiry read as a cure. identity.applyPeerEffect notes, then adds or
     -- removes, on the player's own body (activeSpells of self), so no diff ever runs between.
+    -- OT3-1063 (finding 264): the caster's half of our Absorb hits, as the peer's instances hold
+    -- it (combat.absorbReport). Stat modifiers are the player script's (identity.applyAbsorb).
+    MP_SelfAbsorb = function(data)
+        if mp.isSystem() or type(data) ~= 'table' then return end
+        toPlayer('MP_SelfAbsorb', data)
+    end,
     MP_SelfActiveSpells = function(data)
         if mp.isSystem() then return end
         local player = playerScript()

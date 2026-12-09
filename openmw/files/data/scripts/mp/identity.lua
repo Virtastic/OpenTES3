@@ -2240,4 +2240,64 @@ function identity.equipRetryTick(now)
     end
 end
 
+-- OT3-1063 (finding 264): THE CASTER'S HALF OF OUR ABSORB HITS, from the peer (combat.absorbReport
+-- via global.lua MP_SelfAbsorb). `lv`: the whole set of Absorb Attribute/Skill levels the peer's
+-- instances hold now; applied as modifier deltas against what we applied before, so the gain ends
+-- exactly when the peer's instance does (expiry, dispel, target gone), and a refused or reflected
+-- hit never gave any. Modifiers are never saved (the restore writes .base), so a relog starts at
+-- zero with `absorbApplied` empty. `dyn`: Absorb Health/Magicka/Fatigue transferred since the last
+-- report, onto the current value, capped at the maximum like the engine's adjustDynamicStat.
+local absorbApplied = {}
+-- The owner's side: what to add to each stat modifier to go from what it applied (`applied`) to
+-- what the peer now reports (`levels`), both ['attr:x'|'skill:x'] = n. A key the report drops
+-- comes back off in full (the peer's instance ended). Sorted, so the order is stable.
+function identity.absorbLevelDeltas(applied, levels)
+    local out, keys = {}, {}
+    for k in pairs(applied or {}) do keys[k] = true end
+    for k in pairs(levels or {}) do keys[k] = true end
+    for k in pairs(keys) do
+        local d = (tonumber((levels or {})[k]) or 0) - (tonumber((applied or {})[k]) or 0)
+        if d ~= 0 then out[#out + 1] = { key = k, delta = d } end
+    end
+    table.sort(out, function(a, b) return a.key < b.key end)
+    return out
+end
+
+function identity.applyAbsorb(data)
+    if type(data) ~= 'table' then return end
+    if data.lv == true then
+        local levels = {}
+        for _, l in ipairs(data.levels or {}) do
+            if type(l) == 'table' and type(l.stat) == 'string' and tonumber(l.mag) then
+                levels[l.stat] = (levels[l.stat] or 0) + tonumber(l.mag)
+            end
+        end
+        for _, d in ipairs(identity.absorbLevelDeltas(absorbApplied, levels)) do
+            local kind, stat = d.key:match('^(%a+):(.+)$')
+            local ok = pcall(function()
+                local st
+                if kind == 'attr' then st = Actor.stats.attributes[stat](self)
+                elseif kind == 'skill' then st = NPC.stats.skills[stat](self) end
+                if not st then error('no stat') end
+                st.modifier = (st.modifier or 0) + d.delta
+            end)
+            if ok then
+                local v = (absorbApplied[d.key] or 0) + d.delta
+                absorbApplied[d.key] = v ~= 0 and v or nil
+            end
+        end
+    end
+    for _, d in ipairs(data.dyn or {}) do
+        local amt = type(d) == 'table' and tonumber(d.amt)
+        if amt and amt > 0 and (d.stat == 'health' or d.stat == 'magicka' or d.stat == 'fatigue') then
+            pcall(function()
+                local st = Actor.stats.dynamic[d.stat](self)
+                if st.current <= 0 and d.stat == 'health' then return end -- the dead gain nothing
+                local max = (st.base or 0) + (st.modifier or 0)
+                if st.current < max then st.current = math.min(max, st.current + amt) end
+            end)
+        end
+    end
+end
+
 return identity

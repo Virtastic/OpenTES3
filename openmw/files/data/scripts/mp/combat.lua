@@ -18,6 +18,7 @@ local util = require('openmw.util')
 local mp = require('openmw.mp')
 local worldmp = require('scripts.mp.world')
 local variants = require('scripts.mp.variants') -- OT3-268: routed hits land on the variant
+local reconcile = require('scripts.mp.reconcile') -- OT3-1063 finding 264: absorbSum (pure)
 local forkrule = require('scripts.mp.forkrule') -- OT3-269: a licensed blow on an original forks
 
 local combat = {}
@@ -578,14 +579,25 @@ combat.handlers.MP_CombatSpellHit = function(data)
         end
         indexes = allowed
         if #indexes == 0 then return end
+        local casterObj = deps.puppetObjOf(data.attackerId)
         types.Actor.activeSpells(victim):add({
             id = spellId,
             effects = indexes,
-            caster = deps.puppetObjOf(data.attackerId),
+            caster = casterObj,
             ignoreResistances = false,
             -- Already a reflection: the caster's copy bounced it once (backlog 254).
             ignoreReflect = data.ignoreReflect == true,
         })
+        -- OT3-1063 (finding 264): an Absorb lands its caster's half on the AVATAR here; watch the
+        -- target so the owner gets what the instance really holds (combat.absorbReport).
+        for _, i in ipairs(indexes) do
+            local e = effects[i + 1]
+            local eid = e and string.lower(tostring(e.id))
+            if eid and (reconcile.ABSORB_LEVEL[eid] or reconcile.ABSORB_DYN[eid]) then
+                combat.noteAbsorbTarget(victim, data.attackerId, casterObj)
+                break
+            end
+        end
     end)
     if not ok then print('[mp] combat: spell apply failed: ' .. tostring(err)) end
 end
@@ -1029,6 +1041,93 @@ function combat.tickStoryFights(now, actors)
         end
     end
     return n
+end
+
+-- OT3-1063 (finding 264): THE CASTER'S HALF OF AN ABSORB, PEER SIDE. Targets a player's Absorb
+-- landed on, per attacker: [attackerId] = { [victimId] = { obj, casterId, at } }. Read each
+-- avatarEffectsTick: the levels the instances hold (Absorb Attribute/Skill, a fortify while they
+-- run) and the per-second dynamic transfer (Absorb Health/Magicka/Fatigue) go to the owner, whose
+-- body is the one the player plays. Nothing lands at all (refused, reflected, absorbed by Spell
+-- Absorption, fully resisted) = no instance = no gain.
+local absorbTargets = {}
+local absorbLast = {} -- [attackerId] = { levels = fingerprint, at = t, carry = { health = frac } }
+local ABSORB_GRACE = 2 -- s: activeSpells:add is queued, the instance shows a frame later
+function combat.noteAbsorbTarget(victim, attackerId, casterObj)
+    local aid = tonumber(attackerId)
+    if not (aid and victim and casterObj) then return end
+    local t = absorbTargets[aid] or {}
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    if n >= 16 and not t[victim.id] then return end
+    t[victim.id] = { obj = victim, casterId = casterObj.id, at = core.getRealTime() }
+    absorbTargets[aid] = t
+end
+local function absorbInstances(obj)
+    local out = {}
+    for _, sp in pairs(types.Actor.activeSpells(obj)) do
+        local cid; pcall(function() cid = sp.caster and sp.caster.id end)
+        local fx = {}
+        for _, e in ipairs(sp.effects or {}) do
+            fx[#fx + 1] = { id = e.id, affectedAttribute = e.affectedAttribute, affectedSkill = e.affectedSkill,
+                magnitudeThisFrame = e.magnitudeThisFrame }
+        end
+        out[#out + 1] = { casterId = cid, effects = fx }
+    end
+    return out
+end
+-- The `absorb` field of attacker `aid`'s AvatarEffectsBatch entry, or nil when nothing changed.
+-- { levels = { { stat = 'attr:strength', mag = 10 } }, lv = true } replaces the owner's whole set;
+-- dyn = { { stat = 'health', amt = 3 } } adds what was transferred since the last report.
+function combat.absorbReport(aid, now)
+    local t = absorbTargets[aid]
+    local last = absorbLast[aid]
+    if not t and not last then return nil end
+    last = last or { levels = '', at = now, carry = {} }
+    local dt = math.max(0, math.min(5, now - (last.at or now)))
+    last.at = now
+    local levels, rates = {}, {}
+    for vid, w in pairs(t or {}) do
+        local alive = false
+        pcall(function() alive = w.obj:isValid() and not types.Actor.isDead(w.obj) end)
+        local ok, inst = false, nil
+        if alive then ok, inst = pcall(absorbInstances, w.obj) end
+        local lv, rt, any = {}, {}, false
+        if ok then lv, rt, any = reconcile.absorbSum(inst, w.casterId) end
+        if any then
+            for k, m in pairs(lv) do levels[k] = (levels[k] or 0) + m end
+            for k, m in pairs(rt) do rates[k] = (rates[k] or 0) + m end
+        elseif not alive or (core.getRealTime() - (w.at or 0)) > ABSORB_GRACE then
+            t[vid] = nil
+        end
+    end
+    if t and next(t) == nil then absorbTargets[aid] = nil end
+    local out, keys = {}, {}
+    for k in pairs(levels) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local fp = {}
+    for _, k in ipairs(keys) do
+        local m = math.floor(levels[k] + 0.5)
+        out[#out + 1] = { stat = k, mag = m }
+        fp[#fp + 1] = k .. '=' .. m
+    end
+    local report = nil
+    local fps = table.concat(fp, ',')
+    if fps ~= last.levels then
+        last.levels = fps
+        report = { levels = out, lv = true }
+    end
+    for _, stat in ipairs({ 'health', 'magicka', 'fatigue' }) do
+        local amt = (last.carry[stat] or 0) + (rates[stat] or 0) * dt
+        local whole = math.floor(amt)
+        last.carry[stat] = (rates[stat] and amt - whole) or 0
+        if whole >= 1 then
+            report = report or {}
+            report.dyn = report.dyn or {}
+            report.dyn[#report.dyn + 1] = { stat = stat, amt = whole }
+        end
+    end
+    if not absorbTargets[aid] and fps == '' then absorbLast[aid] = nil else absorbLast[aid] = last end
+    return report
 end
 
 function combat.init(d)

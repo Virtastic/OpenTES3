@@ -1155,7 +1155,12 @@ local function avatarEffectsTick(now)
                 end
                 avatarOwnerEffectsSeen[id] = ownerSeen
             end
-            if (okS or okE) and any then entries[#entries + 1] = entry end
+            -- OT3-1063 (finding 264): the caster's half of this player's Absorb hits (combat.lua).
+            if M.absorbReport then
+                local okA, ab = pcall(M.absorbReport, id, now)
+                if okA and ab then entry.absorb = ab; any = true end
+            end
+            if (okS or okE or entry.absorb) and any then entries[#entries + 1] = entry end
         end
     end
     if #entries > 0 then mp.sendEvent('AvatarEffectsBatch', { entries = entries }) end

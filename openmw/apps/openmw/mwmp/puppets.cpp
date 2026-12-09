@@ -181,10 +181,6 @@ namespace MWMP
         return puppet && casterIsTarget && luaAdded;
     }
 
-    bool keepsAbsorbGain(bool casterIsLocalPlayer, bool client, bool ownGear, bool absorbAttributeOrSkill)
-    {
-        return casterIsLocalPlayer && client && !ownGear && absorbAttributeOrSkill;
-    }
 
     void clearPuppets()
     {

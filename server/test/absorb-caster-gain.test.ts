@@ -1,48 +1,59 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// OT3-1063 (finding 262): Absorb Attribute / Absorb Skill cast by a player at a puppet (a peer NPC, a
-// friend) is forwarded from spelleffects.cpp's puppet seam and applied on the peer with the caster's
-// AVATAR as caster, so the fortify half landed on the avatar and the player never got it. The seam
-// now keeps the caster's half on the local player at the forwarded roll, stored on the puppet's
-// instance so its expiry takes it back. Static check on the source, plus the predicate.
+// OT3-1063 (findings 262, 264): the caster's half of an Absorb hit on a puppet (a peer NPC, a friend).
+// The peer applies the forwarded hit with the caster's AVATAR as caster, so the gain sat on the avatar.
+// Finding 262 kept it on the local player at the seam, which also kept it when the peer refused or
+// reflected the hit, and kept it until a relog when the local copy of the target went away. The peer
+// now reports what its instances hold (combat.lua absorbReport, AvatarEffectsBatch `absorb`), the
+// server forwards it shape-checked as SelfAbsorb, and the owner mirrors it (identity.applyAbsorb).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { absorbReportOf } from '../src/core/playerstate';
+import type { LTable, LValue } from '../src/proto/lser';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const fx = join(ROOT, 'openmw', 'apps', 'openmw', 'mwmechanics', 'spelleffects.cpp');
-const pup = join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp', 'puppets.cpp');
-const engine = existsSync(fx) && existsSync(pup) ? {} : { skip: 'openmw/ is not part of the server image' };
+const lua = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp');
+const engine = existsSync(fx) && existsSync(lua) ? {} : { skip: 'openmw/ is not part of the server image' };
 
-test('the puppet seam keeps the caster\'s half of Absorb Attribute/Skill on the local player', engine, () => {
+function lt(o: unknown): LValue {
+  if (Array.isArray(o)) { const t: LTable = new Map(); o.forEach((v, i) => t.set(i + 1, lt(v))); return t; }
+  if (o && typeof o === 'object') { const t: LTable = new Map(); for (const [k, v] of Object.entries(o)) t.set(k, lt(v)); return t; }
+  return o as LValue;
+}
+
+test('the puppet seam no longer keeps an Absorb gain of its own (the peer\'s instance decides)', engine, () => {
   const src = readFileSync(fx, 'utf8');
   const i = src.indexOf('MULTIPLAYER, THE WHOLE SEAM');
   assert.ok(i > 0, 'the puppet seam comment moved');
   const end = src.indexOf('MWMP::recordMagicHit(hit);', i);
-  assert.ok(end > i, 'the seam no longer forwards the hit');
   const seam = src.slice(i, end);
-  srcMatch(seam, /MWMP::keepsAbsorbGain\(caster == getPlayer\(\), MWMP::isClient\(\), ownGear, absorbStat\)/,
-    'the seam must ask keepsAbsorbGain before forwarding the hit');
-  srcMatch(seam, /effect\.mMagnitude = hit\.mMagnitude;/, 'the forwarded roll must be stored on the instance (its expiry takes it back)');
-  srcMatch(seam, /fortifyAttribute\(caster, effect, effect\.mMagnitude\)/, 'Absorb Attribute must fortify the caster');
-  srcMatch(seam, /fortifySkill\(caster, effect, effect\.mMagnitude\)/, 'Absorb Skill must fortify the caster');
-  srcMatch(seam, /getMagicEffects\(\)\.add\(/, 'the puppet\'s MagicEffects must carry it, so the removal nets to zero');
-  // The expiry path reverses the caster's fortify by the stored magnitude (unchanged vanilla code).
-  srcMatch(src, /AbsorbAttribute\)\s*\{\s*const auto caster = worldModel->getPtr\(spellParams\.getCaster\(\)\);\s*restoreAttribute\(target, effect, effect\.mMagnitude\);\s*if \(!caster\.isEmpty\(\)\)\s*fortifyAttribute\(caster, effect, -effect\.mMagnitude\);/,
-    'removeMagicEffect must still take the caster\'s Absorb Attribute fortify back');
+  assert.equal(/keepsAbsorbGain|fortifyAttribute\(caster|fortifySkill\(caster/.test(seam), false,
+    'a local gain at the seam survives a peer refusal or reflect');
 });
 
-test('keepsAbsorbGain: only the local player\'s own cast, on a client, not gear, Absorb Attribute/Skill', engine, () => {
-  const src = readFileSync(pup, 'utf8');
-  const m = /bool keepsAbsorbGain\(bool (\w+), bool (\w+), bool (\w+), bool (\w+)\)\s*\{\s*return ([^;]+);/.exec(src);
-  assert.ok(m, 'keepsAbsorbGain missing from puppets.cpp');
-  const f = new Function(m[1]!, m[2]!, m[3]!, m[4]!, `return ${m[5]!};`) as (a: boolean, b: boolean, c: boolean, d: boolean) => boolean;
-  assert.equal(f(true, true, false, true), true);
-  assert.equal(f(false, true, false, true), false, 'a friend\'s cast is not ours');
-  assert.equal(f(true, false, false, true), false, 'never on the sim peer');
-  assert.equal(f(true, true, true, true), false, 'own constant-effect gear is not a cast');
-  assert.equal(f(true, true, false, false), false, 'only Absorb Attribute/Skill');
+test('absorbReportOf: levels replace, dyn adds, malformed is dropped whole', () => {
+  assert.deepEqual(absorbReportOf(lt({ lv: true, levels: [{ stat: 'attr:strength', mag: 10.4 }, { stat: 'skill:longblade', mag: 5 }] })),
+    { lv: true, levels: [{ stat: 'attr:strength', mag: 10 }, { stat: 'skill:longblade', mag: 5 }] });
+  assert.deepEqual(absorbReportOf(lt({ lv: true })), { lv: true, levels: [] }, 'an empty set ends every gain');
+  assert.deepEqual(absorbReportOf(lt({ dyn: [{ stat: 'health', amt: 3 }] })), { dyn: [{ stat: 'health', amt: 3 }] });
+  assert.equal(absorbReportOf(lt({ lv: true, levels: [{ stat: 'attr:strength', mag: 5000 }] })), undefined);
+  assert.equal(absorbReportOf(lt({ lv: true, levels: [{ stat: 'base:strength', mag: 5 }] })), undefined);
+  assert.equal(absorbReportOf(lt({ dyn: [{ stat: 'level', amt: 3 }] })), undefined);
+  assert.equal(absorbReportOf(lt({ dyn: [{ stat: 'health', amt: -3 }] })), undefined);
+  assert.equal(absorbReportOf(undefined), undefined);
+});
+
+test('wiring: peer watches the target and reports; server forwards SelfAbsorb; owner applies', engine, () => {
+  const combat = readFileSync(join(lua, 'combat.lua'), 'utf8');
+  srcMatch(combat, /combat\.noteAbsorbTarget\(victim, data\.attackerId, casterObj\)/, 'MP_CombatSpellHit must watch an Absorb target');
+  srcMatch(combat, /reconcile\.absorbSum\(inst, w\.casterId\)/, 'absorbReport must sum the instances by the avatar caster');
+  srcMatch(readFileSync(join(lua, 'avatars.lua'), 'utf8'), /entry\.absorb = ab/, 'avatarEffectsTick must carry absorb');
+  srcMatch(readFileSync(join(lua, 'global.lua'), 'utf8'), /MP_SelfAbsorb = function/, 'global must hand SelfAbsorb to the player');
+  srcMatch(readFileSync(join(lua, 'player.lua'), 'utf8'), /MP_SelfAbsorb = function\(data\) identity\.applyAbsorb\(data\) end/, 'player applies');
+  srcMatch(readFileSync(join(ROOT, 'server', 'src', 'core', 'playerstate.ts'), 'utf8'), /sendEvent\('SelfAbsorb', absorb\)/, 'server forwards');
 });

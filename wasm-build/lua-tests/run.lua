@@ -6869,6 +6869,29 @@ do
         and av:find('and not known[sp.id] then', 1, true) == nil)
   end
 
+  -- OT3-1063 (finding 264): the caster's half of an Absorb follows the PEER's instance.
+  do
+    local inst = {
+      { casterId = 7, effects = { { id = 'absorbattribute', affectedAttribute = 'Strength', magnitudeThisFrame = 10 },
+                                  { id = 'absorbhealth', magnitudeThisFrame = 4 } } },
+      { casterId = 9, effects = { { id = 'absorbattribute', affectedAttribute = 'strength', magnitudeThisFrame = 50 } } }, -- a friend's
+      { casterId = 7, effects = { { id = 'absorbskill', affectedSkill = 'longblade', magnitudeThisFrame = 5 } } },
+    }
+    local lv, rt, any = {}, {}, false
+    if R.absorbSum then lv, rt, any = R.absorbSum(inst, 7) end
+    check('absorbSum: our caster only, levels by stat, dynamic as a rate',
+      any == true and lv['attr:strength'] == 10 and lv['skill:longblade'] == 5 and rt.health == 4,
+      string.format('any=%s str=%s lb=%s hp=%s', tostring(any), tostring(lv['attr:strength']), tostring(lv['skill:longblade']), tostring(rt.health)))
+    local _, _, none = {}, {}, true
+    if R.absorbSum then _, _, none = R.absorbSum({ { casterId = 7, effects = { { id = 'fortifyattribute', magnitudeThisFrame = 9 } } } }, 7) end
+    check('absorbSum: no absorb instance (refused, reflected, resisted) = nothing to give', none == false)
+    local idAb = require('scripts.mp.identity')
+    local d = idAb.absorbLevelDeltas and idAb.absorbLevelDeltas({ ['attr:strength'] = 10, ['attr:speed'] = 3 }, { ['attr:strength'] = 7 }) or {}
+    check('absorbLevelDeltas: a dropped key comes off in full, a lower level takes the difference',
+      #d == 2 and d[1].key == 'attr:speed' and d[1].delta == -3 and d[2].key == 'attr:strength' and d[2].delta == -3,
+      #d .. '')
+  end
+
   -- OT3-278: a re-applied doc sheds only what a doc granted, never what the peer gave the body.
   do
     local first = R.spellsToShed({ ['ancestor guardian'] = true, fireball = true }, { fireball = true }, nil)
