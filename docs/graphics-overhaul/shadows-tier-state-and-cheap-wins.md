@@ -88,3 +88,24 @@ stacked geometry), and a 8192 map anywhere (the old single-cascade setup; 256 Mi
 Apply **SW1 (IG1)** now (page-only, no rebake, fixes a known crash class), then **SW2** (4-tap PCF on cascade 0, mid
 and high, GL and WGSL together) as one engine change proven by s993 (swim readings unchanged) and s1280 (edge softness
 in the near band), with the renderer-pair parity check.
+
+## Pass 260: SW2 drafted (not applied)
+
+Draft `~/opentes3-work/gfx-diffs-combined/sw2-pcf-cascade0.diff` (sha256 `6a613e9e932f`, +55/-3, 6 files):
+
+- `[Shadows] pcf taps` (1 or 4, default 1; `shadows.hpp`, `settings-default.cfg`). `ShadowManager::getShadowDefines`
+  adds `shadowPcfTaps` and `shadowMapTexel` (1 / map resolution, a constant so GLSL 1.20, the ES 3.00 rewrite and the
+  WGSL bake all see a literal; no `textureSize`). The disabled defines set 1 / 0.0.
+- `shadows_fragment.glsl`: inside the cascade loop, `#if @shadowPcfTaps == 4 && @shadow_texture_unit_index == 0`
+  replaces the one `shadow2DProj` with four `shadow2D` compares at +-0.5 texel, averaged. Far cascades and low keep
+  one tap. `shadow2D` is already shimmed for ES (`shadermanager.cpp` `omw_shadow2D`) and the WGSL prep specialises
+  sampler functions, so **WebGPU gets the same taps from the same GLSL through the bake**: parity holds, provided the
+  WebGPU corpus is regenerated with the `shadowPcfTaps=4` permutations (otherwise those surfaces draw nowhere on
+  WebGPU, as a 3-cascade count does). `wg_shadows.cpp` gains `omw_shadow_layer_pcf4` so the registry helper matches.
+- Page: `TIER.shadowPcf` (low 1, mid 4, high 4); `?shadowpcf=0|1` off, `?shadowpcf=4` forced on.
+
+Checks: `git apply --check` clean on `486c51241`; in a scratch copy, syn-hooks ok with and without `OMW_TEST_HOOKS` on
+`shadow.cpp`, `shadows.hpp`, `wg_shadows.cpp`; every inline page script passes `node --check`. The GLSL was not
+compiled (no glslang run here): the bake's WGSL step is the first compile. Ordering: **after rank 2 / IG1** (SW1).
+Proof: s993 (no swimming vs `&shadowpcf=0`, same bake) and s1280 (near-edge softness, GL2 vs WebGPU stills),
+1 lane. DECISIONS-PENDING row 25. Unrun, no bake.

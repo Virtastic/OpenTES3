@@ -2646,3 +2646,11 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   default (offset 1.1/4.0, normal offset 1.0). Proposals SW1 apply IG1 iGPU cap (P1, page only), SW2 4-tap PCF on
   cascade 0 for mid/high in GLSL+WGSL (P1, rebake), SW3 bias by tier (P2), SW4 low reach 1024 actors-only (P2),
   SW5 indoor shadows off on low (P2), SW6 player contact blob (P3). No run, no diff.
+- Pass 260 (2026-12-09): shadows SW2 drafted as `~/opentes3-work/gfx-diffs-combined/sw2-pcf-cascade0.diff`
+  (6a613e9e932f, +55/-3): `[Shadows] pcf taps` 1|4 setting, defines `shadowPcfTaps`/`shadowMapTexel` (shadow.cpp),
+  4-tap +-0.5 texel `shadow2D` branch on cascade 0 only in shadows_fragment.glsl (the WGSL bake translates it, so
+  WebGPU matches once the corpus is regenerated with the new permutation), `omw_shadow_layer_pcf4` in wg_shadows.cpp,
+  page `TIER.shadowPcf` low 1 / mid 4 / high 4 with `?shadowpcf=0` off. `git apply --check` clean on 486c51241;
+  scratch copy: syn-hooks ok both ways on shadow.cpp, shadows.hpp, wg_shadows.cpp; page scripts `node --check` ok;
+  GLSL not compiled. DECISIONS-PENDING row 25 (lands after rank 2 / IG1; proof s993 no swimming + s1280 near-edge
+  softness, 1 lane). Unrun, no bake.
