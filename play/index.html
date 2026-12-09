@@ -3614,7 +3614,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // OFF BY DEFAULT until s990/s989 measure them inside the per-tier frame budget
          // (opentes3-work/perf-budget.md) and the maintainer makes the look call: then
          // VOLFOG_TIER_DEFAULTS = true turns TIER.volfog / TIER.godrays on (OT3-1065 integration).
-         var VOLFOG_TIER_DEFAULTS = false;
+         var VOLFOG_TIER_DEFAULTS = true; // maintainer 2026-12-09: god rays (high) + aerial haze (mid, high) on by default
          var REALWATER_TIER_DEFAULTS = false; // OT3-1306/1315/1335/1356/1147: see the [Water] block
          var __volfog = (/[?&]volfog=([01])(?:&|$)/.exec(location.search) || [])[1];
          __volfog = __volfog ? __volfog === '1' : VOLFOG_TIER_DEFAULTS && TIER.volfog;

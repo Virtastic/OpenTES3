@@ -136,11 +136,12 @@ function fogSettings(search: string): Map<string, string> {
   return out;
 }
 
-test('OT3-1186: off by default on every tier until VOLFOG_TIER_DEFAULTS (then TIER: low off, mid and high on), ?volfog=0|1 overrides', page, () => {
-  // OT3-1065 integration: held off until s990/s989 measure it inside the per-tier budget.
-  for (const t of ['low', 'mid', 'high']) assert.equal(fogSettings(`?tier=${t}`).get('web aerial haze'), 'false');
+test('OT3-1186: on by default on mid and high, off on low (VOLFOG_TIER_DEFAULTS, maintainer 2026-12-09), ?volfog=0|1 overrides', page, () => {
+  // Maintainer 2026-12-09: on by default (TIER: low off, mid and high on).
+  assert.equal(fogSettings('?tier=low').get('web aerial haze'), 'false');
+  for (const t of ['mid', 'high']) assert.equal(fogSettings(`?tier=${t}`).get('web aerial haze'), 'true');
   const html = read(indexPath);
-  srcMatch(html, /var VOLFOG_TIER_DEFAULTS = false;/);
+  srcMatch(html, /var VOLFOG_TIER_DEFAULTS = true;/);
   srcMatch(html, /__volfog = __volfog \? __volfog === '1' : VOLFOG_TIER_DEFAULTS && TIER\.volfog;/);
   assert.equal(fogSettings('?tier=mid&volfog=1').get('web aerial haze'), 'true');
   assert.equal(fogSettings('?tier=high&volfog=0').get('web aerial haze'), 'false');

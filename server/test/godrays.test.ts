@@ -43,8 +43,8 @@ function ppChain(search: string): string | undefined {
   return undefined;
 }
 
-test('OT3-1115: the default chain has no god rays until the tier defaults are on (then high only), before adjustments; ?godrays= and ?ppchain= override', page, () => {
-  assert.equal(ppChain('?tier=high'), 'adjustments'); // OT3-1065 integration: VOLFOG_TIER_DEFAULTS = false
+test('OT3-1115: god rays are on by default on high only (VOLFOG_TIER_DEFAULTS, maintainer 2026-12-09), before adjustments; ?godrays= and ?ppchain= override', page, () => {
+  assert.equal(ppChain('?tier=high'), 'godrays,adjustments'); // VOLFOG_TIER_DEFAULTS = true (maintainer 2026-12-09)
   assert.equal(ppChain('?tier=high&godrays=1'), 'godrays,adjustments');
   assert.equal(ppChain('?tier=high&godrays=1&ssao=1'), 'ssao,godrays,adjustments', 'the order: ssao, god rays, adjustments');
   assert.equal(ppChain('?tier=mid'), 'adjustments');
