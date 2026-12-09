@@ -26,6 +26,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { statfsSync, readdirSync, mkdirSync, rmSync, writeFileSync, statSync, existsSync, copyFileSync, chmodSync, lstatSync } from 'node:fs';
 import { join, relative, dirname, resolve, basename } from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
+import { snapshotDbs } from './snapshot-dbs.mjs';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i === -1 ? d : args[i + 1]; };
@@ -110,11 +111,14 @@ try {
     // Never write outside the staging dir under --out.
     if (relative(stage, dst).startsWith('..') || lstatSync(src).isSymbolicLink()) throw new Error(`refusing ${src}`);
     mkdirSync(dirname(dst), { recursive: true });
-    if (!isDb(src)) { copyFileSync(src, dst); continue; }
-    const db = new DatabaseSync(src);
-    db.exec('PRAGMA busy_timeout = 5000');
-    db.prepare('VACUUM INTO ?').run(dst);
-    db.close();
+    if (!isDb(src)) copyFileSync(src, dst);
+  }
+  // OT3-1715 (finding 255): every database as of ONE instant (tools/snapshot-dbs.mjs). Copied one
+  // by one, a container take/put could land between the players.db and the world.db copies and
+  // the restore duplicated or lost the item.
+  await snapshotDbs(dbs, (src) => join(stage, relative(data, src)));
+  for (const src of dbs) {
+    const dst = join(stage, relative(data, src));
     const snap = new DatabaseSync(dst, { readOnly: true });
     const ok = snap.prepare('PRAGMA integrity_check').get();
     snap.close();
