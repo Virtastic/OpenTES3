@@ -25,7 +25,7 @@ type Any = any;
 const lib = (): Any => new Function(`${block('RENDERER')}; return { OMW_GPU_FEATURES, OMW_RENDERER_POLICY, omwBrowserFamily,
   omwRendererRequest, omwWebGpuProbe, omwRendererDecide, omwRendererLine, omwRendererTelemetry,
   OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip, omwGpuErrorFatal, omwRendererPolicyNorm, omwRendererSettingsView,
-  OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwGpuFailRemembered, omwGpuFailSticky, OMW_GPU_FAIL_KEEP_MS, omwSoftwareAdapter, omwAdapterLabel };`)();
+  OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwGpuFailRemembered, omwGpuFailSticky, omwGpuFailVerdict, OMW_GPU_LOST_EARLY_MS, OMW_GPU_FAIL_KEEP_MS, omwSoftwareAdapter, omwAdapterLabel };`)();
 
 function adapter(features: string[], info: Record<string, unknown> = { vendor: 'nvidia', architecture: 'ampere' }) {
   return { features: new Set(features), info };
@@ -376,6 +376,47 @@ test('OT3-1499 a device hang under the policy default is remembered by the brows
   c.g.omwWebGpuDeviceLost(1, 'again');
   c.g.omwSetRenderer(null);
   assert.equal(c.ls.has('opentes3.gpuFailed'), false);
+});
+
+test('OT3-1063 finding 267: a one-off device loss (driver reset, GPU process restart, hidden tab) does not strand the browser on WebGL2 for 14 days', opts, async () => {
+  const L = lib(), now = 1_800_000_000_000, late = L.OMW_GPU_LOST_EARLY_MS + 60_000;
+  // the verdict
+  assert.equal(L.omwGpuFailVerdict('gpu-errors-pipeline', {}), 'remember');
+  assert.equal(L.omwGpuFailVerdict('gpu-errors', {}), '');
+  assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1 DXGI_ERROR_DEVICE_HUNG', runMs: late, now }), 'remember', 'a hang by name');
+  assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1', runMs: 3000, now }), 'remember', 'early: OT3-1499');
+  assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1 GPU process restarted', runMs: late, now }), 'strike', 'a one-off late loss');
+  assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1', runMs: late, strikeAt: now - 86_400_000, now }), 'remember', 'the second loss');
+  assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'reason=1', runMs: late, strikeAt: now - L.OMW_GPU_FAIL_KEEP_MS, now }), 'strike', 'an old strike expired');
+  assert.equal(L.omwGpuFailVerdict('device-lost', { message: 'hung', runMs: 10, hidden: true, now }), '', 'a hidden tab is never held against the GPU');
+
+  // the page: a late one-off loss reloads this tab onto WebGL2 but the next tab tries WebGPU again
+  const dflt = { webgpu: 'default', webgpuFor: ['chrome-desktop'] };
+  const a = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
+  assert.equal((await a.g.omwSelectRenderer()).chosen, 'webgpu');
+  a.g.__omwRenderer.at = Date.now() - late;
+  a.g.omwWebGpuDeviceLost(1, 'GPU process was lost');
+  assert.equal(a.reloaded(), 1, 'this tab still reloads onto WebGL2');
+  assert.equal(a.ls.has('opentes3.gpuFailed'), false, 'not remembered');
+  assert.ok(a.ls.get('opentes3.gpuLostStrike'), 'one strike');
+  const b = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
+  b.ls.set('opentes3.gpuLostStrike', a.ls.get('opentes3.gpuLostStrike')!);
+  assert.equal((await b.g.omwSelectRenderer()).chosen, 'webgpu', 'the next tab is back on WebGPU');
+  // a second late loss in the window: the machine's, remembered
+  b.g.__omwRenderer.at = Date.now() - late;
+  b.g.omwWebGpuDeviceLost(1, 'again');
+  assert.equal(JSON.parse(b.ls.get('opentes3.gpuFailed')!).why, 'device-lost');
+  assert.equal(b.ls.has('opentes3.gpuLostStrike'), false);
+  // a loss in a hidden tab: neither
+  const c = boot('', { policy: dflt, gpu: HW(), worlds: async () => ({ renderer: dflt }) });
+  await c.g.omwSelectRenderer();
+  c.g.document.visibilityState = 'hidden';
+  c.g.omwWebGpuDeviceLost(1, 'DXGI_ERROR_DEVICE_HUNG');
+  assert.equal(c.ls.has('opentes3.gpuFailed'), false); assert.equal(c.ls.has('opentes3.gpuLostStrike'), false);
+  // picking a renderer clears the strike too
+  b.ls.set('opentes3.gpuLostStrike', '{"at":1}');
+  b.g.omwSetRenderer(null);
+  assert.equal(b.ls.has('opentes3.gpuLostStrike'), false);
 });
 
 test('OT3-258 a default boot stays synchronous and learns the server policy afterwards, for the next load', opts, async () => {

@@ -1558,3 +1558,11 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
   browser without it would reload onto WebGL2 mid-game at the first water. Probe now refuses with
   `missing-wgsl:`. renderer-select test. Rest of the WebGPU hunt (invisibility, night eye, light
   spells, maps, screenshots, glare, GL context loss): no gap found; list in the finding file.
+
+## 2026-12-09 (hunter sp1063-12092340, WebGPU default)
+
+- **Finding 267 (OT3-1734, fixed, page only):** any WebGPU device loss under the policy default was remembered
+  for 14 days. Now only a hang by name, a loss within 120 s of start, or a second loss in the window; hidden
+  tabs never count. renderer-select test.
+- **Probe vs bake requirements, checked:** features, limits (none requested) and WGSL features all covered
+  (266 was the only gap); float32-filterable left as an open question in finding 267's file.

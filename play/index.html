@@ -2137,8 +2137,30 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (!(now - r.at >= 0 && now - r.at < OMW_GPU_FAIL_KEEP_MS)) return '';
    return r.why;
  }
- // Which running failures are the machine's (remembered), not a one-off.
+ // Which running failures CAN be the machine's (remembered), not a one-off.
  function omwGpuFailSticky(why){ return why === 'device-lost' || why === 'gpu-errors-pipeline'; }
+ // OT3-1063 finding 267: a device loss is not always the machine. A driver reset (Windows TDR
+ // after another app's hang, a driver update), the GPU process restarting, sleep/resume, or the
+ // browser reclaiming a backgrounded tab's GPU all lose the device ONCE, and remembering that for
+ // 14 days stranded a player whose GPU is fine on WebGL2 for two weeks (and every friend's tab in
+ // the same browser profile). So a device loss is remembered only when it looks like the hang
+ // OT3-1499 was made for: its message names a hang, it came within OMW_GPU_LOST_EARLY_MS of
+ // WebGPU starting (the Windows iGPU hung 3 s after its first frame), or it is the second loss
+ // inside the keep window (opentes3.gpuLostStrike). A loss while the tab is hidden is never held
+ // against the GPU. An unbuildable pipeline is always the machine (it fails the same way next time).
+ // ctx: { message, runMs, hidden, strikeAt, now }. Returns 'remember', 'strike' or ''.
+ var OMW_GPU_LOST_EARLY_MS = 120 * 1000;
+ function omwGpuFailVerdict(why, ctx){
+   ctx = ctx || {};
+   if (!omwGpuFailSticky(why)) return '';
+   if (why !== 'device-lost') return 'remember';
+   if (ctx.hidden) return '';
+   if (/hung|hang\b|timeout detection/i.test(String(ctx.message || ''))) return 'remember';
+   if (typeof ctx.runMs === 'number' && ctx.runMs >= 0 && ctx.runMs < OMW_GPU_LOST_EARLY_MS) return 'remember';
+   var s = Number(ctx.strikeAt), now = Number(ctx.now);
+   if (s > 0 && now - s >= 0 && now - s < OMW_GPU_FAIL_KEEP_MS) return 'remember';
+   return 'strike';
+ }
  function omwAdapterName(a){
    if (!a) return '';
    return [a.vendor, a.architecture].filter(Boolean).join('/') || a.description || a.device || 'unknown';
@@ -2260,7 +2282,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // player saying "try it", so this tab's failure record goes too.
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
-     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed');
+     sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike');
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
    };
@@ -2313,6 +2335,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        dec.softwareWhy = probe && probe.softwareWhy || '';
        dec.softwareForced = softwareForced;
        dec.lost = lostCount();
+       dec.at = Date.now();
        dec.gpuErr = 0;
        dec.server = policy.webgpu;
        dec.policyFamily = policy.webgpu === 'default' && policy.webgpuFor.indexOf(family) >= 0;
@@ -2369,7 +2392,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      failing = true;
      r.failed = why;
      sess('set', 'opentes3.gpuFallback', why);
-     if (r.source === 'policy' && omwGpuFailSticky(why)) store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: Date.now() }));
+     if (r.source === 'policy') {
+       // OT3-1063 finding 267: only a hang-like or repeated loss is the machine's (omwGpuFailVerdict).
+       var nowMs = Date.now(), strike = null, hidden = false;
+       try { strike = JSON.parse(store('get', 'opentes3.gpuLostStrike') || 'null'); } catch (e) { strike = null; }
+       try { hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'; } catch (e) { hidden = false; }
+       var verdict = omwGpuFailVerdict(why, { message: detail, runMs: typeof r.at === 'number' ? nowMs - r.at : -1,
+         hidden: hidden, strikeAt: strike && strike.at, now: nowMs });
+       if (verdict === 'remember') { store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: nowMs })); store('del', 'opentes3.gpuLostStrike'); }
+       else if (verdict === 'strike') store('set', 'opentes3.gpuLostStrike', JSON.stringify({ at: nowMs }));
+     }
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
      append('[renderer] webgpu failed: ' + why + (detail ? ' (' + String(detail).slice(0, 200) + ')' : '')
        + ' -- reloading on webgl2', 'err');
@@ -2417,7 +2449,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      sess('set', 'opentes3.gpuLost', String(n));
      if (window.__omwRenderer) window.__omwRenderer.lost = n;
      append('[gpu] device lost (WebGPU context lost) reason=' + reason + ' n=' + n + ' ' + String(message || '').slice(0, 200), 'err');
-     window.omwWebGpuFail('device-lost', 'reason=' + reason, 'Graphics context lost');
+     window.omwWebGpuFail('device-lost', 'reason=' + reason + ' ' + String(message || '').slice(0, 160), 'Graphics context lost');
    };
    // The engine's uncaptured-error callback (omw_webgpu.cpp onUncapturedError); the engine has
    // already printed the error itself as a [gpu] error line.
