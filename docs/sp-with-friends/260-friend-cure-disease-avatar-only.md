@@ -40,4 +40,6 @@ it back, and sends the owner `SelfSpells {remove}`.
 - `server/test/avatarstats.test.ts` "a disease the world cured on the avatar leaves the record and the owner's book"
   (times out before the fix; 44/0 after).
 - Lua runner: "world-cured spells: ..." and "avatarEffectsTick reports world-cured spells as spellsRemove".
-- Needs a peer (tier2) rebuild; no engine rebake (peer-only Lua path, server). Scenario: none yet.
+- Needs a peer (tier2) rebuild; no engine rebake (peer-only Lua path, server). Scenario: `s1607-friend-cures-disease-sticks.mjs`
+  (unrun): B has ataxia, A casts the retail Cure Common Disease Other at B for real, the record drops it and keeps it
+  dropped across B's relog.

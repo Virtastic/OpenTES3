@@ -1527,3 +1527,5 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
   source test.
 - **Finding 263 (OT3-1721, fixed, client Lua):** leftover (c): the sender leaves out effects that never land on the
   target kind (combat.landableEffects), so the server no longer drops the friendly rest. Lua runner test.
+- **Scenario s1607 (OT3-1708, unrun):** finding 260 end to end: A's real Cure Common Disease Other on B; B's record
+  drops ataxia and keeps it dropped across B's relog. Next finding 264.
