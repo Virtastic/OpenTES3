@@ -24117,6 +24117,35 @@ do
   package.loaded['scripts.mp.chargenseal'] = nil
 end
 
+print('OT3-1063 finding 269: the census office\'s warehouse key is kept for a returning character (chargenseal.lua)')
+do
+  package.loaded['scripts.mp.chargenseal'] = nil
+  local seal = require('scripts.mp.chargenseal')
+  local shared = require('scripts.mp.shared')
+  local removed = {}
+  local function has(o) for _, r in ipairs(removed) do if r == o then return true end end return false end
+  local key = { recordId = 'key_sn_warehouse', contentFile = 'morrowind.esm', kind = 'item', isKey = true, remove = function(self) removed[#removed + 1] = self end }
+  local pick = { recordId = 'pick_apprentice_01', contentFile = 'morrowind.esm', kind = 'item', remove = function(self) removed[#removed + 1] = self end }
+  local ckey = { recordId = 'key_chest', isKey = true, remove = function(self) removed[#removed + 1] = self end }
+  local cgold = { recordId = 'gold_001', remove = function(self) removed[#removed + 1] = self end }
+  local inv = { items = { ckey, cgold } }
+  function inv:resolve() end
+  function inv:getAll() return self.items end
+  local chest = { recordId = 'com_chest_11_k01', contentFile = 'morrowind.esm', kind = 'cont' }
+  local office = { isExterior = false, name = 'Seyda Neen, Census and Excise Office', getAll = function() return { key, pick, chest } end }
+  local env = { item = { objectIsInstance = function(o) return o.kind == 'item' end },
+    container = { objectIsInstance = function(o) return o.kind == 'cont' end, content = function() return inv end },
+    isKey = function(o) return o.isKey == true end }
+  seal.reset()
+  seal.stripRoom(office, env)
+  check('a returning character: the warehouse key stays on its shelf (a key is a way in, not loot), the pick goes',
+    not has(key) and has(pick), #removed .. ' removed')
+  check('...a key in a container\'s stock stays too; the rest of the stock goes', not has(ckey) and has(cgold))
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('global.lua hands chargenseal a key test (types.Miscellaneous isKey)', g:find('isKey = function', 1, true) ~= nil)
+  package.loaded['scripts.mp.chargenseal'] = nil
+end
+
 print('OT3-742: a finished character can always leave the census office (chargenseal.lua)')
 do
   package.loaded['scripts.mp.chargenseal'] = nil

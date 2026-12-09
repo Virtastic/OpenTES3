@@ -1572,3 +1572,9 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
 - **Two new characters at once (ship, dock, office):** no new defect. The ship and office are each character's private copy (isChargenCell); the dock guard's and escort's locals never cross (quests.ts in-chargen skip, worldstate authorityEnter); the dock barrel (`chargen barrel fatigue`, Fargoth's `ring_keley`) is per character (OT3-82 shared roll, per-character copy); same-name races are 102.
 - **Seyda Neen stage 1 by the tables:** Caius's package and directions (`a1_1_findspymaster:1`, info:duties) and Fargoth's ring (`ms_fargothring`, lookoutscript / info:ring) are all `character: true` player-targeted effects: per character, as wanted.
 - **Finding 268 (OT3-1735):** a returning character found the chargen rooms fully restocked every session (31 gold + random gold, pick, dagger, silverware). Fixed in chargenseal.lua (engine rebake). Lua runner 4459/0.
+
+## 2026-12-09 (hunter sp1063-12092349c)
+
+- **Scenario s1609 (OT3-1735, unrun):** finding 268 end to end: a finished character's office looted across a relog, the evidence chest kept, a brand-new character's full stock.
+- **Finding 269 (OT3-1737, fixed, client Lua):** 268's strip took Key_SN_Warehouse; keys are now kept. Lua runner.
+- **Death of a Taxman walked per character:** journal, tax record, Foryn's ring, Socucius's 500, Thavere's potions all per character. **Finding 290 (OT3-1738, open):** the corpse's 200 gold is shared (gold is never a quest item). Two friends leaving the office: no new defect. Next finding 291.

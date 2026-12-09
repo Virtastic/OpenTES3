@@ -73,6 +73,15 @@ seal.RESCAN_S = 0.5
 -- this session (an item the player then drops or stows there is theirs for the session). The
 -- session that runs creation keeps the room as the player left it, as before.
 seal.KEEP_CONTAINERS = { stolen_goods = true }
+-- Finding 269: a KEY is a way in, not loot (the office's key_sn_warehouse opens the Census and
+-- Excise Warehouse for the rest of the game). Stripping it took that way for good from every
+-- character who skipped it during creation; a key taken again in a later session is a duplicate
+-- of no value. env.isKey(obj) tells keys (types.Miscellaneous isKey); without it none are kept.
+local function isKey(env, obj)
+    if not env.isKey then return false end
+    local ok, k = pcall(env.isKey, obj)
+    return ok and k == true
+end
 
 local state = { cellKey = nil, untilT = 0, nextT = 0, written = 0, log = {}, sawCreation = false, stripped = {} }
 seal._state = state -- test handle
@@ -103,13 +112,13 @@ function seal.stripRoom(cell, env)
                         local any = false
                         if okI and items then
                             for _, it in ipairs(items) do
-                                if pcall(function() it:remove() end) then any = true end
+                                if not isKey(env, it) and pcall(function() it:remove() end) then any = true end
                             end
                         end
                         if any then n = n + 1 end
                     end
                 end
-            elseif env.item.objectIsInstance(obj) then
+            elseif env.item.objectIsInstance(obj) and not isKey(env, obj) then
                 local okE, en = pcall(function() return obj.enabled end)
                 if (not okE or en ~= false) and pcall(function() obj:remove() end) then n = n + 1 end
             end

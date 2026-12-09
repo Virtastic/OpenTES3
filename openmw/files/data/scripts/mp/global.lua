@@ -107,6 +107,9 @@ do
         door = types.Door,
         lockable = types.Lockable, -- OT3-742: the census hall door
         item = types.Item, container = types.Container, -- finding 268: the opening's loot, taken once
+        isKey = function(o) -- finding 269: keys are kept (a way in, not loot)
+            return types.Miscellaneous.objectIsInstance(o) and types.Miscellaneous.record(o).isKey == true
+        end,
         teleport = function(actor, cell, pos, rot) actor:teleport(cell, pos, rot) end,
     }
     -- OT3-742: the captain's tutorial doors let a finished character through. Registered before
