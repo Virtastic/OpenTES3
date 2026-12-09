@@ -1502,3 +1502,17 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
 - **Finding 199 (OT3-1695, fixed, client Lua):** pass 155's leftover: the heartbeat between a rest and its
   answer dropped the in-flight hours; now held (released by the answer, a refusal, a shared-rest echo, or
   30 s). Lua runner test. Next finding 200.
+
+## Pass 157 (2026-12-09): progression and magic between friends (range 260-269)
+
+- **Finding 260 (OT3-1708, fixed, peer Lua + server):** a friend's touch cure of a disease landed on the avatar only
+  (spells lost on the avatar were never reported). Server test + Lua runner test.
+- **Read, no defect:** mind/teleport/soultrap/telekinesis/open/lock are refused on players (combat.ts and combat.lua,
+  same table); harmful effects stripped with PvP off; level progress and per-attribute multipliers persist
+  (identity.lua snapProgression); Fortify/Restore from a friend reach the owner through AvatarEffectsBatch; Cure
+  Poison/Paralysis removals reach the owner (owner-record removal path); Soul Trap fills the caster's gem (051);
+  Telekinesis reach (005).
+- **Leftovers, not logged yet:** (a) a friend's instance of a spell record the owner already has active is skipped
+  by avatarEffectsTick (`known[sp.id]`) until the owner's own instance ends; (b) Absorb Attribute/Skill on a peer NPC
+  fortifies the caster's avatar, never the owner; (c) the server drops a whole cast at a player when one claimed
+  effect is never-on-players, while the sender strips only harmful effects. Next finding 261.

@@ -1257,6 +1257,27 @@ test('a fall of <attr>_damage reaches the peer as an explicit reduction; a rise 
     'a rise of damage sends no cure');
 });
 
+// OT3-1063 (finding 260): a friend's Cure Common Disease Other lands on the driving player's
+// AVATAR (combat.ts resolveOwner) and is instant: only the peer's report of the cured spell can
+// take it off the owner's book and out of the record.
+test("a disease the world cured on the avatar leaves the record and the owner's book", async (t) => {
+  const { server, peer, a } = await world(t);
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['ataxia'] }] });
+  await a.waitEvent('SelfSpells');
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsRemove: ['ataxia', 'never had it'] }] });
+  const ev = await a.waitEvent('SelfSpells', (v) => Array.isArray((v as { remove?: unknown }).remove), 4000);
+  assert.deepEqual((ev.value as { remove: string[] }).remove, ['ataxia'], 'only a spell the record held is cured');
+  await server.flush();
+  const doc = server.playerStore.getCached(server.roster.get(a.playerId)!.charId);
+  assert.ok(!(doc?.spells ?? []).includes('ataxia'), 'the record no longer holds the disease');
+  // A stale add of it, taken before the cure, does not give it back.
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['ataxia'] }] });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!a.inbox.events.some((e) => e.name === 'SelfSpells'), 'a stale report did not bring it back');
+});
+
 test('a spell the owner drops is cured on the avatar; a peer report of it in flight does not bring it back', async (t) => {
   const { server, peer, a } = await world(t);
   // Order 1: the peer's bite report lands first, then the owner cures at a shrine.

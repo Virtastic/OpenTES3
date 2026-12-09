@@ -638,4 +638,20 @@ function R.worldGivenSpells(present, docSpells, reported, appliedGen)
     return adds
 end
 
+-- ---------------------------------------------------------------- spells the world cured
+-- OT3-1063 (finding 260): which doc-held spells the WORLD took off an avatar's body: on it at the
+-- last tick (prev, same body), gone now, still in the doc, curable (a disease or blight: a
+-- friend's Cure Common Disease Other lands on the avatar of a driving player, and is instant,
+-- so no relayed effect ever tells the owner), not reported yet. Only against a doc applied in an
+-- earlier frame, as worldGivenSpells: a shed the doc itself asked for drops it from docSpells.
+function R.worldCuredSpells(prev, present, docSpells, reported, appliedGen, curable)
+    local out = {}
+    if prev == nil or appliedGen == nil or appliedGen >= gen then return out end
+    for sid in pairs(prev) do
+        if not present[sid] and docSpells[sid] and not reported[sid] and curable(sid) then out[#out + 1] = sid end
+    end
+    table.sort(out)
+    return out
+end
+
 return R

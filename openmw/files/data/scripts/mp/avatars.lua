@@ -1023,6 +1023,16 @@ end
 local avatarEffectsAt = 0
 local AVATAR_EFFECTS_EVERY = 1.0
 local avatarSpellsReported = {} -- id -> { localSpellId -> true }
+local avatarSpellsPrev = {} -- id -> { obj = body id, set = { localSpellId -> true } } (finding 260)
+local avatarSpellsCured = {} -- id -> { localSpellId -> true } cures reported, until the doc drops it
+local function curableSpell(sid)
+    local ok, yes = pcall(function()
+        local rec = core.magic.spells.records[sid]
+        local T = core.magic.SPELL_TYPE
+        return rec ~= nil and (rec.type == T.Disease or rec.type == T.Blight)
+    end)
+    return ok and yes == true
+end
 local avatarEffectsReported = {} -- id -> { activeSpellId -> localRecordId }
 local avatarOwnerEffectsSeen = {} -- id -> { activeSpellId -> localRecordId } owner records seen on the avatar
 -- OT3-820: the body the owner-seen set was read from. A rebuilt or respawned avatar (new look,
@@ -1063,6 +1073,20 @@ local function avatarEffectsTick(now)
                 for sid in pairs(avatarSpellsReported[id]) do
                     if not present[sid] then avatarSpellsReported[id][sid] = nil end
                 end
+                -- OT3-1063 (finding 260): a disease the world CURED here (a friend's Cure Common
+                -- Disease Other) is the owner's news too, or their book keeps it for good.
+                local cured = avatarSpellsCured[id] or {}
+                for sid in pairs(cured) do if not docSpells[sid] or present[sid] then cured[sid] = nil end end
+                local prev = avatarSpellsPrev[id]
+                local prevSet = (prev and prev.obj == p.obj.id) and prev.set or nil
+                for _, sid in ipairs(reconcile.worldCuredSpells(prevSet, present, docSpells, cured, applied, curableSpell)) do
+                    cured[sid] = true
+                    entry.spellsRemove = entry.spellsRemove or {}
+                    entry.spellsRemove[#entry.spellsRemove + 1] = worldmp.toNet(sid)
+                    any = true
+                end
+                avatarSpellsCured[id] = cured
+                avatarSpellsPrev[id] = { obj = p.obj.id, set = present }
             end)
             -- Effects the world put on the avatar.
             local known = ownerActive[id] or {}

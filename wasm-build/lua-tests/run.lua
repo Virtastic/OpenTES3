@@ -6735,6 +6735,25 @@ do
       string.format('notYet=%d sameFrame=%d later=%s', #notYet, #sameFrame, table.concat(later, ',')))
   end
 
+  -- OT3-1063 (finding 260): a disease the world cured on the avatar is reported once, only
+  -- against an earlier-frame doc, only a curable spell, never a shed the doc asked for.
+  do
+    local cur = function(sid) return sid == 'ataxia' end
+    local g0 = R.generation()
+    local same = R.worldCuredSpells({ ataxia = true }, {}, { ataxia = true }, {}, g0, cur)
+    R.nextFrame()
+    local cured = R.worldCuredSpells({ ataxia = true, fireball = true }, {}, { ataxia = true, fireball = true }, {}, g0, cur)
+    local shed = R.worldCuredSpells({ ataxia = true }, {}, {}, {}, g0, cur)
+    local again = R.worldCuredSpells({ ataxia = true }, {}, { ataxia = true }, { ataxia = true }, g0, cur)
+    local fresh = R.worldCuredSpells(nil, {}, { ataxia = true }, {}, g0, cur)
+    check('world-cured spells: the cured disease once, not a non-disease, a doc shed, a repeat, a fresh body or the apply frame',
+      #same == 0 and #cured == 1 and cured[1] == 'ataxia' and #shed == 0 and #again == 0 and #fresh == 0,
+      string.format('same=%d cured=%s shed=%d again=%d fresh=%d', #same, table.concat(cured, ','), #shed, #again, #fresh))
+    local fa = io.open('./openmw/files/data/scripts/mp/avatars.lua'); local av = fa:read('*a'); fa:close()
+    check('avatarEffectsTick reports world-cured spells as spellsRemove',
+      av:find('reconcile.worldCuredSpells(prevSet, present, docSpells', 1, true) ~= nil and av:find('entry.spellsRemove', 1, true) ~= nil)
+  end
+
   -- OT3-278: a re-applied doc sheds only what a doc granted, never what the peer gave the body.
   do
     local first = R.spellsToShed({ ['ancestor guardian'] = true, fireball = true }, { fireball = true }, nil)

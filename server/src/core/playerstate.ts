@@ -3313,6 +3313,14 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
       }
       return out;
     };
+    // OT3-1063 (finding 260): a disease or blight the WORLD cured on the avatar -- a friend's Cure
+    // Common Disease Other (touch) lands on the driving player's avatar, not their own body, and
+    // the cure is instant, so no effect is ever relayed. Out of the record and off the owner's book.
+    const spellsRemove: string[] = [];
+    const rawCured = tbl(e.get('spellsRemove'));
+    if (rawCured && rawCured.size <= MAX_ACTIVE_SPELL_OPS) {
+      for (const [, sv] of rawCured) { const sid = recordId(sv); if (!sid) { spellsRemove.length = 0; break; } spellsRemove.push(sid); }
+    }
     const add = ops(e.get('effectsAdd'), true);
     const remove = ops(e.get('effectsRemove'), false);
     if (add.length > 0 || spellsAdd.length > 0) cureCheck.noteHit(p); // OT3-322: the world did something to the avatar
@@ -3345,6 +3353,18 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
         doc.spellSrc = src;
       }, 'now');
       p.peer.sendEvent('SelfSpells', { add: spellsAdd });
+    }
+    const held = new Set(ctx.store.getCached(p.charId)?.spells ?? []);
+    const cured = spellsRemove.filter((sid) => held.has(sid) && !spellsAdd.includes(sid));
+    if (cured.length > 0) {
+      ctx.store.update(p.charId, (doc) => {
+        doc.spells = (doc.spells ?? []).filter((s) => !cured.includes(s));
+        if (doc.spellSrc) { const src = { ...doc.spellSrc }; for (const sid of cured) delete src[sid]; doc.spellSrc = src; }
+      }, 'now');
+      const at = (p.spellCuredAt ??= new Map());
+      for (const sid of cured) at.set(sid, nowMs);
+      log('info', 'state.peer_spell_cured', { player: p.name, spells: cured.slice(0, 8) });
+      p.peer.sendEvent('SelfSpells', { remove: cured, cured: true });
     }
     if (add.length > 0) { p.peerActiveIds ??= new Set(); for (const op of add) if (p.peerActiveIds.size < 256) p.peerActiveIds.add(op.id); }
     if (add.length > 0 || remove.length > 0) p.peer.sendEvent('SelfActiveSpells', { add, remove });
