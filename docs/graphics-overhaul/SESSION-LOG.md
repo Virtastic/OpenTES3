@@ -2714,3 +2714,13 @@ plan tests edgeaa, drawup, texmipsplan, lookab, farshore 88 pass/0 fail/2 skip (
 high-base, high-complevel1, high-glcount, high-noactors, high-noactors-noshadow gives 5 boots. Name drift fixed in
 INDEX and DECISIONS-PENDING: CM1 rides `MEASURE_LOOK_TICKETS=955` (the plan's ticket; 917 selects nothing), mips run as
 `S1281_PASSES=0,1`. s994 is not a measurement (no MEASURE_ON needed). Notes only.
+
+## Pass 269 (2026-12-09, head `9928589da`): ship sheet for god rays/haze; WebGPU recorded live
+
+Maintainer asked whether WebGPU and god rays ship. WebGPU: shipped by the maintainer mid-pass (live config `[renderer]
+webgpu="default"`, all six families on /worlds; backup `config.toml.bak-webgpu-all`); DECISIONS-PENDING row 29 records it
+as live with its rollback and the post-ship monitoring runs (s1000-s1002, s1010-s1013, s992, s988, s989). No harness
+scenario proves the fallback (the harness stops a fallen-back client); unit tests only. God rays/haze: row 28, flip
+`VOLFOG_TIER_DEFAULTS=true` (draft `~/opentes3-work/gfx-diffs-combined/ship-godrays-webgpu.diff`, apply --check ok),
+proof = s989 off/on high+mid on WebGL2, high on WebGPU, plus s990 tickets 1186,1115; functions `gfx_godrays_*` and
+`gfx_webgpu_*` in `~/opentes3-work/gfx-proof-env.sh`, bars in `gfx-proof-verdicts.md`. Notes only.
