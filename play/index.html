@@ -2603,6 +2603,30 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      }, 300);
    });
 
+   // DEVICE PIXEL RATIO CHANGE WITHOUT A RESIZE (OT3-1703, finding 241): dragging the window to a
+   // monitor with another scale (a laptop panel at 150% beside a 100% screen) changes
+   // devicePixelRatio but the CSS size stays, and browsers fire no 'resize' for it. The canvas kept
+   // the old monitor's pixel count: soft on the denser screen, 2x the pixels for nothing on the
+   // other. A one-shot resolution query re-armed at each change routes it through the same
+   // debounced resize path (render size, SSAA, GUI scale).
+   function omwWatchDpr(win, onChange){
+     if (!win || typeof win.matchMedia !== 'function') return;
+     var arm = function(){
+       var mq;
+       try { mq = win.matchMedia('(resolution: ' + (win.devicePixelRatio || 1) + 'dppx)'); } catch (e) { return; }
+       if (!mq) return;
+       var fired = false;
+       var h = function(){
+         if (fired) return; fired = true;
+         try { if (mq.removeEventListener) mq.removeEventListener('change', h); else if (mq.removeListener) mq.removeListener(h); } catch (e) {}
+         onChange(); arm();
+       };
+       if (mq.addEventListener) mq.addEventListener('change', h); else if (mq.addListener) mq.addListener(h);
+     };
+     arm();
+   }
+   omwWatchDpr(window, function(){ window.dispatchEvent(new Event('resize')); });
+
    // --- Live SSAA (supersampling) bridge. Hardware MSAA can't run under post-processing on WebGL2
    // (can't resolve a multisampled depth buffer into the texture PP needs — postprocessor.cpp), so the
    // in-game Options "Antialiasing" dropdown drives SSAA instead: the engine calls this with a factor
