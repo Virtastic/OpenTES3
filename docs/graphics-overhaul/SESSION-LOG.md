@@ -2703,3 +2703,14 @@ OT3-955 `?complevel` (ranks 9, 10 CM1), s994 `S994_QUERY=norefr=1` (rank 4 sizin
 Written to `~/opentes3-work/gfx-proof-only.txt`. Partial: rank 2 (OT3-1499 hang memory and OT3-1500 WGSL guard in,
 IG1/IG4 cap not), rows 23/24 (proof scenarios s1611/s1612 in, engine diffs not), row 20 (plumbing in, option (b) not).
 Every other row confirmed open. INDEX status block and DECISIONS-PENDING audit section added. Notes only.
+
+## Pass 268 (2026-12-09, head `6cfced661`): verdict sheet for the proof-only runs
+
+For each pass-267 proof-only item, read the scenario header and env reads and wrote `~/opentes3-work/gfx-proof-verdicts.md`
+(env, grep lines, pass/fail bar) and `~/opentes3-work/gfx-proof-env.sh` (one `gfx_<run>` function per run: s1068,
+s1280 A-D, s1281, s990, s994 base/norefr; sets env only). s1068/s1280/s1281/s990/s994 all `node --check` clean;
+plan tests edgeaa, drawup, texmipsplan, lookab, farshore 88 pass/0 fail/2 skip (no glslang/naga, no retail data) via
+`ci/capped.sh`. s990's filter checked against `buildPlan`: `MEASURE_LOOK_TICKETS=1108,955` with variants
+high-base, high-complevel1, high-glcount, high-noactors, high-noactors-noshadow gives 5 boots. Name drift fixed in
+INDEX and DECISIONS-PENDING: CM1 rides `MEASURE_LOOK_TICKETS=955` (the plan's ticket; 917 selects nothing), mips run as
+`S1281_PASSES=0,1`. s994 is not a measurement (no MEASURE_ON needed). Notes only.
