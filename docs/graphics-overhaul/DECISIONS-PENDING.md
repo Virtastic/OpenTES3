@@ -18,10 +18,16 @@ Diffs in `~/opentes3-work/gfx-diffs-combined/`. Every engine item has a page off
 iGPU boot-hang cap; **highest value of everything here for iGPU players**, proof = `[tier]` line, real iGPU laptop);
 look 1288 lamp reach slider (row 12) and look 1237 splash (row 10), both opt-in.
 
-**Needs a refresh before it can ship:** rank7-hidpi-hu1 (row 6) no longer applies: `play/index.html:2490` moved under
-OT3-1698/1703 (`omwRenderSize`, `omwWatchDpr`; both now own the resize/DPR path, so HU1's hunk must be rewritten on
-top of them, not just rebased). sw2-pcf-cascade0 (row 25) applies on head but **conflicts with rank2-all**
-(`play/index.html:3568`, both edit the TIER table), and it must land after rank 2: rebase it onto rank2.
+**Refreshed in pass 264 (both ready, nothing run or baked):** rank7-hidpi-hu1 is now `rank7-hidpi-hu1-r2.diff`
+(`e961934a9293`): its page hunk is rewritten on OT3-1698/1703, so HU1 is a 7th `nativeUi` argument to `omwRenderSize` (canvas
+native up to the 5.5 MP ceiling, the 4 MP budget moves to the scene as `sceneBudget`) and boot, resize (incl. the
+`omwWatchDpr` path) and the Options SSAA all go through it; no second copy of the formula. Six-argument calls and
+`?nativeui=0` give exactly the OT3-1698 numbers. Engine hunks unchanged. sw2-pcf-cascade0 is now
+`sw2-pcf-cascade0-r2.diff` (`1a65effbe7ec`), rebased onto rank2-all (the TIER rows gain `shadowPcf` on rank2's table); it applies
+**only after rank2-all**. Checks: both orders rank2/rank7-r2/sw2-r2 apply; the full 22-diff stack (r2s in place) applies
+rc 0; `node --check` of every inline script ok; syn-hooks ok both ways on all 6 changed C++ files; canvasplan,
+resizessaapage, dprwatchpage, gpu-class tests 13/13 on the stacked scratch copy. rank7 (row 6) can join the one bake as
+item 7 (proof: s1285 1440x900 DPR 2 on/off). The old `rank7-hidpi-hu1.diff` and `sw2-pcf-cascade0.diff` are superseded.
 
 **Defer:** rank5-tod (3, cosmetic, rides any later bake); sw1 lightning (23, needs a peer rebuild and a two-client
 proof: own bake); K34 and K1 (8, 9, measure-first `[mem]` A/B on low); FL1 (1b, needs a builder/deps rebuild);
@@ -64,7 +70,7 @@ bound, boot stagger) ride with it. Engine candidates awaiting a yes: rows 1, 22,
 | 3 rank5-tod | ready, applies on head (`5b0bc87e9645`); engine rebake. |
 | 4 rank6-parity | ready, applies on head (`31d558cb5302`); engine rebake (fresh WGSL). |
 | 5 rank6b-iw1 | ready, applies on head (`970d9d86fdb8`); engine rebake. |
-| 6 rank7-hidpi-hu1 | ready, applies on head (`a21e54bb9b53`). |
+| 6 rank7-hidpi-hu1 | pass 264: `rank7-hidpi-hu1-r2.diff` (`e961934a9293`), rebuilt on `omwRenderSize`; applies on head alone and stacked. |
 | 7 rank10-localmap | ready, applies on head (`619d76301618`); engine rebake. |
 | 8 K34 | ready, applies on head (`ebd062822b6c`); **measure-first** (`[mem]` A/B after 10 min on `?tier=low`). |
 | 9 K1 | ready, applies on head (`06294f3863cd`); **measure-first** (low-tier `[mem]` A/B). |
@@ -75,7 +81,7 @@ bound, boot stagger) ride with it. Engine candidates awaiting a yes: rows 1, 22,
 | 19 TD2 | no diff (recommend no). |
 | 20 OT3-1450 | harness diff, no bake; choice (b). |
 | 21 OT3-1178 | no diff; measure-first via s1280 `?noshadow=1`. |
-| 25 shadows SH2 | draft ready (`sw2-pcf-cascade0.diff`, 6a613e9e932f, pass 260); **lands only after rank 2 / IG1 (shadows SH1, the iGPU cap)**. Engine rebake + WebGPU corpus regen. |
+| 25 shadows SH2 | pass 264: `sw2-pcf-cascade0-r2.diff` (`1a65effbe7ec`), rebased onto rank2-all, applies only after it (was `sw2-pcf-cascade0.diff`, pass 260); **lands only after rank 2 / IG1 (shadows SH1, the iGPU cap)**. Engine rebake + WebGPU corpus regen. |
 
 | # | decision | what the player sees | cost / benefit | risk | recommend | proof after a yes |
 |---|---|---|---|---|---|---|

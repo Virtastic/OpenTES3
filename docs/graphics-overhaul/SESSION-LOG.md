@@ -2672,3 +2672,10 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   `c080c6695`: 22 diffs, all apply alone except rank7-hidpi-hu1 (stale since OT3-1698/1703 index.html resize/DPR rewrite)
   and stacked-only looks 1359/1233/1651. Scratch stack: all apply except rank7 and sw2-pcf-cascade0, which conflicts
   with rank2-all at index.html TIER table (pairwise check: only rank2). Needs refresh: rank7, sw2 (onto rank2). No run, no bake.
+- Pass 264 (2026-12-09): refreshed the two diffs pass 263 found stale. `rank7-hidpi-hu1-r2.diff` (e961934a9293): page hunk
+  rewritten on OT3-1698/1703: `omwRenderSize` gains a `nativeUi` 7th argument and returns `sceneBudget`; boot, resize
+  (and so `omwWatchDpr`) and `__omwSetSSAA` call it with `window.__nativeUi`, `omwApplySceneBudget` pushes the budget to
+  the engine; `canvasplan.test.ts` rewritten against `omwRenderSize`; engine hunks as before. `sw2-pcf-cascade0-r2.diff`
+  (1a65effbe7ec): rebased onto rank2-all (TIER `shadowPcf` on rank2's rows), applies only after rank2. Scratch checks: both stack
+  orders and the full 22-diff stack apply rc 0, node --check all inline scripts ok, syn-hooks ok on 6 C++ files, 4 page
+  tests 13/13 via capped.sh. DECISIONS-PENDING summary and rows 6/25, INDEX. No run, no bake.
