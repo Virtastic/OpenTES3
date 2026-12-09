@@ -1522,3 +1522,6 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
 - **Finding 261 (OT3-1715, fixed, peer Lua):** leftover (a): the engine stacks the same record from another caster
   (activespells.cpp addToSpells); avatarEffectsTick now tells the owner's copy by caster (reconcile.ownerInstance).
   Lua runner test.
+- **Finding 262 (OT3-1717, fixed, engine C++):** leftover (b): the puppet seam keeps the caster's half of Absorb
+  Attribute/Skill on the local player (MWMP::keepsAbsorbGain), the roll stored so the expiry takes it back. Server
+  source test.

@@ -1406,6 +1406,25 @@ namespace MWMechanics
                 // bounced copy Ignore_Reflect; the owner must not bounce it back).
                 hit.mEffectIndex = effect.mEffectIndex;
                 hit.mReflected = (effect.mFlags & ESM::ActiveEffect::Flag_Ignore_Reflect) != 0;
+                // OT3-1063 (finding 262): ABSORB ATTRIBUTE / SKILL, THE CASTER'S HALF STAYS HERE. The
+                // peer applies the forwarded hit with our AVATAR as caster, so its fortify landed
+                // on the avatar and never on us. Keep it on our own body at the forwarded roll; the
+                // magnitude is stored on the puppet's instance, so its expiry (removeMagicEffect)
+                // takes the same amount back off us, as the desktop path would.
+                const bool absorbStat = effect.mEffectId == ESM::MagicEffect::AbsorbAttribute
+                    || effect.mEffectId == ESM::MagicEffect::AbsorbSkill;
+                if (MWMP::keepsAbsorbGain(caster == getPlayer(), MWMP::isClient(), ownGear, absorbStat))
+                {
+                    effect.mMagnitude = hit.mMagnitude;
+                    if (effect.mEffectId == ESM::MagicEffect::AbsorbAttribute)
+                        fortifyAttribute(caster, effect, effect.mMagnitude);
+                    else if (caster.getClass().isNpc())
+                        fortifySkill(caster, effect, effect.mMagnitude);
+                    // The puppet's MagicEffects carry it too, so onMagicEffectRemoved's -mMagnitude
+                    // nets to zero there.
+                    target.getClass().getCreatureStats(target).getMagicEffects().add(
+                        EffectKey(effect.mEffectId, effect.getSkillOrAttribute()), EffectParam(effect.mMagnitude));
+                }
                 if (!ownGear)
                     MWMP::recordMagicHit(hit);
                 effect.mFlags |= ESM::ActiveEffect::Flag_Applied;
