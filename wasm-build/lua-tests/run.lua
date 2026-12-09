@@ -22338,6 +22338,36 @@ do
     act:find('snd->stopSay(ptr);', 1, true) ~= nil
     and act:find('snd->stopSay(ptr);', 1, true) < (act:find('getDialogueManager()->say(ptr, id)', 1, true) or 0))
   env.core.sound = nil
+  -- OT3-1063 (finding 200): the thief's companion, or a party friend's, stands nearest: it never
+  -- shouts "Thief!" at its own side; an unrelated player's companion is a bystander like any other.
+  do
+    local buddy = actor('buddy', 100, true)
+    local friendObj = actor('friendav', 2500, true)
+    package.loaded['openmw.world'].activeActors = { far, near, rat, buddy }
+    actors.handlers.MP_ActorAI({ ref = buddy, cellKey = '3,4', follow = 9 })
+    env.mp.say = function(obj, topic) said[#said + 1] = { obj, topic } end
+    local n0 = #said
+    actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+    check('finding 200: the thief\'s own companion (nearest) does not shout; the nearest bystander does',
+      #said == n0 + 1 and said[#said][1] == near, tostring(#said - n0) .. ' ' .. tostring(said[#said] and said[#said][1].id))
+    -- the companion follows a party friend (#7) of the thief (#9)
+    actors.handlers.MP_ActorAI({ ref = buddy, cellKey = '3,4', follow = 7 })
+    local st = package.loaded['openmw.storage']
+    local saved = st and st.globalSection
+    local parties = { ['9'] = 3, ['7'] = 3 }
+    if st then st.globalSection = function() return { getCopy = function() return parties end, get = function() return parties end, set = function() end } end end
+    n0 = #said
+    actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+    check('finding 200: a party friend\'s companion does not shout at the thief',
+      #said == n0 + 1 and said[#said][1] == near, tostring(said[#said] and said[#said][1].id))
+    parties = { ['9'] = 3, ['7'] = 4 }
+    n0 = #said
+    actors.handlers.MP_CrimeShout({ byId = 9, cellKey = '3,4', kind = 'theft' })
+    check('finding 200: another party\'s companion is a bystander and may shout',
+      #said == n0 + 1 and said[#said][1] == buddy, tostring(said[#said] and said[#said][1].id))
+    if st then st.globalSection = saved end
+    package.loaded['openmw.world'].activeActors = { far, near, rat }
+  end
   local nSaid = #said
   actors.handlers.MP_CrimeShout({ byId = 4, cellKey = '3,4', kind = 'theft' })
   check('no avatar here for that player: nobody shouts', #said == nSaid)

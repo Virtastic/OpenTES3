@@ -19,6 +19,7 @@ local guard = require('scripts.mp.guard') -- OT3-278
 -- OT3-268: phase-only variants of a content actor (peer only; see variants.lua)
 local variants = require('scripts.mp.variants')
 local ghosts = require('scripts.mp.ghosts') -- OT3-274
+local forkrule = require('scripts.mp.forkrule') -- OT3-1063 (finding 200)
 
 local actors = {}
 
@@ -2182,11 +2183,22 @@ actors.handlers.MP_CrimeShout = function(data)
     local now = core.getRealTime()
     for k, p in pairs(pendingThief) do if now - p.at > THIEF_PENDING_S then pendingThief[k] = nil end end
     local radius = tonumber(core.getGMST('fAlarmRadius')) or 2000
+    -- OT3-1063 (finding 200): NEVER THE THIEF'S OWN SIDE. The nearest NPC to a player is most often
+    -- their companion (or a party friend's), standing at their shoulder: it shouted "Thief!" at its
+    -- own leader for everyone. In single player a follower is no witness (canReportCrime), and since
+    -- finding 022 neither is a party member's companion; the bystander shout follows the same rule.
+    local leaderOf = actors.followerLeaders()
+    local okP, parties = pcall(function()
+        return forkrule.partiesFrom(require('openmw.storage').globalSection('mpStory'))
+    end)
+    if not okP then parties = {} end
     local best, bestD = nil, nil
     for _, obj in ipairs(cellActors(cellKey)) do
         local ok, d = pcall(function()
             if not types.NPC.objectIsInstance(obj) or types.Actor.isDead(obj) then return nil end
             if deps.playerIdOf and deps.playerIdOf(obj) ~= nil then return nil end
+            local leader = leaderOf[obj.id]
+            if leader ~= nil and forkrule.friendlyBy({ leader }, data.byId, parties) ~= nil then return nil end
             return (obj.position - thief.position):length()
         end)
         if ok and d and d <= radius and (not bestD or d < bestD) then best, bestD = obj, d end
@@ -2283,6 +2295,18 @@ local followersOf = {}
 
 function actors.followersOf(playerId)
     return followersOf[playerId] or {}
+end
+
+-- OT3-1063 (finding 200): object id -> the player id each tracked companion follows or escorts.
+function actors.followerLeaders()
+    local out = {}
+    for pid, list in pairs(followersOf) do
+        for _, f in pairs(list) do
+            local okf, fid = pcall(function() return f.obj and f.obj:isValid() and f.obj.id end)
+            if okf and fid then out[fid] = pid end
+        end
+    end
+    return out
 end
 
 -- OT3-1063 (finding 049): A COPY THIS ENGINE MOVED AWAY, WHICH THE WORLD SAYS IS NOT AWAY ANY MORE.
