@@ -8271,6 +8271,12 @@ do
       gl:find("types.Player.setCrimeLevel(player, math.max(level, math.floor(data.total + 0.5)))", 1, true) ~= nil)
     check('the client CrimeUpdate carries the server base it last applied',
       ql:find("outbox.send('CrimeUpdate', { bounty = level, base = serverBounty, kind = kind })", 1, true) ~= nil)
+    -- Finding 201 (clean HUD): a reported crime raises the bounty and says nothing in chat.
+    local a = gl:find('MP_PlayerCrime = function(data)', 1, true)
+    local b = a and gl:find('MP_PlayerArrest = function(data)', a, true)
+    local body = (a and b) and gl:sub(a, b) or ''
+    check('finding 201: MP_PlayerCrime sends no chat line', body ~= '' and body:find('notice(', 1, true) == nil
+      and body:find('cl.crime.reported', 1, true) == nil)
   end
   check('crime-law F6: a phased victim is witnessed only by actors tagged into its phase',
     mm:find('if (victimMask != 0 && (MWMP::phaseMaskOf(actorRef) & victimMask) == 0)', 1, true) ~= nil)

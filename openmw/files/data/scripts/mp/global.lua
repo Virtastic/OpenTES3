@@ -303,9 +303,6 @@ for _, code in ipairs({ 'AUTH_FAILED', 'BAD_CONTENT', 'BAD_ENGINE', 'BAD_PROTO',
     'KICKED', 'RATE', 'SUPERSEDED', 'SHUTDOWN', 'TEST_BUILD', 'UNREACHABLE', 'CLIENT_ERROR' }) do
     FAIL_TEXT[code] = 'cl.fail.' .. code
 end
--- OT3-721: the crime kinds CrimeUpdate names (OT3-510), as the player reads them.
-local CRIME_KIND = { theft = 'cl.crime.kind.theft', pickpocket = 'cl.crime.kind.pickpocket', crime = 'cl.crime.kind.crime',
-    assault = 'cl.crime.kind.assault', murder = 'cl.crime.kind.murder', trespass = 'cl.crime.kind.trespass' }
 
 local wasJoined = false
 
@@ -2205,11 +2202,8 @@ local eventHandlers = {
                 end
             end)
         end
-        -- OT3-278: guard.int, as %d of a NaN threw in 5.4. OT3-721: the kind is a code where known.
-        local kind = tostring(data.kind or 'crime')
-        local kindCode = CRIME_KIND[kind]
-        notice(l10n.msg('cl.crime.reported', { kind = kindCode and l10n.msg(kindCode) or kind,
-            bounty = guard.int((tonumber(data.bounty) or 0) + 0.5) }))
+        -- Finding 201: no chat line. Vanilla says nothing when a crime is reported; the bounty
+        -- itself (the HUD's crime level, the guards' greeting) is the whole of the news.
     end,
 
     MP_PlayerArrest = function(data)
