@@ -501,7 +501,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.setCharacterKills({
     bump: (charId, refId) => {
       let n = 0;
-      playerStore.update(charId, (doc) => { n = ((doc.kills ??= {})[refId] ?? 0) + 1; doc.kills[refId] = n; }, 'debounced');
+      // OT3-1701 (finding 251): 'soon' like every one-shot (OT3-278). The death comes from the sim
+      // peer, so no client oseq write carries this doc; 'debounced' (10 s) lost the count to a crash.
+      playerStore.update(charId, (doc) => { n = ((doc.kills ??= {})[refId] ?? 0) + 1; doc.kills[refId] = n; }, 'soon');
       return n;
     },
     all: (charId) => Object.entries(playerStore.getCached(charId)?.kills ?? {}),
