@@ -3486,9 +3486,36 @@ do
     f({ id = 7, name = 'Alice' })
     check('the same name again changes nothing', env.mirrored == 1 and env.plateState.sig == 'x')
     f({ id = 11, name = 'Carol' })
-    check('an unknown id still joins and is announced',
-      #env.roster == 3 and env.roster[3].name == 'Carol' and env.mirrored == 2 and #env.chats == 1)
+    check('an unknown id still joins the roster, and no "joined the world" chat line (OT3-1063, finding 201)',
+      #env.roster == 3 and env.roster[3].name == 'Carol' and env.mirrored == 2 and #env.chats == 0)
   end
+end
+
+print('finding 201 -- connection chatter and machinery notices are not sent to chat (OT3-1063, clean HUD)')
+do
+  local g = globalSrc()
+  local s = io.open('./openmw/files/data/scripts/mp/social.lua'):read('*a')
+  local function between(src, from, to)
+    local a = src:find(from, 1, true); local b = a and src:find(to, a + #from, true)
+    return (a and b) and src:sub(a, b) or ''
+  end
+  local join = between(g, 'MP_PlayerJoinWorld = function(data)', 'MP_PlayerLeaveWorld = function(data)')
+  local leave = g:match('MP_PlayerLeaveWorld = function%(data%)(.-)\n    end,') or ''
+  local refused = between(s, 'MP_CombatRefused = function(data)', 'MP_PartyState = function(data)')
+  local finder = between(s, 'MP_PartyFinder = function(data)', 'MP_PartyInviteReceived = function(data)')
+  check('finding 201: the handlers are extractable', join ~= '' and leave ~= '' and refused ~= '' and finder ~= '')
+  check('finding 201: no cl.world.joined chat line', join:find('cl.world.joined', 1, true) == nil and join:find('MP_UiChatMessage', 1, true) == nil)
+  check('finding 201: no cl.world.left chat line, the roster is still cleared',
+    leave:find('cl.world.left', 1, true) == nil and leave:find('MP_UiChatMessage', 1, true) == nil
+    and leave:find('table.remove(roster, i)', 1, true) ~= nil)
+  check('finding 201: no cl.quest.spawn_nearby notice, the spawn is still logged',
+    g:find('cl.quest.spawn_nearby', 1, true) == nil and g:find("print('[mp] quest spawn replayed: '", 1, true) ~= nil)
+  check('finding 201: MP_CombatRefused says nothing in chat (no cl.combat.handover/unsimulated)',
+    refused:find('notice(', 1, true) == nil and refused:find('cl.combat.handover', 1, true) == nil
+    and refused:find('cl.combat.unsimulated', 1, true) == nil)
+  check('finding 201: MP_PartyFinder still mirrors the nudge but sends no cl.party.finder_nudge notice',
+    finder:find('notice(', 1, true) == nil and finder:find('cl.party.finder_nudge', 1, true) == nil
+    and finder:find('nudge = data.nudge == true', 1, true) ~= nil)
 end
 
 print('global.lua -- a stored cell that no longer exists falls back to the Welcome respawn (backlog 317)')

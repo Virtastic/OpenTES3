@@ -533,14 +533,10 @@ return guard.script({
         -- being simulated right now (the peer is restarting, or has not picked the cell up yet).
         -- Without this the attack just does nothing, which reads as a broken game rather than a
         -- momentary one.
+        -- OT3-1063 (finding 201): no chat notice either way (handover / unsimulated is machinery,
+        -- and the HUD stays vanilla); the refusal is logged on the client and by the server.
         MP_CombatRefused = function(data)
-            local why = tostring(data.reason or '')
-            if why == 'stale epoch' then
-                status = l10n.msg('cl.combat.handover')
-            else
-                status = l10n.msg('cl.combat.unsimulated')
-            end
-            notice(status)
+            print('[mp] combat refused: ' .. tostring(data.reason or ''))
         end,
         -- OT3-106: the whole party view, pushed on every change and on join.
         MP_PartyState = function(data)
@@ -623,9 +619,8 @@ return guard.script({
                 seq = finderSeq, nudge = data.nudge == true, lfg = data.lfg == true,
                 players = data.players or {},
             }))
-            if data.nudge == true then
-                notice(l10n.msg('cl.party.finder_nudge'))
-            end
+            -- OT3-1063 (finding 201): the nudge is mirrored (partyFinder.nudge) for the O panel,
+            -- never said in chat: an unprompted notice on a vanilla HUD.
         end,
         MP_PartyInviteReceived = function(data)
             if data.fromAcct and not partyInvites[data.fromAcct] then

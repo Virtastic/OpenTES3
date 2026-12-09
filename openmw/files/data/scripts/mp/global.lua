@@ -2589,18 +2589,17 @@ local eventHandlers = {
         mirrorRoster()
         -- Not your own arrival: you know you just joined, and on a world switch the server
         -- re-announces every occupant including you.
-        if data.id ~= net.playerId then
-            local m = l10n.msg('cl.world.joined', { name = tostring(data.name) })
-            toPlayer('MP_UiChatMessage', { channel = 'server', text = m.text, code = m.code, args = m.args })
-        end
+        -- OT3-1063 (finding 201): no "joined the world" chat line: connection chatter, and the
+        -- HUD stays vanilla (the roster and the nameplate already show who is here).
+        if data.id ~= net.playerId then print('[mp] player joined the world: ' .. tostring(data.name)) end
     end,
 
     MP_PlayerLeaveWorld = function(data)
         if data.id == nil then return end -- no key, nothing to clear: t[nil] = nil throws, and a throwing handler goes silent
         for i, p in ipairs(roster) do
             if p.id == data.id then
-                local m = l10n.msg('cl.world.left', { name = tostring(p.name) })
-                toPlayer('MP_UiChatMessage', { channel = 'server', text = m.text, code = m.code, args = m.args })
+                -- OT3-1063 (finding 201): no "left the world" chat line (connection chatter).
+                print('[mp] player left the world: ' .. tostring(p.name))
                 table.remove(roster, i)
                 break
             end
@@ -3901,7 +3900,7 @@ local eventHandlers = {
         end)
         if ok then
             print('[mp] quest spawn replayed: ' .. tostring(data.recordId))
-            if not (mp.isSystem()) then notice(l10n.msg('cl.quest.spawn_nearby')) end
+            -- OT3-1063 (finding 201): no "Something stirs nearby." line; vanilla never announces a spawn.
         else
             print('[mp] quest spawn failed: ' .. tostring(err))
         end
