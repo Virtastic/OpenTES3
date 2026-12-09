@@ -81,7 +81,7 @@ second is not a chain (each priest's list is open): Endryn Llethan's and Uvoo Ll
 | Temple: Food and Drink for the Hermit | tt_supplymonk | items; Dead sendus sathis -> 200 (story-kills) | none | uncovered (items + kill pattern) |
 | Temple: Shoes of St. Rilms | tt_rilmsshoes | item delivery | none | uncovered (no shared state) |
 | Morag Tong: Writ for Toris Saren / Sarayn Sadus | mt_writsaren, mt_writsadus | same writ machinery as Oran (bill_mt_* OnDeath 80/90, Dead filter 100) | s1162, s1163, s1421 | covered |
-| East Empire Company: A Blocked Door | co_2 | Hroldar the Strange a phase ref (enable/position 10, OnDeath 60 + hroldar_ring PlaceItem, disable 90); a brawl: HroldarScript reads OnPCHitMe, GetFatigue/GetHealth per blow and ForceGreets at fatigue 150 and 50; colonystate per character | s1220 seams it (CO_2 not played) | **seam**: the brawl on a forked copy (every blow must reach the fork's OnPCHitMe, not only the first: OT3-540 replays one) and the ForceGreeting from the peer copy |
+| East Empire Company: A Blocked Door | co_2 | Hroldar the Strange a phase ref (enable/position 10, OnDeath 60 + hroldar_ring PlaceItem, disable 90); a brawl: HroldarScript reads OnPCHitMe, GetFatigue/GetHealth per blow and ForceGreets at fatigue 150 and 50; colonystate per character | s1220 seams it (CO_2 not played) | **seam, read**: every later blow reaches the copy's OnPCHitMe (peer onHit and client notePcHit); only the first blow's fatigue is unseeded; two-player run still unplayed |
 
 ### Open seams (no defect proven in this pass)
 
@@ -92,3 +92,32 @@ second is not a chain (each priest's list is open): Endryn Llethan's and Uvoo Ll
   home); B must still find Tanusea in the Arena Pit until B's own stage 50.
 
 No new findings were filed in this pass (231-239 unused).
+
+### Code read of the two seams (part 4, 2026-12-09)
+
+Both seams were read against the code and the scanner's tables (Morrowind + Tribunal + Bloodmoon);
+neither shows a defect, so no finding was filed (231-239 still unused) and no scenario was
+written (s1651/s1652 stay reserved for the two-player run).
+
+- **co_2: every blow after the first does reach the copy.** OT3-540 replays only the WITHHELD
+  first blow (variants.lua `mp.forkFirstBlow`); every later blow is an ordinary one. After the
+  fork the attacker's avatar is tagged with the fork's phase (fork.ts), so its swings meet only
+  the variant, and a client-relayed CombatHit is routed to it (combat.ts `variantRouteFor`,
+  combat.lua `variants.resolve`). On the peer each lands through `Npc::onHit` with the avatar as
+  attacker, which sets `onpchitme` per blow (npc.cpp, `isPlayerOrAvatar`). HroldarScript is
+  classed `client` (reads-player): the character's own copy gets `onpchitme` per swing from
+  puppet.lua `mp.notePcHit` (OT3-339), and reads GetFatigue from the mirrored `ft` the peer
+  streams for the variant (variants.lua stats). The variant is a fresh object, so its locals
+  start at 0: `initialized` takes fatiguestart on the first frame at CO_2 40, as vanilla does.
+  Two small differences, neither a blocker: the withheld first blow's FATIGUE is not seeded on
+  the copy (only hp is), so a bare-handed brawl takes one punch more; and the client copy reads
+  the fatigue mirror at the swing, before the peer's verdict arrives, so the 150 and 50
+  ForceGreetings can come one blow late. The two-player run (s1651) would measure both.
+- **tt_diseasecarrier: B keeps Tanusea in the Arena Pit.** Tanusea (c:466188:0) is a phase ref of
+  `vivec, arena pit` with op `move` at tt_diseasecarrier:50. TeleportTanusea is a global script
+  started from A's dialogue result, classed `client` (GetPCCell): it runs on A's engine only, and
+  its PositionCell, once A leaves Vivec, is captured as A's `moved` fact (capture.ts `move`),
+  written for A and whoever shares A's fact (party), never the base world. B's home cell still
+  shows the original until B's own stage 50 (relocate.ts: only a character with the fact sees the
+  arrival in Tel Fyr). Nothing needs a scenario beyond the existing OT3-271 relocation coverage.
+
