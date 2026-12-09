@@ -1,3 +1,39 @@
+# Maintainer summary (pass 263, 2026-12-09, head `c080c6695`): what to ship next
+
+Diffs in `~/opentes3-work/gfx-diffs-combined/`. Every engine item has a page off flag, so all six below can share
+**one engine bake** (fresh WGSL corpus, no peer rebuild) and be proved by off/on A/B pairs on that one bake, `HARNESS_LANES=1`.
+
+**Ship next (engine, ranked; all apply on `c080c6695` alone and stacked in this order):**
+
+| # | item (row) | player-visible gain | cost | the one proof run |
+|---|---|---|---|---|
+| 1 | rank1-all (1) | smoother frames everywhere, same picture | -5.6..-7.5 ms GL2, -4.5..-6.9 ms WebGPU | s989 + s990 `?glglue=check`, WebGPU `?wgfastbind=0` vs on |
+| 2 | rank10-localmap (7) | no hitch when crossing a cell | -1..-3 ms on crossing frames | s992 `?mapdraw=4` vs 1, crop within 2/255 |
+| 3 | t012 travel prefetch r2 (24) | strider/boat/Propylon/Recall arrivals land warm | 0 ms/frame; background bytes | s1612 vs `&pftravel=0` |
+| 4 | ws12 water sky-only reflection (22) | nothing visible; cheaper coasts | -0.2..-1 ms on coasts, -7.5 MB | s989 coast A/B, sea stills equal |
+| 5 | rank6-parity + rank6b-iw1 (4, 5) | vanilla interior fog, lamps, underwater range; no fake glint on indoor pools | ~0 ms | s1280 stills per `?x=0` flag; s990 exteriors = base |
+| 6 | pe1 particle freeze off screen (26) | nothing visible; lower CPU in candle/torch interiors | CPU only, 0 GPU | s90 particles bucket vs `&pe1=0`; s1546, s1580 unchanged |
+
+**Page-only (no wasm rebake; ships in the engine image with any build, can go alone):** rank2-all IG1/IG4 (row 2, the
+iGPU boot-hang cap; **highest value of everything here for iGPU players**, proof = `[tier]` line, real iGPU laptop);
+look 1288 lamp reach slider (row 12) and look 1237 splash (row 10), both opt-in.
+
+**Needs a refresh before it can ship:** rank7-hidpi-hu1 (row 6) no longer applies: `play/index.html:2490` moved under
+OT3-1698/1703 (`omwRenderSize`, `omwWatchDpr`; both now own the resize/DPR path, so HU1's hunk must be rewritten on
+top of them, not just rebased). sw2-pcf-cascade0 (row 25) applies on head but **conflicts with rank2-all**
+(`play/index.html:3568`, both edit the TIER table), and it must land after rank 2: rebase it onto rank2.
+
+**Defer:** rank5-tod (3, cosmetic, rides any later bake); sw1 lightning (23, needs a peer rebuild and a two-client
+proof: own bake); K34 and K1 (8, 9, measure-first `[mem]` A/B on low); FL1 (1b, needs a builder/deps rebuild);
+looks 1273, 1359, 1350, 1233, 1651 (opt-in, no demand; 1359/1233/1651 apply only stacked); 1672 (changes low's default,
+ride with K34). **Drop:** TD2 (19, moves the sky away from vanilla); OT3-1178 aimed actor shadows (21, keep off).
+
+**Stack check, pass 263** (scratch `git archive` copy, order: rows 1-9, looks 1237 1273 1288 1359 1350 1233 1651 1672,
+ws12, sw1, t012-r2, sw2, pe1): everything applies except rank7 (stale) and sw2 (after rank2). Alone on head: all apply
+except rank7, and the known stacked-only looks 1359, 1233, 1651.
+
+---
+
 # Pending maintainer decisions, OT3-1065 (one page, pass 215, 2026-12-04, head f2f47b525)
 
 Replaces the scattered briefs (APPROVE-PATCHES.md, look-calls.md, SUMMARY-2026-12.md keep the detail). Diffs live in

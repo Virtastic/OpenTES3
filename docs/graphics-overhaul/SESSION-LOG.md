@@ -2667,3 +2667,8 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   for any camera, which keeps reflection, local map and WebGPU working. On return they refill for up to one lifetime in 15 Hz steps.
   `[Shaders] particle freeze on cull`, page on, `?pe1=0` off. `git apply --check` passes on 90b65b952; syn-hooks ok both ways
   on 5 files in a scratch copy. DECISIONS-PENDING row 26. Not run, no bake.
+- Pass 263 (2026-12-09): maintainer summary at the top of DECISIONS-PENDING (ship next: rank1, rank10, t012-r2, ws12,
+  rank6+6b, pe1 on one bake; page-only rank2 IG1/IG4, looks 1288/1237; defer/drop list). `git apply --check` on
+  `c080c6695`: 22 diffs, all apply alone except rank7-hidpi-hu1 (stale since OT3-1698/1703 index.html resize/DPR rewrite)
+  and stacked-only looks 1359/1233/1651. Scratch stack: all apply except rank7 and sw2-pcf-cascade0, which conflicts
+  with rank2-all at index.html TIER table (pairwise check: only rank2). Needs refresh: rank7, sw2 (onto rank2). No run, no bake.
