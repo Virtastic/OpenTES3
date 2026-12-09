@@ -2786,3 +2786,7 @@ materials.yaml main-thread warm fix; 35 on HDR (row 31). New proof functions `gf
 (bash -n ok): base = hotfix-15 five all on; s1602 boot with `pbr=1&gennormals=2`; s989 increments per tier on WebGL2
 and WebGPU; s994 vd A/B; s990 tickets 1199,1157,1208. Cut order: vd > bloom mid > pbrAmbient > gen level 2->1 > wetness.
 Top summary rewritten: live (WebGPU default), hotfix 15 (god rays, haze, real water, HDR, SSAO), ranked next asks. Notes only.
+
+## Pass 276 (2026-12-09): characters up close
+
+New `characters-up-close.md`: vanilla heads/bodies, CPU skinning in `RigGeometry::cull`, `force per pixel lighting` already on every tier, `max lights = 32`, no skin rim or eye specular, hair alpha-to-coverage only under MSAA (off by default), OT3-1178 aimed actor shadows stay off (row 21). Ranked: C1 actor-only skin wrap + rim (P2, rebake, `?skin=0`), C4 GPU skinning measure-first (P2 perf), C5 exclude heads from generated normals (guard on row 34), C2 eye gloss (P3), C3 MSAA hair on high (P3). Licences: Better Heads/Bodies and similar not hostable; player-local replacer folder is a maintainer call. Notes only.
