@@ -543,4 +543,19 @@ function shared.escortPackageFor(forEach, targetId)
     return found
 end
 
+-- OT3-1063 (finding 243, OT3-1709): END A CONVERSATION WITH EVERY SERVICE WINDOW ON IT. A
+-- removeMode('Dialogue') under an open Barter (Training, Travel, Companion...) left the stack
+-- {Barter}: the engine (uibindings _setUiModeStack) popped both and re-pushed Barter with no
+-- target, TradeWindow::setPtr threw ("Invalid argument") and the window closed through an engine
+-- error. Removed from the top down to the Dialogue, every stack the engine is handed is a pop.
+-- `UI` is I.UI (its `modes` is the live stack mirror).
+function shared.closeConversation(UI)
+    local snap = {}
+    for i = 1, #UI.modes do snap[i] = UI.modes[i] end
+    local bottom = nil
+    for i = 1, #snap do if snap[i] == 'Dialogue' then bottom = i; break end end
+    if not bottom then return end
+    for i = #snap, bottom, -1 do pcall(UI.removeMode, snap[i]) end
+end
+
 return shared

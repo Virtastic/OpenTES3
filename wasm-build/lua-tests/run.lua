@@ -2750,7 +2750,7 @@ do
     q:find("function quests.onActorDeath(obj)", 1, true) ~= nil
     and q:find("lockHeld:isValid%(%) and lockHeld.id == obj.id%) then return end%s+local player = playerObj%(%)%s+if player then pcall%(function%(%) player:sendEvent%('MP_CloseDialogue', {}%) end%) end%s+quests.releaseLock%('dead'%)") ~= nil)
   check('player.lua removes the Dialogue mode on MP_CloseDialogue',
-    pl:find("MP_CloseDialogue = function()", 1, true) ~= nil and pl:find("I.UI.removeMode('Dialogue')", 1, true) ~= nil)
+    pl:find("MP_CloseDialogue = function()", 1, true) ~= nil and pl:find("pcall(shared.closeConversation, I.UI)", 1, true) ~= nil)
   check('the lock grant arms an open-ended member-var watch and the release flushes it',
     q:find('until_ = math.huge', 1, true) ~= nil and q:find('armLockWatch(obj)', 1, true) ~= nil
     and q:find('local okf, errf = pcall(flushMemberVars, watch)', 1, true) ~= nil)
@@ -3858,7 +3858,7 @@ do
   -- (quests.test.ts "the holder dying releases the lock").
   check('identity.lua closes the Dialogue window on the death edge',
     idn:find("oneShot('PlayerDeath', { n = deathN })", 1, true) ~= nil -- OT3-278: the edge rides the outbox
-    and idn:find("oneShot('PlayerDeath', { n = deathN })", 1, true) < idn:find("pcall(function() I.UI.removeMode('Dialogue') end)", 1, true))
+    and idn:find("oneShot('PlayerDeath', { n = deathN })", 1, true) < idn:find("pcall(shared.closeConversation, I.UI)", 1, true))
   -- OT3-707: the edge numbers the death and the 5 s resend repeats the same number.
   check('identity.lua numbers each death edge and resends it with the same n',
     idn:find("deathN = deathN + 1\n            oneShot('PlayerDeath', { n = deathN })", 1, true) ~= nil
@@ -5732,6 +5732,59 @@ do
   check('the hold stacks on an engine window instead of replacing it', omwui.interface.getMode() == 'Interface' and engine[1] == 'Dialogue')
   run('uimode:off'); frame()
   check('releasing the hold hands the engine window back', omwui.interface.getMode() == 'Dialogue' and #engine == 1)
+end
+
+print('finding 243 (OT3-1709): a conversation closed under a service window hands the engine only pops')
+do
+  -- The REAL omw/ui.lua against a model of uibindings _setUiModeStack: pop to the common prefix,
+  -- then push the rest WITH NO TARGET; a service window pushed without one throws in setPtr.
+  local engine, errors = {}, 0
+  local NEEDS_TARGET = { Dialogue = true, Barter = true, Training = true, Travel = true, SpellBuying = true,
+    SpellCreation = true, Enchanting = true, MerchantRepair = true, Companion = true }
+  local uiStub = {
+    _getAllUiModes = function() return {} end,
+    _getAllWindowIds = function() return {} end,
+    _getAllowedWindows = function() return {} end,
+    _setWindowDisabled = function() end,
+    _setUiModeStack = function(modes)
+      local common = 0
+      while common < math.min(#engine, #modes) and engine[common + 1] == modes[common + 1] do common = common + 1 end
+      local new = {}
+      for i = 1, common do new[i] = engine[i] end
+      for i = common + 1, #modes do
+        if NEEDS_TARGET[modes[i]] then errors = errors + 1; break end -- setPtr threw, the push popped
+        new[#new + 1] = modes[i]
+      end
+      engine = new
+    end,
+    _getUiModeStack = function() return engine end,
+  }
+  local saved = {}
+  for _, m in ipairs({ 'openmw.ui', 'openmw.util', 'openmw.self', 'openmw.core', 'openmw.ambient' }) do saved[m] = package.loaded[m] end
+  package.loaded['openmw.ui'] = uiStub
+  package.loaded['openmw.util'] = { makeReadOnly = function(t) return t end, makeStrictReadOnly = function(t) return t end }
+  package.loaded['openmw.self'] = { sendEvent = function() end }
+  package.loaded['openmw.core'] = { sendGlobalEvent = function() end }
+  package.loaded['openmw.ambient'] = { playSound = function() end, isSoundPlaying = function() return false end }
+  local omwui = assert(loadfile('./openmw/files/data/scripts/omw/ui.lua'))()
+  for m, v in pairs(saved) do package.loaded[m] = v end
+  local sh = require('scripts.mp.shared')
+  local function open(stack) engine = {}; for i, m in ipairs(stack) do engine[i] = m end; errors = 0; omwui.engineHandlers._onUiModeChanged(false) end
+  for _, svc in ipairs({ 'Barter', 'Training', 'Travel', 'Companion' }) do
+    open({ 'Dialogue', svc })
+    sh.closeConversation(omwui.interface)
+    check('closing a conversation under ' .. svc .. ' closes both with no engine error', #engine == 0 and errors == 0)
+  end
+  open({ 'Interface', 'Dialogue', 'Barter' })
+  sh.closeConversation(omwui.interface)
+  check('finding 243: a window under the conversation is kept', #engine == 1 and engine[1] == 'Interface' and errors == 0)
+  open({ 'Interface' })
+  sh.closeConversation(omwui.interface)
+  check('finding 243: no conversation open, nothing closed', #engine == 1 and errors == 0)
+  -- (proof) what both callers did before: removeMode('Dialogue') alone.
+  open({ 'Dialogue', 'Barter' })
+  omwui.interface.removeMode('Dialogue')
+  check('(proof) removeMode(Dialogue) under Barter re-pushed Barter with no target: an engine error', errors == 1)
 end
 
 print('the avatar catches up instead of dragging the player back (prod 2026-10-22, Addamasartus)')

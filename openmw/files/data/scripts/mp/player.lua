@@ -2617,7 +2617,7 @@ local script = {
         -- The NPC we are talking to died, or someone else holds the conversation we were
         -- forced into: shut the window (quests.lua releases the lock).
         MP_CloseDialogue = function()
-            pcall(function() I.UI.removeMode('Dialogue') end)
+            pcall(shared.closeConversation, I.UI) -- finding 243: and the service window over it
         end,
         -- OT3-307: a world script's MessageBox ("This door is blocked.") the sim peer ran for us.
         MP_ScriptMessage = function(data)

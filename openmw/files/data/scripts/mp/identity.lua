@@ -1170,7 +1170,7 @@ function identity.tick(now)
             -- The dead do not talk (backlog 33): close a conversation the killer interrupted,
             -- which also lets go of the DialogueLock this client holds; the server drops it on
             -- PlayerDeath too, so a corpse never keeps an NPC refused to everyone else.
-            pcall(function() I.UI.removeMode('Dialogue') end)
+            pcall(shared.closeConversation, I.UI) -- finding 243: and a service window over it
         end
         -- ...AND AGAIN EVERY 5 s WHILE DEAD. The edge fired once; a death the server refused or lost
         -- (a heal racing it, a reconnect) left the player a corpse for good (s22 #172: hp 0 for five
