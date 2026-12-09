@@ -252,6 +252,18 @@ local function spellFwdAllowed()
     return true
 end
 
+-- OT3-1063 (finding 263): the hits of a forwarded cast that can land on this kind of target
+-- (the never-tables above, keyed like the server's effectKey: lowercased, no '_').
+function combat.landableEffects(effects, toPlayer)
+    local never = toPlayer and NEVER_ON_PLAYERS or NEVER_ON_ACTORS
+    local kept = {}
+    for _, e in ipairs(effects or {}) do
+        local key = string.lower(tostring(e.id)):gsub('_', '')
+        if not never[key] then kept[#kept + 1] = e end
+    end
+    return kept, toPlayer
+end
+
 function combat.onPuppetSpellHit(data)
     local function note(why) pcall(function() mp.set('spellFwd', why) end) end
     local effects = data.effects or {}
@@ -266,8 +278,22 @@ function combat.onPuppetSpellHit(data)
         return
     end
     local beneficial = data.beneficial == true
+    -- OT3-1063 (finding 263): THE EFFECTS THAT NEVER LAND STAY HOME. The server drops the WHOLE
+    -- cast when one claimed effect is in its never-table for the target kind (combat.ts
+    -- EFFECTS_NEVER_ON_*), and the owner would refuse them anyway (MP_CombatSpellHit, below).
+    -- A friendly record with an Open or a Soultrap beside its heal (a custom spell, an
+    -- enchantment) lost the heal too, under PvP on or off. Send only what can land.
+    local kept, toPlayer = combat.landableEffects(effects, data.playerId ~= nil)
+    if #kept == 0 then note('never') return end
+    if #kept < #effects then
+        effects = kept
+        if not beneficial then
+            beneficial = true
+            for _, e in ipairs(effects) do if e.beneficial ~= true then beneficial = false end end
+        end
+    end
     local target
-    if data.playerId then
+    if toPlayer then
         -- PvP off stops players HARMING each other; a heal on a friend is help, and must go
         -- through. The veto is per EFFECT (spelleffects.cpp words each hit): a record that
         -- heals and burns loses the burn and keeps the heal. The server routes on the

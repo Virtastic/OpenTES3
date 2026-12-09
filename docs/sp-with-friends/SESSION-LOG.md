@@ -1525,3 +1525,5 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
 - **Finding 262 (OT3-1717, fixed, engine C++):** leftover (b): the puppet seam keeps the caster's half of Absorb
   Attribute/Skill on the local player (MWMP::keepsAbsorbGain), the roll stored so the expiry takes it back. Server
   source test.
+- **Finding 263 (OT3-1721, fixed, client Lua):** leftover (c): the sender leaves out effects that never land on the
+  target kind (combat.landableEffects), so the server no longer drops the friendly rest. Lua runner test.

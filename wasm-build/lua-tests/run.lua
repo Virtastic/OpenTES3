@@ -1299,7 +1299,26 @@ do
   n0 = #env.calls.events
   combat.onPuppetSpellHit({ playerId = 2, effects = { mixed[1] }, spellId = 'fire_bite', beneficial = false })
   check('an all-harmful cast at a player is vetoed under PvP off', #env.calls.events == n0)
+  -- OT3-1063 (finding 263): a friendly cast with an effect that never lands on a player (Open)
+  -- beside its heal: the server drops a claim naming Open whole, so the sender leaves it out.
+  local healOpen = { { id = 'restorehealth', magnitude = 5, duration = 0, index = 0, beneficial = true },
+                     { id = 'Open', magnitude = 5, duration = 0, index = 1, beneficial = true } }
+  n0 = #env.calls.events
+  combat.onPuppetSpellHit({ playerId = 2, effects = healOpen, spellId = 'fire_bite', beneficial = true })
+  sent = lastSpell()
+  check('PvP off: heal + Open on a friend sends the heal alone (the server drops a claim naming Open)',
+    #env.calls.events > n0 and sent.beneficial == true and #sent.effects == 1 and sent.effects[1].id == 'restorehealth'
+    and #sent.indexes == 1 and sent.indexes[1] == 0, tostring(sent and #sent.effects))
+  n0 = #env.calls.events
+  combat.onPuppetSpellHit({ playerId = 2, effects = { healOpen[2] }, spellId = 'fire_bite', beneficial = true })
+  check('...and an Open alone at a player is not sent at all', #env.calls.events == n0)
   pvp = true
+  n0 = #env.calls.events
+  combat.onPuppetSpellHit({ playerId = 2, effects = { mixed[1], { id = 'soul_trap', magnitude = 0, duration = 0, index = 2, beneficial = false } },
+    spellId = 'fire_bite', beneficial = false })
+  sent = lastSpell()
+  check('PvP on: a burn + Soultrap at a player sends the burn (Soultrap never lands on a player)',
+    #env.calls.events > n0 and #sent.effects == 1 and sent.effects[1].id == 'firedamage' and sent.beneficial == false)
 
   -- THE MESSAGE BUDGET (live 2026-11-19): puppets re-reported their own constant-effect gear
   -- every frame, ~350 CombatSpellHit a second, and limits.msgsPerSec disconnected the player
