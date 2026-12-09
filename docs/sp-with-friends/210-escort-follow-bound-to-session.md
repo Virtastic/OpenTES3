@@ -16,4 +16,4 @@
 - **Fix (OT3-1696):** the 2 s sweep rebinds the copy to the leader's live session in or beside its
   cell, else to another member's there (`phase.escort_rebound`, `escort_rebound` metric).
 - **Proof:** `server/test/escort.test.ts` "finding 210" (fails before, passes after). Server only:
-  peer image rebuild, no engine rebake. Scenario: none (s1630 not written).
+  peer image rebuild, no engine rebake. Scenario: s1630-escort-rebinds-after-relog.mjs (unrun).
