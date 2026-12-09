@@ -60,3 +60,35 @@ reset) and the OT3-270 death rules.
 
 Finding 230's fix also made 30 other retail targets quest kills (Huleeya's three racists for a1_7 18,
 Dagoth Tanis, mudcrab_hrmudcrabnest 40, the ms_warlords bounties, Murudius Flaeus, Arvama Rathri).
+No findings were filed in this pass (230-239 unused).
+
+## Second contracts: Legion, Cult, Temple, Morag Tong, East Empire Company (pass of 2026-12-09, part 3)
+
+Same method, on the tables after OT3-1712 (finding 230 tightened). "Second" is read from the
+scanner's eligibility (`requires`) chains: Radd Hard-Heart il_scrapmetal -> il_damsel, General
+Darius il_widowland -> il_gnisisblight, Synnolian Tunifus ic1_marshmerrow -> ic2_muck, Eno Hlaalu's
+first-rank writs after mt_writoran, Carnius Magius co_1 -> co_2 (colonystate 2). The Temple's
+second is not a chain (each priest's list is open): Endryn Llethan's and Uvoo Llaren's are listed.
+
+| Contract | Quest id | World state it needs | Scenario | Status |
+|---|---|---|---|---|
+| Legion: Scrap Metal (Radd's 1st) | il_scrapmetal | RemoveItem scrap metal only | s1410 | covered |
+| Legion: Rescue Dandsa (Radd's 2nd) | il_damsel | Dandsa a phase ref (aifollow 50, disable 100); Dead dandsa -> 200 (story-kills) | s1410 | covered |
+| Legion: Breeding Netch (Radd's 3rd) | il_giantnetch | netch_betty/bull_ilgn Dead filter -> 100 (story-kills) | none | uncovered (kill pattern proven elsewhere) |
+| Legion: Gnisis Eggmine (Darius's 2nd) | il_gnisisblight | kwama queen_gnisis Dead filter -> 200 (story-kills) | s1411 | covered |
+| Cult: Gathering Muck | ic2_muck | ingredients; Ogrul's spells AddSpell (stage 15) per character | none | uncovered (no shared state) |
+| Temple: Disease Carrier | tt_diseasecarrier | Tanusea Veloth a phase ref with home (teleporttanusea PositionCell to Tel Fyr at 50); Dead filter 110 and OnDeath 40 (story-kills) | none | **seam**: per-phase move + kill; no two-player run |
+| Temple: Food and Drink for the Hermit | tt_supplymonk | items; Dead sendus sathis -> 200 (story-kills) | none | uncovered (items + kill pattern) |
+| Temple: Shoes of St. Rilms | tt_rilmsshoes | item delivery | none | uncovered (no shared state) |
+| Morag Tong: Writ for Toris Saren / Sarayn Sadus | mt_writsaren, mt_writsadus | same writ machinery as Oran (bill_mt_* OnDeath 80/90, Dead filter 100) | s1162, s1163, s1421 | covered |
+| East Empire Company: A Blocked Door | co_2 | Hroldar the Strange a phase ref (enable/position 10, OnDeath 60 + hroldar_ring PlaceItem, disable 90); a brawl: HroldarScript reads OnPCHitMe, GetFatigue/GetHealth per blow and ForceGreets at fatigue 150 and 50; colonystate per character | s1220 seams it (CO_2 not played) | **seam**: the brawl on a forked copy (every blow must reach the fork's OnPCHitMe, not only the first: OT3-540 replays one) and the ForceGreeting from the peer copy |
+
+### Open seams (no defect proven in this pass)
+
+- **co_2, Hroldar's brawl.** The one quest in this set whose progress rides on repeated blows to a
+  scripted NPC. A two-player run (A brawls, B watches; then B brawls their own Hroldar) is the
+  proof; ids s1651-s1659 are reserved for it.
+- **tt_diseasecarrier, Tanusea's move.** The PositionCell to Tel Fyr is per phase (phase ref with a
+  home); B must still find Tanusea in the Arena Pit until B's own stage 50.
+
+No new findings were filed in this pass (231-239 unused).
