@@ -4705,6 +4705,35 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('finding 271: the peer never reports a record follow of its own dummy player as "follows nobody"')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({ system = true })
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local actors = require('scripts.mp.actors')
+  local dummy, avatar = { id = 'dummy' }, { id = 'avatar' }
+  actors.init({ ownIdFn = function() return 1 end, netIdOf = function() return 42 end,
+    playerIdOf = function(o) return o == avatar and 3 or nil end })
+  pcall(actors.handlers.MP_ActorAuthorityGrant, { cellKey = '-2,-7', epoch = 1 })
+  local pet = { id = 'pet', recordId = 'rat_pack_rerlas', isValid = function() return true end,
+    cell = { isExterior = true, gridX = -2, gridY = -7 } }
+  local function ai()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'ActorAI' then out[#out + 1] = c end end
+    return out
+  end
+  check('holder of the cell', actors.isHolderOf('-2,-7'))
+  actors.noteFollow(pet, dummy)
+  check('a follow of the peer\'s dummy player (rat_pack_rerlas AIFollow player) sends nothing', #ai() == 0, 'n=' .. #ai())
+  actors.noteFollow(pet, avatar)
+  check('...the follow of a buyer\'s avatar still goes out', #ai() == 1, 'n=' .. #ai())
+  actors.noteFollow(pet, nil)
+  check('...and a real dismissal too', #ai() == 2, 'n=' .. #ai())
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
+end
+
 print('OT3-278 state F8: script-made AI state rides the actor snapshot and comes back on a grant')
 do
   fresh()

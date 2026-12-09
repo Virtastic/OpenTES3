@@ -30,3 +30,20 @@ test('finding 270 wired: the sweep reads the follow claim, and expireFollows kee
   srcMatch(src, /privateSpawnSweep\(s, gone, online, now, WorldState\.PRIVATE_SPAWN_TTL_MS, this\.followedBy\.get\(key\)\?\.charId\)/);
   srcMatch(src, /if \(this\.privateSpawns\.get\(key\)\?\.charId === f\.charId\) continue;/);
 });
+
+// Finding 271: the follow claim finding 270 reads was never filed. The buyer's client reports its
+// puppet's record follow (AIFollow player), but the conversation was with Rerlas Mon, not the pet,
+// so followClaim refused it as "follow claim without the conversation".
+test('finding 271: only the owner may claim its own private spawn without a conversation', async () => {
+  const { ownPrivateSpawnClaim } = await import('../src/core/worldstate.js');
+  assert.equal(ownPrivateSpawnClaim({ charId: 'a' }, 'a'), true);
+  assert.equal(ownPrivateSpawnClaim({ charId: 'a' }, 'b'), false);
+  assert.equal(ownPrivateSpawnClaim(undefined, 'a'), false);
+});
+
+test('finding 271 wired: followClaim admits the owner\'s claim and never forks its pet', () => {
+  const src = readFileSync(new URL('../src/core/worldstate.ts', import.meta.url), 'utf8');
+  srcMatch(src, /const ownPet = ownPrivateSpawnClaim\(this\.privateSpawns\.get\(ref\.key\), player\.charId\);/);
+  srcMatch(src, /if \(follow !== undefined && !ownPet && !this\.talkingTo\?\.\(ref\.key, player\.id\)/);
+  srcMatch(src, /if \(!owner && !ownPet && this\.onEscortOrder\) \{/);
+});

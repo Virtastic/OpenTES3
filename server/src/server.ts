@@ -448,6 +448,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     ? ((v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined))((recordStore.get(id.toLowerCase())?.data as { value?: unknown } | undefined)?.value)
     : undefined);
   world.privateScriptSpawns = config.sharing.privateScriptSpawns; // OT3-278
+  // Finding 271 (scenario s1684): a harness seam to reach the private-spawn TTL sweep in seconds,
+  // not 15 minutes. Never set in production; 10 s at least.
+  { const ttl = Number(process.env['OMW_PRIVATE_SPAWN_TTL_MS']); if (Number.isFinite(ttl) && ttl >= 10_000) WorldState.PRIVATE_SPAWN_TTL_MS = ttl; }
   world.moveScripts = () => contentTable.moveScripts; // OT3-278 (wire F2)
   world.contentRefPos = (cellKey, refKey) => contentTable.refPosition(cellKey, refKey); // OT3-278 (wire F3)
   world.contentRefCell = (refKey) => contentTable.refCell(refKey); // OT3-566

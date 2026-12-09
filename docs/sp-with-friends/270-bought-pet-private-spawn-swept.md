@@ -14,5 +14,5 @@
 - **Fix (OT3-1726):** `privateSpawnSweep()` keeps a private spawn whose follow claim names its own
   character; `expireFollows` never frees a private spawn following its owner (nobody else can see it).
 - **Proof:** `server/test/privatepet.test.ts` (fails before: no export); worldstate.test.ts 53/0; tsc clean.
-  Server only, no rebake. **Open for proof:** confirm on the peer that the pet's record follow (AI_F target
-  player) becomes a follow claim for the buyer (companion.lua ActorAI); without one the exemption does not fire.
+  Server only, no rebake. **Settled (finding 271, OT3-1729):** no claim was ever filed (the peer read its dummy, the buyer's claim was
+  refused without the conversation); 271 files it for the buyer. Scenario s1684.

@@ -510,6 +510,12 @@ export function privateSpawnSweep(s: { charId: string; at: number }, gone: strin
   return now - s.at > ttlMs ? 'timeout' : undefined;
 }
 
+/** OT3-1063 finding 271: may this character claim the follow of this private spawn without a
+ *  conversation with it? Only its own (a pet its PlaceAtPC bought: nobody else can see it). */
+export function ownPrivateSpawnClaim(s: { charId: string } | undefined, charId: string): boolean {
+  return s !== undefined && s.charId === charId;
+}
+
 /** OT3-278: a cell body for one human viewer: another character's private spawns left out
  *  (`viewChar` = the character whose world they see). The same object when the cell has none. */
 export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc, viewChar: string | undefined,
@@ -3361,7 +3367,13 @@ export class WorldState {
     // #363: RECRUITING IS A CONVERSATION, like travel: the player who holds (or just held,
     // 5 s) this NPC's dialogue lock may say it follows them. A claim already theirs may be
     // updated or dismissed without one (a scripted escort ends by script, not by talking).
-    if (follow !== undefined && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id) {
+    // Finding 271: A PET'S OWN FOLLOW IS ITS OWNER'S CLAIM. Rerlas Mon's pets (MS_BadPets) carry a
+    // built-in AI Follow of the player and are placed by the buyer's PlaceAtPC as a private spawn
+    // (OT3-278). The conversation was with Rerlas Mon, never the new pet, so the buyer's client
+    // reporting its puppet's record follow was refused here (and noted for moderation), no claim
+    // ever named the buyer, and finding 270's exemption never fired.
+    const ownPet = ownPrivateSpawnClaim(this.privateSpawns.get(ref.key), player.charId);
+    if (follow !== undefined && !ownPet && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id) {
       // Named so a red like s123 says WHICH conversation was missing: the claim's key against
       // who the server thinks is (or just was) talking to it.
       log('warn', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'follow claim without the conversation',
@@ -3401,7 +3413,7 @@ export class WorldState {
       // owner now becomes the recruiter's escort copy; the original stays at its post for everyone
       // else. Anything escort.ts does not start (not phase-relevant, refused, no phase slot) keeps
       // the shared one-owner claim below.
-      if (!owner && this.onEscortOrder) {
+      if (!owner && !ownPet && this.onEscortOrder) {
         const forked = this.onEscortOrder(player, this.refHome(player, cellKey, ref.key) ?? cellKey, cellKey, ref.key,
           escort ? { x: escort['x']!, y: escort['y']!, z: escort['z']!, duration: escort['duration']! } : undefined);
         if (forked === 'forked' || forked === 'already') {

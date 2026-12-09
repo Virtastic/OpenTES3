@@ -1820,6 +1820,11 @@ function actors.noteFollow(obj, target, escort)
     -- nil target is a real value here: it means 'stopped following', which has to travel or a
     -- dismissed companion keeps trailing everyone else forever.
     local followId = deps.playerIdOf and deps.playerIdOf(target) or nil
+    -- Finding 271: on the peer a record's built-in "AIFollow player" (Rerlas Mon's pets, placed
+    -- for a buyer) resolves to the peer's parked dummy player, which names nobody. Sent, it read
+    -- as "follows nobody" and stripped the Follow off the buyer's puppet before the buyer's client
+    -- could file its claim. The owner's claim (worldstate.ts followClaim) is what starts it here.
+    if target ~= nil and followId == nil and mp.isSystem() then return end
     local epoch = actors.epochOf(cellKey)
     if not actors.isHolderOf(cellKey) then
         -- RECRUITING IS A DIALOGUE ACTION, and dialogue runs on the recruiting player's own
