@@ -432,7 +432,7 @@ export class PhaseForks {
     // GetDeadCount saying it was killed (finding 163's mismatch, through a fork). Every human
     // witness in the fork's phase takes the death with the members.
     const extra: string[] = [];
-    for (const id of d.witnesses) {
+    for (const id of d.witnesses ?? []) {
       const w = this.deps.player(id);
       if (!w || w.system === true || w.bot === true || f.members.includes(w.charId) || extra.includes(w.charId)) continue;
       extra.push(w.charId);
