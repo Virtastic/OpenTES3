@@ -2617,3 +2617,16 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   493, mostly BSA members). New note `loading-cell-travel-transitions.md`: T0 per-transition timing (P1), T1 prefetch
   travel/Recall/Intervention destinations on window open (P1), T2 actor models in the cell prefetch (P1), T3 longer
   cache expiry after M1 (P2), T4 spread the first-frame compile (P2), T5/T6 worker decode / threaded preload (P3).
+- Pass 257 (2026-12-09): filed **OT3-1697** (Backlog, relates to OT3-1065 and OT3-1063): T0+T1+T2 as one engine change.
+  Draft `~/opentes3-work/gfx-diffs-combined/t012-travel-prefetch.diff` (15c2667a79cc, +139/-4): T0 CrossingTimer logs
+  `[cell] load to= ms= sfsStallMs= nifMs= texMs= physMs=` per changeCellGrid/changeToInteriorCell; T1 new public
+  `Scene::prefetchDestination(cellId, pos)` (reuses prefetchGridArea for exteriors, collectCellFiles for interiors,
+  page mode 3, `?pftravel=0` drops it) called for every row in `TravelWindow::setPtr`, and `World::prefetchTeleportSpellTargets`
+  once per player cell change (Scene::changePlayerCell) for the Recall mark and the nearest divine/temple marker when the
+  player knows a spell with that effect (Recall/Intervention resolve instantly on cast, so the name must come earlier);
+  T2 collectCellFiles names each NPC's skeleton (baseanim / female / kna) and its race's skin body parts (NPC heads,
+  hair, worn parts and levelled creatures were already named). `git apply --check` clean on b3c28dcea; syn-hooks ok
+  both ways on all 6 files; em-syn unavailable (no emsdk copy), so the __EMSCRIPTEN__ branches were checked with host
+  g++ -D__EMSCRIPTEN__ and an EM_ASM stub: ok both ways. Gap: scrolls/enchanted items with Recall/Intervention are not
+  scanned. Proof s1612-travel-prefetch-strider.mjs + plan test s1612plan.test.ts (3 pass; tsc clean). DECISIONS-PENDING
+  row 24. Unrun, no bake.

@@ -79,3 +79,11 @@ the cell prefetch. Proof: a scenario that cold-starts (`sfsStore` cleared), open
 strider window, waits 20 s, travels to Balmora, and asserts `sfsSlowPf` unnamed = 0 for that
 window and the new `[cell] load ms=` under a bound; A/B with `?pfarea=0`-style flag `?pftravel=0`.
 T3 is the follow-up once M1 (used-heap telemetry) says the memory is there.
+
+## Filed (pass 257)
+
+T0+T1+T2 filed as **OT3-1697** with the draft `~/opentes3-work/gfx-diffs-combined/t012-travel-prefetch.diff` and the
+proof scenario `s1612-travel-prefetch-strider.mjs` (unrun). Recall and Intervention resolve on the cast frame, so their
+targets are named once per cell change instead (only when the player knows such a spell; scrolls and enchanted items
+are not scanned yet). The actor gap T2 closes is the skeleton and race skin parts: heads, hair, worn parts and levelled
+creatures were already named (OT3-1089).
