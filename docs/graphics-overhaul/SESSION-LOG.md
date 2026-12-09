@@ -2630,3 +2630,12 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   g++ -D__EMSCRIPTEN__ and an EM_ASM stub: ok both ways. Gap: scrolls/enchanted items with Recall/Intervention are not
   scanned. Proof s1612-travel-prefetch-strider.mjs + plan test s1612plan.test.ts (3 pass; tsc clean). DECISIONS-PENDING
   row 24. Unrun, no bake.
+- Pass 258 (2026-12-09): hotfix 13 (`541aa95e601e`) went live ~23:05 UTC. Closed pass 257's gap: draft
+  `~/opentes3-work/gfx-diffs-combined/t012-travel-prefetch-r2.diff` (0ccabf15ce25) adds to
+  `World::prefetchTeleportSpellTargets` a scan of the player's container store: any item whose enchantment is Cast
+  Once (scrolls) or Cast When Used and carries Recall / Divine / Almsivi Intervention sets the same flags as a known
+  spell (constant-effect and on-strike enchantments skipped; loop stops when all three are set). `git apply --check`
+  clean on aafb2eada; scratch apply, syn-hooks ok with and without OMW_TEST_HOOKS on worldimp.cpp, scene.cpp,
+  travelwindow.cpp, and worldimp.cpp again with -D__EMSCRIPTEN__ (EM_ASM stub) so the new branch is compiled; reverted.
+  INDEX status box and DECISIONS-PENDING: hotfix 13 items moved to "live since hotfix 13"; hotfix 14 queue stated
+  (harness-only items applied; engine rows 1, 22-24 await a yes). Row 24 points at r2. Unrun, no bake.

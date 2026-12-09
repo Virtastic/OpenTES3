@@ -3,12 +3,12 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## 1. Status (2026-12-04, pass 236; hotfix 13 / hotfix 14)
+## 1. Status (2026-12-09, pass 258; hotfix 13 live, hotfix 14 queued)
 
 | | what |
 |---|---|
-| **Applied for hotfix 13, awaiting bake/sweep** | Group C batch (passes 205/206), OT3-1110 HDR steps 2-4 (`1bd7910d8`, off by default), OT3-1185 first person (`d3330b62e`), OT3-1202/1220 blood (s1580), OT3-1538 fades/light (s1545, s1581), OT3-1649 WebGPU pipeline counters, OT3-1655 page memory watch, OT3-1676 crossing timers. How to read the proof: [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md). Interior HDR look waits for OT3-1194 (`rank6-parity.diff`). The 2-lane boot hang is GPU contention between lanes, not a code fault ([`hotfix13-boot-hang.md`](hotfix13-boot-hang.md)): its proof runs on **1 lane**. |
-| **Hotfix 14** | No graphics engine item. Its proof list is the gameplay scenarios s1598-s1601 (OT3-1063). Harness-only, from this ticket: OT3-1683 boot-set stamp (`4a34c17e9`), s1602 boot bisect (`ed5ee4a92`), waitFor hang bound (`dc9fd7522`), cross-lane boot stagger (`3915c325a`); none needs a rebake. |
+| **Live since hotfix 13 (`541aa95e601e`, ~23:05 UTC 2026-12-09)** | Group C batch (passes 205/206), OT3-1110 HDR steps 2-4 (`1bd7910d8`, off by default), OT3-1185 first-person viewmodel depth (`d3330b62e`), OT3-1202/1220 blood (s1580), OT3-1538 fades/light (s1545, s1581), OT3-1649 WebGPU pipeline counters, OT3-1655 page memory watch, OT3-1676 crossing timers. Proof reading: [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md). Interior HDR look still waits for OT3-1194 (`rank6-parity.diff`). GPU proofs stay on **1 lane** ([`hotfix13-boot-hang.md`](hotfix13-boot-hang.md)). |
+| **Queued for hotfix 14** | No graphics engine item applied. Proof list: gameplay s1598-s1601 (OT3-1063). Harness-only, from this ticket: OT3-1683 boot-set stamp (`4a34c17e9`), s1602 boot bisect (`ed5ee4a92`), waitFor hang bound (`dc9fd7522`), cross-lane boot stagger (`3915c325a`); no rebake. Engine candidates if the maintainer says yes (DECISIONS-PENDING rows 1, 22-24): rank1-all, OT3-1692 water sky-only reflection, OT3-1693 shared lightning, OT3-1697 travel prefetch (now `t012-travel-prefetch-r2.diff`, pass 258). |
 | **Waiting on the maintainer** | 8 ready patches plus K34 and K1, and 7 look diffs: [`APPROVE-PATCHES.md`](APPROVE-PATCHES.md); look calls: [`look-calls.md`](look-calls.md) and the tickets named "LOOK CALL:". |
 | **Plans only (no diff)** | OT3-1412 eyeshine ([`look-OT3-1412-plan.md`](look-OT3-1412-plan.md)), OT3-1649 part 2, loading-screen pipeline prewarm ([`webgpu-pipeline-prewarm-plan.md`](webgpu-pipeline-prewarm-plan.md)). |
 

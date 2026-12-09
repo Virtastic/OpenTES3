@@ -84,6 +84,6 @@ T3 is the follow-up once M1 (used-heap telemetry) says the memory is there.
 
 T0+T1+T2 filed as **OT3-1697** with the draft `~/opentes3-work/gfx-diffs-combined/t012-travel-prefetch.diff` and the
 proof scenario `s1612-travel-prefetch-strider.mjs` (unrun). Recall and Intervention resolve on the cast frame, so their
-targets are named once per cell change instead (only when the player knows such a spell; scrolls and enchanted items
-are not scanned yet). The actor gap T2 closes is the skeleton and race skin parts: heads, hair, worn parts and levelled
+targets are named once per cell change instead (when the player knows such a spell or, since r2 `t012-travel-prefetch-r2.diff` pass 258, carries a Cast Once or Cast When Used item with the effect;
+constant-effect items skipped). The actor gap T2 closes is the skeleton and race skin parts: heads, hair, worn parts and levelled
 creatures were already named (OT3-1089).
