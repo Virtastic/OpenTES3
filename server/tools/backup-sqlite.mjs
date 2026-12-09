@@ -23,7 +23,7 @@
 // Restore: tools/restore-sqlite.mjs.
 
 import { DatabaseSync } from 'node:sqlite';
-import { readdirSync, mkdirSync, rmSync, writeFileSync, statSync, existsSync, copyFileSync, chmodSync, lstatSync } from 'node:fs';
+import { statfsSync, readdirSync, mkdirSync, rmSync, writeFileSync, statSync, existsSync, copyFileSync, chmodSync, lstatSync } from 'node:fs';
 import { join, relative, dirname, resolve, basename } from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
 
@@ -33,6 +33,9 @@ const data = resolve(opt('--data', ''));
 const out = resolve(opt('--out', join(data, 'backups')));
 const keep = Number(opt('--keep', '48'));
 const ship = opt('--ship', '');
+// OT3-1710 (finding 253): MB that must stay free on the --out filesystem AFTER the staging copies
+// and the archive (the box runs near full; a backup that fills it starves the live worlds' writes).
+const minFreeMb = Number(opt('--min-free-mb', '256'));
 
 const ARCHIVE_NAME = /sqlite-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z\.tar\.gz/g;
 if (args.includes('--verify-ship')) {
@@ -81,6 +84,21 @@ chmodSync(out, 0o700);
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const stage = join(out, `snap-${stamp}`);
 const archive = join(out, `sqlite-${stamp}.tar.gz`);
+// OT3-1710 (finding 253): the backup stages a VACUUM INTO copy of every database, then a tarball,
+// on the same disk the live worlds write to. Hourly, on a nearly full box, that took the last free
+// space and the worlds' own writes then failed (SQLITE_FULL). Refuse first: no good backup this
+// hour (exit 1, backup-status.json not refreshed, so the age alert fires), the players keep playing.
+{
+  const files = walk(data);
+  const bytes = files.reduce((n, f) => n + statSync(f).size, 0);
+  const fs = statfsSync(out);
+  const free = Number(fs.bavail) * Number(fs.bsize);
+  const need = 2 * bytes + minFreeMb * 1024 * 1024;
+  if (free < need) {
+    console.error(`backup REFUSED: ${(free / 1048576).toFixed(0)} MB free on ${out}, need ${(need / 1048576).toFixed(0)} MB (2 x ${(bytes / 1048576).toFixed(0)} MB of data + --min-free-mb ${minFreeMb}); free disk space or point --out at another disk`);
+    process.exit(1);
+  }
+}
 mkdirSync(stage, { recursive: true });
 try {
   const files = walk(data);
