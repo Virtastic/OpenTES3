@@ -2757,3 +2757,12 @@ off/on with god rays + haze included, per tier, WebGL2 and WebGPU; attribution r
 1306,1335,1110,1192. Cut order if over budget: high SSAO > HDR > god rays > water; mid SSAO > HDR > water > haze.
 Found: the page parses only `?ssao=1|force`, so `?ssao=0` must be honoured by the flip; `uwcolor=0` is below the live
 default (1), so the water off leg over-estimates slightly. Pass-271 candidates filed in Plane as Backlog: OT3-1731 (fx= field), OT3-1732 (boot-never-reached-a-frame mark), OT3-1733 (Firefox WebGPU parity by hand), each relates to OT3-1065. Notes only.
+
+## Pass 273 (2026-12-09): WebGPU float32-filterable (finding 267 open question)
+
+`webgpu-float32-filterable.md`. Audited every 32-bit float path in the WebGPU bridge: renderTargetFormat and planUpload
+can produce r32float/rgba32float, but nothing shipped asks for one (HDR scene rgba16f, luminance r16f, ripples rgba16f,
+every shipped .omwfx 16f only incl. SSAO/god rays/eyeadapt/bloom; post targets clamp to rgba16f/rgba8). Latent hole:
+sampleTypeAccepts lets 32f colour bind as Float without the feature; on an iGPU/Safari adapter that is a bind-group
+validation error every frame -> omwWebGpuError burst -> WebGL2 reload. Draft guard `~/opentes3-work/gfx-diffs-combined/f32filt.diff`
+(apply --check ok on f13f2f144, unbuilt); P3, ride the next WebGPU change; lint shipped .omwfx for *32f.
