@@ -2599,15 +2599,15 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
 - Pass 253 (2026-12-09): sky and weather, fresh read of `sky.cpp` (rain, cloud crossfade, OT3-1260 eye fade), `sky.frag`,
   `weather.cpp` thunder, `world.lua` weather sync and the page: no sky/weather setting is tiered; precipitation occlusion
   still off; lightning rolls the local prng, so friends in one storm see different strikes. New note
-  `sky-weather-tiers-and-shared-sky.md`: SW1 shared-seed lightning (P2, CPU nil, rebake + peer rebuild), SW2 low-tier
+  `sky-weather-tiers-and-shared-sky.md`: LT1 shared-seed lightning (P2, CPU nil, rebake + peer rebuild), SW2 low-tier
   rain density (P2, measure first), SW3 dithered cloud crossfade (P3 look call), SW4 sun HDR (behind OT3-1110).
-- Pass 254 (2026-12-09): SW1 filed as OT3-1693 (relates to OT3-1065, OT3-1063); draft `sw1-lightning.diff` (8023e3058637,
+- Pass 254 (2026-12-09): LT1 filed as OT3-1693 (relates to OT3-1065, OT3-1063); draft `sw1-lightning.diff` (8023e3058637,
   weather.cpp/.hpp): thunder rolls once per 0.25 s bucket of the shared sky clock from splitmix64(bucket, region, weather),
   vanilla rate and flash curve kept, distance from the same hash. `git apply --check` on 99e47632f ok, syn.sh rc 0,
   reverted. DECISIONS-PENDING row 23 (proof: new two-client s1605).
-- Pass 255 (2026-12-09): SW1's proof written as **s1611-shared-lightning.mjs** (s1605 was taken by OT3-1691; s1606-s1610
+- Pass 255 (2026-12-09): LT1's proof written as **s1611-shared-lightning.mjs** (s1605 was taken by OT3-1691; s1606-s1610
   left for rest/time). Two clients in Seyda Neen, `weather:5` Thunderstorm, 45 s settle, 60 s of strike lines; every
-  strike matched within one 0.25 s bucket with the same distance, 1..12 strikes/min each, no strike line = FAIL 'SW1 not
+  strike matched within one 0.25 s bucket with the same distance, 1..12 strikes/min each, no strike line = FAIL 'LT1 not
   in this build'. The diff gained the Info line it reads (`[sky] sw1 strike bucket= dist= region=`, debuglog include,
   hunk headers renumbered): 30aca1dda1ab, `git apply --check` clean on 476509f45. Plan test s1611plan.test.ts 3/3,
   tsc clean, node --check ok. Unrun (no bake, no sweep). Row 23 and OT3-1693 updated.
@@ -2643,10 +2643,10 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   dummy). New note `shadows-tier-state-and-cheap-wins.md`: per-tier table (map, cascades, distance, fade, memory,
   casters, interiors); texel snapping and cascade blend already done, remaining shimmer/hard edges are the single 2x2
   hardware PCF tap on both GL (`sampler2DShadow` LINEAR) and WebGPU (`textureSampleCompareLevel`); bias is engine
-  default (offset 1.1/4.0, normal offset 1.0). Proposals SW1 apply IG1 iGPU cap (P1, page only), SW2 4-tap PCF on
-  cascade 0 for mid/high in GLSL+WGSL (P1, rebake), SW3 bias by tier (P2), SW4 low reach 1024 actors-only (P2),
-  SW5 indoor shadows off on low (P2), SW6 player contact blob (P3). No run, no diff.
-- Pass 260 (2026-12-09): shadows SW2 drafted as `~/opentes3-work/gfx-diffs-combined/sw2-pcf-cascade0.diff`
+  default (offset 1.1/4.0, normal offset 1.0). Proposals SH1 apply IG1 iGPU cap (P1, page only), SH2 4-tap PCF on
+  cascade 0 for mid/high in GLSL+WGSL (P1, rebake), SH3 bias by tier (P2), SH4 low reach 1024 actors-only (P2),
+  SH5 indoor shadows off on low (P2), SH6 player contact blob (P3). No run, no diff.
+- Pass 260 (2026-12-09): shadows SH2 drafted as `~/opentes3-work/gfx-diffs-combined/sw2-pcf-cascade0.diff`
   (6a613e9e932f, +55/-3): `[Shadows] pcf taps` 1|4 setting, defines `shadowPcfTaps`/`shadowMapTexel` (shadow.cpp),
   4-tap +-0.5 texel `shadow2D` branch on cascade 0 only in shadows_fragment.glsl (the WGSL bake translates it, so
   WebGPU matches once the corpus is regenerated with the new permutation), `omw_shadow_layer_pcf4` in wg_shadows.cpp,
@@ -2654,3 +2654,11 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   scratch copy: syn-hooks ok both ways on shadow.cpp, shadows.hpp, wg_shadows.cpp; page scripts `node --check` ok;
   GLSL not compiled. DECISIONS-PENDING row 25 (lands after rank 2 / IG1; proof s993 no swimming + s1280 near-edge
   softness, 1 lane). Unrun, no bake.
+- Pass 261 (2026-12-09): naming clash fixed: the shared-lightning item is now **LT1** (sky note, DECISIONS-PENDING
+  row 23, INDEX, this log, OT3-1693 if it said SW1) and the shadow items are **SH1-SH6** (shadows note, row 25,
+  INDEX, this log); the sky note keeps SW2-SW4; file names (`sw1-lightning.diff`, `sw2-pcf-cascade0.diff`) and
+  the `[sky] sw1` log tag unchanged. New note `particles-emitter-lod-draw-cost-mp.md`: no particle LOD exists
+  (no freezeOnCull, no tier knob; per-system simulate + sort + upload + draw every frame on GL2 and WebGPU, where
+  dynamic draws are never recordable); PE1 freeze ambient systems on cull (P2, top), PE2 emission by tier and
+  distance (P2), PE3 batch additive unsorted systems (P3), PE4 sub-pixel cull (P3); MP: LOD stays local, spell
+  VFX/blood excluded (s1546, s1580 timing). No run, no diff.

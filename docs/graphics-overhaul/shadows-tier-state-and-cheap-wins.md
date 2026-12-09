@@ -1,8 +1,10 @@
 # Shadows: what each tier gets, what still looks wrong, and the cheapest wins (OT3-1065, pass 259)
 
-**Priority: P1** (SW1 the iGPU cap, SW2 a 4-tap PCF on mid/high), **P2** (SW3 slope-scaled bias review, SW4 actor-only
-on low, SW5 indoor policy), **P3** (SW6 player contact shadow). Notes only, from a code read of hotfix 13
+**Priority: P1** (SH1 the iGPU cap, SH2 a 4-tap PCF on mid/high), **P2** (SH3 slope-scaled bias review, SH4 actor-only
+on low, SH5 indoor policy), **P3** (SH6 player contact shadow). Notes only, from a code read of hotfix 13
 (engine `541aa95e601e`, which carries OT3-1415's world-anchored fit and OT3-1670's cached disabled-shadow dummy). No run.
+
+> Pass 261: items renamed SW1-SW6 -> SH1-SH6 (SW* now belongs to the sky note; lightning is LT1). File names unchanged.
 
 ## What runs now (code read)
 
@@ -48,7 +50,7 @@ Pipeline facts that matter for the proposals:
 1. **Hard, stair-stepped edges** on every shadow, worst at the far cascade on mid/high (2 unit texels) and on the
    player's own shadow on flat ground. Cause: one 2x2 PCF tap. Not a bias problem.
 2. **Low has no building or tree shadows** and ends at 7 m: towns look flat and actors' shadows pop in close.
-   Intentional for cost; see SW4 for a cheaper shape.
+   Intentional for cost; see SH4 for a cheaper shape.
 3. **Acne on gently curved terrain at grazing sun** (dawn/dusk): the constant `units 4` is tuned for desktop 24-bit
    depth at OpenMW's default ranges; with a 4096 map over 1024 units the depth slope per texel differs from upstream's
    3 x 1024 cascades over 8192. Unmeasured; look for it in the s1280 dawn frames before changing anything.
@@ -63,12 +65,12 @@ Pipeline facts that matter for the proposals:
 
 | id | change | where | cost per tier | risk | pri |
 |---|---|---|---|---|---|
-| **SW1** | Apply IG1: an integrated GPU never gets the 4096 map (2048, mid's two cascades). | `play/index.html` tier block, page only | saves 96 MiB and ~4x caster fill on iGPU high | none; no rebake | **P1** |
-| **SW2** | 4-tap rotated-grid PCF (4 compare taps at +-0.5 texel, each itself 2x2 bilinear = an effective 3x3 soft edge) on **cascade 0 only** for mid/high; low and the far cascade keep 1 tap. A `#define` from a tier setting. | `shadows_fragment.glsl`, and the WGSL helper in `wg_shadows.cpp` (`omw_shadow_*`) for parity | ~3 extra compare taps per shadowed pixel inside 14.6 m (high) / 11 m (mid): est. 0.2-0.4 ms at 1080p on a mid dGPU, more on iGPU (hence not on low) | engine rebake; WebGPU must match or the renderer-pair parity check flags it; the tap loop must stay uniform-control-flow safe (Level variant already is) | **P1** |
-| **SW3** | Bias by tier: keep `factor 1.1`, drop `units` to 2.0 on high (4096: half the texel), keep 4.0 on low/mid; review normal offset 1.0 against `texel0`. | page writes `polygon offset units` / `normal offset distance` | free | acne returns if wrong: only after an s1280 dawn A/B | P2 |
-| **SW4** | Low: actor-and-player casters but a **longer reach** (512 -> 1024) on the same 2048 map, texel ~1 unit, instead of turning objects on. | page tier table | the caster count is actors only, so ~free | blurrier player shadow on low | P2 |
-| **SW5** | Indoors on low: `enable indoor shadows = false` (pass 212's recommendation): the wrong-direction shadow is the visible defect and the pass costs a full caster traversal. | page, one key | saves one shadow pass indoors | the player loses their shadow in interiors on low | P2 |
-| **SW6** | A player contact shadow: a small projected dark blob under the feet (a decal quad, faded by height) only where the shadow map ends (beyond 7 m on low, never needed on mid/high near the player). | engine (new node) | one quad | new mesh + rebake; looks un-Morrowind if visible next to a real shadow | P3 |
+| **SH1** | Apply IG1: an integrated GPU never gets the 4096 map (2048, mid's two cascades). | `play/index.html` tier block, page only | saves 96 MiB and ~4x caster fill on iGPU high | none; no rebake | **P1** |
+| **SH2** | 4-tap rotated-grid PCF (4 compare taps at +-0.5 texel, each itself 2x2 bilinear = an effective 3x3 soft edge) on **cascade 0 only** for mid/high; low and the far cascade keep 1 tap. A `#define` from a tier setting. | `shadows_fragment.glsl`, and the WGSL helper in `wg_shadows.cpp` (`omw_shadow_*`) for parity | ~3 extra compare taps per shadowed pixel inside 14.6 m (high) / 11 m (mid): est. 0.2-0.4 ms at 1080p on a mid dGPU, more on iGPU (hence not on low) | engine rebake; WebGPU must match or the renderer-pair parity check flags it; the tap loop must stay uniform-control-flow safe (Level variant already is) | **P1** |
+| **SH3** | Bias by tier: keep `factor 1.1`, drop `units` to 2.0 on high (4096: half the texel), keep 4.0 on low/mid; review normal offset 1.0 against `texel0`. | page writes `polygon offset units` / `normal offset distance` | free | acne returns if wrong: only after an s1280 dawn A/B | P2 |
+| **SH4** | Low: actor-and-player casters but a **longer reach** (512 -> 1024) on the same 2048 map, texel ~1 unit, instead of turning objects on. | page tier table | the caster count is actors only, so ~free | blurrier player shadow on low | P2 |
+| **SH5** | Indoors on low: `enable indoor shadows = false` (pass 212's recommendation): the wrong-direction shadow is the visible defect and the pass costs a full caster traversal. | page, one key | saves one shadow pass indoors | the player loses their shadow in interiors on low | P2 |
+| **SH6** | A player contact shadow: a small projected dark blob under the feet (a decal quad, faded by height) only where the shadow map ends (beyond 7 m on low, never needed on mid/high near the player). | engine (new node) | one quad | new mesh + rebake; looks un-Morrowind if visible next to a real shadow | P3 |
 
 Not recommended: a third cascade (the WebGPU corpus holds only 1-2 cascade variants; 3 draws shadowed surfaces nowhere
 on WebGPU, per the page comment), VSM/ESM (needs a float colour target, blur passes, light bleeding on Morrowind's
@@ -78,18 +80,18 @@ stacked geometry), and a 8192 map anywhere (the old single-cascade setup; 256 Mi
 
 - WebGL2: `DEPTH_COMPONENT24` + compare mode are core; PCF taps are ordinary `texture` compares, no extension. Safe.
 - WebGPU: `depth32float` with a comparison sampler is core; extra `textureSampleCompareLevel` calls are fine in
-  non-uniform flow. The parity bar (visual parity with GL2) means SW2 must land in both shaders in one change.
-- iGPU cap (rank 2 / IG1) must come **before** SW2 on any tier an iGPU can reach, or SW2 adds cost to exactly the
+  non-uniform flow. The parity bar (visual parity with GL2) means SH2 must land in both shaders in one change.
+- iGPU cap (rank 2 / IG1) must come **before** SH2 on any tier an iGPU can reach, or SH2 adds cost to exactly the
   machines that hung.
 - Multiplayer: none. Shadows are local rendering; no state crosses the wire.
 
 ## Top recommendation
 
-Apply **SW1 (IG1)** now (page-only, no rebake, fixes a known crash class), then **SW2** (4-tap PCF on cascade 0, mid
+Apply **SH1 (IG1)** now (page-only, no rebake, fixes a known crash class), then **SH2** (4-tap PCF on cascade 0, mid
 and high, GL and WGSL together) as one engine change proven by s993 (swim readings unchanged) and s1280 (edge softness
 in the near band), with the renderer-pair parity check.
 
-## Pass 260: SW2 drafted (not applied)
+## Pass 260: SH2 drafted (not applied)
 
 Draft `~/opentes3-work/gfx-diffs-combined/sw2-pcf-cascade0.diff` (sha256 `6a613e9e932f`, +55/-3, 6 files):
 
@@ -106,6 +108,6 @@ Draft `~/opentes3-work/gfx-diffs-combined/sw2-pcf-cascade0.diff` (sha256 `6a613e
 
 Checks: `git apply --check` clean on `486c51241`; in a scratch copy, syn-hooks ok with and without `OMW_TEST_HOOKS` on
 `shadow.cpp`, `shadows.hpp`, `wg_shadows.cpp`; every inline page script passes `node --check`. The GLSL was not
-compiled (no glslang run here): the bake's WGSL step is the first compile. Ordering: **after rank 2 / IG1** (SW1).
+compiled (no glslang run here): the bake's WGSL step is the first compile. Ordering: **after rank 2 / IG1** (SH1).
 Proof: s993 (no swimming vs `&shadowpcf=0`, same bake) and s1280 (near-edge softness, GL2 vs WebGPU stills),
 1 lane. DECISIONS-PENDING row 25. Unrun, no bake.
