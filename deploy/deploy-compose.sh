@@ -587,6 +587,11 @@ rollback() {
   fi
   say "ROLLBACK to $ENGINE_PREV / $PEER_PREV"
   remote "docker tag $qENGINE_PREV $qENGINE_TAG && docker tag $qPEER_PREV $qPEER_TAG" || true
+  # OT3-1700 (finding 250): stop with the same grace as step 4 BEFORE up -d. Recreating a running
+  # container stops it with the compose file's stop_grace_period (docker's 10 s when unset), and
+  # the new build has players on it by now: the gateway gives each world 20 s to drain and flush.
+  compose "$PEER_DIR" "stop -t $STOP_GRACE" || true
+  compose "$ENGINE_DIR" "stop -t $STOP_GRACE" || true
   up_both || true
   echo "ROLLBACK: images restored. DATA IS NOT ROLLED BACK: if the new server wrote or migrated" >&2
   echo "the data, restore $BACKUP_DIR/sqlite-$STAMP (or data-$STAMP.tar.gz) by hand (server/README.md)." >&2

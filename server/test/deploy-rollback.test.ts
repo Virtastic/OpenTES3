@@ -161,6 +161,10 @@ test('a failed host gate after the swap: the previous images serve again and the
   // The new build did go live first (the gate ran against it), then was rolled back.
   srcMatch(calls, /host-gate play\.example\.org/);
   srcNoMatch(out, /deployed opentes3:prod/);
+  // OT3-1700 (finding 250): the rollback stops the live (new) peer with the deploy's grace before
+  // recreating it, never with docker's default 10 s through up -d.
+  const after = calls.slice(calls.indexOf('host-gate play.example.org'));
+  srcMatch(after, /compose[^\n]* stop -t 60[\s\S]*compose[^\n]* up -d/);
 });
 
 test('a failed mp-health probe rolls back the same way', skip, () => {
