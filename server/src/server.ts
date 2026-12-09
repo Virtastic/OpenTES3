@@ -48,7 +48,7 @@ export type LayerTrigger = 'party' | 'operator' | 'gateway' | 'drain' | 'api';
 import { evictUnreferenced, scanFiles } from './core/recordevict';
 import { RecordStore } from './persist/recordstore';
 import { BanStore } from './persist/banstore';
-import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, recentlyLeft, spendLeft, stampItemStates } from './core/playerstate';
+import { avatarStateBody, dropRaiseCauses, pushAvatarsToPeer, setRepairTalkProbe, recentlyLeft, spendLeft, stampItemStates } from './core/playerstate';
 import { UNSTOLEN_GRACE_MS, type StolenEntry } from './core/stolen';
 import type { StateCtx } from './core/playerstate';
 import { WorldState } from './core/worldstate';
@@ -1876,6 +1876,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const droppedTalksFile = join(opts.dataDir, 'dropped-talks.json');
   { const n = quests.loadDroppedTalks(droppedTalksFile); if (n > 0) log('info', 'quests.dropped_talks_restored', { talks: n }); }
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
+  setRepairTalkProbe((refKey, playerId) => quests.isDialogueHolder(refKey, playerId)); // finding 221
   world.dialogueFightActors = (speaker, target) => contentTable.dialogueFightActors(speaker, target); // finding 055
   world.dialogueCalmActors = (script, what, fight) => contentTable.dialogueCalmActors(script, what, fight); // finding 056
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357

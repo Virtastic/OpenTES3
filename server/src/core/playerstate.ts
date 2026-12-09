@@ -2545,7 +2545,22 @@ function clampState(v: number, max: number | undefined, kind: string): number {
 const SERVICE_MS = 120_000;
 const SERVICE_REPORT_CAP = 6;
 const SERVICE_REPORT_WINDOW_MS = 10_000;
-const repairServiceSeen = new WeakMap<Player, { at: number; reports: number; windowAt: number }>();
+const repairServiceSeen = new WeakMap<Player, { at: number; reports: number; windowAt: number; key?: string }>();
+// OT3-1063 finding 221: the repair window stays open as long as the conversation under it. The cause
+// used to last SERVICE_MS from the window's OPENING only, so a player who browsed the list (or waited
+// for a friend, or repaired a whole kit item by item) for over two minutes had every later repair
+// judged unexplained: the record kept the worn condition (paid for, lost at the next relog) and the
+// claim was noted. The smith the player was talking to when the window opened (lastTalkKey) explains
+// repairs for as long as the server still holds that conversation for the player (quests.ts dialogue
+// lock: released at the window's close, the goodbye, or DIALOGUE_IDLE_MS of silence).
+let repairTalkProbe: ((refKey: string, playerId: number) => boolean) | undefined;
+export function setRepairTalkProbe(fn: ((refKey: string, playerId: number) => boolean) | undefined): void { repairTalkProbe = fn; }
+function repairWindowLive(player: Player, now: number): boolean {
+  const r = repairServiceSeen.get(player);
+  if (!r || r.at <= 0) return false;
+  if (now - r.at <= SERVICE_MS) return true;
+  return r.key !== undefined && r.key === player.lastTalkKey && repairTalkProbe?.(r.key, player.id) === true;
+}
 function handleServiceOpen(_ctx: StateCtx, player: Player, body: LTable): boolean {
   const mode = body.get('mode');
   if (typeof mode !== 'string' || mode.length > 32) return false;
@@ -2555,11 +2570,12 @@ function handleServiceOpen(_ctx: StateCtx, player: Player, body: LTable): boolea
   if (now - r.windowAt > SERVICE_REPORT_WINDOW_MS) { r.windowAt = now; r.reports = 0; }
   if (++r.reports > SERVICE_REPORT_CAP) { metrics.cureRefused.inc({ kind: 'cause_capped' }); repairServiceSeen.set(player, r); return true; }
   r.at = now;
+  r.key = player.lastTalkKey;
   repairServiceSeen.set(player, r);
   return true;
 }
-export function noteRepairService(player: Player, at = Date.now()): void {
-  repairServiceSeen.set(player, { at, reports: 0, windowAt: at });
+export function noteRepairService(player: Player, at = Date.now(), key: string | undefined = player.lastTalkKey): void {
+  repairServiceSeen.set(player, { at, reports: 0, windowAt: at, ...(key !== undefined ? { key } : {}) });
 }
 
 // OT3-968: the causes a stale-report declaration may raise an item state on (core/stalestates.ts).
@@ -2592,9 +2608,8 @@ function staleCauses(player: Player, stored: Record<string, ItemStateDoc[]>, cla
   return { repairs, recharges, naturalCharge: naturalChargeSince(player, now) };
 }
 function smithRepairSeen(player: Player, goldFell: boolean, now: number): boolean {
-  const serviceAt = repairServiceSeen.get(player)?.at;
   const goldGone = goldFell || (player.goldPeak !== undefined && now - player.goldPeak.at <= SERVICE_MS);
-  return serviceAt !== undefined && now - serviceAt <= SERVICE_MS && goldGone;
+  return repairWindowLive(player, now) && goldGone;
 }
 /** Natural recharge since the client's last declaration (markItemStates): wall time, and the
  *  rests and waits the server moved this character's clock for (World::advanceTime recharges those). */
@@ -2709,7 +2724,7 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
   const fell = (id: string) => (after.get(id) ?? 0) < (before.get(id) ?? 0);
   // A smith's repair: gold fell with the repair window open recently (ServiceOpen). There is no
   // recharge service in the game: charge rises need a soul gem or time.
-  const service = fell(GOLD) && now - (repairServiceSeen.get(player)?.at ?? -Infinity) <= SERVICE_MS;
+  const service = fell(GOLD) && repairWindowLive(player, now);
   let repair = false, recharge = false;
   for (const id of before.keys()) if (/soul ?gem/i.test(id) && fell(id)) recharge = true;
   for (const [recId, had] of Object.entries(stored)) {
