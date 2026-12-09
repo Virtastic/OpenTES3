@@ -2766,3 +2766,13 @@ every shipped .omwfx 16f only incl. SSAO/god rays/eyeadapt/bloom; post targets c
 sampleTypeAccepts lets 32f colour bind as Float without the feature; on an iGPU/Safari adapter that is a bind-group
 validation error every frame -> omwWebGpuError burst -> WebGL2 reload. Draft guard `~/opentes3-work/gfx-diffs-combined/f32filt.diff`
 (apply --check ok on f13f2f144, unbuilt); P3, ride the next WebGPU change; lint shipped .omwfx for *32f.
+
+## Pass 274 (2026-12-09): no-32f lint test; next fidelity wins
+
+`server/test/omwfx-no32f.test.ts`: every shipped .omwfx (openmw/files, wasm-build, fsroot/resources; comments
+stripped) declares no r/rg/rgb/rgba32f format (srcNoMatch per file, skips when no dir). Passes on head; fails on a
+scratch copy with godrays' first rgba16f target set to rgba32f; tsc clean. New `next-fidelity-wins.md`: top 5 after
+the hotfix-15 five: (1) PBR-lite and (2) generated normal/gloss maps, both built and off, but the materials.yaml
+`call_once` spin (pass 231) is still unguarded: warm it on the main thread at engine init first; (3) bloom on the HDR
+scene (shader built, page-only wiring); (4) high view distance 24576; (5) water sky-only reflection (OT3-1692) then SSR.
+Soft particles and distant terrain are already on. Notes only.
