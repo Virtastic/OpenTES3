@@ -2693,3 +2693,13 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   `omwTexTelemetry` adds `texMb= texN= texLoadMb=` after the atlas fields, `?tx1=0` off. Checks: apply --check on
   74f5c346a, syn-hooks ok (+`__EMSCRIPTEN__`), node --check, test via capped.sh. DECISIONS-PENDING row 27. No run, no bake.
 
+
+## Pass 267 (2026-12-09, head `9566236db`): shipped-vs-open audit of the top 10 and DECISIONS-PENDING
+
+Pass 265 ranked live work (OT3-1070 mips) as open. Checked every INDEX top-10 rank and DECISIONS-PENDING row 1-27
+against `git log OpenTES3 --grep OT3-nnn` and `git grep` of its page flag (all hits predate hotfix 13, so live).
+Proof-only (code live, only a run missing): s1068 (rank 3/row 18), s1280 runs A-D (rank 5), s990 look-ab 1108 and
+OT3-955 `?complevel` (ranks 9, 10 CM1), s994 `S994_QUERY=norefr=1` (rank 4 sizing), s1281 `?mipgen` (OT3-1070).
+Written to `~/opentes3-work/gfx-proof-only.txt`. Partial: rank 2 (OT3-1499 hang memory and OT3-1500 WGSL guard in,
+IG1/IG4 cap not), rows 23/24 (proof scenarios s1611/s1612 in, engine diffs not), row 20 (plumbing in, option (b) not).
+Every other row confirmed open. INDEX status block and DECISIONS-PENDING audit section added. Notes only.
