@@ -43,6 +43,7 @@
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/resource/imagemanager.hpp>
+#include <components/resource/materials.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/stats.hpp>
 
@@ -1058,6 +1059,13 @@ void OMW::Engine::prepareEngine()
     mResourceSystem->getSceneManager()->setTextureAtlas(
         Settings::models().mMeshCleanup && Settings::models().mTextureAtlas);
     mEnvironment.setResourceSystem(*mResourceSystem);
+
+    // OT3-1199: read materials/materials.yaml here, on the main thread, before any loader thread
+    // exists. sharedMaterials() is a std::call_once over a VFS read; first reached from a WorkQueue
+    // thread (PBR-lite, generated maps), a main-thread caller would spin on the once flag while the
+    // loader's VFS read waits on the main thread (wasm threads): a boot hang. One exists() check
+    // when the file is absent, so it is warmed whatever the PBR / generated-map switches say.
+    Resource::sharedMaterials(mVFS.get());
 
     mWorkQueue = new SceneUtil::WorkQueue(Settings::cells().mPreloadNumThreads);
     mUnrefQueue = std::make_unique<SceneUtil::UnrefQueue>();
