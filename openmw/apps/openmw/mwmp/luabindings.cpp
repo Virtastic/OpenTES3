@@ -169,7 +169,7 @@ namespace MWMP
             const bool trading = trade != nullptr && base->getMode() == MWGui::GM_Barter;
 
             std::vector<MyGUI::Button*> buttons;
-            if (op == "travel" || op == "train")
+            if (op == "travel" || op == "train" || op == "spellbuy")
             {
                 MyGUI::EnumeratorWidgetPtr roots = MyGUI::Gui::getInstance().getEnumerator();
                 while (roots.next())
@@ -394,6 +394,33 @@ namespace MWMP
                     result = "not-offered";
                 else
                     target->eventMouseButtonClick(target);
+            }
+            else if (op == "spellbuy")
+            {
+                // OT3-1063 (finding 220's proof, s1640): buy one spell in the Spells window by its
+                // record id, through the row's own click (SpellBuyingWindow::onSpellButtonClick:
+                // the spell, the gold and the merchant's purse; the window stays open).
+                MyGUI::Button* target = nullptr;
+                for (MyGUI::Button* button : buttons)
+                {
+                    if (target == nullptr && button->getUserString("SpellCost") == "true"
+                        && ESM::RefId::deserialize(button->getUserString("Spell")) == ESM::RefId::stringRefId(arg))
+                        target = button;
+                }
+                if (base->getMode() != MWGui::GM_SpellBuying)
+                    result = "no-spells";
+                else if (target == nullptr)
+                    result = "not-offered";
+                else
+                {
+                    const int* cost = target->getUserData<int>(false);
+                    price = cost != nullptr ? *cost : 0;
+                    const MWWorld::Ptr player = MWMechanics::getPlayer();
+                    if (price > player.getClass().getContainerStore(player).count(MWWorld::ContainerStore::sGoldId))
+                        result = "cannot-afford";
+                    else
+                        target->eventMouseButtonClick(target);
+                }
             }
             else if (op == "take")
             {
@@ -1921,7 +1948,7 @@ namespace MWMP
         // or a service for the main thread (testDialogueRun above): "sync", "select" <topic id>,
         // "service" <the row's caption>, "choice" <n = the choice's value>, "bye", "buy" / "sell"
         // <item record id> <n>, "offer", "travel" <cell name, or "" and n = the nth row>, "train"
-        // <skill name>, "msgbox" <n = the script message box's button, 0 = the first> (OT3-626), "take" (the open scroll's or book's Take button, OT3-619), "spellmake" <effect|name> <magnitude> and "enchant" <item|gem|effect|name> <magnitude> (fill the window and Buy, OT3-1063). mp.testDialogueState() is what the step answered and what the windows
+        // <skill name>, "msgbox" <n = the script message box's button, 0 = the first> (OT3-626), "take" (the open scroll's or book's Take button, OT3-619), "spellmake" <effect|name> <magnitude>, "spellbuy" <spell id> (finding 220) and "enchant" <item|gem|effect|name> <magnitude> (fill the window and Buy, OT3-1063). mp.testDialogueState() is what the step answered and what the windows
         // offer after it (seq counts the steps run).
         api["testDialogue"] = [luaManager = context.mLuaManager](std::string_view op, std::string_view arg, int n) {
             std::string what(op);

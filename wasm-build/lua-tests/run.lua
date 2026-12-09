@@ -21655,7 +21655,7 @@ do
       topics = { 'Ring', 'Little Secret' }, choices = {}, inChoice = false, goodbye = false, balance = 0,
       skill = 10, cell = 'Seyda Neen', stock = { ['iron dagger'] = 2 }, pack = { ring_keley = 1 }, state = nil }
     local npc = { recordId = 'fargoth', position = vec(opts.npcAt or 100, 0, 0), isValid = function() return true end,
-      type = { record = function() return { servicesOffered = { Weapon = true, Training = true, Travel = false } } end } }
+      type = { record = function() return { servicesOffered = { Weapon = true, Training = true, Travel = false, Spells = true } } end } }
     w.npc = npc
     w.self = { position = vec(0, 0, 0), cell = setmetatable({}, { __index = function(_, k) if k == 'name' then return w.cell end end }) }
     w.respond = function(type_, topic, info) w.pendingEvents[#w.pendingEvents + 1] = { type = type_, recordId = topic, infoId = info, actor = npc } end
@@ -21689,7 +21689,8 @@ do
         if not talking then result = 'no-dialogue'
         elseif arg == 'Barter' then w.mode = 'Barter'
         elseif arg == 'Training' then if opts.refuseService then w.respond('topic', 'Service Refusal', 'INFO-NO') else w.mode = 'Training' end
-        elseif arg == 'Travel' then w.mode = 'Travel' end
+        elseif arg == 'Travel' then w.mode = 'Travel'
+        elseif arg == 'Spells' then w.mode = 'SpellBuying' end
       elseif op == 'buy' then
         if w.mode ~= 'Barter' then result = 'no-barter'
         elseif not w.stock[arg] then result = 'no-item'
@@ -21727,6 +21728,12 @@ do
           if w.gold < w.price then result = 'refused'
           else w.gold = w.gold - w.price; w.made = name; w.mode = 'Dialogue' end
         end
+      elseif op == 'spellbuy' then
+        -- SpellBuyingWindow: the row's click adds the spell and takes the gold; the window stays open.
+        w.price = 0
+        if w.mode ~= 'SpellBuying' then result = 'no-spells'
+        elseif arg ~= 'fireball' then result = 'not-offered'
+        else w.price = 45; if w.gold < w.price then result = 'cannot-afford' else w.gold = w.gold - 45; w.spells = w.spells or {}; w.spells.fireball = true end end
       elseif op == 'take' and not opts.noTakeOp then
         -- ScrollWindow / BookWindow: Take moves the book into the pack and closes the window.
         if w.mode ~= 'Scroll' and w.mode ~= 'Book' then result = 'no-book'
@@ -21753,12 +21760,13 @@ do
         w.events[#w.events + 1] = { name = name, data = data }
         if name == 'mpTestDialogue' and not opts.neverOpens then w.opening = true end
       end,
-      getGMST = function(id) return ({ sBarter = 'Barter', sTravel = 'Travel', sServiceTrainingTitle = 'Training' })[id] end,
+      getGMST = function(id) return ({ sBarter = 'Barter', sTravel = 'Travel', sServiceTrainingTitle = 'Training', sSpells = 'Spells' })[id] end,
       stats = { Skill = { records = { longblade = { name = 'Long Blade' } } } },
     }
     local types = {
       Actor = { inventory = function() return { countOf = function() return w.gold end } end, isDead = function() return false end,
-        getBarterGold = function() return 800.0 end },
+        getBarterGold = function() return 800.0 end,
+        spells = function() return setmetatable({}, { __index = function(_, k) return (w.spells or {})[k] and { id = k } or nil end }) end },
       NPC = { getDisposition = function() return 55 end,
         stats = { skills = { longblade = function() return setmetatable({}, { __index = function(_, k) if k == 'base' then return w.skill end end }) end } } },
     }
@@ -21896,6 +21904,15 @@ do
     local tr = w.cmd('train:longblade')
     check('train: clicks the skill by its name and reports the rise and the fee',
       tsv.ok == true and tr.ok == true and tr.from == 10 and tr.to == 11 and tr.goldDelta == -20, w.set.bot)
+    local sb0 = w.cmd('spellbuy:Fireball')
+    check('spellbuy: needs the Spells window', sb0.ok == false and sb0.result == 'no-spells')
+    local ssv = w.cmd('service:SpellBuying')
+    local sb = w.cmd('spellbuy:Fireball')
+    check('spellbuy: clicks the spell by its id, reports the fee, and the Spells window stays open (finding 220, s1640)',
+      ssv.ok == true and sb.ok == true and sb.spell == 'fireball' and sb.price == 45 and sb.mode == 'SpellBuying', w.set.bot)
+    local sb2 = w.cmd('spellbuy:fireball')
+    check('spellbuy: a known spell is not bought twice', sb2.ok == false and sb2.result == 'known')
+    w.mode = 'Dialogue'
     local dsp = w.cmd('disp:fargoth')
     check('disp: the NPC\'s disposition toward us', dsp.ok == true and dsp.disposition == 55)
     local bye = w.cmd('bye')

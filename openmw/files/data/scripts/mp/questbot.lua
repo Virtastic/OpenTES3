@@ -98,6 +98,9 @@ function M.parse(text)
         return { kind = 'make', op = 'enchant', mode = 'Enchanting', n = tonumber(emag),
             arg = item:lower() .. '|' .. gem:lower() .. '|' .. eeff .. '|' .. ename }
     end
+    -- OT3-1063 (finding 220, s1640): buy one spell in the open Spells window by its record id.
+    local spell = text:match('^spellbuy:(.+)$')
+    if spell then return { kind = 'spellbuy', spell = spell:lower() } end
     local skill = text:match('^train:([%w_]+)$')
     if skill then return { kind = 'train', skill = skill:lower() } end
     local dest = text:match('^travel:(.+)$')
@@ -413,6 +416,30 @@ function M.new(env)
             p.waiting = 'the ' .. p.mode .. ' window to close on the purchase'
         elseif uiMode() ~= p.mode then
             finish(p, true, 'ok', { price = p.price })
+        end
+    end
+
+    function steps.spellbuy(p, now)
+        local function known()
+            local ok, has = pcall(function() return types.Actor.spells(self)[p.spell] ~= nil end)
+            return ok and has == true
+        end
+        if p.phase == nil then
+            if uiMode() ~= 'SpellBuying' then return finish(p, false, 'no-spells') end
+            if known() then return finish(p, false, 'known') end
+            p.gold0 = gold()
+            cppCall('spellbuy', p.spell, 0)
+            p.phase = 'clicked'
+        elseif p.phase == 'clicked' then
+            if not cppOk(p) then return end
+            p.price = (bot.snap or {}).price or 0
+            p.phase = 'buying'
+            p.settle = now + 3
+            p.waiting = 'the spell in the spellbook'
+        elseif known() then
+            finish(p, true, 'ok', { spell = p.spell, price = p.gold0 - gold(), mode = uiMode() })
+        elseif now >= p.settle then
+            finish(p, false, 'not-bought', { spell = p.spell })
         end
     end
 
