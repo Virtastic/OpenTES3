@@ -32,6 +32,7 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | Audio | [`audio-web.md`](audio-web.md) | [`perf-webaudio-listener-fanout.md`](perf-webaudio-listener-fanout.md) |
 | First person | [`first-person-view.md`](first-person-view.md) | `archive/first-person-viewmodel-walls-shadow.md` |
 | Compile / shaders / tooling | [`compile-gap.md`](compile-gap.md), [`webgl2-program-link-stalls.md`](webgl2-program-link-stalls.md) | [`webgpu-pipeline-prewarm-plan.md`](webgpu-pipeline-prewarm-plan.md), [`renderer-fxc-shader-compat.md`](renderer-fxc-shader-compat.md), [`renderer-fxc-prototype-shaders.md`](renderer-fxc-prototype-shaders.md), [`renderer-web-fixed-function-state-audit.md`](renderer-web-fixed-function-state-audit.md), [`renderer-webgpu-host-test-ubsan.md`](renderer-webgpu-host-test-ubsan.md), `tools/compile-stalls.py`, `tools/crossing-stalls.py`, `drafts/` (scenario and diff drafts) |
+| WebGPU default risks | [`webgpu-default-risks.md`](webgpu-default-risks.md) (pass 271: per-family risks, exclude firefox) | |
 | Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |
 
 The old ranked top 10 (pass 61) stays below as history. Superseded parts: rank 6's OT3-1110 HDR steps are now

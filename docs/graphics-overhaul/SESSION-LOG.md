@@ -2736,3 +2736,13 @@ again. Harness: `launchClient` `opts.allowRendererFallback` (a RegExp on the rea
 for that one client; the default stop-on-fallback is unchanged. Plan test `server/test/s1613plan.test.ts`;
 `webgpu-harness.test.ts` pins updated. Not run (no bake/sweep); `gfx_webgpu_fallback` in
 `~/opentes3-work/gfx-proof-env.sh` (HARNESS_RENDERER=webgpu, 1 lane).
+
+## Pass 271 (2026-12-09): rows 28/29 decided; WebGPU-default risks
+
+DECISIONS-PENDING rows 28 (god rays + haze, hotfix 15, `VOLFOG_TIER_DEFAULTS = true`) and 29 (WebGPU default, live)
+marked decided yes (maintainer 2026-12-09) with the post-ship watch (fps/worstFrameMs/frameMs by tier and renderer;
+WebGPU has no gpuMs; s989 `_wg` pair, s988, s992, s1613) and rollbacks (`?godrays=0&volfog=0`; flag + rebake).
+New `webgpu-default-risks.md`: per-family risks the Arc/Chrome harness cannot see, mapped to the page's fallback
+reasons. Recommends excluding `firefox` from `webgpuFor` (untested wgpu stack, silent divergence, one failed boot per
+player before the sticky fallback); chrome-android/iOS fall back on missing BC already. Candidate tickets: `fx=`
+telemetry field, tab-kill sticky mark, Firefox parity pass. Notes only.
