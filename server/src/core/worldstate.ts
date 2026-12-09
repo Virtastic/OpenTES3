@@ -1265,6 +1265,8 @@ export class WorldState {
   // actor facts a non-holder may state hang off it (see actorEvent, ActorDisposition).
   talkingTo?: (refKey: string, playerId: number) => boolean;
   talkedBeforeDrop?: (refKey: string, player: Player) => boolean; // OT3-278 outbox (quests.takeDroppedTalk)
+  /** OT3-1063 finding 222: a service window's traffic keeps the talker's conversation (quests.touchTalk). */
+  touchTalk?: (refKey: string, playerId: number) => void;
   /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (content table
    *  dialogueFights). Unset = none: every dialogue combat order is refused, as before. */
   dialogueFightActors?: (speaker: string, target: string) => string[];
@@ -2635,6 +2637,9 @@ export class WorldState {
       this.invalid(player, name);
       return true;
     }
+    // OT3-1063 finding 222: trading at the NPC the player talks to is that conversation going on.
+    if ((name === 'BarterDone' || name === 'ContainerOpen' || name === 'ContainerOpRequest')
+      && !player.system && player.lastTalkKey !== undefined) this.touchTalk?.(player.lastTalkKey, player.id);
     switch (name) {
       case 'ObjectSpawnRequest': {
         // ECONOMY FIX 2: an item offered in an open trade cannot leave the pack (wire order).

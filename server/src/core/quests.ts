@@ -2942,6 +2942,16 @@ export class Quests {
     }
   }
 
+  /** OT3-1063 finding 222: a service window's own traffic (a barter's ops, a reopened Barter,
+   *  the pack's gold moving at a trainer or spell merchant) is the talker still talking to that
+   *  NPC. Only quest events touched the lock, and a service window sends none, so a player
+   *  trading or reading a spell list for DIALOGUE_IDLE_MS had the window closed as idle. Touches
+   *  only a lock the player already holds on that ref: an AFK talker sends none of this. */
+  touchTalk(refKey: string, playerId: number, now = Date.now()): void {
+    const mine = this.dialogueLocks.get(refKey)?.get(playerId);
+    if (mine) mine.at = now;
+  }
+
   // OT3-278: may this player park this NPC now? The budget runs from their first grant and is
   // reset only after they have stayed away from it for as long as the cap.
   private parkAllowed(refKey: string, playerId: number, now: number): boolean {

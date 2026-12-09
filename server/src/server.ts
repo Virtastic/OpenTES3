@@ -1532,6 +1532,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // left alone.
     // Same sink the movement envelope feeds: anomalies are what moderation acts on.
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind),
+    touchTalk: (refKey, playerId) => quests.touchTalk(refKey, playerId), // OT3-1063 finding 222 (quests is made below; called later)
     // Finding 102: the slots, then the names other characters still in creation have taken (no
     // slot is written until ChargenComplete, so two friends in creation at once both got one name).
     characterNameRefusal: (player, name) => accounts.characterNameRefusalMsg(name, player.accountKey)
@@ -1877,6 +1878,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   { const n = quests.loadDroppedTalks(droppedTalksFile); if (n > 0) log('info', 'quests.dropped_talks_restored', { talks: n }); }
   world.talkingTo = (refKey, playerId) => quests.isDialogueHolder(refKey, playerId);
   setRepairTalkProbe((refKey, playerId) => quests.isDialogueHolder(refKey, playerId)); // finding 221
+  world.touchTalk = (refKey, playerId) => quests.touchTalk(refKey, playerId); // OT3-1063 finding 222
   world.dialogueFightActors = (speaker, target) => contentTable.dialogueFightActors(speaker, target); // finding 055
   world.dialogueCalmActors = (script, what, fight) => contentTable.dialogueCalmActors(script, what, fight); // finding 056
   world.talkedToByOther = (refKey, playerId) => quests.heldByOther(refKey, playerId); // OT3-357

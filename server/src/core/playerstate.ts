@@ -135,6 +135,9 @@ export interface StateCtx {
   // Anti-cheat telemetry, same contract movement uses: the client authors its own character,
   // so this is the SIGNAL moderation acts on, never a rejection.
   noteAnomaly?(accountKey: string, kind: string): void;
+  /** OT3-1063 finding 222: the pack's gold moved while talking (a trainer, a spell, a repair, a
+   *  barter): the conversation is going on (quests.touchTalk on the last-talked NPC). */
+  touchTalk?(refKey: string, playerId: number): void;
   // #359: a custom record's body (m7 RecordStore), so an active-effect add can be budgeted by
   // the magnitude it actually carries. Absent = every effect is priced at the nominal value.
   recordOf?(id: string): { data: unknown; byAccount?: string } | undefined;
@@ -2137,6 +2140,8 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const goldBefore = before.get(GOLD) ?? 0;
   let goldAfter = 0;
   for (const i of out) if (i.id === GOLD) goldAfter += i.n;
+  // OT3-1063 finding 222: a fee paid at a service window, or a sale's gold, is that conversation's activity.
+  if (goldAfter !== goldBefore && !player.system && player.lastTalkKey !== undefined) ctx.touchTalk?.(player.lastTalkKey, player.id);
   if (goldAfter < goldBefore) {
     const now = Date.now();
     const recent = player.goldPeak && now - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
