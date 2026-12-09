@@ -44,3 +44,6 @@ Modifiers are never saved, so a relog starts at zero and the next report sets it
 `server/test/absorb-caster-gain.test.ts` (seam has no local gain; absorbReportOf bounds; wiring; fails before:
 no absorbReportOf, seam has keepsAbsorbGain). Lua runner: absorbSum, absorbLevelDeltas (4447 passed, 0 failed).
 syn-hooks ok. Harness: unproven (engine rebake + peer image).
+
+**Correction (finding 265, OT3-1728):** the dynamic half was already paid by the peer's engine on the avatar and
+reached the player through SelfStats; adding `dyn` on the owner paid it twice. applyAbsorb no longer adds it.

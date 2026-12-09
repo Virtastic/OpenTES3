@@ -1535,3 +1535,18 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
 - **Finding 264 (OT3-1725, fixed, engine + client Lua + peer + server):** finding 262's caveats closed at the root:
   the caster's Absorb gain now comes from the peer's instance (combat.absorbReport -> SelfAbsorb ->
   identity.applyAbsorb); the seam's local gain is gone. Absorb Health/Magicka/Fatigue covered too.
+
+## 2026-12-09 (hunter sp1063-12092330)
+
+- **Finding 265 (OT3-1728, fixed, client Lua):** Absorb Health/Magicka/Fatigue paid twice: the peer's engine
+  already pays the avatar (SelfStats carries it); 264's owner-side `dyn` add was claimed back as a gain and
+  added to the avatar again. applyAbsorb no longer writes bars. Anti-cheat review: no check judges a
+  peer-reported rise; the restore budget no longer sees Absorb. Scenario s1608 (unrun).
+- **Pass 159 leftovers, checked, no finding:** (a) the cures: Molag Bal's MS_VampireCure writes Journal 50 then
+  StartScript Vampire_Cure_PC (RemoveSpell of the eight vampire spells, PCVampire/VampClan -1, both character
+  globals); the journal write is a `quest` cure cause (curecheck ANY_SPELL, 20 s), so spellRemovable lets the
+  protected abilities go; per-character crediting of BM_Lycanthropycure 20 / MS_VampireCure 30/50 is finding 110.
+  The werewolf side (HircineRingScript UndoWerewolf + RemoveSpell werewolf gifts) is covered by
+  transformationRemoval (OT3-328). (b) Vampire sun damage: the peer's engine burns the avatar on the shared sky
+  (m7.ts offsetBody keeps the sky whole-day under the default), SelfStats carries it; the owner's own local burn
+  is a lower claim the server ignores (hp raise takes max(0, d)), so it is not taken twice. Unproven live.

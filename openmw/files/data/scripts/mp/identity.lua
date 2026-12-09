@@ -2245,8 +2245,8 @@ end
 -- instances hold now; applied as modifier deltas against what we applied before, so the gain ends
 -- exactly when the peer's instance does (expiry, dispel, target gone), and a refused or reflected
 -- hit never gave any. Modifiers are never saved (the restore writes .base), so a relog starts at
--- zero with `absorbApplied` empty. `dyn`: Absorb Health/Magicka/Fatigue transferred since the last
--- report, onto the current value, capped at the maximum like the engine's adjustDynamicStat.
+-- zero with `absorbApplied` empty. `dyn` (Absorb Health/Magicka/Fatigue moved since the last report)
+-- is only mirrored: the avatar's own bars already carry it (finding 265, below).
 local absorbApplied = {}
 -- The owner's side: what to add to each stat modifier to go from what it applied (`applied`) to
 -- what the peer now reports (`levels`), both ['attr:x'|'skill:x'] = n. A key the report drops
@@ -2287,17 +2287,12 @@ function identity.applyAbsorb(data)
             end
         end
     end
-    for _, d in ipairs(data.dyn or {}) do
-        local amt = type(d) == 'table' and tonumber(d.amt)
-        if amt and amt > 0 and (d.stat == 'health' or d.stat == 'magicka' or d.stat == 'fatigue') then
-            pcall(function()
-                local st = Actor.stats.dynamic[d.stat](self)
-                if st.current <= 0 and d.stat == 'health' then return end -- the dead gain nothing
-                local max = (st.base or 0) + (st.modifier or 0)
-                if st.current < max then st.current = math.min(max, st.current + amt) end
-            end)
-        end
-    end
+    -- OT3-1063 (finding 265): `dyn` is NOT added here. The peer's engine already moved those points
+    -- to the caster, our avatar (spelleffects.cpp adjustDynamicStat(caster, ...)), and the avatar's
+    -- report (MP_SelfStats) sets our bars. Added again here, the raise was measured as a local gain,
+    -- claimed as `d`, and the server added it to the avatar once more: every Absorb Health tick
+    -- healed twice (and ate the restore budget). The report's `dyn` stays for diagnostics only.
+    if type(data.dyn) == 'table' and #data.dyn > 0 then mp.set('absorbDyn', tostring(#data.dyn)) end
 end
 
 return identity
