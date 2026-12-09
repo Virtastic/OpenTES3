@@ -24,7 +24,7 @@ checked against the per-character paths (`worldstate.ts` take/kill/follow, `phas
 | Blades trainers | blades_* | dialogue | s1146 | covered |
 | MQ: Sharn gra-Muzgob | a1_4_muzgobinformant | skull from Ilunibi corpse | s1100 | covered |
 | MQ: Vivec informants, Addhiranirr | a1_v_vivecinformants, a1_6_addhiranirrinformant | dialogue, notes | s1101 | covered |
-| MQ: Huleeya | a1_7huleeyainformant | racists (phase refs: fork on a blow, racistsafe SetFight 10), Dead filters on Huleeya's lines, AiFollowCell escort (OT3-530) | s1101 (stage 50 by hook) | **partial**: the escort and the racist branch (persuade vs kill) are a seam; no two-player run |
+| MQ: Huleeya | a1_7huleeyainformant | racists (phase refs: fork on a blow, racistsafe SetFight 10), Dead filters on Huleeya's lines, AiFollowCell escort (OT3-530) | s1101 (stage 50 by hook) | s1650 (unrun): A kills Urven Davor and takes the fight branch, B persuades, both escort |
 | MQ: Mehra Milo | a1_10_mehramilo | Mehra moved per character | s1102 | covered |
 | MQ: Hassour Zainsubani | a1_11_zainsubaniinformant | dialogue, gift | s1103 | covered |
 | MQ: the Sleepers, dreams | a1_sleepers_*, a1_dreams | rest-driven, per-character night | s1096, s1107 | covered |
@@ -41,4 +41,22 @@ checked against the per-character paths (`worldstate.ts` take/kill/follow, `phas
   is the follower claim of OT3-530. No defect found; a two-player scenario would prove it.
 - **a2_1_supplies / supplies2**: AddItem rewards only, no shared state.
 
-No findings were filed in this pass (230-239 unused).
+No findings were filed in the first-contract pass. The Huleeya gap now has a scenario: s1650 (unrun).
+
+## Second contracts (pass 2, 2026-12-09)
+
+Same method, one step deeper: each giver's second contract, its INFO results and scripts, checked
+against phase-refs (per-character ref effects, invDelta), story-kills (per-character kill, 2 h
+reset) and the OT3-270 death rules.
+
+| Contract | Quest id | Shared world state | Per-character path | Verdict |
+|---|---|---|---|---|
+| Fighters Guild (Eydis): Egg Poachers | fg_egg_poachers | kill Sevilo Othan, Daynila Valas (Dead filter on the reward) | story-kills (100) | ok |
+| Mages Guild (Ajira): the flowers | (ingredients) | none | inventory | ok |
+| Thieves Guild (Habasi): Free New-Shoes Bragor | tg_brotherbragor | Bragor RemoveItem exquisite_shoes_01 (70), `"New_Shoes Bragor"->Disable` (100); Shadbak dead (110) | phase ref (disable, removeitem), Shadbak story-kills | ok |
+| House Redoran (Neminda): Guard the guar herds | hr_guardguarherds | kill the two hrggh bandits; reward is a Dead-gated **Choice** | was: none (open-world mobs, 72 h) | **finding 230**, fixed OT3-1712 |
+| House Hlaalu (Nileno): Rolasa Oren's guar hides | hh_indesp2 | persuade or intimidate Rolasa; dead Rolasa -> 110 | dialogue; Rolasa story-kills | ok |
+| House Telvanni (Raven Omayn): Black Jinx | ht_blackjinx | Alven Salas RemoveItem Ring_BlackJinx_uniq (50); Raven AddItem (100) | phase refs, invDelta per character | ok |
+
+Finding 230's fix also made 30 other retail targets quest kills (Huleeya's three racists for a1_7 18,
+Dagoth Tanis, mudcrab_hrmudcrabnest 40, the ms_warlords bounties, Murudius Flaeus, Arvama Rathri).
