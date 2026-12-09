@@ -81,3 +81,12 @@ Ordered by value for cost. "Rebake" = engine C++ or shader change (shaders are i
 off.** It is the cheapest visible change to the faces players complain about, needs no assets and
 no licence, and stays Morrowind. Second: put a CPU timer on RigGeometry skinning before choosing C4.
 Keep OT3-1178 off. Hosting Better Heads/Bodies: no. A player-local replacer folder: maintainer call.
+
+## 6. Draft (pass 277)
+
+C1 is drafted as `~/opentes3-work/gfx-diffs-combined/skin1-wrap-rim.diff` (6fed9714a877), OT3-1736, DECISIONS-PENDING row 38.
+The seam is the actor's scene graph, not NIF tagging: `NpcAnimation::updateParts` already knows which parts are the head and which are race
+body parts (`ESM::BodyPart::MT_Skin`), and equipment never goes through that path. Those part nodes get a `skinAmount` uniform
+on a shallow copy of their state set, so cached templates are never touched. Creatures with red blood (`mBloodType == 0`) get 0.6 on their object root.
+NIF skinning (`RigGeometry`) was rejected as the signal: heads are rigid or morph geometry, and skinned armour would be picked up too.
+`[Shaders] actor skin` becomes the global define `actorSkin` (WGSL corpus x2), the page writes it from `TIER.skin` (mid/high), and `?skin=0|1` overrides it.

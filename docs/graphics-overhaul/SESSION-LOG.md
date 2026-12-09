@@ -2790,3 +2790,11 @@ Top summary rewritten: live (WebGPU default), hotfix 15 (god rays, haze, real wa
 ## Pass 276 (2026-12-09): characters up close
 
 New `characters-up-close.md`: vanilla heads/bodies, CPU skinning in `RigGeometry::cull`, `force per pixel lighting` already on every tier, `max lights = 32`, no skin rim or eye specular, hair alpha-to-coverage only under MSAA (off by default), OT3-1178 aimed actor shadows stay off (row 21). Ranked: C1 actor-only skin wrap + rim (P2, rebake, `?skin=0`), C4 GPU skinning measure-first (P2 perf), C5 exclude heads from generated normals (guard on row 34), C2 eye gloss (P3), C3 MSAA hair on high (P3). Licences: Better Heads/Bodies and similar not hostable; player-local replacer folder is a maintainer call. Notes only.
+
+## Pass 277 (2026-12-09): C1 actor skin drafted
+
+`skin1-wrap-rim.diff` (6fed9714a877) in `~/opentes3-work/gfx-diffs-combined/`. It tags NPC head and MT_Skin race parts (skinAmount 1) and red-blood
+creatures (0.6) through the actor scene graph, adds the objects.frag ACTOR_SKIN branch (warm wrap fill + rim, after lighting, both the PBR and
+classic paths), the `[Shaders] actor skin` define, permutations.mjs ACTOR_SKIN_VALUES (WGSL corpus x2), and page TIER.skin plus `?skin=`. `git apply --check`
+is clean on 208de497c, syn-hooks are ok both ways on 5 files, node --check is ok; the GLSL is not compiled. Ticket OT3-1736 (relates to OT3-1065); DECISIONS-PENDING
+row 38 (s1280 face close-ups GL2+WebGPU, s989 cost, 1 lane). Notes only.
