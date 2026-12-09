@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-63: a backup of the data dir with a consistent snapshot of every SQLite database in it,
-// safe to take while the server writes. Other files (chat logs, JSON stores) are copied as-is. `VACUUM INTO` copies one transaction-consistent image per DB (no
+// safe to take while the server writes. Other files (chat logs, JSON stores) are copied as-is. Every DB is copied as of ONE instant (OT3-1718, tools/snapshot-dbs.mjs: SQLite's backup API on read snapshots pinned together; no
 // SIGUSR1, no torn WAL trio), each copy must pass PRAGMA integrity_check, and the set is tarred
 // into one archive. --ship runs an operator command on that archive to move it OFF the box
 // (rclone, aws s3 cp, scp...): its credentials live in the operator's own config, never here.
@@ -58,7 +58,7 @@ if (args.includes('--verify-ship')) {
 if (!opt('--data')) { console.error('usage: backup-sqlite.mjs --data <dir> [--out <dir>] [--keep N] [--ship <cmd {}>]'); process.exit(2); }
 
 // gamedata is the operator's own Morrowind files; the backup dir must not back itself up.
-// -wal/-shm are folded into the VACUUM INTO image, so they are not copied.
+// -wal/-shm are folded into the snapshot copy, so they are not copied.
 // OT3-305: social.sqlite is a WAL database like the .db files; it was copied raw (main file and
 // -wal at two different instants, no integrity check) and its -wal/-shm went into the archive.
 // OT3-322: symbolic links are skipped, never followed (a link to /etc/shadow or to a dir outside
@@ -85,7 +85,7 @@ chmodSync(out, 0o700);
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const stage = join(out, `snap-${stamp}`);
 const archive = join(out, `sqlite-${stamp}.tar.gz`);
-// OT3-1710 (finding 253): the backup stages a VACUUM INTO copy of every database, then a tarball,
+// OT3-1710 (finding 253): the backup stages a snapshot copy of every database, then a tarball,
 // on the same disk the live worlds write to. Hourly, on a nearly full box, that took the last free
 // space and the worlds' own writes then failed (SQLITE_FULL). Refuse first: no good backup this
 // hour (exit 1, backup-status.json not refreshed, so the age alert fires), the players keep playing.
