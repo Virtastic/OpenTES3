@@ -2493,6 +2493,19 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // browser window so OpenMW renders at exactly the window resolution and fills it. OpenMW's
  // SDL2 window is SDL_WINDOW_RESIZABLE and fires SDL_WINDOWEVENT_SIZE_CHANGED -> windowResized()
  // (resizes viewport + FBOs + GUI) whenever the canvas size changes, so we just drive the size. ---
+ // The canvas drawing buffer for a window: device pixels, capped by the pixel budget, times the
+ // wanted supersampling factor, clamped to the hard memory ceiling. ONE formula for the boot, the
+ // live window resize and the Options antialiasing switch (OT3-1698, finding 240: the resize path
+ // left the SSAA factor out, so F11 / fullscreen / a browser zoom silently dropped antialiasing,
+ // and re-picking it in Options was a no-op because the page still believed it was applied).
+ function omwRenderSize(cssW, cssH, dpr, maxPixels, hardMax, ssWanted){
+   var w = cssW * dpr, h = cssH * dpr;
+   var base = Math.min(1, Math.sqrt(maxPixels / (w * h)));
+   var ss = Math.max(1, Math.min(2, +ssWanted || 1));
+   var scl = base * ss;
+   if (w * h * scl * scl > hardMax) scl = Math.sqrt(hardMax / (w * h));
+   return { w: Math.max(320, Math.round(w * scl)), h: Math.max(240, Math.round(h * scl)), base: base, eff: scl / base };
+ }
  (function(){
    var canvas = document.getElementById('canvas');
    // Compute a capped RENDER resolution from the window + a pixel budget, ONCE. OpenMW creates
@@ -2528,6 +2541,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      else { ss = parseFloat(localStorage.getItem('opentes3_ss')) || 1; }
    } catch (e) { ss = _ssm ? parseFloat(_ssm[1]) : 1; }
    ss = Math.max(1, Math.min(2, ss));
+   window.__ssaaWanted = ss;   // the factor the player asked for (the resize re-applies it)
    window.__baseScale = scale;   // budget-capped scale BEFORE SSAA (basis for the live SSAA resize)
    scale *= ss;
    // MEMORY-SAFETY CEILING. SSAA multiplies the drawing buffer past the pixel budget, and the whole
@@ -2572,16 +2586,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        if (!(window.Module && Module._omw_set_resolution && Module.__omwRunning !== undefined)){
          window.__omwResizePending = true; return;
        }
-       var dpr = window.devicePixelRatio || 1;
        var cssW = window.innerWidth || 1280, cssH = window.innerHeight || 720;
-       var w = cssW * dpr, h = cssH * dpr;   // device pixels (match the boot IIFE)
-       var budget = window.__maxPixels || 4000000;
-       var scale = Math.min(1, Math.sqrt(budget / (w * h)));
-       // New NATIVE (100%) render size for the resized window. The canvas is ALWAYS native now:
-       // the player's chosen resolution tier lives engine-side as the SCENE render scale
-       // ([Video] internal render scale, applied by the post-processor to its FBO chain), so it
-       // survives this resize automatically — and the GUI stays native-crisp at every tier.
-       var rw = Math.max(320, Math.round(w * scale)), rh = Math.max(240, Math.round(h * scale));
+       // New render size for the resized window: native (the resolution tier lives engine-side as
+       // the SCENE render scale, so it survives this resize) times the player's SSAA factor, which
+       // lives HERE in the canvas size and must be re-applied (OT3-1698).
+       var rs = omwRenderSize(cssW, cssH, window.devicePixelRatio || 1, window.__maxPixels || 4000000,
+                              window.__maxRenderPixels || 5500000, window.__ssaaWanted || 1);
+       window.__baseScale = rs.base; window.__ssaaCurrent = rs.eff;
+       var rw = rs.w, rh = rs.h;
        window.__renderW = rw; window.__renderH = rh;
        // Keep the GUI-scale ratio current for the new window (buffer px per CSS px).
        window.__guiScale = rw / cssW;
@@ -2600,6 +2612,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // GPU absorbs the 4x fragments). Persisted to localStorage so it sticks across reloads. ---
    window.__omwSetSSAA = function(factor){
      factor = Math.max(1, Math.min(2, +factor || 1));
+     window.__ssaaWanted = factor;
      try { localStorage.setItem('opentes3_ss', String(factor)); } catch(e){}
      // Recompute the buffer from scratch each call (display size × budget-capped base × factor), then
      // apply the SAME memory-safety ceiling as boot, so the live path can never OOM either and there's
