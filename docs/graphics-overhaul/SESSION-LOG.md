@@ -2724,3 +2724,15 @@ scenario proves the fallback (the harness stops a fallen-back client); unit test
 `VOLFOG_TIER_DEFAULTS=true` (draft `~/opentes3-work/gfx-diffs-combined/ship-godrays-webgpu.diff`, apply --check ok),
 proof = s989 off/on high+mid on WebGL2, high on WebGPU, plus s990 tickets 1186,1115; functions `gfx_godrays_*` and
 `gfx_webgpu_*` in `~/opentes3-work/gfx-proof-env.sh`, bars in `gfx-proof-verdicts.md`. Notes only.
+
+## Pass 270 (2026-12-09): s1613, the WebGL2 fallback proven by a scenario
+
+Closes pass 269's gap (no harness scenario proved the fallback). `wasm-build/mp-scenarios/s1613-webgl2-fallback.mjs`:
+leg 1 boots one client with `?renderer=webgpu` and `navigator.gpu` removed by an init script (`newDocScript`); the
+page falls back (`no-navigator-gpu`), logs exactly `[renderer] webgl2 (fallback from webgpu, asked by url:
+no-navigator-gpu)` and the client joins. Leg 2 (WebGPU runs only) boots on real WebGPU, calls the page's
+`omwWebGpuDeviceLost`, and asserts the reload lands on WebGL2 (`failed-this-tab:device-lost`, its one line) and joins
+again. Harness: `launchClient` `opts.allowRendererFallback` (a RegExp on the reason, `gpu-modes.mjs fallbackVerdict`)
+for that one client; the default stop-on-fallback is unchanged. Plan test `server/test/s1613plan.test.ts`;
+`webgpu-harness.test.ts` pins updated. Not run (no bake/sweep); `gfx_webgpu_fallback` in
+`~/opentes3-work/gfx-proof-env.sh` (HARNESS_RENDERER=webgpu, 1 lane).

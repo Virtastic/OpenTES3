@@ -1,0 +1,79 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s1613 (OT3-1065 pass 269 gap): THE WEBGL2 FALLBACK, proven. WebGPU is the live default for every
+// browser family ([renderer] policy, /worlds), so a browser where WebGPU fails must still play on
+// WebGL2. The harness stops any client that falls back (gpu-modes.mjs rendererVerdict); this
+// scenario is the one place a fallback is the expected outcome (launchClient
+// opts.allowRendererFallback, a RegExp on the page's reason; every other client keeps the stop).
+//
+// Leg 1, WEBGPU MISSING AT BOOT (any run): one client asks for WebGPU (?renderer=webgpu, the
+//   operator override: no server round trip) with navigator.gpu removed before the page runs
+//   (opts.newDocScript, NO_GPU_SCRIPT). The page's probe answers no-navigator-gpu
+//   (play/index.html omwWebGpuProbe), so omwRendererDecide falls back. Asserted: the decision is
+//   webgl2 with fellBack and reason no-navigator-gpu, the page logged the ONE-LINE reason
+//   '[renderer] webgl2 (fallback from webgpu, asked by url: no-navigator-gpu)', and the client joins.
+// Leg 2, DEVICE LOST WHILE RUNNING (only on a WebGPU run: HARNESS_RENDERER=webgpu|both, the WEBGPU=1
+//   image; skipped with a NOTE otherwise): one client boots on real WebGPU (opts.renderer, so the
+//   default verdict holds: it must NOT fall back at boot) and joins. The scenario then calls the
+//   page's own device-lost handler, window.omwWebGpuDeviceLost (what the engine's device-lost
+//   callback calls), with a forced reason. What the page does (OT3-255): it marks the tab
+//   (sessionStorage opentes3.gpuFallback = device-lost), logs '[renderer] webgpu failed:
+//   device-lost ... -- reloading on webgl2' and reloads; the reload boots WebGL2 without a probe.
+//   Asserted: the reloaded page decided webgl2, fellBack, reason failed-this-tab:device-lost, logged
+//   '[renderer] webgl2 (fallback from webgpu, asked by url: failed-this-tab:device-lost)', and the
+//   client is Joined again. The pre-reload line reaches the server as a client log; it is reported
+//   when present (the page log is gone with the reload).
+//
+// Run (images already baked):
+//   SCENARIOS=s1613 ... bash ci/jenkins/run-harness.sh                         # leg 1
+//   HARNESS_RENDERER=webgpu HARNESS_LANES=1 SCENARIOS=s1613 ... run-harness.sh  # legs 1 and 2
+// Pinned without a browser by server/test/s1613plan.test.ts.
+import assert from 'node:assert/strict';
+
+export const FALLBACK_LINE = '[renderer] webgl2 (fallback from webgpu, asked by url: no-navigator-gpu)';
+export const LOST_LINE = '[renderer] webgl2 (fallback from webgpu, asked by url: failed-this-tab:device-lost)';
+export const NO_GPU_SCRIPT = "try { Object.defineProperty(Navigator.prototype, 'gpu', { get: function(){ return undefined; }, configurable: true }); } catch (e) {}"
+  + " try { Object.defineProperty(navigator, 'gpu', { get: function(){ return undefined; }, configurable: true }); } catch (e) {}";
+export const ALLOW = /^no-navigator-gpu$/;
+const JOIN = { joinTimeoutMs: 240_000 };
+const DECISION = 'JSON.stringify(window.__omwRenderer || null)';
+const PAGE_LOG = '(document.getElementById("log") || {}).textContent || ""';
+export const webgpuRun = (env = process.env) => /^(webgpu|both)$/.test(env.HARNESS_RENDERER ?? '') || /^webgpu-/.test(env.SMOKE_GL ?? '');
+
+export default async function run(ctx) {
+  // ---- Leg 1: no navigator.gpu at boot -> WebGL2, joined, one-line reason.
+  const a = await ctx.launchClient('fb-nogpu', '&renderer=webgpu', { ...JOIN, newDocScript: NO_GPU_SCRIPT, allowRendererFallback: ALLOW });
+  const da = JSON.parse(await a.eval(DECISION));
+  assert.ok(da, 'leg 1: the page made no renderer decision');
+  assert.deepEqual([da.chosen, da.fellBack, da.reason, da.source], ['webgl2', true, 'no-navigator-gpu', 'url'], `leg 1: decision ${JSON.stringify(da)}`);
+  assert.equal(await a.eval('window.omw.state.state'), 'Joined', 'leg 1: the fallback client did not join');
+  const la = String(await a.eval(PAGE_LOG));
+  assert.ok(la.split('\n').includes(FALLBACK_LINE), `leg 1: the page never logged the one-line reason "${FALLBACK_LINE}"`);
+  assert.equal(la.split('\n').filter((l) => l.startsWith('[renderer]')).length, 1, 'leg 1: more than one [renderer] line');
+  ctx.log(`leg 1 PASS: no navigator.gpu -> ${da.chosen} (${da.reason}), joined, "${FALLBACK_LINE}"`);
+  a.close();
+
+  // ---- Leg 2: WebGPU device lost while running -> reload onto WebGL2, joined again.
+  if (!webgpuRun()) {
+    ctx.log(`NOTE: leg 2 (device lost while running) needs a WebGPU run (HARNESS_RENDERER=webgpu, SMOKE_GL=${process.env.SMOKE_GL ?? '(unset)'}); not run`);
+    ctx.log('PASS: leg 1 (WebGL2 fallback at boot)');
+    return;
+  }
+  const b = await ctx.launchClient('fb-lost', '', { ...JOIN, renderer: 'webgpu' });
+  const db = JSON.parse(await b.eval(DECISION));
+  assert.equal(db && db.chosen, 'webgpu', `leg 2: the client did not boot on WebGPU (${JSON.stringify(db)})`);
+  const fired = await b.eval('String(typeof window.omwWebGpuDeviceLost === "function" && (window.omwWebGpuDeviceLost(1, "s1613 forced device loss"), true))');
+  assert.equal(fired, 'true', 'leg 2: the page has no omwWebGpuDeviceLost handler');
+  await b.waitFor('window.__omwRenderer && window.__omwRenderer.reason === "failed-this-tab:device-lost" && window.omw && window.omw.state.state === "Joined"',
+    JOIN.joinTimeoutMs, 'leg 2: reloaded onto WebGL2 (failed-this-tab:device-lost) and Joined again');
+  const d2 = JSON.parse(await b.eval(DECISION));
+  assert.deepEqual([d2.chosen, d2.fellBack, d2.reason], ['webgl2', true, 'failed-this-tab:device-lost'], `leg 2: decision ${JSON.stringify(d2)}`);
+  const lb = String(await b.eval(PAGE_LOG));
+  assert.ok(lb.split('\n').includes(LOST_LINE), `leg 2: the reloaded page never logged "${LOST_LINE}"`);
+  const srv = typeof ctx.serverLogTail === 'function' ? String(ctx.serverLogTail(2000)) : '';
+  const before = srv.split('\n').find((l) => l.includes('[renderer] webgpu failed: device-lost'));
+  ctx.log(`leg 2: the pre-reload line ${before ? 'reached the server: ' + before.slice(0, 200) : 'is not in the server log tail (reported, not asserted)'}`);
+  ctx.log(`leg 2 PASS: device lost -> reload -> ${d2.chosen} (${d2.reason}), joined, "${LOST_LINE}"`);
+  b.close();
+  ctx.log('PASS: legs 1 and 2 (WebGL2 fallback at boot and after a device loss)');
+}

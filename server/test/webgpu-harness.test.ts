@@ -124,7 +124,7 @@ test('OT3-256: a client on either renderer, the WebGL2 one checked too, and a ta
   const h = readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8');
   srcMatch(h, /const smokeGl = smokeGlFor\(process\.env\.SMOKE_GL, opts\.renderer\);\s*const gpuMode = webgpuMode\(smokeGl\);/);
   srcMatch(h, /: smokeGl === 'angle-gpu'/, 'the WebGL2 flags follow the per-client mode');
-  srcMatch(h, /if \(!gpuMode && what !== 'engine up'\) return;/, 'a WebGL2 client is read once it is up');
+  srcMatch(h, /if \(!gpuMode && !allowFb && what !== 'engine up'\) return;/, 'a WebGL2 client is read once it is up');
   srcMatch(h, /scenarioRenderers\.add\(tag\)/);
   srcMatch(h, /console\.log\(`PASS \$\{file\} \(\$\{secs\}s\)\$\{rendererNote\(\)\}`\)/, 'the verdict line says what ran');
 });
@@ -221,7 +221,7 @@ test('OT3-960: a WebGPU client on a software adapter fails, the adapter is recor
   assert.equal(m.rendererTag({ chosen: 'webgpu', adapter: 'google/swiftshader', software: true }), 'webgpu adapter=google/swiftshader+software');
 
   const h = readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8');
-  srcMatch(h, /const bad = rendererVerdict\(gpuMode, d, \{ vendor: requiredVendor\(\) \}\);/);
+  srcMatch(h, /const bad = allowFb \? fallbackVerdict\(allowFb, d\) : rendererVerdict\(gpuMode, d, \{ vendor: requiredVendor\(\) \}\);/);
   srcMatch(h, /adapterInfo: d \? d\.engineAdapter \|\| d\.adapterInfo \|\| null : null/);
   srcMatch(h, /\$\{rendererDetail\(d\)\} \(\$\{what\}\)`\);/);
   // run-harness: the client line still counts (its sed reads the tag before ' asked=')

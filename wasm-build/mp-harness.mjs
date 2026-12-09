@@ -29,7 +29,7 @@ import os, { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
-import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor } from './gpu-modes.mjs'; // OT3-256, OT3-960
+import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor } from './gpu-modes.mjs'; // OT3-256, OT3-960
 import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
@@ -1399,16 +1399,20 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     handle.renderer = { asked: opts.renderer || (gpuMode ? 'webgpu' : 'webgl2'), smokeGl: smokeGl || null, chosen: null, tag: 'unknown' };
     const checkRenderer = async (what) => {
       if (opts.rawPath !== undefined || opts.url !== undefined) return;
-      if (gpuMode && url === gameUrl) return; // the scenario named its own ?renderer= (withRenderer kept it)
-      if (!gpuMode && what !== 'engine up') return;
+      // OT3-1065 pass 270 (s1613): opts.allowRendererFallback (a RegExp on the page's reason) is the
+      // one client that is MEANT to fall back to WebGL2; it is checked before the engine and once
+      // up, on any run. Every other client keeps the stop-on-fallback verdict.
+      const allowFb = opts.allowRendererFallback;
+      if (gpuMode && url === gameUrl && !allowFb) return; // the scenario named its own ?renderer= (withRenderer kept it)
+      if (!gpuMode && !allowFb && what !== 'engine up') return;
       let d = null;
-      for (let i = 0; i < (gpuMode ? 120 : 1) && !d; i++) {
+      for (let i = 0; i < (gpuMode || allowFb ? 120 : 1) && !d; i++) {
         try { d = JSON.parse((await handle.eval(RENDERER_EXPR)) || 'null'); } catch {}
-        if (!d && gpuMode) await new Promise((r) => setTimeout(r, 500));
+        if (!d && (gpuMode || allowFb)) await new Promise((r) => setTimeout(r, 500));
       }
       // OT3-960: a WebGPU client on a software adapter fails (except the SwiftShader mode), and
       // HARNESS_GPU=intel|nvidia (run-harness.sh HARNESS_GPU_VENDOR) requires that GPU's adapter.
-      const bad = rendererVerdict(gpuMode, d, { vendor: requiredVendor() });
+      const bad = allowFb ? fallbackVerdict(allowFb, d) : rendererVerdict(gpuMode, d, { vendor: requiredVendor() });
       if (bad) { handle.close(); throw new Error(`[${name}] ${what}: ${bad}\n--- last logs ---\n${handle.logTail()}`); }
       const tag = rendererTag(d);
       // OT3-960: the adapter per client (handle.renderer.adapterInfo), the engine's own once it has one.

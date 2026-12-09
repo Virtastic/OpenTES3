@@ -143,6 +143,20 @@ export function rendererVerdict(mode, decision, { vendor = null } = {}) {
   return null;
 }
 
+/**
+ * OT3-1065 pass 270 (s1613): the verdict for ONE client that is meant to fall back (launchClient
+ * opts.allowRendererFallback, a RegExp on the page's reason). null when the page fell back to WebGL2
+ * for a matching reason, else why the run stops. Every other client keeps rendererVerdict: the
+ * default still stops a client that falls back.
+ */
+export function fallbackVerdict(allow, decision) {
+  if (!(allow instanceof RegExp)) return 'allowRendererFallback must be a RegExp on the fallback reason';
+  if (!decision) return 'the page made no renderer decision, so there was no fallback to check';
+  if (decision.chosen !== 'webgl2' || !decision.fellBack) return `expected a WebGL2 fallback (${allow}), the client ran ${rendererTag(decision)}`;
+  if (!allow.test(String(decision.reason || ''))) return `the client fell back for ${decision.reason || '?'}, expected ${allow}`;
+  return null;
+}
+
 // Same names, same order as OMW_SOFTWARE_ADAPTER in play/index.html and kSoftwareNames in
 // wasm-build/webgpu/wg_adapter.hpp (server/test/renderer-select.test.ts pins all three).
 export const SOFTWARE_ADAPTER = /swiftshader|llvmpipe|lavapipe|softpipe|microsoft basic render|basic render driver/i;
