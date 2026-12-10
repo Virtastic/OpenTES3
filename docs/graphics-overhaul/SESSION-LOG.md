@@ -3064,3 +3064,15 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   three region stills). ~10 h 05 on 1 lane. New cut order: high SSAO > vd24k->16k > HDR > bloom > god rays > PBR/gen maps
   > water; mid SSAO > HDR > bloom > PBR/gen maps > water > haze.
 - hotfix15-whats-new player half: the new features and their off switches. Notes only, no run, no bake.
+
+## Pass 299 (2026-12-10, head `d3654e47b` = hotfix 15): hotfix 16 stack rebased into one diff
+
+- `~/opentes3-work/gfx-diffs-combined/hf16-stack-d3654e47b.diff` (42 files): r3-39..43 + r4-46 + r4-47 + fixups, in that
+  order; `git apply --check` on `d3654e47b` rc 0. Per-item `hf16-NN-*.diff` written beside it; r3/r4 originals untouched.
+  smaa.omwfx moved 39 -> 43. All `[fx]` name lists carry round 2 + grass + the 7 new names (configcheck's lacked round 2 on
+  head: fixed in the stack). gpu-class iGPU full-tier case expects contact/distland false.
+- Checks: 12 server test files 167 pass / 0 fail / 10 skip; tsc ok; syn-hooks 33/33 ok (11 files x 3 modes); node --check
+  6/6; perm-check scene keys identical (211, 840 sources), 26 new omwfx sources translate+validate, 0 fxc hits.
+- **Finding:** with the host shader tools linked, `webgpu-wgsl` OT3-248 (world-capture hashes) FAILS on the stack (passes
+  on `d3654e47b`): wind (r3-40) changes objects.vert/shadowcasting.vert under the checked-in capture. Must be refreshed with
+  item 40 before the bake. Look call: distant land (r3-39) now runs at high's vd 24576, not 16384. Notes only, no run, no bake.

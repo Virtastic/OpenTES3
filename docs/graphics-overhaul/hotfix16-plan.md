@@ -79,3 +79,37 @@ the served `[fx] off <name>` kill line for its row.
 landing add lines beside the same TIER table, `[fx]` names and settings blocks. All expected to be adjacent additions, as in
 pass 297. Rebase it (and then r4-46/47) on the head the coordinator bakes hotfix 15 from, once the grass commit and the
 merge conflicts in the main checkout are settled; do not rebase onto a moving head. Nothing applied, nothing built.
+
+## 5. Pass 299: the single stack on the hotfix 15 head (`d3654e47b`)
+
+**One file to apply:** `~/opentes3-work/gfx-diffs-combined/hf16-stack-d3654e47b.diff` (42 files): r3-39 -> 40 -> 41 -> 42
+-> 43 -> r4-46 -> r4-47, plus three rebase fixups. `git apply --check` on `d3654e47b`: **rc 0**. Per-item rebased diffs
+(apply in order, each on the previous; for review only): `hf16-39-distantland`, `hf16-40-wind`, `hf16-41-shore`,
+`hf16-42-stars`, `hf16-43-smaa`, `hf16-46-contactshadows`, `hf16-47-shafts-mid`, `hf16-99-rebase-fixups` (`.diff`).
+The old `r3-*`/`r4-*` diffs and `r3-stack-rebased-216774677.diff` are kept unchanged.
+
+- Both `smaa.omwfx` files moved from item 39 to item 43.
+- Every `[fx]` name list (config.ts `FX_EFFECTS`, page `OMW_FX_EFFECTS`, the toml comment, the configcheck `why`) has all
+  of round 2 (pbr, gennormals, bloom, vd24k), grass, and distland, wind, shore, stars, smaa, contact, shafts.
+- Fixups: the configcheck `why` lacked round 2's pbr/gennormals/bloom/vd24k on head (added); the page telemetry comment
+  lists the new names; `gpu-class.test.ts` (the full-tier iGPU case from round 2) now expects `contact: false, distland: false`.
+- TIER rows: round 2's `skin`, `shadowPcf`, `bloom`, high `vd: '24576'` kept; `distland`, `wind`, `contact` added.
+  **Look call:** r3-39 was drafted for high at vd 16384; it now meets high's 24576 (object paging min size 0.003, lod
+  factor 1.5, composite 1024 at the longer reach). Watch memory and s989 cost in the proof; `?distland=0` is the cut.
+- Interior shafts' `__shafts` block sits right after `__godrays` (round 2 moved the actors comment it was anchored on).
+
+Checks on a scratch archive of `d3654e47b` with the stack applied (no docker, no harness, no bake):
+- Server tests via capped.sh (configcheck, configcheck-production, contactshafts, edgeaa, fx-killlist, fx-telemetry,
+  godrays, gpu-class, lookab, omwfx-fxc, waterlook, webgpu-wgsl): 177 tests, 167 pass, 0 fail, 10 skip without the host
+  shader tools; **with `deps` + `.tools` linked in (so the WebGPU corpus tests run): 1 FAIL**, `webgpu-wgsl` "OT3-248: every
+  ShaderManager source of a WebGPU world capture has the hash permutations.mjs gives it": `compatibility/shadowcasting.vert`
+  and many `compatibility/objects.vert` permutations differ. Same test on bare `d3654e47b`: pass. Cause: r3-40 wind sway
+  edits objects.vert and shadowcasting.vert, and the checked-in world capture holds the old sources' hashes. The corpus
+  test (every permutation expands, translates, validates) **passes** with the stack. Earlier passes ran without the tools,
+  so the test was skipped and this was not seen. **Before the bake:** refresh the capture (or its expected hashes) as part
+  of item 40, or the peer image's `npm test` fails. Not fixed here (needs a WebGPU world capture, i.e. a run). tsc --noEmit ok.
+- syn-hooks 3 modes (plain, TEST_HOOKS, `-D__EMSCRIPTEN__`) on the 11 changed C++ files: **33/33 ok**.
+- `node --check` on the 6 inline scripts of the stacked index.html: all ok.
+- `r3-perm-check.mjs` (`d3654e47b` vs stack): **scene key list identical (211 keys, 840 scene sources both)**; omwfx keys
+  26 -> 36 (smaa 3, contact 3, shafts 4); the 26 new sources through `translate` (glslang -> SPIR-V -> naga): **26/26 ok,
+  0 fxc hits**.
