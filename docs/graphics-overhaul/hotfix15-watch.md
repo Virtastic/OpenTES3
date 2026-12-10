@@ -43,8 +43,8 @@ WebGPU failures are also their own lines: `[gpu] device lost (WebGPU context los
 
 | missing | why it matters | cost to add |
 |---|---|---|
-| **which post effects are on** (`fx=`, OT3-1731) | without it, "an igpu session still runs godrays/SSAO" (a cap miss) and "frame time with SSAO on vs off" cannot be read; the cut decision per effect rests on tier as a proxy | page only: one `omwFxTelemetry()` joining the live `[Post Processing]` chain names plus `hdr`/`adapt`/`volfog`/`rw` flags, ~15 lines + a Lua-runner-free unit test; a server histogram label `fx` would be a cardinality risk, so log-grep it (no server change) or add one counter `opentes3_client_fx_sessions_total{fx,gpu}` (~20 lines + test). Needs an engine rebake (page lives in the engine image) |
-| **browser family** | a fallback spike per family (the Firefox risk, pass 271) cannot be split; `adapterDesc` and `adapter` hint at the vendor, not the browser | page: append ` fam=` + `omwBrowserFamily(navigator.userAgent)` (already computed, ~2367), one line; server: add `family` to `frame_ms_by_gpu` or a new `opentes3_client_renderer_sessions_total{renderer,family,fallback}` counter, ~25 lines + test. Rebake |
+| ~~which post effects are on~~ **done (OT3-1731)**: ` fx=` lists the effects the boot's settings.cfg defaults layer turns on (`ssao,godrays,volfog,hdr,adapt,filmic,caustics,foam,uwcolor`, plus `igpucap` when the iGPU cap changed the tier; `-` = none), and ` fxOff=` the server's `[fx] off` kill list when it is not empty (OT3-1742). A player's saved Options can still change the chain after boot; fx= does not see that | grep `fx=` per gpu class; no server metric yet (cardinality: log-grep it) | needs the engine rebake that carries it |
+| ~~browser family~~ **done (OT3-1731)**: ` fam=` = `omwBrowserFamily(navigator.userAgent)` (chrome-desktop, chrome-android, edge, firefox, safari, other) on every `[telemetry]` line | server counter split by family is still open (~25 lines + test, tier2 rebuild) | rebake |
 | `renderer=` on frame-time metrics | `frame_ms_by_gpu` has no renderer label; only draws do. So "WebGPU slower than WebGL2 on igpu" needs log greps | server only, add the label (6 lines + test), tier2 rebuild |
 | renderer label on a default-WebGL2 boot | `observeClientDraws` files every line without `renderer=webgpu` as webgl2 (correct, but a family outside `webgpuFor` and a fallback look alike) | covered by the family/fallback counter above |
 | fallback counts as a metric | `rFallback=` is only in the log text | in the same counter as family |
@@ -149,7 +149,8 @@ it is known.
   the CDN purge step ran; it is not a reason to cut.
 - **All families at once:** our build. Use the kill switch (below) first, then read.
 
-Until ` fam=` lands, approximate the family by `adapterDesc` (ANGLE strings name D3D11 on Windows
+Once the OT3-1731 bake is live, split by ` fam=` on the `[telemetry]` line (`T 1h | grep -o 'fam=[a-z-]*' | sort | uniq -c`).
+Before it, approximate the family by `adapterDesc` (ANGLE strings name D3D11 on Windows
 Chrome/Edge, Metal on Safari; Firefox sends its own wording) and by the players' reports.
 
 ## 5. One-line rollbacks (each with the maintainer's go-ahead)
