@@ -2851,3 +2851,11 @@ skips the cap. Leg 1 (no query): `[tier] high ... gpu=igpu cap=shadow2048,vd1228
 in the chain. Pinned by `server/test/s1614plan.test.ts` (the spoof checked in a vm; the page's omwGpuClass/omwTierGpuCap,
 when landed, class the spoof igpu and cap high; checked against rank2-all-r2 applied to a scratch copy: 4/4). Proof list run 9
 and the verdict sheet row 9 now name s1614 (WebGL2 and WebGPU runs). Not run: no bake, no sweep.
+
+## Pass 283 (2026-12-10): hotfix-15 shader portability audit (FXC, Metal)
+`hotfix15-shader-portability.md`. Every WGSL module carries `diagnostic(off, derivative_uniformity)`, so neither naga nor a
+browser's WGSL validator rejects derivatives in non-uniform flow; only FXC's unroller can fail. Hits: godrays.omwfx:156 (24-tap
+loop, implicit read; WGSL ab297ffb7addce2c), ssao.omwfx:158 (8 taps via aoViewPos -> omw_GetDepth; d1e9378d05720b57) and :190/:211
+(5-tap blurs). omwfx-fxc.test.ts fails on head on eyeadapt and will fail next on godrays and ssao: fix all three with textureLod in
+one commit before the bake. Clean: adjustments, bloomlinear, fog.glsl aerial haze, water caustics/foam (uniform branches), no
+integer-division or index hazards. Notes only, no run, no bake.

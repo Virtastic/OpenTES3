@@ -12,6 +12,8 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 | **Waiting on the maintainer** | 8 ready patches plus K34 and K1, and 7 look diffs: [`APPROVE-PATCHES.md`](APPROVE-PATCHES.md); look calls: [`look-calls.md`](look-calls.md) and the tickets named "LOOK CALL:". |
 | **Plans only (no diff)** | OT3-1412 eyeshine ([`look-OT3-1412-plan.md`](look-OT3-1412-plan.md)), OT3-1649 part 2, loading-screen pipeline prewarm ([`webgpu-pipeline-prewarm-plan.md`](webgpu-pipeline-prewarm-plan.md)). |
 
+**Pass 283:** [`hotfix15-shader-portability.md`](hotfix15-shader-portability.md): godrays and SSAO also sample with implicit derivatives in loops (same class as eyeadapt; omwfx-fxc.test.ts fails on head for all three); everything else the hotfix-15 defaults reach is clean.
+
 ## 2. Decisions
 
 **[`DECISIONS-PENDING.md`](DECISIONS-PENDING.md): every open maintainer call on one page. Read this first.**
