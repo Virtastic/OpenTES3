@@ -12623,6 +12623,46 @@ do
 end
 
 do
+  -- OT3-1063 finding 312: a NEW effect is saved within a second, not at the next 10 s pass. A
+  -- character who cast Levitate (or Water Breathing) and logged out or dropped within 10 s came
+  -- back at the mid-air (underwater) spot the logout saved with a record that had no such effect:
+  -- the restore put them in the sky with nothing holding them up, and the fall killed them.
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  e.setActive({})
+  id.markBaselineReady()
+  local function saves() local out = {} for _, ev in ipairs(e.calls.events) do if ev.name == 'mpActivesSaveOut' then out[#out + 1] = ev.body end end return out end
+  id.tick(0)
+  id.tick(10.5)
+  check('finding 312: nothing running: the first pass saves the empty set', #saves() == 1 and #saves()[1].list == 0, #saves() .. ' saves')
+  e.setActive({ { id = 'levitate', activeSpellId = '7', temporary = true, effects = {
+    { index = 10, duration = 60, durationLeft = 59, magnitudeThisFrame = 1 } } } })
+  id.tick(11)
+  id.tick(12.2)
+  local sv = saves()
+  local last = sv[#sv] and sv[#sv].list or {}
+  check('finding 312: a Levitate cast is in the saved record within about a second', #sv == 2 and last[1] and last[1].id == 'levitate',
+    #sv .. ' saves')
+  id.tick(12.6); id.tick(13.4)
+  check('finding 312: ...once (an unchanged set waits for the 10 s pass)', #saves() == 2, #saves() .. ' saves')
+  e.setActive({})
+  id.tick(14); id.tick(15.2)
+  sv = saves()
+  check('finding 312: its end clears the record within about a second too', #sv == 3 and #sv[3].list == 0, #sv .. ' saves')
+  -- The restore guard stands: no early save before the first scheduled one after the baseline.
+  fresh()
+  e = stubs.install({})
+  id = require('scripts.mp.identity')
+  e.setActive({ { id = 'levitate', activeSpellId = '8', temporary = true, effects = {
+    { index = 10, duration = 60, durationLeft = 50, magnitudeThisFrame = 1 } } } })
+  id.markBaselineReady()
+  id.tick(0); id.tick(1.2); id.tick(2.4); id.tick(5)
+  check('finding 312: the first save still waits one interval after the baseline (the restore re-adds land first)',
+    #saves() == 0, #saves() .. ' saves')
+end
+
+do
   -- OT3-712: an effect the PEER put on the avatar is marked and applied by the player script in
   -- ONE handler. global.lua used to add it and send the mark beside it; the mark landed a frame
   -- after the instance, the 0.1 s active diff saw it unmarked and declared it as cast by the

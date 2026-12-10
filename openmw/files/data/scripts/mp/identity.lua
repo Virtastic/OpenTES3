@@ -822,6 +822,14 @@ end
 -- effect for, so offline time does not count (vanilla pauses with the save) and the restore
 -- (activeSpells:add `elapsed`, magicbindings.cpp E7) can only shorten what remains.
 local MAX_SAVED_ACTIVES = 64
+local ACTIVES_PROBE_S = 1 -- finding 312: how soon a changed effect set reaches the record
+-- The set a save carries, without its timings: sorted 'id:fx,fx' entries.
+function identity.activesSetFp(list)
+    local parts = {}
+    for _, a in ipairs(list) do parts[#parts + 1] = tostring(a.id) .. ':' .. table.concat(a.effects or {}, ',') end
+    table.sort(parts)
+    return table.concat(parts, '|')
+end
 local function snapActivesForSave()
     local out = {}
     local ok = pcall(function()
@@ -1485,15 +1493,27 @@ function identity.tick(now)
     -- cure or an expiry clears the record too.
     -- The first save waits one interval: a restore's re-adds must be on the body before a
     -- snapshot of it can replace the record's copy.
+    -- OT3-1063 finding 312: ...and AT ONCE (within ACTIVES_PROBE_S) when the SET changes, once the
+    -- first scheduled save has gone. A Levitate cast and a logout or drop within the 10 s left the
+    -- record without it while the saved pose was the mid-air one: the restore put the character
+    -- in the sky with nothing holding it up, and the fall killed it (Water Breathing underwater:
+    -- the same, drowning). Only the set (record ids and effects) triggers; `elapsed` alone waits.
     step('identity.activesSave', function()
         if baselineReady and nextAt.activesSave == 0 then nextAt.activesSave = now + INTERVALS.activesSave end
-        if baselineReady and now >= nextAt.activesSave then
-            nextAt.activesSave = now + INTERVALS.activesSave
+        local due = baselineReady and now >= nextAt.activesSave
+        local probe = baselineReady and not due and last.activesFp ~= nil and now >= (nextAt.activesProbe or 0)
+        if due or probe then
             local list = snapActivesForSave()
-            if list and (#list > 0 or last.activesSaved ~= 0) then
+            if probe then nextAt.activesProbe = now + ACTIVES_PROBE_S end
+            local fp = list and identity.activesSetFp(list) or nil
+            if probe and (fp == nil or fp == last.activesFp) then return end
+            nextAt.activesSave = now + INTERVALS.activesSave
+            nextAt.activesProbe = now + ACTIVES_PROBE_S
+            if list and (#list > 0 or last.activesSaved ~= 0 or probe) then
                 core.sendGlobalEvent('mpActivesSaveOut', { list = list })
                 last.activesSaved = #list
             end
+            if fp then last.activesFp = fp end
         end
     end)
 
