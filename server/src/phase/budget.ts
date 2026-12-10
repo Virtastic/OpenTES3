@@ -146,47 +146,62 @@ export class PhaseBudget {
     else { r?.delete(key); if (r?.size === 0) this.regionKeys.delete(region); }
   }
 
-  /** The oldest idle slot (nobody near) of `cellKey`, or of any cell of `region` whose release
-   *  frees a region bit. Undefined: none can be given up. */
-  private idleVictim(scope: { cellKey: string } | { region: string }): [string, string] | undefined {
+  /** The oldest idle slot (nobody near) of `cellKey`. Undefined: none can be given up. */
+  private idleVictim(cellKey: string): [string, string] | undefined {
     let best: [string, string, number] | undefined;
-    const consider = (cellKey: string, slots: Map<string, Slot>) => {
-      for (const [key, s] of slots) {
-        if (s.idleSince === undefined) continue;
-        if ('region' in scope && this.regionKeys.get(scope.region)?.get(key) !== 1) continue;
-        if (!best || s.idleSince < best[2] || (s.idleSince === best[2] && `${cellKey}\0${key}` < `${best[0]}\0${best[1]}`)) best = [cellKey, key, s.idleSince];
-      }
-    };
-    if ('cellKey' in scope) {
-      const slots = this.admitted.get(scope.cellKey);
-      if (slots) consider(scope.cellKey, slots);
-    } else {
-      for (const [cellKey, slots] of this.admitted) if (this.deps.regionOf(cellKey) === scope.region) consider(cellKey, slots);
+    for (const [key, s] of this.admitted.get(cellKey) ?? []) {
+      if (s.idleSince === undefined) continue;
+      if (!best || s.idleSince < best[2] || (s.idleSince === best[2] && key < best[1])) best = [cellKey, key, s.idleSince];
     }
     return best ? [best[0], best[1]] : undefined;
+  }
+
+  /** The key of `region` whose release frees an engine bit with nobody near losing anything: idle
+   *  in EVERY cell that holds it (OT3-1063 finding 341: a holder who walked off a cell border is
+   *  admitted in two or three cells; only single-cell keys used to count, so a newcomer waited out
+   *  the whole grace as base). Oldest by when the key last had anyone near. Returns its cells. */
+  private regionVictim(region: string): { key: string; cells: string[] } | undefined {
+    const byKey = new Map<string, { cells: string[]; idle: number; busy: boolean }>();
+    for (const [cellKey, slots] of this.admitted) {
+      if (this.deps.regionOf(cellKey) !== region) continue;
+      for (const [key, s] of slots) {
+        let e = byKey.get(key);
+        if (!e) byKey.set(key, (e = { cells: [], idle: -Infinity, busy: false }));
+        e.cells.push(cellKey);
+        if (s.idleSince === undefined) e.busy = true;
+        else e.idle = Math.max(e.idle, s.idleSince);
+      }
+    }
+    let best: { key: string; cells: string[]; idle: number } | undefined;
+    for (const [key, e] of byKey) {
+      if (e.busy) continue;
+      if (!best || e.idle < best.idle || (e.idle === best.idle && key < best.key)) best = { key, cells: e.cells.sort(), idle: e.idle };
+    }
+    return best ? { key: best.key, cells: best.cells } : undefined;
   }
 
   /** Can (cellKey, key) be admitted now, giving up idle slots if that makes room? Nothing is given
    *  up unless the admission then goes through (OT3-1063 finding 340: a cell victim released for a
    *  waiter the region cap still refused dropped a friend's overlay and re-sent the cell for nothing). */
   private makeRoom(cellKey: string, key: string, changed: Set<string>): boolean {
-    const cellVictim = (this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell ? this.idleVictim({ cellKey }) : undefined;
+    const cellVictim = (this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell ? this.idleVictim(cellKey) : undefined;
     if ((this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell && !cellVictim) return false;
     const region = this.deps.regionOf(cellKey);
     const r = this.regionKeys.get(region);
-    let regionVictim: [string, string] | undefined;
+    let regionVictim: { key: string; cells: string[] } | undefined;
     if (!r?.has(key) && (r?.size ?? 0) >= this.caps.perRegion) {
       // The cell victim frees a region bit itself when its key is held by that cell alone.
       const cellFreesBit = cellVictim !== undefined && r?.get(cellVictim[1]) === 1;
       if (!cellFreesBit) {
-        regionVictim = this.idleVictim({ region });
+        regionVictim = this.regionVictim(region);
         if (!regionVictim) return false;
       }
     }
     if (cellVictim) { this.release(cellVictim[0], cellVictim[1]); changed.add(cellVictim[0]); }
-    if (regionVictim && this.admitted.get(regionVictim[0])?.has(regionVictim[1])) {
-      this.release(regionVictim[0], regionVictim[1]);
-      changed.add(regionVictim[0]);
+    for (const c of regionVictim?.cells ?? []) {
+      if (!this.admitted.get(c)?.has(regionVictim!.key)) continue;
+      this.release(c, regionVictim!.key);
+      changed.add(c);
     }
     return true;
   }
@@ -194,9 +209,9 @@ export class PhaseBudget {
   /** OT3-269: could a NEW key (one no cell of the region holds yet) be admitted in `cellKey`
    *  right now, counting idle slots that would be given up for it? Read-only. */
   hasRoom(cellKey: string): boolean {
-    if ((this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell && !this.idleVictim({ cellKey })) return false;
+    if ((this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell && !this.idleVictim(cellKey)) return false;
     const region = this.deps.regionOf(cellKey);
-    if ((this.regionKeys.get(region)?.size ?? 0) >= this.caps.perRegion && !this.idleVictim({ region })) return false;
+    if ((this.regionKeys.get(region)?.size ?? 0) >= this.caps.perRegion && !this.regionVictim(region)) return false;
     return true;
   }
 

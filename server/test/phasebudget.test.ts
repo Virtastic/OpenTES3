@@ -201,6 +201,29 @@ test('budget: an idle slot is never given up for a waiter the region cap still r
   assert.equal(changed.has('B'), false, 'nothing re-sent to the peer');
 });
 
+// OT3-1063 finding 341: a key idle in EVERY cell that holds it (its holder walked off a cell
+// border, where cellsVisible admits the key in two or three cells) was never a region victim:
+// only a key held by one cell was. A newcomer in a full region waited out the whole grace
+// (30 s), simulated as base on the peer (invisible obstacles, attacks from unseen NPCs).
+test('budget: a key idle in all of its cells is given up for a region waiter', () => {
+  let now = 0;
+  const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 4, perRegion: 2, releaseGraceMs: 30_000 }, { regionOf: () => 'r', now: () => now });
+  b.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(1)], ['C', 'k2', D(1)]]));
+  now = 1_000; // k2's holder walks away from B and C (online elsewhere); k3 arrives in A
+  const changed = b.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(0, 1)], ['C', 'k2', D(0, 1)], ['A', 'k3', D(1)]]));
+  assert.equal(b.isCapped('A', 'k3'), false, 'k3 is admitted at once');
+  assert.deepEqual([b.activeKeys('A'), b.activeKeys('B'), b.activeKeys('C')], [['k1', 'k3'], [], []]);
+  assert.equal(b.hasRoom('A'), false);
+  assert.deepEqual([...changed].sort(), ['A', 'B', 'C']);
+  // A key still near in one cell is never given up (it frees no bit).
+  now = 2_000;
+  const b2 = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 4, perRegion: 2, releaseGraceMs: 30_000 }, { regionOf: () => 'r', now: () => now });
+  b2.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(1)], ['C', 'k2', D(1)]]));
+  b2.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(0, 1)], ['C', 'k2', D(1)], ['A', 'k3', D(1)]]));
+  assert.equal(b2.isCapped('A', 'k3'), true);
+  assert.deepEqual(b2.activeKeys('B'), ['k2'], 'nothing given up for nothing');
+});
+
 test('budget: the alert fires once per crossing and is a gauge an operator can alert on', () => {
   const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 2, alertPerCell: 2 }, { regionOf: () => 'r', now: () => 0 });
   b.reconcile(demandOf([['X', 'a', D(1)], ['X', 'b', D(1)]]));
