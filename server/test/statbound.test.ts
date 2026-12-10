@@ -52,7 +52,9 @@ test('cheat: a base of 250 does not land, and the honest keys beside it still do
   const send = setup(doc);
   assert.equal(send('PlayerSkills', { acrobatics: 250, athletics: 41 }), true);
   const acro = doc.stats?.skills?.acrobatics ?? -1;
-  assert.ok(acro >= 100 && acro <= 110, `acrobatics stored ${acro}`);
+  // Finding 360 (OT3-1753): a stored character's bound is 200, so 250 is clamped to 200 and the
+  // 15-point raise bucket paces the rest: at most 100 + 15 lands, never 250.
+  assert.ok(acro >= 100 && acro <= 115, `acrobatics stored ${acro}`);
   assert.equal(doc.stats?.skills?.athletics, 41);
   // A malformed body is still refused whole.
   send('PlayerSkills', { acrobatics: 100, athletics: -5 });
