@@ -262,6 +262,9 @@ export interface Player {
   goldOpWindow?: { at: number; n: number }; // OT3-174: the last exterior spot they left, for "nearest shrine"
   // When the level last stepped up: one step per window (playerstate.ts handleLevel).
   levelStepAt?: number;
+  // Finding 361: the highest level-up refused for its rate (the client kept it): the next claim
+  // one above it is a rate-held step, not a level_jump (playerstate.ts handleLevel).
+  levelRefused?: number;
   // When each bar's MAXIMUM last stepped (a level-up); one step per window per stat.
   baseStepAt?: Partial<Record<'hp' | 'mp' | 'ft', number>>;
   // OT3-1090: when this session's character creation ended (ChargenComplete's edge): the health

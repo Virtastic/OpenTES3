@@ -1469,6 +1469,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     if (!ctx.harness && player.levelStepAt !== undefined && nowMs - player.levelStepAt < LEVEL_STEP_MS
       && !earnedQuickStep(hadStats?.levelProgress?.progress, level - had, parseLevelProgress(body)?.progress)) {
       noteGain(ctx, player, 'level_rate', { from: had, to: level });
+      noteRefusedStep(player, had, level);
       return no('level_rate');
     }
     // #369: stamped only for an ACCEPTED step -- a refused jump used to start the window too,
@@ -1479,6 +1480,20 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
       progressCheck.noteLevelUp(player, had, level, nowMs);
     }
   }
+  // OT3-1063 (finding 361): a claim one above a step the server itself refused for its rate is
+  // the client that kept that level (nothing corrects it) levelling again, not a jump. One level
+  // lands (this window's step), the rest is refused as level_rate and the client says it again.
+  if (had !== undefined && level - had >= LEVEL_JUMP_LIMIT && player.levelRefused !== undefined
+    && player.levelRefused > had && level <= player.levelRefused + 1) {
+    noteGain(ctx, player, 'level_rate', { from: had, to: level });
+    noteRefusedStep(player, had, level);
+    player.levelStepAt = nowMs; cureCheck.noteCause(player, 'level');
+    progressCheck.seed(player, hadStats?.levelProgress?.progress);
+    progressCheck.noteLevelUp(player, had, had + 1, nowMs);
+    ctx.store.update(player.charId, (doc) => (doc.stats = { ...doc.stats, level: had + 1 }), 'now');
+    return no('level_rate');
+  }
+  if (player.levelRefused !== undefined && (had === undefined || level >= player.levelRefused)) delete player.levelRefused;
   if (had !== undefined && level - had >= LEVEL_JUMP_LIMIT) {
     // REFUSED, not merely counted. A level moves by one at a time in Morrowind: there is no
     // legitimate path that produces a jump this size, so unlike the inventory bar below there
@@ -1528,6 +1543,14 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     ...(skillProgress ? { skillProgress } : {}),
   }), progressOnly ? 'sweep' : 'now');
   return true;
+}
+
+/** OT3-1063 (finding 361): remember a level-up refused for its rate. Only a claim one above the
+ *  stored level (or one above the last refused claim) counts, so the allowance grows one level per
+ *  refused honest step and never by a declared jump; each level still lands one window apart. */
+function noteRefusedStep(player: Player, had: number, level: number): void {
+  const top = player.levelRefused !== undefined && player.levelRefused > had ? player.levelRefused : had;
+  if (level === top + 1) player.levelRefused = level;
 }
 
 /** OT3-1063 (finding 039): a level-up inside LEVEL_STEP_MS of the last one is honest when the
