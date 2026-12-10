@@ -8,6 +8,8 @@
 #include <components/esm3/loadligh.hpp>
 #include <components/fallback/fallback.hpp>
 #include <components/sceneutil/lightcommon.hpp>
+#include <components/sceneutil/webclamps.hpp>
+#include <components/settings/values.hpp>
 
 #include "lightcontroller.hpp"
 #include "lightmanager.hpp"
@@ -124,6 +126,17 @@ namespace SceneUtil
         lightSource->setRadius(radius);
 
         configureLight(light, radius, isExterior);
+#ifdef __EMSCRIPTEN__
+        // OT3-1171 SG1+SG2+MD4: a model-less glow light is never brighter than its colour and reaches
+        // its record radius (the light manager multiplies radii by "light radius multiplier").
+        // Negative lights are MD1's, left alone. configureLight keeps the attenuation on the record radius.
+        if (esmLight.mModelless && !esmLight.mNegative && Settings::shaders().mWebModellessLightClamp)
+        {
+            light->setConstantAttenuation(WebClamps::sModellessConstantAttenuation);
+            lightSource->setRadius(
+                WebClamps::modellessReach(radius, Settings::shaders().mLightRadiusMultiplier));
+        }
+#endif
 
         osg::Vec4f diffuse = esmLight.mColor;
         osg::Vec4f specular = esmLight.mColor; // ESM format doesn't provide specular

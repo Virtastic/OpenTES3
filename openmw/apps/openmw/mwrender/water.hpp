@@ -134,6 +134,10 @@ namespace MWRender
 
         osg::Vec3d getPosition() const;
 
+        // OT3-1517 IW1: read by the water shader updater (interior lamp glint).
+        bool isInterior() const { return mInterior; }
+        float getWaterLevel() const { return mTop; }
+
         void processChangedSettings(const Settings::CategorySettingVector& settings);
 
         void showWorld(bool show);

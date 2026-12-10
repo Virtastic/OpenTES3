@@ -1,0 +1,108 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// See WASM_ADAPTATIONS.md at the repository root.
+#ifndef OPENMW_COMPONENTS_SCENEUTIL_WEBCLAMPS_H
+#define OPENMW_COMPONENTS_SCENEUTIL_WEBCLAMPS_H
+
+// OT3-1065 rank 6: the original game's clamps and distances, back on the web build. Pure
+// functions (no OSG, no settings) so the host test (server/test/webclamps.test.ts) compiles and
+// runs them as they are. Each caller reads its own on/off setting; off keeps upstream's value.
+
+#include <algorithm>
+#include <cmath>
+#include <string_view>
+
+namespace SceneUtil::WebClamps
+{
+    struct Range
+    {
+        float mStart;
+        float mEnd;
+    };
+
+    // OT3-1194 F2: the factor configureAmbient raised a dark interior's ambient by (minimum interior
+    // brightness / luminance), applied to the cell's fog colour too, at most 3x, so the far wall fades
+    // to a colour as bright as the room around it. A black ambient (set to the floor outright) and a
+    // room already above the floor keep the fog as authored (1).
+    inline float interiorFogBoost(float luminance, float minimumLuminance)
+    {
+        if (!(luminance > 0.f) || luminance >= minimumLuminance)
+            return 1.f;
+        return std::min(minimumLuminance / luminance, 3.f);
+    }
+
+    // OT3-1326 U1: Morrowind's underwater visibility, the formula upstream keeps for "use distant
+    // fog = false": the view distance capped at 7168, starting at (1 - underwaterFog) of it.
+    // underwaterFog is the weather's hourly value outdoors, Water_UnderwaterIndoorFog indoors.
+    inline Range classicUnderwaterFog(float viewDistance, float underwaterFog)
+    {
+        const float end = std::min(viewDistance, 7168.f);
+        return Range{ end * (1.f - underwaterFog), end };
+    }
+
+    // OT3-1171 SG1+SG2+MD4: a light with no model (a glow fill light: sea glow, mushrooms, the
+    // Ghostfence) gets constant attenuation 1, so it is never brighter than its own colour, and the
+    // record's reach: the light manager multiplies every radius by "light radius multiplier", so
+    // divide it back out here.
+    inline float modellessReach(float radius, float radiusMultiplier)
+    {
+        return radius / std::max(radiusMultiplier, 1.f);
+    }
+    constexpr float sModellessConstantAttenuation = 1.f;
+
+    // OT3-1269 MD3+LE1: the exterior point-light day cap, the scalar twin of dayCapPoint in
+    // files/shaders/lib/light/clamp.glsl. Headroom is what the sun and ambient leave below 1; the
+    // point lights' sum rolls off into it (soft knee) instead of adding on top of full daylight.
+    inline float dayCapPoint(float point, float sunBase)
+    {
+        const float head = std::max(0.f, 1.f - sunBase);
+        const float h = std::max(head, 1e-3f);
+        return head * (1.f - std::exp(-std::max(point, 0.f) / h));
+    }
+
+    // OT3-1312 GL1: particle systems that are light sources in the fiction (fire, frost and storm
+    // atronachs, ancestor ghosts, bonelords, Sleepers, specters, Dagoth Ur, the Heart, the portals,
+    // Karstaag's fire, the Ghostfence sparkle, summon glows). Every particle system in these NIFs is
+    // drawn as an emitter at level g (ambient and diffuse 0, emission g) whatever the room's light.
+    // 0 = not on the list. Takes a VFS-normalised path ("meshes/r/atronach_fire.nif").
+    inline float selfLitParticleLevel(std::string_view path)
+    {
+        struct Entry
+        {
+            std::string_view mName;
+            float mLevel;
+        };
+        static constexpr Entry sList[] = {
+            { "r/atronach_fire.nif", 1.f },
+            { "r/atronach_frost.nif", 1.f },
+            { "r/atronach_storm.nif", 1.f },
+            { "r/ancestorghost.nif", 0.7f },
+            { "r/bonelord.nif", 0.7f },
+            { "r/bonewalker.nif", 0.7f },
+            { "r/ascendedsleeper.nif", 0.7f },
+            { "r/dwarvenspecter.nif", 0.7f },
+            { "r/dagothr.nif", 0.8f },
+            { "r/heart_akulakhan.nif", 1.f },
+            { "i/active_dag_port10.nif", 1.f },
+            { "i/in_strong_portal_chamber.nif", 1.f },
+            { "i/bm_ka_bluefire.nif", 1.f },
+            { "x/ex_gg_particles_01.nif", 1.f },
+            { "amalexia_summon.nif", 1.f },
+            { "spriggan_summon.nif", 1.f },
+            { "xspriggan_summon.nif", 1.f },
+            { "smoke_green.nif", 1.f },
+            { "f/active_blight_small.nif", 1.f },
+            { "f/active_blight_medium.nif", 1.f },
+        };
+        constexpr std::string_view prefix = "meshes/";
+        if (path.substr(0, prefix.size()) != prefix)
+            return 0.f;
+        path.remove_prefix(prefix.size());
+        for (const Entry& e : sList)
+            if (path == e.mName)
+                return e.mLevel;
+        return 0.f;
+    }
+}
+
+#endif

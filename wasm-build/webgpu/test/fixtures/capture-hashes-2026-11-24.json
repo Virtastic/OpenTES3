@@ -1,7 +1,7 @@
 {
  "format": "omw-capture-hashes/1",
  "origin": "?nomw&skipintro=1&start=Village&renderer=webgpu&shaderlog=1 on morrowind:webgpu (06d58973), Chrome on the Arc A750, 2026-11-24",
- "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too; OT3-1045 raised the web's max lights from 16 to 32 (the maxLights global define every lit source expands): those entries are recomputed host expansions; OT3-1048 blends the shadow cascades in shadows_fragment.glsl (every shadowed source): those entries are recomputed host expansions (one shadow map, as captured); OT3-1104 dithers the scene shaders' final colour (objects, terrain, sky, ...) and the adjustments pass's output: those entries are recomputed host expansions too; OT3-1110 adds the highlight shoulder to the adjustments pass: its entries are recomputed host expansions; OT3-1175 adds the sky-light split to the lighting shader (every lit source, objects and terrain): those entries are recomputed host expansions; OT3-1242 adds the normalMapFollowsDiffuse / specularMapFollowsDiffuse defaults (objects, groundcover and the sources ShaderManager expands with them): those entries are recomputed host expansions",
+ "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too; OT3-1045 raised the web's max lights from 16 to 32 (the maxLights global define every lit source expands): those entries are recomputed host expansions; OT3-1048 blends the shadow cascades in shadows_fragment.glsl (every shadowed source): those entries are recomputed host expansions (one shadow map, as captured); OT3-1104 dithers the scene shaders' final colour (objects, terrain, sky, ...) and the adjustments pass's output: those entries are recomputed host expansions too; OT3-1110 adds the highlight shoulder to the adjustments pass: its entries are recomputed host expansions; OT3-1175 adds the sky-light split to the lighting shader (every lit source, objects and terrain): those entries are recomputed host expansions; OT3-1242 adds the normalMapFollowsDiffuse / specularMapFollowsDiffuse defaults (objects, groundcover and the sources ShaderManager expands with them): those entries are recomputed host expansions; hotfix 15 (SW2 shadow PCF uniforms in shadows_fragment, C1 skin in objects.frag, rank6 day cap / particle clamp in the lighting and clamp includes) changes every lit objects/terrain source: those entries are recomputed host expansions",
  "entries": [
   {
    "key": "compatibility/gui.vert",
@@ -35,29 +35,29 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "762334e40c0bf727",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was d42f1923e1bf3780; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "b86fd2227645147d",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 762334e40c0bf727); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "8a7c529f97202498",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was 4af5b2fd0b0c86ea; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "86e0eccb7bcd1a05",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 8a7c529f97202498); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "dd40342b7573f401",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was a548e48db81138f0; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "563d3c5600c97f65",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was dd40342b7573f401); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "80b2319bc52a01f5",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was 35ca4614ec7f8c67; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "c9bf97efb5aabf71",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 80b2319bc52a01f5); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
    "osgDefines": "#define FORCE_OPAQUE 1\n",
-   "hash": "80b2319bc52a01f5",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was d603a7f0ac1ea64f; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "bad677371b029e55",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 80b2319bc52a01f5); hash from permutations.mjs"
   },
   {
    "key": "compatibility/ripples_blobber.frag|rippleMapSize=1024.0",
@@ -70,13 +70,13 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "7b2768f5b16794d8",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was 156fc52361a0292a; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "2fe78be9e8dfab78",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7b2768f5b16794d8); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "ddd427ccdaae293b",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was 6d9ca0dd47b6631b; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "e978b56d606acdbc",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was ddd427ccdaae293b); hash from permutations.mjs"
   },
   {
    "key": "compatibility/terrain_composite.vert|blendMap=0|textureMatrixUniforms=0,1",
@@ -89,23 +89,23 @@
   },
   {
    "key": "compatibility/terrain.vert|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=1",
-   "hash": "2cf74bfcbe9cf047",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was 65122adb8065ac72; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "1e856e795b12cdf9",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 2cf74bfcbe9cf047); hash from permutations.mjs"
   },
   {
    "key": "compatibility/terrain.frag|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=1",
-   "hash": "11fbf34d651c7b62",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was 7604666474052179; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "681add33d2dd358a",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 11fbf34d651c7b62); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "7dd6a63a7bf39213",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was be48d971d9835474; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "2f34970dfb98f4d4",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7dd6a63a7bf39213); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "c1996d9c5e7a7dab",
-   "recomputed": "OT3-1242: normalMapFollowsDiffuse/specularMapFollowsDiffuse defaults in shadermanager.cpp (was 2230028a2f64aaa1; the fixture update was lost in its cherry-pick); hash from permutations.mjs"
+   "hash": "52e30250d029ec4d",
+   "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was c1996d9c5e7a7dab); hash from permutations.mjs"
   },
   {
    "key": "compatibility/sky.vert|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0",

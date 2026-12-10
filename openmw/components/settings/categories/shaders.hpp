@@ -46,6 +46,11 @@ namespace Settings
         SettingValue<int> mMaxLights{ mIndex, "Shaders", "max lights", makeClampSanitizerInt(2, 64) };
         SettingValue<float> mMinimumInteriorBrightness{ mIndex, "Shaders", "minimum interior brightness",
             makeClampSanitizerFloat(0, 1) };
+        // OT3-1065 rank 6 (web build): the original's clamps. All default true; false = upstream.
+        SettingValue<bool> mWebLightDayCap{ mIndex, "Shaders", "web light day cap" };
+        SettingValue<bool> mWebModellessLightClamp{ mIndex, "Shaders", "web modelless light clamp" };
+        SettingValue<bool> mWebParticleClamp{ mIndex, "Shaders", "web particle clamp" };
+        SettingValue<bool> mWebSelfLitParticles{ mIndex, "Shaders", "web self-lit particles" };
         SettingValue<bool> mAntialiasAlphaTest{ mIndex, "Shaders", "antialias alpha test" };
         SettingValue<bool> mAdjustCoverageForAlphaTest{ mIndex, "Shaders", "adjust coverage for alpha test" };
         SettingValue<bool> mSoftParticles{ mIndex, "Shaders", "soft particles" };

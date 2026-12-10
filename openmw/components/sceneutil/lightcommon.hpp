@@ -26,6 +26,8 @@ namespace SceneUtil
         bool mPulse;
         bool mPulseSlow;
         bool mOffDefault;
+        // OT3-1171: a light record with no model (a glow fill light); false for ESM4.
+        bool mModelless = false;
 
         osg::Vec4 mColor;
         float mRadius;

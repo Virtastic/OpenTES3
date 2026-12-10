@@ -186,6 +186,7 @@ void main(void)
     vec3 sunDiffuse, sunAmbient, unusedSpecular1, pointDiffuse, pointAmbient, unusedSpecular2;
     directionalLighting(viewDir, viewNormal, shininess, sunDiffuse, sunAmbient, unusedSpecular1);
     pointLighting(clipToScreen(gl_Position), viewDir, viewPos.xyz, viewNormal, shininess, pointDiffuse, pointAmbient, unusedSpecular2);
+    pointDiffuse = dayCapPoint(pointDiffuse, sunDiffuse + sunAmbient); // OT3-1269 (unshadowed per vertex)
     shadedLighting = pointDiffuse + pointAmbient + sunAmbient;
     passLighting = shadedLighting + sunDiffuse;
     clampLighting(shadedLighting);

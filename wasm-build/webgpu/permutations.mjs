@@ -76,6 +76,9 @@ Object.assign(GLOBAL_DEFINES, {
   // OT3-1199: [Shaders] pbr lite = false (settings-default.cfg; renderingmanager.cpp defines pbrLite).
   // The page turns it on per tier (play/index.html TIER.pbr): GLOBAL_DEFINE_SETS expands both.
   pbrLite: '0',
+  // OT3-1188 FL1: [Shaders] web particle clamp = true (settings-default.cfg; renderingmanager.cpp defines
+  // webParticleClamp, lib/light/clamp.glsl). ?pclamp=0 is a WebGL2 A/B switch only: the corpus has 1.
+  webParticleClamp: '1',
 });
 
 const STEREO = { useOVR_multiview: '0', numViews: '1' }; // Stereo::shaderStereoDefines, no multiview on the web

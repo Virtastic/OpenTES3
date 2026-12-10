@@ -209,6 +209,7 @@ void main(void)
         vec3 sunDiffuse, sunAmbient, sunSpecular, pointDiffuse, pointAmbient, pointSpecular;
         directionalLighting(viewDir, viewNormal, shininess, sunDiffuse, sunAmbient, sunSpecular);
         pointLighting(screenCoord, viewDir, passViewPos, viewNormal, shininess, pointDiffuse, pointAmbient, pointSpecular);
+        pointDiffuse = dayCapPoint(pointDiffuse, sunDiffuse + sunAmbient); // OT3-1269 (unshadowed per vertex)
         shadedLighting = diffuseColor * pointDiffuse + ambientColor * (pointAmbient + sunAmbient) + emissionColor * emissiveMult;
         shadedSpecular = specularColor * pointSpecular * specStrength;
         passLighting = shadedLighting + diffuseColor * sunDiffuse;

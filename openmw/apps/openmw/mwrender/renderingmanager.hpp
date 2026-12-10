@@ -155,6 +155,10 @@ namespace MWRender
         void configureAerialHaze(float fogDepthRatio, float height); // OT3-1186
         void configureFog(
             float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& colour);
+#ifdef __EMSCRIPTEN__
+        // OT3-1269: the scene root's webDayCap uniform (0 interiors, the setting outdoors).
+        void setWebDayCap(bool on);
+#endif
 
         void addCell(const MWWorld::CellStore* store);
         void removeCell(const MWWorld::CellStore* store);

@@ -30,6 +30,7 @@ namespace Settings
         SettingValue<float> mRefractionScale{ mIndex, "Water", "refraction scale", makeClampSanitizerFloat(0, 1) };
         SettingValue<bool> mSunlightScattering{ mIndex, "Water", "sunlight scattering" };
         SettingValue<bool> mWobblyShores{ mIndex, "Water", "wobbly shores" };
+        SettingValue<bool> mWebInteriorLampGlint{ mIndex, "Water", "web interior lamp glint" };
         // OT3-1315 / OT3-1306 / OT3-1147: the web's realistic water (waterlook.hpp).
         SettingValue<bool> mWebCaustics{ mIndex, "Water", "web caustics" };
         SettingValue<int> mWebWaterColour{ mIndex, "Water", "web water colour", makeClampSanitizerInt(0, 2) };

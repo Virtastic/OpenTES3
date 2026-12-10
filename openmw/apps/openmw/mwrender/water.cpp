@@ -24,7 +24,10 @@
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/shadow.hpp>
+#include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/waterlamps.hpp>
 #include <components/sceneutil/waterutil.hpp>
+#include <components/settings/values.hpp>
 
 #include <components/misc/constants.hpp>
 #include <components/stereo/stereomanager.hpp>
@@ -754,6 +757,14 @@ namespace MWRender
                 stateset->addUniform(new osg::Uniform("rippleMap", 4));
             }
             stateset->addUniform(new osg::Uniform("nodePosition", osg::Vec3f(mWater->getPosition())));
+            // OT3-1517 IW1: interior water drops the fake sun's glint and takes the 4 nearest lamps'. Exterior and
+            // [Water] web interior lamp glint = false: waterInterior 0, count 0, the stock shader path.
+            stateset->addUniform(new osg::Uniform("waterInterior", 0.f));
+            stateset->addUniform(new osg::Uniform("waterLightCount", 0));
+            stateset->addUniform(new osg::Uniform(
+                osg::Uniform::FLOAT_VEC4, "waterLights", static_cast<int>(SceneUtil::WaterLamps::sMaxLamps)));
+            stateset->addUniform(new osg::Uniform(
+                osg::Uniform::FLOAT_VEC4, "waterLightColors", static_cast<int>(SceneUtil::WaterLamps::sMaxLamps)));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
@@ -771,15 +782,69 @@ namespace MWRender
                 stateset->setTextureAttributeAndModes(4, mRipples->getColorTexture(), osg::StateAttribute::ON);
             }
             stateset->getUniform("nodePosition")->set(osg::Vec3f(mWater->getPosition()));
+            updateLamps(stateset, cv);
         }
 
     private:
+        void updateLamps(osg::StateSet* stateset, osgUtil::CullVisitor* cv)
+        {
+            using namespace SceneUtil::WaterLamps;
+            const bool interior = mWater->isInterior();
+            const bool enabled = Settings::water().mWebInteriorLampGlint;
+            stateset->getUniform("waterInterior")->set(interior && enabled ? 1.f : 0.f);
+            Picked picked;
+            if (interior && enabled)
+            {
+                if (!mLightManager)
+                {
+                    const osg::NodePath& path = cv->getNodePath();
+                    for (auto it = path.rbegin(); it != path.rend() && !mLightManager; ++it)
+                        mLightManager = dynamic_cast<SceneUtil::LightManager*>(*it);
+                }
+                if (mLightManager && cv->getFrameStamp())
+                {
+                    // The same view and list the light manager lights the room with (OT3-1049: per view).
+                    const osg::RefMatrix* view = cv->getCurrentRenderStage()->getInitialViewMatrix();
+                    const size_t frame = cv->getFrameStamp()->getFrameNumber();
+                    const osg::Matrixf invView = osg::Matrixf::inverse(*view);
+                    mScratch.clear();
+                    for (const auto& b : mLightManager->getLightsInViewSpace(cv, view, frame))
+                    {
+                        const osg::Vec3f c = b.mViewBound.center();
+                        const osg::Vec4f spec = b.mLightSource->getLight(frame)->getSpecular();
+                        Lamp l;
+                        l.mViewX = c.x();
+                        l.mViewY = c.y();
+                        l.mViewZ = c.z();
+                        l.mWorldZ = (c * invView).z();
+                        l.mRadius = b.mViewBound.radius();
+                        l.mR = spec.r();
+                        l.mG = spec.g();
+                        l.mB = spec.b();
+                        mScratch.push_back(l);
+                    }
+                    picked = pick(mScratch, mWater->getWaterLevel(), interior, enabled);
+                }
+            }
+            osg::Uniform* pos = stateset->getUniform("waterLights");
+            osg::Uniform* col = stateset->getUniform("waterLightColors");
+            for (size_t i = 0; i < sMaxLamps; ++i)
+            {
+                const Lamp& l = picked.mLamps[i];
+                pos->setElement(i, osg::Vec4f(l.mViewX, l.mViewY, l.mViewZ, l.mRadius));
+                col->setElement(i, osg::Vec4f(l.mR, l.mG, l.mB, 1.f));
+            }
+            stateset->getUniform("waterLightCount")->set(static_cast<int>(picked.mCount));
+        }
+
         Water* mWater;
         Reflection* mReflection;
         Refraction* mRefraction;
         Ripples* mRipples;
         osg::ref_ptr<osg::Program> mProgram;
         osg::ref_ptr<osg::Texture2D> mNormalMap;
+        SceneUtil::LightManager* mLightManager = nullptr;
+        std::vector<SceneUtil::WaterLamps::Lamp> mScratch;
     };
 
     void Water::createShaderWaterStateSet(osg::Node* node)

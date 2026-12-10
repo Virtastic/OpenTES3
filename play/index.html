@@ -3954,6 +3954,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // engine default); ?ripplestep=0 steps once a frame as before (the A/B's base), 1 writes it.
            (/[?&]ripplestep=([01])(?:&|$)/.test(location.search) ? 'web ripple fixed step = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
            'small feature culling pixel size = 30.0\n' +
+           // ?iwglint=0 (OT3-1517 IW1, engine default true): interior water keeps the fake sun's glint, no lamp glint.
+           (/[?&]iwglint=0(?:&|$)/.test(location.search) ? 'web interior lamp glint = false\n' : '') +
            '[Fog]\n' +
            // Radial fog: intensity by TRUE eye distance instead of per-vertex planar depth.
            // Free (same osg_Fog_* uniforms, just a distance formula) and it kills the artifact
@@ -3962,6 +3964,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // ?expfog=1 (OT3-1172 look A/B, OT3-1065 item 35): exponential fog. Off by default (no line:
            // the engine default false stays).
            (/[?&]expfog=1\b/.test(location.search) ? 'exponential fog = true\n' : '') +
+           // OT3-1326 U1 / OT3-1194 F2 (engine default true): ?uwfog=0 = upstream's underwater range,
+           // ?fogboost=0 = the interior fog colour as authored.
+           (/[?&]uwfog=0(?:&|$)/.test(location.search) ? 'web classic underwater fog = false\n' : '') +
+           (/[?&]fogboost=0(?:&|$)/.test(location.search) ? 'web interior fog boost = false\n' : '') +
            // Distant fog fades the QuadTree LOD terrain (distant terrain=true above, out to the
            // 16384 view distance) into fog so far chunks stop hard-popping at the vista edge.
            // Land fog is tuned to the web view distance: fully fogged AT the view distance so the
@@ -3987,6 +3993,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              : ('use distant fog = true\n' +
                 'distant land fog start = ' + Math.round(__fogEnd * 0.75) + '\n' +
                 'distant land fog end = ' + __fogEnd + '\n' +
+                // OT3-1194 F1: Morrowind's interior fog reach (7168, the classic formula's cap), not
+                // upstream's 16384 that left most rooms unfogged. ?intfog=N (QA) writes N (16384 = upstream).
+                'distant interior fog start = 0\n' +
+                'distant interior fog end = ' + ((/[?&]intfog=(\d+)(?:&|$)/.exec(location.search)||[])[1] || '7168') + '\n' +
            // Sky blending: blend the far clip plane into the sky dome (via a small sky RTT) for a
            // smooth horizon instead of a hard land/sky seam where distant terrain meets the sky.
            // start pushed 0.8->0.9 so only the last sliver of the vista melts into the sky (0.8
@@ -4141,6 +4151,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // reads near-black on the web build; raise it so interiors are navigable (OpenMW's
            // sanctioned "increase if interiors are too dark" knob; needs classic falloff=false).
            'minimum interior brightness = 0.25\n' +
+           // OT3-1065 rank 6, the original's clamps (engine defaults true, settings-default.cfg); one boot off
+           // each for the A/B: ?daycap=0 (OT3-1269 lamps by day), ?mlclamp=0 (OT3-1171 model-less lights),
+           // ?pclamp=0 (OT3-1188 particle clamp), ?selflit=0 (OT3-1312 self-lit effects).
+           (/[?&]daycap=0(?:&|$)/.test(location.search) ? 'web light day cap = false\n' : '') +
+           (/[?&]mlclamp=0(?:&|$)/.test(location.search) ? 'web modelless light clamp = false\n' : '') +
+           (/[?&]pclamp=0(?:&|$)/.test(location.search) ? 'web particle clamp = false\n' : '') +
+           (/[?&]selflit=0(?:&|$)/.test(location.search) ? 'web self-lit particles = false\n' : '') +
            // Light particle systems with nearby point lights. Without this, particles get only
            // ambient+emission, so interior smoke/fire (lit solely by the hearth/torch point
            // light) renders as a black quad. Cheap: per vertex, the lights a particle system really has.

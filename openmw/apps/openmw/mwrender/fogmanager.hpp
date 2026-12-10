@@ -38,6 +38,10 @@ namespace MWRender
             mUnderwaterTint = tint;
         }
 
+        // OT3-1194 F2: the factor RenderingManager::configureAmbient raised this interior's ambient by
+        // (SceneUtil::WebClamps::interiorFogBoost); 1 for exteriors. Set before configure(viewDistance, cell).
+        void setInteriorFogBoost(float boost) { mInteriorFogBoost = boost; }
+
     private:
         float mLandFogStart;
         float mLandFogEnd;
@@ -47,6 +51,7 @@ namespace MWRender
         osg::Vec4f mUnderwaterColor;
         float mUnderwaterWeight;
         float mUnderwaterIndoorFog;
+        float mInteriorFogBoost = 1.f;
         float mDLFactor = 1.f;
         float mDLOffset = 0.f;
         bool mExterior = false;

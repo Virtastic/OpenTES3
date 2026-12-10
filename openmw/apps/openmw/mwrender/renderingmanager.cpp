@@ -101,6 +101,8 @@
 #include "water.hpp"
 #include "waterlook.hpp"
 
+#include <components/sceneutil/webclamps.hpp>
+
 namespace
 {
     struct LightManagerUpdateVisitor : public osg::NodeVisitor
@@ -280,6 +282,8 @@ namespace MWRender
 
         globalDefines["forcePPL"] = Settings::shaders().mForcePerPixelLighting ? "1" : "0";
         globalDefines["clamp"] = Settings::shaders().mClampLighting ? "1" : "0";
+        // OT3-1188 FL1: particles keep the 0..1 clamp when "clamp lighting" is off (lib/light/clamp.glsl).
+        globalDefines["webParticleClamp"] = Settings::shaders().mWebParticleClamp ? "1" : "0";
         globalDefines["preLightEnv"] = Settings::shaders().mApplyLightingToEnvironmentMaps ? "1" : "0";
         globalDefines["classicFalloff"] = Settings::shaders().mClassicFalloff ? "1" : "0";
         const bool exponentialFog = Settings::fog().mExponentialFog;
@@ -490,6 +494,13 @@ namespace MWRender
         // default the main pass inherits the STALE value last set by the RTT cameras and discards all
         // above-water geometry — the scene collapses to just water + sky + the shoreline base.
         mRootNode->getOrCreateStateSet()->addUniform(new osg::Uniform("clipPlane", osg::Vec4f(0.f, 0.f, 0.f, 0.f)));
+        // OT3-1269: 1 = cap the point lights by the sun's headroom (lib/light/clamp.glsl dayCapPoint).
+        // configureFog sets it per cell: 0 in interiors, the setting outdoors.
+        {
+            osg::ref_ptr<osg::Uniform> dayCap = new osg::Uniform("webDayCap", 0.f);
+            dayCap->setDataVariance(osg::Object::DYNAMIC);
+            mRootNode->getOrCreateStateSet()->addUniform(dayCap);
+        }
 #endif
         // OT3-1186: the aerial haze (fog.glsl); off (sigma 0) until an exterior weather configures it.
         mAerialHazeUniform = new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f));
@@ -612,6 +623,7 @@ namespace MWRender
         needsAdjusting = isInterior && (!Settings::shaders().mClassicFalloff || Settings::shaders().mClusteredLighting);
 
         osg::Vec4f ambient = SceneUtil::colourFromRGB(cell.getMood().mAmbiantColor);
+        float fogBoost = 1.f; // OT3-1194 F2
 
         if (needsAdjusting)
         {
@@ -631,8 +643,10 @@ namespace MWRender
                         minimumAmbientLuminance, minimumAmbientLuminance, minimumAmbientLuminance, ambient.a());
                 else
                     ambient *= minimumAmbientLuminance / relativeLuminance;
+                fogBoost = SceneUtil::WebClamps::interiorFogBoost(relativeLuminance, minimumAmbientLuminance);
             }
         }
+        mFog->setInteriorFogBoost(fogBoost);
 
         setAmbientColour(ambient);
 
@@ -818,13 +832,28 @@ namespace MWRender
     void RenderingManager::configureFog(const MWWorld::Cell& cell)
     {
         mFog->configure(mFogViewDistance.mInit ? mFogViewDistance.mCur : mViewDistance, cell);
+#ifdef __EMSCRIPTEN__
+        setWebDayCap(false);
+#endif
     }
 
     void RenderingManager::configureFog(
         float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& color)
     {
         mFog->configure(mFogViewDistance.mInit ? mFogViewDistance.mCur : mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color);
+#ifdef __EMSCRIPTEN__
+        // The weather's fog: exteriors and quasi-exteriors, where the sun is real.
+        setWebDayCap(Settings::shaders().mWebLightDayCap);
+#endif
     }
+
+#ifdef __EMSCRIPTEN__
+    void RenderingManager::setWebDayCap(bool on)
+    {
+        if (osg::Uniform* u = mRootNode->getOrCreateStateSet()->getUniform("webDayCap"))
+            u->set(on ? 1.f : 0.f);
+    }
+#endif
 
     void RenderingManager::configureAerialHaze(float fogDepthRatio, float height)
     {

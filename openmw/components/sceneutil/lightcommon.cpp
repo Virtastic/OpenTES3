@@ -17,6 +17,7 @@ namespace SceneUtil
         , mRadius(static_cast<float>(light.mData.mRadius))
 
     {
+        mModelless = light.mModel.empty();
     }
     LightCommon::LightCommon(const ESM4::Light& light)
         : mFlicker(light.mData.flags & ESM4::Light::Flicker)

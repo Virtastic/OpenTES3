@@ -27,6 +27,10 @@ namespace Settings
         SettingValue<float> mDistantUnderwaterFogEnd{ mIndex, "Fog", "distant underwater fog end" };
         SettingValue<float> mDistantInteriorFogStart{ mIndex, "Fog", "distant interior fog start" };
         SettingValue<float> mDistantInteriorFogEnd{ mIndex, "Fog", "distant interior fog end" };
+        // OT3-1326 / OT3-1194 (web build): Morrowind's underwater range, and the interior fog colour lifted with
+        // the ambient floor. Both default true; false = upstream.
+        SettingValue<bool> mWebClassicUnderwaterFog{ mIndex, "Fog", "web classic underwater fog" };
+        SettingValue<bool> mWebInteriorFogBoost{ mIndex, "Fog", "web interior fog boost" };
         SettingValue<bool> mRadialFog{ mIndex, "Fog", "radial fog" };
         SettingValue<bool> mExponentialFog{ mIndex, "Fog", "exponential fog" };
         SettingValue<bool> mSkyBlending{ mIndex, "Fog", "sky blending" };

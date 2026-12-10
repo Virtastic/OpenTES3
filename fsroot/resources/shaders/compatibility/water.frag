@@ -119,6 +119,36 @@ uniform vec4 sun_specular;
 uniform DirectionalLight sun;
 #endif
 
+// OT3-1517 IW1: interior water. waterInterior 1 drops the fixed interior "sun" glint (and its scattering, via
+// sunSpec.a) and lights the surface with the nearest lamps that reach it, picked on the CPU (water.cpp,
+// components/sceneutil/waterlamps.hpp). Exterior or [Water] web interior lamp glint = false: 0 and count 0, the
+// stock path. Constant bound 4 with an early break: no texture sampling in the loop (WebGL2 and FXC safe).
+uniform float waterInterior;
+uniform int waterLightCount;
+uniform vec4 waterLights[4];      // view-space position .xyz, radius .w
+uniform vec4 waterLightColors[4]; // specular .rgb
+
+const float WATER_LAMP_HARDNESS = 200.0;
+
+vec3 waterLampSpecular(vec3 viewPos, vec3 viewNormal)
+{
+    vec3 sum = vec3(0.0);
+    vec3 v = normalize(-viewPos);
+    for (int i = 0; i < 4; ++i)
+    {
+        if (i >= waterLightCount)
+            break;
+        vec3 toLight = waterLights[i].xyz - viewPos;
+        float d = length(toLight);
+        float r = waterLights[i].w;
+        // the light manager's own edge fade, so a lamp entering or leaving the 4 does not pop at its edge
+        float fade = 1.0 - smoothstep(0.75 * r, r, d);
+        vec3 h = normalize(toLight / max(d, 0.0001) + v);
+        sum += pow(max(dot(viewNormal, h), 0.0), WATER_LAMP_HARDNESS) * fade * waterLightColors[i].rgb;
+    }
+    return sum;
+}
+
 void main(void)
 {
     vec2 UV = worldPos.xy / (8192.0*5.0) * 3.0;
@@ -217,6 +247,8 @@ void main(void)
     vec4 sunSpec = sun.specular;
     // alpha component is sun visibility; we want to start fading lighting effects when visibility is low
     sunSpec.a = min(1.0, sunSpec.a / SUN_SPEC_FADING_THRESHOLD);
+    if (waterInterior > 0.5)
+        sunSpec.a = 0.0; // OT3-1517 IW1: no fake-sun glint or scattering on interior water
 
     // specular
     const float SPEC_MAGIC = 1.55; // from the original blender shader, changing it makes the spec vanish or become too bright
@@ -314,7 +346,10 @@ void main(void)
     gl_FragData[0].a = waterTransparency;
 #endif
 
-    vec3 pointSpecular = doSpecularLighting(gl_FragCoord.xy, (gl_ModelViewMatrix * vec4(position.xyz, 1.0)).xyz, normalize(gl_NormalMatrix * specNormal));
+    vec3 lampViewPos = (gl_ModelViewMatrix * vec4(position.xyz, 1.0)).xyz;
+    vec3 lampViewNormal = normalize(gl_NormalMatrix * specNormal);
+    vec3 pointSpecular = waterInterior > 0.5 ? waterLampSpecular(lampViewPos, lampViewNormal)
+                                             : doSpecularLighting(gl_FragCoord.xy, lampViewPos, lampViewNormal);
     pointSpecular *= SPEC_BRIGHTNESS;
 
     gl_FragData[0].rgb += specular * sunSpec.rgb + rainSpecular + pointSpecular;
