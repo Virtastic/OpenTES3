@@ -390,3 +390,8 @@ The standing goal for these loops is in `docs/GOAL-V2.md`.
 - Engine C++: before committing, run `~/opentes3-work/bin/syn-hooks.sh <tree> <changed .cpp/.hpp>`. It
   syntax-checks each file with and without `-DOMW_TEST_HOOKS`; every line must say `ok`. Test-hook
   bodies go in the `.cpp`, never inline in a header (48cfd86a1 broke every test bake that way).
+  - Run it as `SYN_CLANG=1 SYN_EXTRA_MODES="-D__EMSCRIPTEN__" ~/opentes3-work/bin/syn-hooks.sh …`. Host g++
+    accepts some code that clang (the emscripten engine bake) rejects; on 2026-12-10 an explicit template
+    instantiation outside its anonymous namespace (fast_uniforms.cpp, fixed cfa497a37) passed g++ and broke
+    the hotfix 15 engine bake. The clang mode uses host clang 21 from `~/opentes3-work/clang-host`, so it
+    catches language-rule errors, not libc++ or wasm64 gaps (docs/graphics-overhaul/syntax-gate-clang.md).
