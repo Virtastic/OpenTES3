@@ -16,7 +16,7 @@ import { log } from '../log';
 import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible, serverLine } from './chat';
+import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible, sanitizeChatText, serverLine } from './chat';
 import { isChargenCell, parseExterior, cellsVisible } from './movement';
 
 interface SocialTuning {
@@ -1010,7 +1010,9 @@ export class Social {
         // what /report accepted: a name that is no longer online. The griefer who logs off
         // the moment they are done is the ordinary case, not the edge. An online player
         // resolves to an account; an offline name is recorded as typed, with no account.
-        const typed = str('name').trim().slice(0, 64);
+        // Finding 321: the typed name and the reason reach the staff dashboard and the moderation
+        // trail, so they follow the chat text rule (no bidi, zero-width, controls or line breaks).
+        const typed = sanitizeChatText(str('name')).trim().slice(0, 64);
         // OT3-278 (wire F7): the reporter's own budget first (a name lookup is not free).
         {
           const t0 = this.d.now();
@@ -1025,7 +1027,7 @@ export class Social {
         // the name players saw. An invented name is a free new target per report.
         const targetAcct = this.targetAcct(body)
           ?? (typed !== '' ? this.d.resolveName(typed) ?? this.d.characterAccount?.(typed) : undefined);
-        const reason = str('reason').slice(0, 500);
+        const reason = sanitizeChatText(str('reason')).trim().slice(0, 500);
         if (targetAcct === undefined) { this.reply(player, 'ReportPlayer', false, 'no_such_player'); return true; }
         if (targetAcct === player.accountKey) {
           this.reply(player, 'ReportPlayer', false, 'self');
