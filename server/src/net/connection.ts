@@ -2796,7 +2796,11 @@ export class Connection implements Peer {
       this.authFail('resume', 'AUTH_FAILED', 'session resume is disabled');
       return;
     }
-    if (!this.ctx.loginLimiter.allow(this.ip)) {
+    // OT3-1063 finding 310: a resume token is 128 server-minted random bits, like a login ticket,
+    // so it draws on the ticket budget. On the password budget (5 a minute) the sixth friend
+    // resuming from one household after a restart got RATE, which net.lua treats as terminal,
+    // and never fell back to the ticket.
+    if (!(this.ctx.ticketLimiter ?? this.ctx.loginLimiter).allow(this.ip)) {
       metrics.rateLimited.inc({ budget: 'login' });
       this.authFail('resume', 'RATE', 'too many auth attempts');
       return;

@@ -89,3 +89,28 @@ test('ticket sign-ins from one address have their own budget; password attempts 
   assert.ok(guesses.slice(0, 5).every((code) => code !== 'RATE'), 'the first five password attempts are judged: ' + guesses.join(','));
   assert.equal(guesses[5], 'RATE', 'the sixth password attempt from one address inside a minute is still refused');
 });
+
+// OT3-1063 finding 310: the same household after a restart RESUMES first (a parked ticket is the
+// cheapest way back). Resume still spent the per-IP PASSWORD budget, so the sixth friend's resume
+// came back RATE, which net.lua treats as terminal: a modal, no fallback to the ticket. A resume
+// token is 128 random bits, not a password; it shares the ticket budget.
+test('resumes from one address share the ticket budget, never the password budget', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { limits: { loginPerMinPerIp: 5, maxConnsPerIp: 64 } },
+  });
+  t.after(() => server.close());
+  const codes: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const c = await TestClient.connect(server.port);
+    try {
+      c.hello();
+      await c.waitJson('SessionHelloOk');
+      c.sendJson({ t: 'SessionResume', token: 'expired-token-' + i });
+      const d = await c.waitJson('SessionDisconnect');
+      codes.push(String((d as { code?: unknown }).code));
+    } finally { c.close(); }
+  }
+  assert.deepEqual(codes, Array(8).fill('AUTH_FAILED'),
+    'eight resumes from one address must each be judged on the token (AUTH_FAILED falls back to the ticket), never cut off as RATE');
+});
