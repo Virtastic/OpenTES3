@@ -133,6 +133,9 @@ export function fellowshipName(raw: string): string | undefined {
   return /^[\p{L}\p{N}][\p{L}\p{N} '\-]*$/u.test(n) ? n : undefined;
 }
 
+/** Finding 302: a guard's arrest window holds this long at most (quests.ts FORCED_DIALOGUE_MS). */
+const ARREST_HOLD_MS = 120_000;
+
 /** OT3-106: party size cap. */
 export const PARTY_MAX = 6;
 /** OT3-73: how many looking-for-group players the party finder lists. */
@@ -191,6 +194,8 @@ interface SocialDeps {
   /** OT3-450: a player who may not be moved or move someone right now (summon). */
   inCombat?(player: Player): boolean;
   downed?(player: Player): boolean;
+  /** OT3-1063 (finding 302): the player holds an NPC conversation (a DialogueLock). */
+  talking?(player: Player): boolean;
   /** OT3-450: take `gold` from this player's pack on the server (Trades.charge): the group
    *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
   chargeGold?(player: Player, gold: number, reason: string): boolean;
@@ -1680,6 +1685,12 @@ export class Social {
     if (p.inChargen === true || (p.cellKey !== undefined && isChargenCell(p.cellKey))) return 'not_allowed';
     if (this.d.inCombat?.(p)) return 'in_combat';
     if (this.d.downed?.(p)) return 'in_combat';
+    // OT3-1063 (finding 302): never out of a conversation. The follow/summon card is page DOM,
+    // clickable while the dialogue window is open, so a member answered it mid-talk (or in a
+    // guard's arrest window: pay or go to jail) and was moved away with the NPC's lock, its
+    // park and the arrest left behind. Vanilla travel cannot start in a dialogue.
+    if (this.d.talking?.(p)) return 'not_allowed';
+    if (p.arrestBy !== undefined && this.d.now() - p.arrestBy.at <= ARREST_HOLD_MS) return 'not_allowed';
     return undefined;
   }
 

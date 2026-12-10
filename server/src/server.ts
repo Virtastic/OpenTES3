@@ -2124,6 +2124,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     },
     inCombat: (p) => busy.inCombat(p.id),
     downed: (p) => downed?.isDowned(p.id) ?? false,
+    talking: (p): boolean => quests.holdsDialogue(p.id), // OT3-1063 finding 302
     // OT3-450: the group travel fare comes off the server's copy of the pack (trades is built
     // below; this runs only on a PartyFollow, long after both exist).
     chargeGold: (p, gold, reason) => trades.charge(p, [{ id: GOLD_ID, n: gold }], reason) === 'ok',
