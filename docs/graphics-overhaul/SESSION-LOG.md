@@ -2998,3 +2998,12 @@ Notes only, no run, no bake.
 - New `hotfix16-plan.md`: order r3-39..43, then SW2 (row 25) and skin (row 38) as round-2 carry-overs; proof window
   additions (wind look call, star density, SMAA vs edgeaa, shore on the Bitter Coast, distant land cost, SW2). Notes only,
   no run, no bake.
+
+## Pass 296 (2026-12-10): round 4 candidates
+
+- New `round4-candidates.md`: groundcover (procedural from vanilla flora, CC0 pack, licensed pack), water SSR + planar
+  fallback, indoor shafts (godrays.omwfx already has an interior branch), sun contact shadows, night glow/flicker.
+  Facts: groundcover is already in the WGSL corpus (`permutations.mjs:57,259`), so enabling it adds 0 keys;
+  `LightController` flicker phase floor 0.25 (vanilla).
+- Top 4: K procedural groundcover, N contact shadows, M indoor shafts on mid, O night glow via bloom. DECISIONS-PENDING
+  rows 45-49. Notes only, no run, no bake.
