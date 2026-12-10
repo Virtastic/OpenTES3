@@ -8,7 +8,7 @@ Notes only: no code from this ticket.
 **Already on, not candidates:** soft particles (`soft particles = true` unless `?nosoft=1`, play/index.html:4005);
 distant terrain + object paging (`distant terrain = true`, `object paging = true`, :3716).
 
-Frame budgets are the per-tier bars in `~/opentes3-work/perf-budget.md` (high +2.0/+3.0 ms p50/p95, mid +1.0/+1.5).
+Frame budgets are the per-tier bars in `perf-budget.md` (high +2.0/+3.0 ms p50/p95, mid +1.0/+1.5).
 
 | rank | upgrade | built? | how it turns on | frame cost (mid / high) | effort | main risk |
 |---|---|---|---|---|---|---|

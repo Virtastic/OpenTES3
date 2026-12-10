@@ -2895,3 +2895,13 @@ to an Archive section at the bottom. DECISIONS-PENDING: one-screen summary plus 
 a yes, C measure first, D deferred/dropped, current diff names (-r2/-r3); every older section kept verbatim under Archive.
 Cross-references fixed: rank2-all -> r2 (landed), sw2 r2 -> r3, t012 -> r2, `perf-budget.md` (gone) -> archive budget note,
 gfx-proof-verdicts path. No row deleted. Notes only, no run, no bake.
+
+## Pass 288 (2026-12-10, head `196f37d2b`)
+- **Budget source confirmed.** `~/opentes3-work/perf-budget.md` still exists (pass 287 wrongly said it was gone). It is
+  the gate rule (high +2.0/+3.0, mid +1.0/+1.5 ms p50/p95, low +0). `archive/budget-realism-per-tier-combined.md` is
+  per-item cost estimates, not the budget; no numbers disagree. Copied the rule into the repo as `perf-budget.md` and
+  pointed INDEX, DECISIONS-PENDING, hotfix15-whats-new and 7 notes at it. The hotfix 15 proof already uses these
+  numbers; the verdict sheet and proof list (outside the repo) now cite the in-repo file. No verdict changed.
+- **Rank 1 recheck:** `rank1-all.diff` (`fb4978c9dfe0`) applies clean on `196f37d2b`. Same-bake estimate in INDEX section
+  1: it more than offsets hotfix 15's worst-case +2/+3 ms on high for CPU-bound players (net -2.5..-5.5 ms), less on
+  GPU-bound ones; it gives no budget headroom (rule is per feature on the same bake). Notes only, no run, no bake.

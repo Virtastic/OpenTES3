@@ -104,7 +104,7 @@ parse at :3722-3724, water :3824-3826, SSAO `?ssao=0` honoured at :4102, HDR :41
 - One engine bake (TEST_HOOKS) with the WGSL bake, then the proof window in `~/opentes3-work/hotfix15-graphics-proof.txt`
   on 1 lane: s989 combined off/on, high + mid, WebGL2 + WebGPU; s990 stills for 1306, 1335, 1110, 1192, 1115, 1186 on both
   renderers; s1613 both legs (fallback); s1614 both legs (iGPU cap). Verdicts go in `~/opentes3-work/gfx-proof-verdicts.md`.
-- If a tier is over its budget (high +2.0/+3.0 ms p50/p95, mid +1.0/+1.5), cut in order: high SSAO > HDR > god rays >
+- If a tier is over its budget (`perf-budget.md`: high +2.0/+3.0 ms p50/p95, mid +1.0/+1.5), cut in order: high SSAO > HDR > god rays >
   water; mid SSAO > HDR > water > haze. Remove each cut item's paragraph, table cell and switch row from Part 1.
 - Production build with `deploy/build-prod.sh`, and set the engine pin before the deploy (`enforce = "refuse"`).
 

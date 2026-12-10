@@ -5,7 +5,7 @@ or `openaloutput.cpp` (AU3, AU4). Needs an engine rebake; no peer change (the pe
 no licence questions (emscripten's `library_openal.js` is MIT; a patched copy keeps its header).
 
 This is not a graphics feature, but it is frame time on the main thread on both renderers, in the same frame as the
-draw, so it counts against the same budget (`~/opentes3-work/perf-budget.md`).
+draw, so it counts against the same budget (`perf-budget.md`).
 
 ## What we have now
 

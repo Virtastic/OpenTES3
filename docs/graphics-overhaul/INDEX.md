@@ -25,6 +25,16 @@ Next after these: SH2 PCF (row 25, `sw2-pcf-cascade0-r3.diff`), HiDPI HUD (6, `r
 TX1 (27), view distance 24576 (36), lightning (23, peer rebuild), tod ease (3), opt-in looks (10-17).
 Post-ship telemetry: [`hotfix15-watch.md`](hotfix15-watch.md); release note: [`hotfix15-whats-new.md`](hotfix15-whats-new.md).
 
+**Rank 1 recheck (pass 288, head `196f37d2b`, after hotfix 15):** `rank1-all.diff` (sha `fb4978c9dfe0`) still passes
+`git apply --check` clean (the `pre171/182/204` copies do not; use only `rank1-all.diff`). Same-bake estimate on high,
+Arc A750: hotfix 15 is allowed up to +2.0/+3.0 ms p50/p95 ([`perf-budget.md`](perf-budget.md)); rank1's estimated saving
+is -5.6..-7.5 ms WebGL2, -4.5..-6.9 ms WebGPU, so net frame time against live would still fall by about 2.5-5.5 ms on
+high even if hotfix 15 used its whole budget. Two limits: (1) the savings are CPU-side (draw/bind/glue), the new effects
+are GPU post passes, so on a GPU-bound player (iGPU interiors, `gpuMs` near `frameMs`) the offset is much smaller than
+the sum; (2) the budget rule is per feature, ON minus OFF on the same bake, so rank1 does not create budget headroom for
+the effects; it only offsets what players feel against today. Shipping both in one bake also blurs attribution: keep the
+hotfix-15 OFF/ON pairs with rank1 held fixed (both legs on), plus rank1's own `?glglue=0 ?wgfastbind=0` A/B.
+
 ## 1a. Live / shipping (no decision left)
 
 | what | commits | state |
@@ -119,7 +129,7 @@ Priorities: P0 = urgent, P1 = high, P2 = medium, P3 = low.
 ## Ranked top 10 (pass 61; partly superseded, see the note at the top)
 
 Re-ranked by pass 61 (2026-12-04) to place pass 60's upstream ports; ranks 1-3 and the order of the rest from pass 52
-stand (perf first, then the look; every item fits `perf-budget.md` (no longer in the tree; per-tier budget now in `archive/budget-realism-per-tier-combined.md` and DECISIONS-PENDING)). Reasoning:
+stand (perf first, then the look; every item fits [`perf-budget.md`](perf-budget.md)). Reasoning:
 - **OT3-1529 at 4:** its estimated saving (1.5-4 ms on water views) is as large as any single rank-1 item and helps
   every tier, but it is effort L with a waterline look call, so it goes after the cheap no-look-change savings
   (1), the integrated-GPU hang (2) and the AA pass already running (3), and ahead of the look-only work. Item 25
@@ -152,7 +162,7 @@ bake order and realism track below.
 ### Per-frame CPU savings from passes 42-48 (pick an order)
 
 Estimates from the Dec 1 frame profiles (A750 laptop; slower CPUs save more). Every item is cost-saving, so it is
-on for every tier (`perf-budget.md` (no longer in the tree; per-tier budget now in `archive/budget-realism-per-tier-combined.md` and DECISIONS-PENDING)). The savings overlap a little (all touch cull/draw), so do not add them blindly;
+on for every tier ([`perf-budget.md`](perf-budget.md)). The savings overlap a little (all touch cull/draw), so do not add them blindly;
 measure each with s989 on both renderers. "Rebake" = engine rebake only; "OSG" = a patch in `deps/src/osg` plus
 `build-deps.sh osg`, a builder image rebuild, then the rebake.
 
@@ -484,7 +494,7 @@ the demo split (OT3-1072).
 - `upstream-rendering-since-fork.md` (pass 60) | P1 (!5509), P2 (S bundle) | What upstream OpenMW merged into master since our 2026-07-02 fork, ranked for the web: sampler uniforms once per program (!5509, feeds UA1; OT3-1530), empty post uniform stacks (!5536), terrain preload lead time (!5532/!5554), LOD fixes (!5470, !5401), NIF alpha/UV/particle fixes, the vanilla sky bundle (!5636, !5608, !5689), the AMD fog div-by-zero (!5739). !5515 (shared light-list StateSets) we already have. Corrects the archive's "0.52, already have" list: those are 0.53 and not in our tree.
 - `water-sky-only-reflection-rtt.md` (pass 251) | P2 | Outdoors the reflection RTT holds only the sky (detail 0, every tier) yet renders at the full rtt size (1024 on mid/high, 8 MB) and every water pixel reads it 5 times for an edge-AA blur meant for geometry: one tap when detail 0 (WS1) and a 256 sky-only reflection target split from the refraction size (WS2), no look change; half-size refraction (WS3) is a look call behind OT3-1529. Ticket OT3-1692 (WS1+WS2), draft `~/opentes3-work/gfx-diffs-combined/ws12-water.diff` (pass 252), DECISIONS-PENDING row 22.
 - `upstream-refraction-rtt-removal.md` (pass 60) | P1 | Upstream !5501 drops the water refraction RTT (a whole second scene cull + draw, on for every web tier) for an opaque colour/depth copy and a sandwich-sorted transparent bin; fixes five water bugs. WebGL2 direct, WebGPU needs a copy in the pass sequence; effort L, LOOK CALL screenshots, `?norefr=1` rollback. OT3-1529.
-- `perf-low-tier-budget-review.md` (pass 64) | P1 | The ranked top 10 against `perf-budget.md` (no longer in the tree; per-tier budget now in `archive/budget-realism-per-tier-combined.md` and DECISIONS-PENDING) (low +0): HB1 (+0.05-0.10 ms on low) and PL1 (more paged draws on low) raise the low tier's cost as specced and go mid/high-only by default; CM1 is conditional on batch item 17 (needs a low s989 pair); AP1 beyond the top 10 raises low by design. Everything else is zero or saving. |
+- `perf-low-tier-budget-review.md` (pass 64) | P1 | The ranked top 10 against [`perf-budget.md`](perf-budget.md) (low +0): HB1 (+0.05-0.10 ms on low) and PL1 (more paged draws on low) raise the low tier's cost as specced and go mid/high-only by default; CM1 is conditional on batch item 17 (needs a low s989 pair); AP1 beyond the top 10 raises low by design. Everything else is zero or saving. |
 - `effects-night-eye-light-spell-vision.md` (pass 66) | P2 (NE1), P3 (LS1, LS2) | Night Eye is a flat 0.7 grey ambient add (renderingmanager.cpp:1333), per viewer; on top of our gamma 1.2 it is flatter than desktop, and OT3-1113/1117 must apply before the add, never to the sum. The Light spell is an ambient-only point light (animation.cpp:1966), a shapeless bubble (LOOK CALL: a small diffuse share), relayed to friends' screens; party glows vs the light cut (OT3-1191 class).
 - `actors-translucency-invisibility-chameleon-ghosts.md` (pass 67) | P2 (TR1, TR2), P3 (TR3, LOOK CALL) | Every see-through actor (phase ghosts OT3-274/1080, invisible/chameleoned friends, the range-edge fade) goes through `Animation::setAlpha`: one blend pass with depth write on (self-overlap seams, hollow torsos), an override material that drops NIF/vertex colours while fading, a shadow that snaps off at 0.5. TR1 alpha-only uniform, TR2 depth pre-pass for faded actors (< 0.1 ms), TR3 dithered range-edge fade with shadow (look call). Batch item 28 (pass 92): ghost and range-edge stills with spread/tint baselines, draft s1550, no new hook; s1545 covers Chameleon/Invisibility.
 - `actors-invisible-after-cell-reload-ot3-1453.md` (pass 68) | P1 if confirmed, else P3 (correctness, OT3-1453) | Every way into `Animation::setAlpha` and the node mask, followed across a load screen. The cull-only TransparencyUpdater, the per-frame range fade and the ghost Chameleon (copies only) are ruled out. Relayed visible magic (`MP_ActorEffects`) is diff-only with no snapshot on arrival, and a remove sent while you are away is dropped after `MP_Detach`, so the solid copy keeps an Invisibility modifier and is drawn at alpha 0.05. Has a repro recipe and a fix direction. Pass 69 (Part 2): WebGPU kept draws cleared by code read (records live on the drawable's own callback, a miss always draws in full, geometry caches are delete-observed); new W3: on the web the runtime `osg::Material` alpha (TransparencyUpdater, AlphaController) may never reach the `osg_FrontMaterial_*` uniforms, which would make D draw solid (verify with one frame). Pass 70 (Part 3): W3 CONFIRMED by code read on both renderers. Only MaterialColorController pushes its uniform; TransparencyUpdater and AlphaController do not, so Invisibility, Chameleon, ghost and range fades and NiAlphaController fades draw solid on the web. P1 ticket OT3-1538 (fix spec, one-frame s990 proof).

@@ -6,7 +6,7 @@ measuring (the peer has no GL context), no assets, no licence question (OSG is O
 stays under it, as our other OSG patches do).
 
 Not a graphics feature, but main-thread frame time on both renderers, so it counts against the same budget
-(`~/opentes3-work/perf-budget.md`).
+(`perf-budget.md`).
 
 ## What we have now
 

@@ -1,7 +1,7 @@
 # Low-tier budget review of the ranked top 10 (pass 64, 2026-12-04)
 
 Notes only. Checks every spec behind INDEX.md's ranked top 10 (and the two pass-58 notes beyond it) against
-`~/opentes3-work/perf-budget.md`: a feature is on by default for a tier only if all new features together stay
+`perf-budget.md`: a feature is on by default for a tier only if all new features together stay
 within that tier's budget on s989/s990, and **low is +0** (only zero-cost or cost-saving changes on by default).
 Source of each cost: the spec's own per-tier table or estimate (no run; nothing here is measured beyond what the
 notes already cite).
