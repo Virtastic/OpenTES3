@@ -3,6 +3,8 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
+**Round 3 (pass 293):** [`round3-candidates.md`](round3-candidates.md) — top 6 after round 2: distant land quality, wind sway, shoreline tint, night sky, SMAA 1x, groundcover spike (DECISIONS-PENDING rows 39-44).
+
 ## 1. Open top 10 (pass 287, 2026-12-10, head `ab11ebed6`; after hotfix 15)
 
 Ranked for what is still **open** once hotfix 15 ships. Each line names its [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) row

@@ -2943,3 +2943,10 @@ gfx-proof-verdicts path. No row deleted. Notes only, no run, no bake.
   live runs would share an output dir. Static test in `server/test/harness-bootstagger.test.ts` (fails on the old runner).
 - `~/opentes3-work/bin/hotfix15-proof.sh` stage 4: s990 legs side by side when B1 passed (own out dir and image tag each,
   shared lock dir), else sequential; B1 requires the Arc string per lane log. Expected window ~5 h 35 min again.
+
+## Pass 293 (2026-12-10, head `1ab97b69f`): round 3 candidates
+- New `round3-candidates.md`: what remains after round 2 vs a desktop OpenMW/MGE XE look, ten areas scored (built-but-off vs new,
+  effort, ms per tier, WebGPU permutations under pass 278's rule, risk). Facts: groundcover shader built but no content and
+  `[Groundcover] enabled` never written; point-light shadows do not exist in OpenMW; flicker already animated; wetness ships in round 2.
+- Top 6: distant land settings (high), wind sway (uniform), shoreline tint, procedural night sky, SMAA 1x instead of TAA, groundcover spike.
+  DECISIONS-PENDING rows 39-44. Notes only, no run, no bake.
