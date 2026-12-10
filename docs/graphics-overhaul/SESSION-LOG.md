@@ -2886,3 +2886,12 @@ not the default, so with webgpu=default they ride every `rAsk=policy` boot. Gaps
 browser family (page one line `fam=`, server counter ~25 lines), no renderer label on frame-time metrics (server 6 lines). Greps
 and an awk p10/p50 table per tier x gpu x renderer for 1 h/24 h/3 d, cut thresholds, what a fallback spike per family means by
 reason, a rollback per feature (only WebGPU has a live switch; proposal: a served `[fx] off` list). Notes only, no ssh, no run.
+
+## Pass 287 (2026-12-10): INDEX and DECISIONS-PENDING tidied for the maintainer
+INDEX: new section 1 "Open top 10" re-ranked for what is still open after hotfix 15 (rank1-all, ws12 water, PBR-lite, generated
+maps, localmap, travel prefetch r2, rank6 parity + iw1, bloom, K34+K1, skin r2), and section 1a "Live / shipping" with commit
+hashes (`355639e45`, `8be17efb2`, `3cf6baf4a`, `cd3742f4b`, `4b68e5eb0`, AA set, hotfix 13 set). The old status block moved
+to an Archive section at the bottom. DECISIONS-PENDING: one-screen summary plus rows grouped A decided/shipping, B ready for
+a yes, C measure first, D deferred/dropped, current diff names (-r2/-r3); every older section kept verbatim under Archive.
+Cross-references fixed: rank2-all -> r2 (landed), sw2 r2 -> r3, t012 -> r2, `perf-budget.md` (gone) -> archive budget note,
+gfx-proof-verdicts path. No row deleted. Notes only, no run, no bake.

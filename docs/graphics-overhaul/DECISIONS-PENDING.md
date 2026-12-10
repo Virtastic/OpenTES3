@@ -1,4 +1,77 @@
-# Maintainer summary (pass 275, 2026-12-09, head `f283e4434`): where the look stands
+# Pending maintainer decisions, OT3-1065 (tidied pass 287, 2026-12-10, head `ab11ebed6`)
+
+One screen: what is live, what ships in hotfix 15, what waits for a yes. Row numbers (1-38) are stable and match the
+full table in the Archive below. Diffs: `~/opentes3-work/gfx-diffs-combined/` (current file names in the tables here;
+`.preNNN`, the un-suffixed `rank2-all`/`rank7-hidpi-hu1`/`sw2-pcf-cascade0`/`t012-travel-prefetch`/`skin1-wrap-rim` and
+`sw2-pcf-cascade0-r2` are superseded). Proof rule: GPU proofs on `HARNESS_LANES=1`, off/on A/B pairs per page flag.
+
+**Live:** WebGPU default renderer (row 29, config, 2026-12-09); hotfix 13 items (`541aa95e601e`); AA checks (row 18).
+**Hotfix 15 (committed on OpenTES3, decided yes, unproven until the proof window `~/opentes3-work/hotfix15-graphics-proof.txt`):**
+god rays + haze (`355639e45`), real water + HDR + SSAO (`8be17efb2`), iGPU cap (`3cf6baf4a`), materials.yaml warm-up
+(`cd3742f4b`), FXC loop fix for eyeadapt/godrays/ssao (`4b68e5eb0`). Cut order if over budget: high SSAO > HDR > god
+rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.md`.
+**Next ask (one engine bake, after hotfix 15's numbers):** row 1 rank1-all (largest frame win), then rows 22/37 water
+sky-only, 33 PBR-lite, 34 generated maps, 7 localmap, 24 travel prefetch.
+
+## A. Decided and shipping (or live)
+
+| row | item | where | state |
+|---|---|---|---|
+| 2 | iGPU cap IG1/IG4 + FX1 (OT3-1499/1500), `rank2-all-r2.diff` | `3cf6baf4a`; s1614 `cdb44dd97` | hotfix 15, unproven |
+| 18 | OT3-1283 AA judge 4% alone (AA1-AA4) | `aaacef533` `686f6bdb5` `5337d9aed` `d120f037c` | live; s1068 run left |
+| 28 | god rays (high) + aerial haze (mid/high) by default | `355639e45` | hotfix 15 |
+| 29 | WebGPU default renderer | live config `[renderer] webgpu="default"` | live 2026-12-09 |
+| 30 | real water by default, mid/high | `8be17efb2` | hotfix 15 |
+| 31 | HDR filmic + eye adaptation, mid/high dGPU | `8be17efb2` (+ `4b68e5eb0` FXC) | hotfix 15 |
+| 32 | SSAO by default, mid/high | `8be17efb2` (+ `4b68e5eb0` FXC) | hotfix 15 |
+| - | materials.yaml main-thread warm-up (unblocks 33, 34) | `cd3742f4b` | hotfix 15 |
+
+## B. Ready for a yes (diff or flip written, nothing applied)
+
+| row | item | diff / flip | cost | note |
+|---|---|---|---|---|
+| 1 | rank1-all (OT3-1503/1514/1513/1506/1502/1510) | `rank1-all.diff` | -5.6..-7.5 ms GL2, -4.5..-6.9 WebGPU | top ask |
+| 22 = 37 | OT3-1692 water sky-only reflection | `ws12-water.diff` | saves 0.2-1 ms, -7.5 MB | WGSL regen |
+| 33 | PBR-lite by default | `PBR_TIER_DEFAULTS = true` | +1.0 / +2.0 ms | warm fix now landed |
+| 34 | generated normal + gloss maps | `__genNormals` -> `TIER.genNormals` | ~0 ms, +48/+96 MB | warm fix landed |
+| 35 | bloom on HDR, mid/high | TIER `bloom` + chain push | +0.3 / +0.6 ms | needs row 31 live |
+| 36 | high view distance 24576 | TIER high `vd` | +1-2 ms high, +100-200 MB | first to cut |
+| 7 | rank10-localmap (OT3-1526) | `rank10-localmap.diff` | -1..-3 ms on crossings | |
+| 24 | OT3-1697 travel prefetch | `t012-travel-prefetch-r2.diff` | 0 ms/frame | |
+| 26 | PE1 particle freeze off screen (OT3-1720) | `pe1-freeze-offscreen.diff` | CPU only | |
+| 27 | TX1 texture-bytes counter (OT3-1724) | `tx1-texture-bytes.diff` | ~0 | telemetry |
+| 25 | SH2 4-tap PCF cascade 0, mid/high | `sw2-pcf-cascade0-r3.diff` | 0.2-0.4 ms | after row 2 (now in) |
+| 38 | OT3-1736 actor skin wrap + rim | `skin1-wrap-rim-r2.diff` | +0.05 / +0.2 ms | |
+| 4, 5 | rank6-parity, rank6b-iw1 | `rank6-parity.diff`, `rank6b-iw1.diff` | ~0 | unblocks HDR interiors |
+| 6 | rank7 HiDPI HUD (OT3-1521) | `rank7-hidpi-hu1-r2.diff` | <0.1 ms | |
+| 3 | rank5-tod (OT3-1515 TD1+TD3) | `rank5-tod.diff` | 0 | cosmetic |
+| 23 | OT3-1693 shared lightning | `sw1-lightning.diff` | nil | needs peer rebuild + 2-client proof |
+| 20 | OT3-1450 pair sky band, choice (b) | harness diff | none | harness only |
+| 17 | look 1672 interior shadows off on low | `look-OT3-1672.diff` | -0.2..-0.4 ms | changes low default; ride with K34 |
+| 10-16 | opt-in looks 1237, 1273, 1288, 1359 (after 1273), 1350, 1233, 1651 (stacked) | `look-OT3-*.diff` | ~0 | opt-in, no demand |
+
+## C. Needs a measurement first
+
+| row | item | measurement |
+|---|---|---|
+| 8 | K34 low-tier caches (`K34-lowtier-caches.diff`) | `?tier=low` `[mem]` A/B after 10 min |
+| 9 | K1 unref image (`K1-unref-image.diff`) | low-tier `[mem]` A/B, no black textures |
+| 1b | FL1 ICO flush (`fl1-osg.diff`, OSG) | builder/deps rebuild, then s989 off/on |
+| 21 | OT3-1178 interior actor shadows | s1280 `?noshadow=1` (recommend: keep off) |
+
+## D. Deferred or dropped
+
+| row | item | why |
+|---|---|---|
+| 19 | TD2 linear-light sky mix | **drop**: moves the sky away from OpenMW/vanilla |
+| 37 (SSR part) | screen-space reflections | not built; after row 22 |
+| - | OT3-1412 eyeshine, OT3-1649 part 2, pipeline prewarm | plans only, no diff |
+
+---
+
+# Archive (pass 215-286 text, kept verbatim except the cross-reference fixes of pass 287)
+
+## (archived) Maintainer summary (pass 275, 2026-12-09, head `f283e4434`): where the look stands
 
 **Live:** WebGPU is the default renderer on every family that has it (row 29, config, since 2026-12-09 23:3x UTC; WebGL2 on any failure).
 OT3-1734 (one-off device loss no longer pins WebGL2 for 14 days) is on OpenTES3 for the next build.
@@ -10,7 +83,7 @@ machine, and SSAO's default does not exclude iGPUs; r2 caps shadows/vd, drops go
 row 28), real water (mid/high, 30), HDR filmic + eye adaptation (mid/high, discrete GPUs, 31), SSAO (mid/high, 32), the
 materials.yaml warm-up fix, and the iGPU cap (row 2, rank2-all-r2). One proof window: `~/opentes3-work/hotfix15-graphics-proof.txt`
 (s989 combined off/on high+mid x WebGL2+WebGPU; s990 tickets 1306,1335,1110,1192,1115,1186 both renderers; s1613 both legs;
-iGPU cap = unit test only, harness gap noted in gfx-proof-verdicts.md). Cut order if over: high SSAO > HDR > god rays > water;
+iGPU cap = unit test only, harness gap noted in `~/opentes3-work/gfx-proof-verdicts.md`; since closed by s1614 `cdb44dd97`). Cut order if over: high SSAO > HDR > god rays > water;
 mid SSAO > HDR > water > haze.
 
 **Ranked next asks (rows 33-37, ready for a yes; one engine bake carries all, after the materials.yaml warm fix):**
@@ -54,7 +127,7 @@ look 1288 lamp reach slider (row 12) and look 1237 splash (row 10), both opt-in.
 native up to the 5.5 MP ceiling, the 4 MP budget moves to the scene as `sceneBudget`) and boot, resize (incl. the
 `omwWatchDpr` path) and the Options SSAA all go through it; no second copy of the formula. Six-argument calls and
 `?nativeui=0` give exactly the OT3-1698 numbers. Engine hunks unchanged. sw2-pcf-cascade0 is now
-`sw2-pcf-cascade0-r2.diff` (`1a65effbe7ec`), rebased onto rank2-all (the TIER rows gain `shadowPcf` on rank2's table); it applies
+`sw2-pcf-cascade0-r2.diff` (`1a65effbe7ec`; itself superseded by `-r3`, pass 279), rebased onto rank2-all (the TIER rows gain `shadowPcf` on rank2's table); it applies
 **only after rank2-all**. Checks: both orders rank2/rank7-r2/sw2-r2 apply; the full 22-diff stack (r2s in place) applies
 rc 0; `node --check` of every inline script ok; syn-hooks ok both ways on all 6 changed C++ files; canvasplan,
 resizessaapage, dprwatchpage, gpu-class tests 13/13 on the stacked scratch copy. rank7 (row 6) can join the one bake as
@@ -71,7 +144,7 @@ except rank7, and the known stacked-only looks 1359, 1233, 1651.
 
 ---
 
-# Pending maintainer decisions, OT3-1065 (one page, pass 215, 2026-12-04, head f2f47b525)
+## (archived) Pending maintainer decisions, OT3-1065 (one page, pass 215, 2026-12-04, head f2f47b525)
 
 Replaces the scattered briefs (APPROVE-PATCHES.md, look-calls.md, SUMMARY-2026-12.md keep the detail). Diffs live in
 `~/opentes3-work/gfx-diffs-combined/`; the 17-diff stack applies rc 0 on f2f47b525 (177/0/10, tsc 0, Lua 4389/0).
@@ -127,7 +200,7 @@ Row 18 is the only row whose code is all on OpenTES3 (live); its one open item i
 | # | decision | what the player sees | cost / benefit | risk | recommend | proof after a yes |
 |---|---|---|---|---|---|---|
 | 1 | `rank1-all` (OT3-1503/1514/1513/1506/1502/1510) | smoother frames, same picture | -5.6..-7.5 ms GL2, -4.5..-6.9 ms WebGPU | glue bugs; 6 off flags | **yes** | s989/s990 `?glglue=check`, WebGPU parity `?wgfastbind=0` vs on, s1285 `?lightsets=0` |
-| 2 | `rank2-all-r2` (OT3-1499/1500, pass 280) | iGPU laptops stop hanging on boot, and hotfix 15's look defaults do not land on them | 0 on dGPU; iGPU: shadows 2048, vd 12288, no god rays (saves est. 0.8-1.2 ms on high), no SSAO/HDR by default (explicit `?godrays=1`/`?ssao=1`/`?hdr=1` still win) | adapter misdetect; `?igpucap=0` | **yes, ship with hotfix 15** | `[tier]` line `gpu=dgpu`, no `cap=`; real proof on an iGPU laptop |
+| 2 | `rank2-all-r2` (OT3-1499/1500, pass 280) | iGPU laptops stop hanging on boot, and hotfix 15's look defaults do not land on them | 0 on dGPU; iGPU: shadows 2048, vd 12288, no god rays (saves est. 0.8-1.2 ms on high), no SSAO/HDR by default (explicit `?godrays=1`/`?ssao=1`/`?hdr=1` still win) | adapter misdetect; `?igpucap=0` | **yes, ship with hotfix 15** (landed `3cf6baf4a`) | `[tier]` line `gpu=dgpu`, no `cap=`; real proof on an iGPU laptop |
 | 3 | `rank5-tod` (OT3-1515 TD1+TD3) | dawn/dusk ease, sun disc fades on a curve | 0 ms | `?todease=0` | **yes** | s990 time-lapse: equal at key hours, differ only between |
 | 4 | `rank6-parity` (OT3-1194/1326/1269/1171/1188/1312) | vanilla interior fog, underwater range, lamps, self-lit FX | ~0 ms | look shift; 7 flags | **yes** (also unblocks OT3-1110 interiors) | stills `?x=0` vs default per item; exteriors all-off = base bake |
 | 5 | `rank6b-iw1` (OT3-1517) | indoor pools: no fake sun glint, 4 lamps reflected | <0.1 ms in pool views | `?iwglint=0` | **yes** | s990 exteriors = base; pool pair, torch over pool |

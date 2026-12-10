@@ -3,19 +3,44 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-## 1. Status (2026-12-09, pass 258; hotfix 13 live, hotfix 14 queued)
+## 1. Open top 10 (pass 287, 2026-12-10, head `ab11ebed6`; after hotfix 15)
 
-| | what |
-|---|---|
-| **Live since hotfix 13 (`541aa95e601e`, ~23:05 UTC 2026-12-09)** | Group C batch (passes 205/206), OT3-1110 HDR steps 2-4 (`1bd7910d8`, off by default), OT3-1185 first-person viewmodel depth (`d3330b62e`), OT3-1202/1220 blood (s1580), OT3-1538 fades/light (s1545, s1581), OT3-1649 WebGPU pipeline counters, OT3-1655 page memory watch, OT3-1676 crossing timers. Proof reading: [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md). Interior HDR look still waits for OT3-1194 (`rank6-parity.diff`). GPU proofs stay on **1 lane** ([`hotfix13-boot-hang.md`](hotfix13-boot-hang.md)). |
-| **Queued for hotfix 14** | No graphics engine item applied. Proof list: gameplay s1598-s1601 (OT3-1063). Harness-only, from this ticket: OT3-1683 boot-set stamp (`4a34c17e9`), s1602 boot bisect (`ed5ee4a92`), waitFor hang bound (`dc9fd7522`), cross-lane boot stagger (`3915c325a`); no rebake. Engine candidates if the maintainer says yes (DECISIONS-PENDING rows 1, 22-24): rank1-all, OT3-1692 water sky-only reflection, OT3-1693 shared lightning, OT3-1697 travel prefetch (now `t012-travel-prefetch-r2.diff`, pass 258). |
-| **Waiting on the maintainer** | 8 ready patches plus K34 and K1, and 7 look diffs: [`APPROVE-PATCHES.md`](APPROVE-PATCHES.md); look calls: [`look-calls.md`](look-calls.md) and the tickets named "LOOK CALL:". |
-| **Plans only (no diff)** | OT3-1412 eyeshine ([`look-OT3-1412-plan.md`](look-OT3-1412-plan.md)), OT3-1649 part 2, loading-screen pipeline prewarm ([`webgpu-pipeline-prewarm-plan.md`](webgpu-pipeline-prewarm-plan.md)). |
+Ranked for what is still **open** once hotfix 15 ships. Each line names its [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) row
+(group B = ready for a yes, C = measure first) and its current diff in `~/opentes3-work/gfx-diffs-combined/`.
 
-**Pass 286:** [`hotfix15-watch.md`](hotfix15-watch.md): hotfix-15 post-ship watch (what [telemetry] reaches the server, the VPS greps at 1 h/24 h/3 d, cut thresholds per tier/renderer/GPU class, fallback-by-family reading, one-line rollbacks; gaps: no fx=, no browser family, no renderer on frame-time metrics).
-**Pass 285:** [`hotfix15-whats-new.md`](hotfix15-whats-new.md): hotfix-15 release note (players: what changes per tier/GPU, every URL off switch, weak-machine order; maintainer: commits, gates, rollback). Publish only after the proof and deploy.
+| # | item | row | diff / flip | why this rank |
+|---|---|---|---|---|
+| 1 | rank1-all: draw/bind/glue savings (OT3-1503/1514/1513/1506/1502/1510) | 1 | `rank1-all.diff` | -5.6..-7.5 ms GL2, -4.5..-6.9 ms WebGPU; pays for everything below |
+| 2 | Water sky-only reflection RTT (OT3-1692) | 22 = 37 | `ws12-water.diff` | frees 0.2-1 ms and 7.5 MB on coasts; goes first in any bake |
+| 3 | PBR-lite materials by default (OT3-1199) | 33 | `PBR_TIER_DEFAULTS = true` | biggest look gain left; warm fix `cd3742f4b` landed |
+| 4 | Generated normal + gloss maps (OT3-1157) | 34 | `TIER.genNormals` default | relief on flat vanilla walls at ~0 ms |
+| 5 | Local-map redraw off the crossing frame (OT3-1526) | 7 | `rank10-localmap.diff` | removes the 1-3 ms cell-crossing hitch |
+| 6 | Travel prefetch (OT3-1697) | 24 | `t012-travel-prefetch-r2.diff` | warm arrivals after strider/boat/Recall |
+| 7 | Vanilla interior parity + indoor-pool glint (OT3-1194 etc., OT3-1517) | 4, 5 | `rank6-parity.diff`, `rank6b-iw1.diff` | fixes interior fog/lamps; needed for HDR interiors |
+| 8 | Bloom on the HDR scene | 35 | TIER `bloom` | needs HDR (hotfix 15) proven first |
+| 9 | Low-tier memory: K34 + K1 | 8, 9 | `K34-lowtier-caches.diff`, `K1-unref-image.diff` | measure `[mem]` first |
+| 10 | Actor skin wrap + rim (OT3-1736) | 38 | `skin1-wrap-rim-r2.diff` | faces stop reading as clay indoors |
 
-**Pass 283:** [`hotfix15-shader-portability.md`](hotfix15-shader-portability.md): godrays and SSAO also sample with implicit derivatives in loops (same class as eyeadapt; omwfx-fxc.test.ts fails on head for all three); everything else the hotfix-15 defaults reach is clean.
+Next after these: SH2 PCF (row 25, `sw2-pcf-cascade0-r3.diff`), HiDPI HUD (6, `rank7-hidpi-hu1-r2.diff`), PE1 (26),
+TX1 (27), view distance 24576 (36), lightning (23, peer rebuild), tod ease (3), opt-in looks (10-17).
+Post-ship telemetry: [`hotfix15-watch.md`](hotfix15-watch.md); release note: [`hotfix15-whats-new.md`](hotfix15-whats-new.md).
+
+## 1a. Live / shipping (no decision left)
+
+| what | commits | state |
+|---|---|---|
+| WebGPU default renderer (row 29) | live config 2026-12-09; OT3-1734 `f13f2f144`, OT3-1730 `9ba6dab1b` | live / hotfix 15 |
+| God rays (high) + aerial haze (row 28) | `355639e45` | hotfix 15 |
+| Real water, HDR + eye adaptation, SSAO (rows 30-32) | `8be17efb2`; FXC loop fix `4b68e5eb0`, test `920933a34` | hotfix 15 |
+| iGPU cap IG1/IG4 + FX1 (row 2, `rank2-all-r2.diff`) | `3cf6baf4a`; s1614 `cdb44dd97` | hotfix 15 |
+| materials.yaml warm-up (OT3-1199) | `cd3742f4b` | hotfix 15 |
+| AA checks AA1-AA4 (row 18) | `aaacef533` `686f6bdb5` `5337d9aed` `d120f037c` | live; s1068 run left |
+| Hotfix 13 set (Group C, OT3-1110 steps 2-4, 1185, 1202/1220, 1538, 1649, 1655, 1676) | engine `541aa95e601e`; HDR `1bd7910d8`, viewmodel `d3330b62e` | live |
+| Dither OT3-1104; dark-to-light detectors OT3-1106/1105; actor-draw counter OT3-1108; light cut OT3-1071/1049 | `2167297cd`; `f2116e11d` `a86687cce` `0a770f4b1`; `67bed471d`; `980a6a6b0` | live |
+| Harness: boot stamp OT3-1683, s1602, waitFor bound, boot stagger | `4a34c17e9` `ed5ee4a92` `dc9fd7522` `3915c325a` | live (harness) |
+
+Proof plans: [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), `~/opentes3-work/hotfix15-graphics-proof.txt`,
+[`hotfix15-shader-portability.md`](hotfix15-shader-portability.md). GPU proofs on 1 lane ([`hotfix13-boot-hang.md`](hotfix13-boot-hang.md)).
 
 ## 2. Decisions
 
@@ -46,7 +71,7 @@ The old ranked top 10 (pass 61) stays below as history. Superseded parts: rank 6
 applied (hotfix 13, off by default); rank 3's AA pass is live since release 5; rank 1, 4, 7, 8 and 10 patches
 moved into `APPROVE-PATCHES.md` / `DECISIONS-PENDING.md`, which are current. Each rank's notes are in its area above.
 
-**Pass 267 audit (2026-12-09, head `9566236db`): shipped vs open.** Every top-10 rank and DECISIONS-PENDING row was checked against `git log OpenTES3` (ticket id) and `git grep` of its page flag. All hashes below predate hotfix 13 (engine `541aa95e601e`), so they are live.
+**Pass 267 audit (2026-12-09, head `9566236db`): shipped vs open** (superseded by section 1a; row 2 landed `3cf6baf4a` since). Every top-10 rank and DECISIONS-PENDING row was checked against `git log OpenTES3` (ticket id) and `git grep` of its page flag. All hashes below predate hotfix 13 (engine `541aa95e601e`), so they are live.
 - **Already live, only a proof run left** (list: `~/opentes3-work/gfx-proof-only.txt`): rank 3 / row 18 AA checks (`aaacef533` `686f6bdb5` `5337d9aed` `d120f037c`; s1068); rank 5 dark-to-light detectors OT3-1106/1105 (`f2116e11d` `a86687cce` `0a770f4b1`; s1280 runs A-D); rank 9 actor-draw counter OT3-1108 (`67bed471d`) and stable light cut OT3-1071/1049 (`980a6a6b0`; s990 `MEASURE_LOOK_TICKETS=1108`); rank 4 sizing switch `?norefr=1` (play/index.html since `1c315f56f`; s994 `S994_QUERY=norefr=1` vs empty); rank 10 CM1 switch `?complevel` OT3-917 (`4301e40ad`; s990 `MEASURE_LOOK_TICKETS=955`, variant `high-complevel1`: the plan files it under OT3-955, a filter of 917 selects nothing); textures OT3-1070 mips (s1281 `S1281_PASSES=0,1`, pass 266). Env and verdict bars per run: `~/opentes3-work/gfx-proof-verdicts.md` + `gfx-proof-env.sh` (pass 268).
 - **Already live, nothing to run:** rank 6 dither OT3-1104 (`2167297cd`) and OT3-1110 HDR steps (`6ee20c692`, `1bd7910d8`, off by default).
 - **Partly on OpenTES3, not the diff:** rank 2 has OT3-1499's hang memory (`712d070bf`) and OT3-1500's WGSL rebake guard (`a0fb5f0a1`), but the IG1/IG4 cap (`?igpucap`) is not in the code: row 2 stays open. Row 23 has its proof scenario s1611 (`b1da83bb4`) and row 24 its s1612 with `pftravel` (on OpenTES3), but neither engine diff: both stay open. Row 20 OT3-1450's three commits (`7bf333b50` `cfb4e2da0` `cd39fe748`) are the pair-keep/query plumbing, not option (b): open. OT3-1269/1188 are only named in `d3330b62e` as left out: row 4 stays open.
@@ -56,7 +81,7 @@ moved into `APPROVE-PATCHES.md` / `DECISIONS-PENDING.md`, which are current. Eac
 syntax ok on all 9 touched C++ files with and without test hooks; standalone pass-10x diffs are superseded (table in
 `perf-osg-patch-bundle-fl1-sg2-ua1b.md`). Ready for the next engine bake; not baked. FL1 (OT3-1505, ICO flush, OSG patch) is **not** in the diff; its own draft OSG hunk is `~/opentes3-work/gfx-diffs-combined/fl1-osg.diff` (pass 248, sha `8eabff04dcaa`, + static test draft), for the builder bundle (rebuild steps in the bundle note). Hotfix-14 proof plan (s989 + s1280, same-bake OFF/ON, 1 lane, rollback per part): [`hotfix14-rank1-proof-plan.md`](hotfix14-rank1-proof-plan.md), ids in `~/opentes3-work/hotfix14-graphics-proof.txt`.
 
-**Rank 2 refresh (pass 249):** `rank2-all.diff` (`6627337eabc9`, OT3-1499 IG1/IG4 + OT3-1500 FX1) applies clean on HEAD alone and on rank 1; gpu-class.test.ts 4/0 on a scratch apply; AMD APU gap already closed in it. Page/server only, still awaiting the maintainer; not applied. Details: [`perf-integrated-gpu-shadow-cap.md`](perf-integrated-gpu-shadow-cap.md).
+**Rank 2 refresh (pass 249):** `rank2-all.diff` (superseded by `rank2-all-r2.diff`, landed `3cf6baf4a`; `6627337eabc9`, OT3-1499 IG1/IG4 + OT3-1500 FX1) applies clean on HEAD alone and on rank 1; gpu-class.test.ts 4/0 on a scratch apply; AMD APU gap already closed in it. Page/server only, still awaiting the maintainer; not applied. Details: [`perf-integrated-gpu-shadow-cap.md`](perf-integrated-gpu-shadow-cap.md).
 
 **Rank 3 refresh (pass 250, head `5670a9cc4`):** the post-process AA pass is live since release 5 and its s1068 checks AA1-AA4 (OT3-1283/1289/1295/1300) all landed (`aaacef533`, `686f6bdb5`, `5337d9aed`, `d120f037c`); no ready diff is left (the `rank3-aa-checks.pre*.diff` copies are superseded and no longer apply). edgeaa.test.ts 21 pass 0 fail 1 skip on head. No AA shader change since; the last s1068 run is `sweep-bada13b8`, so the OT3-1300 close-NPC and Mages-night views are still unrun: the next s1068 (1 lane) is the only open item. DECISIONS-PENDING.md now carries a per-row status (pass 250).
 
@@ -94,7 +119,7 @@ Priorities: P0 = urgent, P1 = high, P2 = medium, P3 = low.
 ## Ranked top 10 (pass 61; partly superseded, see the note at the top)
 
 Re-ranked by pass 61 (2026-12-04) to place pass 60's upstream ports; ranks 1-3 and the order of the rest from pass 52
-stand (perf first, then the look; every item fits `perf-budget.md`). Reasoning:
+stand (perf first, then the look; every item fits `perf-budget.md` (no longer in the tree; per-tier budget now in `archive/budget-realism-per-tier-combined.md` and DECISIONS-PENDING)). Reasoning:
 - **OT3-1529 at 4:** its estimated saving (1.5-4 ms on water views) is as large as any single rank-1 item and helps
   every tier, but it is effort L with a waterline look call, so it goes after the cheap no-look-change savings
   (1), the integrated-GPU hang (2) and the AA pass already running (3), and ahead of the look-only work. Item 25
@@ -127,7 +152,7 @@ bake order and realism track below.
 ### Per-frame CPU savings from passes 42-48 (pick an order)
 
 Estimates from the Dec 1 frame profiles (A750 laptop; slower CPUs save more). Every item is cost-saving, so it is
-on for every tier (`perf-budget.md`). The savings overlap a little (all touch cull/draw), so do not add them blindly;
+on for every tier (`perf-budget.md` (no longer in the tree; per-tier budget now in `archive/budget-realism-per-tier-combined.md` and DECISIONS-PENDING)). The savings overlap a little (all touch cull/draw), so do not add them blindly;
 measure each with s989 on both renderers. "Rebake" = engine rebake only; "OSG" = a patch in `deps/src/osg` plus
 `build-deps.sh osg`, a builder image rebuild, then the rebake.
 
@@ -221,7 +246,7 @@ clean on a fresh `git archive` copy.
 
 ### Rank 2 combined patch (pass 110): integrated-GPU safety + FXC guard
 
-`~/opentes3-work/gfx-diffs-combined/rank2-all.diff` (README section beside rank 1's): IG1 + IG4 (OT3-1499) and FX1
+`~/opentes3-work/gfx-diffs-combined/rank2-all.diff` (now `rank2-all-r2.diff`, landed `3cf6baf4a`; README section beside rank 1's): IG1 + IG4 (OT3-1499) and FX1
 (OT3-1500) at `016075b9b`, 6 files +307/-4, `git apply --check` clean on HEAD and on top of `rank1-all.diff`.
 Page + server + bake tool only, no C++. Off: `?igpucap=0`, `OMW_WGSL_FXC_CHECK=warn`. New tests fail before;
 105 tests 0 fail on HEAD+rank2, 187 tests 0 fail on HEAD+rank1+rank2, tsc clean.
@@ -437,7 +462,7 @@ the demo split (OT3-1072).
 | `renderer-fxc-shader-compat.md` (pass 42) | P1 (FX1), P2 (FX2, FX3), P3 (FX4) | OT3-1498 follow-up: the baked WGSL corpus (165 fragment modules) has implicit samples in loops only in bloomlinear and edge-AA (both fixed); no shadow compare sits in a loop. Guard the baked corpus (FX1), compile it with real FXC before a release (FX2), count FXC clients (FX3), report what the derivative-uniformity switch hides (FX4) | OT3-1500 (new), OT3-1498, OT3-1145, OT3-1133, OT3-1157 |
 | `renderer-fxc-prototype-shaders.md` (pass 112) | P1 before each track merges | Pass 110's 12 prototype FX1 hits are 6 modules (intgfx = union): ssao ao/blurh/blurv, godrays rays, eyeadapt lumgrid/lumadapt; exact level-0 GLSL fix per shader (fxDepth0/fxLinearDepth0/fxLastShader0 helpers, textureLod on mipless targets, texelFetch option for lumadapt), same picture; proof steps | OT3-1500, OT3-1192, OT3-1115, OT3-1110 |
 | `perf-s90-draw-attribution.md` (pass 42, 122, 123) | P2 (DA1, DA2, DA3) | OT3-1450's +64 draws: pass 122 names b342a04af (OT3-1048: 2 shadow cascades, shadow distance 1024 -> 4096 on high) from the logs, intended cost; confirm with `?shadowmaps=1&shadowdist=1024` on s90 then rebaseline (DA3; pass 123: batch item 41 + reader, `drafts/s90-query-knob.diff`, rebaseline diff drafted; `OMW_PERF_REBASELINE` is not forwarded by run-harness.sh). `?pp=0` puts it in scene geometry; a one-cascade A/B tells new shadow casters from new visible meshes without a rebake (DA2), then a per-category draw counter (DA1) | OT3-1450 (comment), OT3-1105, OT3-1108 |
-| `loading-cell-travel-transitions.md` (pass 256) | P1 (T0-T2), P2 (T3, T4), P3 (T5, T6) | Doors, travel services and exterior crossings load synchronously on the main thread; live telemetry: 493 of 500 slow reads were never named by the prefetch (BSA members, icons, music); travel destinations are never prefetched; ICO compiles a whole cell in the first frame; 5 s cache expiry re-parses a cell on the way back. Top: T0 per-transition timing + T1 prefetch travel/spell destinations on window open + T2 name actor models (one rebake). Filed **OT3-1697** (pass 257): draft `t012-travel-prefetch.diff`, proof s1612 |
+| `loading-cell-travel-transitions.md` (pass 256) | P1 (T0-T2), P2 (T3, T4), P3 (T5, T6) | Doors, travel services and exterior crossings load synchronously on the main thread; live telemetry: 493 of 500 slow reads were never named by the prefetch (BSA members, icons, music); travel destinations are never prefetched; ICO compiles a whole cell in the first frame; 5 s cache expiry re-parses a cell on the way back. Top: T0 per-transition timing + T1 prefetch travel/spell destinations on window open + T2 name actor models (one rebake). Filed **OT3-1697** (pass 257): draft `t012-travel-prefetch.diff` (superseded by `t012-travel-prefetch-r2.diff`, pass 258), proof s1612 |
 | `perf-local-map-rtt-cell-crossing.md` (pass 43; spec pass 57; exact diff pass 130: `rank10-localmap.diff`) | P2 (LM1, LM2), P3 (LM3, LM4) | The minimap renders each new cell top-down four times (a blind `mFramesLeft(3)` countdown), with small-feature culling off and an MSAA intermediate, and all of a crossing's 3 to 8 segments in the same frames as the cell load: 12 to 32 full-cell draws in 4 frames. Draw once after a confirmed draw (LM1), at most N segments a frame (LM2), cull small features in the map camera (LM3), no MSAA target for it (LM4). All cost-saving; measure the crossing frame first | OT3-1526, OT3-1049, OT3-982, OT3-1074, OT3-1132 |
 | `perf-webaudio-listener-fanout.md` (pass 44) | P2 (AU1, AU2), P3 (AU3, AU4) | Not graphics but main-thread frame time on both renderers: emscripten's OpenAL walks all 256 sources (idle panners too) on each of the 3 listener calls a frame, 0.4-0.9 ms. Walk only playing sources once a frame (AU1), skip idle Doppler (AU2), 64 sources on the web (AU3), drop idle panners (AU4). Cost-saving | OT3-1502 (new) |
 | `perf-webgpu-draw-timers-in-production.md` (pass 44) | P2 (WT1), P3 (WT2, WT3) | GC is not a frame cost (under 0.05 ms), but the WebGPU per-draw timers still cost 0.6-0.8 ms a frame after OT3-1023's sampling (~0.55 us a `performance.now()` read in Chrome), always on in production. Timers only behind a perf switch (WT1), sample by frame (WT2), fewer reads (WT3). Pass 99: ready-to-apply WT1 diff (`?wgperf=1`, TEST_HOOKS default on, release off) plus tests. Cost-saving | OT3-1503 (new), OT3-1023, OT3-983 |
@@ -459,7 +484,7 @@ the demo split (OT3-1072).
 - `upstream-rendering-since-fork.md` (pass 60) | P1 (!5509), P2 (S bundle) | What upstream OpenMW merged into master since our 2026-07-02 fork, ranked for the web: sampler uniforms once per program (!5509, feeds UA1; OT3-1530), empty post uniform stacks (!5536), terrain preload lead time (!5532/!5554), LOD fixes (!5470, !5401), NIF alpha/UV/particle fixes, the vanilla sky bundle (!5636, !5608, !5689), the AMD fog div-by-zero (!5739). !5515 (shared light-list StateSets) we already have. Corrects the archive's "0.52, already have" list: those are 0.53 and not in our tree.
 - `water-sky-only-reflection-rtt.md` (pass 251) | P2 | Outdoors the reflection RTT holds only the sky (detail 0, every tier) yet renders at the full rtt size (1024 on mid/high, 8 MB) and every water pixel reads it 5 times for an edge-AA blur meant for geometry: one tap when detail 0 (WS1) and a 256 sky-only reflection target split from the refraction size (WS2), no look change; half-size refraction (WS3) is a look call behind OT3-1529. Ticket OT3-1692 (WS1+WS2), draft `~/opentes3-work/gfx-diffs-combined/ws12-water.diff` (pass 252), DECISIONS-PENDING row 22.
 - `upstream-refraction-rtt-removal.md` (pass 60) | P1 | Upstream !5501 drops the water refraction RTT (a whole second scene cull + draw, on for every web tier) for an opaque colour/depth copy and a sandwich-sorted transparent bin; fixes five water bugs. WebGL2 direct, WebGPU needs a copy in the pass sequence; effort L, LOOK CALL screenshots, `?norefr=1` rollback. OT3-1529.
-- `perf-low-tier-budget-review.md` (pass 64) | P1 | The ranked top 10 against `perf-budget.md` (low +0): HB1 (+0.05-0.10 ms on low) and PL1 (more paged draws on low) raise the low tier's cost as specced and go mid/high-only by default; CM1 is conditional on batch item 17 (needs a low s989 pair); AP1 beyond the top 10 raises low by design. Everything else is zero or saving. |
+- `perf-low-tier-budget-review.md` (pass 64) | P1 | The ranked top 10 against `perf-budget.md` (no longer in the tree; per-tier budget now in `archive/budget-realism-per-tier-combined.md` and DECISIONS-PENDING) (low +0): HB1 (+0.05-0.10 ms on low) and PL1 (more paged draws on low) raise the low tier's cost as specced and go mid/high-only by default; CM1 is conditional on batch item 17 (needs a low s989 pair); AP1 beyond the top 10 raises low by design. Everything else is zero or saving. |
 - `effects-night-eye-light-spell-vision.md` (pass 66) | P2 (NE1), P3 (LS1, LS2) | Night Eye is a flat 0.7 grey ambient add (renderingmanager.cpp:1333), per viewer; on top of our gamma 1.2 it is flatter than desktop, and OT3-1113/1117 must apply before the add, never to the sum. The Light spell is an ambient-only point light (animation.cpp:1966), a shapeless bubble (LOOK CALL: a small diffuse share), relayed to friends' screens; party glows vs the light cut (OT3-1191 class).
 - `actors-translucency-invisibility-chameleon-ghosts.md` (pass 67) | P2 (TR1, TR2), P3 (TR3, LOOK CALL) | Every see-through actor (phase ghosts OT3-274/1080, invisible/chameleoned friends, the range-edge fade) goes through `Animation::setAlpha`: one blend pass with depth write on (self-overlap seams, hollow torsos), an override material that drops NIF/vertex colours while fading, a shadow that snaps off at 0.5. TR1 alpha-only uniform, TR2 depth pre-pass for faded actors (< 0.1 ms), TR3 dithered range-edge fade with shadow (look call). Batch item 28 (pass 92): ghost and range-edge stills with spread/tint baselines, draft s1550, no new hook; s1545 covers Chameleon/Invisibility.
 - `actors-invisible-after-cell-reload-ot3-1453.md` (pass 68) | P1 if confirmed, else P3 (correctness, OT3-1453) | Every way into `Animation::setAlpha` and the node mask, followed across a load screen. The cull-only TransparencyUpdater, the per-frame range fade and the ghost Chameleon (copies only) are ruled out. Relayed visible magic (`MP_ActorEffects`) is diff-only with no snapshot on arrival, and a remove sent while you are away is dropped after `MP_Detach`, so the solid copy keeps an Invisibility modifier and is drawn at alpha 0.05. Has a repro recipe and a fix direction. Pass 69 (Part 2): WebGPU kept draws cleared by code read (records live on the drawable's own callback, a miss always draws in full, geometry caches are delete-observed); new W3: on the web the runtime `osg::Material` alpha (TransparencyUpdater, AlphaController) may never reach the `osg_FrontMaterial_*` uniforms, which would make D draw solid (verify with one frame). Pass 70 (Part 3): W3 CONFIRMED by code read on both renderers. Only MaterialColorController pushes its uniform; TransparencyUpdater and AlphaController do not, so Invisibility, Chameleon, ghost and range fades and NiAlphaController fades draw solid on the web. P1 ticket OT3-1538 (fix spec, one-frame s990 proof).
@@ -492,3 +517,25 @@ the demo split (OT3-1072).
 - [boot-shader-variants.md](boot-shader-variants.md) -- hotfix 12 vs 13 boot programs from code: 0 new on default settings (0-3 with glowing enchanted gear; weatherLight/pbrLite are global, viewmodelDepth a uniform), only larger lit programs (+10-40 ms A750, +50-150 ms iGPU est.). Cheapest shrink: fold the 8 shadowcasting alphaFunc programs into one (OT3-1688), then KHR_parallel_shader_compile.
 - [characters-up-close.md](characters-up-close.md) -- pass 276: faces and bodies. Now: vanilla heads, CPU skinning (RigGeometry::cull), PPL forced on all, 32 lights, no skin rim/spec, hair A2C idle without MSAA, interior actor shadows off (OT3-1178 row 21). Top: actor-only skin wrap + rim on mid/high (`?skin=0`); time CPU skinning before GPU skinning; exclude heads from gen-normals; Better Heads/Bodies not hostable, player-local folder is a product call. Pass 277: C1 drafted as `skin1-wrap-rim.diff` (6fed9714a877), OT3-1736, DECISIONS-PENDING row 38. Pass 279: r2 `skin1-wrap-rim-r2.diff` (a1a289207500), uniform branch, no define, 0 WebGPU permutations.
 - [webgpu-permutation-budget.md](webgpu-permutation-budget.md) -- pass 278: WGSL corpus measured: head 533 sources / 683 files / 2.92 MB br / ~157 s serial bake; hotfix-15 (+sceneDither, uncommitted) 826 / ~4.9 MB / ~247 s; all pending rows as defines ~2,200 / ~13-14 MB in every player's openmw.data. Global defines add download, not runtime pipelines. SH2 PCF diff misses permutations.mjs (every shadowed WebGPU shader would miss): make pcf taps + texel and skin frame-block uniforms; PBR keeps its define (override spike later); budget test + parallel bake. Pass 279: rows 38/25 redrafted as uniforms (skin r2, SH2 r3), corpus key list unchanged (195 keys / 533 sources).
+
+---
+
+# Archive (moved here in pass 287)
+
+### Former section 1: status at pass 258-286
+
+#### Status (2026-12-09, pass 258; hotfix 13 live, hotfix 14 queued)
+
+| | what |
+|---|---|
+| **Live since hotfix 13 (`541aa95e601e`, ~23:05 UTC 2026-12-09)** | Group C batch (passes 205/206), OT3-1110 HDR steps 2-4 (`1bd7910d8`, off by default), OT3-1185 first-person viewmodel depth (`d3330b62e`), OT3-1202/1220 blood (s1580), OT3-1538 fades/light (s1545, s1581), OT3-1649 WebGPU pipeline counters, OT3-1655 page memory watch, OT3-1676 crossing timers. Proof reading: [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md). Interior HDR look still waits for OT3-1194 (`rank6-parity.diff`). GPU proofs stay on **1 lane** ([`hotfix13-boot-hang.md`](hotfix13-boot-hang.md)). |
+| **Queued for hotfix 14** | No graphics engine item applied. Proof list: gameplay s1598-s1601 (OT3-1063). Harness-only, from this ticket: OT3-1683 boot-set stamp (`4a34c17e9`), s1602 boot bisect (`ed5ee4a92`), waitFor hang bound (`dc9fd7522`), cross-lane boot stagger (`3915c325a`); no rebake. Engine candidates if the maintainer says yes (DECISIONS-PENDING rows 1, 22-24): rank1-all, OT3-1692 water sky-only reflection, OT3-1693 shared lightning, OT3-1697 travel prefetch (now `t012-travel-prefetch-r2.diff`, pass 258). |
+| **Waiting on the maintainer** | 8 ready patches plus K34 and K1, and 7 look diffs: [`APPROVE-PATCHES.md`](APPROVE-PATCHES.md); look calls: [`look-calls.md`](look-calls.md) and the tickets named "LOOK CALL:". |
+| **Plans only (no diff)** | OT3-1412 eyeshine ([`look-OT3-1412-plan.md`](look-OT3-1412-plan.md)), OT3-1649 part 2, loading-screen pipeline prewarm ([`webgpu-pipeline-prewarm-plan.md`](webgpu-pipeline-prewarm-plan.md)). |
+
+**Pass 286:** [`hotfix15-watch.md`](hotfix15-watch.md): hotfix-15 post-ship watch (what [telemetry] reaches the server, the VPS greps at 1 h/24 h/3 d, cut thresholds per tier/renderer/GPU class, fallback-by-family reading, one-line rollbacks; gaps: no fx=, no browser family, no renderer on frame-time metrics).
+**Pass 285:** [`hotfix15-whats-new.md`](hotfix15-whats-new.md): hotfix-15 release note (players: what changes per tier/GPU, every URL off switch, weak-machine order; maintainer: commits, gates, rollback). Publish only after the proof and deploy.
+
+**Pass 283:** [`hotfix15-shader-portability.md`](hotfix15-shader-portability.md): godrays and SSAO also sample with implicit derivatives in loops (same class as eyeadapt; omwfx-fxc.test.ts fails on head for all three); everything else the hotfix-15 defaults reach is clean.
+
+
