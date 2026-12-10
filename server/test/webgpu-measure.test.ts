@@ -354,7 +354,7 @@ test('OT3-960 gpu-memory: CPU time per Chrome process type and thread, GPU engin
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
   srcMatch(s, /const cpu0 = chromeCpuSnapshot\(c\.chromePid\);\s*const w = await sampleWindow\(ctx, c, SAMPLE_S \* 1000\);/);
   srcMatch(s, /const cpu = cpuUsage\(cpu0, chromeCpuSnapshot\(c\.chromePid\)\);/);
-  srcMatch(s, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, frame: w\.frame, engine: w\.engine, presented: w\.presented, cpu, wgpuPerf, dead,/);
+  srcMatch(s, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, frame: w\.frame, engine: w\.engine, presented: w\.presented, cpu, wgpuPerf, glPerf, dead,/);
   srcMatch(s, /return \{ \.\.\.run, frame: frameSummary\(run\.frameMs\), engine: frameSummary\(engineMs\), memory, cpu \};/);
   srcMatch(s, /perf: verdict\.perf, cpu, parity:/);
 });
