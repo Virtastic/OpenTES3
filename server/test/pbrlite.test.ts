@@ -191,11 +191,13 @@ function pageSettings(search: string): Map<string, string> {
   return out;
 }
 
-test('OT3-1199: the page -- off by default on every tier; ?pbr=1 gives the tier\'s parts; ?wet, ?pbrambient, ?glass, ?painted switch them', page, () => {
+test('OT3-1199: the page -- on by default on mid and high (maintainer 2026-12-10, row 33), none on low; ?pbr=0|1, [fx] off, ?wet, ?pbrambient, ?glass, ?painted switch it', page, () => {
   const k = (c: Map<string, string>, key: string) => c.get(`Shaders/${key}`);
+  const parts = ['pbr lite', 'pbr ambient specular', 'pbr wetness', 'pbr glass', 'pbr painted'];
+  assert.equal(k(pageSettings('?stream&tier=low'), 'pbr lite'), undefined, 'low: nothing written by default');
+  assert.deepEqual(parts.map((x) => k(pageSettings('?stream&tier=mid'), x)), ['true', 'false', 'true', 'true', 'true'], 'mid default: the cheap subset');
+  assert.deepEqual(parts.map((x) => k(pageSettings('?stream&tier=high'), x)), ['true', 'true', 'true', 'true', 'true'], 'high default: everything');
   for (const t of ['low', 'mid', 'high']) {
-    const c = pageSettings(`?stream&tier=${t}`);
-    assert.equal(k(c, 'pbr lite'), undefined, `${t}: nothing written by default (until the budget and the look call)`);
     assert.equal(k(pageSettings(`?stream&tier=${t}&pbr=0`), 'pbr lite'), undefined, `${t}: ?pbr=0 is off`);
   }
   const high = pageSettings('?stream&tier=high&pbr=1');
@@ -213,7 +215,7 @@ test('OT3-1199: the page -- off by default on every tier; ?pbr=1 gives the tier\
   srcMatch(html, /low: .*pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0[^}]*\}/);
   srcMatch(html, /mid: .*pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1[^}]*\}/);
   srcMatch(html, /high: .*pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1[^}]*\}/);
-  srcMatch(html, /var PBR_TIER_DEFAULTS = false;/);
+  srcMatch(html, /var PBR_TIER_DEFAULTS = true;/);
 });
 
 test('OT3-1199: the WebGPU corpus expands PBR-lite off and on for every shadow map count', wb, async () => {

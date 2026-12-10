@@ -74,8 +74,9 @@ export const CHAINS = {
 export const POST_PLAN = {
   views: ['inland', 'street'],
   bloomView: 'inland', // the horizon: the sky band bloomlinear must light (bloomSkyLift)
-  // OT3-1115: ?godrays=0 keeps the boot chain 'adjustments' on the high tier (its default adds the god rays).
-  live: { name: 'live', query: '&godrays=0', start: 'adjustments',
+  // OT3-1115: ?godrays=0 keeps the boot chain 'adjustments' on the high tier (its default adds the god rays);
+  // ?bloom=0 likewise for the HDR bloom (row 35, on by default on mid/high discrete GPUs since 2026-12-10).
+  live: { name: 'live', query: '&godrays=0&bloom=0', start: 'adjustments',
     steps: [
       { shot: 'adjustments', chain: 'adjustments', what: 'the default chain (adjustments: gamma, contrast)' },
       { shot: 'bloom', chain: 'bloom', what: 'bloomlinear switched on in front of adjustments' },

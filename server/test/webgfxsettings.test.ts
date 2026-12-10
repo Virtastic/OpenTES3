@@ -169,8 +169,10 @@ test('OT3-958: the thick weathers\' fog never moves with the dynamic view distan
   assert.equal(minFloor, 4096);
   // Which weathers' fog follows the distance somewhere in [floor, ceiling]. At the old 16384
   // reference high's list stopped at overcast (rain ended at 7373, under high's 8192 floor).
+  // Row 36 (maintainer 2026-12-10): high's ceiling is 24576, so its floor is 12288 and rain and
+  // thunderstorm end inside it again: high's list stops at overcast.
   const FOLLOWS: Record<string, string[]> = {
-    high: ['clear', 'cloudy', 'overcast', 'rain', 'thunderstorm'],
+    high: ['clear', 'cloudy', 'overcast'],
     mid: ['clear', 'cloudy', 'overcast', 'rain', 'thunderstorm', 'snow'],
     low: ['clear', 'cloudy', 'overcast', 'rain', 'thunderstorm', 'snow'],
   };

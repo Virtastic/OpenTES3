@@ -1040,7 +1040,7 @@ export const ENUM_OPTIONS = {
 export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'firefox', 'safari', 'other'] as const;
 
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
-export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor'] as const;
+export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k'] as const;
 
 /** OT3-1743: [fx]. Optional table: none = nothing off. */
 function parseFx(t: Tree): Config['fx'] {

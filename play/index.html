@@ -2209,6 +2209,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var t = {}; for (var k in tier) t[k] = tier[k];
    if (sr !== +tier.shadowRes || vd !== +tier.vd) { t.shadowRes = String(sr); t.vd = String(vd); cap.push('shadow' + sr, 'vd' + vd); }
    if (tier.godrays) { t.godrays = false; cap.push('godrays0'); }
+   // Maintainer 2026-12-10 (rows 33-35): PBR-lite, generated normal/gloss maps and bloom are
+   // mid/high defaults for discrete GPUs only; an iGPU gets none of them (?pbr=1, ?gennormals=,
+   // ?genmaps=1, ?bloom=1 still win). High's 24576 view distance is capped to 12288 above.
+   if (tier.pbr) { t.pbr = 0; cap.push('pbr0'); }
+   if (tier.genNormals) { t.genNormals = 0; cap.push('gen0'); }
+   if (tier.bloom) { t.bloom = false; cap.push('bloom0'); }
    t.ssao = false; t.hdr = false;
    return { tier: t, cap: cap.join(',') };
  }
@@ -2257,7 +2263,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // OT3-1743: the live per-effect kill list. The server publishes [fx] off on GET /worlds as
  // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
- var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor'];
+ var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k'];
  function omwFxOffNorm(fx){
    var off = fx && Array.isArray(fx.off) ? fx.off : [], out = [];
    for (var i = 0; i < off.length; i++) if (OMW_FX_EFFECTS.indexOf(off[i]) >= 0 && out.indexOf(off[i]) < 0) out.push(off[i]);
@@ -2282,10 +2288,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var hdr = pp && on('web float scene');
    return { ssao: names.indexOf('ssao') >= 0, godrays: names.indexOf('godrays') >= 0, volfog: on('web aerial haze'),
      hdr: hdr, adapt: pp && on('web eye adaptation'), filmic: pp && on('web filmic'),
-     caustics: on('web caustics'), foam: on('web shore foam'), uwcolor: /^web water colour = 2$/m.test(t) };
+     caustics: on('web caustics'), foam: on('web shore foam'), uwcolor: /^web water colour = 2$/m.test(t),
+     pbr: on('pbr lite'), gennormals: /^web generated normal maps = [12]$/m.test(t), bloom: names.indexOf('bloomlinear') >= 0,
+     vd24k: +((/^viewing distance = (\d+)/m.exec(t) || [])[1] || 0) > 16384 };
  }
  // OT3-1731: the [telemetry] fields for the look: fx= the effects this session really runs
- // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, igpucap when the iGPU cap
+ // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, pbr, gennormals, bloom,
+ // vd24k (view distance past 16384), igpucap when the iGPU cap
  // changed the tier; '-' for none), fxOff= the server's kill list when not empty, fam= the
  // browser family (omwBrowserFamily). `fx` is window.__omwFx, set by the settings writer.
  function omwFxTelemetry(fx, family){
@@ -3734,9 +3743,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIER = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false, rippleMap: '512' },
-           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true, rippleMap: '1024' },
-           high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true, rippleMap: '1024' }
+           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false, rippleMap: '512', bloom: false },
+           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true },
+           high: { vd: '24576', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true }
          }[__tier];
          // OT3-1499 IG1: an integrated GPU gets a capped tier (omwTierGpuCap), logged on [tier].
          var __gpuClass = '', __gpuCap = '';
@@ -3764,7 +3773,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            if (m) return Number(m[1]);
            m = /[?&]genmaps=([01])(?:&|$)/.exec(location.search);
            if (m) return m[1] === '1' ? Math.max(1, TIER.genNormals) : 0;
-           return 0;
+           // Maintainer 2026-12-10 (row 34): on by default at the tier's level (low and a capped
+           // iGPU 0). Actor heads, bodies, hair and creature skins never get one: NormalGen::classify
+           // returns Off for them (tx_b_*, face/head/hair/skin..., characters-up-close.md C5).
+           // [fx] off "gennormals" (OT3-1743) reads as ?gennormals=0.
+           if (/[?&]gennormals=0(?:&|$)/.test(__fxQ)) return 0;
+           return TIER.genNormals;
          })();
          // OT3-1199 and siblings: PBR-lite materials ([Shaders] pbr lite and its parts). Per tier
          // (TIER.pbr*): low none (it is not free); mid the cheap subset -- GGX + Schlick highlights
@@ -3775,10 +3789,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // makes the look call: then PBR_TIER_DEFAULTS = true turns the table on. ?pbr=0|1 forces it
          // (1 on low takes mid's subset); ?wet=0|1, ?pbrambient=0|1, ?glass=0|1 and ?painted=0 switch
          // the parts for the A/B. Nothing is written when off (engine default: off).
-         var PBR_TIER_DEFAULTS = false;
+         var PBR_TIER_DEFAULTS = true; // maintainer 2026-12-10 (row 33): on for mid/high (TIER.pbr; iGPU capped to 0)
          var __pbr = (function () {
            var q = function (k) { var m = new RegExp('[?&]' + k + '=([01])(?:&|$)').exec(location.search); return m ? m[1] === '1' : null; };
            var on = q('pbr');
+           // [fx] off "pbr" (OT3-1743) reads as ?pbr=0; an explicit ?pbr= still wins.
+           if (on === null && /[?&]pbr=0(?:&|$)/.test(__fxQ)) on = false;
            if (on === null) on = PBR_TIER_DEFAULTS && TIER.pbr === 1;
            if (!on) return null;
            var base = TIER.pbr === 1 ? TIER : { pbrAmbient: 0, pbrWet: 1, pbrGlass: 1 };
@@ -3801,6 +3817,29 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          __volfog = __volfog ? __volfog === '1' : VOLFOG_TIER_DEFAULTS && TIER.volfog;
          var __godrays = (/[?&]godrays=([01])(?:&|$)/.exec(__fxQ) || [])[1];
          __godrays = __godrays ? __godrays === '1' : VOLFOG_TIER_DEFAULTS && TIER.godrays;
+         // OT3-1110: the float scene / filmic / eye adaptation choice (read by the [Post Processing]
+         // block below; computed here so the bloom default can follow the float scene).
+         var __hdrPick = (function(){
+                  var q = __fxQ; // OT3-1743: hdr/adapt/filmic in [fx] off read as ?x=0
+                  var hm = /[?&]hdr=(0|1|tier)(?:&|$)/.exec(q), h = hm ? hm[1] : '';
+                  var all = null;
+                  if (h === '1') all = true;
+                  else if (h === '0') all = false;
+                  else if (h === 'tier' || (typeof OMW_HDR_TIER_DEFAULTS !== 'undefined' && OMW_HDR_TIER_DEFAULTS)) {
+                    // Maintainer 2026-12-09: on by default on mid and high only (a discrete GPU on
+                    // the low tier keeps the 8-bit scene); ?hdr=tier asks the same table.
+                    var rn = (typeof omwGl !== 'undefined' && omwGl && omwGl.renderer) || '';
+                    // OT3-1499 IG1: never on a capped iGPU (TIER.hdr === false); ?hdr=1 still wins.
+                    all = __tier !== 'low' && TIER.hdr !== false && ((typeof omwHdrTierDefault === 'function') ? omwHdrTierDefault(rn) : false);
+                  }
+                  function pick(re){ var m = re.exec(q); return m ? m[1] === '1' : all; }
+                  var fs = pick(/[?&]floatscene=([01])(?:&|$)/), fi = pick(/[?&]filmic=([01])(?:&|$)/), ad = pick(/[?&]adapt=([01])(?:&|$)/);
+                  return { all: all, fs: fs, fi: fi, ad: ad };
+                })();
+         // Bloom (row 35) follows the HDR default (hdr tier table or ?hdr=1) and needs the float scene
+         // actually on; a QA ?floatscene=1 alone does not add it.
+         var __bloom = (/[?&]bloom=([01])(?:&|$)/.exec(__fxQ) || [])[1];
+         __bloom = __bloom ? __bloom === '1' : (__tier !== 'low' && TIER.bloom === true && __hdrPick.all === true && __hdrPick.fs === true);
          // actors: the engine's "actors processing range" also decides which actors are DRAWN
          // (348). Player puppets are exempt in actors.cpp, but peer-moved NPCs are not, so
          // mid/high reach toward the server's lodMidRadius (server/config.default.toml) — an
@@ -3810,7 +3849,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          try { window.__omwTier = { tier: __tier, deviceMemory: __devMem || null, gpu: __gpuClass }; } catch(e){}
          // The view distance this boot draws to (?vd=N overrides, QA). The engine clips the land
          // fog below to it, so every tier's vista edge sits behind fog, not just high's.
+         // Maintainer 2026-12-10 (row 36): high draws to 24576 (an iGPU is capped to 12288);
+         // [fx] off "vd24k" (or ?vd24k=0) pulls it back to 16384. An explicit ?vd= still wins.
          var __vd = Number((/[?&]vd=(\d+)/.exec(location.search)||[])[1] || TIER.vd);
+         if (!/[?&]vd=\d/.test(location.search) && /[?&]vd24k=0(?:&|$)/.test(__fxQ) && __vd > 16384) __vd = 16384;
          // The land fog's reference end, the same for every tier (see [Fog] below).
          var __fogEnd = Number((/[?&]fogend=(\d+)/.exec(location.search)||[])[1] || 24576);
          append('[tier] '+__tier+' (navigator.deviceMemory='+(__devMem||'unknown')+', cores='+(__cores||'unknown')+', lru='+TIER.lru+')'+' gpu='+(__gpuClass||'-')+(__gpuCap ? ' cap='+__gpuCap : ''));
@@ -4188,6 +4230,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    var chain = [];
                    if (withAo) chain.push('ssao');
                    if (__godrays) chain.push('godrays');
+                   // Maintainer 2026-12-10 (row 35): bloom on the HDR scene, mid/high (TIER.bloom; an
+                   // iGPU is capped off), only when the float scene is on (8-bit sky would glare).
+                   // ?bloom=1 forces it, ?bloom=0 / [fx] off "bloom" drops it.
+                   if (__bloom) chain.push('bloomlinear');
                    chain.push('adjustments');
                    return chain.join(','); })() + '\n' +
                 (/[?&]postaa=([01])(?:&|$)/.test(location.search) ? 'edge antialiasing = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
@@ -4202,20 +4248,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                 // also decides when OMW_HDR_TIER_DEFAULTS is true); ?filmic=0|1 and ?adapt=0|1 then
                 // set one of them, and ?floatscene=0|1 the target (each key is written once).
                 (function(){
-                  var q = __fxQ, out = ''; // OT3-1743: hdr/adapt/filmic in [fx] off read as ?x=0
-                  var hm = /[?&]hdr=(0|1|tier)(?:&|$)/.exec(q), h = hm ? hm[1] : '';
-                  var all = null;
-                  if (h === '1') all = true;
-                  else if (h === '0') all = false;
-                  else if (h === 'tier' || (typeof OMW_HDR_TIER_DEFAULTS !== 'undefined' && OMW_HDR_TIER_DEFAULTS)) {
-                    // Maintainer 2026-12-09: on by default on mid and high only (a discrete GPU on
-                    // the low tier keeps the 8-bit scene); ?hdr=tier asks the same table.
-                    var rn = (typeof omwGl !== 'undefined' && omwGl && omwGl.renderer) || '';
-                    // OT3-1499 IG1: never on a capped iGPU (TIER.hdr === false); ?hdr=1 still wins.
-                    all = __tier !== 'low' && TIER.hdr !== false && ((typeof omwHdrTierDefault === 'function') ? omwHdrTierDefault(rn) : false);
-                  }
-                  function pick(re){ var m = re.exec(q); return m ? m[1] === '1' : all; }
-                  var fs = pick(/[?&]floatscene=([01])(?:&|$)/), fi = pick(/[?&]filmic=([01])(?:&|$)/), ad = pick(/[?&]adapt=([01])(?:&|$)/);
+                  var out = '', fs = __hdrPick.fs, fi = __hdrPick.fi, ad = __hdrPick.ad;
                   if (fs !== null) out += 'web float scene = ' + (fs ? 'true' : 'false') + '\n';
                   if (fi !== null) out += 'web filmic = ' + (fi ? 'true' : 'false') + '\n';
                   if (ad !== null) out += 'web eye adaptation = ' + (ad ? 'true' : 'false') + '\n';

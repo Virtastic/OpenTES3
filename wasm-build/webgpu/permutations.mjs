@@ -197,6 +197,11 @@ export const OBJECT_FOLLOW_MATERIALS = {
   'diffuse+auto specular': { maps: { diffuseMap: 0, specularMap: 1 }, specularFollows: true },
   'diffuse+auto normal+specular': { maps: { diffuseMap: 0, normalMap: 1, specularMap: 2 }, normalFollows: true, specularFollows: true },
   'additive+auto normal': { maps: { diffuseMap: 0, normalMap: 1 }, alphaBlend: true, additive: true, normalFollows: true },
+  // OT3-1157 (on by default since 2026-12-10, row 34): a generated map is RG8 (reconstructNormalZ)
+  // and named after the diffuse, so under a scrolling diffuse it follows it like an auto map; level 2
+  // (high) adds the generated gloss map, which follows too.
+  'diffuse+generated normal': { maps: { diffuseMap: 0, normalMap: 1 }, reconstructNormalZ: true, normalFollows: true },
+  'diffuse+generated normal+gloss': { maps: { diffuseMap: 0, normalMap: 1, specularMap: 2 }, reconstructNormalZ: true, normalFollows: true, specularFollows: true },
 };
 export const OBJECT_TEXMAT_MATERIALS = ['diffuse', 'diffuse+glow', 'alpha-tested', 'alpha-blended', 'alpha-blended+tested', 'additive', 'diffuse+normal'];
 export function texMatUnits(defines) {

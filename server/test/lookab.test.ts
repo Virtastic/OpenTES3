@@ -243,7 +243,9 @@ test('look-ab variants through the page: each switch writes its engine key, and 
     // default, so s990's historical OT3-956 objshadow=1 variants now equal their base): every other moves its key.
     const want = Object.entries(r.params).filter(([k]) => !(k in m.PAGE_ONLY))
       .filter(([k, v]) => base.get(`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`) !== m.SETTING_OF[k][2](v))
-      .flatMap(([k]) => [`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`, ...(ALSO[k] ?? [])]);
+      // An ALSO key moves with its switch unless the base page already writes it (rows 33/34, maintainer
+      // 2026-12-10: the default high page writes PBR-lite's parts and the generated maps' budget itself).
+      .flatMap(([k]) => [`${m.SETTING_OF[k][0]}/${m.SETTING_OF[k][1]}`, ...(ALSO[k] ?? []).filter((a) => base.get(a) === undefined || cfg.get(a) !== base.get(a))]);
     assert.deepEqual(moved, [...new Set(want)].sort(), `${r.name} ${r.query}: the keys that differ from the default ${r.tier} page`);
   }
   // The baselines are what the tickets decided: sky-only water, object shadows on mid and high (OT3-985,
@@ -909,8 +911,12 @@ test('OT3-1157: generated normal maps, ?gennormals=2 and ?gennormals=1 against t
   // In the full plan the base is the shared noon boot; only the two 'on' boots are new.
   const all = m.buildPlan();
   assert.equal(all.runs.filter((r: Any) => r.uses.some((u: Any) => u.ticket === 'OT3-1157')).length, 3);
-  // Off by default: the plain page writes no generated-maps level.
-  assert.equal(pageSettings('?tier=high').get('Shaders/web generated normal maps'), undefined);
+  // On by default since 2026-12-10 (row 34): the plain high page writes level 2, so the ?gennormals=2
+  // boot is the base's look and ?gennormals=1 the cut step (high 2 -> 1); ?gennormals=0 is the off leg.
+  assert.equal(pageSettings('?tier=high').get('Shaders/web generated normal maps'), '2');
+  assert.equal(pageSettings('?tier=mid').get('Shaders/web generated normal maps'), '1');
+  assert.equal(pageSettings('?tier=low').get('Shaders/web generated normal maps'), undefined);
+  assert.equal(pageSettings('?tier=high&gennormals=0').get('Shaders/web generated normal maps'), undefined);
   assert.equal(pageSettings('?tier=high&gennormals=2').get('Shaders/web generated normal maps'), '2');
 });
 

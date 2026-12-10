@@ -10,6 +10,8 @@ import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { observeClientGpuClass } from '../src/net/http';
 import { metrics, renderMetrics } from '../src/metrics';
+import vm from 'node:vm';
+import { withPageFns } from './pagecut';
 
 const indexUrl = new URL('../../play/index.html', import.meta.url);
 const opts = existsSync(indexUrl) ? {} : { skip: 'play/ is not part of the server image' };
@@ -72,6 +74,12 @@ test('omwTierGpuCap: igpu capped to shadow 2048 / vd 12288; dgpu, unknown and ov
   assert.equal(omwTierGpuCap(HIGH, 'igpu', '?tier=high').tier, HIGH, 'a forced tier wins');
   assert.equal(omwTierGpuCap(HIGH, 'igpu', '?x=1&igpucap=0').tier, HIGH, 'rollback switch');
   assert.equal(omwTierGpuCap(HIGH, 'igpu', '?igpucap=01').cap, 'shadow2048,vd12288,godrays0', 'only igpucap=0 exactly');
+  // Rows 33-35: an iGPU gets no PBR-lite, generated maps or bloom.
+  const full = { ...HIGH, vd: '24576', pbr: 1, genNormals: 2, bloom: true };
+  const fc = omwTierGpuCap(full, 'igpu', '');
+  assert.equal(fc.cap, 'shadow2048,vd12288,godrays0,pbr0,gen0,bloom0');
+  assert.deepEqual(fc.tier, { ...full, shadowRes: '2048', vd: '12288', godrays: false, pbr: 0, genNormals: 0, bloom: false, ssao: false, hdr: false });
+  assert.equal(omwTierGpuCap(full, 'igpu', '?igpucap=0').tier, full);
   const mid = omwTierGpuCap(MID, 'igpu', '');
   assert.deepEqual(mid.tier, { ...MID, ssao: false, hdr: false }, 'mid is within the shadow/vd/god-ray cap; only the SSAO/HDR guards are set');
   assert.equal(mid.cap, '');
@@ -90,6 +98,77 @@ test('the boot applies the cap before the settings are written; ?shadowres=/?vd=
   srcMatch(html, /VOLFOG_TIER_DEFAULTS && TIER\.godrays/, 'god rays follow the capped TIER');
   srcMatch(html, /'\[telemetry\] fps=[\s\S]{0,400}' tier=' \+ \(\(window\.__omwTier && window\.__omwTier\.tier\) \|\| '-'\) \+ ' gpu=' \+/, 'IG4: gpu= on the telemetry line, after tier=');
   srcMatch(html, /append\('\[mem\] ' \+ kind [\s\S]{0,300}' growFailed=' \+ M\.growFailed \+ ' gpu=' \+/, 'IG4: gpu= on the [mem] line');
+});
+
+// The settings block run per GPU class (no ?tier=, which would lift the cap): deviceMemory picks the tier.
+const RENDERERS: Record<string, string> = {
+  dgpu: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+  arc: 'ANGLE (Intel, Mesa Intel(R) Arc(tm) A750 Graphics (DG2), OpenGL ES 3.2)',
+  igpu: 'ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+  apu: 'ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+};
+function bootCfg(gpu: string, mem: number, search = '', fxOff: string[] = []): Map<string, string> {
+  const at = html.indexOf('var rW = (typeof window!==');
+  const end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
+  assert.ok(at > 0 && end > at, 'index.html has the settings block');
+  const ctx: Record<string, unknown> = {
+    window: { __omwGlRenderer: RENDERERS[gpu], __omwFxOff: fxOff }, omwGl: { renderer: RENDERERS[gpu] }, OMW_HDR_TIER_DEFAULTS: true,
+    navigator: { deviceMemory: mem, hardwareConcurrency: 8 }, location: { search },
+    ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (c: string) => c },
+  };
+  // The RENDERER block first: omwGpuClass reads its constants (OMW_AMD_IGPU_NAME, ...).
+  const renderer = /\/\*RENDERER\*\/([\s\S]*?)\/\*END RENDERER\*\//.exec(html)![1];
+  vm.runInNewContext(`${renderer}\n${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
+  const out = new Map<string, string>();
+  let sec = '';
+  for (const raw of String(ctx.__out).split('\n')) {
+    const h = /^\[(.+)\]$/.exec(raw); if (h) { sec = h[1]!; continue; }
+    const kv = /^([^=]+?) = (.*)$/.exec(raw); if (kv) out.set(`${sec}/${kv[1]}`, kv[2]!);
+  }
+  return out;
+}
+const look = (c: Map<string, string>) => ({
+  pbr: c.get('Shaders/pbr lite') === 'true', gen: c.get('Shaders/web generated normal maps') ?? '0',
+  bloom: (c.get('Post Processing/chain') ?? '').split(',').includes('bloomlinear'), vd: c.get('Camera/viewing distance') ?? c.get('Terrain/viewing distance'),
+});
+
+test('rows 33-36 (maintainer 2026-12-10): PBR-lite, generated maps, bloom, vd 24576 per tier and GPU class; the iGPU cap and the off switches', opts, () => {
+  const vdKey = [...bootCfg('dgpu', 8).keys()].find((k) => k.endsWith('/viewing distance'));
+  assert.ok(vdKey, 'the page writes a viewing distance');
+  const L = (gpu: string, mem: number, q = '', off: string[] = []) => { const c = bootCfg(gpu, mem, q, off); return { ...look(c), vd: c.get(vdKey!) }; };
+  // A discrete GPU (and the Arc harness): everything on mid and high, high draws to 24576.
+  for (const g of ['dgpu', 'arc']) {
+    assert.deepEqual(L(g, 8), { pbr: true, gen: '2', bloom: true, vd: '24576.0' }, `${g} high`);
+    assert.deepEqual(L(g, 6), { pbr: true, gen: '1', bloom: true, vd: '12288.0' }, `${g} mid`);
+    assert.deepEqual(L(g, 4), { pbr: false, gen: '0', bloom: false, vd: '8192.0' }, `${g} low: none of them`);
+  }
+  assert.ok(/bloomlinear,adjustments$/.test(bootCfg('dgpu', 8).get('Post Processing/chain')!), 'bloom sits right before the colour pass');
+  // An iGPU: none of them, view distance capped at 12288; ?igpucap=0 lifts the cap.
+  for (const g of ['igpu', 'apu']) {
+    assert.deepEqual(L(g, 8), { pbr: false, gen: '0', bloom: false, vd: '12288.0' }, `${g} high (capped)`);
+    assert.deepEqual(L(g, 6), { pbr: false, gen: '0', bloom: false, vd: '12288.0' }, `${g} mid (capped)`);
+    assert.deepEqual(L(g, 8, '?igpucap=0&hdr=1'), { pbr: true, gen: '2', bloom: true, vd: '24576.0' }, `${g} ?igpucap=0 (with ?hdr=1, which the HDR name table needs on an iGPU)`);
+    assert.deepEqual(L(g, 8, '?igpucap=0'), { pbr: true, gen: '2', bloom: false, vd: '24576.0' }, `${g} ?igpucap=0: bloom still needs HDR`);
+  }
+  // Bloom needs the HDR scene: ?hdr=0 / ?floatscene=0 drop it; ?bloom=1 forces it, ?bloom=0 drops it.
+  assert.equal(L('dgpu', 8, '?hdr=0').bloom, false);
+  assert.equal(L('dgpu', 8, '?floatscene=0').bloom, false);
+  assert.equal(L('dgpu', 8, '?bloom=0').bloom, false);
+  assert.equal(L('dgpu', 4, '?bloom=1').bloom, true);
+  // Per player: ?pbr=0, ?gennormals=0, ?vd=16384.
+  assert.equal(L('dgpu', 8, '?pbr=0').pbr, false);
+  assert.equal(L('dgpu', 8, '?gennormals=0').gen, '0');
+  assert.equal(L('dgpu', 8, '?vd=16384').vd, '16384.0');
+  // The live kill list ([fx] off, OT3-1743): each name turns its own feature off and nothing else.
+  assert.deepEqual(L('dgpu', 8, '', ['pbr']), { pbr: false, gen: '2', bloom: true, vd: '24576.0' });
+  assert.deepEqual(L('dgpu', 8, '', ['gennormals']), { pbr: true, gen: '0', bloom: true, vd: '24576.0' });
+  assert.deepEqual(L('dgpu', 8, '', ['bloom']), { pbr: true, gen: '2', bloom: false, vd: '24576.0' });
+  assert.deepEqual(L('dgpu', 8, '', ['vd24k']), { pbr: true, gen: '2', bloom: true, vd: '16384.0' });
+  assert.deepEqual(L('dgpu', 6, '', ['vd24k']).vd, '12288.0', 'vd24k leaves mid alone');
+  // A player's explicit switch still wins over the kill list.
+  assert.equal(L('dgpu', 8, '?pbr=1', ['pbr']).pbr, true);
+  assert.equal(L('dgpu', 8, '?vd=20480', ['vd24k']).vd, '20480.0');
+  assert.equal(L('dgpu', 8, '?bloom=1', ['bloom']).bloom, true);
 });
 
 test('IG4: the server files frameMs by adapter class and tier; closed labels; older pages file nothing', () => {

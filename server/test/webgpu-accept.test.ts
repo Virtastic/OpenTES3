@@ -61,8 +61,11 @@ test('OT3-252: s1010 toggles every shipped technique live at fixed views and boo
   assert.ok(page.includes("(/[?&]aa=(\\d+)/.test(location.search) ? 'antialiasing = ' + RegExp.$1 + '\\n' : '')"), 'the page writes ?aa= as [Video] antialiasing');
   // OT3-1115: the default chain ends in adjustments, with the god rays before it on high; the live boot
   // turns them off (?godrays=0) so it starts from adjustments alone.
-  assert.ok(page.includes("if (__godrays) chain.push('godrays');\n                   chain.push('adjustments');"), "the page's default chain ends in adjustments");
+  // Row 35 (2026-12-10): bloom (mid/high, HDR on) sits between them; the live boot turns it off too.
+  assert.ok(page.includes("if (__godrays) chain.push('godrays');"), 'god rays in the default chain');
+  assert.ok(page.includes("if (__bloom) chain.push('bloomlinear');\n                   chain.push('adjustments');"), "the page's default chain ends in bloom, then adjustments");
   assert.match(POST_PLAN.live.query, /[?&]godrays=0\b/, "the live boot's start is adjustments alone");
+  assert.match(POST_PLAN.live.query, /[?&]bloom=0\b/, "the live boot's start is adjustments alone (no bloom)");
 });
 
 test('OT3-252: chainCommands takes any chain to any other with the HUD\'s two calls', opts, async () => {

@@ -33,7 +33,9 @@ test('[fx] off: empty by default, parsed, validated, deduplicated; configcheck l
   const line = productKeys(cfg).find((k) => k.key === '[fx] off');
   assert.ok(line); assert.equal(line.value, line.ships);
   assert.deepEqual(loadConfig(dir, { fx: { off: ['ssao', 'godrays', 'ssao'] } }).fx, { off: ['ssao', 'godrays'] });
-  assert.throws(() => loadConfig(dir, { fx: { off: ['bloom'] } }), /\[fx\]\.off/, 'a name the page ignores would turn nothing off, silently');
+  assert.throws(() => loadConfig(dir, { fx: { off: ['lensflare'] } }), /\[fx\]\.off/, 'a name the page ignores would turn nothing off, silently');
+  // Rows 33-36 (maintainer 2026-12-10): the new mid/high defaults are kill-listable too.
+  assert.deepEqual(loadConfig(dir, { fx: { off: ['pbr', 'gennormals', 'bloom', 'vd24k'] } }).fx, { off: ['pbr', 'gennormals', 'bloom', 'vd24k'] });
   const old = tmpDir('omw-fx-old-');
   writeFileSync(join(old, 'config.toml'), '[fx]\noff = ["hdr"]\n');
   assert.deepEqual(loadConfig(old).fx, { off: ['hdr'] });
@@ -78,7 +80,10 @@ test('omwFxSearch: a listed effect reads as ?x=0, an explicit ?x= wins', opts, (
 test('off list -> settings and chain: the page\'s switches read __fxQ', opts, () => {
   const { omwFxSearch } = lib();
   for (const re of [/\[\?&\]volfog=\(\[01\]\)\(\?:&\|\$\)\/\.exec\(__fxQ\)/, /\[\?&\]godrays=\(\[01\]\)\(\?:&\|\$\)\/\.exec\(__fxQ\)/,
-    /\[\?&\]ssao=\(0\|1\|force\)\\b\/\.exec\(__fxQ\)/, /var q = __fxQ, out = '';/,
+    /\[\?&\]ssao=\(0\|1\|force\)\\b\/\.exec\(__fxQ\)/, /var __hdrPick = \(function\(\)\{\n\s*var q = __fxQ;/,
+    /\[\?&\]bloom=\(\[01\]\)\(\?:&\|\$\)\/\.exec\(__fxQ\)/, /\[\?&\]gennormals=0\(\?:&\|\$\)\/\.test\(__fxQ\)\) return 0;/,
+    /if \(on === null && \/\[\?&\]pbr=0\(\?:&\|\$\)\/\.test\(__fxQ\)\) on = false;/,
+    /\[\?&\]vd24k=0\(\?:&\|\$\)\/\.test\(__fxQ\) && __vd > 16384\) __vd = 16384;/,
     /\[\?&\]caustics=\(\[01\]\)\(\?:&\|\$\)\/\.test\(__fxQ\)/, /\[\?&\]uwcolor=\(\[01\]\)\(\?:&\|\$\)\/\.test\(__fxQ\)/,
     /\[\?&\]foam=\(\[01\]\)\(\?:&\|\$\)\/\.test\(__fxQ\)/]) srcMatch(html, re);
   // The chain rule as the page writes it (high tier, SSAO and god rays on by default).

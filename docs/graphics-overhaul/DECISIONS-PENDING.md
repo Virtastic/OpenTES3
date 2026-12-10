@@ -34,10 +34,10 @@ sky-only, 33 PBR-lite, 34 generated maps, 7 localmap, 24 travel prefetch.
 | row | item | diff / flip | cost | note |
 |---|---|---|---|---|
 | 22 = 37 | OT3-1692 water sky-only reflection | `ws12-water.diff` | saves 0.2-1 ms, -7.5 MB | WGSL regen |
-| 33 | PBR-lite by default | `PBR_TIER_DEFAULTS = true` | +1.0 / +2.0 ms | warm fix now landed |
-| 34 | generated normal + gloss maps | `__genNormals` -> `TIER.genNormals` | ~0 ms, +48/+96 MB | warm fix landed |
-| 35 | bloom on HDR, mid/high | TIER `bloom` + chain push | +0.3 / +0.6 ms | needs row 31 live |
-| 36 | high view distance 24576 | TIER high `vd` | +1-2 ms high, +100-200 MB | first to cut |
+| 33 | PBR-lite by default | `PBR_TIER_DEFAULTS = true` | +1.0 / +2.0 ms | **ON for hotfix 15** (maintainer 2026-12-10; iGPU off, [fx] off `pbr`) |
+| 34 | generated normal + gloss maps | `__genNormals` -> `TIER.genNormals` | ~0 ms, +48/+96 MB | **ON for hotfix 15** (maintainer 2026-12-10; iGPU off, heads excluded by NormalGen::classify, [fx] off `gennormals`) |
+| 35 | bloom on HDR, mid/high | TIER `bloom` + chain push | +0.3 / +0.6 ms | **ON for hotfix 15** (maintainer 2026-12-10, OT3-1107; with HDR only, iGPU off, [fx] off `bloom`) |
+| 36 | high view distance 24576 | TIER high `vd` | +1-2 ms high, +100-200 MB | **ON for hotfix 15** (maintainer 2026-12-10, OT3-1768; iGPU 12288, [fx] off `vd24k`) |
 | 7 | rank10-localmap (OT3-1526) | `rank10-localmap.diff` | -1..-3 ms on crossings | |
 | 24 | OT3-1697 travel prefetch | `t012-travel-prefetch-r2.diff` | 0 ms/frame | |
 | 26 | PE1 particle freeze off screen (OT3-1720) | `pe1-freeze-offscreen.diff` | CPU only | |

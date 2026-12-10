@@ -124,16 +124,20 @@ function pageShaders(search: string): Map<string, string> {
   return out;
 }
 
-test('OT3-1157: the page writes nothing by default (off until the look call); ?gennormals= and ?genmaps= switch it per tier', page, () => {
-  for (const tier of ['low', 'mid', 'high']) assert.equal(pageShaders(`?tier=${tier}`).has('web generated normal maps'), false, tier);
+test('OT3-1157: on by default at the tier\'s level (maintainer 2026-12-10, row 34: low none, mid 1, high 2); ?gennormals=, ?genmaps= and [fx] off switch it', page, () => {
   const g = (q: string) => { const s = pageShaders(q); return [s.get('web generated normal maps'), s.get('web generated maps budget'), s.get('web generated maps frame ms')]; };
+  assert.equal(pageShaders('?tier=low').has('web generated normal maps'), false, 'low: none by default');
+  assert.deepEqual(g('?tier=mid'), ['1', '48', '20'], 'mid: level 1 by default');
+  assert.deepEqual(g('?tier=high'), ['2', '96', '18'], 'high: level 2 by default');
+  // [fx] off "gennormals" (OT3-1743) is ?gennormals=0; an explicit ?gennormals= / ?genmaps=1 still wins.
+  assert.equal(pageShaders('?tier=high&gennormals=0&x=1').has('web generated normal maps'), false);
   assert.deepEqual(g('?tier=high&gennormals=2'), ['2', '96', '18']);
   assert.deepEqual(g('?tier=mid&gennormals=1'), ['1', '48', '20']);
   assert.deepEqual(g('?tier=low&gennormals=1'), ['1', '16', '25'], 'low: a 16 MB cap');
   assert.deepEqual(g('?tier=high&genmaps=1'), ['2', '96', '18'], '?genmaps=1: the tier\'s level');
   assert.deepEqual(g('?tier=mid&genmaps=1'), ['1', '48', '20']);
   assert.deepEqual(g('?tier=low&genmaps=1'), ['1', '16', '25'], 'at least 1 when asked for');
-  for (const q of ['?tier=high&gennormals=0', '?tier=high&genmaps=0', '?gennormals=3', '?genmaps=2']) assert.equal(pageShaders(q).has('web generated normal maps'), false, q);
+  for (const q of ['?tier=high&gennormals=0', '?tier=high&genmaps=0', '?tier=low&gennormals=3', '?tier=low&genmaps=2']) assert.equal(pageShaders(q).has('web generated normal maps'), false, q);
   // They ride on the auto-use lookups: ?nomaps=1 drops those (and the engine creates no store then).
   const nomaps = pageShaders('?tier=high&gennormals=2&nomaps=1');
   assert.equal(nomaps.has('auto use object normal maps'), false);

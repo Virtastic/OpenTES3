@@ -20,12 +20,23 @@ const lib = (): Any => {
   return new Function(`${m[1]}; return { omwFxTelemetry, omwFxFromSettings };`)();
 };
 
-const CFG_HIGH = '[Water]\nweb caustics = true\nweb water colour = 2\nweb shore foam = true\n[Fog]\nweb aerial haze = true\n'
-  + '[Post Processing]\nenabled = true\nchain = ssao,godrays,adjustments\nweb float scene = true\nweb filmic = true\nweb eye adaptation = true\n';
+const CFG_HIGH = '[Camera]\nviewing distance = 24576.0\n[Shaders]\npbr lite = true\nweb generated normal maps = 2\n[Water]\nweb caustics = true\nweb water colour = 2\nweb shore foam = true\n[Fog]\nweb aerial haze = true\n'
+  + '[Post Processing]\nenabled = true\nchain = ssao,godrays,bloomlinear,adjustments\nweb float scene = true\nweb filmic = true\nweb eye adaptation = true\n';
 
 test('omwFxFromSettings reads what the defaults layer turns on', opts, () => {
   const { omwFxFromSettings } = lib();
-  assert.deepEqual(omwFxFromSettings(CFG_HIGH), { ssao: true, godrays: true, volfog: true, hdr: true, adapt: true, filmic: true, caustics: true, foam: true, uwcolor: true });
+  assert.deepEqual(omwFxFromSettings(CFG_HIGH), { ssao: true, godrays: true, volfog: true, hdr: true, adapt: true, filmic: true, caustics: true, foam: true, uwcolor: true,
+    pbr: true, gennormals: true, bloom: true, vd24k: true });
+  // Rows 33-36 one at a time: each reads only its own key.
+  const one = (cfg: string) => Object.entries(omwFxFromSettings(cfg)).filter(([, v]) => v).map(([k]) => k);
+  assert.deepEqual(one('[Shaders]\npbr lite = true\n'), ['pbr']);
+  assert.deepEqual(one('[Shaders]\npbr lite = false\n'), []);
+  assert.deepEqual(one('[Shaders]\nweb generated normal maps = 1\n'), ['gennormals']);
+  assert.deepEqual(one('[Shaders]\nweb generated normal maps = 0\n'), []);
+  assert.deepEqual(one('[Post Processing]\nenabled = true\nchain = bloomlinear,adjustments\n'), ['bloom']);
+  assert.deepEqual(one('[Post Processing]\nenabled = false\nchain = bloomlinear,adjustments\n'), []);
+  assert.deepEqual(one('[Camera]\nviewing distance = 24576.0\n'), ['vd24k']);
+  assert.deepEqual(one('[Camera]\nviewing distance = 16384.0\n'), []);
   const low = '[Water]\nweb caustics = false\nweb water colour = 1\nweb shore foam = false\n[Fog]\nweb aerial haze = false\n[Post Processing]\nenabled = true\nchain = adjustments\n';
   const none = omwFxFromSettings(low);
   for (const k of Object.keys(none)) assert.equal(none[k], false, k);
@@ -38,6 +49,8 @@ test('omwFxTelemetry: compact fx=, fxOff= only when set, fam=', opts, () => {
   const { omwFxTelemetry } = lib();
   assert.equal(omwFxTelemetry({ ssao: true, godrays: true, hdr: true, adapt: true, igpucap: false, off: [] }, 'chrome-desktop'),
     ' fx=ssao,godrays,hdr,adapt fam=chrome-desktop');
+  assert.equal(omwFxTelemetry({ ssao: true, pbr: true, gennormals: true, bloom: true, vd24k: true, off: ['vd24k'] }, 'chrome-desktop'),
+    ' fx=ssao,pbr,gennormals,bloom,vd24k fxOff=vd24k fam=chrome-desktop');
   assert.equal(omwFxTelemetry({ caustics: true, igpucap: true, off: ['ssao', 'bogus'] }, 'firefox'), ' fx=caustics,igpucap fxOff=ssao fam=firefox');
   assert.equal(omwFxTelemetry({ off: [] }, 'safari'), ' fx=- fam=safari');
   assert.equal(omwFxTelemetry(undefined, ''), ' fx=? fam=?', 'before the settings were written');
