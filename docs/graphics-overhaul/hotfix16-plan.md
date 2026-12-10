@@ -1,4 +1,4 @@
-# Hotfix 16 plan: round 3 (rows 39-43) plus round 2 carry-overs (OT3-1065, pass 295)
+# Hotfix 16 plan: round 3 (rows 39-43), round 4 (46, 47) and the grass default (OT3-1065, pass 295, updated pass 298)
 
 Notes only. Nothing here is baked, swept or deployed by this note. Diffs live in
 `~/opentes3-work/gfx-diffs-combined/` (outside the repo).
@@ -35,10 +35,9 @@ Apply order (each `git apply --check` clean stacked, pass 294): r3-39 -> r3-40 -
 | 3 | 41 shore tint (`waterLook.w`) | `r3-41-shore.diff` | engine | `?shore=0`, `[fx] off shore` |
 | 4 | 42 procedural stars | `r3-42-stars.diff` | engine | `?stars=0`, `[fx] off stars` |
 | 5 | 43 SMAA in edgeaa's slot | `r3-43-smaa.diff` | engine (omwfx in openmw.data) | `?smaa=0`, `[fx] off smaa` |
-| 6 | round 2 carry-over: SW2 4-tap PCF cascade 0 (row 25) | `sw2-pcf-cascade0-r3.diff` | engine | `?shadowpcf=0` |
-| 7 | round 2 carry-over: skin wrap/rim (row 38) | `skin1-wrap-rim-r2.diff` | engine | per row 38 |
 | 8 | 46 sun contact shadows (round 4, pass 297) | `r4-46-contactshadows.diff` | engine (omwfx in openmw.data + C++) | `?contact=0`, `[fx] off contact` |
 | 9 | 47 interior shafts on mid (round 4, pass 297) | `r4-47-shafts-mid.diff` | engine (omwfx in openmw.data + C++) | `?shafts=0`, `[fx] off shafts` |
+| 10 | grass on by default (mid/high, discrete) **decision**, after the hotfix 15 trial (s989 `?grass=1` A/B, 0 `wgsl miss`, stills) | page default flip (code ships OFF in 15) | page only | `?grass=0` |
 
 **Pass 297 rebase note:** head `216774677` moved under the round-3 stack (`9afa7d468` added `web stable light sets` beside
 the lines r3-40 and r3-42 extend in `shaders.hpp` and `settings-default.cfg`), so r3-40 and r3-42 no longer apply as
@@ -48,7 +47,7 @@ they stand (r3-39, 41, 43 still do). The conflict is two pure additions; the res
 independent of them. Also: `r3-39-distantland.diff` carries the two `smaa.omwfx` files that belong to r3-43 (so 43 alone
 lacks them): harmless in the stack, but split them if 39 ever ships without 43.
 
-Rows 6-7 are round-2 work that did not land (rank2-all landed as `3cf6baf4a`, so SW2's precondition holds). Both add 0
+**Pass 298: SW2 (row 25, `876bad92d`) and skin (row 38, `2107d6268`) landed for hotfix 15, so they are out of this plan.** Old text: rows 6-7 were round-2 work that did not land (rank2-all landed as `3cf6baf4a`, so SW2's precondition holds). Both add 0
 WebGPU permutations (pass 279). They join hotfix 16 only if round 2's landing has not taken them; re-run `git apply --check`
 on the head of the day for the whole stack before the bake, and drop either one rather than hold the round-3 rows
 ("ship what is ready"). Gate for the C++ files: syn-hooks in 4 modes (`SYN_EXTRA_MODES="-D__EMSCRIPTEN__"`, with and
@@ -71,3 +70,12 @@ On top of the hotfix 15 window (`hotfix15-proof-window.md`), one bake:
 
 Estimated extra wall time (pass 297: about +30 min for rows 46-47): about 2 h 30 min on 1 lane (A/B legs share boots where the scenario allows). Every leg also checks
 the served `[fx] off <name>` kill line for its row.
+
+## 4. Pass 298: re-check on today's head (`326459c9b`), `git apply --check` only
+
+`r3-stack-rebased-216774677.diff` (37 files) **no longer applies**: 9 files fail (`deploy/config.playtest.example.toml`,
+`renderingmanager.cpp`, `settings/categories/shaders.hpp`, `settings-default.cfg`, `play/index.html`, `server/src/config.ts`,
+`fx-killlist.test.ts`, `fx-telemetry.test.ts`, `gpu-class.test.ts`). Cause: round 2 (`d683b2b17` .. `0be7c78b3`) and the grass
+landing add lines beside the same TIER table, `[fx]` names and settings blocks. All expected to be adjacent additions, as in
+pass 297. Rebase it (and then r4-46/47) on the head the coordinator bakes hotfix 15 from, once the grass commit and the
+merge conflicts in the main checkout are settled; do not rebase onto a moving head. Nothing applied, nothing built.

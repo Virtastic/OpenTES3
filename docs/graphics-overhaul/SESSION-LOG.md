@@ -3051,3 +3051,16 @@ Open for the hotfix-16 proof (1 lane): contact shadows at noon on feet (Seyda Ne
 check at silhouettes; interior shafts by day in a windowed interior on mid plus a Mournhold glass interior (wash guard),
 `[pp]` boot lines, s989 cost. Look calls: contact strength 0.45 and length 40; shaft strength 0.28. Follow-up idea (not
 drafted): the same wash guard for high's godrays interior branch. Notes only, no run, no bake.
+
+## Pass 298 (2026-12-10, head `326459c9b`): hotfix 15 carries round 2 in full; hotfix 16 replanned; proof list and cut order extended
+
+- DECISIONS-PENDING section A: rows 4, 5, 22/37, 25, 38 (and 33/34/36 + bloom from `d683b2b17`) marked **shipping in
+  hotfix 15**; rows 25/38 removed from section B; procedural grass recorded as shipping OFF (`?grass=1`).
+- hotfix16-plan: SW2 and skin dropped (landed in 15); round-3 stack + r4-46/47 kept; row 10 = grass default decision after
+  the hotfix 15 trial. `git apply --check` of `r3-stack-rebased-216774677.diff` on `326459c9b`: **fails in 9 of 37 files**
+  (round-2 additions beside the same lines); rebase on the hotfix 15 bake head once it is settled.
+- `~/opentes3-work/hotfix15-graphics-proof.txt` (`.pre298` kept) runs 22-30 and `gfx-proof-verdicts.md`: round-2 checks
+  (attribution, stills, s993 SH2, s1280 skin + parity, coast reflection A/B) and the grass trial (s989 A/B, 0 `wgsl miss`,
+  three region stills). ~10 h 05 on 1 lane. New cut order: high SSAO > vd24k->16k > HDR > bloom > god rays > PBR/gen maps
+  > water; mid SSAO > HDR > bloom > PBR/gen maps > water > haze.
+- hotfix15-whats-new player half: the new features and their off switches. Notes only, no run, no bake.

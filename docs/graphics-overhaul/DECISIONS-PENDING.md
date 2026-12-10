@@ -1,4 +1,4 @@
-# Pending maintainer decisions, OT3-1065 (tidied pass 287, 2026-12-10, head `ab11ebed6`)
+# Pending maintainer decisions, OT3-1065 (tidied pass 287, section A updated pass 298, 2026-12-10, head `326459c9b`)
 
 One screen: what is live, what ships in hotfix 15, what waits for a yes. Row numbers (1-38) are stable and match the
 full table in the Archive below. Diffs: `~/opentes3-work/gfx-diffs-combined/` (current file names in the tables here;
@@ -11,8 +11,8 @@ god rays + haze (`355639e45`), real water + HDR + SSAO (`8be17efb2`), iGPU cap (
 (`cd3742f4b`), FXC loop fix for eyeadapt/godrays/ssao (`4b68e5eb0`). Cut order if over budget: high SSAO > HDR > god
 rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.md`.
 **Rank1-all (row 1) now ships in hotfix 15** (pass 289), with the served `[fx] off` switch and fx=/fam= telemetry; proof window
-`hotfix15-proof-window.md` (~6 h 45 min, 1 lane). **Next ask (one engine bake, after hotfix 15's numbers):** rows 22/37 water
-sky-only, 33 PBR-lite, 34 generated maps, 7 localmap, 24 travel prefetch.
+`hotfix15-proof-window.md` (~6 h 45 min, 1 lane). **Pass 298:** hotfix 15 now carries round 2 in full (rows 4, 5, 22/37, 25, 33, 34, 36, 38, bloom) and procedural grass OFF.
+**Next ask:** hotfix 16 = round-3 stack + rows 46/47 + grass default (`hotfix16-plan.md`); still open: 7 localmap, 24 travel prefetch.
 
 ## A. Decided and shipping (or live)
 
@@ -28,6 +28,13 @@ sky-only, 33 PBR-lite, 34 generated maps, 7 localmap, 24 travel prefetch.
 | 31 | HDR filmic + eye adaptation, mid/high dGPU | `8be17efb2` (+ `4b68e5eb0` FXC) | hotfix 15 |
 | 32 | SSAO by default, mid/high | `8be17efb2` (+ `4b68e5eb0` FXC) | hotfix 15 |
 | - | materials.yaml main-thread warm-up (unblocks 33, 34) | `cd3742f4b` | hotfix 15 |
+| 4 | rank6-parity: vanilla interior fog/lamps/underwater range/self-lit FX (OT3-1194/1326/1269/1171/1188/1312) | `0be7c78b3` | **shipping in hotfix 15** (pass 298), unproven; 7 `?x=0` flags |
+| 5 | rank6b-iw1: indoor pools lose the fake sun glint, reflect 4 lamps (OT3-1517) | `0be7c78b3` | **shipping in hotfix 15**, unproven; `?iwglint=0` |
+| 22/37 | water sky-only reflection (OT3-1692, ws12) | `ea902c1e9` | **shipping in hotfix 15**, unproven; `?refldetail=N` restores RTT size + blur |
+| 25 | SH2 softer near shadows, 4-tap PCF cascade 0 mid/high | `876bad92d` | **shipping in hotfix 15**, unproven; `?shadowpcf=0` |
+| 38 | actor skin wrap + rim (OT3-1736) | `2107d6268` | **shipping in hotfix 15**, unproven; `?skin=0` |
+| 33/34/36 + bloom | PBR-lite, generated maps, bloom, high view distance 24576 (maintainer 2026-12-10) | `d683b2b17` | **shipping in hotfix 15**, unproven; `?pbr=0`, `?genmaps=0`, `?bloom=0`, `?vd=N` |
+| 44 | procedural grass (round 4 groundcover), OFF by default | coordinator landing | **shipping in hotfix 15 OFF**; trial `?grass=1`; default-on is a hotfix 16 decision after its measurements |
 
 ## B. Ready for a yes (diff or flip written, nothing applied)
 
@@ -42,8 +49,6 @@ sky-only, 33 PBR-lite, 34 generated maps, 7 localmap, 24 travel prefetch.
 | 24 | OT3-1697 travel prefetch | `t012-travel-prefetch-r2.diff` | 0 ms/frame | |
 | 26 | PE1 particle freeze off screen (OT3-1720) | `pe1-freeze-offscreen.diff` | CPU only | |
 | 27 | TX1 texture-bytes counter (OT3-1724) | `tx1-texture-bytes.diff` | ~0 | telemetry |
-| 25 | SH2 4-tap PCF cascade 0, mid/high | `sw2-pcf-cascade0-r3.diff` | 0.2-0.4 ms | after row 2 (now in) |
-| 38 | OT3-1736 actor skin wrap + rim | `skin1-wrap-rim-r2.diff` | +0.05 / +0.2 ms | |
 | 39 | Round 3 A: distant land quality on high (`round3-candidates.md`): composite map resolution 1024, lod factor 1.5, minSize 0.003 | sharper, closer-detailed terrain and more distant rocks/trees on the horizon | est. +0.3-0.8 ms high GPU, +30-60 MB, far-shore draw calls +5-10%; mid/low unchanged | stacks on row 36's CPU cost; 8 GB memory | **decided yes (maintainer, approved for the build after hotfix 15); ships in hotfix 16.** Draft: `r3-39-distantland.diff` (page only: TIER.distland high; iGPU cap keeps 512/1.0/0.005; `?distland=0`, `[fx] off distland`; fx= telemetry) | s994 far shore + s992 crossing p95, 1 lane, WebGL2+WebGPU; `?compres=`/`?lodfactor=` already exist as off switches. Cut: lod factor first |
 | 40 | Round 3 B: wind sway for trees, leaves and banners, mid/high (uniform `windAmount`, per-node tag at load; shadow caster sways the same) | foliage and cloth move in the wind, stronger in storms | est. +0.1 mid / +0.15 high ms (vertex only); 0 memory; **0 WebGPU permutations** | merged paged batches stay still (distant only); shadow swim if the caster is not matched | **decided yes; ships in hotfix 16.** Draft: `r3-40-wind.diff` (lib/util/windsway.glsl in objects.vert + shadowcasting.vert, per-node `windAmount` vec2 + root `windSway`; swaying models left out of active-grid paging; `[Shaders] web wind sway`, mid/high, `?wind=0`, `[fx] off wind`). Scene keys 195 unchanged | s1280 Bitter Coast/Ascadian Isles stills + s989 mid/high both renderers, bar +0.15/+0.25 ms |
 | 41 | Round 3 G: shoreline depth tint + soft shore edge (one curve with hotfix-15 uwcolor) | shallow water turns clear turquoise/silt near shore, no hard shore line | ~+0.02 ms; **0 permutations** (uniform `shoreTint`) | double tint with uwcolor/foam; Bitter Coast must stay murky | **decided yes; ships in hotfix 16.** Draft: `r3-41-shore.diff` (water.frag inside the colour-2 Beer-Lambert branch, rides the free `waterLook.w`: no new uniform; `[Water] web shore tint`, mid/high, `?shore=0`, `[fx] off shore`). Scene keys unchanged | s989 coast A/B + s990 Seyda Neen / Bitter Coast stills |

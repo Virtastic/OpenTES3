@@ -1,4 +1,4 @@
-# Hotfix 15: what's new on screen (release note draft, pass 285)
+# Hotfix 15: what's new on screen (release note draft, pass 285, player half updated pass 298)
 
 Two halves. **Part 1** is for players: plain words, ready to post in Discord or on the landing page. **Part 2** is for the
 maintainer: tickets, commits, proof and rollback. Nothing here appears in the game itself: the HUD stays vanilla, with no
@@ -30,6 +30,16 @@ What you see depends on how strong your computer is. The game picks a quality le
 - **Contact shadows (mid and high).** Corners, the spaces under tables and the places where objects touch the ground get
   a soft shade, so things look like they sit in the world instead of floating on it. This shows most on overcast days and
   indoors.
+- **Richer surfaces (mid and high).** Stone, wood and metal catch the light by their material, with fine surface detail
+  generated from the original textures. Lamps, the sun and bright skies get a soft glow (bloom).
+- **See further (high).** The view reaches twice as far on powerful machines (built-in graphics stay at the old distance).
+- **Softer shadows up close (mid and high).** Shadow edges near you are smooth instead of stair-stepped.
+- **Faces and skin (mid and high).** Faces, arms and creatures in dim rooms get a soft warm fill and a faint rim of light,
+  so they no longer look like grey clay. Armour and clothes are unchanged.
+- **Interiors like the original.** Fog, lamps and underwater range indoors are back to how vanilla Morrowind looked, and
+  indoor pools reflect nearby lamps instead of a sun that is not there.
+- **Cheaper coasts.** Sea reflections show only the sky, as they effectively did before, at a fraction of the cost.
+- **Grass (trial, off by default).** Procedural grass on the green regions; try it with `?grass=1` and tell us how it runs.
 - **A faster renderer for everyone.** The game now uses your browser's newer graphics system (WebGPU) wherever it
   works. If your browser or graphics card can't use it, the game switches back to the older system (WebGL2) by
   itself. You don't need to do anything.
@@ -60,6 +70,13 @@ Every new effect has its own off switch. Add it to the end of the game's address
 | bright light and eye adjustment, all of it | `?hdr=0` |
 | only the eye adjustment (keep the bright light) | `?adapt=0` |
 | new water: sun patterns / underwater colour / shore foam | `?caustics=0` / `?uwcolor=0` / `?foam=0` |
+| surface detail and material lighting / generated detail maps | `?pbr=0` / `?genmaps=0` |
+| glow around lights (bloom) | `?bloom=0` |
+| the longer view distance (pick your own) | `?vd=12288` |
+| softer near shadows | `?shadowpcf=0` |
+| skin warmth and rim | `?skin=0` |
+| indoor pool lamp reflections | `?iwglint=0` |
+| grass (turn ON, trial) | `?grass=1` |
 | the new renderer (go back to the older one) | `?renderer=webgl2` |
 | the laptop protection (if you know your machine can take it) | `?igpucap=0` |
 | choose your quality level yourself | `?tier=low`, `?tier=mid` or `?tier=high` |
@@ -70,12 +87,13 @@ The same switches with `=1` turn an effect on where the game left it off, for ex
 
 1. **Contact shadows off:** `?ssao=0`. They cost the most of anything new.
 2. **Bright light off:** add `&hdr=0`.
-3. **Sun rays off:** add `&godrays=0`.
-4. **Still slow? Drop a quality level:** `?tier=mid`, or `?tier=low` for the game as it was before this update.
-5. **Black screen, flickering or a crash at start-up:** `?renderer=webgl2`. If that fixes it, please tell us your browser
+3. **Shorter view and no glow:** add `&vd=12288&bloom=0` (high machines).
+4. **Sun rays off:** add `&godrays=0`.
+5. **Still slow? Drop a quality level:** `?tier=mid`, or `?tier=low` for the game as it was before this update.
+6. **Black screen, flickering or a crash at start-up:** `?renderer=webgl2`. If that fixes it, please tell us your browser
    and graphics card in Discord so we can fix it for everyone.
 
-If you play on a laptop with built-in graphics, the game already did steps 1 to 3 for you. Start at step 4.
+If you play on a laptop with built-in graphics, the game already did most of steps 1 to 4 for you. Start at step 5.
 
 ---
 
