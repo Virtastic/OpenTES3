@@ -12,6 +12,7 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 | **Waiting on the maintainer** | 8 ready patches plus K34 and K1, and 7 look diffs: [`APPROVE-PATCHES.md`](APPROVE-PATCHES.md); look calls: [`look-calls.md`](look-calls.md) and the tickets named "LOOK CALL:". |
 | **Plans only (no diff)** | OT3-1412 eyeshine ([`look-OT3-1412-plan.md`](look-OT3-1412-plan.md)), OT3-1649 part 2, loading-screen pipeline prewarm ([`webgpu-pipeline-prewarm-plan.md`](webgpu-pipeline-prewarm-plan.md)). |
 
+**Pass 286:** [`hotfix15-watch.md`](hotfix15-watch.md): hotfix-15 post-ship watch (what [telemetry] reaches the server, the VPS greps at 1 h/24 h/3 d, cut thresholds per tier/renderer/GPU class, fallback-by-family reading, one-line rollbacks; gaps: no fx=, no browser family, no renderer on frame-time metrics).
 **Pass 285:** [`hotfix15-whats-new.md`](hotfix15-whats-new.md): hotfix-15 release note (players: what changes per tier/GPU, every URL off switch, weak-machine order; maintainer: commits, gates, rollback). Publish only after the proof and deploy.
 
 **Pass 283:** [`hotfix15-shader-portability.md`](hotfix15-shader-portability.md): godrays and SSAO also sample with implicit derivatives in loops (same class as eyeadapt; omwfx-fxc.test.ts fails on head for all three); everything else the hotfix-15 defaults reach is clean.

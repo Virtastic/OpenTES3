@@ -2877,3 +2877,12 @@ URL (`?godrays=0`, `?volfog=0`, `?ssao=0`, `?hdr=0`/`?adapt=0`, `?caustics=0`/`?
 `?igpucap=0`, `?tier=`), and a weak-machine order (ssao, hdr, godrays, tier, renderer). Part 2, for the maintainer: tickets and
 commits per item, switch line refs checked on `920933a34`, the gates before publishing (FXC textureLod fix, proof window,
 cut order), rollback and post-ship telemetry. No in-game notice (HUD vanilla). Notes only, no run, no bake.
+
+## Pass 286 (2026-12-10): hotfix-15 post-ship watch
+`hotfix15-watch.md`. What the live clients send: the 5 s `[telemetry]` line is logged as `client.log` JSON in opentes3-mp's
+stdout, and parsed into histograms (frame ms by gpu x tier, draws by renderer x tier, gpuMs, heap, actor draws, underwater,
+memory events). The renderer fields (`renderer rAsk adapterDesc rFallback gpuLost gpuErr`) are sent only when the renderer was
+not the default, so with webgpu=default they ride every `rAsk=policy` boot. Gaps: no `fx=` (OT3-1731; page ~15 lines, rebake), no
+browser family (page one line `fam=`, server counter ~25 lines), no renderer label on frame-time metrics (server 6 lines). Greps
+and an awk p10/p50 table per tier x gpu x renderer for 1 h/24 h/3 d, cut thresholds, what a fallback spike per family means by
+reason, a rollback per feature (only WebGPU has a live switch; proposal: a served `[fx] off` list). Notes only, no ssh, no run.
