@@ -3743,9 +3743,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // The working set settles at 259 chunks, so high:384 is headroom, not a guess. A streamfs
          // miss blocks the main thread, so this buys frame time, not just bandwidth.
          var TIER = {
-           low:  { vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, shadowPcf: 1, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false, rippleMap: '512', bloom: false },
-           mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, shadowPcf: 4, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true },
-           high: { vd: '24576', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, shadowPcf: 4, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true }
+           low:  { skin: false, vd: '8192',  minSize: '0.02',  shadowRes: '2048', shadowMaps: '1', shadowDist: '512',  shadowFade: '0.6',  rtt: '512',  actors: '3072', lru: 48, objShadow: false, shadowPcf: 1, genNormals: 0, genBudget: 16, genFrameMs: 25, pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0, volfog: false, godrays: false, caustics: false, waterColour: 1, foam: false, rippleMap: '512', bloom: false },
+           mid:  { skin: true, vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, shadowPcf: 4, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true },
+           high: { skin: true, vd: '24576', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, shadowPcf: 4, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true, rippleMap: '1024', bloom: true }
          }[__tier];
          // OT3-1499 IG1: an integrated GPU gets a capped tier (omwTierGpuCap), logged on [tier].
          var __gpuClass = '', __gpuCap = '';
@@ -4179,6 +4179,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            (__genNormals > 0 ? 'web generated normal maps = ' + __genNormals + '\n' +
               'web generated maps budget = ' + TIER.genBudget + '\n' +
               'web generated maps frame ms = ' + TIER.genFrameMs + '\n' : '') +
+           // OT3-1065 C1: actor skin wrap + rim (TIER.skin: mid/high), ?skin=0|1 forces it for one boot.
+           ((function () { var m = /[?&]skin=([01])(?:&|$)/.exec(location.search); return m ? m[1] === '1' : TIER.skin; })()
+              ? 'actor skin = true\n' : '') +
            // OT3-1199: PBR-lite (see __pbr above).
            (__pbr ? 'pbr lite = true\n' + 'pbr ambient specular = ' + __pbr.ambient + '\n' + 'pbr wetness = ' + __pbr.wet + '\n' +
               'pbr glass = ' + __pbr.glass + '\n' + 'pbr painted = ' + __pbr.painted + '\n' : '') +

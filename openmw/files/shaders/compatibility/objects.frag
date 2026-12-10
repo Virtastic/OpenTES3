@@ -111,6 +111,14 @@ varying float passClipDist; // water reflection/refraction clip (see objects.ver
 #include "lib/light/pbrlite.glsl"
 varying vec3 passPbrUp; // world up in view space (objects.vert)
 #endif
+// OT3-1065 C1 (r2): actor skin (NPC race body parts and heads, flesh creatures; per-pixel only).
+// A uniform branch on skinAmount, never a define: [Shaders] actor skin off leaves it 0 on every draw.
+#if PER_PIXEL_LIGHTING
+uniform float skinAmount; // 0 = not skin (scene root default), 1 = NPC skin, 0.6 = flesh creature
+const float SKIN_WRAP = 0.18;              // light carried past the terminator (wrap/subsurface stand-in)
+const vec3 SKIN_SCATTER = vec3(1.0, 0.82, 0.72); // the wrapped light comes back warm
+const float SKIN_RIM = 0.30;               // faint grazing rim from the ambient + key light
+#endif
 #include "lib/material/parallax.glsl"
 #include "lib/material/alpha.glsl"
 #include "lib/util/distortion.glsl"
@@ -292,6 +300,19 @@ vec2 screenCoords = gl_FragCoord.xy / screenRes;
     clampLighting(lighting);
 #endif
 
+#if PER_PIXEL_LIGHTING
+    // OT3-1065 C1: approximate wrap diffuse on the summed light (doLighting returns the sum, so this
+    // lifts the shadowed side by a warm share of what reaches the part) plus a faint rim at grazing
+    // angles. Uniform branch: everything that is not actor skin keeps skinAmount 0 and skips it.
+    if (skinAmount > 0.0)
+    {
+        vec3 skinLit = diffuseColor.xyz * diffuseLight + getAmbientColor().xyz * ambientLight;
+        float skinNdotV = clamp(dot(viewNormal, normalize(-passViewPos)), 0.0, 1.0);
+        float skinRim = pow(1.0 - skinNdotV, 3.0);
+        lighting += skinAmount * skinLit * (SKIN_WRAP * SKIN_SCATTER * (1.0 - 0.5 * skinNdotV) + SKIN_RIM * skinRim);
+        clampLighting(lighting);
+    }
+#endif
     gl_FragData[0].xyz = gl_FragData[0].xyz * lighting + specular;
 
 #if @envMap && !@preLightEnv

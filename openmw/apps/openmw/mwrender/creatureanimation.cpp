@@ -1,4 +1,5 @@
 #include "creatureanimation.hpp"
+#include "npcanimation.hpp" // setSkinAmount
 
 #include <osg/MatrixTransform>
 
@@ -26,6 +27,9 @@ namespace MWRender
         if (!model.empty())
         {
             setObjectRoot(model, false, false, true);
+            // OT3-1065 C1: flesh creatures (red blood; not skeletons or Dwemer metal) get a softer skin term.
+            if (ref->mBase->mBloodType == 0)
+                setSkinAmount(mObjectRoot.get(), 0.6f);
 
             if ((ref->mBase->mFlags & ESM::Creature::Bipedal))
                 addAnimSource(Settings::models().mXbaseanim.get(), model);
@@ -46,6 +50,8 @@ namespace MWRender
         if (!model.empty())
         {
             setObjectRoot(model, true, false, true);
+            if (ref->mBase->mBloodType == 0)
+                setSkinAmount(mObjectRoot.get(), 0.6f); // OT3-1065 C1
 
             if ((ref->mBase->mFlags & ESM::Creature::Bipedal))
                 addAnimSource(Settings::models().mXbaseanim.get(), model);

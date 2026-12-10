@@ -28,6 +28,11 @@ namespace MWSound
 
 namespace MWRender
 {
+    /// OT3-1065 C1: marks one actor-instance node as skin for objects.frag's skinAmount branch (a
+    /// skinAmount uniform on a copy of its state set, so a cached template is never touched). No-op
+    /// unless [Shaders] actor skin is on, so off leaves the scene root's 0 on every draw.
+    void setSkinAmount(osg::Node* node, float amount);
+
 
     class RotateController;
     class HeadAnimationTime;

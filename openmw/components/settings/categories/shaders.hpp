@@ -76,6 +76,9 @@ namespace Settings
         SettingValue<bool> mPbrGlass{ mIndex, "Shaders", "pbr glass" };
         SettingValue<bool> mPbrPainted{ mIndex, "Shaders", "pbr painted" };
         SettingValue<bool> mWebStableLightSets{ mIndex, "Shaders", "web stable light sets" };
+        // OT3-1065 C1: wrap + rim on actor skin (NPC race body parts and head, flesh creatures).
+        // Not a shader define (r2): off leaves skinAmount 0 on every draw, so objects.frag skips it.
+        SettingValue<bool> mActorSkin{ mIndex, "Shaders", "actor skin" };
     };
 }
 

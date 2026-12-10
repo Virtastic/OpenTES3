@@ -430,6 +430,10 @@ namespace MWRender
         sceneRoot->getOrCreateStateSet()->setAttribute(defaultMat);
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("emissiveMult", 1.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("specStrength", 1.f));
+        // OT3-1065 C1 (r2): 0 everywhere = off; NPC skin parts and flesh creatures override it
+        // (MWRender::setSkinAmount, only while [Shaders] actor skin is on). No define: a uniform branch
+        // in objects.frag, so the switch adds no WebGPU permutation (pass 278).
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("skinAmount", 0.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("distortionStrength", 0.f));
         // OT3-1185: the first-person root overrides it (NpcAnimation::setRenderBin); every other draw
         // with the objects shader must get (0, 0) back, or a program shared with the arms keeps their value.
