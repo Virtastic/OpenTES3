@@ -2829,3 +2829,14 @@ DECISIONS-PENDING rows 25 and 38, the shadows and characters notes, webgpu-permu
 - gpu-class.test.ts was updated (high cap `shadow2048,vd12288,godrays0`; mid gets only the guards, cap ''), plus source checks. gpu-class + renderer-select: 29 pass / 0 fail / 1 skip (wasm-build absent in the scratch). `node --check` is ok on every inline script, alone and with sw2.
 - `sw2-pcf-cascade0-r3.diff` applies on r2 with offsets only, so it needs no r4.
 DECISIONS-PENDING row 2 and the summary now say ship with hotfix 15. No run, no bake.
+
+## Pass 281 (2026-12-10): hotfix-15 consolidated proof window
+
+`~/opentes3-work/hotfix15-graphics-proof.txt` lists every run for hotfix 15's graphics in one window (one TEST_HOOKS + WebGPU bake
+with rank2-all-r2, 1 lane, no retry): s989 combined all-on vs all-off, high and mid, WebGL2 and WebGPU; s990 stills for
+OT3-1306, 1335, 1110, 1192, 1115, 1186 on both renderers; s1613 fallback (leg 2 on the WebGPU run); attribution runs only if a
+pair is over, then the per-tier cut order. A matching verdict table is in `gfx-proof-verdicts.md`.
+The iGPU cap cannot be shown in the harness today: the page has no query that forces the GPU class (`?igpucap=0` only turns it off),
+and the Arc A750 classes as dgpu. Runs prove the no-cap path on a dGPU; the capped path rests on gpu-class.test.ts. Proposed: a
+newDocScript renderer spoof (no page change) or a test-hooks `?gpuclass=igpu`. DECISIONS-PENDING summary: all items "shipping in
+hotfix 15". Notes only, no run, no bake.

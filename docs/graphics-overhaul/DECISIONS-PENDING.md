@@ -6,10 +6,12 @@ OT3-1734 (one-off device loss no longer pins WebGL2 for 14 days) is on OpenTES3 
 **Pass 280: ship row 2 (`rank2-all-r2.diff`, iGPU cap) in the same build as hotfix 15.** Head turns god rays on for every high-tier
 machine, and SSAO's default does not exclude iGPUs; r2 caps shadows/vd, drops god rays and blocks the SSAO/HDR defaults on an iGPU.
 
-**Shipping in hotfix 15 (decided yes, coordinator flips, all mid/high, each with a per-player off switch):** god rays (high)
-and aerial haze (row 28), real water (30), HDR filmic + eye adaptation on discrete GPUs (31), SSAO (32). Proof: `gfx_look3_*`
-(s989 combined off/on per tier, WebGL2 and WebGPU; s990 tickets 1306,1335,1110,1192). Cut order if over: high SSAO > HDR >
-god rays > water; mid SSAO > HDR > water > haze.
+**Shipping in hotfix 15 (pass 281, all decided yes; per-player off switch each):** god rays (high), aerial haze (mid/high,
+row 28), real water (mid/high, 30), HDR filmic + eye adaptation (mid/high, discrete GPUs, 31), SSAO (mid/high, 32), the
+materials.yaml warm-up fix, and the iGPU cap (row 2, rank2-all-r2). One proof window: `~/opentes3-work/hotfix15-graphics-proof.txt`
+(s989 combined off/on high+mid x WebGL2+WebGPU; s990 tickets 1306,1335,1110,1192,1115,1186 both renderers; s1613 both legs;
+iGPU cap = unit test only, harness gap noted in gfx-proof-verdicts.md). Cut order if over: high SSAO > HDR > god rays > water;
+mid SSAO > HDR > water > haze.
 
 **Ranked next asks (rows 33-37, ready for a yes; one engine bake carries all, after the materials.yaml warm fix):**
 
