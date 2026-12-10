@@ -70,7 +70,6 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
     'if (std::abs(positionedLight.lightDir * worldUp) > 0.99) // light ~parallel to up (noon sun)',
     'half = std::pow(2.0, std::ceil(std::log2(half)));',
     'if (mapRes < 1.0) mapRes = 1024.0;',
-    'cx = std::floor(cx / texelSize) * texelSize;',
     'cx = std::floor(cx / texel) * texel;',
     'static std::map<const osg::Camera*, double> sStableBaseHalf;',
     'static std::map<const osg::Camera*, double> sStableCropHalf;',
@@ -85,6 +84,14 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
   srcMatch(hpp, /mapRes = 1024\.0;/);
   srcMatch(hpp, /std::floor\(c \/ texel\) \* texel/);
   srcMatch(hpp, /case GL_DEPTH_COMPONENT24:/);
+  // OT3-1415: the base ortho is the shared webshadowfit.hpp (one fit for both renderers, snapped on
+  // the world-anchored light coordinate); the crop stays mirrored above, and the mirror says so.
+  srcMatch(src, /#include "webshadowfit\.hpp"/);
+  srcMatch(src, /SceneUtil::WebShadowFit::fit\(frustum\.center \* lightSide, frustum\.center \* lightUp,/);
+  const fit = readFileSync(join(ROOT, 'openmw', 'components', 'sceneutil', 'webshadowfit.hpp'), 'utf8');
+  srcMatch(fit, /const double wx = std::floor\(\(originSide \+ boxCx\) \/ o\.texel\) \* o\.texel;/);
+  srcNoMatch(fit, /osg/);
+  srcMatch(hpp, /OT3-1415 moved the BASE ortho out of this mirror: mwshadowtechnique\.cpp now calls\s*\/\/ openmw\/components\/sceneutil\/webshadowfit\.hpp/);
   // The stabilisation stays renderer-independent: no WebGPU guard around it in the engine.
   srcNoMatch(src, /OMW_WEBGPU/);
 });

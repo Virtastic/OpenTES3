@@ -134,7 +134,12 @@ namespace omw::wg::shadows
         return normalize(cross(lightDir, worldUp));
     }
 
-    // ---- fixed-size ortho + texel snap (:1999 base ortho, :2762 cascade crop) ----------------
+    // ---- fixed-size ortho + texel snap (:2762 cascade crop) -----------------------------------
+    // OT3-1415 moved the BASE ortho out of this mirror: mwshadowtechnique.cpp now calls
+    // openmw/components/sceneutil/webshadowfit.hpp (bounding-sphere size, pow2, grow-only latch,
+    // snap on the world-anchored light coordinate), host-tested by wasm-build/shadowfit-hosttest.
+    // That header has no osg dependency and the cull runs on the CPU for both renderers, so WebGPU
+    // draws the same base ortho as WebGL2. stabilise() below mirrors the cascade CROP only.
 
     // Power-of-two half extent: texel size does not follow the frustum box as the camera turns.
     inline double pow2Half(double half)
