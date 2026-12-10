@@ -1330,6 +1330,7 @@ local function restoreTick()
     -- (record.invSrv: a trade, a container take/put, a drop) take the server's count both ways.
     -- An older server sends no invSrv: the grant below is as before.
     local only = nil
+    prog.sameChar = net.restoredChar ~= nil and net.restoredChar == net.characterId -- finding 313
     if type(record.invSrv) == 'table' and net.restoredChar ~= nil and net.restoredChar == net.characterId then
         only = {}
         for _, id in ipairs(record.invSrv) do only[string.lower(tostring(id))] = false end
@@ -1406,7 +1407,15 @@ local function restoreTick()
         end
     end
     mp.set('restorePos', record.position and json.encode(record.position) or 'none')
+    -- finding 313: a warm resume (live engine, same character) keeps the live spot when it is
+    -- in the record's cell and within a short outage's reach: no snap back, no second fall.
+    local keepLive, keepWhy = false, nil
     if record.position then
+        keepLive, keepWhy = require('scripts.mp.restoregate').keepLivePosition(record.liveEngine == true and prog.sameChar == true,
+            shared.cellKeyOf(player.cell), player.position, record.position)
+        if keepLive then print('[mp] restore: warm resume keeps the live position (' .. tostring(keepWhy) .. ')') end
+    end
+    if record.position and not keepLive then
         teleportPlayerTo(record.position)
         restoreTarget = {
             cellKey = record.position.cellKey,

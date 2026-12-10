@@ -27515,6 +27515,26 @@ do
   check('finding 244: a short note is untouched', short == 'Caius \195\169')
 end
 
+print('finding 313: a warm resume keeps the live position instead of snapping back to the last-heard spot')
+do
+  package.loaded['scripts.mp.restoregate'] = nil
+  local gate = require('scripts.mp.restoregate')
+  local stored = { cellKey = '-3,-2', x = 100, y = 200, z = 900 }
+  local keep, why = gate.keepLivePosition(true, '-3,-2', { x = 600, y = 200, z = 300 }, stored)
+  check('finding 313: warm, same cell, moved 780 u during the outage: the live spot is kept (no snap, no second fall)', keep == true, tostring(why))
+  check('finding 313: a cold login is always teleported (the engine\'s own late placement is what the hold undoes)',
+    gate.keepLivePosition(false, '-3,-2', { x = 100, y = 200, z = 900 }, stored) == false)
+  check('finding 313: warm but in another cell: teleported', gate.keepLivePosition(true, 'Balmora, Guild of Mages', { x = 0, y = 0, z = 0 }, stored) == false)
+  check('finding 313: warm but farther than a short outage can carry anyone: teleported',
+    gate.keepLivePosition(true, '-3,-2', { x = 100 + gate.WARM_KEEP_RADIUS + 1, y = 200, z = 900 }, stored) == false)
+  check('finding 313: no stored position: nothing to snap to', gate.keepLivePosition(true, '-3,-2', { x = 0, y = 0, z = 0 }, nil) == true)
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('finding 313: global.lua asks keepLivePosition before the restore teleport and hold',
+    (g:find("require('scripts.mp.restoregate').keepLivePosition(", 1, true) or math.huge) < (g:find("mp.set('restoreHold', '1')", 1, true) or 0))
+  check('finding 313: the warm flag is the same character on a live engine', g:find('prog.sameChar = net.restoredChar ~= nil and net.restoredChar == net.characterId', 1, true) ~= nil)
+  package.loaded['scripts.mp.restoregate'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

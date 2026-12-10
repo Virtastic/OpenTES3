@@ -90,4 +90,24 @@ end
 
 function gate.isClosed() return state.closed end
 
+-- OT3-1063 finding 313: A WARM RESUME KEEPS THE LIVE POSITION. The restore teleports the player
+-- to the record's spot and holds it there 8 s, to undo the engine's own late placement on a page
+-- load. On a warm resume (same page, same character, a live engine: a wifi blip or a socket
+-- redial) there is no late placement to undo, and the record's spot is the server's LAST-HEARD
+-- pose from before the outage: a player who walked on during it was snapped back, and one who
+-- was falling was put back in the air and fell again (a teleport never resets the engine's fall
+-- height; only land() does, mtphysics.cpp). The client owns its position; the server judges the
+-- next pose against its speed envelope as usual. So: warm, same cell, within a short outage's
+-- reach -> keep where we are. Cold (a page load) or another cell or farther -> teleport as before.
+gate.WARM_KEEP_RADIUS = 8192 -- a cell; a short outage at sprint/fall speeds stays well inside it
+
+function gate.keepLivePosition(warm, liveCellKey, livePos, stored)
+    if not stored then return true, 'nothing stored' end
+    if not warm then return false, 'cold' end
+    if not livePos or liveCellKey ~= stored.cellKey then return false, 'other cell' end
+    local dx, dy, dz = livePos.x - stored.x, livePos.y - stored.y, livePos.z - stored.z
+    if math.sqrt(dx * dx + dy * dy + dz * dz) > gate.WARM_KEEP_RADIUS then return false, 'too far' end
+    return true, 'warm'
+end
+
 return gate
