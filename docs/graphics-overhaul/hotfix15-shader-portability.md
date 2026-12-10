@@ -64,3 +64,6 @@ guards real failures. If added later: run it on `openmw/files/shaders/compatibil
 test reads only `.omwfx`; the scene shaders have no implicit read in any loop today — checked with the
 test's own `implicitReadsInLoops` over `compatibility/*.frag|glsl` and `lib/*/*.glsl`; two lighting libs fail
 its brace parser because of `#if`-split braces, and have no texture reads in loops by grep).
+
+**Pass 284:** the scene shaders (compatibility/*, core/*, lib/*, both copies) were scanned by the same detector in
+omwfx-fxc.test.ts: no implicit-derivative read inside a loop. Only eyeadapt, godrays and ssao need the textureLod fix.

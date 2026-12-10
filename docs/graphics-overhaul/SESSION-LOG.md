@@ -2859,3 +2859,13 @@ loop, implicit read; WGSL ab297ffb7addce2c), ssao.omwfx:158 (8 taps via aoViewPo
 (5-tap blurs). omwfx-fxc.test.ts fails on head on eyeadapt and will fail next on godrays and ssao: fix all three with textureLod in
 one commit before the bake. Clean: adjustments, bloomlinear, fog.glsl aerial haze, water caustics/foam (uniform branches), no
 integer-division or index hazards. Notes only, no run, no bake.
+
+## Pass 284 (2026-12-10): FXC loop test covers the scene shaders, reports every bad file
+`server/test/omwfx-fxc.test.ts`: the technique test now collects every hit before asserting (head: eyeadapt 139/141/158/160,
+godrays 156, ssao 158/190/211, both copies; pass 283 saw it stop at eyeadapt). A new case scans every `.frag/.vert/.glsl` under
+`openmw/files/shaders` and `fsroot/resources/shaders` (82 files each), resolving calls through `lib/` helpers, reading each
+file twice (first and last `#if` branch, so duplicated `{` in `#if/#else` such as lighting_*_impl.glsl stay balanced), with
+brace-less single-statement loops handled and line numbers kept. Implicit list extended with texture2DArray, texture2DProj,
+shadow2D, shadow2DProj, textureCube. Result on head: **no scene-shader hit** (objects, terrain, water, sky, groundcover,
+shadows' shadow2DProj and the light loops are all clean). The scene case passes; the technique case still fails on the three
+techniques until the textureLod fix lands. tsc clean. No run, no bake.
