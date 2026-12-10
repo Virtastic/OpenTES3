@@ -13,3 +13,4 @@
   `avatarMurderTick`); the arrest tick handles only arrests.
 - **Proof:** Lua runner source-order checks (failed first, pass now). Needs an engine rebake and a
   peer image rebuild before a harness verdict.
+- **Scenario:** s1704 (unrun): A kills Toris Saren in sight of a manor NPC; the bounty rises and MT_WritSaren reads 80, never 90.
