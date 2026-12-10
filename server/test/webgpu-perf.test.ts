@@ -369,7 +369,7 @@ test('OT3-983 (5e0d6f72 follow-up): a uniform ask finds its program location and
   const su = body(bridge, 'const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token');
   srcMatch(su, /PcpUniform& slot = gPcpUniforms\.in\(a\.slots, name\.sceneId, fresh\);/);
   srcMatch(su, /if \(fresh\)\s*\{\s*slot\.location = a\.pcp->getUniformLocation\(name\.osgId\);/);
-  srcMatch(su, /slot\.applied\.find\(a\.pcp->\*get\(LastAppliedUniformsTag\{\}\), static_cast<unsigned int>\(slot\.location\)\)/);
+  srcMatch(su, /slot\.applied\.find\(appliedListOf\(a\.pcp\), static_cast<unsigned int>\(slot\.location\)\)/);
   srcMatch(pu, /name\.sceneId != omw::wg::perf::NameTable::kNone && gLinkCounter\.installed\(\)/);
   srcMatch(bridge, /omw::wg::perf::OwnerSlots<PcpUniform> gPcpUniforms;/);
   srcMatch(bridge, /omw::wg::glquiet::LinkCounter<osg::GLExtensions> gLinkCounter;/);
@@ -691,7 +691,7 @@ test('OT3-1023: a uniform block member is planned once and written straight into
   const scene = read('wgpu_scene.cpp');
   srcMatch(scene, /#include "wg_uniforms\.hpp"/);
   const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
-  const blocks = bind.slice(bind.indexOf('for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)'), bind.indexOf('WGPUBuffer ringBuffer = uniformRing.buffers[chunk];'));
+  const blocks = bind.slice(bind.indexOf('for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)'), bind.indexOf('bindSlice(bi, b, plan, chunk, offset);', bind.indexOf('omw::wg::uniforms::writeAnswer(')));
   // Before: blockScratch.assign(plan.last...) per block per draw, packUniform* scalar by scalar,
   // memcmp of the whole block (~1.4 KiB, 4 bytes a step), then a swap.
   const noComments = (t: string) => t.replace(/\/\/[^\n]*/g, '');
@@ -730,7 +730,7 @@ test('OT3-1023: one Scene::draw in eight is timed (performance.now through JS ~0
   srcMatch(body(scene, 'bool Scene::drawTimedNext() const'), /return mImpl->drawTimes\.timedNext\(\);/);
   const perf = read('wg_perf.hpp');
   srcMatch(perf, /static constexpr std::uint64_t kEvery = 8;/);
-  srcMatch(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f( leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?)?)?)?)?"/);
+  srcMatch(perf, /"timed=%\.1f bgMemo=%\.1f( same=%\.1f kept=%\.1f( leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?)?)?)?)?(?: "\s*"fastBinds=%\.1f fastBlocks=%\.1f fastGroups=%\.1f)?"/);
   // The bridge stamps the gathering's start only on a timed draw.
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   const rec = body(bridge, 'bool Recorder::recordGeometry(osg::State& state, const osg::Geometry& g, bool dynamic)');
@@ -791,7 +791,7 @@ test('OT3-1025: a block\'s uniforms are asked in one batch, and a member answere
   srcMatch(hpp, /virtual void uniformsId\(\s*const UniformAsk\* asks, std::size_t n, UniformValue\* out, bool\* found, UniformBatchMemo& memo\) const/);
   const scene = read('wgpu_scene.cpp');
   const bind = body(scene, 'bool bindResources(const Program& prog, const DrawInputs& inputs');
-  const blocks = bind.slice(bind.indexOf('for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)'), bind.indexOf('++perf.uniformBlocks;'));
+  const blocks = bind.slice(bind.indexOf('for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)'), bind.indexOf('bindSlice(bi, b, plan, chunk, offset);', bind.indexOf('omw::wg::uniforms::writeAnswer(')));
   const noComments = (t: string) => t.replace(/\/\/[^\n]*/g, '');
   srcNoMatch(noComments(blocks), /inputs\.uniformId\(/, 'no ask per member');
   const batch = blocks.indexOf('inputs.uniformsId(');
@@ -894,7 +894,7 @@ test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matri
   // never applies them.
   const render = body(bridge, 'void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override');
   // (OT3-1029 round 11: OSG's leaf after kept leaves under the same StateGraph applies the StateSet first.)
-  srcMatch(render, /if \(!fastLeafNow\(\)\)\s*\{\s*if \(gBuiltinsStale\.takeStale\(\)\)\s*static_cast<FastState&>\(state\)\.refreshBuiltins\(\);[\s\S]*?osgUtil::RenderLeaf::render\(renderInfo, previous\);/);
+  srcMatch(render, /if \(!fastLeafNow\(\)\)\s*\{\s*(?:gLastDrawnLeaf = nullptr;[^\n]*\s*)?if \(gBuiltinsStale\.takeStale\(\)\)\s*static_cast<FastState&>\(state\)\.refreshBuiltins\(\);[\s\S]*?osgUtil::RenderLeaf::render\(renderInfo, previous\);/);
   srcMatch(render, /fast\.setMatrices\(_projection\.get\(\), _modelview\.get\(\)\);/);
   const fastPart = render.slice(render.indexOf('if (state.getAbortRendering())'));
   srcNoMatch(fastPart, /applyModelViewAndProjectionUniformsIfRequired|applyModelViewMatrix|applyProjectionMatrix|state\.apply\(/);
@@ -908,7 +908,11 @@ test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matri
   assert.equal((set.match(/gBuiltinsStale\.skipped\(\);/g) || []).length, 2);
   srcMatch(body(bridge, 'void refreshBuiltins()'), /_projectionMatrixUniform->set\(\*_projection\);[\s\S]*_modelViewMatrixUniform->set\(\*_modelView\);[\s\S]*updateModelViewAndProjectionMatrixUniforms\(\);/);
   // OSG's State::apply(const StateSet*), its uniforms through the slots (never OSG's map walk).
-  const apply = body(bridge, 'void applyFast(const osg::StateSet* dstate)');
+  // (UA1 step 1, OT3-1510: the OSG-generic half lives in osg/fast_uniforms.hpp, the WebGPU half in WgUniformHooks.)
+  const fu = read(join('osg', 'fast_uniforms.hpp'));
+  srcMatch(bridge, /#include "fast_uniforms\.hpp"/);
+  srcMatch(bridge, /struct FastState : omw::fastuniforms::FastUniformState<WgUniformHooks>/);
+  const apply = body(fu, 'void applyFast(const osg::StateSet* dstate)');
   for (const call of ['applyModeListOnTexUnit(', 'applyAttributeListOnTexUnit(', 'applyModeMapOnTexUnit(', 'applyAttributeMapOnTexUnit(',
     'applyModeList(_modeMap, dstate->getModeList());', 'pushDefineList(_defineMap, dstate->getDefineList());',
     'applyAttributeList(_attributeMap, dstate->getAttributeList());', '_lastAppliedProgramObject->getProgram()->apply(*this);',
@@ -916,12 +920,16 @@ test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matri
     assert.ok(apply.includes(call), call);
   srcNoMatch(apply, /applyUniformList|applyUniformMap/);
   assert.equal((apply.match(/applyUniformsFast\(/g) || []).length, 4);
-  const fast = body(bridge, 'void applyUniformsFast(const osg::StateSet::UniformList* list)');
-  srcMatch(fast, /auto\* owner = gAppliedSlots\.of\(pcp, gLinkCounter\.links\(\)\);/);
+  const fast = body(fu, 'void applyUniformsFast(const osg::StateSet::UniformList* list)');
+  const hooks = body(bridge, 'struct WgUniformHooks');
+  srcMatch(hooks, /owner\(gAppliedSlots\.of\(pcp, gLinkCounter\.links\(\)\)\)/);
+  srcMatch(hooks, /return gAppliedSlots\.in\(owner, id, fresh\);/);
   srcMatch(fast, /omw::wg::leaf::applyThrough\(/);
-  srcMatch(fast, /u\.apply\(ext, location\);/);
+  srcMatch(fast, /hooks\.issue\(u, ext, location\);/);
+  srcMatch(hooks, /u\.apply\(ext, location\);/);
   srcMatch(fast, /byId\.merge\(_uniformMap, \*list, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, apply\);/);
   srcNoMatch(fast, /->apply\(|getUniformLocation\(u\.getNameID\(\)\)\s*;/, 'no PerContextProgram::apply');
+  srcNoMatch(hooks, /->apply\(/, 'no PerContextProgram::apply');
   // The setting, and the perf line's count of the leaves drawn this way.
   srcMatch(body(bridge, 'int leafMode()'), /\/\[\?&\]wgleaf=\(\[01\]\)\(&\|#\|\$\)\//);
   srcMatch(body(bridge, 'int leafMode()'), /globalThis\.__omwWgpuLeaf/);
@@ -929,7 +937,7 @@ test('OT3-1029: the WebGPU draw traversal draws its own leaves: no builtin matri
   srcMatch(readFileSync(join(ROOT, 'wasm-build', 'mp-harness.mjs'), 'utf8'), /extraParams \+= `&wgleaf=\$\{process\.env\.HARNESS_WGLEAF\}`;/);
   srcMatch(render, /\+\+omw::wg::perf::gFastLeaves;/);
   const perf = read('wg_perf.hpp');
-  srcMatch(perf, /kept=%\.1f leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?)?)?"/);
+  srcMatch(perf, /kept=%\.1f leaves=%\.1f( texMemo=%\.1f( sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?)?)?(?: "\s*"fastBinds=%\.1f fastBlocks=%\.1f fastGroups=%\.1f)?"/);
   srcMatch(body(read('wgpu_scene.cpp'), 'void Scene::endFrame()'), /same: \$0, kept: \$1, leaves: \$2/);
   // wg_leaf.hpp is host-tested against OSG's own code.
   const t = read(join('test', 'wg_leaf_test.cpp'));
@@ -946,7 +954,7 @@ test('OT3-1029: a kept batch asks again only the answers whose program location 
   srcMatch(ids, /return found\[i\] && out\[i\]\.token != 0 && !fromLeaf && location >= 0 \? location : -2;/);
   srcMatch(ids, /memo\.location\[i\] = static_cast<std::int16_t>\(isVolatile \? -1 : location\);/);
   // The leaf's applies are counted by location, and its share of the quiet stubs' count kept apart.
-  const fast = body(bridge, 'void applyUniformsFast(const osg::StateSet::UniformList* list)');
+  const fast = body(bridge, 'struct WgUniformHooks');
   srcMatch(fast, /const std::uint64_t before = omw::wg::glquiet::gUniformApplies;\s*u\.apply\(ext, location\);\s*gLeafUniformApplies \+= omw::wg::glquiet::gUniformApplies - before;\s*(\/\/[^\n]*\s*)*gens\.issued\(location(, &u, omw::wg::perf::newValueToken\(\))?\);/);
   srcMatch(body(bridge, 'const osg::Uniform* slotUniform(const ProgramAsks& a, const UniformName& name, std::uint64_t& token'), /if \(location && u\)\s*\*location = slot\.location;/);
   const hpp = read('wgpu_scene.hpp');
@@ -991,7 +999,7 @@ test('OT3-1029 (round 7): a texture group asks its units in one batch and binds 
   // A comparison sampler the GL compiler dropped is inactive as any other (no ask by name).
   srcMatch(body(scene, 'GlBinding samplerVerdict('), /if \(t\.sample == TextureSample::Depth && gl != GlBinding::Inactive\)\s*return GlBinding::Unknown;/);
   // The perf line and __omwWgpuPerf say how many texture groups the memo bound.
-  srcMatch(read('wg_perf.hpp'), /leaves=%\.1f texMemo=%\.1f( sparse=%\.1f)?( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?"/);
+  srcMatch(read('wg_perf.hpp'), /leaves=%\.1f texMemo=%\.1f( sparse=%\.1f)?( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?(?: "\s*"fastBinds=%\.1f fastBlocks=%\.1f fastGroups=%\.1f)?"/);
   srcMatch(scene, /texMemo: \$3/);
   srcMatch(read(join('test', 'wg_perf_test.cpp')), /textureBindMemo\(\);/);
 });
@@ -1017,7 +1025,7 @@ test('OT3-1029 (round 7): a kept batch is refreshed in apply order and gone thro
   // The maps' hash 8 bytes a step, and the watch memo sized for an exterior.
   srcMatch(read('wg_perf.hpp'), /inline std::uint64_t wordHash\(const void\* data, std::size_t n\)/);
   srcMatch(body(scene, 'WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)'), /omw::wg::perf::wordHash\(scratchKeyBytes\.data\(\), scratchKeyBytes\.size\(\)\)/);
-  srcMatch(read('wg_perf.hpp'), /texMemo=%\.1f sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?"/);
+  srcMatch(read('wg_perf.hpp'), /texMemo=%\.1f sparse=%\.1f( applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?)?(?: "\s*"fastBinds=%\.1f fastBlocks=%\.1f fastGroups=%\.1f)?"/);
   srcMatch(read(join('test', 'wg_leaf_test.cpp')), /appliedRefresh\(\);/);
 });
 
@@ -1039,7 +1047,7 @@ test('OT3-1029 (round 8): a kept batch answers the locations the leaf applied fr
   srcMatch(body(leaf, 'void issued(int location, const void* value = nullptr, std::uint64_t token = 0)'), /mApplied\[static_cast<std::size_t>\(location\)\] = Applied\{ value, token \};/);
   srcMatch(leaf, /Applied appliedAt\(int location\) const/);
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
-  const fast = body(bridge, 'void applyUniformsFast(const osg::StateSet::UniformList* list)');
+  const fast = body(bridge, 'struct WgUniformHooks');
   srcMatch(fast, /gens\.issued\(location, &u, omw::wg::perf::newValueToken\(\)\);/);
   // A refresh reads the record (no name, slot or list search), the uniform's values as lookup() gives them.
   const ids = body(bridge, 'void uniformsId(const UniformAsk* asks, std::size_t n, UniformValue* out, bool* found,');
@@ -1056,7 +1064,7 @@ test('OT3-1029 (round 8): a kept batch answers the locations the leaf applied fr
   srcMatch(bind, /plan\.batch\.owner = nullptr;\s*\+\+perf\.drawBlocksDirect;/);
   srcMatch(body(scene, 'void listBlock(BlockPlan& plan, const DrawInputs& inputs)'), /plan\.matrices = !plan\.asks\.empty\(\)/);
   // The perf line says how many of each.
-  srcMatch(read('wg_perf.hpp'), /applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?"/);
+  srcMatch(read('wg_perf.hpp'), /applied=%\.1f direct=%\.1f records=%\.1f(?: "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?)?(?: "\s*"fastBinds=%\.1f fastBlocks=%\.1f fastGroups=%\.1f)?"/);
   srcMatch(scene, /applied: \$0, direct: \$1, records: \$2/);
   srcMatch(read(join('test', 'wg_leaf_test.cpp')), /appliedRecords\(\);/);
 });
@@ -1127,7 +1135,7 @@ test('OT3-1029 (round 9): a uniform block binds a slice of the frame whose membe
   // The leaves under the previous leaf's StateGraph, and with its drawable.
   const render = body(bridge, 'void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override');
   srcMatch(render, /if \(previous && previous->_parent == _parent\)\s*\{\s*\+\+omw::wg::perf::gSameGraphLeaves;\s*if \(previous->_drawable == _drawable\)\s*\+\+omw::wg::perf::gSameMeshLeaves;/);
-  srcMatch(perf, /records=%\.1f "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?"/);
+  srcMatch(perf, /records=%\.1f "\s*"slices=%\.1f sameGraph=%\.1f sameMesh=%\.1f(?: keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f)?(?: "\s*"fastBinds=%\.1f fastBlocks=%\.1f fastGroups=%\.1f)?"/);
   srcMatch(scene, /slices: \$0, sameGraph: \$1, sameMesh: \$2/);
   srcMatch(read(join('test', 'wg_perf_test.cpp')), /blockSlices\(\);/);
 });
@@ -1222,7 +1230,7 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   srcMatch(complete, /if \(ks\.value\.source != top \|\| ks\.value\.version != top->getModifiedCount\(\)\)\s*return refused\(\);/);
   srcMatch(complete, /pinGeometry\(slot, g\);/);
   // the replay before the program's next applies and at the frame's end; the StateSet memos per pass
-  srcMatch(body(bridge, 'void applyUniformsFast(const osg::StateSet::UniformList* list)'), /flushKeepReplay\(\*pending->record\);/);
+  srcMatch(body(bridge, 'struct WgUniformHooks'), /flushKeepReplay\(\*pending->record\);/);
   srcMatch(bridge, /flushKeepReplays\(\); \/\/ OT3-1029 \(round 11\)/);
   srcMatch(bridge, /passOpen = true;\s*\+\+gKeepSerial;/);
   srcMatch(body(bridge, 'int keepMode()'), /\/\[\?&\]wgkeep=\(\[01\]\)\(&\|#\|\$\)\//);
@@ -1241,7 +1249,7 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   srcMatch(kept, /I\.blockSlices\.find\(kb\.layoutId, kb\.identHash, kb\.idents\.data\(\), kb\.idents\.size\(\), I\.frameSerial\)/);
   srcMatch(kept, /for \(const std::uint32_t i : kb\.unpacked\)/);
   // the perf line, the bench and the host test
-  srcMatch(read('wg_perf.hpp'), /sameMesh=%\.1f keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f"/);
+  srcMatch(read('wg_perf.hpp'), /sameMesh=%\.1f keptDraws=%\.1f keepMiss=%\.1f keepRecords=%\.1f(?: "\s*"fastBinds=%\.1f fastBlocks=%\.1f fastGroups=%\.1f)?"/);
   srcMatch(scene, /keptDraws: \$0, keepMiss: \$1, keepRecords: \$2/);
   const bench = read(join('tools', 'osg-bench', 'osg_bench.cpp'));
   for (const v of ['BENCH_LIGHT_FRESH', 'BENCH_ANIMATE', 'BENCH_UNIFORM_EVERY', 'BENCH_TEXSWAP', 'BENCH_STATE_EVERY', 'BENCH_MOVE', 'BENCH_HIDE'])

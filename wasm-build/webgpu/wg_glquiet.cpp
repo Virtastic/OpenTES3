@@ -312,6 +312,7 @@ extern "C"
 {
     void glBindTexture(GLenum target, GLuint texture)
     {
+        ++omw::wg::glquiet::gTextureBinds; // OT3-1514 (BR1): breaks a same-state run
         if (gBinds.bindTexture(static_cast<int>(target), texture))
         {
             ++omw::wg::glquiet::gSkippedStateCalls;

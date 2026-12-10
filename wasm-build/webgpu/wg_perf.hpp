@@ -451,6 +451,145 @@ namespace omw::wg::perf
         return true;
     }
 
+    // OT3-1503 (WT1): whether Scene::draw times its calls (drawMs, gatherMs, bindMs: about 1,500
+    // performance.now() reads a frame, 0.6-0.8 ms in Chrome). `url` is ?wgperf=0|1 (-1 absent), `flag`
+    // globalThis.__omwWgpuPerfTimers (1 true, 0 false, -1 unset), `testBuild` 1 in an OMW_TEST_HOOKS
+    // bake. The URL wins, then the flag; with neither, a test bake times and a release bake does not.
+    inline bool drawTimersWanted(int url, int flag, int testBuild)
+    {
+        if (url == 0 || url == 1)
+            return url == 1;
+        if (flag == 0 || flag == 1)
+            return flag == 1;
+        return testBuild == 1;
+    }
+
+    // ---- OT3-1514 (BR1): bindResources' same-state fast path -----------------------------------------
+    // The setting, as passBatchingWanted: `url` the `wgfastbind=0|1` query parameter (-1 absent), `flag`
+    // globalThis.__omwWgpuFastBind (1 true, 0 false, -1 unset); the URL wins; on by default. Off, every
+    // draw asks every uniform and texture unit again (the path before BR1).
+    inline bool fastBindWanted(int url, int flag)
+    {
+        return passBatchingWanted(url, flag);
+    }
+
+    // The bridge's side: whether the draw in progress is under the state the previous draw left. The leaf
+    // arms it when it is under the previous leaf's StateGraph with nothing applied (OSG's leaf applies
+    // nothing either), the previous leaf drew in full (not kept: a kept draw bound its record's groups),
+    // and the projection is the same; then it holds at the scene's ask only while no non-builtin uniform
+    // was applied (wg_glquiet.hpp gUniformApplies: a drawImplementation that sets uniforms itself moves it)
+    // and no texture was bound (gTextureBinds: a drawable that binds or uploads a texture itself) since.
+    struct SameStateGate
+    {
+        bool armed = false;
+        std::uint64_t uniforms = 0;
+        std::uint64_t textures = 0;
+        void arm(bool sameState, std::uint64_t uniformApplies, std::uint64_t textureBinds)
+        {
+            armed = sameState;
+            uniforms = uniformApplies;
+            textures = textureBinds;
+        }
+        void disarm() { armed = false; }
+        bool holds(std::uint64_t uniformApplies, std::uint64_t textureBinds) const
+        {
+            return armed && uniformApplies == uniforms && textureBinds == textures;
+        }
+    };
+
+    // The scene's side: what the last full bindResources of a render pass bound, so the next draw of the
+    // same program under the same state (SameStateGate) binds it again without asking anything but the
+    // per-draw matrices: per group, a texture group's kept bind group with its miss notes (as a
+    // TextureBindMemo hit replays them), and per uniform block whether its slice may be bound again (no
+    // answer without a token: those are asked every draw, the builtin matrices) and which slice. Valid only
+    // for the program, pass, frame, bind group epoch and texture generation it was committed with.
+    class LastBind
+    {
+    public:
+        struct Key
+        {
+            const void* program = nullptr;
+            const void* pass = nullptr;
+            std::uint64_t frame = 0;
+            std::uint64_t bindGroupEpoch = 0;
+            std::uint64_t texGen = 0;
+            bool operator==(const Key& o) const
+            {
+                return program == o.program && pass == o.pass && frame == o.frame && bindGroupEpoch == o.bindGroupEpoch
+                    && texGen == o.texGen;
+            }
+        };
+        struct Block
+        {
+            bool reusable = false;
+            std::uint32_t chunk = 0;
+            std::uint64_t offset = 0;
+        };
+        struct Group
+        {
+            bool textureKept = false;
+            const void* bindGroup = nullptr;
+            std::vector<std::uint64_t> notes;
+            std::vector<Block> blocks;
+        };
+
+        // A full bind starts: nothing holds until commit().
+        void begin(std::size_t groups)
+        {
+            mValid = false;
+            mGroups.resize(groups);
+            for (Group& g : mGroups)
+            {
+                g.textureKept = false;
+                g.bindGroup = nullptr;
+                g.notes.clear();
+                g.blocks.clear();
+            }
+        }
+        void block(std::size_t g, std::size_t bi, bool reusable, std::uint32_t chunk, std::uint64_t offset)
+        {
+            if (g >= mGroups.size())
+                return;
+            std::vector<Block>& blocks = mGroups[g].blocks;
+            if (blocks.size() <= bi)
+                blocks.resize(bi + 1);
+            blocks[bi] = Block{ reusable, chunk, offset };
+        }
+        void textures(std::size_t g, const void* bindGroup, const std::vector<std::uint64_t>& notes)
+        {
+            if (g >= mGroups.size())
+                return;
+            Group& group = mGroups[g];
+            group.textureKept = bindGroup != nullptr;
+            group.bindGroup = bindGroup;
+            group.notes = notes;
+        }
+        void commit(const Key& key)
+        {
+            mKey = key;
+            mValid = true;
+        }
+        void invalidate() { mValid = false; }
+        bool matches(const Key& key) const { return mValid && mKey == key; }
+        // Null unless the committed bind holds group g's texture bind group / block bi's slice again.
+        const Group* textureGroup(std::size_t g) const
+        {
+            return mValid && g < mGroups.size() && mGroups[g].textureKept ? &mGroups[g] : nullptr;
+        }
+        const Block* reusableBlock(std::size_t g, std::size_t bi) const
+        {
+            if (!mValid || g >= mGroups.size() || bi >= mGroups[g].blocks.size())
+                return nullptr;
+            const Block& b = mGroups[g].blocks[bi];
+            return b.reusable ? &b : nullptr;
+        }
+
+    private:
+        Key mKey;
+        bool mValid = false;
+        std::vector<Group> mGroups;
+    };
+
     // ---- the per-frame breakdown ---------------------------------------------------------------------
     struct FramePerf
     {
@@ -545,6 +684,11 @@ namespace omw::wg::perf
         std::uint64_t keptRefused = 0;
         std::uint64_t keepRecords = 0;
         std::array<std::uint64_t, 8> keepMisses{};
+        // OT3-1514 (BR1): draws bound by the same-state fast path (LastBind), and the uniform blocks and
+        // texture groups it bound again without an ask.
+        std::uint64_t fastBinds = 0;
+        std::uint64_t fastBindBlocks = 0;
+        std::uint64_t fastBindGroups = 0;
     };
 
     // ---- OT3-1023: which draws are timed --------------------------------------------------------------
@@ -559,8 +703,11 @@ namespace omw::wg::perf
     {
     public:
         static constexpr std::uint64_t kEvery = 8;
+        // OT3-1503: off, no call is timed (drawCalls still counts, timedDraws stays 0, scale() zeroes
+        // the sums). Scene::beginFrame sets it once from drawTimersWanted().
+        bool enabled = true;
         // Whether the next tick() is a timed call.
-        bool timedNext() const { return mCalls % kEvery == 0; }
+        bool timedNext() const { return enabled && mCalls % kEvery == 0; }
         // One Scene::draw call; true when it is timed. Counted into `f` (drawCalls, timedDraws).
         bool tick(FramePerf& f)
         {
@@ -659,6 +806,9 @@ namespace omw::wg::perf
             mSum.keptDraws += f.keptDraws;
             mSum.keptRefused += f.keptRefused;
             mSum.keepRecords += f.keepRecords;
+            mSum.fastBinds += f.fastBinds;
+            mSum.fastBindBlocks += f.fastBindBlocks;
+            mSum.fastBindGroups += f.fastBindGroups;
             for (std::size_t i = 0; i < f.keepMisses.size(); ++i)
                 mSum.keepMisses[i] += f.keepMisses[i];
             if (f.frameMs > mMaxFrameMs)
@@ -709,7 +859,8 @@ namespace omw::wg::perf
                 "encoder=%.1f skipped=%.1f geometryUploads=%.2f opaqueDepth=%.2f glSkipped=%.1f osgFinds=%.1f "
                 "plans=%.1f keyMemo=%.1f replays=%.1f batched=%.1f arena=%.1f gatherMs=%.2f bindMs=%.2f replayMs=%.2f "
                 "timed=%.1f bgMemo=%.1f same=%.1f kept=%.1f leaves=%.1f texMemo=%.1f sparse=%.1f applied=%.1f direct=%.1f records=%.1f "
-                "slices=%.1f sameGraph=%.1f sameMesh=%.1f keptDraws=%.1f keepMiss=%.1f keepRecords=%.1f",
+                "slices=%.1f sameGraph=%.1f sameMesh=%.1f keptDraws=%.1f keepMiss=%.1f keepRecords=%.1f "
+                "fastBinds=%.1f fastBlocks=%.1f fastGroups=%.1f",
                 static_cast<unsigned long long>(frameNumber), static_cast<unsigned long long>(mFrames),
                 mStart < 0 ? 0.0 : (nowMs - mStart) / 1000.0, avg(&FramePerf::draws), avg(&FramePerf::primitives),
                 avgMs(&FramePerf::drawMs), avgMs(&FramePerf::frameMs), mMaxFrameMs, avgMs(&FramePerf::submitMs),
@@ -726,7 +877,8 @@ namespace omw::wg::perf
                 avg(&FramePerf::uniformsKept), avg(&FramePerf::fastLeaves), avg(&FramePerf::textureGroupMemo),
                 avg(&FramePerf::uniformBatchesSparse), avg(&FramePerf::appliedAnswers), avg(&FramePerf::drawBlocksDirect),
                 avg(&FramePerf::drawRecords), avg(&FramePerf::uniformSlices), avg(&FramePerf::sameGraphLeaves),
-                avg(&FramePerf::sameMeshLeaves), avg(&FramePerf::keptDraws), keepMissesAvg(), avg(&FramePerf::keepRecords));
+                avg(&FramePerf::sameMeshLeaves), avg(&FramePerf::keptDraws), keepMissesAvg(), avg(&FramePerf::keepRecords),
+                avg(&FramePerf::fastBinds), avg(&FramePerf::fastBindBlocks), avg(&FramePerf::fastBindGroups));
             return buf;
         }
 

@@ -2513,6 +2513,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      setTimeout(function(){ if (window.__omwGpuReload) window.__omwGpuReload(); else location.reload(); }, 2500); // OT3-1063 finding 168
      return true;
    };
+   // OT3-1510 (UA1 step 3): start the engine's WebGL2 fast uniform leaf (osg_gl_fastleaf.cpp).
+   // Returns what happened: 'webgpu' (not a WebGL2 boot), 'off' (?glleaf=0 or
+   // window.__omwGlLeaf === false), 'absent' (an engine without the export), 'on', 'refused'
+   // (another renderer's cull visitor is already the prototype) or 'threw'.
+   function omwGlLeafStart(M, r, search, flag){
+     if (r && r.chosen === 'webgpu') return 'webgpu';
+     if (/[?&]glleaf=0(?:&|$)/.test(search || '') || flag === false) return 'off';
+     if (!M || typeof M._omw_gl_fastleaf_start !== 'function') return 'absent';
+     try { return M._omw_gl_fastleaf_start() ? 'on' : 'refused'; } catch (e) { return 'threw'; }
+   }
    // Called from Module.onRuntimeInitialized, after instantiation and BEFORE main() creates the
    // GL context. The only point where the page can see whether this engine was baked with
    // WebGPU (the export) and still move the GL context off #canvas: a canvas holds one context
@@ -2521,10 +2531,18 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    window.omwRendererEngineReady = function(M){
      var r = window.__omwRenderer;
      window.__omwEngineWebGpu = !!(M && typeof M._omw_webgpu_start === 'function');
-     if (!r || r.chosen !== 'webgpu') return;
+     // OT3-1510 (UA1 step 3): a WebGL2 boot swaps OSG's uniform walk for the fast leaf. Here,
+     // because the leaf is a cull visitor prototype and main() clones it when it makes the viewer.
+     var glLeaf = function(){
+       var s = omwGlLeafStart(M, r, location.search, window.__omwGlLeaf);
+       window.__omwGlLeafState = s;
+       if (s !== 'absent' && s !== 'webgpu') append('[gl] fast uniform leaf: ' + s, s === 'on' || s === 'off' ? undefined : 'err');
+     };
+     if (!r || r.chosen !== 'webgpu') { glLeaf(); return; }
      if (typeof M._omw_webgpu_start !== 'function') {
        r.chosen = 'webgl2'; r.fellBack = true; r.reason = 'engine-without-webgpu';
        append(omwRendererLine(r, null), 'err');
+       glLeaf();
        return;
      }
      var main = document.getElementById('canvas');
@@ -4020,6 +4038,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // light, no hard sun shadows under overcast): ?wxlight=0 keeps the old look for one boot (the A/B's
            // base; it also keeps the shadow pass in sunless weather, OT3-1187), ?wxlight=1 writes the default.
            (/[?&]wxlight=([01])(?:&|$)/.test(location.search) ? 'weather light = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
+           // OT3-1513 (QA only, as ?dither): ?lightsets=0 builds a fresh light-list StateSet per frame for one
+           // boot (the A/B's base); ?lightsets=1 writes the default explicitly.
+           (/[?&]lightsets=([01])(?:&|$)/.test(location.search) ? 'web stable light sets = ' + (RegExp.$1 === '1' ? 'true' : 'false') + '\n' : '') +
            // max lights: the point lights one object (a terrain chunk, a merged object-paging chunk, a
            // mesh) is lit by; the nearest by radius/distance win when more reach it
            // (lightmanager.cpp LightListCallback). OT3-1045 (OT3-1032, "dark to light"): 16 was not

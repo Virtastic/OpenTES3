@@ -523,6 +523,10 @@ namespace omw::wg::glquiet
     // (glUniform1f, ...) always counts. silence() and restore() move it too: nothing is counted
     // while loud, so no answer kept from before may be trusted after.
     inline std::uint64_t gUniformApplies = 0;
+    // OT3-1514 (BR1): every glBindTexture call (wg_glquiet.cpp), deferred or not: while it and
+    // gUniformApplies stand still, a draw under the previous leaf's StateGraph sees the previous draw's
+    // textures and uniforms (wg_perf.hpp SameStateGate).
+    inline std::uint64_t gTextureBinds = 0;
     inline const void* gBuiltinUniformData[4] = {};
 
     inline bool builtinUniformData(const void* p)

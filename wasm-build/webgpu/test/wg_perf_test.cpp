@@ -184,6 +184,9 @@ static void window()
     f.keptDraws = 2300; // OT3-1029 (round 11): draws kept from an earlier frame
     f.keptRefused = 10; // kept draws the scene refused (drawn in full)
     f.keepRecords = 40; // records made by full draws
+    f.fastBinds = 1100; // OT3-1514 (BR1): draws bound by the same-state fast path
+    f.fastBindBlocks = 3300; // and the blocks and texture groups bound again without an ask
+    f.fastBindGroups = 1000;
     f.keepMisses[1] = 100; // leaves without a record (not a miss: not in keepMiss=)
     f.keepMisses[3] = 20; // records whose geometry moved (animated)
     w.add(f);
@@ -210,7 +213,7 @@ static void window()
     const char* tail = "batched=13500.0 arena=1400.0 gatherMs=9.00 bindMs=6.50 replayMs=1.25 timed=350.0 bgMemo=2600.0 "
                        "same=30000.0 kept=24000.0 leaves=2700.0 texMemo=2650.0 sparse=2900.0 applied=9000.0 direct=2700.0 "
                        "records=2600.0 slices=2850.0 sameGraph=160.0 sameMesh=30.0 keptDraws=2300.0 keepMiss=30.0 "
-                       "keepRecords=40.0";
+                       "keepRecords=40.0 fastBinds=1100.0 fastBlocks=3300.0 fastGroups=1000.0";
     CHECK(line.rfind(tail) == line.size() - std::strlen(tail));
     // OT3-1029 (round 11): the misses by verdict (wg_keep.hpp: 1 none, 3 geometry; 8 the scene's refusals)
     CHECK_NEAR(w.keepMissesAvg(), 30.0, 1e-9);
@@ -263,6 +266,26 @@ static void drawTimes()
     none.drawMs = 1.0; // nothing was timed: the sums say nothing
     DrawTimeSampler::scale(none);
     CHECK(none.drawMs == 0.0);
+}
+
+// OT3-1503 (WT1): a disabled sampler times nothing but still counts; the switch's precedence.
+static void drawTimersOff()
+{
+    DrawTimeSampler s;
+    s.enabled = false;
+    FramePerf f;
+    for (int i = 0; i < 1477; ++i)
+    {
+        CHECK(!s.timedNext());
+        CHECK(!s.tick(f));
+    }
+    CHECK(f.drawCalls == 1477 && f.timedDraws == 0);
+    f.drawMs = 1.0;
+    DrawTimeSampler::scale(f);
+    CHECK(f.drawMs == 0.0);
+    CHECK(drawTimersWanted(1, 0, 0) && !drawTimersWanted(0, 1, 1)); // the URL wins
+    CHECK(drawTimersWanted(-1, 1, 0) && !drawTimersWanted(-1, 0, 1)); // then the flag
+    CHECK(drawTimersWanted(-1, -1, 1) && !drawTimersWanted(-1, -1, 0)); // test bake on, release off
 }
 
 // OT3-1029 (round 9): the frame's block slices by their members' idents. A block's bytes are a function
@@ -862,6 +885,120 @@ static void pipelineTotals()
     CHECK(std::fabs(w.sumMs(&FramePerf::pipelineMs) - 2012.5) < 1e-9);
 }
 
+// OT3-1514 (BR1): bindResources' same-state fast path. The setting (on by default, ?wgfastbind=0 or
+// __omwWgpuFastBind === false turn it off, the URL wins); the bridge's gate (armed by the leaf, broken by
+// any non-builtin uniform apply or texture bind before the scene asks); and the scene's record of the last
+// full bind: held only for the same program, pass, frame, bind group epoch and texture generation, only
+// once committed, and per block only for a slice that may be bound again (not the per-draw matrices).
+static void fastBind()
+{
+    CHECK(fastBindWanted(-1, -1));
+    CHECK(!fastBindWanted(0, -1));
+    CHECK(!fastBindWanted(0, 1));
+    CHECK(fastBindWanted(1, 0));
+    CHECK(!fastBindWanted(-1, 0));
+    CHECK(fastBindWanted(-1, 1));
+
+    // The gate: a leaf under the previous leaf's state arms it at the counters it saw.
+    SameStateGate gate;
+    CHECK(!gate.holds(0, 0)); // never armed
+    gate.arm(true, 10, 4);
+    CHECK(gate.holds(10, 4));
+    CHECK(!gate.holds(11, 4)); // a drawImplementation applied a uniform (RipplesSurface, post passes)
+    CHECK(!gate.holds(10, 5)); // or bound a texture (the composite map renderer)
+    gate.disarm(); // the leaf's draw is over
+    CHECK(!gate.holds(10, 4));
+    gate.arm(false, 10, 4); // another StateGraph, an apply owed, a kept previous leaf, another projection
+    CHECK(!gate.holds(10, 4));
+
+    // The scene's record: three groups as an objects draw has them. Group 0 the uniform blocks (the
+    // material at binding 0, the per-draw matrices at 2, the light list at 3, the frame block at 4),
+    // group 1 the textures, group 2 a block-and-texture group resolved the slow way (never kept).
+    LastBind lb;
+    int progA = 0, progB = 0, passA = 0, passB = 0, bg = 0;
+    const LastBind::Key key{ &progA, &passA, 7, 3, 5 };
+    CHECK(!lb.matches(key)); // nothing committed yet
+    lb.begin(3);
+    lb.block(0, 0, true, 0, 256);
+    lb.block(0, 1, false, 0, 512); // the matrices: asked every draw
+    lb.block(0, 2, true, 1, 0);
+    lb.block(0, 3, true, 1, 1024);
+    const std::vector<std::uint64_t> notes = { (std::uint64_t(2) << 32) | 77 };
+    lb.textures(1, &bg, notes);
+    CHECK(!lb.matches(key)); // a full bind in progress (or one that failed: no commit)
+    CHECK(lb.reusableBlock(0, 0) == nullptr);
+    lb.commit(key);
+    CHECK(lb.matches(key));
+    const LastBind::Block* b0 = lb.reusableBlock(0, 0);
+    CHECK(b0 && b0->chunk == 0 && b0->offset == 256);
+    CHECK(lb.reusableBlock(0, 1) == nullptr);
+    const LastBind::Block* b3 = lb.reusableBlock(0, 3);
+    CHECK(b3 && b3->chunk == 1 && b3->offset == 1024);
+    CHECK(lb.reusableBlock(0, 4) == nullptr); // never recorded
+    CHECK(lb.reusableBlock(2, 0) == nullptr);
+    CHECK(lb.reusableBlock(9, 0) == nullptr);
+    const LastBind::Group* tg = lb.textureGroup(1);
+    CHECK(tg && tg->bindGroup == &bg && tg->notes == notes);
+    CHECK(lb.textureGroup(0) == nullptr);
+    CHECK(lb.textureGroup(2) == nullptr);
+    CHECK(lb.textureGroup(3) == nullptr);
+
+    // Anything else in the key: the full path.
+    CHECK(!lb.matches(LastBind::Key{ &progB, &passA, 7, 3, 5 })); // another program
+    CHECK(!lb.matches(LastBind::Key{ &progA, &passB, 7, 3, 5 })); // another pass
+    CHECK(!lb.matches(LastBind::Key{ &progA, &passA, 8, 3, 5 })); // the next frame (its ring slices are gone)
+    CHECK(!lb.matches(LastBind::Key{ &progA, &passA, 7, 4, 5 })); // a bind group released
+    CHECK(!lb.matches(LastBind::Key{ &progA, &passA, 7, 3, 6 })); // a texture source binds as another view
+
+    // A kept draw bound its record's groups: invalid until the next full bind commits.
+    lb.invalidate();
+    CHECK(!lb.matches(key));
+    CHECK(lb.reusableBlock(0, 0) == nullptr && lb.textureGroup(1) == nullptr);
+
+    // The next full bind starts clean: nothing of the previous one is kept (a group without textures now,
+    // a block not reusable now), and a texture group without a bind group is never kept.
+    lb.begin(2);
+    lb.block(0, 0, false, 0, 0);
+    lb.textures(1, nullptr, {});
+    lb.commit(key);
+    CHECK(lb.matches(key));
+    CHECK(lb.reusableBlock(0, 0) == nullptr);
+    CHECK(lb.reusableBlock(0, 2) == nullptr);
+    CHECK(lb.textureGroup(1) == nullptr);
+    CHECK(lb.textureGroup(2) == nullptr); // two groups now
+    lb.block(5, 0, true, 0, 0); // out of range: ignored
+    lb.textures(5, &bg, notes);
+    CHECK(lb.reusableBlock(5, 0) == nullptr && lb.textureGroup(5) == nullptr);
+
+    // A same-state run as the scene sees it: one full bind, then draws that reuse it while the key holds
+    // and the gate holds; a uniform apply mid-run sends that draw (and the record) through the full path.
+    lb.begin(1);
+    lb.block(0, 0, true, 0, 64);
+    lb.block(0, 1, false, 0, 128);
+    lb.commit(key);
+    std::uint64_t uniformApplies = 100, fast = 0, full = 0;
+    for (int draw = 0; draw < 10; ++draw)
+    {
+        if (draw == 6)
+            ++uniformApplies; // a drawable set a uniform in its drawImplementation
+        gate.arm(true, draw == 6 ? uniformApplies - 1 : uniformApplies, 0);
+        if (gate.holds(uniformApplies, 0) && lb.matches(key))
+            ++fast;
+        else
+        {
+            ++full;
+            lb.begin(1);
+            lb.block(0, 0, true, 0, 64 + 256 * std::uint64_t(draw));
+            lb.block(0, 1, false, 0, 0);
+            lb.commit(key);
+        }
+        gate.disarm();
+    }
+    CHECK(fast == 9 && full == 1);
+    const LastBind::Block* after = lb.reusableBlock(0, 0);
+    CHECK(after && after->offset == 64 + 256 * 6); // the slice the full bind of draw 6 wrote
+}
+
 int main()
 {
     pipelineTotals();
@@ -881,5 +1018,7 @@ int main()
     blockReuse();
     blockSlices();
     drawTimes();
+    fastBind();
+    drawTimersOff();
     return CHECK_DONE();
 }

@@ -75,6 +75,7 @@ namespace Settings
         SettingValue<bool> mPbrWetness{ mIndex, "Shaders", "pbr wetness" };
         SettingValue<bool> mPbrGlass{ mIndex, "Shaders", "pbr glass" };
         SettingValue<bool> mPbrPainted{ mIndex, "Shaders", "pbr painted" };
+        SettingValue<bool> mWebStableLightSets{ mIndex, "Shaders", "web stable light sets" };
     };
 }
 

@@ -699,7 +699,9 @@ test('OT3-248: the bridge hashes define variants and never reads a released imag
   // (OT3-1025: a batch's asks through the program's slots found once, else programUniform.)
   // (OT3-1029: and the location the answer came from.)
   srcMatch(br, /const osg::Uniform\* u = asks && asks->slots && n\.sceneId != omw::wg::perf::NameTable::kNone\s*\? slotUniform\(\*asks, n, token, location\)\s*: programUniform\(mState, n\);\n\s+if \(!u\)\n\s+\{\n\s+token = 0;\n\s+u = leafUniform\(mState, n\.name, fromLeaf\);/);
-  srcMatch(br, /template struct ExposeAuto<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;/);
+  // UA1 step 2 (OT3-1510): the one explicit instantiation lives in fast_uniforms.cpp, never in the header.
+  srcMatch(read('wasm-build', 'webgpu', 'osg', 'fast_uniforms.cpp'), /template struct ExposeMember<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;/);
+  srcNoMatch(read('wasm-build', 'webgpu', 'osg', 'fast_uniforms.hpp'), /template struct ExposeMember/);
   srcMatch(br, /gLeaf = mLeaf\.get\(\);\n\s+gRecorder\.record\(info, drawable\);\n\s+gLeaf = nullptr;/);
   // self-culling terrain reaches the recorder (OMW_WEBGPU only in the engine)
   srcMatch(br, /namespace Terrain::WebGpu\n\{\n\s+void onCull\(osg::Drawable& drawable\)/);

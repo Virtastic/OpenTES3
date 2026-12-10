@@ -13,6 +13,8 @@
 //   - OT3-1029 (round 7): refreshApplied (the applies since, through the batch's LocationIndex)
 //     answers again exactly the asks refreshChanged answers, each once, and falls back to it when the
 //     apply log does not reach back; LocationIndex finds every location it holds;
+//   - UA1 step 2: the WebGL2 leaf's walk (MergeById + applyThrough) issues, per location, the GL calls
+//     OSG issues (OVERRIDE/PROTECTED, links, a StateSet without uniforms);
 //   - the ?wgleaf switch and the builtin staleness flag.
 #include "../wg_leaf.hpp"
 #include "check.hpp"
@@ -298,6 +300,83 @@ namespace
         }
     }
 
+    // UA1 step 2 (OT3-1510): the WebGL2 leaf's walk, as FastUniformState runs it with GlUniformHooks
+    // (no tokens, no keep-replay): MergeById over the stack and the StateSet's list (mergeUniformMap
+    // when the StateSet has none), each uniform through applyThrough, against OSG's applyUniformList /
+    // applyUniformMap and PerContextProgram::apply, with OVERRIDE/PROTECTED stacks, value changes and
+    // links. The order across names differs (by design); per location the GL calls must be the same
+    // sequence, and the program's last-applied list the same after every draw.
+    void webgl2MergeOrder()
+    {
+        long glCalls = 0;
+        for (int round = 0; round < 200; ++round)
+        {
+            std::vector<std::pair<int, const Uniform*>> osgCalls, ourCalls;
+            Pcp osgPcp, ourPcp;
+            osgPcp.calls = &osgCalls;
+            auto link = [&] {
+                osgPcp.uniformInfo.clear();
+                for (unsigned n = 0; n < gNames.size(); ++n)
+                    if (rnd(4) != 0)
+                        osgPcp.uniformInfo[n] = static_cast<int>(n) + 3;
+                ourPcp.uniformInfo = osgPcp.uniformInfo;
+                osgPcp.lastApplied.clear();
+                ourPcp.lastApplied.clear();
+            };
+            link();
+            std::vector<L::AppliedSlot<Applied::mapped_type>> slots;
+            std::vector<bool> filled;
+            static L::MergeById byId;
+            for (int draw = 0; draw < 150; ++draw)
+            {
+                if (rnd(40) == 0)
+                {
+                    link();
+                    filled.assign(filled.size(), false);
+                }
+                UniformMap map;
+                UniformList list;
+                randomInputs(map, list);
+                const bool noList = rnd(5) == 0; // a StateSet without uniforms: State::applyUniformMap
+                if (noList)
+                    list.clear();
+                for (auto& u : gPool)
+                    if (rnd(50) == 0)
+                        ++u->modified;
+                osgCalls.clear();
+                ourCalls.clear();
+                osgApplyUniformList(map, list, [&](const Uniform& u) { osgPcp.apply(u); });
+                auto apply = [&](const Uniform& u) {
+                    if (u.id >= slots.size())
+                    {
+                        slots.resize(u.id + 1);
+                        filled.resize(u.id + 1, false);
+                    }
+                    const bool fresh = !filled[u.id];
+                    filled[u.id] = true;
+                    L::applyThrough(
+                        slots[u.id], fresh, u, [&] { return ourPcp.getUniformLocation(u.id); },
+                        [&](int location) -> Applied::mapped_type& { return ourPcp.lastApplied[static_cast<unsigned>(location)]; },
+                        [&](int location) { ourCalls.push_back({ location, &u }); });
+                };
+                if (noList)
+                    L::mergeUniformMap(map, apply);
+                else
+                    byId.merge(map, list, kOverride, kProtected, apply);
+                CHECK(sameApplied(osgPcp.lastApplied, ourPcp.lastApplied));
+                std::map<int, std::vector<const Uniform*>> a, b;
+                for (auto& [l, u] : osgCalls)
+                    a[l].push_back(u);
+                for (auto& [l, u] : ourCalls)
+                    b[l].push_back(u);
+                CHECK(a == b);
+                CHECK(osgCalls.size() == ourCalls.size());
+                glCalls += static_cast<long>(ourCalls.size());
+            }
+        }
+        std::printf("  webgl2 merge order: 200 programs x 150 draws, %ld GL calls, the same per location\n", glCalls);
+    }
+
     // A program's values per location; a block of asks answered from them. A kept batch refreshed at
     // the locations applied since must equal a batch asked whole.
     void keptAnswers()
@@ -572,6 +651,7 @@ int main()
     setup();
     mergeOrder();
     applyThroughLikeOsg();
+    webgl2MergeOrder();
     keptAnswers();
     appliedRefresh();
     appliedRecords();

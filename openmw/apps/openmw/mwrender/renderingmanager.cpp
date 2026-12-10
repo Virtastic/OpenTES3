@@ -241,6 +241,7 @@ namespace MWRender
                 .mMaximumLightDistance = Settings::shaders().mMaximumLightDistance,
                 .mLightFadeStart = Settings::shaders().mLightFadeStart,
                 .mLightRadiusMultiplier = Settings::shaders().mLightRadiusMultiplier,
+                .mStableLightSets = Settings::shaders().mWebStableLightSets,
             },
             resourceSystem);
 

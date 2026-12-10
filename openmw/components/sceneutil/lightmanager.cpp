@@ -4,6 +4,7 @@
 #include "lightcut.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 #include <osgUtil/CullVisitor>
@@ -79,6 +80,22 @@ namespace
     bool sameView(const osg::Matrix& a, const osg::Matrix& b)
     {
         return std::memcmp(a.ptr(), b.ptr(), 16 * sizeof(osg::Matrix::value_type)) == 0;
+    }
+
+    // OT3-1513 (SG1): the stable cache key: the cull's camera (pointer bits), its view slot this frame, then the
+    // light-source ids in list order. No view-matrix bits, so a moving camera keeps its entries.
+    std::vector<int> stableLightSetKey(
+        const osg::Camera* camera, int slot, const SceneUtil::LightManager::LightList& list)
+    {
+        const auto bits = reinterpret_cast<std::uintptr_t>(camera);
+        constexpr std::size_t ptrInts = (sizeof(bits) + sizeof(int) - 1) / sizeof(int);
+        std::vector<int> key(ptrInts + 1, 0);
+        std::memcpy(key.data(), &bits, sizeof(bits));
+        key[ptrInts] = slot;
+        key.reserve(ptrInts + 1 + list.size());
+        for (const auto* bound : list)
+            key.push_back(bound->mLightSource->getId());
+        return key;
     }
 
 #if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
@@ -451,6 +468,7 @@ namespace SceneUtil
         getOrCreateStateSet()->addUniform(new osg::Uniform("PointLightCount", 0));
 
         updateSettings(settings.mLightRadiusMultiplier, settings.mMaximumLightDistance, settings.mLightFadeStart);
+        mStableLightSets = settings.mStableLightSets;
     }
 
     LightManager::LightManager(const LightManager& copy, const osg::CopyOp& copyop)
@@ -466,6 +484,7 @@ namespace SceneUtil
         , mSupportsClustered(copy.mSupportsClustered)
         , mPPLightBuffer(copy.mPPLightBuffer)
     {
+        mStableLightSets = copy.mStableLightSets;
     }
 
     bool LightManager::getClusteredLighting() const
@@ -579,18 +598,49 @@ namespace SceneUtil
                     s.maxLights = $6;
                     s.stateSets = $7;
                     s.frame = $8;
+                    s.newSets = $9;
                     globalThis.__omwLightStats = s;
                 },
                 sWebLightStats.mLists, sWebLightStats.mLit, sWebLightStats.mOverflow, sWebLightStats.mChanged,
                 sWebLightStats.mRepicks, static_cast<double>(sWebLightStats.mMaxCandidates),
                 static_cast<double>(getMaxLights()), static_cast<double>(mLightListStateSetCache.size()),
-                static_cast<double>(frameNum));
+                static_cast<double>(frameNum), static_cast<double>(mLightSetsNew));
             sWebLightStats.mMaxCandidates = 0;
+            mLightSetsNew = 0;
         }
 #endif
+        mViewSlots.clear();
+        if (mStableLightSets)
+        {
+            // OT3-1513 (SG1): entries are rewritten on their first use in a frame; drop only the ones
+            // unused for 8 frames (a light list gone, a camera gone).
+            for (auto it = mLightListStateSetCache.begin(); it != mLightListStateSetCache.end();)
+            {
+                if (frameNum > it->second.mLastUsed + 8)
+                    it = mLightListStateSetCache.erase(it);
+                else
+                    ++it;
+            }
+            return;
+        }
         // The cached StateSets hold this frame's light positions/colours in view space, so they
         // are only valid for the frame that built them.
         mLightListStateSetCache.clear();
+    }
+
+    int LightManager::viewSlot(const osg::Camera* camera, const osg::Matrix& view)
+    {
+        int slot = 0;
+        for (const auto& [seenCamera, seenView] : mViewSlots)
+        {
+            if (seenCamera != camera)
+                continue;
+            if (sameView(seenView, view))
+                return slot;
+            ++slot;
+        }
+        mViewSlots.emplace_back(camera, view);
+        return slot;
     }
 
     void LightManager::addLight(LightSource* lightSource, const osg::Matrixf& worldMat, size_t frameNum)
@@ -615,7 +665,7 @@ namespace SceneUtil
     }
 
     osg::ref_ptr<osg::StateSet> LightManager::getLightListStateSet(
-        const LightList& lightList, size_t frameNum, const osg::RefMatrix* viewMatrix)
+        const LightList& lightList, size_t frameNum, const osg::RefMatrix* viewMatrix, const osg::Camera* camera)
     {
         // Cache hit? The light list determines the contents entirely, so two objects lit by the
         // same lamps get the same StateSet object -- which also means osg::State sees the SAME
@@ -625,14 +675,27 @@ namespace SceneUtil
         // key starts with the view (as raw bits). Keyed by the ids alone, a camera with another view
         // (the interior water reflection, the local map) got the main view's positions; refraction
         // shares the main view's matrix and still shares its StateSets.
-        std::vector<int> key = lightListStateSetKey(*viewMatrix, lightList);
+        // OT3-1513 (SG1): with stable light sets, keyed by (camera, view slot, ids) and kept across frames; the
+        // first use in a frame rewrites the same uniforms in place (setElement/set bump their modified counts,
+        // so GL re-sends them and WebGPU's value tokens change). A second view of one camera in one frame gets
+        // its own slot, so OT3-1049's guarantee holds.
+        const bool stable = mStableLightSets && camera;
+        std::vector<int> key = stable ? stableLightSetKey(camera, viewSlot(camera, *viewMatrix), lightList)
+                                      : lightListStateSetKey(*viewMatrix, lightList);
 
-        auto cached = mLightListStateSetCache.find(key);
-        if (cached != mLightListStateSetCache.end())
-            return cached->second;
-
-        osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
-        osg::ref_ptr<osg::Uniform> data = generateLightBufferUniform();
+        LightSetEntry& entry = mLightListStateSetCache[std::move(key)];
+        entry.mLastUsed = frameNum;
+        if (entry.mStateSet && entry.mBuiltFrame == frameNum)
+            return entry.mStateSet;
+        if (!entry.mStateSet)
+        {
+            entry.mStateSet = new osg::StateSet;
+            entry.mData = generateLightBufferUniform();
+            entry.mCount = new osg::Uniform("PointLightCount", static_cast<int>(lightList.size()));
+            entry.mStateSet->addUniform(entry.mData);
+            entry.mStateSet->addUniform(entry.mCount);
+            ++mLightSetsNew;
+        }
 
         for (size_t i = 0; i < lightList.size(); ++i)
         {
@@ -646,14 +709,11 @@ namespace SceneUtil
                 light->getQuadraticAttenuation(),
                 lightList[i]->mLightSource->getRadius() * mPointLightRadiusMultiplier);
 
-            data->setElement(static_cast<unsigned int>(i), lightMat);
+            entry.mData->setElement(static_cast<unsigned int>(i), lightMat);
         }
-
-        stateset->addUniform(data);
-        stateset->addUniform(new osg::Uniform("PointLightCount", static_cast<int>(lightList.size())));
-
-        mLightListStateSetCache.emplace(std::move(key), stateset);
-        return stateset;
+        entry.mCount->set(static_cast<int>(lightList.size()));
+        entry.mBuiltFrame = frameNum;
+        return entry.mStateSet;
     }
 
     const std::vector<LightManager::LightSourceViewBound>& LightManager::getLightsInViewSpace(
@@ -888,7 +948,8 @@ namespace SceneUtil
 
         if (!mLightList.empty())
         {
-            cv->pushStateSet(mLightManager->getLightListStateSet(mLightList, mLastFrameNumber, viewMatrix));
+            cv->pushStateSet(
+                mLightManager->getLightListStateSet(mLightList, mLastFrameNumber, viewMatrix, cv->getCurrentCamera()));
             return true;
         }
         return false;

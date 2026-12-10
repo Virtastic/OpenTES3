@@ -167,6 +167,9 @@ namespace SceneUtil
         float mLightRadiusMultiplier = 1;
         osg::Vec3i mClusteredGridSize = { 16, 8, 24 };
         int mClusteredWorkGroupSize = 512;
+        // OT3-1513 (SG1): keep the light-list StateSets across frames ([Shaders] web stable light sets).
+        // Off here so the editor and the unit tests keep the per-frame cache; the game passes the setting.
+        bool mStableLightSets = false;
     };
 
     class LightManagerCullCallback;
@@ -215,8 +218,8 @@ namespace SceneUtil
         const std::vector<LightSourceViewBound>& getLightsInViewSpace(
             osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, size_t frameNum);
 
-        osg::ref_ptr<osg::StateSet> getLightListStateSet(
-            const LightList& lightList, size_t frameNum, const osg::RefMatrix* viewMatrix);
+        osg::ref_ptr<osg::StateSet> getLightListStateSet(const LightList& lightList, size_t frameNum,
+            const osg::RefMatrix* viewMatrix, const osg::Camera* camera = nullptr);
 
         void setSunlight(osg::ref_ptr<osg::Light> sun);
         osg::ref_ptr<osg::Light> getSunlight();
@@ -257,6 +260,9 @@ namespace SceneUtil
 
         void setMaxLights(int value);
 
+        // OT3-1513: the index of `view` among the views `camera` was culled with this frame (0 for the first).
+        int viewSlot(const osg::Camera* camera, const osg::Matrix& view);
+
         Resource::ResourceSystem* mResourceSystem;
 
         std::vector<LightSourceTransform> mLights;
@@ -271,7 +277,21 @@ namespace SceneUtil
         // never skip the 1KB re-upload either. Objects in one room overwhelmingly share a light
         // list, so a hit here removes both costs at once. Keyed on the light-source ids, which
         // are what actually determine the contents. Cleared every frame in update().
-        std::map<std::vector<int>, osg::ref_ptr<osg::StateSet>> mLightListStateSetCache;
+        // OT3-1513 (SG1): with mStableLightSets the key is (camera, view slot, light ids) instead and an entry
+        // lives across frames: its first use in a frame rewrites the uniforms in place (mBuiltFrame), so the
+        // StateSet's address, and the cull's StateGraph subtree under it, stay put. Dropped after 8 unused frames.
+        struct LightSetEntry
+        {
+            osg::ref_ptr<osg::StateSet> mStateSet;
+            osg::ref_ptr<osg::Uniform> mData, mCount;
+            size_t mBuiltFrame = ~size_t(0);
+            size_t mLastUsed = 0;
+        };
+        std::map<std::vector<int>, LightSetEntry> mLightListStateSetCache;
+        bool mStableLightSets = false;
+        // OT3-1513: this frame's (camera, view) pairs in cull order, for viewSlot(). Cleared in update().
+        std::vector<std::pair<const osg::Camera*, osg::Matrix>> mViewSlots;
+        size_t mLightSetsNew = 0; // StateSets allocated since the last __omwLightStats publish
 
         size_t mLightingMask;
 

@@ -224,6 +224,11 @@ namespace OmwWgpu
             (void)out;
             return false;
         }
+        // OT3-1514 (BR1): true when this draw is under exactly the state the previous draw left (the bridge's
+        // leaf under the previous leaf's StateGraph, nothing applied, set or bound since: wg_perf.hpp
+        // SameStateGate). The scene then binds what the previous full bind of the same program bound and
+        // asks only the per-draw matrices (and any block with an answer without a token). False: ask all.
+        virtual bool sameStateAsPrevious() const { return false; }
         virtual const TextureSource* texture(std::uint32_t unit) const = 0;
         // OT3-982: what the GL program of this draw says about a name uniform() had no value for
         // (scene_logic GlBinding): unused there, read at its default there, or a real miss.
