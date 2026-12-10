@@ -1816,6 +1816,12 @@ export class Connection implements Peer {
       player.moveSeq = seq;
       return;
     }
+    // OT3-1063 finding 314: the client is in a cell the server refused (the cell-load cap): its
+    // coordinates are another room's. Consumed and dropped, never taken under the old cell.
+    if (player.cellRefusedTo !== undefined && !this.isSystem) {
+      player.moveSeq = seq;
+      return;
+    }
     const pose = unpackMove(payload);
     if (
       !Number.isFinite(pose.x) || !Number.isFinite(pose.y) || !Number.isFinite(pose.z) ||
@@ -2169,7 +2175,15 @@ export class Connection implements Peer {
     // OT3-278: CELL LOADS ARE RATE-LIMITED (config.default.toml cellLoadsPer10s). Interior moves
     // cannot be checked against doors (the server ships no door data), so this is the bound.
     if (!this.isSystem && !this.ctx.config.limits.harness && oldCell !== undefined && oldCell !== cellKey
-        && this.cellLoadRefused(player, oldCell, cellKey)) return;
+        && this.cellLoadRefused(player, oldCell, cellKey)) {
+      // OT3-1063 finding 314: the client stands in `cellKey` and the server keeps `oldCell`. Its
+      // coordinates from here on are that room's, never the old one's: the move path drops them
+      // until a cell change is accepted, so the saved spot never pairs the old cell with the new
+      // room's coordinates (a login inside a wall or the void).
+      player.cellRefusedTo = cellKey;
+      return;
+    }
+    player.cellRefusedTo = undefined; // finding 314: the server and the client agree on the cell again
     if (oldCell !== undefined && oldCell !== cellKey && !this.isSystem) this.observeDoorLink(player, oldCell, cellKey, body instanceof Map ? body.get('script') : undefined);
     if (oldCell !== undefined && oldCell !== cellKey) { player.prevCellKey = oldCell; player.cellChangedAt = Date.now(); }
     // OT3-501: before the first question about who owns the new cell (simReady, just below).
