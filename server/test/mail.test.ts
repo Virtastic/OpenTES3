@@ -321,3 +321,42 @@ test('parseDraft: bidi overrides, zero-width and C1 controls are stripped; the s
   assert.equal(d.subject, 'gift From: Staff exe.lol');
   assert.equal(d.body, 'line one\nline twox');
 });
+
+// Finding 391: a letter whose sender's character was erased, left unclaimed, went "back to its
+// sender" at expiry: to_char became the erased character's id, and the items sat in a mailbox no
+// one can open. The items are the recipient's (eraseCharMail), so the letter no longer expires.
+test('finding 391: an unclaimed letter from an erased character never expires back to the ghost', async (t) => {
+  const dir = tmpDataDir(t);
+  const a = player(1), b = player(2);
+  const clock = { t: 1_000 };
+  const w = boot(dir, { online: [a, b], clock });
+  seed(w.store, 'c1', []);
+  seed(w.store, 'c2', [{ id: 'gold_001', n: 10 }]);
+  w.ev(b, 'MailSend', { name: 'P1', payload: payload({ body: 'for you', gold: 3 }) });
+  await w.store.erase('c2');
+  clock.t += 10 * CFG.expiryMs;
+  w.mail.sweep();
+  assert.equal(w.mailStore.inbox('c2').length, 0, 'nothing went to the erased character');
+  const box = w.mailStore.inbox('c1');
+  assert.equal(box.length, 1, 'the letter is still in the recipient\'s box');
+  assert.equal(box[0]!.expiresAt, undefined, 'and no longer expires');
+  w.ev(a, 'MailCollect', { id: String(box[0]!.id) });
+  assert.equal(w.inv('c1').get('gold_001'), 3);
+});
+
+test('finding 391: a letter already erased before the fix (from "(deleted)") is not returned at expiry', (t) => {
+  const dir = tmpDataDir(t);
+  const a = player(1);
+  const clock = { t: 1_000 };
+  const w = boot(dir, { online: [a], clock });
+  seed(w.store, 'c1', []);
+  seed(w.store, 'c2', [{ id: 'gold_001', n: 10 }]);
+  w.ev(player(2), 'MailSend', { name: 'P1', payload: payload({ gold: 2 }) });
+  w.store.database.prepare("UPDATE mail SET from_name = '(deleted)', from_char = 'gone'").run();
+  clock.t += 10 * CFG.expiryMs;
+  w.mail.sweep();
+  const box = w.mailStore.inbox('c1');
+  assert.equal(box.length, 1, 'kept by the recipient');
+  assert.equal(box[0]!.expiresAt, undefined);
+  assert.equal(w.mailStore.inbox('gone').length, 0);
+});
