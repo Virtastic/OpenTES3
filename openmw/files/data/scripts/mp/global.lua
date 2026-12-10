@@ -2962,6 +2962,9 @@ local eventHandlers = {
         -- speed: the owner's base Speed, stamped on by the server (backlog 134) -- the puppet
         -- runs at it instead of the template's.
         remoteIdentity[data.id].dynamic = { hp = data.hp, mp = data.mp, ft = data.ft, speed = data.speed }
+        -- OT3-1063 finding 382: the friend's body was knocked down on the peer (a blow, a fall):
+        -- the copy lies down too, rather than standing while its owner lies on the floor.
+        if data.kd == true and puppets[data.id] then pcall(mp.setKnockedDown, puppets[data.id].obj) end
         -- DEATH IS ONE-WAY FOR A BODY. hp 0 killed this puppet (MP_Stats zeroes health and
         -- the engine plays the death), and a later hp > 0 written onto a dead actor is the
         -- corpse-with-healthy-bars MP_AvatarResurrect describes: the friend respawned, but on

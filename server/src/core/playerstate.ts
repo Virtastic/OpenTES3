@@ -2490,7 +2490,9 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
       doc.stats = { ...doc.stats, dynamic: { hp, mp, ft }, ...(keep > 0 ? { werewolfKills: keep } : {}) };
     }, transition ? 'now' : 'sweep');
     const wkOut = ctx.store.getCached(p.charId)?.stats?.werewolfKills;
-    const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p) };
+    // OT3-1063 finding 382: the body's knockdown (`kdb`, not the paralysis `kd` also covers) goes to
+    // the watchers too, or a friend floored by a blow stood upright on every other screen.
+    const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p), ...(e.get('kdb') === true ? { kd: true } : {}) };
     // OT3-509: per player per peer report (N reports a second): the 3x3 from the interest index.
     if (p.cellKey !== undefined) { const ck = p.cellKey; fanOut(msg, (m) => ctx.roster.interest.near(ck, (other) => { if (other.id !== p.id) other.peer.sendEvent('PlayerStatsDynamic', m); })); }
     // BARE NAME: the engine prefixes MP_ on arrival (mwmp/netmanager.cpp), so sending

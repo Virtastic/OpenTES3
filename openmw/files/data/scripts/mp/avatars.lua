@@ -828,6 +828,9 @@ local function avatarStatsTick(now)
                         local ok, e = pcall(function() return types.Actor.activeEffects(p.obj):getEffect('paralyze') end)
                         return ok and e ~= nil and (e.magnitude or 0) > 0
                     end)()) or nil,
+                    -- OT3-1063 finding 382: the body's own knockdown, without the paralysis above:
+                    -- the server hands it to the friends watching, whose copy lies down too.
+                    kdb = mp.isKnockedDown(p.obj) == true or nil,
                     -- #314: a werewolf's kills land on the avatar's NpcStats here, on the peer;
                     -- report the count so the doc keeps it and the owner's dialogue sees it.
                     wk = (function()
@@ -839,7 +842,7 @@ local function avatarStatsTick(now)
             end)
             if ok and entry then
                 local key = string.format('%d:%.1f/%.1f %.1f/%.1f %.1f/%.1f %s', entry.id,
-                    entry.hp.c, entry.hp.b, entry.mp.c, entry.mp.b, entry.ft.c, entry.ft.b, tostring(entry.kd)) .. ':' .. tostring(entry.wk)
+                    entry.hp.c, entry.hp.b, entry.mp.c, entry.mp.b, entry.ft.c, entry.ft.b, tostring(entry.kd)) .. ':' .. tostring(entry.wk) .. ':' .. tostring(entry.kdb)
                 -- Diff for cadence, REFRESH for correctness: the server may drop a report
                 -- (the owner's input tier not warmed up yet, a teleport race), and a dropped
                 -- report the diff never retries is a player whose bars freeze forever.
