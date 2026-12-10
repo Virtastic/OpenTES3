@@ -2082,3 +2082,25 @@ Journal). Test speakercredit396.test.ts; peer rebuild only. OT3-1783.
   the Imperial Cult alms donors (per-character journal rows), On-Wan (dialogue only, nothing moves);
   the Erabenimsun / Urshilaku / Zainab story kills (story-kills.json rows; Falura is s1401);
   FreedSlavesCounter is a per-character global.
+
+## 2026-12-10: the "player" faction and crime functions on the sim peer (no new finding)
+
+Systemic audit of every retail script calling GetPCRank, GetPCFacRep, Set/ModPCFacRep, PCRaiseRank,
+PCLowerRank, PCJoinFaction, PCExpell(ed), PCClearExpelled, Get/Set/ModPCCrimeLevel, PayFine(Thief)
+(scanner run on the retail ESMs, script-classes.json): 56 scripts. 52 are **client** class
+(why reads-player: `isPlayerFunc`'s `(get|set|mod|on)?pc..` pattern plus PLAYER_FUNCS' payfine,
+payfinethief), so with `[sharing] scriptClasses` on the peer never runs them and they read the causer's
+own client: the 20 BILL_MT_Writ* / Writ* OnDeath seen-or-unseen checks, BILL_MT_redeem_writs and
+_calc_legit_kills, the 19 Temple / Daedric shrines (GetPCRank Temple, ModPCFacRep), the guild bosses'
+OnDeath promotions (enoHlaaluScript, sjoringScript, Trebonius, Varus Vantinius, Bolvyn), Banden
+Indarys / Raynasa Rethan / Reynel Uvirith, Menhir Telnaga, MoonAndStar, MaduraFollow, expelledMG,
+colonyTimer, ShishiOdirniranFights. The other 4 (menhirTelUvirith, shrineVivecHumility,
+shrineVivecMystery, TGDiscountScript) are unreferenced (`both`, never run; TGDiscount is commented out,
+pass 90). No retail script outside the client class uses GetDisposition or SameFaction either (only
+the unreferenced huleeya_disposition_check). The engine's own peer reads already go to the avatar, not
+the stand-in: getDerivedDisposition(actor, avatar) (combat.cpp getFightTerm backlog 145, the witness in
+commitCrime), the avatar's bounty (MWMP::avatarBounty), its faction ranks (mp.setAvatarFactions from the
+character doc) and the crime/expel bookkeeping (recordCrime -> PlayerCrime on the owner's client).
+Noted, not logged (no failing test): on the peer PlayerCrime (avatarArrestTick) leaves after the same
+frame's ActorDeath (actors.tick), so a writ killer's client may apply the murder bounty in the same
+Lua pass as its OnDeath grant; the writ's 80/90 text depends on that order. Next finding 398.
