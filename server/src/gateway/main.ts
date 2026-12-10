@@ -246,6 +246,8 @@ const directory = await startDirectory({
   singlePlayer: () => config.setup.singlePlayer,
   // OT3-258: the WebGPU rollout ([renderer]) and its live kill switch (<sharedDir>/webgpu-off).
   renderer: rendererPolicy(config.renderer, sharedDir),
+  // OT3-1743: [fx] off, the per-effect kill list (edit + restart; no rebake).
+  fx: () => ({ off: [...config.fx.off] }),
   metricsToken: config.metrics.enabled ? config.metrics.token : '',
   frontDoor: frontDoor.route,
   // The operator's uploaded game files, from the SHARED dir — the same one the dashboard

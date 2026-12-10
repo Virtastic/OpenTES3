@@ -2254,12 +2254,24 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      + ' gpuLost=' + (r.lost | 0)
      + ' gpuErr=' + (r.gpuErr | 0);
  }
- // OT3-1731: the look effects the page can switch (each has its per-player ?x=0|1).
+ // OT3-1743: the live per-effect kill list. The server publishes [fx] off on GET /worlds as
+ // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
+ // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
  var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor'];
  function omwFxOffNorm(fx){
    var off = fx && Array.isArray(fx.off) ? fx.off : [], out = [];
    for (var i = 0; i < off.length; i++) if (OMW_FX_EFFECTS.indexOf(off[i]) >= 0 && out.indexOf(off[i]) < 0) out.push(off[i]);
    return out;
+ }
+ // The query string the settings writer reads: `search` with name=0 appended for every effect in
+ // `off` that the URL does not already name (any value, so ?ssao=1 / ?ssao=force keeps winning).
+ function omwFxSearch(search, off){
+   var s = String(search || ''), list = omwFxOffNorm({ off: off });
+   for (var i = 0; i < list.length; i++) {
+     if (new RegExp('[?&]' + list[i] + '=').test(s)) continue;
+     s += (s ? '&' : '?') + list[i] + '=0';
+   }
+   return s;
  }
  // OT3-1731: which effects a settings.cfg defaults layer turns on (the page's own writer; a
  // player's saved Options can still change the chain, which this does not see).
@@ -2386,6 +2398,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        .then(function(r){ return r && r.ok ? r.json() : null; })
        .then(function(body){
          if (!body || typeof body !== 'object') return null;
+         window.__omwFxOff = omwFxOffNorm(body.fx); // OT3-1743: the live kill list (none = [])
          var p = omwRendererPolicyNorm(body.renderer);
          if (p) store('set', POLICY_KEY, JSON.stringify(p)); else store('del', POLICY_KEY);
          return p || omwRendererPolicyNorm(OMW_RENDERER_POLICY);
@@ -2428,15 +2441,22 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      // A WebGL2 boot, a tab where WebGPU already failed, or a setting the server switched off:
      // decided now, nothing probed. The policy is refreshed later, off the boot path, for the
      // next page load (how a flip or an un-flip reaches a browser that never opens the chooser).
+     // OT3-1743: that read now happens AT ONCE, because it also carries the [fx] off kill list
+     // the settings writer applies: the loader holds openmw.js on window.__omwFxReady, at most
+     // 1.5 s (no answer = nothing off); a failed read retries for the renderer cache as before.
      if (req.want !== 'webgpu' || tabFailed || req.off) {
-       if (req.source !== 'url') setTimeout(function(){ fetchPolicy(10000); }, 20000);
+       var early = fetchPolicy(1500);
+       window.__omwFxReady = early;
+       if (req.source !== 'url') early.then(function(p){ if (!p) setTimeout(function(){ fetchPolicy(10000); }, 20000); });
        return finish(req, omwRendererDecide(req, null, tabFailed), null);
      }
      // WebGPU wanted. ?renderer=webgpu is the operator's own override and asks nobody. A saved
      // choice or a policy default re-reads the server WHILE the adapter is probed (no slower
      // than the probe unless the server is), so the kill switch and an un-flip hold from the
      // very next page load; no answer in 2.5 s keeps the cached policy.
-     var fresh = req.source === 'url' ? Promise.resolve(null) : fetchPolicy(2500);
+     // ?renderer=webgpu asks nobody about the renderer, but still reads the [fx] kill list (OT3-1743).
+     var fresh = req.source === 'url' ? (window.__omwFxReady = fetchPolicy(1500)).then(function(){ return null; }) : fetchPolicy(2500);
+     if (req.source !== 'url') window.__omwFxReady = fresh;
      return Promise.all([omwWebGpuProbe(navigator.gpu, OMW_GPU_FEATURES, softwareForced), fresh])
        .then(function(got){
          var probe = got[0];
@@ -3702,8 +3722,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          }[__tier];
          // OT3-1499 IG1: an integrated GPU gets a capped tier (omwTierGpuCap), logged on [tier].
          var __gpuClass = '', __gpuCap = '';
-         // OT3-1731: what this boot runs, for fx= on [telemetry] (filled below and after the write).
-         try { window.__omwFx = { off: [] }; } catch(e){}
+         // OT3-1743: the server's live kill list ([fx] off, read from GET /worlds before openmw.js
+         // loaded) as ?x=0 for every listed effect the URL does not name; the effect switches below
+         // read __fxQ instead of location.search. window.__omwFx records what this boot runs (OT3-1731).
+         var __fxOff = omwFxOffNorm({ off: window.__omwFxOff || [] });
+         var __fxQ = omwFxSearch(location.search, __fxOff);
+         try { window.__omwFx = { off: __fxOff }; } catch(e){}
          try {
            __gpuClass = omwGpuClass((window.__omwRenderer && window.__omwRenderer.adapterInfo) || null, window.__omwGlRenderer || '');
            var __capped = omwTierGpuCap(TIER, __gpuClass, location.search);
@@ -3755,9 +3779,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // VOLFOG_TIER_DEFAULTS = true turns TIER.volfog / TIER.godrays on (OT3-1065 integration).
          var VOLFOG_TIER_DEFAULTS = true; // maintainer 2026-12-09: god rays (high) + aerial haze (mid, high) on by default
          var REALWATER_TIER_DEFAULTS = true; // maintainer 2026-12-09: real water on by default per TIER (OT3-1306/1315/1335/1356/1147: see the [Water] block)
-         var __volfog = (/[?&]volfog=([01])(?:&|$)/.exec(location.search) || [])[1];
+         var __volfog = (/[?&]volfog=([01])(?:&|$)/.exec(__fxQ) || [])[1];
          __volfog = __volfog ? __volfog === '1' : VOLFOG_TIER_DEFAULTS && TIER.volfog;
-         var __godrays = (/[?&]godrays=([01])(?:&|$)/.exec(location.search) || [])[1];
+         var __godrays = (/[?&]godrays=([01])(?:&|$)/.exec(__fxQ) || [])[1];
          __godrays = __godrays ? __godrays === '1' : VOLFOG_TIER_DEFAULTS && TIER.godrays;
          // actors: the engine's "actors processing range" also decides which actors are DRAWN
          // (348). Player puppets are exempt in actors.cpp, but peer-moved NPCs are not, so
@@ -3857,9 +3881,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // the surface from below) and ?foam=0|1 override the tier for the A/B.
            // ON BY DEFAULT per TIER since the maintainer's call 2026-12-09 (REALWATER_TIER_DEFAULTS = true):
            // mid and high get the TIER table, low keeps only the free part (waterColour 1).
-           'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(location.search) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
-           'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(location.search) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
-           'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(location.search) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
+           'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
+           'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
+           'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(__fxQ) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
            // OT3-1174: the wake ripple map, 512 texels (5 units a texel, 30 Hz) on low, 1024 (2.5, 60 Hz)
            // on mid and high: the same area and wave speed, an eighth of the work on low. ?ripplemap=512|1024
            // overrides (QA). The map sleeps after 4 s without a wake (engine default); ?ripplesleep=0
@@ -4135,7 +4159,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    // low has none (?ssao=force overrides, QA). ?ppchain= still names the chain outright.
                    // OT3-1115: the god rays (__godrays: TIER.godrays once the tier defaults are on;
                    // ?godrays=0|1).
-                   var ao = (/[?&]ssao=(0|1|force)\b/.exec(location.search) || [])[1];
+                   var ao = (/[?&]ssao=(0|1|force)\b/.exec(__fxQ) || [])[1];
                    // Maintainer 2026-12-09: SSAO on by default on mid and high; ?ssao=0 turns it off.
                    // OT3-1499 IG1: the tier default also requires TIER.ssao !== false (omwTierGpuCap
                    // clears it on an iGPU, ?igpucap=0 keeps it); an explicit ?ssao=1 still wins.
@@ -4157,7 +4181,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                 // also decides when OMW_HDR_TIER_DEFAULTS is true); ?filmic=0|1 and ?adapt=0|1 then
                 // set one of them, and ?floatscene=0|1 the target (each key is written once).
                 (function(){
-                  var q = location.search, out = '';
+                  var q = __fxQ, out = ''; // OT3-1743: hdr/adapt/filmic in [fx] off read as ?x=0
                   var hm = /[?&]hdr=(0|1|tier)(?:&|$)/.exec(q), h = hm ? hm[1] : '';
                   var all = null;
                   if (h === '1') all = true;
@@ -4189,7 +4213,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          });
          FS.writeFile('/settings.cfg', settingsCfg);
          // OT3-1731: what this boot's defaults layer turns on, for fx= on [telemetry].
-         try { var __fxOn = omwFxFromSettings(settingsCfg); for (var __fk in __fxOn) window.__omwFx[__fk] = __fxOn[__fk]; } catch(e){}
+         try { var __fxOn = omwFxFromSettings(settingsCfg); for (var __fk in __fxOn) window.__omwFx[__fk] = __fxOn[__fk];
+               if (__fxOff.length) append('[fx] server kill list: ' + __fxOff.join(',')); } catch(e){}
          append('[cfg] render resolution ' + rW + 'x' + rH);
        } catch(e){ append('[settings err] '+e,'err'); }
        FS.mkdirTree('/userdata');
@@ -6264,6 +6289,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
     // at once and loads exactly as before; only an opted-in WebGPU boot waits for the adapter probe.
     var sel = null;
     try { sel = window.omwSelectRenderer ? window.omwSelectRenderer() : null; } catch (e) { sel = null; }
+    // OT3-1743: the settings are written in openmw.js's preRun, so it waits for the [fx] kill list
+    // too (omwSelectRenderer started that GET /worlds; it gives up within 1.5 s: nothing off).
+    var fxReady = window.__omwFxReady && typeof window.__omwFxReady.then === 'function'
+      ? Promise.race([window.__omwFxReady, new Promise(function(r){ setTimeout(r, 2000); })]) : null;
+    if (sel && typeof sel.then === 'function') sel = sel.then(function(){ return fxReady; }, function(){ return fxReady; });
+    else sel = fxReady;
     if (sel && typeof sel.then === 'function') sel.then(load, load);
     else load();
   })();

@@ -166,7 +166,7 @@ test('OT3-1306/1315/1147: the page -- TIER defaults as waterlook.hpp says, ?caus
   assert.equal(tier('mid'), 'true 2 true');
   assert.equal(tier('high'), 'true 2 true');
   srcMatch(html, /'web caustics = ' \+ \(\/\[\?&\]caustics=\(\[01\]\)/);
-  srcMatch(html, /'web water colour = ' \+ \(\/\[\?&\]uwcolor=\(\[01\]\)\(\?:&\|\$\)\/\.test\(location\.search\) \? \(RegExp\.\$1 === '1' \? '2' : '0'\) : String\(REALWATER_TIER_DEFAULTS \? TIER\.waterColour : Math\.min\(TIER\.waterColour, 1\)\)\)/);
+  srcMatch(html, /'web water colour = ' \+ \(\/\[\?&\]uwcolor=\(\[01\]\)\(\?:&\|\$\)\/\.test\(__fxQ\) \? \(RegExp\.\$1 === '1' \? '2' : '0'\) : String\(REALWATER_TIER_DEFAULTS \? TIER\.waterColour : Math\.min\(TIER\.waterColour, 1\)\)\)/);
   // Maintainer 2026-12-09: the TIER table is on (mid and high real water, low only the free colour).
   srcMatch(html, /var REALWATER_TIER_DEFAULTS = true;/);
   srcMatch(html, /'web shore foam = ' \+ \(\/\[\?&\]foam=\(\[01\]\)/);

@@ -458,9 +458,10 @@ test('OT3-258 a flipped family boots WebGPU; the kill switch and an un-flip hold
   // The server does not answer: the cached flip stands.
   const e = boot('', { policy: dflt, gpu: HW(), worlds: () => Promise.reject(new Error('down')) });
   assert.equal((await e.g.omwSelectRenderer()).chosen, 'webgpu');
-  // ?renderer=webgpu asks nobody, kill switch or not.
+  // ?renderer=webgpu asks nobody about the renderer, kill switch or not (it still reads /worlds
+  // once, for the [fx] off kill list, OT3-1743).
   const f = boot('?renderer=webgpu', { policy: { webgpu: 'off', webgpuFor: [] }, gpu: HW(), worlds: async () => ({ renderer: { webgpu: 'off' } }) });
-  assert.equal((await f.g.omwSelectRenderer()).chosen, 'webgpu'); assert.deepEqual(f.fetched, []);
+  assert.equal((await f.g.omwSelectRenderer()).chosen, 'webgpu'); assert.deepEqual(f.fetched, ['/worlds']);
 });
 
 test('OT3-258 the Settings row: hidden where there is no choice, the choice and the reason where there is', opts, () => {

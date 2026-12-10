@@ -86,6 +86,8 @@ interface DirectoryDeps {
    *  (rendererPolicy below). Published on GET /worlds as `renderer`; absent = not published, and
    *  the page keeps its baked default (WebGL2 unless the player opted in). */
   renderer?: () => RendererPolicy;
+  /** OT3-1743: [fx] off, the live per-effect kill list, published on GET /worlds as `fx`. */
+  fx?: () => { off: string[] };
   /** Bearer for GET /metrics. Absent/empty leaves the route indistinguishable from any other
    *  unknown path, exactly as the world server's does. */
   metricsToken?: string;
@@ -367,6 +369,8 @@ export async function startDirectory(deps: DirectoryDeps): Promise<RunningDirect
         singlePlayer: deps.singlePlayer?.() !== false,
         // OT3-258: the engine page caches this and re-reads it before an opted-in WebGPU boot.
         ...(deps.renderer ? { renderer: deps.renderer() } : {}),
+        // OT3-1743: the effects every browser boots without (read before openmw.js loads).
+        ...(deps.fx ? { fx: deps.fx() } : {}),
       });
       return;
     }

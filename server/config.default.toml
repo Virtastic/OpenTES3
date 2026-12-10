@@ -146,6 +146,14 @@ webgpu = "opt-in"
 # frame time no worse than WebGL2. Empty = WebGL2 is everyone's default.
 webgpuFor = []
 
+[fx]
+# OT3-1743: the live per-effect kill list. Every browser boots without the effects named here, at
+# its next page load, exactly as with the effect's ?x=0 (a player's explicit ?x= in the address
+# still wins: QA and support). Names: ssao, godrays, volfog (aerial haze), hdr (float scene,
+# filmic and eye adaptation), adapt, filmic, caustics, foam, uwcolor (full underwater colour).
+# Published on GET /worlds as fx = { off }; a change needs a restart of the server, never a rebake.
+off = []
+
 [rules]
 # Paying a fine / going to jail lowers the bounty; the server accepts the drop while the
 # player's arrest is open (up to 2 min after the guard's arrest, whatever they read first) or

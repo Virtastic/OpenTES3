@@ -497,6 +497,11 @@ export interface Config {
     /** Browser families that default to WebGPU when webgpu = "default" (RENDERER_FAMILIES). */
     webgpuFor: string[];
   };
+  /** OT3-1743: the live per-effect kill list. `off` names look effects (FX_EFFECTS) every browser
+   *  boots without, exactly as with that effect's ?x=0 (a player's explicit ?x= still wins).
+   *  Published on GET /worlds as `fx: { off }`; read at boot, so an edit takes a restart of the
+   *  server (opentes3-mp), never a rebake. Default empty. */
+  fx: { off: string[] };
   /** OT3-1077: the sim peer's MMO-style threat table (core/aggro.ts), passed as OPENMW_MP_AGGRO. */
   aggro: AggroSettings;
   // M7 world state.
@@ -1034,6 +1039,18 @@ export const ENUM_OPTIONS = {
 /** OT3-258: the browser families play/index.html omwBrowserFamily tells apart (keep in step). */
 export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'firefox', 'safari', 'other'] as const;
 
+/** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
+export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor'] as const;
+
+/** OT3-1743: [fx]. Optional table: none = nothing off. */
+function parseFx(t: Tree): Config['fx'] {
+  const off = optStrArray(t, 'fx', 'off', []);
+  for (const f of off) {
+    if (!(FX_EFFECTS as readonly string[]).includes(f)) fail('[fx].off', `effects from ${FX_EFFECTS.join('|')} (got "${f}")`);
+  }
+  return { off: [...new Set(off)] };
+}
+
 /** OT3-258: [renderer]. Optional table: a config without it keeps WebGL2 for everyone. */
 function parseRenderer(t: Tree): Config['renderer'] {
   const webgpuFor = optStrArray(t, 'renderer', 'webgpuFor', []);
@@ -1359,6 +1376,7 @@ function validate(t: Tree): Config {
     social: parseSocial(t),
     mail: parseMail(t), // OT3-650
     renderer: parseRenderer(t), // OT3-258
+    fx: parseFx(t), // OT3-1743
     engine: {
       enforce: reqEnum(t, 'engine', 'enforce', ENUM_OPTIONS['engine.enforce']),
       // ENV WINS, AND THAT IS THE WHOLE POINT. A pin written into config.toml by hand is a

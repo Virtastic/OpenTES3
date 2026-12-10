@@ -43,7 +43,7 @@ WebGPU failures are also their own lines: `[gpu] device lost (WebGPU context los
 
 | missing | why it matters | cost to add |
 |---|---|---|
-| ~~which post effects are on~~ **done (OT3-1731)**: ` fx=` lists the effects the boot's settings.cfg defaults layer turns on (`ssao,godrays,volfog,hdr,adapt,filmic,caustics,foam,uwcolor`, plus `igpucap` when the iGPU cap changed the tier; `-` = none), and ` fxOff=` the server's `[fx] off` kill list when it is not empty (OT3-1742). A player's saved Options can still change the chain after boot; fx= does not see that | grep `fx=` per gpu class; no server metric yet (cardinality: log-grep it) | needs the engine rebake that carries it |
+| ~~which post effects are on~~ **done (OT3-1731)**: ` fx=` lists the effects the boot's settings.cfg defaults layer turns on (`ssao,godrays,volfog,hdr,adapt,filmic,caustics,foam,uwcolor`, plus `igpucap` when the iGPU cap changed the tier; `-` = none), and ` fxOff=` the server's `[fx] off` kill list when it is not empty (OT3-1743). A player's saved Options can still change the chain after boot; fx= does not see that | grep `fx=` per gpu class; no server metric yet (cardinality: log-grep it) | needs the engine rebake that carries it |
 | ~~browser family~~ **done (OT3-1731)**: ` fam=` = `omwBrowserFamily(navigator.userAgent)` (chrome-desktop, chrome-android, edge, firefox, safari, other) on every `[telemetry]` line | server counter split by family is still open (~25 lines + test, tier2 rebuild) | rebake |
 | `renderer=` on frame-time metrics | `frame_ms_by_gpu` has no renderer label; only draws do. So "WebGPU slower than WebGL2 on igpu" needs log greps | server only, add the label (6 lines + test), tier2 rebuild |
 | renderer label on a default-WebGL2 boot | `observeClientDraws` files every line without `renderer=webgpu` as webgl2 (correct, but a family outside `webgpuFor` and a fallback look alike) | covered by the family/fallback counter above |
@@ -159,15 +159,18 @@ Chrome/Edge, Metal on Safari; Firefox sends its own wording) and by the players'
 |---|---|---|
 | WebGPU, all families | `sudo -n touch <sharedDir>/webgpu-off` in opentes3-mp's data (the live kill switch, `server/src/gateway/directory.ts` `WEBGPU_OFF_FILE`; remove the file to undo) | `?renderer=webgl2` |
 | WebGPU, one family | remove it from `[renderer] webgpuFor` in the live config.toml, restart opentes3-mp (or restore `config.toml.bak-webgpu-all`) | `?renderer=webgl2` |
-| SSAO | rebake with the SSAO chain default off, deploy | `?ssao=0` |
-| God rays | rebake with godrays out of the high tier default | `?godrays=0` |
-| Volumetric fog / aerial haze | `VOLFOG_TIER_DEFAULTS` false, rebake | `?volfog=0` |
-| Real water (caustics, underwater colour, foam) | `REALWATER_TIER_DEFAULTS` false, rebake | `?caustics=0`, `?uwcolor=0`, `?foam=0` |
-| HDR + eye adaptation | `OMW_HDR_TIER_DEFAULTS` false, rebake | `?hdr=0`, `?adapt=0` |
+| SSAO | add `"ssao"` to `[fx] off` in the live config.toml, restart opentes3-mp (OT3-1743) | `?ssao=0` |
+| God rays | `[fx] off` += `"godrays"`, restart opentes3-mp | `?godrays=0` |
+| Volumetric fog / aerial haze | `[fx] off` += `"volfog"`, restart opentes3-mp | `?volfog=0` |
+| Real water (caustics, underwater colour, foam) | `[fx] off` += `"caustics"`, `"uwcolor"`, `"foam"` (any of them), restart opentes3-mp | `?caustics=0`, `?uwcolor=0`, `?foam=0` |
+| HDR + eye adaptation | `[fx] off` += `"hdr"` (float scene, filmic and adaptation), or just `"adapt"` / `"filmic"`, restart opentes3-mp | `?hdr=0`, `?adapt=0` |
 | iGPU cap (if it misclasses a dGPU) | revert the cap commit, rebake | `?igpucap=0` |
 | the whole release | `deploy-compose.sh` rollback to `:prev` (images only) | none |
 
-Only the renderer has a live switch. Every effect is a rebake today; a live per-effect switch
-(an `[fx] off = [...]` list served on `GET /worlds` beside the renderer policy and read by the page
-before the chain is written) would make every row above config-only. Cost: about 40 lines of page,
-20 of server plus tests, one rebake. Worth filing beside OT3-1731 if the first week needs a cut.
+Every effect now rolls back live (OT3-1743): edit `[fx] off = [...]` in the live config.toml
+(names: ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor; anything else refuses
+to load, so run the config check first) and restart opentes3-mp; no rebake. The server publishes it
+on `GET /worlds` as `fx: { off }`; the page reads it before openmw.js loads (at most ~1.5 s, then
+nothing off) and treats each name as that effect's `?x=0`, so a player's explicit `?x=1` still wins.
+Each browser picks it up at its next page load. Confirm on `[telemetry]`: `fxOff=` lists the kill
+list and the effect drops out of `fx=`.
