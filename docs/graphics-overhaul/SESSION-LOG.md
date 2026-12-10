@@ -2936,3 +2936,10 @@ gfx-proof-verdicts path. No row deleted. Notes only, no run, no bake.
 - Finding: **B2 cannot run on today's harness.** The renderer is set per invocation, OUT is fixed and the stagger lock is
   a mktemp per invocation, so the s990 legs stay sequential. Revised saving: ~20 min (B1 only). Usage is in
   `hotfix15-proof-window.md`, "Driver script".
+
+## Pass 292 (2026-12-10): B2 made runnable (harness change)
+- `ci/jenkins/run-harness.sh`: `HARNESS_OUT_DIR` (per-run output, mounted over `wasm-build/harness-out` in the lanes; default
+  unchanged), `HARNESS_BOOT_LOCK_DIR` (one stagger lock shared by several invocations, any lane count), and a refusal when two
+  live runs would share an output dir. Static test in `server/test/harness-bootstagger.test.ts` (fails on the old runner).
+- `~/opentes3-work/bin/hotfix15-proof.sh` stage 4: s990 legs side by side when B1 passed (own out dir and image tag each,
+  shared lock dir), else sequential; B1 requires the Arc string per lane log. Expected window ~5 h 35 min again.

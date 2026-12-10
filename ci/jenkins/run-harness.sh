@@ -27,7 +27,11 @@ SRC="${SRC:-$REPO_ROOT}"
 HOST_SRC="${HOST_SRC:-$SRC}"
 ENGINE="${ENGINE_TAG:-morrowind:test}"
 PEER="${PEER_TAG:-openmw-mp:tier2}"
-OUT="wasm-build/harness-out"
+# HARNESS_OUT_DIR (OT3-1065 pass 292): where this run writes its log, shots and client logs.
+# Default unchanged (wasm-build/harness-out under SRC). Another dir (absolute, or relative to SRC)
+# is bind-mounted over /repo/wasm-build/harness-out in every lane, so two run-harness.sh
+# invocations side by side keep their outputs apart. Two runs on one dir are refused (below).
+OUT="${HARNESS_OUT_DIR:-wasm-build/harness-out}"
 LOG="${LOG:-$OUT/jenkins-${BUILD_NUMBER:-local}.log}"
 
 cd "$SRC"
@@ -111,6 +115,25 @@ fi
 # END RENDERER PASSES
 
 mkdir -p "$OUT"
+# ONE RUN PER OUTPUT DIR (OT3-1065 pass 292): an atomic mkdir claim, held until this run exits.
+# A claim whose pid is gone (a killed run) is taken over.
+OUT_CLAIM="$OUT/.run-claim"
+if ! mkdir "$OUT_CLAIM" 2>/dev/null; then
+  held=$(cat "$OUT_CLAIM/pid" 2>/dev/null || true)
+  if [ -n "$held" ] && kill -0 "$held" 2>/dev/null; then
+    echo "REFUSED: another run-harness.sh (pid $held) writes to $OUT; set HARNESS_OUT_DIR to a dir of its own"; exit 3
+  fi
+  echo "==> taking over a stale output claim on $OUT (pid ${held:-?} is gone)"
+fi
+echo $$ > "$OUT_CLAIM/pid"
+RM_BOOT_LOCK_DIR=0
+trap 'rm -rf "$OUT_CLAIM"; [ "$RM_BOOT_LOCK_DIR" = 1 ] && rm -rf "$BOOT_LOCK_DIR"' EXIT
+OUT_MOUNT=""
+if [ "$OUT" != wasm-build/harness-out ]; then
+  OUT_ABS="$(cd "$OUT" && pwd)"; mkdir -p wasm-build/harness-out  # the mount point, owned by you
+  OUT_MOUNT="-v $OUT_ABS:/repo/wasm-build/harness-out"
+  echo "==> output dir: $OUT_ABS (mounted as wasm-build/harness-out in every lane)"
+fi
 echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
 # --user: files the run writes into /repo must stay owned by you, or the next checkout/build fails.
 # That uid cannot write the root-owned resources tree, so mp-harness.mjs's syncPeerScripts
@@ -275,9 +298,17 @@ HARNESS_LANES="${HARNESS_LANES:-1}"
 # run in parallel once their clients are up. 0 turns it off; 1 forces it (SwiftShader too).
 HARNESS_BOOT_STAGGER="${HARNESS_BOOT_STAGGER:-auto}"
 BOOT_LOCK_MOUNT=""
-if [ "$HARNESS_LANES" -gt 1 ] && { [ "$HARNESS_BOOT_STAGGER" = 1 ] || { [ "$HARNESS_BOOT_STAGGER" = auto ] && [ -n "$GPU_KIND" ]; }; }; then
+# HARNESS_BOOT_LOCK_DIR (OT3-1065 pass 292): a host dir shared by several run-harness.sh
+# invocations that run side by side; set, it is mounted on ANY lane count (two 1-lane runs then
+# boot one client at a time between them) and is left in place. Unset: a per-run mktemp, as before.
+if [ -n "${HARNESS_BOOT_LOCK_DIR:-}" ] && [ "$HARNESS_BOOT_STAGGER" != 0 ]; then
+  mkdir -p "$HARNESS_BOOT_LOCK_DIR"
+  BOOT_LOCK_DIR="$(cd "$HARNESS_BOOT_LOCK_DIR" && pwd)"
+  BOOT_LOCK_MOUNT="-v $BOOT_LOCK_DIR:/bootlock -e HARNESS_BOOT_LOCK=/bootlock/held"
+  echo "==> boot stagger: shared lock dir $BOOT_LOCK_DIR (one client boot at a time across every run using it)"
+elif [ "$HARNESS_LANES" -gt 1 ] && { [ "$HARNESS_BOOT_STAGGER" = 1 ] || { [ "$HARNESS_BOOT_STAGGER" = auto ] && [ -n "$GPU_KIND" ]; }; }; then
   BOOT_LOCK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/omw-bootlock.XXXXXX")
-  trap 'rm -rf "$BOOT_LOCK_DIR"' EXIT
+  RM_BOOT_LOCK_DIR=1
   BOOT_LOCK_MOUNT="-v $BOOT_LOCK_DIR:/bootlock -e HARNESS_BOOT_LOCK=/bootlock/held"
   echo "==> boot stagger: one client boot at a time across $HARNESS_LANES lanes (HARNESS_BOOT_STAGGER=0 to turn off)"
 fi
@@ -321,7 +352,7 @@ run_lane() { # the scenario names; output on stdout
   # becomes a zombie under the container's `sh`, and a full sweep ended with 2422 of them and a
   # load average of 39 on a 32-core box (#107) -- every timing assertion in the back half of the
   # run failed for reasons that had nothing to do with the code under test.
-  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw -e HARNESS_LANES="$HARNESS_LANES" -e HARNESS_CPUS="$HARNESS_CPUS" ${GPU_ARGS} ${BOOT_LOCK_MOUNT} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
+  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw -e HARNESS_LANES="$HARNESS_LANES" -e HARNESS_CPUS="$HARNESS_CPUS" ${GPU_ARGS} ${BOOT_LOCK_MOUNT} ${OUT_MOUNT} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
     -- "$@" 2>&1
 }
 

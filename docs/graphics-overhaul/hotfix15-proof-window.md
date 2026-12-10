@@ -79,11 +79,16 @@ or another `run-harness.sh` running. Logs: `~/opentes3-work/logs/hf15-<sha>-<sta
    `HARNESS_EXTRA_CONFIG` applies to the whole run, so it must not share one with s1613's SSAO boot check). B1 PASS = both
    runs show the Mesa DRI line and the Arc, no stale-lock break, no joined time over the envelope, all four verdicts PASS.
 3. Runs 6-17 (look off / look on / rank1 off, per tier x renderer), 1 lane, no retry, one log per leg.
-4. **B2 is not runnable yet:** `run-harness.sh` picks the renderer per invocation (`both` runs the passes one after the
-   other), writes to a fixed `wasm-build/harness-out`, and makes its boot-stagger lock dir with a per-invocation `mktemp`. Two
-   concurrent invocations would not stagger against each other and would mix their shots. The driver therefore runs the s990
-   legs on 1 lane in sequence (the planned ~120 min). Enabling B2 needs a harness change, a shared lock dir plus an OUT per
-   run (a candidate ticket). B1 still saves ~20 min, so the window is about ~6 h 25 min, not ~5 h 35.
+4. **B2 (pass 292, runnable):** `run-harness.sh` now takes `HARNESS_OUT_DIR` (default `wasm-build/harness-out`
+   unchanged; another dir is bind-mounted over it in every lane), `HARNESS_BOOT_LOCK_DIR` (a host dir several invocations
+   share; mounted on any lane count, so two 1-lane runs boot one client at a time between them; unset = the per-run mktemp
+   as before) and refuses a second run on an output dir that a live run holds (`.run-claim`, stale pid taken over). When B1
+   passed, the driver runs the s990 WebGL2 and WebGPU legs side by side, 1 lane each, own `HARNESS_OUT_DIR`
+   (`<logdir>/out-s990-<r>`), own `HARNESS_IMAGE` tag, one shared lock dir; the WebGPU leg starts once the WebGL2 leg has
+   printed `==> scenarios:` (past the engine copy into `play/` and the image build). B1 failed or `HF15_B2_PARALLEL=0`: one
+   after the other. B1 now also needs the Arc renderer string in **each** lane log (`b1-<r>-lane1.log`, `-lane2.log`), not
+   just anywhere in the run. The pinned sweep worktree must contain this run-harness.sh. Window back to **~5 h 35 min**
+   (B1 + B2), ~6 h 25 if B1 fails.
 5. Summary: the verdict per scenario per run; `[fx] off` checks; per s989 pair and view, the p50/p95 delta parsed from the
    `S989_WX ... p50= p95=` lines: look on-off against perf-budget.md (high +2.0/+3.0, mid +1.0/+1.5) -> OK/OVER, and rank1
    off-on against -0.3 ms p50 -> OK/WORSE. The conditional runs 20-21 are left to the coordinator.
