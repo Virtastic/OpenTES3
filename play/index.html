@@ -2263,7 +2263,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // OT3-1743: the live per-effect kill list. The server publishes [fx] off on GET /worlds as
  // fx: { off: [...] } (server/src/config.ts FX_EFFECTS, keep in step); an effect listed there is
  // treated exactly like its per-player ?x=0, and a player's explicit ?x=... (QA) still wins.
- var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k'];
+ var OMW_FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass'];
  function omwFxOffNorm(fx){
    var off = fx && Array.isArray(fx.off) ? fx.off : [], out = [];
    for (var i = 0; i < off.length; i++) if (OMW_FX_EFFECTS.indexOf(off[i]) >= 0 && out.indexOf(off[i]) < 0) out.push(off[i]);
@@ -2290,7 +2290,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      hdr: hdr, adapt: pp && on('web eye adaptation'), filmic: pp && on('web filmic'),
      caustics: on('web caustics'), foam: on('web shore foam'), uwcolor: /^web water colour = 2$/m.test(t),
      pbr: on('pbr lite'), gennormals: /^web generated normal maps = [12]$/m.test(t), bloom: names.indexOf('bloomlinear') >= 0,
-     vd24k: +((/^viewing distance = (\d+)/m.exec(t) || [])[1] || 0) > 16384 };
+     vd24k: +((/^viewing distance = (\d+)/m.exec(t) || [])[1] || 0) > 16384, grass: on('procedural') };
  }
  // OT3-1731: the [telemetry] fields for the look: fx= the effects this session really runs
  // (ssao, godrays, volfog, hdr, adapt, filmic, caustics, foam, uwcolor, pbr, gennormals, bloom,
@@ -3920,6 +3920,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // ?terraindiag=1 reads every finished composite map back and logs a black one ("[terrain]
            // composite map ... drew black") with what its passes sampled. Each read stalls on the GPU.
            (/[?&]terraindiag=1(?:&|$)/.test(location.search) ? 'web composite check = true\n' : '') +
+           (/[?&]grass=1(?:&|$)/.test(__fxQ) ? '[Groundcover]\nprocedural = true\ndensity = ' + (+TIER.vd >= 16384 ? '0.6' : +TIER.vd >= 12288 ? '0.3' : '0.15') + '\n' : '') + // OT3-1065 row 45: procedural groundcover from vanilla flora, OFF by default; ?grass=1 tries it (density per tier; rendering distance stays 6144, the WGSL corpus value)
            '[Water]\n' +
            'shader = true\n' +                     // real water shader (reflections/refractions)
            // reflection detail: 0=sky only (no scene geometry re-rendered into the reflection),

@@ -6,6 +6,10 @@
 #include <components/terrain/quadtreeworld.hpp>
 #include <components/vfs/pathutil.hpp>
 
+namespace ESM
+{
+    class ReadersCache;
+}
 namespace MWWorld
 {
     class ESMStore;
@@ -14,6 +18,10 @@ namespace MWWorld
 namespace osg
 {
     class Program;
+}
+namespace ESMTerrain
+{
+    class Storage;
 }
 
 namespace MWRender
@@ -24,7 +32,7 @@ namespace MWRender
     {
     public:
         Groundcover(Resource::SceneManager* sceneManager, float density, float viewDistance,
-            const MWWorld::GroundcoverStore& store);
+            const MWWorld::GroundcoverStore& store, ESMTerrain::Storage* proceduralTerrain = nullptr);
         ~Groundcover();
 
         osg::ref_ptr<osg::Node> getChunk(float size, const osg::Vec2f& center, unsigned char lod, unsigned int lodFlags,
@@ -44,6 +52,19 @@ namespace MWRender
                 , mScale(ref.mScale)
             {
             }
+
+            // OT3-1065 row 45: a procedural instance (proceduralgroundcover.hpp), rotated about Z only.
+            GroundcoverEntry(const osg::Vec3f& pos, float rotZ, float scale)
+                : mPos()
+                , mScale(scale)
+            {
+                mPos.pos[0] = pos.x();
+                mPos.pos[1] = pos.y();
+                mPos.pos[2] = pos.z();
+                mPos.rot[0] = 0.f;
+                mPos.rot[1] = 0.f;
+                mPos.rot[2] = rotZ;
+            }
         };
 
     private:
@@ -54,9 +75,13 @@ namespace MWRender
         osg::ref_ptr<osg::StateSet> mStateset;
         osg::ref_ptr<osg::Program> mProgramTemplate;
         const MWWorld::GroundcoverStore& mGroundcoverStore;
+        // OT3-1065 row 45: non-null when [Groundcover] procedural = true; the land/height source.
+        ESMTerrain::Storage* mProceduralTerrain;
 
         osg::ref_ptr<osg::Node> createChunk(InstanceMap& instances, const osg::Vec2f& center);
         void collectInstances(InstanceMap& instances, float size, const osg::Vec2f& center);
+        void collectProcedural(InstanceMap& instances, int cellX, int cellY, const osg::Vec2f& minBound,
+            const osg::Vec2f& maxBound, ESM::ReadersCache& readers);
     };
 }
 

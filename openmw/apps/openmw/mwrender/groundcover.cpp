@@ -18,9 +18,14 @@
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
+#include <components/esmterrain/storage.hpp>
 #include <components/terrain/quadtreenode.hpp>
 
+#include "../mwbase/environment.hpp"
+#include "../mwworld/esmstore.hpp"
 #include "../mwworld/groundcoverstore.hpp"
+
+#include "proceduralgroundcover.hpp"
 
 #include "vismask.hpp"
 
@@ -322,6 +327,36 @@ namespace MWRender
 
             return true;
         }
+
+        // The same test as isInChunkBorders, for a procedural instance's world position.
+        inline bool isInChunkBorders(const osg::Vec2f& worldPos, const osg::Vec2f& minBound, const osg::Vec2f& maxBound)
+        {
+            const osg::Vec2f size = maxBound - minBound;
+            if (size.x() >= 1 && size.y() >= 1)
+                return true;
+            const osg::Vec2f cellPos = worldPos / ESM::Land::REAL_SIZE;
+            return !((minBound.x() > std::floor(minBound.x()) && cellPos.x() < minBound.x())
+                || (minBound.y() > std::floor(minBound.y()) && cellPos.y() < minBound.y())
+                || (maxBound.x() < std::ceil(maxBound.x()) && cellPos.x() >= maxBound.x())
+                || (maxBound.y() < std::ceil(maxBound.y()) && cellPos.y() >= maxBound.y()));
+        }
+
+        // OT3-1065 row 45: how far procedural grass keeps from a placed object, by record type.
+        float exclusionRadius(int type)
+        {
+            switch (type)
+            {
+                case ESM::REC_DOOR:
+                    return 512.f;
+                case ESM::REC_STAT:
+                case ESM::REC_ACTI:
+                case ESM::REC_CONT:
+                case ESM::REC_LIGH:
+                    return 192.f;
+                default:
+                    return 0.f;
+            }
+        }
     }
 
     osg::ref_ptr<osg::Node> Groundcover::getChunk(float size, const osg::Vec2f& center, unsigned char lod,
@@ -343,13 +378,14 @@ namespace MWRender
         }
     }
 
-    Groundcover::Groundcover(
-        Resource::SceneManager* sceneManager, float density, float viewDistance, const MWWorld::GroundcoverStore& store)
+    Groundcover::Groundcover(Resource::SceneManager* sceneManager, float density, float viewDistance,
+        const MWWorld::GroundcoverStore& store, ESMTerrain::Storage* proceduralTerrain)
         : GenericResourceManager<GroundcoverChunkId>(nullptr, Settings::cells().mCacheExpiryDelay)
         , mSceneManager(sceneManager)
         , mDensity(density)
         , mStateset(new osg::StateSet)
         , mGroundcoverStore(store)
+        , mProceduralTerrain(proceduralTerrain)
     {
         setViewDistance(viewDistance);
         // MGE uses default alpha settings for groundcover, so we can not rely on alpha properties
@@ -385,6 +421,9 @@ namespace MWRender
         {
             for (int cellY = startCell.y(); cellY < startCell.y() + size; ++cellY)
             {
+                if (mProceduralTerrain != nullptr)
+                    collectProcedural(instances, cellX, cellY, minBound, maxBound, readers);
+
                 ESM::Cell cell;
                 mGroundcoverStore.initCell(cell, cellX, cellY);
                 if (cell.mContextList.empty())
@@ -426,6 +465,84 @@ namespace MWRender
                     it->second.emplace_back(std::move(cellRef));
                 }
             }
+        }
+    }
+
+    // OT3-1065 row 45: procedural groundcover for one exterior cell (proceduralgroundcover.hpp). Named
+    // cells (towns, landmarks) get none; within a cell, grass keeps off road textures and away from doors
+    // and placed statics. Deterministic: the land data and the fixed seed decide every instance.
+    void Groundcover::collectProcedural(InstanceMap& instances, int cellX, int cellY, const osg::Vec2f& minBound,
+        const osg::Vec2f& maxBound, ESM::ReadersCache& readers)
+    {
+        namespace PG = ProceduralGroundcover;
+        const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+        const ESM::Cell* storeCell = store.get<ESM::Cell>().search(cellX, cellY);
+        if (storeCell == nullptr || !storeCell->mName.empty())
+            return;
+
+        const ESM::RefId worldspace = ESM::Cell::sDefaultWorldspaceId;
+        osg::ref_ptr<const ESMTerrain::LandObject> land
+            = mProceduralTerrain->getLand(ESM::ExteriorCellLocation(cellX, cellY, worldspace));
+        const ESM::LandData* data = land ? land->getData(ESM::Land::DATA_VTEX) : nullptr;
+        if (data == nullptr || data->isEsm4())
+            return;
+
+        PG::CellInput input;
+        input.mCellX = cellX;
+        input.mCellY = cellY;
+        const std::span<const std::uint16_t> textures = data->getTextures();
+        if (textures.size() < input.mBiomes.size())
+            return;
+        bool any = false;
+        std::array<char, 64> stemBuffer;
+        for (std::size_t i = 0; i < input.mBiomes.size(); ++i)
+        {
+            input.mBiomes[i] = PG::Biome::None;
+            const std::uint16_t tex = textures[i];
+            if (tex == 0)
+                continue; // the default land texture
+            const ESM::Path* path = store.get<ESM::LandTexture>().search(tex - 1, land->getPlugin());
+            if (path == nullptr)
+                continue;
+            input.mBiomes[i] = PG::classifyTexture(PG::textureStem(path->getNormalized().value(), stemBuffer));
+            any = any || (input.mBiomes[i] != PG::Biome::None && input.mBiomes[i] != PG::Biome::Blocked);
+        }
+        if (!any)
+            return;
+
+        ESM::Cell cell = *storeCell;
+        for (std::size_t i = 0; i < cell.mContextList.size(); ++i)
+        {
+            const std::size_t index = static_cast<std::size_t>(cell.mContextList[i].index);
+            const ESM::ReadersCache::BusyItem reader = readers.get(index);
+            cell.restore(*reader, i);
+            ESM::CellRef ref;
+            bool deleted = false;
+            while (cell.getNextRef(*reader, ref, deleted))
+            {
+                if (deleted)
+                    continue;
+                const float radius = exclusionRadius(store.find(ref.mRefID));
+                if (radius > 0.f)
+                    input.mExclusions.push_back(
+                        { ref.mPos.pos[0], ref.mPos.pos[1], radius * std::max(1.f, ref.mScale) });
+            }
+        }
+
+        ESMTerrain::Storage* terrain = mProceduralTerrain;
+        const std::vector<PG::Placement> placements = PG::place(input, mDensity, [terrain, worldspace](float x, float y) {
+            return terrain->getHeightAt(osg::Vec3f(x, y, 0.f), worldspace);
+        });
+        const std::vector<std::string_view>& meshes = PG::meshes();
+        for (const PG::Placement& p : placements)
+        {
+            if (!isInChunkBorders(osg::Vec2f(p.mX, p.mY), minBound, maxBound))
+                continue;
+            const VFS::Path::Normalized model(meshes[p.mMesh]);
+            auto it = instances.find(model);
+            if (it == instances.end())
+                it = instances.emplace_hint(it, model, std::vector<GroundcoverEntry>());
+            it->second.emplace_back(osg::Vec3f(p.mX, p.mY, p.mZ), p.mRotZ, p.mScale);
         }
     }
 

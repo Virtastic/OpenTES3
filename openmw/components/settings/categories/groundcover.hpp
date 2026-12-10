@@ -25,6 +25,8 @@ namespace Settings
         SettingValue<int> mStompIntensity{ mIndex, "Groundcover", "stomp intensity",
             makeEnumSanitizerInt({ 0, 1, 2 }) };
         SettingValue<bool> mPointLighting{ mIndex, "Groundcover", "point lighting" };
+        // OT3-1065 row 45: procedural groundcover from the vanilla flora meshes (no plugin, no asset).
+        SettingValue<bool> mProcedural{ mIndex, "Groundcover", "procedural" };
     };
 }
 

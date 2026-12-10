@@ -26,7 +26,7 @@ const CFG_HIGH = '[Camera]\nviewing distance = 24576.0\n[Shaders]\npbr lite = tr
 test('omwFxFromSettings reads what the defaults layer turns on', opts, () => {
   const { omwFxFromSettings } = lib();
   assert.deepEqual(omwFxFromSettings(CFG_HIGH), { ssao: true, godrays: true, volfog: true, hdr: true, adapt: true, filmic: true, caustics: true, foam: true, uwcolor: true,
-    pbr: true, gennormals: true, bloom: true, vd24k: true });
+    pbr: true, gennormals: true, bloom: true, vd24k: true, grass: false });
   // Rows 33-36 one at a time: each reads only its own key.
   const one = (cfg: string) => Object.entries(omwFxFromSettings(cfg)).filter(([, v]) => v).map(([k]) => k);
   assert.deepEqual(one('[Shaders]\npbr lite = true\n'), ['pbr']);
@@ -37,6 +37,8 @@ test('omwFxFromSettings reads what the defaults layer turns on', opts, () => {
   assert.deepEqual(one('[Post Processing]\nenabled = false\nchain = bloomlinear,adjustments\n'), []);
   assert.deepEqual(one('[Camera]\nviewing distance = 24576.0\n'), ['vd24k']);
   assert.deepEqual(one('[Camera]\nviewing distance = 16384.0\n'), []);
+  assert.deepEqual(one('[Groundcover]\nprocedural = true\n'), ['grass']);
+  assert.deepEqual(one('[Groundcover]\nprocedural = false\n'), []);
   const low = '[Water]\nweb caustics = false\nweb water colour = 1\nweb shore foam = false\n[Fog]\nweb aerial haze = false\n[Post Processing]\nenabled = true\nchain = adjustments\n';
   const none = omwFxFromSettings(low);
   for (const k of Object.keys(none)) assert.equal(none[k], false, k);

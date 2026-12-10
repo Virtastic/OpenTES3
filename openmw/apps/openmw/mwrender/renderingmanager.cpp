@@ -1611,7 +1611,10 @@ namespace MWRender
         RenderingManager::WorldspaceChunkMgr newChunkMgr;
 
         const float lodFactor = Settings::terrain().mLodFactor;
-        const bool groundcover = Settings::groundcover().mEnabled && worldspace == ESM::Cell::sDefaultWorldspaceId;
+        // OT3-1065 row 45: [Groundcover] procedural turns the groundcover path on by itself (no plugin).
+        const bool proceduralGroundcover = Settings::groundcover().mProcedural;
+        const bool groundcover = (Settings::groundcover().mEnabled || proceduralGroundcover)
+            && worldspace == ESM::Cell::sDefaultWorldspaceId;
         const bool distantTerrain = Settings::terrain().mDistantTerrain;
         const double expiryDelay = Settings::cells().mCacheExpiryDelay;
         if (distantTerrain || groundcover)
@@ -1638,7 +1641,8 @@ namespace MWRender
                 const float density = Settings::groundcover().mDensity;
 
                 newChunkMgr.mGroundcover = std::make_unique<Groundcover>(
-                    mResourceSystem->getSceneManager(), density, groundcoverDistance, mGroundCoverStore);
+                    mResourceSystem->getSceneManager(), density, groundcoverDistance, mGroundCoverStore,
+                    proceduralGroundcover ? mTerrainStorage.get() : nullptr);
                 quadTreeWorld->addChunkManager(newChunkMgr.mGroundcover.get());
                 mResourceSystem->addResourceManager(newChunkMgr.mGroundcover.get());
             }
