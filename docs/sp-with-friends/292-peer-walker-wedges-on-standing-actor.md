@@ -18,5 +18,5 @@
   (mwmechanics/actors.cpp) never steers an avatar (its motion is its player's input) or a puppet (its holder's
   stream); both remain actors the others steer round.
 - **Test:** server/test/peeravoid.test.ts (failed first).
-- **Proof:** s1570 on the next peer build; unproven. Needs a peer (tier2) rebuild and the server; the engine
+- **Proof:** s1570 and s1680 (written, unrun) on the next peer build; unproven. Needs a peer (tier2) rebuild and the server; the engine
   change is inert in browsers (setting off there).
