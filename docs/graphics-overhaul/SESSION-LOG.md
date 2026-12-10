@@ -2869,3 +2869,11 @@ brace-less single-statement loops handled and line numbers kept. Implicit list e
 shadow2D, shadow2DProj, textureCube. Result on head: **no scene-shader hit** (objects, terrain, water, sky, groundcover,
 shadows' shadow2DProj and the light loops are all clean). The scene case passes; the technique case still fails on the three
 techniques until the textureLod fix lands. tsc clean. No run, no bake.
+
+## Pass 285 (2026-12-10): hotfix-15 release note
+`hotfix15-whats-new.md`. Part 1, for players in plain words: god rays (high), aerial haze, real water, HDR + eye adaptation
+(dGPU), SSAO, WebGPU by default with automatic WebGL2 fallback, the iGPU cap; a per-tier/GPU-class table, every off switch as a
+URL (`?godrays=0`, `?volfog=0`, `?ssao=0`, `?hdr=0`/`?adapt=0`, `?caustics=0`/`?uwcolor=0`/`?foam=0`, `?renderer=webgl2`,
+`?igpucap=0`, `?tier=`), and a weak-machine order (ssao, hdr, godrays, tier, renderer). Part 2, for the maintainer: tickets and
+commits per item, switch line refs checked on `920933a34`, the gates before publishing (FXC textureLod fix, proof window,
+cut order), rollback and post-ship telemetry. No in-game notice (HUD vanilla). Notes only, no run, no bake.
