@@ -48,3 +48,18 @@ test('finding 394: an activator stage local another script reads is credited wit
   const out = activatorCreditLocals(stages, scripts, classes);
   assert.deepEqual(out, { tr_sothasil: { 50: ['state'] } }, 'only the local another script reads; a local nobody else reads is left alone');
 });
+
+// Finding 395: the credit copied any same-named local the writer set within 5 s. Sotha Sil's
+// `state` is a common local name: a write of another object's `state` in that window leaked onto
+// the friend. With placed refs the scanner names the object (`state@<refKey>`), and only that
+// ref's write is mirrored.
+test('finding 395: the activator credit names the clicked ref, not every same-named local', () => {
+  const stages = { 'tr_sothasil:50': { quest: 'tr_sothasil', index: 50, effects: [{ op: 'set', args: ['state', '1'], source: 'script:sotha_sothasil' }] } };
+  const scripts = new Map([['sotha_sothasil', BODY], ['sotha_alma', ALMA]]);
+  const classes = {
+    sotha_sothasil: { run: 'client', attachedTo: ['in_sotha_sil00'], analysis: { onActivate: true } },
+    sotha_alma: { run: 'client', attachedTo: ['almalexia_warrior'], analysis: { onActivate: false } },
+  };
+  const placed = new Map([['c:4242:2', { id: 'in_sotha_sil00', cell: 'clockwork city, sotha sil' }], ['c:7:2', { id: 'other_thing', cell: 'x' }]]);
+  assert.deepEqual(activatorCreditLocals(stages, scripts, classes, placed), { tr_sothasil: { 50: ['state@c:4242:2'] } });
+});

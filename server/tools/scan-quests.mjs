@@ -325,7 +325,14 @@ export function memberReadsOf(text) {
  *  disabled while "in_sotha_sil00".state is 0). A friend party-credited the stage never activated it,
  *  so their copy of the local stayed 0 and the next scene never came for them. Returns
  *  { quest: { index: [locals] } } for phase-quests.json creditLocals (finding 096's mirror). */
-export function activatorCreditLocals(stages, scripts, classes) {
+export function activatorCreditLocals(stages, scripts, classes, placed) {
+  // Finding 395: with placed refs, each entry names the ref (`state@c:idx:file`), so the server
+  // mirrors that object's write only, never another object's same-named local set in the window.
+  const refsOf = new Map(); // object id -> [refKey]
+  for (const [refKey, p] of placed ?? []) {
+    const id = String(p?.id ?? '').toLowerCase();
+    if (id) (refsOf.get(id) ?? refsOf.set(id, []).get(id)).push(String(refKey).toLowerCase());
+  }
   const reads = new Map(); // object id -> Set(local), read by a script not attached to it
   for (const [id, text] of scripts) {
     if (classes[id]?.run !== 'client') continue;
@@ -339,9 +346,12 @@ export function activatorCreditLocals(stages, scripts, classes) {
       const c = classes[e.source.slice(7)];
       if (c?.run !== 'client' || c.analysis?.onActivate !== true) continue;
       const name = String(e.args?.[0] ?? '').toLowerCase();
-      if (!name || !(c.attachedTo ?? []).some((o) => reads.get(o)?.has(name))) continue;
+      const objs = (c.attachedTo ?? []).filter((o) => reads.get(o)?.has(name));
+      if (!name || objs.length === 0) continue;
+      const keys = objs.flatMap((o) => refsOf.get(String(o).toLowerCase()) ?? []);
       const row = ((out[st.quest] ??= {})[st.index] ??= []);
-      if (!row.includes(name)) { row.push(name); row.sort(); }
+      for (const n of keys.length > 0 && keys.length <= 8 ? keys.map((k) => `${name}@${k}`) : [name]) if (!row.includes(n)) row.push(n);
+      row.sort();
     }
   }
   return out;
@@ -2455,7 +2465,7 @@ export function scan(files, opts = {}) {
 
   // OT3-1063 (finding 394): an activator's own local written with its stage and read by another
   // script (Sotha Sil's body `state`, Almalexia's appearance): credited with the stage like 096's.
-  for (const [q, byIdx] of Object.entries(activatorCreditLocals(stages, db.scripts, classes))) {
+  for (const [q, byIdx] of Object.entries(activatorCreditLocals(stages, db.scripts, classes, db.placed))) {
     if (!quests[q]) continue;
     for (const [idx, names] of Object.entries(byIdx)) {
       const row = ((quests[q].creditLocals ??= {})[idx] ??= []);

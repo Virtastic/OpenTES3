@@ -2045,3 +2045,11 @@ Next finding 409.
   rules), Plague_Gedna (ModHealth one-shot, 124), Skaal siege / Hunt (covered by 036/110/163/176), water puzzles (ownwater).
 - **New: 394** (OT3-1781): an activator's own stage local (Sotha Sil's body `state`, the power box `PowerOn`) was not
   credited with its stage; fixed in the scanner. Next finding 395.
+
+## Pass (2026-12-10): finding 394's limit, the class sweep, s1702
+
+- **New: 395** (OT3-1782): 394's credit copied any same-named `state` the writer set in the 5 s window; the scanner now
+  names the ref (`state@c:14127:1`, `poweron@c:24742:1`) and the server mirrors only that ref's write.
+- Sweep of the class (stage writer sets its own local another script reads): the 2 activator rows are in the table; 23
+  stage rows (mostly dialogue-result speaker locals: HT_Monopoly votes, HR_Stronghold wives, BM_WildHunt fangTalk, ...)
+  are not, listed in 395's doc for triage. Scenario s1702 (unrun) for 394/395. Next finding 396; scenario s1703.

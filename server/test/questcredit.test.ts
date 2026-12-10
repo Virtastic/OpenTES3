@@ -868,3 +868,26 @@ test("party credit 'any' never jumps a friend past a stage the skips keep theirs
   assert.equal(w.journalOf('friend').MT_WritSaren, 100, "'any' still copies over an ordinary stage");
   await w.close();
 });
+
+// OT3-1063 (finding 395): finding 394's credit mirrored any same-named local the writer set within
+// 5 s. `state` is a common local: A setting another object's `state` beside Sotha Sil's body leaked
+// that object's value onto B. A table entry `state@<refKey>` names the clicked ref: only its write goes.
+test('a ref-qualified credit local mirrors only that ref\'s write (finding 395)', async () => {
+  const at = (index: number, name: string, value: number) =>
+    new Map<string, unknown>([['ref', { __refnum: { index, contentFile: 0 } }], ['cellKey', '0,0'], ['name', name], ['value', value]]) as never;
+  const tables = buildEffectTables({}, { tr_sothasil: { stages: [20, 50], creditLocals: { 50: ['state@c:4242:0'] } } });
+  assert.deepEqual(tables.stageLocals?.get('tr_sothasil:50'), ['state@c:4242:0']);
+  const w = harness({ party: ['lead', 'mate'], rule: 'any', stages: { TR_SothaSil: [20, 50] }, locals: (q, i) => tables.stageLocals?.get(`${q}:${i}`) });
+  const lead = w.add('lead');
+  (w.add('mate') as { lastInputAt?: number }).lastInputAt = Date.now();
+  w.setJournal('lead', 'TR_SothaSil', 20); w.setJournal('mate', 'TR_SothaSil', 20);
+  w.quests.handleEvent(lead, 'MemberVarUpdate', at(9999, 'state', 3)); // another object's state, before
+  w.quests.handleEvent(lead, 'MemberVarUpdate', at(4242, 'state', 1)); // the body
+  w.quests.handleEvent(lead, 'JournalEntry', entry('TR_SothaSil', 50));
+  w.quests.handleEvent(lead, 'MemberVarUpdate', at(8888, 'state', 2)); // another object's state, after
+  const vars = w.players.getCached('mate')?.memberVars?.['0,0'] ?? {};
+  assert.equal(vars['c:4242:0']?.state, 1, 'the body\'s state goes onto the friend');
+  assert.equal(vars['c:9999:0']?.state, undefined, 'another object\'s state before the stage stays the writer\'s');
+  assert.equal(vars['c:8888:0']?.state, undefined, 'and after it too');
+  await w.close();
+});

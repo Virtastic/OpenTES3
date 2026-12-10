@@ -125,6 +125,12 @@ const MAX_TOPICS_PER_EVENT = 64;
 const MAX_TOPICS = 4096; // backlog 51: persisted per campaign doc
 const MAX_CREDITED_ITEMS = 2000; // OT3-1063 finding 096: retail has 436 item stages
 const LOCAL_CREDIT_MS = 5_000; // OT3-1063 finding 096: a result's Set and its Journal land together
+/** OT3-1063 (finding 395): a credit-local entry is a bare name (finding 096: the speaker's local, any
+ *  ref) or `name@refKey` (finding 394: the activator's own local, that ref only -- another object's
+ *  same-named `state` set in the window stays the writer's). */
+function creditWants(want: ReadonlySet<string>, lower: string, refKey: string): boolean {
+  return want.has(lower) || want.has(`${lower}@${refKey.toLowerCase()}`);
+}
 const MAX_TOPIC_LOG = 2000; // OT3-278 (state F4): Topics-tab entries kept, most recent last
 const MAX_TOPIC_ENTRIES_PER_EVENT = 64;
 const MAX_REACTIONS = 512; // OT3-278 (state F7)
@@ -1736,7 +1742,7 @@ export class Quests {
     if (pend.length === 0) { this.pendingLocalCredit.delete(player.id); return; }
     this.pendingLocalCredit.set(player.id, pend);
     for (const p of pend) {
-      if (!p.names.has(lower)) continue;
+      if (!creditWants(p.names, lower, ref.key)) continue;
       const m = this.ctx.roster.inWorld().find((h) => h.system !== true && h.charId === p.charId);
       if (m) this.mirrorLocal(m, cellKey, ref, name, value, body);
     }
@@ -1746,7 +1752,7 @@ export class Quests {
     const now = Date.now();
     const want = new Set(names.map((n) => n.toLowerCase()));
     for (const w of this.recentOwnLocals.get(writer.id) ?? []) {
-      if (now - w.at <= LOCAL_CREDIT_MS && want.has(w.lower)) this.mirrorLocal(m, w.cellKey, w.ref, w.name, w.value, w.body);
+      if (now - w.at <= LOCAL_CREDIT_MS && creditWants(want, w.lower, w.ref.key)) this.mirrorLocal(m, w.cellKey, w.ref, w.name, w.value, w.body);
     }
     const pend = (this.pendingLocalCredit.get(writer.id) ?? []).filter((p) => p.until >= now);
     pend.push({ names: want, charId: m.charId, until: now + LOCAL_CREDIT_MS });
