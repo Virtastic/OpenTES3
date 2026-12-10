@@ -168,8 +168,9 @@ test('OT3-1068: every tier runs the pass (the engine default stands), the chain 
   for (const tier of ['low', 'mid', 'high']) {
     const pp = pageSettings(`?tier=${tier}`).get('Post Processing')!;
     assert.equal(pp.get('enabled'), 'true');
-    // OT3-1115's god rays are off by default until the tier defaults are on (OT3-1065 integration).
-    assert.equal(pp.get('chain'), 'adjustments', 'the user chain (s1010 and the HUD see adjustments)');
+    // Maintainer 2026-12-09: SSAO on mid and high, god rays on high (OT3-1192, OT3-1115); low keeps adjustments only.
+    const want = { low: 'adjustments', mid: 'ssao,adjustments', high: 'ssao,godrays,adjustments' }[tier];
+    assert.equal(pp.get('chain'), want, `${tier}: the user chain`);
     assert.equal(pp.has('edge antialiasing'), false, `${tier}: nothing written, the default (on) stands`);
   }
   for (const s of ['?postaa=0', '?tier=low&postaa=0', '?postaa=0&tier=high', '?ppchain=bloomlinear,adjustments&postaa=0']) {

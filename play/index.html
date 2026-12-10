@@ -1841,10 +1841,10 @@ function omwBootResourceMarks(entries){
  // 1080p, ~0.2-0.5 ms on an iGPU), so it belongs on GPUs with their own memory: NVIDIA, discrete
  // AMD Radeon, Intel Arc and Apple M-series; integrated Intel (UHD, Iris), AMD APUs, mobile and
  // software renderers keep the 8-bit scene, where the dither (OT3-1104) carries the night.
- // OMW_HDR_TIER_DEFAULTS stays false until the maintainer's look call: until then only ?hdr=tier
- // asks the table (QA). The renderer string is the one omwGlCheck read; nothing is sent anywhere.
+ // OMW_HDR_TIER_DEFAULTS: on since the maintainer's look call 2026-12-09 (mid and high tiers only,
+ // gated by the caller); ?hdr=0|1|tier override. The renderer string is the one omwGlCheck read; nothing is sent anywhere.
  /*HDRTIER*/
- var OMW_HDR_TIER_DEFAULTS = false;
+ var OMW_HDR_TIER_DEFAULTS = true; // maintainer 2026-12-09: HDR + filmic + eye adaptation on by default (omwHdrTierDefault: discrete GPUs); ?hdr=0 off
  function omwHdrTierDefault(renderer){
    var r = String(renderer || '');
    if (!r || /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render driver/i.test(r)) return false;
@@ -3661,7 +3661,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // (opentes3-work/perf-budget.md) and the maintainer makes the look call: then
          // VOLFOG_TIER_DEFAULTS = true turns TIER.volfog / TIER.godrays on (OT3-1065 integration).
          var VOLFOG_TIER_DEFAULTS = true; // maintainer 2026-12-09: god rays (high) + aerial haze (mid, high) on by default
-         var REALWATER_TIER_DEFAULTS = false; // OT3-1306/1315/1335/1356/1147: see the [Water] block
+         var REALWATER_TIER_DEFAULTS = true; // maintainer 2026-12-09: real water on by default per TIER (OT3-1306/1315/1335/1356/1147: see the [Water] block)
          var __volfog = (/[?&]volfog=([01])(?:&|$)/.exec(location.search) || [])[1];
          __volfog = __volfog ? __volfog === '1' : VOLFOG_TIER_DEFAULTS && TIER.volfog;
          var __godrays = (/[?&]godrays=([01])(?:&|$)/.exec(location.search) || [])[1];
@@ -3762,9 +3762,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            // low gets only what is free: the underwater fog colour by sun and place (waterColour 1, CPU).
            // ?caustics=0|1, ?uwcolor=0|1 (0 = the old colour, 1 = the full colour: absorption, region,
            // the surface from below) and ?foam=0|1 override the tier for the A/B.
-           // OFF BY DEFAULT (OT3-1065 integration) until s990's OT3-1306/1335 entries show the cost inside
-           // the per-tier budget: REALWATER_TIER_DEFAULTS = true then turns the TIER table on. Until
-           // then every tier gets only the free part (waterColour 1: the CPU fog colour by sun and place).
+           // ON BY DEFAULT per TIER since the maintainer's call 2026-12-09 (REALWATER_TIER_DEFAULTS = true):
+           // mid and high get the TIER table, low keeps only the free part (waterColour 1).
            'web caustics = ' + (/[?&]caustics=([01])(?:&|$)/.test(location.search) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.caustics ? 'true' : 'false')) + '\n' +
            'web water colour = ' + (/[?&]uwcolor=([01])(?:&|$)/.test(location.search) ? (RegExp.$1 === '1' ? '2' : '0') : String(REALWATER_TIER_DEFAULTS ? TIER.waterColour : Math.min(TIER.waterColour, 1))) + '\n' +
            'web shore foam = ' + (/[?&]foam=([01])(?:&|$)/.test(location.search) ? (RegExp.$1 === '1' ? 'true' : 'false') : (REALWATER_TIER_DEFAULTS && TIER.foam ? 'true' : 'false')) + '\n' +
@@ -4043,8 +4042,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    // low has none (?ssao=force overrides, QA). ?ppchain= still names the chain outright.
                    // OT3-1115: the god rays (__godrays: TIER.godrays once the tier defaults are on;
                    // ?godrays=0|1).
-                   var ao = (/[?&]ssao=(1|force)\b/.exec(location.search) || [])[1];
-                   var withAo = ao === 'force' || (ao === '1' && __tier !== 'low');
+                   var ao = (/[?&]ssao=(0|1|force)\b/.exec(location.search) || [])[1];
+                   // Maintainer 2026-12-09: SSAO on by default on mid and high; ?ssao=0 turns it off.
+                   var withAo = ao === 'force' || (ao !== '0' && __tier !== 'low');
                    var chain = [];
                    if (withAo) chain.push('ssao');
                    if (__godrays) chain.push('godrays');
@@ -4068,8 +4068,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                   if (h === '1') all = true;
                   else if (h === '0') all = false;
                   else if (h === 'tier' || (typeof OMW_HDR_TIER_DEFAULTS !== 'undefined' && OMW_HDR_TIER_DEFAULTS)) {
+                    // Maintainer 2026-12-09: on by default on mid and high only (a discrete GPU on
+                    // the low tier keeps the 8-bit scene); ?hdr=tier asks the same table.
                     var rn = (typeof omwGl !== 'undefined' && omwGl && omwGl.renderer) || '';
-                    all = (typeof omwHdrTierDefault === 'function') ? omwHdrTierDefault(rn) : false;
+                    all = __tier !== 'low' && ((typeof omwHdrTierDefault === 'function') ? omwHdrTierDefault(rn) : false);
                   }
                   function pick(re){ var m = re.exec(q); return m ? m[1] === '1' : all; }
                   var fs = pick(/[?&]floatscene=([01])(?:&|$)/), fi = pick(/[?&]filmic=([01])(?:&|$)/), ad = pick(/[?&]adapt=([01])(?:&|$)/);

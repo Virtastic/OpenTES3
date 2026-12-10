@@ -158,9 +158,10 @@ function pagePost(search: string, extra: Record<string, unknown> = {}): Map<stri
 }
 
 test('?floatscene=0|1 and ?white=F write the settings for one boot; without them the engine defaults (off, 2.0) stand', page, () => {
+  // OMW_HDR_TIER_DEFAULTS (maintainer 2026-12-09): with no discrete renderer the table writes off.
   for (const tier of ['low', 'mid', 'high']) {
     const p = pagePost(`?tier=${tier}`);
-    assert.equal(p.has('web float scene'), false, tier);
+    assert.equal(p.get('web float scene'), 'false', tier);
     assert.equal(p.has('web white point'), false, tier);
   }
   assert.equal(pagePost('?floatscene=1').get('web float scene'), 'true');
@@ -169,7 +170,7 @@ test('?floatscene=0|1 and ?white=F write the settings for one boot; without them
   assert.equal(pagePost('?white=2.5&floatscene=1').get('web white point'), '2.5');
   for (const s of ['?floatscene=2', '?floatscene=', '?white=0.5', '?white=abc', '?white=']) {
     const p = pagePost(s);
-    assert.equal(p.has('web float scene') && !/floatscene=[01]/.test(s), false, s);
+    assert.notEqual(p.get('web float scene'), 'true', s);
     assert.equal(p.has('web white point'), false, s);
   }
   assert.equal(pagePost('?pp=0&floatscene=1').size, 0, 'no post-processing, nothing written');
@@ -323,7 +324,7 @@ function hdrTier(): (r: string) => boolean {
   assert.ok(a > 0 && b > a, 'index.html has the HDRTIER block');
   const ctx: Record<string, unknown> = {};
   vm.runInNewContext(`${html.slice(a, b)}\nthis.f = omwHdrTierDefault; this.on = OMW_HDR_TIER_DEFAULTS;`, ctx);
-  assert.equal(ctx.on, false, 'the per-tier defaults wait for the maintainer\'s look call');
+  assert.equal(ctx.on, true, 'the per-tier defaults are on (maintainer 2026-12-09; the page gates low tier off)');
   return ctx.f as (r: string) => boolean;
 }
 
@@ -337,11 +338,22 @@ test('the per-tier table: the float scene on GPUs with their own memory, off on 
     'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)', 'llvmpipe (LLVM 15.0.7, 256 bits)', '', 'Search Engine GPU']) assert.equal(f(r), false, r);
 });
 
-test('?hdr=1|0|tier, ?filmic=0|1, ?adapt=0|1: one boot each, every key once; without them nothing is written', page, () => {
+test('?hdr=1|0|tier, ?filmic=0|1, ?adapt=0|1: one boot each, every key once; without them the tier table (mid/high, discrete GPU) decides', page, () => {
+  // Maintainer 2026-12-09: on by default on mid and high with a discrete GPU, off on low even on one,
+  // off on an integrated GPU; ?hdr=0 (and ?filmic=0, ?adapt=0) turn it off per player.
+  const ARC = { omwGl: { renderer: 'ANGLE (Intel, Mesa Intel(R) Arc(tm) A750 Graphics (DG2), OpenGL ES 3.2)' } };
+  const UHD = { omwGl: { renderer: 'Intel(R) UHD Graphics 630' } };
+  const keys = (p: Map<string, string>) => ['web float scene', 'web filmic', 'web eye adaptation'].map((k) => p.get(k));
   for (const tier of ['low', 'mid', 'high']) {
-    const p = pagePost(`?tier=${tier}`);
-    for (const k of ['web float scene', 'web filmic', 'web eye adaptation']) assert.equal(p.has(k), false, `${tier}: ${k}`);
+    const want = tier === 'low' ? 'false' : 'true';
+    assert.deepEqual(keys(pagePost(`?tier=${tier}`, ARC)), [want, want, want], `${tier} on a discrete GPU`);
+    assert.deepEqual(keys(pagePost(`?tier=${tier}`, UHD)), ['false', 'false', 'false'], `${tier} on an integrated GPU`);
+    assert.deepEqual(keys(pagePost(`?tier=${tier}`)), ['false', 'false', 'false'], `${tier} with no renderer`);
+    assert.deepEqual(keys(pagePost(`?tier=${tier}&hdr=0`, ARC)), ['false', 'false', 'false'], `${tier}: ?hdr=0`);
   }
+  assert.deepEqual(keys(pagePost('?tier=high&adapt=0', ARC)), ['true', 'true', 'false'], '?adapt=0');
+  assert.deepEqual(keys(pagePost('?tier=high&filmic=0', ARC)), ['true', 'false', 'true'], '?filmic=0');
+  assert.deepEqual(keys(pagePost('?tier=low&hdr=1', UHD)), ['true', 'true', 'true'], '?hdr=1 forces on (QA)');
   const on = pagePost('?hdr=1');
   assert.deepEqual([on.get('web float scene'), on.get('web filmic'), on.get('web eye adaptation')], ['true', 'true', 'true']);
   const off = pagePost('?hdr=0');
@@ -349,7 +361,7 @@ test('?hdr=1|0|tier, ?filmic=0|1, ?adapt=0|1: one boot each, every key once; wit
   const mix = pagePost('?hdr=1&adapt=0');
   assert.deepEqual([mix.get('web float scene'), mix.get('web filmic'), mix.get('web eye adaptation')], ['true', 'true', 'false']);
   const one = pagePost('?floatscene=1&filmic=1');
-  assert.deepEqual([one.get('web float scene'), one.get('web filmic'), one.has('web eye adaptation')], ['true', 'true', false]);
+  assert.deepEqual([one.get('web float scene'), one.get('web filmic'), one.get('web eye adaptation')], ['true', 'true', 'false'], 'the unnamed key keeps the table (no renderer: off)');
   assert.equal(pagePost('?adapt=1').get('web eye adaptation'), 'true');
   // s990's hdr variants: the query look-ab.mjs builds.
   const s990 = pagePost('?tier=high&adapt=1&filmic=1&floatscene=1');
@@ -359,9 +371,10 @@ test('?hdr=1|0|tier, ?filmic=0|1, ?adapt=0|1: one boot each, every key once; wit
   assert.equal(arc.get('web float scene'), 'true');
   const uhd = pagePost('?hdr=tier', { omwGl: { renderer: 'Intel(R) UHD Graphics 630' } });
   assert.equal(uhd.get('web float scene'), 'false');
+  // A malformed switch is ignored: the default (the table) stands.
   for (const bad of ['?hdr=2', '?hdr=', '?filmic=yes', '?adapt=']) {
-    const p = pagePost(bad);
-    for (const k of ['web float scene', 'web filmic', 'web eye adaptation']) assert.equal(p.has(k), false, `${bad}: ${k}`);
+    assert.deepEqual(keys(pagePost(`?tier=high${bad.replace('?', '&')}`, ARC)), ['true', 'true', 'true'], bad);
+    assert.deepEqual(keys(pagePost(`?tier=high${bad.replace('?', '&')}`, UHD)), ['false', 'false', 'false'], bad);
   }
   // Every key at most once in the block (a later duplicate would be ambiguous to read back).
   const html = readFileSync(indexPath, 'utf8');

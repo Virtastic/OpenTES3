@@ -64,7 +64,7 @@ test('look-ab plan: sixteen tickets, every variant x view shot once, alike boots
   const keys = p.runs.map((r: Any) => r.key);
   assert.equal(new Set(keys).size, keys.length, 'one run per boot');
   assert.equal(new Set(p.runs.map((r: Any) => r.name)).size, p.runs.length, 'each boot its own account');
-  assert.equal(p.runs.length, 78); // OT3-1110 (+4) and OT3-1170 (+2) on top of the Group C plan; // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1; + OT3-1175: Overcast x2 and Clear ?wxlight=0 (the Clear default is the noon base boot); + OT3-1185's two; + OT3-1192's ?ssao=1 (its Overcast base is OT3-1175's Overcast default boot); + OT3-1157's two; + OT3-1199's three (its bases shared) and OT3-1216's five rain boots; + OT3-1186's eight (ash x4, dusk x2, dawn x2) and OT3-1115's two; + OT3-1306 (9) and OT3-1335 (4), the realistic water on against off; + OT3-1170's two
+  assert.equal(p.runs.length, 79); // OT3-1192's base is ?ssao=0 since SSAO is on by default (+1); OT3-1110 (+4) and OT3-1170 (+2) on top of the Group C plan; // + OT3-1131 part 2: ?meshmerge=0, ?meshrepair=0, ?meshfoliage=1; + OT3-1175: Overcast x2 and Clear ?wxlight=0 (the Clear default is the noon base boot); + OT3-1185's two; + OT3-1192's ?ssao=1 (its Overcast base is OT3-1175's Overcast default boot); + OT3-1157's two; + OT3-1199's three (its bases shared) and OT3-1216's five rain boots; + OT3-1186's eight (ash x4, dusk x2, dawn x2) and OT3-1115's two; + OT3-1306 (9) and OT3-1335 (4), the realistic water on against off; + OT3-1170's two
   // The default page on high at the scenario's hour is the baseline of five tickets, and boots once
   // (OT3-925's base is the same page at the sun's hour: another boot).
   const base = p.runs.find((r: Any) => r.query === '&tier=high' && r.weather === 'clear' && r.hour === null);
@@ -135,7 +135,7 @@ test('look-ab selection: tickets, variants pull their baseline in, weather switc
   assert.deepEqual(q.runs.map((r: Any) => r.uses.map((u: Any) => `${u.ticket}:${u.variant}`).join(' ')), ['OT3-956:mid-objshadow', 'OT3-956:mid-base']);
   const asIs = m.buildPlan({ weatherOn: false });
   for (const r of asIs.runs) assert.equal(r.weather, r.uses[0].ticket === 'OT3-958' ? 'foggy' : r.uses[0].ticket === 'OT3-1175' ? r.uses[0].variant.includes('overcast') ? 'overcast' : 'clear' : r.uses[0].ticket === 'OT3-1192' ? 'overcast' : r.uses[0].ticket === 'OT3-1216' ? 'rain' : r.uses[0].ticket === 'OT3-1186' ? 'ash' : r.uses[0].ticket === 'OT3-1186-dawn' ? 'foggy' : r.uses[0].ticket === 'OT3-1260' ? 'ash' : null);
-  assert.equal(asIs.runs.length, 79, 'OT3-1175 names its weather per variant, so its Clear default is not the as-is base boot');
+  assert.equal(asIs.runs.length, 80, 'OT3-1175 names its weather per variant, so its Clear default is not the as-is base boot');
   for (const r of m.buildPlan({ tickets: ['958'], fogWeather: 'ash' }).runs) assert.equal(r.weather, 'ash');
   assert.throws(() => m.buildPlan({ tickets: ['999'] }), /unknown ticket "999"/);
   assert.throws(() => m.queryOf('ultra', {}), /unknown tier/);
@@ -261,6 +261,13 @@ test('look-ab variants through the page: each switch writes its engine key, and 
   assert.equal(high.get('Terrain/vertex lod mod'), '-1');
   assert.equal(pageSettings('?stream&tier=mid').get('Fog/distant land fog end'), '24576');
   assert.equal(low.get('Shadows/maximum shadow map distance'), '512');
+  // Real water per tier (maintainer 2026-12-09, REALWATER_TIER_DEFAULTS): mid and high on, low only the
+  // free colour; ?caustics=0&uwcolor=0&foam=0 turns it all off per player.
+  const water = (q: string) => ['web caustics', 'web water colour', 'web shore foam'].map((k) => pageSettings(`?stream${q}`).get(`Water/${k}`));
+  assert.deepEqual(water('&tier=high'), ['true', '2', 'true']);
+  assert.deepEqual(water('&tier=mid'), ['true', '2', 'true']);
+  assert.deepEqual(water('&tier=low'), ['false', '1', 'false']);
+  for (const t of ['low', 'mid', 'high']) assert.deepEqual(water(`&tier=${t}&caustics=0&uwcolor=0&foam=0`), ['false', '0', 'false'], t);
 });
 
 test('s990 is wired: a MEASURE_ON scenario over the look-ab plan, its id unique, documented', opts, () => {
@@ -856,26 +863,30 @@ test('OT3-1185: holdCommands: equip with nothing drawn, then the stance; nothing
   for (const v of Object.values(m.VIEWS) as Any[]) if (v.hold) assert.ok(v.hold.stance in m.STANCE_MIRROR, JSON.stringify(v.hold));
 });
 
-// OT3-1192 (O3) / OT3-1133: screen-space ambient occlusion, behind ?ssao=1 and off by default. The
-// look check is one extra pair of Overcast boots (the default page, then ?ssao=1 = the chain
-// 'ssao,adjustments'), the after one asserted free of shader and technique errors; the page's own
+// OT3-1192 (O3) / OT3-1133: screen-space ambient occlusion, on by default on mid and high since the
+// maintainer's call 2026-12-09 (?ssao=0 off). The look check is a pair of Overcast boots (?ssao=0,
+// then ?ssao=1 = the high default chain 'ssao,godrays,adjustments'), the after one asserted free of shader and technique errors; the page's own
 // settings block is what makes the switch real, the technique is shipped twice and bakes to WGSL.
-test('OT3-1192: s990 has the Overcast ssao pair, ?ssao=1 writes the chain on high and mid, never on low', opts, async () => {
+test('OT3-1192: s990 has the Overcast ssao pair, ssao is in the default chain on high and mid, never on low, ?ssao=0 off', opts, async () => {
   const m = await lib();
   const p = m.buildPlan({ tickets: ['1192'] });
   assert.deepEqual(p.tickets, ['OT3-1192']);
-  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.weather, r.asserts]), [['&tier=high', 'overcast', []], ['&tier=high&ssao=1', 'overcast', ['shaders']]]);
+  assert.deepEqual(p.runs.map((r: Any) => [r.query, r.weather, r.asserts]), [['&tier=high&ssao=0', 'overcast', []], ['&tier=high&ssao=1', 'overcast', ['shaders']]]);
   assert.deepEqual([...p.runs[0].views].sort(), ['balmora-street', 'ground', 'hill-isles', 'street']);
-  assert.deepEqual(m.expectedSettings({ ssao: 1 }), [{ section: 'Post Processing', key: 'chain', value: 'ssao,adjustments' }]);
-  // The page's own settings block: the default chain is adjustments; ?ssao=1 adds ssao on mid and
-  // high, ?ssao=force on low, ?ppchain= wins, and the baked cfg (shipped technique) exists twice.
+  assert.deepEqual(m.expectedSettings({ ssao: 1 }), [{ section: 'Post Processing', key: 'chain', value: 'ssao,godrays,adjustments' }]);
+  assert.deepEqual(m.expectedSettings({ ssao: 0 }), [{ section: 'Post Processing', key: 'chain', value: 'godrays,adjustments' }]);
+  // The page's own settings block: ssao is in the default chain on mid and high (2026-12-09), never on
+  // low unless ?ssao=force; ?ssao=0 turns it off, ?ppchain= wins, and the technique exists twice.
   const chain = (q: string): string | undefined => pageSettings(`?stream${q}`).get('Post Processing/chain');
-  assert.equal(chain('&tier=high'), 'adjustments');
-  assert.equal(chain('&tier=high&ssao=1'), 'ssao,adjustments');
+  assert.equal(chain('&tier=high'), 'ssao,godrays,adjustments');
+  assert.equal(chain('&tier=mid'), 'ssao,adjustments');
+  assert.equal(chain('&tier=low'), 'adjustments');
+  assert.equal(chain('&tier=high&ssao=1'), 'ssao,godrays,adjustments');
   assert.equal(chain('&tier=mid&ssao=1'), 'ssao,adjustments');
   assert.equal(chain('&tier=low&ssao=1'), 'adjustments');
   assert.equal(chain('&tier=low&ssao=force'), 'ssao,adjustments');
-  assert.equal(chain('&tier=high&ssao=0'), 'adjustments');
+  assert.equal(chain('&tier=high&ssao=0'), 'godrays,adjustments');
+  assert.equal(chain('&tier=mid&ssao=0'), 'adjustments');
   assert.equal(chain('&tier=high&ssao=1&ppchain=bloomlinear,adjustments'), 'bloomlinear,adjustments');
   const a1 = join(ROOT, 'openmw', 'files', 'data', 'shaders', 'ssao.omwfx'), a2 = join(ROOT, 'fsroot', 'resources', 'vfs', 'shaders', 'ssao.omwfx');
   if (existsSync(a1)) assert.equal(readFileSync(a2, 'utf8'), readFileSync(a1, 'utf8'), 'the technique is the same file in both places');

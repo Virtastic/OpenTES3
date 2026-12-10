@@ -44,13 +44,15 @@ function ppChain(search: string): string | undefined {
 }
 
 test('OT3-1115: god rays are on by default on high only (VOLFOG_TIER_DEFAULTS, maintainer 2026-12-09), before adjustments; ?godrays= and ?ppchain= override', page, () => {
-  assert.equal(ppChain('?tier=high'), 'godrays,adjustments'); // VOLFOG_TIER_DEFAULTS = true (maintainer 2026-12-09)
-  assert.equal(ppChain('?tier=high&godrays=1'), 'godrays,adjustments');
-  assert.equal(ppChain('?tier=high&godrays=1&ssao=1'), 'ssao,godrays,adjustments', 'the order: ssao, god rays, adjustments');
-  assert.equal(ppChain('?tier=mid'), 'adjustments');
+  // VOLFOG_TIER_DEFAULTS = true, SSAO on mid and high (maintainer 2026-12-09)
+  assert.equal(ppChain('?tier=high'), 'ssao,godrays,adjustments', 'the order: ssao, god rays, adjustments');
+  assert.equal(ppChain('?tier=high&godrays=1'), 'ssao,godrays,adjustments');
+  assert.equal(ppChain('?tier=high&ssao=0'), 'godrays,adjustments');
+  assert.equal(ppChain('?tier=mid'), 'ssao,adjustments');
   assert.equal(ppChain('?tier=low'), 'adjustments');
-  assert.equal(ppChain('?tier=high&godrays=0'), 'adjustments');
-  assert.equal(ppChain('?tier=mid&godrays=1'), 'godrays,adjustments');
+  assert.equal(ppChain('?tier=high&godrays=0'), 'ssao,adjustments');
+  assert.equal(ppChain('?tier=high&godrays=0&ssao=0'), 'adjustments');
+  assert.equal(ppChain('?tier=mid&godrays=1&ssao=0'), 'godrays,adjustments');
   assert.equal(ppChain('?tier=high&ppchain=bloomlinear,adjustments'), 'bloomlinear,adjustments');
   assert.equal(ppChain('?tier=high&pp=0'), undefined);
 });
@@ -90,9 +92,9 @@ test('OT3-1115 / OT3-1186: s990 measures all the new features off against on, pe
   assert.ok(m.REGIONS.includes('Ashlands Region'), 'the ash storm is forced where the vista stands');
   assert.deepEqual(m.expectedSettings({ volfog: 0, godrays: 0 }), [
     { section: 'Fog', key: 'web aerial haze', value: 'false' },
-    { section: 'Post Processing', key: 'chain', value: 'adjustments' },
+    { section: 'Post Processing', key: 'chain', value: 'ssao,adjustments' },
   ]);
-  assert.deepEqual(m.expectedSettings({ godrays: 1 }), [{ section: 'Post Processing', key: 'chain', value: 'godrays,adjustments' }]);
+  assert.deepEqual(m.expectedSettings({ godrays: 1 }), [{ section: 'Post Processing', key: 'chain', value: 'ssao,godrays,adjustments' }]);
   // the pairs are each 'on' against its 'off', per view
   assert.deepEqual(p.pairs.map((d: Any) => `${d.ticket}:${d.base}>${d.variant}@${d.view}`), [
     'OT3-1186:high-off>high-on@ash-vista', 'OT3-1186:mid-off>mid-on@ash-vista',

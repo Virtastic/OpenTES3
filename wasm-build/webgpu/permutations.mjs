@@ -68,7 +68,7 @@ Object.assign(GLOBAL_DEFINES, {
   reverseZ: '1', distorionRTRatio: f(0.25),
   // OT3-1104: [Shaders] web scene dither = true (settings-default.cfg; the page writes nothing unless
   // ?dither=), so renderingmanager.cpp defines sceneDither 1 on the web. The WGSL corpus is baked
-  // with the default: ?dither=0 is a WebGL2 A/B switch (the WebGPU modules keep the dither).
+  // with the default and, since the HDR default (OT3-1110), also with 0 (GLOBAL_DEFINE_SETS below).
   sceneDither: '1',
   // OT3-1175 (O1): [Shaders] weather light = true (settings-default.cfg; ?wxlight=0 sets the uniform to 1 instead,
   // the WebGPU modules keep the define: lib/light/skylight.glsl, lighting_fragment_impl.glsl).
@@ -614,7 +614,14 @@ export const shadowUnitList = (n) => Array.from({ length: n }, (_, i) => String(
 // OT3-1199: [Shaders] pbr lite is a define too, and a player may opt in or out on any tier (?pbr=),
 // so every shadow map count is expanded with PBR-lite off and on.
 export const PBR_LITE_VALUES = ['0', '1'];
-export const GLOBAL_DEFINE_SETS = SHADOW_MAP_COUNTS.flatMap((n) => PBR_LITE_VALUES.map((pbr) => ({ ...GLOBAL_DEFINES, shadow_texture_unit_list: shadowUnitList(n), pbrLite: pbr })));
+// OT3-1110: the HDR scene is on by default on mid and high with a discrete GPU (maintainer 2026-12-09,
+// play/index.html OMW_HDR_TIER_DEFAULTS), and WebGPU always has an RGBA16F target, so
+// renderingmanager.cpp defines sceneDither 0 there (WebScene::sceneDither: the float target keeps
+// the levels); ?hdr=0 and the low tier keep 1. Every set is expanded with both, or a WebGPU HDR boot
+// has no module for any scene shader.
+export const SCENE_DITHER_VALUES = ['1', '0'];
+export const GLOBAL_DEFINE_SETS = SHADOW_MAP_COUNTS.flatMap((n) => PBR_LITE_VALUES.flatMap((pbr) => SCENE_DITHER_VALUES.map((dither) =>
+  ({ ...GLOBAL_DEFINES, shadow_texture_unit_list: shadowUnitList(n), pbrLite: pbr, sceneDither: dither }))));
 
 // Expands every permutation under each global define set (GLOBAL_DEFINE_SETS: one per shadow map
 // count the page writes; a single object is one set) and merges them by source hash; returns

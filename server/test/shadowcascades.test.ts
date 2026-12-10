@@ -133,8 +133,9 @@ test('OT3-1048: the WebGPU corpus expands every shadow map count the page writes
   assert.deepEqual([...lists], ['0', '0,1']);
   for (const g of m.GLOBAL_DEFINE_SETS) {
     // OT3-1199: and in PBR-lite (off and on for every shadow map count).
-    const { shadow_texture_unit_list: _a, pbrLite: _c, ...rest } = g;
-    const { shadow_texture_unit_list: _b, pbrLite: _d, ...base } = m.GLOBAL_DEFINES;
-    assert.deepEqual(rest, base, 'the sets differ only in the shadow maps and PBR-lite');
+    // OT3-1110: and the scene dither (0 under the HDR float scene).
+    const { shadow_texture_unit_list: _a, pbrLite: _c, sceneDither: _e, ...rest } = g;
+    const { shadow_texture_unit_list: _b, pbrLite: _d, sceneDither: _f, ...base } = m.GLOBAL_DEFINES;
+    assert.deepEqual(rest, base, 'the sets differ only in the shadow maps, PBR-lite and the scene dither');
   }
 });

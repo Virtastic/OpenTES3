@@ -161,21 +161,21 @@ test('OT3-1306/1335: the engine wiring -- define, uniforms, the fog colour and t
 
 test('OT3-1306/1315/1147: the page -- TIER defaults as waterlook.hpp says, ?caustics ?uwcolor ?foam override', page, () => {
   const html = readFileSync(indexPath, 'utf8');
-  const tier = (t: string) => new RegExp(`${t}:\\s*\\{[^}]*caustics: (true|false), waterColour: (\\d), foam: (true|false) \\}`).exec(html)!.slice(1).join(' ');
+  const tier = (t: string) => new RegExp(`${t}:\\s*\\{[^}]*caustics: (true|false), waterColour: (\\d), foam: (true|false)\\b`).exec(html)!.slice(1).join(' ');
   assert.equal(tier('low'), 'false 1 false');
   assert.equal(tier('mid'), 'true 2 true');
   assert.equal(tier('high'), 'true 2 true');
   srcMatch(html, /'web caustics = ' \+ \(\/\[\?&\]caustics=\(\[01\]\)/);
   srcMatch(html, /'web water colour = ' \+ \(\/\[\?&\]uwcolor=\(\[01\]\)\(\?:&\|\$\)\/\.test\(location\.search\) \? \(RegExp\.\$1 === '1' \? '2' : '0'\) : String\(REALWATER_TIER_DEFAULTS \? TIER\.waterColour : Math\.min\(TIER\.waterColour, 1\)\)\)/);
-  // OT3-1065 integration: the TIER table is held off until s990 measures it (only the free colour).
-  srcMatch(html, /var REALWATER_TIER_DEFAULTS = false;/);
+  // Maintainer 2026-12-09: the TIER table is on (mid and high real water, low only the free colour).
+  srcMatch(html, /var REALWATER_TIER_DEFAULTS = true;/);
   srcMatch(html, /'web shore foam = ' \+ \(\/\[\?&\]foam=\(\[01\]\)/);
 });
 
 test('OT3-1306: WebGPU -- every water program carries webWaterRealism, and the realistic pair exists', perm, async () => {
   const m = await import(permPath);
   const water = m.permutations().filter((p: [string, Record<string, string>, string]) => p[0] === 'water.frag');
-  assert.equal(water.length, 4);
+  assert.equal(water.length, 6, 'mid/high plain and realistic at 1024, low plain at 512 (OT3-1174)');
   for (const p of water) assert.ok(p[1].webWaterRealism === '0' || p[1].webWaterRealism === '1', p[2]);
-  assert.deepEqual(water.map((p: [string, Record<string, string>]) => `${p[1].waterRefraction}${p[1].webWaterRealism}`).sort(), ['00', '01', '10', '11']);
+  assert.deepEqual(water.map((p: [string, Record<string, string>]) => `${p[1].waterRefraction}${p[1].webWaterRealism}`).sort(), ['00', '00', '01', '10', '10', '11']);
 });

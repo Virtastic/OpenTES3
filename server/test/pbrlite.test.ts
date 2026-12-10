@@ -219,8 +219,12 @@ test('OT3-1199: the page -- off by default on every tier; ?pbr=1 gives the tier\
 test('OT3-1199: the WebGPU corpus expands PBR-lite off and on for every shadow map count', wb, async () => {
   const m = await import(join(ROOT, 'wasm-build', 'webgpu', 'permutations.mjs'));
   assert.equal(m.GLOBAL_DEFINES.pbrLite, '0');
-  const sets = m.GLOBAL_DEFINE_SETS.map((g: Record<string, string>) => `${g.shadow_texture_unit_list}|${g.pbrLite}`).sort();
+  const sets = [...new Set(m.GLOBAL_DEFINE_SETS.map((g: Record<string, string>) => `${g.shadow_texture_unit_list}|${g.pbrLite}`))].sort();
   assert.deepEqual(sets, ['0,1|0', '0,1|1', '0|0', '0|1']);
+  // OT3-1110: and each with the scene dither on (8-bit scene) and off (the HDR float scene).
+  const all = m.GLOBAL_DEFINE_SETS.map((g: Record<string, string>) => `${g.shadow_texture_unit_list}|${g.pbrLite}|${g.sceneDither}`);
+  assert.equal(new Set(all).size, 8);
+  for (const x of sets) for (const d of ['0', '1']) assert.ok(all.includes(`${x}|${d}`), `${x}|${d}`);
 });
 
 test('OT3-1199/1216: s990 records PBR-lite and wetness off against on, per tier', wb, async () => {

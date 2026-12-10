@@ -436,10 +436,12 @@ export const TICKETS = [
     // error. Interiors (the corners the pass helps most) are s1280's: DRAWUP_PLACES=balmora-mages,
     // arkngthand,vivec-waistworks DRAWUP_QUERY=&ssao=1 against the same without it (s990 poses
     // exterior spots only).
-    id: 'OT3-1192', what: 'screen-space ambient occlusion under Overcast: the default page against ?ssao=1 (ssao,adjustments), no shader or technique error',
+    // On by default on mid and high since the maintainer's call 2026-12-09: the pair is ?ssao=0 (the
+    // high chain without it) against ?ssao=1 (the default high chain).
+    id: 'OT3-1192', what: 'screen-space ambient occlusion under Overcast: ?ssao=0 against ?ssao=1 (ssao,godrays,adjustments, the high default), no shader or technique error',
     weather: 'overcast', views: ['ground', 'street', 'hill-isles', 'balmora-street'],
     variants: [
-      { name: 'high-base', tier: 'high', params: {} },
+      { name: 'high-ssao0', tier: 'high', params: { ssao: 0 } },
       { name: 'high-ssao', tier: 'high', params: { ssao: 1 }, asserts: ['shaders'] },
     ],
   },
@@ -636,8 +638,9 @@ export const SETTING_OF = {
   sunglare: ['Video', 'web sun glare', (v) => (String(v) === '1' ? 'true' : String(v) === '0' ? 'false' : '(absent)')],
   // OT3-918: the post-processing chain, a comma list of technique names (?ppchain=; the page's default is adjustments).
   ppchain: ['Post Processing', 'chain', (v) => String(v)],
-  // OT3-1192: ?ssao=1 puts the ssao technique first in the page's default chain (mid and high; low none).
-  ssao: ['Post Processing', 'chain', (v) => (String(v) === '1' ? 'ssao,adjustments' : 'adjustments')],
+  // OT3-1192: ssao first in the page's default chain (on by default on mid and high since 2026-12-09;
+  // low none). s990 switches it on high only, where god rays are on too: ?ssao=0|1 moves only ssao.
+  ssao: ['Post Processing', 'chain', (v) => (String(v) === '1' ? 'ssao,godrays,adjustments' : 'godrays,adjustments')],
   // OT3-1104: the dither on the 8-bit scene write and the gamma pass's output; ?dither=0 writes false
   // (the A/B's baseline), ?dither=1 true; anything else leaves the engine default (on).
   // OT3-1110: the RGBA16F scene target with the adjustments shoulder (off by default); ?floatscene=1 on.
@@ -668,8 +671,9 @@ export const SETTING_OF = {
   wet: ['Shaders', 'pbr wetness', (v) => (Number(v) === 1 ? 'true' : 'false')],
   // OT3-1186: the aerial haze (off by default until the tier defaults are on; ?volfog=0|1 for the A/B).
   volfog: ['Fog', 'web aerial haze', (v) => (Number(v) === 1 ? 'true' : 'false')],
-  // OT3-1115: the god rays in the default chain (off by default until the tier defaults are on; ?godrays=0|1).
-  godrays: ['Post Processing', 'chain', (v) => (Number(v) === 1 ? 'godrays,adjustments' : 'adjustments')],
+  // OT3-1115: the god rays in the default chain (on by default on high, 2026-12-09; ?godrays=0|1). s990
+  // switches them on high only, where SSAO is on too: ?godrays=0|1 moves only the god rays.
+  godrays: ['Post Processing', 'chain', (v) => (Number(v) === 1 ? 'ssao,godrays,adjustments' : 'ssao,adjustments')],
   // OT3-1315 / OT3-1306 / OT3-1147: the realistic water (play/index.html; off by default until REALWATER_TIER_DEFAULTS).
   caustics: ['Water', 'web caustics', (v) => (Number(v) === 1 ? 'true' : 'false')],
   uwcolor: ['Water', 'web water colour', (v) => (Number(v) === 1 ? '2' : '0')],
