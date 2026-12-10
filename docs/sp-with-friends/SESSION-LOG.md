@@ -2053,3 +2053,10 @@ Next finding 409.
 - Sweep of the class (stage writer sets its own local another script reads): the 2 activator rows are in the table; 23
   stage rows (mostly dialogue-result speaker locals: HT_Monopoly votes, HR_Stronghold wives, BM_WildHunt fangTalk, ...)
   are not, listed in 395's doc for triage. Scenario s1702 (unrun) for 394/395. Next finding 396; scenario s1703.
+
+## Pass (2026-12-10): finding 395's 23 rows judged, finding 396
+
+Read every retail writer and reader in 395's list. Copy: ht_monopoly 31-34 mageMonopolyVote, hr_stronghold 231/232
+agreedWife, bm_smugglers 93 fightmod (scanner `speakerCreditLocals`, `name@refKey`). Not copy: mercenary contract,
+duel day, Heart-Fang's fight, the bear-hunt tracker, Taren's walk, the Bamz fight; Krish's row is spurious (commented
+Journal). Test speakercredit396.test.ts; peer rebuild only. OT3-1783.

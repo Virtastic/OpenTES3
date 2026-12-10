@@ -357,6 +357,45 @@ export function activatorCreditLocals(stages, scripts, classes, placed) {
   return out;
 }
 
+/** OT3-1063 (finding 396): the speaker's own locals a dialogue result sets with its stage that
+ *  another client script reads as `"<speaker>".<local>`, and that a party-credited friend NEEDS to
+ *  continue their copy of the quest: the Telvanni councillors' `mageMonopolyVote` (CountMonopolyVotes
+ *  counts them; without it the friend's HT_Monopoly could never reach the vote), the stronghold wives'
+ *  `agreedWife` (StrongholdWifeTeleport, Viras Guls), Gualtierus Spurius's `fightmod` (smugScript
+ *  calms the smugglers after BM_Smugglers 93's deal; without it they attack the friend). A judged
+ *  allowlist, not a rule: the same shape also carries a mercenary contract (Contract_Calvus), a
+ *  duel's day (FightDay), Heart-Fang's werewolf fight (fangtalk) and Taren's walk (walkstate), and
+ *  copying those starts a contract, a fight or a scene for someone who never agreed (doc 396). */
+export const SPEAKER_CREDIT_LOCALS = new Set(['magemonopolyvote', 'agreedwife', 'fightmod']);
+export function speakerCreditLocals(stages, infoActor, scripts, classes, placed, allow = SPEAKER_CREDIT_LOCALS) {
+  const reads = new Map(); // object id -> Set(local), read by a client script not attached to it
+  for (const [id, text] of scripts) {
+    if (classes[id]?.run !== 'client') continue;
+    const own = new Set(classes[id].attachedTo ?? []);
+    for (const [obj, v] of memberReadsOf(text)) if (!own.has(obj)) (reads.get(obj) ?? reads.set(obj, new Set()).get(obj)).add(v);
+  }
+  const refsOf = new Map();
+  for (const [refKey, p] of placed ?? []) {
+    const id = String(p?.id ?? '').toLowerCase();
+    if (id) (refsOf.get(id) ?? refsOf.set(id, []).get(id)).push(String(refKey).toLowerCase());
+  }
+  const out = {};
+  for (const st of Object.values(stages)) {
+    for (const e of st.effects ?? []) {
+      if (e.op !== 'set' || e.via || e.ref || typeof e.source !== 'string' || !e.source.startsWith('info:')) continue;
+      const name = String(e.args?.[0] ?? '').toLowerCase();
+      const actor = String(infoActor.get(e.source) ?? '').toLowerCase();
+      if (!name || !actor || !allow.has(name) || !reads.get(actor)?.has(name)) continue;
+      const keys = refsOf.get(actor) ?? [];
+      if (keys.length === 0 || keys.length > 8) continue; // a unique speaker only: never every same-named local
+      const row = ((out[st.quest] ??= {})[st.index] ??= []);
+      for (const k of keys) if (!row.includes(`${name}@${k}`)) row.push(`${name}@${k}`);
+      row.sort();
+    }
+  }
+  return out;
+}
+
 /** Finding 117 (OT3-1580): member-reads.json -- cellKey -> refKey -> [locals]: every placed ref
  *  whose local a CLIENT-class script reads as `<object>.<local>` (other than through its own
  *  attached script). A character's locals are filed per cell and replayed with that cell, so
@@ -2466,6 +2505,16 @@ export function scan(files, opts = {}) {
   // OT3-1063 (finding 394): an activator's own local written with its stage and read by another
   // script (Sotha Sil's body `state`, Almalexia's appearance): credited with the stage like 096's.
   for (const [q, byIdx] of Object.entries(activatorCreditLocals(stages, db.scripts, classes, db.placed))) {
+    if (!quests[q]) continue;
+    for (const [idx, names] of Object.entries(byIdx)) {
+      const row = ((quests[q].creditLocals ??= {})[idx] ??= []);
+      for (const n of names) if (!row.includes(n)) row.push(n);
+      row.sort();
+    }
+  }
+  // OT3-1063 (finding 396): the speaker locals a credited friend needs (votes, a wife's word, a deal).
+  const infoActor = new Map(sources.filter((x) => x.actor).map((x) => [x.from, x.actor]));
+  for (const [q, byIdx] of Object.entries(speakerCreditLocals(stages, infoActor, db.scripts, classes, db.placed))) {
     if (!quests[q]) continue;
     for (const [idx, names] of Object.entries(byIdx)) {
       const row = ((quests[q].creditLocals ??= {})[idx] ??= []);
