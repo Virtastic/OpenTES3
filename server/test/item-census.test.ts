@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error: a plain .mjs tool, no types
@@ -53,7 +53,7 @@ test('--compare fails when a restore lost an item, passes when it is conserved',
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('the restore drill compares the census before the wipe with the one after the restore', () => {
+test('the restore drill compares the census before the wipe with the one after the restore', { skip: existsSync(join(SERVER, 'scripts', 'restore-drill.sh')) ? false : 'scripts/ is not in the peer image' }, () => {
   const drill = readFileSync(join(SERVER, 'scripts', 'restore-drill.sh'), 'utf8');
   const take = drill.indexOf('tools/item-census.mjs --data "$DATA" > "$CENSUS"');
   const wipe = drill.indexOf('rm -rf "$DATA"');

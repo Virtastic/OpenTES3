@@ -88,7 +88,7 @@ test('s1690: ColonyTimer, the three refs and the cells on Bloodmoon.esm', { skip
   assert.ok(inFrostmoth.has(sc.BASKS), `${sc.BASKS} (the via ref out of ${sc.FROSTMOTH}) is not placed there`);
 });
 
-test('s1690: a script Position of a phase NPC from afar is filed as the runner\'s moved fact (code path)', () => {
+test('s1690: a script Position of a phase NPC from afar is filed as the runner\'s moved fact (code path)', { skip: existsSync(join(ROOT, 'server', 'src', 'core', 'worldstate.ts')) && existsSync(ENGINE) ? false : 'needs the full repo (server/src and the engine sources)' }, () => {
   const ws = readFileSync(join(ROOT, 'server', 'src', 'core', 'worldstate.ts'), 'utf8');
   // admitted from afar when the game files place the ref in the effect's cell (OT3-1458)
   srcMatch(ws, /private scriptEffect\([\s\S]*?!cellsVisible\(player\.cellKey, cellKey\) && !this\.cells\.has\(cellKey\)\s*&& this\.contentRefPos\?\.\(cellKey, ref\.key\) === undefined\)/);
