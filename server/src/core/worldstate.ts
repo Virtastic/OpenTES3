@@ -846,18 +846,39 @@ export class WorldState {
   // stand still can then be told apart from a peer that is not streaming, a holder/epoch
   // mismatch, and a relay that skips the player -- without enabling /metrics.
   private relayStats = { accepted: new Map<string, number>(), rejected: new Map<string, number>(), sent: new Map<string, number>(), shed: new Map<string, number>(), phaseWait: new Map<string, number>() };
+  // OT3-1063 finding 351: the per-RECIPIENT counts (sent, shed, phaseWait) are kept by Player and
+  // cell, not by a `${name}@${cell}` string: that string, its Map bump and a clock read ran once
+  // per recipient per actor batch (~40% of the relay's CPU) for a line written twice a minute.
+  // Named only when the line is written (flushRelayStats), so the line is unchanged.
+  private relayTo = { sent: new Map<Player, Map<string | undefined, number>>(), shed: new Map<Player, Map<string | undefined, number>>(), phaseWait: new Map<Player, Map<string | undefined, number>>() };
   private relayStatsAt = Date.now();
-  private noteRelay(kind: 'accepted' | 'rejected' | 'sent' | 'shed' | 'phaseWait', key: string): void {
+  private noteRelay(kind: 'accepted' | 'rejected', key: string): void {
     const m = this.relayStats[kind];
     m.set(key, (m.get(key) ?? 0) + 1);
     const now = Date.now();
     if (now - this.relayStatsAt < 30_000) return;
+    for (const k of ['sent', 'shed', 'phaseWait'] as const) {
+      for (const [p, byCell] of this.relayTo[k]) {
+        for (const [cell, n] of byCell) {
+          const key2 = `${p.name}@${cell}`;
+          this.relayStats[k].set(key2, (this.relayStats[k].get(key2) ?? 0) + n);
+        }
+      }
+    }
     const obj = (x: Map<string, number>) => Object.fromEntries([...x].sort());
     log('info', 'actor.relay_stats', { secs: Math.round((now - this.relayStatsAt) / 1000),
       accepted: obj(this.relayStats.accepted), rejected: obj(this.relayStats.rejected), sent: obj(this.relayStats.sent), shed: obj(this.relayStats.shed),
       ...(this.relayStats.phaseWait.size ? { phaseWait: obj(this.relayStats.phaseWait) } : {}) });
     this.relayStats = { accepted: new Map(), rejected: new Map(), sent: new Map(), shed: new Map(), phaseWait: new Map() };
+    this.relayTo = { sent: new Map(), shed: new Map(), phaseWait: new Map() };
     this.relayStatsAt = now;
+  }
+  /** Finding 351: one recipient's count, no allocation once the (player, cell) entry exists. */
+  private noteRelayTo(kind: 'sent' | 'shed' | 'phaseWait', p: Player, cellKey: string | undefined): void {
+    const m = this.relayTo[kind];
+    let byCell = m.get(p);
+    if (!byCell) m.set(p, (byCell = new Map()));
+    byCell.set(cellKey, (byCell.get(cellKey) ?? 0) + 1);
   }
   // #364: cellKey -> refKey -> last time the holder streamed it as an actor.
   private readonly actorRefs = new Map<string, Map<string, number>>();
@@ -4607,7 +4628,7 @@ export class WorldState {
     const out = payload;
     const deliver = (p: Player): void => {
       if (p.id === player.id || !actorStreamed(p)) return; // OT3-278: chargen is a private view
-      if (this.awaitsPeerPhase(player, p, cellKey)) { this.noteRelay('phaseWait', `${p.name}@${cellKey}`); return; } // OT3-829
+      if (this.awaitsPeerPhase(player, p, cellKey)) { this.noteRelayTo('phaseWait', p, cellKey); return; } // OT3-829
       // LOD: a player across the cell does not need 15 Hz NPC updates. The recipient's own
       // cell is never strided or culled: those are the NPCs standing next to them.
       // OT3-280: beyond actorCullRadius nothing is sent. Actors have no leave-view signal, so
@@ -4625,7 +4646,7 @@ export class WorldState {
       }
       frame ??= packEnvelope(MSG_ACTOR_MOVE_BATCH, nextBroadcastSeq(), out);
       const ok = p.peer.sendBinaryFrame(MSG_ACTOR_MOVE_BATCH, frame);
-      this.noteRelay(ok ? 'sent' : 'shed', `${p.name}@${p.cellKey}`);
+      this.noteRelayTo(ok ? 'sent' : 'shed', p, p.cellKey);
     };
     // OT3-267: an untagged batch goes to everyone near, exactly as before. A tagged one goes only
     // to the near recipients whose phase key for THIS cell is in its tag set (and to near system
