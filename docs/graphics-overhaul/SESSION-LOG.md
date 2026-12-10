@@ -3097,3 +3097,13 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   `8924713bf`): 14 C++ files x (g++, clang) x (no hooks, hooks) = **56/56 ok, no clang-only error**.
 - Limits: host libstdc++/x86_64, not emsdk libc++/wasm64; exact match needs a one-time `docker cp` of the emsdk
   upstream by the coordinator. Note `syntax-gate-clang.md`. Notes only; no bake, sweep, push or deploy.
+
+## Pass 302 (2026-12-10, head `c5b296208`): round 5, interior lighting at night
+
+- [`round5-interior-lighting.md`](round5-interior-lighting.md): falloff (F), lamp ambient wrap (P0), per-cell
+  irradiance probes (P1), point-light shadows (S), each costed per tier and for WebGPU keys.
+- **Findings:** lamps pass ambient 0 (`lightutil.cpp:106`) though the shader and light buffer already carry a per-light
+  ambient: P0 is a 0 ms, 0-key bounce. The `?lightquad` QA switch (`play/index.html:2069`) has no constant term
+  (`a = r^2/(16 d^2)`: 4.0 at r/8), so it burns out more than linear; the bulb form needs `UseConstant,1`.
+- Recommendation: P0 + fixed F frames first; I3(a) lamp-aimed actor shadow; P1 later; point shadows no. Rows 50-54.
+  Notes only; no bake, sweep, push or deploy.
