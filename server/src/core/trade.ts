@@ -18,8 +18,11 @@
 // gone since OT3-954) made both traders' clients and the peer presume the link lost and reconnect.
 // Economy fix 2: the doc no longer trails a put/sale/drop -- each takes its item off the doc at
 // its request, in wire order -- and an offered stack cannot leave the pack while the trade is
-// open (lockedFor). What can still slip by is a stack CONSUMED (drunk, read) in the lag: the
-// giver's apply then reports it short, which is logged as an anomaly.
+// open (lockedFor). What can still slip by is a stack CONSUMED (drunk, read, fired) in the lag:
+// the giver's apply then reports it short. OT3-1063 finding 392: that shortfall was only logged,
+// and the receiver kept every copy the swap gave it, so one was duplicated (offer N potions, drink
+// one at accept). The swap's gift is remembered per giver (`given`) until its ack, and the copies
+// the giver's engine could not remove are taken back from the receiver (reclaim, a server charge).
 
 import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
@@ -134,6 +137,8 @@ export class Trades {
   private readonly refusalSaid = new Map<number, { key: string; at: number }>(); // OT3-952 log throttle
   private readonly awayByChar = new Map<string, Trade>(); // OT3-953: charId -> the trade it left
   private readonly endedAway = new Map<string, { why: string; at: number }>(); // OT3-953: told at the rejoin
+  /** Finding 392: giver id -> the last swap it has not acked (what it gave, to whom). */
+  private readonly given = new Map<number, { id: number; to: Player; items: Item[] }>();
 
   constructor(private readonly d: TradeDeps) {}
 
@@ -147,7 +152,7 @@ export class Trades {
       case 'TradeOffer': this.offer(p, str('payload')); return true;
       case 'TradeConfirm': this.confirm(p); return true;
       case 'TradeCancel': this.cancel(p, 'cancelled'); return true;
-      case 'TradeApplied': this.applied(p, body?.get('short')); return true;
+      case 'TradeApplied': this.applied(p, body?.get('id'), body?.get('short')); return true;
       default: return false;
     }
   }
@@ -400,6 +405,8 @@ export class Trades {
         const b = bucketOf(mineNow, i.id);
         if (b?.some(stateful)) states[i.id] = b;
       }
+      if (this.given.size > 1024) this.given.clear();
+      if (s.offer.length) this.given.set(s.p.id, { id: t.id, to: o.p, items: s.offer }); else this.given.delete(s.p.id);
       this.d.send(s.p, 'TradeApply', { id: t.id, remove: s.offer, add: o.offer, ...(Object.keys(states).length ? { states } : {}),
         ...(stolenMoved ? { stolen: s === t.a ? stolenA : stolenB } : {}) });
       this.d.send(s.p, 'TradeEnd', { ok: true });
@@ -567,14 +574,43 @@ export class Trades {
   }
 
   /** The client applied a TradeApply. `short`: what it was told to remove and did not hold. */
-  private applied(p: Player, short: LValue | undefined): void {
+  private applied(p: Player, id: LValue | undefined, short: LValue | undefined): void {
     if (p.tradeHoldUntil === undefined) return;
     p.tradeHoldUntil = Math.min(p.tradeHoldUntil, this.d.now() + ACK_GRACE_MS);
+    const gift = this.given.get(p.id);
+    if (gift && gift.id === id) this.given.delete(p.id);
     if (short instanceof Map && short.size > 0) {
       this.d.noteAnomaly?.(p.accountKey, 'trade_short');
       metrics.tradeShort.inc(); // OT3-379
       log('warn', 'trade.short', { player: p.name, short: [...short.values()].length });
+      if (gift && gift.id === id) this.reclaim(p, gift, short);
     }
+  }
+
+  /** Finding 392: the giver's engine could not remove `short` of what the swap gave (consumed
+   *  in the lag), so the receiver got copies that never existed: take them back, at most what
+   *  that swap gave of each record and what the receiver still holds off the table. */
+  private reclaim(p: Player, gift: { id: number; to: Player; items: Item[] }, short: Map<unknown, LValue>): void {
+    const want = new Map<string, number>();
+    for (const v of short.values()) {
+      if (!(v instanceof Map)) continue;
+      const rid = v.get('id'), n = v.get('n');
+      if (typeof rid !== 'string' || typeof n !== 'number' || !(n > 0)) continue;
+      const k = rid.toLowerCase();
+      want.set(k, (want.get(k) ?? 0) + Math.trunc(n));
+    }
+    const to = gift.to;
+    this.d.foldPending?.(to);
+    const inv = this.d.inventoryOf(to.charId);
+    const take: Item[] = [];
+    for (const [k, n] of want) {
+      const gave = gift.items.find((i) => i.id === k)?.n ?? 0;
+      const held = (inv.find((i) => i.id === k)?.n ?? 0) - this.lockedFor(to, k);
+      const m = Math.min(n, gave, held);
+      if (m > 0) take.push({ id: k, n: m });
+    }
+    log('warn', 'trade.reclaimed', { id: gift.id, giver: p.name, receiver: to.name, items: take });
+    if (take.length) this.charge(to, take, 'trade_short');
   }
 
   private cancel(p: Player, why: string): void {
