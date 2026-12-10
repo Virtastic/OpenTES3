@@ -1575,6 +1575,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // down, so an NPC still locked to the corpse would refuse everyone else until the
       // cell changed (backlog 33). `quests` is declared below; this runs long after.
       quests.releaseDialogueLocks(player.id);
+      // Finding 370: and out of the trade. The downed machine's onDown ends it; with [rules] downed
+      // = false the trade stayed open against the corpse for the whole death wait.
+      trades.end(player, 'downed');
 
       hooks.playerDeath({ id: player.id, name: player.name, rank: player.rank });
     },
@@ -2235,7 +2238,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     noteAnomaly: (acct, kind) => moderation.noteAnomaly(acct, kind),
     binding,
     now: () => Date.now(),
-    downed: (id) => downed?.isDowned(id) ?? false, // OT3-294
+    // OT3-294; finding 370: a death being waited out ([rules] downed = false) is down too.
+    downed: (id) => (downed?.isDowned(id) ?? false) || deathWait.isWaiting(id),
     contained: (p) => config.economy.containTrade && world.isContained(p),
     statesOf: (charId) => playerStore.getCached(charId)?.itemStates,
     setStates: (charId, states) => playerStore.update(charId, (doc) => {
