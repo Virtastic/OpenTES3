@@ -21,7 +21,7 @@ async function world(t: test.TestContext) {
   const join = async (name: string, cell: string) => {
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
-    await c.joinAsNew(name);
+    c.playerId = (await c.joinAsNew(name)).playerId;
     await c.waitEvent('PlayerList');
     c.sendCellChange(cell, 0, 0, 0);
     await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === cell);
@@ -71,4 +71,28 @@ test('the litter caps never delete a display left in a stronghold', async (t) =>
   for (let i = 0; i < Math.min(MAX_LITTER_PER_CELL, 60); i++) await drop(stranger, HOME);
   const doc = await (server.world as unknown as { cells: CellStore }).cells.get(HOME);
   assert.ok(`n:${first}` in doc.placed, 'the first trophy is still on its shelf');
+});
+
+// OT3-1063 finding 397: a stronghold GUEST (a party member visiting the owner's stronghold, OT3-198)
+// could drop an item there (drops are not guest-checked) but never pick it back up: every take was
+// refused 'guest' before finding 330's dropper rule, and the owner is refused 'not_yours'. The item
+// was stranded on the floor for as long as the visit lasted. The guest takes back their OWN drop;
+// the owner's display and the content refs stay look-only.
+test('finding 397: a stronghold guest picks their own drop back up, never the owner\'s', async (t) => {
+  const { server, join, drop, take } = await world(t);
+  const owner = await join('Owner', '0,0');
+  const guest = await join('Guest', '0,0');
+  const oId = owner.playerId, gId = guest.playerId;
+  server.api.partyOnline = (id) => (id === oId ? [gId] : id === gId ? [oId] : []);
+  server.api.journalOf = (id): Record<string, number> => (id === oId ? { ht_stronghold: 50 } : {});
+  for (const c of [owner, guest]) {
+    c.sendCellChange(HOME, 0, 0, 0);
+    await c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === HOME);
+  }
+  const trophy = await drop(owner, HOME, 'daedric_crescent');
+  const mine = await drop(guest, HOME, 'iron_dagger');
+  const back = await take(guest, HOME, mine);
+  assert.deepEqual([back.ok, back.reason], [true, undefined], 'the guest takes their own drop back');
+  const r = await take(guest, HOME, trophy);
+  assert.deepEqual([r.ok, r.reason], [false, 'guest'], "the owner's display stays look-only");
 });

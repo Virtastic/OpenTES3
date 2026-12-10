@@ -2060,3 +2060,14 @@ Read every retail writer and reader in 395's list. Copy: ht_monopoly 31-34 mageM
 agreedWife, bm_smugglers 93 fightmod (scanner `speakerCreditLocals`, `name@refKey`). Not copy: mercenary contract,
 duel day, Heart-Fang's fight, the bear-hunt tracker, Taren's walk, the Bamz fight; Krish's row is spurious (commented
 Journal). Test speakercredit396.test.ts; peer rebuild only. OT3-1783.
+
+## 2026-12-10: the Great House questlines past the second contract with friends (finding 397)
+
+- **Stronghold stages:** build timers, Strong1-3 walls, builders, wives' teleport, the Shurdan mine (kwama,
+  miners' hiredMiner), the HR_Stronghold prison rescue: all client class per character (scanner run on retail);
+  no defect. Guest view: found and fixed finding 397 (OT3-1784), a guest's own drop stranded.
+- **House war:** Banden Indarys / Raynasa Rethan enable on GetPCRank (reads-player, client class), their deaths
+  are story kills of HH_DestroyIndarysManor / HT_AttackIndarys / HR_AttackRethan / HT_AttackRethan: per character.
+- **Council and Hortator votes:** CountTelvanniHortator and the B5-B7 councillors already audited (passes 24, 133);
+  nothing new. Not done: an end-to-end scenario of a friend visiting another's stronghold at stage 3.
+

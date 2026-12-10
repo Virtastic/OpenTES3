@@ -5206,7 +5206,10 @@ export class WorldState {
     // stand -- is there once PER CHARACTER. A human's take is recorded against their
     // character and answered to them alone: nobody else's copy goes, so a griefer camping
     // the spot denies no one. Spawned (net) objects and the peer's takes stay shared.
-    if (!player.system && this.viewAs?.(player, cellKey)?.readOnly) {
+    // Finding 397: except their OWN drop. A guest's drop is not refused (it is one shared world
+    // object, not the owner's copy), so refusing its take stranded it: the owner gets not_yours.
+    const ownDrop = ref.kind === 'net' && doc.placed[ref.key]?.byAccount === player.accountKey;
+    if (!player.system && !ownDrop && this.viewAs?.(player, cellKey)?.readOnly) {
       reply(false, 'guest'); // OT3-198: a stronghold guest may look, not take
       return;
     }
