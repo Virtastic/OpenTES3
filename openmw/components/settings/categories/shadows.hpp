@@ -42,6 +42,9 @@ namespace Settings
         SettingValue<bool> mTerrainShadows{ mIndex, "Shadows", "terrain shadows" };
         SettingValue<bool> mObjectShadows{ mIndex, "Shadows", "object shadows" };
         SettingValue<bool> mEnableIndoorShadows{ mIndex, "Shadows", "enable indoor shadows" };
+        // OT3-1065 SW2: compare taps on the nearest cascade (1 = the single hardware 2x2 tap, 4 = a
+        // 4-tap grid at +-0.5 texel, each tap itself 2x2 bilinear: a 3x3-wide soft edge).
+        SettingValue<int> mPcfTaps{ mIndex, "Shadows", "pcf taps", makeEnumSanitizerInt({ 1, 4 }) };
     };
 }
 

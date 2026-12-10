@@ -74,6 +74,9 @@ export const FRAME_BLOCK = {
     ['osg_Fog_start', 'float'], ['osg_Fog_end', 'float'], ['osg_Fog_scale', 'float'], ['osg_Fog_density', 'float'],
     ['maximumShadowMapDistance', 'float'], ['shadowFadeStart', 'float'], ['osg_SimulationTime', 'float'],
     ['windSpeed', 'float'], ['rainIntensity', 'float'],
+    // OT3-1065 SW2 (r3): shadow PCF taps and texel size (shadow.cpp, on the shadowed scene): frame
+    // uniforms, not defines, so they add no WebGPU permutation. 500 -> 508 bytes, still one 512 block.
+    ['shadowPcfTaps', 'float'], ['shadowMapTexel', 'float'],
   ],
 };
 export const FRAME_PAD = 'omw_framePad_';

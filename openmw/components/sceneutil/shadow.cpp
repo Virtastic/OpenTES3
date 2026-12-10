@@ -6,6 +6,8 @@
 #include <emscripten.h>
 #endif
 
+#include <algorithm>
+
 #include <osgShadow/ShadowSettings>
 #include <osgShadow/ShadowedScene>
 
@@ -77,6 +79,15 @@ namespace SceneUtil
         const short mapres = static_cast<short>(settings.mShadowMapResolution);
         mShadowSettings->setTextureSize(osg::Vec2s(mapres, mapres));
 
+        // OT3-1065 SW2 (r3): 4-tap PCF on cascade 0 is a uniform branch, not a define (pass 278: a
+        // define would add a WebGPU permutation per tap count and per map resolution). Both are frame
+        // uniforms (wgsl-prep.mjs FRAME_BLOCK), so WGSL reads them from the shared per-frame block.
+        // An unset value reads 0 = one tap, the old look.
+        osg::StateSet* shadowedState = mShadowedScene->getOrCreateStateSet();
+        shadowedState->addUniform(new osg::Uniform("shadowPcfTaps", settings.mPcfTaps >= 4 ? 4.f : 1.f));
+        shadowedState->addUniform(
+            new osg::Uniform("shadowMapTexel", 1.f / static_cast<float>(std::max(1, static_cast<int>(mapres)))));
+
         mShadowTechnique->setSplitPointUniformLogarithmicRatio(settings.mSplitPointUniformLogarithmicRatio);
         mShadowTechnique->setSplitPointDeltaBias(settings.mSplitPointBias);
 
@@ -138,6 +149,7 @@ namespace SceneUtil
         }
         stateset.addUniform(new osg::Uniform("maximumShadowMapDistance", 0.00001f));
         stateset.addUniform(new osg::Uniform("shadowFadeStart", 0.0f));
+        stateset.addUniform(new osg::Uniform("shadowPcfTaps", 1.f)); // OT3-1065 SW2: the fake map needs one tap
     }
 
     ShadowManager::ShadowManager(osg::ref_ptr<osg::Group> sceneRoot, osg::ref_ptr<osg::Group> rootNode,
