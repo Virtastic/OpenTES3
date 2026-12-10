@@ -280,6 +280,12 @@ end
 local travelWatch = nil -- { cell, gold, until_ }
 local function goldCount() return types.Actor.inventory(self):countOf('gold_001') end
 
+local function uiModeOpen()
+    local open = false
+    pcall(function() open = I.UI.getMode() ~= nil end)
+    return open
+end
+
 local function poseFlags()
     local flags = 0
     if self.controls.run then flags = flags + 1 end -- bit0
@@ -288,7 +294,8 @@ local function poseFlags()
     -- bit3 is USE, as the puppet reads it (puppet.lua showSwing) and as the peer's avatar
     -- stream sets it. It carried inAir here, which nothing read: in degraded mode every
     -- landing played a phantom chop on every other screen (backlog 136).
-    if (self.controls.use and self.controls.use ~= 0) or core.getRealTime() < forceUseUntil then flags = flags + 8 end
+    -- ...and never from a menu (finding 381): the fallback poses showed a phantom swing.
+    if shared.useBit(self.controls.use, uiModeOpen(), core.getRealTime() < forceUseUntil) then flags = flags + 8 end
     local stance = types.Actor.getStance(self)
     if stance == types.Actor.STANCE.Weapon then flags = flags + 16 end -- bit4
     if stance == types.Actor.STANCE.Spell then flags = flags + 32 end -- bit5
@@ -435,9 +442,8 @@ local function inputTick(now)
     -- A MENU HOLDS NOTHING. playercontrols leaves controls.use set when a menu opens with the
     -- key down (backlog 263), so the avatar stayed wound up for the whole menu. The harness's
     -- forced press is not a key and is kept.
-    local inMenu = false
-    pcall(function() inMenu = I.UI.getMode() ~= nil end)
-    if (c.use and c.use ~= 0 and not inMenu) or now < forceUseUntil then flags = flags + 8 end
+    local inMenu = uiModeOpen()
+    if shared.useBit(c.use, inMenu, now < forceUseUntil) then flags = flags + 8 end
     -- THE STANCE RIDES THE INPUT, or the avatar never swings. The engine only starts an attack
     -- from UpperBodyState::WeaponEquipped (mwmechanics/character.cpp), and nothing on the peer
     -- ever drew the avatar's weapon: the use bit arrived at a body standing at ease and did

@@ -558,4 +558,12 @@ function shared.closeConversation(UI)
     for i = #snap, bottom, -1 do pcall(UI.removeMode, snap[i]) end
 end
 
+-- OT3-1063 finding 381: THE USE BIT A FRIEND SEES. playercontrols leaves controls.use set when a menu
+-- opens with the key down (backlog 263), so a menu holds no swing; the harness's forced press is
+-- not a key and is kept. Both senders (the input tier and the fallback poses) use this one rule.
+function shared.useBit(use, inMenu, forced)
+    if forced then return true end
+    return use ~= nil and use ~= 0 and use ~= false and not inMenu
+end
+
 return shared

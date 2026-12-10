@@ -1735,7 +1735,7 @@ do
   -- read it as a swing, so every landing in degraded mode played a phantom chop.
   local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
   check('player.lua puts the use control in pose bit 3, not inAir',
-    pl:find('self.controls.use ~= 0) or core.getRealTime() < forceUseUntil then flags = flags + 8', 1, true) ~= nil
+    pl:find('shared.useBit(self.controls.use, uiModeOpen(), core.getRealTime() < forceUseUntil) then flags = flags + 8', 1, true) ~= nil
     and not pl:find('isOnGround(self) then flags = flags + 8', 1, true))
   -- s171: the edges are latched as RECEIVED (a creature's bite is one 50 ms peer frame, which
   -- fell between frames of a slow client read off the render-delayed target).
@@ -3349,8 +3349,8 @@ do
     g:find('worldmp.handlers.MP_WorldMapExplored({ cellKeys = record.explored })', 1, true) ~= nil)
   -- 263: the use bit is masked in a menu; the harness's forced press is not.
   check('inputTick masks the use bit while a UI mode is open',
-    p:find('pcall(function() inMenu = I.UI.getMode() ~= nil end)', 1, true) ~= nil
-      and p:find('if (c.use and c.use ~= 0 and not inMenu) or now < forceUseUntil then flags = flags + 8 end', 1, true) ~= nil)
+    p:find('pcall(function() open = I.UI.getMode() ~= nil end)', 1, true) ~= nil
+      and p:find('if shared.useBit(c.use, inMenu, now < forceUseUntil) then flags = flags + 8 end', 1, true) ~= nil)
   -- 256: the harness can spend a level.
   check("player.lua answers levelup:<a,b,c> with mp.applyLevelup",
     p:find("cmd:match('^levelup:(.+)$')", 1, true) ~= nil and p:find('mp.applyLevelup(attrs)', 1, true) ~= nil)
@@ -27479,6 +27479,28 @@ do
   local body = g:match('local function canFollowThroughDoor%(obj, from, destCellArg_%)(.-)\nend\n') or ''
   check('finding 211: the peer carry no longer skips a follower in combat',
     body ~= '' and body:find('inCombat', 1, true) == nil and body:find('shared.followsThroughDoor(', 1, true) ~= nil)
+end
+
+-- OT3-1063 finding 381: THE FALLBACK POSE PATH HOLDS NO SWING IN A MENU. poseFlags (the client's own
+-- poses, sent when the peer's avatar stream is missing) set the use bit from controls.use, which
+-- playercontrols leaves set when a menu opens with the key down (backlog 263): every friend saw a
+-- phantom swing for the whole menu. The input path already dropped it; both now share one rule.
+do
+  package.loaded['scripts.mp.shared'] = nil
+  local shared = require('scripts.mp.shared')
+  check('finding 381: shared.useBit exists', type(shared.useBit) == 'function')
+  if type(shared.useBit) == 'function' then
+    check('finding 381: use held, no menu -> bit', shared.useBit(1, false, false) == true)
+    check('finding 381: use held in a menu -> no bit', shared.useBit(1, true, false) == false)
+    check('finding 381: use 0 / nil -> no bit', shared.useBit(0, false, false) == false and shared.useBit(nil, false, false) == false)
+    check('finding 381: the harness forced press is kept, even in a menu', shared.useBit(0, true, true) == true)
+  end
+  local ps = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local pf = ps:match('local function poseFlags%(%)(.-)\nend\n') or ''
+  check('finding 381: poseFlags gates the use bit on the menu (shared.useBit)',
+    pf:find('shared.useBit(self.controls.use, uiModeOpen(), core.getRealTime() < forceUseUntil)', 1, true) ~= nil)
+  check('finding 381: the input path uses the same rule',
+    ps:find('shared.useBit(c.use, inMenu, now < forceUseUntil)', 1, true) ~= nil)
 end
 
 -- OT3-1063 finding 244: a long map note in a non-ASCII script is cut at a character boundary.
