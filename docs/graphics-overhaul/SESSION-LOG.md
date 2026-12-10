@@ -2950,3 +2950,41 @@ gfx-proof-verdicts path. No row deleted. Notes only, no run, no bake.
   `[Groundcover] enabled` never written; point-light shadows do not exist in OpenMW; flicker already animated; wetness ships in round 2.
 - Top 6: distant land settings (high), wind sway (uniform), shoreline tint, procedural night sky, SMAA 1x instead of TAA, groundcover spike.
   DECISIONS-PENDING rows 39-44. Notes only, no run, no bake.
+
+## Pass 294 (2026-12-10): round 3 rows 39-43 as ready diffs (hotfix 16)
+The maintainer approved rows 39-43 for the build after hotfix 15. Five diffs in `~/opentes3-work/gfx-diffs-combined/`, made on a
+`git archive` copy of `cee6714d6`; nothing in engine/ or play/ is committed. They **stack: apply 39 -> 40 -> 41 -> 42 -> 43**. Only 39
+applies alone on head: each adds its name to the same `OMW_FX_EFFECTS` / `FX_EFFECTS` lines. The stacked tree equals the scratch tree.
+| diff (sha256 prefix) | what | switch |
+|---|---|---|
+| `r3-39-distantland.diff` (8fdda8f1f048) | page only: high writes composite map resolution 1024, lod factor 1.5, object paging min size 0.003; `omwTierGpuCap` clears `TIER.distland` on an iGPU (no cap token); `?compres=`/`?lodfactor=` still win | `?distland=0\|1` |
+| `r3-40-wind.diff` (90980a2e82a6) | `lib/util/windsway.glsl` (`omwWindSway`) called by objects.vert and shadowcasting.vert (the shadow sways with its tree); per-node `windAmount` vec2 (amount, phase) set in `Objects::insertModel` from `mwrender/windsway.hpp` (flora_* trees 1.0, shrubs/ferns/kelp 0.6, banners -1 = cloth; stumps, logs, rocks, mushrooms, emp_ stay still); root `windSway` (time, strength 0.35 + 0.5 x wind speed, 0 indoors); ObjectPaging leaves swaying models out of the **active-grid** merge, so they get the uniform (distant chunks stay still); `[Shaders] web wind sway`, mid/high | `?wind=0\|1` |
+| `r3-41-shore.diff` (7adfcb9cec21) | water.frag: the shallows (<2 m) mix toward the floor plus a lightened class colour (`waterDeep`, the same curve as the colour-2 absorption, so the Bitter Coast stays olive), and the last 8 cm fade into the floor; it rides the free `waterLook.w` (no new uniform), and only on colour 2; `[Water] web shore tint`, mid/high | `?shore=0\|1` |
+| `r3-42-stars.diff` (933fdb29fd45) | sky.frag night pass: a hash star field (3D cell grid, ~3% lit, warm/cool tint) plus a Milky Way band with dust, added in premultiplied terms under the dome's own fade; `starLayer` uniform (AtmosphereNightUpdater, read each frame) + `passSkyDir` varying; `[Shaders] web star field`, mid/high | `?stars=0\|1` |
+| `r3-43-smaa.diff` (53aa4a1dfdeb) | new `smaa.omwfx` (both copies + CMake list): luma edges with local contrast adaptation -> end search (16 px each way, textureLod) + crossing edges -> analytic MLAA area -> 4-neighbour blend; no area/search textures. Loaded **in edgeaa's slot** by `[Post Processing] web smaa` (PostProcessor::edgeAntialiasingTechnique), so the chain string, s1068, s990 and s1614 expectations are unchanged; the Options AA switch turns either off; new log line `[pp] anti-aliasing pass smaa\|edgeaa`; high | `?smaa=0\|1` |
+Every diff adds its name to the OT3-1743 kill list (page `OMW_FX_EFFECTS`, server `FX_EFFECTS`, configcheck text, the example toml) and to
+`omwFxFromSettings`, so `fx=` on [telemetry] reports it. The tests were updated: fx-telemetry, fx-killlist (each switch reads `__fxQ`),
+gpu-class (`distland: false` under the cap), lookab (high writes compres 1024), edgeaa (the slot loads smaa), webgpu-wgsl (technique list).
+
+Checks (no docker, no harness, no bake):
+- `git apply --check`: 39 is clean on head; 40-43 are clean stacked only (above). Stacked: all five rc 0.
+- Server tests on the stacked tree (fx-telemetry, fx-killlist, gpu-class, webgpu-wgsl, omwfx-fxc, fxlexer, edgeaa, waterlook, lookab,
+  omwfxreserved, configcheck, godrays, s1614plan, renderer-select) via capped.sh: 202 tests, 192 pass, **0 fail**, 10 skip. The
+  omwfx-fxc technique and scene cases pass with smaa.omwfx and the new GLSL.
+- syn-hooks in 4 modes (plain, TEST_HOOKS, `-D__EMSCRIPTEN__`, both) on windsway.hpp, objects.cpp, objectpaging.cpp, skyutil.cpp,
+  postprocessor.cpp/.hpp, settings shaders/water/postprocessing.hpp: all ok. renderingmanager.cpp is ok plain and with hooks; it FAILS
+  under `-D__EMSCRIPTEN__`, and **head fails the same way** (the EM_ASM macro in the host stub, line 860). That is not from these diffs.
+  The first draft of 42 missed the settings include outside skyutil.cpp's web-only block; this check caught it and it was fixed.
+- `node --check` on the 6 inline scripts of the stacked index.html: all ok.
+- WebGPU (`r3-perm-check.mjs`, `expandAll` on scratch copies with the main checkout's `.tools` bin/gles read-only and a private build
+  dir): **scene key list byte-identical, 195 keys**, scene sources 800 = 800 (changed bytes, no new permutation). omwfx keys 26 -> 29:
+  `smaa.omwfx:edges/weights/blend.frag`. New source hashes: objects.vert 132, water.frag 32, sky.frag 2, sky.vert 1, shadowcasting.vert 1,
+  smaa 3. The three smaa passes and 6 new sources per changed template (19 in all) go through the bake's own `translate` (glslang ->
+  wgsl-prep -> SPIR-V -> naga -> naga validate). **19/19 ok, 0 `fxcLoopSamples` hits.**
+
+Open for the hotfix-16 proof (1 lane): s989 off/on pairs per switch (mid+high, both renderers). s990 stills: the far shore (39),
+a windy Ascadian Isles grove and the shadows (40), a Seyda Neen and a Bitter Coast shore (41), a clear night (42), and rooftops and
+fences with smaa vs edgeaa (43). Read `[pp] anti-aliasing pass smaa` in the boot log, and s994 for 39's memory and draw calls.
+Look calls still to make: the sway amplitude (8 units at the treetop) and the banner pivot assumption (|z| from origin); the star
+density. The sway shows only where trees are not merged: paged trees beyond the active grid stay still (round3 risk, unchanged).
+Notes only, no run, no bake.
