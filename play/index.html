@@ -1072,7 +1072,7 @@ function omwBootResourceMarks(entries){
      try { append('[mem] ' + kind + ' heapMb=' + M.heapMb + (M.usedMb != null ? ' usedMb=' + M.usedMb + ' judgedMb=' + M.judgedMb : '')
        + ' budgetMb=' + M.budgetMb + ' tier=' + tier()
        + (M.jsMb != null ? ' jsMb=' + M.jsMb : '') + (M.tabMb != null ? ' tabMb=' + M.tabMb : '') + ' puppets=' + M.puppets
-       + ' growFailed=' + M.growFailed + (detail ? ' ' + detail : ''), cls); } catch(e){}
+       + ' growFailed=' + M.growFailed + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + (detail ? ' ' + detail : ''), cls); } catch(e){}
    }
    // GROWTH, seen where it happens (this thread; a worker's own growth shows in heapMb only).
    try {
@@ -1360,7 +1360,7 @@ function omwBootResourceMarks(entries){
      var jsMb = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : '-';
      var mouse = window.__omwMouse; // the pointer-lock filter's counters (see mouseFilter)
      var line = '[telemetry] fps=' + (frames / secs).toFixed(1) + ' worstFrameMs=' + Math.round(worstGap)
-       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
+       + ' pumps=' + (window.__fps || 0) + ' frameMs=' + (window.__frameMs || '-') + ' tier=' + ((window.__omwTier && window.__omwTier.tier) || '-') + ' gpu=' + ((window.__omwTier && window.__omwTier.gpu) || '-') + ' heapMb=' + heapMb + ' jsMb=' + jsMb + ' taps=' + taps
        + omwUsedHeapTelemetry(window.Module) // OT3-1547: allocator in-use and peak MB ('' on an older engine)
        + (window.__omwRendererTelemetry ? window.__omwRendererTelemetry() : '') // OT3-258: '' unless the renderer was opted into
        // OT3-1074: draws, program switches, texture binds and GPU ms per frame (5 s window).
@@ -1859,6 +1859,8 @@ function omwBootResourceMarks(entries){
  /*END HDRTIER*/
  if (!omwPreflightFailed) {
    var omwGl = omwGlCheck(function(){ return document.createElement('canvas'); });
+   // OT3-1499 IG1: the WebGL renderer string, for omwGpuClass when no WebGPU probe ran.
+   try { window.__omwGlRenderer = omwGl.renderer || ''; } catch (e) {}
    if (!omwGl.ok) {
      omwPreflightFail('no-webgl2', 'Graphics are turned off in this browser',
        'This game needs WebGL 2, and this browser would not start it. Turn on hardware '
@@ -2160,6 +2162,54 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var s = Number(ctx.strikeAt), now = Number(ctx.now);
    if (s > 0 && now - s >= 0 && now - s < OMW_GPU_FAIL_KEEP_MS) return 'remember';
    return 'strike';
+ }
+ // OT3-1499 IG1/IG4: the adapter class, 'sw' | 'apple' | 'igpu' | 'dgpu' | '' (unknown: masked
+ // strings keep today's tier). info: the WebGPU probe's adapter (null on a WebGL2 or a
+ // failed-this-browser boot); gl: the WebGL UNMASKED_RENDERER string. Intel is integrated except
+ // Arc (Dawn architecture gen-12hp / xe-hpg / xe-2hpg; the harness's A750 reports gen-12hp).
+ // AMD APU names: 'Radeon(TM) Graphics' (Renoir/Cezanne/Raphael), 'Radeon 780M/760M/680M/890M
+ // Graphics' (a 3-digit number + M; cards are 'RX 7900 XTX', 'RX 7600M XT' with RX), Vega N.
+ var OMW_AMD_IGPU_NAME = /AMD Radeon(\(TM\))? (\d{3}M )?Graphics|Radeon(\(TM\))? Vega \d+/i;
+ // AMD APU PCI device ids (Raven, Picasso, Renoir, Lucienne, Cezanne, Van Gogh, Rembrandt, Raphael,
+ // Mendocino, Phoenix 1/2, Hawk Point, Strix Point, Strix Halo, Krackan).
+ var OMW_AMD_IGPU_IDS = [0x15dd, 0x15d8, 0x1636, 0x164c, 0x1638, 0x163f, 0x1681, 0x164e, 0x1506,
+   0x15bf, 0x15c8, 0x150e, 0x1586, 0x1114];
+ function omwGpuClass(info, gl){
+   info = info || {}; gl = String(gl || '');
+   var v = String(info.vendor || '').toLowerCase(), a = String(info.architecture || '').toLowerCase();
+   if (omwSoftwareAdapter(info) || OMW_SOFTWARE_ADAPTER.test(gl) || /software/i.test(gl)) return 'sw';
+   if (v === 'apple' || /\bApple (M\d|GPU)/.test(gl)) return 'apple';
+   if (v === 'intel') return /^(gen-12hp|xe-hpg|xe-2hpg)$/.test(a) ? 'dgpu' : 'igpu';
+   if (/Intel/i.test(gl)) return /\bArc/i.test(gl) ? 'dgpu' : (/Intel(\(R\))? (U?HD|Iris|Graphics)/i.test(gl) ? 'igpu' : '');
+   if (OMW_AMD_IGPU_NAME.test(gl)) return 'igpu';
+   // OT3-1499 pass 175: WebGPU names every AMD adapter vendor 'amd', and an APU's architecture is the
+   // same as a card's (780M/760M are rdna-3 like an RX 7900). An APU is told by the adapter's
+   // description ('AMD Radeon 780M Graphics', 'AMD Radeon(TM) Graphics') or its PCI device id.
+   if (v === 'amd') {
+     var d = String(info.description || ''), id = parseInt(String(info.device || '').replace(/^0x/i, ''), 16);
+     if (OMW_AMD_IGPU_NAME.test(d) || OMW_AMD_IGPU_IDS.indexOf(id) >= 0) return 'igpu';
+     return 'dgpu';
+   }
+   if (v === 'nvidia' || /NVIDIA|GeForce|Quadro|RTX|Radeon/i.test(gl)) return 'dgpu';
+   return '';
+ }
+ // OT3-1499 IG1: the tier's settings on an integrated GPU: shadows at most 2048, view distance at
+ // most 12288 (mid's), no god rays (shaders/godrays.omwfx, est. 0.8-1.2 ms at 1080p on an iGPU, on
+ // high by default since 2026-12-09), and the guard flags ssao:false / hdr:false, which the SSAO
+ // and HDR tier defaults read (TIER.ssao / TIER.hdr !== false) so hotfix 15's look defaults never
+ // land on an iGPU (omwHdrTierDefault also excludes iGPUs by name; the flag covers a WebGPU adapter
+ // whose GL string is masked). A forced ?tier= or ?igpucap=0 leaves the tier alone; ?shadowres=,
+ // ?vd=, ?godrays=1, ?ssao=1 and ?hdr=1 are read after and still win. Returns { tier, cap } (cap
+ // lists what changed: '' when shadows, view distance and god rays were already within it).
+ function omwTierGpuCap(tier, gpuClass, search){
+   search = String(search || '');
+   if (gpuClass !== 'igpu' || /[?&]tier=(low|mid|high)/.test(search) || /[?&]igpucap=0(?:&|#|$)/.test(search)) return { tier: tier, cap: '' };
+   var sr = Math.min(+tier.shadowRes, 2048), vd = Math.min(+tier.vd, 12288), cap = [];
+   var t = {}; for (var k in tier) t[k] = tier[k];
+   if (sr !== +tier.shadowRes || vd !== +tier.vd) { t.shadowRes = String(sr); t.vd = String(vd); cap.push('shadow' + sr, 'vd' + vd); }
+   if (tier.godrays) { t.godrays = false; cap.push('godrays0'); }
+   t.ssao = false; t.hdr = false;
+   return { tier: t, cap: cap.join(',') };
  }
  function omwAdapterName(a){
    if (!a) return '';
@@ -3618,6 +3668,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            mid:  { vd: '12288', minSize: '0.01',  shadowRes: '2048', shadowMaps: '2', shadowDist: '3072', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 96, objShadow: true, genNormals: 1, genBudget: 48, genFrameMs: 20, pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: false, caustics: true, waterColour: 2, foam: true, rippleMap: '1024' },
            high: { vd: '16384', minSize: '0.005', shadowRes: '4096', shadowMaps: '2', shadowDist: '4096', shadowFade: '0.45', rtt: '1024', actors: '7168', lru: 192, objShadow: true, genNormals: 2, genBudget: 96, genFrameMs: 18, pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1, volfog: true, godrays: true, caustics: true, waterColour: 2, foam: true, rippleMap: '1024' }
          }[__tier];
+         // OT3-1499 IG1: an integrated GPU gets a capped tier (omwTierGpuCap), logged on [tier].
+         var __gpuClass = '', __gpuCap = '';
+         try {
+           __gpuClass = omwGpuClass((window.__omwRenderer && window.__omwRenderer.adapterInfo) || null, window.__omwGlRenderer || '');
+           var __capped = omwTierGpuCap(TIER, __gpuClass, location.search);
+           TIER = __capped.tier; __gpuCap = __capped.cap;
+         } catch(e){}
          // OT3-1157: generated normal (and gloss) maps. OFF BY DEFAULT until the maintainer's look call
          // on the s990 stills: TIER.genNormals is the level each tier gets once it is switched on
          // (low 0: phones and integrated GPUs; mid 1: half size, at most 128 px; high 2: at most
@@ -3672,13 +3729,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          // NPC the server streams at mid LOD should still be on screen. low stays tight.
          // streamfs.js is parsed before this runs, so it resolves LRU_MAX lazily from this global.
          try { window.__omwLruDefault = TIER.lru; } catch(e){}
-         try { window.__omwTier = { tier: __tier, deviceMemory: __devMem || null }; } catch(e){}
+         try { window.__omwTier = { tier: __tier, deviceMemory: __devMem || null, gpu: __gpuClass }; } catch(e){}
          // The view distance this boot draws to (?vd=N overrides, QA). The engine clips the land
          // fog below to it, so every tier's vista edge sits behind fog, not just high's.
          var __vd = Number((/[?&]vd=(\d+)/.exec(location.search)||[])[1] || TIER.vd);
          // The land fog's reference end, the same for every tier (see [Fog] below).
          var __fogEnd = Number((/[?&]fogend=(\d+)/.exec(location.search)||[])[1] || 24576);
-         append('[tier] '+__tier+' (navigator.deviceMemory='+(__devMem||'unknown')+', cores='+(__cores||'unknown')+', lru='+TIER.lru+')');
+         append('[tier] '+__tier+' (navigator.deviceMemory='+(__devMem||'unknown')+', cores='+(__cores||'unknown')+', lru='+TIER.lru+')'+' gpu='+(__gpuClass||'-')+(__gpuCap ? ' cap='+__gpuCap : ''));
          // IMPORTANT: OpenMW loads user settings from <last active config dir>/settings.cfg.
          // In this build the only config dir is '/' (where openmw.cfg lives), NOT the XDG
          // path — write the file to BOTH so the engine actually reads it.
@@ -4044,7 +4101,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    // ?godrays=0|1).
                    var ao = (/[?&]ssao=(0|1|force)\b/.exec(location.search) || [])[1];
                    // Maintainer 2026-12-09: SSAO on by default on mid and high; ?ssao=0 turns it off.
-                   var withAo = ao === 'force' || (ao !== '0' && __tier !== 'low');
+                   // OT3-1499 IG1: the tier default also requires TIER.ssao !== false (omwTierGpuCap
+                   // clears it on an iGPU, ?igpucap=0 keeps it); an explicit ?ssao=1 still wins.
+                   var withAo = ao === 'force' || (__tier !== 'low' && (ao === '1' || (ao !== '0' && TIER.ssao !== false)));
                    var chain = [];
                    if (withAo) chain.push('ssao');
                    if (__godrays) chain.push('godrays');
@@ -4071,7 +4130,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                     // Maintainer 2026-12-09: on by default on mid and high only (a discrete GPU on
                     // the low tier keeps the 8-bit scene); ?hdr=tier asks the same table.
                     var rn = (typeof omwGl !== 'undefined' && omwGl && omwGl.renderer) || '';
-                    all = __tier !== 'low' && ((typeof omwHdrTierDefault === 'function') ? omwHdrTierDefault(rn) : false);
+                    // OT3-1499 IG1: never on a capped iGPU (TIER.hdr === false); ?hdr=1 still wins.
+                    all = __tier !== 'low' && TIER.hdr !== false && ((typeof omwHdrTierDefault === 'function') ? omwHdrTierDefault(rn) : false);
                   }
                   function pick(re){ var m = re.exec(q); return m ? m[1] === '1' : all; }
                   var fs = pick(/[?&]floatscene=([01])(?:&|$)/), fi = pick(/[?&]filmic=([01])(?:&|$)/), ad = pick(/[?&]adapt=([01])(?:&|$)/);

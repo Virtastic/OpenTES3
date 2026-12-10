@@ -377,6 +377,60 @@ export function checkBlocks(programs, wgslOf, reflectOf) {
   return problems;
 }
 
+// OT3-1500 FX1: FXC (Chrome's D3D12 shader compiler on older Windows drivers) refuses an implicit-
+// derivative sample inside a loop it cannot unroll (X3511 / X4014), and a refused module takes WebGPU
+// away from that whole class of machines (OT3-1498: bloomlinear and edge-AA). The rule for authors:
+// in a loop use textureSampleLevel, textureSampleCompareLevel, textureSampleGrad (gradients taken
+// before the loop) or textureLoad. Returns one entry per loop site that reaches textureSample(,
+// textureSampleBias( or textureSampleCompare( directly or through a called fn of the same module
+// (WGSL modules are self-contained): { fn, via } with via 'textureSample' or 'helper>...>textureSample'.
+const FXC_IMPLICIT = /\btextureSample(?:Bias|Compare)?\s*\(/;
+const braceEnd = (src, open) => {
+  let d = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') d++;
+    else if (src[i] === '}' && --d === 0) return i;
+  }
+  return src.length - 1;
+};
+export function fxcLoopSamples(wgsl) {
+  const src = String(wgsl).replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const fns = new Map();
+  for (const m of src.matchAll(/\bfn\s+(\w+)\s*\(/g)) {
+    const open = src.indexOf('{', m.index + m[0].length);
+    if (open < 0) continue;
+    fns.set(m[1], src.slice(open, braceEnd(src, open) + 1));
+  }
+  const callsIn = (body) => [...new Set([...body.matchAll(/\b(\w+)\s*\(/g)].map((c) => c[1]).filter((n) => fns.has(n)))];
+  const memo = new Map();
+  // The chain from fn to an implicit sample, or '' when it reaches none (recursion is not WGSL).
+  const reach = (name, seen = new Set()) => {
+    if (memo.has(name)) return memo.get(name);
+    if (seen.has(name)) return '';
+    seen.add(name);
+    const body = fns.get(name);
+    let r = FXC_IMPLICIT.exec(body)?.[0].replace(/\s*\($/, '') ?? '';
+    if (!r) for (const c of callsIn(body)) { const sub = reach(c, seen); if (sub) { r = c + '>' + sub; break; } }
+    memo.set(name, r);
+    return r;
+  };
+  const hits = [];
+  for (const [name, body] of fns) {
+    for (const m of body.matchAll(/\b(loop|for|while)\b/g)) {
+      const open = body.indexOf('{', m.index);
+      if (open < 0) continue;
+      const inner = body.slice(open, braceEnd(body, open) + 1);
+      let via = FXC_IMPLICIT.exec(inner)?.[0].replace(/\s*\($/, '') ?? '';
+      if (!via) for (const c of callsIn(inner)) { const sub = reach(c); if (sub) { via = c + '>' + sub; break; } }
+      if (via) hits.push({ fn: name, via });
+    }
+  }
+  const seen = new Set();
+  return hits.filter((h) => { const k = h.fn + ' ' + h.via; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+// OMW_WGSL_FXC_CHECK=warn prints the hits instead of failing the bake (the rollback for a false positive).
+export const fxcCheckMode = (env = process.env) => (env.OMW_WGSL_FXC_CHECK === 'warn' ? 'warn' : 'fail');
+
 export function bake(corpus, tools, outDir) {
   const work = mkdtempSync(join(tmpdir(), 'omw-wgsl-'));
   const ok = [], failed = [];
@@ -406,6 +460,13 @@ export function bake(corpus, tools, outDir) {
         if (r.clip) {
           writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl`), r.clip.wgsl);
           writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl.reflect`), r.clip.reflect);
+        }
+      }
+      if (e.stage === 'frag') { // OT3-1500 FX1
+        for (const h of fxcLoopSamples(r.wgsl)) {
+          const error = `${h.fn}: implicit-derivative ${h.via} inside a loop (FXC X3511/X4014); use textureSampleLevel/textureSampleCompareLevel/textureSampleGrad`;
+          if (fxcCheckMode() === 'warn') console.log(`FXC WARN ${e.hash}.frag: ${error}`);
+          else failed.push({ hash: e.hash, stage: e.stage, step: 'fxc loop sample', error });
         }
       }
       ok.push({ hash: e.hash, stage: e.stage, template: e.template, bytes: Buffer.byteLength(r.wgsl), paired: tables.has(e.hash), ...(r.clip ? { clip: true } : {}) });

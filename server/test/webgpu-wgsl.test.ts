@@ -1091,3 +1091,96 @@ test('OT3-249: weather particles (rain, NIF snow/ash/blight) have their permutat
   srcMatch(read('openmw', 'components', 'shader', 'shadervisitor.cpp'),
     /defineMap\["particleOcclusion"\] = particleOcclusion && mWeatherParticleOcclusion \? "1" : "0";/);
 });
+
+// OT3-1500 FX1: FXC (D3D12 on older Windows drivers) refuses an implicit-derivative sample in a loop it
+// cannot unroll; OT3-1498's bloomlinear and edge-AA took WebGPU away from those machines. The bake now
+// fails on such a module (OMW_WGSL_FXC_CHECK=warn prints instead), and the baked corpus is checked here.
+const FXC_SAMPLER = `@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+@group(0) @binding(2) var sc: sampler_comparison;
+@group(0) @binding(3) var sh: texture_depth_2d;
+`;
+test('FX1 fxcLoopSamples: implicit samples in loops, direct or through helpers; the explicit forms pass', opts, async () => {
+  const { fxcLoopSamples } = await load();
+  // bloomlinear's shape (naga output: loop { ... textureSample ... continuing { } })
+  const bloom = FXC_SAMPLER + `fn main_1() {
+    var i: i32 = 0;
+    var acc: vec3<f32>;
+    loop {
+        if !((i < 8)) { break; }
+        { let _e68 = textureSample(t, s, vec2<f32>(f32(i), 0.0)); acc = acc + _e68.xyz; }
+        continuing { i = i + 1; }
+    }
+}`;
+  assert.deepEqual(fxcLoopSamples(bloom), [{ fn: 'main_1', via: 'textureSample' }]);
+  // edge-AA's shape: two helpers deep
+  const ea = FXC_SAMPLER + `fn omw_GetLastShader_u0028_vf2_u003b(uv: ptr<function, vec2<f32>>) -> vec4<f32> {
+    let _e3 = textureSample(t, s, (*uv));
+    return _e3;
+}
+fn eaLumaAt_u0028_vf2_u003b(uv_1: ptr<function, vec2<f32>>) -> f32 {
+    var p: vec2<f32> = (*uv_1);
+    let _e5 = omw_GetLastShader_u0028_vf2_u003b((&p));
+    return _e5.y;
+}
+fn main_1() {
+    var u: vec2<f32>;
+    var k: i32 = 0;
+    loop {
+        if (k >= 12) { break; }
+        let l = eaLumaAt_u0028_vf2_u003b((&u));
+        continuing { k = k + 1; }
+    }
+    let outside = textureSample(t, s, u);
+}`;
+  assert.deepEqual(fxcLoopSamples(ea), [{ fn: 'main_1', via: 'eaLumaAt_u0028_vf2_u003b>omw_GetLastShader_u0028_vf2_u003b>textureSample' }]);
+  // for / while, Bias and Compare are implicit too
+  assert.deepEqual(fxcLoopSamples(FXC_SAMPLER + `fn f() { for (var i = 0; i < 4; i++) { let a = textureSampleBias(t, s, vec2<f32>(0.0), 1.0); } }`),
+    [{ fn: 'f', via: 'textureSampleBias' }]);
+  assert.deepEqual(fxcLoopSamples(FXC_SAMPLER + `fn g() { var i = 0; while (i < 4) { let d = textureSampleCompare(sh, sc, vec2<f32>(0.0), 0.5); i++; } }`),
+    [{ fn: 'g', via: 'textureSampleCompare' }]);
+  // the allowed forms in a loop; implicit samples outside loops; a helper that samples but is called outside
+  const clean = FXC_SAMPLER + `fn helper() -> vec4<f32> { return textureSample(t, s, vec2<f32>(0.0)); }
+fn safe() -> f32 { return textureSampleLevel(t, s, vec2<f32>(0.0), 0.0).x; }
+fn main_1() {
+    let a = textureSample(t, s, vec2<f32>(0.5));
+    let b = helper();
+    var i: i32 = 0;
+    loop {
+        if (i >= 8) { break; }
+        let c = textureSampleLevel(t, s, vec2<f32>(0.0), 0.0);
+        let d = textureSampleCompareLevel(sh, sc, vec2<f32>(0.0), 0.5);
+        let e = textureSampleGrad(t, s, vec2<f32>(0.0), vec2<f32>(0.0), vec2<f32>(0.0));
+        let f = textureLoad(t, vec2<i32>(0), 0);
+        let g = safe();
+        // textureSample(t, s, uv) in a comment is not code
+        continuing { i = i + 1; }
+    }
+}`;
+  assert.deepEqual(fxcLoopSamples(clean), []);
+});
+
+test('FX1 the bake fails on a hit unless OMW_WGSL_FXC_CHECK=warn', opts, async () => {
+  const { fxcCheckMode } = await load();
+  assert.equal(fxcCheckMode({}), 'fail');
+  assert.equal(fxcCheckMode({ OMW_WGSL_FXC_CHECK: 'warn' }), 'warn');
+  assert.equal(fxcCheckMode({ OMW_WGSL_FXC_CHECK: '1' }), 'fail');
+  const src = read('wasm-build', 'webgpu', 'wgsl-bake.mjs');
+  const bakeFn = src.slice(src.indexOf('export function bake('), src.indexOf('export function downloadCost('));
+  srcMatch(bakeFn, /if \(e\.stage === 'frag'\) \{ \/\/ OT3-1500 FX1\s+for \(const h of fxcLoopSamples\(r\.wgsl\)\)/, 'every translated fragment module is checked');
+  srcMatch(bakeFn, /failed\.push\(\{ hash: e\.hash, stage: e\.stage, step: 'fxc loop sample', error \}\)/, 'a hit is a bake failure (main() exits 1)');
+});
+
+test('FX1 the baked corpus (wasm-build/webgpu/wgsl/out, when present): no fragment module samples implicitly in a loop', opts, async (t) => {
+  const out = join(ROOT, 'wasm-build', 'webgpu', 'wgsl', 'out');
+  if (!existsSync(join(out, 'manifest.json'))) { t.skip('no local WGSL bake (wasm-build/webgpu/wgsl/out is gitignored)'); return; }
+  const { fxcLoopSamples } = await load();
+  const man = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
+  const bad: string[] = [];
+  for (const s of man.shaders.filter((x: Any) => x.stage === 'frag')) {
+    const f = join(out, `${s.hash}.frag.wgsl`);
+    if (!existsSync(f)) continue;
+    for (const h of fxcLoopSamples(readFileSync(f, 'utf8'))) bad.push(`${s.hash} ${s.template || ''} ${h.fn}: ${h.via}`);
+  }
+  assert.deepEqual(bad, [], 'rebake (node wasm-build/webgpu/wgsl-bake.mjs) after fixing the source: these modules fail on FXC');
+});

@@ -857,6 +857,8 @@ export const metrics = {
   clientDraws: reg(new Histogram('opentes3_client_draws_per_frame', 'Per-client 5 s telemetry window: draw calls per frame, by renderer and quality tier.', ['renderer', 'tier'], [250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 4000])),
   // OT3-1108: the actors' share of those draws (telemetry actorDraws= / actorShadowDraws=, the engine's own count).
   clientActorDraws: reg(new Histogram('opentes3_client_actor_draws_per_frame', 'Per-client 5 s telemetry window: the draws per frame of the actors (NPCs, creatures, players), by pass (main view or shadow maps) and quality tier.', ['pass', 'tier'], [0, 25, 50, 100, 200, 300, 400, 600, 800, 1000, 1500])),
+  // OT3-1499 IG4: the page's frame time by adapter class (telemetry gpu=, play/index.html omwGpuClass) and tier.
+  clientFrameMsByGpu: reg(new Histogram('opentes3_client_frame_ms_by_gpu', 'Per-client 5 s telemetry window: mean frame ms (frameMs=), by adapter class (igpu, dgpu, apple, sw, unknown) and quality tier.', ['gpu', 'tier'], [8, 12, 16, 20, 25, 33, 50, 75, 100, 200, 500, 1000, 2000])),
   // OT3-1340 (U6): the share of the window's frames spent under water (telemetry uw=), by quality tier.
   clientUnderwater: reg(new Histogram('opentes3_client_underwater_share', 'Per-client 5 s telemetry window: the share of engine frames spent under water, by quality tier.', ['tier'], [0, 0.01, 0.05, 0.1, 0.25, 0.5, 0.9, 1])),
   clientGpuMs: reg(new Histogram('opentes3_client_gpu_frame_ms', 'Per-client 5 s telemetry window: GPU ms per frame (WebGL2, where the browser has the timer query), by quality tier.', ['tier'], [1, 2, 4, 6, 8, 12, 16, 20, 25, 33, 50, 100])),

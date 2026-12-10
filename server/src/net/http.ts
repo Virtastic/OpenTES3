@@ -522,6 +522,24 @@ export function observeClientUnderwater(text: string): boolean {
   return true;
 }
 
+// OT3-1499 IG4: the page's telemetry line carries ` gpu=<igpu|dgpu|apple|sw|->` (the adapter class
+// that capped the tier, play/index.html omwGpuClass); its frameMs= is filed by class and tier, so live
+// data says how many players are on integrated GPUs and how they run. An older page files nothing.
+const GPU_CLASSES = new Set(['igpu', 'dgpu', 'apple', 'sw']);
+const GPU_CLASS_RE = /\bgpu=(\S+)/;
+const FRAME_MS_RE = /\bframeMs=(\d+(?:\.\d+)?)\b/;
+export function observeClientGpuClass(text: string): boolean {
+  if (!text.startsWith('[telemetry]')) return false;
+  const g = GPU_CLASS_RE.exec(text);
+  const f = FRAME_MS_RE.exec(text);
+  if (!g || !f) return false;
+  const gpu = GPU_CLASSES.has(g[1]!) ? g[1]! : 'unknown';
+  const t = TIER_RE.exec(text)?.[1] ?? '';
+  const tier = MEM_TIERS.has(t) ? t : 'unknown';
+  metrics.clientFrameMsByGpu.observe({ gpu, tier }, Math.min(Number(f[1]), 60_000));
+  return true;
+}
+
 // OT3-1108: the page's telemetry line carries ` actorDraws=<n> actorShadowDraws=<n>` (the render
 // leaves the actors' subgraphs added per frame to the main view and to the shadow maps,
 // mwrender/objects.cpp), filed by pass and tier: the count that decides OT3-1114.
@@ -602,6 +620,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         observeClientMemory(text); // OT3-642
         observeClientDraws(text); // OT3-1074
         observeClientActorDraws(text); // OT3-1108
+        observeClientGpuClass(text); // OT3-1499 IG4
         observeClientUnderwater(text); // OT3-1340
         if (!clientLogBytesAllowed(ip, text.length + session.length + 64)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
         log(level, 'client.log', { ip, session, text });
