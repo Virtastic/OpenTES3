@@ -1625,3 +1625,9 @@ Read every FAIL/FLAKY of `~/opentes3-work/logs/proof13b.out` (8093645c, the newe
 
 - **Finding 294 (OT3-1742), fixed:** a stuck arrow is now the shooter's alone (PeerArrowStuck -> the shooter's corpse copy). arrowstuck.test.ts (failed first). Engine rebake + peer rebuild.
 - **Audited, no defect:** double-team kill credit (hitters), AoE on a friend with PvP off (veto), knockdown/knockout mirrored, fleeing NPC position (peer-streamed).
+
+## Pass (2026-12-10): finding 294's limit, s1681, missed and enchanted projectiles
+
+- **Finding 295 (OT3-1766), fixed:** held stuck arrows are saved in the cell doc (stuckArrows), so a restart keeps them. arrowstuck.test.ts (failed first). Peer rebuild.
+- **s1681 (unrun):** A shoots a scrib dead; B's copy has none of A's arrows; A's gives back what the server logged stuck.
+- **Audited, no defect:** missed projectiles vanish (no world item to share), enchanted arrows cast once on the peer and are never stored, thrown weapons share 294's path.

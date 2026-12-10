@@ -302,6 +302,9 @@ export interface CellDoc {
   // `paced` (OT3-641): an ordinary content actor that comes back anyway (Respawn-flagged or open
   // world): forgotten sooner in a cell many characters use (core/respawnpace.ts).
   actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true; lev?: true }>;
+  // OT3-1063 (findings 294/295): arrows an avatar left in a peer actor, refKey -> charId -> item ->
+  // count. The shooter's, waiting for its own copy of the corpse; saved, so a restart keeps them.
+  stuckArrows?: Record<string, Record<string, Record<string, number>>>;
   // M6: per-object MWScript locals, refKey -> {varName: value}.
   memberVars?: Record<string, Record<string, number>>;
   // Phase 4: refKey -> the enabled state a script last set. A `true` is a scripted reveal
@@ -455,6 +458,7 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   rekey(doc.taken); rekey(doc.unlocked); rekey(doc.disarmed);
   rekey(doc.awayActors); rekey(doc.visitors); // OT3-1063 (finding 048)
   rekey(doc.forkCorpses); // OT3-1063 (finding 069)
+  rekey(doc.stuckArrows); // OT3-1063 (finding 295)
   const deleted: string[] = [];
   for (const k of doc.deleted) {
     const nk = rk(k);
@@ -1133,6 +1137,10 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
     if (!c.views) continue;
     for (const id of Object.keys(c.views)) if (gone(id)) { delete c.views[id]; n++; }
     if (Object.keys(c.views).length === 0) delete c.views;
+  }
+  for (const [key, byChar] of Object.entries(doc.stuckArrows ?? {})) { // OT3-1063 (finding 295)
+    for (const id of Object.keys(byChar)) if (gone(id)) { delete byChar[id]; n++; }
+    if (Object.keys(byChar).length === 0) delete doc.stuckArrows![key];
   }
   if (doc.follows) {
     for (const [ref, f] of Object.entries(doc.follows)) if (gone(f.charId)) { delete doc.follows[ref]; n++; }

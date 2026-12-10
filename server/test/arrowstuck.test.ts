@@ -83,6 +83,51 @@ test("an arrow stuck in a peer NPC is in the shooter's copy of the corpse only (
   assert.equal(countIn(reA.items, ARROW), 1);
 });
 
+// OT3-1063 finding 295: the held arrows were in server memory only; a restart before anyone
+// looted the corpse lost them. They now live in the cell doc (stuckArrows), saved with it.
+test('a stuck arrow survives a server restart before the corpse is looted (finding 295)', async (t) => {
+  const dir = tmpDataDir();
+  const cfg = {
+    requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 8 } },
+  };
+  const REF = { __refnum: { index: 77, contentFile: 0 } };
+  let server = await startServer(cfg);
+  let peer = await TestClient.simPeer(server.port, PASS);
+  peer.sendCellChange('0,0', 0, 0, 0);
+  const grant = (await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { epoch: number };
+  const a = await TestClient.connect(server.port);
+  a.playerId = (await a.joinAsNew('arrow-r', 'hunter22')).playerId;
+  await a.waitEvent('PlayerList');
+  a.sendCellChange('0,0', 0, 0, 0);
+  await a.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0');
+  peer.sendEvent('PeerArrowStuck', { ref: REF, cellKey: '0,0', by: a.playerId, item: ARROW });
+  peer.sendEvent('PeerArrowStuck', { ref: REF, cellKey: '0,0', by: a.playerId, item: ARROW });
+  await new Promise((r) => setTimeout(r, 150));
+  peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch: grant.epoch, ref: REF, deathNo: 1, killedRecordId: 'scrib' });
+  await a.waitEvent('WorldKillCount', (v) => (v as { refId: string }).refId === 'scrib');
+  a.close(); peer.close();
+  await server.close();
+
+  server = await startServer(cfg);
+  t.after(() => server.close());
+  peer = await TestClient.simPeer(server.port, PASS, 'simpeer-world-2'); // the first one's account exists
+  t.after(() => peer.close());
+  peer.sendCellChange('0,0', 0, 0, 0);
+  await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0');
+  const a2 = await TestClient.connect(server.port);
+  t.after(() => a2.close());
+  a2.playerId = (await a2.joinExisting('arrow-r'))['playerId'] as number;
+  await a2.waitEvent('PlayerList');
+  a2.sendCellChange('0,0', 0, 0, 0);
+  await a2.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === '0,0');
+  a2.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', contents: [{ id: JELLY, n: 1 }] });
+  await peer.waitEvent('ContainerSeedAsk');
+  peer.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', contents: [{ id: JELLY, n: 1 }] });
+  const st = (await a2.waitEvent('ContainerState', (v) => (v as { items?: Items }).items !== undefined)).value as { items: Items };
+  assert.equal(countIn(st.items, ARROW), 2, `the restart lost A's stuck arrows: ${JSON.stringify(st.items)}`);
+});
+
 // The engine and peer halves (outside server/: skipped when absent, as in the peer image build).
 const combatCpp = new URL('../../openmw/apps/openmw/mwmechanics/combat.cpp', import.meta.url);
 const avatarsLua = new URL('../../openmw/files/data/scripts/mp/avatars.lua', import.meta.url);
