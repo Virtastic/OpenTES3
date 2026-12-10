@@ -68,3 +68,22 @@ the window on 1 lane as planned (cost of the try: at most ~10 min).
 **Recommended: B1 + B2** (timed s989 triples stay 1 lane, all s990 tickets kept). Runs 1-5 on 2 lanes (~32 min), runs 6-17 on
 1 lane (216 min), s990 pair on 2 lanes (~65 min), ~20 min slack: **~5 h 35 min** instead of ~6 h 45 (saves ~70 min, no timed
 number touched). Adding C1 would bring it to ~5 h 15 at the cost of WebGPU dusk stills; left to the maintainer's look call.
+
+## Driver script (pass 291; coordinator adopted B1+B2)
+`~/opentes3-work/bin/hotfix15-proof.sh <pinned-sweep-worktree> <engine-tag> <peer-tag>` (outside the repo, `bash -n` clean,
+never run by the notes agent). Foreground, idle machine; it takes no build lock, and refuses to start with < 16 GB available
+or another `run-harness.sh` running. Logs: `~/opentes3-work/logs/hf15-<sha>-<stamp>/` (one `.log`/`.out` per run,
+`b1-verdict.txt`, `summary.txt`). `HF15_SKIP=gameplay,b1,timed,b2` skips stages; `HF15_JOIN_MAX` (180 s) is the boot envelope.
+1. Gameplay: `hotfix15-proof.txt` + `hotfix14-proof.txt`, 1 lane, `HARNESS_RETRY=1`.
+2. B1: `s1613 s1614` on 2 lanes, stagger on, once per renderer; then `gfx_fxoff` as its own run (its
+   `HARNESS_EXTRA_CONFIG` applies to the whole run, so it must not share one with s1613's SSAO boot check). B1 PASS = both
+   runs show the Mesa DRI line and the Arc, no stale-lock break, no joined time over the envelope, all four verdicts PASS.
+3. Runs 6-17 (look off / look on / rank1 off, per tier x renderer), 1 lane, no retry, one log per leg.
+4. **B2 is not runnable yet:** `run-harness.sh` picks the renderer per invocation (`both` runs the passes one after the
+   other), writes to a fixed `wasm-build/harness-out`, and makes its boot-stagger lock dir with a per-invocation `mktemp`. Two
+   concurrent invocations would not stagger against each other and would mix their shots. The driver therefore runs the s990
+   legs on 1 lane in sequence (the planned ~120 min). Enabling B2 needs a harness change, a shared lock dir plus an OUT per
+   run (a candidate ticket). B1 still saves ~20 min, so the window is about ~6 h 25 min, not ~5 h 35.
+5. Summary: the verdict per scenario per run; `[fx] off` checks; per s989 pair and view, the p50/p95 delta parsed from the
+   `S989_WX ... p50= p95=` lines: look on-off against perf-budget.md (high +2.0/+3.0, mid +1.0/+1.5) -> OK/OVER, and rank1
+   off-on against -0.3 ms p50 -> OK/WORSE. The conditional runs 20-21 are left to the coordinator.

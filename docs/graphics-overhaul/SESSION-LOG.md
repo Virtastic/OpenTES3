@@ -2928,3 +2928,11 @@ gfx-proof-verdicts path. No row deleted. Notes only, no run, no bake.
   stills pair goes 2-lane once that passes.
 - Options table (A1/A2/B1/B2/B3/C1/C2, time saved, risk) in `hotfix15-proof-window.md`. Recommended B1+B2: ~5 h 35 min
   (from ~6 h 45). Plan itself unchanged. Notes only, no run, no bake.
+
+## Pass 291 (2026-12-10, head `10cd84311`): hotfix 15 proof driver (B1+B2)
+- Wrote `~/opentes3-work/bin/hotfix15-proof.sh` (outside the repo; `bash -n` clean; not run). Stages: gameplay on 1 lane,
+  then B1 (s1613/s1614 on 2 lanes with the stagger, plus `gfx_fxoff` alone) with an automatic verdict, then the s989
+  pairs on 1 lane, then the s990 stills, then a summary that gives the per-view delta OK/OVER/WORSE against the bar.
+- Finding: **B2 cannot run on today's harness.** The renderer is set per invocation, OUT is fixed and the stagger lock is
+  a mktemp per invocation, so the s990 legs stay sequential. Revised saving: ~20 min (B1 only). Usage is in
+  `hotfix15-proof-window.md`, "Driver script".
