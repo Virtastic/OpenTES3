@@ -6,6 +6,7 @@
 - **Who:** parties on escort quests. **Severity:** medium (quest stalls for the friend until they walk away for 2 min).
 - **Root cause:** finding 210 rebinds only when the leader's session is gone; a live but distant leader was never re-bound.
 - **Fix (OT3-1777):** when the followed leader is not in or beside the copy's cell for `LEAD_AWAY_MS` (15 s; a door crossing reports the copy's new cell within a sweep or two), a member beside the copy takes the escort on (vanilla's escort follows "the player" who is there). While A's body lies beside the copy, it is still A's.
+- **Scenario:** s1682 (written, unrun): A dies, respawns, is moved to Ald-ruhn, Temple; the copy goes to B within 20 s and B leads it on.
 - **Proof:** `server/test/escort.test.ts` "finding 296" (failed first: follow stayed 1, expected 2); all 30 escort-related test files pass (395 tests); tsc clean. Server only: ships with the peer (tier2) image; no engine rebake.
 - **Death lead, the other scenes read (no defect found):**
   - *ForceGreeting sequence* (Bloodmoon `cariushuntScript`: distance 512 + 1.5 s timer -> ForceGreeting, `doOnce`): the script is client-class, its locals live in the dying player's engine and are not reset by the respawn (no reload). The greeting re-fires when the player comes back within 512 with `doOnce` still 0; once greeted, the journal stage was already written (an INFO result runs as the greeting opens). Not stuck; a friend's copy runs its own locals.
