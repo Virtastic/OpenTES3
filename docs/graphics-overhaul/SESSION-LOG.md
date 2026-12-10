@@ -3085,3 +3085,15 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   `git apply --check` on head rc 0.
 - Tools linked: webgpu-wgsl 38 pass / 0 fail / 2 skip (capture/bake output only); 13 other stack files 148/148; tsc ok.
 - hotfix16-plan section 6. Notes only; no bake, sweep, push or deploy.
+
+## Pass 301 (2026-12-10, head `0368350be`): clang in the syntax gate
+
+- No clang on the host; clang 21.1.8 unpacked from the Ubuntu debs into `~/opentes3-work/clang-host/root` (no root).
+  `~/opentes3-work/bin/syn-hooks.sh` gains `SYN_CLANG=1`: each mode also runs under clang++ `-std=c++20 -fsyntax-only`,
+  same includes and stub (`syn-hooks.sh.pre301` kept). Default unchanged.
+- Regression: pre-fix `fast_uniforms.cpp` (`cfa497a37^`) g++ ok, clang FAIL (anonymous-namespace explicit
+  instantiation), fixed file ok: the gate now catches the hotfix 15 bake break.
+- Scratch copy of head + `hf16-stack-r2.diff` + mwscript files of `e9727ce59` (findings 297/298, includes
+  `8924713bf`): 14 C++ files x (g++, clang) x (no hooks, hooks) = **56/56 ok, no clang-only error**.
+- Limits: host libstdc++/x86_64, not emsdk libc++/wasm64; exact match needs a one-time `docker cp` of the emsdk
+  upstream by the coordinator. Note `syntax-gate-clang.md`. Notes only; no bake, sweep, push or deploy.

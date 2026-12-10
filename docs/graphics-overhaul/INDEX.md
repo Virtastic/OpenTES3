@@ -3,6 +3,8 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
+**Syntax gate (pass 301):** [`syntax-gate-clang.md`](syntax-gate-clang.md) — `SYN_CLANG=1 syn-hooks.sh` adds a clang 21 pass (unpacked, no install); reproduces the cfa497a37 bake break; hotfix 16 stack + findings 297/298: 56/56 ok, no clang-only error
+
 **Round 4 (pass 296):** [`round4-candidates.md`](round4-candidates.md) — top 4: procedural groundcover from the player's vanilla flora (0 WebGPU keys, licence clean), sun contact shadows, indoor light shafts on mid (godrays interior branch, built), night glow via bloom (DECISIONS-PENDING rows 45-49); water SSR stays later.
 
 **Round 3 (pass 293):** [`round3-candidates.md`](round3-candidates.md) — top 6 after round 2: distant land quality, wind sway, shoreline tint, night sky, SMAA 1x, groundcover spike (DECISIONS-PENDING rows 39-44). **Pass 294:** rows 39-43 decided yes (hotfix 16); ready diffs `r3-39-distantland`, `r3-40-wind`, `r3-41-shore`, `r3-42-stars`, `r3-43-smaa` in `~/opentes3-work/gfx-diffs-combined/` (apply in that order).
