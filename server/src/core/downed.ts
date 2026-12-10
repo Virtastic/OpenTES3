@@ -145,6 +145,10 @@ interface Down {
   cancels?: Map<number, { n: number; until: number }>;
 }
 
+/** Finding 371: a falling body's sideways drift allowed per frame, and the deepest fall taken. */
+const FALL_DRIFT = 48;
+const MAX_FALL = 20_000;
+
 export class Downed {
   private readonly downed = new Map<number, Down>();
   private readonly reviving = new Map<number, number>(); // reviverId -> downedId
@@ -528,6 +532,21 @@ export class Downed {
     for (const t of this.audience(s)) {
       if (t.id !== p.id) this.d.send(t, 'DownedHelp', { id: p.id, name: s.name, cellKey: s.cellKey, x: s.x, y: s.y, z: s.z });
     }
+  }
+
+  /** Finding 371: the downed body's own frame. A body downed in the air (levitating, mid-jump)
+   *  is dead in the engine and falls (World::isFlying is false for the dead), so a straight
+   *  DROP under the spot moves the spot and the pose down with it: the respawn (bleed-out,
+   *  give-up) is not up in the air to die again from the fall, and a reviver beside the body
+   *  is in range of it. Anything else (a slide, OT3-859; a rise) stays refused. True = moved. */
+  fell(p: Player, pose: { x: number; y: number; z: number }): boolean {
+    const s = this.downed.get(p.id);
+    if (!s || !p.pose || !Number.isFinite(pose.z)) return false;
+    if (Math.hypot(pose.x - s.x, pose.y - s.y) > FALL_DRIFT || pose.z >= s.z - 1 || pose.z < s.z - MAX_FALL) return false;
+    s.z = Math.round(pose.z);
+    p.pose = { ...p.pose, x: s.x, y: s.y, z: pose.z };
+    p.poseVersion++;
+    return true;
   }
 
   // ---------------------------------------------------------------- world changes

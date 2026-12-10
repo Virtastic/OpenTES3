@@ -1803,6 +1803,8 @@ export class Connection implements Peer {
     // the down ends (revive stands the player up AT the spot; a respawn teleports).
     if (!this.isSystem && this.ctx.downed?.isDowned(player.id)) {
       player.moveSeq = seq;
+      // Finding 371: ...except straight down: a body downed in the air falls to the ground.
+      if (this.ctx.downed.fell(player, unpackMove(payload))) this.ctx.relayPose?.(player);
       return;
     }
     // Phase 3: while the PEER's pose stream is fresh, the peer's answer is the canonical
