@@ -23,3 +23,13 @@
   ends so a kill does not orphan the others.
 - **Proof:** `server/test/escort.test.ts` "a stage write mid-escort moves the escort copy to the
   members' new key in that cell" (failed before, passes now). Server only. Plane OT3-1770.
+
+Also checked, no defect (the client side of a mid-visit stage change, `scripts/mp/objects.lua`
+`applyEnabled` / `MP_PhaseView`, `player.lua` `MP_PhaseShift`): the character whose stage moved
+ran the Enable/Disable on their own engine (vanilla: it just appears or goes); the server's fact
+delta that follows goes to that character only (`pushFactDelta`, `changeFact`) and is muted when
+the engine already matches, so there is no second toggle and no flicker. A friend gets nothing:
+their facts and key are untouched, and their avatar tag only follows the writer's (s1750 samples
+it). A dialogue open on an NPC the line disables behaves as vanilla (the window stays until
+Goodbye). A follower in the old phase: the escort case above (fixed); a fight fork is dropped by
+design (fork.ts header).
