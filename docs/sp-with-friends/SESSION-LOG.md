@@ -2104,3 +2104,20 @@ character doc) and the crime/expel bookkeeping (recordCrime -> PlayerCrime on th
 Noted, not logged (no failing test): on the peer PlayerCrime (avatarArrestTick) leaves after the same
 frame's ActorDeath (actors.tick), so a writ killer's client may apply the murder bounty in the same
 Lua pass as its OnDeath grant; the writ's 80/90 text depends on that order. Next finding 398.
+
+## 2026-12-10: peer same-frame send order (finding 398)
+
+Finding 398 (OT3-1786): PlayerCrime now leaves before ActorDeath (avatarCrimeTick ahead of
+actors.tick, after avatarMurderTick). The server relays both synchronously (connection.ts
+PlayerCrime, worldstate relayActor), so peer send order is client receive order.
+Order audit of the peer's onUpdate (global.lua), events a client may read in the same pass:
+- PeerMurder -> PlayerCrime -> ActorDeath: correct now (OT3-451, 398).
+- ActorDeath before the bars (ActorStatsDynamic): correct (OT3-672). The corpse's loot is the
+  client's own copy (#297), not a later event, so OnDeath inventory reads are not stale.
+- quests.tick (GlobalScriptVars, TopicsLearned, FactionReactions) runs after actors.tick: a peer
+  script's global write in the death frame reaches the client after ActorDeath. Retail OnDeath
+  blocks write their globals on the client that runs OnDeath (client-class), so no retail read
+  found stale; noted, not logged (no failing case).
+- Journal/dialogue results and level-up/stat changes are client-side (the player's own engine),
+  not peer events: no peer ordering involved.
+Next finding 399.

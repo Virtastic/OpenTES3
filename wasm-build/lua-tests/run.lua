@@ -18647,6 +18647,14 @@ do
     local im, ia = gl:find("tickStep('av.avatarMurderTick'", 1, true), gl:find("tickStep('actors.tick'", 1, true)
     check('murders are drained before actors.tick, so PeerMurder leaves ahead of the ActorDeath (OT3-451)',
       im ~= nil and ia ~= nil and im < ia)
+    -- OT3-1063 finding 398: the murder bounty (PlayerCrime) leaves before the ActorDeath too, so
+    -- the killer's client already holds it when the victim's OnDeath reads GetPCCrimeLevel.
+    local ic = gl:find("tickStep('av.avatarCrimeTick'", 1, true)
+    check('crimes are drained before actors.tick, so PlayerCrime leaves ahead of the ActorDeath (finding 398)',
+      ic ~= nil and ia ~= nil and ic < ia and im ~= nil and im < ic)
+    check('the arrest tick no longer drains crimes; avatarCrimeTick does (finding 398)',
+      av:find('local function avatarCrimeTick()', 1, true) ~= nil and av:find('M.avatarCrimeTick = avatarCrimeTick', 1, true) ~= nil
+      and select(2, av:gsub('pcall%(mp%.takeCrimes, p%.obj%)', '')) == 1)
   end
 
   -- avatars.lua: one note that throws does not drop the rest of the batch.

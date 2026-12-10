@@ -4694,6 +4694,7 @@ return guard.script({
                 tickStep('droppedInboundTick', function() droppedInboundTick(now) end)
                 tickStep('av.scriptNotesTick', av.scriptNotesTick) -- backlog 213/214/216: what player-gated scripts did here
                 tickStep('av.avatarMurderTick', av.avatarMurderTick) -- OT3-451: before actors.tick (PeerMurder ahead of ActorDeath)
+                tickStep('av.avatarCrimeTick', av.avatarCrimeTick) -- finding 398: PlayerCrime ahead of ActorDeath (OnDeath reads the bounty)
                 tickStep('av.stuckArrowTick', av.stuckArrowTick) -- OT3-1063 finding 294
                 tickStep('objects.tick', function() objects.tick(now) end)
                 tickStep('actors.tick', function() actors.tick(now) end)

@@ -1456,20 +1456,29 @@ end
 -- there to see; the engine records the reach (mwmp/puppets.hpp recordArrest) and this hands
 -- it to the server for the owner's client, which opens the dialogue with ITS copy of the
 -- guard -- and vanilla's own greeting does the rest: pay the fine, go to jail, or resist.
+-- Crimes the avatar committed on this engine (assault, murder: the peer's swing is the one that
+-- lands). The bounty is the owner's; they get the increment. OT3-1063 finding 398: drained
+-- BEFORE actors.tick (global.lua), so a murder's PlayerCrime leaves ahead of the victim's
+-- ActorDeath and the killer's client holds the bounty when the OnDeath it grants reads
+-- GetPCCrimeLevel (the Morag Tong writs' 80/90 text).
+local function avatarCrimeTick()
+    if not mp.isSystem() then return end
+    for id, p in pairs(puppets) do
+        if p.obj and p.obj:isValid() then
+            local okc, crimes = pcall(mp.takeCrimes, p.obj)
+            if okc and crimes then
+                for _, c in ipairs(crimes) do
+                    mp.sendEvent('PlayerCrime', { id = id, bounty = c.bounty, kind = c.kind, faction = c.faction })
+                end
+            end
+        end
+    end
+end
+
 local function avatarArrestTick()
     if not mp.isSystem() then return end
     for id, p in pairs(puppets) do
         if p.obj and p.obj:isValid() then
-            -- Crimes the avatar committed on this engine (assault, murder: the peer's swing is
-            -- the one that lands). The bounty is the owner's; they get the increment.
-            do
-                local okc, crimes = pcall(mp.takeCrimes, p.obj)
-                if okc and crimes then
-                    for _, c in ipairs(crimes) do
-                        mp.sendEvent('PlayerCrime', { id = id, bounty = c.bounty, kind = c.kind, faction = c.faction })
-                    end
-                end
-            end
             local ok, guards = pcall(mp.takeArrests, p.obj)
             if ok and guards then
                 for _, guard in ipairs(guards) do
@@ -1854,6 +1863,7 @@ M.avatarOwnerEffectsSeen = avatarOwnerEffectsSeen
 M.avatarEffectsTick = avatarEffectsTick
 M.localSummonsTick = localSummonsTick
 M.scriptNotesTick = scriptNotesTick
+M.avatarCrimeTick = avatarCrimeTick
 M.avatarArrestTick = avatarArrestTick
 M.avatarMurderTick = avatarMurderTick
 
