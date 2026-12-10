@@ -2285,6 +2285,7 @@ handlers.MP_ObjectTakeResult = function(data)
                 unreachable = 'cl.take.unreachable',
                 cell_full = 'cl.take.cell_full',
                 guest = 'cl.take.guest',
+                not_yours = 'cl.take.not_yours', -- finding 330: someone's drop in their stronghold
                 hub_copy = 'cl.take.hub_copy', -- OT3-503
                 absent_in_phase = 'cl.take.absent_in_phase', -- OT3-273
             }

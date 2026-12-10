@@ -16,6 +16,7 @@ import { logProfileCheck } from './configcheck';
 import { ownersWithoutTotp } from './net/admin/totp-store';
 import { AccountStore, setReservedNpcNames, roleAtLeast, nameHeldInCreation } from './core/accounts';
 import { ContentTable, guildStashMember, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
+import { strongholdAt } from './plugins/builtin/strongholds'; // OT3-1063 finding 330
 import { rollContainer, seedLevStock, restockLevelled } from './core/organic-loot'; // OT3-1607, OT3-1608
 import { QuestRepair } from './core/quest-repair';
 import { adminRoutes as adminDashboardRoutes } from './net/admin/routes';
@@ -985,6 +986,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const host = v ? roster.get(v.hostId) : undefined;
     return host && !host.system ? { charId: host.charId, readOnly: v!.readOnly } : undefined;
   };
+  world.ownedHome = (cellKey) => strongholdAt(cellKey) !== undefined; // OT3-1063 finding 330
   world.onUnlock = (p, cellKey) => hooks.lockOpened({ id: p.id, name: p.name, rank: p.rank }, cellKey);
   const pluginTick = setInterval(() => hooks.tick(Date.now()), TICK_MS);
   pluginTick.unref();

@@ -293,6 +293,7 @@
   "cl.take.gone": "Someone got there first.",
   "cl.take.guest": "You are a guest here: look, but leave what belongs to the owner where it is.",
   "cl.take.hub_copy": "The town is crowded and this is an overflow copy of it: nothing here can change hands.",
+  "cl.take.not_yours": "That was left here by someone else. It stays where they put it.",
   "cl.take.refused": "You cannot take that right now.",
   "cl.take.unreachable": "You cannot reach that.",
   "cl.time.cannot_pass": "you cannot pass time here",

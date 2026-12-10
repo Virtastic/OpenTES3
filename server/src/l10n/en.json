@@ -329,6 +329,7 @@
   "cl.take.unreachable": "You cannot reach that.",
   "cl.take.cell_full": "This place has seen too much taken; it cannot be picked up here.",
   "cl.take.guest": "You are a guest here: look, but leave what belongs to the owner where it is.",
+  "cl.take.not_yours": "That was left here by someone else. It stays where they put it.",
   "cl.take.hub_copy": "The town is crowded and this is an overflow copy of it: nothing here can change hands.",
   "cl.take.absent_in_phase": "That is not here in the story you are in.",
   "cl.take.refused": "You cannot take that right now.",

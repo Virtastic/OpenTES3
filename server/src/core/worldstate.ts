@@ -1464,6 +1464,9 @@ export class WorldState {
   /** OT3-198: whose copy of this cell a human sees, and whether they may only look. Undefined
    *  (or absent) = their own, as before. A stronghold guest sees the owner's and takes nothing. */
   viewAs?: (player: Player, cellKey: string) => { charId: string; readOnly: boolean } | undefined;
+  /** OT3-1063 finding 330: is this cell a player's home (a stronghold interior), where a drop stays
+   *  its dropper's and no litter cap deletes it? Absent = nowhere. */
+  ownedHome?: (cellKey: string) => boolean;
   /** OT3-503 slice 7 (core/hubcells.ts): a hub cell this layer serves as an overflow COPY of
    *  another layer's. Nothing there is written back, so a human's value move (take, put, purse,
    *  pickup, drop) is refused 'hub_copy'. Unset (the default) = no copies. */
@@ -4880,7 +4883,9 @@ export class WorldState {
     }
     // The drop is going ahead, so whatever credit backed it is now spent (see setInventoryDebit).
     const doc = await this.cells.get(cellKey);
-    if (!player.system && !actor) this.expireLitter(doc, cellKey, player.accountKey, player);
+    // Finding 330: never in a stronghold, where a drop is a display, not litter (the 2000 cap
+    // below still bounds the cell, and refuses instead of deleting).
+    if (!player.system && !actor && !this.ownedHome?.(cellKey)) this.expireLitter(doc, cellKey, player.accountKey, player);
     // Refused BEFORE the debit: a drop that is not going ahead must not spend the credit that
     // backed it, or the item is gone from the count and never appears on the ground.
     if (Object.keys(doc.placed).length >= MAX_PLACED_PER_CELL) {
@@ -5181,6 +5186,17 @@ export class WorldState {
     if (!player.system && this.viewAs?.(player, cellKey)?.readOnly) {
       reply(false, 'guest'); // OT3-198: a stronghold guest may look, not take
       return;
+    }
+    // OT3-1063 finding 330: a stronghold is its builder's (OT3-422), but a drop is one shared world
+    // object. What a player left there (a trophy on a shelf) is taken back by its dropper only:
+    // a passer-by or a co-builder taking it emptied the owner's display.
+    if (!player.system && ref.kind === 'net' && this.ownedHome?.(cellKey)) {
+      const p = doc.placed[ref.key];
+      if (p?.byAccount !== undefined && p.byAccount !== player.accountKey && (p as { actor?: boolean }).actor !== true) {
+        log('info', 'world.home_drop_not_yours', { player: player.name, cellKey, netId: p.netId, recordId: p.recordId });
+        reply(false, 'not_yours');
+        return;
+      }
     }
     // OT3-272: a content ref hidden in the taker's world (a note only someone else's quest
     // placed, one their own quest removed) is not theirs to take. Enabled by their fact: it is.
