@@ -2905,3 +2905,17 @@ gfx-proof-verdicts path. No row deleted. Notes only, no run, no bake.
 - **Rank 1 recheck:** `rank1-all.diff` (`fb4978c9dfe0`) applies clean on `196f37d2b`. Same-bake estimate in INDEX section
   1: it more than offsets hotfix 15's worst-case +2/+3 ms on high for CPU-bound players (net -2.5..-5.5 ms), less on
   GPU-bound ones; it gives no budget headroom (rule is per feature on the same bake). Notes only, no run, no bake.
+
+## Pass 289 (2026-12-10, head `68b371586`): rank1-all merged into the hotfix 15 proof window
+- New `hotfix15-proof-window.md`; rewrote `~/opentes3-work/hotfix15-graphics-proof.txt` (pass 281 copy kept as `.pre289`),
+  added a pass-289 block to `gfx-proof-env.sh` (`gfx_rank1_{high,mid}_off`, `gfx_rank1_minus`, `gfx_fxoff`; `bash -n` ok) and
+  a verdict table to `gfx-proof-verdicts.md`.
+- Rank1 ON in both legs of every look pair; its own A/B (all five switches off vs on) reuses the look `_on` boot as its ON leg,
+  high+mid x WebGL2+WebGPU: 4 extra runs. Bar: no worse (>= -0.3 ms p50 per view), no visual diff.
+- `[fx] off` check: `HARNESS_EXTRA_CONFIG='[fx]\noff = ["ssao"]'` (merged over every scenario's config by mp-harness.mjs),
+  one s989 WebGL2 high boot with page defaults; `?glglue=check` parity rides it. The `[fx]` code was not on OpenTES3 or the
+  rank1 fan branch at this pass: key name taken from the hotfix15-watch proposal, to be matched to the landed code.
+- Order: fail-fast boots (s1613 x2, s1614 x2, fxoff) -> 4 triples of s989 -> s990 stills x2 -> conditional attribution /
+  isolation. ~6 h 45 min on 1 lane planned, +up to ~2 h 40 conditional.
+- DECISIONS-PENDING row 1 moved from "ready for a yes" to "decided and shipping (hotfix 15)"; INDEX points at the window.
+  Notes only, no run, no bake.

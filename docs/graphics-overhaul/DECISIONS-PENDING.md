@@ -10,13 +10,16 @@ full table in the Archive below. Diffs: `~/opentes3-work/gfx-diffs-combined/` (c
 god rays + haze (`355639e45`), real water + HDR + SSAO (`8be17efb2`), iGPU cap (`3cf6baf4a`), materials.yaml warm-up
 (`cd3742f4b`), FXC loop fix for eyeadapt/godrays/ssao (`4b68e5eb0`). Cut order if over budget: high SSAO > HDR > god
 rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.md`.
-**Next ask (one engine bake, after hotfix 15's numbers):** row 1 rank1-all (largest frame win), then rows 22/37 water
+**Rank1-all (row 1) now ships in hotfix 15** (pass 289), with the served `[fx] off` switch and fx=/fam= telemetry; proof window
+`hotfix15-proof-window.md` (~6 h 45 min, 1 lane). **Next ask (one engine bake, after hotfix 15's numbers):** rows 22/37 water
 sky-only, 33 PBR-lite, 34 generated maps, 7 localmap, 24 travel prefetch.
 
 ## A. Decided and shipping (or live)
 
 | row | item | where | state |
 |---|---|---|---|
+| 1 | rank1-all CPU bundle (OT3-1503/1514/1513/1506/1502/1510), `rank1-all.diff` `fb4978c9dfe0` | coordinator landing; proof `hotfix15-proof-window.md` | hotfix 15, unproven; bar no worse + no visual diff |
+| - | served `[fx] off` list + fx=/fam= telemetry | coordinator landing; run 5 of the window | hotfix 15, unproven |
 | 2 | iGPU cap IG1/IG4 + FX1 (OT3-1499/1500), `rank2-all-r2.diff` | `3cf6baf4a`; s1614 `cdb44dd97` | hotfix 15, unproven |
 | 18 | OT3-1283 AA judge 4% alone (AA1-AA4) | `aaacef533` `686f6bdb5` `5337d9aed` `d120f037c` | live; s1068 run left |
 | 28 | god rays (high) + aerial haze (mid/high) by default | `355639e45` | hotfix 15 |
@@ -30,7 +33,6 @@ sky-only, 33 PBR-lite, 34 generated maps, 7 localmap, 24 travel prefetch.
 
 | row | item | diff / flip | cost | note |
 |---|---|---|---|---|
-| 1 | rank1-all (OT3-1503/1514/1513/1506/1502/1510) | `rank1-all.diff` | -5.6..-7.5 ms GL2, -4.5..-6.9 WebGPU | top ask |
 | 22 = 37 | OT3-1692 water sky-only reflection | `ws12-water.diff` | saves 0.2-1 ms, -7.5 MB | WGSL regen |
 | 33 | PBR-lite by default | `PBR_TIER_DEFAULTS = true` | +1.0 / +2.0 ms | warm fix now landed |
 | 34 | generated normal + gloss maps | `__genNormals` -> `TIER.genNormals` | ~0 ms, +48/+96 MB | warm fix landed |

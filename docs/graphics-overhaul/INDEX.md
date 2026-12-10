@@ -25,6 +25,8 @@ Next after these: SH2 PCF (row 25, `sw2-pcf-cascade0-r3.diff`), HiDPI HUD (6, `r
 TX1 (27), view distance 24576 (36), lightning (23, peer rebuild), tod ease (3), opt-in looks (10-17).
 Post-ship telemetry: [`hotfix15-watch.md`](hotfix15-watch.md); release note: [`hotfix15-whats-new.md`](hotfix15-whats-new.md).
 
+**Pass 289: rank 1 ships in hotfix 15** (coordinator landing it with the look defaults, iGPU cap, served `[fx] off`, fx=/fam=). Merged proof window, order and wall time (~6 h 45 min, 1 lane): [`hotfix15-proof-window.md`](hotfix15-proof-window.md). Row 1 of the open top 10 is now "shipping, unproven".
+
 **Rank 1 recheck (pass 288, head `196f37d2b`, after hotfix 15):** `rank1-all.diff` (sha `fb4978c9dfe0`) still passes
 `git apply --check` clean (the `pre171/182/204` copies do not; use only `rank1-all.diff`). Same-bake estimate on high,
 Arc A750: hotfix 15 is allowed up to +2.0/+3.0 ms p50/p95 ([`perf-budget.md`](perf-budget.md)); rank1's estimated saving
@@ -544,6 +546,7 @@ the demo split (OT3-1072).
 | **Plans only (no diff)** | OT3-1412 eyeshine ([`look-OT3-1412-plan.md`](look-OT3-1412-plan.md)), OT3-1649 part 2, loading-screen pipeline prewarm ([`webgpu-pipeline-prewarm-plan.md`](webgpu-pipeline-prewarm-plan.md)). |
 
 **Pass 286:** [`hotfix15-watch.md`](hotfix15-watch.md): hotfix-15 post-ship watch (what [telemetry] reaches the server, the VPS greps at 1 h/24 h/3 d, cut thresholds per tier/renderer/GPU class, fallback-by-family reading, one-line rollbacks; gaps: no fx=, no browser family, no renderer on frame-time metrics).
+**Pass 289:** [`hotfix15-proof-window.md`](hotfix15-proof-window.md): rank1-all merged into the hotfix 15 proof (rank1 on in both look legs; own A/B shares the look-on boot), served `[fx] off` check via HARNESS_EXTRA_CONFIG, ordered 19 runs, ~6 h 45 min on 1 lane.
 **Pass 285:** [`hotfix15-whats-new.md`](hotfix15-whats-new.md): hotfix-15 release note (players: what changes per tier/GPU, every URL off switch, weak-machine order; maintainer: commits, gates, rollback). Publish only after the proof and deploy.
 
 **Pass 283:** [`hotfix15-shader-portability.md`](hotfix15-shader-portability.md): godrays and SSAO also sample with implicit derivatives in loops (same class as eyeadapt; omwfx-fxc.test.ts fails on head for all three); everything else the hotfix-15 defaults reach is clean.
