@@ -624,7 +624,17 @@ namespace MWRender
         {
             const unsigned int rttSize = Settings::water().mRttSize;
 
-            mReflection = new Reflection(rttSize, mInterior);
+#ifdef __EMSCRIPTEN__
+            // OT3-1692 (WS2): an exterior reflection at detail 0 holds only the sky (calcNodeMask), which is
+            // low frequency and distorted by the waves: a 256 target looks the same as rtt size (1024 on
+            // mid/high) at 1/16 of the fill and memory. Interiors (detail clamped to 2) keep rtt size, and so
+            // does any exterior with geometry reflections opted back in (?refldetail=N).
+            const unsigned int reflectionRttSize
+                = reflectionIsSkyOnly() ? std::min(rttSize, 256u) : rttSize;
+#else
+            const unsigned int reflectionRttSize = rttSize;
+#endif
+            mReflection = new Reflection(reflectionRttSize, mInterior);
             mReflection->setWaterLevel(mTop);
             mReflection->setScene(mSceneRoot);
             if (mCullCallback)
@@ -807,7 +817,9 @@ namespace MWRender
         // 0 on desktop (real MSAA available there), so the desktop reflection stays pixel-identical.
         // (a separate integer enable-define because the GLSL preprocessor #if is integer-only)
 #ifdef __EMSCRIPTEN__
-        defineMap["reflectionBlurEnabled"] = "1";
+        // OT3-1692 (WS1): the blur exists for reflected geometry edges; a sky-only reflection has none, so
+        // it reads one tap (4 texture reads fewer per water pixel, same look).
+        defineMap["reflectionBlurEnabled"] = reflectionIsSkyOnly() ? "0" : "1";
         defineMap["reflectionBlur"] = "0.006";
 #else
         defineMap["reflectionBlurEnabled"] = "0";
@@ -896,6 +908,17 @@ namespace MWRender
         }
         if (mInterior != wasInterior && mReflection)
             mReflection->setInterior(mInterior);
+#ifdef __EMSCRIPTEN__
+        // OT3-1692: the reflection size and the blur define depend on interior/exterior; rebuild on the
+        // switch (a load screen, never per frame).
+        if (mInterior != wasInterior && mReflection)
+            updateWaterMaterial();
+#endif
+    }
+
+    bool Water::reflectionIsSkyOnly() const
+    {
+        return !mInterior && Settings::water().mReflectionDetail <= 0;
     }
 
     void Water::setHeight(const float height)

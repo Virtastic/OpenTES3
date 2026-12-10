@@ -89,6 +89,8 @@ namespace MWRender
 
         void updateWaterMaterial();
 
+        bool reflectionIsSkyOnly() const; // OT3-1692: exterior at reflection detail 0
+
     public:
         Water(osg::Group* parent, osg::Group* sceneRoot, Resource::ResourceSystem* resourceSystem,
             osgUtil::IncrementalCompileOperation* ico);
