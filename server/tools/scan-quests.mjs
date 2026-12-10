@@ -319,6 +319,34 @@ export function memberReadsOf(text) {
   return [...out].sort().map((k) => k.split('\u0000'));
 }
 
+/** OT3-1063 (finding 394): a stage written by an activator's own OnActivate (Sotha Sil's body,
+ *  Sotha_SothaSil: Journal TR_SothaSil 50 + `set state to 1`) together with a local of that same
+ *  activator that ANOTHER client script reads as `"<object>".<local>` (Sotha_Alma keeps Almalexia
+ *  disabled while "in_sotha_sil00".state is 0). A friend party-credited the stage never activated it,
+ *  so their copy of the local stayed 0 and the next scene never came for them. Returns
+ *  { quest: { index: [locals] } } for phase-quests.json creditLocals (finding 096's mirror). */
+export function activatorCreditLocals(stages, scripts, classes) {
+  const reads = new Map(); // object id -> Set(local), read by a script not attached to it
+  for (const [id, text] of scripts) {
+    if (classes[id]?.run !== 'client') continue;
+    const own = new Set(classes[id].attachedTo ?? []);
+    for (const [obj, v] of memberReadsOf(text)) if (!own.has(obj)) (reads.get(obj) ?? reads.set(obj, new Set()).get(obj)).add(v);
+  }
+  const out = {};
+  for (const st of Object.values(stages)) {
+    for (const e of st.effects ?? []) {
+      if (e.op !== 'set' || e.via || typeof e.source !== 'string' || !e.source.startsWith('script:')) continue;
+      const c = classes[e.source.slice(7)];
+      if (c?.run !== 'client' || c.analysis?.onActivate !== true) continue;
+      const name = String(e.args?.[0] ?? '').toLowerCase();
+      if (!name || !(c.attachedTo ?? []).some((o) => reads.get(o)?.has(name))) continue;
+      const row = ((out[st.quest] ??= {})[st.index] ??= []);
+      if (!row.includes(name)) { row.push(name); row.sort(); }
+    }
+  }
+  return out;
+}
+
 /** Finding 117 (OT3-1580): member-reads.json -- cellKey -> refKey -> [locals]: every placed ref
  *  whose local a CLIENT-class script reads as `<object>.<local>` (other than through its own
  *  attached script). A character's locals are filed per cell and replayed with that cell, so
@@ -2425,6 +2453,16 @@ export function scan(files, opts = {}) {
     }
   }
 
+  // OT3-1063 (finding 394): an activator's own local written with its stage and read by another
+  // script (Sotha Sil's body `state`, Almalexia's appearance): credited with the stage like 096's.
+  for (const [q, byIdx] of Object.entries(activatorCreditLocals(stages, db.scripts, classes))) {
+    if (!quests[q]) continue;
+    for (const [idx, names] of Object.entries(byIdx)) {
+      const row = ((quests[q].creditLocals ??= {})[idx] ??= []);
+      for (const n of names) if (!row.includes(n)) row.push(n);
+      row.sort();
+    }
+  }
   choicesAndChains(db, quests, stages);
 
   // Eligibility and kind: from the INFOs (any DIAL) whose result sets the quest's first stage.

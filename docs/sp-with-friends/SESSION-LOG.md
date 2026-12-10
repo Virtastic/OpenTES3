@@ -2038,3 +2038,10 @@ Next finding 409.
 - 2026-12-10, audit of finding 297 (on top of cherry-picked e8fbb6775): every retail member-variable reference classified (shared fighting actor / forked actor / causer-run object or global). Reads following the fighter are right; writes and "X"-> actions are not: finding 298 (OT3-1779) limits the fight branch to member reads by a living reader.
 
 - 2026-12-10, pass 176's open choice verified (on top of cherry-picked e8fbb6775, e9727ce59): every retail `set X.var` / `"X"->` aimed at an actor was scanned and classed (per-frame recompute, fight order, one-shot); a causer's write lost with a retired fork copy strands no quest (only the Mournhold museum curator's artifact line): finding 299 (OT3-1780), not a defect, no code. Scenario s1701 (unrun) written for finding 298: a shared thug killed by A during A's Dilborn fork counts on the original Dilborn (world.db memberVars and B's lscript:).
+
+## Pass (2026-12-10): Tribunal and Bloodmoon main lines for two friends, finding 394
+
+- Read against retail: TribEnd (Azura, weather personal per OT3-278), almaScript/Sotha_Alma (OnDeath 100 per 066/163
+  rules), Plague_Gedna (ModHealth one-shot, 124), Skaal siege / Hunt (covered by 036/110/163/176), water puzzles (ownwater).
+- **New: 394** (OT3-1781): an activator's own stage local (Sotha Sil's body `state`, the power box `PowerOn`) was not
+  credited with its stage; fixed in the scanner. Next finding 395.
