@@ -1951,15 +1951,24 @@ local eventHandlers = {
     MP_MailBox = function(data) toPlayer('MP_MailBox', data) end,
     MP_MailResult = function(data) toPlayer('MP_MailResult', data) end,
     -- The server already swapped both docs; make this engine match. `short` = what we were
-    -- told to give and no longer held (dropped in the doc's 2 s lag): the server logs it.
+    -- told to give and no longer held (consumed in the doc's lag): the server takes that much
+    -- back from the receiver (finding 392, trade.ts reclaim).
     MP_TradeApply = function(data)
         local player = playerScript()
         if not player then return end
         local inv = types.Actor.inventory(player)
         local short = {}
+        -- OT3-1063 finding 393: a spare copy goes before the worn one (the pack's order put
+        -- the equipped copy first, so giving one of two swords undressed the giver).
+        local worn = {}
+        local okE, eq = pcall(types.Actor.getEquipment, player)
+        if okE and type(eq) == 'table' then for _, o in pairs(eq) do worn[o] = true end end
         for _, r in ipairs(data.remove or {}) do
             local rid, left = worldmp.toLocal(r.id), r.n or 0
-            for _, item in ipairs(inv:getAll()) do
+            local order = {}
+            for _, item in ipairs(inv:getAll()) do if not worn[item] then order[#order + 1] = item end end
+            for _, item in ipairs(inv:getAll()) do if worn[item] then order[#order + 1] = item end end
+            for _, item in ipairs(order) do
                 if left <= 0 then break end
                 if item.recordId == rid then
                     local take = math.min(left, item.count or 1)

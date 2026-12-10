@@ -20909,6 +20909,32 @@ do
       and g:find('local revived = hpWas and hpWas <= 0 and hpNow and hpNow > 0', 1, true) ~= nil)
 end
 
+-- Finding 393: a trade (or a letter) giving one of two copies of a record took the worn one when
+-- it came first in the pack; the spare goes first, the worn copy only when nothing else is left.
+do
+  local removed = {}
+  local worn = { recordId = 'iron_sword', count = 1, tag = 'worn', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
+  local spare = { recordId = 'iron_sword', count = 1, tag = 'spare', remove = function(self, n) removed[#removed + 1] = self.tag .. n end }
+  local inv = { getAll = function() return { worn, spare } end }
+  local sent = {}
+  local names = { playerScript = function() return {} end,
+    types = { Actor = { inventory = function() return inv end, getEquipment = function() return { [16] = worn } end } },
+    worldmp = { toLocal = function(x) return x end }, world = { createObject = function() return { moveInto = function() end } end },
+    mp = { sendEvent = function(n, b) sent[#sent + 1] = b end } }
+  local fn = excerpt('./openmw/files/data/scripts/mp/global.lua', '    MP_TradeApply = function(data)\n', '\n    end,\n',
+    'local t = {', 'end }\nreturn t.MP_TradeApply', names)
+  if fn then
+    fn()({ id = 1, remove = { { id = 'iron_sword', n = 1 } } })
+    check('finding 393: a trade giving one of two copies takes the spare, not the worn one', removed[1] == 'spare1' and #removed == 1, table.concat(removed, ','))
+    removed = {}
+    fn()({ id = 2, remove = { { id = 'iron_sword', n = 2 } } })
+    check('finding 393: giving both takes the spare first, then the worn one, with nothing short',
+      removed[1] == 'spare1' and removed[2] == 'worn1' and #(sent[#sent].short) == 0, table.concat(removed, ','))
+  else
+    check('finding 393: MP_TradeApply is where this test expects it', false)
+  end
+end
+
 -- Finding 35: retry.teleport ran onLanded unguarded on the immediate path.
 do
   package.loaded['scripts.mp.retry'] = nil
