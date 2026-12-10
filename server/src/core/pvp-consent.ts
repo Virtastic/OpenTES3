@@ -114,6 +114,7 @@ export class PvpConsent {
     }
     const was = duel !== undefined || this.flagged.has(p.id);
     this.flagged.delete(p.id);
+    this.duelDeaths.delete(p.id); // finding 350: the session id is recycled; the mark is not
     if (was) this.d.changed?.();
     for (const k of this.asks.keys()) if (k.startsWith(`${p.id}>`) || k.endsWith(`>${p.id}`)) this.asks.delete(k);
   }

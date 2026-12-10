@@ -2881,6 +2881,9 @@ export class WorldState {
   authorityReleaseEverything(playerId: number, cellKey: string | undefined, connected: boolean): void {
     // Finding 188: a character's private calming of a shared actor ends with their session.
     for (const [k, m] of this.privateAi) if (m.delete(playerId) && m.size === 0) this.privateAi.delete(k);
+    // Finding 350: the session's rate buckets go with it (they leaked until the 16-bit id wrapped,
+    // and a recycled id inherited a stranger's window).
+    for (const m of [this.actorSpawnsBy, this.placesBy, this.positionClaimsBy, this.travelClaimsBy, this.confiscations]) m.delete(playerId);
     const cells = new Set<string>(this.authority.cellsHeldBy(playerId));
     if (cellKey) for (const c of loadedCells(cellKey)) cells.add(c);
     for (const c of cells) this.authorityLeave(playerId, c, connected);

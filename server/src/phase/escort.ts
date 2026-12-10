@@ -189,6 +189,7 @@ export class EscortForks {
     this.count('capped');
     log('warn', 'phase.escort_capped', { home, refKey, player: p.id, why, effect: 'no escort started; the shared NPC is untouched; the script may order again' });
     const now = this.now();
+    if (this.told.size > 256) for (const [k, t] of this.told) if (t <= now - 10_000) this.told.delete(k); // finding 350
     if ((this.told.get(p.id) ?? -Infinity) <= now - 10_000) { this.told.set(p.id, now); this.deps.tell?.(p.id, ESCORT_REFUSED_TEXT); }
     return 'capped';
   }
