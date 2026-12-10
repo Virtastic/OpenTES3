@@ -2031,3 +2031,6 @@ Next finding 399.
 - **Finding 408 (OT3-1806), fixed:** the newest Welcome owns the character's stored outbox; an older tab stops writing it. Lua runner (failed first).
 - **Checked, no defect:** server dedup across sessions (per-character oseq in the shared doc cache; the old session closes synchronously before the new Welcome's ack); resume-over-live cannot target the newer tab (the superseded session's token leaves `sessions` at cleanup).
 Next finding 409.
+## Pass (2026-12-10): pass 174's Heart lead, finding 297
+
+- **Finding 297 (OT3-1778), real, fixed (engine and peer).** Member-variable reads of a named object (`"heart_akulakhan".countHits`) went through `getMemberLocals` -> `World::getPtr(id)` with no `phaseView`, and the shared dagoth_ur_2's causer-less script read the original Heart (countHits 0) while A's blows counted on A's fork: Fire Shield kept after the Heart fell. Member reads now go through `phaseView`, and a shared actor's causer-less read follows the avatar it fights. Lua runner test; s1700 written, unrun.

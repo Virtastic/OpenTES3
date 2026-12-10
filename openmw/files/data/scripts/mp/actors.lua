@@ -3769,6 +3769,10 @@ function actors.tick(now)
                     -- effect reached the puppet's MagicEffects AND the draw, not only the relay.
                     local li = fx:getEffect('light')
                     row.light = li and li.magnitude or 0
+                    -- Finding 297 (s1700): Fire Shield (dagoth_ur_2's dagoth_ur_shield_01 while the
+                    -- Heart he reads has countHits 0), as the holder's effects reach this body.
+                    local fs = fx:getEffect('fireshield')
+                    row.fshield = fs and fs.magnitude or 0
                 end)
                 if mp.testActorFade then
                     pcall(function()

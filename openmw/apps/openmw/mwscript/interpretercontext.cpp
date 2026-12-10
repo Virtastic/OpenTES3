@@ -25,6 +25,7 @@
 
 #include "globalscripts.hpp"
 #include "locals.hpp"
+#include "ref.hpp"
 
 namespace MWScript
 {
@@ -54,7 +55,8 @@ namespace MWScript
         }
         else
         {
-            const MWWorld::Ptr ptr = getReferenceImp(id, false);
+            // Finding 297: the reader's fork of a named object, as an explicit "X"-> (ref.cpp).
+            const MWWorld::Ptr ptr = phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false));
 
             id = ptr.getClass().getScript(ptr);
 
@@ -72,7 +74,8 @@ namespace MWScript
         }
         else
         {
-            const MWWorld::Ptr ptr = getReferenceImp(id, false);
+            // Finding 297: the reader's fork of a named object, as an explicit "X"-> (ref.cpp).
+            const MWWorld::Ptr ptr = phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false));
 
             id = ptr.getClass().getScript(ptr);
 
