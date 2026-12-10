@@ -1,0 +1,61 @@
+# Hotfix 16 plan: round 3 (rows 39-43) plus round 2 carry-overs (OT3-1065, pass 295)
+
+Notes only. Nothing here is baked, swept or deployed by this note. Diffs live in
+`~/opentes3-work/gfx-diffs-combined/` (outside the repo).
+
+## 1. Pre-flight finding: the `-D__EMSCRIPTEN__` syn-hooks failure on head (pass 294) is the stub, not the code
+
+Pass 294 saw `renderingmanager.cpp` fail syn-hooks under `-D__EMSCRIPTEN__` on head, near line 860. Verdict: **no build
+defect, no fix diff needed** (so no `emasm-860.diff`).
+
+- Line 855-858 is a `MAIN_THREAD_ASYNC_EM_ASM` (OT3-1157, `a7b8918b1`, `globalThis.__omwGenMaps`). It has 4 args
+  (`$0..$3`, under the 16 limit), and the object literal's commas sit inside `({ ... })`, so the preprocessor sees exactly
+  one code argument plus four values. `server/test/emasm-args.test.ts` already scans `MAIN_THREAD_(ASYNC_)?EM_ASM` bodies
+  for both `$N > 15` and bare commas, and passes 4/0 on head. Adding a case would duplicate what it already covers.
+- The host stub (`~/opentes3-work/syn-inc/stub/emscripten.h`) defined `EM_ASM`, `EM_ASM_INT`, `EM_ASM_DOUBLE` only. With
+  `MAIN_THREAD_ASYNC_EM_ASM` undefined, g++ parsed the call as a function call and the JS body as C++
+  ("`x` was not declared"); a minimal repro gives the same error. The next gap was `emscripten_run_script` (line 1736).
+- **Stub fixed (pass 295, outside the repo):** both stub headers (and `gfx-diffs-combined/emstub/emscripten.h`) now also
+  define `MAIN_THREAD_EM_ASM`, `MAIN_THREAD_ASYNC_EM_ASM`, `MAIN_THREAD_EM_ASM_INT/_DOUBLE`, `EM_ASM_PTR` and declare
+  `emscripten_run_script{,_int,_string}`. `renderingmanager.cpp` is now ok in all three modes.
+- **syn-hooks.sh** takes extra modes from the env: `SYN_EXTRA_MODES="-D__EMSCRIPTEN__" syn-hooks.sh <tree> <files>`.
+- **Stub instructions:** when a `-D__EMSCRIPTEN__` FAIL names a JS identifier or an `emscripten_*` symbol as undeclared,
+  it is a stub gap: add the macro as `((void)0)` / `0` or the `extern "C"` declaration to both stub headers and rerun. It is
+  a real defect only when `emasm-args.test.ts` fails (`$16+` or a bare comma, the OT3-1340 / `8093645c3` class) or the
+  error names a C++ symbol. The real build is the bake; the stub only catches C++ errors in `#ifdef __EMSCRIPTEN__` code.
+
+## 2. Contents
+
+Apply order (each `git apply --check` clean stacked, pass 294): r3-39 -> r3-40 -> r3-41 -> r3-42 -> r3-43, then the carry-overs.
+
+| order | item | diff | rebake | off switch |
+|---|---|---|---|---|
+| 1 | 39 distant land on high | `r3-39-distantland.diff` | page only | `?distland=0`, `[fx] off distland` |
+| 2 | 40 wind sway (+ shadow caster) | `r3-40-wind.diff` | engine | `?wind=0`, `[fx] off wind` |
+| 3 | 41 shore tint (`waterLook.w`) | `r3-41-shore.diff` | engine | `?shore=0`, `[fx] off shore` |
+| 4 | 42 procedural stars | `r3-42-stars.diff` | engine | `?stars=0`, `[fx] off stars` |
+| 5 | 43 SMAA in edgeaa's slot | `r3-43-smaa.diff` | engine (omwfx in openmw.data) | `?smaa=0`, `[fx] off smaa` |
+| 6 | round 2 carry-over: SW2 4-tap PCF cascade 0 (row 25) | `sw2-pcf-cascade0-r3.diff` | engine | `?shadowpcf=0` |
+| 7 | round 2 carry-over: skin wrap/rim (row 38) | `skin1-wrap-rim-r2.diff` | engine | per row 38 |
+
+Rows 6-7 are round-2 work that did not land (rank2-all landed as `3cf6baf4a`, so SW2's precondition holds). Both add 0
+WebGPU permutations (pass 279). They join hotfix 16 only if round 2's landing has not taken them; re-run `git apply --check`
+on the head of the day for the whole stack before the bake, and drop either one rather than hold the round-3 rows
+("ship what is ready"). Gate for the C++ files: syn-hooks in 4 modes (`SYN_EXTRA_MODES="-D__EMSCRIPTEN__"`, with and
+without hooks), `emasm-args.test.ts`, scene keys 195 unchanged, smaa WGSL validates.
+
+## 3. Proof window additions (1 lane, `HARNESS_LANES=1`, GPU; both renderers)
+
+On top of the hotfix 15 window (`hotfix15-proof-window.md`), one bake:
+
+| look call | scenario | what to read | A/B |
+|---|---|---|---|
+| 39 distant land | s994 far shore, s992 crossing | draw calls +<=10%, memory +<=60 MB, p95 not worse | `?distland=0` |
+| 40 wind | s1280 Ascadian Isles grove + Bitter Coast stills, s989 mid/high | treetop amplitude (8 units) and banner pivot look right; shadows sway with the caster (no swim); cost <= +0.15 mid / +0.25 high ms | `?wind=0` |
+| 41 shore | s990 Seyda Neen + **Bitter Coast** stills, s989 coast | Seyda Neen shallows turquoise, Bitter Coast stays murky, no double tint with uwcolor/foam | `?shore=0` |
+| 42 stars | s990 clear night + overcast night | star density call (not a noisy sky), hidden under clouds | `?stars=0` |
+| 43 SMAA vs edgeaa | s990 rooftop/fence edge stills, s989 high | boot log `[pp] anti-aliasing pass smaa`; edges vs the edgeaa still on the same bake; <= +0.3 ms | `?smaa=0` (falls back to edgeaa) |
+| 6 SW2 | s993 turn/walk/stand, s1280 0-14 m band | not worse than `&shadowpcf=0` | `?shadowpcf=0` |
+
+Estimated extra wall time: about 2 h 30 min on 1 lane (A/B legs share boots where the scenario allows). Every leg also checks
+the served `[fx] off <name>` kill line for its row.

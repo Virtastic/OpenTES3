@@ -28,6 +28,7 @@ TX1 (27), view distance 24576 (36), lightning (23, peer rebuild), tod ease (3), 
 Post-ship telemetry: [`hotfix15-watch.md`](hotfix15-watch.md); release note: [`hotfix15-whats-new.md`](hotfix15-whats-new.md).
 
 **Pass 289: rank 1 ships in hotfix 15** (coordinator landing it with the look defaults, iGPU cap, served `[fx] off`, fx=/fam=). Merged proof window, order and wall time (~6 h 45 min, 1 lane): [`hotfix15-proof-window.md`](hotfix15-proof-window.md). Row 1 of the open top 10 is now "shipping, unproven".
+**Pass 295:** [`hotfix16-plan.md`](hotfix16-plan.md): hotfix 16 = round 3 rows 39-43 + round-2 carry-overs SW2 (25) and skin (38), proof window additions; the head `-D__EMSCRIPTEN__` syn-hooks FAIL was the host stub (no `MAIN_THREAD_ASYNC_EM_ASM`), not a build defect.
 
 **Rank 1 recheck (pass 288, head `196f37d2b`, after hotfix 15):** `rank1-all.diff` (sha `fb4978c9dfe0`) still passes
 `git apply --check` clean (the `pre171/182/204` copies do not; use only `rank1-all.diff`). Same-bake estimate on high,

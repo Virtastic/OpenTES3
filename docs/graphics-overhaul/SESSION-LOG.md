@@ -2988,3 +2988,13 @@ fences with smaa vs edgeaa (43). Read `[pp] anti-aliasing pass smaa` in the boot
 Look calls still to make: the sway amplitude (8 units at the treetop) and the banner pivot assumption (|z| from origin); the star
 density. The sway shows only where trees are not merged: paged trees beyond the active grid stay still (round3 risk, unchanged).
 Notes only, no run, no bake.
+
+## Pass 295 (2026-12-10): EM_ASM verdict + hotfix 16 plan
+
+- renderingmanager.cpp ~860 `-D__EMSCRIPTEN__` FAIL: stub only. The `MAIN_THREAD_ASYNC_EM_ASM` (OT3-1157) has 4 args and
+  parenthesised commas; emasm-args.test.ts 4/0 on head. The host stub lacked the MAIN_THREAD_* macros and
+  `emscripten_run_script`; both added to the stub (outside the repo), syn-hooks.sh gained `SYN_EXTRA_MODES`; the file is now ok
+  in plain, TEST_HOOKS and `__EMSCRIPTEN__`. No emasm-860.diff (no defect).
+- New `hotfix16-plan.md`: order r3-39..43, then SW2 (row 25) and skin (row 38) as round-2 carry-overs; proof window
+  additions (wind look call, star density, SMAA vs edgeaa, shore on the Bitter Coast, distant land cost, SW2). Notes only,
+  no run, no bake.
