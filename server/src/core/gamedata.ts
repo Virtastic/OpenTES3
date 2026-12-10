@@ -293,6 +293,15 @@ export function buildPeerSettings(opts: { meshCleanup?: boolean; meshCollisionFi
     'texture atlas = false',
     // OT3-1131: the fix list's collision entries, the same value the browsers are told.
     `mesh fix collision = ${opts.meshCollisionFixes === true ? 'true' : 'false'}`,
+    // OT3-1063 finding 292: WALKERS STEER ROUND WHO STANDS IN THE ROAD. With the engine default
+    // (off) a walker had only ObstacleCheck's blind side-steps, and an actor standing still was an
+    // obstacle for as long as it stood: s1570's AiTravel wedged 50 s on the Imperial Templar who
+    // stands on Ebonheart's causeway, and a friend's avatar parked on a bridge stopped an escort the
+    // same way. Every player sees the peer's motion, so it is the peer that must steer. Avatars and
+    // puppets are never steered (actors.cpp predictAndAvoidCollisions); idle wanderers give way.
+    '[Game]',
+    'NPCs avoid collisions = true',
+    'NPCs give way = true',
     '',
   ].join('\n');
 }

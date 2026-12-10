@@ -1672,6 +1672,11 @@ namespace MWMechanics
             const MWWorld::Ptr& ptr = cached.mPtr;
             if (ptr == player)
                 continue; // Don't interfere with player controls.
+            // OT3-1063 finding 292 (the sim peer turns this on): an avatar moves by its player's
+            // input and a puppet by its holder's stream; a correction here would steer them off the
+            // pose their owner sees. Both are still actors the others steer round.
+            if (MWMP::isAvatar(ptr.getCellRef().getRefNum()) || MWMP::isPuppet(ptr.getCellRef().getRefNum()))
+                continue;
 
             const float maxSpeed = cached.mMaxSpeed;
             if (maxSpeed == 0.0)

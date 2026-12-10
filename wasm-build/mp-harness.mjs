@@ -493,6 +493,8 @@ function startSimPeer(port, password, cellKey, gameDataDir, watch) {
   writeFileSync(join(cfgDir, 'settings.cfg'),
     '[Video]' + NL + 'framerate limit = 20' + NL + 'vsync mode = 0' + NL
     + '[Shadows]' + NL + 'enable shadows = false' + NL
+    // OT3-1063 finding 292: walkers steer round who stands in the road, as in production.
+    + '[Game]' + NL + 'NPCs avoid collisions = true' + NL + 'NPCs give way = true' + NL
     );
   // THE PEER MUST RUN THE SCRIPTS UNDER TEST, not the ones baked into its image.
   //

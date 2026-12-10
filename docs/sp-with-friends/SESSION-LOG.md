@@ -1609,3 +1609,8 @@ Read every FAIL/FLAKY of `~/opentes3-work/logs/proof13b.out` (8093645c, the newe
 | s1570 FLAKY | open, not enough evidence: try 1's walker "vilamon" stood 30 s mid-causeway (11723,-100713,1332) on the first, non-brink leg with no cliff yield/stand line on the peer; try 2 (maline masolaude) walked all three legs. The a1 server log holds no peer AI lines for the walk. Watch the next run; not ticketed. | - |
 
 - **Finding 291 (OT3-1739), scenario fault, fixed:** keepFull on A, B, C, A paused only for the claw window, noDeath checks. s1575plan.test.ts (failed first). No rebake, no peer rebuild.
+
+## Pass (2026-12-10): s1570 FLAKY triaged, finding 292
+
+- **s1570 try 1 (proof 13b):** real, not timing. vilamon stood 63 u from `imperial templar_ebon` (ESM 11662,-100693) on the causeway, wedged against the parapet. **Finding 292 (OT3-1740), fixed:** the peer turns on `NPCs avoid collisions` + `give way`; avatars and puppets are never steered. peeravoid.test.ts (failed first). Peer rebuild needed; no client-Lua change.
+- **Hunt, puppets as obstacles:** before 292 an AFK friend's avatar in a road blocked a peer walker the same way (only ObstacleCheck side-steps). Now walkers steer round avatars; avatars themselves are not steered.
