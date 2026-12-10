@@ -18,4 +18,4 @@
   trade and cannot accept.
 - **Proof:** `server/test/tradedeath.test.ts`. It failed before the fix and passes after. The
   `trade*`, `downed*`, deathwait and respawn tests also pass. Needs a peer (tier2) rebuild; no
-  engine rebake. OT3-1749. Scenario: none (s1780-s1789 unused).
+  engine rebake. OT3-1749. Scenario: s1780 (written, not run).
