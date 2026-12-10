@@ -166,21 +166,27 @@ export class PhaseBudget {
     return best ? [best[0], best[1]] : undefined;
   }
 
-  /** Can (cellKey, key) be admitted now, giving up idle slots if that makes room? */
+  /** Can (cellKey, key) be admitted now, giving up idle slots if that makes room? Nothing is given
+   *  up unless the admission then goes through (OT3-1063 finding 340: a cell victim released for a
+   *  waiter the region cap still refused dropped a friend's overlay and re-sent the cell for nothing). */
   private makeRoom(cellKey: string, key: string, changed: Set<string>): boolean {
-    if ((this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell) {
-      const v = this.idleVictim({ cellKey });
-      if (!v) return false;
-      this.release(v[0], v[1]);
-      changed.add(v[0]);
-    }
+    const cellVictim = (this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell ? this.idleVictim({ cellKey }) : undefined;
+    if ((this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell && !cellVictim) return false;
     const region = this.deps.regionOf(cellKey);
     const r = this.regionKeys.get(region);
+    let regionVictim: [string, string] | undefined;
     if (!r?.has(key) && (r?.size ?? 0) >= this.caps.perRegion) {
-      const v = this.idleVictim({ region });
-      if (!v) return false;
-      this.release(v[0], v[1]);
-      changed.add(v[0]);
+      // The cell victim frees a region bit itself when its key is held by that cell alone.
+      const cellFreesBit = cellVictim !== undefined && r?.get(cellVictim[1]) === 1;
+      if (!cellFreesBit) {
+        regionVictim = this.idleVictim({ region });
+        if (!regionVictim) return false;
+      }
+    }
+    if (cellVictim) { this.release(cellVictim[0], cellVictim[1]); changed.add(cellVictim[0]); }
+    if (regionVictim && this.admitted.get(regionVictim[0])?.has(regionVictim[1])) {
+      this.release(regionVictim[0], regionVictim[1]);
+      changed.add(regionVictim[0]);
     }
     return true;
   }

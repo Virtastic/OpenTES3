@@ -185,6 +185,22 @@ test('budget: the region cap counts distinct keys across cells and frees a bit o
   assert.deepEqual(b.activeKeys('w3'), ['k4']);
 });
 
+// OT3-1063 finding 340: a waiter blocked by the REGION cap first gave up a cell-mate's idle slot
+// (inside its grace) and was then refused anyway, so that slot was dropped for nothing: the cell
+// was re-sent to the peer and the friend's overlay there vanished, on every walk-off.
+test('budget: an idle slot is never given up for a waiter the region cap still refuses', () => {
+  let now = 0;
+  const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 1, perRegion: 2, releaseGraceMs: 30_000 }, { regionOf: () => 'r', now: () => now });
+  // k2 is held in B and in C (one engine bit), k1 in A: the region's 2 bits are taken.
+  b.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(1)], ['C', 'k2', D(1)]]));
+  assert.deepEqual([b.activeKeys('A'), b.activeKeys('B'), b.activeKeys('C')], [['k1'], ['k2'], ['k2']]);
+  now = 1_000; // k2's friend in B walks off (online, inside the grace); a newcomer k3 arrives in B
+  const changed = b.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(0, 1)], ['C', 'k2', D(1)], ['B', 'k3', D(1)]]));
+  assert.equal(b.isCapped('B', 'k3'), true, 'k3 waits: releasing B\'s k2 frees no region bit');
+  assert.deepEqual(b.activeKeys('B'), ['k2'], 'k2 keeps its slot in B: giving it up admitted nobody');
+  assert.equal(changed.has('B'), false, 'nothing re-sent to the peer');
+});
+
 test('budget: the alert fires once per crossing and is a gauge an operator can alert on', () => {
   const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 2, alertPerCell: 2 }, { regionOf: () => 'r', now: () => 0 });
   b.reconcile(demandOf([['X', 'a', D(1)], ['X', 'b', D(1)]]));
