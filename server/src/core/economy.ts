@@ -14,6 +14,20 @@ import type { Player } from './players';
 
 export type GoldSource = 'loot' | 'merchant' | 'quest' | 'trade' | 'admin' | 'other';
 export const GOLD_ID = 'gold_001';
+/** OT3-1063 finding 390: the most one record may hold in a pack, as a PlayerInventory declaration
+ *  may carry it (core/playerstate.ts MAX_GOLD / MAX_DECLARED_STACK). A server move (trade, mail)
+ *  never puts a pack above it: over it, every later declaration of that record is malformed and
+ *  the stored count stands for good (spent gold comes back at the next relog). */
+export const PACK_GOLD_CAP = 100_000_000;
+export const PACK_STACK_CAP = 1_000_000;
+export function packCap(id: string): number { return id.toLowerCase() === GOLD_ID ? PACK_GOLD_CAP : PACK_STACK_CAP; }
+/** The first record of `inv` (summed per id) above packCap, or undefined. */
+export function overPackCap(inv: readonly { id: string; n: number }[]): string | undefined {
+  const sum = new Map<string, number>();
+  for (const i of inv) sum.set(i.id.toLowerCase(), (sum.get(i.id.toLowerCase()) ?? 0) + i.n);
+  for (const [id, n] of sum) if (n > packCap(id)) return id;
+  return undefined;
+}
 export const GOLD_HINT_MS = 30_000;
 
 // OT3-379: lifetime gold into / out of player inventories, every source but player trades

@@ -28,7 +28,7 @@ import type { Player } from './players';
 import type { LValue } from '../proto/lser';
 import { log } from '../log';
 import { metrics } from '../metrics';
-import { countTrade } from './economy';
+import { countTrade, overPackCap } from './economy';
 import { itemSources } from './itemsource';
 import { departures } from './departures';
 import { moveStolen, type StolenEntry } from './stolen';
@@ -329,6 +329,14 @@ export class Trades {
     }
     const nextA = add(sub(invA, t.a.offer), t.b.offer);
     const nextB = add(sub(invB, t.b.offer), t.a.offer);
+    // OT3-1063 finding 390: a swap never lifts a stack past what a declaration may carry.
+    const overA = overPackCap(nextA), overB = overPackCap(nextB);
+    if (overA || overB) {
+      const why = `too_much:${overA ?? overB}`;
+      log('warn', 'trade.cancelled', { id: t.id, by: overA ? t.a.p.name : t.b.p.name, why, a: t.a.p.name, b: t.b.p.name });
+      for (const s of [t.a, t.b]) this.d.send(s.p, 'TradeEnd', { ok: false, why });
+      return;
+    }
     // ITEM STATE MOVES WITH THE ITEM (economy fix 3): the given stacks' wear, charge and soul
     // leave the giver's buckets (from the head: the client removes the first stacks it finds,
     // and buckets are in inventory order) and join the receiver's, so a trade is not a repair,
@@ -500,6 +508,9 @@ export class Trades {
   escrowIn(p: Player, load: EscrowLoad, mailId: number, fromName: string, rows: () => void): boolean {
     const give = mergeItems(load.items);
     const prev = this.snapshot(p.charId);
+    // OT3-1063 finding 390: the letter keeps what the pack could not carry (collect refused).
+    const over = overPackCap(add(prev.inv, give));
+    if (over) { log('warn', 'mail.collect_refused', { player: p.name, mail: mailId, why: `too_much:${over}` }); return false; }
     const states = cloneStates(prev.states);
     fitStates(states, prev.inv, p.name); // OT3-990
     moveStates(cloneStates(load.states), states, give);
