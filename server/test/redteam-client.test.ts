@@ -983,7 +983,9 @@ test('OT3-278 a base over 100 after creation is clamped per key, the rest lands'
   assert.equal(c.inbox.events.filter((e) => e.name === 'StateRefused').length, 0);
   await server.flush();
   const sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills;
-  assert.deepEqual(sk, { acrobatics: 110, longblade: 31 }); // OT3-589: the bound is 110
+  // Finding 360 (OT3-1753) raised a stored character's bound to 200, so 115 is no longer cut at 110;
+  // the per-stat raise bucket (15 points) still paces the +17 jump: 98 + 15 = 113, and the honest key lands.
+  assert.deepEqual(sk, { acrobatics: 113, longblade: 31 });
 });
 
 // F13: a skill raise used to wait for the 45 s sweep, so a world-process crash lost it. It is
