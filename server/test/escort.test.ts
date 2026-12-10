@@ -279,6 +279,24 @@ test('finding 210: the copy follows the leader again after a relog, or a member 
   assert.equal(r.escorts.of('b', NPC)!.playerId, 2);
 });
 
+test('finding 296: the leader dies mid-escort and respawns far away; the member beside the copy walks it on', () => {
+  const r = rig({ party: { a: ['b'] } });
+  r.add(1, 'a'); r.add(2, 'b');
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC), 'forked');
+  const k = r.index.keyOf('a', HOME)!;
+  // a dies: the body lies beside the copy through the death wait, which keeps following it
+  r.tick(60_000); r.escorts.sweep();
+  assert.equal(r.variants.get(HOME, NPC, k)!.follow, 1, 'a body beside the copy is still the leader');
+  // the respawn puts a (same session) at the respawn point, far from the copy; b is beside it
+  r.players.get(1)!.cellKey = 'Seyda Neen, Census and Excise Office';
+  r.escorts.sweep();
+  assert.equal(r.variants.get(HOME, NPC, k)!.follow, 1, 'a brief absence (a door crossing) does not hand it over');
+  for (let i = 0; i < 10; i++) { r.tick(2_000); r.escorts.sweep(); }
+  assert.equal(r.variants.get(HOME, NPC, k)!.follow, 2, 'the member beside the copy takes the escort on');
+  assert.equal(r.escorts.of('b', NPC)!.playerId, 2);
+  assert.ok(r.escorts.of('a', NPC), 'a is still a member of the escort');
+});
+
 test('not phase-relevant: no fork (the shared one-owner follower claim decides)', () => {
   const r = rig();
   r.add(1, 'a');

@@ -61,6 +61,8 @@ import type { ForkPlayer } from './fork';
 
 export const ESCORT_REFUSED_TEXT = msg('srv.escort.refused');
 export const ESCORT_GRACE_MS = 120_000;
+/** Finding 296: how long the followed leader may be away from the copy before a member beside it takes it on. */
+export const LEAD_AWAY_MS = 15_000;
 const CONTENT_REF = /^c:\d+:\d+$/;
 
 export type Pose = { x: number; y: number; z: number; rotZ: number };
@@ -84,6 +86,8 @@ export interface Escort {
   pose?: Pose;
   since: number;
   awaySince?: number;
+  /** Finding 296: since when the followed leader is away from the copy (undefined = beside it). */
+  leadAwaySince?: number;
 }
 
 export interface EscortDeps {
@@ -294,12 +298,22 @@ export class EscortForks {
    *  or beside its cell, else to another member's there (the party walks it on). */
   private rebindFollow(e: Escort): void {
     const cur = this.deps.player(e.playerId);
-    if (cur && cur.system !== true && e.members.includes(cur.charId)) return;
+    if (cur && cur.system !== true && e.members.includes(cur.charId)) {
+      // OT3-1063 finding 296: a leader who died mid-escort and respawned far away (same session)
+      // left the copy following them across the world while a member beside it stood with a
+      // frozen escort that never counted as abandoned. Vanilla's escort follows "the player",
+      // the one beside it: after LEAD_AWAY_MS away (a door crossing reports the copy's new cell
+      // within a sweep or two), a member beside the copy takes it on.
+      if (this.deps.near(cur.charId, e.cellKey)) { e.leadAwaySince = undefined; return; }
+      e.leadAwaySince ??= this.now();
+      if (this.now() - e.leadAwaySince < LEAD_AWAY_MS) return;
+    }
     const live = [...this.deps.online()].filter((p) => p.system !== true && p.bot !== true
       && e.members.includes(p.charId) && this.deps.near(p.charId, e.cellKey));
     const lead = live.find((p) => p.charId === e.members[0]) ?? live[0];
     if (!lead || lead.id === e.playerId) return;
     e.playerId = lead.id;
+    e.leadAwaySince = undefined;
     this.deps.requestVariant(e.cellKey, e.refKey, e.phase, { follow: lead.id });
     this.count('rebound');
     log('info', 'phase.escort_rebound', { id: e.id, refKey: e.refKey, player: lead.id, charId: lead.charId });

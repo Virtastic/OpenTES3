@@ -1631,3 +1631,22 @@ Read every FAIL/FLAKY of `~/opentes3-work/logs/proof13b.out` (8093645c, the newe
 - **Finding 295 (OT3-1766), fixed:** held stuck arrows are saved in the cell doc (stuckArrows), so a restart keeps them. arrowstuck.test.ts (failed first). Peer rebuild.
 - **s1681 (unrun):** A shoots a scrib dead; B's copy has none of A's arrows; A's gives back what the server logged stuck.
 - **Audited, no defect:** missed projectiles vanish (no world item to share), enchanted arrows cast once on the peer and are never stored, thrown weapons share 294's path.
+
+## Consolidated (2026-12-10): today's parallel multiplayer hunt, findings 300-393
+
+Summarised from INDEX.md (no new claims; see each finding's file):
+- **Parties (300-302):** stale invites from non-leaders (300), a re-invited anchor silently re-anchored (301), a summon/group travel pulling a member out of a conversation or arrest (302). Peer rebuild.
+- **Sessions and reconnect (310-314):** resume spent the per-IP password budget (310), a kicked session held a trade (311), Levitate/Water Breathing lost at logout (312), warm-resume rubber-band (313), a refused cell change saved a mismatched cell/position (314).
+- **Text sanitising (320-322):** mail, reports, custom class names stripped of bidi/zero-width/control characters.
+- **Strongholds and cell reset (330-331):** shelf trophies takeable and capped away (330), a cell reset dropped restock and plant rolls (331).
+- **Phase budget and escorts (340-342):** idle slots and region waiters (340, 341), an escort copy left in the old phase after a stage write (342).
+- **Server scale (350-351):** per-player rate buckets leaked (350), relay accounting cost (351).
+- **Stats (360-362):** base stats past 110 clamped (360), a refused level-up quarantined the next one (361), soul-gem recharge not a defect (362).
+- **Death and downed (370-371):** death did not end a trade (370), a mid-air downed revive spot (371).
+- **Puppets (380-382):** flying/swimming copies stuck to the floor (380), phantom swings with a menu open (381), knockdown not shown to friends (382).
+- **Trade and mail (390-393):** gold past the declarable cap (390), erased sender's mail lost (391), consumed-at-trade duplication (392), worn copy given instead of the spare (393).
+
+## Pass (2026-12-10): dying during a scripted quest scene, finding 296
+
+- **Finding 296 (OT3-1777), fixed:** a partied escort's leader died and respawned far away; the copy kept following them and the friend beside it had a frozen escort, never abandoned. Now a member beside the copy takes it on after 15 s of the leader's absence. escort.test.ts (failed first). Server only (peer image); no rebake.
+- **Audited, no defect:** a ForceGreeting sequence (cariushuntScript: client locals survive the respawn, the greeting re-fires on return; the stage was written when it opened) and a quest fight / ambush (the fork is dropped after the respawn, the actor stands whole again for that character; the friend's world untouched). No scenario written (s1682/s1700-s1709 left free).
