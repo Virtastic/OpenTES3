@@ -467,6 +467,10 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   return { changed, dropped };
 }
 
+function copyLevStock(l: NonNullable<CellDoc['containers'][string]['levStock']>): NonNullable<CellDoc['containers'][string]['levStock']> {
+  return l.map((e) => ({ l: e.l, n: e.n, got: e.got.map((g) => ({ ...g })) }));
+}
+
 export class CellStore {
   private readonly db: DatabaseSync;
   private cache = new Map<string, CellDoc>();
@@ -699,11 +703,15 @@ export class CellStore {
           ...(cont.goldOrigin !== undefined ? { goldOrigin: cont.goldOrigin } : {}),
           ...(cont.goldRestockAt !== undefined ? { goldRestockAt: cont.goldRestockAt } : {}),
           ...(cont.restock ? { restock: cont.restock.map((i) => ({ ...i })) } : {}),
+          ...(cont.levStock ? { levStock: copyLevStock(cont.levStock) } : {}), // OT3-1063 finding 331
+          ...(cont.soldSeen ? { soldSeen: [...cont.soldSeen] } : {}),
+          ...(cont.stripped ? { stripped: true as const } : {}),
           ...(cont.fixedOutAt ? { fixedOutAt: { ...cont.fixedOutAt } } : {}), // OT3-640: the timers run on
           ...(cont.purses ? { purses: Object.fromEntries(Object.entries(cont.purses).map(([c, v]) => [c, { ...v }])) } : {}),
           ...(cont.stash ? { stash: true as const } : {}),
           ...(cont.views ? { views: Object.fromEntries(Object.entries(cont.views).map(([c, v]) =>
-            [c, { items: v.items.map((i) => ({ ...i })), stateSeq: v.stateSeq + 1, ...(v.atH !== undefined ? { atH: v.atH } : {}) }])) } : {}),
+            [c, { items: v.items.map((i) => ({ ...i })), stateSeq: v.stateSeq + 1, ...(v.atH !== undefined ? { atH: v.atH } : {}),
+              ...(v.roll ? { roll: v.roll.map((i) => ({ ...i })) } : {}) }])) } : {}),
           ...(cont.organic ? { organic: true as const } : {}) };
         continue;
       }
@@ -714,8 +722,12 @@ export class CellStore {
       const items = [...cont.origin.map((i) => ({ ...i })), ...depositsOver(cont.origin, cont.items)];
       const views: NonNullable<typeof cont.views> = {};
       for (const [c, v] of Object.entries(cont.views ?? {})) {
-        const extra = depositsOver(cont.origin, v.items);
-        if (extra.length) views[c] = { items: [...cont.origin.map((i) => ({ ...i })), ...extra], stateSeq: v.stateSeq + 1, ...(v.atH !== undefined ? { atH: v.atH } : {}) };
+        // OT3-1063 finding 331: a plant copy rolled for this character (OT3-1607) is judged against,
+        // and refilled to, that character's own roll; dropping it made the rolled herbs deposits.
+        const base = v.roll ?? cont.origin;
+        const extra = depositsOver(base, v.items);
+        if (extra.length) views[c] = { items: [...base.map((i) => ({ ...i })), ...extra], stateSeq: v.stateSeq + 1, ...(v.atH !== undefined ? { atH: v.atH } : {}),
+          ...(v.roll ? { roll: v.roll.map((i) => ({ ...i })) } : {}) };
       }
       // stateSeq keeps CLIMBING across a reset. A client that reconnects mid-reset must
       // never see a lower seq than one it already applied, or its own staleness guard
@@ -727,7 +739,10 @@ export class CellStore {
         ...(cont.organic ? { organic: true as const } : {}),
         ...(cont.goldOrigin !== undefined ? { gold: cont.goldOrigin, goldOrigin: cont.goldOrigin } : {}),
         ...(cont.goldRestockAt !== undefined ? { goldRestockAt: cont.goldRestockAt } : {}),
-        ...(cont.restock ? { restock: cont.restock.map((i) => ({ ...i })) } : {}) };
+        ...(cont.restock ? { restock: cont.restock.map((i) => ({ ...i })) } : {}),
+        // OT3-1063 finding 331: seeded only on the row's first open, so a reset that dropped it
+        // ended this merchant's levelled restock (OT3-1608) for the life of the world.
+        ...(cont.levStock ? { levStock: copyLevStock(cont.levStock) } : {}) };
     }
     // OT3-709: what a reset is NOT about rides through. A reset restocks containers and puts the
     // cell's shared deltas back to the content files; it does not undo what a CHARACTER did or a
