@@ -2820,3 +2820,12 @@ Neither diff touches `permutations.mjs`. `expandAll()` was run in scratch copies
 `git apply --check` is clean (skin on e9037927d, r3 on rank2-all), syn-hooks are ok both ways on every changed C++ file, and `node --check` is ok.
 rank2-all needs a refresh: one page hunk fails on e9037927d (the OT3-1734 context), so it was applied by hand in the scratch copy.
 DECISIONS-PENDING rows 25 and 38, the shadows and characters notes, webgpu-permutation-budget, and INDEX were updated. No run, no bake.
+
+## Pass 280 (2026-12-10): rank2-all-r2 (iGPU cap on head, with the hotfix-15 look)
+
+`rank2-all-r2.diff` (2ba3f234198f, in `~/opentes3-work/gfx-diffs-combined/`) replaces rank2-all on head `de82ac33b`. The `omwGpuClass`/`omwTierGpuCap` hunk now sits after `omwGpuFailVerdict` (OT3-1734, finding 267).
+- Composition: the renderer is chosen (probe, 14-day memory, verdict) before the engine script loads, so `__omwRenderer.adapterInfo` is set on a WebGPU boot when the preRun tier block runs; a WebGL2 boot (remembered failure, no WebGPU) has no adapter and falls back to the GL string. Unchanged from r1.
+- Hotfix-15 defaults on an iGPU: `omwHdrTierDefault` already excludes iGPUs by GL name. God rays (`VOLFOG_TIER_DEFAULTS = true`, high) and SSAO did not. r2's cap now sets `godrays:false` (cap line `godrays0`), plus the `ssao:false`/`hdr:false` guards. The HDR tier path reads `TIER.hdr !== false` (covers a masked GL string on WebGPU), and a comment at the SSAO chain says its tier default must read `TIER.ssao !== false`. Aerial haze stays (~0.05-0.1 ms). `?godrays=1`, `?ssao=1`, `?hdr=1` and `?igpucap=0` still win.
+- gpu-class.test.ts was updated (high cap `shadow2048,vd12288,godrays0`; mid gets only the guards, cap ''), plus source checks. gpu-class + renderer-select: 29 pass / 0 fail / 1 skip (wasm-build absent in the scratch). `node --check` is ok on every inline script, alone and with sw2.
+- `sw2-pcf-cascade0-r3.diff` applies on r2 with offsets only, so it needs no r4.
+DECISIONS-PENDING row 2 and the summary now say ship with hotfix 15. No run, no bake.

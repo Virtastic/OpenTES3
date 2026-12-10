@@ -3,6 +3,9 @@
 **Live:** WebGPU is the default renderer on every family that has it (row 29, config, since 2026-12-09 23:3x UTC; WebGL2 on any failure).
 OT3-1734 (one-off device loss no longer pins WebGL2 for 14 days) is on OpenTES3 for the next build.
 
+**Pass 280: ship row 2 (`rank2-all-r2.diff`, iGPU cap) in the same build as hotfix 15.** Head turns god rays on for every high-tier
+machine, and SSAO's default does not exclude iGPUs; r2 caps shadows/vd, drops god rays and blocks the SSAO/HDR defaults on an iGPU.
+
 **Shipping in hotfix 15 (decided yes, coordinator flips, all mid/high, each with a per-player off switch):** god rays (high)
 and aerial haze (row 28), real water (30), HDR filmic + eye adaptation on discrete GPUs (31), SSAO (32). Proof: `gfx_look3_*`
 (s989 combined off/on per tier, WebGL2 and WebGPU; s990 tickets 1306,1335,1110,1192). Cut order if over: high SSAO > HDR >
@@ -102,7 +105,7 @@ Row 18 is the only row whose code is all on OpenTES3 (live); its one open item i
 |---|---|
 | 1 rank1-all | **ready, diff applies on head `5670a9cc4`** (`fb4978c9dfe0`; syn-hooks 18/18 at pass 245; labels audited pass 247; proof plan `hotfix14-rank1-proof-plan.md`, pass 246). Needs an engine rebake. FL1 (OT3-1505) is NOT in it. |
 | 1b FL1 (OT3-1505, ICO flush) | **needs a builder rebuild**: OSG hunk `fl1-osg.diff` (`8eabff04dcaa`, pass 248) applies to `deps/src/osg`, not the repo; build-deps.sh osg, `openmw-builder64:1` rebuild, then engine rebake. Measure-first after that (s989 OFF/ON). |
-| 2 rank2-all | **ready, applies on head** (`6627337eabc9`, alone and on rank 1; gpu-class.test.ts 4/0, pass 249). Page/server only, no C++ rebake for IG1/IG4. |
+| 2 rank2-all | **pass 280: `rank2-all-r2.diff` (`2ba3f234198f`) applies on head `de82ac33b`**; the original's `omwGpuClass` hunk failed after OT3-1734. r2 also caps god rays on an iGPU and sets `ssao:false`/`hdr:false` guards (HDR tier default reads it; SSAO's hotfix-15 default must). gpu-class + renderer-select 29/0 (1 skip), node --check ok; sw2-r3 applies on it unchanged (no r4). Page/server only, no C++ rebake for IG1/IG4. **Ship WITH hotfix 15**: its look defaults raise iGPU cost. |
 | 3 rank5-tod | ready, applies on head (`5b0bc87e9645`); engine rebake. |
 | 4 rank6-parity | ready, applies on head (`31d558cb5302`); engine rebake (fresh WGSL). |
 | 5 rank6b-iw1 | ready, applies on head (`970d9d86fdb8`); engine rebake. |
@@ -122,7 +125,7 @@ Row 18 is the only row whose code is all on OpenTES3 (live); its one open item i
 | # | decision | what the player sees | cost / benefit | risk | recommend | proof after a yes |
 |---|---|---|---|---|---|---|
 | 1 | `rank1-all` (OT3-1503/1514/1513/1506/1502/1510) | smoother frames, same picture | -5.6..-7.5 ms GL2, -4.5..-6.9 ms WebGPU | glue bugs; 6 off flags | **yes** | s989/s990 `?glglue=check`, WebGPU parity `?wgfastbind=0` vs on, s1285 `?lightsets=0` |
-| 2 | `rank2-all` (OT3-1499/1500) | iGPU laptops stop hanging on boot | 0 on dGPU; iGPU: shadows 2048, vd 12288 | adapter misdetect; `?igpucap=0` | **yes** | `[tier]` line `gpu=dgpu`, no `cap=`; real proof on an iGPU laptop |
+| 2 | `rank2-all-r2` (OT3-1499/1500, pass 280) | iGPU laptops stop hanging on boot, and hotfix 15's look defaults do not land on them | 0 on dGPU; iGPU: shadows 2048, vd 12288, no god rays (saves est. 0.8-1.2 ms on high), no SSAO/HDR by default (explicit `?godrays=1`/`?ssao=1`/`?hdr=1` still win) | adapter misdetect; `?igpucap=0` | **yes, ship with hotfix 15** | `[tier]` line `gpu=dgpu`, no `cap=`; real proof on an iGPU laptop |
 | 3 | `rank5-tod` (OT3-1515 TD1+TD3) | dawn/dusk ease, sun disc fades on a curve | 0 ms | `?todease=0` | **yes** | s990 time-lapse: equal at key hours, differ only between |
 | 4 | `rank6-parity` (OT3-1194/1326/1269/1171/1188/1312) | vanilla interior fog, underwater range, lamps, self-lit FX | ~0 ms | look shift; 7 flags | **yes** (also unblocks OT3-1110 interiors) | stills `?x=0` vs default per item; exteriors all-off = base bake |
 | 5 | `rank6b-iw1` (OT3-1517) | indoor pools: no fake sun glint, 4 lamps reflected | <0.1 ms in pool views | `?iwglint=0` | **yes** | s990 exteriors = base; pool pair, torch over pool |
