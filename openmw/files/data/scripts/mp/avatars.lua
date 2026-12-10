@@ -1853,6 +1853,34 @@ M.localSummonsTick = localSummonsTick
 M.scriptNotesTick = scriptNotesTick
 M.avatarArrestTick = avatarArrestTick
 M.avatarMurderTick = avatarMurderTick
+
+-- OT3-1063 finding 294: AN AVATAR'S ARROW STUCK IN AN ACTOR IS ITS PLAYER'S. combat.cpp no longer
+-- stores it in the shared actor (each character's copy of the corpse held it, OT3-82); the server
+-- keeps it for the shooter's own copy (worldstate.ts arrowStuck). A fork's variant has its own
+-- corpse rows, so its arrow goes back into the variant as before. Drained every frame.
+function M.stuckArrowTick()
+    if not mp.isSystem() or not mp.takeStuckArrows then return end
+    for id, p in pairs(puppets) do
+        if p.obj and p.obj:isValid() then
+            local ok, list = pcall(mp.takeStuckArrows, p.obj)
+            if ok and type(list) == 'table' then
+                for _, e in ipairs(list) do
+                    pcall(function()
+                        local v = e.victim
+                        if not (v and v:isValid() and type(e.item) == 'string') then return end
+                        local addr = (not variants.originalOf(v)) and actors.actorAddrOf(v)
+                        if addr then
+                            mp.sendEvent('PeerArrowStuck', { ref = addr.ref, net = addr.net,
+                                cellKey = actors.cellKeyOfObj(v), by = id, item = e.item })
+                        else
+                            world.createObject(e.item, 1):moveInto(types.Actor.inventory(v))
+                        end
+                    end)
+                end
+            end
+        end
+    end
+end
 M.AVATAR_POLICY_EVERY = AVATAR_POLICY_EVERY
 M.pushAvatarPolicy = pushAvatarPolicy
 

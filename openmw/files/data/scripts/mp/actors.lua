@@ -109,6 +109,7 @@ local function actorAddr(obj)
     if obj.contentFile then return { ref = obj } end
     return nil
 end
+actors.actorAddrOf = actorAddr -- OT3-1063 finding 294 (avatars.lua stuckArrowTick)
 
 -- MAGIC THAT SHOWS ON AN NPC (#296). Everything else in an active effect is the holder's
 -- business (the puppet's bars are a mirror); these change what an observer SEES or how the

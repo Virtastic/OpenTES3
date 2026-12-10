@@ -279,6 +279,7 @@ const WORLD_EVENTS = new Set([
   'ResyncRequest',
   'ScriptEffect',
   'BarterDone', // OT3-314
+  'PeerArrowStuck', // OT3-1063 finding 294
 ]);
 
 // OT3-286: WHAT A QUEST SCRIPT DID TO A REF (mwmp/puppets.hpp ScriptNote effect kinds, sent by
@@ -2689,6 +2690,7 @@ export class WorldState {
       case 'ScriptEffect': this.scriptEffect(player, body); break;
       case 'BarterDone': this.enqueue(() => this.barterDone(player, body), this.laneOf(body)); break; // OT3-314
       case 'ContainerOpen': this.enqueue(() => this.containerOpen(player, body), this.laneOf(body)); break;
+      case 'PeerArrowStuck': this.arrowStuck(player, body); break; // OT3-1063 finding 294
       case 'ContainerOpRequest': {
         // ECONOMY FIX 2: a put takes the item out of the server's copy of the pack NOW, in wire
         // order, not when the cell lane gets to it: a trade confirmed in between was checked
@@ -6541,6 +6543,7 @@ export class WorldState {
         log('debug', 'world.merchant_fixed_restock', { cellKey, key: ref.key, units: fixed.added });
       }
     }
+    if (doc.actorDeaths?.[ref.key] !== undefined && this.applyStuck(cellKey, ref.key, cont)) this.cells.markDirty(cellKey); // finding 294
     const view = containerView(cont, player.system ? player.charId : (this.viewAs?.(player, cellKey)?.charId ?? player.charId), player.system === true, false);
     const purse = cont.gold === undefined ? undefined : this.purseOf(player, cont, cellKey);
     player.peer.sendEvent('ContainerState', {
@@ -6877,6 +6880,56 @@ export class WorldState {
   }
 
   /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
+  // OT3-1063 finding 294: AN ARROW LEFT IN A PEER NPC IS THE SHOOTER'S. Vanilla stores a shot arrow
+  // in the victim (fProjectileThrownStoreChance) for the shooter to take back from the body. The
+  // peer stored an avatar's arrow in the SHARED actor, so the holder's seed carried it into every
+  // character's copy of the corpse (OT3-82): a friend looted it, and the shooter got it back too.
+  // The peer now stores nothing (combat.cpp projectileHit) and reports the arrow here; it waits,
+  // per character, until the corpse is opened or looted and then lands in the shooter's own copy.
+  // Peer only; bounded; in memory (a restart forgets unlooted stuck arrows, as a respawn would).
+  private stuckArrows = new Map<string, Map<string, Map<string, number>>>();
+  static MAX_STUCK_KEYS = 1024;
+  static MAX_STUCK_PER_CHAR = 64;
+  private arrowStuck(player: Player, body: LTable): void {
+    if (player.system !== true) { this.invalid(player, 'PeerArrowStuck'); return; }
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    const item = str(body.get('item'), MAX_RECORD_ID)?.toLowerCase();
+    const by = finite(body.get('by'));
+    const shooter = by === undefined ? undefined : this.roster.get(by);
+    if (!ref || !cellKey || !item || this.isKnownItem?.(item) === false) { this.invalid(player, 'PeerArrowStuck'); return; }
+    if (!shooter || shooter.system === true || !shooter.charId) return; // nobody to keep it for
+    const key = `${cellKey}|${ref.key}`;
+    let byChar = this.stuckArrows.get(key);
+    if (!byChar) {
+      if (this.stuckArrows.size >= WorldState.MAX_STUCK_KEYS) this.stuckArrows.delete(this.stuckArrows.keys().next().value!);
+      this.stuckArrows.set(key, (byChar = new Map()));
+    }
+    let items = byChar.get(shooter.charId);
+    if (!items) byChar.set(shooter.charId, (items = new Map()));
+    let total = 0;
+    for (const v of items.values()) total += v;
+    if (total >= WorldState.MAX_STUCK_PER_CHAR) return;
+    items.set(item, (items.get(item) ?? 0) + 1);
+  }
+
+  /** Finding 294: the stuck arrows waiting for this corpse, into each shooter's own copy. */
+  private applyStuck(cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
+    const key = `${cellKey}|${refKey}`;
+    const byChar = this.stuckArrows.get(key);
+    if (!byChar || cont.gold !== undefined) return false;
+    this.stuckArrows.delete(key);
+    for (const [charId, items] of byChar) {
+      const view = containerView(cont, charId, false, true);
+      for (const [id, n] of items) {
+        const have = view.items.find((i) => i.id.toLowerCase() === id && !i.st);
+        if (have) have.n += n; else view.items.push({ id, n });
+      }
+      view.stateSeq += 1;
+    }
+    return true;
+  }
+
   private async containerOp(player: Player, body: LTable, held = false,
     pre?: { held?: number; n?: number; debited?: boolean; states?: ItemStateDoc[]; named?: NamedStack[] }): Promise<boolean | void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
@@ -7036,6 +7089,7 @@ export class WorldState {
     const worldHView = absGameHours(this.cells.worldM7().time);
     const nowHView = worldHView + (player.system ? 0 : (this.personalOffsetHours?.(player) ?? 0));
     if (!player.system && expireOrganicViews(cont, worldHView, player.charId ? { charId: player.charId, nowH: nowHView } : undefined)) this.cells.markDirty(cellKey);
+    if (doc.actorDeaths?.[ref.key] !== undefined && this.applyStuck(cellKey, ref.key, cont)) this.cells.markDirty(cellKey); // finding 294
     const view = containerView(cont, player.charId, player.system === true, true, nowHView);
     const shared = view === cont;
     const item = view.items.find((i) => i.id === itemId);

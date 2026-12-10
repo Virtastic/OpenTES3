@@ -347,7 +347,16 @@ namespace MWMechanics
                 static const float fProjectileThrownStoreChance
                     = gmst.find("fProjectileThrownStoreChance")->mValue.getFloat();
                 if (Misc::Rng::rollProbability(world->getPrng()) < fProjectileThrownStoreChance / 100.f)
-                    victim.getClass().getContainerStore(victim).add(projectile, 1);
+                {
+                    // OT3-1063 finding 294: on the sim peer an avatar's arrow is its player's, not the
+                    // shared actor's (stored, every character's copy of the corpse held it): the
+                    // server keeps it for the shooter's own copy (avatars.lua, PeerArrowStuck).
+                    if (MWMP::isAvatar(attacker.getCellRef().getRefNum()))
+                        MWMP::recordStuckArrow(attacker.getCellRef().getRefNum(), victim.getCellRef().getRefNum(),
+                            projectile.getCellRef().getRefId().serializeText());
+                    else
+                        victim.getClass().getContainerStore(victim).add(projectile, 1);
+                }
             }
 
             MWBase::Environment::get().getLuaManager()->onHit(attacker, victim, weapon, projectile, 0, attackStrength,

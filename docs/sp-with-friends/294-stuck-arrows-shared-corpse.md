@@ -1,0 +1,10 @@
+# 294: An arrow stuck in a peer NPC went into every friend's copy of the corpse
+
+- **Where:** `openmw/apps/openmw/mwmechanics/combat.cpp` projectileHit (peer), `server/src/core/worldstate.ts` containerView (OT3-82).
+- **What:** vanilla puts a shot arrow, bolt or thrown weapon in the victim (fProjectileThrownStoreChance, 25 %) for the shooter to take back from the body. On the sim peer the avatar's arrow went into the SHARED actor; the holder's seed carried it into the shared roll, and every character's own copy of the corpse is made from that roll. Friend B looted A's arrows, and A got them back as well: one copy per friend (a small ammo dupe, and an arrow B never shot).
+- **Reproduce:** A shoots a creature with 20 iron arrows, A and B kill it, both open the corpse: both see A's stuck arrows.
+- **Who:** anyone who fights with a bow or thrown weapons beside a friend. **Severity:** low (economy, ammo).
+- **Root cause:** the per-character corpse copy (OT3-82) is right for the NPC's own loot; a stuck arrow is not the NPC's, it is the shooter's.
+- **Fix (OT3-1742):** the peer no longer stores an avatar's arrow (`MWMP::recordStuckArrow`); `avatars.lua` `stuckArrowTick` sends `PeerArrowStuck {ref|net, cellKey, by, item}`; the server (peer only, bounded, in memory) keeps it per shooter character and puts it in that character's own copy when the corpse is opened or looted. A fork variant has its own corpse rows, so its arrow is put back into the variant as before. A restart forgets unlooted stuck arrows. NPC arrows at an avatar were never stored (OT3-328).
+- **Proof:** `server/test/arrowstuck.test.ts` (failed first: A's copy had no arrows); Lua runner complete. Engine rebake (C++ and client Lua) and peer rebuild. No scenario yet.
+- **Also checked, no defect:** two friends on one NPC (kill credit = the peer's `hitters`, OT3-319/616), AoE on a friend with PvP off (combat.ts spellHit PvP veto), knockdown/knockout on puppets (fatigue mirrored, the engine drops the body), a fleeing NPC's position (streamed from the peer).

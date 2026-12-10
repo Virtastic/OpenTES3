@@ -878,6 +878,46 @@ namespace MWMP
         return out;
     }
 
+    namespace
+    {
+        struct PendingStuckArrow
+        {
+            ESM::RefNum mAvatar;
+            StuckArrow mArrow;
+        };
+        std::vector<PendingStuckArrow>& stuckArrows()
+        {
+            static std::vector<PendingStuckArrow> v;
+            return v;
+        }
+    }
+
+    void recordStuckArrow(ESM::RefNum avatar, ESM::RefNum victim, std::string item)
+    {
+        if (!avatar.isSet() || !victim.isSet() || item.empty())
+            return;
+        if (stuckArrows().size() >= sMaxPending)
+            return;
+        stuckArrows().push_back({ avatar, { victim, std::move(item) } });
+    }
+
+    std::vector<StuckArrow> takeStuckArrowsFor(ESM::RefNum avatar)
+    {
+        std::vector<StuckArrow> out;
+        auto& q = stuckArrows();
+        for (auto it = q.begin(); it != q.end();)
+        {
+            if (it->mAvatar == avatar)
+            {
+                out.push_back(std::move(it->mArrow));
+                it = q.erase(it);
+            }
+            else
+                ++it;
+        }
+        return out;
+    }
+
     std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar)
     {
         std::vector<ESM::RefNum> out;

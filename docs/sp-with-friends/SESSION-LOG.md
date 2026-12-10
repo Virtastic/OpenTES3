@@ -1620,3 +1620,8 @@ Read every FAIL/FLAKY of `~/opentes3-work/logs/proof13b.out` (8093645c, the newe
 - **Finding 293 (OT3-1741), fixed:** avoidance considered actors of other phases (variant twins, other phases' avatars); now phasesMeet + roomsMeet first. peeravoid.test.ts (failed first). Peer rebuild.
 - **Audited, no defect:** exact-spot travel (getTimeToDestination cap), guards and merchants (stationary, never steered), interiors, cost (sleep skip, grid > 32, LOS only on a predicted hit).
 - **s1680 (unrun):** an escort walker passes the causeway templar in route time; a friend's AFK avatar in a doorway does not block a follower.
+
+## Pass (2026-12-10): combat with friends against shared peer NPCs, finding 294
+
+- **Finding 294 (OT3-1742), fixed:** a stuck arrow is now the shooter's alone (PeerArrowStuck -> the shooter's corpse copy). arrowstuck.test.ts (failed first). Engine rebake + peer rebuild.
+- **Audited, no defect:** double-team kill credit (hitters), AoE on a friend with PvP off (veto), knockdown/knockout mirrored, fleeing NPC position (peer-streamed).

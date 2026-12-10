@@ -1506,6 +1506,22 @@ namespace MWMP
             }
             return out;
         };
+        // OT3-1063 finding 294: an avatar's arrows stuck in actors since the last call (peer):
+        // { {victim = GObject, item = record id}, ... }.
+        api["takeStuckArrows"] = [](sol::this_state state, const sol::object& obj) {
+            sol::table out(state, sol::create);
+            if (!obj.is<MWLua::Object>())
+                return out;
+            int i = 1;
+            for (StuckArrow& a : takeStuckArrowsFor(obj.as<MWLua::Object>().id()))
+            {
+                sol::table e(state, sol::create);
+                e["victim"] = MWLua::GObject(a.mVictim);
+                e["item"] = a.mItem;
+                out[i++] = e;
+            }
+            return out;
+        };
         // OT3-451: the actors an avatar murdered here since the last call (GObjects; peer).
         api["takeMurders"] = [](sol::this_state state, const sol::object& obj) {
             sol::table out(state, sol::create);

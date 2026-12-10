@@ -314,6 +314,17 @@ namespace MWMP
      *  murderer's client, and only it, reads OnMurder on its copy of the victim. */
     void recordMurder(ESM::RefNum avatar, ESM::RefNum victim);
     std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar);
+    /** OT3-1063 finding 294 (peer): an avatar's arrow, bolt or thrown weapon stuck in `victim`
+     *  (combat.cpp projectileHit, the fProjectileThrownStoreChance roll). Not stored in the shared
+     *  actor (every character's copy of its corpse would hold it): avatars.lua forwards it
+     *  (PeerArrowStuck) and the server keeps it for the shooter's own copy. mItem: serialized RefId. */
+    struct StuckArrow
+    {
+        ESM::RefNum mVictim;
+        std::string mItem;
+    };
+    void recordStuckArrow(ESM::RefNum avatar, ESM::RefNum victim, std::string item);
+    std::vector<StuckArrow> takeStuckArrowsFor(ESM::RefNum avatar);
     /** OT3-451: a fork's variant stood up for `avatar`'s withheld first blow on a victim of
      *  crime (variants.lua copyState, mp.noteForkAssault). That blow never ran Npc::onHit on any
      *  body, and the variant starts engaged, so no later blow is an assault: this is the record
