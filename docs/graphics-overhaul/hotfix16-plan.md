@@ -37,6 +37,16 @@ Apply order (each `git apply --check` clean stacked, pass 294): r3-39 -> r3-40 -
 | 5 | 43 SMAA in edgeaa's slot | `r3-43-smaa.diff` | engine (omwfx in openmw.data) | `?smaa=0`, `[fx] off smaa` |
 | 6 | round 2 carry-over: SW2 4-tap PCF cascade 0 (row 25) | `sw2-pcf-cascade0-r3.diff` | engine | `?shadowpcf=0` |
 | 7 | round 2 carry-over: skin wrap/rim (row 38) | `skin1-wrap-rim-r2.diff` | engine | per row 38 |
+| 8 | 46 sun contact shadows (round 4, pass 297) | `r4-46-contactshadows.diff` | engine (omwfx in openmw.data + C++) | `?contact=0`, `[fx] off contact` |
+| 9 | 47 interior shafts on mid (round 4, pass 297) | `r4-47-shafts-mid.diff` | engine (omwfx in openmw.data + C++) | `?shafts=0`, `[fx] off shafts` |
+
+**Pass 297 rebase note:** head `216774677` moved under the round-3 stack (`9afa7d468` added `web stable light sets` beside
+the lines r3-40 and r3-42 extend in `shaders.hpp` and `settings-default.cfg`), so r3-40 and r3-42 no longer apply as
+they stand (r3-39, 41, 43 still do). The conflict is two pure additions; the resolved stack is
+`r3-stack-rebased-216774677.diff` (all five round-3 diffs as one). Apply order on `216774677`: that file -> r4-46 -> r4-47
+(each `git apply` rc 0; result byte-identical to the scratch tree). Rows 46/47 stack on it, after r3-43; SW2/skin are
+independent of them. Also: `r3-39-distantland.diff` carries the two `smaa.omwfx` files that belong to r3-43 (so 43 alone
+lacks them): harmless in the stack, but split them if 39 ever ships without 43.
 
 Rows 6-7 are round-2 work that did not land (rank2-all landed as `3cf6baf4a`, so SW2's precondition holds). Both add 0
 WebGPU permutations (pass 279). They join hotfix 16 only if round 2's landing has not taken them; re-run `git apply --check`
@@ -56,6 +66,8 @@ On top of the hotfix 15 window (`hotfix15-proof-window.md`), one bake:
 | 42 stars | s990 clear night + overcast night | star density call (not a noisy sky), hidden under clouds | `?stars=0` |
 | 43 SMAA vs edgeaa | s990 rooftop/fence edge stills, s989 high | boot log `[pp] anti-aliasing pass smaa`; edges vs the edgeaa still on the same bake; <= +0.3 ms | `?smaa=0` (falls back to edgeaa) |
 | 6 SW2 | s993 turn/walk/stand, s1280 0-14 m band | not worse than `&shadowpcf=0` | `?shadowpcf=0` |
+| 46 contact shadows | s990 **noon** Seyda Neen dock actors (feet) + Ascadian Isles rocks on grass, both renderers, mid and high | feet and rocks sit on the ground; no dark halo at silhouettes against far terrain; off indoors and at night; boot log `[pp] contact shadows on`; <= +0.3 mid / +0.5 high ms (s989) | `?contact=0` |
+| 47 interior shafts (mid) | s990 windowed interior by day on **mid** (Vivec canton, Ald-ruhn manor) + a Mournhold glass interior; s989 mid indoors | shafts from the panes, no whitened room under Mournhold glass (wash guard), nothing at night or outdoors; boot log `[pp] interior shafts on` on mid, `off` on high (godrays); <= +0.6 ms mid indoors | `?shafts=0` |
 
-Estimated extra wall time: about 2 h 30 min on 1 lane (A/B legs share boots where the scenario allows). Every leg also checks
+Estimated extra wall time (pass 297: about +30 min for rows 46-47): about 2 h 30 min on 1 lane (A/B legs share boots where the scenario allows). Every leg also checks
 the served `[fx] off <name>` kill line for its row.

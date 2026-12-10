@@ -3007,3 +3007,47 @@ Notes only, no run, no bake.
   `LightController` flicker phase floor 0.25 (vanilla).
 - Top 4: K procedural groundcover, N contact shadows, M indoor shafts on mid, O night glow via bloom. DECISIONS-PENDING
   rows 45-49. Notes only, no run, no bake.
+
+## Pass 297 (2026-12-10): rows 46-47 as ready diffs (hotfix 16)
+
+The maintainer approved rows 46 (N) and 47 (M) for hotfix 16. Two diffs in `~/opentes3-work/gfx-diffs-combined/`, made on a
+`git archive` copy of `216774677` with the round-3 stack applied; nothing in engine/ or play/ is committed.
+
+- **Head moved under round 3.** `9afa7d468` added `web stable light sets` where r3-40 and r3-42 add their settings
+  (`shaders.hpp`, `settings-default.cfg`): r3-40/42 fail `git apply` on `216774677`. Two additive conflicts, resolved in
+  `r3-stack-rebased-216774677.diff` (sha256 984230b2f5b2; the five round-3 diffs as one). r3-39 also carries r3-43's
+  `smaa.omwfx` files (noted in hotfix16-plan).
+- **Design: internal techniques, not chain entries.** Adding `contact`/`shafts` to the `chain` string would change it on
+  every tier and ripple into godrays/lookab/edgeaa/fx-killlist/s1614plan tests and look-ab.mjs (the harness legs compare
+  the chain). Instead `PostProcessor::loadChain` (web only) inserts them before `adjustments` as internal techniques (like
+  eyeadapt: not in `chain`, never saved), from `[Post Processing] web contact shadows` / `web interior shafts`. Chain
+  string unchanged on every tier (tested).
+- `r4-46-contactshadows.diff` (sha256 dd7c91315bc1): new `contact.omwfx` (both trees + CMake): half-res `march` pass,
+  12 taps over 40 units toward the sun in view space (IGN jitter, distance-scaled bias, thickness 40), level-0 depth reads
+  only; `final` multiplies by `mix(1, shade, 0.45 x daylight x sunVis)`, outdoors only, not underwater, fades by 3072.
+  Page: mid/high (`__contact`), not on a capped iGPU (`omwTierGpuCap` sets `contact: false`, no cap token), `?contact=0|1`,
+  kill-list/`FX_EFFECTS`/configcheck/toml `contact`, `omwFxFromSettings` -> `fx=`. Log `[pp] contact shadows on|off`.
+- `r4-47-shafts-mid.diff` (sha256 84ec30c19e1f): new `shafts.omwfx`: the godrays interior branch alone, 16 taps, length
+  0.4, threshold 0.9, strength 0.28, pane colour clamped to 1 (float scene), and a **wash guard** (mask alpha = bright
+  glass share, averaged along the shaft; shafts fade from 0.3 to 0.65) for Mournhold-style glass walls; the rays pass reads
+  nothing outdoors. Mid only (`__shafts`, computed after `__godrays`), never beside godrays (page and C++ both check),
+  `?shafts=0|1`, `[fx] off shafts`. Log `[pp] interior shafts on|off|off (godrays)`.
+- Tests: new `server/test/contactshafts.test.ts` (files, CMake, loop reads level-0, loadChain insertion, settings, page per
+  tier and switches, chain unchanged); updated fx-telemetry, fx-killlist, gpu-class (`contact: false` under the cap),
+  webgpu-wgsl (technique lists).
+
+Checks (no docker, no harness, no bake):
+- Stack on a fresh archive of `216774677`: r3-stack-rebased -> r4-46 -> r4-47, each `git apply` rc 0; tree identical to the
+  scratch tree.
+- Server tests via capped.sh (contactshafts, fx-telemetry, fx-killlist, gpu-class, webgpu-wgsl, omwfx-fxc, omwfxreserved,
+  omwfx-no32f, edgeaa, godrays, lookab, configcheck, s1614plan, emasm-args): 175 tests, 165 pass, **0 fail**, 10 skip. tsc ok.
+- syn-hooks 3 modes (plain, TEST_HOOKS, `-D__EMSCRIPTEN__`) on postprocessor.cpp/.hpp, settings postprocessing.hpp: all ok.
+- `node --check` on the 6 inline scripts of the stacked index.html: all ok.
+- `r3-perm-check.mjs` (r3 top vs r4 top): **scene key list identical, 195 keys, scene sources 800 = 800**; omwfx keys
+  29 -> 36 (contact march.vert/march.frag/final.frag, shafts mask.vert/mask.frag/rays.frag/final.frag); all 7 through the
+  bake's `translate` (glslang -> SPIR-V -> naga validate): **7/7 ok, 0 `fxcLoopSamples` hits**.
+
+Open for the hotfix-16 proof (1 lane): contact shadows at noon on feet (Seyda Neen dock) and rocks, both renderers, halo
+check at silhouettes; interior shafts by day in a windowed interior on mid plus a Mournhold glass interior (wash guard),
+`[pp]` boot lines, s989 cost. Look calls: contact strength 0.45 and length 40; shaft strength 0.28. Follow-up idea (not
+drafted): the same wash guard for high's godrays interior branch. Notes only, no run, no bake.
