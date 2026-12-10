@@ -1,0 +1,107 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s1790: A FRIEND WHO FLIES OR SWIMS IS SEEN DOING IT, SMOOTHLY (OT3-1063 finding 380, OT3-1752).
+// The engine moves a levitating or swimming body along its PITCHED heading; the puppet steered
+// with flat controls only, so B's copy of A stayed on the floor while A rose, until the 256 u
+// distance snap, which then fired every second. Now the puppet steers in 3D (Interp.flyControls).
+// A levitates straight up ~600 u and hovers: B's copy rises with A, never jumping between 4 Hz
+// samples (a snap is 256 u+), and ends within 64 u of A. Then A dives into the sea and surfaces:
+// the same, under water. Written, not yet run.
+import assert from 'node:assert/strict';
+
+export const managedPeer = true; // the peer follows the players to the sea spot (s149)
+
+const STEP = 30_000;
+const BOOT = { retail: true, joinTimeoutMs: 420_000 };
+const SEA = { x: -19264, y: -72128, z: -30 }; // -3,-9 (s149): the floor is 1136 u down
+const RISE = 600;
+const NEAR = 64;
+const MAX_STEP = 120; // between two 250 ms samples; a climb at <= 200 u/s covers 50, a snap >= 256
+
+const pose = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
+
+async function castSelf(c, ctx, effect, magnitude, seconds) { // s148's real cast path
+  await c.eval("if (window.omw.state) { window.omw.state.mintedSpell = null; window.omw.state.actives = null; } 'cleared';");
+  await c.cmd(`mintspell:${effect}:${magnitude}:${seconds}`);
+  await c.waitFor("typeof window.omw.state.mintedSpell === 'string'", 10_000, 'the spell was minted and selected');
+  const id = await c.eval('window.omw.state.mintedSpell');
+  await c.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(id)})`, 20_000, 'the minted spell is registered');
+  await c.cmd('setskill:alteration:65');
+  await c.cmd('setmp:300');
+  await c.cmd('stance:spell');
+  await ctx.sleep(700);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await c.cmd('press:500');
+    await ctx.sleep(1_800);
+    await c.eval("if (window.omw.state) window.omw.state.actives = null; 'cleared';");
+    await c.cmd('actives');
+    await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
+    if (String(await c.eval('window.omw.state.actives')).split(',').includes(id)) return id;
+  }
+  throw new Error(`the cast of ${id} did not take`);
+}
+
+// Sample A's own z and B's copy of A at 4 Hz while `act` runs and for `holdMs` after. Every
+// consecutive pair of B's samples must be within MAX_STEP (no snap), and the last within NEAR.
+async function track(ctx, a, b, rowOf, label, ms) {
+  const rows = [];
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const pa = await pose(a);
+    const rb = JSON.parse(await b.eval(`JSON.stringify(${rowOf})`));
+    rows.push({ a: pa.z, b: rb.z });
+    await ctx.sleep(250);
+  }
+  let worst = 0;
+  for (let i = 1; i < rows.length; i++) worst = Math.max(worst, Math.abs(rows[i].b - rows[i - 1].b));
+  const last = rows[rows.length - 1];
+  ctx.log(`${label}: ${rows.length} samples, A z ${rows[0].a.toFixed(0)} -> ${last.a.toFixed(0)}, B's copy ${rows[0].b.toFixed(0)} -> ${last.b.toFixed(0)}, largest step ${worst.toFixed(0)}`);
+  assert.ok(worst <= MAX_STEP, `${label}: B's copy of A jumped ${worst.toFixed(0)} u between samples (a snap, not steering)`);
+  assert.ok(Math.abs(last.a - last.b) <= NEAR, `${label}: B's copy ends ${Math.abs(last.a - last.b).toFixed(0)} u from A (z ${last.b.toFixed(0)} vs ${last.a.toFixed(0)})`);
+  return rows;
+}
+
+export default async function run(ctx) {
+  const simPeer = ctx.startSimPeer('-2,-9');
+  if (!simPeer) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
+  const [a, b] = await Promise.all([ctx.launchClient('bot-a', '', BOOT), ctx.launchClient('bot-b', '', BOOT)]);
+  await a.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'A is settled');
+  await a.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 120_000, 'the cell is peer-held');
+  const idA = await a.eval('window.omw.state.playerId');
+  const rowOf = `(JSON.parse(window.omw.state.puppets||"{}")[${JSON.stringify(String(idA))}]||{})`;
+  await b.waitFor(`${rowOf}.x !== undefined`, STEP, 'B has a puppet of A');
+  await ctx.sleep(4_000);
+  const ground = (await pose(a)).z;
+
+  // 1. LEVITATE STRAIGHT UP. Look almost vertically up (10 u of horizontal over 2000 up) and walk.
+  await castSelf(a, ctx, 'levitate', 40, 120);
+  const p0 = await pose(a);
+  await a.cmd(`face:${p0.x},${p0.y + 10},${p0.z + 2000}`);
+  await ctx.sleep(600);
+  await a.cmd('walk:0,1,9000:run');
+  await track(ctx, a, b, rowOf, 'rising', 9_000);
+  await a.waitFor(`JSON.parse(window.omw.state.pose||"{}").z > ${ground + RISE - 100}`, STEP, `A rose about ${RISE} u`);
+  // 2. HOVER: the copy must stay up with A, not sink or pop.
+  await track(ctx, a, b, rowOf, 'hovering', 6_000);
+  ctx.log('ok: B saw A rise and hover, no snap');
+
+  // 3. THE SEA. A goes to the surface of -3,-9, dives 300 u along a steep look down, then surfaces.
+  await a.cmd(`snapto:${SEA.x},${SEA.y},${SEA.z}`);
+  await b.cmd(`snapto:${SEA.x + 400},${SEA.y},${SEA.z}`); // B treads water beside A (in range of the copy)
+  await a.waitFor('JSON.parse(window.omw.state.pose||"{}").z < 50', STEP, 'A is in the sea');
+  await b.waitFor(`${rowOf}.z !== undefined && ${rowOf}.z < 100`, STEP, "B's copy of A is in the sea");
+  await ctx.sleep(3_000);
+  const s0 = await pose(a);
+  await a.cmd(`face:${s0.x},${s0.y + 200},${s0.z - 2000}`);
+  await ctx.sleep(600);
+  await a.cmd('walk:0,1,4000:run');
+  await track(ctx, a, b, rowOf, 'diving', 6_000);
+  const deep = (await pose(a)).z;
+  assert.ok(deep < s0.z - 150, `A did not dive (z ${s0.z.toFixed(0)} -> ${deep.toFixed(0)})`);
+  const s1 = await pose(a);
+  await a.cmd(`face:${s1.x},${s1.y + 200},${s1.z + 2000}`);
+  await ctx.sleep(600);
+  await a.cmd('walk:0,1,4000:run');
+  await track(ctx, a, b, rowOf, 'surfacing', 6_000);
+  ctx.log('PASS: a friend levitating or swimming is seen rising, hovering, diving and surfacing, without a snap');
+}

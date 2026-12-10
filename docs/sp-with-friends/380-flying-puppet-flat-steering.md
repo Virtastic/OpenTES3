@@ -20,4 +20,4 @@
   `avatars.lua` VISIBLE_EFFECT), and steers a vertical gap of STEER_START or more even when the
   flat gap is small. Ground copies are unchanged.
 - **Proof:** Lua runner, finding 380 block (fails before: no flyControls; passes after). Needs an
-  engine rebake (client Lua). No scenario run (s1790 reserved, not written). OT3-1752.
+  engine rebake (client Lua). Scenario s1790 (rise, hover, dive, surface; no snap, within 64 u) written, not run. OT3-1752.
