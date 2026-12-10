@@ -2071,3 +2071,14 @@ Journal). Test speakercredit396.test.ts; peer rebuild only. OT3-1783.
 - **Council and Hortator votes:** CountTelvanniHortator and the B5-B7 councillors already audited (passes 24, 133);
   nothing new. Not done: an end-to-end scenario of a friend visiting another's stronghold at stage 3.
 
+
+## 2026-12-10: s1703 and the minor-faction pass (no new finding)
+
+- s1703 (OT3-1785, unrun): A at Indarys stage 3, B at stage 1, C with no stronghold, all in A's party.
+  B is a co-builder (has HR_Stronghold, so not a guest: not_yours on A's trophy), C is the guest (397).
+- Audited, no defect: the Temple shrines' casts (every `Cast ... Player` in a shrine/altar script,
+  including the Gnisis mask, the secret shrine's `"ac_shrine_gnisis"->Cast` and Assarnibibi, is in
+  blessing-refs.json); shrinePuzzleCanal_m (world class, MessageBox only, relayed to the causer);
+  the Imperial Cult alms donors (per-character journal rows), On-Wan (dialogue only, nothing moves);
+  the Erabenimsun / Urshilaku / Zainab story kills (story-kills.json rows; Falura is s1401);
+  FreedSlavesCounter is a per-character global.
