@@ -1256,6 +1256,9 @@ export class Social {
     if (this.d.store.blockedEitherWay(me, fromAcct)) return 'no_request';
     if (this.d.store.partyOf(me)) return 'in_party';
     const party = this.d.store.partyOf(fromAcct);
+    // OT3-1063 finding 300: only the leader admits members. An invite sent while the inviter was
+    // unpartied (or led) is void once they joined someone else's party or passed the lead.
+    if (party && party.leader !== fromAcct) { this.d.store.removePartyInvite(fromAcct, me); return 'no_request'; }
     // The inviter's party filled up while the invite was pending.
     if (party && party.members.length >= PARTY_MAX) return 'party_full';
     const leader = party?.leader ?? fromAcct;
@@ -1275,6 +1278,9 @@ export class Social {
     const party = this.d.store.partyOf(acct);
     if (!party) return 'not_in_party';
     this.d.store.removePartyMember(acct);
+    // OT3-1063 finding 301: a synced anchor who leaves stops being the anchor for good; the row
+    // kept their account, so a later re-invite silently lined the party up on them again.
+    if (party.anchor === acct) this.d.store.setPartyAnchor(party.id, undefined);
     const rest = party.members.filter((m) => m !== acct);
     if (rest.length < 2) {
       this.d.store.disbandParty(party.id); // a party of one is no party
