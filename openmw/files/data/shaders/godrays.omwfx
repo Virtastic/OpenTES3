@@ -155,7 +155,7 @@ fragment rays(target=RT_GRRays, rt1=RT_GRMask) {
         vec3 acc = vec3(0.0);
         for (int i = 0; i < GR_TAPS; i++)
         {
-            acc += omw_Texture2D(RT_GRMask, clamp(p, vec2(0.0), vec2(1.0))).rgb * weight;
+            acc += textureLod(RT_GRMask, clamp(p, vec2(0.0), vec2(1.0)), 0.0).rgb * weight; // OT3-1498: level 0, no derivative in a loop (FXC)
             wsum += weight;
             weight *= uDecay;
             p += stepUv;

@@ -112,9 +112,33 @@ fragment ao(target=RT_AO) {
 
     // (Fragment-only: the depth sampler does not exist in the vertex stage the passes share.)
     // The view-space position of the texel at uv (the centre of a texel: the depth is NEAREST).
+    // OT3-1498: omw_GetDepth / omw_GetLinearDepth (components/fx/pass.cpp) at an explicit level 0, so the
+    // loops below never take an implicit derivative (D3D's FXC rejects that). The depth target has no mips,
+    // so the result is the same texel.
+    float aoDepth(vec2 uv)
+    {
+        float depth = textureLod(omw_SamplerDepth, uv, 0.0).r;
+#if (OMW_REVERSE_Z == 1)
+        return 1.0 - depth;
+#else
+        return depth;
+#endif
+    }
+
+    float aoLinearDepth(vec2 uv)
+    {
+#if (OMW_REVERSE_Z == 1)
+        float depth = aoDepth(uv);
+        return omw.near * omw.far / (omw.far + depth * (omw.near - omw.far));
+#else
+        float depth = aoDepth(uv) * 2.0 - 1.0;
+        return 2.0 * omw.near * omw.far / (omw.far + omw.near - depth * (omw.far - omw.near));
+#endif
+    }
+
     vec3 aoViewPos(vec2 uv)
     {
-        float depth = omw_GetDepth(uv);
+        float depth = aoDepth(uv);
 #if (OMW_REVERSE_Z == 1)
         float zc = 1.0 - depth;
 #else
@@ -179,6 +203,28 @@ fragment blurh(target=RT_AOBlur, rt1=RT_AO) {
 
     omw_In vec2 omw_TexCoord;
 
+    // OT3-1498: the level-0 depth reads, as in the ao pass (each pass is its own program).
+    float aoDepth(vec2 uv)
+    {
+        float depth = textureLod(omw_SamplerDepth, uv, 0.0).r;
+#if (OMW_REVERSE_Z == 1)
+        return 1.0 - depth;
+#else
+        return depth;
+#endif
+    }
+
+    float aoLinearDepth(vec2 uv)
+    {
+#if (OMW_REVERSE_Z == 1)
+        float depth = aoDepth(uv);
+        return omw.near * omw.far / (omw.far + depth * (omw.near - omw.far));
+#else
+        float depth = aoDepth(uv) * 2.0 - 1.0;
+        return 2.0 * omw.near * omw.far / (omw.far + omw.near - depth * (omw.far - omw.near));
+#endif
+    }
+
     void main()
     {
         // 5 taps, a texel of the half-resolution target apart; a tap whose depth differs from the
@@ -190,8 +236,8 @@ fragment blurh(target=RT_AOBlur, rt1=RT_AO) {
         for (int i = -2; i <= 2; i++)
         {
             vec2 uv = omw_TexCoord + vec2(float(i) * 2.0 * omw.rcpResolution.x, 0.0);
-            float w = (3.0 - abs(float(i))) * (abs(omw_GetLinearDepth(uv) - centreDepth) < tol ? 1.0 : 0.0);
-            sum += w * omw_Texture2D(RT_AO, uv).r;
+            float w = (3.0 - abs(float(i))) * (abs(aoLinearDepth(uv) - centreDepth) < tol ? 1.0 : 0.0);
+            sum += w * textureLod(RT_AO, uv, 0.0).r; // OT3-1498: level 0 (FXC)
             wsum += w;
         }
         omw_FragColor = vec4(wsum > 0.0 ? sum / wsum : omw_Texture2D(RT_AO, omw_TexCoord).r, 0.0, 0.0, 1.0);
@@ -202,6 +248,28 @@ fragment blurv(target=RT_AO, rt1=RT_AOBlur) {
 
     omw_In vec2 omw_TexCoord;
 
+    // OT3-1498: the level-0 depth reads, as in the ao pass (each pass is its own program).
+    float aoDepth(vec2 uv)
+    {
+        float depth = textureLod(omw_SamplerDepth, uv, 0.0).r;
+#if (OMW_REVERSE_Z == 1)
+        return 1.0 - depth;
+#else
+        return depth;
+#endif
+    }
+
+    float aoLinearDepth(vec2 uv)
+    {
+#if (OMW_REVERSE_Z == 1)
+        float depth = aoDepth(uv);
+        return omw.near * omw.far / (omw.far + depth * (omw.near - omw.far));
+#else
+        float depth = aoDepth(uv) * 2.0 - 1.0;
+        return 2.0 * omw.near * omw.far / (omw.far + omw.near - depth * (omw.far - omw.near));
+#endif
+    }
+
     void main()
     {
         float centreDepth = omw_GetLinearDepth(omw_TexCoord);
@@ -211,8 +279,8 @@ fragment blurv(target=RT_AO, rt1=RT_AOBlur) {
         for (int i = -2; i <= 2; i++)
         {
             vec2 uv = omw_TexCoord + vec2(0.0, float(i) * 2.0 * omw.rcpResolution.y);
-            float w = (3.0 - abs(float(i))) * (abs(omw_GetLinearDepth(uv) - centreDepth) < tol ? 1.0 : 0.0);
-            sum += w * omw_Texture2D(RT_AOBlur, uv).r;
+            float w = (3.0 - abs(float(i))) * (abs(aoLinearDepth(uv) - centreDepth) < tol ? 1.0 : 0.0);
+            sum += w * textureLod(RT_AOBlur, uv, 0.0).r; // OT3-1498: level 0 (FXC)
             wsum += w;
         }
         omw_FragColor = vec4(wsum > 0.0 ? sum / wsum : omw_Texture2D(RT_AOBlur, omw_TexCoord).r, 0.0, 0.0, 1.0);
