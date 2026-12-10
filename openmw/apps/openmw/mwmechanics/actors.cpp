@@ -1750,6 +1750,14 @@ namespace MWMechanics
                 if (dist > maxDistToCheck || relPos.y() < 0)
                     return;
 
+                // OT3-1063 finding 293 (sim peer): only actors this one can meet. The peer holds every
+                // phase side by side and a phase's variant copy stands where its original stands;
+                // physics lets them pass (phasefilter.hpp), so steering round one is swerving round
+                // nothing. Held interiors share coordinates (OT3-874). Both inert off the peer.
+                if (!MWMP::phasesMeet(ptr.getCellRef().getRefNum(), otherPtr.getCellRef().getRefNum())
+                    || !MWMP::roomsMeet(ptr, otherPtr))
+                    return;
+
                 // Don't check for a collision if vertical distance is greater then the actor's height.
                 if (deltaPos.z() > halfExtents.z() * 2 || deltaPos.z() < -otherHalfExtents.z() * 2)
                     return;

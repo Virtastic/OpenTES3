@@ -39,3 +39,17 @@ test('finding 292: the harness peer mirrors it', { skip: !existsSync(HARNESS) },
   const src = readFileSync(HARNESS, 'utf8');
   srcMatch(src, /'\[Game\]' \+ NL \+ 'NPCs avoid collisions = true' \+ NL \+ 'NPCs give way = true'/);
 });
+
+// OT3-1063 finding 293: the peer holds every active phase side by side (OT3-207), and a variant copy
+// of a forked NPC (OT3-562) stands where its original stands. With avoidance on, a walker steered
+// round actors its phase cannot see: a phase twin walking beside it, another phase's avatar, another
+// phase's guard -- swerving round nothing on its own players' screens (and two twins on one road
+// pushed each other off it). Physics already lets them pass (phasefilter.hpp); the steering must too.
+test('finding 293: a walker steers only round actors of its own phase and room', { skip: !existsSync(ACTORS) }, () => {
+  const src = readFileSync(ACTORS, 'utf8');
+  const at = src.indexOf('const auto considerOther = [&](const CacheEntry& otherCached)');
+  assert.ok(at > 0, 'considerOther present');
+  const body = src.slice(at, at + 2500);
+  const lim = body.indexOf('const float dh');
+  srcMatch(body.slice(0, lim), /if \(!MWMP::phasesMeet\(ptr\.getCellRef\(\)\.getRefNum\(\), otherPtr\.getCellRef\(\)\.getRefNum\(\)\)\s*\|\|\s*!MWMP::roomsMeet\(ptr, otherPtr\)\)\s*return;/);
+});

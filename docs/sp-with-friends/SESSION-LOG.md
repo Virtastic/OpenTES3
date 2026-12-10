@@ -1614,3 +1614,9 @@ Read every FAIL/FLAKY of `~/opentes3-work/logs/proof13b.out` (8093645c, the newe
 
 - **s1570 try 1 (proof 13b):** real, not timing. vilamon stood 63 u from `imperial templar_ebon` (ESM 11662,-100693) on the causeway, wedged against the parapet. **Finding 292 (OT3-1740), fixed:** the peer turns on `NPCs avoid collisions` + `give way`; avatars and puppets are never steered. peeravoid.test.ts (failed first). Peer rebuild needed; no client-Lua change.
 - **Hunt, puppets as obstacles:** before 292 an AFK friend's avatar in a road blocked a peer walker the same way (only ObstacleCheck side-steps). Now walkers steer round avatars; avatars themselves are not steered.
+
+## Pass (2026-12-10): finding 292's side effects, s1680
+
+- **Finding 293 (OT3-1741), fixed:** avoidance considered actors of other phases (variant twins, other phases' avatars); now phasesMeet + roomsMeet first. peeravoid.test.ts (failed first). Peer rebuild.
+- **Audited, no defect:** exact-spot travel (getTimeToDestination cap), guards and merchants (stationary, never steered), interiors, cost (sleep skip, grid > 32, LOS only on a predicted hit).
+- **s1680 (unrun):** an escort walker passes the causeway templar in route time; a friend's AFK avatar in a doorway does not block a follower.
