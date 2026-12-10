@@ -39,7 +39,7 @@ namespace
     }
 }
 
-MWWorld::Ptr MWScript::phaseView(const MWWorld::Ptr& found, const MWWorld::Ptr& reader)
+MWWorld::Ptr MWScript::phaseView(const MWWorld::Ptr& found, const MWWorld::Ptr& reader, bool followFight)
 {
     if (found.isEmpty() || !MWMP::hasVariants() || !MWMP::isSimPeer())
         return found;
@@ -63,7 +63,11 @@ MWWorld::Ptr MWScript::phaseView(const MWWorld::Ptr& found, const MWWorld::Ptr& 
         // "heart_akulakhan".countHits) has no causer and no phase tag, so it read the untouched
         // original while its fighter's blows counted on their copy. It reads in the phase of the
         // player avatar it is fighting; with no avatar target, the original as before.
-        if (!want.isSet() && !reader.isEmpty() && reader.getCell() != nullptr && reader.getClass().isActor())
+        // Finding 298: reads only (followFight), and only while the reader lives: a write or an
+        // "X"-> action from a shared script (a dead thug's OnDeath "set dilborn.thugDead") is a
+        // shared event and lands on the original, never on one fighter's transient fork copy.
+        if (followFight && !want.isSet() && !reader.isEmpty() && reader.getCell() != nullptr
+            && reader.getClass().isActor() && !reader.getClass().getCreatureStats(reader).isDead())
         {
             MWWorld::Ptr target;
             if (reader.getClass().getCreatureStats(reader).getAiSequence().getCombatTarget(target)
@@ -97,9 +101,9 @@ MWWorld::Ptr MWScript::ExplicitRef::operator()(Interpreter::Runtime& runtime, bo
     }
 
     if (required)
-        return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly), readerOf(runtime));
+        return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly), readerOf(runtime), false);
     else
-        return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly), readerOf(runtime));
+        return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly), readerOf(runtime), false);
 }
 
 MWWorld::Ptr MWScript::ImplicitRef::operator()(Interpreter::Runtime& runtime, bool required, bool activeOnly) const

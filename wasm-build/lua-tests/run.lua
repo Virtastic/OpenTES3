@@ -14755,7 +14755,7 @@ do
   local S = './openmw/apps/openmw/'
   local function src(f) return io.open(S .. f):read('*a') end
   local ref, ph, phh, lb = src('mwscript/ref.cpp'), src('mwmp/phases.cpp'), src('mwmp/phases.hpp'), src('mwmp/luabindings.cpp')
-  local pv = ref:match('MWWorld::Ptr MWScript::phaseView%(const MWWorld::Ptr& found, const MWWorld::Ptr& reader%)(.-)\n}\n') or ''
+  local pv = ref:match('MWWorld::Ptr MWScript::phaseView%(const MWWorld::Ptr& found, const MWWorld::Ptr& reader, bool followFight%)(.-)\n}\n') or ''
   check('phaseView: peer only, a no-op with no registered copy',
     pv:find('if (found.isEmpty() || !MWMP::hasVariants() || !MWMP::isSimPeer())', 1, true) ~= nil)
   check('phaseView: a found copy counts as its original; the causer\'s copy, else the original',
@@ -14765,8 +14765,8 @@ do
     and pv:find('getWorldModel()->getPtr(want)', 1, true) ~= nil
     and pv:find('return view.isEmpty() ? found : view;', 1, true) ~= nil)
   check('both explicit lookups go through it',
-    ref:find('return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly), readerOf(runtime));', 1, true) ~= nil
-    and ref:find('return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly), readerOf(runtime));', 1, true) ~= nil)
+    ref:find('return phaseView(MWBase::Environment::get().getWorld()->getPtr(id, activeOnly), readerOf(runtime), false);', 1, true) ~= nil
+    and ref:find('return phaseView(MWBase::Environment::get().getWorld()->searchPtr(id, activeOnly), readerOf(runtime), false);', 1, true) ~= nil)
   -- OT3-562 gaps: a phase member never registered (a party member who did not strike X) reads
   -- through its avatar's phase tag; a causer-less script reads in its own object's phase.
   local cAv = pv:find('if (!want.isSet() && causer > 0)', 1, true)
@@ -14806,21 +14806,50 @@ do
   local function src(f) return io.open(S .. f):read('*a') end
   local ref, refh, ic = src('mwscript/ref.cpp'), src('mwscript/ref.hpp'), src('mwscript/interpretercontext.cpp')
   check('finding 297: phaseView is shared (declared in ref.hpp, takes the reading object)',
-    refh:find('MWWorld::Ptr phaseView(const MWWorld::Ptr& found, const MWWorld::Ptr& reader);', 1, true) ~= nil
-    and ref:find('MWWorld::Ptr MWScript::phaseView(const MWWorld::Ptr& found, const MWWorld::Ptr& reader)', 1, true) ~= nil)
+    refh:find('MWWorld::Ptr phaseView(const MWWorld::Ptr& found, const MWWorld::Ptr& reader, bool followFight);', 1, true) ~= nil
+    and ref:find('MWWorld::Ptr MWScript::phaseView(const MWWorld::Ptr& found, const MWWorld::Ptr& reader, bool followFight)', 1, true) ~= nil)
   local n = 0
-  for _ in ic:gmatch('const MWWorld::Ptr ptr = phaseView%(getReferenceImp%(id, false%), getReferenceImp%({}, false, false%)%);') do n = n + 1 end
+  for _ in ic:gmatch('const MWWorld::Ptr ptr = phaseView%(getReferenceImp%(id, false%), getReferenceImp%({}, false, false%), %a+%);') do n = n + 1 end
   check('finding 297: both getMemberLocals overloads resolve the named object through phaseView', n == 2, n)
   check('finding 297: the explicit refs still go through it with the running script\'s object',
-    ref:find('getWorld()->getPtr(id, activeOnly), readerOf(runtime));', 1, true) ~= nil
-    and ref:find('getWorld()->searchPtr(id, activeOnly), readerOf(runtime));', 1, true) ~= nil)
-  local pv = ref:match('MWWorld::Ptr MWScript::phaseView%(const MWWorld::Ptr& found, const MWWorld::Ptr& reader%)(.-)\n}\n') or ''
+    ref:find('getWorld()->getPtr(id, activeOnly), readerOf(runtime), false);', 1, true) ~= nil
+    and ref:find('getWorld()->searchPtr(id, activeOnly), readerOf(runtime), false);', 1, true) ~= nil)
+  local pv = ref:match('MWWorld::Ptr MWScript::phaseView%(const MWWorld::Ptr& found, const MWWorld::Ptr& reader, bool followFight%)(.-)\n}\n') or ''
   local cTag = pv:find('want = MWMP::variantInPhaseOf(original, reader.getCellRef().getRefNum());', 1, true)
   local cFight = pv:find('want = MWMP::variantInPhaseOf(original, target.getCellRef().getRefNum());', 1, true)
   check('finding 297: a shared actor\'s causer-less read follows the avatar it fights, after its own phase tag',
     cTag ~= nil and cFight ~= nil and cTag < cFight
     and pv:find('getAiSequence().getCombatTarget(target)', 1, true) ~= nil
     and pv:find('MWMP::avatarPlayer(target.getCellRef().getRefNum()) > 0', 1, true) ~= nil)
+end
+
+-- Finding 298 (audit of 297): following the fighter is for READS only. A causer-less shared
+-- script that WRITES another object's variable ("set dilborn.thugDead to dilborn.thugDead + 1" on a
+-- dead thug's OnDeath), or acts on it ("X"->Disable, StartCombat, AddItem from a shared actor in
+-- a fight), records a shared event: it must land on the shared original, as before 297, not on one
+-- fighter's transient fork copy (dropped with the fork, never seen by anyone else). A dead reader
+-- (OnDeath) no longer has a fight to follow either, so its read-modify-write reads the original too.
+print('finding 298 only a living shared actor\'s member READ follows its fighter')
+do
+  local S = './openmw/apps/openmw/'
+  local function src(f) return io.open(S .. f):read('*a') end
+  local ref, refh, ic = src('mwscript/ref.cpp'), src('mwscript/ref.hpp'), src('mwscript/interpretercontext.cpp')
+  check('finding 298: phaseView takes followFight (ref.hpp and ref.cpp)',
+    refh:find('MWWorld::Ptr phaseView(const MWWorld::Ptr& found, const MWWorld::Ptr& reader, bool followFight);', 1, true) ~= nil
+    and ref:find('MWWorld::Ptr MWScript::phaseView(const MWWorld::Ptr& found, const MWWorld::Ptr& reader, bool followFight)', 1, true) ~= nil)
+  local ro = ic:match('const Locals& InterpreterContext::getMemberLocals%(bool global, ESM::RefId& id%) const(.-)\n    }\n') or ''
+  local rw = ic:match('\n    Locals& InterpreterContext::getMemberLocals%(bool global, ESM::RefId& id%)(.-)\n    }\n') or ''
+  check('finding 298: the read overload follows the fight',
+    ro:find('phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false), true);', 1, true) ~= nil)
+  check('finding 298: the write overload (set "X".var) never follows the fight',
+    rw:find('phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false), false);', 1, true) ~= nil)
+  check('finding 298: explicit "X"-> refs (Disable, StartCombat, AddItem...) never follow the fight',
+    ref:find('getWorld()->getPtr(id, activeOnly), readerOf(runtime), false);', 1, true) ~= nil
+    and ref:find('getWorld()->searchPtr(id, activeOnly), readerOf(runtime), false);', 1, true) ~= nil)
+  local pv = ref:match('MWWorld::Ptr MWScript::phaseView%(const MWWorld::Ptr& found, const MWWorld::Ptr& reader, bool followFight%)(.-)\n}\n') or ''
+  local br = pv:match('if %(followFight && (.-)%)\n') or ''
+  check('finding 298: the fight branch needs followFight and a living reader',
+    br:find('!reader.getClass().getCreatureStats(reader).isDead()', 1, true) ~= nil, br)
 end
 
 -- OT3-291: a client-class script's order on a peer-owned actor is reported, not applied to the

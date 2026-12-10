@@ -55,8 +55,9 @@ namespace MWScript
         }
         else
         {
-            // Finding 297: the reader's fork of a named object, as an explicit "X"-> (ref.cpp).
-            const MWWorld::Ptr ptr = phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false));
+            // Finding 297: the reader's fork of a named object, as an explicit "X"-> (ref.cpp);
+            // finding 298: a read may follow a living shared actor's fight.
+            const MWWorld::Ptr ptr = phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false), true);
 
             id = ptr.getClass().getScript(ptr);
 
@@ -74,8 +75,9 @@ namespace MWScript
         }
         else
         {
-            // Finding 297: the reader's fork of a named object, as an explicit "X"-> (ref.cpp).
-            const MWWorld::Ptr ptr = phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false));
+            // Finding 297/298: a WRITE ("set X.var") resolves like an explicit "X"->, never
+            // following a shared actor's fight: a shared event lands on the shared original.
+            const MWWorld::Ptr ptr = phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false), false);
 
             id = ptr.getClass().getScript(ptr);
 

@@ -2034,3 +2034,5 @@ Next finding 409.
 ## Pass (2026-12-10): pass 174's Heart lead, finding 297
 
 - **Finding 297 (OT3-1778), real, fixed (engine and peer).** Member-variable reads of a named object (`"heart_akulakhan".countHits`) went through `getMemberLocals` -> `World::getPtr(id)` with no `phaseView`, and the shared dagoth_ur_2's causer-less script read the original Heart (countHits 0) while A's blows counted on A's fork: Fire Shield kept after the Heart fell. Member reads now go through `phaseView`, and a shared actor's causer-less read follows the avatar it fights. Lua runner test; s1700 written, unrun.
+
+- 2026-12-10, audit of finding 297 (on top of cherry-picked e8fbb6775): every retail member-variable reference classified (shared fighting actor / forked actor / causer-run object or global). Reads following the fighter are right; writes and "X"-> actions are not: finding 298 (OT3-1779) limits the fight branch to member reads by a living reader.
