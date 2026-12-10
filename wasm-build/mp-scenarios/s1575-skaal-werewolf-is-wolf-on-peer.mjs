@@ -26,6 +26,7 @@ import assert from 'node:assert/strict';
 import { BOOT, SCRIPT_CLASSES_RULES, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
 import { LONG, toughen } from './_journey.mjs';
 import { goodbye, stageExpr, talkTo } from './_dialogue.mjs';
+import { keepFull, maxHp, noDeath } from './_bm2.mjs';
 import { goOut, noLuaErrors, pairIn, seamStage, skipWithoutBloodmoon, stageIs, tablesEnv } from './_solstheim.mjs';
 
 export const managedPeer = true;
@@ -64,8 +65,12 @@ export default async function run(ctx) {
   for (const c of [a, b]) ctx.log(`${c.name}: ${await waitClasses(c)}`);
   await raiseSiege(ctx, a, 0);
   await raiseSiege(ctx, b, Math.PI);
-  await toughen(ctx, a, 8);
-  await toughen(ctx, b, 8);
+  // OT3-1063 finding 291 (proof 13b, both tries): seven wolves killed the toughened, unmoving bots
+  // (player.death A and B, respawn at -2,-9) before the checks ran. Each avatar is kept topped up
+  // from the moment it steps out; A's top-up pauses only for the claw window.
+  maxHp[a.name] = await toughen(ctx, a, 8);
+  maxHp[b.name] = await toughen(ctx, b, 8);
+  const stopA = keepFull(ctx, a), stopB = keepFull(ctx, b);
   await goOut(ctx, a, HALL_VIA, IN_VILLAGE, VILLAGE);
   await goOut(ctx, b, HALL_VIA, { ...IN_VILLAGE, x: IN_VILLAGE.x + 250 }, VILLAGE);
   for (const c of [a, b]) for (const w of WOLVES) await c.waitFor(standingExpr(w), LONG, `${c.name} does not see ${w} at BM_SkaalAttack 10`);
@@ -85,6 +90,8 @@ export default async function run(ctx) {
   ctx.log(`ok: ${perWolf.size} werewolf order(s) forwarded, one per wolf`);
 
   // 3. A claw takes health on the peer.
+  noDeath(ctx, a.name, 'before the claw window');
+  await stopA();
   const peerHits = () => String(ctx.serverLogTail(1e9)).split('\n').filter((l) => /hit on peer: Generated:\w+ by bm_werewolf_skaal/.test(l));
   const h0 = peerHits().length;
   const start = await selfHp(a);
@@ -98,12 +105,17 @@ export default async function run(ctx) {
   }
   assert.ok(hit, 'no siege wolf struck an avatar on the peer within 60 s (cannot judge its claws)');
   assert.ok(low < start.max, `GAME BUG (finding 176): the peer's wolves hit but A's health stayed ${low}/${start.max}: their unarmed blows drain fatigue only, they fight as men`);
+  noDeath(ctx, a.name, 'during the claw window (the drop must be a hit, not a death)');
   ctx.log(`ok: a wolf's claw took A's health on the peer (${start.cur} -> ${low})`);
+  const stopA2 = keepFull(ctx, a);
+  noDeath(ctx, b.name, 'before the late joiner');
   // 4. A late-joining friend: the stream, not only C's own script, carries the form.
   const c = await ctx.launchClient('ww-c', '', { ...BOOT, startCell: HALL });
   await c.waitFor('window.omw.state.journalSynced === "true"', LONG, 'C: journal synced');
   ctx.log(`${c.name}: ${await waitClasses(c)}`);
   await raiseSiege(ctx, c, Math.PI / 2);
+  maxHp[c.name] = await toughen(ctx, c, 8);
+  const stopC = keepFull(ctx, c);
   await goOut(ctx, c, HALL_VIA, { ...IN_VILLAGE, y: IN_VILLAGE.y + 250 }, VILLAGE);
   for (const w of WOLVES) await c.waitFor(standingExpr(w), LONG, `C does not see ${w} at BM_SkaalAttack 10`);
   const told = new Set();
@@ -117,6 +129,7 @@ export default async function run(ctx) {
   const missing = WOLVES.filter((w) => !told.has(w));
   assert.deepEqual(missing, [], `GAME BUG (finding 176 follow-up): the late joiner C never heard the peer's werewolf form for ${missing.join(', ')}: a friend whose script does not turn them sees men`);
   ctx.log('ok: the late joiner C heard every wolf\'s form in the actor stream');
+  await Promise.all([stopA2(), stopB(), stopC()]);
   noLuaErrors(a, b, c);
   ctx.log('PASS: the Skaal siege werewolves are werewolves on the sim peer');
 }

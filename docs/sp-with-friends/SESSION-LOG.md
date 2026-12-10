@@ -1593,3 +1593,19 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
   the Andrano tomb carry no scripts of their own; the Sleepers dreams are finding 108; the chargen-room strip
   (268/269) touches no quest item a finished character still needs; a strider trip with a friend is the
   party-follow path (038, 082, 151, 152).
+
+## Pass (2026-12-10): proof 13b FAIL/FLAKY triage
+
+Read every FAIL/FLAKY of `~/opentes3-work/logs/proof13b.out` (8093645c, the newest harness log) and its server tail.
+
+| scenario | verdict | where |
+|---|---|---|
+| s1575 | scenario fault: the siege wolves killed both bots (player.death x2 per try); try 1's C boot also hit a gateway 502 (load) | **finding 291 (OT3-1739), fixed in the scenario** |
+| s1546, s1581 | fade/light: graphics side | docs/graphics-overhaul (effects-s1581-npc-light-root-cause.md) |
+| s1568, s1569, s1580 | scenario faults already fixed after proof 13b, unrun | finding 159, 163; s1580plan |
+| s1579 | finding 186 (OT3-1669) | logged |
+| s1595 | finding 187 (OT3-1671) | logged |
+| s1564 FLAKY | finding 160 (OT3-1633) | logged |
+| s1570 FLAKY | open, not enough evidence: try 1's walker "vilamon" stood 30 s mid-causeway (11723,-100713,1332) on the first, non-brink leg with no cliff yield/stand line on the peer; try 2 (maline masolaude) walked all three legs. The a1 server log holds no peer AI lines for the walk. Watch the next run; not ticketed. | - |
+
+- **Finding 291 (OT3-1739), scenario fault, fixed:** keepFull on A, B, C, A paused only for the claw window, noDeath checks. s1575plan.test.ts (failed first). No rebake, no peer rebuild.
