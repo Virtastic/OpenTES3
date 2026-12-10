@@ -113,6 +113,12 @@ row 25 without one of these: the `permutations.mjs` expansion, or (better) the u
    bake when the corpus is more than 1.25x its recorded size, or WGSL brotli exceeds 6 MB, unless
    the budget line is raised in the same commit. That way a new define is a deliberate decision.
 
+## Pass 279: rows 38 and 25 redrafted
+
+Both switches are drafted. Skin is `skin1-wrap-rim-r2.diff` (a1a289207500), and SH2 PCF is `sw2-pcf-cascade0-r3.diff`
+(77f4be930cfa, which adds two FRAME_BLOCK members). In each case the expanded corpus key list is byte-identical before
+and after (195 keys, 533 sources), so they **add 0 WebGPU permutations**.
+
 ## Which pending rows switch before they ship
 
 | row | verdict | change |

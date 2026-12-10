@@ -111,3 +111,23 @@ Checks: `git apply --check` clean on `486c51241`; in a scratch copy, syn-hooks o
 compiled (no glslang run here): the bake's WGSL step is the first compile. Ordering: **after rank 2 / IG1** (SH1).
 Proof: s993 (no swimming vs `&shadowpcf=0`, same bake) and s1280 (near-edge softness, GL2 vs WebGPU stills),
 1 lane. DECISIONS-PENDING row 25. Unrun, no bake.
+
+## Pass 279: SH2 r3, uniforms instead of defines
+
+Pass 278 (`webgpu-permutation-budget.md`) found that r2's defines would add ~590 WGSL sources per texel value and,
+because `permutations.mjs` never expanded them, make every shadowed WebGPU shader miss. The r3 draft,
+`~/opentes3-work/gfx-diffs-combined/sw2-pcf-cascade0-r3.diff` (`77f4be930cfa`, on top of rank2-all, +63/-3, 7 files), removes both defines:
+
+- `shadow.cpp` `setupShadowSettings` puts `shadowPcfTaps` (4 or 1) and `shadowMapTexel` (1 / map resolution, so the
+  iGPU cap and `?shadowres=` are followed with no new variant) on the shadowed scene's state set;
+  `disableShadowsForStateSet` sets taps 1 for the fake map.
+- Both are appended to `wgsl-prep.mjs` `FRAME_BLOCK` (the shared per-frame block, group 0 binding 4). The bridge fills
+  frame members by uniform name from the scene state, so WGSL reads the same values as WebGL2; the block grows from 500
+  to 508 bytes and stays one 512-byte block. Unset reads 0, which the shader treats as one tap.
+- `shadows_fragment.glsl`: `if (shadowPcfTaps > 3.5)` (uniform control flow) inside the existing
+  `#if @shadow_texture_unit_index == 0`, else the old `shadow2DProj`.
+
+Checks (scratch copies): `git apply --check` clean on rank2-all; syn-hooks ok with and without hooks on `shadow.cpp`,
+`shadows.hpp`, `wg_shadows.cpp`; `node --check` on `wgsl-prep.mjs`; `permutations.mjs` `expandAll()` on rank2 and on r3
+gives the same corpus key list byte for byte (195 keys, 533 sources), and the r3 expansion carries `shadowPcfTaps`.
+**Adds 0 WebGPU permutations.** rank2-all needs its own refresh (one page hunk fails on e9037927d after OT3-1734).

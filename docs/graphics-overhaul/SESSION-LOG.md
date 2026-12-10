@@ -2809,3 +2809,14 @@ every player. Global defines add download and bake time, not runtime pipelines (
 every shadowed WebGPU shader would miss; all rows as defines ~2,200 / ~13-14 MB / ~11 min. Verdict: rows 38 and 25 switch to frame-block
 uniforms before shipping, dither later; PBR keeps its define (WGSL override spike); gen maps cost runtime pipelines only; budget test and a
 parallel bake proposed. Notes only.
+
+## Pass 279 (2026-12-10): skin and SH2 PCF as uniforms
+
+This pass applies pass 278's rule (cheap features and resolution-derived values go in uniforms, never defines) to the two pending drafts:
+- `skin1-wrap-rim-r2.diff` (a1a289207500) drops `actorSkin` and branches on `skinAmount` under `PER_PIXEL_LIGHTING`. When the setting is off, every draw keeps `skinAmount` at 0.
+- `sw2-pcf-cascade0-r3.diff` (77f4be930cfa, on top of rank2-all) makes `shadowPcfTaps` and `shadowMapTexel` uniforms on the shadowed scene and appends them to `wgsl-prep.mjs` FRAME_BLOCK (508 of 512 bytes).
+
+Neither diff touches `permutations.mjs`. `expandAll()` was run in scratch copies (head, head+skin-r2, rank2, rank2+r3). The key lists are byte-identical, 195 keys and 533 sources each, and the new code is present in the expanded sources. Both add 0 WebGPU permutations.
+`git apply --check` is clean (skin on e9037927d, r3 on rank2-all), syn-hooks are ok both ways on every changed C++ file, and `node --check` is ok.
+rank2-all needs a refresh: one page hunk fails on e9037927d (the OT3-1734 context), so it was applied by hand in the scratch copy.
+DECISIONS-PENDING rows 25 and 38, the shadows and characters notes, webgpu-permutation-budget, and INDEX were updated. No run, no bake.

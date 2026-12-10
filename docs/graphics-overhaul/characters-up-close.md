@@ -90,3 +90,9 @@ body parts (`ESM::BodyPart::MT_Skin`), and equipment never goes through that pat
 on a shallow copy of their state set, so cached templates are never touched. Creatures with red blood (`mBloodType == 0`) get 0.6 on their object root.
 NIF skinning (`RigGeometry`) was rejected as the signal: heads are rigid or morph geometry, and skinned armour would be picked up too.
 `[Shaders] actor skin` becomes the global define `actorSkin` (WGSL corpus x2), the page writes it from `TIER.skin` (mid/high), and `?skin=0|1` overrides it.
+
+**Pass 279: r2, no define.** `~/opentes3-work/gfx-diffs-combined/skin1-wrap-rim-r2.diff` (a1a289207500) replaces the pass 277 draft.
+The `actorSkin` define and `ACTOR_SKIN_VALUES` are gone. objects.frag branches on `skinAmount > 0.0` under `PER_PIXEL_LIGHTING`, a uniform
+branch that costs nothing for non-skin draws. The setting now only gates `MWRender::setSkinAmount`: when it is off, every draw keeps the scene root's 0.
+`permutations.mjs` is untouched, and `expandAll()` gives a corpus key list identical to head (195 keys, 533 sources). It
+**adds 0 WebGPU permutations**. `git apply --check` is clean on e9037927d, syn-hooks are ok both ways, and `node --check` is ok.
