@@ -165,11 +165,12 @@ end
 -- fewer than two samples. puppet.lua uses its direction to tell "ahead of a walking target" from
 -- "behind it". `b`: this frame's target(now), when the caller has it -- the same sample.
 function Interp:velocity(now, b)
-    if #self.buf < 2 then return 0, 0 end
+    if #self.buf < 2 then return 0, 0, 0 end
     local a = sample(self, now - self.cur - SPEED_WINDOW)
     b = b or sample(self, now - self.cur)
-    if not (a and b) then return 0, 0 end
-    return (b.x - a.x) / SPEED_WINDOW, (b.y - a.y) / SPEED_WINDOW
+    if not (a and b) then return 0, 0, 0 end
+    -- third value: the vertical rate, for a flying or swimming copy (flyControls, finding 380)
+    return (b.x - a.x) / SPEED_WINDOW, (b.y - a.y) / SPEED_WINDOW, ((b.z or 0) - (a.z or 0)) / SPEED_WINDOW
 end
 
 -- The forward/side controls that move a body facing `yaw` along the world vector (cx, cy) u/s,
@@ -182,6 +183,37 @@ function Interp.bodyControls(cx, cy, yaw, top, cap)
     local frac = math.min(cap or 1.25, want / top)
     local fx, fy = math.sin(yaw), math.cos(yaw)
     return frac * (cx * fx + cy * fy) / want, frac * (cx * fy - cy * fx) / want
+end
+
+-- OT3-1063 finding 380: A FLYING OR SWIMMING BODY MOVES ALONG ITS PITCHED HEADING. The engine
+-- turns a levitating or swimming actor's movement by its pitch as well as its yaw
+-- (mwphysics/movementsolver.cpp): forward = (sin y cos p, cos y cos p, -sin p), positive pitch
+-- looking down; sideways stays level. Flat controls (bodyControls) therefore could not lift or
+-- sink a copy: a friend levitating straight up left it on the floor until the distance snap.
+-- Returns forward and side controls plus the PITCH to hold, chosen so the forward axis carries
+-- the vertical part of (cx, cy, cz) u/s and the forward part of the flat velocity; capped at `cap`.
+function Interp.flyControls(cx, cy, cz, yaw, top, cap)
+    if not top or top <= 0 then return 0, 0, 0 end
+    local fx, fy = math.sin(yaw), math.cos(yaw)
+    local hf = cx * fx + cy * fy -- flat velocity along the heading
+    local hs = cx * fy - cy * fx -- and across it
+    cz = cz or 0
+    local pitch = 0
+    local along = hf
+    if math.abs(cz) > 1e-3 then
+        local mag = math.sqrt(hf * hf + cz * cz)
+        local sign = hf < 0 and -1 or 1
+        along = sign * mag
+        -- forward * cos p = hf, -forward * sin p = cz
+        local h = math.abs(hf) -- >= 0, so atan(y / h) is the angle; level when h is 0 is +-90 degrees
+        pitch = h > 1e-6 and math.atan(-cz * sign / h) or (cz * sign > 0 and -math.pi / 2 or math.pi / 2)
+        local lim = math.rad(89)
+        pitch = math.max(-lim, math.min(lim, pitch))
+    end
+    local want = math.sqrt(along * along + hs * hs)
+    if want < 1e-3 then return 0, 0, pitch end
+    local frac = math.min(cap or 1.25, want / top)
+    return frac * along / want, frac * hs / want, pitch
 end
 
 -- OT3-903: THE GAP AN NPC PUPPET'S FAR-GAP SNAP MEASURES, IN 3D. It was the flat distance, and

@@ -809,7 +809,7 @@ local function onUpdate(dt)
     -- hysteresis, so the overshoot-and-spin it cured stays cured.
     -- ONE velocity read a frame, off the target already sampled above: speed and velocity
     -- each re-sampled the same two points (5 buffer scans + 5 tables a frame per puppet, 2 now).
-    local vx, vy = interp:velocity(now, target)
+    local vx, vy, vz = interp:velocity(now, target)
     local tgtV = math.sqrt(vx * vx + vy * vy)
     if steering and dist2d <= STEER_STOP and tgtV < 20 then steering = false end
     if not steering and (dist2d >= STEER_START or (tgtV >= 20 and dist2d > STEER_STOP)) then steering = true end
@@ -933,14 +933,36 @@ local function onUpdate(dt)
     end
     local cx, cy = vx, vy
     if steering then cx, cy = vx + dx / math.max(CATCHUP_S, dt or 0), vy + dy / math.max(CATCHUP_S, dt or 0) end
-    local fwd, side = Interp.bodyControls(cx, cy, curYaw, top, PUPPET_MAX_SPEED)
-    -- A puppet that only needs to creep less than a step stands; the hysteresis above decides
-    -- when it steers again.
-    if not steering and tgtV < 20 then fwd, side = 0, 0 end
+    -- OT3-1063 finding 380: A LEVITATING OR SWIMMING COPY MOVES IN 3D. The engine moves it along its
+    -- pitched heading, so flat controls never lifted or sank it: a friend levitating up a tower
+    -- left the copy on the floor until the 256 u distance snap, then it snapped up every second;
+    -- a friend diving showed a body swimming level above them. Steer the vertical rate and gap
+    -- too, and hold the pitch that carries it (the friend's own pitch when they fly where they look).
+    local flying = false
+    pcall(function()
+        local okS, sw = pcall(types.Actor.isSwimming, self)
+        local lev = types.Actor.activeEffects(self):getEffect('levitate')
+        flying = (okS and sw == true) or (lev ~= nil and (lev.magnitude or 0) > 0)
+    end)
+    local fwd, side, flyPitch
+    if flying then
+        local cz = vz or 0
+        local vertGap = math.abs(dz) >= STEER_START
+        if steering or vertGap then cz = cz + dz / math.max(CATCHUP_S, dt or 0) end
+        if not steering and vertGap then cx, cy = vx, vy end
+        fwd, side, flyPitch = Interp.flyControls(cx, cy, cz, curYaw, top, PUPPET_MAX_SPEED)
+        if not steering and not vertGap and tgtV < 20 and math.abs(cz) < 20 then fwd, side, flyPitch = 0, 0, nil end
+    else
+        fwd, side = Interp.bodyControls(cx, cy, curYaw, top, PUPPET_MAX_SPEED)
+        -- A puppet that only needs to creep less than a step stands; the hysteresis above decides
+        -- when it steers again.
+        if not steering and tgtV < 20 then fwd, side = 0, 0 end
+    end
     self.controls.movement = fwd
     self.controls.sideMovement = side
-    -- Look up and down too (avatar.lua applies the input's pitch the same way).
-    self.controls.pitchChange = (target.pitch or 0) - self.rotation:getPitch()
+    -- Look up and down too (avatar.lua applies the input's pitch the same way); a flying copy
+    -- that is moving holds the pitch that carries its vertical motion.
+    self.controls.pitchChange = (flyPitch or target.pitch or 0) - self.rotation:getPitch()
     self.controls.sneak = bit(target.flags, 1)
     -- Posture: a friend with a sword out looks like it. Purely visual here -- the puppet never
     -- swings (its controls.use stays 0); the peer's avatar does the hitting.

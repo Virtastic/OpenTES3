@@ -5009,6 +5009,28 @@ do
     and pp:find('self.controls.yawChange = math.abs(yawErr) < YAW_DEADBAND and 0 or yawErr', 1, true) ~= nil
     and pp:find('Interp.bodyControls(cx, cy, curYaw, top, PUPPET_MAX_SPEED)', 1, true) ~= nil
     and pp:find('math.atan(dx, dy) - curYaw', 1, true) == nil)
+  -- OT3-1063 finding 380: A LEVITATING OR SWIMMING FRIEND MOVES IN 3D. The engine moves a flying or
+  -- swimming body along its PITCHED heading (movementsolver.cpp), so a puppet steered by flat
+  -- controls alone could not rise or sink: a friend levitating straight up left the copy on the
+  -- floor until the 256 u distance snap, then it snapped up every second.
+  check('Interp.flyControls exists (3D steering for a flying or swimming puppet)', type(Interp.flyControls) == 'function')
+  if type(Interp.flyControls) == 'function' then
+    local ff, fs, fp = Interp.flyControls(0, 0, 150, 0, 200, 1.25)
+    -- straight up: pitched up (negative pitch looks up in MW) and moving forward along it
+    check('a friend rising straight up: the copy pitches up and moves forward at 150 u/s up',
+      fp < -1.4 and math.abs(-ff * math.sin(fp) * 200 - 150) < 1 and math.abs(fs) < 1e-6,
+      string.format('f %.2f s %.2f p %.2f', ff, fs, fp))
+    ff, fs, fp = Interp.flyControls(0, 200, -100, 0, 200, 1.25)
+    local hz, vz = ff * math.cos(fp) * 200, -ff * math.sin(fp) * 200
+    check('diving forward: horizontal and vertical both covered', math.abs(hz - 200) < 1 and math.abs(vz + 100) < 1,
+      string.format('h %.1f v %.1f p %.2f', hz, vz, fp))
+    ff, fs, fp = Interp.flyControls(0, -150, 0, 0, 200, 1.25)
+    check('backing off level: backward, no pitch', ff < -0.7 and math.abs(fp) < 1e-6, string.format('%.2f %.2f', ff, fp))
+    ff, fs, fp = Interp.flyControls(150, 0, 0, 0, 200, 1.25)
+    check('side-step level: side only', math.abs(ff) < 1e-6 and fs > 0.7, string.format('%.2f %.2f', ff, fs))
+  end
+  check('puppet.lua steers a flying or swimming copy in 3D (flyControls, pitch from it)',
+    pp:find('Interp.flyControls(cx, cy, cz, curYaw, top, PUPPET_MAX_SPEED)', 1, true) ~= nil)
   local cc = io.open('./openmw/apps/openmw/mwmechanics/character.cpp'):read('*a')
   check('puppet steering may exceed top speed to close a gap',
     pp:find('vx + dx / math.max(CATCHUP_S, dt or 0)', 1, true) ~= nil and pp:find('local PUPPET_MAX_SPEED = 1.25', 1, true) ~= nil)
