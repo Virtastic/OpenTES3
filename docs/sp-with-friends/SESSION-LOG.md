@@ -1582,3 +1582,14 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
 ## 2026-12-10 (hunter sp1063-12092355d)
 
 - **Finding 290 (OT3-1738), resolved as not a defect:** asked to make a quest body's gold per character. It already is: every corpse and chest is looted from the character's own copy (worldstate.ts containerView, OT3-82); questItems only keep an item on a shared (merchant or peer) row. No server or engine change. New `server/test/questgold.test.ts` (two characters each take Processus's 200 and the tax record; the first's repeat is refused; a merchant row stays first-come) and scenario s1610 (unrun, two clients at the real born corpse). Next finding 291.
+
+## 2026-12-10 (hunter sp1063-12100000): the early main quest with a friend
+
+- **No new finding (no test failed, nothing logged; 291 is still free).** Checked against the retail masters:
+  the A1_2/A1_4 items (misc_dwrv_ark_cube00, misc_skull_llevule) are generated quest items with one placed
+  loose copy each, taken per character (worldstate.ts take, OT3-165; the summed cap is a memory guard only,
+  OT3-278); Dwemer_box's `doOnce` is client class (reads the journal) and a human's write is filed on that
+  character alone (quests.ts memberVar, OT3-113), so a friend's own box still writes A1_2 7; Arkngthand and
+  the Andrano tomb carry no scripts of their own; the Sleepers dreams are finding 108; the chargen-room strip
+  (268/269) touches no quest item a finished character still needs; a strider trip with a friend is the
+  party-follow path (038, 082, 151, 152).
