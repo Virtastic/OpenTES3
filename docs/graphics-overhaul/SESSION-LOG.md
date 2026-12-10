@@ -3076,3 +3076,12 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Finding:** with the host shader tools linked, `webgpu-wgsl` OT3-248 (world-capture hashes) FAILS on the stack (passes
   on `d3654e47b`): wind (r3-40) changes objects.vert/shadowcasting.vert under the checked-in capture. Must be refreshed with
   item 40 before the bake. Look call: distant land (r3-39) now runs at high's vd 24576, not 16384. Notes only, no run, no bake.
+
+## Pass 300 (2026-12-10, head `c5739c517`): hotfix 16 stack r2, capture fixture refreshed
+
+- `~/opentes3-work/gfx-diffs-combined/hf16-stack-r2.diff` (43 files) = pass-299 stack rebased on `c5739c517` (TIER
+  rows keep `vd` first after `7eac273e8`; wind/distland right after vd) + `hf16-98-fixture.diff` (7 capture-hash
+  entries recomputed and marked: shadowcasting.vert + 4 objects.vert for r3-40 wind, sky.vert + sky.frag for r3-42).
+  `git apply --check` on head rc 0.
+- Tools linked: webgpu-wgsl 38 pass / 0 fail / 2 skip (capture/bake output only); 13 other stack files 148/148; tsc ok.
+- hotfix16-plan section 6. Notes only; no bake, sweep, push or deploy.

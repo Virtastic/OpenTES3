@@ -113,3 +113,22 @@ Checks on a scratch archive of `d3654e47b` with the stack applied (no docker, no
 - `r3-perm-check.mjs` (`d3654e47b` vs stack): **scene key list identical (211 keys, 840 scene sources both)**; omwfx keys
   26 -> 36 (smaa 3, contact 3, shafts 4); the 26 new sources through `translate` (glslang -> SPIR-V -> naga): **26/26 ok,
   0 fxc hits**.
+
+## 6. Pass 300: stack r2 (capture fixture refreshed, rebased on `c5739c517`)
+
+**One file to apply now:** `~/opentes3-work/gfx-diffs-combined/hf16-stack-r2.diff` (43 files). `git apply --check` on
+`c5739c517`: **rc 0**. The pass-299 stack no longer applied: `7eac273e8` (hotfix 15 suite fix) put `vd` first in every
+TIER row (farshore's s994 parser needs it). r2 keeps `vd` first and puts the new keys right after it:
+`low: { vd, wind: false, ... }`, `mid: { vd, wind: true, ... }`, `high: { vd, wind: true, distland: true, ... }`.
+
+- New item `hf16-98-fixture.diff`: `capture-hashes-2026-11-24.json` gets 7 recomputed entries, marked like 8be17efb2 /
+  313f562d7 (`recomputed: "<why>: (was <old>); hash from permutations.mjs"`, plus a sentence in `note`):
+  r3-40 wind changes `shadowcasting.vert` and 4 `objects.vert` permutations; r3-42 stars also changes `sky.vert` and
+  `sky.frag` (pass 299 missed these because the test stopped at the first assert). Each new hash is the host
+  expansion of the same key at the same global-define variant as the old captured hash (the old tree expanded beside it).
+- **Green run** on a scratch copy with the stack applied and `deps` + `wasm-build/webgpu/.tools` linked from the main
+  checkout: `webgpu-wgsl` **40 tests, 38 pass, 0 fail, 2 skip** (both need run output only: the browser-captured
+  corpus and the local `wgsl/out` bake; nothing skipped for missing tools; OT3-248 capture-hash test passes).
+  The other 13 stack test files (configcheck, configcheck-production, contactshafts, edgeaa, fx-killlist,
+  fx-telemetry, godrays, gpu-class, lookab, omwfx-fxc, waterlook, farshore, proceduralgroundcover): **148/148 pass**.
+  `tsc --noEmit` ok. C++ unchanged from pass 299 (syn-hooks 33/33 still holds).
