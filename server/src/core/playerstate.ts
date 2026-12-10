@@ -76,6 +76,14 @@ const MAX_STAT_KEY = 32;
 // is out of bound, and since OT3-589 ONLY that key is (see parseNumberMap); refusing the whole map
 // left every harness bot's 26 other skills unsaved. Damage keys ("<id>_damage") share the map.
 const MAX_STAT_VALUE = 110;
+// OT3-1063 finding 360: ...but a STORED character's base passes 110 by retail means: vampirism
+// puts +30 on eight skills and +20 on three attributes (Sneak 90 -> 120), the Bittercup +20 on the
+// top attribute (100 -> 120), a birthsign ability +25 (The Lover's Agility), the scripts' Mod* +3.
+// Clamped to 110, the next login restored 110 and the cure took 20/30 off a value that had
+// already lost them. A budgeted map (a stored character; the raise budget and the stat_raise
+// judge pace every climb) takes up to 100 + 25 + 20 + 20 + 3 + headroom; a first declaration
+// (chargen, the harness template's Acrobatics 125) keeps MAX_STAT_VALUE.
+const MAX_STORED_STAT_VALUE = 200;
 // OT3-589: an over-bound key is logged once per player, key and value, not on every 1 s diff.
 const statRefusalSeen = new WeakMap<Player, Set<string>>();
 const LEVEL_STEP_MS = 10_000;
@@ -871,16 +879,17 @@ function parseNumberMap(body: LTable, player: Player, name: string, clampOver = 
     const n = finite(v);
     if (typeof k !== 'string' || k.length === 0 || k.length > MAX_STAT_KEY || n === undefined) return refuse('shape', k, v);
     if (n < 0) return refuse('negative', k, v);
-    if (n > MAX_STAT_VALUE) {
+    const bound = clampOver ? MAX_STORED_STAT_VALUE : MAX_STAT_VALUE;
+    if (n > bound) {
       let seen = statRefusalSeen.get(player);
       if (!seen) statRefusalSeen.set(player, seen = new Set());
       const sig = `${name}:${k}=${n}`;
       if (!seen.has(sig) && seen.size < MAX_STAT_ENTRIES * 2) {
         seen.add(sig);
         log('warn', clampOver ? 'state.stat_clamped' : 'state.stat_refused',
-          { from: player.name, name, why: 'over_bound', key: k, value: String(n), bound: MAX_STAT_VALUE });
+          { from: player.name, name, why: 'over_bound', key: k, value: String(n), bound });
       }
-      if (clampOver) out[k] = MAX_STAT_VALUE;
+      if (clampOver) out[k] = bound;
       else if (keep?.[k] !== undefined) out[k] = keep[k];
       continue;
     }
