@@ -16,7 +16,7 @@ import { WEREWOLF_HEALTH_MULT } from '../persist/playerstore';
 import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
 import { log } from '../log';
-import { serverWhisper } from './chat';
+import { sanitizeChatText, serverWhisper } from './chat';
 import { isPlaceholderCharacterName } from './accounts';
 import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
@@ -233,7 +233,13 @@ function classSpecOf(v: LValue | undefined): PlayerAppearanceDoc['classSpec'] | 
     for (let i = 1; i <= n; i++) { const id = recordId(l.get(i)); if (!id) return undefined; out.push(id); }
     return out;
   };
-  const name = t.get('name'), desc = t.get('description'), spec = t.get('specialization');
+  // Finding 322: the name and description are the player's own text and reach every other
+  // player (PlayerAppearance, inspect): the chat text rule, the name one line, the description
+  // keeping its line breaks (as a letter's body, mail.ts).
+  const rawName = t.get('name'), rawDesc = t.get('description'), spec = t.get('specialization');
+  const name = typeof rawName === 'string' ? sanitizeChatText(rawName).trim() : rawName;
+  const desc = typeof rawDesc === 'string'
+    ? rawDesc.slice(0, 4096).split(/\r\n|[\r\n\u2028\u2029]/).map((l) => sanitizeChatText(l).trim()).join('\n').trim() : rawDesc;
   const attributes = ids(t.get('attributes'), 2), majorSkills = ids(t.get('majorSkills'), 5), minorSkills = ids(t.get('minorSkills'), 5);
   if (typeof name !== 'string' || name.length === 0 || name.length > 64) return undefined;
   if (typeof spec !== 'string' || !['combat', 'magic', 'stealth'].includes(spec)) return undefined;
