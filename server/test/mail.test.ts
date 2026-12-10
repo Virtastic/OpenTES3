@@ -311,3 +311,13 @@ test('erasing a character: someone else\'s items in letters to them go back, the
   assert.equal(theirs.fromName, '(deleted)');
   assert.deepEqual(theirs.escrow?.items, [{ id: 'gold_001', n: 3 }], 'the items they sent stay the recipient\'s');
 });
+
+// Finding 320: a letter is shown on another player's page, so its subject and body follow the chat
+// rules (OT3-278): no bidi overrides, isolates, zero-width spaces or C1 controls, and the subject is
+// one line. The body keeps its line breaks.
+test('parseDraft: bidi overrides, zero-width and C1 controls are stripped; the subject is one line', () => {
+  const d = parseDraft(payload({ subject: 'gift\nFrom: Staff ‮exe.lol', body: 'line one\nline​ two\u0085⁦x⁩' }), 200);
+  assert.ok(typeof d !== 'string');
+  assert.equal(d.subject, 'gift From: Staff exe.lol');
+  assert.equal(d.body, 'line one\nline twox');
+});

@@ -20,6 +20,7 @@ import type { Item, Trades } from './trade';
 import type { MailRow, MailStore } from '../persist/mailstore';
 import { log } from '../log';
 import { GOLD_ID } from './economy';
+import { sanitizeChatText } from './chat';
 
 export interface MailConfig {
   enabled: boolean;
@@ -59,9 +60,12 @@ export function parseDraft(payload: string, maxBody: number): Draft | string {
   try { raw = JSON.parse(payload); } catch { return 'bad_payload'; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'bad_payload';
   const o = raw as Record<string, unknown>;
-  const clean = (v: unknown): string => (typeof v === 'string' ? v : '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
-  const subject = clean(o['subject']).slice(0, MAX_SUBJECT);
-  const body = clean(o['body']);
+  // Finding 320: a letter is shown to another player, so it follows the chat rules (OT3-278,
+  // sanitizeChatText: no control characters, bidi overrides, isolates or zero-width spaces). The
+  // subject is one line; the body keeps its line breaks (each line cleaned on its own).
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const subject = sanitizeChatText(str(o['subject'])).trim().slice(0, MAX_SUBJECT);
+  const body = str(o['body']).split(/\r\n|[\r\n\u2028\u2029]/).map((l) => sanitizeChatText(l).trim()).join('\n').trim();
   if (body.length > maxBody) return 'too_long';
   const sum = new Map<string, number>();
   const list = o['items'] === undefined ? [] : o['items'];
