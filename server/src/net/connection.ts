@@ -971,7 +971,11 @@ export class Connection implements Peer {
       // OT3-322 (M4): ...but not for a DELIBERATE exit (PlayerLeaving). Parked, the token the page
       // holds stayed a live credential for resumeWindowSec after the player had left, readable
       // by whatever ran in that tab next (a single-player mod: mp.getResumeToken).
-      const resumable = this.player.inWorld && !this.leftDeliberately && !this.ctx.bans.isAccountBanned(this.player.accountKey);
+      // OT3-1063 finding 311: nor for a KICK (the AFK timeout, /kick, an erased account, a peer-crash
+      // quarantine). The client treats KICKED as terminal and never resumes, so the ticket was only a
+      // live credential (for an account being erased, too) and it held the friend's trade for the grace.
+      const resumable = this.player.inWorld && !this.leftDeliberately && this.serverCloseCode !== 'KICKED'
+        && !this.ctx.bans.isAccountBanned(this.player.accountKey);
       if (resumable) {
         this.ctx.resume.park(this.sessionToken, {
           accountKey: this.player.accountKey,

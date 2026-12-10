@@ -51,3 +51,26 @@ test('OT3-322 M4: a deliberate exit parks no resume ticket; a dropped socket sti
   await wait(() => !server.roster.get(b.id)?.inWorld);
   assert.equal(server.resume.size(), before + 1, 'a dropped connection can still resume in place');
 });
+
+// OT3-1063 finding 311: a KICKED session (the AFK timeout, /kick, an account erased, a peer-crash
+// quarantine) parked a resume ticket and held its trade for the away grace, as if the wifi had
+// dropped. The client treats KICKED as terminal and never resumes, so the friend's trade window sat
+// frozen for the grace, and the token stayed a live credential for an account that was being
+// erased. A kick is a verdict, not a drop: no ticket, and the trade ends at once.
+test('finding 311: a KICKED session parks no resume ticket', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  const { playerId } = await c.joinAsNew('Kicked');
+  await c.waitEvent('PlayerList');
+  c.sendCellChange('0,0', 0, 0, 0);
+  await c.waitEvent('PlayerCellChange');
+  const before = server.resume.size();
+  const p = server.roster.get(playerId as number)!;
+  p.peer.disconnect('KICKED', 'Disconnected after 30 minutes idle.');
+  const until = Date.now() + 3000;
+  while (server.roster.get(playerId as number)?.inWorld && Date.now() < until) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(!server.roster.get(playerId as number)?.inWorld, 'out of the world');
+  assert.equal(server.resume.size(), before, 'a kick parks no resume ticket');
+});
