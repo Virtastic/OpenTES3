@@ -2840,3 +2840,14 @@ The iGPU cap cannot be shown in the harness today: the page has no query that fo
 and the Arc A750 classes as dgpu. Runs prove the no-cap path on a dGPU; the capped path rests on gpu-class.test.ts. Proposed: a
 newDocScript renderer spoof (no page change) or a test-hooks `?gpuclass=igpu`. DECISIONS-PENDING summary: all items "shipping in
 hotfix 15". Notes only, no run, no bake.
+
+## Pass 282 (2026-12-10): s1614, the iGPU cap proven in a browser with no page change (OT3-1499)
+Closes pass 281's gap with option (a). `wasm-build/mp-scenarios/s1614-igpu-cap.mjs`: an init script (`newDocScript`, as s1613)
+makes WebGL `getParameter(UNMASKED_RENDERER_WEBGL|RENDERER)` answer `ANGLE (Intel, Intel(R) UHD Graphics 620 ...)`, makes
+`GPUAdapter.info` / `requestAdapterInfo` answer vendor intel, architecture gen-9, an integrated description (real fields kept),
+and `navigator.deviceMemory` answer 8. The tier is forced to high by that (the page's own detection), not by `?tier=`, which
+skips the cap. Leg 1 (no query): `[tier] high ... gpu=igpu cap=shadow2048,vd12288,godrays0`, the `[Post Processing]` chain in
+/settings.cfg has no ssao and no godrays, no `web float scene = true`. Leg 2 (`?igpucap=0`): gpu=igpu, no cap, ssao and godrays
+in the chain. Pinned by `server/test/s1614plan.test.ts` (the spoof checked in a vm; the page's omwGpuClass/omwTierGpuCap,
+when landed, class the spoof igpu and cap high; checked against rank2-all-r2 applied to a scratch copy: 4/4). Proof list run 9
+and the verdict sheet row 9 now name s1614 (WebGL2 and WebGPU runs). Not run: no bake, no sweep.
