@@ -36,3 +36,35 @@ verdict sheet: `~/opentes3-work/gfx-proof-verdicts.md` "Hotfix 15 proof window (
 **Wall time, 1 lane: ~6 h 45 min planned** (runs 1-19 plus ~20 min slack; per-run estimates from logged durations: s989 both
 renderers 1778 s -> ~15 min per renderer x tier + ~3 min setup; s990 3845 s). Conditional runs add up to ~2 h 40 in the worst
 plausible case (one look pair over, one rank1 pair worse).
+
+## Shortening options (pass 290; the plan above is unchanged until the maintainer or coordinator picks one)
+Read from the code at `8a2211f50`; nothing was run.
+
+**What the code allows.**
+- s989 takes **one** page query per run (`MEASURE_AB_QUERY` -> `EXTRA_QUERY`, added to every client); there is no list of
+  variants per boot. Sharing a boot between look off/on or rank1 off/on needs a scenario change (a ticket, not a note).
+  `MEASURE_SAMPLE_S` is already 10 s; per view the cost is settle + quiet + sample + 25 s, so halving the sample saves about
+  5 s of ~60 s per view (~1 min a run, ~16 min over 16 timed runs) and doubles the p95 noise. Not worth it.
+- `HARNESS_BOOT_STAGGER` (`3915c325a`) holds one lock dir, shared by all lanes, **from client launch to Joined**
+  (`withBootLock`, stale holder broken after 10 min). It guarantees only that two clients never boot at once (the hotfix 13
+  hang). It does **not** keep one lane's timed sampling apart from the other lane's settling, sampling or shader compiles on
+  the same Arc and CPU. A frame-time number from a 2-lane run is therefore not same-machine evidence.
+
+| option | change | saves | evidence risk |
+|---|---|---|---|
+| A1 | `MEASURE_SAMPLE_S=5` on the timed triples | ~16 min | p95 per view on half the frames; the -0.3 ms rank1 bar is near the noise. **No.** |
+| A2 | drop Vivec (`MEASURE_SCENES='Seyda Neen;Balmora'`) on the rank1-off legs only | ~20 min | rank1's batching gains are largest in dense Vivec; the bar loses its hardest view. **No.** |
+| B1 | runs 1-5 (s1613 x2, s1614 x2, `gfx_fxoff`) on `HARNESS_LANES=2`, stagger on | ~20 min (52 -> ~32) | low: pass/fail checks (fallback, cap, chain/`fx=` strings, glue mismatch count), not timed. Also serves as **the first 2-lane GPU run** (below). |
+| B2 | runs 18-19 (s990 WebGL2 + WebGPU stills) side by side on 2 lanes, stagger on, after B1 passed | ~55 min (120 -> ~65) | low for the look call (stills judged by eye/SSIM); any ms s990 logs from these runs is discarded. Small risk a still is taken while the other lane loads: check the shot logs show the settle reached. |
+| B3 | timed s989 triples on 2 lanes | ~3 h | **not allowed**: cross-lane GPU load biases p50/p95; the stagger does not cover sampling. |
+| C1 | s990 WebGPU leg trimmed to 1110 + 1192 (the post chain, which differs per renderer); water, god rays, haze judged on WebGL2 stills plus s989's per-view parity shots (SSIM >= 0.8) | ~40 min (alone; ~20 min on top of B2) | medium: WebGPU water and volumetrics get no dusk/dawn still, only noon parity. |
+| C2 | drop 1335 (shares the real-water boot look with 1306) | ~10 min per renderer | low-medium: check 1335's view differs (foam/caustics) before trimming. |
+
+**What the first 2-lane GPU run (B1) must show before B2 is trusted:** both lanes print `==> GPU: ... DRI GPU through Mesa` and
+the Arc ANGLE renderer; no boot over the 1-lane envelope (log `waited ... for another lane's boot` is fine, a Joined time past
+~180 s is not); no stale-lock break; the same verdicts the 1-lane s1613/s1614 runs gave. Any hang -> stop, run the rest of
+the window on 1 lane as planned (cost of the try: at most ~10 min).
+
+**Recommended: B1 + B2** (timed s989 triples stay 1 lane, all s990 tickets kept). Runs 1-5 on 2 lanes (~32 min), runs 6-17 on
+1 lane (216 min), s990 pair on 2 lanes (~65 min), ~20 min slack: **~5 h 35 min** instead of ~6 h 45 (saves ~70 min, no timed
+number touched). Adding C1 would bring it to ~5 h 15 at the cost of WebGPU dusk stills; left to the maintainer's look call.

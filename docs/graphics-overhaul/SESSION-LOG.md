@@ -2919,3 +2919,12 @@ gfx-proof-verdicts path. No row deleted. Notes only, no run, no bake.
   isolation. ~6 h 45 min on 1 lane planned, +up to ~2 h 40 conditional.
 - DECISIONS-PENDING row 1 moved from "ready for a yes" to "decided and shipping (hotfix 15)"; INDEX points at the window.
   Notes only, no run, no bake.
+
+## Pass 290 (2026-12-10, head `8a2211f50`): ways to shorten the hotfix 15 proof window
+- s989 takes one `MEASURE_AB_QUERY` per run (no multi-variant boot without a scenario change); shorter samples or fewer
+  scenes weaken the -0.3 ms rank1 bar, rejected.
+- `HARNESS_BOOT_STAGGER` serializes only launch -> Joined across lanes, not sampling: timed pairs stay on 1 lane. The untimed
+  boot checks (s1613/s1614, fxoff) on 2 lanes double as the first 2-lane GPU run, with pass criteria written down; the s990
+  stills pair goes 2-lane once that passes.
+- Options table (A1/A2/B1/B2/B3/C1/C2, time saved, risk) in `hotfix15-proof-window.md`. Recommended B1+B2: ~5 h 35 min
+  (from ~6 h 45). Plan itself unchanged. Notes only, no run, no bake.
