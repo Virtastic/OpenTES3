@@ -26,9 +26,10 @@ namespace omw::fastuniforms
         {
             friend MemberPointer get(Tag) { return M; }
         };
+        // The member's type is the header's spelled-out AppliedUniformList, or this does not compile.
+        // Clang requires the explicit instantiation in the template's own (anonymous) namespace.
+        template struct ExposeMember<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;
     }
-    // The member's type is the header's spelled-out AppliedUniformList, or this does not compile.
-    template struct ExposeMember<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;
 
     AppliedUniformList& appliedListOf(const osg::Program::PerContextProgram* pcp)
     {
