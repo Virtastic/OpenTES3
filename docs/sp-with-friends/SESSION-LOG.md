@@ -1578,3 +1578,7 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
 - **Scenario s1609 (OT3-1735, unrun):** finding 268 end to end: a finished character's office looted across a relog, the evidence chest kept, a brand-new character's full stock.
 - **Finding 269 (OT3-1737, fixed, client Lua):** 268's strip took Key_SN_Warehouse; keys are now kept. Lua runner.
 - **Death of a Taxman walked per character:** journal, tax record, Foryn's ring, Socucius's 500, Thavere's potions all per character. **Finding 290 (OT3-1738, open):** the corpse's 200 gold is shared (gold is never a quest item). Two friends leaving the office: no new defect. Next finding 291.
+
+## 2026-12-10 (hunter sp1063-12092355d)
+
+- **Finding 290 (OT3-1738), resolved as not a defect:** asked to make a quest body's gold per character. It already is: every corpse and chest is looted from the character's own copy (worldstate.ts containerView, OT3-82); questItems only keep an item on a shared (merchant or peer) row. No server or engine change. New `server/test/questgold.test.ts` (two characters each take Processus's 200 and the tax record; the first's repeat is refused; a merchant row stays first-come) and scenario s1610 (unrun, two clients at the real born corpse). Next finding 291.
