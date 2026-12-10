@@ -479,3 +479,30 @@ test('OT3-1024: an empty gem dropped and picked up goes to the back of the owner
   assert.deepEqual(soulsOf(r.states), ['scamp'], 'one soul on the record');
   assert.equal(r.states[0]?.soul, 'scamp', 'in the owner\'s order');
 });
+
+// ------------------------------- OT3-1775 (finding 362): a filled gem bought back recharges
+
+test('OT3-1775: a filled gem sold to a merchant and bought back keeps its soul, and recharging from it is not clipped', async (t) => {
+  const server = await boot(t);
+  const { peer, a, charId } = await enter(server, t, 'Recharger', true);
+  const SHOP = { __refnum: { index: 1775, contentFile: 0 } };
+  await holding(server, peer, a, [{ id: GEM, n: 1 }, { id: RING, n: 1 }], { [GEM]: [{ n: 1, soul: 'scamp' }], [RING]: [{ n: 1, charge: 10 }] });
+  a.sendEvent('ContainerOpen', { ref: SHOP as never, cellKey: '0,0', gold: 500, contents: [] });
+  await a.waitEvent('ContainerState');
+  const shopOp = async (kind: 'put' | 'take') => {
+    const opId = ++opSeq;
+    a.sendEvent('ContainerOpRequest', { ref: SHOP as never, cellKey: '0,0', opId, op: kind, itemId: GEM, n: 1 });
+    const r = (await a.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean; reason?: string };
+    assert.equal(r.ok, true, `the ${kind} was refused: ${r.reason}`);
+  };
+  await shopOp('put');
+  assert.equal(record(server, charId, GEM), undefined, 'sold: the soul left the record with the gem');
+  await shopOp('take');
+  assert.deepEqual(record(server, charId, GEM), [{ n: 1, soul: 'scamp' }], 'bought back: the merchant row\'s soul is on the record again');
+  // The recharge: the gem is used up, the ring's charge rises. Credited, not clipped.
+  const got = await declared(peer, a, [{ id: RING, n: 1 }], { [RING]: [{ n: 1, charge: 60 }] });
+  assert.equal(got?.[RING]?.[0]?.charge, 60, `the recharge from the bought gem was clipped to ${got?.[RING]?.[0]?.charge}`);
+  // The control: a second rise with no gem left to explain it is still clipped.
+  const again = await declared(peer, a, [{ id: RING, n: 1 }], { [RING]: [{ n: 1, charge: 200 }] });
+  assert.ok((again?.[RING]?.[0]?.charge ?? 0) < 200, 'a rise nothing explains is kept at the record');
+});
