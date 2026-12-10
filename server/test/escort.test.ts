@@ -8,6 +8,8 @@
 // relog; a non-phase-relevant follower keeps the shared one-owner claim.
 import type { Msg } from '../src/l10n';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { srcMatch } from './srcassert';
 import assert from 'node:assert/strict';
 import { PhaseIndex, type CellFacts, type Fact } from '../src/phase/facts';
 import { MovedIndex, touchedDestinations } from '../src/phase/relocate';
@@ -64,6 +66,7 @@ function rig(opts: { room?: () => boolean; party?: Record<string, string[]> } = 
     variantState: (cell, ref, phase) => variants.get(cell, ref, phase)?.state,
     sharers: (p) => [p.charId, ...(opts.party?.[p.charId] ?? [])],
     near: (c, cell) => members().some((p) => p.charId === c && p.cellKey === cell),
+    holderOf: () => 9,
     tell: (id, text) => told.push([id, text]),
     now: () => clock,
   };
@@ -71,7 +74,7 @@ function rig(opts: { room?: () => boolean; party?: Record<string, string[]> } = 
   const add = (id: number, charId: string, cellKey = HOME) => { const p = { id, charId, cellKey }; players.set(id, p); return p; };
   /** The phase a viewer's request about NPC in `cell` reaches: the variant's key, or undefined = the original. */
   const route = (charId: string, cell: string) => variants.route(cell, NPC, index.keyOf(charId, cell));
-  return { facts, players, escorts, variants, index, moved, add, route, told, rehomes, quietWrites, tick: (ms: number) => { clock += ms; }, fact: (c: string) => facts.get(c)?.[HOME]?.[NPC] };
+  return { facts, players, escorts, variants, index, moved, add, route, told, rehomes, quietWrites, write, tick: (ms: number) => { clock += ms; }, fact: (c: string) => facts.get(c)?.[HOME]?.[NPC] };
 }
 
 test('acceptance (routing): two characters escort the same NPC concurrently, a third finds the original', () => {
@@ -119,6 +122,36 @@ test('crossing cells: re-homed under the key there (not dropped), quiet facts, o
     wantedKeyOf: () => undefined, requestVariant: () => ({ ok: true }), retireVariant: () => true, variantState: () => undefined,
     isStory: () => false, licensed: () => false, ownsId: (id) => r.escorts.owns(id) });
   assert.equal(forks.sweep(), 0);
+});
+
+// OT3-1063 finding 342: a quest stage mid-escort that writes another fact of the escorting
+// character in the cell the copy walks in (a stage Disable/Enable there) moves their peer key.
+// The escort copy stayed filed under the OLD key: on the peer it was in another phase than its
+// player (AI and contact phase-filtered: it stopped following), and on their screen the NPC was
+// gone (the copy streams under the old key, the original stays hidden by their escort fact).
+test('a stage write mid-escort moves the escort copy to the members\' new key in that cell', () => {
+  const r = rig();
+  const a = r.add(1, 'a');
+  r.escorts.start(1, HOME, HOME, NPC);
+  const k = r.index.keyOf('a', HOME)!;
+  a.cellKey = INSIDE;
+  r.escorts.onCellChange(9, HOME, NPC, k, INSIDE, { x: 1, y: 2, z: 3, rotZ: 0 });
+  const kIn = r.index.keyOf('a', INSIDE)!;
+  r.rehomes.length = 0;
+  r.write('a', INSIDE, 'c:900:1', { t: 'disabled' }); // the quest's stage Disables someone inside
+  const kNew = r.index.keyOf('a', INSIDE)!;
+  assert.notEqual(kNew, kIn, 'the stage moved their key');
+  r.escorts.rekeyCell(INSIDE); // server.ts changeFact, at the write (the 2 s sweep also does it)
+  assert.equal(r.route('a', INSIDE), kNew, 'their requests reach the escort copy under the new key');
+  assert.equal(r.variants.get(INSIDE, NPC, kIn), undefined);
+  assert.deepEqual(r.rehomes, [{ peer: 9, from: INSIDE, to: INSIDE, toPhase: kNew }], 'the holder re-tags the body');
+  assert.equal(r.escorts.size, 1, 'the escort goes on');
+  assert.equal(r.escorts.all()[0]!.phase, kNew);
+  r.escorts.sweep();
+  assert.equal(r.rehomes.length, 1, 'the sweep finds nothing more to do');
+  const server = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
+  srcMatch(server, /tag !== tagBefore && !quiet\) escorts\.rekeyCell\(cellKey\)/, 'changeFact re-keys escorts at the write');
+  srcMatch(server, /holderOf: \(cellKey\) => world\.holderOf\(cellKey\), \/\/ OT3-1063 finding 342/, 'the escort deps name the holder');
 });
 
 test('arrival: the quest positions the NPC -> the escort ends, the copy goes, the at-rest fact stays (relog/restart safe)', () => {

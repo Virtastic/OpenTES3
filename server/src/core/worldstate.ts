@@ -2522,7 +2522,7 @@ export class WorldState {
    *  peer that reported it re-files its body (VariantRehome) BEFORE the new cell's state reaches
    *  it, so the row there matches the body it already has; both cells are re-sent. */
   rehomeVariant(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string,
-    pose: { x: number; y: number; z: number; rotZ: number }): boolean {
+    pose?: { x: number; y: number; z: number; rotZ: number }): boolean {
     const v = this.variants.rehome(fromCell, refKey, phase, toCell, toPhase, pose);
     if (!v) return false;
     const peer = this.roster.get(peerId);

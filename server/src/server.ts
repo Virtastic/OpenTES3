@@ -3336,6 +3336,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Moved between phases the peer already holds (the set is unchanged): only the avatar's tag.
     // OT3-273: every avatar standing in the cell in that character's world (them, their followers).
     const tag = phases.keyOf(charId, cellKey);
+    if (tag !== tagBefore && !quiet) escorts.rekeyCell(cellKey); // OT3-1063 finding 342
     if (!changed.has(cellKey) && tag !== tagBefore) {
       for (const p of roster.inWorld()) {
         if (p.system === true || p.cellKey !== cellKey || worldCharOf(p, cellKey) !== charId) continue;
@@ -3600,6 +3601,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     variantState: (cellKey, refKey, phase) => world.variants.get(cellKey, refKey, phase)?.state,
     sharers: (p) => partyPhase.sharers(p.charId),
     near: (charId, cellKey) => roster.inWorld().some((p) => p.system !== true && p.charId === charId && cellsVisible(p.cellKey, cellKey)),
+    holderOf: (cellKey) => world.holderOf(cellKey), // OT3-1063 finding 342: re-keys a copy
     tell: (id, text) => { const p = roster.get(id); if (p) serverWhisper(p, text); },
   });
   world.onEscortOrder = (p, home, cellKey, refKey, escort) => escorts.start(p.id, home, cellKey, refKey, escort);

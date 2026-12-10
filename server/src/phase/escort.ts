@@ -100,12 +100,14 @@ export interface EscortDeps {
   requestVariant(cellKey: string, refKey: string, phase: string, opts: ForeignOpts): { ok: boolean; reason?: string };
   retireVariant(cellKey: string, refKey: string, phase: string, why: string): boolean;
   /** Re-files a variant under (toCell, toPhase), tells `peerId` (VariantRehome), re-sends both cells. */
-  rehomeVariant(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string, pose: Pose): boolean;
+  rehomeVariant(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string, pose?: Pose): boolean;
   variantState(cellKey: string, refKey: string, phase: string): 'live' | 'dead' | undefined;
   /** Who escorts with `p` (PartyPhase.sharers): starts with p.charId. */
   sharers?(p: ForkPlayer): string[];
   /** Is any online session of this character in or beside `cellKey`? */
   near(charId: string, cellKey: string): boolean;
+  /** The peer holding `cellKey` (its VariantRehome re-tags a re-keyed copy). */
+  holderOf?(cellKey: string): number | undefined;
   tell?(playerId: number, m: Msg): void; // OT3-721: a coded server line
   now?(): number;
 }
@@ -230,6 +232,26 @@ export class EscortForks {
     return true;
   }
 
+  /** OT3-1063 finding 342: a fact the members wrote in the copy's cell (a quest stage's
+   *  Enable/Disable there) moved their peer key; the copy follows them into it (same cell, new
+   *  phase: VariantRehome re-tags the body). Only when every member agrees on the new key: a
+   *  party that split keeps the copy where it is. */
+  /** At once on a fact write that moved a key in `cellKey` (server.ts changeFact), so the copy
+   *  is not gone from its player's screen until the 2 s sweep. */
+  rekeyCell(cellKey: string): void {
+    for (const e of this.escorts.values()) if (e.cellKey === cellKey) this.rekey(e);
+  }
+
+  private rekey(e: Escort): void {
+    const want = this.deps.keyOf(e.members[0]!, e.cellKey);
+    if (want === undefined || want === e.phase || e.members.some((c) => this.deps.keyOf(c, e.cellKey) !== want)) return;
+    const peer = this.deps.holderOf?.(e.cellKey);
+    if (peer === undefined) return;
+    if (!this.deps.rehomeVariant(peer, e.cellKey, e.refKey, e.phase, e.cellKey, want, e.pose)) return;
+    log('info', 'phase.escort_rekeyed', { id: e.id, refKey: e.refKey, cellKey: e.cellKey, phase: e.phase, toPhase: want });
+    e.phase = want;
+  }
+
   /** A member's quest script gave the escorted NPC a non-follow order (the escort is over). */
   orderOnEscorted(charId: string, refKey: string): boolean {
     const e = this.of(charId, refKey);
@@ -300,6 +322,7 @@ export class EscortForks {
       }
       const st = this.deps.variantState(e.cellKey, e.refKey, e.phase);
       if (st === undefined) { this.end(e, 'variant_gone', true); n++; continue; }
+      this.rekey(e);
       this.rebindFollow(e);
       if (e.members.some((c) => this.deps.near(c, e.cellKey))) { e.awaySince = undefined; continue; }
       e.awaySince ??= now;
