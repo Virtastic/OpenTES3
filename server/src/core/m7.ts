@@ -14,6 +14,7 @@ import type { LTable, LValue, JsLike } from '../proto/lser';
 import { lToJs, str } from '../proto/lser';
 import { fanOut } from '../proto/fanout';
 import type { Player, Roster } from './players';
+import { itemSources, MINT_CREDIT_N } from './itemsource';
 import { WorldClock } from './worldtime';
 import { WeatherRegions } from './weather';
 import type { RegionTable } from './regiontable';
@@ -514,6 +515,8 @@ export class WorldM7 {
           const asker = this.ctx.roster.get(playerId);
           asker?.peer.sendEvent('RecordCreateAck', { tempId, recordNetId: existing.recordNetId });
           if (asker) (asker.knownRecords ??= new Set()).add(existing.recordNetId); // it can build it from its own body
+          // Finding 399: the brew made under the local id arrives in the pack as this id.
+          if (asker) itemSources.credit(asker, 'minted', existing.recordNetId, MINT_CREDIT_N, asker.cellKey, Date.now(), true);
           // A masked attempt is still evidence, though it minted nothing new.
           if (masked.length > 0) this.ctx.noteRecordTexts?.(player, kind, existing.recordNetId, texts);
           return;
@@ -550,6 +553,7 @@ export class WorldM7 {
         const creator = this.ctx.roster.get(playerId);
         creator?.peer.sendEvent('RecordCreateAck', { tempId, recordNetId: record.recordNetId });
         if (creator) (creator.knownRecords ??= new Set()).add(record.recordNetId);
+        if (creator) itemSources.credit(creator, 'minted', record.recordNetId, MINT_CREDIT_N, creator.cellKey, Date.now(), true); // finding 399
         // OT3-81: no push to the rest of the world. Whoever is shown an item bearing this id is sent
         // the record first (deliverRecords), which is when it can matter to them.
       })

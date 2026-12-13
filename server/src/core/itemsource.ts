@@ -49,6 +49,7 @@ export type ItemSourceMode = 'observe' | 'off';
 export type CreditKind = 'pickup' | 'container' | 'trade' | 'staff' | 'reward' | 'quest' | 'script' | 'purchase'
   | 'sale' // OT3-278: a merchant purse fell (the player was paid) -- carries the gold amount
   | 'barter' | 'grant' | 'harvest' | 'alchemy' // OT3-314: client-reported (reportCredits)
+  | 'minted' // finding 399: this character's RecordCreate was acked (m7.ts): its first brew / enchant
   | 'returned'; // finding 059: a refused drop the client put back into the pack (classification only)
 export type ItemResult = 'explained' | 'unobservable-source-likely' | 'unexplained';
 /** OT3-314: what an `explained` rests on (exact id, a wildcard, or a benign class). */
@@ -70,6 +71,12 @@ export function goldUnits(id: string | undefined, n: number): { id: string | und
   const m = id === undefined ? null : /^gold_(005|010|025|100)$/i.exec(id);
   return m ? { id: 'gold_001', n: n * Number(m[1]) } : { id, n };
 }
+/** Finding 399: units a just-acked record of the character's own may arrive as. The engine makes
+ *  the first brews of a new potion (or a new enchanted item) under its local record id, whose
+ *  ItemGain names an id no content defines and is dropped; the ack names the server id the pack
+ *  then declares. A few brews fit between the RecordCreate and its ack; the credit expires with the
+ *  rest (CREDIT_BACK_MS), and it is classification only (THE INVARIANT). */
+export const MINT_CREDIT_N = 8;
 export const PENDING_MS = 10_000;     // a credit may land this long after the declaration
 export const RING = 32;               // credits kept per character
 export const MAX_PENDING = 16;        // unmatched increases held per character

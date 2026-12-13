@@ -484,3 +484,28 @@ test('finding 073: a gold_025 pickup credit explains 25 gold_001 in the pack', (
   s2.sweep(1000 + PENDING_MS + 1);
   assert.equal(got('unexplained', 'none'), 0);
 });
+
+// OT3-1063 finding 399 (live 2026-12-11, caldera mages guild: 8 item.unexplained_increase, all
+// mp_potion_*): the FIRST brew of a new potion is made under the engine's local record id. Its
+// ItemGain (why=alchemy) names that local id, which no content defines, so the credit is
+// dropped; the ack then names mp_potion_<n>, and the declaration's +1 of it had no credit at all.
+test('finding 399: the first brew of a record this character just minted is explained, not unexplained', async (t) => {
+  itemSources.reset();
+  const dataDir = tmpDataDir();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  const c = await TestClient.connect(server.port);
+  t.after(() => { c.close(); return server.close(); });
+  const { welcome } = await c.joinAsNew('Alchemist');
+  const charId = String(welcome['characterId']);
+  await c.waitEvent('PlayerList');
+  c.sendEvent('ChargenComplete', {});
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 200));
+  c.sendEvent('RecordCreate', { tempId: 1, kind: 'potion', data: { name: 'Brew', value: 10 } });
+  const id = String(((await c.waitEvent('RecordCreateAck')).value as { recordNetId: string }).recordNetId);
+  c.sendEvent('PlayerItemAcquired', { id, n: 1 });
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }, { id, n: 1 }] });
+  await new Promise((r) => setTimeout(r, 300));
+  itemSources.sweep(Date.now() + PENDING_MS + 1);
+  assert.equal(itemSources.tally(charId)?.unexplained ?? 0, 0, 'the minted record\'s first brew has a source');
+});
