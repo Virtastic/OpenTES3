@@ -1429,4 +1429,49 @@ namespace OmwWgpu
     private:
         std::unordered_map<std::uint64_t, std::uint8_t> mKinds;
     };
+    // OT3-1793: the [telemetry] line's health fields, summed over its 5 s window (not per frame):
+    // draws that missed a WGSL module, a texture or a uniform GL has, draws skipped, primitives
+    // deferred while their async pipeline was pending (OT3-1789), async creations that failed and
+    // textures the bridge could not convert. Per-frame values go in with addFrame; running totals
+    // (pipeline and texture counters that only grow) with addTotals, which keeps the last total seen
+    // so only the growth since lands in the window. take() returns the sums and starts a new window.
+    struct HealthWindow
+    {
+        struct Sums
+        {
+            std::uint64_t missModules = 0, missTextures = 0, missUniforms = 0, skippedDraws = 0;
+            std::uint64_t deferredDraws = 0, asyncFail = 0, texSkipped = 0;
+        };
+        void addFrame(std::uint64_t missModules, std::uint64_t missTextures, std::uint64_t missUniforms,
+            std::uint64_t skipped)
+        {
+            mSums.missModules += missModules;
+            mSums.missTextures += missTextures;
+            mSums.missUniforms += missUniforms;
+            mSums.skippedDraws += skipped;
+        }
+        void addTotals(std::uint64_t deferredTotal, std::uint64_t asyncFailTotal, std::uint64_t texSkippedTotal)
+        {
+            mSums.deferredDraws += grow(deferredTotal, mSeenDeferred);
+            mSums.asyncFail += grow(asyncFailTotal, mSeenAsyncFail);
+            mSums.texSkipped += grow(texSkippedTotal, mSeenTexSkipped);
+        }
+        Sums take()
+        {
+            const Sums s = mSums;
+            mSums = Sums{};
+            return s;
+        }
+
+    private:
+        // A total below the last one seen (a counter reset) counts from 0.
+        static std::uint64_t grow(std::uint64_t total, std::uint64_t& seen)
+        {
+            const std::uint64_t d = total >= seen ? total - seen : total;
+            seen = total;
+            return d;
+        }
+        Sums mSums;
+        std::uint64_t mSeenDeferred = 0, mSeenAsyncFail = 0, mSeenTexSkipped = 0;
+    };
 }

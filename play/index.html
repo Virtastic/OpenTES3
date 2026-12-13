@@ -594,12 +594,24 @@ function omwBootResourceMarks(entries){
      return ' usedMb=' + Math.round(used / 1048576) + ' peakUsedMb=' + Math.round(Math.max(top, used) / 1048576);
    } catch (e) { return ''; }
  }
+ // OT3-1793: why a WebGPU frame lacks a texture or a mesh, summed over the 5 s window (wgpu_scene.cpp
+ // HealthWindow; not per frame): draws missing a WGSL module / a texture / a uniform GL has, draws
+ // skipped, kept draws, async pipelines still pending at the window end (OT3-1789), async creations
+ // that failed, textures the bridge could not convert. '' for an engine that does not publish them.
+ function omwWgpuHealthTelemetry(w){
+   if (!w || typeof w.missTextures !== 'number') return '';
+   var n = function(v){ return typeof v === 'number' && isFinite(v) ? Math.round(v) : '-'; };
+   return ' missModules=' + n(w.missModules) + ' missTextures=' + n(w.missTextures) + ' missUniforms=' + n(w.missUniforms)
+     + ' skippedDraws=' + n(w.skippedDraws) + ' keptDraws=' + n(w.keptSum) + ' pendingPipelines=' + n(w.pendingPipelines)
+     + ' asyncFail=' + n(w.asyncFail) + ' texSkipped=' + n(w.texSkipped);
+ }
  function omwGlPerfTelemetry(gl, wgpu, chosen){
    var r = function(v, d){ return typeof v === 'number' && isFinite(v) ? v.toFixed(d) : '-'; };
    // OT3-1074 follow-up: the 5 s window's new pipelines and the ms spent creating them (an engine
    // that publishes them; an older one sends the line as before).
    if (chosen === 'webgpu') return wgpu ? ' draws=' + r(wgpu.draws, 0) + ' gpuMs=-'
-     + (typeof wgpu.pipelinesNew === 'number' ? ' pipelinesNew=' + r(wgpu.pipelinesNew, 0) + ' pipelineMs=' + r(wgpu.pipelineMs, 1) : '') : '';
+     + (typeof wgpu.pipelinesNew === 'number' ? ' pipelinesNew=' + r(wgpu.pipelinesNew, 0) + ' pipelineMs=' + r(wgpu.pipelineMs, 1) : '')
+     + omwWgpuHealthTelemetry(wgpu) : '';
    if (!gl || !gl.frames) return '';
    return ' draws=' + r(gl.draws, 0) + ' progs=' + r(gl.progs, 0) + ' texb=' + r(gl.texb, 0)
      + ' gpuMs=' + (gl.gpuMs === null ? '-' : r(gl.gpuMs, 2)) + (gl.gpuMs === null ? '' : ' gpuMaxMs=' + r(gl.gpuMaxMs, 1))

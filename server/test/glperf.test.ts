@@ -279,3 +279,18 @@ test('OT3-1239: omwVdTelemetry says the live view distance and the controller\'s
   assert.equal(omwVdTelemetry(undefined), '');
   srcMatch(html, /\+ omwVdTelemetry\(s\)/, 'the line appends it');
 });
+
+test('OT3-1793: the WebGPU line carries the window\'s health sums; an older engine and WebGL2 send none', opts, () => {
+  const { omwGlPerfTelemetry, omwWgpuHealthTelemetry } = new Function(`${block('GLPERF')}; return { omwGlPerfTelemetry, omwWgpuHealthTelemetry };`)();
+  const w = { draws: 1674.2, pipelinesNew: 3, pipelineMs: 12.04, missModules: 0, missTextures: 1500, missUniforms: 2,
+    skippedDraws: 7, keptSum: 41000.4, pendingPipelines: 4, asyncFail: 0, texSkipped: 1 };
+  assert.equal(omwWgpuHealthTelemetry(w),
+    ' missModules=0 missTextures=1500 missUniforms=2 skippedDraws=7 keptDraws=41000 pendingPipelines=4 asyncFail=0 texSkipped=1');
+  assert.equal(omwGlPerfTelemetry(null, w, 'webgpu'), ' draws=1674 gpuMs=- pipelinesNew=3 pipelineMs=12.0'
+    + ' missModules=0 missTextures=1500 missUniforms=2 skippedDraws=7 keptDraws=41000 pendingPipelines=4 asyncFail=0 texSkipped=1');
+  assert.equal(omwGlPerfTelemetry(null, { draws: 900 }, 'webgpu'), ' draws=900 gpuMs=-', 'an engine before OT3-1793');
+  assert.equal(omwWgpuHealthTelemetry({ missTextures: 0 }), ' missModules=- missTextures=0 missUniforms=- skippedDraws=- keptDraws=- pendingPipelines=- asyncFail=- texSkipped=-');
+  srcNoMatch(omwGlPerfTelemetry({ frames: 10, draws: 5, progs: 1, texb: 1, gpuMs: null }, w, 'webgl2'), /missTextures/, 'WebGL2 unchanged');
+  const scene = new URL('../../wasm-build/webgpu/wgpu_scene.cpp', import.meta.url);
+  if (existsSync(scene)) srcMatch(readFileSync(scene, 'utf8'), /missModules: \$0, missTextures: \$1, missUniforms: \$2,\s+skippedDraws: \$3, keptSum: \$4, pendingPipelines: \$5, deferredDraws: \$6, asyncFail: \$7, texSkipped: \$8/);
+});

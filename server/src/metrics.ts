@@ -862,6 +862,8 @@ export const metrics = {
   // OT3-1340 (U6): the share of the window's frames spent under water (telemetry uw=), by quality tier.
   clientUnderwater: reg(new Histogram('opentes3_client_underwater_share', 'Per-client 5 s telemetry window: the share of engine frames spent under water, by quality tier.', ['tier'], [0, 0.01, 0.05, 0.1, 0.25, 0.5, 0.9, 1])),
   clientGpuMs: reg(new Histogram('opentes3_client_gpu_frame_ms', 'Per-client 5 s telemetry window: GPU ms per frame (WebGL2, where the browser has the timer query), by quality tier.', ['tier'], [1, 2, 4, 6, 8, 12, 16, 20, 25, 33, 50, 100])),
+  // OT3-1793: WebGPU [telemetry] windows that carry the health fields (kind="all") and those with a miss.
+  clientRenderHealthWindows: reg(new Counter('opentes3_client_render_health_windows_total', 'Per-client 5 s telemetry windows carrying the renderer health fields (kind=all), and those with missTextures>0, missModules>0, skippedDraws>0, texSkipped>0 or asyncFail>0, by renderer.', ['renderer', 'kind'])),
   clientMemoryEvents: reg(new Counter('opentes3_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.
   phaseActive: reg(new LabeledGauge('opentes3_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 64; cap [phases] maxActivePerRegion).', ['region'])),

@@ -540,6 +540,26 @@ export function observeClientGpuClass(text: string): boolean {
   return true;
 }
 
+// OT3-1793: the WebGPU telemetry line carries window sums ` missModules=<n> missTextures=<n>
+// missUniforms=<n> skippedDraws=<n> keptDraws=<n> pendingPipelines=<n> asyncFail=<n> texSkipped=<n>`
+// (play/index.html omwWgpuHealthTelemetry). The text itself is logged as client.log like every line;
+// here each window is counted once (kind="all") and once per kind that is above zero, by renderer.
+const HEALTH_RE = /\bmissModules=(\d+) missTextures=(\d+) missUniforms=(\d+) skippedDraws=(\d+)\b/;
+const HEALTH_EXTRA = [['texSkipped', /\btexSkipped=(\d+)\b/], ['asyncFail', /\basyncFail=(\d+)\b/]] as const;
+export function observeClientRenderHealth(text: string): string[] | undefined {
+  if (!text.startsWith('[telemetry]')) return undefined;
+  const m = HEALTH_RE.exec(text);
+  if (!m) return undefined;
+  const renderer = /\brenderer=webgpu\b/.test(text) ? 'webgpu' : 'webgl2';
+  const kinds = ['all'];
+  if (Number(m[2]) > 0) kinds.push('missTextures');
+  if (Number(m[1]) > 0) kinds.push('missModules');
+  if (Number(m[4]) > 0) kinds.push('skippedDraws');
+  for (const [k, re] of HEALTH_EXTRA) { const x = re.exec(text); if (x && Number(x[1]) > 0) kinds.push(k); }
+  for (const kind of kinds) metrics.clientRenderHealthWindows.inc({ renderer, kind });
+  return kinds;
+}
+
 // OT3-1108: the page's telemetry line carries ` actorDraws=<n> actorShadowDraws=<n>` (the render
 // leaves the actors' subgraphs added per frame to the main view and to the shadow maps,
 // mwrender/objects.cpp), filed by pass and tier: the count that decides OT3-1114.
@@ -622,6 +642,7 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         observeClientActorDraws(text); // OT3-1108
         observeClientGpuClass(text); // OT3-1499 IG4
         observeClientUnderwater(text); // OT3-1340
+        observeClientRenderHealth(text); // OT3-1793
         if (!clientLogBytesAllowed(ip, text.length + session.length + 64)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
         log(level, 'client.log', { ip, session, text });
       }

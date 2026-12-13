@@ -91,6 +91,9 @@ namespace OmwWgpu
 {
     namespace
     {
+        // OT3-1793: textures the bridge could not convert (Conversion::Unsupported), a running total.
+        std::uint64_t gTexSkipped = 0;
+
         WGPUStringView sv(const char* s)
         {
             WGPUStringView v;
@@ -939,6 +942,8 @@ namespace OmwWgpu
         // OT3-983: the per-frame cost breakdown ("[gpu] perf" every 5 s, globalThis.__omwWgpuPerf).
         omw::wg::perf::FramePerf perf;
         omw::wg::perf::PerfWindow perfWindow{ 5000.0 };
+        // OT3-1793: the [telemetry] health fields, window sums (missModules= missTextures= ... texSkipped=).
+        HealthWindow health;
         double frameStartMs = 0;
         // OT3-1023: which Scene::draw calls are timed (drawMs, gatherMs, bindMs).
         omw::wg::perf::DrawTimeSampler drawTimes;
@@ -2032,6 +2037,7 @@ namespace OmwWgpu
             {
                 if (plan.conversion == Conversion::Unsupported)
                 {
+                    ++gTexSkipped; // OT3-1793: texSkipped= on [telemetry]
                     logOnce("fmt:" + plan.reason, "[gpu] texture skipped: " + plan.reason);
                     return nullptr;
                 }
@@ -3967,6 +3973,7 @@ namespace OmwWgpu
         I.frameOpen = false;
         I.flushAllUnused(); // OT3-1029 (round 9): this frame's draws' unused names, before the counts are read
         I.last = I.stats;
+        I.health.addFrame(I.stats.missingModules, I.stats.missingTextures, I.stats.missingUniforms, I.stats.skipped);
         // OT3-983: the frame's cost breakdown, averaged over 5 s.
         {
             const double now = emscripten_get_now();
@@ -4058,6 +4065,16 @@ namespace OmwWgpu
                     w.avg(&FramePerf::keptDraws), w.keepMissesAvg(), w.avg(&FramePerf::keepRecords), w.keepMissesAvg(1),
                     w.keepMissesAvg(2), w.keepMissesAvg(3), w.keepMissesAvg(4), w.keepMissesAvg(5), w.keepMissesAvg(6),
                     w.keepMissesAvg(8));
+                // OT3-1793: the window's health sums for [telemetry] (missModules= ... texSkipped=), not per frame.
+                I.health.addTotals(I.pipelineStats.deferredDraws, I.pipelineStats.asyncFailed, gTexSkipped);
+                {
+                    const HealthWindow::Sums h = I.health.take();
+                    EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { missModules: $0, missTextures: $1, missUniforms: $2,
+                        skippedDraws: $3, keptSum: $4, pendingPipelines: $5, deferredDraws: $6, asyncFail: $7, texSkipped: $8 }); },
+                        double(h.missModules), double(h.missTextures), double(h.missUniforms), double(h.skippedDraws),
+                        w.sum(&FramePerf::keptDraws), double(I.pipelineStats.asyncPending), double(h.deferredDraws),
+                        double(h.asyncFail), double(h.texSkipped));
+                }
                 // clang-format on
                 I.perfWindow.restart(now);
             }

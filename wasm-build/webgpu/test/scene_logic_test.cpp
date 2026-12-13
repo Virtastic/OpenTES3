@@ -1921,6 +1921,29 @@ int main()
         }
     });
 
+    run("OT3-1793: HealthWindow sums per-frame misses and the growth of running totals over one window", [] {
+        HealthWindow h;
+        h.addFrame(1, 12, 0, 3);
+        h.addFrame(0, 12, 2, 0);
+        h.addTotals(5, 0, 1);
+        h.addTotals(9, 1, 1);
+        HealthWindow::Sums s = h.take();
+        CHECK_EQ(s.missModules, 1u);
+        CHECK_EQ(s.missTextures, 24u);
+        CHECK_EQ(s.missUniforms, 2u);
+        CHECK_EQ(s.skippedDraws, 3u);
+        CHECK_EQ(s.deferredDraws, 9u);
+        CHECK_EQ(s.asyncFail, 1u);
+        CHECK_EQ(s.texSkipped, 1u);
+        h.addTotals(9, 1, 4); // next window: only the growth
+        s = h.take();
+        CHECK_EQ(s.missTextures, 0u);
+        CHECK_EQ(s.deferredDraws, 0u);
+        CHECK_EQ(s.texSkipped, 3u);
+        h.addTotals(2, 1, 4); // a reset total counts from 0
+        CHECK_EQ(h.take().deferredDraws, 2u);
+    });
+
     std::printf("%d checks, %d failed\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

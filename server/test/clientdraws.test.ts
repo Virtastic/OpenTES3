@@ -6,7 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch, srcNoMatch } from './srcassert';
-import { observeClientActorDraws, observeClientDraws } from '../src/net/http';
+import { observeClientActorDraws, observeClientDraws, observeClientRenderHealth } from '../src/net/http';
+import { readFileSync } from 'node:fs';
 import { metrics, renderMetrics } from '../src/metrics';
 
 test('draws per frame by renderer and tier; GPU ms where the timer exists; clamped, closed labels', () => {
@@ -41,4 +42,18 @@ test('OT3-1108: the actors\' draws per frame by pass and tier; an older page or 
   srcMatch(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="main",tier="high",le="600"\} 1/);
   srcMatch(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="shadow",tier="high",le="200"\} 1/);
   srcMatch(out, /omwmp_client_actor_draws_per_frame_sum\{pass="main",tier="low"\} 100000/, 'clamped');
+});
+
+test('OT3-1793: WebGPU health windows counted by renderer and kind; the line is still logged whole; older lines file nothing', () => {
+  metrics.clientRenderHealthWindows.reset();
+  const line = '[telemetry] fps=40.0 tier=mid renderer=webgpu draws=1674 gpuMs=- missModules=0 missTextures=1500 missUniforms=0 skippedDraws=7 keptDraws=41000 pendingPipelines=4 asyncFail=0 texSkipped=1 cell=x';
+  assert.deepEqual(observeClientRenderHealth(line), ['all', 'missTextures', 'skippedDraws', 'texSkipped']);
+  assert.deepEqual(observeClientRenderHealth(line.replace('missTextures=1500', 'missTextures=0').replace('skippedDraws=7', 'skippedDraws=0').replace('texSkipped=1', 'texSkipped=0')), ['all']);
+  assert.equal(observeClientRenderHealth('[telemetry] fps=40.0 renderer=webgpu draws=1674 gpuMs=-'), undefined, 'an engine before OT3-1793');
+  assert.equal(observeClientRenderHealth('chat: missModules=1 missTextures=1 missUniforms=1 skippedDraws=1'), undefined);
+  const out = renderMetrics();
+  srcMatch(out, /_client_render_health_windows_total\{kind="all",renderer="webgpu"\} 2/);
+  srcMatch(out, /_client_render_health_windows_total\{kind="missTextures",renderer="webgpu"\} 1/);
+  srcNoMatch(out, /_client_render_health_windows_total\{kind="missModules",renderer="webgpu"\}/);
+  srcMatch(readFileSync(new URL('../src/net/http.ts', import.meta.url), 'utf8'), /observeClientRenderHealth\(text\); \/\/ OT3-1793[\s\S]*?log\(level, 'client\.log', \{ ip, session, text \}\)/);
 });
