@@ -316,8 +316,9 @@ test('session resume', async (t) => {
     const back = await TestClient.connect(server.port);
     back.hello(); await back.waitJson('SessionHelloOk');
     back.sendJson({ t: 'SessionResume', token });
-    const msg = await back.waitDisconnect('AUTH_FAILED');
-    srcMatch(String(msg['detail']), /expired or unknown/, 'the old ticket is gone');
+    // OT3-1805 (finding 407): a ticket revoked by a fresh login is answered SUPERSEDED (not
+    // AUTH_FAILED), so the stale tab stops instead of fetching a fresh ticket and kicking back.
+    await back.waitDisconnect('SUPERSEDED');
     await back.closed;
     assert.ok(!fresh.isClosed, 'the fresh session was not superseded');
     fresh.close(); await fresh.closed;
