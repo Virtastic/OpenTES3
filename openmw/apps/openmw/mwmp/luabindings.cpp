@@ -1048,6 +1048,16 @@ namespace MWMP
             const MWWorld::Ptr player = MWMechanics::getPlayer();
             player.getClass().getNpcStats(player).flagAsUsed(ESM::RefId::deserializeText(id));
         };
+        // Finding 411: replaces the whole set (an empty list clears the last character's on this
+        // engine: a character switch in one tab kept it, and its books taught the new one nothing).
+        api["setUsedIds"] = [](const sol::table& list) {
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
+            stats.clearUsedIds();
+            for (const auto& [_, v] : list)
+                if (v.is<std::string>())
+                    stats.flagAsUsed(ESM::RefId::deserializeText(v.as<std::string>()));
+        };
         // OT3-1596 (finding 132): the greater powers this character has used, and when (absolute
         // game hours on its own clock: day * 24 + hour), as a save game kept them. usedPowers
         // hands out {{id=, at=}, ...}; setUsedPowers replaces the whole set (an empty list clears

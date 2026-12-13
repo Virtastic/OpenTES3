@@ -1348,17 +1348,7 @@ function identity.tick(now)
                     mp.sendEvent('PlayerMark', prog.mark)
                 end
             end
-            -- Skill books read (OT3-16): only fresh ids go out; the server keeps the union.
-            do
-                local ok, ids = pcall(mp.usedIds)
-                if ok and type(ids) == 'table' then
-                    local fresh = {}
-                    for _, id in ipairs(ids) do
-                        if not usedBooks[id] then usedBooks[id] = true; fresh[#fresh + 1] = id end
-                    end
-                    if #fresh > 0 then oneShot('PlayerBooksRead', { list = fresh }) end
-                end
-            end
+            identity.reportBooks() -- Skill books read (OT3-16)
             identity.reportPowers() -- OT3-1596 (finding 132)
             identity.corprusTick() -- OT3-1598 (finding 134)
             identity.reportStolen() -- OT3-505
@@ -1782,6 +1772,58 @@ function identity.applyPowers(map)
     if ok then last.powers = fingerprint(list) end
     return ok
 end
+-- OT3-16 / finding 411: the skill books this character has read. reportBooks sends the ids the
+-- server's doc does not have yet (it keeps the union); applyUsedBooks puts the record's set back
+-- WHOLE (none = none): a character switch in one tab (no reload) kept the last character's set,
+-- so a book the other had read taught the new character nothing.
+function identity.reportBooks()
+    if not mp.usedIds then return false end
+    local ok, ids = pcall(mp.usedIds)
+    if not ok or type(ids) ~= 'table' then return false end
+    local fresh = {}
+    for _, id in ipairs(ids) do
+        if not usedBooks[id] then usedBooks[id] = true; fresh[#fresh + 1] = id end
+    end
+    if #fresh == 0 then return false end
+    oneShot('PlayerBooksRead', { list = fresh })
+    return true
+end
+function identity.applyUsedBooks(list)
+    local ids = {}
+    for _, id in ipairs(type(list) == 'table' and list or {}) do
+        if type(id) == 'string' then ids[#ids + 1] = id end
+    end
+    usedBooks = {}
+    if mp.setUsedIds then
+        if not pcall(mp.setUsedIds, ids) then return false end
+        for _, id in ipairs(ids) do usedBooks[id] = true end
+        return true
+    end
+    -- An engine without setUsedIds can only add (the old behaviour).
+    if not mp.markUsed then return false end
+    for _, id in ipairs(ids) do
+        if pcall(mp.markUsed, id) then usedBooks[id] = true end
+    end
+    return true
+end
+-- Finding 411: the level progress and the per-attribute / per-specialization skill increases (the
+-- level-up dialog's x1..x5) are replaced whole: an unlisted count is 0, and no record copy is a
+-- fresh 0 (a character switch in one tab kept the last character's).
+local LEVEL_SPECS = { 'combat', 'magic', 'stealth' }
+function identity.applyLevelProgress(lv, lp)
+    lp = type(lp) == 'table' and lp or {}
+    local attrs = type(lp.attributes) == 'table' and lp.attributes or {}
+    local specs = type(lp.specializations) == 'table' and lp.specializations or {}
+    lv.progress = type(lp.progress) == 'number' and lp.progress or 0
+    for _, id in ipairs(ATTRIBUTES) do
+        local n = attrs[id]
+        pcall(function() lv.skillIncreasesForAttribute[id] = type(n) == 'number' and n or 0 end)
+    end
+    for _, id in ipairs(LEVEL_SPECS) do
+        local n = specs[id]
+        pcall(function() lv.skillIncreasesForSpecialization[id] = type(n) == 'number' and n or 0 end)
+    end
+end
 function identity.reportPowers()
     if not mp.usedPowers then return false end
     local ok, raw = pcall(mp.usedPowers)
@@ -2004,19 +2046,11 @@ local function applyPhase2(record)
         if type(stats.werewolfKills) == 'number' then -- #314
             pcall(function() NPC.setWerewolfKills(self, stats.werewolfKills) end)
         end
-        local lp = stats.levelProgress
-        if type(lp) == 'table' then
-            pcall(function()
-                local lv = Actor.stats.level(self)
-                if type(lp.progress) == 'number' then lv.progress = lp.progress end
-                for id, n in pairs(lp.attributes or {}) do
-                    if type(n) == 'number' then lv.skillIncreasesForAttribute[id] = n end
-                end
-                for id, n in pairs(lp.specializations or {}) do
-                    if type(n) == 'number' then lv.skillIncreasesForSpecialization[id] = n end
-                end
-            end)
-        end
+        -- Finding 411: replaced whole; none stored is a fresh 0, not the last character's count.
+        pcall(function()
+            local lv = Actor.stats.level(self)
+            identity.applyLevelProgress(lv, stats.levelProgress)
+        end)
         -- Finding 063 follow-up: each base less the points of a record ability not active yet
         -- (it adds them again on the next update) and plus those of an active one the purge takes off.
         local shift = identity.abilityRestoreShift(record)
@@ -2106,12 +2140,9 @@ local function applyPhase2(record)
         identity.applyPowers(record.powers)
         -- OT3-1598 (finding 134): the Corprus worsenings, put back once the disease is applied.
         identity.applyCorprus(record.corprus)
-        -- Skill books already read (OT3-16): flagged again so a re-read teaches nothing.
-        if type(record.usedBooks) == 'table' then
-            for _, id in ipairs(record.usedBooks) do
-                if type(id) == 'string' and pcall(mp.markUsed, id) then usedBooks[id] = true end
-            end
-        end
+        -- Skill books already read (OT3-16): flagged again so a re-read teaches nothing. Finding
+        -- 411: replaced whole, so none clears the last character's on this engine.
+        identity.applyUsedBooks(record.usedBooks)
         if record.equipment then
             -- Server doc shape: flat slot->recordId map (persist/playerstore.ts). Items are
             -- granted by global.lua (createObject+moveInto); equip once they land.

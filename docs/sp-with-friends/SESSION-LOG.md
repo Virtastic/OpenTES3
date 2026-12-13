@@ -2158,3 +2158,9 @@ Next finding 410.
 - **Finding 410 (OT3-1808), fixed:** close() now asks every sim peer for a fresh snapshot (SimFreeze) of its held cells, with a 1.5 s deadline, before SIGKILLing it. shutdownfreeze.test.ts (failed first).
 - **Audited, no failing test:** SHUTDOWN is a transient disconnect on the client (net.lua TRANSIENT_DISCONNECT): it sets serverRestarting, which puts the page's loading screen up at once (no chat line, HUD unchanged; a plain drop waits NET_QUIET_MS = 5 s); input is paused, the redial backs off 1 s doubling to a 30 s full-jitter cap, so a rejoin lands within ~0-30 s of the server coming back. Resume tickets are saved across a graceful restart (resume.save/load, window 300 s), so the rejoin is in place; past the window an SSO player gets one page reboot with a fresh ticket. Mid-door: the ticket keeps the last declared cell and pose, so the player lands on one side of the door, never between. Mid-dialogue: the cut talk is saved (OT3-557) and its replay admitted.
 Next finding 411.
+
+## 2026-12-13 pass: character progression with friends, finding 411
+
+- **Finding 411 (OT3-1809), fixed:** a character switch in one tab kept the last character's read skill books and level progress; the record now replaces both (mp.setUsedIds, applyUsedBooks, applyLevelProgress). Lua runner (failed first).
+- **Audited, no failing test:** skill books per character, weapon/armour skill uses from the peer's blow, the stat-raise bucket for trainers/books/level-ups, level-up and reputation rules, powers once a day per character, service fees and spell purchases, crafted quotas. Open: Cast-on-Strike Enchant use against a peer NPC (C++).
+Next finding 412.

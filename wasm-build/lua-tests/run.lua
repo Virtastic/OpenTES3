@@ -12847,7 +12847,9 @@ do
 end
 
 do
-  -- A character that predates the field: the restore must not zero or invent anything.
+  -- A record with no levelProgress (a character that never declared one). Finding 411: the
+  -- live counter at restore is the boot template's 0 or, in a character switch without a reload,
+  -- the LAST character's, so none stored is a fresh 0 (it used to leave the live 4 alone).
   fresh()
   local e = stubs.install({})
   local id = require('scripts.mp.identity')
@@ -12855,7 +12857,7 @@ do
   id.applyRecord({ stats = { level = 1 } })
   e.advance(1.0)
   id.equipRetryTick(e.now())
-  check('a record with no levelProgress leaves the live counter alone', e.level.progress == 4,
+  check('a record with no levelProgress starts from 0, not the live (last character\'s) counter', e.level.progress == 0,
     'progress=' .. tostring(e.level.progress))
 end
 
@@ -27898,6 +27900,62 @@ do
   check('finding 403: identity.lua sends no PlayerDeath for the boot template (death step gated on baselineReady)',
     gate ~= nil and edge ~= nil and gate < edge)
   package.loaded['scripts.mp.bootquiet'] = nil
+end
+
+-- OT3-1809 (finding 411): a character switch in one tab (no reload) kept the last character's read
+-- skill books and level progress on the engine: the new character could not learn from a book the
+-- other had read, and its level-up came early with the other's x2..x5 multipliers. The record
+-- now REPLACES both (none = none), like the used powers (finding 132).
+print('identity.lua -- finding 411 character switch: read skill books and level progress replaced, not kept')
+do
+  fresh()
+  local env = stubs.install({})
+  local mpPkg = package.loaded['openmw.mp']
+  local used = {}
+  local sets = {}
+  rawset(mpPkg, 'usedIds', function() local o = {}; for k in pairs(used) do o[#o + 1] = k end; table.sort(o); return o end)
+  rawset(mpPkg, 'markUsed', function(id) used[id] = true end)
+  rawset(mpPkg, 'setUsedIds', function(l) sets[#sets + 1] = l; used = {}; for _, id in ipairs(l) do used[id] = true end end)
+  local idn = require('scripts.mp.identity')
+  local function booksSent()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do
+      if c.name == 'mpOutbox' and c.body and c.body.name == 'PlayerBooksRead' then out[#out + 1] = c.body.body.list end
+    end
+    for _, c in ipairs(env.calls.globalEvents or {}) do
+      if c.name == 'mpOutbox' and c.body and c.body.name == 'PlayerBooksRead' then out[#out + 1] = c.body.body.list end
+    end
+    return out
+  end
+  check('finding 411: identity has applyUsedBooks and reportBooks', type(idn.applyUsedBooks) == 'function' and type(idn.reportBooks) == 'function')
+  if type(idn.applyUsedBooks) == 'function' and type(idn.reportBooks) == 'function' then
+    check('finding 411: character A\'s record puts its books back', idn.applyUsedBooks({ 'bookskill_axe1' }) == true and used.bookskill_axe1 == true)
+    check('finding 411: A\'s restored books are not echoed', idn.reportBooks() == false)
+    check('finding 411: character B (no books) clears A\'s set on the engine',
+      idn.applyUsedBooks(nil) == true and #sets[#sets] == 0 and next(used) == nil)
+    used.bookskill_axe1 = true -- B reads the same book: it teaches B once
+    check('finding 411: B\'s own read of that book is reported to B\'s doc', idn.reportBooks() == true)
+  end
+  -- Level progress: a record without it is a fresh 0, not the last character's count.
+  local lv = { progress = 7, skillIncreasesForAttribute = { strength = 9, luck = 0 }, skillIncreasesForSpecialization = { combat = 6 } }
+  check('finding 411: identity has applyLevelProgress', type(idn.applyLevelProgress) == 'function')
+  if type(idn.applyLevelProgress) == 'function' then
+    idn.applyLevelProgress(lv, nil)
+    check('finding 411: no stored level progress resets the engine\'s (the last character\'s 7, x5 Strength)',
+      lv.progress == 0 and lv.skillIncreasesForAttribute.strength == 0 and lv.skillIncreasesForSpecialization.combat == 0,
+      string.format('%s %s %s', tostring(lv.progress), tostring(lv.skillIncreasesForAttribute.strength), tostring(lv.skillIncreasesForSpecialization.combat)))
+    idn.applyLevelProgress(lv, { progress = 3, attributes = { agility = 2 } })
+    check('finding 411: a stored one replaces it whole (unlisted counts are 0)',
+      lv.progress == 3 and lv.skillIncreasesForAttribute.agility == 2 and lv.skillIncreasesForAttribute.strength == 0)
+  end
+  local idSrc = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
+  check('finding 411: wired (restore replaces books and progress, engine has setUsedIds)',
+    idSrc:find('identity.applyUsedBooks(record.usedBooks)', 1, true) ~= nil
+    and idSrc:find('identity.applyLevelProgress(lv, stats.levelProgress)', 1, true) ~= nil
+    and lb:find('api["setUsedIds"]', 1, true) ~= nil)
+  rawset(mpPkg, 'usedIds', nil); rawset(mpPkg, 'markUsed', nil); rawset(mpPkg, 'setUsedIds', nil)
+  package.loaded['scripts.mp.identity'] = nil
 end
 
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
