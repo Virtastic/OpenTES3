@@ -3227,3 +3227,15 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   `genNormals = 0` guard (`?wggen=1` lifts it) + normalgen test; apply --check, node --check, page tests via
   ci/capped.sh in a scratch copy all pass.
 - Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 313 (WebGPU key-coverage checker)
+
+- New note `webgpu-key-checker.md`: design of a static checker (no g++/glslang) that enumerates the define
+  sets the engine can request from the page tier table, a classified switch table (with a lint against
+  unclassified `?switch`es) and a committed NIF tuple manifest, by rules R1-R8 (unit rule, alpha funcs,
+  generated maps, auto maps, enchant glow, FORCE_OPAQUE, UV units, DISTORTION) and fails on any set not in
+  `permutations()`; shrink-only allow list for rollout; plugs in beside `webgpu-wgsl.test.ts`.
+- Draft (not committed): `~/opentes3-work/gfx-diffs-combined/keychecker313/webgpu-keycheck.test.ts`, run via
+  ci/capped.sh: 71 sets, 52 missing on `433b19694` (flora GEQUAL, env unit 3, glow unit 1, G1-G9, enchant,
+  FORCE_OPAQUE gaps; over-generates without class/folder filters), 10 ms.
+- Notes only; no bake, sweep, push or deploy.
