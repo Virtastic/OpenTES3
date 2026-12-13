@@ -852,7 +852,7 @@ test('OT3-923: terrain and sky list their texture matrix units, and the call sit
   for (const v of [...keysOf('terrain'), ...keysOf('terrain_composite')]) assert.equal(v, '0,1');
   for (const v of keysOf('sky')) assert.equal(v, '0');
   // OT3-1242: the maps that follow a scrolling diffuse list the diffuse's unit too.
-  for (const [t, d, label] of perms) if (t.startsWith('objects.') && !/\(UV animated\)|\(follows a scrolling diffuse\)/.test(label)) assert.equal(d.textureMatrixUniforms, undefined, `${label}: only UV-animated objects list units (OT3-924)`);
+  for (const [t, d, label] of perms) if (t.startsWith('objects.') && !/\(UV animated\)|\(UV animated diffuse\)|\(follows a scrolling diffuse\)/.test(label)) assert.equal(d.textureMatrixUniforms, undefined, `${label}: only UV-animated objects list units (OT3-924)`);
   const mat = read('openmw', 'components', 'terrain', 'material.cpp');
   srcMatch(mat, /constexpr const char\* sTextureMatrixUnits = "0,1";/);
   assert.equal(mat.match(/\["textureMatrixUniforms"\] = sTextureMatrixUnits;/g)?.length, 3, 'terrain, terrain_composite and the grouped layer passes (OT3-1073)');

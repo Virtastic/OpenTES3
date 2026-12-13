@@ -306,14 +306,14 @@ export function permutations() {
   for (const [label, m] of Object.entries(OBJECT_MATERIALS)) program('objects', materialDefines(m), `objects ${label}`);
   // OT3-1800 (pass 307): the Alteration ring's NiUVController scrolls uvSet 0 only, so only unit 0 (the diffuse)
   // has a TexMat, not the env map's unit 3 (texMatUnits would list both).
-  program('objects', { ...materialDefines(OBJECT_MATERIALS['additive+env']), textureMatrixUniforms: '0' }, 'objects additive+env (UV animated)');
+  program('objects', { ...materialDefines(OBJECT_MATERIALS['additive+env']), textureMatrixUniforms: '0' }, 'objects additive+env (UV animated diffuse)');
   { // OT3-1800: the retail NIF tuples the hand list lacks
     const have = new Set(out.map(([t, d]) => permutationKey(t, d)));
     for (const t of readNifMaterials()) {
       const d = nifMaterialDefines(t);
       if (have.has(permutationKey('objects.vert', d))) continue;
       have.add(permutationKey('objects.vert', d));
-      program('objects', d, `objects nif ${JSON.stringify(t.maps)} func=${t.alphaFunc}${t.blend ? ' blend' : ''}${t.additive ? ' add' : ''}${t.particle ? ' particle' : ''}${t.texmat ? ` tm[${t.texmat}] (UV animated)` : ''} (${t.example})`);
+      program('objects', d, `objects nif ${JSON.stringify(t.maps)} func=${t.alphaFunc}${t.blend ? ' blend' : ''}${t.additive ? ' add' : ''}${t.particle ? ' particle' : ''}${t.texmat ? ` tm[${t.texmat}] (UV animated diffuse)` : ''} (${t.example})`);
     }
   }
   for (const label of OBJECT_TEXMAT_MATERIALS) { // OT3-924
