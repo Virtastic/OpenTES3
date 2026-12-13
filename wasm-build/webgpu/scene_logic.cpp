@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <set>
 #include <sstream>
 
 namespace OmwWgpu
@@ -1969,6 +1970,141 @@ namespace OmwWgpu
             b.assign(local, o);
         else
             b.resize(static_cast<std::size_t>(o - start));
+    }
+
+    bool decodePipelineKey(const std::uint8_t* data, std::size_t size, PipelineKey& k)
+    {
+        const std::uint8_t* p = data;
+        const std::uint8_t* const end = data + size;
+        bool ok = true;
+        auto get = [&](void* dst, std::size_t n) {
+            if (!ok || static_cast<std::size_t>(end - p) < n)
+            {
+                ok = false;
+                std::memset(dst, 0, n);
+                return;
+            }
+            std::memcpy(dst, p, n);
+            p += n;
+        };
+        auto u8 = [&]() {
+            std::uint8_t v = 0;
+            get(&v, 1);
+            return v;
+        };
+        auto u32 = [&]() {
+            std::uint32_t v = 0;
+            get(&v, 4);
+            return v;
+        };
+        k = PipelineKey();
+        get(&k.vertexModule, 8);
+        get(&k.fragmentModule, 8);
+        const std::uint32_t n = u32();
+        if (!ok || n > 32)
+            return false;
+        k.attributes.resize(n);
+        for (VertexAttributeDesc& a : k.attributes)
+        {
+            a.location = u8();
+            a.format = static_cast<VertexFormat>(u8());
+            a.buffer = u8();
+            a.offset = u32();
+            a.stride = u32();
+        }
+        k.topology = static_cast<Topology>(u8());
+        k.stripIndexFormat = static_cast<IndexFormat>(u8());
+        k.state.blend = u8() != 0;
+        if (k.state.blend)
+        {
+            for (BlendComponent* c : { &k.state.color, &k.state.alpha })
+            {
+                c->op = static_cast<BlendOp>(u8());
+                c->src = static_cast<BlendFactor>(u8());
+                c->dst = static_cast<BlendFactor>(u8());
+            }
+        }
+        k.state.writeMask = u8();
+        k.state.depthWrite = u8() != 0;
+        k.state.depthCompare = static_cast<CompareFunc>(u8());
+        k.state.depthBias = static_cast<std::int32_t>(u32());
+        get(&k.state.depthBiasSlopeScale, 4);
+        k.state.cull = static_cast<CullMode>(u8());
+        k.state.frontFace = static_cast<FrontFace>(u8());
+        k.state.alphaToCoverage = u8() != 0;
+        k.colorCount = u8();
+        if (!ok || k.colorCount > k.colorFormats.size())
+            return false;
+        for (std::uint32_t i = 0; i < k.colorCount; ++i)
+            k.colorFormats[i] = static_cast<TexFormat>(u8());
+        k.opaqueAlphaTargets = u8();
+        k.depthFormat = static_cast<TexFormat>(u8());
+        k.sampleCount = u8();
+        if (!ok || p != end || k.sampleCount == 0)
+            return false;
+        std::vector<std::uint8_t> again;
+        k.encodeInto(again);
+        return again.size() == size && std::memcmp(again.data(), data, size) == 0;
+    }
+
+    std::string formatPrewarmLine(const PrewarmEntry& e)
+    {
+        static const char hex[] = "0123456789abcdef";
+        std::string line = e.vertexPath + "\t" + e.fragmentPath + "\t";
+        for (std::uint8_t b : e.key)
+        {
+            line += hex[b >> 4];
+            line += hex[b & 15];
+        }
+        line += '\n';
+        return line;
+    }
+
+    std::vector<PrewarmEntry> parsePrewarmList(const std::string& text, std::size_t maxEntries)
+    {
+        std::vector<PrewarmEntry> out;
+        std::set<std::string> seen;
+        auto nib = [](char c) -> int {
+            if (c >= '0' && c <= '9')
+                return c - '0';
+            if (c >= 'a' && c <= 'f')
+                return c - 'a' + 10;
+            return -1;
+        };
+        std::size_t pos = 0;
+        while (pos < text.size() && out.size() < maxEntries)
+        {
+            std::size_t eol = text.find('\n', pos);
+            if (eol == std::string::npos)
+                eol = text.size();
+            const std::string line = text.substr(pos, eol - pos);
+            pos = eol + 1;
+            const std::size_t t1 = line.find('\t');
+            const std::size_t t2 = t1 == std::string::npos ? t1 : line.find('\t', t1 + 1);
+            if (t2 == std::string::npos || t1 == 0 || t2 == t1 + 1 || line.find('\t', t2 + 1) != std::string::npos)
+                continue;
+            const std::string hexs = line.substr(t2 + 1);
+            if (hexs.empty() || hexs.size() % 2)
+                continue;
+            PrewarmEntry e;
+            e.vertexPath = line.substr(0, t1);
+            e.fragmentPath = line.substr(t1 + 1, t2 - t1 - 1);
+            bool good = true;
+            for (std::size_t i = 0; i < hexs.size() && good; i += 2)
+            {
+                const int hi = nib(hexs[i]), lo = nib(hexs[i + 1]);
+                good = hi >= 0 && lo >= 0;
+                e.key.push_back(static_cast<std::uint8_t>(hi * 16 + lo));
+            }
+            PipelineKey k;
+            if (!good || !decodePipelineKey(e.key.data(), e.key.size(), k) || k.vertexModule != fnv1a64(e.vertexPath)
+                || k.fragmentModule != fnv1a64(e.fragmentPath))
+                continue;
+            if (!seen.insert(hexs).second)
+                continue;
+            out.push_back(std::move(e));
+        }
+        return out;
     }
 
     std::uint64_t PipelineKey::hash() const

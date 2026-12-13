@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -407,6 +408,13 @@ namespace OmwWgpu
             out = ss.str();
             return true;
         }
+    }
+
+    // OT3-1792: outside the Scene so the loading screen can ask without creating one.
+    PrewarmState& prewarmState()
+    {
+        static PrewarmState st;
+        return st;
     }
 
     struct Scene::Impl
@@ -973,6 +981,110 @@ namespace OmwWgpu
         {
             if (missingLogged.insert(key).second)
                 std::printf("%s\n", line.c_str());
+        }
+
+        // ---- OT3-1792: loading-screen pipeline prewarm ----------------------------------------
+        // Recorded: every pipeline made this session (and the list it started from), as
+        // formatPrewarmLine lines, saved to localStorage under the engine version.
+        std::unordered_set<std::string> prewarmRecorded;
+        std::string prewarmText;
+        bool prewarmDirty = false, prewarmLoaded = false;
+        double prewarmSavedAt = 0;
+        std::vector<PrewarmEntry> prewarmList;
+
+        void recordPipeline(const Program& prog, const std::vector<std::uint8_t>& bytes)
+        {
+            if (!prog.vs || !prog.fs || prewarmRecorded.size() >= kPrewarmMaxEntries)
+                return;
+            PrewarmEntry e{ prog.vs->path, prog.fs->path, bytes };
+            std::string line = formatPrewarmLine(e);
+            if (prewarmRecorded.insert(line).second)
+            {
+                prewarmText += line;
+                prewarmDirty = true;
+            }
+        }
+
+        void prewarmSave(double now)
+        {
+            if (!prewarmDirty || now - prewarmSavedAt < 2000.0)
+                return;
+            prewarmDirty = false;
+            prewarmSavedAt = now;
+            // clang-format off
+            EM_ASM({
+                try {
+                    var v = globalThis.__ENGINE_VER || "dev";
+                    localStorage.setItem("omw.wgpu.prewarm/" + v, UTF8ToString($0));
+                } catch (e) {}
+            }, prewarmText.c_str());
+            // clang-format on
+        }
+
+        // Once per frame: the first call reads the recorded list and starts the prewarm; each call
+        // tops up the async creations (at most kPrewarmInFlight in flight).
+        void prewarmTick()
+        {
+            PrewarmState& st = prewarmState();
+            if (!prewarmLoaded)
+            {
+                prewarmLoaded = true;
+                // clang-format off
+                char* raw = static_cast<char*>(EM_ASM_PTR({
+                    var t = "";
+                    try {
+                        var v = globalThis.__ENGINE_VER || "dev";
+                        if (!/[?&]wgprewarm=0(&|$)/.test(location.search))
+                            t = localStorage.getItem("omw.wgpu.prewarm/" + v) || "";
+                    } catch (e) {}
+                    return stringToNewUTF8(t);
+                }));
+                // clang-format on
+                const std::string text = raw ? raw : "";
+                std::free(raw);
+                prewarmList = parsePrewarmList(text);
+                for (const PrewarmEntry& e : prewarmList)
+                    if (prewarmRecorded.size() < kPrewarmMaxEntries && prewarmRecorded.insert(formatPrewarmLine(e)).second)
+                        prewarmText += formatPrewarmLine(e);
+                if (!prewarmList.empty())
+                {
+                    st.begin(prewarmList.size());
+                    std::printf("[gpu] prewarm: %zu recorded pipelines\n", prewarmList.size());
+                }
+            }
+            for (std::size_t n = st.toStart(); n > 0; --n)
+            {
+                const PrewarmEntry& e = prewarmList[st.started];
+                PipelineKey key;
+                const std::uint64_t h = omw::wg::perf::wordHash(e.key.data(), e.key.size());
+                auto& bucket = pipelines[h];
+                bool have = false;
+                for (const auto& kp : bucket)
+                    have = have || kp.first == e.key;
+                const auto vs = have ? nullptr : loadModule(e.vertexPath);
+                const auto fs = have ? nullptr : loadModule(e.fragmentPath);
+                if (have || !vs || !fs || !decodePipelineKey(e.key.data(), e.key.size(), key))
+                {
+                    st.onSkipped();
+                    continue;
+                }
+                const Program* prog = programFor(vs, fs);
+                if (!prog || !prog->layout)
+                {
+                    st.onSkipped();
+                    continue;
+                }
+                bucket.emplace_back(e.key, nullptr);
+                st.onStarted();
+                withDescriptor(key, *prog,
+                    [&](const WGPURenderPipelineDescriptor& d) { startAsync(h, e.key, d, *prog, true); });
+            }
+            if (st.phase == PrewarmState::Ready && !prewarmList.empty())
+            {
+                std::printf("[gpu] prewarm: ready (%zu of %zu landed, %zu failed)\n", st.done - st.failed, st.total,
+                    st.failed);
+                prewarmList.clear();
+            }
         }
 
         // ---- buffers ----------------------------------------------------------------------
@@ -2534,6 +2646,37 @@ namespace OmwWgpu
                     return p;
                 }
 
+            WGPURenderPipeline p = nullptr;
+            withDescriptor(key, prog, [&](const WGPURenderPipelineDescriptor& d) {
+                const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
+                if (!pipelineStats.createSync())
+                {
+                    // OT3-1789: past this frame's sync budget, compile off the main thread. The entry
+                    // stays null (its draws are skipped, never recorded) until the callback fills it.
+                    bucket.emplace_back(scratchKeyBytes, nullptr);
+                    pipelineStats.onAsyncStart();
+                    startAsync(h, scratchKeyBytes, d, prog, false);
+                    perf.pipelineMs += emscripten_get_now() - t0;
+                    return;
+                }
+                p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
+                perf.pipelineMs += emscripten_get_now() - t0;
+            });
+            if (p == nullptr)
+                return nullptr;
+            pipelineStats.onSyncCreate();
+            ++perf.pipelinesCreated;
+            bucket.emplace_back(scratchKeyBytes, p);
+            lastPipeline.remember(scratchKeyBytes, p);
+            recordPipeline(prog, scratchKeyBytes); // OT3-1792
+            return p;
+        }
+
+        // The render pipeline descriptor for a key (pipelineFor, and the OT3-1792 prewarm, which
+        // rebuilds it from a recorded key): `use` sees it while its arrays are alive.
+        template <class Use>
+        void withDescriptor(const PipelineKey& key, const Program& prog, Use&& use)
+        {
             // Vertex buffers: up to four, attributes sorted by location within each.
             std::vector<WGPUVertexAttribute> attrs[VertexBufferCount];
             std::uint64_t strides[VertexBufferCount] = { 0, 0, 16, 0 };
@@ -2611,29 +2754,20 @@ namespace OmwWgpu
             d.multisample.mask = 0xFFFFFFFF;
             d.multisample.alphaToCoverageEnabled = s.alphaToCoverage ? 1 : 0;
             d.fragment = &frag;
-            const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
-            if (!pipelineStats.createSync())
-            {
-                // OT3-1789: past this frame's sync budget, compile off the main thread. The entry
-                // stays null (its draws are skipped, never recorded) until the callback fills it.
-                auto* pend = new PendingPipeline{ this, h, scratchKeyBytes, d.label };
-                bucket.emplace_back(scratchKeyBytes, nullptr);
-                WGPUCreateRenderPipelineAsyncCallbackInfo cb = {};
-                cb.mode = WGPUCallbackMode_AllowSpontaneous;
-                cb.callback = onPipelineAsync;
-                cb.userdata1 = pend;
-                pipelineStats.onAsyncStart();
-                wgpuDeviceCreateRenderPipelineAsync(omw::wg::device(), &d, cb);
-                perf.pipelineMs += emscripten_get_now() - t0;
-                return nullptr;
-            }
-            WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
-            perf.pipelineMs += emscripten_get_now() - t0;
-            pipelineStats.onSyncCreate();
-            ++perf.pipelinesCreated;
-            bucket.emplace_back(scratchKeyBytes, p);
-            lastPipeline.remember(scratchKeyBytes, p);
-            return p;
+            use(d);
+        }
+
+        // OT3-1789: createRenderPipelineAsync for one key; the callback files it under `bytes`
+        // (an entry the caller already put in the bucket, null until then).
+        void startAsync(std::uint64_t h, const std::vector<std::uint8_t>& bytes, const WGPURenderPipelineDescriptor& d,
+            const Program& prog, bool prewarm)
+        {
+            auto* pend = new PendingPipeline{ this, h, bytes, d.label, prewarm, &prog };
+            WGPUCreateRenderPipelineAsyncCallbackInfo cb = {};
+            cb.mode = WGPUCallbackMode_AllowSpontaneous;
+            cb.callback = onPipelineAsync;
+            cb.userdata1 = pend;
+            wgpuDeviceCreateRenderPipelineAsync(omw::wg::device(), &d, cb);
         }
 
         // OT3-1789: an async pipeline creation in flight (the key to file the result under).
@@ -2643,6 +2777,8 @@ namespace OmwWgpu
             std::uint64_t hash;
             std::vector<std::uint8_t> key;
             WGPUStringView label;
+            bool prewarm = false; // OT3-1792: started by the loading-screen prewarm
+            const Program* prog = nullptr; // programs are never released
         };
         static void onPipelineAsync(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline,
             WGPUStringView message, void* u1, void* /*u2*/)
@@ -2658,10 +2794,19 @@ namespace OmwWgpu
                 std::string why = message.data && message.length != WGPU_STRLEN
                     ? std::string(message.data, message.length)
                     : std::string(message.data ? message.data : "");
-                I.logOnce("pipeline-async", "[gpu] async pipeline creation failed (" + why + "): its draws stay skipped");
+                I.logOnce(pend->prewarm ? "pipeline-prewarm" : "pipeline-async",
+                    std::string(pend->prewarm ? "[gpu] prewarm" : "[gpu] async") + " pipeline creation failed (" + why
+                        + "): its draws stay skipped");
             }
-            I.pipelineStats.onAsyncDone(ok);
-            ++I.perf.pipelinesCreated;
+            if (pend->prewarm)
+                prewarmState().onDone(ok);
+            else
+            {
+                I.pipelineStats.onAsyncDone(ok);
+                ++I.perf.pipelinesCreated;
+                if (ok)
+                    I.recordPipeline(*pend->prog, pend->key);
+            }
             for (auto& [k, p] : I.pipelines[pend->hash])
                 if (k == pend->key)
                 {
@@ -3923,6 +4068,7 @@ namespace OmwWgpu
         I.clearMisses(); // OT3-982: this frame's misses by name id
         I.createdAtFrameStart = I.pipelineStats.created;
         I.pipelineStats.beginFrame(frameNumber);
+        I.prewarmTick(); // OT3-1792
         I.frameOpen = true;
         return true;
     }
@@ -4083,6 +4229,7 @@ namespace OmwWgpu
         // Warm-up: the harness can call omw_wgpu_mark_warm(); otherwise 600 frames (about 10 s)
         // in a row with no new pipeline count as warm.
         I.pipelineStats.endFrame();
+        I.prewarmSave(emscripten_get_now()); // OT3-1792
         if (I.pipelineStats.created == I.createdAtFrameStart)
             ++I.framesWithoutCreation;
         else
@@ -5537,5 +5684,25 @@ extern "C"
                 : which == 1                  ? st.asyncStarted
                 : which == 2                  ? st.deferredDraws
                                               : st.asyncFailed);
+    }
+
+    // OT3-1792: the loading-screen pipeline prewarm, for the harness (which: 0 phase: 0 idle (no
+    // recorded list), 1 running, 2 ready, 3 timed out; 1 recorded keys to prewarm, 2 started, 3
+    // landed or skipped, 4 failed).
+    EMSCRIPTEN_KEEPALIVE double omw_wgpu_prewarm(int which)
+    {
+        const OmwWgpu::PrewarmState& st = OmwWgpu::prewarmState();
+        return static_cast<double>(which == 0 ? static_cast<std::size_t>(st.phase)
+                : which == 1                  ? st.total
+                : which == 2                  ? st.started
+                : which == 3                  ? st.done
+                                              : st.failed);
+    }
+
+    // OT3-1792: MWGui::LoadingScreen asks whether to keep the loading screen up (1) while the
+    // prewarm runs; `heldMs` is how long it has held. Past kPrewarmHoldMs: 0 for good.
+    EMSCRIPTEN_KEEPALIVE int omw_wgpu_prewarm_hold(double heldMs)
+    {
+        return OmwWgpu::prewarmState().holdLoadingScreen(heldMs) ? 1 : 0;
     }
 }

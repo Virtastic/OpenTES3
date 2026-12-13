@@ -1066,6 +1066,9 @@ namespace MWGui
     {
         handleScheduledMessageBoxes();
 
+        if (mLoadingScreen)
+            mLoadingScreen->updatePrewarmHold(); // OT3-1792
+
         bool gameRunning
             = MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame;
 

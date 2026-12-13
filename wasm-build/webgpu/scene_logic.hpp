@@ -839,6 +839,84 @@ namespace OmwWgpu
         std::uint64_t hash() const;
         bool operator==(const PipelineKey& o) const { return encode() == o.encode(); }
     };
+    // OT3-1792: the inverse of encodeInto, for keys recorded on an earlier boot. False (out left
+    // unspecified) unless the bytes are exactly what encodeInto writes for the decoded key: the
+    // re-encode must give the same bytes back, so a truncated or corrupt record never reaches a
+    // pipeline descriptor.
+    bool decodePipelineKey(const std::uint8_t* data, std::size_t size, PipelineKey& out);
+
+    // OT3-1792: the loading-screen pipeline prewarm. Every pipeline the scene creates is recorded
+    // (its two module paths plus its encoded key) and kept in localStorage per engine version; the
+    // next boot starts createRenderPipelineAsync for each recorded key as soon as the device is up,
+    // and the loading screen stays up (at most kPrewarmHoldMs) until they have landed, so the first
+    // visible frames find their pipelines instead of skipping the draws (OT3-1789) for a few frames.
+    // Only exact recorded keys are compiled: no new permutations.
+    struct PrewarmEntry
+    {
+        std::string vertexPath, fragmentPath;
+        std::vector<std::uint8_t> key; // PipelineKey::encode bytes
+    };
+    constexpr std::size_t kPrewarmMaxEntries = 192; // the logs show at most ~90 per session
+    constexpr std::size_t kPrewarmInFlight = 8; // async creations started at once
+    constexpr double kPrewarmHoldMs = 3000.0; // the longest the loading screen waits for it
+    // One record per line: "<vs path>\t<fs path>\t<key hex>\n".
+    std::string formatPrewarmLine(const PrewarmEntry& e);
+    // Parses a stored list: malformed lines and duplicates are dropped, at most `maxEntries` kept.
+    std::vector<PrewarmEntry> parsePrewarmList(const std::string& text, std::size_t maxEntries = kPrewarmMaxEntries);
+    struct PrewarmState
+    {
+        enum Phase : int
+        {
+            Idle = 0, // no recorded list (a first boot) or not started
+            Running = 1,
+            Ready = 2, // every recorded key landed (or failed)
+            TimedOut = 3, // the loading screen stopped waiting; the rest still lands in the background
+        };
+        int phase = Idle;
+        std::size_t total = 0, started = 0, done = 0, failed = 0;
+        void begin(std::size_t n)
+        {
+            total = n;
+            started = done = failed = 0;
+            phase = n ? Running : Ready;
+        }
+        // How many more to start now (keeps at most kPrewarmInFlight in flight).
+        std::size_t toStart() const
+        {
+            const std::size_t inFlight = started - done;
+            if (started >= total || inFlight >= kPrewarmInFlight)
+                return 0;
+            return std::min(total - started, kPrewarmInFlight - inFlight);
+        }
+        void onStarted() { ++started; }
+        void onDone(bool ok)
+        {
+            ++done;
+            if (!ok)
+                ++failed;
+            if (done >= total && (phase == Running || phase == TimedOut))
+                phase = Ready;
+        }
+        // An entry that cannot be started (bad key, module missing, already made) counts as done.
+        void onSkipped()
+        {
+            ++started;
+            onDone(true);
+        }
+        // The loading screen's question: wait for the prewarm? `heldMs` is how long it has waited;
+        // past kPrewarmHoldMs the answer is no for good (phase TimedOut).
+        bool holdLoadingScreen(double heldMs)
+        {
+            if (phase != Running)
+                return false;
+            if (heldMs >= kPrewarmHoldMs)
+            {
+                phase = TimedOut;
+                return false;
+            }
+            return true;
+        }
+    };
 
     // Counts pipeline creations and says when one happened after warm-up (acceptance: 0).
     struct PipelineStats

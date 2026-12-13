@@ -12,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 #include <cstring>
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -1942,6 +1943,102 @@ int main()
         CHECK_EQ(s.texSkipped, 3u);
         h.addTotals(2, 1, 4); // a reset total counts from 0
         CHECK_EQ(h.take().deferredDraws, 2u);
+    });
+
+    run("OT3-1792: a recorded pipeline key decodes back to the same key; corrupt records are refused", [] {
+        PipelineKey k;
+        k.vertexModule = fnv1a64("objects_ab.vert.wgsl");
+        k.fragmentModule = fnv1a64("objects_ab.frag.wgsl");
+        k.attributes.push_back({ 0, VertexFormat::Float32x3, PerVertexBuffer, 0, 32 });
+        k.attributes.push_back({ 2, VertexFormat::Float32x2, PerVertexBuffer, 12, 32 });
+        k.attributes.push_back({ 5, VertexFormat::Float32x4, ConstantBuffer, 0, 16 });
+        k.topology = Topology::TriangleStrip;
+        k.stripIndexFormat = IndexFormat::Uint16;
+        k.state.blend = true;
+        k.state.color = { BlendOp::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha };
+        k.state.depthBias = -3;
+        k.state.depthBiasSlopeScale = 1.5f;
+        k.state.cull = CullMode::Back;
+        k.colorCount = 2;
+        k.colorFormats[1] = TexFormat::RGBA16Float;
+        k.opaqueAlphaTargets = 2;
+        k.depthFormat = TexFormat::Depth32Float;
+        k.sampleCount = 4;
+        const std::vector<std::uint8_t> b = k.encode();
+        PipelineKey d;
+        CHECK(decodePipelineKey(b.data(), b.size(), d));
+        CHECK(d.encode() == b);
+        CHECK(d.attributes.size() == 3 && d.attributes[1].offset == 12 && d.state.depthBias == -3);
+        CHECK(d.sampleCount == 4 && d.colorCount == 2 && d.colorFormats[1] == TexFormat::RGBA16Float);
+        PipelineKey plain;
+        const std::vector<std::uint8_t> pb = plain.encode();
+        CHECK(decodePipelineKey(pb.data(), pb.size(), d) && d.encode() == pb);
+        for (std::size_t cut = 0; cut < b.size(); ++cut)
+            CHECK(!decodePipelineKey(b.data(), cut, d));
+        std::vector<std::uint8_t> longer = b;
+        longer.push_back(0);
+        CHECK(!decodePipelineKey(longer.data(), longer.size(), d));
+        std::vector<std::uint8_t> badBlend = pb;
+        // the blend flag of a no-blend key set to 2: decodes as blend on, which re-encodes differently
+        badBlend[16 + 4 + 2] = 2;
+        CHECK(!decodePipelineKey(badBlend.data(), badBlend.size(), d));
+    });
+
+    run("OT3-1792: the prewarm list round-trips, drops malformed, foreign and duplicate lines, and is capped", [] {
+        PrewarmEntry e;
+        e.vertexPath = "objects_ab.vert.wgsl";
+        e.fragmentPath = "objects_ab.frag.wgsl";
+        PipelineKey k;
+        k.vertexModule = fnv1a64(e.vertexPath);
+        k.fragmentModule = fnv1a64(e.fragmentPath);
+        e.key = k.encode();
+        const std::string line = formatPrewarmLine(e);
+        CHECK(line.back() == '\n' && std::count(line.begin(), line.end(), '\t') == 2);
+        PrewarmEntry e2 = e;
+        k.sampleCount = 4;
+        e2.key = k.encode();
+        const std::string line2 = formatPrewarmLine(e2);
+        PrewarmEntry wrongPath = e;
+        wrongPath.vertexPath = "other.vert.wgsl"; // the key's module hash names another file
+        const std::string text = line + "garbage\n" + line + "a\tb\tzz\n" + formatPrewarmLine(wrongPath) + "\n" + line2;
+        const auto list = parsePrewarmList(text);
+        CHECK(list.size() == 2);
+        CHECK(list.size() == 2 && list[0].key == e.key && list[1].key == e2.key && list[1].vertexPath == e.vertexPath);
+        CHECK(parsePrewarmList(text, 1).size() == 1);
+        CHECK(parsePrewarmList("").empty());
+    });
+
+    run("OT3-1792: the prewarm keeps at most 8 in flight and holds the loading screen at most 3 s", [] {
+        PrewarmState st;
+        CHECK(!st.holdLoadingScreen(0)); // a first boot: nothing recorded, nothing to wait for
+        st.begin(0);
+        CHECK(st.phase == PrewarmState::Ready && st.toStart() == 0);
+        st.begin(20);
+        CHECK(st.phase == PrewarmState::Running);
+        CHECK(st.toStart() == kPrewarmInFlight);
+        for (std::size_t i = 0; i < kPrewarmInFlight; ++i)
+            st.onStarted();
+        CHECK(st.toStart() == 0);
+        st.onDone(true);
+        st.onDone(false);
+        CHECK(st.toStart() == 2 && st.failed == 1);
+        CHECK(st.holdLoadingScreen(100.0));
+        CHECK(!st.holdLoadingScreen(kPrewarmHoldMs));
+        CHECK(st.phase == PrewarmState::TimedOut);
+        CHECK(!st.holdLoadingScreen(0)); // timed out stays out
+        while (st.started < st.total)
+        {
+            for (std::size_t n = st.toStart(); n > 0; --n)
+                st.onStarted();
+            while (st.done < st.started)
+                st.onDone(true);
+        }
+        CHECK(st.phase == PrewarmState::Ready && st.done == 20);
+        PrewarmState sk;
+        sk.begin(2);
+        sk.onSkipped();
+        sk.onSkipped();
+        CHECK(sk.phase == PrewarmState::Ready && !sk.holdLoadingScreen(0));
     });
 
     std::printf("%d checks, %d failed\n", gChecks, gFailures);

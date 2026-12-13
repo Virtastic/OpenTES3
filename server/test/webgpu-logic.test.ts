@@ -533,11 +533,15 @@ test('OT3-1789: first-sight pipelines past the per-frame sync budget compile wit
   srcMatch(logic, /syncThisFrame = 0;/); // reset in beginFrame
   const pf = scene.slice(scene.indexOf('WGPURenderPipeline pipelineFor('), scene.indexOf('// ---- ?wgdump=1'));
   // The async branch comes before the sync call, and is guarded by the budget.
-  const asyncAt = pf.indexOf('wgpuDeviceCreateRenderPipelineAsync(');
+  // OT3-1792: the async call moved into startAsync (shared with the prewarm), called from the
+  // budget branch of pipelineFor before its sync call.
+  const asyncAt = pf.indexOf('startAsync(h, scratchKeyBytes, d, prog, false);');
   const syncAt = pf.indexOf('wgpuDeviceCreateRenderPipeline(');
   assert.ok(asyncAt > 0 && syncAt > asyncAt, 'pipelineFor must try createRenderPipelineAsync before the sync call');
   srcMatch(pf, /if \(!pipelineStats\.createSync\(\)\)/);
-  srcMatch(pf, /cb\.mode = WGPUCallbackMode_AllowSpontaneous;/);
+  const sa = scene.slice(scene.indexOf('void startAsync('), scene.indexOf('struct PendingPipeline'));
+  srcMatch(sa, /cb\.mode = WGPUCallbackMode_AllowSpontaneous;/);
+  srcMatch(sa, /wgpuDeviceCreateRenderPipelineAsync\(/);
   srcMatch(pf, /if \(p == nullptr\) \/\/ OT3-1789/); // a pending entry is not memoised
   // Exactly one sync creation site in the scene (post/gui pipelines live elsewhere, a few total).
   assert.equal(scene.split('wgpuDeviceCreateRenderPipeline(').length - 1, 1);
