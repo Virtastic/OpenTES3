@@ -3278,3 +3278,14 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   grass tinted by land vertex colour, far-sea normal tiling fade, rain puddles, dust in interior shafts, full-moon
   shadows; asset licence table (no third-party hosting; every gap is procedural).
 - Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 318 (round 6 draft: sea follows the wind, far-sea fade)
+
+- New note `water-sea-wind-far-fade.md` and draft `~/opentes3-work/gfx-diffs-combined/r6-sea-wind.diff` (11 files), stacked after
+  `hf16-stack-r2` -> r5-50 -> r5-51 -> r5-52: water.frag uses the existing `windSpeed` frame uniform plus a new `waterSea` uniform
+  (RainSettingsUpdater, `[Water] web sea state`) for wave strength, scroll and chop, and fades the far normal (6000-16000 u) to a
+  larger octave and flat; page switch `?seastate=0|1` (every tier on), `[fx] off seastate`, server FX_EFFECTS + tests.
+- Checks on scratch copies: apply order ok; syn-hooks water.cpp 6/6 ok (g++ + clang); perm check scene keys identical (211),
+  new water.frag sources translate ok; fx-killlist/fx-telemetry/configcheck 58/58, tsc ok. DECISIONS-PENDING rows 60-61.
+- Notes only; no bake, sweep, push or deploy.
+
