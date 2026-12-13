@@ -3259,3 +3259,14 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   OT3-1789's async path; a shipped baseline list from a per-tier harness tour (s1717), stamped by WGSL hash;
   telemetry `pw=`, proof s1718, host/static tests.
 - Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 316 (WebGPU plan after hotfix 15)
+
+- New note `webgpu-plan-after-hf15.md`: the open items of passes 304-315, deduplicated into W1-W16 (pass 309's
+  tab-kill mark and pass 314's marker merged; the canvas clamp done by OT3-1799, leaving the ALLOW_HIGHDPI call),
+  each with source passes, effort, rebake, dependencies and proof.
+- Bundles: hotfix 16 (stability: W1 key checker, W2 missing keys, W3 bloom static, W4 maxBufferSize clamp,
+  W9 prewarm list fixes, W5 RT OOM ladder, W6 tab-kill marker, W8 s1715 GUI probe, W7 if decided); hotfix 17
+  (memory and loading: W12 K1 unref, W10 per-cell prewarm, W11 baseline, W15 low-tier memory, W16 WGSL split).
+- Maintainer decisions: W7, W5 (R8/R10), W2a, W13, W14.
+- Notes only; no bake, sweep, push or deploy.
