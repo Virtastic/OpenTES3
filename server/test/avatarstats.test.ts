@@ -1166,12 +1166,12 @@ test('a magicka maximum of 0 without lycanthropy is still refused', async (t) =>
   await new Promise((r) => setTimeout(r, 500));
   assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'a forged magicka maximum of 0 was not refused');
 });
-// OT3-1063 finding 400 (live 2026-12-13, a new character in a Seyda Neen tradehouse: "base_step mp
+// OT3-1063 finding 401 (live 2026-12-13, a new character in a Seyda Neen tradehouse: "base_step mp
 // 20 -> 0" four times, 11 s apart): magicka is Intelligence times the multiplier, so an Intelligence
 // drained or damaged to 0 (Skooma's Drain Intelligence on a low-Intelligence character, a Damage
 // Intelligence curse) makes the maximum 0 on the owner's engine. Refused, the avatar kept the old
 // maximum and the client was told to resend every 11 s for as long as the effect lasted.
-test('finding 400: a magicka maximum of 0 under a Damage Intelligence that took it all is accepted', async (t) => {
+test('finding 401: a magicka maximum of 0 under a Damage Intelligence that took it all is accepted', async (t) => {
   const { peer, a } = await werewolfWorld(t, false);
   a.sendEvent('PlayerAttributes', { intelligence: 20, intelligence_damage: 20 });
   await new Promise((r) => setTimeout(r, 300));
@@ -1180,7 +1180,7 @@ test('finding 400: a magicka maximum of 0 under a Damage Intelligence that took 
   await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 0, 3000);
   assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the sapped maximum was refused');
 });
-test('finding 400: a magicka maximum of 0 under an active Drain Intelligence is accepted', async (t) => {
+test('finding 401: a magicka maximum of 0 under an active Drain Intelligence is accepted', async (t) => {
   const saved = cureCheck.effectsOf;
   const { peer, a } = await werewolfWorld(t, false); // (the server sets effectsOf at start)
   cureCheck.effectsOf = (id) => (id === 'drain intelligence' ? [[17, 1]] : []);
@@ -1195,7 +1195,7 @@ test('finding 400: a magicka maximum of 0 under an active Drain Intelligence is 
   await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 0, 3000);
   assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the drained maximum was refused');
 });
-test('finding 400: a Drain on another attribute does not explain a magicka maximum of 0', async (t) => {
+test('finding 401: a Drain on another attribute does not explain a magicka maximum of 0', async (t) => {
   const saved = cureCheck.effectsOf;
   const { a } = await werewolfWorld(t, false);
   cureCheck.effectsOf = (id) => (id === 'drain luck' ? [[17, 7]] : []);

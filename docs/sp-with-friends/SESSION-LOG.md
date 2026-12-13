@@ -2143,4 +2143,4 @@ Next finding 399.
 
 - **Top warn/error events (count):** client.log 345 (WebGPU texture-size errors and xminescrib bone warnings: a client/asset matter, handled by the WebGPU agents), auth.sso_failed 43 (invite_required: expected while signup is invite-only), actor.dropped 29 (stale peer epoch snapshots in 3 bursts at one moment: expected), item.unexplained_increase 8 (**finding 399**), state.implausible_gain 4 (**finding 400**). Also: death_unconfirmed 2 (followed by a confirmed death: expected), item.redeclared 2 (observe), quest.dropped 1, sim.busy_refused 1.
 - **Finding 399 (OT3-1795), fixed:** the first brew of a new record now has a `minted` credit from the ack. itemsource.test.ts (failed first).
-- **Finding 400 (OT3-1796), fixed:** a magicka maximum of 0 under a sapped Intelligence is accepted. avatarstats.test.ts (failed first).
+- **Finding 401 (OT3-1796), fixed:** a magicka maximum of 0 under a sapped Intelligence is accepted. avatarstats.test.ts (failed first).

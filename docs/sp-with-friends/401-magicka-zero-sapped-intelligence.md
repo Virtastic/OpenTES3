@@ -1,4 +1,4 @@
-# 400: a magicka maximum of 0 from a drained or damaged Intelligence was refused
+# 401: a magicka maximum of 0 from a drained or damaged Intelligence was refused
 
 - **Where:** `server/src/core/playerstate.ts` handleStatsDynamic `newBase`.
 - **What:** live 2026-12-13 02:14-02:15 UTC: one new character got `state.implausible_gain base_step
@@ -12,5 +12,5 @@
   Intelligence, or when an active effect is Drain, Damage or Absorb Attribute (17/22/85) on
   Intelligence (attribute 1, through `cureCheck.effectsOf`). It logs `state.magicka_sapped`. A bare 0
   is still refused, and so is a drain on another attribute. Lowering one's own maximum gains nothing.
-- **Proof:** `avatarstats.test.ts` "finding 400" x3 (the two acceptance tests failed first). Needs a
+- **Proof:** `avatarstats.test.ts` "finding 401" x3 (the two acceptance tests failed first). Needs a
   server image rebuild.

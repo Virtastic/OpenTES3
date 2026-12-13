@@ -606,7 +606,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
         log('info', 'state.werewolf_magicka', { from: player.name, before: Math.round(have.b) });
         return 0;
       }
-      // OT3-1063 finding 400 (live 2026-12-13: "base_step mp 20 -> 0" four times, 11 s apart):
+      // OT3-1063 finding 401 (live 2026-12-13: "base_step mp 20 -> 0" four times, 11 s apart):
       // AND AN INTELLIGENCE TAKEN TO 0. Magicka is Intelligence times the multiplier, so a Drain
       // Intelligence (Skooma on a low-Intelligence character) or a Damage Intelligence that takes it
       // all makes the owner's maximum 0. Accepted with the evidence the server holds: the stored
@@ -2374,7 +2374,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
 const PEER_STATS_FRESH_MS = INPUT_DRIVING_MS; // one predicate everywhere (players.ts)
 // OT3-772: Bloodmoon's lycanthropy (the disease spell) and its GMST fWereWolfHealth.
 const LYCANTHROPY = 'werewolf blood';
-// Finding 400: Drain Attribute (17), Damage Attribute (22), Absorb Attribute (85) -- ESM magic effect
+// Finding 401: Drain Attribute (17), Damage Attribute (22), Absorb Attribute (85) -- ESM magic effect
 // indices -- on Intelligence (attribute index 1).
 const SAP_ATTRIBUTE_EFFECTS = new Set([17, 22, 85]);
 const INTELLIGENCE = 1;
