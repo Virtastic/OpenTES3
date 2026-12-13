@@ -3185,3 +3185,12 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - New specs: s1711 wgsl-miss fallback, s1712 wide canvas, s1713 quiet join (conditional), s1714 prewarm two boots,
   s1715 Options pins, s1716 permutation views. One lane, no retry, Arc.
 - Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 309 (WebGPU memory and render-target failures)
+
+- New note `webgpu-memory-and-rt-failures.md`: render-target size (the page caps at 4/5.5 MP, yet live saw
+  9144x3936: an uncapped resize path to find; clamp at `_omw_set_resolution` and per target), RT OOM handling
+  (error scopes, fallback ladder, not a device-loss sticky), invisible tab kills (boot-pending mark), wasm heap
+  (K1 for WebGPU, arenas by tier, low-tier INITIAL_MEMORY), the four live out-of-memory browsers (read their
+  `[mem] oom` lines first), WGSL split by family/tier (P2).
+- Notes only; no bake, sweep, push or deploy; `wasm-build/webgpu`, `play/` and `openmw/` untouched.
