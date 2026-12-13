@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <cctype>
 #include <cstddef>
 #include <string>
@@ -68,5 +69,20 @@ namespace omw::wg::adapter
     inline bool refuse(const char* softwareWhy, bool forced)
     {
         return softwareWhy != nullptr && !forced;
+    }
+
+    // OT3-1790: the maxTextureDimension2D the device asks for. A device requested without limits
+    // gets WebGPU's default 8192, so a canvas wider than that (a 3440x1440 ultrawide at 2.66 device
+    // pixel ratio is 9144x3936, live 2026-12-13) made every full-screen target (omw-depth,
+    // omw-pp-scene, omw-pp-depth) invalid: "Texture size ... exceeded maximum texture size", and the
+    // scene drew nothing textured. Ask for what the adapter offers, capped at 16384 (the common
+    // desktop limit; more only costs validation headroom), never below the default.
+    constexpr std::uint32_t kDefaultMaxTexture2D = 8192;
+    constexpr std::uint32_t kWantMaxTexture2D = 16384;
+    inline std::uint32_t wantedMaxTexture2D(std::uint32_t adapterMax)
+    {
+        if (adapterMax <= kDefaultMaxTexture2D)
+            return kDefaultMaxTexture2D;
+        return adapterMax < kWantMaxTexture2D ? adapterMax : kWantMaxTexture2D;
     }
 }

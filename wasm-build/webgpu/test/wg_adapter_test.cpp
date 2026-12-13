@@ -42,8 +42,19 @@ static void software()
     CHECK(refuse("fallback", false));
 }
 
+static void textureLimit()
+{
+    CHECK(wantedMaxTexture2D(16384) == 16384); // the live adapter that hit the 9144 px canvas
+    CHECK(wantedMaxTexture2D(32768) == 16384);
+    CHECK(wantedMaxTexture2D(10240) == 10240);
+    CHECK(wantedMaxTexture2D(8192) == 8192);
+    CHECK(wantedMaxTexture2D(0) == 8192); // GetLimits failed: the default, which every device has
+    CHECK(wantedMaxTexture2D(16384) >= 9144);
+}
+
 int main()
 {
+    textureLimit();
     hardware();
     software();
     CHECK(kSoftwareNameCount == 6);

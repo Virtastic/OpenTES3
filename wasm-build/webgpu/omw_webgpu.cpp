@@ -368,6 +368,15 @@ namespace
         desc.label = sv("openmw");
         desc.requiredFeatureCount = n;
         desc.requiredFeatures = want;
+        // OT3-1790: a canvas past 8192 px (hi-DPI ultrawide) needs the adapter's larger texture limit.
+        WGPULimits adapterLimits = WGPU_LIMITS_INIT;
+        const std::uint32_t adapterMax = wgpuAdapterGetLimits(adapter, &adapterLimits) == WGPUStatus_Success
+            ? adapterLimits.maxTextureDimension2D
+            : 0;
+        WGPULimits limits = WGPU_LIMITS_INIT;
+        limits.maxTextureDimension2D = omw::wg::adapter::wantedMaxTexture2D(adapterMax);
+        desc.requiredLimits = &limits;
+        std::printf("[gpu] limits: maxTextureDimension2D=%u (adapter %u)\n", limits.maxTextureDimension2D, adapterMax);
         desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
         desc.deviceLostCallbackInfo.callback = onDeviceLost;
         desc.uncapturedErrorCallbackInfo.callback = onUncapturedError;
