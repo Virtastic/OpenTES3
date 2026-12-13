@@ -13047,6 +13047,19 @@ do
   check('frenzy next to another player is refused', combat.mindRefusal(rat, 3, 'frenzycreature') == 'another player is near')
   check('a damage effect is never judged here', combat.mindRefusal(fought, 3, 'firedamage') == nil)
   check('a non-player source is never judged', combat.mindRefusal(fought, nil, 'calmcreature') == nil)
+  -- OT3-1063 (finding 413): a Calm or Demoralize on the creature fighting a PARTY friend helps
+  -- that friend (vanilla: calming a companion's attacker); a stranger's fight is still not taken.
+  local savedStorage = package.loaded['openmw.storage']
+  local parties = { ['3'] = 7, ['4'] = 7 }
+  package.loaded['openmw.storage'] = { globalSection = function() return {
+    getCopy = function(_, k) if k == 'parties' then return parties end end,
+    get = function(_, k) if k == 'parties' then return parties end end } end }
+  check('413: calm on a creature fighting a PARTY friend lands', combat.mindRefusal(fought, 3, 'calmcreature') == nil)
+  check('413: demoralize on it lands too', combat.mindRefusal(fought, 3, 'demoralizehumanoid') == nil)
+  check('413: rally on a party friend\'s foe is still refused', combat.mindRefusal(fought, 3, 'rallycreature') == 'fights another player')
+  parties = { ['3'] = 7, ['4'] = 8 }
+  check('413: another party\'s fight is still refused', combat.mindRefusal(fought, 3, 'calmcreature') == 'fights another player')
+  package.loaded['openmw.storage'] = savedStorage
   package.loaded['scripts.mp.variants'] = nil
   package.loaded['scripts.mp.actors'] = nil
 end

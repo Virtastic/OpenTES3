@@ -58,7 +58,19 @@ function combat.mindRefusal(victim, attackerId, effectId)
     if variants.isVariant(victim) then return nil end
     local okA, actorsMod = pcall(require, 'scripts.mp.actors')
     local foe = okA and actorsMod.combatFoeOf and actorsMod.combatFoeOf(victim) or nil
-    if foe ~= nil and tostring(foe) ~= tostring(attackerId) then return 'fights another player' end
+    if foe ~= nil and tostring(foe) ~= tostring(attackerId) then
+        -- OT3-1063 (finding 413): a Calm or Demoralize on the actor fighting a PARTY friend is the
+        -- caster helping that friend (vanilla: calming a companion's attacker), not taking a
+        -- stranger's fight. Rally, Frenzy and Command stay refused: they turn the actor on the friend.
+        local helps = id == 'calmhumanoid' or id == 'calmcreature' or id == 'demoralizehumanoid' or id == 'demoralizecreature'
+        local okP, parties = pcall(function() return forkrule.partiesFrom(require('openmw.storage').globalSection('mpStory')) end)
+        local function partyOf(pid)
+            local n = tonumber(pid)
+            return n and okP and type(parties) == 'table' and parties[string.format('%.0f', n)] or nil
+        end
+        local mine = partyOf(attackerId)
+        if not (helps and mine ~= nil and partyOf(foe) == mine) then return 'fights another player' end
+    end
     if id == 'frenzycreature' or id == 'commandcreature' then
         local okG, guard = pcall(function()
             return types.NPC.objectIsInstance(victim) and string.lower(types.NPC.record(victim).class or '') == 'guard'

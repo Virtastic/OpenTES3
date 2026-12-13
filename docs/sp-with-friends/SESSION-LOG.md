@@ -2169,3 +2169,10 @@ Next finding 412.
 
 - **Pass 195's open question settled:** a Cast-on-Strike effect on a peer NPC lands once, on the peer (spelleffects.cpp never forwards WhenStrikes). Charge and the Enchant use did not: **finding 412 (OT3-1810), fixed** -- they follow the avatar's landed blow now. avatarskilluse.test.ts, Lua runner (failed first).
 Next finding 413.
+
+## Pass (2026-12-13): magic with friends (continued), finding 413
+
+- **Finding 413 (OT3-1811), fixed:** Calm/Demoralize on the actor fighting a party friend now lands (combat.lua mindRefusal). Lua runner (failed first).
+- **Audited, no failing test:** the never-tables (no mind/teleport/soul trap on avatars; no Command/Frenzy Humanoid or teleports on actors: OT3-169 design); summons (finding 084/107/121, the summoner's hand rule in avatar.lua); Recall/party follow (151/152); friendly cures/buffs (260-265).
+- Not yet checked: area harmful spells catching a friend under the PvP veto vs vanilla; Divine/Almsivi Intervention with a party follow offer.
+Next finding 414.
