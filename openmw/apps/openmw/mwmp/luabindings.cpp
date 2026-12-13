@@ -3127,6 +3127,51 @@ namespace MWMP
             std::free(token);
             return out;
         };
+        // OT3-1063 finding 405: the outbox's un-acknowledged durable tail (outbox.lua), written
+        // through on every change so a closed or crashed tab leaves it for the next page's first
+        // Welcome to replay. localStorage, keyed per character: it must outlive the TAB (unlike
+        // the resume token), and a WebSocket cannot be flushed from pagehide. Empty clears it.
+        api["setOutboxJournal"] = [](std::string_view character, std::string_view journal) {
+            std::string charStr(character);
+            std::string journalStr(journal);
+            EM_ASM(
+                {
+                    try
+                    {
+                        var k = 'omwmp:outbox:' + UTF8ToString($0);
+                        var j = UTF8ToString($1);
+                        if (j)
+                            localStorage.setItem(k, j);
+                        else
+                            localStorage.removeItem(k);
+                    }
+                    catch (e)
+                    {
+                    }
+                },
+                charStr.c_str(), journalStr.c_str());
+        };
+        api["getOutboxJournal"] = [](std::string_view character) -> std::string {
+            std::string charStr(character);
+            char* journal = static_cast<char*>(EM_ASM_PTR(
+                {
+                    try
+                    {
+                        var j = localStorage.getItem('omwmp:outbox:' + UTF8ToString($0));
+                        return j ? stringToNewUTF8(j) : 0;
+                    }
+                    catch (e)
+                    {
+                        return 0;
+                    }
+                },
+                charStr.c_str()));
+            if (!journal)
+                return {};
+            std::string out(journal);
+            std::free(journal);
+            return out;
+        };
         api["pollCommands"] = [](sol::this_state state) -> sol::object {
             // Drains window.omw.queue whole: a JSON array of {id, text}, or nil when empty.
             char* cmd = static_cast<char*>(EM_ASM_PTR({
@@ -3156,6 +3201,8 @@ namespace MWMP
         api["pollCommands"] = []() { return sol::nil; };
         api["setResumeToken"] = [](std::string_view) {};
         api["getResumeToken"] = []() { return std::string(); };
+        api["setOutboxJournal"] = [](std::string_view, std::string_view) {};
+        api["getOutboxJournal"] = [](std::string_view) { return std::string(); };
 #endif
 
         return LuaUtil::makeReadOnly(api);

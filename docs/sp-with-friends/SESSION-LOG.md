@@ -1896,3 +1896,10 @@ Next finding 399.
 - **Checked, no defect:** trades (OT3-953 suspend/resume), barters (040), jail (the bounty drop and release come within about 1.5 s, since MP never pauses), the combat-logout linger, escorts (the 120 s grace, a rebind on relog), drop debits, pickup credit at logout, levitation and water breathing (312), a cell change refused at logout (314), the default start announced (402).
 - **Finding 404 (OT3-1802), fixed:** Exit and world switch now drain the outbox before PlayerLeaving. Lua runner (failed first: 30 of 70).
 Next finding 405.
+
+## Pass (2026-12-13): the close-the-tab path, finding 405, s1706
+
+- **Finding 405 (OT3-1803), fixed:** the outbox's un-acknowledged one-shots died with the tab (close, crash, mobile kill, dead link then close). The durable tail is written through to localStorage per character and the next page's first Welcome replays what the server's ack shows it never applied (stale tails and other characters excluded). Lua runner (failed first). Engine rebake.
+- Ruled out: flushing from pagehide (WebSocket cannot be beaconed); server side of an abrupt close (events applied on arrival, oseq persisted).
+- Scenario s1706 (unrun) for finding 404: 39 stages plus A1_1_FindSpymaster 1, in-game Exit at once, relog: every stage is there.
+- Also: picked the pending list; the INDEX on OpenTES3 carried a duplicate 398 row and the pre-renumber 400 magicka row, removed. SESSION-LOG has some duplicated pass headings from keep-both merges (left as is).

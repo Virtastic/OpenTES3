@@ -21554,6 +21554,7 @@ do
     local ob = require('scripts.mp.outbox')
     local notices = {}
     net.noticeFn = function(t) notices[#notices + 1] = t end
+    if opts and opts.pre then opts.pre(e) end
     local function welcome(seq, char)
       net.onOpen()
       net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
@@ -21709,6 +21710,61 @@ do
       pl:find("if cmd == 'leaving' then core.sendGlobalEvent('mpLeaving', {}) end", 1, true) ~= nil
       and pl:find("mp.sendEvent('PlayerLeaving'", 1, true) == nil
       and gl:find('mpLeaving = function() net.leaving() end', 1, true) ~= nil)
+  end
+
+  -- OT3-1063 finding 405: THE TAB CLOSED (OR CRASHED, OR THE LAPTOP SLEPT INTO A DEAD LINK) WITH
+  -- ONE-SHOTS STILL UN-ACKNOWLEDGED. The outbox lived in the page's Lua memory only: the next page
+  -- started empty, so a journal stage, a global, an item gain written in the last moments before
+  -- the close (or held behind a dead socket for up to 12 s) was lost for good, and the next login's
+  -- sync rolled the character back. The un-acknowledged tail now rides the browser's storage
+  -- (mp.setOutboxJournal, per character) and the next page's first Welcome replays what the
+  -- server's ack shows it never applied.
+  do
+    local store = {}
+    local function withStore(e)
+      e.mp.setOutboxJournal = function(char, str) store[char] = (str ~= '' and str) or nil end
+      e.mp.getOutboxJournal = function(char) return store[char] or '' end
+    end
+    s = session(5, { pre = withStore })
+    s.ob.send('JournalEntry', { questId = 'a1_sc_courier', index = 20 })
+    s.ob.send('GlobalVarUpdate', { name = 'g_story', value = 3, seq = 1 })
+    check('(setup) two one-shots on the wire, un-acknowledged', s.ob.depth() == 2)
+    -- The tab closes: no PlayerLeaving, no ack. A new page boots the same character.
+    s = session(5, { pre = withStore })
+    local je, gv = s.events('JournalEntry'), s.events('GlobalVarUpdate')
+    check('finding 405: a new page replays the closed tab\'s un-acknowledged journal stage and global, under their seqs',
+      #je == 1 and je[1].questId == 'a1_sc_courier' and je[1].index == 20 and je[1].oseq == 6
+      and #gv == 1 and gv[1].oseq == 7 and s.ob.depth() == 2 and s.ob.nextSeq() == 8,
+      tostring(#je) .. '/' .. tostring(#gv) .. ' depth ' .. tostring(s.ob.depth()))
+    s.net.onJson(require('scripts.mp.json').encode({ t = 'Ack', seq = 7 }))
+    check('finding 405: the ack clears the stored journal', store['c1'] == nil and s.ob.depth() == 0, tostring(store['c1']))
+    -- The server already applied part of it (the ack was lost with the tab): only the rest goes.
+    s = session(5, { pre = withStore })
+    s.ob.send('JournalEntry', { questId = 'q', index = 10 })
+    s.ob.send('JournalEntry', { questId = 'q', index = 20 })
+    s = session(6, { pre = withStore })
+    je = s.events('JournalEntry')
+    check('finding 405: only the seqs above the server\'s ack are replayed', #je == 1 and je[1].index == 20 and je[1].oseq == 7)
+    -- Another session moved the character past the stored tail: it is stale, never replayed.
+    store = {}
+    s = session(5, { pre = withStore })
+    s.ob.send('JournalEntry', { questId = 'q', index = 10 })
+    s = session(9, { pre = withStore })
+    check('finding 405: a journal the server is already past (another session) is dropped, not replayed',
+      #s.events('JournalEntry') == 0 and s.ob.depth() == 0 and store['c1'] == nil)
+    -- Another character's journal never lands on this one.
+    store = {}
+    s = session(5, { pre = withStore })
+    s.ob.send('JournalEntry', { questId = 'q', index = 10 })
+    s.welcome(5, 'c2')
+    check('finding 405: another character never replays c1\'s journal', #s.events('JournalEntry') == 1)
+    check('finding 405: ...and c1\'s journal stays stored for c1', store['c1'] ~= nil)
+    s = session(5, { pre = withStore })
+    check('finding 405: c1 still gets it back on the next page', #s.events('JournalEntry') == 1)
+    store = {}
+    s = session(5, { pre = withStore })
+    s.ob.send('ContainerOpRequest', { cellKey = 'Balmora', ref = 1234, op = 'take' })
+    check('finding 405: an object-addressed event (net ids a later session may renumber) is never stored', store['c1'] == nil)
   end
 
   -- After the ack, a replayed cell edit asks for the cell again (the resume sent the older one).

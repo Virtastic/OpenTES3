@@ -60,6 +60,76 @@ local function mirror()
     mpApi().set('outboxNext', tostring(nextSeq))
 end
 
+-- OT3-1063 finding 405: THE TAB CLOSED WITH ONE-SHOTS UN-ACKNOWLEDGED. The queue lived in this
+-- page's Lua memory only: a closed or crashed tab, or one that slept into a dead link, took the
+-- un-acknowledged tail with it, and the next login's sync rolled the character back (a journal
+-- stage, a story global, an item gain from the last seconds of play). The page cannot flush a
+-- WebSocket on pagehide (sendBeacon/keepalive carry HTTP only), so the tail is written through
+-- to the browser's storage on every change, per character (mp.setOutboxJournal: localStorage,
+-- synchronous), and the next page's first Welcome replays the entries above the server's ack.
+-- Only plain values are stored: an entry carrying an engine object (a GObject ref) cannot
+-- outlive the page, and a script local is re-sent by the next diff anyway.
+local function plainValue(v, depth)
+    local t = type(v)
+    if t == 'string' or t == 'boolean' then return true end
+    if t == 'number' then return v == v and v ~= math.huge and v ~= -math.huge end
+    if t ~= 'table' or depth > 6 then return false end
+    for k, x in pairs(v) do
+        if (type(k) ~= 'string' and type(k) ~= 'number') or not plainValue(x, depth + 1) then return false end
+    end
+    return true
+end
+
+-- What may outlive the page: character facts named by record or quest ids. Object-addressed
+-- events (a container take, a lock, a spawn, a script local by net id, a record net id) name
+-- things a later session (or a restarted server) may number differently: those are not stored.
+local DURABLE = { JournalEntry = true, GlobalVarUpdate = true, FactionUpdate = true, CrimeUpdate = true,
+    TopicsLearned = true, WorldMapExplored = true, ItemGain = true }
+
+local function persist()
+    if not enabled or type(charId) ~= 'string' or charId == '' then return end
+    local api = mpApi()
+    if type(api.setOutboxJournal) ~= 'function' then return end
+    local entries = {}
+    for _, e in ipairs(queue) do
+        if DURABLE[e.name] and plainValue(e.body, 0) then entries[#entries + 1] = { seq = e.seq, name = e.name, body = e.body } end
+    end
+    local str = ''
+    if #entries > 0 then
+        local ok, enc = pcall(require('scripts.mp.json').encode, { v = 1, char = charId, entries = entries })
+        if not ok then return end
+        str = enc
+    end
+    pcall(api.setOutboxJournal, charId, str)
+end
+
+-- The stored tail of `character` (the closed tab's), entries above `ackSeq` only. A tail the
+-- server is already past (its ack covers the newest stored seq: another session has played this
+-- character since, or this one's ack was lost) is stale and is dropped; seqs at or below the ack
+-- were applied.
+local function restore(character, ackSeq)
+    local api = mpApi()
+    if type(api.getOutboxJournal) ~= 'function' or type(character) ~= 'string' then return end
+    local okGet, raw = pcall(api.getOutboxJournal, character)
+    if not okGet or type(raw) ~= 'string' or raw == '' then return end
+    local ok, j = pcall(require('scripts.mp.json').decode, raw)
+    if not ok or type(j) ~= 'table' or j.v ~= 1 or j.char ~= character or type(j.entries) ~= 'table' then return end
+    local n = 0
+    for _, e in ipairs(j.entries) do
+        if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and DURABLE[e.name]
+            and type(e.body) == 'table' and (#queue == 0 or e.seq > queue[#queue].seq) then
+            e.body.oseq = e.seq
+            queue[#queue + 1] = { seq = e.seq, name = e.name, body = e.body, bytes = estimate(e.body, 0) + #e.name }
+            bytes = bytes + queue[#queue].bytes
+            if nextSeq <= e.seq then nextSeq = e.seq + 1 end
+            n = n + 1
+        end
+    end
+    if n > 0 then
+        print('[mp] outbox: restored ' .. tostring(n) .. ' event(s) a closed tab never had acknowledged (from #' .. tostring(queue[1].seq) .. ')')
+    end
+end
+
 -- OT3-1417: WHAT A FULL OUTBOX MAY LOSE. A script local's newest value is re-sent by the next
 -- diff and refiled at every cell entry; a journal stage, a faction rank or a container take is
 -- said once. Dropping strictly the oldest lost the latter behind a burst of the former (s1101 on
@@ -142,6 +212,7 @@ function M.ack(seq)
             pcall(mpApi().sendEvent, 'ResyncRequest', { cellKey = cellKey })
         end
     end
+    if n > 0 then persist() end
     mirror()
 end
 
@@ -156,7 +227,12 @@ function M.onWelcome(ackSeq, character)
     end
     if type(ackSeq) == 'number' then
         enabled = true
+        local fresh = #queue == 0
         M.ack(ackSeq)
+        -- Finding 405: a page (or a character) that holds nothing takes back the tail a closed tab
+        -- left in storage. A page that still holds events keeps its own: they are the newer ones.
+        if fresh then restore(character, ackSeq) end
+        persist()
     else
         -- An older server: it cannot dedupe, so what is held goes once, unstamped, and the
         -- outbox stays off for this session.
@@ -235,6 +311,7 @@ function M.send(name, body)
     body = body or {}
     if coalesce(name, body) then
         M.pump()
+        persist()
         return true
     end
     body.oseq = nextSeq
@@ -244,6 +321,7 @@ function M.send(name, body)
     bytes = bytes + e.bytes
     while #queue > M.MAX_COUNT or (bytes > M.MAX_BYTES and #queue > 1) do dropOldest() end
     M.pump()
+    persist()
     mirror()
     return true
 end
