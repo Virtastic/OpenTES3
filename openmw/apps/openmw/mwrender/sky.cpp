@@ -2,7 +2,11 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "sky.hpp"
 
+#include <algorithm>
+
 #include <osg/Depth>
+#include <osg/Image>
+#include <osg/Texture2D>
 #include <osg/PositionAttitudeTransform>
 
 #include <osgParticle/BoxPlacer>
@@ -375,6 +379,26 @@ namespace MWRender
 #endif
         auto program = mSceneManager->getShaderManager().getProgram("sky", defines);
         mEarlyRenderBinRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("pass", -1));
+#ifdef __EMSCRIPTEN__
+        {
+            // OT3-1788: sky.frag declares maskMap (the moon circle, read only by the moon pass), so every
+            // sky draw's program has it active. Only the moon statesets bound it (MoonUpdater: unit 1),
+            // so the clouds, the night atmosphere and the sun sampled whatever unit 1 held: in GL a dead
+            // branch, on WebGPU an imageless 0x0 texture counted every frame as missingTextures=12
+            // ("textures missing maskMap") in 55 of 64 live sessions, hiding any real miss. A 1x1 white
+            // default here (no OVERRIDE: the moon's own unit 1 wins) gives every sky draw a real texture;
+            // what is drawn does not change.
+            osg::ref_ptr<osg::Image> white = new osg::Image;
+            white->allocateImage(1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+            white->setInternalTextureFormat(GL_RGBA);
+            std::fill_n(white->data(), 4, static_cast<unsigned char>(255));
+            osg::ref_ptr<osg::Texture2D> maskDefault = new osg::Texture2D(white);
+            maskDefault->setName("omw-sky-maskmap-default");
+            maskDefault->setUnRefImageDataAfterApply(false);
+            mEarlyRenderBinRoot->getOrCreateStateSet()->setTextureAttribute(1, maskDefault);
+            mEarlyRenderBinRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("maskMap", 1));
+        }
+#endif
         mEarlyRenderBinRoot->getOrCreateStateSet()->setAttributeAndModes(
             program, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 
