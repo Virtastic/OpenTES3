@@ -3,6 +3,8 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
+**WebGPU non-object coverage (pass 307):** [`webgpu-coverage-nonobject.md`](webgpu-coverage-nonobject.md) — terrain (incl. generated normals), water (all tier/realism/blur combos), sky, weather particles and the omwfx chain are covered on the hotfix 15 defaults; gaps: Frost/Lightning Shield VFX (additive+dark, UV `0,1`), Alteration/Mysticism area VFX (additive+env@3 TexMat `0`, additive+dark), bloom's static uniforms (HUD edit drops the chain), groundcover+generated normals (grass off by default); exact keys listed.
+
 **WebGPU permutation scan (pass 306):** [`webgpu-permutation-scan.md`](webgpu-permutation-scan.md) — every retail NIF (7,318 files, 34,762 drawables) against the hand list: 96.8% covered; 10 missing keys led by blend+test GEQUAL flora/trees (1,007 drawables, 72 meshes); the list's `diffuse+glow` (emissive unit 0) and `diffuse+env` (env unit 0) never occur in a NIF (real units 1 and 3); +~0.7-0.95 MB br to add
 
 **WebGPU coverage gaps (pass 305):** [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md) — top causes of WebGPU "meshes missing": in-game Options (max lights, Lighting reset to 16, clamp/falloff/PPL/clustered, water toggles) change global defines the corpus never has and persist; generated normal maps have no stationary key; NIF combos outside the hand list; retail texture formats all handled (BC4/5/BC7 mods only)
@@ -92,6 +94,7 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | WebGPU readiness audit | [`webgpu-readiness-audit.md`](webgpu-readiness-audit.md) (pass 304: every player-visible WebGPU/WebGL2 gap ranked; must-fix: sync pipelines, telemetry parity counters, wgsl/texture misses, exclude firefox; proposed renderer-policy gate) | |
 | WebGPU coverage gaps | [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md) (pass 305: shader keys the corpus lacks + texture formats the bridge refuses, ranked with fixes) | notes |
 | WebGPU permutation scan | [`webgpu-permutation-scan.md`](webgpu-permutation-scan.md) (pass 306: retail NIF material tuples vs `OBJECT_MATERIALS`, missing keys ranked, unit-number bug, corpus cost) | notes |
+| WebGPU non-object coverage | [`webgpu-coverage-nonobject.md`](webgpu-coverage-nonobject.md) (pass 307: terrain/water/sky/groundcover/spell VFX/post keys vs permutations.mjs, ranked, exact keys) | notes |
 | Next fidelity wins | [`next-fidelity-wins.md (pass 275: now DECISIONS-PENDING rows 33-37)`](next-fidelity-wins.md) (pass 274: top 5 after the hotfix-15 five; PBR-lite + generated maps need the materials call_once warm fix first) | |
 | WebGPU float32-filterable | [`webgpu-float32-filterable.md`](webgpu-float32-filterable.md) (pass 273: no shipped 32f texture; latent hole guarded by draft f32filt.diff, P3) | |
 | Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |

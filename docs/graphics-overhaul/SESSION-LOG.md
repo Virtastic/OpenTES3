@@ -3160,3 +3160,18 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Cost:** about 400 KB raw (~72 KB br) and ~5 s of bake per material, so about 0.7-0.95 MB br in all.
   Renumbering is free.
 - Notes only; no bake, sweep, push or deploy; `wasm-build/webgpu`, `play/` and `openmw/` untouched.
+
+## 2026-12-13: research pass 307 (WebGPU non-object coverage)
+
+- New note `webgpu-coverage-nonobject.md`: pass 306's check for terrain, water, sky, groundcover, spell VFX and
+  post-processing on the hotfix 15 defaults.
+- Covered: terrain grouped/per-layer/composite, including generated RG8 normals (the grouped path refuses, so the
+  `normal(rg)*` keys are hit); every water tier x realism x ripple x blur combination; sky; weather particles;
+  aerial haze (a uniform); the omwfx chain. Unused keys: the `base layer*` terrain keys (`blendMap=0
+  writeNormals=0`) are never produced, because the base layer also gets a blendmap.
+- Gaps, ranked: Frost/Lightning Shield shells (additive+darkMap@1, TexMat `0,1`); Alteration area (additive+envMap@3,
+  TexMat `0` only, which `texMatUnits` cannot express); Mysticism area (additive+dark); bloomlinear's six static
+  uniforms (a HUD edit recompiles, misses and drops the chain); groundcover with generated normals (grass is off by
+  default); realism with the 512 ripple map (QA only).
+- Spell VFX scan: `meshes\e\` 342/355 drawables hit; bolts 40/40; sky meshes 28/28.
+- Notes only; no bake, sweep, push or deploy; `wasm-build/webgpu`, `play/` and `openmw/` untouched.
