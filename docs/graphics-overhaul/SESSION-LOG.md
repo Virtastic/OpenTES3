@@ -3249,3 +3249,13 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   only); the page callback, never sticky; the rung remembered for 3 days; the telemetry field; the
   boot-pending marker for tab kills; and a pure-JS chooser with 7 test cases.
 - Notes only. No bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 315 (WebGPU per-cell pipeline prewarm)
+
+- New note `webgpu-prewarm-per-cell.md`: OT3-1792 gaps G1-G6 (read at `ce5bbdd94`); per-cell tags learned in the
+  same localStorage list (keys used per interior cell / exterior region, via a weak `omw_wgpu_cell_begin` hook
+  before the scene.cpp ScopedLoads), v2 format with LRU bounds, storage keyed by a new WGSL hash with old-key
+  cleanup, target filter; per-load hold limits and a session hold budget; one shared priority limiter with
+  OT3-1789's async path; a shipped baseline list from a per-tier harness tour (s1717), stamped by WGSL hash;
+  telemetry `pw=`, proof s1718, host/static tests.
+- Notes only; no bake, sweep, push or deploy.
