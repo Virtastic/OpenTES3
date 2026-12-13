@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { cureCheck } from '../src/core/curecheck';
 import { existsSync, readFileSync } from 'node:fs';
 import { srcMatch } from './srcassert';
 
@@ -1164,6 +1165,50 @@ test('a magicka maximum of 0 without lycanthropy is still refused', async (t) =>
   a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 0, d: 0 } });
   await new Promise((r) => setTimeout(r, 500));
   assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'a forged magicka maximum of 0 was not refused');
+});
+// OT3-1063 finding 400 (live 2026-12-13, a new character in a Seyda Neen tradehouse: "base_step mp
+// 20 -> 0" four times, 11 s apart): magicka is Intelligence times the multiplier, so an Intelligence
+// drained or damaged to 0 (Skooma's Drain Intelligence on a low-Intelligence character, a Damage
+// Intelligence curse) makes the maximum 0 on the owner's engine. Refused, the avatar kept the old
+// maximum and the client was told to resend every 11 s for as long as the effect lasted.
+test('finding 400: a magicka maximum of 0 under a Damage Intelligence that took it all is accepted', async (t) => {
+  const { peer, a } = await werewolfWorld(t, false);
+  a.sendEvent('PlayerAttributes', { intelligence: 20, intelligence_damage: 20 });
+  await new Promise((r) => setTimeout(r, 300));
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 0, d: 0 } });
+  await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 0, 3000);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the sapped maximum was refused');
+});
+test('finding 400: a magicka maximum of 0 under an active Drain Intelligence is accepted', async (t) => {
+  const saved = cureCheck.effectsOf;
+  const { peer, a } = await werewolfWorld(t, false); // (the server sets effectsOf at start)
+  cureCheck.effectsOf = (id) => (id === 'drain intelligence' ? [[17, 1]] : []);
+  t.after(() => { cureCheck.effectsOf = saved; });
+  a.sendEvent('PlayerAttributes', { intelligence: 20 });
+  a.sendEvent('PlayerSpellbook', { add: ['drain intelligence'], remove: [] });
+  await new Promise((r) => setTimeout(r, 200));
+  a.sendEvent('PlayerActiveSpells', { add: [{ key: '7', id: 'drain intelligence', effects: [0] }], remove: [] });
+  await new Promise((r) => setTimeout(r, 300));
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 0, d: 0 } });
+  await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 0, 3000);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the drained maximum was refused');
+});
+test('finding 400: a Drain on another attribute does not explain a magicka maximum of 0', async (t) => {
+  const saved = cureCheck.effectsOf;
+  const { a } = await werewolfWorld(t, false);
+  cureCheck.effectsOf = (id) => (id === 'drain luck' ? [[17, 7]] : []);
+  t.after(() => { cureCheck.effectsOf = saved; });
+  a.sendEvent('PlayerAttributes', { intelligence: 20 });
+  a.sendEvent('PlayerSpellbook', { add: ['drain luck'], remove: [] });
+  await new Promise((r) => setTimeout(r, 200));
+  a.sendEvent('PlayerActiveSpells', { add: [{ key: '8', id: 'drain luck', effects: [0] }], remove: [] });
+  await new Promise((r) => setTimeout(r, 300));
+  a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 0, d: 0 } });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'refused');
 });
 // OT3-1028 (s724 on 88b3e8a1): THE MORNING'S LOWER MAXIMUM IS NOT A LOSS. The avatar had doubled
 // itself on top of the owner's doubled base (2060 for a 1030 wolf); its report put the doc at

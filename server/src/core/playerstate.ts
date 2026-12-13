@@ -556,6 +556,15 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     const lycanDoc = ctx.store.getCached(player.charId);
     const lycanthrope = (lycanDoc?.spells ?? []).some((sp) => String(sp).toLowerCase() === LYCANTHROPY)
       || Object.entries(lycanDoc?.globals ?? {}).some(([g, v]) => g.toLowerCase() === 'pcwerewolf' && v === 1);
+    const intelSapped = (): boolean => {
+      const dmg = attrs?.['intelligence_damage'];
+      if (typeof intel === 'number' && typeof dmg === 'number' && dmg >= intel) return true;
+      for (const a of player.actives?.values() ?? []) {
+        const fx = cureCheck.effectsOf?.(a.id);
+        if (fx && a.effects?.some((i) => { const e = fx[i]; return e !== undefined && SAP_ATTRIBUTE_EFFECTS.has(e[0]) && e[1] === INTELLIGENCE; })) return true;
+      }
+      return false;
+    };
     const newBase = (k: 'hp' | 'mp' | 'ft', v: DynamicStatDoc): number | undefined => {
       const have = cur?.[k]; if (have === undefined) return undefined;
       if (Math.abs(v.b - have.b) < 0.5) return undefined;
@@ -595,6 +604,16 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // stored Intelligence).
       if (k === 'mp' && lycanthrope && Math.abs(v.b) < 0.5) {
         log('info', 'state.werewolf_magicka', { from: player.name, before: Math.round(have.b) });
+        return 0;
+      }
+      // OT3-1063 finding 400 (live 2026-12-13: "base_step mp 20 -> 0" four times, 11 s apart):
+      // AND AN INTELLIGENCE TAKEN TO 0. Magicka is Intelligence times the multiplier, so a Drain
+      // Intelligence (Skooma on a low-Intelligence character) or a Damage Intelligence that takes it
+      // all makes the owner's maximum 0. Accepted with the evidence the server holds: the stored
+      // intelligence_damage covering the stored Intelligence, or an active Drain/Damage/Absorb
+      // Attribute effect. Lowering one's own maximum buys nothing; the way back is the racial rule.
+      if (k === 'mp' && Math.abs(v.b) < 0.5 && intelSapped()) {
+        log('info', 'state.magicka_sapped', { from: player.name, before: Math.round(have.b) });
         return 0;
       }
       // OT3-835 (s660 on cac7cf57): THE WRAITHGUARD'S SHOCK. ouch_wraithguard, the item script of
@@ -2355,6 +2374,10 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
 const PEER_STATS_FRESH_MS = INPUT_DRIVING_MS; // one predicate everywhere (players.ts)
 // OT3-772: Bloodmoon's lycanthropy (the disease spell) and its GMST fWereWolfHealth.
 const LYCANTHROPY = 'werewolf blood';
+// Finding 400: Drain Attribute (17), Damage Attribute (22), Absorb Attribute (85) -- ESM magic effect
+// indices -- on Intelligence (attribute index 1).
+const SAP_ATTRIBUTE_EFFECTS = new Set([17, 22, 85]);
+const INTELLIGENCE = 1;
 const WEREWOLF_HEALTH = WEREWOLF_HEALTH_MULT; // OT3-899: one number with repairBases
 // OT3-835: ouch_wraithguard's ModHealth is -200 - Random 25 (200..224); a little slack either side.
 const WRAITH_SHOCK_MIN = 195, WRAITH_SHOCK_MAX = 230;
