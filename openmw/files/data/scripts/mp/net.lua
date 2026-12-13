@@ -955,6 +955,9 @@ dispatch.SessionDisconnect = function(msg)
         end
         return
     end
+    -- OT3-1063 finding 406: a session the server ended for good stores no outbox tail: another tab
+    -- holds the character (SUPERSEDED), or a moderator ended it.
+    if msg.code == 'SUPERSEDED' or msg.code == 'KICKED' or msg.code == 'BANNED' then pcall(outbox.onEnded) end
     if msg.code ~= 'AUTH_FAILED' then
         setState('Failed')
     end

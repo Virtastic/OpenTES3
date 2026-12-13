@@ -86,17 +86,45 @@ end
 local DURABLE = { JournalEntry = true, GlobalVarUpdate = true, FactionUpdate = true, CrimeUpdate = true,
     TopicsLearned = true, WorldMapExplored = true, ItemGain = true }
 
-local function persist()
+-- OT3-1063 finding 406: ONE SLOT, MANY TABS. localStorage is per origin, so every tab of this
+-- character writes the same key. Opening the character in tab B supersedes tab A and B's first
+-- Welcome takes A's tail, but A's page lives on (behind its modal, or unaware on a dead link) and
+-- a one-shot its scripts queued rewrote the slot with A's queue: B's own tail was lost, and the
+-- next page replayed events from a session the server had ended. So each page signs what it
+-- stores (`tab`), claims the slot at its Welcome, and never writes over another page's journal;
+-- a session that ended (SUPERSEDED, KICKED, BANNED) writes nothing at all.
+local tabId = nil
+local slotLost = false -- another page holds the slot, or this session was ended
+local function myTab()
+    if not tabId then
+        local okT, t = pcall(now)
+        tabId = tostring(math.floor(((okT and type(t) == 'number') and t or 0) * 1000) % 2147483647)
+            .. '-' .. tostring(math.random(1, 1073741823))
+    end
+    return tabId
+end
+
+local function persist(claim)
     if not enabled or type(charId) ~= 'string' or charId == '' then return end
     local api = mpApi()
     if type(api.setOutboxJournal) ~= 'function' then return end
+    if slotLost then return end
+    if not claim and type(api.getOutboxJournal) == 'function' then
+        local okGet, cur = pcall(api.getOutboxJournal, charId)
+        if okGet and type(cur) == 'string' and cur ~= '' and string.find(cur, '"tab":', 1, true)
+            and not string.find(cur, '"tab":"' .. myTab() .. '"', 1, true) then
+            slotLost = true
+            print('[mp] outbox: another tab holds this character now; this one stops storing its tail')
+            return
+        end
+    end
     local entries = {}
     for _, e in ipairs(queue) do
         if DURABLE[e.name] and plainValue(e.body, 0) then entries[#entries + 1] = { seq = e.seq, name = e.name, body = e.body } end
     end
     local str = ''
     if #entries > 0 then
-        local ok, enc = pcall(require('scripts.mp.json').encode, { v = 1, char = charId, entries = entries })
+        local ok, enc = pcall(require('scripts.mp.json').encode, { v = 1, char = charId, tab = myTab(), entries = entries })
         if not ok then return end
         str = enc
     end
@@ -232,7 +260,8 @@ function M.onWelcome(ackSeq, character)
         -- Finding 405: a page (or a character) that holds nothing takes back the tail a closed tab
         -- left in storage. A page that still holds events keeps its own: they are the newer ones.
         if fresh then restore(character, ackSeq) end
-        persist()
+        slotLost = false
+        persist(true) -- finding 406: this page's session holds the character now: it claims the slot
     else
         -- An older server: it cannot dedupe, so what is held goes once, unstamped, and the
         -- outbox stays off for this session.
@@ -242,6 +271,13 @@ function M.onWelcome(ackSeq, character)
     end
     cursor = 1
     mirror()
+end
+
+-- Finding 406: the server ended this session for good (SUPERSEDED: the character opened in another
+-- tab or device; KICKED; BANNED). What this page still holds was refused or belongs to a session
+-- that is over: it must never be stored for a later page to replay.
+function M.onEnded()
+    slotLost = true
 end
 
 -- SessionReady is on the wire: everything un-acknowledged goes again, oldest first, ahead of
@@ -358,6 +394,7 @@ end
 function M._reset()
     queue, bytes, nextSeq, enabled, live, cursor = {}, 0, 1, false, false, 1
     tokens, tokensAt, charId, dropped, resync, plain = M.REPLAY_BURST, nil, nil, 0, {}, nil
+    tabId, slotLost = nil, false
 end
 
 return M

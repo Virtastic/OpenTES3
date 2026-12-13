@@ -21767,6 +21767,68 @@ do
     check('finding 405: an object-addressed event (net ids a later session may renumber) is never stored', store['c1'] == nil)
   end
 
+  -- OT3-1063 finding 406: TWO TABS (OR TWO DEVICES' WORTH OF ONE BROWSER) SHARE THE 405 JOURNAL KEY.
+  -- localStorage is per ORIGIN, so 'omwmp:outbox:<character>' is one slot for every tab of the
+  -- character. Opening it in tab B supersedes tab A, and B's first Welcome takes A's tail; but A's
+  -- page lives on (behind its "logged in from somewhere else" modal, or still unaware on a dead link),
+  -- and any one-shot its scripts queue rewrote the slot with A's stale queue: B's own un-acknowledged
+  -- tail was gone if B then closed, and A's refused events (from a session the server ended) were
+  -- replayed into the character by the next page.
+  do
+    local store = {}
+    local json = require('scripts.mp.json')
+    local function withStore(e)
+      e.mp.setOutboxJournal = function(char, str) store[char] = (str ~= '' and str) or nil end
+      e.mp.getOutboxJournal = function(char) return store[char] or '' end
+    end
+    local function storedQuests()
+      local out = {}
+      local ok, j = pcall(json.decode, store['c1'] or '')
+      if ok and type(j) == 'table' then
+        for _, e in ipairs(j.entries or {}) do out[#out + 1] = tostring(e.body and e.body.questId) end
+      end
+      return table.concat(out, ',')
+    end
+    -- Tab A plays; tab B opens the same character and takes over the slot (B's own journal, as B's
+    -- page writes it: its tab id differs from A's).
+    s = session(5, { pre = withStore })
+    s.ob.send('JournalEntry', { questId = 'a_quest', index = 10 })
+    local okA, ja = pcall(json.decode, store['c1'] or '')
+    check('(setup) tab A stored its tail', okA and type(ja) == 'table' and storedQuests() == 'a_quest')
+    local bJournal = { v = 1, char = 'c1', tab = 'tab-B', entries = { { seq = 6, name = 'JournalEntry', body = { questId = 'b_quest', index = 10, oseq = 6 } } } }
+    store['c1'] = json.encode(bJournal)
+    -- A has not heard it was superseded yet (the close is in flight, or its link is dead): its
+    -- scripts queue another one-shot.
+    s.ob.send('JournalEntry', { questId = 'a_late', index = 20 })
+    check('finding 406: a tab that lost the slot to another tab never overwrites that tab\'s journal',
+      storedQuests() == 'b_quest', storedQuests())
+    -- B emptied its tail (acked: the slot is removed) and A is told SUPERSEDED: A writes nothing more.
+    store['c1'] = nil
+    s.net.onJson(json.encode({ t = 'SessionDisconnect', code = 'SUPERSEDED', detail = 'this character was opened in another session' }))
+    s.ob.send('JournalEntry', { questId = 'a_after_kick', index = 30 })
+    check('finding 406: a superseded tab stores nothing for the next page to replay', store['c1'] == nil, tostring(store['c1']))
+    -- A KICKED or BANNED session is ended the same way.
+    store = {}
+    s = session(5, { pre = withStore })
+    s.net.onJson(json.encode({ t = 'SessionDisconnect', code = 'KICKED', detail = 'x' }))
+    s.ob.send('JournalEntry', { questId = 'k', index = 10 })
+    check('finding 406: a kicked session stores nothing either', store['c1'] == nil, tostring(store['c1']))
+    -- A transient close (a restart) keeps storing: that session comes back and its tail matters.
+    store = {}
+    s = session(5, { pre = withStore })
+    s.net.onJson(json.encode({ t = 'SessionDisconnect', code = 'SHUTDOWN', detail = 'restart' }))
+    s.ob.send('JournalEntry', { questId = 'r', index = 10 })
+    check('finding 406: a restart (SHUTDOWN) still stores the tail', storedQuests() == 'r', storedQuests())
+    -- The page that takes over claims the slot: its own later writes go through.
+    store = {}
+    s = session(5, { pre = withStore })
+    s.ob.send('JournalEntry', { questId = 'a_quest', index = 10 })
+    s = session(5, { pre = withStore }) -- tab B's first Welcome restores and claims
+    s.ob.send('JournalEntry', { questId = 'b_new', index = 10 })
+    check('finding 406: the tab that took the slot keeps writing it (restored tail + its own)',
+      storedQuests() == 'a_quest,b_new', storedQuests())
+  end
+
   -- After the ack, a replayed cell edit asks for the cell again (the resume sent the older one).
   s = session(0)
   s.net.onClose()
