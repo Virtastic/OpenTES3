@@ -1,0 +1,96 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1065 (hotfix 15 WebGPU proof, docs/graphics-overhaul/hotfix15-webgpu-proof.md section 3):
+// s1711-s1716 pinned without a browser. One scenario per id; every probe and line they read exists
+// in the engine / page sources they target (wgpu_scene.cpp, omw_webgpu.cpp, play/index.html,
+// global.lua); s1711's fed lines are judged by the page's own omwWgslMissFatal exactly as the
+// scenario expects; s1715's seed is what omwPinnedUserSettings drops on each renderer.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
+const PAGE = join(ROOT, 'play', 'index.html');
+const SCENE = join(ROOT, 'wasm-build', 'webgpu', 'wgpu_scene.cpp');
+const DEVICE = join(ROOT, 'wasm-build', 'webgpu', 'omw_webgpu.cpp');
+const GLOBAL = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua');
+const IDS = ['s1711', 's1712', 's1713', 's1714', 's1715', 's1716'];
+const skip = [DIR, PAGE, SCENE, DEVICE, GLOBAL].every(existsSync) ? false : 'wasm-build/, play/ or openmw/ is not in this build context';
+const fileOf = (id: string) => join(DIR, readdirSync(DIR).find((n) => n.startsWith(`${id}-`))!);
+const load = async (p: string) => await import(pathToFileURL(p).href) as Record<string, any>;
+
+function pageFn(name: string): string {
+  const html = readFileSync(PAGE, 'utf8');
+  const i = html.indexOf(`function ${name}(`);
+  assert.ok(i >= 0, `${name} not in play/index.html`);
+  let depth = 0, j = html.indexOf('{', i);
+  for (; j < html.length; j++) { if (html[j] === '{') depth++; else if (html[j] === '}' && --depth === 0) break; }
+  return html.slice(i, j + 1);
+}
+
+test('s1711-s1716: one scenario per id', { skip }, () => {
+  for (const id of IDS) assert.equal(readdirSync(DIR).filter((n) => n.startsWith(`${id}-`)).length, 1, id);
+});
+
+test('s1711-s1716: the probes and lines they read exist in the sources', { skip }, () => {
+  const scene = readFileSync(SCENE, 'utf8'), dev = readFileSync(DEVICE, 'utf8'), page = readFileSync(PAGE, 'utf8'), lua = readFileSync(GLOBAL, 'utf8');
+  for (const fn of ['omw_wgpu_last_draws', 'omw_wgpu_pipelines_async', 'omw_wgpu_prewarm']) assert.match(scene, new RegExp(`EMSCRIPTEN_KEEPALIVE double ${fn}\\(`), fn);
+  assert.match(scene, /localStorage\.setItem\("omw\.wgpu\.prewarm\/"/);
+  assert.match(scene, /\[\?&\]wgprewarm=0/);
+  assert.match(scene, /missModules: \$0, missTextures: \$1/);
+  assert.match(dev, /\[gpu\] limits: maxTextureDimension2D=%u \(adapter %u\)/);
+  assert.match(page, /append\('\[renderer\] webgpu failed: ' \+ why/);
+  assert.match(page, /'\[cfg\] saved settings reset to the page values \(' \+ \(isWgpu \? 'webgpu' : 'webgl2'\) \+ '\): ' \+ pin\.removed\.join\(', '\)/);
+  assert.match(page, /var __userRoot = '\/userdata';/);
+  assert.match(lua, /\[mp\] default start released \(/);
+  assert.match(lua, /\[mp\] placement done \(/);
+});
+
+test('s1711: the page sends the fed objects.frag miss to WebGL2 and leaves the sky.frag one', { skip }, async () => {
+  const s = await load(fileOf('s1711'));
+  const c: Record<string, any> = {};
+  vm.runInNewContext(`var OMW_WGSL_SCENE_TEMPLATE = /(^|\\/)(objects|terrain|groundcover)\\.(vert|frag)$/;\n${pageFn('omwWgslMissFatal')}\nthis.f = omwWgslMissFatal;`, c);
+  assert.match(readFileSync(PAGE, 'utf8'), /var OMW_WGSL_SCENE_TEMPLATE = \/\(\^\|\\\/\)\(objects\|terrain\|groundcover\)\\\.\(vert\|frag\)\$\/;/);
+  assert.equal(c.f(s.FATAL_MISS), 'compatibility/objects.frag 0123456789abcdef');
+  assert.equal(c.f(s.CONTROL_MISS), '');
+  assert.equal(s.FELL_LINE, '[renderer] webgl2 (fallback from webgpu, asked by url: failed-this-tab:wgsl-miss)');
+});
+
+test('s1715: the seed lands, and the page drops exactly the expected keys per renderer', { skip }, async () => {
+  const s = await load(fileOf('s1715'));
+  const c: Record<string, any> = {};
+  vm.runInNewContext(`${pageFn('omwPinnedUserSettings')}\nthis.pin = omwPinnedUserSettings;`, c);
+  const base = '[Video]\nresolution x = 1280\n\n[Shaders]\nmax lights = 32\n';
+  const txt = s.seedCfg(base, s.SEED);
+  assert.deepEqual(s.seededLeft(txt, s.SEED).sort(), [...s.PINNED_WEBGPU].sort());
+  assert.match(txt, /resolution x = 1280/);
+  assert.equal((txt.match(/max lights/g) || []).length, 1, 'the seed replaces, not duplicates');
+  const g = c.pin(txt, true), l = c.pin(txt, false);
+  assert.deepEqual([...g.removed].sort(), [...s.PINNED_WEBGPU].sort());
+  assert.deepEqual([...l.removed], s.PINNED_WEBGL2);
+  assert.deepEqual(s.seededLeft(g.txt, s.SEED), []);
+  assert.deepEqual(s.seededLeft(l.txt, s.SEED).sort(), ['clamp lighting = true', 'wobbly shores = false']);
+});
+
+test('_wgproof editUrl keeps valueless switches and the fragment', { skip }, async () => {
+  const w = await load(join(DIR, '_wgproof.mjs'));
+  assert.equal(w.editUrl('http://h/index.html?stream&novid&start=Seyda%20Neen&mp=ws%3A#mphome=x', { start: null, wgprewarm: 0 }),
+    'http://h/index.html?stream&novid&mp=ws%3A&wgprewarm=0#mphome=x');
+  assert.equal(w.editUrl('http://h/i?a&wgprewarm=0', { wgprewarm: null }), 'http://h/i?a');
+  assert.deepEqual(w.limitsOf(['x', '[gpu] limits: maxTextureDimension2D=16384 (adapter 16384)']), { max: 16384, adapter: 16384, line: '[gpu] limits: maxTextureDimension2D=16384 (adapter 16384)' });
+});
+
+test('s1716: the scan exemplar records are the ones placed', { skip }, async () => {
+  const s = await load(fileOf('s1716'));
+  const placed = s.VIEWS.filter((v: any) => v.place).map((v: any) => v.place);
+  assert.deepEqual(placed, ['Flora_treedead_MH_01', 'ex_common_dormer_round', 'in_strong_platform', 'BM_ice_troll',
+    'VFX_FrostShield', 'VFX_LightningShield', 'VFX_AlterationArea', 'VFX_MysticismArea']);
+  assert.deepEqual(s.VIEWS.filter((v: any) => v.cast).map((v: any) => v.cast), ['frost shield', 'lightning shield']);
+  const scan = join(ROOT, 'docs', 'graphics-overhaul', 'webgpu-permutation-scan.md');
+  if (existsSync(scan)) for (const m of ['flora_treedead_mh_01.nif', 'ex_common_dormer_round.nif', 'in_strong_portal_chamber.nif', 'xice troll.nif', 'magic_area_alt.nif', 'magic_area_myst.nif', 'frost_shield.nif'])
+    assert.ok(readFileSync(scan, 'utf8').includes(m), `${m} not in the scan`);
+});
