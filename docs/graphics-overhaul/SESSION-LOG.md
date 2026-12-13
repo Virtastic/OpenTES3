@@ -3142,3 +3142,21 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   miss alpha-test/blend x second-slot combos. (4) doll FORCE_OPAQUE lacks enchant/generated keys. (5) captured keys stale.
   (6) every retail texture format is handled; BC4/5/BC7/16-bit are mod-only refusals. (7) proposed miss fallback module.
 - Notes only; no bake, sweep, push or deploy; wasm-build/webgpu untouched.
+
+## 2026-12-13: research pass 306 (WebGPU permutation scan, gap 3)
+
+- New note `webgpu-permutation-scan.md`. A throwaway scanner (scratchpad only) read every NIF in the three retail
+  BSAs (7,320 files, 7,318 parsed, 34,762 drawables). Per drawable it recorded the texture slots and units, the
+  alpha blend/test/function, env, the UV controller units and the particle flag, ran each tuple through
+  `materialDefines()` and diffed it against the 53 `objects.vert` keys of `permutations()`.
+- **23 tuples, 13 covered (96.8% of drawables), 10 missing (1,114 drawables, about 115 meshes).**
+  - The top missing key is diffuse with **blend + test GEQUAL 518** (1,007 drawables, 72 meshes: dead trees and
+    flora). The list has blend+test only with GREATER.
+  - Next: diffuse+env@unit3 (54/16), particle+glow (19/9), blend+glow@1 (10/10), additive+env UV-animated,
+    blend+env, the dark-only particle, additive+dark (static and `0,1`), unblended glow@1 (werewolf head).
+- **A unit-number bug in the hand list:** `diffuse+glow` uses emissiveMapUV 0 and `diffuse+env` uses envMapUV 0.
+  A NIF glow slot is always unit 1 or higher (UV define = unit, shadervisitor.cpp:691), and the NIF env effect is
+  unit 3 (nifloader.cpp:638).
+- **Cost:** about 400 KB raw (~72 KB br) and ~5 s of bake per material, so about 0.7-0.95 MB br in all.
+  Renumbering is free.
+- Notes only; no bake, sweep, push or deploy; `wasm-build/webgpu`, `play/` and `openmw/` untouched.

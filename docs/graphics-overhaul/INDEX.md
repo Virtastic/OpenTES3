@@ -3,6 +3,8 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
+**WebGPU permutation scan (pass 306):** [`webgpu-permutation-scan.md`](webgpu-permutation-scan.md) — every retail NIF (7,318 files, 34,762 drawables) against the hand list: 96.8% covered; 10 missing keys led by blend+test GEQUAL flora/trees (1,007 drawables, 72 meshes); the list's `diffuse+glow` (emissive unit 0) and `diffuse+env` (env unit 0) never occur in a NIF (real units 1 and 3); +~0.7-0.95 MB br to add
+
 **WebGPU coverage gaps (pass 305):** [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md) — top causes of WebGPU "meshes missing": in-game Options (max lights, Lighting reset to 16, clamp/falloff/PPL/clustered, water toggles) change global defines the corpus never has and persist; generated normal maps have no stationary key; NIF combos outside the hand list; retail texture formats all handled (BC4/5/BC7 mods only)
 
 **Round 5 (pass 302):** [`round5-interior-lighting.md`](round5-interior-lighting.md) — interiors at night: lamp ambient wrap (0 ms, 0 keys) first, `?lightquad` fixed to the bulb form (today's switch burns out more), shadow aimed from the lamps; probes later, point-light shadows no (DECISIONS-PENDING rows 50-54). **Pass 303:** rows 50-52 decided yes for hotfix 16; drafts `r5-50-lampamb`, `r5-51-lightquad-fix`, `r5-52-actorshadow-lamps` stack after `hf16-stack-r2` ([`hotfix16-plan.md`](hotfix16-plan.md) section 7)
@@ -89,6 +91,7 @@ Older summaries: [`SUMMARY-2026-12.md`](SUMMARY-2026-12.md) (passes 42-75), [`ST
 | WebGPU default risks | [`webgpu-default-risks.md`](webgpu-default-risks.md) (pass 271: per-family risks, exclude firefox) | |
 | WebGPU readiness audit | [`webgpu-readiness-audit.md`](webgpu-readiness-audit.md) (pass 304: every player-visible WebGPU/WebGL2 gap ranked; must-fix: sync pipelines, telemetry parity counters, wgsl/texture misses, exclude firefox; proposed renderer-policy gate) | |
 | WebGPU coverage gaps | [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md) (pass 305: shader keys the corpus lacks + texture formats the bridge refuses, ranked with fixes) | notes |
+| WebGPU permutation scan | [`webgpu-permutation-scan.md`](webgpu-permutation-scan.md) (pass 306: retail NIF material tuples vs `OBJECT_MATERIALS`, missing keys ranked, unit-number bug, corpus cost) | notes |
 | Next fidelity wins | [`next-fidelity-wins.md (pass 275: now DECISIONS-PENDING rows 33-37)`](next-fidelity-wins.md) (pass 274: top 5 after the hotfix-15 five; PBR-lite + generated maps need the materials call_once warm fix first) | |
 | WebGPU float32-filterable | [`webgpu-float32-filterable.md`](webgpu-float32-filterable.md) (pass 273: no shipped 32f texture; latent hole guarded by draft f32filt.diff, P3) | |
 | Process | [`first-boot.md`](first-boot.md) (first impression), [`SESSION-LOG.md`](SESSION-LOG.md) (newest passes, queue), [`SESSION-LOG-ARCHIVE.md`](SESSION-LOG-ARCHIVE.md) (passes 1-25) | [`stranded-work-audit.md`](stranded-work-audit.md), [`hotfix13-verdict-guide.md`](hotfix13-verdict-guide.md), [`STANDING-INSTRUCTIONS.md`](STANDING-INSTRUCTIONS.md) |
