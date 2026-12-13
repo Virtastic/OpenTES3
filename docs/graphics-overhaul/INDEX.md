@@ -3,6 +3,8 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
+**Grass ground tint draft (pass 319):** [`grass-ground-tint.md`](grass-ground-tint.md) — looks-gap item 2 as `r6-grass-tint.diff` (after r6-sea-wind): each groundcover instance carries the land VCLR colour under it (bilinear, `aTint` at location 5) and the frag multiplies it in like terrain; `[Groundcover] web ground tint`; exactly one new WebGPU program (`groundcoverTint=1`, perm check 211 -> 213 stage keys), syn-hooks 18/18, translate 12/12 (DECISIONS-PENDING row 62).
+
 **Sea wind + far fade draft (pass 318):** [`water-sea-wind-far-fade.md`](water-sea-wind-far-fade.md) — items 1+3 of the looks gap as `r6-sea-wind.diff` (after r5-52): water.frag reads the existing `windSpeed` frame uniform for wave strength/speed/chop and fades the far normal past 6000 u; `[Water] web sea state`, `?seastate=`, `[fx] off seastate`; 0 new WebGPU keys (perm check 211 = 211), syn-hooks ok, 58 server tests ok (DECISIONS-PENDING rows 60-61).
 
 **Looks gap vs modded desktop (pass 317):** [`looks-gap-vs-modded.md`](looks-gap-vs-modded.md) — after checking what notes and hotfix 16 already cover (distant statics, grass, sky packs, genmaps/PBR, MOP, lighting, storms), six gaps left: (1) sea state ignores the weather (water.frag constants; one uniform, no new WebGPU key, P1), (2) grass not tinted by the land's vertex colour (P1 once grass is default; one groundcover key), (3) far-sea normal tiling fade (with 1), (4) rain puddles (after OT3-1692), (5) dust in interior shafts, (6) full-moon shadows; all procedural, no licence needed

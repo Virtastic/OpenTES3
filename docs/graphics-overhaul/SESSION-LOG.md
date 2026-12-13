@@ -3289,3 +3289,15 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   new water.frag sources translate ok; fx-killlist/fx-telemetry/configcheck 58/58, tsc ok. DECISIONS-PENDING rows 60-61.
 - Notes only; no bake, sweep, push or deploy.
 
+
+## 2026-12-13: research pass 319 (round 6 draft: grass takes the ground's colour)
+
+- New note `grass-ground-tint.md` and draft `~/opentes3-work/gfx-diffs-combined/r6-grass-tint.diff` (12 files), stacked after
+  `r6-sea-wind.diff`: `applyLandTint()` samples LAND VCLR bilinearly per groundcover instance at chunk build; a per-instance
+  `aTint` (location 5, divisor 1) and a `groundcoverTint` user value -> local define (global default 0, like simpleLighting);
+  groundcover.vert/.frag multiply the diffuse by it; `[Groundcover] web ground tint = true`; permutations.mjs adds one program
+  (`groundcover grass (ground tint)`), wgsl-prep.mjs maps `aTint` to 5.
+- Checks on scratch copies: apply order ok (6 diffs); syn-hooks 18/18 ok (g++ + clang); perm check 211 -> 213 keys = the one new
+  program's two stage keys, 0 gone, 0 failed, translate 12/12, 0 fxc; server 74/75 (the one failure is pre-existing on the
+  r6-sea-wind top). DECISIONS-PENDING row 62.
+- Notes only; no bake, sweep, push or deploy.
