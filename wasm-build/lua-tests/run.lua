@@ -27551,8 +27551,8 @@ do
   h = bq.new(); bq.step(h, { cellKey = '0,0', now = 0, joined = true, recordPending = true })
   check('finding 400: saved in cell 0,0: released when the record is applied in place', bq.step(h, { cellKey = '0,0', now = 2, joined = true }) == false and h.why == 'record applied in place')
   -- Never strands, never on the peer, never in chargen, never for a fresh character past the grace.
-  h = bq.new(); bq.step(h, { cellKey = '0,0', now = 0 })
-  check('finding 400: never held past the deadline', bq.step(h, { cellKey = '0,0', now = bq.DEADLINE_S + 1 }) == false and h.why == 'deadline')
+  h = bq.new(); bq.step(h, { cellKey = '0,0', now = 0, joined = true, recordPending = true })
+  check('finding 400: never held past the deadline', bq.step(h, { cellKey = '0,0', now = bq.DEADLINE_S + 1, joined = true, recordPending = true }) == false and h.why == 'deadline')
   check('finding 400: the sim peer is never held', bq.step(bq.new(), { system = true, cellKey = '0,0', now = 0 }) == false)
   h = bq.new()
   check('finding 400: a new character in the prison ship (chargen) is never held', bq.step(h, { cellKey = 'imperial prison ship', now = 0 }) == false and h.released)
@@ -27604,6 +27604,30 @@ do
   local a = pl:find('bootQuiet.holdAnnounce(', 1, true)
   local b = pl:find("mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause", 1, true)
   check('finding 402: player.lua holds the cell announcement on that rule, before it is sent', a ~= nil and b ~= nil and a < b)
+  package.loaded['scripts.mp.bootquiet'] = nil
+end
+
+print('finding 403: a slow connect never lets the default start loose, and the boot template never reports its own death')
+do
+  package.loaded['scripts.mp.bootquiet'] = nil
+  local bq = require('scripts.mp.bootquiet')
+  -- A returning character whose session takes longer than DEADLINE_S to join (a slow gateway,
+  -- a world restart's backoff): the 0,0 world stays still until the session and its record.
+  local h = bq.new(); bq.step(h, { cellKey = '0,0', now = 0 })
+  check('finding 403: not yet Joined after DEADLINE_S: still held (the deadline counts from Joined)',
+    bq.step(h, { cellKey = '0,0', now = bq.DEADLINE_S + 15 }) == true, tostring(h.why))
+  check('finding 403: joined late with the record pending: held', bq.step(h, { cellKey = '0,0', now = bq.DEADLINE_S + 20, joined = true, recordPending = true }) == true, tostring(h.why))
+  check('finding 403: released DEADLINE_S after Joined', bq.step(h, { cellKey = '0,0', now = bq.DEADLINE_S * 2 + 21, joined = true, recordPending = true }) == false and h.why == 'deadline', tostring(h.why))
+  h = bq.new(); bq.step(h, { cellKey = '0,0', now = 0 })
+  check('finding 403: a session that never joins is let go at the pre-join ceiling',
+    type(bq.PRE_JOIN_CEILING_S) == 'number' and bq.step(h, { cellKey = '0,0', now = bq.PRE_JOIN_CEILING_S + 1 }) == false and h.why == 'no session')
+  -- The template's death edge: never sent before the record (baselineReady), like its bars.
+  local id = io.open('./openmw/files/data/scripts/mp/identity.lua'):read('*a')
+  local d0 = id:find("step('identity.death', function()", 1, true)
+  local gate = d0 and id:find('if not baselineReady then return end', d0, true)
+  local edge = d0 and id:find("oneShot('PlayerDeath'", d0, true)
+  check('finding 403: identity.lua sends no PlayerDeath for the boot template (death step gated on baselineReady)',
+    gate ~= nil and edge ~= nil and gate < edge)
   package.loaded['scripts.mp.bootquiet'] = nil
 end
 

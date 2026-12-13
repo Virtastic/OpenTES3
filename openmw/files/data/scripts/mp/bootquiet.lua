@@ -20,7 +20,13 @@
 local M = {}
 
 M.DEFAULT_CELL = '0,0'
-M.DEADLINE_S = 30        -- never keep a world frozen past this, whatever the restore does
+M.DEADLINE_S = 30        -- never keep a world frozen past this after Joined, whatever the restore does
+-- OT3-1063 (finding 403): the deadline counts from Joined, not from boot. Counted from the first
+-- frame at the default start, a connect slower than DEADLINE_S (a busy gateway, a world restart's
+-- backoff) let the 0,0 world loose before the record had even arrived: the fight and its noise
+-- came back behind the loading screen, and the boot template could be killed there. Before the
+-- session nothing at 0,0 is anybody's; a session that never comes is let go at this ceiling.
+M.PRE_JOIN_CEILING_S = 300
 M.NO_RECORD_GRACE_S = 3  -- Joined without a record: a fresh character, the default spot is right
 
 function M.new() return { released = false } end
@@ -37,14 +43,13 @@ function M.step(h, s)
         if s.cellKey ~= M.DEFAULT_CELL then return release('not booted at the default start') end
         h.startedAt = s.now
     end
-    if s.now - h.startedAt > M.DEADLINE_S then return release('deadline') end
+    if s.joined then h.joinedAt = h.joinedAt or s.now end
+    if h.joinedAt == nil and s.now - h.startedAt > M.PRE_JOIN_CEILING_S then return release('no session') end
+    if h.joinedAt ~= nil and s.now - h.joinedAt > M.DEADLINE_S then return release('deadline') end
     if s.cellKey ~= M.DEFAULT_CELL then return release('left the default start') end
     if s.recordPending or s.positionPending then h.sawRecord = true; return true end
     if h.sawRecord then return release('record applied in place') end
-    if s.joined then
-        h.joinedAt = h.joinedAt or s.now
-        if s.now - h.joinedAt > M.NO_RECORD_GRACE_S then return release('joined without a record') end
-    end
+    if s.joined and s.now - h.joinedAt > M.NO_RECORD_GRACE_S then return release('joined without a record') end
     return true
 end
 

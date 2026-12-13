@@ -1168,6 +1168,13 @@ function identity.tick(now)
     end)
 
     step('identity.death', function()
+        -- OT3-1063 (finding 403): THE BOOT TEMPLATE'S DEATH IS NOBODY'S, like its bars (identity.dynamic).
+        -- Until the record lands this body is the template standing at the default start; a
+        -- death there (the 0,0 world let loose) went out as the character's PlayerDeath, which the
+        -- server refused as death_unconfirmed (an anomaly against an honest player) and answered
+        -- with a stand-up. wasDead stays as it was, so a body still dead once the record is
+        -- applied (a death lost across a reconnect) sends its edge then.
+        if not baselineReady then return end
         local dead = Actor.isDead(self)
         if dead and not wasDead then
             -- Death edge: dynamic snapshot NOW (hp 0) + PlayerDeath, ahead of any timer.

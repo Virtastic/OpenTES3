@@ -1774,3 +1774,9 @@ Next finding 399.
 - **Housekeeping:** the magicka finding (OT3-1796) renumbered 400 -> 401 (400 is OT3-1791's).
 - **Finding 402 (OT3-1797), fixed:** the join-time PlayerCellChange announced cell 0,0 before the restore teleport; the server saved it as the spot, anchored the peer and showed a ghost there. The announcement now waits for the placement (mpSession.placePending, bounded 30 s). Lua runner (failed first). Engine rebake.
 - **Ruled out in that window:** MWScript (the restore gate holds it until the record applies, OT3-278); the default start's AI (finding 400); journal/crime from 0,0 (no script runs, AI off).
+
+## Pass 187 (2026-12-13): the boot window at the default start, finding 403
+
+- **Finding 403 (OT3-1798), fixed:** bootquiet's deadline counted from boot, so a slow join released the 0,0 world before the record; and the template's death edge was not gated on baselineReady (sent as PlayerDeath, refused as death_unconfirmed). Deadline from Joined + 300 s pre-join ceiling; death step gated. Lua runner (failed first). Engine rebake.
+- **Ruled out:** pickups/containers at 0,0 (refused: no cellKey before placement), levelled spawns at 0,0 (local only, no snapshot asked), falls (terrain snap), reconnect (placePending re-armed, clocks reset, baseline reset).
+Next finding 404.
