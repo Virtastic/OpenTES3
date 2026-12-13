@@ -3175,3 +3175,13 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   default); realism with the 512 ripple map (QA only).
 - Spell VFX scan: `meshes\e\` 342/355 drawables hit; bolts 40/40; sky meshes 28/28.
 - Notes only; no bake, sweep, push or deploy; `wasm-build/webgpu`, `play/` and `openmw/` untouched.
+
+## 2026-12-13: research pass 308 (hotfix 15 WebGPU proof plan)
+
+- New note `hotfix15-webgpu-proof.md`: for OT3-1787..1794 and the permutation batch, the scenario that proves each,
+  the probe values (`omw_wgpu_prewarm`, `omw_wgpu_pipelines_async`, `pipelines_after_warmup`) and log lines
+  (`[gpu] limits:`, `[telemetry] missModules=...`, `failed-this-tab:wgsl-miss`), and the readiness-audit gate.
+- Existing: s1000, s1001, s1002, s1010-s1013, s988, s992 (both), s994, s1280, s1613, s1614, s178.
+- New specs: s1711 wgsl-miss fallback, s1712 wide canvas, s1713 quiet join (conditional), s1714 prewarm two boots,
+  s1715 Options pins, s1716 permutation views. One lane, no retry, Arc.
+- Notes only; no bake, sweep, push or deploy.

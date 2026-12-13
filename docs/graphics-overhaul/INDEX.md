@@ -3,6 +3,8 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
+**Hotfix 15 WebGPU proof plan (pass 308):** [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) — per fix OT3-1787..1794 + the permutation batch: proving scenario, probe values/log lines, readiness-audit thresholds; new specs s1711 (wgsl-miss fallback), s1712 (16k canvas), s1713 (quiet join, if s178 lacks it), s1714 (prewarm two boots), s1715 (Options pins), s1716 (flora + spell VFX keys); one lane on the Arc
+
 **WebGPU non-object coverage (pass 307):** [`webgpu-coverage-nonobject.md`](webgpu-coverage-nonobject.md) — terrain (incl. generated normals), water (all tier/realism/blur combos), sky, weather particles and the omwfx chain are covered on the hotfix 15 defaults; gaps: Frost/Lightning Shield VFX (additive+dark, UV `0,1`), Alteration/Mysticism area VFX (additive+env@3 TexMat `0`, additive+dark), bloom's static uniforms (HUD edit drops the chain), groundcover+generated normals (grass off by default); exact keys listed.
 
 **WebGPU permutation scan (pass 306):** [`webgpu-permutation-scan.md`](webgpu-permutation-scan.md) — every retail NIF (7,318 files, 34,762 drawables) against the hand list: 96.8% covered; 10 missing keys led by blend+test GEQUAL flora/trees (1,007 drawables, 72 meshes); the list's `diffuse+glow` (emissive unit 0) and `diffuse+env` (env unit 0) never occur in a NIF (real units 1 and 3); +~0.7-0.95 MB br to add
