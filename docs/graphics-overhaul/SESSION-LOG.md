@@ -3129,3 +3129,16 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Must fix before WebGPU stays default: async/prewarmed pipelines, telemetry parity counters, the misses they
   name, firefox out of `webgpuFor`. Proposed gate: s1010-s1013, s1613, s989, s990, s994, s1280 at 0 misses, plus
   24 h live thresholds. Notes only; no bake, sweep, push or deploy; wasm-build/webgpu untouched.
+
+## Pass 305 (2026-12-13, head `2c3d8de98`): WebGPU coverage gaps
+
+- [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md): which runtime shader keys the WGSL corpus lacks and which
+  texture formats the bridge refuses (readiness audit item 3).
+- Findings: (1) the in-game Options (max lights 8-64, the Lighting reset to `settings-default` 16, clamp/classic
+  falloff/force PPL/clustered/particle point lighting, water sunlight scattering/wobbly shores/rain ripple detail) change
+  global defines the corpus has one value of; persisted in user settings.cfg, so a player who touched them loses every
+  scene draw on WebGPU for good. (2) generated normal maps (OT3-1157) have no stationary key (`normalMapUV=1`,
+  `reconstructNormalZ=1`, no follow): objects vanish on revisit once the map is ready. (3) hand-listed NIF materials
+  miss alpha-test/blend x second-slot combos. (4) doll FORCE_OPAQUE lacks enchant/generated keys. (5) captured keys stale.
+  (6) every retail texture format is handled; BC4/5/BC7/16-bit are mod-only refusals. (7) proposed miss fallback module.
+- Notes only; no bake, sweep, push or deploy; wasm-build/webgpu untouched.
