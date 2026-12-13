@@ -1,5 +1,7 @@
 # WebGPU coverage gaps: shader keys the corpus lacks, texture formats the bridge refuses (pass 305)
 
+> **Partly superseded (pass 310):** finding 1 (Options defines) is fixed by OT3-1794 pins (`2add0d3e2`); finding 7 (miss fallback) by OT3-1787 (`76699fe80`); finding 3 by the permutation batch (pass 306/307 keys). Finding 2 (generated-normal stationary key) is still open.
+
 OT3-1065, notes only. Head `2c3d8de98`. Follows [`webgpu-readiness-audit.md`](webgpu-readiness-audit.md) item 3
 (D1 `wgsl miss`, D2 `texture skipped`). Method: read the engine's define producers (renderingmanager.cpp,
 shadervisitor.cpp, lightmanager.cpp, water.cpp, settingswindow.cpp + its layout), the page's settings

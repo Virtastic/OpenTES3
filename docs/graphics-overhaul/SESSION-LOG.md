@@ -3194,3 +3194,15 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   (K1 for WebGPU, arenas by tier, low-tier INITIAL_MEMORY), the four live out-of-memory browsers (read their
   `[mem] oom` lines first), WGSL split by family/tier (P2).
 - Notes only; no bake, sweep, push or deploy; `wasm-build/webgpu`, `play/` and `openmw/` untouched.
+
+## 2026-12-13: research pass 310 (re-rank after the WebGPU readiness work)
+
+- INDEX section 1 rewritten: live (hotfix 13 + WebGPU default), hotfix 15 (look set + OT3-1787..1794 + permutation
+  batch), hotfix 16 (rounds 3-5); the pass-287 top 10 moved to the archive.
+- Rule: WebGPU stability first (a failure there is a blank world). New top 5 after hotfix 16: (1) render-target size
+  guard (36 MP canvas), (2) RT OOM fallback ladder + tab-kill mark, (3) miss-fallback hardening s1711-s1716 +
+  generated-normal key, (4) PBR-lite + generated normals default, (5) water sky-only RTT + K1/arenas for WebGPU.
+- Stale marks: `webgpu-pipeline-prewarm-plan.md` (prewarm done by OT3-1789/1792), `webgpu-coverage-gaps.md` findings
+  1/3/7 superseded, `webgpu-permutation-budget.md` stall mitigated. No note assumed maskMap was terrain (only the sky
+  and moon uses, which match OT3-1788).
+- Notes only; no bake, sweep, push or deploy.

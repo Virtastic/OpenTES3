@@ -21,41 +21,41 @@ notes by area. The full history (ranked lists, apply orders, conversions, every 
 
 **Round 3 (pass 293):** [`round3-candidates.md`](round3-candidates.md) — top 6 after round 2: distant land quality, wind sway, shoreline tint, night sky, SMAA 1x, groundcover spike (DECISIONS-PENDING rows 39-44). **Pass 294:** rows 39-43 decided yes (hotfix 16); ready diffs `r3-39-distantland`, `r3-40-wind`, `r3-41-shore`, `r3-42-stars`, `r3-43-smaa` in `~/opentes3-work/gfx-diffs-combined/` (apply in that order).
 
-## 1. Open top 10 (pass 287, 2026-12-10, head `ab11ebed6`; after hotfix 15)
+## 1. Open top 10 (pass 310, 2026-12-13, head `b4e22c2fd`; after the WebGPU readiness work, passes 304-309)
 
-Ranked for what is still **open** once hotfix 15 ships. Each line names its [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) row
-(group B = ready for a yes, C = measure first) and its current diff in `~/opentes3-work/gfx-diffs-combined/`.
+**Where things stand.** Live: hotfix 13 (engine `541aa95e601e`) plus the live-config WebGPU default (row 29).
+**Hotfix 15 (built, proof window open):** rank1-all, god rays + haze, real water/HDR/eye adaptation/SSAO, iGPU cap,
+materials warm-up, SW2 PCF (`876bad92d`), skin wrap+rim (`2107d6268`), and the WebGPU readiness fixes OT3-1787 (wgsl-miss
+falls back to WebGL2), 1788 (sky maskMap default), 1789 (async pipelines, <= 2 sync/frame), 1790 (16k texture limit),
+1791 (boot-quiet AI), 1792 (localStorage pipeline prewarm), 1793 (health telemetry), 1794 (Options pins), plus the
+permutation batch (pass 305-307 keys). Proof plan: [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md).
+**Hotfix 16 (approved, drafted):** distant land, wind, shore tint, stars, SMAA, contact shadows, interior shafts on mid,
+grass default (decision after the 15 trial), lamp ambient, lightquad fix, lamp-aimed actor shadow ([`hotfix16-plan.md`](hotfix16-plan.md)).
 
-| # | item | row | diff / flip | why this rank |
-|---|---|---|---|---|
-| 1 | rank1-all: draw/bind/glue savings (OT3-1503/1514/1513/1506/1502/1510) | 1 | `rank1-all.diff` | -5.6..-7.5 ms GL2, -4.5..-6.9 ms WebGPU; pays for everything below |
-| 2 | Water sky-only reflection RTT (OT3-1692) | 22 = 37 | `ws12-water.diff` | frees 0.2-1 ms and 7.5 MB on coasts; goes first in any bake |
-| 3 | PBR-lite materials by default (OT3-1199) | 33 | `PBR_TIER_DEFAULTS = true` | biggest look gain left; warm fix `cd3742f4b` landed |
-| 4 | Generated normal + gloss maps (OT3-1157) | 34 | `TIER.genNormals` default | relief on flat vanilla walls at ~0 ms |
-| 5 | Local-map redraw off the crossing frame (OT3-1526) | 7 | `rank10-localmap.diff` | removes the 1-3 ms cell-crossing hitch |
-| 6 | Travel prefetch (OT3-1697) | 24 | `t012-travel-prefetch-r2.diff` | warm arrivals after strider/boat/Recall |
-| 7 | Vanilla interior parity + indoor-pool glint (OT3-1194 etc., OT3-1517) | 4, 5 | `rank6-parity.diff`, `rank6b-iw1.diff` | fixes interior fog/lamps; needed for HDR interiors |
-| 8 | Bloom on the HDR scene | 35 | TIER `bloom` | needs HDR (hotfix 15) proven first |
-| 9 | Low-tier memory: K34 + K1 | 8, 9 | `K34-lowtier-caches.diff`, `K1-unref-image.diff` | measure `[mem]` first |
-| 10 | Actor skin wrap + rim (OT3-1736) | 38 | `skin1-wrap-rim-r2.diff` | faces stop reading as clay indoors |
+**Re-rank rule:** stability on WebGPU (now the default for everyone) outranks new looks, because a WebGPU failure is a
+blank or untextured world, the worst visual result there is. The old pass-287 list is archived below.
 
-Next after these: SH2 PCF (row 25, `sw2-pcf-cascade0-r3.diff`), HiDPI HUD (6, `rank7-hidpi-hu1-r2.diff`), PE1 (26),
-TX1 (27), view distance 24576 (36), lightning (23, peer rebuild), tod ease (3), opt-in looks (10-17).
-Post-ship telemetry: [`hotfix15-watch.md`](hotfix15-watch.md); release note: [`hotfix15-whats-new.md`](hotfix15-whats-new.md).
+### Next 5 after hotfix 16 (highest value)
 
-**Pass 289: rank 1 ships in hotfix 15** (coordinator landing it with the look defaults, iGPU cap, served `[fx] off`, fx=/fam=). Merged proof window, order and wall time (~6 h 45 min, 1 lane): [`hotfix15-proof-window.md`](hotfix15-proof-window.md). Row 1 of the open top 10 is now "shipping, unproven".
-**Pass 297:** rows 46 (sun contact shadows) and 47 (interior shafts on mid) decided yes for hotfix 16 and drafted as ready diffs (`r4-46-contactshadows.diff`, `r4-47-shafts-mid.diff` in `~/opentes3-work/gfx-diffs-combined`), stacked after the round-3 stack (rebased onto `216774677` as `r3-stack-rebased-216774677.diff`); both internal techniques before adjustments, chain string and 195 scene keys unchanged; see [`hotfix16-plan.md`](hotfix16-plan.md).
-**Pass 295:** [`hotfix16-plan.md`](hotfix16-plan.md): hotfix 16 = round 3 rows 39-43 + round-2 carry-overs SW2 (25) and skin (38), proof window additions; the head `-D__EMSCRIPTEN__` syn-hooks FAIL was the host stub (no `MAIN_THREAD_ASYNC_EM_ASM`), not a build defect.
+| # | item | kind | effort | risk | rebake | source |
+|---|---|---|---|---|---|---|
+| 1 | Render-target size guard: find how a 9144x3936 (36 MP) canvas passed the 5.5 MP page cap; clamp in `_omw_set_resolution` and per target | stability | 0.5-1 day | low (clamp only lowers resolution on extreme screens) | engine + page | [`webgpu-memory-and-rt-failures.md`](webgpu-memory-and-rt-failures.md) 1 |
+| 2 | RT out-of-memory error scopes + fallback ladder (shadows -> water RTT -> HDR -> render scale), OOM not counted as device loss; plus boot-pending sticky mark for invisible tab kills (page only, 0.5 day) | stability | 1.5-2.5 days | medium (touches RT creation on every boot; keep behind `?wgrtladder=0`) | engine (ladder), page (mark) | same note 2, 5 |
+| 3 | WebGPU miss fallback hardening: s1711-s1716 written and green, telemetry `missModules` watched for a week; any key still missing goes into the bake; generated-normal stationary key (OT3-1157 revisit vanish) | stability | 1-2 days + bake | low | engine (bake keys) | [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md), [`webgpu-coverage-nonobject.md`](webgpu-coverage-nonobject.md) |
+| 4 | PBR-lite materials + generated normal/gloss by default (rows 33/34, OT3-1199/1157) on mid/high, once 3 lands | look (biggest left) | 1 day flip + proof | medium (WebGPU keys for genNormals must exist first, see 3) | page default; keys need engine | DECISIONS-PENDING 33, 34 |
+| 5 | Water sky-only reflection RTT (OT3-1692) + K1 for WebGPU / arenas by tier (memory headroom for low tier and the ladder in 2) | perf + memory | 2-3 days | low-medium (measure `[mem]` before/after) | engine | row 22=37; memory note 4 |
 
-**Rank 1 recheck (pass 288, head `196f37d2b`, after hotfix 15):** `rank1-all.diff` (sha `fb4978c9dfe0`) still passes
-`git apply --check` clean (the `pre171/182/204` copies do not; use only `rank1-all.diff`). Same-bake estimate on high,
-Arc A750: hotfix 15 is allowed up to +2.0/+3.0 ms p50/p95 ([`perf-budget.md`](perf-budget.md)); rank1's estimated saving
-is -5.6..-7.5 ms WebGL2, -4.5..-6.9 ms WebGPU, so net frame time against live would still fall by about 2.5-5.5 ms on
-high even if hotfix 15 used its whole budget. Two limits: (1) the savings are CPU-side (draw/bind/glue), the new effects
-are GPU post passes, so on a GPU-bound player (iGPU interiors, `gpuMs` near `frameMs`) the offset is much smaller than
-the sum; (2) the budget rule is per feature, ON minus OFF on the same bake, so rank1 does not create budget headroom for
-the effects; it only offsets what players feel against today. Shipping both in one bake also blurs attribution: keep the
-hotfix-15 OFF/ON pairs with rank1 held fixed (both legs on), plus rank1's own `?glglue=0 ?wgfastbind=0` A/B.
+### Rest of the open top 10
+
+| # | item | row / note | why here |
+|---|---|---|---|
+| 6 | Local-map redraw off the crossing frame (OT3-1526) | 7, `rank10-localmap.diff` | 1-3 ms cell-crossing hitch |
+| 7 | Travel prefetch (OT3-1697) | 24 | warm arrivals |
+| 8 | Vanilla interior parity + indoor-pool glint | 4, 5 | interior fog/lamps under HDR |
+| 9 | Bloom on the HDR scene (static-uniform bug: a HUD edit drops the chain on WebGPU, pass 307) | 35 | needs HDR proven + the uniform fix |
+| 10 | WGSL split by family/tier (download 2.9 -> ~4.9 MB br with hotfix 15 keys) | memory note 3 | first-boot size |
+
+Dropped from the list: rank1-all, SW2, skin (in hotfix 15); WebGPU pipeline prewarm (done: OT3-1789/1792).
 
 ## 1a. Live / shipping (no decision left)
 
@@ -557,6 +557,45 @@ the demo split (OT3-1072).
 ---
 
 # Archive (moved here in pass 287)
+
+### Former section 1 (pass 287 open top 10, superseded in pass 310)
+
+#### Open top 10 (pass 287, 2026-12-10, head `ab11ebed6`; after hotfix 15)
+
+Ranked for what is still **open** once hotfix 15 ships. Each line names its [`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) row
+(group B = ready for a yes, C = measure first) and its current diff in `~/opentes3-work/gfx-diffs-combined/`.
+
+| # | item | row | diff / flip | why this rank |
+|---|---|---|---|---|
+| 1 | rank1-all: draw/bind/glue savings (OT3-1503/1514/1513/1506/1502/1510) | 1 | `rank1-all.diff` | -5.6..-7.5 ms GL2, -4.5..-6.9 ms WebGPU; pays for everything below |
+| 2 | Water sky-only reflection RTT (OT3-1692) | 22 = 37 | `ws12-water.diff` | frees 0.2-1 ms and 7.5 MB on coasts; goes first in any bake |
+| 3 | PBR-lite materials by default (OT3-1199) | 33 | `PBR_TIER_DEFAULTS = true` | biggest look gain left; warm fix `cd3742f4b` landed |
+| 4 | Generated normal + gloss maps (OT3-1157) | 34 | `TIER.genNormals` default | relief on flat vanilla walls at ~0 ms |
+| 5 | Local-map redraw off the crossing frame (OT3-1526) | 7 | `rank10-localmap.diff` | removes the 1-3 ms cell-crossing hitch |
+| 6 | Travel prefetch (OT3-1697) | 24 | `t012-travel-prefetch-r2.diff` | warm arrivals after strider/boat/Recall |
+| 7 | Vanilla interior parity + indoor-pool glint (OT3-1194 etc., OT3-1517) | 4, 5 | `rank6-parity.diff`, `rank6b-iw1.diff` | fixes interior fog/lamps; needed for HDR interiors |
+| 8 | Bloom on the HDR scene | 35 | TIER `bloom` | needs HDR (hotfix 15) proven first |
+| 9 | Low-tier memory: K34 + K1 | 8, 9 | `K34-lowtier-caches.diff`, `K1-unref-image.diff` | measure `[mem]` first |
+| 10 | Actor skin wrap + rim (OT3-1736) | 38 | `skin1-wrap-rim-r2.diff` | faces stop reading as clay indoors |
+
+Next after these: SH2 PCF (row 25, `sw2-pcf-cascade0-r3.diff`), HiDPI HUD (6, `rank7-hidpi-hu1-r2.diff`), PE1 (26),
+TX1 (27), view distance 24576 (36), lightning (23, peer rebuild), tod ease (3), opt-in looks (10-17).
+Post-ship telemetry: [`hotfix15-watch.md`](hotfix15-watch.md); release note: [`hotfix15-whats-new.md`](hotfix15-whats-new.md).
+
+**Pass 289: rank 1 ships in hotfix 15** (coordinator landing it with the look defaults, iGPU cap, served `[fx] off`, fx=/fam=). Merged proof window, order and wall time (~6 h 45 min, 1 lane): [`hotfix15-proof-window.md`](hotfix15-proof-window.md). Row 1 of the open top 10 is now "shipping, unproven".
+**Pass 297:** rows 46 (sun contact shadows) and 47 (interior shafts on mid) decided yes for hotfix 16 and drafted as ready diffs (`r4-46-contactshadows.diff`, `r4-47-shafts-mid.diff` in `~/opentes3-work/gfx-diffs-combined`), stacked after the round-3 stack (rebased onto `216774677` as `r3-stack-rebased-216774677.diff`); both internal techniques before adjustments, chain string and 195 scene keys unchanged; see [`hotfix16-plan.md`](hotfix16-plan.md).
+**Pass 295:** [`hotfix16-plan.md`](hotfix16-plan.md): hotfix 16 = round 3 rows 39-43 + round-2 carry-overs SW2 (25) and skin (38), proof window additions; the head `-D__EMSCRIPTEN__` syn-hooks FAIL was the host stub (no `MAIN_THREAD_ASYNC_EM_ASM`), not a build defect.
+
+**Rank 1 recheck (pass 288, head `196f37d2b`, after hotfix 15):** `rank1-all.diff` (sha `fb4978c9dfe0`) still passes
+`git apply --check` clean (the `pre171/182/204` copies do not; use only `rank1-all.diff`). Same-bake estimate on high,
+Arc A750: hotfix 15 is allowed up to +2.0/+3.0 ms p50/p95 ([`perf-budget.md`](perf-budget.md)); rank1's estimated saving
+is -5.6..-7.5 ms WebGL2, -4.5..-6.9 ms WebGPU, so net frame time against live would still fall by about 2.5-5.5 ms on
+high even if hotfix 15 used its whole budget. Two limits: (1) the savings are CPU-side (draw/bind/glue), the new effects
+are GPU post passes, so on a GPU-bound player (iGPU interiors, `gpuMs` near `frameMs`) the offset is much smaller than
+the sum; (2) the budget rule is per feature, ON minus OFF on the same bake, so rank1 does not create budget headroom for
+the effects; it only offsets what players feel against today. Shipping both in one bake also blurs attribution: keep the
+hotfix-15 OFF/ON pairs with rank1 held fixed (both legs on), plus rank1's own `?glglue=0 ?wgfastbind=0` A/B.
+
 
 ### Former section 1: status at pass 258-286
 

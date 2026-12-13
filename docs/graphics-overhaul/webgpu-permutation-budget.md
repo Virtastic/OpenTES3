@@ -1,5 +1,7 @@
 # WebGPU permutation budget (pass 278, OT3-1065, notes only)
 
+> **Pass 310:** the sync-pipeline stall this note budgets is mitigated by OT3-1789/1792 (async creation + prewarm) in hotfix 15.
+
 Each new `[Shaders]` define that the page can flip per tier or per URL makes a second copy of every
 WGSL module whose template reads it. Pass 277's actor skin define did this again. This note
 measures the set from the files, projects it for each pending row, and says which rows should use a
