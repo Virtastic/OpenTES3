@@ -21789,6 +21789,12 @@ do
       e.mp.setOutboxJournal = function(char, str) store[char] = (str ~= '' and str) or nil end
       e.mp.getOutboxJournal = function(char) return store[char] or '' end
     end
+    -- OT3-1806: an emptied slot still carries its tab's signature, with no entries.
+    local function noEntries(str)
+      if str == nil then return true end
+      local ok, j = pcall(require('scripts.mp.json').decode, str)
+      return ok and type(j) == 'table' and type(j.entries) == 'table' and #j.entries == 0
+    end
     s = session(5, { pre = withStore })
     s.ob.send('JournalEntry', { questId = 'a1_sc_courier', index = 20 })
     s.ob.send('GlobalVarUpdate', { name = 'g_story', value = 3, seq = 1 })
@@ -21801,7 +21807,7 @@ do
       and #gv == 1 and gv[1].oseq == 7 and s.ob.depth() == 2 and s.ob.nextSeq() == 8,
       tostring(#je) .. '/' .. tostring(#gv) .. ' depth ' .. tostring(s.ob.depth()))
     s.net.onJson(require('scripts.mp.json').encode({ t = 'Ack', seq = 7 }))
-    check('finding 405: the ack clears the stored journal', store['c1'] == nil and s.ob.depth() == 0, tostring(store['c1']))
+    check('finding 405: the ack clears the stored journal', noEntries(store['c1']) and s.ob.depth() == 0, tostring(store['c1']))
     -- The server already applied part of it (the ack was lost with the tab): only the rest goes.
     s = session(5, { pre = withStore })
     s.ob.send('JournalEntry', { questId = 'q', index = 10 })
@@ -21815,7 +21821,7 @@ do
     s.ob.send('JournalEntry', { questId = 'q', index = 10 })
     s = session(9, { pre = withStore })
     check('finding 405: a journal the server is already past (another session) is dropped, not replayed',
-      #s.events('JournalEntry') == 0 and s.ob.depth() == 0 and store['c1'] == nil)
+      #s.events('JournalEntry') == 0 and s.ob.depth() == 0 and noEntries(store['c1']))
     -- Another character's journal never lands on this one.
     store = {}
     s = session(5, { pre = withStore })
@@ -21828,7 +21834,7 @@ do
     store = {}
     s = session(5, { pre = withStore })
     s.ob.send('ContainerOpRequest', { cellKey = 'Balmora', ref = 1234, op = 'take' })
-    check('finding 405: an object-addressed event (net ids a later session may renumber) is never stored', store['c1'] == nil)
+    check('finding 405: an object-addressed event (net ids a later session may renumber) is never stored', noEntries(store['c1']), tostring(store['c1']))
   end
 
   -- OT3-1063 finding 406: TWO TABS (OR TWO DEVICES' WORTH OF ONE BROWSER) SHARE THE 405 JOURNAL KEY.
@@ -21876,7 +21882,7 @@ do
     s = session(5, { pre = withStore })
     s.net.onJson(json.encode({ t = 'SessionDisconnect', code = 'KICKED', detail = 'x' }))
     s.ob.send('JournalEntry', { questId = 'k', index = 10 })
-    check('finding 406: a kicked session stores nothing either', store['c1'] == nil, tostring(store['c1']))
+    check('finding 406: a kicked session stores nothing either', storedQuests() == '', tostring(store['c1']))
     -- A transient close (a restart) keeps storing: that session comes back and its tail matters.
     store = {}
     s = session(5, { pre = withStore })
@@ -21891,6 +21897,32 @@ do
     s.ob.send('JournalEntry', { questId = 'b_new', index = 10 })
     check('finding 406: the tab that took the slot keeps writing it (restored tail + its own)',
       storedQuests() == 'a_quest,b_new', storedQuests())
+    -- OT3-1806 (finding 408, on 406's design): two live tabs. A's ItemGain #6 is in flight on its
+    -- dead link; B takes it over, its acks run, then A plays on.
+    store = {}
+    local a = session(5, { pre = withStore })
+    a.ob.send('ItemGain', { items = { { id = 'potion_x', n = 1 } } }) -- #6
+    local b = session(5, { pre = withStore, token = 'tokB' })
+    check('(setup) tab B takes over A\'s un-acknowledged gain #6', #b.events('ItemGain') == 1 and b.ob.depth() == 1)
+    b.net.onJson(json.encode({ t = 'Ack', seq = 6 }))
+    b.ob.send('JournalEntry', { questId = 'b_quest', index = 10 }) -- B's own #7
+    local bTail = store['c1']
+    a.ob.send('JournalEntry', { questId = 'a_stale', index = 99 })
+    check('finding 408: the older tab never overwrites the newer tab\'s stored outbox',
+      store['c1'] == bTail and storedQuests() == 'b_quest', storedQuests())
+    -- The gap: B takes over and its ack empties the slot BEFORE A writes again. An empty slot must
+    -- still say B holds it, or A (which never saw B's signature) writes its stale tail into it.
+    store = {}
+    a = session(5, { pre = withStore })
+    a.ob.send('ItemGain', { items = { { id = 'potion_y', n = 1 } } }) -- #6
+    b = session(5, { pre = withStore, token = 'tokB' })
+    b.net.onJson(json.encode({ t = 'Ack', seq = 6 }))
+    check('(setup) B\'s tail is empty after its ack', storedQuests() == '' and b.ob.depth() == 0, storedQuests())
+    a.ob.send('JournalEntry', { questId = 'a_stale2', index = 100 })
+    check('finding 408: an older tab never writes its stale tail into the slot the newer tab emptied',
+      storedQuests() == '', storedQuests())
+    b.ob.send('JournalEntry', { questId = 'b_later', index = 20 })
+    check('finding 408: the newer tab still writes its slot after emptying it', storedQuests() == 'b_later', storedQuests())
   end
 
   -- OT3-1063 finding 407: TWO TABS THAT KICK EACH OTHER. Tab A is on a dead link; tab B logs the

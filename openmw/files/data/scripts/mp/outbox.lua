@@ -122,13 +122,12 @@ local function persist(claim)
     for _, e in ipairs(queue) do
         if DURABLE[e.name] and plainValue(e.body, 0) then entries[#entries + 1] = { seq = e.seq, name = e.name, body = e.body } end
     end
-    local str = ''
-    if #entries > 0 then
-        local ok, enc = pcall(require('scripts.mp.json').encode, { v = 1, char = charId, tab = myTab(), entries = entries })
-        if not ok then return end
-        str = enc
-    end
-    pcall(api.setOutboxJournal, charId, str)
+    -- OT3-1806 (finding 408): an EMPTY tail is still signed. Clearing the slot to '' erased the
+    -- claim with it, and an older tab that had not written since the newer one took over (so it
+    -- never saw the signature) then wrote its stale tail into the empty slot.
+    local ok, enc = pcall(require('scripts.mp.json').encode, { v = 1, char = charId, tab = myTab(), entries = entries })
+    if not ok then return end
+    pcall(api.setOutboxJournal, charId, enc)
 end
 
 -- The stored tail of `character` (the closed tab's), entries above `ackSeq` only. A tail the
