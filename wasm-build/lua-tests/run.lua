@@ -24009,7 +24009,7 @@ do
     return s and e and g:sub(s, e + 4) or ''
   end
   local src = 'local mp, print, playerScript, shared, teleportPlayerTo, RESTORE_EPSILON = ...\nlocal restoreTarget\n'
-    .. cut('dist3') .. cut('releaseRestoreHold') .. cut('newGameScriptMove') .. cut('releaseHoldForScriptMove')
+    .. cut('dist3') .. cut('placeDone') .. cut('releaseRestoreHold') .. cut('newGameScriptMove') .. cut('releaseHoldForScriptMove')
     .. 'return releaseHoldForScriptMove, function(t) restoreTarget = t end, function() return restoreTarget end\n'
   local chunk = loadstring(src)
   check('the hold functions cut out of global.lua compile', chunk ~= nil)
@@ -27582,6 +27582,28 @@ do
   check('finding 400: companion.lua turns AI off and back on for MP_BootQuiet', c:find('MP_BootQuiet = function(data)', 1, true) ~= nil and c:find('self:enableAI(not', 1, true) ~= nil)
   local o = io.open('./openmw/files/data/mp.omwscripts'):read('*a')
   check('finding 400: companion.lua is on every NPC and creature', o:find('NPC,CREATURE: scripts/mp/companion.lua', 1, true) ~= nil)
+  package.loaded['scripts.mp.bootquiet'] = nil
+end
+
+print('finding 402: a returning character never announces the default start (cell 0,0) to the server before the restore moves them home')
+do
+  package.loaded['scripts.mp.bootquiet'] = nil
+  local bq = require('scripts.mp.bootquiet')
+  check('finding 402: bootquiet has the announce rule', type(bq.holdAnnounce) == 'function')
+  if type(bq.holdAnnounce) == 'function' then
+    check('finding 402: the placement still owed: the join-time PlayerCellChange waits', bq.holdAnnounce({ placePending = true, joinedFor = 2 }) == true)
+    check('finding 402: placed (or applied in place): announced', bq.holdAnnounce({ placePending = false, joinedFor = 2 }) == false)
+    check('finding 402: never held past the deadline (a restore that never lands must not keep us invisible)', bq.holdAnnounce({ placePending = true, joinedFor = bq.DEADLINE_S + 1 }) == false)
+    check('finding 402: the sim peer never waits', bq.holdAnnounce({ placePending = true, joinedFor = 1, system = true }) == false)
+  end
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('finding 402: global.lua arms placePending in the call that makes the session Joined', g:find("set('placePending', net.playerRecord ~= nil and not mp.isSystem())", 1, true) ~= nil)
+  local _, clears = g:gsub("placeDone%(", '')
+  check('finding 402: global.lua clears it on arrival, the hold\'s end, the deadline and a restore with no teleport', clears >= 5, tostring(clears))
+  local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+  local a = pl:find('bootQuiet.holdAnnounce(', 1, true)
+  local b = pl:find("mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause", 1, true)
+  check('finding 402: player.lua holds the cell announcement on that rule, before it is sent', a ~= nil and b ~= nil and a < b)
   package.loaded['scripts.mp.bootquiet'] = nil
 end
 

@@ -738,11 +738,19 @@ local function deadGuardTick()
     if cannotHandleItems() then pcall(function() I.UI.removeMode(mode) end) end
 end
 
+local bootQuiet = require('scripts.mp.bootquiet') -- finding 402: holdAnnounce
+local joinedSince = nil -- finding 402: when this session became Joined (the announce hold's clock)
+local announceHeldSaid = false
+local function placePending()
+    local ok, v = pcall(function() return require('openmw.storage').globalSection('mpSession'):get('placePending') end)
+    return ok and v == true
+end
 local function movementTick()
     -- OT3-1063 finding 028: a session (re)joined in a background tab is told so.
     if pagevis.tick(visState, mp.status().state == 'Joined') then mp.sendEvent('ClientVisibility', { hidden = true }) end
     if mp.status().state ~= 'Joined' then
         lastCellKey = nil -- rejoin resends PlayerCellChange (required to become visible)
+        joinedSince = nil; announceHeldSaid = false
         simAcc = 0 -- time spent unjoined is not movement the avatar owes
         identity.reset() -- and the identity diffs re-upload
         return
@@ -814,6 +822,16 @@ local function movementTick()
     -- restarted, and the avatar streams authoritative poses from there. Waiting a frame for
     -- a real position costs nothing; the cell change is re-sent on the next tick.
     local atOrigin = pos.x == 0 and pos.y == 0 and pos.z == 0
+    -- OT3-1063 (finding 402): NOR THE DEFAULT START. A returning character is Joined while still
+    -- standing at the game's default start (cell 0,0), seconds before the record's teleport home
+    -- (global.lua restoreTick/restorePositionTick). Announced, the server saved cell 0,0 as their
+    -- spot, anchored the peer there and showed them to everyone in it. Nothing about this
+    -- session (cell, pose) goes out until the placement is done (global.lua placeDone), bounded.
+    joinedSince = joinedSince or now
+    if lastCellKey == nil and bootQuiet.holdAnnounce({ placePending = placePending(), joinedFor = now - joinedSince, system = mp.isSystem() }) then
+        if not announceHeldSaid then announceHeldSaid = true; print('[mp] cell announcement held until the restore places us') end
+        return
+    end
     if key and not atOrigin and (key ~= lastCellKey or jumped) then
         lastCellKey = key
         teleportSeq = inputSeq -- every state sample up to here describes the old place

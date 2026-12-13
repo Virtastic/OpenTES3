@@ -1192,7 +1192,26 @@ end
 -- OT3-722: a script's move of the player ends the hold too (releaseHoldForScriptMove). The
 -- engine's late placement is never an mwscript opcode (worldimp's ?start= / spawn), while a
 -- quest's PositionCell / Position / SetPos on the player is (noteSelfScriptMove, OT3-349).
+-- OT3-1063 (finding 402): THE DEFAULT START IS NEVER ANNOUNCED. player.lua sends its join-time
+-- PlayerCellChange the moment the session is Joined; a returning character still stands at the
+-- default start (cell 0,0) then, for up to restoreTick's 8 s wait plus the teleport. The server
+-- took that for the character's real spot: it saved cell 0,0 as their position (a tab closed on
+-- the loading screen logged them back in there), anchored the peer on cell 0,0, showed them to
+-- everyone there, fired 0,0's owed quest spawns, then counted the restore teleport as a far jump.
+-- mpSession.placePending is armed with recordPending (Joined with a record) and cleared here once
+-- the record's placement is done: arrived, applied in place, the hold let go, or no spot to go to.
+local function placeDone(why)
+    pcall(function()
+        local sec = require('openmw.storage').globalSection('mpSession')
+        if sec:get('placePending') == true then
+            sec:set('placePending', false)
+            print('[mp] placement done (' .. tostring(why) .. '): the cell may be announced')
+        end
+    end)
+end
+
 local function releaseRestoreHold(why)
+    placeDone('hold released: ' .. tostring(why))
     if restoreTarget then
         restoreTarget = nil
         mp.set('restoreHold', '0')
@@ -1243,11 +1262,13 @@ local function restorePositionTick(now)
         if dist3(player.position, restoreTarget) > RESTORE_EPSILON then
             print('[mp] restore position never took hold')
         end
+        placeDone('deadline')
         restoreTarget = nil
         mp.set('restoreHold', '0')
         return
     end
-    if dist3(player.position, restoreTarget) > RESTORE_EPSILON then teleportPlayerTo(restoreTarget) end
+    if dist3(player.position, restoreTarget) > RESTORE_EPSILON then teleportPlayerTo(restoreTarget)
+    else placeDone('arrived') end
 end
 
 -- OT3-1063 (finding 400): the default start's actors stay still until the restore moves us
@@ -1446,6 +1467,8 @@ local function restoreTick()
             deadline = core.getRealTime() + RESTORE_HOLD_SECONDS,
         }
         mp.set('restoreHold', '1')
+    else
+        placeDone(keepLive and 'kept the live spot' or 'no saved spot')
     end
     end)
     run('standing', function()
@@ -1794,6 +1817,8 @@ local function start()
             pcall(function()
                 require('openmw.storage').globalSection('mpSession'):set('recordPending',
                     net.playerRecord ~= nil and not mp.isSystem())
+                -- finding 402: and its placement is owed (placeDone clears it)
+                require('openmw.storage').globalSection('mpSession'):set('placePending', net.playerRecord ~= nil and not mp.isSystem())
             end)
             -- OT3-278: a fresh character is built in THIS engine; a later resume is warm.
             if not net.playerRecord then net.restoredChar = net.characterId end

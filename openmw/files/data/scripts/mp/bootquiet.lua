@@ -48,6 +48,16 @@ function M.step(h, s)
     return true
 end
 
+-- OT3-1063 (finding 402): the join-time PlayerCellChange waits while the record's placement is
+-- owed (s.placePending, global.lua placeDone), so the server never takes the default start for
+-- the character's spot. s = { placePending, joinedFor (s since Joined), system }. Bounded by
+-- DEADLINE_S: a placement that never completes must not leave us invisible.
+function M.holdAnnounce(s)
+    if s.system then return false end
+    if (s.joinedFor or 0) > M.DEADLINE_S then return false end
+    return s.placePending == true
+end
+
 -- The apply half. `actors` = the active actors (player excluded by the caller's isPlayer),
 -- `skip(obj)` = a puppet the holder already drives (its AI is off and puppet.lua owns it).
 -- `frozen` maps obj.id -> obj; `send(obj, on)` delivers MP_BootQuiet. Returns how many changed.
