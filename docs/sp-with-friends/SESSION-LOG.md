@@ -1780,3 +1780,4 @@ Next finding 399.
 - **Finding 403 (OT3-1798), fixed:** bootquiet's deadline counted from boot, so a slow join released the 0,0 world before the record; and the template's death edge was not gated on baselineReady (sent as PlayerDeath, refused as death_unconfirmed). Deadline from Joined + 300 s pre-join ceiling; death step gated. Lua runner (failed first). Engine rebake.
 - **Ruled out:** pickups/containers at 0,0 (refused: no cellKey before placement), levelled spawns at 0,0 (local only, no snapshot asked), falls (terrain snap), reconnect (placePending re-armed, clocks reset, baseline reset).
 Next finding 404.
+- **Scenario s1705 (unrun, OT3-1797)** for finding 402: A saved at -2,-7 relogs (first server cell_change = -2,-7, never 0,0), closes the tab right after Joined, rejoins at -2,-7.
