@@ -1,5 +1,6 @@
 uniform_float uGamma {
     default = 2.2;
+    static = false;
     min = 0.1;
     max = 4.0;
     step = 0.01;
@@ -8,6 +9,7 @@ uniform_float uGamma {
 }
 uniform_float uThreshold {
     default = 0.35;
+    static = false;
     min = 0.0;
     max = 1.0;
     step = 0.01;
@@ -16,6 +18,7 @@ uniform_float uThreshold {
 }
 uniform_float uClamp {
     default = 1.0;
+    static = false;
     min = 0.0;
     max = 1.0;
     step = 0.01;
@@ -24,6 +27,7 @@ uniform_float uClamp {
 }
 uniform_float uSkyFactor {
     default = 0.5;
+    static = false;
     min = 0.0;
     max = 2.0;
     step = 0.01;
@@ -32,6 +36,7 @@ uniform_float uSkyFactor {
 }
 uniform_float uRadius {
     default = 0.5;
+    static = false;
     min = 0.0;
     max = 1.0;
     step = 0.01;
@@ -40,6 +45,7 @@ uniform_float uRadius {
 }
 uniform_float uStrength {
     default = 0.25;
+    static = false;
     min = 0.0;
     max = 1.0;
     step = 0.01;
