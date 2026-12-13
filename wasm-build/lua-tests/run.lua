@@ -27535,6 +27535,56 @@ do
   package.loaded['scripts.mp.restoregate'] = nil
 end
 
+print('finding 400: the default start\'s actors stay still (no fight, no noise) until the restore moves the player home')
+do
+  package.loaded['scripts.mp.bootquiet'] = nil
+  local bq = require('scripts.mp.bootquiet')
+  -- A returning character: booted at 0,0, joins, record pending, teleported home.
+  local h = bq.new()
+  check('finding 400: before the player exists nothing is decided', bq.step(h, { cellKey = nil, now = 0 }) == false and not h.released)
+  check('finding 400: standing at the default start before the session: held', bq.step(h, { cellKey = '0,0', now = 1 }) == true)
+  check('finding 400: joined with the record pending: held', bq.step(h, { cellKey = '0,0', now = 5, joined = true, recordPending = true }) == true)
+  check('finding 400: the restore teleport still owed: held', bq.step(h, { cellKey = '0,0', now = 9, joined = true, positionPending = true }) == true)
+  check('finding 400: teleported home: released', bq.step(h, { cellKey = '-2,-9', now = 10, joined = true }) == false and h.released)
+  check('finding 400: never held again in this engine (a later reconnect is live play)', bq.step(h, { cellKey = '0,0', now = 11, joined = true, recordPending = true }) == false)
+  -- Saved at 0,0 itself: released once the record is applied in place.
+  h = bq.new(); bq.step(h, { cellKey = '0,0', now = 0, joined = true, recordPending = true })
+  check('finding 400: saved in cell 0,0: released when the record is applied in place', bq.step(h, { cellKey = '0,0', now = 2, joined = true }) == false and h.why == 'record applied in place')
+  -- Never strands, never on the peer, never in chargen, never for a fresh character past the grace.
+  h = bq.new(); bq.step(h, { cellKey = '0,0', now = 0 })
+  check('finding 400: never held past the deadline', bq.step(h, { cellKey = '0,0', now = bq.DEADLINE_S + 1 }) == false and h.why == 'deadline')
+  check('finding 400: the sim peer is never held', bq.step(bq.new(), { system = true, cellKey = '0,0', now = 0 }) == false)
+  h = bq.new()
+  check('finding 400: a new character in the prison ship (chargen) is never held', bq.step(h, { cellKey = 'imperial prison ship', now = 0 }) == false and h.released)
+  h = bq.new(); bq.step(h, { cellKey = '0,0', now = 0, joined = true })
+  check('finding 400: joined without a record: released after the grace', bq.step(h, { cellKey = '0,0', now = bq.NO_RECORD_GRACE_S + 1, joined = true }) == false)
+  -- The apply half: AI off on each actor once, puppets untouched, AI back on release.
+  local function mk(id) return { id = id, isValid = function() return true end } end
+  local a, b, pup = mk('a'), mk('b'), mk('p')
+  local sent, frozen = {}, {}
+  local skip = function(o) return o == pup end
+  local send = function(o, on) sent[#sent + 1] = o.id .. '=' .. tostring(on) end
+  bq.apply(true, frozen, { a, b, pup }, skip, send)
+  bq.apply(true, frozen, { a, b, pup }, skip, send)
+  check('finding 400: hold: AI off once per actor, never on a puppet the holder drives', table.concat(sent, ',') == 'a=true,b=true', table.concat(sent, ','))
+  sent = {}
+  bq.apply(false, frozen, {}, skip, send)
+  table.sort(sent)
+  check('finding 400: release: AI back on every actor held, frozen set emptied', table.concat(sent, ',') == 'a=false,b=false' and next(frozen) == nil, table.concat(sent, ','))
+  -- Wiring: global.lua ticks it with the restore state; companion.lua (on every NPC and creature) obeys.
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  check('finding 400: global.lua ticks bootQuiet with the pending record and the owed teleport',
+    g:find("recordPending = pendingRestore ~= nil, positionPending = restoreTarget ~= nil", 1, true) ~= nil
+    and g:find("tickStep('bootQuietTick'", 1, true) ~= nil)
+  check('finding 400: the tick runs outside the Joined block (the default start runs before the session)',
+    (g:find("tickStep('bootQuietTick'", 1, true) or math.huge) < (g:find("if net.state == 'Joined' then\n                local now = core.getRealTime()", 1, true) or 0))
+  local c = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
+  check('finding 400: companion.lua turns AI off and back on for MP_BootQuiet', c:find('MP_BootQuiet = function(data)', 1, true) ~= nil and c:find('self:enableAI(not', 1, true) ~= nil)
+  local o = io.open('./openmw/files/data/mp.omwscripts'):read('*a')
+  check('finding 400: companion.lua is on every NPC and creature', o:find('NPC,CREATURE: scripts/mp/companion.lua', 1, true) ~= nil)
+  package.loaded['scripts.mp.bootquiet'] = nil
+end
+
 check(string.format('no handler, tick or batch entry failed unexpectedly anywhere in this run (%d guard lines)', #guardLines),
   #guardLines == 0, table.concat(guardLines, '\n        '))
 print('\n' .. guardSummary .. hookLine)

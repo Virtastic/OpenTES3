@@ -1650,3 +1650,7 @@ Summarised from INDEX.md (no new claims; see each finding's file):
 
 - **Finding 296 (OT3-1777), fixed:** a partied escort's leader died and respawned far away; the copy kept following them and the friend beside it had a frozen escort, never abandoned. Now a member beside the copy takes it on after 15 s of the leader's absence. escort.test.ts (failed first). Server only (peer image); no rebake.
 - **Audited, no defect:** a ForceGreeting sequence (cariushuntScript: client locals survive the respawn, the greeting re-fires on return; the stage was written when it opened) and a quest fight / ambush (the fork is dropped after the respawn, the actor stands whole again for that character; the friend's world untouched). No scenario written (s1682/s1700-s1709 left free).
+
+## Pass (2026-12-13): noise on loading in, finding 400
+
+- **Finding 400 (OT3-1791), fixed:** a returning character stands at the default start (cell 0,0) until the restore teleport; nobody holds that cell, so this client ran its actors' AI and the fight there played behind the loading screen. The default start's actors now have AI off until the player leaves it (bootquiet.lua). Engine rebake. Ruled out: queued relays (the server relays ActorSay/ActorAI live only, and puppets of an unloaded cell drop them), puppet first-stats sounds (only actors the peer holds, not the default start), the prison ship (chargen only).

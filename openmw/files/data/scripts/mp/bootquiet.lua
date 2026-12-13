@@ -1,0 +1,75 @@
+-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+-- SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+--
+-- OT3-1063 (finding 400): THE WORLD AT THE DEFAULT START STAYS STILL UNTIL THE RESTORE MOVES US.
+-- A returning character boots with --skip-menu and no --start (play/index.html: exteriors cannot be
+-- booted into by name), so the engine stands the player at the game's default start, the middle of
+-- exterior cell 0,0 (worldimp.cpp startNewGame), until the server's record teleports them home.
+-- That spot has hostiles and NPCs around it, nobody holds the cell (the server has the player at
+-- the saved spot, so no peer simulates it), and this engine ran their AI: creatures attacked the
+-- player, guards and NPCs joined in, and every swing, hit, death and shout played. The page's
+-- loading screen hides it but cannot silence it: every join opened with a burst of combat noise
+-- that stopped as soon as the restore landed. (The page's pause:on was dropped long ago: a real
+-- pause stops chargen's mwscripts and the network tick, see player.lua.)
+--
+-- The fix: while the player stands in the default start cell before the restore, every actor
+-- there has its AI off (companion.lua MP_BootQuiet), so nothing starts a fight, a greeting or a
+-- crime; AI comes back the moment we leave (the teleport home) or the record is applied in place.
+-- Never on the sim peer, never in chargen (the prison ship is not cell 0,0), never for more than
+-- DEADLINE_S, and once released it never holds again in this engine (a reconnect is live play).
+local M = {}
+
+M.DEFAULT_CELL = '0,0'
+M.DEADLINE_S = 30        -- never keep a world frozen past this, whatever the restore does
+M.NO_RECORD_GRACE_S = 3  -- Joined without a record: a fresh character, the default spot is right
+
+function M.new() return { released = false } end
+
+-- s = { system, cellKey (the player's, nil before the player exists), now, joined,
+--       recordPending (a record not yet applied), positionPending (its teleport still owed) }
+-- Returns true while the default start must be held still.
+function M.step(h, s)
+    if h.released then return false end
+    local function release(why) h.released = true; h.why = why; return false end
+    if s.system then return release('sim peer') end
+    if s.cellKey == nil then return false end
+    if not h.startedAt then
+        if s.cellKey ~= M.DEFAULT_CELL then return release('not booted at the default start') end
+        h.startedAt = s.now
+    end
+    if s.now - h.startedAt > M.DEADLINE_S then return release('deadline') end
+    if s.cellKey ~= M.DEFAULT_CELL then return release('left the default start') end
+    if s.recordPending or s.positionPending then h.sawRecord = true; return true end
+    if h.sawRecord then return release('record applied in place') end
+    if s.joined then
+        h.joinedAt = h.joinedAt or s.now
+        if s.now - h.joinedAt > M.NO_RECORD_GRACE_S then return release('joined without a record') end
+    end
+    return true
+end
+
+-- The apply half. `actors` = the active actors (player excluded by the caller's isPlayer),
+-- `skip(obj)` = a puppet the holder already drives (its AI is off and puppet.lua owns it).
+-- `frozen` maps obj.id -> obj; `send(obj, on)` delivers MP_BootQuiet. Returns how many changed.
+function M.apply(hold, frozen, list, skip, send)
+    local n = 0
+    if hold then
+        for _, obj in ipairs(list) do
+            local ok, id = pcall(function() return obj.id end)
+            if ok and id ~= nil and frozen[id] == nil and not skip(obj) then
+                frozen[id] = obj
+                send(obj, true)
+                n = n + 1
+            end
+        end
+    else
+        for id, obj in pairs(frozen) do
+            frozen[id] = nil
+            local okV, valid = pcall(function() return obj:isValid() end)
+            if okV and valid and not skip(obj) then send(obj, false); n = n + 1 end
+        end
+    end
+    return n
+end
+
+return M

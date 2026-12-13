@@ -1250,6 +1250,29 @@ local function restorePositionTick(now)
     if dist3(player.position, restoreTarget) > RESTORE_EPSILON then teleportPlayerTo(restoreTarget) end
 end
 
+-- OT3-1063 (finding 400): the default start's actors stay still until the restore moves us
+-- (bootquiet.lua): their AI, run here because nobody holds cell 0,0, filled every join's loading
+-- screen with a fight's noise.
+local bootQuiet = require('scripts.mp.bootquiet')
+local bootQuietState, bootQuietFrozen = bootQuiet.new(), {}
+local function bootQuietTick(now)
+    if bootQuietState.released and next(bootQuietFrozen) == nil then return end
+    local player = playerScript()
+    local hold = bootQuiet.step(bootQuietState, {
+        system = mp.isSystem(), cellKey = player and shared.cellKeyOf(player.cell) or nil, now = now,
+        joined = net.state == 'Joined', recordPending = pendingRestore ~= nil, positionPending = restoreTarget ~= nil })
+    local list = {}
+    if hold then
+        for _, a in ipairs(world.activeActors) do
+            if not types.Player.objectIsInstance(a) then list[#list + 1] = a end
+        end
+    end
+    local n = bootQuiet.apply(hold, bootQuietFrozen, list, actors.isPuppetedActor, function(obj, on)
+        pcall(function() obj:sendEvent('MP_BootQuiet', { on = on }) end)
+    end)
+    if n > 0 and not hold then print('[mp] default start released (' .. tostring(bootQuietState.why) .. '): AI back on ' .. n .. ' actor(s)') end
+end
+
 local restoreWaitUntil = nil
 -- Item states waiting for a restore grant to land (restoreTick queues, selfStatesTick applies).
 local pendingSelfStates = nil
@@ -4633,6 +4656,7 @@ return guard.script({
             tickStep('flushNotices', flushNotices)
             tickStep('restoreTick', restoreTick)
             tickStep('restorePositionTick', function() restorePositionTick(core.getRealTime()) end)
+            tickStep('bootQuietTick', function() bootQuietTick(core.getRealTime()) end) -- finding 400
             tickStep('puppetTick', puppetTick)
             tickStep('activesReplayTick', activesReplayTick) -- OT3-1063 finding 013
             tickStep('chargenTick', chargenTick)

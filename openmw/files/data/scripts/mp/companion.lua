@@ -560,6 +560,11 @@ return guard.script({
                 if now - h.at <= HELD_BLOW_S then pcall(function() self.object:sendEvent('Hit', h.attack) end) end
             end
         end,
+        -- OT3-1063 (finding 400): global.lua's bootQuietTick holds the default start's actors still
+        -- until the restore teleports the player home (bootquiet.lua), then lets them go.
+        MP_BootQuiet = function(data)
+            pcall(function() self:enableAI(not (type(data) == 'table' and data.on == true)) end)
+        end,
         MP_DialogueHold = function(data)
             -- Said, so a "they walked off mid-conversation" report can be traced: did the hold
             -- reach this body, and did the park take (prod 2026-10-23).
