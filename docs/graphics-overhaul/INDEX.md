@@ -3,7 +3,7 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
-**Round 5 (pass 302):** [`round5-interior-lighting.md`](round5-interior-lighting.md) — interiors at night: lamp ambient wrap (0 ms, 0 keys) first, `?lightquad` fixed to the bulb form (today's switch burns out more), shadow aimed from the lamps; probes later, point-light shadows no (DECISIONS-PENDING rows 50-54)
+**Round 5 (pass 302):** [`round5-interior-lighting.md`](round5-interior-lighting.md) — interiors at night: lamp ambient wrap (0 ms, 0 keys) first, `?lightquad` fixed to the bulb form (today's switch burns out more), shadow aimed from the lamps; probes later, point-light shadows no (DECISIONS-PENDING rows 50-54). **Pass 303:** rows 50-52 decided yes for hotfix 16; drafts `r5-50-lampamb`, `r5-51-lightquad-fix`, `r5-52-actorshadow-lamps` stack after `hf16-stack-r2` ([`hotfix16-plan.md`](hotfix16-plan.md) section 7)
 
 **Syntax gate (pass 301):** [`syntax-gate-clang.md`](syntax-gate-clang.md) — `SYN_CLANG=1 syn-hooks.sh` adds a clang 21 pass (unpacked, no install); reproduces the cfa497a37 bake break; hotfix 16 stack + findings 297/298: 56/56 ok, no clang-only error
 

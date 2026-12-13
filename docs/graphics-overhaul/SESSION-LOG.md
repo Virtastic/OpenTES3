@@ -3107,3 +3107,13 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   (`a = r^2/(16 d^2)`: 4.0 at r/8), so it burns out more than linear; the bulb form needs `UseConstant,1`.
 - Recommendation: P0 + fixed F frames first; I3(a) lamp-aimed actor shadow; P1 later; point shadows no. Rows 50-54.
   Notes only; no bake, sweep, push or deploy.
+
+## Pass 303 (2026-12-13): round 5 drafts for hotfix 16 (rows 50-52, maintainer-approved)
+
+- Drafted three diffs stacking after `hf16-stack-r2.diff`: `r5-50-lampamb.diff` (interior lamp ambient = colour x 0.12
+  on mid/high via `[Shaders] web lamp ambient`, `?lampamb=`, `[fx] off lampamb`, fx= telemetry), `r5-51-lightquad-fix.diff`
+  (page: bulb-form constants for `?lightquad`), `r5-52-actorshadow-lamps.diff` (interior directional light/actor shadow aimed
+  from the 4 strongest lamps at the player, smoothed 0.5 s, `[Shaders] web lamp shadow`, `?lampshadow=0`, `[fx] off lampshadow`).
+- Checks: apply rc 0 x4; syn-hooks 30/30 (g++ + clang, 3 modes); node --check 6/6; 8 server test files 70/0 fail; tsc ok;
+  perm check 211 keys and every hash identical. DECISIONS-PENDING rows 50-52, hotfix16-plan sections 2, 3 and 7, INDEX updated.
+- Notes only; no bake, sweep, push or deploy. wasm-build/webgpu untouched (other agents' WebGPU fixes).

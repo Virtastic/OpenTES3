@@ -38,6 +38,9 @@ Apply order (each `git apply --check` clean stacked, pass 294): r3-39 -> r3-40 -
 | 8 | 46 sun contact shadows (round 4, pass 297) | `r4-46-contactshadows.diff` | engine (omwfx in openmw.data + C++) | `?contact=0`, `[fx] off contact` |
 | 9 | 47 interior shafts on mid (round 4, pass 297) | `r4-47-shafts-mid.diff` | engine (omwfx in openmw.data + C++) | `?shafts=0`, `[fx] off shafts` |
 | 10 | grass on by default (mid/high, discrete) **decision**, after the hotfix 15 trial (s989 `?grass=1` A/B, 0 `wgsl miss`, stills) | page default flip (code ships OFF in 15) | page only | `?grass=0` |
+| 11 | 50 lamp ambient wrap (round 5, pass 303) | `r5-50-lampamb.diff` | engine (C++) | `?lampamb=0`, `[fx] off lampamb` |
+| 12 | 51 `?lightquad` bulb-form fix (QA switch only) | `r5-51-lightquad-fix.diff` | page only | no query = no line |
+| 13 | 52 actor shadow aimed from the lamps | `r5-52-actorshadow-lamps.diff` | engine (C++) | `?lampshadow=0`, `[fx] off lampshadow` |
 
 **Pass 297 rebase note:** head `216774677` moved under the round-3 stack (`9afa7d468` added `web stable light sets` beside
 the lines r3-40 and r3-42 extend in `shaders.hpp` and `settings-default.cfg`), so r3-40 and r3-42 no longer apply as
@@ -67,6 +70,9 @@ On top of the hotfix 15 window (`hotfix15-proof-window.md`), one bake:
 | 6 SW2 | s993 turn/walk/stand, s1280 0-14 m band | not worse than `&shadowpcf=0` | `?shadowpcf=0` |
 | 46 contact shadows | s990 **noon** Seyda Neen dock actors (feet) + Ascadian Isles rocks on grass, both renderers, mid and high | feet and rocks sit on the ground; no dark halo at silhouettes against far terrain; off indoors and at night; boot log `[pp] contact shadows on`; <= +0.3 mid / +0.5 high ms (s989) | `?contact=0` |
 | 47 interior shafts (mid) | s990 windowed interior by day on **mid** (Vivec canton, Ald-ruhn manor) + a Mournhold glass interior; s989 mid indoors | shafts from the panes, no whitened room under Mournhold glass (wash guard), nothing at night or outdoors; boot log `[pp] interior shafts on` on mid, `off` on high (godrays); <= +0.6 ms mid indoors | `?shafts=0` |
+| 50 lamp ambient | s1280 night interiors (Vivec Waistworks, Balmora Mages Guild, Arkngthand) + s992 interior, mid and high, both renderers | corners take the nearest lamp's hue; no wall at 255; corners within 3 levels of base; low unchanged; boot settings carry `web lamp ambient = 0.12` (mid/high) | `?lampamb=0` |
+| 51 lightquad | same s1280 night interiors | `&lightquad=A` and `&lightquad=B` against base: no sconce burn-out, inverse-square pools; a look call only | base (no query) |
+| 52 lamp shadow | same s1280 night interiors with an NPC beside a brazier/lamp, plus a walk past two lamps | NPC shadow falls away from the lamp; no visible swing when walking between lamps (0.5 s smoothing); 0 extra passes (s989 draw count equal) | `?lampshadow=0` |
 
 Estimated extra wall time (pass 297: about +30 min for rows 46-47): about 2 h 30 min on 1 lane (A/B legs share boots where the scenario allows). Every leg also checks
 the served `[fx] off <name>` kill line for its row.
@@ -132,3 +138,18 @@ TIER row (farshore's s994 parser needs it). r2 keeps `vd` first and puts the new
   The other 13 stack test files (configcheck, configcheck-production, contactshafts, edgeaa, fx-killlist,
   fx-telemetry, godrays, gpu-class, lookab, omwfx-fxc, waterlook, farshore, proceduralgroundcover): **148/148 pass**.
   `tsc --noEmit` ok. C++ unchanged from pass 299 (syn-hooks 33/33 still holds).
+
+## 7. Pass 303: round 5 rows 50-52 (approved for hotfix 16), stacked after `hf16-stack-r2.diff`
+
+Apply order: `hf16-stack-r2.diff` -> `r5-50-lampamb.diff` -> `r5-51-lightquad-fix.diff` -> `r5-52-actorshadow-lamps.diff`
+(all in `~/opentes3-work/gfx-diffs-combined/`). Checks on a scratch archive of `54395d493` (no docker, no harness, no bake):
+- `git apply --check` then apply, in order: **rc 0 for all four**.
+- syn-hooks `SYN_CLANG=1 SYN_EXTRA_MODES="-D__EMSCRIPTEN__"` on the 5 changed C++ files (lightutil.cpp, lightmanager.hpp,
+  shaders.hpp, renderingmanager.cpp/.hpp): **30/30 ok** (g++ and clang, plain / TEST_HOOKS / `__EMSCRIPTEN__`).
+- `node --check` on the 6 inline scripts of the stacked index.html: 6/6 ok.
+- Server tests via capped.sh (fx-killlist, fx-telemetry, gpu-class, lookab, lookswitches, configcheck,
+  configcheck-production, contactshafts): **70 pass, 0 fail**, 34 skip (wasm-build/ parts not in the scratch copy). `tsc --noEmit` ok.
+- `r3-perm-check.mjs`, stack-r2 vs stack-r2 + r5: **211 scene keys identical, 840 scene sources, 36 omwfx keys, all source
+  hashes identical** (no shader file changes: 0 WebGPU permutations, no capture refresh).
+- Engine defaults are off (`web lamp ambient = 0.0`, `web lamp shadow = false`); only the page turns them on (mid/high).
+  Kill-list names `lampamb`, `lampshadow` added to config.ts `FX_EFFECTS`, the page list, the toml comment and the configcheck `why`.
