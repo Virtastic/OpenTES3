@@ -3239,3 +3239,13 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   ci/capped.sh: 71 sets, 52 missing on `433b19694` (flora GEQUAL, env unit 3, glow unit 1, G1-G9, enchant,
   FORCE_OPAQUE gaps; over-generates without class/folder filters), 10 ms.
 - Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 314 (WebGPU render-target OOM step-down)
+
+- New note `webgpu-rt-oom-stepdown.md`: the render-target inventory with size formulas per tier (at high,
+  1080p, HDR and 4x MSAA, about 0.65 GB of targets, estimated; the 36 MP canvas is about 3.9 GB in post
+  targets alone); the scope helper and its 5 call sites; the R1-R10 ladder (MSAA, shadow res, secondary
+  shadow views, scale 0.75, water RTT, SSAO, scale 0.5, HDR with a reload, shadows off, WebGL2 for this tab
+  only); the page callback, never sticky; the rung remembered for 3 days; the telemetry field; the
+  boot-pending marker for tab kills; and a pure-JS chooser with 7 test cases.
+- Notes only. No bake, sweep, push or deploy.
