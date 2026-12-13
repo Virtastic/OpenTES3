@@ -3,6 +3,8 @@
 Notes only (no code from this ticket). This first screen is the map: status, decisions, then the main
 notes by area. The full history (ranked lists, apply orders, conversions, every note in pass order) is below.
 
+**WebGPU CPU memory (pass 311):** [`webgpu-cpu-memory.md`](webgpu-cpu-memory.md) — K1 for WebGPU: the bridge reads `osg::Image` bytes at record time (raw pointers), so release after the WebGPU upload with a refcount guard + reload branch; est. -80..-200 MB wasm (BC), more with replacers; correction: the 256 MiB arenas are GPU buffers (start 16/4/1 MiB), 0 wasm saving, arenas-by-tier drops to P3, clamp max to maxBufferSize (P2)
+
 **WebGPU memory and RT failures (pass 309):** [`webgpu-memory-and-rt-failures.md`](webgpu-memory-and-rt-failures.md) — a live 9144x3936 (36 MP) canvas got past the page's 5.5 MP cap (find the path; clamp at `_omw_set_resolution` + per-target), RT out-of-memory error scopes with a fallback ladder (shadows/water/HDR/scale) not counted as device loss, boot-pending sticky mark for invisible tab kills, K1 for WebGPU + arenas by tier, WGSL split by family (P2)
 
 **Hotfix 15 WebGPU proof plan (pass 308):** [`hotfix15-webgpu-proof.md`](hotfix15-webgpu-proof.md) — per fix OT3-1787..1794 + the permutation batch: proving scenario, probe values/log lines, readiness-audit thresholds; new specs s1711 (wgsl-miss fallback), s1712 (16k canvas), s1713 (quiet join, if s178 lacks it), s1714 (prewarm two boots), s1715 (Options pins), s1716 (flora + spell VFX keys); one lane on the Arc

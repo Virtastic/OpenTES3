@@ -3206,3 +3206,13 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   1/3/7 superseded, `webgpu-permutation-budget.md` stall mitigated. No note assumed maskMap was terrain (only the sky
   and moon uses, which match OT3-1788).
 - Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 311 (WebGPU CPU memory: K1 for WebGPU, arenas)
+
+- New note `webgpu-cpu-memory.md`: who holds and reads decoded `osg::Image` bytes on WebGPU (bridge `fillLayer` raw
+  pointers, CPU mip box filter in `uploadLayer`, no device-loss re-upload, readback writes its own images, state
+  sharing is the real risk); design: release after the scene's upload via a bridge hook, refcount/variance guards,
+  stable stamp, reload-from-VFS branch with a counter, `?wgunref=`. Est. -80..-200 MB wasm with BC.
+- Correction to pass 309: the arenas are GPU buffers growing from 16/4/1 MiB to a 256 MiB cap; no wasm saving.
+  Arenas by tier -> P3 on field evidence; clamp arena max to `maxBufferSize` (P2).
+- Notes only; no bake, sweep, push or deploy.
