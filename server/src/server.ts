@@ -187,6 +187,8 @@ const TIME_SKIP_RANK = 2;
 // OT3-1063 (sp-with-friends 007): how long an item that left the pack (a scroll read, the last of
 // its kind) still sources the spell hits it cast: a bolt's flight plus a slow declaration.
 const RECENT_USE_SOURCE_MS = 10_000;
+/** OT3-1063 finding 410: how long a graceful stop waits for the sim peers' fresh snapshots. */
+const SIM_FREEZE_AT_STOP_MS = 1_500;
 
 // The version is in ./version (shared with the multiplayer server); re-exported so
 // existing importers keep working.
@@ -4884,6 +4886,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       clearInterval(simPeerTick);
       if (pvpPairsTimer) clearTimeout(pvpPairsTimer);
       clearInterval(simHealthTick);
+      // OT3-1063 finding 410: a fresh snapshot of every held cell before the peers die, under a
+      // deadline (a wedged peer costs at most SIM_FREEZE_AT_STOP_MS of the stop grace).
+      try {
+        const fz = await world.freezeSimCells(roster.systemsInWorld(), SIM_FREEZE_AT_STOP_MS);
+        if (fz.asked > 0) log(fz.missing > 0 ? 'warn' : 'info', 'simpeer.freeze_at_stop', fz);
+      } catch (err) { log('warn', 'simpeer.freeze_at_stop_failed', { error: String(err) }); }
       simPeers.stopAll(); // never leave an engine running after the server it fed is gone
       moveBroadcaster.stop();
       await m7.stop();

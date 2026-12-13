@@ -1915,6 +1915,33 @@ export class WorldState {
   }
 
   // Tests/shutdown: resolves when every enqueued op so far has applied.
+  /** OT3-1063 finding 410: before a graceful stop kills the sim peers, ask each for a fresh
+   *  ActorSnapshot of every cell it holds (SimFreeze, actors.lua MP_SimFreeze; the handover's
+   *  request), so the fold at shutdown keeps where the NPCs stand now, not the periodic snapshot
+   *  up to 5 s old. Resolves once every asked cell has answered or after `timeoutMs`. */
+  async freezeSimCells(peers: Player[], timeoutMs: number): Promise<{ asked: number; missing: number }> {
+    const pending = new Set<string>();
+    for (const p of peers) {
+      const cells = this.authority.cellsHeldBy(p.id);
+      if (cells.length === 0) continue;
+      for (const c of cells) pending.add(`${p.id}|${c}`);
+      try { p.peer.sendEvent('SimFreeze', { cells }); } catch { for (const c of cells) pending.delete(`${p.id}|${c}`); }
+    }
+    const asked = pending.size;
+    if (asked === 0) return { asked, missing: 0 };
+    const prev = this.onActorSnapshot;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, timeoutMs);
+      timer.unref?.();
+      this.onActorSnapshot = (p, cellKey) => {
+        prev?.(p, cellKey);
+        if (pending.delete(`${p.id}|${cellKey}`) && pending.size === 0) { clearTimeout(timer); resolve(); }
+      };
+    });
+    this.onActorSnapshot = prev;
+    return { asked, missing: pending.size };
+  }
+
   drain(): Promise<void> {
     return this.queue.drain();
   }

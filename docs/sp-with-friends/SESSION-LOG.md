@@ -2152,3 +2152,9 @@ Next finding 399.
 - **Audited, no failing test:** close() order: disconnects park resume tickets, downs, departures, refusals and dropped talks. The stores flush after every writer is quiesced, with a bounded 10 s drain. cellStore.close awaits the global write. Trades have no escrow: they are suspended in memory and lost on restart, and the items never left the packs. Escorts end on restart by design (escort.ts RESTART). simPeers.stopAll SIGKILLs the peer, so NPC poses the peer had not reported since its last snapshot are lost. That is inherent to the snapshot cadence.
 - Not yet checked: the client's SHUTDOWN redial timing and the loading overlay; the re-join placement of a player who was mid-door at shutdown.
 Next finding 410.
+
+## 2026-12-13 pass: pass 193's open restart items, finding 410
+
+- **Finding 410 (OT3-1808), fixed:** close() now asks every sim peer for a fresh snapshot (SimFreeze) of its held cells, with a 1.5 s deadline, before SIGKILLing it. shutdownfreeze.test.ts (failed first).
+- **Audited, no failing test:** SHUTDOWN is a transient disconnect on the client (net.lua TRANSIENT_DISCONNECT): it sets serverRestarting, which puts the page's loading screen up at once (no chat line, HUD unchanged; a plain drop waits NET_QUIET_MS = 5 s); input is paused, the redial backs off 1 s doubling to a 30 s full-jitter cap, so a rejoin lands within ~0-30 s of the server coming back. Resume tickets are saved across a graceful restart (resume.save/load, window 300 s), so the rejoin is in place; past the window an SSO player gets one page reboot with a fresh ticket. Mid-door: the ticket keeps the last declared cell and pose, so the player lands on one side of the door, never between. Mid-dialogue: the cut talk is saved (OT3-557) and its replay admitted.
+Next finding 411.
