@@ -3270,3 +3270,11 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
   (memory and loading: W12 K1 unref, W10 per-cell prewarm, W11 baseline, W15 low-tier memory, W16 WGSL split).
 - Maintainer decisions: W7, W5 (R8/R10), W2a, W13, W14.
 - Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 317 (looks gap versus modded desktop OpenMW)
+
+- New note `looks-gap-vs-modded.md`: a coverage table of what modded desktop lists add that notes or hotfix 16 already
+  have, then six remaining gaps ranked: weather-driven sea state (water.frag constants, one uniform, no new WebGPU key),
+  grass tinted by land vertex colour, far-sea normal tiling fade, rain puddles, dust in interior shafts, full-moon
+  shadows; asset licence table (no third-party hosting; every gap is procedural).
+- Notes only; no bake, sweep, push or deploy.
