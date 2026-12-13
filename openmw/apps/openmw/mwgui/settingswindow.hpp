@@ -25,6 +25,11 @@ namespace MWGui
 
         void updateLightSettings();
 
+        // OT3-1794: on the WebGPU renderer, disable the controls whose value is a shader define
+        // (webgpupins.hpp). A no-op elsewhere.
+        void applyWebGpuPins();
+        void applyWebGpuPins(MyGUI::Widget* widget, bool webgpu);
+
         void updateVSyncModeSettings();
 
         void updateWindowModeSettings();
