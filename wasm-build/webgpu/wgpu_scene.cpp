@@ -30,6 +30,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -2521,6 +2522,8 @@ namespace OmwWgpu
             for (const auto& [k, p] : bucket)
                 if (k == scratchKeyBytes)
                 {
+                    if (p == nullptr) // OT3-1789: createRenderPipelineAsync still in flight
+                        return nullptr;
                     lastPipeline.remember(scratchKeyBytes, p);
                     return p;
                 }
@@ -2603,13 +2606,63 @@ namespace OmwWgpu
             d.multisample.alphaToCoverageEnabled = s.alphaToCoverage ? 1 : 0;
             d.fragment = &frag;
             const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
+            if (!pipelineStats.createSync())
+            {
+                // OT3-1789: past this frame's sync budget, compile off the main thread. The entry
+                // stays null (its draws are skipped, never recorded) until the callback fills it.
+                auto* pend = new PendingPipeline{ this, h, scratchKeyBytes, d.label };
+                bucket.emplace_back(scratchKeyBytes, nullptr);
+                WGPUCreateRenderPipelineAsyncCallbackInfo cb = {};
+                cb.mode = WGPUCallbackMode_AllowSpontaneous;
+                cb.callback = onPipelineAsync;
+                cb.userdata1 = pend;
+                pipelineStats.onAsyncStart();
+                wgpuDeviceCreateRenderPipelineAsync(omw::wg::device(), &d, cb);
+                perf.pipelineMs += emscripten_get_now() - t0;
+                return nullptr;
+            }
             WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
             perf.pipelineMs += emscripten_get_now() - t0;
-            pipelineStats.onCreate();
+            pipelineStats.onSyncCreate();
             ++perf.pipelinesCreated;
             bucket.emplace_back(scratchKeyBytes, p);
             lastPipeline.remember(scratchKeyBytes, p);
             return p;
+        }
+
+        // OT3-1789: an async pipeline creation in flight (the key to file the result under).
+        struct PendingPipeline
+        {
+            Impl* impl;
+            std::uint64_t hash;
+            std::vector<std::uint8_t> key;
+            WGPUStringView label;
+        };
+        static void onPipelineAsync(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline,
+            WGPUStringView message, void* u1, void* /*u2*/)
+        {
+            std::unique_ptr<PendingPipeline> pend(static_cast<PendingPipeline*>(u1));
+            Impl& I = *pend->impl;
+            const bool ok = status == WGPUCreatePipelineAsyncStatus_Success && pipeline != nullptr;
+            if (!ok)
+            {
+                if (pipeline)
+                    wgpuRenderPipelineRelease(pipeline);
+                pipeline = nullptr;
+                std::string why = message.data && message.length != WGPU_STRLEN
+                    ? std::string(message.data, message.length)
+                    : std::string(message.data ? message.data : "");
+                I.logOnce("pipeline-async", "[gpu] async pipeline creation failed (" + why + "): its draws stay skipped");
+            }
+            I.pipelineStats.onAsyncDone(ok);
+            ++I.perf.pipelinesCreated;
+            for (auto& [k, p] : I.pipelines[pend->hash])
+                if (k == pend->key)
+                {
+                    // A failed one keeps a null entry: retrying every frame would only fail again.
+                    p = pipeline;
+                    break;
+                }
         }
 
         // ---- ?wgdump=1 (OT3-248 diagnosis) ---------------------------------------------------
@@ -4566,6 +4619,7 @@ namespace OmwWgpu
         const bool queried = draw.occlusion.geometry && I.passQueries;
 
         bool drew = false;
+        bool pipelinePending = false; // OT3-1789
         // OT3-1029 (round 8): what this draw derives, kept for the next one like it (no record yet).
         Impl::VertexBuf::DrawRecord* keep = nullptr;
         if (recordable && !rec)
@@ -4614,6 +4668,15 @@ namespace OmwWgpu
                     ? ib->format
                     : IndexFormat::Undefined;
                 pipe = I.pipelineFor(key, *prog);
+                if (pipe == nullptr)
+                {
+                    // OT3-1789: compiling off the main thread; drawn from the frame it lands. Nothing
+                    // of this draw is kept, so the next frame derives it again.
+                    ++I.pipelineStats.deferredDraws;
+                    pipelinePending = true;
+                    I.recordFail = true;
+                    continue;
+                }
                 if (kp)
                 {
                     kp->skip = false;
@@ -4655,7 +4718,7 @@ namespace OmwWgpu
         }
         if (depthRanged)
             I.passSetViewport(I.passViewport[0], I.passViewport[1], I.passViewport[2], I.passViewport[3], 0.f, 1.f);
-        if (keep)
+        if (keep && !pipelinePending) // OT3-1789: a skipped primitive must not be kept as skipped
         {
             // OT3-1029 (round 8): every primitive gone through (pipelines and index lists found or made).
             keep->primCount = static_cast<std::uint8_t>(draw.primitives.size());
@@ -4680,7 +4743,7 @@ namespace OmwWgpu
             keep->usesInstance = usesInstance;
             keep->valid = true;
         }
-        if (I.recording && drew && !I.recordFail && kr->groups.size() == prog->groups.size())
+        if (I.recording && drew && !I.recordFail && !pipelinePending && kr->groups.size() == prog->groups.size())
         {
             // OT3-1029 (round 11): what Scene::drawKept checks and binds again.
             kr->program = prog;
@@ -5446,5 +5509,16 @@ extern "C"
     EMSCRIPTEN_KEEPALIVE double omw_wgpu_pipelines_after_warmup()
     {
         return static_cast<double>(OmwWgpu::Scene::instance().pipelineStats().createdAfterWarmup);
+    }
+
+    // OT3-1789: async pipeline creations still in flight, started, and draws skipped meanwhile
+    // (which: 0 pending, 1 started, 2 deferred draws, 3 failed).
+    EMSCRIPTEN_KEEPALIVE double omw_wgpu_pipelines_async(int which)
+    {
+        const auto& st = OmwWgpu::Scene::instance().pipelineStats();
+        return static_cast<double>(which == 0 ? st.asyncPending
+                : which == 1                  ? st.asyncStarted
+                : which == 2                  ? st.deferredDraws
+                                              : st.asyncFailed);
     }
 }

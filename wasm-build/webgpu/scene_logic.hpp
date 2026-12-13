@@ -853,10 +853,41 @@ namespace OmwWgpu
         std::uint64_t framesWithCreationAfterWarmup = 0;
         std::uint64_t lastCreationFrame = 0, lastCreationFrameCount = 0, worstFrameCount = 0;
         std::uint64_t frame = 0;
+        // OT3-1789: first-sight pipelines past a small per-frame budget are created with
+        // createRenderPipelineAsync, and their draws are skipped until the pipeline arrives. A frame
+        // that met 13-70 new permutations used to compile them all synchronously in one main-thread
+        // task (50-500 ms each on weak integrated GPUs: one 2-5 s stall per session, the browser's
+        // "page is slowing down" prompt). At most kSyncPerFrame are made synchronously in a frame
+        // (so a one-shot render-to-texture still gets its pipeline at once), the rest go async.
+        static constexpr std::uint64_t kSyncPerFrame = 2;
+        std::uint64_t syncThisFrame = 0;
+        std::uint64_t asyncStarted = 0, asyncPending = 0, asyncFailed = 0;
+        std::uint64_t deferredDraws = 0; // primitives skipped while their pipeline was pending
         void beginFrame(std::uint64_t frameNumber)
         {
             frame = frameNumber;
             createdThisFrame = 0;
+            syncThisFrame = 0;
+        }
+        // True when the next new pipeline may be created synchronously in this frame.
+        bool createSync() const { return syncThisFrame < kSyncPerFrame; }
+        void onSyncCreate()
+        {
+            ++syncThisFrame;
+            onCreate();
+        }
+        void onAsyncStart()
+        {
+            ++asyncStarted;
+            ++asyncPending;
+        }
+        void onAsyncDone(bool ok)
+        {
+            if (asyncPending)
+                --asyncPending;
+            if (!ok)
+                ++asyncFailed;
+            onCreate();
         }
         void onCreate()
         {

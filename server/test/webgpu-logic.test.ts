@@ -522,3 +522,28 @@ test('OT3-982: render-to-texture passes clear as OSG clears their stage (the inh
     srcMatch(readFileSync(join(ROOT, 'openmw', 'components', 'sceneutil', 'rtt.cpp'), 'utf8'), /camera->setClearMask\(GL_DEPTH_BUFFER_BIT \| GL_COLOR_BUFFER_BIT \| GL_STENCIL_BUFFER_BIT\);/);
   }
 });
+
+test('OT3-1789: first-sight pipelines past the per-frame sync budget compile with createRenderPipelineAsync; their draws are skipped and never kept until the pipeline lands', opts, () => {
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const logic = readFileSync(join(DIR, 'scene_logic.hpp'), 'utf8');
+  // Live 72 h: one 2-5 s main-thread stall per WebGPU session at the first cell (drawMs 2-6 ms):
+  // every new permutation was compiled synchronously in one task.
+  srcMatch(logic, /static constexpr std::uint64_t kSyncPerFrame = [12];/);
+  srcMatch(logic, /bool createSync\(\) const \{ return syncThisFrame < kSyncPerFrame; \}/);
+  srcMatch(logic, /syncThisFrame = 0;/); // reset in beginFrame
+  const pf = scene.slice(scene.indexOf('WGPURenderPipeline pipelineFor('), scene.indexOf('// ---- ?wgdump=1'));
+  // The async branch comes before the sync call, and is guarded by the budget.
+  const asyncAt = pf.indexOf('wgpuDeviceCreateRenderPipelineAsync(');
+  const syncAt = pf.indexOf('wgpuDeviceCreateRenderPipeline(');
+  assert.ok(asyncAt > 0 && syncAt > asyncAt, 'pipelineFor must try createRenderPipelineAsync before the sync call');
+  srcMatch(pf, /if \(!pipelineStats\.createSync\(\)\)/);
+  srcMatch(pf, /cb\.mode = WGPUCallbackMode_AllowSpontaneous;/);
+  srcMatch(pf, /if \(p == nullptr\) \/\/ OT3-1789/); // a pending entry is not memoised
+  // Exactly one sync creation site in the scene (post/gui pipelines live elsewhere, a few total).
+  assert.equal(scene.split('wgpuDeviceCreateRenderPipeline(').length - 1, 1);
+  // A pending primitive is skipped and the draw is not recorded (it would replay as skipped).
+  srcMatch(scene, /if \(pipe == nullptr\)\s*\{[^}]*pipelinePending = true;\s*I\.recordFail = true;\s*continue;/);
+  srcMatch(scene, /if \(keep && !pipelinePending\)/);
+  srcMatch(scene, /!I\.recordFail && !pipelinePending && kr->groups/);
+  srcMatch(scene, /EMSCRIPTEN_KEEPALIVE double omw_wgpu_pipelines_async\(int which\)/);
+});

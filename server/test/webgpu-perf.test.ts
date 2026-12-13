@@ -46,7 +46,7 @@ test('OT3-983: the scene publishes a per-frame breakdown ("[gpu] perf", globalTh
   const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
   srcMatch(draw, /DrawTimer[\s\S]*I\.perf\.drawMs/);
   srcMatch(draw, /\+\+I\.perf\.draws;/);
-  srcMatch(scene, /pipelineStats\.onCreate\(\);\s*\+\+perf\.pipelinesCreated;/);
+  srcMatch(scene, /pipelineStats\.onSyncCreate\(\);\s*\+\+perf\.pipelinesCreated;/);
   srcMatch(scene, /bg = wgpuDeviceCreateBindGroup\(omw::wg::device\(\), &d\);\s*\+\+perf\.bindGroupsCreated;/);
   srcMatch(body(scene, 'void writeBuffer(WGPUBuffer b'), /\+\+perf\.writeBuffers;/);
   // The format the harness logs carry (wg_perf_test.cpp checks the exact text).
@@ -1238,7 +1238,7 @@ test('OT3-1029 (round 11): an unchanged leaf\'s draw is kept from its record: ch
   const scene = read('wgpu_scene.cpp');
   const draw = body(scene, 'bool Scene::draw(const DrawSource& draw)');
   srcMatch(draw, /I\.recording = kr && recordable \? kr : nullptr;/);
-  srcMatch(draw, /if \(I\.recording && drew && !I\.recordFail && kr->groups\.size\(\) == prog->groups\.size\(\)\)/);
+  srcMatch(draw, /if \(I\.recording && drew && !I\.recordFail && !pipelinePending && kr->groups\.size\(\) == prog->groups\.size\(\)\)/);
   const block = body(scene, 'void recordKeptBlock(const Program& prog, std::uint32_t g, std::size_t bi, const ReflectedBlock& b,');
   srcMatch(block, /else if \(prog\.wasSet\(mem\.id\)\)\s*\{\s*recordFail = true;/);
   const kept = body(scene, 'bool Scene::drawKept(KeptDraw& k, const DrawInputs& matrices)');

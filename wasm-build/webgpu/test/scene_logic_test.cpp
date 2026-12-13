@@ -264,6 +264,38 @@ int main()
         CHECK(st.takeLogLine().empty()); // logged once
     });
 
+    run("new pipelines past the per-frame budget are created async (OT3-1789)", [] {
+        PipelineStats st;
+        st.beginFrame(1);
+        // A first cell that meets 40 permutations: only kSyncPerFrame block the main thread.
+        std::uint64_t sync = 0, async = 0;
+        for (int i = 0; i < 40; ++i)
+        {
+            if (st.createSync())
+            {
+                st.onSyncCreate();
+                ++sync;
+            }
+            else
+            {
+                st.onAsyncStart();
+                ++async;
+            }
+        }
+        CHECK_EQ(sync, PipelineStats::kSyncPerFrame);
+        CHECK(PipelineStats::kSyncPerFrame <= 2u); // 2 x 500 ms worst case stays under the ~1 s prompt
+        CHECK_EQ(async, 40u - PipelineStats::kSyncPerFrame);
+        CHECK_EQ(st.asyncPending, async);
+        st.endFrame();
+        st.beginFrame(2);
+        CHECK(st.createSync()); // the budget is per frame
+        for (std::uint64_t i = 0; i < async; ++i)
+            st.onAsyncDone(i != 0);
+        CHECK_EQ(st.asyncPending, 0u);
+        CHECK_EQ(st.asyncFailed, 1u);
+        CHECK_EQ(st.created, 40u);
+    });
+
     run("pipeline creation is counted per frame after warm-up (OT3-248 acceptance)", [] {
         PipelineStats st;
         st.beginFrame(1);
