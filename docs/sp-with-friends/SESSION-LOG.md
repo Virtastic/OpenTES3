@@ -2144,3 +2144,11 @@ Next finding 399.
 - **Top warn/error events (count):** client.log 345 (WebGPU texture-size errors and xminescrib bone warnings: a client/asset matter, handled by the WebGPU agents), auth.sso_failed 43 (invite_required: expected while signup is invite-only), actor.dropped 29 (stale peer epoch snapshots in 3 bursts at one moment: expected), item.unexplained_increase 8 (**finding 399**), state.implausible_gain 4 (**finding 400**). Also: death_unconfirmed 2 (followed by a confirmed death: expected), item.redeclared 2 (observe), quest.dropped 1, sim.busy_refused 1.
 - **Finding 399 (OT3-1795), fixed:** the first brew of a new record now has a `minted` credit from the ack. itemsource.test.ts (failed first).
 - **Finding 401 (OT3-1796), fixed:** a magicka maximum of 0 under a sapped Intelligence is accepted. avatarstats.test.ts (failed first).
+
+## 2026-12-13 pass: the server restart seen by players, finding 409; 408 reworked on 406
+
+- **Finding 408 (OT3-1806), redone on 406's design (d710da25c):** an emptied outbox slot had no tab signature, so an older tab wrote its stale tail into it. An empty tail is now stored signed. Lua runner (failed first).
+- **Finding 409 (OT3-1807), fixed:** WorldClock.stop() did not save, so every graceful restart lost up to 60 s of game time. clockshutdown.test.ts (failed first).
+- **Audited, no failing test:** close() order: disconnects park resume tickets, downs, departures, refusals and dropped talks. The stores flush after every writer is quiesced, with a bounded 10 s drain. cellStore.close awaits the global write. Trades have no escrow: they are suspended in memory and lost on restart, and the items never left the packs. Escorts end on restart by design (escort.ts RESTART). simPeers.stopAll SIGKILLs the peer, so NPC poses the peer had not reported since its last snapshot are lost. That is inherent to the snapshot cadence.
+- Not yet checked: the client's SHUTDOWN redial timing and the loading overlay; the re-join placement of a player who was mid-door at shutdown.
+Next finding 410.

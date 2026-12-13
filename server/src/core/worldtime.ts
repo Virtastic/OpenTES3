@@ -92,8 +92,14 @@ export class WorldClock {
   }
 
   stop(): void {
+    if (!this.timer) return;
     clearInterval(this.timer);
     this.timer = undefined;
+    // OT3-1063 finding 409: the free-run is saved only on the 60 s heartbeat, so a graceful
+    // restart lost up to a minute of it and every player rejoined to a clock that stepped back.
+    // Credit the time since the last tick and save it now (close() then flushes the stores).
+    this.tick();
+    this.ctx.save();
   }
 
   body(): JsLike {
