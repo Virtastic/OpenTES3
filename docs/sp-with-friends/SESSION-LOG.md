@@ -2121,3 +2121,20 @@ Order audit of the peer's onUpdate (global.lua), events a client may read in the
 - Journal/dialogue results and level-up/stat changes are client-side (the player's own engine),
   not peer events: no peer ordering involved.
 Next finding 399.
+
+## 2026-12-13: pass 185, s1704 and an open-world systems audit
+
+Scenario s1704 (unrun, OT3-1786, 0c852f9f4) for finding 398: a witnessed writ kill reads
+MT_WritSaren 80, never 90.
+Audit, no failing test, nothing logged:
+- Rest "enemies nearby" with a friend in combat: a puppet holds the peer's Combat package only
+  against the player it fights (actors.lua MP_ActorAI resolves `combat` by player id; a foe that
+  is another actor gets a Combat on that actor), so getEnemiesNearby refuses A's rest only when A
+  is fought, as in vanilla. Fast travel has no enemies check in vanilla.
+- Levelled spawns: decided rule, the lowest avatar level in the spawn's cell (OT3-97/598/663,
+  actors.cpp nearestAvatarLevel): a high-level friend never raises a low-level player's spawns.
+- Detect Animal/Key/Enchantment: lists the client's own cell copies; containers the character
+  touched are resolved from the server's rows on entry (findings 159/160), untouched ones read the
+  record (vanilla). A werewolf's Detect Animal shows friends' bodies as NPCs (the vanilla NPC rule).
+- NPC sleep schedules and shop hours: vanilla has none (scripted cases run per character).
+Next finding 399.
