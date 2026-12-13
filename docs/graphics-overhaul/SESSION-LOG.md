@@ -3117,3 +3117,15 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Checks: apply rc 0 x4; syn-hooks 30/30 (g++ + clang, 3 modes); node --check 6/6; 8 server test files 70/0 fail; tsc ok;
   perm check 211 keys and every hash identical. DECISIONS-PENDING rows 50-52, hotfix16-plan sections 2, 3 and 7, INDEX updated.
 - Notes only; no bake, sweep, push or deploy. wasm-build/webgpu untouched (other agents' WebGPU fixes).
+
+## Pass 304 (2026-12-13, head `cd9e05957`): WebGPU readiness audit
+
+- [`webgpu-readiness-audit.md`](webgpu-readiness-audit.md): 11 bridge paths that draw less than WebGL2 (wgsl miss,
+  texture skipped/missing, unsupported stream/topology, uniform not found, no occlusion glare, post/shadow/depth
+  fail paths, hidden-GL quieting); "unused"/"glDefault" are GL-matching, not gaps.
+- Findings: pipelines and shader modules still created synchronously (likely the live load freezes); the WebGPU
+  `[telemetry]` line carries only `draws= gpuMs=- pipelinesNew= pipelineMs=`, so missingModules/missingTextures/
+  skipped never reach live data; WGSL 2.9-4.9 MB br for every WebGPU client; Firefox still unproven.
+- Must fix before WebGPU stays default: async/prewarmed pipelines, telemetry parity counters, the misses they
+  name, firefox out of `webgpuFor`. Proposed gate: s1010-s1013, s1613, s989, s990, s994, s1280 at 0 misses, plus
+  24 h live thresholds. Notes only; no bake, sweep, push or deploy; wasm-build/webgpu untouched.
