@@ -2327,6 +2327,18 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var m = String(message || '');
    return /compile failed|shader module[^\n]*(invalid|error)|Invalid (ShaderModule|RenderPipeline|ComputePipeline)|Error while parsing WGSL/i.test(m);
  }
+ // OT3-1787: a WGSL module the bake did not carry is a draw WebGPU skips for the rest of the session
+ // (wgpu_scene.cpp moduleFor caches the miss): for a world-geometry template that is every object,
+ // building or NPC drawn with that shader permutation, invisible with no error (live 2026-12-13:
+ // "meshes not loading", [gpu] wgsl miss: compatibility/objects.frag / objects.vert / terrain.vert).
+ // WebGL2 compiles the GLSL itself and draws them, so such a miss sends the tab to WebGL2 like a
+ // broken pipeline. Other misses (unnamed helper passes, sky, post) are left alone. Returns
+ // '<template> <hash>' when the engine line is such a miss, else ''.
+ var OMW_WGSL_SCENE_TEMPLATE = /(^|\/)(objects|terrain|groundcover)\.(vert|frag)$/;
+ function omwWgslMissFatal(line){
+   var m = /^\[gpu\] wgsl miss: (\S*) ([0-9a-f]{16})\b/.exec(String(line || ''));
+   return m && OMW_WGSL_SCENE_TEMPLATE.test(m[1]) ? m[1] + ' ' + m[2] : '';
+ }
  // OT3-258: the Settings tab's Renderer row, from omwRendererInfo(). show: false keeps the row
  // out of a default boot on an engine without WebGPU (every production engine today), where
  // there is nothing to choose. Options set the saved choice: auto = no saved choice.
@@ -6041,7 +6053,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      window.__omwPaintArmed = true;
      if (window.__omwDepsLeft === 1) Module.monitorRunDependencies(1);
    }],
-   print: (t)=>{ console.log(t); append(t); },
+   print: (t)=>{ console.log(t); append(t);
+     // OT3-1787: an unbaked world-geometry shader on WebGPU: those meshes would stay invisible.
+     if (t && t.charCodeAt(0) === 91 && t.indexOf('wgsl miss') > 0) {
+       var miss = omwWgslMissFatal(t);
+       if (miss && window.omwWebGpuFail) window.omwWebGpuFail('wgsl-miss', miss);
+     }
+   },
    printErr: (t)=>{ console.warn(t); append(t,'err'); },
    onAbort: function(w){
      append('ABORT: '+w,'err');

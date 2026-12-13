@@ -25,7 +25,7 @@ type Any = any;
 const lib = (): Any => new Function(`${block('RENDERER')}; return { OMW_GPU_FEATURES, OMW_RENDERER_POLICY, omwBrowserFamily,
   omwRendererRequest, omwWebGpuProbe, omwRendererDecide, omwRendererLine, omwRendererTelemetry,
   OMW_GPU_ERROR_LIMIT, omwGpuErrorTrip, omwGpuErrorFatal, omwRendererPolicyNorm, omwRendererSettingsView,
-  OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwGpuFailRemembered, omwGpuFailSticky, omwGpuFailVerdict, OMW_GPU_LOST_EARLY_MS, OMW_GPU_FAIL_KEEP_MS, omwSoftwareAdapter, omwAdapterLabel };`)();
+  OMW_SOFTWARE_ADAPTER, omwGpuFallbackForced, omwGpuFailRemembered, omwGpuFailSticky, omwGpuFailVerdict, OMW_GPU_LOST_EARLY_MS, OMW_GPU_FAIL_KEEP_MS, omwSoftwareAdapter, omwAdapterLabel, omwWgslMissFatal };`)();
 
 function adapter(features: string[], info: Record<string, unknown> = { vendor: 'nvidia', architecture: 'ampere' }) {
   return { features: new Set(features), info };
@@ -622,4 +622,23 @@ test('OT3-960 one list of software names: the page, the engine and the harness',
   srcMatch(cpp, /window\.omwWebGpuEngineAdapter\(/);
   // the page's probe asks for the discrete GPU too
   srcMatch(block('RENDERER'), /gpu\.requestAdapter\(\{ powerPreference: 'high-performance' \}\)/);
+});
+
+// OT3-1787: live 2026-12-13 "meshes not loading": a WGSL module the bake lacks is a draw WebGPU
+// skips for the whole session. A world-geometry miss sends the tab to WebGL2; others do not.
+test('OT3-1787 a wgsl miss on objects/terrain/groundcover falls back to WebGL2', opts, () => {
+  const L = lib();
+  assert.equal(L.omwWgslMissFatal('[gpu] wgsl miss: compatibility/objects.frag 25b2a31c2f592700'), 'compatibility/objects.frag 25b2a31c2f592700');
+  assert.equal(L.omwWgslMissFatal('[gpu] wgsl miss: compatibility/objects.vert a5414b3fb592423d'), 'compatibility/objects.vert a5414b3fb592423d');
+  assert.equal(L.omwWgslMissFatal('[gpu] wgsl miss: compatibility/terrain.vert 77013a60a2c718af'), 'compatibility/terrain.vert 77013a60a2c718af');
+  assert.equal(L.omwWgslMissFatal('[gpu] wgsl miss: compatibility/groundcover.frag 0123456789abcdef'), 'compatibility/groundcover.frag 0123456789abcdef');
+  // every live WebGPU session logs two unnamed-template misses (one helper draw): never a fallback
+  assert.equal(L.omwWgslMissFatal('[gpu] wgsl miss:  e99c0390334dd4ab'), '');
+  assert.equal(L.omwWgslMissFatal('[gpu] wgsl miss: main c525e698556c4afc'), '');
+  assert.equal(L.omwWgslMissFatal('[gpu] wgsl miss: compatibility/sky.frag 0123456789abcdef'), '');
+  assert.equal(L.omwWgslMissFatal('[gpu] frame 3: draws=1 skipped=0'), '');
+  assert.equal(L.omwWgslMissFatal(undefined), '');
+  // the engine's stdout reaches the check, and the check takes the tab-only fallback path
+  srcMatch(html, /print: \(t\)=>\{[\s\S]{0,400}omwWgslMissFatal\(t\)[\s\S]{0,120}omwWebGpuFail\('wgsl-miss', miss\)/);
+  assert.equal(L.omwGpuFailSticky('wgsl-miss'), false, 'not remembered: the next bake may carry the module');
 });
