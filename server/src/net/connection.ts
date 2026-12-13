@@ -2847,6 +2847,15 @@ export class Connection implements Peer {
         sitting.peer.disconnect('SUPERSEDED', 'this character reconnected');
       }
     }
+    if (!ticket && this.ctx.resume.wasSuperseded(msg.token)) {
+      // OT3-1063 finding 407: this tab was replaced by a newer login of its character while its
+      // link was dead. SUPERSEDED is terminal on the client; AUTH_FAILED made it fetch a fresh
+      // ticket and log in again, kicking the newer tab (and replaying a stale outbox into it).
+      metrics.auth.inc({ op: 'resume', result: 'superseded' });
+      log('info', 'conn.resume_superseded', { ip: this.ip });
+      this.disconnect('SUPERSEDED', 'this character was opened in another session');
+      return;
+    }
     if (!ticket) {
       this.authFail('resume', 'AUTH_FAILED', 'resume token expired or unknown');
       return;

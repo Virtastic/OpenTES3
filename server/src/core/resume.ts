@@ -29,6 +29,11 @@ export interface ResumeTicket {
 
 export class ResumeStore {
   private tickets = new Map<string, ResumeTicket>();
+  // OT3-1063 finding 407: tokens whose character was opened afresh elsewhere (revokeChar), until
+  // the end of the window they were parked for. A tab that was superseded on a dead link never
+  // heard SUPERSEDED; when it redials on its token it must be told so, not AUTH_FAILED (which
+  // the client answers with a fresh ticket and a login that kicks the newer tab).
+  private superseded = new Map<string, number>();
 
   constructor(private readonly windowSec: number) {}
 
@@ -68,12 +73,22 @@ export class ResumeStore {
   // account -- #124 allows two characters per account.
   revokeChar(charId: string): void {
     for (const [token, ticket] of [...this.tickets]) {
-      if (ticket.charId === charId) this.tickets.delete(token);
+      if (ticket.charId === charId) {
+        this.tickets.delete(token);
+        this.superseded.set(token, ticket.expiresAt);
+      }
     }
+  }
+
+  // Finding 407: was this token's session replaced by a newer login of its character?
+  wasSuperseded(token: string): boolean {
+    this.sweep();
+    return this.superseded.has(token);
   }
 
   clear(): void {
     this.tickets.clear();
+    this.superseded.clear();
   }
 
   // ACROSS A GRACEFUL RESTART (s175, #149). A rolling restart -- how an update is applied --
@@ -112,5 +127,6 @@ export class ResumeStore {
   private sweep(): void {
     const now = Date.now();
     for (const [token, ticket] of [...this.tickets]) if (ticket.expiresAt <= now) this.tickets.delete(token);
+    for (const [token, until] of [...this.superseded]) if (until <= now) this.superseded.delete(token);
   }
 }

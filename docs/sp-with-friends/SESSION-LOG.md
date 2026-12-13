@@ -2025,3 +2025,9 @@ Next finding 399.
   (OT3-1804), fixed with a signed, claimed slot and onEnded for SUPERSEDED/KICKED/BANNED.
 - Not yet checked: a dead-link tab A that reconnects after B joined (it would supersede B: ping-pong); item duplication
   across the supersede boundary (A's in-flight ItemGain vs B's restore) -- next pass.
+## Pass (2026-12-13): two tabs and the hand-over, findings 407-408
+
+- **Finding 407 (OT3-1805), fixed:** a superseded resume token is answered SUPERSEDED (was AUTH_FAILED, which led to a fresh-ticket login kicking the newer tab); a Failed client never redials from onClose. supersededresume.test.ts, Lua runner (failed first).
+- **Finding 408 (OT3-1806), fixed:** the newest Welcome owns the character's stored outbox; an older tab stops writing it. Lua runner (failed first).
+- **Checked, no defect:** server dedup across sessions (per-character oseq in the shared doc cache; the old session closes synchronously before the new Welcome's ack); resume-over-live cannot target the newer tab (the superseded session's token leaves `sessions` at cleanup).
+Next finding 409.

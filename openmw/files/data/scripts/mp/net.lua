@@ -452,6 +452,12 @@ function net.onClose()
         closingForSwitch = false
         return
     end
+    -- OT3-1063 finding 407: a verdict already landed (SessionDisconnect set Failed: SUPERSEDED,
+    -- KICKED, BANNED...). The reconnect branch below fired anyway whenever an earlier drop had
+    -- latched `reconnecting`, so a tab superseded while its link was dead redialled for ever (and
+    -- before the server said SUPERSEDED on a resume, fetched a fresh ticket and kicked the newer
+    -- tab back). Failed is terminal: the close behind it changes nothing.
+    if net.state == 'Failed' then return end
     -- OT3-278: our own hang-up after a join step threw (net.onJson): redial on the backoff, on
     -- the token the Welcome may already have handed us.
     if redialAfterSetupError then
@@ -768,7 +774,7 @@ dispatch.SessionWelcome = function(msg)
         if not okC then guard.log('handler', 'session.onCharacters', errC) end
     end
     -- OT3-278: what the server has applied; nil from an older server (the outbox stays off).
-    outbox.onWelcome(type(net.flags.oseq) == 'number' and net.flags.oseq or nil, net.characterId)
+    outbox.onWelcome(type(net.flags.oseq) == 'number' and net.flags.oseq or nil, net.characterId, msg.sessionToken)
     mp.set('characterId', net.characterId)
     mp.set('characterCount', tostring(#net.characters))
     pcall(function() mp.set('characters', json.encode(net.characters)) end)

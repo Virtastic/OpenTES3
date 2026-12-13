@@ -21558,7 +21558,7 @@ do
     local function welcome(seq, char)
       net.onOpen()
       net.onJson(json.encode({ t = 'SessionHelloOk', serverName = 'test' }))
-      net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = 'tok', motd = '',
+      net.onJson(json.encode({ t = 'SessionWelcome', playerId = 7, sessionToken = (opts and opts.token) or 'tok', motd = '',
         characters = {}, characterId = char or 'c1', flags = { oseq = seq } }))
     end
     welcome(oseq)
@@ -21827,6 +21827,27 @@ do
     s.ob.send('JournalEntry', { questId = 'b_new', index = 10 })
     check('finding 406: the tab that took the slot keeps writing it (restored tail + its own)',
       storedQuests() == 'a_quest,b_new', storedQuests())
+  end
+
+  -- OT3-1063 finding 407: TWO TABS THAT KICK EACH OTHER. Tab A is on a dead link; tab B logs the
+  -- same character in and supersedes it (A never hears it). A's redial is answered SUPERSEDED: A
+  -- must stop there, never redial or fetch a fresh ticket, and never write the character's stored
+  -- outbox again (B owns it: A's stale tail would overwrite B's and replay under B's seqs).
+  do
+    s = session(0)
+    s.net.onClose()                                   -- the dead link noticed: Reconnecting
+    s.e.advance(60); s.net.tick()                     -- the redial
+    local dials = s.e.calls.connects
+    s.net.onOpen()
+    s.net.onJson(require('scripts.mp.json').encode({ t = 'SessionHelloOk', serverName = 'test' }))
+    s.net.onJson(require('scripts.mp.json').encode({ t = 'SessionDisconnect', code = 'SUPERSEDED', detail = 'this character was opened in another session' }))
+    s.net.onClose()
+    for _ = 1, 10 do s.e.advance(60); s.net.tick() end
+    check('finding 407: a reconnecting tab told SUPERSEDED stays Failed and never dials again',
+      s.net.state == 'Failed' and s.e.calls.connects == dials, tostring(s.net.state) .. ' dials ' .. tostring(s.e.calls.connects - dials))
+    check('finding 407: ...and it asked the page for no fresh ticket', (s.e.calls.testSet['needFreshTicket'] or '') == '',
+      tostring(s.e.calls.testSet['needFreshTicket']))
+
   end
 
   -- After the ack, a replayed cell edit asks for the cell again (the resume sent the older one).
