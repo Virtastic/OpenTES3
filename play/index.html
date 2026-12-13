@@ -2726,8 +2726,42 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    if (w * h * scl * scl > hardMax) scl = Math.sqrt(hardMax / (w * h));
    return { w: Math.max(320, Math.round(w * scl)), h: Math.max(240, Math.round(h * scl)), base: base, eff: scl / base };
  }
+ // CANVAS SIZE CHOKE POINT (OT3-1799). Every drawing-buffer size goes through canvas.width/height,
+ // whoever writes it. The page caps its own sizes (omwRenderSize), but SDL's emscripten backend writes
+ // the canvas too: the window is SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI and the canvas is
+ // CSS-sized (100vw/100vh, so SDL marks it external_size), so SDL_CreateWindow, SDL_SetWindowSize and
+ // SDL's own browser-resize handler set the canvas to CSS size x devicePixelRatio, past the cap.
+ // That is the live 9144x3936 (36 MP) canvas: a 3048x1312 CSS window at DPR 3. With OT3-1790 letting
+ // WebGPU allocate up to 16384 px targets it became ~1 GB of render targets. This clamps any write to
+ // the hard budget at the window's aspect (the canvas is stretched over the window, so that is the
+ // aspect a correct size has) and logs the first clamp.
+ function omwInstallCanvasClamp(canvas, win, proto, log){
+   var dw = Object.getOwnPropertyDescriptor(proto, 'width'), dh = Object.getOwnPropertyDescriptor(proto, 'height');
+   if (!dw || !dh || !dw.set || !dh.set) return false;
+   var logged = false;
+   var limit = function(axis, v){
+     v = Math.round(+v) || 0;
+     var budget = win.__maxRenderPixels || 5500000;
+     var a = (win.innerWidth || 1280) / (win.innerHeight || 720);
+     var mx = Math.max(axis === 'w' ? 320 : 240, Math.floor(axis === 'w' ? Math.sqrt(budget * a) : Math.sqrt(budget / a)) + 2);
+     if (v <= mx) return v;
+     win.__omwCanvasClamps = (win.__omwCanvasClamps || 0) + 1;
+     if (!logged){
+       logged = true;
+       var ow = dw.get.call(canvas), oh = dh.get.call(canvas);
+       try { log('[resize] clamped ' + (axis === 'w' ? v + 'x' + oh + ' -> ' + mx + 'x' + oh : ow + 'x' + v + ' -> ' + ow + 'x' + mx) + ' (budget ' + budget + ' px)'); } catch (e) {}
+     }
+     return mx;
+   };
+   Object.defineProperty(canvas, 'width', { configurable: true, enumerable: true,
+     get: function(){ return dw.get.call(this); }, set: function(v){ dw.set.call(this, limit('w', v)); } });
+   Object.defineProperty(canvas, 'height', { configurable: true, enumerable: true,
+     get: function(){ return dh.get.call(this); }, set: function(v){ dh.set.call(this, limit('h', v)); } });
+   return true;
+ }
  (function(){
    var canvas = document.getElementById('canvas');
+   try { omwInstallCanvasClamp(canvas, window, HTMLCanvasElement.prototype, function(m){ append(m); }); } catch (e) {}
    // Compute a capped RENDER resolution from the window + a pixel budget, ONCE. OpenMW creates
    // its SDL window at [Video] resolution x/y (written from these in preRun), so the canvas
    // drawing buffer matches what SDL expects — NO JS<->SDL resize war (that war recreated the
