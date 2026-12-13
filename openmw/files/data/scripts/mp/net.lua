@@ -349,12 +349,24 @@ end
 --
 -- Reconnects are untouched — those go through dialNow and are a socket event, not a world
 -- change.
+-- OT3-1063 finding 404: A DELIBERATE DEPARTURE (the page's Exit, a world switch). The one-shots
+-- the outbox still holds behind its pace go first, then PlayerLeaving: the server ends the
+-- session on it, so anything after it was lost, and the page drops the outbox with the tab.
+-- `leaving` = 'sent' tells the page it may navigate.
+function net.leaving()
+    if net.state == 'Joined' then
+        pcall(outbox.drain)
+        pcall(function() mp.sendEvent('PlayerLeaving', {}) end)
+    end
+    pcall(mp.set, 'leaving', 'sent')
+end
+
 function net.switchTo(url)
     mp.set('publicStage', 'switchTo:' .. tostring(url))
     if type(url) ~= 'string' or url == '' then return false end
     -- ON PURPOSE. Leaving is deliberate: say so now, so the server lets go of us at once
     -- rather than after the crash grace. Best effort; the socket is about to go either way.
-    if net.state == 'Joined' then pcall(function() mp.sendEvent('PlayerLeaving', {}) end) end
+    net.leaving()
     -- The page owns navigation; Lua cannot reload itself. It mints a fresh login ticket and
     -- rebuilds the boot fragment for `url`.
     mp.set('switchTo', url)

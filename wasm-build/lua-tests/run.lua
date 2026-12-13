@@ -21677,6 +21677,40 @@ do
   je = s.events('JournalEntry')
   check('rolled back to an older server: held events go once without a stamp', #je == 1 and je[1].oseq == nil and s.ob.depth() == 0)
 
+  -- OT3-1063 finding 404: A DELIBERATE EXIT WITH ONE-SHOTS STILL BEHIND THE PACER. PlayerLeaving
+  -- went straight onto the wire while the outbox still held events the 20/s pace had not sent
+  -- (a quest's burst of stages, globals, item gains): the server tore the session down on
+  -- PlayerLeaving, the tail arrived at a closed session, and the page that held it navigated away.
+  s = session(0)
+  for i = 1, 70 do s.ob.send('ItemGain', { items = { { id = 'x', n = i } } }) end
+  check('(setup) the pace holds a tail back', #s.events('ItemGain') == s.ob.REPLAY_BURST, tostring(#s.events('ItemGain')))
+  s.net.switchTo('https://example.invalid/w/other')
+  local seen, leftAt = 0, nil
+  for i, w in ipairs(s.wire) do
+    if w.name == 'ItemGain' then seen = seen + 1 end
+    if w.name == 'PlayerLeaving' and leftAt == nil then leftAt = seen end
+  end
+  check('finding 404: a world switch sends every held one-shot BEFORE PlayerLeaving', leftAt == 70, tostring(leftAt))
+  s = session(0)
+  for i = 1, 70 do s.ob.send('ItemGain', { items = { { id = 'x', n = i } } }) end
+  check('finding 404: net.leaving exists', type(s.net.leaving) == 'function')
+  if type(s.net.leaving) == 'function' then s.net.leaving() end
+  seen, leftAt = 0, nil
+  for _, w in ipairs(s.wire) do
+    if w.name == 'ItemGain' then seen = seen + 1 end
+    if w.name == 'PlayerLeaving' and leftAt == nil then leftAt = seen end
+  end
+  check('finding 404: the Exit (net.leaving) drains the outbox, then says PlayerLeaving once, and mirrors leaving=sent',
+    leftAt == 70 and #s.events('PlayerLeaving') == 1 and s.e.calls.testSet['leaving'] == 'sent', tostring(leftAt))
+  do
+    local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+    local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+    check("finding 404 wired: the page's 'leaving' goes to the global context (mpLeaving -> net.leaving), not straight onto the wire",
+      pl:find("if cmd == 'leaving' then core.sendGlobalEvent('mpLeaving', {}) end", 1, true) ~= nil
+      and pl:find("mp.sendEvent('PlayerLeaving'", 1, true) == nil
+      and gl:find('mpLeaving = function() net.leaving() end', 1, true) ~= nil)
+  end
+
   -- After the ack, a replayed cell edit asks for the cell again (the resume sent the older one).
   s = session(0)
   s.net.onClose()

@@ -107,6 +107,24 @@ function M.pump(t)
     return sent
 end
 
+-- OT3-1063 finding 404: A DELIBERATE EXIT SENDS THE TAIL FIRST. The pace above holds back what
+-- a burst queued (a quest's stages, globals, item gains); PlayerLeaving straight onto the wire
+-- overtook that tail, the server ended the session on it, and the page that held the tail
+-- navigated away: those one-shots were lost for good. Everything not yet on this connection goes
+-- now, unpaced (the server handles a message over its burst; only a 3 s sustained overrun kicks).
+function M.drain()
+    if not live then return 0 end
+    local sent = 0
+    while cursor <= #queue do
+        local e = queue[cursor]
+        local ok, r = pcall(mpApi().sendEvent, e.name, e.body)
+        if ok and r == false then live = false; break end
+        cursor = cursor + 1
+        sent = sent + 1
+    end
+    return sent
+end
+
 -- The server applied every seq up to `seq` (cumulative).
 function M.ack(seq)
     if type(seq) ~= 'number' then return end

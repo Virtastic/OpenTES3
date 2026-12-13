@@ -7211,8 +7211,19 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       try { if (window.Module) Module.__omwRunning = false; } catch (e) {}
       location.href = dest || '/join#characters';
     };
+    // Finding 404: the ack only means Lua took the command; the global context then sends the
+    // outbox's held one-shots and PlayerLeaving and mirrors leaving=sent. Wait for that too,
+    // inside the same four-second cap.
+    var t0 = Date.now(), done = false;
+    var finish = function(){ if (!done) { done = true; go(); } };
+    var waitSent = function(){
+      var s = ''; try { s = String(window.omw.state.leaving || ''); } catch (e) {}
+      if (s === 'sent' || Date.now() - t0 >= 4000) return finish();
+      setTimeout(waitSent, 50);
+    };
+    try { window.omw.state.leaving = ''; } catch (e) {}
     var p; try { p = window.omw.send('leaving', 4000); } catch (e) {}
-    (p && p.then ? p : Promise.resolve()).then(go, go);
+    (p && p.then ? p : Promise.resolve()).then(waitSent, waitSent);
   };
 
   // Lua cannot navigate, so net.switchTo publishes the destination here instead.

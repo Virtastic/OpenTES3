@@ -1389,8 +1389,10 @@ local function dispatch(cmd)
         local csId = cmd:match('^charswitch:(%w+)$')
         if csId then core.sendGlobalEvent('mpCharSwitch', { id = csId }) end
         -- leaving: the page's Exit button. A deliberate departure, said now (server
-        -- onPlayerLeaving) rather than after the crash grace.
-        if cmd == 'leaving' then pcall(function() mp.sendEvent('PlayerLeaving', {}) end) end
+        -- onPlayerLeaving) rather than after the crash grace. Finding 404: through the global
+        -- context, which sends the outbox's held one-shots first (net.leaving), then mirrors
+        -- leaving=sent for the page to navigate on.
+        if cmd == 'leaving' then core.sendGlobalEvent('mpLeaving', {}) end
         if cmd == 'chars' then core.sendGlobalEvent('mpChars', {}) end
         local text = cmd:match('^chat:(.*)$')
         if text and text ~= '' then

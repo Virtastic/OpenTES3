@@ -3997,6 +3997,9 @@ local eventHandlers = {
     mpNetDrop = function()
         mp.disconnect()
     end,
+    -- OT3-1063 finding 404: the page's Exit. Here, in the context that owns the outbox, so the
+    -- one-shots still behind its pace go out before PlayerLeaving (net.leaving).
+    mpLeaving = function() net.leaving() end,
 
     -- COMPANIONS. Sent by scripts/mp/companion.lua, which runs on the ACTOR because a global
     -- script cannot read AI package state for a foreign actor. This is the only route by which
