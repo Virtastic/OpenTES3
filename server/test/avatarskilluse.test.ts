@@ -63,3 +63,15 @@ test('the per-owner budget caps a flood at 10 per second', async (t) => {
   }
   assert.equal(n, 10);
 });
+
+// OT3-1063 finding 412: a Cast-on-Strike weapon's Enchant use follows the avatar's landed blow
+// (spellcasting.cpp counts it for the avatar; the owner's strike on a puppet counts nothing).
+test('finding 412: the avatar forwards an Enchant cast-on-strike use (3); other Enchant uses stay home', async (t) => {
+  const { peer, a } = await world(t);
+  peer.sendEvent('AvatarSkillUse', { id: a.playerId, skill: 'enchant', useType: 3 });
+  assert.deepEqual((await a.waitEvent('SelfSkillUse')).value, { skill: 'enchant', useType: 3 });
+  peer.sendEvent('AvatarSkillUse', { id: a.playerId, skill: 'enchant', useType: 1 }); // a use the owner casts
+  peer.sendEvent('AvatarSkillUse', { id: a.playerId, skill: 'enchant', useType: 0 }); // a recharge
+  await settle();
+  await assert.rejects(a.waitEvent('SelfSkillUse', () => true, 200), 'only the on-strike use rides the avatar');
+});

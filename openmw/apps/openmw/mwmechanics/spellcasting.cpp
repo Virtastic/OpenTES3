@@ -315,8 +315,19 @@ namespace MWMechanics
         }
         int type = enchantment->mData.mType;
 
+        // OT3-1063 finding 412: THE OWNER'S STRIKE ON A PUPPET IS NOT THE ONE THAT LANDS. The sim
+        // peer's avatar rolls the same blow, casts this enchantment natively (the effect itself is
+        // never forwarded: spelleffects.cpp onStrike), drains its copy's charge and counts the
+        // Enchant use. This engine's independent roll also drained the local copy (the server keeps
+        // the lower of the two figures for a weapon, so every swing drained as often as EITHER roll
+        // hit) and counted Enchant on hits the peer missed. Here the strike only ticks the local
+        // copy cosmetically; the charge comes back with the avatar's item states, the use as
+        // SelfSkillUse (avatar.lua). Empty registry in single player: never true there.
+        const bool strikeIsPeers = type == ESM::Enchantment::WhenStrikes && mCaster == getPlayer()
+            && !mTarget.isEmpty() && MWMP::isPuppet(mTarget.getCellRef().getRefNum());
+
         // Check if there's enough charge left
-        if (!godmode
+        if (!godmode && !strikeIsPeers
             && (type == ESM::Enchantment::WhenUsed || (!isProjectile && type == ESM::Enchantment::WhenStrikes)))
         {
             int castCost = getEffectiveEnchantmentCastCost(*enchantment, mCaster);
@@ -362,7 +373,8 @@ namespace MWMechanics
         }
         else if (type == ESM::Enchantment::WhenStrikes)
         {
-            if (mCaster == getPlayer())
+            // finding 412: the avatar's landed strike is the one that counts (avatar.lua forwards it).
+            if (isPlayerOrAvatar(mCaster) && !strikeIsPeers)
                 mCaster.getClass().skillUsageSucceeded(mCaster, ESM::Skill::Enchant, ESM::Skill::Enchant_CastOnStrike);
         }
 

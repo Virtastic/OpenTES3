@@ -3398,13 +3398,24 @@ do
   check('avatar.lua forwards the armour/block family only',
     fam ~= nil and fam:find('block = true', 1, true) ~= nil and fam:find('unarmored = true', 1, true) ~= nil
     and fam:find('heavyarmor = true', 1, true) ~= nil and not fam:find('blade', 1, true)
-    and av:find('if not (SKILL_USE_FORWARDED[skillid] or (WEAPON_SKILL_HIT[skillid] and (useType or 0) == 0)) then return end', 1, true) ~= nil, tostring(fam))
+    and av:find('if not (SKILL_USE_FORWARDED[skillid] or (WEAPON_SKILL_HIT[skillid] and (useType or 0) == 0)', 1, true) ~= nil, tostring(fam))
   -- OT3-447: the weapon skills follow the avatar's real hit; the owner drops its own roll's use.
   local wfam = av:match('local WEAPON_SKILL_HIT = (%b{})')
   check("avatar.lua forwards a weapon skill's successful hit; player.lua drops the local one",
     wfam ~= nil and wfam:find('longblade = true', 1, true) ~= nil and wfam:find('marksman = true', 1, true) ~= nil
     and p:find("if type(params) == 'table' and (params.useType or 0) == 0 and params.mpForwarded ~= true then return false end", 1, true) ~= nil
     and p:find("addSkillUsedHandler(guard.hook('player.weaponUseGate', weaponUseGate))", 1, true) ~= nil, tostring(wfam))
+  -- OT3-1063 finding 412: a Cast-on-Strike weapon's Enchant use and charge follow the avatar's blow.
+  do
+    local sc = io.open('./openmw/apps/openmw/mwmechanics/spellcasting.cpp'):read('*a')
+    check('412: avatar.lua forwards an Enchant cast-on-strike use (useType 3)',
+      av:find("(skillid == 'enchant' and useType == 3)", 1, true) ~= nil)
+    check('412: spellcasting.cpp counts the on-strike Enchant use for the avatar too',
+      sc:find('if (isPlayerOrAvatar(mCaster) && !strikeIsPeers)', 1, true) ~= nil)
+    check("412: the owner's strike on a puppet drains no charge (the avatar's copy does)",
+      sc:find('&& !strikeIsPeers', 1, true) ~= nil
+      and sc:find('MWMP::isPuppet(mTarget.getCellRef().getRefNum())', 1, true) ~= nil)
+  end
   check('global.lua sends the use to the server as AvatarSkillUse with the owner id',
     g:find("mp.sendEvent('AvatarSkillUse', { id = id, skill = data.skill, useType = data.useType or 0 })", 1, true) ~= nil)
   -- THE DELIVERY INVARIANT. Server events reach Lua ONLY as global events (netmanager.cpp:

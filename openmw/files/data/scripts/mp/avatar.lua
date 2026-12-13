@@ -433,7 +433,10 @@ local function fallProbe()
 end
 
 local function forwardSkillUse(skillid, useType)
-    if not (SKILL_USE_FORWARDED[skillid] or (WEAPON_SKILL_HIT[skillid] and (useType or 0) == 0)) then return end
+    -- OT3-1063 finding 412: a Cast-on-Strike weapon's Enchant use too (useType 3): this body's blow
+    -- cast the enchantment (spellcasting.cpp); the owner's strike on a puppet counted nothing.
+    if not (SKILL_USE_FORWARDED[skillid] or (WEAPON_SKILL_HIT[skillid] and (useType or 0) == 0)
+        or (skillid == 'enchant' and useType == 3)) then return end
     core.sendGlobalEvent('mpAvatarSkillUse', { obj = self.object, skill = skillid, useType = useType or 0 })
 end
 

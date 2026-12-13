@@ -2578,7 +2578,10 @@ export function handleAvatarSkillUse(ctx: StateCtx, sender: Player, value: LValu
   const useType = finite(e.get('useType'));
   if (id === undefined || typeof skill !== 'string') return;
   if (useType === undefined || !Number.isInteger(useType) || useType < 0 || useType > 3) return;
-  if (!SKILL_USE_SKILLS.has(skill) && !(SKILL_USE_WEAPON.has(skill) && useType === 0)) return;
+  // OT3-1063 finding 412: and a Cast-on-Strike weapon's Enchant use (3): the avatar's landed blow
+  // casts the enchantment (spellcasting.cpp), the owner's strike on a puppet counts nothing.
+  if (!SKILL_USE_SKILLS.has(skill) && !(SKILL_USE_WEAPON.has(skill) && useType === 0)
+    && !(skill === 'enchant' && useType === 3)) return;
   const p = ctx.roster.get(id);
   if (!p || p.system === true || !p.inWorld || !avatarOwner(ctx, sender, p)) return;
   const now = Date.now();

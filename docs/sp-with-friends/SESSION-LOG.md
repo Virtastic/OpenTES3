@@ -2164,3 +2164,8 @@ Next finding 411.
 - **Finding 411 (OT3-1809), fixed:** a character switch in one tab kept the last character's read skill books and level progress; the record now replaces both (mp.setUsedIds, applyUsedBooks, applyLevelProgress). Lua runner (failed first).
 - **Audited, no failing test:** skill books per character, weapon/armour skill uses from the peer's blow, the stat-raise bucket for trainers/books/level-ups, level-up and reputation rules, powers once a day per character, service fees and spell purchases, crafted quotas. Open: Cast-on-Strike Enchant use against a peer NPC (C++).
 Next finding 412.
+
+## Pass (2026-12-13): magic with friends, finding 412
+
+- **Pass 195's open question settled:** a Cast-on-Strike effect on a peer NPC lands once, on the peer (spelleffects.cpp never forwards WhenStrikes). Charge and the Enchant use did not: **finding 412 (OT3-1810), fixed** -- they follow the avatar's landed blow now. avatarskilluse.test.ts, Lua runner (failed first).
+Next finding 413.
