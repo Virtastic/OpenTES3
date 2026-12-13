@@ -3216,3 +3216,14 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Correction to pass 309: the arenas are GPU buffers growing from 16/4/1 MiB to a 256 MiB cap; no wasm saving.
   Arenas by tier -> P3 on field evidence; clamp arena max to `maxBufferSize` (P2).
 - Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 312 (PBR-lite + generated maps by default, top-5 item 4)
+
+- New note `pbr-genmaps-default.md`: the defaults are already on since `d683b2b17`; PBR-lite rides the global define
+  sets (no new keys); the generated-map stationary keys (coverage-gaps finding 2) are still missing: only the
+  follow-a-scrolling-diffuse pair landed. Exact key list G1-G9, cost per tier (estimates only, no measurement yet),
+  s1280 proof poses incl. the revisit "vanish" check, telemetry `fx=` split for the first real numbers.
+- Ready diff (not committed): `~/opentes3-work/gfx-diffs-combined/pbr312-wgpu-gennormals-guard.diff`, a WebGPU-only
+  `genNormals = 0` guard (`?wggen=1` lifts it) + normalgen test; apply --check, node --check, page tests via
+  ci/capped.sh in a scratch copy all pass.
+- Notes only; no bake, sweep, push or deploy.
