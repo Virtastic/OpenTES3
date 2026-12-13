@@ -2684,4 +2684,134 @@ namespace OmwWgpu
         }
         return out;
     }
+
+    // ---- nearest baked key (OT3-1801) -------------------------------------------------------------
+    std::pair<std::string_view, std::string_view> splitShaderKey(std::string_view key)
+    {
+        const std::size_t bar = key.find('|');
+        if (bar == std::string_view::npos)
+            return { key, std::string_view() };
+        return { key.substr(0, bar), key.substr(bar + 1) };
+    }
+
+    std::vector<std::string> fallbackDefineSets(std::string_view defines)
+    {
+        std::vector<std::pair<std::string, std::string>> kv;
+        for (std::size_t i = 0; i <= defines.size() && !defines.empty();)
+        {
+            std::size_t e = defines.find('|', i);
+            if (e == std::string_view::npos)
+                e = defines.size();
+            const std::string_view part = defines.substr(i, e - i);
+            const std::size_t eq = part.find('=');
+            if (eq != std::string_view::npos && eq > 0)
+                kv.emplace_back(std::string(part.substr(0, eq)), std::string(part.substr(eq + 1)));
+            i = e + 1;
+        }
+        auto join = [&] {
+            std::string s;
+            for (const auto& [k, v] : kv)
+                s += (s.empty() ? "" : "|") + k + "=" + v;
+            return s;
+        };
+        auto zero = [&](std::string_view name) {
+            bool changed = false;
+            for (auto& [k, v] : kv)
+                if (k == name && v != "0")
+                {
+                    v = "0";
+                    changed = true;
+                }
+            return changed;
+        };
+        static const std::vector<std::vector<std::string_view>> steps = {
+            { "alphaToCoverage" },
+            { "specularMap", "specularMapUV", "specularMapFollowsDiffuse" },
+            { "glossMap", "glossMapUV" },
+            { "normalMap", "normalMapUV", "reconstructNormalZ", "parallax", "normalMapFollowsDiffuse" },
+            { "detailMap", "detailMapUV" },
+            { "darkMap", "darkMapUV" },
+            { "decalMap", "decalMapUV" },
+            { "envMap", "envMapUV" },
+            { "bumpMap", "bumpMapUV" },
+            { "emissiveMap", "emissiveMapUV" },
+            { "glowMap", "glowMapUV" },
+        };
+        std::vector<std::string> out;
+        for (const auto& step : steps)
+        {
+            bool changed = false;
+            for (std::string_view n : step)
+                changed = zero(n) || changed;
+            if (changed)
+                out.push_back(join());
+        }
+        return out;
+    }
+
+    std::size_t FallbackIndex::parse(std::string_view text)
+    {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < text.size();)
+        {
+            std::size_t e = text.find('\n', i);
+            if (e == std::string_view::npos)
+                e = text.size();
+            const std::string_view line = text.substr(i, e - i);
+            i = e + 1;
+            const std::size_t t1 = line.find('\t');
+            const std::size_t t2 = t1 == std::string_view::npos ? t1 : line.find('\t', t1 + 1);
+            if (t2 == std::string_view::npos || t1 == 0)
+                continue;
+            int set = 0;
+            bool ok = true;
+            for (char ch : line.substr(0, t1))
+            {
+                if (ch < '0' || ch > '9')
+                    ok = false;
+                set = set * 10 + (ch - '0');
+            }
+            const std::string hash(line.substr(t1 + 1, t2 - t1 - 1));
+            const std::string key(line.substr(t2 + 1));
+            if (!ok || hash.size() != 16 || key.empty())
+                continue;
+            mByKey[key].emplace_back(set, hash);
+            mSetOf.emplace(hash, set);
+            ++n;
+        }
+        return n;
+    }
+
+    int FallbackIndex::setOf(std::string_view hash16) const
+    {
+        const auto it = mSetOf.find(std::string(hash16));
+        return it == mSetOf.end() ? -1 : it->second;
+    }
+
+    std::string FallbackIndex::hashFor(std::string_view key, int set) const
+    {
+        const auto it = mByKey.find(std::string(key));
+        if (it == mByKey.end())
+            return {};
+        for (const auto& [s, h] : it->second)
+            if (s == set)
+                return h;
+        return {};
+    }
+
+    std::optional<FallbackIndex::Choice> FallbackIndex::choose(std::string_view vertKey, std::string_view fragKey, int set) const
+    {
+        const auto [vt, vd] = splitShaderKey(vertKey);
+        const auto [ft, fd] = splitShaderKey(fragKey);
+        if (set < 0 || vt.empty() || ft.empty() || vd != fd)
+            return std::nullopt;
+        for (const std::string& d : fallbackDefineSets(fd))
+        {
+            std::string vh = hashFor(std::string(vt) + "|" + d, set);
+            std::string fh = hashFor(std::string(ft) + "|" + d, set);
+            if (!vh.empty() && !fh.empty())
+                return Choice{ std::move(vh), std::move(fh), d };
+        }
+        return std::nullopt;
+    }
 }

@@ -43,6 +43,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace OmwWgpu
@@ -754,6 +755,40 @@ namespace OmwWgpu
     // hashed modules were never looked up (OT3-248: "wgsl miss: main <hash>" with the module baked).
     std::vector<std::string> wgslModuleCandidates(
         std::string_view templateName, std::string_view hash16, bool clipDistances, std::string_view stage = {});
+
+    // ---- nearest baked key (OT3-1801, coverage gap 7) -------------------------------------------
+    // A scene shader whose exact source the bake lacks used to draw nothing for the whole session.
+    // permutations.mjs records every ShaderManager key it expands, per global define set
+    // (GLOBAL_DEFINE_SETS index), and wgsl-bake.mjs writes the translated ones to wgsl/out/fallback.idx,
+    // one "<set>\t<hash16>\t<key>" line each. The engine tags each ShaderManager shader with its key
+    // (osg user value "omwKey"). On a miss the bridge drops optional defines in a fixed order until the
+    // vertex AND fragment keys of one set both exist (the pair must come from one program: varyings),
+    // in the set the session's hits come from. The look degrades (no relief, no glow) instead of a hole.
+    // Order: alphaToCoverage, specular, gloss, normal (with reconstructNormalZ/parallax/follows),
+    // detail, dark, decal, env, bump, emissive, glow; each step keeps the earlier drops.
+    std::vector<std::string> fallbackDefineSets(std::string_view defines);
+    // "compatibility/objects.frag|a=1|b=0" -> {"compatibility/objects.frag", "a=1|b=0"}
+    std::pair<std::string_view, std::string_view> splitShaderKey(std::string_view key);
+    class FallbackIndex
+    {
+    public:
+        // Returns the number of lines read; malformed lines are skipped.
+        std::size_t parse(std::string_view text);
+        bool empty() const { return mByKey.empty(); }
+        // The global define set a baked hash belongs to (-1 when it is not in the index).
+        int setOf(std::string_view hash16) const;
+        std::string hashFor(std::string_view key, int set) const;
+        // The nearest pair for a missed program: {vertex hash, fragment hash, defines}, or nullopt.
+        struct Choice
+        {
+            std::string vertHash, fragHash, defines;
+        };
+        std::optional<Choice> choose(std::string_view vertKey, std::string_view fragKey, int set) const;
+
+    private:
+        std::unordered_map<std::string, std::vector<std::pair<int, std::string>>> mByKey;
+        std::unordered_map<std::string, int> mSetOf;
+    };
 
     // ---- pipeline cache key -------------------------------------------------------------------
     // Vertex buffers a draw binds (WebGPU's default maxVertexBuffers is 8, fewer than OpenMW's

@@ -91,6 +91,7 @@
 #include <osg/observer_ptr>
 #include <osg/PolygonOffset>
 #include <osg/Program>
+#include <osg/ValueObject>
 #include <osg/State>
 #include <osg/Texture2D>
 #include <osg/Texture2DArray>
@@ -451,6 +452,7 @@ namespace
     {
         std::string templateName;
         std::string hash16;
+        std::string key; // OT3-1801: ShaderManager's permutation key (user value "omwKey"), empty for others
         std::string source; // as WebGL compiles it (for the miss record)
         const void* id = nullptr; // the module cache key: the osg::Shader, or this entry for a define variant
         std::string stage; // from the shader type: omwfx passes are named "main", no extension
@@ -489,6 +491,9 @@ namespace
         info.source = withShaderDefines(std::move(info.source), defineStr);
         if (!info.source.empty())
             info.hash16 = sha256Hex(info.source).substr(0, 16);
+        // A StateSet define variant (FORCE_OPAQUE, DISTORTION) is not in the fallback index: no key.
+        if (defineStr.empty())
+            sh->getUserValue("omwKey", info.key);
         // std::map nodes do not move, so a variant's address is a stable cache key; forgotten in
         // installSceneBridge's onDeleted with the shader.
         info.id = defineStr.empty() ? static_cast<const void*>(sh) : static_cast<const void*>(&info);
@@ -501,6 +506,7 @@ namespace
         ShaderSource s;
         s.templateName = info.templateName;
         s.hash16 = info.hash16;
+        s.key = info.key;
         s.glsl = &info.source;
         s.id = info.id;
         s.stage = info.stage;

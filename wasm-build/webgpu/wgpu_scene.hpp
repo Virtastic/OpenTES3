@@ -50,6 +50,7 @@ namespace OmwWgpu
         const std::string* glsl = nullptr; // that source, recorded on a miss for the WG5 corpus
         const void* id = nullptr; // the osg::Shader, for caching the lookup
         std::string_view stage; // "vert"/"frag"/"comp" from the osg::Shader type (omwfx names carry none)
+        std::string_view key; // OT3-1801: ShaderManager's permutation key, for the nearest-key fallback (may be empty)
     };
 
     struct TextureLevelData
@@ -475,6 +476,7 @@ namespace OmwWgpu
         // OT3-982: missingUniforms/missingTextures count only real misses (GL has a value or nobody
         // could tell); the GL-default and GL-unused ones are counted apart and listed by name.
         std::uint64_t missingModules = 0, missingUniforms = 0, missingTextures = 0;
+        std::uint64_t fallbackDraws = 0; // OT3-1801: drawn with the nearest baked key instead of skipped
         std::uint64_t glDefaultUniforms = 0, unusedUniforms = 0, glDefaultTextures = 0, unusedTextures = 0;
     };
 

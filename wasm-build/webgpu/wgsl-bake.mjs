@@ -111,7 +111,9 @@ export function loadCorpus(text) {
   // programs: [[vertHash, fragHash]] (host corpora from permutations.mjs; a browser capture has
   // none, and its modules then number their varyings on their own: see translate).
   const programs = (j.programs || []).filter(([v, f]) => seen.has(v) && seen.has(f));
-  return { keys: [...new Set(j.keys || [])], sources: [...seen.values()], programs };
+  // OT3-1801: [set, hash, key] per host-expanded source (permutations.mjs), for wgsl/out/fallback.idx.
+  const keyIndex = (j.keyIndex || []).filter(([, h]) => seen.has(h));
+  return { keys: [...new Set(j.keys || [])], sources: [...seen.values()], programs, keyIndex };
 }
 
 // GLSL ES 3.00 as WebGL compiles it -> what glslang accepts for a Vulkan (SPIR-V) target.
@@ -496,6 +498,14 @@ export function downloadCost(outDir, ok) {
   return sum;
 }
 
+// OT3-1801: the bridge's nearest-key index (scene_logic FallbackIndex): '<set>\t<hash16>\t<key>' per
+// translated ShaderManager source, so a missed key can fall back to a baked one of the same set.
+export function fallbackIndexText(keyIndex = [], ok = []) {
+  const have = new Set(ok.map((o) => o.hash));
+  const lines = [...new Set(keyIndex.filter(([, h]) => have.has(h)).map(([s, h, k]) => `${s}\t${h}\t${k}`))];
+  return lines.join('\n') + (lines.length ? '\n' : '');
+}
+
 function main(argv) {
   const arg = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : dflt; };
   // A browser capture (corpus.json) when there is one, else the host permutations
@@ -522,7 +532,7 @@ function main(argv) {
     mkdirSync(outDir, { recursive: true });
     mkdirSync(outDir, { recursive: true });
     for (const f of readdirSync(outDir)) { // no module of an older bake survives
-      if (/\.wgsl(\.reflect)?$|^manifest\.json$/.test(f)) rmSync(join(outDir, f));
+      if (/\.wgsl(\.reflect)?$|^manifest\.json$|^fallback\.idx$/.test(f)) rmSync(join(outDir, f));
     }
     const r = bake(corpus, tools, outDir);
     failed = r.failed;
@@ -533,6 +543,7 @@ function main(argv) {
       shaders: r.ok, programs: corpus.programs || [], failed: failed.map(({ hash, stage, step }) => ({ hash, stage, step })), size,
     };
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
+    writeFileSync(join(outDir, 'fallback.idx'), fallbackIndexText(corpus.keyIndex, r.ok));
     console.log(`translated ${r.ok.length}/${corpus.sources.length} (+${r.ok.filter((o) => o.clip).length} clip-distances variants): ${size.wgsl} bytes of WGSL (${size.wgslBrotli} brotli), ` +
       `${size.reflect} bytes of .reflect (${size.reflectBrotli} brotli), ${(corpus.programs || []).length} programs checked -> ${outDir}`);
   }

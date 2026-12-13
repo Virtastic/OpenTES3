@@ -19,6 +19,7 @@
 #include <unordered_map>
 
 #include <osg/Program>
+#include <osg/ValueObject>
 #include <osgViewer/Viewer>
 
 #include <components/debug/debuglog.hpp>
@@ -982,6 +983,16 @@ namespace Shader
             // Append shader source filename for debugging.
             static unsigned int counter = 0;
             shader->setName(std::format("{} {}", counter++, templateName));
+#ifdef __EMSCRIPTEN__
+            // OT3-1801: the permutation key (the recorder's format above) rides on the shader, so the
+            // WebGPU bridge can fall back to the nearest baked key when its exact source was not baked.
+            {
+                std::string key = templateName;
+                for (const auto& [k, v] : defines)
+                    key += "|" + k + "=" + v;
+                shader->setUserValue("omwKey", key);
+            }
+#endif
 
             mHotReloadManager->addShaderFiles(templateName, defines);
 

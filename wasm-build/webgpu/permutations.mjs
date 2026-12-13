@@ -728,7 +728,7 @@ export const GLOBAL_DEFINE_SETS = SHADOW_MAP_COUNTS.flatMap((n) => PBR_LITE_VALU
 // { keys, sources: [{hash, stage, source, template, key, labels}], programs, failed, log }.
 export function expandAll(perms = permutations(), globals = GLOBAL_DEFINE_SETS, work = join(TOOLS_DIR, 'build')) {
   const sets = Array.isArray(globals) ? globals : [globals];
-  const parts = sets.map((g, k) => expandWith(perms, g, work, k === 0));
+  const parts = sets.map((g, k) => expandWith(perms, g, work, k === 0, k));
   if (parts.length === 1) return parts[0];
   const keys = [...new Set(parts.flatMap((x) => x.keys))];
   const byHash = new Map();
@@ -739,18 +739,21 @@ export function expandAll(perms = permutations(), globals = GLOBAL_DEFINE_SETS, 
     }
   }
   const programs = [...new Set(parts.flatMap((x) => x.programs.map(([v, f]) => `${v}:${f}`)))].map((p) => p.split(':'));
-  return { keys, sources: [...byHash.values()], programs, failed: parts.flatMap((x) => x.failed), log: parts.map((x) => x.log).join('') };
+  return { keys, sources: [...byHash.values()], programs, failed: parts.flatMap((x) => x.failed), log: parts.map((x) => x.log).join(''),
+    keyIndex: parts.flatMap((x) => x.keyIndex) };
 }
 
 // One global define set (expandAll); the omwfx passes (globals-independent) only with `withFx`.
-function expandWith(perms, globals, work, withFx) {
+function expandWith(perms, globals, work, withFx, set = 0) {
   const bin = buildExpander();
   const spec = join(work, 'permutations.spec'), out = join(work, 'permutations.out');
   writeFileSync(spec, specText(globals, perms));
   const r = spawnSync(bin, [SHADER_DIR + '/', spec, out], { encoding: 'utf8' });
   if (r.status !== 0 && r.status !== 1) throw new Error(`shader_expand: ${r.stderr}`);
   const blocks = parseExpandOutput(readFileSync(out));
-  const failed = [], sources = [], seen = new Map(), keys = [], ends = new Map();
+  // OT3-1801: [set, hash, key] of every ShaderManager source (no StateSet defines), for the bridge's
+  // nearest-key fallback (wgsl-bake.mjs writes the translated ones to wgsl/out/fallback.idx).
+  const failed = [], sources = [], seen = new Map(), keys = [], ends = new Map(), keyIndex = [];
   for (const b of blocks) {
     const [t, d, label, ids, osgDefines] = perms[b.index];
     const key = permutationKey(t, d);
@@ -759,6 +762,7 @@ function expandWith(perms, globals, work, withFx) {
     const stage = t.endsWith('.vert') ? 'vert' : t.endsWith('.frag') ? 'frag' : 'comp';
     b.source = withOsgDefines(b.source, osgDefines);
     const hash = hashSource(b.source);
+    if (!osgDefines) keyIndex.push([set, hash, key]);
     for (const id of ids || []) {
       if (!ends.has(id)) ends.set(id, {});
       ends.get(id)[stage] = hash;
@@ -787,13 +791,14 @@ function expandWith(perms, globals, work, withFx) {
     }
   }
   const programs = [...new Set([...ends.values()].filter((p) => p.vert && p.frag).map((p) => `${p.vert}:${p.frag}`))].map((s) => s.split(':'));
-  return { keys, sources, programs, failed, log: r.stderr };
+  return { keys, sources, programs, failed, log: r.stderr, keyIndex };
 }
 
 // The corpus in the capture's format (wgsl-bake.mjs loadCorpus), plus where each source came from.
 export function toCorpus(x) {
   return {
     format: 'omw-shaderlog/1', origin: 'host permutations (wasm-build/webgpu/permutations.mjs)', keys: x.keys, programs: x.programs,
+    keyIndex: x.keyIndex || [],
     sources: x.sources.map((s) => ({ hash: s.hash, stage: s.stage === 'vert' ? 35633 : 35632, template: s.template, key: s.key, labels: s.labels, source: s.source })),
   };
 }

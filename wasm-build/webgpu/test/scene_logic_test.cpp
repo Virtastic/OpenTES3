@@ -832,6 +832,39 @@ int main()
         CHECK((comp == std::vector<std::string>{ "templates/core/ripples_simulate.comp.wgsl" }));
     });
 
+    run("OT3-1801: nearest baked key for a missed scene shader", [] {
+        const std::string D = "alphaToCoverage=0|diffuseMap=1|diffuseMapUV=0|glowMap=0|glowMapUV=0|normalMap=1|normalMapUV=1|"
+                              "reconstructNormalZ=1|specularMap=1|specularMapUV=2|specularMapFollowsDiffuse=0";
+        const std::vector<std::string> sets = fallbackDefineSets(D);
+        // specular first, then normal (with reconstructNormalZ); unchanged steps are left out
+        CHECK_EQ(sets.size(), std::size_t(2));
+        CHECK(sets[0].find("specularMap=0|specularMapUV=0") != std::string::npos && sets[0].find("normalMap=1") != std::string::npos);
+        CHECK(sets[1].find("normalMap=0|normalMapUV=0|reconstructNormalZ=0") != std::string::npos);
+        CHECK(fallbackDefineSets("").empty());
+        CHECK((splitShaderKey("compatibility/objects.frag|a=1") == std::pair<std::string_view, std::string_view>{ "compatibility/objects.frag", "a=1" }));
+
+        FallbackIndex idx;
+        const std::string plain = sets[1];
+        const std::string text = "0\taaaaaaaaaaaaaaaa\tcompatibility/objects.vert|" + plain + "\n"
+            + "0\tbbbbbbbbbbbbbbbb\tcompatibility/objects.frag|" + plain + "\n"
+            + "1\tcccccccccccccccc\tcompatibility/objects.vert|" + plain + "\n"
+            + "1\tdddddddddddddddd\tcompatibility/objects.frag|" + plain + "\n"
+            + "0\teeeeeeeeeeeeeeee\tcompatibility/objects.frag|" + sets[0] + "\n" // frag only: not a program
+            + "x\tffffffffffffffff\tbad\nmalformed line\n";
+        CHECK_EQ(idx.parse(text), std::size_t(5));
+        CHECK_EQ(idx.setOf("cccccccccccccccc"), 1);
+        CHECK_EQ(idx.setOf("0000000000000000"), -1);
+        const auto c0 = idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + D, 0);
+        CHECK(c0 && c0->vertHash == "aaaaaaaaaaaaaaaa" && c0->fragHash == "bbbbbbbbbbbbbbbb" && c0->defines == plain);
+        const auto c1 = idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + D, 1);
+        CHECK(c1 && c1->vertHash == "cccccccccccccccc");
+        // unknown set, mismatched stage defines, nothing left to drop: no fallback (a true miss)
+        CHECK(!idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + D, 2));
+        CHECK(!idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + plain, 0));
+        CHECK(!idx.choose("compatibility/objects.vert|" + plain, "compatibility/objects.frag|" + plain, 0));
+        CHECK(!idx.choose("", "", 0));
+    });
+
     run("particle quads (WG7: rain/snow through the vertex ring)", [] {
         ParticleIn p;
         p.center[0] = 10;

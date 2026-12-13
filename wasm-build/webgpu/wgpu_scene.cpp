@@ -33,6 +33,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <tuple>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -802,6 +803,12 @@ namespace OmwWgpu
         std::vector<std::uint64_t>* noteRecord = nullptr;
 
         std::map<std::pair<const void*, bool>, std::shared_ptr<Module>> moduleByShader;
+        // OT3-1801: the nearest-key fallback (scene_logic FallbackIndex, wgsl/out/fallback.idx), loaded on the
+        // first lookup; fallbackSet is the global define set of the latest indexed hit (the session's globals).
+        FallbackIndex fallbackIdx;
+        bool fallbackLoaded = false;
+        int fallbackSet = -1;
+        std::map<std::tuple<const void*, const void*, bool>, std::pair<std::shared_ptr<Module>, std::shared_ptr<Module>>> fallbackByPair;
         std::unordered_map<std::string, std::shared_ptr<Module>> moduleByPath;
         std::set<std::string> missingLogged;
         std::map<std::pair<const Module*, const Module*>, std::unique_ptr<Program>> programs;
@@ -1531,7 +1538,7 @@ namespace OmwWgpu
             return m;
         }
 
-        std::shared_ptr<Module> moduleFor(const ShaderSource& s, bool clipDistances)
+        std::shared_ptr<Module> moduleFor(const ShaderSource& s, bool clipDistances, bool quiet = false)
         {
             const auto cacheKey = std::make_pair(s.id, clipDistances);
             if (auto it = moduleByShader.find(cacheKey); it != moduleByShader.end())
@@ -1540,7 +1547,73 @@ namespace OmwWgpu
             for (const std::string& rel : wgslModuleCandidates(s.templateName, s.hash16, clipDistances, s.stage))
                 if ((m = loadModule(rel)))
                     break;
-            if (!m)
+            if (m && !s.key.empty())
+            {
+                // OT3-1801: which global define set this session's shaders come from.
+                loadFallbackIndex();
+                if (const int set = fallbackIdx.setOf(s.hash16); set >= 0)
+                    fallbackSet = set;
+            }
+            if (!m && !quiet)
+                logMiss(s);
+            moduleByShader[cacheKey] = m;
+            return m;
+        }
+
+        void loadFallbackIndex()
+        {
+            if (fallbackLoaded)
+                return;
+            fallbackLoaded = true;
+            std::string text;
+            if (readFile(wgslRoot + "/fallback.idx", text))
+                fallbackIdx.parse(text);
+        }
+
+        // OT3-1801: a scene program whose exact modules the bake lacks draws with the nearest baked key of
+        // the same template pair and global define set (FallbackIndex::choose), logged once per key; a pair
+        // with no such key is a true miss (logMiss: "[gpu] wgsl miss", which sends the page to WebGL2).
+        std::pair<std::shared_ptr<Module>, std::shared_ptr<Module>> fallbackPair(
+            const ShaderSource& v, const ShaderSource& f, bool clipDistances)
+        {
+            const auto cacheKey = std::make_tuple(v.id, f.id, clipDistances);
+            if (auto it = fallbackByPair.find(cacheKey); it != fallbackByPair.end())
+                return it->second;
+            std::pair<std::shared_ptr<Module>, std::shared_ptr<Module>> out;
+            loadFallbackIndex();
+            if (const auto c = fallbackIdx.choose(v.key, f.key, fallbackSet))
+            {
+                ShaderSource fv = v, ff = f;
+                fv.hash16 = c->vertHash;
+                ff.hash16 = c->fragHash;
+                std::shared_ptr<Module> vm, fm;
+                for (const std::string& rel : wgslModuleCandidates(fv.templateName, fv.hash16, clipDistances, fv.stage))
+                    if ((vm = loadModule(rel)))
+                        break;
+                for (const std::string& rel : wgslModuleCandidates(ff.templateName, ff.hash16, false, ff.stage))
+                    if ((fm = loadModule(rel)))
+                        break;
+                if (vm && fm)
+                {
+                    out = { vm, fm };
+                    logOnce("fallback:" + std::string(f.key),
+                        "[gpu] wgsl fallback: " + std::string(f.templateName) + " " + std::string(f.hash16) + " -> "
+                            + c->fragHash + " (" + c->defines + ")");
+                }
+            }
+            if (!out.first)
+            {
+                if (!moduleFor(v, clipDistances, true))
+                    logMiss(v);
+                if (!moduleFor(f, false, true))
+                    logMiss(f);
+            }
+            fallbackByPair[cacheKey] = out;
+            return out;
+        }
+
+        void logMiss(const ShaderSource& s)
+        {
             {
                 // The WG5 corpus input: what a WebGPU run asked for and the bake did not have, in
                 // the omw-shaderlog/1 source shape (window.omwShaderDump can merge it).
@@ -1556,8 +1629,6 @@ namespace OmwWgpu
                 }, templateName.c_str(), hash16.c_str(), glsl.c_str());
                 // clang-format on
             }
-            moduleByShader[cacheKey] = m;
-            return m;
         }
 
         // ---- programs (bind group + pipeline layouts) ---------------------------------------
@@ -4503,12 +4574,20 @@ namespace OmwWgpu
         else if (!(pm.prog && draw.vertex.id && draw.fragment.id && pm.vsId == draw.vertex.id && pm.fsId == draw.fragment.id
                 && pm.clip == clipHw))
         {
-            const auto vsp = I.moduleFor(draw.vertex, clipHw);
-            const auto fsp = I.moduleFor(draw.fragment, false);
+            auto vsp = I.moduleFor(draw.vertex, clipHw, true);
+            auto fsp = I.moduleFor(draw.fragment, false, true);
             if (!vsp || !fsp)
             {
-                ++I.stats.missingModules;
-                return skip();
+                // OT3-1801: the nearest baked key before a skip (missingModules counts true misses only).
+                auto fb = I.fallbackPair(draw.vertex, draw.fragment, clipHw);
+                if (!fb.first)
+                {
+                    ++I.stats.missingModules;
+                    return skip();
+                }
+                ++I.stats.fallbackDraws;
+                vsp = std::move(fb.first);
+                fsp = std::move(fb.second);
             }
             pm = Impl::ProgramMemo{ draw.vertex.id, draw.fragment.id, clipHw, vsp.get(), fsp.get(), I.programFor(vsp, fsp) };
         }
@@ -5643,6 +5722,8 @@ namespace OmwWgpu
         }
         I.moduleByShader.erase({ id, false });
         I.moduleByShader.erase({ id, true });
+        for (auto it = I.fallbackByPair.begin(); it != I.fallbackByPair.end();) // OT3-1801: same address rule
+            it = (std::get<0>(it->first) == id || std::get<1>(it->first) == id) ? I.fallbackByPair.erase(it) : std::next(it);
         I.programMemo = Impl::ProgramMemo(); // OT3-983: a new shader may come back at this address
         ++I.recordEpoch; // OT3-1029 (round 8): no kept draw record names what went
         // WG9: a cascade texture; its array goes when it held the last cascade.
