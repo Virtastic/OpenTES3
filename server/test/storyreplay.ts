@@ -73,6 +73,7 @@ export async function rig() {
     creditItem: (m: Player, item: string, n: number) => { const i = st[m.charId]!.items; i[low(item)] = (i[low(item)] ?? 0) + n; },
     finishingStage: has(t.questFinishing), choiceStage: has(t.choiceStages), dreamStage: has(t.dreamStages), bodyStage: has(t.bodyStages), journeyStage: has(t.journeyStages),
     unwrittenStage: has(t.unwrittenStages), pickStage: has(t.pickStages), otherEnding: grouped(t.endingGroups), choiceBetween: grouped(t.choiceGroups),
+    endingContinues: (q: string, x: number, y: number) => { for (const todo = [x], seen = new Set<number>(); todo.length > 0;) { const s = todo.pop()!; if (seen.has(s)) continue; seen.add(s); for (const n of t.finishChains.get(q)?.get(s) ?? []) { if (n === y) return true; todo.push(n); } } return false; },
     globalDefault: (g: string) => D.globals.get(low(g)) } as unknown as ConstructorParameters<typeof Quests>[0]);
   const doc = (n: string): any => players.getCached(n)!;
   const stage = (n: string, q: string): number | undefined => doc(n).journal?.[q];
@@ -130,6 +131,8 @@ export async function replayStory(spec: Spec): Promise<string[]> {
   let cell = low(spec.start);
   const places = (id: string) => [...r.db.placed.values()].filter((p) => p.id === low(id));
   const moved = (npc: string, to: string): boolean => { // a line or script sends them there
+    const walk = new RegExp(`"?${npc.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"?\\s*->\\s*position\\s+(-?\\d+)[\\s,]+(-?\\d+)`, 'gi'); // into the open: the cell of the coordinates
+    for (const x of r.db.scripts.values()) for (const [, px, py] of String(x).matchAll(walk)) if (`${Math.floor(Number(px) / 8192)},${Math.floor(Number(py) / 8192)}` === to) return true;
     const re = new RegExp(`"?${npc.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"?\\s*->\\s*positioncell[^\\n]*"${to.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"`, 'i');
     return [...r.db.scripts.values()].some((x) => re.test(String(x))) || [...r.db.dials.values()].some((d) => [...d.infos.values()].some((i) => re.test(i.result)
       || (i.actor === npc && new RegExp(`(aifollowcell|aiescortcell|positioncell)[^\\n]*"${to.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"`, 'i').test(i.result))));

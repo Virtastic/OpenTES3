@@ -10,7 +10,7 @@ import { journeyRow, journeyText, scenarioExports, scenarioFile, skipWithout } f
 import { replayStory, storySkip, type Spec } from './storyreplay';
 
 // STORY=s2058 replays one of them.
-const IDS = ['s2057', 's2058', 's2059', 's2060', 's2061'].filter((id) => !process.env.STORY || process.env.STORY.split(',').includes(id));
+const IDS = ['s2057', 's2058', 's2059', 's2060', 's2061', 's2062', 's2063'].filter((id) => !process.env.STORY || process.env.STORY.split(',').includes(id));
 for (const id of IDS) {
   const gone = skipWithout(scenarioFile(id));
   test(`${id}: every beat replayed for both friends, on the retail masters and the server's credit`, { skip: gone || storySkip() }, async () => {
