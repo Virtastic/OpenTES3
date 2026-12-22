@@ -38,4 +38,4 @@ before this change has no `dialogueCasts`, and the order is then refused as befo
   refusals (no conversation, another speaker's spell, another target) passed on both sides.
 - Lua runner "finding 1375": the sim peer casts it at the talker's body, and refuses another actor.
 - The table made from the three retail files holds exactly the five lines above.
-- Not played in a game. Needs an engine rebake, and a server and tables rebuild (peer image).
+- Not played in a game (`s2157` is written and unrun). Needs an engine rebake, and a server and tables rebuild (peer image).
