@@ -1,0 +1,38 @@
+# 1398: a view that is not a number froze the page for good
+
+- **Where:** any cull of the scene: `mwrender/camera.cpp`, `sceneutil/mwshadowtechnique.cpp`, `terrain/viewdata.cpp`,
+  and OSG's messages in `apps/openmw/main.cpp`.
+- **What the player sees:** the picture stops and the page never answers again; only a reload helps.
+- **Seen:** twice in the harness, never explained at the time: `s1481` on 2026-12-04 (hotfix 12, WebGL2, ten minutes after the
+  client's second death) and `s131` on 2026-12-22 (fa9f1157, WebGPU, the host, idle, as the friend was moved to the sea bed). So neither the
+  renderer nor script classes matter. The live log of the nine days before 2026-12-22 has no such line and no session that ended
+  after a long silence; a page stuck like this cannot send its lines, so the count alone proves nothing.
+- **Why it never ended (proved):**
+  - OSG writes eight lines on the console for each object of each frame. In the two floods that took 1 to 7 ms an object, so a
+    few thousand objects are a frame of many seconds, in every frame.
+  - A terrain tile is at distance 0 from an eye that is not a number, and no earlier view is ever near enough to it to be used
+    again: every tile of the island at full detail, anew in every frame (64 tiles became 65,536 of 65,536 in the host test).
+  - The size of the sun's shadow map only grows: one frame without a real size would have kept it infinite for good.
+- **Where the first bad number comes from: not found.** The first lines of both floods are lost to the log ring, and the message
+  does not say which camera it was. The objects named are parts of tall trees and no terrain, which fits a shadow camera as well as
+  the main one.
+  - *Shown to be possible:* one object more than about 1e19 units away makes the scene's bounding sphere infinite, and the
+    shadow view, which starts at the scene's edge, not a number, while the main picture is still right. Which object would be so
+    far away is not known.
+  - *Checked, no bad number:* the camera's sphere cast (5 million casts of the idle camera through Seyda Neen and past every solid retail model, 61
+    million hits on single retail triangles, on the real Bullet in double precision); the arcsine of head tracking (300 million);
+    the retail files (357,692 placed
+    objects, 7,319 meshes: none far away or broken), so it is made while playing; the camera's own smoothing and the sun's direction (read).
+- **Fix:** a value that is not a number, or too large to be a coordinate, is refused where it enters, and the last good one stays:
+  - the camera (place, angles, distance): the last good view stays on the screen, and what the camera carries from frame to frame
+    is reset, so that one bad frame does not last;
+  - bodies: a physics step, `moveObject` and `rotateObject`;
+  - the shadow view: a scene without a size is replaced by the view's own reach; a frustum or a sun that is not a number draws no shadow;
+  - terrain: such an eye builds nothing and keeps the tiles it had.
+- **What the log says next time:** one line, at most once a minute, that begins `Refused, not a number:` and names the value: for the
+  camera all its parts, for a body its id and place, for the scene the path down to the object without a size.
+- **OSG's messages:** at most 200 in 10 seconds, then one line that says how many were not written. Fatal ones always pass.
+- **Proof:** `viewnan1398.test.ts` with `wasm-build/nanview-hosttest` (the engine's own terrain files): 7 checks fail on the old
+  code. The camera, body and shadow guards are pinned in the source and passed the syntax gate; they have not run in an engine.
+- **Needs:** an engine rebake and a peer rebuild. Then `s131` and `s1481`: search their client logs for `Refused, not a number`.
+  Plane OT3-2601.

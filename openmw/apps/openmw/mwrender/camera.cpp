@@ -4,9 +4,13 @@
 
 #include <cstdlib>
 
+#include <string>
+
 #include <osg/Camera>
 
+#include <components/debug/debuglog.hpp>
 #include <components/misc/mathutil.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 
@@ -153,6 +157,11 @@ namespace MWRender
             osg::Vec3d recalculatedTrackedPosition = calculateTrackedPosition();
             pos = calculateFirstPersonPosition(recalculatedTrackedPosition);
         }
+        if (!Misc::usable3(pos) || !Misc::usable3(forward) || !Misc::usable3(up))
+        {
+            sayUnusable("the view", pos);
+            return; // the last good view stays on the screen
+        }
         cam->setViewMatrixAsLookAt(pos, pos + forward, up);
         mViewMatrix = cam->getViewMatrix();
         mProjectionMatrix = cam->getProjectionMatrix();
@@ -173,6 +182,58 @@ namespace MWRender
         if (!paused)
             updateFocalPointOffset(duration);
         updatePosition();
+        keepUsable();
+    }
+
+    // Finding 1398: a page whose eye was not a number never answered again: each object of each frame was
+    // reported on the console and the terrain built the whole island. Such a place is refused, the last good
+    // one stays, and what the camera itself remembers from frame to frame is put right, or one bad frame
+    // would last for good.
+    void Camera::keepUsable()
+    {
+        const bool angles = Misc::usable(mPitch) && Misc::usable(mYaw) && Misc::usable(mRoll)
+            && Misc::usable(mExtraPitch) && Misc::usable(mExtraYaw) && Misc::usable(mExtraRoll);
+        if (angles && Misc::usable3(mPosition) && Misc::usable(mCameraDistance))
+        {
+            mGoodPosition = mPosition;
+            return;
+        }
+        sayUnusable("the camera", mPosition);
+
+        for (float* v : { &mPitch, &mYaw, &mRoll, &mExtraPitch, &mExtraYaw, &mExtraRoll, &mCameraDistance,
+                 &mPreferredCameraDistance })
+            if (!Misc::usable(*v))
+                *v = 0.f;
+        if (!Misc::usable3(mFirstPersonOffset))
+            mFirstPersonOffset = osg::Vec3f();
+        if (!Misc::usable3(mDeferredRotation))
+            mDeferredRotation = osg::Vec3f();
+        if (!Misc::usable(mFocalPointTargetOffset.x()) || !Misc::usable(mFocalPointTargetOffset.y()))
+            mFocalPointTargetOffset = osg::Vec2d();
+        mFocalPointCurrentOffset = mFocalPointTargetOffset;
+        mFocalPointTransitionSpeed = mPreviousTransitionSpeed = mPreviousExtraOffset = osg::Vec2d();
+        mPreviousTransitionInfluence = 0.f;
+        mPosition = mGoodPosition;
+    }
+
+    void Camera::sayUnusable(std::string_view where, const osg::Vec3d& position) const
+    {
+        static Misc::SayRarely say;
+        if (!say.due(Misc::steadySeconds()))
+            return;
+        const auto vec = [](const auto& v) {
+            return "(" + std::to_string(v.x()) + " " + std::to_string(v.y()) + " " + std::to_string(v.z()) + ")";
+        };
+        Log(Debug::Error) << "Refused, not a number: " << where << " at " << vec(position) << ", mode "
+                          << static_cast<int>(mMode) << ", tracked " << vec(mTrackedPosition) << ", body "
+                          << (mTrackingPtr.isEmpty() ? std::string("none")
+                                                     : vec(mTrackingPtr.getRefData().getPosition().asVec3()) + " turned "
+                                         + vec(mTrackingPtr.getRefData().getPosition().asRotationVec3()))
+                          << ", height scale " << mHeightScale << ", first person offset " << vec(mFirstPersonOffset)
+                          << ", focal offset (" << mFocalPointCurrentOffset.x() << " " << mFocalPointCurrentOffset.y()
+                          << "), distance " << mCameraDistance << " of " << mPreferredCameraDistance << ", pitch "
+                          << mPitch << "+" << mExtraPitch << ", yaw " << mYaw << "+" << mExtraYaw << ", roll " << mRoll
+                          << "+" << mExtraRoll << "; seen " << say.count() << " times. The last good view stays.";
     }
 
     osg::Vec3d Camera::calculateFirstPersonPosition(const osg::Vec3d& trackedPosition) const

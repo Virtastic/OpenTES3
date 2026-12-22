@@ -4,6 +4,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/convert.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/resource/bulletshape.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 
@@ -207,6 +208,19 @@ namespace MWPhysics
         applyOffsetChange();
         if (worldPositionChanged || mSkipSimulation)
             return true;
+        if (!Misc::usable3(position))
+        {
+            // Finding 1398: the step went wrong. The body stays where it was, and "changed" makes the step take
+            // that place back, or the next one would start from nowhere again.
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: the physics step of " << mPtr.getCellRef().getRefId()
+                                  << " to (" << position.x() << " " << position.y() << " " << position.z() << ") from ("
+                                  << mPosition.x() << " " << mPosition.y() << " " << mPosition.z() << "), force ("
+                                  << mForce.x() << " " << mForce.y() << " " << mForce.z() << "); seen " << say.count()
+                                  << " times. The body stays.";
+            return true;
+        }
         mPreviousPosition = mPosition;
         mPosition = position;
         return mPreviousPosition != mPosition;
@@ -214,6 +228,8 @@ namespace MWPhysics
 
     void Actor::adjustPosition(const osg::Vec3f& offset)
     {
+        if (!Misc::usable3(offset)) // finding 1398; World::moveObject says it
+            return;
         std::scoped_lock lock(mPositionMutex);
         mPositionOffset += offset;
     }
@@ -278,7 +294,7 @@ namespace MWPhysics
 
     void Actor::setInertialForce(const osg::Vec3f& force)
     {
-        mForce = force;
+        mForce = Misc::usable3(force) ? force : osg::Vec3f(); // finding 1398
     }
 
     void Actor::setOnGround(bool grounded)

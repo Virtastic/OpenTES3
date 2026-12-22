@@ -3,6 +3,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include <osg/Matrix>
 #include <osg/Vec3>
@@ -165,6 +166,11 @@ namespace MWRender
         osg::Vec3d getFocalPointOffset() const;
         void updateFocalPointOffset(float duration);
         void updatePosition();
+
+        // Finding 1398: a view that is not a number is never handed on (see camera.cpp).
+        void keepUsable();
+        void sayUnusable(std::string_view where, const osg::Vec3d& position) const;
+        osg::Vec3d mGoodPosition;
 
         osg::ref_ptr<osg::Callback> mUpdateCallback;
 

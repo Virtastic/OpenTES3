@@ -39,6 +39,7 @@
 #include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/mathutil.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
@@ -123,6 +124,22 @@
 
 namespace MWWorld
 {
+    // Finding 1398: a place or a turn that is not a number is refused, whoever asks: the old one stays.
+    static bool usableFor(const Ptr& ptr, const osg::Vec3f& v, std::string_view what)
+    {
+        if (Misc::usable3(v))
+            return true;
+        static Misc::SayRarely say;
+        if (say.due(Misc::steadySeconds()))
+        {
+            const ESM::Position& pos = ptr.getRefData().getPosition();
+            Log(Debug::Error) << "Refused, not a number: a " << what << " (" << v.x() << " " << v.y() << " " << v.z()
+                              << ") for " << ptr.getCellRef().getRefId() << " at (" << pos.pos[0] << " " << pos.pos[1]
+                              << " " << pos.pos[2] << "); seen " << say.count() << " times. It stays as it was.";
+        }
+        return false;
+    }
+
     namespace
     {
         std::vector<std::pair<GlobalVariableName, ESM::Variant>> generateDefaultGlobals()
@@ -1085,6 +1102,9 @@ namespace MWWorld
     MWWorld::Ptr World::moveObject(
         const Ptr& ptr, CellStore* newCell, const osg::Vec3f& position, bool movePhysics, bool keepActive)
     {
+        if (!usableFor(ptr, position, "place"))
+            return ptr;
+
         ESM::Position pos = ptr.getRefData().getPosition();
         std::memcpy(pos.pos, &position, sizeof(osg::Vec3f));
         ptr.getRefData().setPosition(pos);
@@ -1203,6 +1223,9 @@ namespace MWWorld
 
     MWWorld::Ptr World::moveObject(const Ptr& ptr, const osg::Vec3f& position, bool movePhysics, bool moveToActive)
     {
+        if (!usableFor(ptr, position, "place")) // before it is made into a cell
+            return ptr;
+
         CellStore* cell = ptr.getCell();
         ESM::RefId worldspaceId
             = cell->isExterior() ? cell->getCell()->getWorldSpace() : ESM::Cell::sDefaultWorldspaceId;
@@ -1256,6 +1279,9 @@ namespace MWWorld
 
     void World::rotateObject(const Ptr& ptr, const osg::Vec3f& rot, MWBase::RotationFlags flags)
     {
+        if (!usableFor(ptr, rot, "turn"))
+            return;
+
         ESM::Position pos = ptr.getRefData().getPosition();
         float* objRot = pos.rot;
         if (flags & MWBase::RotationFlag_adjust)

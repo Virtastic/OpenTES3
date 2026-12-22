@@ -17,6 +17,7 @@
 #include <components/loadinglistener/reporter.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/mathutil.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 
@@ -599,6 +600,9 @@ namespace Terrain
     void QuadTreeWorld::preload(View* view, const osg::Vec3f& viewPoint, const osg::Vec4i& grid,
         std::atomic<bool>& abort, Loading::Reporter& reporter)
     {
+        if (!Misc::usable3(viewPoint)) // finding 1398, see ViewDataMap::getViewData
+            return;
+
         ensureQuadTreeBuilt();
         const float cellWorldSize = mStorage->getCellWorldSize(mWorldspace);
 

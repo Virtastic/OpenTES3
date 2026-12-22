@@ -44,7 +44,8 @@ namespace SceneUtil::WebShadowFit
     inline Ortho fit(double originSide, double originUp, double boxCx, double boxCy, double radius, double mapRes, double& latch)
     {
         Ortho o;
-        double half = pow2Ceil(radius);
+        // Finding 1398: the latch only grows, so one frame without a real radius would keep it for good.
+        double half = radius < 1e9 ? pow2Ceil(radius) : 1.0;
         if (half < latch)
             half = latch;
         else

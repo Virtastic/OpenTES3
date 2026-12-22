@@ -2,6 +2,8 @@
 
 #include "quadtreenode.hpp"
 
+#include <components/misc/notanumber.hpp>
+
 #include <algorithm>
 
 namespace Terrain
@@ -139,6 +141,12 @@ namespace Terrain
         else
             vd = found->second;
         needsUpdate = false;
+
+        // Finding 1398: an eye that is not a number is at no distance from every tile, and no view is ever near
+        // enough to it to be used again: the whole island was built at full detail, in every frame. The tiles of
+        // the last good eye stay (none, for a camera that never had one).
+        if (!Misc::usable3(viewPoint))
+            return vd;
 
         if (!(vd->suitableToUse(activeGrid)
                 && (vd->getViewPoint() - viewPoint).length2() < mReuseDistance * mReuseDistance

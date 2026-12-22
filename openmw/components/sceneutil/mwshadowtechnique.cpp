@@ -37,7 +37,9 @@
 #include "webshadowfit.hpp"
 #endif
 
+#include <components/debug/debuglog.hpp>
 #include <components/misc/constants.hpp>
+#include <components/misc/notanumber.hpp>
 
 #if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
 namespace
@@ -63,6 +65,29 @@ namespace {
 
 using namespace osgShadow;
 using namespace SceneUtil;
+
+// Finding 1398: the way down to the node that makes the scene's bound useless, for the log.
+std::string unusableBoundPath(const osg::Node& node, int depth = 0)
+{
+    std::string path = std::string(node.className()) + " \"" + node.getName() + "\"";
+    if (const osg::Transform* t = node.asTransform())
+    {
+        osg::Matrix m;
+        t->computeLocalToWorldMatrix(m, nullptr);
+        path += " at (" + std::to_string(m.getTrans().x()) + " " + std::to_string(m.getTrans().y()) + " "
+            + std::to_string(m.getTrans().z()) + ")";
+    }
+    const osg::Group* group = node.asGroup();
+    if (group == nullptr || depth > 24)
+        return path;
+    for (unsigned int i = 0; i < group->getNumChildren(); ++i)
+    {
+        const osg::BoundingSphere& b = group->getChild(i)->getBound();
+        if (b.valid() && (!Misc::usable3(b.center()) || !Misc::usable(b.radius())))
+            return path + " > " + unusableBoundPath(*group->getChild(i), depth + 1);
+    }
+    return path;
+}
 
 #define dbl_max std::numeric_limits<double>::max()
 
@@ -2137,7 +2162,36 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
 
         OSG_INFO<<"before bs xMin="<<xMin<<", xMax="<<xMax<<", yMin="<<yMin<<", yMax="<<yMax<<", zMin="<<zMin<<", zMax="<<zMax<<std::endl;
 
+        if (!Misc::usable3(frustum.center) || !Misc::usable3(positionedLight.lightDir))
+        {
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: a shadow view, frustum centre (" << frustum.center.x() << " "
+                                  << frustum.center.y() << " " << frustum.center.z() << "), eye (" << frustum.eye.x() << " "
+                                  << frustum.eye.y() << " " << frustum.eye.z() << "), light (" << positionedLight.lightDir.x()
+                                  << " " << positionedLight.lightDir.y() << " " << positionedLight.lightDir.z() << "); seen "
+                                  << say.count() << " times. No shadow is drawn.";
+            return false;
+        }
+
         osg::BoundingSphere bs = _shadowedScene->getBound();
+        if (!Misc::usable3(bs.center()) || !Misc::usable(bs.radius()))
+        {
+            // Finding 1398: one object somewhere past 1e19 units makes the radius of the whole scene infinite, and
+            // the shadow view, which starts at the scene's edge towards the sun, not a number: every caster of
+            // every frame was reported on the console, and the page never answered again. The view's own reach
+            // and the casters towards the sun stand in for the scene.
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: the scene's bound, centre (" << bs.center().x() << " "
+                                  << bs.center().y() << " " << bs.center().z() << ") radius " << bs.radius() << ", from "
+                                  << unusableBoundPath(*_shadowedScene) << "; seen " << say.count()
+                                  << " times. Shadows go on without it.";
+            double reach = 0.0;
+            for (const osg::Vec3d& corner : frustum.corners)
+                reach = osg::maximum(reach, (corner - frustum.center).length());
+            bs = osg::BoundingSphere(frustum.center, static_cast<float>(reach + 16384.0));
+        }
         osg::Vec3d modelCenterRelativeFrustumCenter(bs.center()-frustum.center);
         osg::Vec3d modelCenterInLightCoords(modelCenterRelativeFrustumCenter*lightSide,
                                             modelCenterRelativeFrustumCenter*lightUp,
