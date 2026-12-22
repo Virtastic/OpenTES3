@@ -21,7 +21,7 @@ WebAssembly, with a server that owns the world. By [Virtastic](https://virtastic
 [![YouTube](https://img.shields.io/badge/YouTube-Virtastic-FF0000?logo=youtube&logoColor=white)](https://www.youtube.com/@Virtastic-Apps)
 [![Reddit](https://img.shields.io/badge/Reddit-r%2Fvirtastic-FF4500?logo=reddit&logoColor=white)](https://www.reddit.com/r/virtastic)
 ![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPLv3-blue)
-![Platform: Chrome desktop](https://img.shields.io/badge/browser-Chrome%20%2F%20Chromium-brightgreen)
+![Platform: Chrome, Edge, or Firefox desktop](https://img.shields.io/badge/browser-Chrome%20%2F%20Edge%20%2F%20Firefox-brightgreen)
 
 > **openmw-web is now OpenTES3.** This repository was renamed from `openmw-web` on 2026-12-01
 > for the 2.0 release: a massive overhaul from a browser port into one shared Morrowind world.
@@ -89,7 +89,7 @@ gateway with no player app keeps the sign-in page at `/`.
 
 ## Playing
 
-Open [play.opentes3.com](https://play.opentes3.com) in desktop Chrome, pick **Morrowind Online**
+Open [play.opentes3.com](https://play.opentes3.com) in desktop Chrome, Edge or Firefox, pick **Morrowind Online**
 and sign in with Google or Discord - those are the only sign-ins, and accounts are keyed on the provider's stable ID,
 never your email. The first time, upload `Morrowind.esm`, `Tribunal.esm` and `Bloodmoon.esm` as proof
 that you own the game (Game of the Year edition); after that the server streams the game data to your browser, on any machine. Create a
@@ -103,7 +103,7 @@ lighter hardware.
 
 - **The ownership check refuses my file.** Upload the three `.esm` files from your own
   install's `Data Files` folder (Steam, GOG or disc); mods and edited masters are refused.
-- **Stuck on loading.** Check the browser requirement below; Firefox, Safari and mobile do
+- **Stuck on loading.** Check the browser requirement below; Safari and mobile do
   not work.
 
 More help: [Discord](https://discord.gg/PzFfDkbSue).

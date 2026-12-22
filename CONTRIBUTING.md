@@ -6,15 +6,17 @@ Thanks for your interest in OpenTES3!
 
 - **Bug reports** → [Issues](https://github.com/Virtastic/OpenTES3/issues).
   Use the bug template — browser, GPU, and the URL/flags you ran with matter a
-  lot here (this project is Chrome/Chromium-only by design).
+  lot here (desktop Chrome/Edge 133+ and Firefox 134+ are supported; Safari and
+  mobile are not).
 - **Questions & discussion** → [Discussions](https://github.com/Virtastic/OpenTES3/discussions).
 
 ## Pull requests
 
 PRs are welcome. A few ground rules:
 
-- The port is **desktop Chrome/Chromium-only**; changes to support other
-  browsers are out of scope unless they carry zero risk to the Chrome path.
+- Supported targets are **desktop Chrome/Edge 133+ and Firefox 134+**; changes
+  for Safari or mobile are out of scope unless they carry zero risk to the
+  desktop path.
 - Engine changes must be gated `#ifdef __EMSCRIPTEN__` (C++) or `#if @useGLES`
   (GLSL) so the desktop OpenMW code path stays byte-for-byte intact — see
   [`WASM_ADAPTATIONS.md`](WASM_ADAPTATIONS.md) for the house style.
