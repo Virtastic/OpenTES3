@@ -659,6 +659,21 @@ test('OT3-328 wire: becoming a vampire takes the disease out (Vampire_Aundae_PC)
   assert.ok(!givenBack(a, 'vampire blood aundae'), 'not handed back');
 });
 
+// OT3-1063 finding 988: cured in the middle of the fight with the sick animal, and bitten again within 5 s. The report
+// was dropped as one from before the cure, and the sim peer says a spell once: the body that fights stayed sick, with
+// its strength drained, under a sheet that showed a healthy player.
+test('finding 988 wire: a disease caught again right after its cure is not left on the body alone', async (t) => {
+  const { peer, a } = await world(t, { mode: 'observe' });
+  await diseased(peer, a, ['rust chancre']);
+  a.sendEvent('PlayerSpellbook', { add: [], remove: ['rust chancre'] });
+  await cureOf(peer, 'rust chancre');
+  peer.inbox.events.length = 0;
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['rust chancre'] }] });
+  await cureOf(peer, 'rust chancre'); // the body goes with the sheet
+  assert.ok(!givenBack(a, 'rust chancre'), 'a report from before the cure still gives nothing back (OT3-300)');
+});
+
 // OT3-1063 finding 987: the page closed in the second after the cure. The journal and PCVampire -1 were heard then;
 // the spells come from the next page's storage, minutes later, when the journal is no longer a fresh cause.
 test('finding 987 wire: the spells of a cure told late (the next page\'s replay) go, for a character the cure is on record for', async (t) => {

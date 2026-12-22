@@ -3582,14 +3582,19 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     // Almalexia's Wrath on B) left no line in the log, so the cause could only be inferred.
     if (add.length > 0 || spellsAdd.length > 0) log('info', 'state.peer_effects', { player: p.name, add: add.map((o) => o.id).slice(0, 8), spells: spellsAdd.slice(0, 8), remove: remove.length });
     // OT3-300: a report taken before the owner's cure reached the body (spellCuredAt) is stale.
+    // Finding 988: ...or a new catch (cured in the middle of the fight, bitten again). The peer says a spell once, so
+    // a dropped report left the disease on the body that fights, under a healthy sheet. The body goes with the sheet;
+    // for a stale report the cure is already on its way and a second one changes nothing.
     const nowMs = Date.now();
+    const stale: string[] = [];
     for (let i = spellsAdd.length - 1; i >= 0; i--) {
       const t = p.spellCuredAt?.get(spellsAdd[i]!);
       if (t !== undefined && nowMs - t <= CURE_RACE_MS) {
         log('info', 'state.peer_spell_after_cure', { player: p.name, spell: spellsAdd[i], msAgo: nowMs - t });
-        spellsAdd.splice(i, 1);
+        stale.push(...spellsAdd.splice(i, 1));
       }
     }
+    if (stale.length > 0) sender.peer.sendEvent('AvatarRestore', { id: p.id, cure: stale });
     if (spellsAdd.length > 0) {
       ctx.store.update(p.charId, (doc) => {
         const have = new Set(doc.spells ?? []);
