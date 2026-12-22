@@ -226,9 +226,15 @@ test('guild and house plans: what a quest hides, shows, moves or fills changes f
 });
 
 test('guild and house plans: a global a step tests is each character\'s own', { skip }, async () => {
-  const { plans, isStoryGlobal } = (await data)!;
+  const { plans, infos, isStoryGlobal } = (await data)!;
   const names = new Map<string, string>();
   for (const p of plans) for (const s of p.steps) for (const q of s.seams ?? []) if (q.k === 'global') names.set(String(q.name ?? '').toLowerCase(), `${p.id}:${s.stage}`);
+  // ...and every global a line about these quests tests or sets: a plan names only what it has to set by hand, so the
+  // clans' count of dead rivals (VampKills) was in none.
+  for (const i of infos) {
+    if (!(i.conds ?? []).some((c) => c.type === '4' && MINE.test(c.name)) && ![...code(i.result).matchAll(JOURNAL)].some((m) => MINE.test(m[1]!.toLowerCase()))) continue;
+    for (const c of i.conds ?? []) if (c.type === '2') names.set(c.name.toLowerCase(), `${i.actor ?? 'dialogue'}`);
+  }
   assert.ok(names.size >= 4, `${names.size} globals looked at`);
   none([...names].filter(([n]) => !n || !isStoryGlobal(n)).map(([n, at]) => `${at} ${n}`), 'globals everyone shares');
 });
