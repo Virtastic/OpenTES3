@@ -994,6 +994,9 @@ namespace MWMP
             if (!ptr.isEmpty())
                 MWBase::Environment::get().getWorld()->phaseTagChanged(
                     ptr, phaseMaskOf(ptr.getCellRef().getRefNum()));
+            // Finding 1122: its magicka maximum is a player's, not an NPC's twice as large one.
+            if (!ptr.isEmpty() && ptr.getClass().isActor())
+                ptr.getClass().getCreatureStats(ptr).setPlayerBody(on);
         };
         // OT3-505, sim peer: the server's rule ([rules] playerCollision, world pvp) for avatar
         // bodies blocking each other. true = they block (the default, as before).

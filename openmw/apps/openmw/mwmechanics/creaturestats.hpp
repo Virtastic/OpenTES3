@@ -97,6 +97,7 @@ namespace MWMechanics
         signed char mDeathAnimation = -1;
 
         bool mTeleported = false;
+        bool mPlayerBody = false; // finding 1122: a player's body on the sim peer (setPlayerBody)
 
     public:
         CreatureStats();
@@ -105,6 +106,8 @@ namespace MWMechanics
         void setDrawState(DrawState state);
 
         void recalculateMagicka();
+        /// Finding 1122: this body is a player's though the engine sees an NPC: its magicka is the player's.
+        void setPlayerBody(bool playerBody);
 
         float getFallHeight() const;
         void addToFallHeight(float height);
