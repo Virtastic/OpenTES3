@@ -491,6 +491,8 @@ namespace OmwWgpu
         bool beginFrame(std::uint64_t frameNumber);
         void endFrame();
         bool inFrame() const;
+        // OT3-1653: whether the texture is on the GPU as `src` describes it (its bytes are not needed again).
+        bool textureUploaded(const TextureSource& src) const;
 
         void beginPass(const PassTarget& target);
         void endPass();

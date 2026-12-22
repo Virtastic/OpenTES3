@@ -4113,6 +4113,12 @@ namespace OmwWgpu
         return mImpl->frameOpen;
     }
 
+    bool Scene::textureUploaded(const TextureSource& src) const
+    {
+        const auto it = mImpl->textures.find(src.id);
+        return it != mImpl->textures.end() && it->second.version == src.version;
+    }
+
     void Scene::setWgslRoot(std::string root)
     {
         mImpl->wgslRoot = std::move(root);

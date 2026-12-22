@@ -167,8 +167,13 @@ namespace Resource
 
         osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(path);
         if (obj)
-            return osg::ref_ptr<osg::Image>(static_cast<osg::Image*>(obj.get()));
-        else
+        {
+            osg::ref_ptr<osg::Image> image(static_cast<osg::Image*>(obj.get()));
+            if (image->data() != nullptr)
+                return image;
+            // OT3-1653: its bytes were freed after its upload. Decoded again below, as a new image: the
+            // texture on the GPU keeps the old one, and state sharing puts it in place of the new texture.
+        }
         {
             // OT3-1676: a miss inside a cell crossing counts as crossTex= (read + decode; the GL upload
             // happens later, at the first draw).
@@ -407,6 +412,13 @@ namespace Resource
             mCache->addEntryToObjectCache(path.value(), image);
             return image;
         }
+    }
+
+    ImageRelease ImageManager::releaseUploaded(osg::Image& image, int uploads)
+    {
+        return mCache->callLocked(image.getFileName(), [&](osg::Object* cached) {
+            return releaseUploadedImage(image, static_cast<osg::Image*>(cached), uploads);
+        });
     }
 
     osg::Image* ImageManager::getWarningImage()

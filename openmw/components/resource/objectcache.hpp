@@ -136,6 +136,16 @@ namespace Resource
             return nullptr;
         }
 
+        /** Calls f(osg::Object*) with the cache locked: the object under the key, or nullptr. While it runs no
+         * other thread can take a reference from the cache (OT3-1653). */
+        template <class F>
+        auto callLocked(const auto& key, F&& f)
+        {
+            const std::lock_guard<std::mutex> lock(mMutex);
+            Item* const item = find(key);
+            return f(item != nullptr ? item->mValue.get() : nullptr);
+        }
+
         std::optional<osg::ref_ptr<osg::Object>> getRefFromObjectCacheOrNone(const auto& key)
         {
             const std::lock_guard<std::mutex> lock(mMutex);

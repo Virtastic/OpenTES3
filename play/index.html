@@ -660,6 +660,12 @@ function omwBootResourceMarks(entries){
    if (b.sn > a.sn) out += ' crossState=' + d('sms');
    return out;
  }
+ // OT3-1653: ' unrefMb=84 unrefImages=512 unrefReloads=0', texture copies freed so far (globalThis.__omwUnref,
+ // osg_wgpu_bridge.cpp); '' unless ?wgunref=1.
+ function omwUnrefTelemetry(u){
+   if (!u || !(u.images > 0)) return '';
+   return ' unrefMb=' + Math.round(u.mb) + ' unrefImages=' + u.images + ' unrefReloads=' + u.reloads;
+ }
  // OT3-1825: ' phases=rend:12.5,upd:8.0,...', engine ms per frame by part over the 5 s window, largest
  // first (globalThis.__omwPhases, engine.cpp: running totals published about once a second). rend is
  // cull + draw, upd the update traversal (animation, particles), wrld includes loading cells. Parts
@@ -1399,6 +1405,7 @@ function omwBootResourceMarks(entries){
        + omwActorDrawsTelemetry(lastActorDraws, (lastActorDraws = globalThis.__omwActorDraws || null)) // OT3-1108
        + omwUwTelemetry(lastUw, (lastUw = globalThis.__omwUw ? { frame: globalThis.__omwUw.frame, uw: globalThis.__omwUw.uw } : null)) // OT3-1340
        + omwCrossTelemetry(lastCross, (lastCross = omwCrossSnap(globalThis.__omwCross, s.crossState))) // OT3-1676
+       + omwUnrefTelemetry(globalThis.__omwUnref) // OT3-1653
        + omwPhaseTelemetry(lastPhases, (lastPhases = globalThis.__omwPhases || null)) // OT3-1825
        + omwFxTelemetry(window.__omwFx, omwBrowserFamily(navigator.userAgent)) // OT3-1731: fx= fxOff= fam=
        + (document.hidden || wasHidden ? ' hidden=1' : '') + (sfsD ? ' sfsMiss=' + sfsD.m + ' sfsStallMs=' + sfsD.ms + ' sfsWarm=' + (sfs.warmed || 0) + (sfs.warmErr ? ' sfsWarmErr=' + String(sfs.warmErr).replace(/\s+/g, '_') : '') + (sfs.warmDone ? ' sfsWarmDone=1' : '') + (sfs.cacheSlow ? ' sfsCacheSlow=1' : '') + (sfs.store ? ' sfsStore=' + sfs.store : '') + (sfs.pfFiles ? ' sfsPf=' + sfs.pfFiles + '/' + (sfs.pfFetched || 0) : '') + (sfs.readErrors ? ' sfsReadErr=' + sfs.readErrors : '') + ' sfsSlow=' + sfsD.slow + (sfsD.slow ? ' sfsSlowPf=' + sfsD.pf + '/' + sfsD.nopf : '') + (slowTop ? ' sfsSlowTop=' + slowTop : '') + (sfs.roomMb !== undefined ? ' sfsRoomMb=' + sfs.roomMb : '') + ' sfsEvict=' + (sfs.evictions || 0) + ' sfsLru=' + (sfs.cached || 0) + '/' + (sfs.lruMax || 0) : '')
@@ -3671,6 +3678,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        if (/[?&]rsdbg=1\b/.test(location.search)) ENV.OPENMW_RS_DEBUG='1';
        // ?perfstats=1 (QA): engine pushes per-frame Cull/Draw ms to window.__omwPhase (no F3 HUD).
        if (/[?&]perfstats=1\b/.test(location.search)) ENV.OPENMW_PERF_STATS='1';
+       // ?wgunref=1 (OT3-1653, off by default until a GPU run): free each file texture's copy in the wasm
+       // heap once WebGPU has uploaded it. unrefMb= on [telemetry] is what it freed so far.
+       if (/[?&]wgunref=1(?:&|$)/.test(location.search) && window.__omwRenderer && window.__omwRenderer.chosen === 'webgpu') ENV.OPENMW_WG_UNREF = '1';
        // ?perfkeys=1 (QA): dump the frame's raw osg::Stats attribute keys to window.__omwPhaseKeys
        // and whether the "engine" collection group is on. Diagnostic for empty __omwPhase buckets.
        if (/[?&]perfkeys=1/.test(location.search)) ENV.OPENMW_PERF_KEYS='1';

@@ -1100,6 +1100,15 @@ void OMW::Engine::prepareEngine()
     // OT3-211: shares the cleanup switch (it runs after it); visual only.
     mResourceSystem->getSceneManager()->setTextureAtlas(
         Settings::models().mMeshCleanup && Settings::models().mTextureAtlas);
+#ifdef __EMSCRIPTEN__
+    // OT3-1653: the WebGPU bridge asks for these once a file texture is on the GPU (?wgunref=1).
+    Resource::uploadedImageHooks().mRelease
+        = [images = mResourceSystem->getImageManager()](
+              osg::Image& image, int uploads) { return images->releaseUploaded(image, uploads); };
+    Resource::uploadedImageHooks().mReload = [images = mResourceSystem->getImageManager()](const osg::Image& image) {
+        return images->getImage(VFS::Path::Normalized(image.getFileName()));
+    };
+#endif
     mEnvironment.setResourceSystem(*mResourceSystem);
 
     // OT3-1199: read materials/materials.yaml here, on the main thread, before any loader thread

@@ -6,10 +6,12 @@
 #include <osg/ref_ptr>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 
 #include <components/vfs/pathutil.hpp>
 
+#include "imagerelease.hpp"
 #include "resourcemanager.hpp"
 
 namespace osgDB
@@ -40,6 +42,11 @@ namespace Resource
         /// Create or retrieve an Image
         /// Returns the dummy image if the given image is not found.
         osg::ref_ptr<osg::Image> getImage(VFS::Path::NormalizedView path, bool disableFlip = false);
+
+        /// OT3-1653: frees the bytes of a file image the WebGPU renderer has uploaded (`uploads`: the live
+        /// textures of it that have), if they and the cache are its only holders. A later getImage of the
+        /// file decodes it again.
+        ImageRelease releaseUploaded(osg::Image& image, int uploads);
 
         osg::Image* getWarningImage();
 
@@ -73,6 +80,18 @@ namespace Resource
         void operator=(const ImageManager&);
     };
 
+    // Set by the engine (ImageManager), called by the WebGPU bridge on the main thread.
+    struct UploadedImageHooks
+    {
+        std::function<ImageRelease(osg::Image& image, int uploads)> mRelease;
+        // The file decoded again, for a texture made from an image that was already freed.
+        std::function<osg::ref_ptr<osg::Image>(const osg::Image& image)> mReload;
+    };
+    inline UploadedImageHooks& uploadedImageHooks()
+    {
+        static UploadedImageHooks hooks;
+        return hooks;
+    }
 }
 
 #endif

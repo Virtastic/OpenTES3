@@ -112,6 +112,7 @@
 #include <apps/openmw/mwrender/postprocessor.hpp>
 #include <apps/openmw/mwrender/ripples.hpp>
 #include <components/fx/technique.hpp>
+#include <components/resource/imagemanager.hpp>
 #include <components/settings/settings.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/myguiplatform/myguiwebgpu.hpp>
@@ -122,6 +123,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <list>
 #include <map>
@@ -518,6 +520,10 @@ namespace
     {
         TextureSource src;
         std::uint64_t stamp = ~0ull;
+        // OT3-1653: the image this texture has uploaded (counted in gImageUploads), and the file decoded
+        // again for it when its image had been freed before it was first drawn (held until uploaded).
+        const osg::Image* image = nullptr;
+        osg::ref_ptr<const osg::Image> reloaded;
     };
     std::unordered_map<const osg::Texture*, TextureEntry> gTextures;
     // OT3-248: the textures of the terrain composite maps compileCompositeMap has seen. A
@@ -534,6 +540,93 @@ namespace
     };
     std::array<TextureMemo, 256> gTextureMemo;
     std::uint64_t gTextureMemoGen = 1;
+
+    // OT3-1653 (?wgunref=1): the CPU copy of a file texture is freed once every texture showing the image
+    // has uploaded it (components/resource/imagerelease.hpp has the rule).
+    bool unrefOn()
+    {
+        static const bool on = std::getenv("OPENMW_WG_UNREF") != nullptr;
+        return on;
+    }
+    struct PendingRelease
+    {
+        unsigned tries = 0;
+        std::uint64_t next = 0; // the look it is asked again at
+    };
+    std::unordered_map<const osg::Texture*, PendingRelease> gPendingReleases;
+    std::unordered_map<const osg::Image*, int> gImageUploads; // live textures that have uploaded it
+    struct UnrefStats
+    {
+        unsigned images = 0, reloads = 0;
+        double bytes = 0.0;
+    } gUnrefStats;
+
+    void forgetUpload(TextureEntry& e)
+    {
+        if (!e.image)
+            return;
+        if (const auto it = gImageUploads.find(e.image); it != gImageUploads.end() && --it->second <= 0)
+            gImageUploads.erase(it);
+        e.image = nullptr;
+    }
+
+    // Every 30th frame, after its submit: each new file texture until its bytes are freed or cannot be.
+    // One still held by somebody else is asked again after 1, 2, 4 ... 64 looks.
+    void releaseUploadedTextures()
+    {
+        static std::uint64_t frames = 0, look = 0;
+        if (!unrefOn() || ++frames % 30 != 0)
+            return;
+        ++look;
+        const auto& release = Resource::uploadedImageHooks().mRelease;
+        bool changed = false;
+        for (auto it = gPendingReleases.begin(); it != gPendingReleases.end();)
+        {
+            PendingRelease& p = it->second;
+            const auto found = gTextures.find(it->first);
+            if (!release || found == gTextures.end() || it->first->getNumImages() != 1 || !it->first->getImage(0))
+            {
+                it = gPendingReleases.erase(it);
+                continue;
+            }
+            TextureEntry& e = found->second;
+            if (p.next > look || !Scene::instance().textureUploaded(e.src))
+            {
+                ++it;
+                continue;
+            }
+            osg::Image* const image = const_cast<osg::Image*>(it->first->getImage(0));
+            if (e.image != image)
+            {
+                forgetUpload(e);
+                e.image = image;
+                ++gImageUploads[image];
+            }
+            const double bytes = image->data() ? double(image->getTotalSizeInBytesIncludingMipmaps()) : 0.0;
+            const Resource::ImageRelease result = release(*image, gImageUploads[image]);
+            if (result == Resource::ImageRelease::Later)
+            {
+                p.next = look + (std::uint64_t(1) << std::min(p.tries++, 6u));
+                ++it;
+                continue;
+            }
+            if (!image->data())
+            {
+                e.src.layers.clear(); // they pointed into the bytes
+                e.reloaded = nullptr;
+            }
+            if (result == Resource::ImageRelease::Released)
+            {
+                ++gUnrefStats.images;
+                gUnrefStats.bytes += bytes;
+                changed = true;
+            }
+            it = gPendingReleases.erase(it);
+        }
+        if (changed)
+            EM_ASM({ globalThis.__omwUnref = ({ images: $0, mb: $1, reloads: $2 }); }, gUnrefStats.images,
+                gUnrefStats.bytes / 1048576.0, gUnrefStats.reloads);
+    }
 
     void fillLayer(const osg::Image* img, TextureLayerData& layer)
     {
@@ -588,6 +681,12 @@ namespace
         if (e.stamp == stamp)
             return &e.src;
         e.stamp = stamp;
+        // OT3-1653: the bytes were freed after this texture's upload, and only its size or a count moved:
+        // the GPU has it, there is nothing to read again.
+        if (e.image && tex->getNumImages() == 1 && tex->getImage(0) == e.image && !e.image->data())
+            return &e.src;
+        forgetUpload(e);
+        e.reloaded = nullptr;
         TextureSource& s = e.src;
         s = TextureSource();
         s.id = tex;
@@ -634,6 +733,23 @@ namespace
                     + std::to_string(tex->getTextureWidth()) + "x" + std::to_string(tex->getTextureHeight()));
             return nullptr;
         }
+        if (unrefOn() && s.dim == TextureDim::D2 && tex->getNumImages() == 1 && first)
+        {
+            // OT3-1653: a texture made from an image that was freed after another texture's upload (a
+            // copied osg::Texture2D). Not a render target: the file is decoded again.
+            if (!first->data() && !first->getFileName().empty() && Resource::uploadedImageHooks().mReload)
+            {
+                e.reloaded = Resource::uploadedImageHooks().mReload(*first);
+                if (e.reloaded.valid() && e.reloaded->data())
+                {
+                    ++gUnrefStats.reloads;
+                    logOnce("unrefreload:" + first->getFileName(), "[gpu] unref: decoded again " + first->getFileName());
+                    first = e.reloaded.get();
+                }
+            }
+            if (first->data())
+                gPendingReleases[tex] = PendingRelease();
+        }
         if (!first || !first->data())
         {
             // An RTT target (water, shadow, local map, ripples), allocated by size and format.
@@ -656,7 +772,7 @@ namespace
         const unsigned layers = s.dim == TextureDim::D2 ? 1u : s.depthOrLayers;
         s.layers.resize(layers);
         for (unsigned l = 0; l < layers; ++l)
-            fillLayer(l < tex->getNumImages() ? tex->getImage(l) : nullptr, s.layers[l]);
+            fillLayer(l == 0 ? first : l < tex->getNumImages() ? tex->getImage(l) : nullptr, s.layers[l]);
         return &s;
     }
 
@@ -1771,6 +1887,7 @@ namespace
             Scene& scene = Scene::instance();
             if (scene.inFrame())
                 scene.endFrame();
+            releaseUploadedTextures(); // OT3-1653
             camera = nullptr;
             passOpen = false;
             keepUntilSubmit.clear();
@@ -4610,7 +4727,12 @@ namespace omw::wg
                         Scene::instance().forgetObject(info.id); // a define variant's module cache entry
                 gShaders.erase(it);
             }
-            gTextures.erase(static_cast<const osg::Texture*>(object));
+            if (auto it = gTextures.find(static_cast<const osg::Texture*>(object)); it != gTextures.end())
+            {
+                forgetUpload(it->second); // OT3-1653
+                gPendingReleases.erase(it->first);
+                gTextures.erase(it);
+            }
             gCulledInClear.erase(static_cast<const osg::Camera*>(object));
             gCompositeTextures.erase(static_cast<const osg::Texture*>(object));
             ++gTextureMemoGen; // OT3-1023: textureSource's memo may hold either
