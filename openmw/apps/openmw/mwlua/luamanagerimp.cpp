@@ -2,10 +2,7 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "luamanagerimp.hpp"
 
-#include <algorithm>
-#include <cassert>
 #include <filesystem>
-#include <functional>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -78,42 +75,6 @@ namespace MWLua
             if (scripts == nullptr)
                 Log(Debug::Warning) << "Found local Lua script that outlived its object";
             return scripts;
-        }
-
-        // std::less rather than <: comparing pointers into unrelated objects with < is
-        // unspecified, and lower_bound needs an order it can rely on.
-        auto findActive(std::vector<LuaUtil::ScriptsContainerWeakPtr>& scripts, const LuaUtil::ScriptsContainer* target)
-        {
-            return std::lower_bound(scripts.begin(), scripts.end(), target,
-                [](const LuaUtil::ScriptsContainerWeakPtr& e, const LuaUtil::ScriptsContainer* t) {
-                    return std::less<const LuaUtil::ScriptsContainer*>{}(*e, t);
-                });
-        }
-
-        // OpenTES3: a container that died since the last frame reads as null and breaks the order the
-        // search needs; a missed search would run an object's handlers twice, or after it left.
-        void dropDead(std::vector<LuaUtil::ScriptsContainerWeakPtr>& scripts)
-        {
-            std::erase_if(scripts, [](const LuaUtil::ScriptsContainerWeakPtr& e) { return asLocal(e) == nullptr; });
-        }
-
-        void insertActive(std::vector<LuaUtil::ScriptsContainerWeakPtr>& scripts, LuaUtil::ScriptsContainerWeakPtr ptr)
-        {
-            dropDead(scripts);
-            const auto it = findActive(scripts, *ptr);
-            if (it == scripts.end() || *(*it) != *ptr)
-                scripts.insert(it, std::move(ptr));
-        }
-
-        // By index, not iterator: the bodies run script handlers, and a handler reaching
-        // insertActive would reallocate underneath one.
-        template <class F>
-        void forEachActive(std::vector<LuaUtil::ScriptsContainerWeakPtr>& scripts, F&& f)
-        {
-            [[maybe_unused]] const std::size_t before = scripts.size();
-            for (std::size_t i = 0; i < scripts.size(); ++i)
-                f(asLocal(scripts[i]));
-            assert(scripts.size() == before && "active local scripts changed while iterating");
         }
     }
 
@@ -328,7 +289,8 @@ namespace MWLua
         });
 
         mGlobalScripts.statsNextFrame();
-        forEachActive(mActiveLocalScripts, [](LocalScripts* scripts) { scripts->statsNextFrame(); });
+        for (const LuaUtil::ScriptsContainerWeakPtr& ptr : mActiveLocalScripts)
+            asLocal(ptr)->statsNextFrame();
 
         // Multiplayer (omw-mp/1): inject frames received since last frame as MP_* global events
         // BEFORE finalizeEventBatch so they are delivered by callEventHandlers this same frame.
@@ -341,9 +303,8 @@ namespace MWLua
         {
             mMenuScripts.processTimers(timeManager.getSimulationTime(), timeManager.getGameTime());
             mGlobalScripts.processTimers(timeManager.getSimulationTime(), timeManager.getGameTime());
-            forEachActive(mActiveLocalScripts, [&](LocalScripts* scripts) {
-                scripts->processTimers(timeManager.getSimulationTime(), timeManager.getGameTime());
-            });
+            for (const LuaUtil::ScriptsContainerWeakPtr& ptr : mActiveLocalScripts)
+                asLocal(ptr)->processTimers(timeManager.getSimulationTime(), timeManager.getGameTime());
         }
 
         // Run event handlers for events that were sent before `finalizeEventBatch`.
@@ -360,13 +321,15 @@ namespace MWLua
             bool isPaused = timeManager.isPaused();
 
             float frameDuration = MWBase::Environment::get().getFrameDuration();
-            forEachActive(mActiveLocalScripts, [&](LocalScripts* local) {
+            for (const LuaUtil::ScriptsContainerWeakPtr& ptr : mActiveLocalScripts)
+            {
+                LocalScripts* local = asLocal(ptr);
                 // OT3-288, sim peer only: no onUpdate for an object outside every player's
                 // processing range (timers and events still run). False everywhere else.
                 if (MWMechanics::skipSimScripts(local->getPtrOrEmpty()))
-                    return;
+                    continue;
                 local->update(isPaused ? 0 : frameDuration);
-            });
+            }
             mGlobalScripts.update(isPaused ? 0 : frameDuration);
 
             mScriptTracker.unloadInactiveScripts(lua);
@@ -544,7 +507,6 @@ namespace MWLua
         mInputActions.clear();
         mInputTriggers.clear();
         mQueuedAutoStartedScripts.clear();
-        clearObjectCaches(mLua.unsafeState());
         for (int i = 0; i < 5; ++i)
             lua_gc(mLua.unsafeState(), LUA_GCCOLLECT, 0);
     }
@@ -564,7 +526,7 @@ namespace MWLua
             localScripts = createLocalScripts(ptr);
             mQueuedAutoStartedScripts.push_back(localScripts->getWeakPointer());
         }
-        insertActive(mActiveLocalScripts, localScripts->getWeakPointer());
+        mActiveLocalScripts.insert(localScripts->getWeakPointer());
         mEngineEvents.addToQueue(EngineEvents::OnActive{ getId(ptr) });
     }
 
@@ -789,7 +751,7 @@ namespace MWLua
             }
         }
         if (localScripts)
-            insertActive(mActiveLocalScripts, localScripts->getWeakPointer());
+            mActiveLocalScripts.insert(localScripts->getWeakPointer());
     }
 
     void LuaManager::objectRemovedFromScene(const MWWorld::Ptr& ptr)
@@ -798,9 +760,9 @@ namespace MWLua
         LocalScripts* localScripts = ptr.getRefData().getLuaScripts();
         if (localScripts)
         {
-            dropDead(mActiveLocalScripts);
-            const auto it = findActive(mActiveLocalScripts, localScripts);
-            if (it != mActiveLocalScripts.end() && *(*it) == localScripts)
+            // TODO replace with mActiveLocalScripts.erase(localScripts) when we switch to C++23
+            auto it = mActiveLocalScripts.find(localScripts);
+            if (it != mActiveLocalScripts.end())
                 mActiveLocalScripts.erase(it);
             if (!MWBase::Environment::get().getWorldModel()->getPtr(getId(ptr)).isEmpty())
                 mEngineEvents.addToQueue(EngineEvents::OnInactive{ getId(ptr) });
@@ -839,7 +801,7 @@ namespace MWLua
             if (ptr.isInCell() && MWBase::Environment::get().getWorldScene()->isCellActive(*ptr.getCell()))
             {
                 localScripts->setActive(true, false);
-                insertActive(mActiveLocalScripts, localScripts->getWeakPointer());
+                mActiveLocalScripts.insert(localScripts->getWeakPointer());
             }
         }
         localScripts->addCustomScript(scriptId, initData);

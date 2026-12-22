@@ -184,18 +184,6 @@ namespace MWWorld
             return mPtr;
         }
 
-        /// Multiplayer (OT3-2211): true when the two can never answer differently from now on, so that
-        /// one may stand in for the other. Never for an object without an id: they all look alike.
-        bool interchangeable(const SafePtr& other) const
-        {
-            if (!mId.isSet() || !(mId == other.mId))
-                return false;
-            update();
-            other.update();
-            return mPtr.mRef == other.mPtr.mRef && mPtr.mCell == other.mPtr.mCell
-                && mPtr.mContainerStore == other.mPtr.mContainerStore;
-        }
-
     private:
         Id mId;
 
