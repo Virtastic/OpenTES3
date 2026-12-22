@@ -43,6 +43,7 @@ import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type C
 import { crossCell, type ArrivalRow } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
+import { AiWaits } from './aiwaits';
 import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
 import { PickpocketRolls } from './pickpocket';
 import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
@@ -2134,7 +2135,10 @@ export class WorldState {
     privateAi: (p, cellKey, ref, setting, value, script) => this.privateAiOrder(p, cellKey, ref, setting, value, script), // finding 188
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
+    aiOrdered: (p, ref, vphase) => { if (!p.system && p.charId) this.aiWaits.ordered(p.charId, ref, vphase); }, // finding 703
   });
+  /** Finding 703: the walks characters' scripts wait for (core/aiwaits.ts). */
+  private readonly aiWaits = new AiWaits();
   /** Finding 054 (server.ts): a character's script ordered one NPC to fight another (killeffects.ts). */
   onOrderedFight?: (refKey: string, targetRecordId: string, playerId: number) => void;
   /** OT3-900 (server.ts): a script whose orders on other actors the server computes itself. */
@@ -2555,6 +2559,7 @@ export class WorldState {
         return true;
       }
       case 'ActorAI': // never the original's combatOf / handoff bookkeeping
+        if (out['done'] === true) this.aiWaits.finished(ref.key, vphase, cellKey); // finding 703
         this.relayActor(cellKey, player.id, name, out, ref.key);
         if (body.has('combat')) this.noteVariantFight(cellKey, ref.key, vphase, body);
         return true;
@@ -2713,6 +2718,14 @@ export class WorldState {
       if (this.variants.get(cellKey, refKey, phase)?.fighting === true) continue;
       const ref = parseRefKey(refKey);
       if (ref) p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, combat: false });
+    }
+  }
+
+  /** Finding 703: the actors here that finished what this character's script told them to do. */
+  private sayArrived(p: Player, cellKey: string): void {
+    if (!p.charId) return;
+    for (const ref of this.aiWaits.arrived(p.charId, cellKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE)) {
+      p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
     }
   }
 
@@ -4128,6 +4141,7 @@ export class WorldState {
     // OT3-1652 (finding 176 follow-up): the holder's NPC in a werewolf's form (actors.lua equip
     // beat); a puppet calls setWerewolf on it, so only a boolean travels.
     if (name === 'ActorEquip' && out['ww'] !== undefined && typeof out['ww'] !== 'boolean') delete out['ww'];
+    if (name === 'ActorAI' && out['done'] === true) this.aiWaits.finished(ref.key, undefined, cellKey); // finding 703
     if (name === 'ActorAI' && body.get('combat') !== undefined) {
       const foe = finite(body.get('combat'));
       if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.onFight?.(ref.key, foe); }
@@ -4503,6 +4517,7 @@ export class WorldState {
     if (ref.kind === 'net') await this.netHomeHere(cellKey, ref.key);
     // Finding 124: its next life (a spriggan's resurrect, a reset) takes its scripts' changes again.
     this.scriptOrders.forgetActor(ref.key);
+    this.aiWaits.forgetActor(ref.key); // finding 703
     this.privateAi.delete(ref.key); // finding 188
     const doc = await this.cells.get(cellKey);
     const nowH = absGameHours(this.cells.worldM7().time);
@@ -7781,6 +7796,7 @@ export class WorldState {
         this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
         this.payCalm(player, cellKey); // OT3-679
         this.payForkRestore(player, cellKey); // OT3-1453
+        this.sayArrived(player, cellKey); // finding 703
         this.cellStateSent?.(player, cellKey); // OT3-715: the fought actors' forced greetings
       }
     }

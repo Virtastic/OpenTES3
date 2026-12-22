@@ -2740,6 +2740,30 @@ end
 -- hundred units and a scripted ForceGreeting inside one room; a cell is 8192 across.
 -- (a module field, not a local: the chunk's local count is near the 5.4 compiler's limit)
 actors.DIALOGUE_HOLD_REACH = 4096
+-- Finding 703: "it has arrived" is said again with the cell's state to the one whose script sent it, and that
+-- comes before the actor is a puppet here: kept until it is (actors.tick), or for DONE_WAIT_S. An order needs
+-- a puppet too, so nothing can have been ordered meanwhile that this would answer.
+actors.DONE_WAIT_S = 60
+local doneWaiting = {} -- refKey -> { obj, till }
+function actors.markAiDone(data, obj)
+    if mp.isSystem() then return end
+    local key = refKeyOf(obj)
+    if puppetActors[key] then
+        doneWaiting[key] = nil
+        pcall(mp.setAiPackageDone, obj)
+    elseif not held[data.cellKey] then
+        doneWaiting[key] = { obj = obj, till = core.getRealTime() + actors.DONE_WAIT_S }
+    end
+end
+function actors.drainDoneWaiting()
+    local now = core.getRealTime()
+    for key, w in pairs(doneWaiting) do
+        if puppetActors[key] then
+            doneWaiting[key] = nil
+            pcall(mp.setAiPackageDone, puppetActors[key].obj or w.obj)
+        elseif now > w.till then doneWaiting[key] = nil end
+    end
+end
 actors.handlers.MP_ActorAI = function(data)
     local obj = actorOf(data)
     if not obj then return end
@@ -2753,7 +2777,7 @@ actors.handlers.MP_ActorAI = function(data)
         return
     end
     if data.done == true then
-        if puppetActors[refKeyOf(obj)] then pcall(mp.setAiPackageDone, obj) end
+        actors.markAiDone(data, obj)
         return
     end
     if data.hold ~= nil then
@@ -3783,6 +3807,7 @@ function actors.tick(now)
     if pendingRevives[1] then guard.step('actors.reviveRetryTick', actors.reviveRetryTick) end -- OT3-781
     if next(fightsHeld) ~= nil then guard.step('actors.fightsAgain', actors.fightsAgain, now) end -- finding 536
     guard.step('actors.drainDisposed', actors.drainDisposed) -- finding 158: stamped when disposed
+    if next(doneWaiting) then guard.step('actors.drainDoneWaiting', actors.drainDoneWaiting) end -- finding 703
     frameNo = frameNo + 1
     -- Non-holder: keep trying to puppet our cell's actors. Attaching ONLY on
     -- MP_ActorAuthorityInfo loses the race — that event lands on our PlayerCellChange,

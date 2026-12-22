@@ -223,6 +223,8 @@ export interface ScriptOrderDeps {
   privateAi?(p: Player, cellKey: string, ref: ObjRef, setting: string, value: number, script: string): boolean;
   /** Finding 054: `p`'s script ordered actor `refKey` to fight the actor of record `target`. */
   orderedFight?(p: Player, refKey: string, target: string): void;
+  /** Finding 703: `p`'s script gave the actor (or its phase copy) an AI package (core/aiwaits.ts). */
+  aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -476,6 +478,7 @@ export class ScriptOrders {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
       ...(vphase !== undefined ? { vphase } : {}),
     });
+    if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase); // finding 703
     log(kind === 'ai' || kind === 'combat' ? 'debug' : 'info', 'world.script_order', {
       from: player.name, to: holder.name, kind, cellKey, key: ref.key, script: script ?? null,
     });

@@ -4540,7 +4540,7 @@ do
   check('AiSequence completion is noted on the holder and written onto puppets',
     ai:find('{ "aidone", actor.getCellRef().getRefNum()', 1, true) ~= nil
     and ac:find('function actors.noteAiDone(n)', 1, true) ~= nil
-    and ac:find('if puppetActors[refKeyOf(obj)] then pcall(mp.setAiPackageDone, obj) end', 1, true) ~= nil
+    and ac:find('actors.markAiDone(data, obj)', 1, true) ~= nil -- finding 703 tests what it does
     and lb:find('api["setAiPackageDone"]', 1, true) ~= nil)
   -- #145: disposition toward an avatar reads the avatar; the doc's factions land on it.
   check('getFightTerm reads disposition toward the avatar and AvatarState applies factions',
@@ -27937,6 +27937,43 @@ do
   check('the peer still reports a net actor toggle', crabP >= 1, crabP .. ' sent')
   local ob = io.open('./openmw/files/data/scripts/mp/objects.lua'):read('*a')
   check('the enable poll skips othersNet', ob:find('if addrOf(obj) and not othersNet(obj) then', 1, true) ~= nil)
+end
+
+-- OT3-1063 finding 703: the server says "it has arrived" again with the cell's state, before the actor is a
+-- puppet here. It was dropped, and the script that sent the actor went on waiting.
+print('finding 703: an arrival told before the actor is a puppet is kept until it is one')
+do
+  fresh()
+  package.loaded['scripts.mp.actors'] = nil
+  local env = stubs.install({})
+  package.loaded['openmw.types'].Player.objectIsInstance = function() return false end
+  package.loaded['openmw.types'].Actor.objectIsInstance = function() return true end
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local told = {}
+  env.mp.setAiPackageDone = function(o) told[#told + 1] = o.id end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  local function npc(id)
+    local o = { id = id, recordId = id, count = 1, position = { x = 0, y = 0, z = 0 } }
+    function o:isValid() return true end
+    function o:sendEvent() end
+    function o:addScript() end
+    return o
+  end
+  local guard, king = npc('guard'), npc('king')
+  actors.handlers.MP_ActorAuthorityInfo({ cellKey = 'throne room', holderId = 1, epoch = 1 })
+  actors.handlers.MP_ActorAI({ ref = guard, cellKey = 'throne room', done = true })
+  actors.drainDoneWaiting()
+  check('not a puppet yet: nothing is written', #told == 0, table.concat(told, ','))
+  actors.puppetNetActor(guard, 'throne room')
+  actors.drainDoneWaiting()
+  actors.drainDoneWaiting()
+  check('...and once it is, the script hears it, once', table.concat(told, ',') == 'guard', table.concat(told, ','))
+  actors.puppetNetActor(king, 'throne room')
+  actors.handlers.MP_ActorAI({ ref = king, cellKey = 'throne room', done = true })
+  check('a puppet hears at once, as before', table.concat(told, ',') == 'guard,king', table.concat(told, ','))
+  package.loaded['scripts.mp.quests'] = nil
+  package.loaded['scripts.mp.actors'] = nil
 end
 
 -- OT3-1477 (s1221 on 59a34a14): hunterScript's skaal_hunter, the peer's net actor, was built here
