@@ -979,6 +979,27 @@ test('finding 496 wired: an escort dies beside a friend who is not on its quest:
   assert.equal(server.playerStore.getCached(b.charId)?.escortGuests, undefined);
 });
 
+// OT3-1063 (finding 646): with [sharing] scriptClasses off (live) the sim peer runs the same OnDeath script on the
+// copy it holds, so its answer for the body can hold the item already: the killer's own report adds it once, not twice.
+for (const early of [true, false]) test(`finding 646 wired: the holder's body already has the death script's item: the killer finds it once (report ${early ? 'before' : 'after'} the answer)`, async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:50:0': { id: 'fargoth' } } });
+  const b = await join('Brannoc');
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  const gift = () => b.c.sendEvent('ScriptEffect', { kind: 'additem', ref: R(50), cellKey: CELL, script: 'girasscript', args: { item: 'Gold_001', count: 2000 } });
+  if (early) { gift(); await settle(200); }
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: 'gold_001', n: 2015 }] }); // 15 of his own
+  await settle(300);
+  if (!early) { gift(); await settle(200); }
+  b.c.inbox.events.length = 0;
+  b.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, contents: [] });
+  await b.c.waitUntil(() => evs(b.c, 'ContainerState').length > 0, 'the body opens');
+  assert.deepEqual((evs(b.c, 'ContainerState').pop()!['items'] as { id: string; n: number }[]).map((i) => [i.id, i.n]), [['gold_001', 2015]]);
+});
+
 // OT3-1063 (finding 645): THE BODY OF AN ESCORT. The copy that walks with a player is no fight's fork, and only a
 // fork's body was asked for at the death: the walker's `dead` fact took the copy away and every open of the body on
 // their screen was refused. Rabinna (MV_SlaveMule) dies in Vorar Helas' house, away from her home cell, and her own

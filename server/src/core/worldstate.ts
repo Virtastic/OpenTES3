@@ -6648,6 +6648,10 @@ export class WorldState {
     const had = ((row.gifts ??= {})[charId] ??= []);
     if (had.includes(item) || had.length >= MAX_INV_DELTA_ITEMS) return;
     had.push(item);
+    // Finding 646: with script classes off the holder ran the same script on its copy, and its answer
+    // (`origin`) holds the item already. An actor who owned that many of it from the start loses one gift.
+    const held = (row.origin ?? []).reduce((sum, i) => sum + (i.id.toLowerCase() === item ? i.n : 0), 0);
+    if (held >= n) { log('info', 'phase.fork_corpse_gift_held', { cellKey, refKey, item, n, held }); this.cells.markDirty(cellKey); return; }
     const view = containerView(row, charId, false, true);
     const stack = view.items.find((i) => i.id.toLowerCase() === item && !i.st);
     if (stack) stack.n += n; else view.items.push({ id: item, n });
